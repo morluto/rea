@@ -153,35 +153,58 @@ const countOf = (
   equals,
 });
 
+const namedArrays = (ends: Ends, list: string) => {
+  const seed = locatePointer(ends.baseline, list);
+  const end = locatePointer(ends.final, list);
+  if (
+    seed.byPosition.length ||
+    end.byPosition.length ||
+    end.kind !== "value" ||
+    !Array.isArray(end.value)
+  )
+    return undefined;
+  return {
+    seed:
+      seed.kind === "value" && Array.isArray(seed.value)
+        ? seed.value
+        : undefined,
+    end: end.value,
+  };
+};
+
+export const jsonRemovals = (
+  file: string,
+  ends: Ends,
+  removed: readonly string[],
+  canCount: (list: string) => boolean = () => true,
+) => {
+  const cleared = new Set<string>();
+  const remaining: string[] = [];
+  for (const pointer of removed) {
+    const list = pointer.slice(0, pointer.lastIndexOf("/"));
+    if (cleared.has(list)) continue;
+    const arrays = namedArrays(ends, list);
+    if (arrays?.seed?.length && arrays.end.length === 0 && canCount(list))
+      cleared.add(list);
+    else remaining.push(pointer);
+  }
+  return {
+    checks: [...cleared].map((list) => countOf(file, { list }, 0)),
+    remaining,
+  };
+};
+
 export const jsonCounts = (
   file: string,
   change: Pick<DesktopStateDifference, "added" | "changed" | "removed">,
   ends: Ends,
 ): { readonly checks: Suggestion[]; readonly guards: Suggestion[] } => {
-  const namedArrays = (list: string) => {
-    const seed = locatePointer(ends.baseline, list);
-    const end = locatePointer(ends.final, list);
-    if (
-      seed.byPosition.length ||
-      end.byPosition.length ||
-      end.kind !== "value" ||
-      !Array.isArray(end.value)
-    )
-      return undefined;
-    return {
-      seed:
-        seed.kind === "value" && Array.isArray(seed.value)
-          ? seed.value
-          : undefined,
-      end: end.value,
-    };
-  };
   const lists = new Map<string, Counted & { seed: number; end: number }>();
   const note = (pointer: string, removed: boolean) => {
     const list = pointer.replace(/\/[^/]+$/u, "");
     if (list === pointer) return;
-    const arrays = namedArrays(list);
-    if (arrays === undefined) return;
+    const arrays = namedArrays(ends, list);
+    if (arrays === undefined || arrays.end.length === 0) return;
     const items = removed ? arrays.seed : arrays.end;
     if (items === undefined) return;
     const kind = kindOf(
@@ -215,7 +238,7 @@ export const jsonCounts = (
       if (tried.has(list)) continue;
       tried.add(list);
       if (lists.has(JSON.stringify(counted))) continue;
-      const arrays = namedArrays(list);
+      const arrays = namedArrays(ends, list);
       if (arrays?.seed === undefined) continue;
       const seed = memberCount(arrays.seed);
       if (seed > 1 && seed === memberCount(arrays.end))

@@ -354,7 +354,10 @@ each, with counts):
   the table has none. When a table rebuild only reorders the columns, REA
   compares cells by column name and lists whole rows in the final column order.
   If the same primary key columns change order, REA pairs rows by the named
-  key values and lists keys in the final primary key order.
+  key values and lists keys in the final primary key order. If a rebuild
+  adds, drops or replaces the primary key columns, REA compares whole rows
+  on both sides. An old `id` of 2 cannot identify a row by its new `rank` of 2.
+  Identical arrays count as changed if their values belong to different columns.
 - `content` for binary files, and `unreadable` when either version has no
   view.
 

@@ -17,8 +17,8 @@ import {
   createInterfaceBuilderUidFixture,
   expectInterfaceBuilderUidCase,
   interfaceBuilderUidCases,
+  interfaceBuilderUidTest,
 } from "../../fixtures/interfaceBuilderMalformedUid.js";
-import { cliTest } from "../../support/cli/cliFixture.js";
 
 const compileNestedViews = async (
   depth: number,
@@ -306,10 +306,13 @@ describe.skipIf(!xcodeIbtoolAvailable)(
 describe.skipIf(process.platform !== "darwin")(
   "Foundation malformed hierarchy references",
   () => {
-    cliTest.for(interfaceBuilderUidCases)(
+    interfaceBuilderUidTest.for(interfaceBuilderUidCases)(
       "filesystem and built CLI report $0 hierarchy coverage and original bytes",
-      async (selectedCase, { cli }) => {
-        const fixture = await createInterfaceBuilderUidFixture(selectedCase);
+      async (selectedCase, { cli, uidArchives }) => {
+        const fixture = await createInterfaceBuilderUidFixture(
+          uidArchives,
+          selectedCase,
+        );
         const filesystem = await analyzeInterfaceBuilderBundle({
           bundlePath: fixture.app,
           targetSha256: "f".repeat(64),

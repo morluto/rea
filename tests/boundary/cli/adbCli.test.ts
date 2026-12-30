@@ -20,6 +20,7 @@ import {
   execFileOutputFailure,
 } from "../../../src/process/ExecFileOutput.js";
 import {
+  createCaseCli,
   expectConfigurationRefusal,
   serveCli as serve,
 } from "./cliServeHarness.js";
@@ -417,10 +418,11 @@ it("retains safe structured constraints for ADB selectors", async () => {
       expected: "regex",
     },
   ];
+  const serveCase = createCaseCli({
+    REA_ADB_PATH: "/path/that/does/not/exist",
+  });
   for (const { argv, path, expected, maximum } of cases) {
-    const result = await serve([...argv, "--json"], {
-      REA_ADB_PATH: "/path/that/does/not/exist",
-    });
+    const result = await serveCase([...argv, "--json"]);
     expect(result.exitCode, path).toBe(1);
     expect(JSON.parse(result.stdout), path).toMatchObject({
       code: "VALIDATION_ERROR",

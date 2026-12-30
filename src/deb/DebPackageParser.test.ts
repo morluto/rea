@@ -872,6 +872,17 @@ it("reports partial coverage when control.tar holds no control file", async () =
   expect(report.limitations).toContain("control.tar held no control file.");
 });
 
+it("reports each missing identity field in an empty control file", async () => {
+  const report = await parse(debPackageFixture({ controlText: "" }));
+  expect(report.coverage.status).toBe("partial");
+  expect(report.issues.map((issue) => issue.field)).toEqual([
+    "Package",
+    "Version",
+    "Architecture",
+  ]);
+  expect(report.limitations).not.toContain("control.tar held no control file.");
+});
+
 it("distinguishes an unreadable control file from a missing one", async () => {
   const report = await parse(
     debPackageFixture({
@@ -886,9 +897,9 @@ it("distinguishes an unreadable control file from a missing one", async () => {
     conffiles: { present: true, count: 1 },
   });
   expect(report.coverage.status).toBe("partial");
-  expect(report.issues).toContainEqual(
-    expect.objectContaining({ kind: "malformed", field: "control" }),
-  );
+  expect(report.issues).toMatchObject([
+    { kind: "malformed", field: "control" },
+  ]);
   expect(report.limitations).not.toContain("control.tar held no control file.");
 });
 
@@ -980,7 +991,7 @@ it("counts a hardlinked md5sums path as present in the inventory", async () => {
 });
 
 it.each(["x", "X"])(
-  "reads PAX records in %s headers by byte length, so a UTF-8 path keeps the next field",
+  "reads the zero-padded PAX record after a UTF-8 path in %s headers",
   async (type) => {
     const report = await parseDataEntries([
       { name: "./", type: "5", mode: 0o755, content: "" },
@@ -989,7 +1000,7 @@ it.each(["x", "X"])(
         type,
         content: Buffer.concat([
           paxRecord("path", "./usr/share/café"),
-          paxRecord("linkpath", "target"),
+          Buffer.from("00000025 linkpath=target\n"),
         ]),
       },
       { name: "./usr/share/cafe", type: "2", linkname: "ignored" },
@@ -1432,6 +1443,48 @@ it("summarizes a saved report that lists the triggers file as a maintainer scrip
   });
 });
 
+it("checks relationship versions like Version and keeps valid alternatives", async () => {
+  const report = await parse(
+    debPackageFixture({
+      controlText: [
+        "Package: hello",
+        "Version: 1:2.0~rc1-3",
+        "Architecture: all",
+        "Depends: libold (>= 1:) | libnew:any (>= 1:2.0~rc1-3), libbad (= 1.0-), libspace (= 1.2 beta)",
+        "Breaks: broken (<< 2147483648:2.0)",
+      ].join("\n"),
+    }),
+  );
+  expect(report.coverage.status).toBe("partial");
+  expect(report.control?.relationships.depends).toMatchObject([
+    [
+      {
+        name: "libnew",
+        arch_qualifier: "any",
+        operator: ">=",
+        version: "1:2.0~rc1-3",
+      },
+    ],
+  ]);
+  expect(report.control?.relationships.breaks).toEqual([]);
+  expect(report.issues).toMatchObject([
+    {
+      kind: "malformed",
+      field: "Depends",
+      detail: unreadableRelationshipsDetail("Depends", 3, "libold (>= 1:)"),
+    },
+    {
+      kind: "malformed",
+      field: "Breaks",
+      detail: unreadableRelationshipsDetail(
+        "Breaks",
+        1,
+        "broken (<< 2147483648:2.0)",
+      ),
+    },
+  ]);
+});
+
 it("keeps an unreadable dependency alternative as an issue and reports partial coverage", async () => {
   const report = await parse(
     debPackageFixture({
@@ -1855,6 +1908,86 @@ const globalPaxHeader = (content: Buffer) => ({
   name: "./pax_global_header",
   type: "g" as const,
   content,
+});
+
+it("matches md5sums paths containing Unicode line separators", async () => {
+  const names = ["usr/share/doc/a\u2028b", "usr/share/doc/c\u2029"];
+  const report = await parse(
+    debPackageFixture({
+      conffiles: null,
+      scripts: false,
+      md5sums: names.map((name) => `${"0".repeat(32)}  ${name}\n`).join(""),
+      dataEntries: names.map((name) => ({ name: `./${name}`, content: "x" })),
+    }),
+  );
+  expect(report.data_entries.map((entry) => entry.path)).toEqual(names);
+  expect(report.md5sums_cross_check).toEqual({
+    listed: 2,
+    present: 2,
+    missing_from_inventory: 0,
+    missing_from_md5sums: 0,
+    conffiles_missing_from_md5sums: 0,
+  });
+});
+
+it("keeps length-delimited PAX text distinct from NUL-terminated header fields", async () => {
+  const report = await parse(
+    debPackageFixture({
+      controlEntries: [
+        {
+          name: "./control",
+          content: "Package: actual\nVersion: 1\nArchitecture: all\n",
+        },
+        {
+          name: "local",
+          type: "x",
+          content: paxRecord("path", "./control\0suffix"),
+        },
+        {
+          name: "./header",
+          content: "Package: spoofed\nVersion: 1\nArchitecture: all\n",
+        },
+      ],
+      dataEntries: [
+        {
+          name: "global",
+          type: "g",
+          content: Buffer.concat([
+            paxRecord("uname", "alice\0suffix"),
+            paxRecord("gname", "staff\0suffix"),
+          ]),
+        },
+        {
+          name: "local",
+          type: "x",
+          content: Buffer.concat([
+            paxRecord("path", "./one\0suffix"),
+            paxRecord("linkpath", "target\0suffix"),
+          ]),
+        },
+        { name: "./header-link", type: "2", linkname: "header-target" },
+        {
+          name: "local",
+          type: "x",
+          content: paxRecord("path", "./one\0other"),
+        },
+        { name: "./header-file", content: "payload" },
+      ],
+    }),
+  );
+  const owners = { user: "alice\0suffix", group: "staff\0suffix" };
+  expect(report).toMatchObject({
+    control: { package: "actual" },
+    data_entries: [
+      {
+        path: "one\0suffix",
+        type: "symlink",
+        link_target: "target\0suffix",
+        ...owners,
+      },
+      { path: "one\0other", type: "file", size: 7, ...owners },
+    ],
+  });
 });
 
 it("applies a global PAX record to every later entry", async () => {

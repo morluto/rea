@@ -1,3 +1,5 @@
+import { createDeferred } from "../../tests/fixtures/deferred.js";
+import { listenOnLoopback } from "../../tests/support/listenOnLoopback.js";
 import { expect, it } from "vitest";
 import { createServer, type ServerResponse } from "node:http";
 
@@ -80,15 +82,12 @@ it.each(["complete", "cancelled"] as const)(
   async (outcome) => {
     let requests = 0;
     let held: ServerResponse | undefined;
-    let observed!: () => void;
-    const seen = new Promise<void>((resolve) => {
-      observed = resolve;
-    });
+    const seen = createDeferred<void>();
     const server = createServer((request, response) => {
       requests += 1;
       if (request.url === "/json/list" && held === undefined) {
         held = response;
-        observed();
+        seen.resolve();
       } else if (request.url === "/json/list") response.end("[]");
       else
         response.end(
@@ -103,12 +102,7 @@ it.each(["complete", "cancelled"] as const)(
           }),
         );
     });
-    await new Promise<void>((resolve) =>
-      server.listen(0, "127.0.0.1", resolve),
-    );
-    const address = server.address();
-    if (address === null || typeof address === "string")
-      throw new Error("Missing fixture endpoint");
+    const address = await listenOnLoopback(server);
     const endpoint = `http://127.0.0.1:${address.port}`;
     const provider = new CdpBrowserProvider();
     const selected = listBrowserTargetsInputSchema.parse({
@@ -136,7 +130,7 @@ it.each(["complete", "cancelled"] as const)(
     });
     let closing: Promise<void> | undefined;
     try {
-      await seen;
+      await seen.promise;
       let closed = false;
       closing = provider.close().then(() => {
         closed = true;

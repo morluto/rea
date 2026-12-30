@@ -159,7 +159,8 @@ mcpTest.for([
   async (kind, { mcp, onTestFinished }) => {
     const root = await createTestTempDirectory("rea-extraction-cancel-");
     const archive = join(root, "entries.zip");
-    const count = 520;
+    const scansAfterAdmission = kind === "summary" || kind === "filtered";
+    const count = scansAfterAdmission ? 520 : 136;
     const paths = Array.from(
       { length: count },
       (_, index) => `res/raw/item${String(index).padStart(4, "0")}.txt`,
@@ -213,13 +214,12 @@ mcpTest.for([
     };
     const recordIds = () =>
       session.recordsForAnalysis().map(({ evidence_id }) => evidence_id);
-    const phases =
-      kind === "summary" || kind === "filtered"
-        ? ([
-            "source admission",
-            kind === "summary" ? "summarizing" : "filtering",
-          ] as const)
-        : (["source admission"] as const);
+    const phases = scansAfterAdmission
+      ? ([
+          "source admission",
+          kind === "summary" ? "summarizing" : "filtering",
+        ] as const)
+      : (["source admission"] as const);
     for (const phase of phases) {
       if (phase !== "source admission")
         await callOk(client, request.name, { source, view: artifactPage });

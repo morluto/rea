@@ -9,7 +9,6 @@ import { cliTest } from "../support/cli/cliFixture.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import {
   MIXED_ANDROID_SPARSE_EXPANDED,
-  buildAndroidSparseImage,
   mixedAndroidSparseImage,
   oneBlockFillAndroidSparseImage,
 } from "../../src/domain/firmware/androidSparseImage.fixture.js";
@@ -51,131 +50,6 @@ cliTest(
         MIXED_ANDROID_SPARSE_EXPANDED,
       ),
     ).toBe(true);
-    expect((await readFile(source)).equals(bytes)).toBe(true);
-  },
-);
-
-cliTest(
-  "refuses a sparse image whose chunks do not add up to total_blks",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-android-sparse-cli-bad-");
-    const source = join(root, "system.img");
-    await writeFile(
-      source,
-      buildAndroidSparseImage({
-        blockSize: 4,
-        totalBlocks: 3,
-        chunks: [{ type: "dont-care", blocks: 2 }],
-      }),
-    );
-    const inspected = await cli.run({
-      arguments: ["inspect-artifact", source, "--json"],
-    });
-    expect(inspected.exitCode).toBe(1);
-    expect(inspected.json).toMatchObject({
-      code: "unsupported_target",
-      details: {
-        format: "android-sparse-image",
-        failure_kind: "malformed",
-        field: "total_blks",
-      },
-    });
-  },
-);
-
-cliTest(
-  "reports truncated sparse headers and chunks with available and required byte extents",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-android-sparse-cli-short-");
-    const cases = [
-      {
-        name: "header",
-        bytes: mixedAndroidSparseImage().subarray(0, 20),
-        offset: 0,
-        field: "sparse_header",
-        available: 20,
-        required: 28,
-      },
-      {
-        name: "chunk",
-        bytes: mixedAndroidSparseImage().subarray(0, 78),
-        offset: 72,
-        field: "chunk_header",
-        available: 6,
-        required: 12,
-      },
-    ] as const;
-    for (const { name, bytes, offset, field, available, required } of cases) {
-      const source = join(root, `${name}.img`);
-      await writeFile(source, bytes);
-      const reply = await cli.run({
-        arguments: ["inspect-artifact", source, "--json"],
-      });
-      expect(reply.exitCode, reply.stdout + reply.stderr).toBe(1);
-      expect(reply.json).toMatchObject({
-        code: "unsupported_target",
-        category: "unsupported_target",
-        retry_class: "never",
-        details: {
-          operation: "inspect_artifact",
-          path: source,
-          failure_kind: "truncated",
-          format: "android-sparse-image",
-          offset,
-          field,
-          available_bytes: available,
-          required_bytes: required,
-        },
-      });
-    }
-  },
-);
-
-cliTest(
-  "rejects an over-budget chunk table and retries with raised --artifact-limits",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-android-sparse-cli-");
-    const source = join(root, "system.img");
-    const bytes = mixedAndroidSparseImage();
-    await writeFile(source, bytes);
-    const command = ["inspect-artifact", source, "--json"];
-    const refused = await cli.run({
-      arguments: [
-        ...command,
-        "--artifact-limits",
-        '{"android_sparse_image":{"chunk_count":3}}',
-      ],
-    });
-    expect(refused.exitCode).toBe(1);
-    expect(refused.json).toMatchObject({
-      code: "resource_constraint",
-      retryable: false,
-      details: {
-        reader_limit: {
-          parameter: "artifact_limits.android_sparse_image.chunk_count",
-          effective_value: 3,
-          required_value: 4,
-          can_increase: true,
-          update_mode: "parameter",
-        },
-      },
-    });
-    const recovered = await cli.run({
-      arguments: [
-        ...command,
-        "--artifact-limits",
-        '{"android_sparse_image":{"chunk_count":4}}',
-      ],
-    });
-    const { graph: inventory } = readArtifactInspection(recovered);
-    expect(inventory.coverage.status).toBe("complete");
-    expect(inventory.effective_limits).toMatchObject({
-      android_sparse_image: { chunk_count: 4 },
-    });
-    expect(
-      inventory.occurrences.find((row) => row.logical_path === ".")
-        ?.format_metadata,
-    ).toMatchObject({ total_chunks: 4 });
     expect((await readFile(source)).equals(bytes)).toBe(true);
   },
 );

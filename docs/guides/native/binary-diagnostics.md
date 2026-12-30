@@ -707,7 +707,9 @@ A PE export directory `Size` below its 40-byte table is read at its RVA and
 reported in `header_anomalies`; `Size` still bounds forwarder strings. See
 [PE header admission](#pe-header-admission).
 PE export tables and strings use file-backed headers and declared section
-content. A name's terminating NUL must also fit within those mapped bytes.
+content. A nonempty address, name pointer or name ordinal table with a zero
+RVA makes the directory malformed. Empty tables can have zero RVAs.
+A name's terminating NUL must also fit within those mapped bytes.
 PE export names are bounded null-terminated byte strings and may continue
 across adjacent file-backed section mappings when the virtual bytes are
 unambiguous. Gaps, zero-fill and conflicting mappings remain unreadable names.

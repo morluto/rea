@@ -1,3 +1,4 @@
+import { listenOnLoopback } from "../support/listenOnLoopback.js";
 import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
 import { createServer } from "node:http";
@@ -259,11 +260,7 @@ it.each(cancellationCases)(
       sockets.add(socket);
       socket.once("close", () => sockets.delete(socket));
     });
-    server.listen(0, "127.0.0.1");
-    await once(server, "listening");
-    const address = server.address();
-    if (address === null || typeof address === "string")
-      throw new Error("Expected a TCP loopback listener");
+    const address = await listenOnLoopback(server);
     const endpoint = `http://127.0.0.1:${String(address.port)}`;
     const contacted = once(server, "request");
 

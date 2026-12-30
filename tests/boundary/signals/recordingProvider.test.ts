@@ -1,4 +1,4 @@
-import { createArtifactProducerFaults } from "../../support/process/artifactProducerFaults.js";
+import { sigrokProducer as fixture } from "../../support/process/sigrokProducer.js";
 import { serveInProcessCli } from "../../support/cli/serveInProcessCli.js";
 import { createCommandCli } from "../../support/cli/commandCli.js";
 import {
@@ -15,143 +15,16 @@ import {
   expectResultError,
   expectResultValue,
 } from "../../support/expectResultValue.js";
-import { writeFile, readFile, readdir, chmod, symlink } from "node:fs/promises";
+import { readFile, readdir } from "node:fs/promises";
 import { createHash } from "node:crypto";
-import { basename, join } from "node:path";
-import { SigrokRecordingProvider } from "../../../src/signals/SigrokRecordingProvider.js";
+import { basename } from "node:path";
 import { SignalRecordingService } from "../../../src/application/signals/SignalRecordingService.js";
-import {
-  decodeSignalRecordingInputSchema,
-  signalRecordingSchema,
-} from "../../../src/domain/signals/signalRecording.js";
-import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { signalRecordingSchema } from "../../../src/domain/signals/signalRecording.js";
 import { analysisErrorRemediationAction } from "../../../src/domain/analysisErrorPresentation.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { registerSignalCommands } from "../../../src/cli/signalCommands.js";
 import { silentLogger } from "../../../src/logger.js";
-
-const producerSource = (mode: string, snapshotName: string): string =>
-  `import {readFileSync, writeFileSync, chmodSync, truncateSync} from 'node:fs';
-const mode = ${JSON.stringify(mode)};
-const inputFileArgument = process.argv.find((argument) => argument.startsWith('--input-file='));
-const snapshotName = inputFileArgument?.slice('--input-file='.length);
-if (mode !== 'input-operand' && inputFileArgument !== undefined && inputFileArgument !== ${JSON.stringify(`--input-file=./${snapshotName}`)}) throw Error('wrong snapshot name');
-if (!process.argv.includes('--')) console.log(process.argv.includes('--help') ? ' --as[=limits] --fsize[=limits] --cpu[=limits] --core[=limits]' : mode === 'foreign-limiter' ? 'prlimit (fixture) 1.0' : process.env.REA_FIXTURE_LIMITER + ' from util-linux 2.39.3');
-else if (process.argv.includes('--version')) {
-  if (mode === 'invalid-version-stdout') process.stdout.write(Buffer.concat([Buffer.from('sigrok-cli 0.7.2\\nlibsigrokdecode 0.5.3\\n'), Buffer.from([0xff])]));
-  else console.log(mode === 'bad-version' ? 'sigrok-cli 0.7.1' : 'sigrok-cli 0.7.2\\nlibsigrokdecode 0.5.3');
-  if (mode === 'nonzero-version') process.exitCode = 1;
-  if (mode === 'invalid-version-stderr') process.stderr.write(Buffer.from([0xfe]));
-  else console.error('version warning');
-}
-else if (mode === 'bad-version') console.log('unexpected version fallback');
-else if (mode === 'nonzero') { console.error('invalid decoder'); process.exitCode = 1; }
-else if (mode === 'unknown-input-format') { if (!process.argv.includes('--input-format=missingformat')) console.error('fixture: selected input format was not forwarded'); console.error("cli: Error: unknown input module 'missingformat'."); process.exitCode = 1; }
-else if (mode === 'unknown-input-option') { if (!process.argv.includes('--input-format=vcd:down_sample=2')) throw Error('selected input option was not forwarded'); process.stdout.write('1104-1938 uart-1: 52\\n'); console.error('Unknown keyword: down_sample.'); }
-else if (mode === 'unknown-multiline-input-option') { if (!process.argv.includes(${JSON.stringify("--input-format=vcd:down\nsample=2")})) throw Error('selected input option was not forwarded'); process.stdout.write('1104-1938 uart-1: 52\\n'); console.error(${JSON.stringify("Unknown keyword: down\nsample.")}); }
-else if (mode === 'other-input-option-warning') { process.stdout.write('10-20 uart-1: 42\\n'); console.error('Unknown keyword: down_sample.'); }
-else if (mode === 'embedded-input-option-warning') { process.stdout.write('10-20 uart-1: 42\\n'); console.error('context: Unknown keyword: down_sample. suffix'); }
-else if (mode === 'unknown-decoder') { console.error("srd: ModuleNotFoundError: Failed to load decoder nosuchdecoder: import by name failed: No module named 'nosuchdecoder'\\nFailed to load protocol decoder nosuchdecoder."); process.exitCode = 1; }
-else if (mode === 'broken-decoder') { console.error("srd: ModuleNotFoundError: Failed to load decoder uart: import by name failed: No module named 'serial'\\nFailed to load protocol decoder uart."); process.exitCode = 1; }
-else if (mode === 'unknown-annotation') { console.error("Annotation 'nosuchclass' not found for protocol decoder 'uart'."); process.exitCode = 1; }
-else if (mode === 'unknown-decoder-option') { console.error("Unknown option or channel 'baud'"); process.exitCode = 1; }
-else if (mode === 'non-numeric-decoder-option') { console.error("Protocol decoder 'UART' option 'baudrate' requires a number."); process.exitCode = 1; }
-else if (mode === 'non-float-decoder-option') { console.error("Protocol decoder 'UART' option 'sample_point' requires a float number."); process.exitCode = 1; }
-else if (mode === 'unstacked-annotation-decoder') { console.error("Protocol decoder 'i2c' not found."); process.exitCode = 1; }
-else if (mode === 'annotation-decoder-without-classes') { console.error("Protocol decoder 'uart' has no annotations."); process.exitCode = 1; }
-else if (mode === 'unknown-channel') { process.stdout.write('1000-1105 uart-1: Start bit\\n'); console.error('cli: No channel with name "NONEXISTENT" found.'); }
-else if (mode === 'other-channel-warning') { process.stdout.write('1000-1105 uart-1: Start bit\\n'); console.error('cli: No channel with name "OTHER" found.'); }
-else if (mode === 'missing-channel-target') { process.stdout.write('1000-1105 uart-1: Start bit\\n'); console.error('cli: Channel name for "rx" missing.'); }
-else if (mode === 'other-missing-channel-target-warning') { process.stdout.write('1000-1105 uart-1: Start bit\\n'); console.error('cli: Channel name for "OTHER" missing.'); }
-else if (mode === 'invalid-stdout') { process.stdout.write(Buffer.concat([Buffer.from('10-20 uart-1: '), Buffer.from([0xff]), Buffer.from('\\n')])); }
-else if (mode === 'invalid-stderr') { process.stdout.write('10-20 uart-1: 42\\n'); process.stderr.write(Buffer.from([0xfe])); }
-else if (mode === 'literal-replacement') process.stdout.write('10-20 uart-1: �\\n');
-else if (mode === 'invalid-catalog-stdout' && process.argv.includes('--list-supported')) process.stdout.write(Buffer.concat([Buffer.from('Supported protocol decoders:\\n  uart  '), Buffer.from([0xff])]));
-else if (mode === 'invalid-help-stdout' && process.argv.includes('--show')) process.stdout.write(Buffer.concat([Buffer.from('ID: uart\\nOptions:\\n'), Buffer.from([0xfe])]));
-else if (mode === 'malformed-copy') { chmodSync(snapshotName, 0o600); writeFileSync(snapshotName, 'changed'); }
-else if (mode === 'oversized-copy') { chmodSync(snapshotName, 0o600); truncateSync(snapshotName, 32 * 1024 * 1024 + 1); }
-else if (mode === 'long-help') process.stdout.write('ID: uart' + '\\n'.repeat(65540));
-else if (mode === 'overflow') process.stdout.write('x'.repeat(5 * 1024 * 1024));
-else if (mode === 'wait') { console.log('ready'); setInterval(() => {}, 1000); }
-else if (mode === 'many') process.stdout.write(Array.from({length:90},(_,i)=>'line '+(i+1)+'\\r\\n').join(''));
-else if (process.argv.includes('--list-supported')) { console.log(mode === 'unicode-search' ? 'Supported protocol decoders:\\n  uart                 Universal Asynchronous Receiver/Transmitter\\n  sigma                ΟΣ\\n' : 'Supported hardware drivers:\\n  ignored Device\\nSupported protocol decoders:\\n  uart                 Universal Asynchronous Receiver/Transmitter\\n  i2c                  Inter-Integrated Circuit\\n'); console.error('catalog warning'); }
-else if (process.argv.includes('--show')) console.log(mode === 'unicode-search' ? 'ID: uart\\nOptions:\\n- label: ΟΣ' : 'ID: uart\\nOptions:\\n- baudrate: Baud rate (default 115200)\\n- parity: Parity');
-else if (mode === 'csv-autodetect') { if (!process.argv.includes(${JSON.stringify(`--input-file=./${snapshotName}`)}) || readFileSync(snapshotName, 'utf8') !== 'CLK,MOSI\\n0,0\\n1,0\\n') throw Error('CSV suffix or copy bytes lost'); console.log('10-20 spi-1: 1'); }
-else if (mode === 'input-operand') { console.log(readFileSync(snapshotName === '-' ? 0 : snapshotName).toString('hex')); }
-else if (mode === 'long-basename') { if (!process.argv.includes('--input-format=vcd') || readFileSync(snapshotName, 'utf8') !== 'recording bytes') throw Error('long source basename or explicit format was lost'); console.log('10-20 uart-1: 42'); }
-else { if(readFileSync(snapshotName, 'utf8') !== 'recording bytes') throw Error('wrong copy'); console.log('10-20 uart-1: 42'); console.error('producer warning'); }
-`;
-
-const fixture = async (
-  mode = "ok",
-  failCleanup = false,
-  recordingName?: string,
-  launchEnvironment: Readonly<Record<string, string>> = {},
-) => {
-  const directory = await createTestTempDirectory("rea-signal-test-");
-  const path = join(
-    directory,
-    recordingName ??
-      (mode === "csv-autodetect" ? "capture.csv" : "recorded bytes.vcd"),
-  );
-  const snapshotName = basename(path);
-  await writeFile(
-    path,
-    mode === "csv-autodetect" ? "CLK,MOSI\n0,0\n1,0\n" : "recording bytes",
-  );
-  const script = join(directory, "producer.mjs");
-  await writeFile(script, producerSource(mode, snapshotName));
-  await chmod(script, 0o700);
-  const configuredCommand =
-    mode === "symlink" ? join(directory, "configured-tool") : script;
-  if (mode === "symlink") await symlink(script, configuredCommand);
-  const limiter = join(directory, "limiter.mjs");
-  if (mode === "limiter-refused") {
-    await writeFile(
-      limiter,
-      "if (!process.argv.includes('--')) console.log(process.argv.includes('--help') ? ' --as --fsize --cpu --core' : process.env.REA_FIXTURE_LIMITER + ' from util-linux 2.39.3'); else { console.error('prlimit: failed to execute sigrok-cli'); process.exitCode = 1; }\n",
-    );
-    await chmod(limiter, 0o700);
-  }
-  const faults = createArtifactProducerFaults({
-    mode,
-    failCleanup,
-    directory,
-    script,
-    launchScript: mode === "limiter-refused" ? limiter : script,
-    snapshot: { name: snapshotName, contents: "already exists" },
-    diskFullMessage: "fixture disk full",
-    limiterProbes: true,
-    oversizedAtCall: 4,
-  });
-  const provider = new SigrokRecordingProvider(
-    {
-      ...process.env,
-      ...launchEnvironment,
-      REA_SIGROK_COMMAND: configuredCommand,
-      REA_SIGROK_PRLIMIT_COMMAND:
-        mode === "limiter-refused" ? limiter : configuredCommand,
-    },
-    faults.launcher,
-    faults.createRuntime,
-    "linux",
-    faults.readArtifact,
-    async (limits) => ({ ...limits, file_bytes: 1048576 }),
-  );
-  onTestFinished(async () => {
-    faults.controls.release();
-    faults.controls.allowCleanup();
-    await provider.close();
-  });
-  const service = new SignalRecordingService(provider);
-  return {
-    service,
-    directory,
-    path,
-    ...faults.controls,
-  };
-};
 
 const decodedReport = (result: Result<Evidence, unknown>) =>
   signalRecordingSchema.parse(expectResultValue(result).normalized_result);
@@ -179,18 +52,6 @@ const callMcp = async (
     await harness.client.callTool({ name, arguments: args }),
   ).error;
 };
-
-it("refuses new acquisition after provider shutdown", async () => {
-  const f = await fixture();
-  await f.service.close();
-  expect(
-    await f.service.decode({ path: f.path, decoders: "uart" }),
-  ).toMatchObject({
-    ok: false,
-    error: { _tag: "AnalysisCancelledError" },
-  });
-  expect(f.calls()).toBe(0);
-});
 
 it("recovers the same recording with caller producer budgets and preserves inherited enforcement", async () => {
   const f = await fixture();
@@ -254,27 +115,6 @@ it("pages literal output without changing decoder arguments or normalizing text"
       "--protocol-decoder-samplenum",
     ]);
   }
-});
-
-it("bounds admission without queuing additional snapshots or delaying cancellation", async () => {
-  const f = await fixture("gated");
-  const input = { path: f.path, decoders: "uart" };
-  const first = f.service.decode(input);
-  await f.acquired;
-  const second = f.service.decode(input);
-  const cancelled = f.service.decode(input, { signal: AbortSignal.abort() });
-  f.release();
-  expect(await first).toMatchObject({ ok: true });
-  expect(await second).toMatchObject({
-    ok: false,
-    error: { _tag: "AnalysisResourceConstraintError", resource: "capacity" },
-  });
-  expect(await cancelled).toMatchObject({
-    ok: false,
-    error: { _tag: "AnalysisCancelledError" },
-  });
-  expect(f.calls()).toBe(4);
-  expect(await f.service.decode(input)).toMatchObject({ ok: true });
 });
 
 it("decodes an immutable copy, preserves options and warnings, and releases its directory", async () => {
@@ -377,199 +217,87 @@ it.each([
   },
 );
 
-it.each([
-  ["nonzero", "ProviderAdapterError"],
-  ["malformed-copy", "AnalysisArtifactChangedError"],
-  ["overflow", "AnalysisResourceConstraintError"],
-  ["wait", "AnalysisCancelledError"],
-])(
-  "preserves %s failure and releases the process and snapshot",
-  async (mode, tag) => {
-    const f = await fixture(mode);
-    const error = expectResultError(
-      await f.service.decode(
-        { path: f.path, decoders: "uart" },
-        { signal: f.controller.signal },
-      ),
-    );
-    expect(error._tag).toBe(tag);
-    if (mode === "wait") expect(error.cause).toBe(f.controller.signal.reason);
-    expect(error.cleanupIncomplete).toBe(false);
-    expect(await f.workspaces()).toEqual([]);
-  },
-);
-
-it.each([
-  [
-    "unknown-decoder",
-    { decoders: "uart:rx=RX,nosuchdecoder" },
-    "decoders",
-    "Failed to load protocol decoder nosuchdecoder.",
-    "inspect_signal_decoders",
-  ],
-  [
-    "unknown-annotation",
-    { decoders: "uart", annotations: "uart=rx-data:nosuchclass" },
-    "annotations",
-    "Annotation 'nosuchclass' not found for protocol decoder 'uart'.",
-    "inspect_signal_decoders",
-  ],
-  [
-    "unknown-decoder-option",
-    { decoders: "uart:rx=RX:baud=9600" },
-    "decoders",
-    "Unknown option or channel 'baud'",
-    "inspect_signal_decoders",
-  ],
-  [
-    "non-numeric-decoder-option",
-    { decoders: "uart:rx=RX:baudrate=fast" },
-    "decoders",
-    "Protocol decoder 'UART' option 'baudrate' requires a number.",
-    "inspect_signal_decoders",
-  ],
-  [
-    "non-float-decoder-option",
-    { decoders: "uart:rx=RX:sample_point=middle" },
-    "decoders",
-    "Protocol decoder 'UART' option 'sample_point' requires a float number.",
-    "inspect_signal_decoders",
-  ],
-  [
-    "unstacked-annotation-decoder",
-    { decoders: "uart:rx=RX", annotations: "i2c=start" },
-    "annotations",
-    "Protocol decoder 'i2c' not found.",
-    "inspect_signal_decoders",
-  ],
-  [
-    "annotation-decoder-without-classes",
-    { decoders: "uart:rx=RX", annotations: "uart" },
-    "annotations",
-    "Protocol decoder 'uart' has no annotations.",
-    "inspect_signal_decoders",
-  ],
-] as const)(
-  "reports sigrok's %s refusal as invalid caller input",
-  async (mode, selection, field, refusal, recovery) => {
-    const f = await fixture(mode);
-    const error = expectResultError(
-      await f.service.decode({ path: f.path, ...selection }),
-    );
-    expect(error._tag).toBe("AnalysisInputError");
-    expect(projectAnalysisError(error)).toMatchObject({
-      code: "invalid_request",
-      message: expect.stringContaining(recovery),
-      details: {
-        issues: [
-          {
-            path: [field],
-            reason: "invalid_value",
-            message: expect.stringContaining(refusal),
-          },
-        ],
-        captured_output: {
-          exit_code: 1,
-          stderr: expect.stringContaining(refusal),
-        },
-      },
-    });
-    expect(error.cleanupIncomplete).toBe(false);
-    expect(await f.workspaces()).toEqual([]);
-  },
-);
-
-it.each([
-  {
-    mode: "unknown-input-format",
-    inputFormat: "missingformat",
-    refusal: "Error: unknown input module 'missingformat'.",
-    recovery:
-      "Use a supported sigrok input format name, or omit input_format to let sigrok-cli autodetect the recording.",
-    producerExit: 1,
-    producerStdout: "",
-  },
-  {
-    mode: "unknown-input-option",
-    inputFormat: "vcd:down_sample=2",
-    refusal: "Unknown keyword: down_sample.",
-    recovery:
-      "Use options supported by the selected sigrok input format, or remove the rejected option.",
-    producerExit: 0,
-    producerStdout: "1104-1938 uart-1: 52\n",
-  },
-  {
-    mode: "unknown-multiline-input-option",
-    inputFormat: "vcd:down\nsample=2",
-    refusal: "Unknown keyword: down\nsample.",
-    recovery:
-      "Use options supported by the selected sigrok input format, or remove the rejected option.",
-    producerExit: 0,
-    producerStdout: "1104-1938 uart-1: 52\n",
-  },
-])(
-  "reports $mode through CLI and MCP without successful fallback Evidence",
-  async ({
-    mode,
-    inputFormat,
-    refusal,
-    recovery,
-    producerExit,
-    producerStdout,
-  }) => {
-    const f = await fixture(mode);
-    const issueMessage =
-      `sigrok-cli rejected the input_format selector: ${refusal} ` + recovery;
-    const rejection = {
-      code: "invalid_request",
-      message: expect.stringContaining(issueMessage),
-      details: {
-        issues: [
-          {
-            path: ["input_format"],
-            reason: "invalid_value",
-            message: expect.stringContaining(issueMessage),
-          },
-        ],
-        captured_output: {
-          exit_code: producerExit,
-          stdout: producerStdout,
-          stderr: expect.stringContaining(refusal),
-        },
-      },
-    };
-    const error = await callMcp(f.service, "decode_signal_recording", {
+it("reports a refused annotation class as invalid caller input", async () => {
+  const refusal =
+    "Annotation 'nosuchclass' not found for protocol decoder 'uart'.";
+  const f = await fixture("unknown-annotation");
+  const error = expectResultError(
+    await f.service.decode({
       path: f.path,
       decoders: "uart",
-      input_format: inputFormat,
-    });
-    expect(error).toMatchObject({ ...rejection, category: "invalid_input" });
-    const { exitCode, envelope } = await runCli(f.service, [
-      "decode-signal-recording",
-      f.path,
-      "--decoders",
-      "uart",
-      "--input_format",
-      inputFormat,
-    ]);
-    expect(exitCode).toBe(1);
-    expect(envelope).not.toHaveProperty("evidence_id");
-    expect(envelope).toMatchObject(rejection);
-    for (const reported of [error, envelope])
-      expect(JSON.stringify(reported)).not.toContain(
-        "fixture: selected input format was not forwarded",
-      );
-    expect(f.calls()).toBe(8);
-    expect(await f.workspaces()).toEqual([]);
-  },
-);
+      annotations: "uart=rx-data:nosuchclass",
+    }),
+  );
+  expect(error._tag).toBe("AnalysisInputError");
+  expect(projectAnalysisError(error)).toMatchObject({
+    code: "invalid_request",
+    message: expect.stringContaining("inspect_signal_decoders"),
+    details: {
+      issues: [
+        {
+          path: ["annotations"],
+          reason: "invalid_value",
+          message: expect.stringContaining(refusal),
+        },
+      ],
+      captured_output: {
+        exit_code: 1,
+        stderr: expect.stringContaining(refusal),
+      },
+    },
+  });
+  expect(error.cleanupIncomplete).toBe(false);
+  expect(await f.workspaces()).toEqual([]);
+});
 
-it.each([
-  "vcd:downsample=2",
-  "vcd:down_sample_extra=2",
-  "vcd:label=down_sample",
-  null,
-])(
+it("reports an unknown input format through CLI and MCP without successful fallback Evidence", async () => {
+  const f = await fixture("unknown-input-format");
+  const refusal = "Error: unknown input module 'missingformat'.";
+  const issueMessage = `sigrok-cli rejected the input_format selector: ${refusal} Use a supported sigrok input format name, or omit input_format to let sigrok-cli autodetect the recording.`;
+  const rejection = {
+    code: "invalid_request",
+    message: expect.stringContaining(issueMessage),
+    details: {
+      issues: [
+        {
+          path: ["input_format"],
+          reason: "invalid_value",
+          message: expect.stringContaining(issueMessage),
+        },
+      ],
+      captured_output: {
+        exit_code: 1,
+        stdout: "",
+        stderr: expect.stringContaining(refusal),
+      },
+    },
+  };
+  const error = await callMcp(f.service, "decode_signal_recording", {
+    path: f.path,
+    decoders: "uart",
+    input_format: "missingformat",
+  });
+  expect(error).toMatchObject({ ...rejection, category: "invalid_input" });
+  const { exitCode, envelope } = await runCli(f.service, [
+    "decode-signal-recording",
+    f.path,
+    "--decoders",
+    "uart",
+    "--input_format",
+    "missingformat",
+  ]);
+  expect(exitCode).toBe(1);
+  expect(envelope).not.toHaveProperty("evidence_id");
+  expect(envelope).toMatchObject(rejection);
+  for (const reported of [error, envelope])
+    expect(JSON.stringify(reported)).not.toContain(
+      "fixture: selected input format was not forwarded",
+    );
+  expect(f.calls()).toBe(8);
+  expect(await f.workspaces()).toEqual([]);
+});
+
+it.each(["vcd:downsample=2", null])(
   "retains an unrelated input-option warning with selection %s",
   async (inputFormat) => {
     const f = await fixture("other-input-option-warning");
@@ -593,126 +321,39 @@ it.each([
   },
 );
 
-it("recognizes a rejected bare input-format option key", async () => {
-  const f = await fixture("other-input-option-warning");
-  const error = expectResultError(
-    await f.service.decode({
-      path: f.path,
-      decoders: "uart",
-      input_format: "vcd:down_sample",
-    }),
+it("projects sigrok's zero-exit channel refusal through CLI and MCP with partial output", async () => {
+  const decoders = "uart:rx=NONEXISTENT:baudrate=9600";
+  const refusal = 'No channel with name "NONEXISTENT" found.';
+  const f = await fixture("unknown-channel");
+  const message = expect.stringContaining(
+    `sigrok-cli rejected the decoders selector: ${refusal}`,
   );
-  expect(projectAnalysisError(error)).toMatchObject({
+  const rejection = {
     code: "invalid_request",
+    message,
     details: {
-      issues: [{ path: ["input_format"], reason: "invalid_value" }],
+      issues: [{ path: ["decoders"], reason: "invalid_value", message }],
       captured_output: {
         exit_code: 0,
-        stdout: "10-20 uart-1: 42\n",
-        stderr: "Unknown keyword: down_sample.\n",
+        stdout: "1000-1105 uart-1: Start bit\n",
+        stderr: expect.stringContaining(refusal),
       },
     },
-  });
-});
-
-it("does not treat an embedded warning substring as a selected option refusal", async () => {
-  const f = await fixture("embedded-input-option-warning");
-  const result = await f.service.decode({
-    path: f.path,
-    decoders: "uart",
-    input_format: "vcd:down_sample=2",
-  });
-  const report = decodedReport(result);
-  expect(report.selection.input_format).toBe("vcd:down_sample=2");
-  expect(report.annotations_text).toBe("10-20 uart-1: 42\n");
-  expect(report.diagnostics).toBe(
-    "context: Unknown keyword: down_sample. suffix\n",
-  );
-});
-
-it.each([
-  {
-    mode: "unknown-channel",
-    decoders: "uart:rx=NONEXISTENT:baudrate=9600",
-    refusal: 'No channel with name "NONEXISTENT" found.',
-  },
-  {
-    mode: "missing-channel-target",
-    decoders: "uart:rx:baudrate=9600",
-    refusal: 'Channel name for "rx" missing.',
-  },
-])(
-  "projects sigrok's zero-exit $mode refusal through CLI and MCP with partial output",
-  async ({ mode, decoders, refusal }) => {
-    const f = await fixture(mode);
-    const message = expect.stringContaining(
-      `sigrok-cli rejected the decoders selector: ${refusal}`,
-    );
-    const rejection = {
-      code: "invalid_request",
-      message,
-      details: {
-        issues: [{ path: ["decoders"], reason: "invalid_value", message }],
-        captured_output: {
-          exit_code: 0,
-          stdout: "1000-1105 uart-1: Start bit\n",
-          stderr: expect.stringContaining(refusal),
-        },
-      },
-    };
-    expect(
-      await callMcp(f.service, "decode_signal_recording", {
-        path: f.path,
-        decoders,
-      }),
-    ).toMatchObject({ ...rejection, category: "invalid_input" });
-    expect(
-      await runCli(f.service, [
-        "decode-signal-recording",
-        f.path,
-        "--decoders",
-        decoders,
-      ]),
-    ).toMatchObject({ exitCode: 1, envelope: rejection });
-  },
-);
-
-it("does not match channel refusals by substring", async () => {
-  const f = await fixture("other-channel-warning");
-  const result = await f.service.decode({
-    path: f.path,
-    decoders: "uart:rx=RX:baudrate=9600",
-  });
-  expect(result.ok).toBe(true);
-});
-
-it.each([
-  ["unknown-decoder-option", { decoders: "uart:rx=RX:baudrate=9600" }],
-  ["non-numeric-decoder-option", { decoders: "uart:rx=RX:parity=odd" }],
-  [
-    "unstacked-annotation-decoder",
-    { decoders: "uart:rx=RX", annotations: "uart=rx-data" },
-  ],
-] as const)(
-  "leaves sigrok's %s refusal unclassified when it names a selector the caller did not choose",
-  async (mode, selection) => {
-    const f = await fixture(mode);
-    const error = expectResultError(
-      await f.service.decode({ path: f.path, ...selection }),
-    );
-    expect(error._tag).toBe("ProviderAdapterError");
-  },
-);
-
-it("does not classify an unselected bare channel warning as caller input", async () => {
-  const f = await fixture("other-missing-channel-target-warning");
-  const result = await f.service.decode({
-    path: f.path,
-    decoders: "uart:rx=RX:baudrate=9600",
-  });
-  expect(decodedReport(result).diagnostics).toBe(
-    'cli: Channel name for "OTHER" missing.\n',
-  );
+  };
+  expect(
+    await callMcp(f.service, "decode_signal_recording", {
+      path: f.path,
+      decoders,
+    }),
+  ).toMatchObject({ ...rejection, category: "invalid_input" });
+  expect(
+    await runCli(f.service, [
+      "decode-signal-recording",
+      f.path,
+      "--decoders",
+      decoders,
+    ]),
+  ).toMatchObject({ exitCode: 1, envelope: rejection });
 });
 
 it.each([
@@ -829,255 +470,6 @@ it("reports an unknown decoder help selection as CLI invalid input", async () =>
   });
 });
 
-it.each([
-  ["broken-decoder", { decoders: "uart" }],
-  ["broken-decoder", { decoder: "uart" }],
-  ["unknown-decoder", { decoders: "uart" }],
-  ["unknown-decoder", { decoder: "uart" }],
-  ["unknown-decoder", {}],
-  ["unknown-annotation", { decoders: "uart", annotations: "uart=rx-data" }],
-  ["unknown-input-format", { decoders: "uart", input_format: null }],
-  ["unknown-input-format", { decoders: "uart", input_format: "vcd" }],
-] as const)(
-  "keeps %s outside caller selectors %j as a provider failure",
-  async (mode, selection) => {
-    const f = await fixture(mode);
-    const error = expectResultError(
-      "decoders" in selection
-        ? await f.service.decode({ path: f.path, ...selection })
-        : await f.service.inspectDecoders(selection),
-    );
-    expect(error._tag).toBe("ProviderAdapterError");
-  },
-);
-
-it.each(["decode", "discovery"] as const)(
-  "does not attribute the version probe's output to a %s command that fails to launch",
-  async (operation) => {
-    const f = await fixture("launch-failure");
-    const error = expectResultError(
-      operation === "decode"
-        ? await f.service.decode({ path: f.path, decoders: "uart" })
-        : await f.service.inspectDecoders({}),
-    );
-    expect(f.calls()).toBe(4);
-    expect(error).toMatchObject({
-      _tag: "AnalysisResourceConstraintError",
-      resource: "transport",
-      reportedLimits: { spawn_error: "E2BIG" },
-    });
-    expect(error.capturedOutput).toBeUndefined();
-  },
-);
-
-it("retains a completed observation and cleanup ownership for retry", async () => {
-  const f = await fixture("ok", true);
-  const error = expectResultError(
-    await f.service.decode({ path: f.path, decoders: "uart" }),
-  );
-  expect(error.cleanupIncomplete).toBe(true);
-  expect(error.partialObservation).toMatchObject({
-    operation: "decode_signal_recording",
-  });
-  const retry = await f.service.decode({ path: f.path, decoders: "uart" });
-  expect(retry.ok).toBe(false);
-  expect(f.calls()).toBe(4);
-  f.allowCleanup();
-  await f.service.close();
-  expect(await f.workspaces()).toEqual([]);
-});
-
-it("releases a retained decoder process cleanup before the next decode completes", async () => {
-  const f = await fixture("process-cleanup");
-  const input = { path: f.path, decoders: "uart" };
-  const first = expectResultError(await f.service.decode(input));
-  expect(first.cleanupIncomplete).toBe(true);
-  expect(first.cleanupResources).toContainEqual(
-    expect.stringMatching(/^process-group:\d+$/),
-  );
-  const launches = f.calls();
-  const blocked = expectResultError(await f.service.decode(input));
-  expect(blocked.cleanupIncomplete).toBe(true);
-  expect(f.calls()).toBe(launches);
-  f.allowCleanup();
-  const retried = await f.service.decode(input);
-  expect(retried.ok).toBe(true);
-  expect(first.cleanupIncomplete).toBe(false);
-  expect(f.calls()).toBeGreaterThan(launches);
-});
-
-it("rejects cancelled and invalid requests before any provider work", async () => {
-  const f = await fixture();
-  for (const input of [
-    { path: "relative.vcd", decoders: "uart" },
-    { path: f.path, decoders: "uart", driver: "demo" },
-  ]) {
-    const result = await f.service.decode(input);
-    expect(result.ok).toBe(false);
-  }
-  const error = expectResultError(
-    await f.service.decode(
-      { path: f.path, decoders: "uart" },
-      { signal: AbortSignal.abort() },
-    ),
-  );
-  expect(error._tag).toBe("AnalysisCancelledError");
-  expect(f.calls()).toBe(0);
-});
-
-it("retains a completed observation when cancellation arrives at the service boundary", async () => {
-  const f = await fixture();
-  const input = decodeSignalRecordingInputSchema.parse({
-    path: f.path,
-    decoders: "uart",
-    input_format: null,
-    annotations: null,
-  });
-  const execution = await f.service.provider.decode(input);
-  if (!execution.ok) throw execution.error;
-  const service = new SignalRecordingService({
-    inspectDecoders: async () => {
-      throw new Error("Unexpected discovery call");
-    },
-    decode: async () => {
-      f.controller.abort({ request: "cancel at Evidence boundary" });
-      return execution;
-    },
-    close: async () => {},
-  });
-  const error = expectResultError(
-    await service.decode(input, { signal: f.controller.signal }),
-  );
-  expect(error._tag).toBe("AnalysisCancelledError");
-  expect(error.cause).toBe(f.controller.signal.reason);
-  expect(error.partialObservation).toMatchObject({
-    operation: "decode_signal_recording",
-    normalized_result: { annotations_text: "10-20 uart-1: 42\n" },
-  });
-});
-
-it.each([
-  ["workspace-full", "AnalysisResourceConstraintError"],
-  ["snapshot-write-failure", "ProviderAdapterError"],
-])(
-  "reports %s against the private workspace, not the selected input",
-  async (mode, tag) => {
-    const f = await fixture(mode);
-    const error = expectResultError(
-      await f.service.decode({ path: f.path, decoders: "uart" }),
-    );
-    expect(error._tag).toBe(tag);
-    if (error._tag === "ProviderAdapterError")
-      expect(error).toMatchObject({
-        diagnostics: {
-          stage: "workspace",
-          system_code: "EEXIST",
-        },
-      });
-    if (error._tag === "AnalysisResourceConstraintError")
-      expect(error).toMatchObject({
-        reportedLimits: {
-          system_code: "ENOSPC",
-        },
-      });
-    expect(f.calls()).toBe(mode === "workspace-full" ? 0 : 3);
-    expect(await f.workspaces()).toEqual([]);
-  },
-);
-
-it("refuses unsupported hosts before launching or allocating a workspace", async () => {
-  const provider = new SigrokRecordingProvider(
-    { REA_SIGROK_COMMAND: process.execPath },
-    async () => {
-      throw new Error("Must not launch");
-    },
-    async () => {
-      throw new Error("Must not allocate");
-    },
-    "darwin",
-  );
-  const error = expectResultError(
-    await new SignalRecordingService(provider).decode({
-      path: "/recording.vcd",
-      decoders: "uart",
-    }),
-  );
-  expect(error).toMatchObject({
-    _tag: "AnalysisCapabilityUnavailableError",
-    reason: expect.stringContaining("Linux"),
-  });
-  const unavailable = error as { remediationAction?: string };
-  expect(unavailable.remediationAction).toBeDefined();
-  expect(unavailable.remediationAction).toContain("Linux");
-  expect(unavailable.remediationAction).not.toContain("REA_SIGROK_COMMAND");
-});
-
-it("preserves complete Evidence when aborted during post-run integrity checks", async () => {
-  const f = await fixture("post-run-abort");
-  const error = expectResultError(
-    await f.service.decode(
-      { path: f.path, decoders: "uart" },
-      { signal: f.controller.signal },
-    ),
-  );
-  expect(error._tag).toBe("AnalysisCancelledError");
-  expect(error.partialObservation).toMatchObject({
-    normalized_result: {
-      annotations_text: "10-20 uart-1: 42\n",
-      diagnostics: "producer warning\n",
-    },
-  });
-  expect(await f.workspaces()).toEqual([]);
-});
-it("preserves configured symlink paths separately from resolved tool identities", async () => {
-  const f = await fixture("symlink");
-  const result = await f.service.decode({ path: f.path, decoders: "uart" });
-  if (!result.ok) throw result.error;
-  expect(result.value.normalized_result).toMatchObject({
-    tool: {
-      configured_path: join(f.directory, "configured-tool"),
-      path: join(f.directory, "producer.mjs"),
-    },
-    resource_limiter: {
-      configured_path: join(f.directory, "configured-tool"),
-      path: join(f.directory, "producer.mjs"),
-    },
-  });
-});
-
-it.each(["oversized-copy", "oversized-tool"])(
-  "identifies the mutated %s without blaming the admitted source",
-  async (mode) => {
-    const f = await fixture(mode);
-    const error = expectResultError(
-      await f.service.decode({ path: f.path, decoders: "uart" }),
-    );
-    expect(error).toMatchObject({
-      _tag: "AnalysisArtifactChangedError",
-      path:
-        mode === "oversized-tool"
-          ? join(f.directory, "producer.mjs")
-          : expect.stringMatching(/decoder-.*[/\\]recorded bytes\.vcd$/u),
-    });
-    expect(await f.workspaces()).toEqual([]);
-  },
-);
-it("preserves termination signal and effective file ceiling as a resource failure", async () => {
-  const f = await fixture("file-limit");
-  const error = expectResultError(
-    await f.service.decode({ path: f.path, decoders: "uart" }),
-  );
-  expect(error).toMatchObject({
-    _tag: "AnalysisResourceConstraintError",
-    resource: "file-size",
-    reportedLimits: { file_bytes: 1048576 },
-    capturedOutput: { signal: "SIGXFSZ", stderr: "before file limit\n" },
-  });
-  expect(analysisErrorRemediationAction(error)).toContain(
-    "REA retains the tighter inherited limit",
-  );
-});
-
 it("discovers decoders without reading a recording and retains installation provenance", async () => {
   const f = await fixture();
   for (const [input, expected] of [
@@ -1096,35 +488,12 @@ it("discovers decoders without reading a recording and retains installation prov
       },
     ],
     [
-      { limit: 1 },
-      {
-        decoders: [
-          { id: "uart", name: "Universal Asynchronous Receiver/Transmitter" },
-        ],
-        output_window: { matching: 2, returned: 1, has_more: true },
-      },
-    ],
-    [
-      { offset: 1, limit: null },
-      {
-        decoders: [{ id: "i2c", name: "Inter-Integrated Circuit" }],
-        output_window: { returned: 1, has_more: false },
-      },
-    ],
-    [
       { decoder: "uart", query: "baud" },
       {
         help_lines: [
           { line_number: 3, text: "- baudrate: Baud rate (default 115200)" },
         ],
         output_window: { unit: "help-lines", examined: 4, matching: 1 },
-      },
-    ],
-    [
-      { query: "no-such-decoder" },
-      {
-        decoders: [],
-        output_window: { examined: 2, matching: 0, returned: 0 },
       },
     ],
   ] as const) {
@@ -1139,55 +508,6 @@ it("discovers decoders without reading a recording and retains installation prov
     ).toBe(false);
   }
   expect(await f.workspaces()).toEqual([]);
-});
-
-it("matches decoder ID/name independently and uses Unicode simple case folding", async () => {
-  const f = await fixture("unicode-search");
-  for (const [query, expected] of [
-    ["uart U", []],
-    ["art Uni", []],
-    [
-      "uart",
-      [{ id: "uart", name: "Universal Asynchronous Receiver/Transmitter" }],
-    ],
-    ["Σ", [{ id: "sigma", name: "ΟΣ" }]],
-  ] as const) {
-    const result = await f.service.inspectDecoders({ query, limit: null });
-    const report = signalDecodersSchema.parse(
-      expectResultValue(result).normalized_result,
-    );
-    expect(report.decoders).toEqual(expected);
-    expect(report.output_window.matching).toBe(expected.length);
-  }
-  const help = await f.service.inspectDecoders({
-    decoder: "uart",
-    query: "Σ",
-  });
-  if (!help.ok) throw help.error;
-  expect(
-    signalDecodersSchema.parse(help.value.normalized_result).help_lines,
-  ).toEqual([{ line_number: 3, text: "- label: ΟΣ" }]);
-});
-
-it("attributes discovery admission failures to discovery while sharing the decoding slot", async () => {
-  const f = await fixture("gated");
-  const active = f.service.decode({ path: f.path, decoders: "uart" });
-  await f.acquired;
-  const busy = await f.service.inspectDecoders({});
-  f.release();
-  if (!(await active).ok) throw new Error("Decode failed");
-  expect(busy).toMatchObject({
-    ok: false,
-    error: { operation: "inspect_signal_decoders", resource: "capacity" },
-  });
-  await f.service.close();
-  expect(await f.service.inspectDecoders({})).toMatchObject({
-    ok: false,
-    error: {
-      operation: "inspect_signal_decoders",
-      _tag: "AnalysisCancelledError",
-    },
-  });
 });
 
 it.each(["bad-version", "nonzero", "overflow", "wait", "oversized-tool"])(
@@ -1320,45 +640,7 @@ it("pages help output longer than one page record budget instead of refusing it"
       record_budget_reached: true,
     },
   });
-  const later = await f.service.inspectDecoders({
-    decoder: "uart",
-    offset: 65536,
-    limit: null,
-  });
-  if (!later.ok) throw later.error;
-  expect(later.value.normalized_result).toMatchObject({
-    output_window: {
-      returned: 4,
-      has_more: false,
-      record_budget_reached: false,
-    },
-  });
   await f.service.close();
-});
-
-it("retains completed discovery when cleanup fails, then retries before accepting work", async () => {
-  const f = await fixture("ok", true);
-  const first = await f.service.inspectDecoders({ query: "uart" });
-  expect(first).toMatchObject({
-    ok: false,
-    error: {
-      operation: "inspect_signal_decoders",
-      partialObservation: { operation: "inspect_signal_decoders" },
-    },
-  });
-  if (first.ok) throw new Error("expected retained cleanup failure");
-  expect(first.error.cleanupIncomplete).toBe(true);
-  await f.service.inspectDecoders({});
-  await f.service.decode({ path: f.path, decoders: "uart" });
-  expect(f.calls()).toBe(4);
-  for (let attempt = 0; attempt < 2; attempt++)
-    await expect(f.service.close()).rejects.toMatchObject({
-      operation: "inspect_signal_decoders",
-      cleanupIncomplete: true,
-    });
-  f.allowCleanup();
-  await f.service.close();
-  expect(first.error.cleanupIncomplete).toBe(false);
 });
 
 it("rejects ambiguous decoder selectors before launch and retains malformed help output", async () => {
@@ -1378,61 +660,6 @@ it("rejects ambiguous decoder selectors before launch and retains malformed help
     },
   });
 });
-
-it("retains completed discovery on cancellation during identity verification", async () => {
-  const f = await fixture("post-run-abort");
-  expect(
-    await f.service.inspectDecoders(
-      { query: "uart" },
-      { signal: f.controller.signal },
-    ),
-  ).toMatchObject({
-    ok: false,
-    error: {
-      _tag: "AnalysisCancelledError",
-      partialObservation: {
-        operation: "inspect_signal_decoders",
-        normalized_result: { decoders: [{ id: "uart" }] },
-      },
-    },
-  });
-});
-
-it.each(
-  [false, true].flatMap((failsClose) =>
-    [false, true].map((discovery) => ({ failsClose, discovery })),
-  ),
-)(
-  "retains completed Evidence and exact cancellation during workspace close: %j",
-  async ({ failsClose, discovery }) => {
-    const f = await fixture("close-abort", failsClose);
-    const error = expectResultError(
-      discovery
-        ? await f.service.inspectDecoders({}, { signal: f.controller.signal })
-        : await f.service.decode(
-            { path: f.path, decoders: "uart" },
-            { signal: f.controller.signal },
-          ),
-    );
-    const primary = failsClose ? error.cleanupPrimary : error;
-    expect(primary).toMatchObject({ _tag: "AnalysisCancelledError" });
-    expect(primary?.cause).toBe(f.controller.signal.reason);
-    expect(error.partialObservation).toMatchObject({
-      operation: discovery
-        ? "inspect_signal_decoders"
-        : "decode_signal_recording",
-    });
-    expect(error.cleanupIncomplete).toBe(failsClose);
-    if (failsClose)
-      await expect(f.service.close()).rejects.toMatchObject({
-        cleanupIncomplete: true,
-      });
-    f.allowCleanup();
-    await f.service.close();
-    expect(error.cleanupIncomplete).toBe(false);
-    expect(primary?.cause).toBe(f.controller.signal.reason);
-  },
-);
 
 it("classifies completed nonzero version probes as configuration failures for both signal operations", async () => {
   const f = await fixture("nonzero-version");

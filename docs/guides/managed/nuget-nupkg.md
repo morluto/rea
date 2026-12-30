@@ -83,6 +83,18 @@ back to a package ID inferred from a filename.
 types. `value` is the element text. `repository` reports `type`, `url`, `commit`,
 and `branch` attributes when a repository element is present. Absent elements
 stay `null`.
+
+For a file license, REA compares `license.value` from the package root with
+the ZIP file inventory. It treats both slash styles alike, removes leading
+`./`, and accepts a leading slash on the declaration. NuGet's ZIP names may
+contain percent escapes, so REA decodes the inventoried path once for
+comparison. The report preserves the declared and inventoried paths.
+
+REA reports an empty declaration, no matching inventoried path, multiple
+matches, or a match that differs only in ASCII case. If it finds no match and
+a ZIP path cannot be decoded, it reports that uncertainty. The check only
+reads the inventory.
+
 Transport URL userinfo is excluded, with `url_credentials_redacted` marking
 that exclusion; a URL whose credential span cannot be located is `null` with
 that flag set. Other URL spelling and query values are preserved. OPC

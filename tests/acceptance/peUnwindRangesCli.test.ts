@@ -2,7 +2,8 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
 
-import { toolContract } from "../../src/contracts/toolContracts.js";
+import { contractNamed } from "../../src/cli/contractCliDescription.js";
+import { BINARY_DIAGNOSTICS_TOOL_CONTRACTS } from "../../src/contracts/native/binaryDiagnosticsToolContracts.js";
 import {
   peUnwindImage,
   unwindInfo,
@@ -16,6 +17,11 @@ import {
   parseMcpToolError,
 } from "../fixtures/mcpToolError.js";
 import { cliTest } from "../support/cli/cliFixture.js";
+
+const peUnwindRangesOutput = contractNamed(
+  BINARY_DIAGNOSTICS_TOOL_CONTRACTS,
+  "inspect_pe_unwind_ranges",
+).outputSchema;
 
 const primary = { begin: 0x1000, end: 0x1100, unwind: 0x2000 };
 const image = () =>
@@ -54,9 +60,9 @@ cliTest(
       arguments: ["inspect-pe-unwind-ranges", path, "--json"],
     });
     expect(result.exitCode, result.stderr).toBe(0);
-    const { normalized_result: report } = toolContract(
-      "inspect_pe_unwind_ranges",
-    ).outputSchema.parse(result.json);
+    const { normalized_result: report } = peUnwindRangesOutput.parse(
+      result.json,
+    );
     expect(report.exception_directory.status).toBe("present");
     expect(report.entries).toMatchObject([
       { end_rva: "0x1040", unwind_rva: "0x2000", arm64: { form: "xdata" } },
@@ -83,9 +89,7 @@ cliTest(
       ],
     });
     expect(result.exitCode, result.stderr).toBe(0);
-    const evidence = toolContract(
-      "inspect_pe_unwind_ranges",
-    ).outputSchema.parse(result.json);
+    const evidence = peUnwindRangesOutput.parse(result.json);
     expect(evidence.operation).toBe("inspect_pe_unwind_ranges");
     expect(evidence.normalized_result.coverage).toMatchObject({
       status: "complete",
@@ -108,9 +112,7 @@ cliTest(
       kind: "chained",
     });
     expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
-    const mcpEvidence = toolContract(
-      "inspect_pe_unwind_ranges",
-    ).outputSchema.parse(response.structuredContent);
+    const mcpEvidence = peUnwindRangesOutput.parse(response.structuredContent);
     expect(mcpEvidence.normalized_result).toEqual(evidence.normalized_result);
     expect((await readFile(path)).equals(bytes)).toBe(true);
 

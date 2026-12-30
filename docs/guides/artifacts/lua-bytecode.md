@@ -159,6 +159,8 @@ the end without a limitation. LuaJIT coverage does not include the contents
 of constant or debug payloads. When coverage is `unknown`, a limitation
 names the problem:
 
+- A Lua 5.3 or 5.4 main closure whose `main_upvalues` differs from the
+  main prototype's `upvalues`. Both counts and the code regions remain available.
 - Bytes after the main prototype in PUC-Rio Lua or after the `0x00` end
   marker in LuaJIT. `trailing_bytes` reports this unconsumed remainder.
 - A source name longer than 512 bytes, or one that is not valid UTF-8. The

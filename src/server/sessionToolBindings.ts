@@ -236,7 +236,7 @@ export const bindSessionDerivedTools = ({
         signal,
       );
       return sources.ok
-        ? artifactFamilyClusteringExecution(sources.value)
+        ? artifactFamilyClusteringExecution(sources.value, signal)
         : sources;
     },
   },

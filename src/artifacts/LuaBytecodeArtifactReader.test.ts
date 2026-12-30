@@ -44,6 +44,46 @@ const chunk = () =>
     },
   });
 
+it.each([
+  { version: "5.3", offset: 33, count: 0 },
+  { version: "5.4", offset: 31, count: 2 },
+] as const)(
+  "keeps both Lua $version upvalue counts when the main declarations disagree",
+  async ({ version, offset, count }) => {
+    const bytes = luaBytecodeChunk({
+      version,
+      main: {
+        instructions: 1,
+        upvalues: 1,
+        children: [{ instructions: 1, upvalues: count }],
+      },
+    });
+    bytes[offset] = count;
+    const path = await createTestTempFile(
+      "rea-lua-count-",
+      "sample.luac",
+      bytes,
+    );
+    const result = await readArtifactEntriesWithFailure(
+      new LuaBytecodeArtifactReader(path),
+    );
+    expect(result.metadata).toMatchObject({
+      main_upvalues: count,
+      prototype_count: 2,
+    });
+    expect(result.entries.map((entry) => entry.formatMetadata)).toMatchObject([
+      { prototype: 0, upvalues: 1 },
+      { prototype: 1, upvalues: count },
+    ]);
+    expect(result.coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [expect.stringContaining("main prototype")],
+      },
+    ]);
+  },
+);
+
 it("inventories a Lua chunk and extracts each prototype's code", async () => {
   const bytes = chunk();
   const directory = await createTestTempDirectory("rea-lua-bytecode-");

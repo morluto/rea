@@ -3,8 +3,10 @@ import { fstatSync } from "node:fs";
 import type { FileHandle } from "node:fs/promises";
 import * as fileSystem from "node:fs/promises";
 import { join } from "node:path";
+import { setImmediate } from "node:timers/promises";
 import { afterEach, expect, it, vi } from "vitest";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { phaseGate } from "../../support/lifecycleHarness.js";
 import { ProviderCleanupError } from "../../../src/domain/providerCleanupError.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
@@ -218,43 +220,103 @@ it.each(
   },
 );
 
-it.each([{ source: "BEAM successful close" }, null])(
-  "preserves BEAM cancellation during successful close with reason %j",
-  async (reason) => {
-    const root = await createTestTempDirectory("rea-beam-successful-close-");
-    const path = join(root, "selected.beam");
-    const bytes = erlangBeamFixture();
+it.each(providers)(
+  "$name cancels a request during a retained descriptor close retry",
+  async ({ operation, bytes, create }) => {
+    const root = await createTestTempDirectory("rea-retained-artifact-wait-");
+    const path = join(root, "selected-artifact");
     await fileSystem.writeFile(path, bytes);
-    const controller = new AbortController();
+    const input =
+      operation === "inspect_erlang_beam" ? beamInput(path, bytes) : { path };
     const handles: FileHandle[] = [];
+    const retry = phaseGate();
     injected.opened = (openedPath, handle) => {
       if (String(openedPath) !== path) return;
       handles.push(handle);
+      if (handles.length !== 1) return;
       const close = handle.close.bind(handle);
-      vi.spyOn(handle, "close").mockImplementation(async () => {
-        controller.abort(reason);
-        await close();
-      });
+      vi.spyOn(handle, "close")
+        .mockRejectedValueOnce(new Error("injected descriptor close failure"))
+        .mockImplementationOnce(async () => {
+          await retry.hold();
+          await close();
+        });
     };
-    const service = new BeamService(new BeamProvider());
+    const service = create();
     try {
-      const result = await service.inspect(beamInput(path, bytes), {
-        signal: controller.signal,
+      const first = await service.inspect(input);
+      expect(first).toMatchObject({
+        ok: false,
+        error: { cleanupIncomplete: true, cleanupResources: [path] },
       });
-      if (result.ok) throw new Error("Expected finalization cancellation");
-      expect(result.error._tag).toBe("AnalysisCancelledError");
-      expect(result.error.cause).toBe(reason);
-      expect(result.error.cleanupIncomplete).toBe(false);
-      expectBeamEvidence(result.error.partialObservation, path, bytes);
       expect(handles).toHaveLength(1);
-      expect(handles[0]?.fd).toBe(-1);
-      await service.close();
-      expect(handles).toHaveLength(1);
+      const retained = handles[0]!;
+      const fd = retained.fd;
+      expect(fstatSync(fd).isFile()).toBe(true);
+
+      const controller = new AbortController();
+      const reason = { source: "retained descriptor cleanup wait" };
+      const waiting = service.inspect(input, { signal: controller.signal });
+      try {
+        await retry.reached(waiting, "retained descriptor close retry");
+        controller.abort(reason);
+        const cancelled = await Promise.race([waiting, setImmediate()]);
+        if (cancelled === undefined)
+          throw new Error("Cancellation stayed queued behind the close retry");
+        if (cancelled.ok) throw new Error("Expected cancellation");
+        expect(cancelled.error._tag).toBe("AnalysisCancelledError");
+        expect(cancelled.error.cause).toBe(reason);
+        expect(handles).toEqual([retained]);
+        expect(fstatSync(fd).isFile()).toBe(true);
+      } finally {
+        retry.release();
+        await waiting;
+      }
+
+      expect(await service.inspect(input)).toMatchObject({ ok: true });
+      expect(handles.map((handle) => handle.fd)).toEqual([-1, -1]);
     } finally {
+      retry.release();
       await service.close();
     }
   },
 );
+
+it("preserves BEAM cancellation during successful close", async () => {
+  const reason = null;
+  const root = await createTestTempDirectory("rea-beam-successful-close-");
+  const path = join(root, "selected.beam");
+  const bytes = erlangBeamFixture();
+  await fileSystem.writeFile(path, bytes);
+  const controller = new AbortController();
+  const handles: FileHandle[] = [];
+  injected.opened = (openedPath, handle) => {
+    if (String(openedPath) !== path) return;
+    handles.push(handle);
+    const close = handle.close.bind(handle);
+    vi.spyOn(handle, "close").mockImplementation(async () => {
+      controller.abort(reason);
+      await close();
+    });
+  };
+  const service = new BeamService(new BeamProvider());
+  try {
+    const result = await service.inspect(beamInput(path, bytes), {
+      signal: controller.signal,
+    });
+    if (result.ok) throw new Error("Expected finalization cancellation");
+    expect(result.error._tag).toBe("AnalysisCancelledError");
+    expect(result.error.cause).toBe(reason);
+    expect(result.error.cleanupIncomplete).toBe(false);
+    expectBeamEvidence(result.error.partialObservation, path, bytes);
+    expect(handles).toHaveLength(1);
+    expect(handles[0]?.fd).toBe(-1);
+    await service.close();
+    expect(handles).toHaveLength(1);
+  } finally {
+    await service.close();
+  }
+});
 
 it("refuses a short positional read of the selected BEAM lambda table", async () => {
   const root = await createTestTempDirectory("rea-beam-table-eof-");

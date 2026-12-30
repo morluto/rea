@@ -30,10 +30,8 @@ import {
 import { ToolResultDelivery } from "../../../src/server/ToolResultDelivery.js";
 import { createToolResultDelivery } from "../../../src/server/toolResult.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
-import {
-  createDeferred,
-  createTestBinarySession,
-} from "../../fixtures/binarySession.js";
+import { createTestBinarySession } from "../../fixtures/binarySession.js";
+import { createDeferred } from "../../fixtures/deferred.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -474,6 +472,12 @@ it("keeps an exact direct page stable across checkpoints without listing the ses
       },
       rows: [{ linked_evidence_id: late.evidence_id, status: "retained" }],
     });
+    expect(await links(exactly(source))).toMatchObject({
+      total_retained_records: 3,
+      matching_records: 0,
+      examined_records: 0,
+      rows: [],
+    });
     expect(roster).not.toHaveBeenCalled();
   } finally {
     pointLookup.mockRestore();
@@ -527,75 +531,45 @@ it("reads a consistent retained link closure while another request adds Evidence
   });
 });
 
-it.each(["compact"] as const)(
-  "reads direct membership against the whole session, not the selection (%s)",
-  async (profile) => {
-    const { links, summary } = await connect({ profile });
+it("reads direct membership against the whole session, not the selection", async () => {
+  const { links, summary } = await connect();
 
-    const selected = await links(exactly(top));
-    expect(selected).toEqual({
-      kind: "evidence-link-inspection",
-      filters: exactly(top).filters,
-      traversal: "direct",
-      link_status: "missing",
-      total_retained_records: 4,
-      matching_records: 1,
-      examined_records: 1,
-      links: { total: 2, retained: 2, missing: 0 },
-      retained_closure: null,
-      offset: 0,
-      limit: EVIDENCE_LINK_INSPECTION_LIMIT,
-      matching_links: 0,
-      next_offset: null,
-      rows: [],
-      limitations: [
-        expect.stringMatching(/missing means absent here.*analysis coverage/u),
-      ],
-    });
+  const selected = await links(exactly(top));
+  expect(selected).toEqual({
+    kind: "evidence-link-inspection",
+    filters: exactly(top).filters,
+    traversal: "direct",
+    link_status: "missing",
+    total_retained_records: 4,
+    matching_records: 1,
+    examined_records: 1,
+    links: { total: 2, retained: 2, missing: 0 },
+    retained_closure: null,
+    offset: 0,
+    limit: EVIDENCE_LINK_INSPECTION_LIMIT,
+    matching_links: 0,
+    next_offset: null,
+    rows: [],
+    limitations: [
+      expect.stringMatching(/missing means absent here.*analysis coverage/u),
+    ],
+  });
 
-    const missing = await links(exactly(middle));
-    expect(missing.links).toEqual({ total: 1, retained: 0, missing: 1 });
-    expect(missing.rows).toEqual(expectedMissingSourceRows());
-    expect(JSON.stringify(missing)).not.toContain("trace_feature");
+  const missing = await links(exactly(middle));
+  expect(missing.links).toEqual({ total: 1, retained: 0, missing: 1 });
+  expect(missing.rows).toEqual(expectedMissingSourceRows());
+  expect(JSON.stringify(missing)).not.toContain("trace_feature");
 
-    expect(await summary()).toMatchObject({
-      matching_records: 4,
-      direct_links: 3,
-      missing_direct_links: 1,
-    });
-    expect(await summary(exactly(top))).toMatchObject({
-      matching_records: 1,
-      direct_links: 2,
-      missing_direct_links: 0,
-    });
-  },
-);
-
-it("reads exact direct links from the current ledger without a snapshot", async () => {
-  const { links, session } = await connect();
-  const inspect = vi.spyOn(session, "evidenceInspectionRecords");
-  try {
-    expect(await links(exactly(source))).toMatchObject({
-      total_retained_records: 4,
-      matching_records: 0,
-      examined_records: 0,
-      rows: [],
-    });
-    expect((await links(exactly(middle))).rows).toEqual(
-      expectedMissingSourceRows(),
-    );
-    expect(session.recordEvidence(source).ok).toBe(true);
-    expect(await links(exactly(middle))).toMatchObject({
-      total_retained_records: 5,
-      matching_records: 1,
-      examined_records: 1,
-      links: { total: 1, retained: 1, missing: 0 },
-      rows: [],
-    });
-    expect(inspect).not.toHaveBeenCalled();
-  } finally {
-    inspect.mockRestore();
-  }
+  expect(await summary()).toMatchObject({
+    matching_records: 4,
+    direct_links: 3,
+    missing_direct_links: 1,
+  });
+  expect(await summary(exactly(top))).toMatchObject({
+    matching_records: 1,
+    direct_links: 2,
+    missing_direct_links: 0,
+  });
 });
 
 it("follows only targets outside the listed roots in an unfiltered closure", async () => {

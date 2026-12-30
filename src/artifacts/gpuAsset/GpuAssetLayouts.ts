@@ -423,10 +423,12 @@ export const glbLayout = async (
   let externalImages = 0;
   const buffers = arrayOf(json["buffers"]);
   const firstBuffer = asRecord(buffers[0]);
-  const bufferLength = indexOf(firstBuffer?.["byteLength"]);
+  const bufferLength =
+    firstBuffer?.["uri"] === undefined
+      ? indexOf(firstBuffer?.["byteLength"])
+      : undefined;
   if (
     version === 2 &&
-    firstBuffer?.["uri"] === undefined &&
     bufferLength !== undefined &&
     (bin === undefined
       ? at === declaredLength
@@ -488,6 +490,7 @@ export const glbLayout = async (
       embeddedByteLimit === undefined ||
       start === undefined ||
       length === undefined ||
+      length === 0 ||
       length > embeddedByteLimit - start
     ) {
       unresolvedImages++;

@@ -1,4 +1,3 @@
-import { DEFAULT_CATALOG_IDENTITY } from "../contracts/catalog/catalogIdentity.js";
 import { PRODUCT_IDENTITY } from "../identity.js";
 import { ok } from "../domain/result.js";
 import type { DoctorHost } from "./Doctor.js";
@@ -34,12 +33,15 @@ export const createDoctorHostFixture = (
     }),
   brewHopperPath: () => Promise.resolve(undefined),
   manualHopperPaths: () => Promise.resolve([]),
-  installedSkillIdentity: () =>
-    Promise.resolve({
+  installedSkillIdentity: async () => {
+    const { DEFAULT_CATALOG_IDENTITY } =
+      await import("../contracts/catalog/catalogIdentity.js");
+    return {
       version: PRODUCT_IDENTITY.skillVersion,
       toolCount: DEFAULT_CATALOG_IDENTITY.counts.mcp_tools,
       canonical: true,
-    }),
+    };
+  },
   ...overrides,
 });
 

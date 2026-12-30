@@ -1,10 +1,35 @@
 import { describe, expect, it } from "vitest";
+import { z } from "zod";
 
 import { nativeLoadImageObservationFixture } from "../../tests/fixtures/nativeLoadImage.js";
+import type { JsonValue } from "../domain/jsonValue.js";
 import {
   parseGhidraInventoryInput,
   parseGhidraInventoryResult,
 } from "./GhidraInventoryValues.js";
+
+const refusals = (
+  parsed:
+    | ReturnType<typeof parseGhidraInventoryInput>
+    | ReturnType<typeof parseGhidraInventoryResult>,
+): string[] => {
+  if (parsed.ok) throw new Error("Expected a refusal");
+  if (!(parsed.error.cause instanceof z.ZodError)) throw parsed.error;
+  return parsed.error.cause.issues.map((issue) => {
+    const keys = issue.code === "unrecognized_keys" ? issue.keys : [];
+    const constraint =
+      issue.code === "custom" ? issue.params?.["constraint"] : undefined;
+    return [[...issue.path, ...keys].join("."), constraint]
+      .filter((fact) => fact !== undefined)
+      .join("#");
+  });
+};
+const refusedReply = (
+  ...reply: Parameters<typeof parseGhidraInventoryResult>
+): string[] => refusals(parseGhidraInventoryResult(...reply));
+const refusedInput = (
+  ...request: Parameters<typeof parseGhidraInventoryInput>
+): string[] => refusals(parseGhidraInventoryInput(...request));
 
 it.each(["search_procedures", "search_strings"] as const)(
   "%s retains bridge document selection and native search defaults",
@@ -26,10 +51,9 @@ it.each(["search_procedures", "search_strings"] as const)(
         },
       });
     }
-    expect(
-      parseGhidraInventoryInput(operation, { pattern: "entry", document: "" })
-        .ok,
-    ).toBe(false);
+    expect(refusedInput(operation, { pattern: "entry", document: "" })).toEqual(
+      ["document"],
+    );
     expect(
       parseGhidraInventoryInput(operation, {
         pattern: "Entry.*",
@@ -114,9 +138,9 @@ it("retains a loader-named entry point and rejects an undeclared loader role", (
   expect(
     parseGhidraInventoryResult("list_procedures", rows("entry-point"), null),
   ).toEqual({ ok: true, value: { value: rows("entry-point") } });
-  expect(
-    parseGhidraInventoryResult("list_procedures", rows("startup"), null).ok,
-  ).toBe(false);
+  expect(refusedReply("list_procedures", rows("startup"), null)).toEqual([
+    "0.symbol.loader_role",
+  ]);
 });
 
 it("names the failing fields when an inventory reply misses its contract", () => {
@@ -180,18 +204,11 @@ it("validates large masked byte queries at the provider boundary without changin
   if (!parsed.ok) throw parsed.error;
   expect(parsed.value.pattern === input.pattern).toBe(true);
   expect(parsed.value.mask === input.mask).toBe(true);
-  expect(
-    parseGhidraInventoryInput("search_bytes", {
-      ...input,
-      mask: `${input.mask.slice(0, -2)}g0`,
-    }).ok,
-  ).toBe(false);
-  expect(
-    parseGhidraInventoryInput("search_bytes", {
-      ...input,
-      mask: "00ff".repeat(1024 * 1024),
-    }).ok,
-  ).toBe(false);
+  for (const [mask, refusal] of [
+    [`${input.mask.slice(0, -2)}g0`, "mask"],
+    ["00ff".repeat(1024 * 1024), "pattern"],
+  ] as const)
+    expect(refusedInput("search_bytes", { ...input, mask })).toEqual([refusal]);
 });
 
 describe("provider-owned overview boundary", () => {
@@ -211,10 +228,8 @@ describe("provider-owned overview boundary", () => {
       value: {},
     });
     expect(
-      parseGhidraInventoryInput("read_binary_inventory_summary", {
-        document: "other",
-      }).ok,
-    ).toBe(false);
+      refusedInput("read_binary_inventory_summary", { document: "other" }),
+    ).toEqual(["document"]);
     expect(
       parseGhidraInventoryResult(
         "read_binary_inventory_summary",
@@ -228,25 +243,25 @@ describe("provider-owned overview boundary", () => {
   });
 
   it.each([
-    { procedure_count: -1 },
-    { string_count: 1.5 },
-    { procedure_count: Number.MAX_SAFE_INTEGER + 1 },
-    { string_count: null },
-    { document: "" },
-    { segments: [{ name: "incomplete" }] },
-    { extra: "unexpected" },
-  ])("rejects malformed aggregates before creating Evidence: %j", (change) => {
-    expect(
-      parseGhidraInventoryResult(
-        "read_binary_inventory_summary",
-        {
-          ...overview,
-          ...change,
-        },
-        null,
-      ).ok,
-    ).toBe(false);
-  });
+    [{ procedure_count: -1 }, "procedure_count"],
+    [{ string_count: 1.5 }, "string_count"],
+    [{ procedure_count: Number.MAX_SAFE_INTEGER + 1 }, "procedure_count"],
+    [{ string_count: null }, "string_count"],
+    [{ document: "" }, "document"],
+    [{ segments: [{ name: "incomplete" }] }, "segments.0.start"],
+    [{ extra: "unexpected" }, "extra"],
+  ])(
+    "rejects malformed aggregates before creating Evidence: %j",
+    (change, at) => {
+      expect(
+        refusedReply(
+          "read_binary_inventory_summary",
+          { ...overview, ...change },
+          null,
+        )[0],
+      ).toBe(at);
+    },
+  );
 });
 
 describe("containing-procedure complete body evidence", () => {
@@ -282,48 +297,54 @@ describe("containing-procedure complete body evidence", () => {
     const { body: omitted, ...legacy } = identity();
     expect(omitted.total_bytes).toBe(5);
     expect(
-      parseGhidraInventoryResult(
+      refusedReply(
         "resolve_containing_procedure",
-        {
-          ...found(),
-          procedure: legacy,
-        },
+        { ...found(), procedure: legacy },
         null,
-      ).ok,
-    ).toBe(false);
+      ),
+    ).toEqual(["procedure.body"]);
   });
-  it.each([
-    { total_bytes: 34 },
-    { span_bytes: 5 },
-    { contains_entry: false },
-    { provenance: "unreviewed" },
-    {
-      ranges: [
-        { start: "0x1000", end: "0x1002" },
-        { start: "bad space:0x1020", end: "bad space:0x1021" },
-      ],
-      span_bytes: null,
-    },
-    { non_contiguous: false },
-    { ranges: [{ start: "0X1000", end: "0x1002" }] },
-    {
-      ranges: [
-        { start: "0x1000", end: "0x1002" },
-        { start: "0x1002", end: "0x1004" },
-      ],
-    },
-  ])("rejects malformed or contradictory body evidence %j", (change) => {
+  it.each<[Record<string, JsonValue>, string]>([
+    [{ total_bytes: 34 }, "procedure.body#totals-match-ranges"],
+    [{ span_bytes: 5 }, "procedure.body#totals-match-ranges"],
+    [{ contains_entry: false }, "procedure"],
+    [{ provenance: "unreviewed" }, "procedure.body.provenance"],
+    [
+      {
+        ranges: [
+          { start: "0x1000", end: "0x1002" },
+          { start: "bad space:0x1020", end: "bad space:0x1021" },
+        ],
+        span_bytes: null,
+      },
+      "procedure.body.ranges.1.start",
+    ],
+    [{ non_contiguous: false }, "procedure.body#totals-match-ranges"],
+    [
+      { ranges: [{ start: "0X1000", end: "0x1002" }] },
+      "procedure.body.ranges.0.start",
+    ],
+    [
+      {
+        ranges: [
+          { start: "0x1000", end: "0x1002" },
+          { start: "0x1002", end: "0x1004" },
+        ],
+      },
+      "procedure.body#ranges-ordered-disjoint-maximal",
+    ],
+  ])("rejects malformed or contradictory body evidence %j", (change, at) => {
     const procedure = identity();
     expect(
-      parseGhidraInventoryResult(
+      refusedReply(
         "resolve_containing_procedure",
         {
           ...found(),
           procedure: { ...procedure, body: { ...procedure.body, ...change } },
         },
         null,
-      ).ok,
-    ).toBe(false);
+      )[0],
+    ).toBe(at);
   });
   it("accepts canonically encoded address-space endpoints with an unknown enclosing span", () => {
     const procedure = identity();
@@ -349,15 +370,12 @@ describe("containing-procedure complete body evidence", () => {
 
   it("does not accept a found query that lies in the gap between body ranges", () => {
     expect(
-      parseGhidraInventoryResult(
+      refusedReply(
         "resolve_containing_procedure",
-        {
-          ...found(),
-          query_address: "0x1010",
-        },
+        { ...found(), query_address: "0x1010" },
         null,
-      ).ok,
-    ).toBe(false);
+      ),
+    ).toEqual(["#body-contains-query"]);
   });
 });
 
@@ -420,43 +438,65 @@ it.each(["", "ram%3Aoverlay:"])(
   },
 );
 
-it.each([
-  ["match", ["matches", 0, "address"]],
-  ["procedure", ["matches", 0, "procedure", "address"]],
-  ["block start", ["searched", "blocks", 0, "start"]],
-  ["block end", ["searched", "blocks", 0, "end"]],
-  ["uninitialized start", ["searched", "skipped_uninitialized", 0, "start"]],
-  ["uninitialized end", ["searched", "skipped_uninitialized", 0, "end"]],
-  ["unloaded start", ["searched", "skipped_not_loaded", 0, "start"]],
-  ["unloaded end", ["searched", "skipped_not_loaded", 0, "end"]],
-  ["overlay start", ["searched", "skipped_overlays", 0, "start"]],
-  ["overlay end", ["searched", "skipped_overlays", 0, "end"]],
-] as const)(
-  "rejects noncanonical %s at its owning address field",
-  (_label, path) => {
-    const value = byteSearch("ram%3Aoverlay:");
-    let object: unknown = value;
-    for (const part of path.slice(0, -1))
-      object = Reflect.get(object as object, part);
-    const field = path.at(-1)!;
-    const address: unknown = Reflect.get(object as object, field);
-    if (typeof address !== "string")
-      throw new Error("Expected an address fixture");
-    Reflect.set(object as object, field, address.replace("%3A", "%3a"));
-    const result = parseGhidraInventoryResult("search_bytes", value, null);
-    expect(result).toMatchObject({
-      ok: false,
-      error: {
-        _tag: "AnalysisOutputError",
-        diagnostics: {
-          contract_issues: expect.arrayContaining([
-            expect.objectContaining({ path: [...path] }),
-          ]),
-        },
-      },
-    });
+const instructionPage = (space = "") => ({
+  matches: [
+    {
+      address: `${space}0x0040`,
+      procedure: { address: `${space}0x0040`, name: "main" },
+      mnemonic: "CPUID",
+      operands: [],
+      bytes: "0fa2",
+      matched_operand: null,
+      matched_scalar: null,
+    },
+  ],
+  searched: {
+    scope: "range",
+    ranges: [{ start: `${space}0x0040`, end: `${space}0x004f` }],
+    skipped: [],
+    instructions: 3,
+    first: `${space}0x0040`,
+    last: `${space}0x0048`,
   },
-);
+  budget: {
+    setting: "ghidra.instruction_search_max_instructions",
+    max_instructions: 3,
+  },
+  truncated: true,
+  complete: false,
+  next_cursor: "binding:0x4a",
+});
+
+it.each([
+  ["search_bytes", "matches.0.address"],
+  ["search_bytes", "matches.0.procedure.address"],
+  ["search_bytes", "searched.blocks.0.start"],
+  ["search_bytes", "searched.blocks.0.end"],
+  ["search_bytes", "searched.skipped_uninitialized.0.start"],
+  ["search_bytes", "searched.skipped_uninitialized.0.end"],
+  ["search_bytes", "searched.skipped_not_loaded.0.start"],
+  ["search_bytes", "searched.skipped_not_loaded.0.end"],
+  ["search_bytes", "searched.skipped_overlays.0.start"],
+  ["search_bytes", "searched.skipped_overlays.0.end"],
+  ["search_instructions", "matches.0.address"],
+  ["search_instructions", "matches.0.procedure.address"],
+  ["search_instructions", "searched.ranges.0.start"],
+  ["search_instructions", "searched.first"],
+] as const)("rejects a noncanonical address in %s at %s", (operation, path) => {
+  const value = {
+    search_bytes: byteSearch,
+    search_instructions: instructionPage,
+  }[operation]("ram%3Aoverlay:");
+  const parts = path.split(".");
+  const field = parts.pop()!;
+  const owner = parts.reduce<object>(
+    (object, part) => Reflect.get(object, part) as object,
+    value,
+  );
+  const address = Reflect.get(owner, field) as string;
+  Reflect.set(owner, field, address.replace("%3A", "%3a"));
+  expect(refusedReply(operation, value, null)).toContain(path);
+});
 
 it("retains byte-search match capacity and coverage/continuation rules", () => {
   const overCapacity = byteSearch();
@@ -464,28 +504,23 @@ it("retains byte-search match capacity and coverage/continuation rules", () => {
     { length: 1001 },
     () => overCapacity.matches[0]!,
   );
-  expect(
-    parseGhidraInventoryResult("search_bytes", overCapacity, null).ok,
-  ).toBe(false);
+  const continuation = byteSearch();
+  continuation.next_cursor = "next";
+  const outside = byteSearch();
+  outside.matches[0]!.address = "0x0010";
+  const range = byteSearch();
+  range.searched.skipped_not_loaded[0]!.bytes = 15;
+  for (const [value, refusal] of [
+    [overCapacity, "matches"],
+    [continuation, "#coverage-matches-continuation"],
+    [outside, "matches.0.address"],
+    [range, "searched.skipped_not_loaded.0"],
+  ] as const)
+    expect(refusedReply("search_bytes", value, null)).toEqual([refusal]);
   overCapacity.matches.pop();
   expect(
     parseGhidraInventoryResult("search_bytes", overCapacity, null).ok,
   ).toBe(true);
-  const continuation = byteSearch();
-  continuation.next_cursor = "next";
-  expect(
-    parseGhidraInventoryResult("search_bytes", continuation, null).ok,
-  ).toBe(false);
-  const outside = byteSearch();
-  outside.matches[0]!.address = "0x0010";
-  expect(parseGhidraInventoryResult("search_bytes", outside, null).ok).toBe(
-    false,
-  );
-  const range = byteSearch();
-  range.searched.skipped_not_loaded[0]!.bytes = 15;
-  expect(parseGhidraInventoryResult("search_bytes", range, null).ok).toBe(
-    false,
-  );
 });
 
 describe("naming reply request identity", () => {
@@ -596,43 +631,12 @@ describe("instruction search provider boundary", () => {
   });
 
   it.each([
-    [{}],
-    [{ mnemonic: "cpuid", procedure: "main", end: "0x2000" }],
-    [{ mnemonic: "cpuid", start: "main" }],
-    [{ scalar: "1", limit: 1001 }],
-  ])("refuses %o before the bridge", (input) => {
-    expect(parseGhidraInventoryInput("search_instructions", input).ok).toBe(
-      false,
-    );
-  });
-
-  const instructionPage = (space = "") => ({
-    matches: [
-      {
-        address: `${space}0x0040`,
-        procedure: { address: `${space}0x0040`, name: "main" },
-        mnemonic: "CPUID",
-        operands: [],
-        bytes: "0fa2",
-        matched_operand: null,
-        matched_scalar: null,
-      },
-    ],
-    searched: {
-      scope: "range",
-      ranges: [{ start: `${space}0x0040`, end: `${space}0x004f` }],
-      skipped: [],
-      instructions: 3,
-      first: `${space}0x0040`,
-      last: `${space}0x0048`,
-    },
-    budget: {
-      setting: "ghidra.instruction_search_max_instructions",
-      max_instructions: 3,
-    },
-    truncated: true,
-    complete: false,
-    next_cursor: "binding:0x4a",
+    [{}, "#query-required"],
+    [{ mnemonic: "cpuid", procedure: "main", end: "0x2000" }, "procedure"],
+    [{ mnemonic: "cpuid", start: "main" }, "start"],
+    [{ scalar: "1", limit: 1001 }, "limit"],
+  ])("refuses %o before the bridge", (input, at) => {
+    expect(refusedInput("search_instructions", input)).toEqual([at]);
   });
 
   it.each(["", "ram%3Aoverlay:"])(
@@ -651,6 +655,7 @@ describe("instruction search provider boundary", () => {
       (page: ReturnType<typeof instructionPage>) => {
         page.matches[0]!.matched_operand = 1 as never;
       },
+      "matches.0.matched_operand#matched-operand-in-range",
     ],
     [
       "a matched scalar without its operand",
@@ -660,12 +665,14 @@ describe("instruction search provider boundary", () => {
           matched_scalar: { unsigned: "0x55", signed: "85", bit_width: 8 },
         });
       },
+      "matches.0.matched_operand#matched-scalar-names-operand",
     ],
     [
       "examined instructions without a last address",
       (page: ReturnType<typeof instructionPage>) => {
         page.searched.last = null as never;
       },
+      "#coverage-matches-examined-count",
     ],
     [
       "a last address with no examined instruction",
@@ -673,33 +680,14 @@ describe("instruction search provider boundary", () => {
         Object.assign(page, { matches: [] });
         Object.assign(page.searched, { instructions: 0, first: null });
       },
+      "#coverage-matches-examined-count",
     ],
   ] as const)(
     "rejects a reply with %s before creating Evidence",
-    (_label, change) => {
+    (_label, change, at) => {
       const value = instructionPage();
       change(value);
-      expect(
-        parseGhidraInventoryResult("search_instructions", value, null).ok,
-      ).toBe(false);
+      expect(refusedReply("search_instructions", value, null)).toEqual([at]);
     },
   );
-
-  it.each([
-    ["match", ["matches", 0, "address"]],
-    ["procedure", ["matches", 0, "procedure", "address"]],
-    ["range start", ["searched", "ranges", 0, "start"]],
-    ["first", ["searched", "first"]],
-  ] as const)("rejects a noncanonical %s address", (_label, path) => {
-    const value = instructionPage("ram%3Aoverlay:");
-    let object: unknown = value;
-    for (const part of path.slice(0, -1))
-      object = Reflect.get(object as object, part);
-    const field = path.at(-1)!;
-    const address = Reflect.get(object as object, field) as string;
-    Reflect.set(object as object, field, address.replace("%3A", "%3a"));
-    expect(
-      parseGhidraInventoryResult("search_instructions", value, null).ok,
-    ).toBe(false);
-  });
 });

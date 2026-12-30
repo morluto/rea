@@ -38,6 +38,16 @@ const currentLauncher = (): readonly [string, string, ...string[]] => {
   return [command, entrypoint, ...rest];
 };
 
+const ownedServer = ([command, ...args]: readonly string[]) =>
+  [
+    "[[mcp_servers]]",
+    'name = "rea"',
+    'transport = "stdio"',
+    `command = ${JSON.stringify(command)}`,
+    `args = ${JSON.stringify(args)}`,
+    "",
+  ].join("\n");
+
 const vibeProfile = (home: string, env: Readonly<NodeJS.ProcessEnv>) => {
   const client = vibeClientFor(home, env);
   const launcher = currentLauncher();
@@ -391,15 +401,7 @@ describe("Mistral Vibe CLI configuration boundary", () => {
     });
     expect(await readFile(configPath, "utf8")).toBe(foreignRemote);
 
-    const shadowedForeign = [
-      foreignStdio,
-      "[[mcp_servers]]",
-      'name = "rea"',
-      'transport = "stdio"',
-      `command = ${JSON.stringify(launcher[0])}`,
-      `args = ${JSON.stringify(launcher.slice(1))}`,
-      "",
-    ].join("\n");
+    const shadowedForeign = [foreignStdio, ownedServer(launcher)].join("\n");
     await writeFile(configPath, shadowedForeign, "utf8");
     const doctorShadowedForeign = await readVibeStatus(home, {});
     expect(doctorShadowedForeign).toMatchObject({
@@ -423,15 +425,7 @@ describe("Mistral Vibe CLI configuration boundary", () => {
     });
     expect(await readFile(configPath, "utf8")).toBe(shadowedForeign);
 
-    const shadowedUnknown = [
-      foreignRemote,
-      "[[mcp_servers]]",
-      'name = "rea"',
-      'transport = "stdio"',
-      `command = ${JSON.stringify(launcher[0])}`,
-      `args = ${JSON.stringify(launcher.slice(1))}`,
-      "",
-    ].join("\n");
+    const shadowedUnknown = [foreignRemote, ownedServer(launcher)].join("\n");
     await writeFile(configPath, shadowedUnknown, "utf8");
     const doctorShadowedUnknown = await readVibeStatus(home, {});
     expect(doctorShadowedUnknown).toMatchObject({
@@ -440,20 +434,9 @@ describe("Mistral Vibe CLI configuration boundary", () => {
       remediation: expect.stringContaining("unknown ownership"),
     });
 
-    const duplicateOwned = [
-      "[[mcp_servers]]",
-      'name = "rea"',
-      'transport = "stdio"',
-      `command = ${JSON.stringify(launcher[0])}`,
-      `args = ${JSON.stringify(launcher.slice(1))}`,
-      "",
-      "[[mcp_servers]]",
-      'name = "rea"',
-      'transport = "stdio"',
-      `command = ${JSON.stringify(launcher[0])}`,
-      `args = ${JSON.stringify(launcher.slice(1))}`,
-      "",
-    ].join("\n");
+    const duplicateOwned = [ownedServer(launcher), ownedServer(launcher)].join(
+      "\n",
+    );
     await writeFile(configPath, duplicateOwned, "utf8");
     const doctorDuplicateOwned = await readVibeStatus(home, {});
     expect(doctorDuplicateOwned).toMatchObject({
@@ -507,12 +490,7 @@ describe("Mistral Vibe CLI configuration boundary", () => {
     const disabledWithRea = [
       "enable_mcp = false",
       "",
-      "[[mcp_servers]]",
-      'name = "rea"',
-      'transport = "stdio"',
-      `command = ${JSON.stringify(launcher[0])}`,
-      `args = ${JSON.stringify(launcher.slice(1))}`,
-      "",
+      ownedServer(launcher),
     ].join("\n");
     await writeFile(configPath, disabledWithRea, "utf8");
 
@@ -548,35 +526,10 @@ describe("Mistral Vibe CLI configuration boundary", () => {
       remediation: expect.stringContaining("VIBE_ENABLE_MCP"),
     });
 
-    const disabledWithOwned = [
-      "enable_mcp = false",
-      "",
-      "[[mcp_servers]]",
-      'name = "rea"',
-      'transport = "stdio"',
-      `command = ${JSON.stringify(launcher[0])}`,
-      `args = ${JSON.stringify(launcher.slice(1))}`,
-      "",
-    ].join("\n");
-    await writeFile(configPath, disabledWithOwned, "utf8");
-    const uninstallDisabled = await uninstallFromHome(home, env);
-    expect(uninstallDisabled.status).toBe("complete");
-    expect(
-      uninstallDisabled.items.find(({ name }) => name === "vibe"),
-    ).toMatchObject({ status: "removed" });
-    expect(parseClientToml(await readFile(configPath, "utf8"))).toEqual({
-      enable_mcp: false,
-    });
-
     const nonBooleanWithOwned = [
       'enable_mcp = "false"',
       "",
-      "[[mcp_servers]]",
-      'name = "rea"',
-      'transport = "stdio"',
-      `command = ${JSON.stringify(launcher[0])}`,
-      `args = ${JSON.stringify(launcher.slice(1))}`,
-      "",
+      ownedServer(launcher),
     ].join("\n");
     await writeFile(configPath, nonBooleanWithOwned, "utf8");
     expect(await inspect()).toMatchObject({

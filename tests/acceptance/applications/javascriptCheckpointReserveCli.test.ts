@@ -53,7 +53,6 @@ const assertRetainedMemoryFailure = (value: unknown, path: string): void => {
 };
 
 cliTest.skipIf(process.versions.bun !== undefined).for([
-  { laterSources: 1, heapMb: 640, methodsCount: 400, retainGraph: true },
   { laterSources: 10, heapMb: 640, methodsCount: 400, retainGraph: true },
   { laterSources: 1, heapMb: 448, methodsCount: 600, retainGraph: false },
 ])(

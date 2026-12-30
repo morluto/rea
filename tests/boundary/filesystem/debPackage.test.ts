@@ -1,3 +1,4 @@
+import { createDeferred } from "../../fixtures/deferred.js";
 import { abortXzDecodeOnPull } from "../../../src/deb/xzDecoder.fixture.js";
 import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { truncate, writeFile } from "node:fs/promises";
@@ -8,6 +9,7 @@ import { afterEach, expect, it } from "vitest";
 
 import { createDebPackageService } from "../../../src/composition/debPackage.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
+import { debPackageSchema } from "../../../src/domain/deb/debPackage.js";
 import {
   DEFAULT_CONTROL_TEXT,
   debPackageFixture,
@@ -38,6 +40,58 @@ it("reports malformed Debian package bytes as a target failure", async () => {
     failure: { kind: "malformed", format: "deb" },
   });
 });
+
+it("retains the inventory when the first control paragraph lacks package identity", async () => {
+  const root = await createTestTempDirectory("rea-deb-identity-");
+  const path = join(root, "hello.deb");
+  const controlText =
+    "Package: hello\nVersion: \t\nDepends: libc6\n\nVersion: 1\nArchitecture: all\n";
+  await writeFile(path, debPackageFixture({ controlText }));
+  const service = closedAfterTest(createDebPackageService());
+  const result = await service.inspect({ path });
+  if (!result.ok) throw result.error;
+  const report = debPackageSchema.parse(result.value.normalized_result);
+  expect(report.coverage.status).toBe("partial");
+  expect(report.control).toMatchObject({
+    package: "hello",
+    version: null,
+    architecture: null,
+    relationships: { depends: [[{ name: "libc6" }]] },
+  });
+  expect(report.issues).toMatchObject([
+    { kind: "malformed", member: "control.tar", field: "Version" },
+    { kind: "malformed", member: "control.tar", field: "Architecture" },
+  ]);
+  expect(report.data_entries.length).toBeGreaterThan(0);
+});
+
+it.each(["not-a-field", "# comment"])(
+  "does not fill package identity from a paragraph after a fieldless stanza (%s)",
+  async (firstStanza) => {
+    const root = await createTestTempDirectory("rea-deb-identity-");
+    const path = join(root, "hello.deb");
+    const controlText = `${firstStanza}\n\nPackage: hello\nVersion: 1\nArchitecture: all\n`;
+    await writeFile(path, debPackageFixture({ controlText }));
+    const service = closedAfterTest(createDebPackageService());
+    const result = await service.inspect({ path });
+    if (!result.ok) throw result.error;
+    const report = debPackageSchema.parse(result.value.normalized_result);
+    expect(report.coverage.status).toBe("partial");
+    expect(report.control).toMatchObject({
+      package: null,
+      version: null,
+      architecture: null,
+    });
+    expect(report.issues).toMatchObject(
+      ["Package", "Version", "Architecture"].map((field) => ({
+        kind: "malformed",
+        member: "control.tar",
+        field,
+      })),
+    );
+    expect(report.data_entries.length).toBeGreaterThan(0);
+  },
+);
 
 it.each(["", "abc", "-1", "2147483648", "9007199254740993"])(
   "keeps the package report when the version epoch is invalid (%j)",
@@ -217,15 +271,8 @@ it("waits for an in-flight async XZ parse before close resolves", async () => {
     dataCompression: "xz",
   });
   await writeFile(path, fixture);
-
-  let enteredXzDecode!: () => void;
-  const xzStarted = new Promise<void>((resolve) => {
-    enteredXzDecode = resolve;
-  });
-  let finishXzDecode!: () => void;
-  const xzGate = new Promise<void>((resolve) => {
-    finishXzDecode = resolve;
-  });
+  const xzStarted = createDeferred<void>();
+  const xzGate = createDeferred<void>();
 
   replaceXzBindingForTests({
     status: "ready",
@@ -235,8 +282,8 @@ it("waits for an in-flight async XZ parse before close resolves", async () => {
       decompressStream: () =>
         new ReadableStream<Buffer>({
           async pull(controller) {
-            enteredXzDecode();
-            await xzGate;
+            xzStarted.resolve();
+            await xzGate.promise;
             controller.enqueue(Buffer.alloc(1024));
             controller.close();
           },
@@ -249,7 +296,7 @@ it("waits for an in-flight async XZ parse before close resolves", async () => {
   let closePromise: Promise<void> | undefined;
   try {
     await awaitAcknowledgement(
-      xzStarted,
+      xzStarted.promise,
       inspectPromise,
       "XZ data decode entry",
     );
@@ -262,12 +309,12 @@ it("waits for an in-flight async XZ parse before close resolves", async () => {
     await new Promise((resolve) => setTimeout(resolve, 25));
     expect(closeResolved).toBe(false);
 
-    finishXzDecode();
+    xzGate.resolve();
     const [inspectResult] = await Promise.all([inspectPromise, closePromise]);
     expect(closeResolved).toBe(true);
     expect(inspectResult.ok).toBe(true);
   } finally {
-    finishXzDecode();
+    xzGate.resolve();
     await Promise.allSettled([inspectPromise, closePromise ?? service.close()]);
   }
 });

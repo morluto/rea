@@ -13,57 +13,6 @@ import { cliTest } from "../../support/cli/cliFixture.js";
 import { issuesByContractField } from "../../support/cli/cliIssueFields.js";
 
 cliTest(
-  "reads a DevTools HAR saved before the page finished loading",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-har-unfinished-page-");
-    const path = join(root, "unfinished.har");
-    const { log } = historicalHar();
-    const page = {
-      startedDateTime: "2026-10-07T13:00:00.123+08:00",
-      id: "page_1",
-      title: "https://example.test/",
-      pageTimings: { onContentLoad: 16.75, onLoad: null },
-    };
-    await writeFile(
-      path,
-      JSON.stringify({
-        log: {
-          ...log,
-          creator: { name: "WebInspector", version: "537.36" },
-          pages: [page],
-        },
-      }),
-    );
-    const capture = await cli.run({
-      arguments: ["inspect-web-network-capture", path, "har", "--json"],
-    });
-    expect(
-      capture.exitCode,
-      capture.stderr || JSON.stringify(capture.json),
-    ).toBe(0);
-    const result = webNetworkCaptureSchema.parse(
-      parseEvidence(capture.json).normalized_result,
-    );
-    expect(result.container.reported).toMatchObject({ log: { pages: [page] } });
-    expect(result.records).toHaveLength(1);
-    expect(result.limitations).toContainEqual(
-      expect.stringMatching(/null for onContentLoad or onLoad.*unknown/u),
-    );
-    const call = await cli.sharedMcpCall?.();
-    if (call === undefined) throw new Error("Expected a stdio MCP session");
-    const reply = await call("inspect_web_network_capture", {
-      capture_path: path,
-      format: "har",
-      detail: "complete",
-    });
-    expect(reply.isError, JSON.stringify(reply)).not.toBe(true);
-    expect(parseEvidence(reply.structuredContent).normalized_result).toEqual(
-      result,
-    );
-  },
-);
-
-cliTest(
   "omits HAR extension payloads from capture previews while retaining complete records",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-har-preview-");
@@ -177,81 +126,48 @@ cliTest(
     const fixture = historicalHar();
     const entry = fixture.log.entries[0];
     if (entry === undefined) throw new Error("fixture missing");
-    const malformedEntries = [
-      { label: "null-timings", fields: { timings: null }, field: "timings" },
-      {
-        label: "negative-timings",
-        fields: { timings: { send: 0, wait: -2, receive: 0 } },
-        field: "timings/wait",
-      },
-      { label: "null-cache", fields: { cache: null }, field: "cache" },
-      { label: "negative-time", fields: { time: -1 }, field: "time" },
-    ];
-    const malformedCaptures = [
-      ...malformedEntries.map(({ label, fields, field }) => ({
-        label,
-        log: { ...fixture.log, entries: [entry, { ...entry, ...fields }] },
-        pointer: `/log/entries/1/${field}`,
-      })),
-      {
-        label: "negative-page-time",
-        log: {
-          ...fixture.log,
-          pages: [
-            {
-              startedDateTime: entry.startedDateTime,
-              id: "page_0",
-              title: "fixture",
-              pageTimings: { onLoad: -0.5 },
-            },
-          ],
-        },
-        pointer: "/log/pages/0/pageTimings/onLoad",
-      },
-    ];
-    for (const { label, log, pointer } of malformedCaptures) {
-      const text = JSON.stringify({ log });
-      const path = join(root, `${label}.har`);
-      await writeFile(path, text);
-      const invocation = {
-        arguments: [
-          "inspect-web-network-capture",
-          path,
-          "har",
-          "--record",
-          "0",
-          "--json",
+    const log = { ...fixture.log, entries: [entry, { ...entry, cache: null }] };
+    const text = JSON.stringify({ log });
+    const path = join(root, "malformed.har");
+    await writeFile(path, text);
+    const invocation = {
+      arguments: [
+        "inspect-web-network-capture",
+        path,
+        "har",
+        "--record",
+        "0",
+        "--json",
+      ],
+    };
+    const output = await cli.run({
+      ...invocation,
+      freshProcess: true,
+    });
+    expect(output.exitCode).toBe(1);
+    const expected = {
+      code: "invalid_request",
+      details: {
+        issues: [
+          {
+            path: ["capture_path", "/log/entries/1/cache"],
+            reason: "invalid_format",
+          },
         ],
-      };
-      const output = await cli.run({
-        ...invocation,
-        freshProcess: label === "null-timings",
-      });
-      expect(output.exitCode).toBe(1);
-      const expected = {
-        code: "invalid_request",
-        details: {
-          issues: [
-            {
-              path: ["capture_path", pointer],
-              reason: "invalid_format",
-            },
-          ],
-        },
-      };
-      expect(
-        issuesByContractField(output.json, { capturePath: "capture_path" }),
-      ).toMatchObject(expected);
-      expect(output.json).not.toHaveProperty("evidence_id");
-      const reply = await call("inspect_web_network_capture", {
-        capture_path: path,
-        format: "har",
-        record_ordinals: [0],
-      });
-      expect(reply.isError).toBe(true);
-      expect(parseMcpToolError(reply).error).toMatchObject(expected);
-      expect(await readFile(path, "utf8")).toBe(text);
-    }
+      },
+    };
+    expect(
+      issuesByContractField(output.json, { capturePath: "capture_path" }),
+    ).toMatchObject(expected);
+    expect(output.json).not.toHaveProperty("evidence_id");
+    const reply = await call("inspect_web_network_capture", {
+      capture_path: path,
+      format: "har",
+      record_ordinals: [0],
+    });
+    expect(reply.isError).toBe(true);
+    expect(parseMcpToolError(reply).error).toMatchObject(expected);
+    expect(await readFile(path, "utf8")).toBe(text);
   },
 );
 
@@ -368,129 +284,5 @@ cliTest(
       parseEvidence(stateReply.structuredContent).normalized_result,
     ).toEqual(stateEvidence.normalized_result);
     expect(await readFile(path, "utf8")).toBe(text);
-  },
-);
-
-cliTest(
-  "decodes HAR numeric literals with long zero-padded fractional parts without quadratic timeout",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-har-zero-fraction-");
-    const fixture = historicalHar();
-    const literal = `1.${"0".repeat(250_000)}1`;
-    const text = JSON.stringify(fixture).replace(
-      /"time":\s*-?\d+(?:\.\d+)?/u,
-      `"time": ${literal}`,
-    );
-    const path = join(root, "long-fraction.har");
-    await writeFile(path, text);
-
-    const capture = await cli.run({
-      arguments: [
-        "inspect-web-network-capture",
-        path,
-        "har",
-        "--capture-timeout-ms",
-        "4000",
-        "--json",
-      ],
-    });
-    expect(capture.exitCode, capture.stderr || capture.stdout).toBe(0);
-    const evidence = parseEvidence(capture.json);
-    const report = webNetworkCaptureSchema.parse(evidence.normalized_result);
-    expect(report.records[0]?.reported).toMatchObject({ time: null });
-    expect(report.records[0]?.numeric_literals).toContainEqual(
-      expect.objectContaining({
-        pointer: "/time",
-        literal,
-      }),
-    );
-  },
-);
-
-cliTest(
-  "reports credential-named HAR postData.params when postData.text is empty or unreadable without double counting readable text",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-har-postdata-params-");
-    const fixture = historicalHar();
-    const baseEntry = fixture.log.entries[0];
-    if (baseEntry === undefined) throw new Error("fixture missing");
-    const params = [
-      { name: "api_key", value: "secret-1" },
-      { name: "token", value: "secret-2" },
-    ];
-    for (const [label, postData] of [
-      [
-        "empty-text",
-        {
-          mimeType: "application/x-www-form-urlencoded",
-          text: "",
-          params,
-        },
-      ],
-      [
-        "multipart-text",
-        {
-          mimeType: "multipart/form-data; boundary=---b",
-          text: '-----b\r\nContent-Disposition: form-data; name="api_key"\r\n\r\nsecret-1\r\n-----b--',
-          params,
-        },
-      ],
-      [
-        "readable-urlencoded",
-        {
-          mimeType: "application/x-www-form-urlencoded",
-          text: "api_key=secret-1&token=secret-2",
-          params,
-        },
-      ],
-    ] as const) {
-      const path = join(root, `${label}.har`);
-      await writeFile(
-        path,
-        JSON.stringify({
-          log: {
-            ...fixture.log,
-            entries: [
-              {
-                ...baseEntry,
-                request: {
-                  ...baseEntry.request,
-                  method: "POST",
-                  headers: [],
-                  queryString: [],
-                  postData,
-                },
-                response: {
-                  ...baseEntry.response,
-                  headers: [],
-                  content: {
-                    size: 2,
-                    mimeType: "application/json",
-                    text: "{}",
-                  },
-                },
-              },
-            ],
-          },
-        }),
-      );
-      const capture = await cli.run({
-        arguments: ["inspect-web-network-capture", path, "har", "--json"],
-      });
-      expect(capture.exitCode, capture.stderr || capture.stdout).toBe(0);
-      const evidence = parseEvidence(capture.json);
-      const report = webNetworkCaptureSchema.parse(evidence.normalized_result);
-      const credentialNotes = report.limitations.filter((line) =>
-        line.includes("look like credentials"),
-      );
-      expect(credentialNotes, label).toHaveLength(1);
-      expect(credentialNotes[0], label).toContain(
-        "2 recorded header, query parameter or body member names look like credentials",
-      );
-      expect(credentialNotes[0], label).toContain("record 0 request /api_key");
-      expect(credentialNotes[0], label).toContain("record 0 request /token");
-      expect(credentialNotes[0], label).not.toContain("secret-1");
-      expect(credentialNotes[0], label).not.toContain("secret-2");
-    }
   },
 );

@@ -60,6 +60,15 @@ Provides, and Enhances are parsed into groups of alternatives with version
 operators and architecture qualifiers. Missing optional fields stay `null`,
 not empty lists or empty strings.
 
+Relationship versions and `Version` use the same checks for epochs, empty
+version parts, and internal whitespace. For example, `Depends: libold (>= 1:) | libnew (>= 1:2.0-3)`
+retains `libnew` and reports an unreadable alternative for `libold` because
+its upstream version is empty. Coverage is `partial`.
+
+REA checks `Package`, `Version`, and `Architecture` in the first paragraph.
+Each missing or empty identity field produces a `malformed` issue and makes
+coverage `partial`. Values in later paragraphs cannot fill these gaps.
+
 A repeated field in the first paragraph makes coverage `partial`.
 For example, `Depends: libc6` followed by `depends: zlib1g` leaves
 `control.relationships.depends` as `null`. Neither line takes precedence.

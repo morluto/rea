@@ -1,5 +1,5 @@
 import { sha256 } from "../../support/sha256.js";
-import { writeFile, open } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { createModelArtifactService } from "../../../src/composition/model.js";
@@ -18,7 +18,6 @@ import {
   ModelReportBudget,
 } from "../../../src/model/ModelFormat.js";
 import * as expansion from "../../../src/domain/artifactExpansionBudget.js";
-import * as modelFormat from "../../../src/model/ModelFormat.js";
 import {
   zstandardWindowFrameFixture,
   zstandardZipFixture,
@@ -37,11 +36,13 @@ import {
   storedZip,
   tensorRebuild,
 } from "../../fixtures/model/pytorch.js";
+import { interceptFileHandles } from "../../support/interceptFileHandles.js";
 
 const inspect = async (
   bytes: Buffer,
   options: {
     readonly hash?: "header" | "full";
+    readonly max_report_bytes?: number;
     readonly max_pickle_opcodes?: number;
     readonly max_pickle_memo_entries?: number;
   } = {},
@@ -270,7 +271,7 @@ it("bounds constructor expansion when many OrderedDicts reuse a memoized pair li
     code: "resource_constraint",
     details: {
       resource: "memory",
-      reported_limits: { maximum_representation_bytes: 32 * 1024 * 1024 },
+      reported_limits: { max_report_bytes: 32 * 1024 * 1024 },
     },
   });
 });
@@ -1819,33 +1820,17 @@ it("classifies a model whose first positional read returns fewer bytes", async (
   const root = await createTestTempDirectory("rea-model-short-peek-");
   const path = join(root, "model.bin");
   await writeFile(path, ggufFixture().bytes);
-  const sample = await open(path, "r");
-  const prototype = Object.getPrototypeOf(sample) as {
-    read: (
-      buffer: Buffer,
-      offset: number,
-      length: number,
-      position: number,
-    ) => Promise<{ bytesRead: number }>;
-  };
-  await sample.close();
-  const originalRead = prototype.read;
-  const spy = vi.spyOn(prototype, "read").mockImplementation(function (
-    this: unknown,
-    buffer: Buffer,
-    offset: number,
-    length: number,
-    position: number,
-  ) {
-    return originalRead.call(
-      this,
-      buffer,
-      offset,
-      position === 0 ? Math.min(length, 3) : length,
-      position,
-    );
-  });
-  onTestFinished(() => spy.mockRestore());
+  interceptFileHandles(
+    "read",
+    ({ args: [buffer, offset, length, position], run }) => {
+      return run(
+        buffer,
+        offset,
+        position === 0 ? Math.min(length, 3) : length,
+        position,
+      );
+    },
+  );
   const provider = new ModelArtifactProvider();
   onTestFinished(() => provider.close());
   const result = await provider.inspect({ path, hash: "header" });
@@ -1862,21 +1847,11 @@ it("retains completed pickle facts when full-file hashing is cancelled", async (
   );
   const controller = new AbortController();
   const reason = { marker: "cancel-during-full-hash" };
-  const sample = await open(path, "r");
-  const prototype = Object.getPrototypeOf(sample) as {
-    read: (...args: unknown[]) => Promise<{ bytesRead: number }>;
-  };
-  await sample.close();
-  const originalRead = prototype.read;
-  const spy = vi.spyOn(prototype, "read").mockImplementation(async function (
-    this: unknown,
-    ...args: unknown[]
-  ) {
-    const result = await originalRead.apply(this, args);
+  interceptFileHandles("read", async ({ args, run }) => {
+    const result = await run(...args);
     if ((args[3] as number) > tail / 2) controller.abort(reason);
     return result;
   });
-  onTestFinished(() => spy.mockRestore());
   const provider = new ModelArtifactProvider();
   onTestFinished(() => provider.close());
   const result = await provider.inspect(
@@ -1936,28 +1911,16 @@ it.each([false, true])(
   },
 );
 
-it("keeps the PyTorch ZIP metadata read ceiling separate from expansion", async () => {
-  const limit = vi
-    .spyOn(modelFormat, "MODEL_REPORT_BYTES", "get")
-    .mockReturnValue(4);
-  onTestFinished(() => {
-    limit.mockRestore();
-  });
-  const error = await refusal(pytorchZipFixture());
+it("bounds the PyTorch ZIP directory read with max_report_bytes", async () => {
+  const error = await refusal(pytorchZipFixture(), { max_report_bytes: 4 });
   expect(error).toMatchObject({
     code: "resource_constraint",
-    retryable: false,
+    message: expect.stringContaining("The PyTorch ZIP directory"),
     details: {
-      reported_limits: { max_metadata_read_bytes: 4 },
-      refusal: {
-        kind: "fixed_ceiling",
-        allowance: "The PyTorch ZIP metadata read allowance",
-        unit: "bytes",
-        limit: 4,
-      },
+      reported_limits: { max_report_bytes: 4 },
+      limit: { parameter: "max_report_bytes", effective_value: 4 },
     },
   });
-  expect(error.details).not.toHaveProperty("limit");
 });
 
 it("keeps the ZIP decoder window refusal for PyTorch records", async () => {

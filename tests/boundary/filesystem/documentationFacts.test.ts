@@ -58,6 +58,7 @@ describe("literal tool counts", () => {
         : [`${start}/nested/page.md`, `${start}/nested/page.html`],
     );
     expect(samples.every(isLivingProsePath)).toBe(true);
+    expect(cached("docs/releases/7.1.0.contributions.json")).toBe(false);
     const directlyInspected = [
       ".cursor-plugin/skills/reverse-engineer-anything/SKILL.md",
       ".github/pull_request_template.md",

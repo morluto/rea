@@ -143,21 +143,30 @@ operation `describe_desktop_application_task` and predicate type
   arrays whose members were added or removed, of the members' kind where
   records share a `type`, `kind`, `format` or `category` field, as `/nodes`
   matching `[format=BOOK]`, and a count guard of the innermost array an edit
-  went through, as for XML; SQLite tables gain rows added,
+  went through, as for XML. When an edit clears a named JSON array or a
+  root array, including in a ZIP entry, the draft checks that the array
+  still exists and has zero members of any kind. SQLite tables gain rows added,
   changed and removed, plus their new row count. When an edit empties a
   table, the draft checks for zero rows and a complete view of that table
   together. A missing table also counts as zero rows, so the second check
   keeps a dropped table from passing. These two checks replace the individual
-  removals, even when hundreds of rows were cleared. A primary key identifies
-  a row only when all its columns are non-null. For example, a SQLite
+  removals, even when hundreds of rows were cleared. When a bulk edit changes
+  the row count and leaves rows in the table, the draft reserves one check
+  for the total. This catches extra deletions and incomplete inserts even
+  when the individual row checks fill the remaining slots. A primary key
+  identifies a row only when all its columns are non-null. For example, a SQLite
   table `items(id TEXT PRIMARY KEY, body TEXT NOT NULL)` can contain both
   `(NULL, 'alpha')` and `(NULL, 'beta')`. Replacing `alpha` with `gamma`
   produces a removal and an addition. The draft can suggest `row_absent`
   with `where: {"id":null,"body":"alpha"}` and `row_present` with
   `where: {"id":null,"body":"gamma"}`. Keep the body in both checks because
   the surviving `beta` row would match `{"id":null}` in either checkpoint.
-  For inserted rows the draft omits new primary key values that the app
-  may generate again. For a composite key it keeps each value already seen
+  When a rebuild changes which columns form the primary key, the draft
+  compares whole rows across both versions. For example, changing the key
+  from `id` to `rank` alone creates no row check. Editing a note at the same
+  time can produce checks for the full old and new rows, including both fields.
+  When the key columns stay the same, the draft omits new key values that
+  the app may regenerate for inserted rows. For a composite key it keeps each value already seen
   in the same key column at the seed. For example, adding a track used in
   another playlist to an existing playlist checks the new pair of playlist
   and track IDs, so adding the wrong track cannot pass on row count alone.

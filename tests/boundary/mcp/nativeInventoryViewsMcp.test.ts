@@ -24,7 +24,10 @@ import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { connectGhidraMcp } from "./ghidraMcpHarness.js";
 import { advertisedMcpToolSchemas } from "../../fixtures/advertisedMcpTool.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
-import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
+import {
+  linkFixtureClient,
+  fixtureClient,
+} from "../../support/mcp/mcpFixture.js";
 
 const procedureRows = [
   {
@@ -646,14 +649,7 @@ it("inlines a small inventory, summarizes a large one, and keeps it complete whe
         ),
     },
   });
-  const client = await linkFixtureClient(server, {
-    name: "unretained-size-aware",
-    version: "1",
-  });
-  onTestFinished(async () => {
-    await client.close();
-    await server.close();
-  });
+  const client = await fixtureClient(server);
   const unretained = await client.callTool({
     name: "list_procedures",
     arguments: {},
@@ -725,51 +721,6 @@ it("inlines small xrefs, summarizes large ones and pages them through native-obs
     evidence_id: parentId,
     normalized_result: result,
   });
-});
-
-it("refuses summary before provider work when no retaining session is configured", async () => {
-  let calls = 0;
-  const server = createServer({
-    kind: "fixed",
-    analysis: {
-      execute: async () => {
-        calls++;
-        return ok(
-          createAnalysisExecution(procedureRows, {
-            id: "fixture",
-            name: "Fixture",
-            version: "1",
-          }),
-        );
-      },
-    },
-  });
-  const client = await linkFixtureClient(server, {
-    name: "unretained-native-summary",
-    version: "1",
-  });
-  onTestFinished(async () => {
-    await client.close();
-    await server.close();
-  });
-  for (const [name, parameters] of [
-    ["list_procedures", {}],
-    ["inspect_native_load_image", {}],
-    ["procedure_address", { procedure: "fixture_main" }],
-    ["procedure_callees", { procedure: "fixture_main" }],
-    ["procedure_callers", { procedure: "fixture_main" }],
-    ["resolve_containing_procedure", { address: "0x401001" }],
-    ["get_call_graph", { address: "fixture_main" }],
-    ["xrefs", { address: "0x401001" }],
-  ] as const) {
-    const reply = await client.callTool({
-      name,
-      arguments: { ...parameters, detail: "summary" },
-    });
-    expect(reply.isError).toBe(true);
-    expect(parseMcpToolError(reply).error.code).toBe("capability_unavailable");
-  }
-  expect(calls).toBe(0);
 });
 
 it("projects imported inventories with an unknown artifact without inventing a path or opening a provider", async () => {

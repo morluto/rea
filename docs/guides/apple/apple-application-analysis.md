@@ -380,6 +380,10 @@ instead of caching one string per offset.
 Nothing is executed and no Apple tool is required, so the tool also works off
 macOS.
 
+Each Mach-O slice can declare its own install name with `LC_ID_DYLIB`.
+If a slice repeats that command, the trace marks the candidate as
+`malformed`, even when the two names agree.
+
 Resolution follows dyld:
 
 - `@executable_path` is the directory of the process root's executable. It is

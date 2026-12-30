@@ -157,6 +157,32 @@ const sqliteIndexTermSchema = z.strictObject({
   key: z.boolean(),
 });
 
+export const sqliteRowWindowIssue = (
+  rows: {
+    readonly returned_rows: number;
+    readonly row_limit: number;
+    readonly truncated: boolean;
+    readonly order: "rowid" | "primary_key" | "unspecified";
+    readonly row_offset: number;
+    readonly next_row_offset: number | null;
+  },
+  valueCount: number,
+  rectangular: boolean,
+) =>
+  rows.returned_rows !== valueCount ||
+  rows.returned_rows > rows.row_limit ||
+  !rectangular ||
+  rows.next_row_offset !==
+    (rows.truncated && rows.order !== "unspecified"
+      ? rows.row_offset + rows.returned_rows
+      : null)
+    ? {
+        code: "custom" as const,
+        message:
+          "Selected row counts, column dimensions and the next window must match the retained values",
+      }
+    : undefined;
+
 export const sqliteDatabaseSchema = z.strictObject({
   artifact: artifactSchema,
   wal: artifactSchema.nullable(),
@@ -259,21 +285,13 @@ export const sqliteDatabaseSchema = z.strictObject({
     })
     .nullable()
     .superRefine((rows, context) => {
-      if (
-        rows !== null &&
-        (rows.returned_rows !== rows.values.length ||
-          rows.returned_rows > rows.row_limit ||
-          rows.values.some((row) => row.length !== rows.columns.length) ||
-          rows.next_row_offset !==
-            (rows.truncated && rows.order !== "unspecified"
-              ? rows.row_offset + rows.returned_rows
-              : null))
-      )
-        context.addIssue({
-          code: "custom",
-          message:
-            "Selected row counts, column dimensions and the next window must match the retained values",
-        });
+      if (rows === null) return;
+      const issue = sqliteRowWindowIssue(
+        rows,
+        rows.values.length,
+        rows.values.every((row) => row.length === rows.columns.length),
+      );
+      if (issue !== undefined) context.addIssue(issue);
     }),
   limitations: z.array(z.string()),
 });

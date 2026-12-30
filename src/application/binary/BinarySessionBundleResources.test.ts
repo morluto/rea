@@ -339,9 +339,14 @@ it("cancels a resource switch during prior-client retirement and closes its cand
   expect(await session.close()).toMatchObject({ ok: true });
 });
 
-it.each([false, true])(
-  "keeps cancellation primary through resource retirement retry (live cleanup: %s)",
-  async (liveCleanup) => {
+it.each([
+  { liveCleanup: false, retained: false, failureBeforeAbort: false },
+  { liveCleanup: true, retained: false, failureBeforeAbort: false },
+  { liveCleanup: true, retained: true, failureBeforeAbort: false },
+  { liveCleanup: true, retained: true, failureBeforeAbort: true },
+])(
+  "preserves bundle close failure order (live cleanup: $liveCleanup, retained: $retained, failure first: $failureBeforeAbort)",
+  async ({ liveCleanup, retained, failureBeforeAbort }) => {
     const rootPath = await bundleRoot("rea-resource-cancel-close-failure-");
     const gate = phaseGate();
     let created = 0;
@@ -362,13 +367,15 @@ it.each([false, true])(
               ok: true,
               value: createAnalysisExecution(null, identity),
             }),
-            close: async () => {
+            close: async (options) => {
               if (candidate) {
                 candidateCloseAttempts += 1;
                 return { ok: true, value: null };
               }
               oldCloseAttempts += 1;
-              if (oldCloseAttempts === 1) {
+              if (oldCloseAttempts === (retained ? 2 : 1)) {
+                if (failureBeforeAbort)
+                  options?.onCleanupFailure?.(cleanupFailure);
                 await gate.hold();
               }
               if (oldCloseAttempts < 3) return err(cleanupFailure);
@@ -382,6 +389,7 @@ it.each([false, true])(
     });
 
     expect((await session.openBundleResources(rootPath)).ok).toBe(true);
+    if (retained) expect(await session.close()).toEqual(err(cleanupFailure));
     const controller = new AbortController();
     const reason = { phase: "resource-close-failed" };
     const opening = session.openBundleResources(rootPath, {
@@ -389,10 +397,16 @@ it.each([false, true])(
     });
     const result = await cancelDuringClose(opening, gate, controller, reason);
     if (result.ok) throw new Error("Expected failed resource switch");
-    expect(result.error.cleanupPrimary).toBeInstanceOf(AnalysisCancelledError);
-    expect(result.error.cleanupPrimary?.cause).toBe(reason);
+    if (failureBeforeAbort) expect(result.error).toBe(cleanupFailure);
+    else {
+      expect(result.error.cleanupPrimary).toBeInstanceOf(
+        AnalysisCancelledError,
+      );
+      expect(result.error.cleanupPrimary?.cause).toBe(reason);
+    }
     expect(result.error.cleanupIncomplete).toBe(true);
-    expect(candidateCloseAttempts).toBe(1);
+    expect(candidateCloseAttempts).toBe(retained ? 0 : 1);
+    expect(created).toBe(retained ? 1 : 2);
     expect(oldCloseAttempts).toBe(2);
     expect(await session.status()).toMatchObject({
       open: false,
@@ -401,8 +415,10 @@ it.each([false, true])(
     expect(await session.close()).toMatchObject({ ok: true });
     expect(oldCloseAttempts).toBe(3);
     expect(result.error.cleanupIncomplete).toBe(!liveCleanup);
-    if (liveCleanup) expect(result.error.cleanupResources).toEqual([]);
-    expect(result.error.cleanupPrimary?.cause).toBe(reason);
+    if (!failureBeforeAbort) {
+      if (liveCleanup) expect(result.error.cleanupResources).toEqual([]);
+      expect(result.error.cleanupPrimary?.cause).toBe(reason);
+    }
   },
 );
 

@@ -12,7 +12,7 @@ import { createEvidence, type Evidence } from "../../domain/evidence.js";
 import {
   MAX_JVM_CLASS_IDENTITY_BYTES,
   hasJvmClassHeader,
-  readJvmClassDebugMetadata,
+  readJvmClassDebugMetadataSteps,
 } from "../../domain/java/jvmClassFile.js";
 import {
   JVM_DEBUG_METADATA_OPERATION as operation,
@@ -21,6 +21,7 @@ import {
   jvmDebugMetadataReportSchema,
 } from "../../domain/java/jvmDebugMetadataReport.js";
 import { err, type Result } from "../../domain/result.js";
+import { dispatchQueuedInterrupts } from "../../process/queuedInterrupts.js";
 import {
   ArtifactResourceScope,
   artifactFileCeilingConstraint,
@@ -106,7 +107,7 @@ export class JvmDebugMetadataService {
       return err(
         cancelledBy(operation, signal, { partialObservation: observation }),
       );
-    const debug = readJvmClassDebugMetadata(bytes, {
+    const steps = readJvmClassDebugMetadataSteps(bytes, {
       ...(args.method_name === undefined
         ? {}
         : { methodName: args.method_name }),
@@ -119,6 +120,24 @@ export class JvmDebugMetadataService {
       extensionLimit: args.extension_limit,
       maxReportBytes: MAXIMUM_AGENT_RESULT_BUDGET_BYTES / 4,
     });
+    let step;
+    try {
+      do {
+        step = steps.next();
+        if (signal !== undefined) {
+          await dispatchQueuedInterrupts();
+          if (signal.aborted)
+            return err(
+              cancelledBy(operation, signal, {
+                partialObservation: observation,
+              }),
+            );
+        }
+      } while (!step.done);
+    } finally {
+      steps.return(null);
+    }
+    const debug = step.value;
     if (debug === null)
       return err(
         hasJvmClassHeader(bytes)

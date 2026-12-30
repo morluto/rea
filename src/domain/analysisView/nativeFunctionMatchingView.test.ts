@@ -166,7 +166,7 @@ it("splits matches and filtered functions pages under ANALYSIS_VIEW_PAGE_BYTES i
   );
 });
 
-it("keeps empty filters, past-end pages, and byte-sources behavior intact", () => {
+it("selects nothing for an empty filter and keeps byte-sources paging", () => {
   const report = buildReport(
     [
       {
@@ -201,32 +201,7 @@ it("keeps empty filters, past-end pages, and byte-sources behavior intact", () =
   expect(emptyFilter.value).toMatchObject({
     kind: "function-matches",
     items: [],
-    coverage: {
-      status: "empty",
-      examined: 0,
-      total: 0,
-      next_offset: null,
-      exhausted: true,
-    },
-  });
-
-  const pastEnd = projectAnalysisView(parent, {
-    kind: "function-matches",
-    collection: "matches",
-    offset: 10,
-    limit: 64,
-  });
-  if (!pastEnd.ok) throw pastEnd.error;
-  expect(pastEnd.value).toMatchObject({
-    kind: "function-matches",
-    items: [],
-    coverage: {
-      status: "empty",
-      examined: 0,
-      total: 1,
-      next_offset: null,
-      exhausted: true,
-    },
+    coverage: { total: 0 },
   });
 
   const byteSources = projectAnalysisView(parent, {

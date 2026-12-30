@@ -6,7 +6,7 @@ import { holdsTagOnly, pairMembers } from "./memberPairing.js";
 import { memberLookup } from "./viewPointer.js";
 import { zipEntryFormatAt, zipLeavesOut } from "./zipView.js";
 import { textViewLines } from "./desktopTextSyntax.js";
-import { isRecord } from "../../kernel/isRecord.js";
+import { isRecord, ownField } from "../../kernel/isRecord.js";
 
 const MAX_LISTED = 100;
 
@@ -272,8 +272,8 @@ const listedDifference = (
 
 const compareMaps = (
   kind: DesktopStateDifference["kind"],
-  before: ReadonlyMap<string, string>,
-  after: ReadonlyMap<string, string>,
+  before: ReadonlyMap<string, string | null>,
+  after: ReadonlyMap<string, string | null>,
 ): DesktopStateDifference => {
   const [added, removed, changed] = [found(), found(), found()];
   for (const [key, value] of after) {
@@ -351,14 +351,9 @@ export const sqliteKeyIndexes = (
 export const sqliteRowKey = (
   columns: readonly JsonValue[],
   key: readonly JsonValue[],
-  finalKey?: readonly JsonValue[],
 ) => {
   if (key.length === 0) return () => undefined;
-  const ordered =
-    finalKey !== undefined && sqliteColumnPermutation(key, finalKey)
-      ? finalKey
-      : key;
-  const indexes = sqliteKeyIndexes(columns, ordered);
+  const indexes = sqliteKeyIndexes(columns, key);
   if (indexes.includes(-1)) return () => undefined;
   return (row: readonly JsonValue[]): string | undefined =>
     indexes.every((index) => row[index] !== null && row[index] !== undefined)
@@ -366,46 +361,56 @@ export const sqliteRowKey = (
       : undefined;
 };
 
-export const sqliteColumnPermutation = (
+export const sqliteColumnLayout = (
   columns: readonly JsonValue[],
   order: readonly JsonValue[],
 ) => {
-  if (
-    columns.length !== order.length ||
-    columns.every((column, index) => column === order[index])
-  )
-    return undefined;
+  if (columns.length !== order.length) return { compatible: false };
+  if (columns.every((column, index) => column === order[index]))
+    return { compatible: true };
   const indexes = sqliteKeyIndexes(columns, order);
   return indexes.includes(-1) || new Set(indexes).size !== columns.length
-    ? undefined
-    : indexes;
+    ? { compatible: false }
+    : { compatible: true, indexes };
 };
+
+export const sqliteComparisonKey = (
+  before: readonly JsonValue[],
+  after: readonly JsonValue[],
+): readonly JsonValue[] =>
+  sqliteColumnLayout(before, after).compatible ? after : [];
+
+const tableFields = (
+  table: JsonValue | undefined,
+  field: "primary_key" | "columns",
+): readonly JsonValue[] =>
+  isRecord(table) && Array.isArray(table[field]) ? table[field] : [];
 
 const rowEntries = (
   view: JsonValue,
   skipped: ReadonlySet<string>,
-  targetTables?: Readonly<Record<string, JsonValue>>,
-): Map<string, string> => {
-  const entries = new Map<string, string>();
+  otherTables: Readonly<Record<string, JsonValue>>,
+  side: "before" | "after",
+): Map<string, string | null> => {
+  const entries = new Map<string, string | null>();
   for (const [name, table] of Object.entries(tablesOf(view))) {
     if (skipped.has(name) || !isRecord(table) || !Array.isArray(table.rows))
       continue;
-    const columns = Array.isArray(table.columns) ? table.columns : [];
-    const keyColumns = Array.isArray(table.primary_key)
-      ? table.primary_key
-      : [];
-    const target = targetTables?.[name];
-    const keyOf = sqliteRowKey(
-      columns,
-      keyColumns,
-      isRecord(target) && Array.isArray(target.primary_key)
-        ? target.primary_key
-        : undefined,
-    );
-    const order =
-      isRecord(target) && Array.isArray(target.columns)
-        ? sqliteColumnPermutation(columns, target.columns)
+    const columns = tableFields(table, "columns");
+    const other = ownField(otherTables, name);
+    const key = tableFields(table, "primary_key");
+    const sharedKey =
+      other === undefined
+        ? key
+        : side === "before"
+          ? sqliteComparisonKey(key, tableFields(other, "primary_key"))
+          : sqliteComparisonKey(tableFields(other, "primary_key"), key);
+    const keyOf = sqliteRowKey(columns, sharedKey);
+    const layout =
+      side === "before" && other !== undefined
+        ? sqliteColumnLayout(columns, tableFields(other, "columns"))
         : undefined;
+    const order = layout?.indexes;
     const seen = new Map<string, number>();
     for (const row of table.rows) {
       if (!Array.isArray(row)) continue;
@@ -419,7 +424,7 @@ const rowEntries = (
       seen.set(identity, occurrence + 1);
       entries.set(
         `${name}:${identity}${occurrence === 0 ? "" : `#${String(occurrence)}`}`,
-        value,
+        layout?.compatible === false ? null : value,
       );
     }
   }
@@ -499,8 +504,8 @@ const compareViews = (
       const unread = new Set([...unreadTables(before), ...unreadTables(after)]);
       return compareMaps(
         "rows",
-        rowEntries(before, unread, tablesOf(after)),
-        rowEntries(after, unread),
+        rowEntries(before, unread, tablesOf(after), "before"),
+        rowEntries(after, unread, tablesOf(before), "after"),
       );
     }
     case "binary":

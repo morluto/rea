@@ -390,6 +390,26 @@ describe.each([
     });
   });
 
+  it("reads zero-padded decimal pax lengths from OCaml tar and keeps later members", async () => {
+    const data = "a".repeat(513);
+    const result = await read(
+      build([
+        {
+          name: "PaxHeader",
+          type: "x",
+          data: "00000024 path=café.txt\n00000018 size=513\n",
+        },
+        { name: "short", size: 0, data },
+        { name: "after", data: "ok" },
+      ]),
+    );
+    expect([...result.contents]).toEqual([
+      ["café.txt", data],
+      ["after", "ok"],
+    ]);
+    expect(result.coverage).toEqual([{ status: "complete", limitations: [] }]);
+  });
+
   it("applies a Solaris X header to just the following member and reads past its extended size", async () => {
     const path = `docs/${"part-".repeat(21)}café.txt`;
     const data = "a".repeat(513);

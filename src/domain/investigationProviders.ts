@@ -238,9 +238,9 @@ export const RECONSTRUCTION_PROVIDER = {
   version: "1",
 } as const;
 
-export const MFC_CLASSES_PROVIDER = Object.freeze({
-  id: "rea-mfc-classes",
-  name: "REA MFC runtime class reader",
+export const CPP_CLASSES_PROVIDER = Object.freeze({
+  id: "rea-cpp-classes",
+  name: "REA C++ class reader",
   version: "1",
 } as const);
 

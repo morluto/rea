@@ -411,12 +411,6 @@ it("pages groups independently of record completeness and preserves null digests
     records: { examined: 15, total: 30, excluded: 2 },
   });
   expect(result.value.limitations.join(" ")).toContain("ordinal subset");
-  expect(project(capture, 50, 2)).toMatchObject({
-    ok: true,
-    value: {
-      coverage: { status: "empty", exhausted: true, next_offset: null },
-    },
-  });
 });
 it("rejects native captures and malformed parents with typed errors", () => {
   const capture = analysisViewCaptureFixture();

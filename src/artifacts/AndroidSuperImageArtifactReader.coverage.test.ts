@@ -36,6 +36,55 @@ const rawWithExpandedHeaders = () => {
   return bytes;
 };
 
+it("keeps the slot whose metadata lists a Virtual A/B COW partition", async () => {
+  const bytes = androidSuperFixture("raw");
+  for (const copy of [16384, 24576]) {
+    const name = copy + 128 + 52;
+    expect(bytes.subarray(name, name + 8).toString("ascii")).toBe("vendor_a");
+    bytes.write("vendor_a-cow", name, "ascii");
+    rehashSuperMetadata(bytes, copy);
+  }
+  const graph = await inventory(bytes);
+  expect(graph.coverage.status).toBe("complete");
+  expect(
+    graph.occurrences
+      .filter((row) => row.entry_kind === "metadata")
+      .map((row) => row.logical_path)
+      .sort(),
+  ).toEqual([
+    "slot-0/system_a",
+    "slot-0/vendor_a",
+    "slot-1/system_a",
+    "slot-1/vendor_a-cow",
+  ]);
+});
+
+it("keeps the primary mapping when its payload extends beyond the capture", async () => {
+  const bytes = androidSuperFixture("raw").subarray(0, 36864);
+  for (const copy of [20480, 16384]) {
+    bytes.writeBigUInt64LE(8n, copy + 128 + 104);
+    rehashSuperMetadata(bytes, copy);
+  }
+  const graph = await inventory(bytes);
+  expect(graph.coverage.status).toBe("complete");
+  expect(
+    graph.occurrences.find((row) => row.logical_path === "slot-0/system_a"),
+  ).toMatchObject({
+    source_location: { offset: 12416, length: 52 },
+    format_metadata: {
+      logical_bytes: "8192",
+      extents: [
+        {
+          record_offset: 12520,
+          physical_offset: "32768",
+          image_offset: null,
+          image_range_status: "truncated",
+        },
+      ],
+    },
+  });
+});
+
 describe("Android super image coverage", () => {
   it.each([
     ["template", 4096],
