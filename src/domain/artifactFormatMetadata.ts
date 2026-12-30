@@ -65,6 +65,10 @@ import {
   n64RomMetadataSchema,
 } from "./formatMetadata/packageAndGameMetadata.js";
 import {
+  xnbEntryMetadataSchema,
+  xnbMetadataSchema,
+} from "./formatMetadata/xnbMetadata.js";
+import {
   bfltMetadataSchema,
   bfltSegmentMetadataSchema,
   dfuSeElementMetadataSchema,
@@ -177,6 +181,8 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   jimageMetadataSchema,
   wxapkgMetadataSchema,
   wxapkgEntryMetadataSchema,
+  xnbMetadataSchema,
+  xnbEntryMetadataSchema,
   tarMetadataSchema,
   tarEntryMetadataSchema,
   arMetadataSchema,
@@ -344,6 +350,9 @@ const declarationsByKind: {
     "Its fields come from the package's own bytes, which content comparison covers.",
   "wxapkg-entry":
     "index is layout. source_path keeps the declared name, including a producer root prefix the occurrence path strips.",
+  xnb: "Its fields come from the asset's own bytes, which content comparison covers.",
+  "xnb-entry":
+    "role repeats the member path and compression is in the header bytes; content comparison covers its bytes.",
   ar: "The archive kind and symbol table count are properties of the carrier bytes.",
   "ar-entry": {
     unreadable: (metadata) => (metadata.mode === null ? ["mode"] : []),

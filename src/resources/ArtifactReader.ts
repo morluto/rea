@@ -238,6 +238,7 @@ export interface ArtifactReader {
     | "qt-rcc"
     | "unityfs"
     | "wxapkg"
+    | "xnb"
     | "jimage"
     | "tar"
     | "ar"

@@ -67,6 +67,7 @@ export const PE_OVERLAY_LEADING_FORMATS = [
   "qt-rcc",
   "unityfs",
   "wxapkg",
+  "xnb",
   "jimage",
   "uimage",
   "mcuboot",
