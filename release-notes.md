@@ -1507,6 +1507,7 @@
 * **firmware:** bound esp-nvs pages by bytes ([#19040](https://github.com/morluto/rea/issues/19040)) ([8aaabac](https://github.com/morluto/rea/commit/8aaabac79f0b50ee663f6b753dde5c1d5caeb089))
 * **firmware:** bound retained MMIO inspection pages by bytes ([#19098](https://github.com/morluto/rea/issues/19098)) ([2b5f37a](https://github.com/morluto/rea/commit/2b5f37aaaaeac324815d54d6ba5d69b8f94f2e38))
 * **firmware:** bound retained vector table pages by bytes ([#19087](https://github.com/morluto/rea/issues/19087)) ([09b43e2](https://github.com/morluto/rea/commit/09b43e2ac00fe4c48594d85117d204182d57561f))
+* **firmware:** cancel file reads during retained cleanup ([#26878](https://github.com/morluto/rea/issues/26878)) ([f33ad42](https://github.com/morluto/rea/commit/f33ad42301cdcda4c7e7b558edfa3e27caff5267))
 * **firmware:** classify MIPS hardware instructions in branch delay slots ([#23778](https://github.com/morluto/rea/issues/23778)) ([b0926a6](https://github.com/morluto/rea/commit/b0926a6bc43fa835df8d60fdcf95ebefc47d4e54))
 * **firmware:** count JSON escaping in MMIO representation limits ([#26794](https://github.com/morluto/rea/issues/26794)) ([2597bf7](https://github.com/morluto/rea/commit/2597bf7cb8543fc3d2521be89e26c3c3e384eb5f))
 * **firmware:** distinguish fixed image ceilings from adjustable file budgets ([#25498](https://github.com/morluto/rea/issues/25498)) ([5976376](https://github.com/morluto/rea/commit/59763766b24b11d47efae8204104fdbcbf03cb46))
