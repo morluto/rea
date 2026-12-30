@@ -405,3 +405,15 @@ rate: run `agent-env run DIRECTORY --task NAME --agent claude-code` with
 need a model endpoint: `LITELLM_BASE_URL` and `LITELLM_API_KEY`, or
 `base_url` and `api_key` under `[model]` in `.agentenv/config.toml`. Do not run
 agents unless asked. The bundle's seed is the user's real data: keep it local.
+
+## Capture limits and fallbacks (Chrome)
+
+- `environment-build` defaults to a 32 MiB input cap and exits 1 with no
+  partial output on larger HARs. Strip assets first (keep API/GraphQL/Firestore/auth
+  calls; drop JS/CSS/images/tracking). A 72 MiB HAR needed
+  `--max-input-bytes 209715200 --max-reply-bytes 629145600` and
+  `REA_CAPTURE_DECODER_OLD_GENERATION_MIB=4096`.
+- If `capture_browser_scenario` in connect mode fails unclassified against a
+  live CDP target, fall back to `agent-browser network har start --content all` /
+  `har stop`, then `rea inspect-web-network-capture <har> har` and
+  `rea environment-build <har> <dir>`.

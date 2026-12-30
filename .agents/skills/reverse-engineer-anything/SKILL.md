@@ -222,6 +222,15 @@ explicit path or endpoint and do not need it.
   pages; select one trace, stream ID and direction for contribution/range pages.
   Facts retain all-recorded-events-before-selection scope. Other qlog layouts
   and PCAP correlation are unsupported.
+- Live logged-in browser API capture: patch both `fetch` and `XMLHttpRequest`
+  in the tab before clicking; HAR `--content all` can still record
+  `postData: null` for most POST bodies. Re-snapshot after navigation, since
+  refs from the old document are dead. For Firestore, take collection keys
+  from the `Listen` `addTarget` query in the HAR rather than guessing;
+  `runQuery` needs a `where` (bare queries return 403), and a missing document
+  reads as `none`. Probe an unknown body from server errors (`400 param is
+  missing: <name>`, then `422 Unsupported type`) and brute-force the enum.
+  Grep large HARs with `rg -o` under `timeout 15` before parsing JSON.
 - User-owned Electron runtime already open: `list_electron_targets`. Before an electron-main Inspector attempt, check packaged fuses with `inspect_electron_fuses`; disabled `EnableNodeCliInspectArguments` means the app ignores `--inspect`.
 - Shipped application exposure for a local `.app`, install directory, ASAR, or executable: `audit_release_exposure` / `rea audit-release-exposure`; read [release exposure](references/native-and-artifacts.md#release-exposure).
 - Packet-field discovery: `inspect_packet_fields` searches installed protocols
