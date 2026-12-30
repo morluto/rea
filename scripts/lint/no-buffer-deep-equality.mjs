@@ -1,4 +1,8 @@
-import { createExpressionUnwrapper, findBinding } from "./bindings.mjs";
+import {
+  constInitializer,
+  createExpressionUnwrapper,
+  findBinding,
+} from "./bindings.mjs";
 
 const memberName = (node) =>
   node?.type === "MemberExpression" &&
@@ -34,21 +38,6 @@ const importedKind = (variable) => {
   if (source === "node:fs" && imported === "readFileSync")
     return "readFileSync";
   return null;
-};
-
-const constInitializer = (variable) => {
-  if (variable?.defs.length !== 1) return null;
-  const definition = variable.defs[0];
-  if (
-    definition?.type !== "Variable" ||
-    definition.node?.type !== "VariableDeclarator" ||
-    definition.parent?.kind !== "const" ||
-    variable.references.some(
-      (reference) => reference.isWrite() && !reference.init,
-    )
-  )
-    return null;
-  return definition.node.init;
 };
 
 const noBufferDeepEquality = {
