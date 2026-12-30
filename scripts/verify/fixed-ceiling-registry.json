@@ -123,6 +123,24 @@
       "reason": "Bounds aggregate UTF-8 bytes of expanded FNT member paths (16 MiB) before allocation so 61,440 files under deep prefixes cannot expand an 8 MiB FNT into gigabytes of retained path strings."
     }
   },
+  "src/artifacts/JavaSerializationArtifactReader.ts": {
+    "\"The Java serialization stream byte ceiling\"": {
+      "class": "representation",
+      "reason": "Bounds the stream (64 MiB) because its grammar can only be walked from the start with earlier handles available."
+    },
+    "\"The Java serialization handle allowance\"": {
+      "class": "representation",
+      "reason": "Bounds assigned handles (1,048,576) so a stream of tiny values cannot retain an unbounded handle table."
+    },
+    "\"The Java serialization member allowance\"": {
+      "class": "representation",
+      "reason": "Bounds declared fields and proxy interfaces (1,048,576) so class descriptors with minimal members cannot retain far more memory than their bytes."
+    },
+    "\"The Java serialization class data allowance\"": {
+      "class": "representation",
+      "reason": "Bounds class data sections (16,777,216) so small objects of a deep superclass chain cannot multiply the walk beyond the stream size."
+    }
+  },
   "src/artifacts/RenpyArchiveArtifactReader.ts": {
     "\"The Ren'Py archive index byte allowance\"": {
       "class": "representation",

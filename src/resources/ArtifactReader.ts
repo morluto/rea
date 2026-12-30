@@ -228,6 +228,7 @@ export interface ArtifactReader {
     | "game-boy-rom"
     | "gba-rom"
     | "nds"
+    | "java-serialization"
     | "renpy-archive"
     | "anvil-region"
     | "lua-bytecode"
