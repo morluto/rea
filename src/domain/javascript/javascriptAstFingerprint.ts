@@ -268,10 +268,40 @@ const collectCallExports = (
   const declarations = call.arguments[1];
   if (!definePropertyCall && t.isObjectExpression(declarations)) {
     collectObjectKeys(declarations, output);
+    const values = call.arguments[2];
+    if (t.isObjectExpression(values)) collectObjectKeys(values, output);
+    return;
+  }
+  if (!definePropertyCall && t.isArrayExpression(declarations)) {
+    if (!collectExportList(declarations, output)) unresolved();
     return;
   }
   const name = stringValue(declarations);
   if (name !== undefined) addExport(output, name);
+};
+
+const collectExportList = (
+  { elements }: t.ArrayExpression,
+  output: Set<string>,
+): boolean => {
+  if (elements.some((element) => t.isSpreadElement(element))) return false;
+  for (let index = 0; index < elements.length;) {
+    const name = stringValue(elements[index]);
+    const binding = elements[index + 1];
+    const holdsValue = t.isNumericLiteral(binding, { value: 0 });
+    if (
+      name === undefined ||
+      !(
+        holdsValue ||
+        t.isFunctionExpression(binding) ||
+        t.isArrowFunctionExpression(binding)
+      )
+    )
+      return false;
+    addExport(output, name);
+    index += holdsValue ? 3 : 2;
+  }
+  return true;
 };
 
 const memberRoot = (node: t.Node | null | undefined): t.Node | null => {

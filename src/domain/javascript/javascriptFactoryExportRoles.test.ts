@@ -148,6 +148,90 @@ it.each([
   expect(analysis.bundler_registrations[0]?.modules[0]?.exports).toEqual(names);
 });
 
+const moduleHelpers = `n.r=e=>{Object.defineProperty(e,"__esModule",{value:!0})},n.o=(e,t)=>Object.prototype.hasOwnProperty.call(e,t)`;
+const webpack5Runtime = `var n={};n.d=(e,t)=>{if(Array.isArray(t))for(var o=0;o<t.length;){var r=t[o++],i=t[o++],c=0===i?{enumerable:!0,value:t[o++]}:{enumerable:!0,get:i};n.o(e,r)||Object.defineProperty(e,r,c)}else for(var r in t)n.o(t,r)&&!n.o(e,r)&&Object.defineProperty(e,r,{enumerable:!0,get:t[r]})},${moduleHelpers};`;
+const rspackRuntime = `var n={};n.d=(e,r,t)=>{var o=(r,t)=>{for(var o in r)n.o(r,o)&&!n.o(e,o)&&Object.defineProperty(e,o,{enumerable:!0,[t]:r[o]})};o(r,"get"),o(t,"value")},${moduleHelpers};`;
+
+it.each([
+  [
+    "webpack values",
+    webpack5Runtime,
+    `(e,t,n)=>{n.r(t);const o=1,r=()=>2;n.d(t,["default",0,o,"with space",0,r])}`,
+    ["default", "with space"],
+  ],
+  [
+    "webpack getters followed by values",
+    webpack5Runtime,
+    `(e,t,n)=>{n.d(t,{live:()=>o});let o=1;n.d(t,["setLive",0,e=>{o=e},"title",0,"A page"])}`,
+    ["live", "setLive", "title"],
+  ],
+  [
+    "webpack getters inside a list",
+    webpack5Runtime,
+    `(e,t,n)=>{n.d(t,["a",()=>1,"b",0,"c","d",function(){return 2}])}`,
+    ["a", "b", "d"],
+  ],
+  [
+    "Rspack values without getters",
+    rspackRuntime,
+    `(e,t,n)=>{n.r(t),n.d(t,{},{default:function(e){return e},"with space":1})}`,
+    ["default", "with space"],
+  ],
+  [
+    "Rspack getters and values",
+    rspackRuntime,
+    `(e,t,n)=>{n.d(t,{live:()=>o},{setLive:e=>{o=e},title:"A page"});let o=1}`,
+    ["live", "setLive", "title"],
+  ],
+])("retains exports declared by %s", (_form, runtime, factory, names) => {
+  const chunk = `(self.webpackChunk=self.webpackChunk||[]).push([[1],{17:${factory}}]);`;
+  const exports: object = runInNewContext(
+    `${chunk}${runtime}var m={exports:{}};self.webpackChunk[0][1][17](m,m.exports,n);m.exports`,
+    { self: {} },
+  );
+  expect(Object.keys(exports).sort()).toEqual(names);
+  const analysis = analyzeJavaScriptStaticSource(chunk);
+  expect(analysis.bundler_registrations[0]?.modules[0]?.exports).toEqual(names);
+  expect(analysis.analysis_coverage.semantics.unknown_findings).toBe(0);
+});
+
+it.each([
+  [`["real",0,1,name,0,2]`, ["real"]],
+  [`["real",0,1,"ghost",maybeGetter,"other",0,2]`, ["real"]],
+  [`["real",0,1,"ghost"]`, ["real"]],
+  [`["real",0,1,"ghost",1,2]`, ["real"]],
+  [`["real",0,1,,0,2]`, ["real"]],
+  [`["ghost",0,...values,"other",0,2]`, []],
+])("counts an unreadable webpack export list %s", (list, names) => {
+  const analysis = analyzeJavaScriptStaticSource(
+    webpackChunk(`(e, t, n) { n.d(t, ${list}); }`),
+  );
+  expect(analysis.bundler_registrations[0]?.modules[0]?.exports).toEqual(names);
+  expect(analysis.analysis_coverage.semantics.unknown_findings).toBe(1);
+});
+
+it("does not read an export list defined on another object", () => {
+  const analysis = analyzeJavaScriptStaticSource(
+    webpackChunk(
+      `(e, t, n) { const r = {}; n.d(r, ["ghost", 0, 1]); n.d(r, {}, {phantom: 1}); n.d(t, ["real", 0, r]); }`,
+    ),
+  );
+  expect(analysis.bundler_registrations[0]?.modules[0]?.exports).toEqual([
+    "real",
+  ]);
+});
+
+it("does not read a property key array as a webpack export list", () => {
+  const analysis = analyzeJavaScriptStaticSource(
+    webpackChunk(
+      `(e, t) { t.real = 1; Object.defineProperty(t, ["ghost", 0, 1], {value: 1}); }`,
+    ),
+  );
+  expect(analysis.bundler_registrations[0]?.modules[0]?.exports).toEqual([
+    "real",
+  ]);
+});
+
 it("ignores unordered replacements of a non-export member write", () => {
   const analysis = analyzeJavaScriptStaticSource(
     webpackChunk("(e, t) { e.id = 1; for (const k of [1]) { e = {}; } }"),

@@ -717,10 +717,13 @@ export-shaped write through a role binding whose value at that read cannot be
 ordered against a replacement is also an unknown finding. Global
 property-definition intrinsics require lexical and visible-write proof. Factory export declarations
 name exports through the loader's `d` member, as a getter object
-(`d(exports, {name: getter})`) or as webpack 4's `d(exports, "name", getter)`;
-they also require the loader's `d` member to have no prior or unordered visible
-replacement, including writes through lexical aliases. Unrelated loader members
-do not invalidate declarations. Ordering describes declarations within one factory
+(`d(exports, {name: getter})`), as webpack 5's list of values
+(`d(exports, ["name", 0, value])`), as Rspack 2.1's getters followed by values
+(`d(exports, {name: getter}, {name: value})`), or as webpack 4's
+`d(exports, "name", getter)`. A list that cannot be read in full is an unknown
+finding. Declarations also require the loader's `d` member to have no prior or
+unordered visible replacement, including writes through lexical aliases.
+Unrelated loader members do not invalidate declarations. Ordering describes declarations within one factory
 activation; helper integrity on entry, effects of earlier invocations, and
 arbitrary call side effects remain unproven.
 Computed writes through a standalone loader's exposed module/cache table use
