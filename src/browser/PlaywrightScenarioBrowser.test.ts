@@ -29,6 +29,7 @@ import {
   withScenarioCommandDeadline,
 } from "./ScenarioCommandDeadline.js";
 import { PLAYWRIGHT_CLEANUP_CONFIRMATION_TIMEOUT_MS } from "./PlaywrightExecutionBoundary.js";
+import { isRecord } from "../kernel/isRecord.js";
 import { absoluteCallerPath } from "../filesystem/callerPath.js";
 import { snapshotEnvironment } from "../process/snapshotEnvironment.js";
 import {
@@ -622,18 +623,18 @@ const attachedBrowserFixture = (
   const discoverySession = Object.assign(new EventEmitter(), {
     send: vi.fn(async () => ({ targetInfo: { targetId: "page-1" } })),
     detach: vi.fn(async () => undefined),
-  }) as unknown as CDPSession;
+  });
   const environmentSession = Object.assign(new EventEmitter(), {
     send: vi.fn(
       async (method: string, parameters?: unknown) =>
         (await callbacks.send?.(method, parameters)) ?? {},
     ),
     detach: vi.fn(callbacks.detach ?? (async () => undefined)),
-  }) as unknown as CDPSession;
+  });
   const page = {
     emulateMedia: vi.fn(callbacks.emulateMedia ?? (async () => undefined)),
     isClosed: vi.fn(callbacks.isTargetClosed ?? (() => false)),
-  } as unknown as Page;
+  };
   const context = {
     pages: () => [page],
     newCDPSession: vi
@@ -646,10 +647,7 @@ const attachedBrowserFixture = (
     contexts: () => [context],
     isConnected: vi.fn(callbacks.isBrowserConnected ?? (() => true)),
     version: () => "fixture",
-  } as unknown as Pick<
-    Browser,
-    "contexts" | "close" | "isConnected" | "version"
-  >;
+  };
   const scenario = browserScenarioSchema.parse({
     browser: {
       mode: "connect",
@@ -683,38 +681,44 @@ const attachedBrowserFixture = (
   };
 };
 
-it("restores its environment overrides before releasing an attached browser", async () => {
-  const cleanupOrder: string[] = [];
-  const fixture = attachedBrowserFixture({
+const resetOrder = [
+  "focus",
+  "timezone",
+  "locale",
+  "device-metrics",
+  "media",
+] as const;
+const attachedCleanupFixture = (
+  record: (step: (typeof resetOrder)[number] | "session" | "browser") => void,
+) =>
+  attachedBrowserFixture({
     send: async (method, parameters) => {
+      if (method === "Emulation.clearDeviceMetricsOverride")
+        record("device-metrics");
+      if (!isRecord(parameters)) return;
       if (
         method === "Emulation.setFocusEmulationEnabled" &&
-        (parameters as { enabled?: boolean }).enabled === false
+        parameters.enabled === false
       )
-        cleanupOrder.push("focus");
+        record("focus");
       if (
         method === "Emulation.setTimezoneOverride" &&
-        (parameters as { timezoneId?: string }).timezoneId === ""
+        parameters.timezoneId === ""
       )
-        cleanupOrder.push("timezone");
-      if (
-        method === "Emulation.setLocaleOverride" &&
-        (parameters as { locale?: string }).locale === ""
-      )
-        cleanupOrder.push("locale");
-      if (method === "Emulation.clearDeviceMetricsOverride")
-        cleanupOrder.push("device-metrics");
+        record("timezone");
+      if (method === "Emulation.setLocaleOverride" && parameters.locale === "")
+        record("locale");
     },
     emulateMedia: async (options) => {
-      if (options?.colorScheme === null) cleanupOrder.push("media");
+      if (options?.colorScheme === null) record("media");
     },
-    detach: async () => {
-      cleanupOrder.push("session");
-    },
-    closeBrowser: async () => {
-      cleanupOrder.push("browser");
-    },
+    detach: async () => record("session"),
+    closeBrowser: async () => record("browser"),
   });
+
+it("restores its environment overrides before releasing an attached browser", async () => {
+  const cleanupOrder: string[] = [];
+  const fixture = attachedCleanupFixture((step) => cleanupOrder.push(step));
   const opened = await fixture.open();
   await opened.cleanup.close();
 
@@ -740,15 +744,7 @@ it("restores its environment overrides before releasing an attached browser", as
   });
   expect(fixture.environmentSession.detach).toHaveBeenCalledOnce();
   expect(fixture.browser.close).toHaveBeenCalledOnce();
-  expect(cleanupOrder).toEqual([
-    "focus",
-    "timezone",
-    "locale",
-    "device-metrics",
-    "media",
-    "session",
-    "browser",
-  ]);
+  expect(cleanupOrder).toEqual([...resetOrder, "session", "browser"]);
 });
 
 it("checks a late stop after attached restoration and before transport disconnect", async () => {
@@ -798,24 +794,14 @@ it("checks a late stop after attached restoration and before transport disconnec
   ]);
 });
 
-it.each(["locale", "focus"] as const)(
-  "retains a failed %s reset for cleanup retry",
+it.each(resetOrder)(
+  "retries only the failed %s reset before releasing an attached browser",
   async (mutation) => {
-    let resetAttempts = 0;
-    const fixture = attachedBrowserFixture({
-      send: async (method, parameters) => {
-        if (
-          (mutation === "locale" &&
-            method === "Emulation.setLocaleOverride" &&
-            (parameters as { locale?: string }).locale === "") ||
-          (mutation === "focus" &&
-            method === "Emulation.setFocusEmulationEnabled" &&
-            (parameters as { enabled?: boolean }).enabled === false)
-        ) {
-          resetAttempts += 1;
-          if (resetAttempts === 1) throw new Error("reset interrupted");
-        }
-      },
+    const order: string[] = [];
+    const fixture = attachedCleanupFixture((step) => {
+      const first = !order.includes(step);
+      order.push(step);
+      if (first && step === mutation) throw new Error("reset interrupted");
     });
     const opened = await fixture.open();
 
@@ -823,11 +809,12 @@ it.each(["locale", "focus"] as const)(
       reason: "cleanup_failed",
       cleanup: { reason: "reset interrupted" },
     });
+    expect(order).toEqual(resetOrder);
     expect(fixture.browser.close).not.toHaveBeenCalled();
     expect(fixture.environmentSession.detach).not.toHaveBeenCalled();
 
     await opened.cleanup.close();
-    expect(resetAttempts).toBe(2);
+    expect(order).toEqual([...resetOrder, mutation, "session", "browser"]);
     expect(fixture.environmentSession.detach).toHaveBeenCalledOnce();
     expect(fixture.browser.close).toHaveBeenCalledOnce();
   },
@@ -859,9 +846,7 @@ it.each(["rejected", "malformed acknowledgement"] as const)(
     const { failure } = result;
     if (outcome === "rejected") expect(failure).toBe(localeFailure);
     else expect(failure).toMatchObject({ reason: "protocol_error" });
-    expect(
-      vi.mocked(fixture.environmentSession.send).mock.calls.slice(2),
-    ).toEqual(
+    expect(fixture.environmentSession.send.mock.calls.slice(2)).toEqual(
       outcome === "rejected"
         ? [["Emulation.clearDeviceMetricsOverride", undefined]]
         : [
@@ -950,9 +935,9 @@ it.each([
         "detached",
         "disconnected",
       ]);
-      const commands = vi
-        .mocked(fixture.environmentSession.send)
-        .mock.calls.map(([name]) => name);
+      const commands = fixture.environmentSession.send.mock.calls.map(
+        ([name]) => name,
+      );
       expect(
         commands.filter(
           (name) => name === "Emulation.clearDeviceMetricsOverride",
