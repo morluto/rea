@@ -22,7 +22,10 @@ import type {
 } from "../ports/AnalysisProvider.js";
 import { createAnalysisExecution } from "../ports/AnalysisProvider.js";
 import type { JebOperation, JebRequest } from "../domain/jeb/jebAnalysis.js";
-import { jebResultSchemas } from "../domain/jeb/jebAnalysis.js";
+import {
+  jebInputSchemas,
+  jebResultSchemas,
+} from "../domain/jeb/jebAnalysis.js";
 import {
   AnalysisCancelledError,
   AnalysisCapabilityUnavailableError,
@@ -111,6 +114,9 @@ const openProject = z
   .passthrough();
 const listUnits = z
   .object({ success: z.literal(true), units: z.array(unitEntry) })
+  .passthrough();
+const listCodeItems = z
+  .object({ success: z.literal(true), results: z.array(z.string().min(1)) })
   .passthrough();
 const decompiledItem = z
   .object({ success: z.literal(true), text: z.string() })
@@ -347,6 +353,10 @@ export class JebProvider implements JebAnalysisPort {
         cancelled(request.operation);
         return this.#listUnits(request, signal);
       }
+      case "list_jeb_code_items": {
+        cancelled(request.operation);
+        return this.#listCodeItems(request, signal);
+      }
       case "decompile_jeb_item": {
         cancelled(request.operation);
         return this.#decompileItem(request, signal);
@@ -542,6 +552,81 @@ export class JebProvider implements JebAnalysisPort {
           ...(index > 0
             ? [
                 `This page starts at index ${index}; units before it are not included.`,
+              ]
+            : []),
+        ],
+      }),
+    );
+  }
+
+  async #listCodeItems(
+    request: Extract<JebRequest, { operation: "list_jeb_code_items" }>,
+    signal?: AbortSignal,
+  ) {
+    const { unit_path, item_kind, filter, index, count } = request.input;
+    const tool = JEB_ENGINE_TOOLS.list_jeb_code_items;
+    const payload = await this.#connection.call(
+      tool,
+      {
+        unit_path,
+        item_kind,
+        index,
+        count,
+        ...(filter === undefined ? {} : { filter }),
+      },
+      signal,
+    );
+    const listed = listCodeItems.parse(
+      this.#requireSuccess(payload, request.operation, tool, request.input),
+    );
+    const references = listed.results;
+    if (references.length > count)
+      throw new AnalysisProtocolError(
+        `JEB returned ${references.length} code items for a page of ${count}`,
+        {
+          diagnostics: {
+            endpoint: this.#selectedEndpoint,
+            upstream_response: payload,
+          },
+        },
+      );
+    const engine = await this.#engineForObservation(
+      request,
+      payload,
+      listed,
+      signal,
+    );
+    const endOfResults = references.length < count;
+    const following = jebInputSchemas.list_jeb_code_items.shape.index.safeParse(
+      index + references.length,
+    );
+    const nextIndex =
+      !endOfResults && following.success ? following.data : null;
+    const result = jebResultSchemas.list_jeb_code_items.parse({
+      engine,
+      unit_path,
+      item_kind,
+      filter: filter ?? null,
+      index,
+      count,
+      item_addresses: references,
+      end_of_results: endOfResults,
+      next_index: nextIndex,
+      coverage: index === 0 && endOfResults ? "complete" : "partial",
+    });
+    return ok(
+      createAnalysisExecution(result, this.#identity(engine.version), {
+        rawResult: payload,
+        limitations: [
+          "The engine caps code item pages at 100 and reports no total; a full page means more items may exist.",
+          ...(index > 0
+            ? [
+                `This page starts at index ${index}; items before it are not included.`,
+              ]
+            : []),
+          ...(!endOfResults && nextIndex === null
+            ? [
+                "The next index is outside the engine's integer range, so this selection cannot be continued.",
               ]
             : []),
         ],
