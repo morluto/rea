@@ -412,7 +412,6 @@ observedIt(
       });
     }
   },
-  60_000,
 );
 
 const run = (
