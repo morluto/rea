@@ -199,6 +199,14 @@ describe("doctor summary for a person", () => {
     expect(text).toContain("Everything you asked about is ready.");
   });
 
+  it("keeps an explicit skill exclusion in the command for the details", async () => {
+    const text = await summary({}, { skill: false });
+
+    expect(text).toContain(
+      "All details: `npx rea-agents doctor --skill=false --json`",
+    );
+  });
+
   it("keeps the requested checks in the command for the details", async () => {
     const text = await summary(
       { providerInspections: async () => [ghidra(false)] },
