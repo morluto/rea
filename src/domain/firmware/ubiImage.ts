@@ -161,12 +161,8 @@ export const recognizeUbiImage = (
   fileSize: number,
 ): UbiImageRecognition | undefined => {
   if (!hasMagic(prefix, 0, UBI_EC_MAGIC)) return undefined;
-  if (fileSize < UBI_HEADER_BYTES)
-    return {
-      state: "refused",
-      reason: truncatedEcHeaderDetail(fileSize),
-    };
-  if (prefix.length < UBI_HEADER_BYTES) return { state: "recognized" };
+  if (fileSize < UBI_HEADER_BYTES || prefix.length < UBI_HEADER_BYTES)
+    return { state: "recognized" };
   const read = readEcHeader(prefix);
   if (read.state === "invalid")
     return { state: "refused", reason: `UBI ${read.reason} at offset 0` };
