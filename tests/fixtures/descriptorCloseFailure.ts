@@ -19,13 +19,12 @@ export const expectRetainedDescriptor = (
   operation: string,
   additionalResources: readonly string[] = [],
 ): void => {
-  expect(result).toMatchObject({
-    ok: false,
-    error: {
-      cleanupIncomplete: true,
-      cleanupResources: [cleanup.path, ...additionalResources],
-      operation,
-    },
+  if (result.ok) throw new Error("Expected retained descriptor");
+  expect(projectAnalysisError(result.error).code).toBe("cleanup_incomplete");
+  expect(result.error).toMatchObject({
+    cleanupIncomplete: true,
+    cleanupResources: [cleanup.path, ...additionalResources],
+    operation,
   });
   expect(cleanup.handles).toHaveLength(1);
   expect(cleanup.handles[0]?.fd).toBeGreaterThanOrEqual(0);

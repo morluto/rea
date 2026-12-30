@@ -4,6 +4,8 @@
 
 - Let a cancelled binary hardening inspection return while a previous file close finishes. [#26825](https://github.com/morluto/rea/pull/26825) Thanks @XiaoBinGan.
 
+- Let a cancelled source map request return while REA retries an earlier file close. [#26843](https://github.com/morluto/rea/pull/26843) Thanks @XiaoBinGan.
+
 - Stop suggesting flags such as `--json` where `--format` needs a format name. [#26798](https://github.com/morluto/rea/pull/26798) Thanks @XiaoBinGan.
 
 - Report unknown coverage for undocumented Game Boy destinations and keep the original destination byte. [#26828](https://github.com/morluto/rea/pull/26828) Thanks @2SinceJuly.
