@@ -1466,6 +1466,32 @@ it.each([
   },
 );
 
+it.each(["+1:2.3-1", "-0:2.3-1"])(
+  "flags the signed Version epoch in %s",
+  async (version) => {
+    const report = await parse(
+      debPackageFixture({
+        controlText: `Package: hello\nVersion: ${version}\nArchitecture: all\n`,
+      }),
+    );
+    expect(report.coverage.status).toBe("partial");
+    expect(report.control?.version).toEqual({
+      raw: version,
+      epoch: null,
+      upstream: "2.3",
+      revision: "1",
+    });
+    expect(report.issues).toContainEqual(
+      expect.objectContaining({
+        kind: "malformed",
+        field: "Version",
+        detail:
+          "Version epoch must be a non-negative decimal integer that fits in a signed 32-bit field.",
+      }),
+    );
+  },
+);
+
 it("omits malformed dependency versions without losing valid alternatives", async () => {
   const report = await parse(
     debPackageFixture({

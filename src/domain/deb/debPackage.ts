@@ -173,7 +173,7 @@ export const debArchiveCompressionFromName = (
 
 const debianEpoch = z
   .string()
-  .regex(/^[+-]?\d+$/u)
+  .regex(/^\d+$/u)
   .transform(Number)
   .pipe(z.int32().nonnegative());
 
