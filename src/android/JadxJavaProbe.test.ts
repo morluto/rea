@@ -1,3 +1,4 @@
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { validateJadxConfiguration } from "./JadxConfiguration.js";
 import { DarwinProcessOwnershipInspectionError } from "../process/DarwinProcessRunTokenReader.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
@@ -13,6 +14,8 @@ import {
 import { createInspectionResources } from "../../tests/fixtures/inspectionResources.js";
 import { spawnFailure } from "../../tests/support/process/spawnFailure.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
+import { phaseGate } from "../../tests/support/lifecycleHarness.js";
+import { ArtifactResourceScope } from "../resources/index.js";
 
 it.each([false, true])(
   "retains physical preparation instead of reporting a Java refusal (batch: %s)",
@@ -255,5 +258,48 @@ it("reports EMFILE during macOS ownership helper preparation as a resource const
   } finally {
     prepare.mockRestore();
     await resources.close();
+  }
+});
+
+it("cancels the Java module probe while retained cleanup waits", async () => {
+  const scope = new ArtifactResourceScope();
+  const cleanup = phaseGate();
+  scope.retain({
+    kind: "lease",
+    resource: "/retained/java-probe-resource",
+    lease: { release: () => cleanup.hold() },
+  });
+  const caller = new AbortController();
+  const reason = new Error("Java probe cancelled during retained cleanup");
+  const startJava = vi.fn(() => {
+    throw new Error("Java must not start");
+  });
+  const probe = inspectJadxJava(
+    "/selected/java",
+    {},
+    {
+      resourceOwner: scope.forCloseOwners(),
+      signal: caller.signal,
+      launcher: javaPreparationLauncher(startJava),
+    },
+  );
+  try {
+    await cleanup.reached(probe, "retained Java probe cleanup");
+    caller.abort(reason);
+    const outcome = await Promise.race([
+      probe.catch((cause: unknown) => cause),
+      nextTurn("waiting for retained Java probe cleanup" as const),
+    ]);
+    if (typeof outcome === "string") throw new Error(outcome);
+    expect(outcome).toMatchObject({
+      _tag: "AnalysisCancelledError",
+      cause: reason,
+    });
+    expect(startJava).not.toHaveBeenCalled();
+    expect(scope.hasPending).toBe(true);
+  } finally {
+    cleanup.release();
+    await probe.catch(() => undefined);
+    await scope.close();
   }
 });

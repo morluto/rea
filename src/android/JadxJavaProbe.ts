@@ -113,7 +113,9 @@ export const inspectJadxJava = async (
 ): Promise<Result<JavaModules, JadxJavaProbeRefusal>> => {
   const operation = options.operation ?? "inspect_jadx_configuration";
   try {
-    return await options.resourceOwner.run(async () => {
+    const probe = async (): Promise<
+      Result<JavaModules, JadxJavaProbeRefusal>
+    > => {
       let observed: Result<JavaModules, JadxJavaProbeRefusal> | undefined;
       try {
         await prepareOwnedCommand(options.signal);
@@ -271,6 +273,9 @@ export const inspectJadxJava = async (
           );
         throw bindProcessInspectionCancellations(cause, primary, operation);
       }
+    };
+    return await options.resourceOwner.run(probe, options.signal, (reason) => {
+      throw cancelledBy(operation, carriedReason(reason));
     });
   } catch (cause: unknown) {
     if (cause instanceof AnalysisError) throw cause;
