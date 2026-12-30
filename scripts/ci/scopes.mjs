@@ -681,6 +681,7 @@ export const PATH_SCOPES = {
     "src/process/ProcessOwnership.part3.test.ts",
     "src/process/ProcessOwnership.validation.test.ts",
     "src/application/Update.test.ts",
+    "src/application/UpdateRuntime.release.test.ts",
     "tests/process-global/updateMaintenance.test.ts",
     "tests/conformance/providers/ghidra/realGhidraWindowsWorkflow.test.ts",
     ...WINDOWS_PACKAGE_TESTS,
