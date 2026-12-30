@@ -69,7 +69,7 @@ const verifyFault = async (fault) => {
     const failures = allFailures(failure);
     assert.ok(
       failures.includes(nativeCleanupState.primary),
-      `Original verification failure was lost (${fault})`,
+      "Original verification failure was lost",
     );
     if (fault === "early") {
       assert.deepEqual(nativeCleanupState.events, ["rm"]);
@@ -95,7 +95,7 @@ const verifyFault = async (fault) => {
         assert.equal(
           leases.size,
           fault === "both" ? 2 : 1,
-          `Exactly the failed owners remain retryable (${fault})`,
+          "Exactly the failed owners remain retryable",
         );
         assert.equal(failure.cleanupLeases.length, 1);
         await failure.cleanupLeases[0].release();
@@ -118,7 +118,11 @@ const verifyFault = async (fault) => {
 
 const checked = [];
 for (const fault of ["none", "client", "transport", "both", "early"]) {
-  await verifyFault(fault);
+  await verifyFault(fault).catch((cause) => {
+    throw new Error(`Native cleanup check failed for fault: ${fault}`, {
+      cause,
+    });
+  });
   checked.push(fault);
 }
 console.log(JSON.stringify(checked));
