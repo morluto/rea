@@ -1,12 +1,18 @@
-import { crc32 } from "node:zlib";
+import { deflateSync } from "node:zlib";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { CdpBrowserProvider } from "../../../src/browser/CdpBrowserProvider.js";
-import { captureWebScreenshotInputSchema } from "../../../src/domain/webScreenshot.js";
+import { comparePngScreenshots } from "../../../src/domain/pngVisualDiff.js";
+import {
+  captureWebScreenshotInputSchema,
+  compareWebScreenshotsInputSchema,
+  createWebScreenshotArtifact,
+} from "../../../src/domain/webScreenshot.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import {
   startFakeCdpBrowser,
   type FakeOptions,
 } from "../../fixtures/fakeCdpBrowser.js";
+import { pngFromIdat } from "../../fixtures/pngChunk.js";
 import { frameNavigated } from "./cdpBrowserProvider.support.js";
 
 const captureWithFake = async (options: FakeOptions) => {
@@ -20,16 +26,17 @@ const captureWithFake = async (options: FakeOptions) => {
   return { browser, result };
 };
 
-const screenshotData = (width: number, height: number) => {
-  const bytes = Buffer.from(
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==",
-    "base64",
-  );
-  bytes.writeUInt32BE(width, 16);
-  bytes.writeUInt32BE(height, 20);
-  bytes.writeUInt32BE(crc32(bytes.subarray(12, 29)), 29);
-  return { data: bytes.toString("base64") };
+const viewportPng = (width: number, height: number, bottomRightRed = 255) => {
+  const stride = 1 + width * 4;
+  const rows = Buffer.alloc(stride * height, 255);
+  for (let y = 0; y < height; y += 1) rows[y * stride] = 0;
+  rows[rows.length - 4] = bottomRightRed;
+  return pngFromIdat(width, height, 6, deflateSync(rows));
 };
+
+const screenshotData = (width: number, height: number) => ({
+  data: viewportPng(width, height).toString("base64"),
+});
 
 const withCssViewport = (metrics: Readonly<Record<string, unknown>>) => ({
   ...metrics,
@@ -419,6 +426,18 @@ describe("screenshot surface compatibility", () => {
     if (!result.ok) throw result.error;
     expect(result.value.viewport).toEqual({ width: 1295, height: 735 });
     expect(result.value.artifact.data_base64).toBe(image.data);
+    const comparison = comparePngScreenshots(
+      compareWebScreenshotsInputSchema.parse({
+        before: result.value.artifact,
+        after: createWebScreenshotArtifact(viewportPng(1295, 735, 0)),
+      }),
+    );
+    expect(comparison).toMatchObject({
+      status: "different",
+      compared_pixels: 1295 * 735,
+      changed_pixels: 1,
+      changed_bounds: { x: 1294, y: 734, width: 1, height: 1 },
+    });
     expect(
       browser.commands.filter(
         ({ method }) => method === "Page.captureScreenshot",
