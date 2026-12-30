@@ -87,6 +87,8 @@
 
 - Preserve pre-1970 modification times in Qt resource inventories for standalone and embedded resources. [#25675](https://github.com/morluto/rea/pull/25675). Thanks @2SinceJuly.
 
+- Wait for browser startup proxy shutdown to finish before reporting success to another caller. A failed shutdown can be retried.
+
 - When a local page changes during screenshot hashing or is not a regular file, `capture_web_screenshot` now reports that reason even if closing the file also fails.
 
 - Compare non-interlaced 8-bit grayscale PNGs with RGB screenshots while preserving alpha and grayscale transparency keys. [#25607](https://github.com/morluto/rea/pull/25607). Thanks @ShuaixinHuang.
