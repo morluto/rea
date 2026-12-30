@@ -31,6 +31,17 @@ input.on("line", (line) => {
     );
     return;
   }
+  if (request.method === "tools/list" && mode === "large") {
+    const tool = {
+      name: "large",
+      description: "x".repeat(11 * 1024 * 1024),
+      inputSchema: { type: "object" },
+    };
+    process.stdout.write(
+      `${JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { tools: [tool] } })}\n`,
+    );
+    return;
+  }
   process.stdout.write(
     `${JSON.stringify({
       jsonrpc: "2.0",

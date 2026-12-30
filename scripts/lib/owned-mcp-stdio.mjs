@@ -4,6 +4,7 @@ let implementation;
 
 export async function createOwnedMcpStdioTransport({
   gracefulInputCloseMs = 2000,
+  maxFrameBytes = 10 * 1024 * 1024,
   onStderr,
   ...options
 }) {
@@ -16,7 +17,7 @@ export async function createOwnedMcpStdioTransport({
   return new OwnedMcpStdioTransport(options, {
     provider: "artifact-verifier",
     label: "Artifact verifier",
-    maxFrameBytes: 10 * 1024 * 1024,
+    maxFrameBytes,
     gracefulInputCloseMs,
     onStderr,
     maxDiagnosticBytes: 64 * 1024,

@@ -72,6 +72,7 @@ async function createVerifierClient({
   env,
   name,
   version = "1",
+  maxFrameBytes,
   onStderr,
 }) {
   const transport = await createOwnedMcpStdioTransport({
@@ -82,6 +83,7 @@ async function createVerifierClient({
     env,
     expectedCommand: null,
     sweepTokenOwnedProcesses: true,
+    maxFrameBytes,
     onStderr,
   });
   const client = completeEvidenceClient(new Client({ name, version }));

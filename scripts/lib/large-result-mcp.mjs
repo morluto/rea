@@ -1,32 +1,24 @@
-import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
-import { completeEvidenceClient } from "./complete-evidence.mjs";
+import { withVerifierMcpClient } from "./verifier-mcp-owner.mjs";
 
-export const withLargeResultMcp = async (
-  { entrypoint, environment, maxBufferSize },
+export const withLargeResultMcp = (
+  { commands, entrypoint, environment, maxBufferSize },
   useClient,
-) => {
-  const client = completeEvidenceClient(
-    new Client({ name: "large-result-verifier", version: "1" }),
-  );
-  const transport = new StdioClientTransport({
-    command: process.execPath,
-    args: [entrypoint, "mcp"],
-    env: {
-      ...environment,
-      REA_MCP_MAX_RESPONSE_BYTES: String(maxBufferSize),
+) =>
+  withVerifierMcpClient(
+    {
+      commands,
+      name: "large-result-verifier",
+      command: process.execPath,
+      args: [entrypoint, "mcp"],
+      env: {
+        ...environment,
+        REA_MCP_MAX_RESPONSE_BYTES: String(maxBufferSize),
+      },
+      maxFrameBytes: maxBufferSize,
+      onStderr: (chunk) => process.stderr.write(chunk),
     },
-    stderr: "inherit",
-    maxBufferSize,
-  });
-  try {
-    await client.connect(transport);
-    return await useClient(client);
-  } finally {
-    try {
-      await client.close();
-    } finally {
-      await transport.close();
-    }
-  }
-};
+    async (client, transport) => {
+      await client.connect(transport);
+      return useClient(client);
+    },
+  );
