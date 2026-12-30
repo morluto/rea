@@ -67,5 +67,5 @@ export const readFormatRecordHeaderPage = async (
     }
     if (outcome.kind === "failed") throw outcome.cause;
     return outcome.value;
-  });
+  }, request.signal);
 };
