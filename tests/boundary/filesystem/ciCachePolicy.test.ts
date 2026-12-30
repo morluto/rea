@@ -1583,16 +1583,18 @@ it("publishes each hosted npm download cache from one writer", () => {
   const jobs = workflows.find(({ file }) => file === "ci.yml")?.workflow.jobs;
   if (!jobs) throw new Error("Missing CI jobs");
   expect(jobs.static?.["runs-on"]).toBe("ubuntu-24.04-arm");
-  expect(stepConditionValue(writers.get("static"), {})).toBe(true);
+  const savesCache = (job: string, context: Record<string, unknown>) => {
+    const value = stepConditionValue(writers.get(job), context);
+    return z.enum(["true", "false"]).parse(String(value)) === "true";
+  };
+  expect(savesCache("static", {})).toBe(true);
   for (const [suite, selected] of [
     ["true", "false"],
     ["false", "true"],
     ["false", "false"],
   ] as const) {
     const env = { SUITE_PASSED: suite, SELECTED_PASSED: selected };
-    expect(String(stepConditionValue(writers.get("test"), { env }))).toBe(
-      suite,
-    );
+    expect(savesCache("test", { env })).toBe(suite === "true");
   }
   for (const [os, arch, saves] of [
     ["Linux", "X64", true],
@@ -1600,9 +1602,7 @@ it("publishes each hosted npm download cache from one writer", () => {
     ["macOS", "X64", false],
     ["Windows", "X64", false],
   ] as const) {
-    expect(
-      stepConditionValue(writers.get("build"), { runner: { os, arch } }),
-    ).toBe(saves);
+    expect(savesCache("build", { runner: { os, arch } })).toBe(saves);
   }
   const { matrix, windowsSuites } = planChanges(
     {
@@ -1615,9 +1615,7 @@ it("publishes each hosted npm download cache from one writer", () => {
     gitRepository(repository),
   );
   const packages = matrix.include.filter((row) =>
-    z
-      .boolean()
-      .parse(stepConditionValue(writers.get("package-e2e"), { matrix: row })),
+    savesCache("package-e2e", { matrix: row }),
   );
   expect(
     packages
@@ -1643,11 +1641,7 @@ it("publishes each hosted npm download cache from one writer", () => {
     );
     expect(
       suites.filter((suite) =>
-        z.boolean().parse(
-          stepConditionValue(writers.get("windows-curated"), {
-            matrix: { suite },
-          }),
-        ),
+        savesCache("windows-curated", { matrix: { suite } }),
       ),
     ).toEqual(["capabilities"]);
   }
