@@ -943,10 +943,28 @@ const delimitedPage = ({
   return undefined;
 };
 
+const isScopeWideSearchTable = (
+  operation: unknown,
+  path: readonly string[],
+) => {
+  if (path.length !== 3 || path[1] !== "searched") return false;
+  const key = path[2];
+  return (
+    (operation === "search_bytes" &&
+      (key === "skipped_uninitialized" ||
+        key === "skipped_not_loaded" ||
+        key === "skipped_overlays")) ||
+    (operation === "search_instructions" &&
+      (key === "ranges" || key === "skipped"))
+  );
+};
+
 const unpagedTableMetadata = ({ ancestors, path }: DelimitedRowsSelection) => {
-  if (path.length !== 2 || path[0] !== "normalized_result") return undefined;
+  if (path[0] !== "normalized_result") return undefined;
   const operation = ancestors[0]?.operation;
   const table = path[1];
+  if (path.length !== 2)
+    return isScopeWideSearchTable(operation, path) ? {} : undefined;
   if (
     operation === "inspect_asset_catalog" &&
     (table === "catalogs" || table === "resource_key_matches")

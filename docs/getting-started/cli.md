@@ -1480,6 +1480,10 @@ and `next_offset` refer to the selected table, either `normalized_result.starts`
 or `normalized_result.data_in_code_entries`. Check `kind` to see which tables
 the command requested. With a positive limit, pass the selected table's
 `next_offset` to `--offset` until it is `null`. A zero limit returns counts only.
+For `search-bytes` and `search-instructions`, follow `pagination.next_cursor`
+for matches and for the byte ranges examined on each page (`searched.blocks`).
+Export skipped blocks and instruction scope ranges once. These describe the
+whole search scope and have empty `pagination` metadata.
 For `trace-native-values`, use `pagination.next_offset` for `normalized_result.nodes`
 and the `edges` sourced by those nodes. Export `procedures` and `unknowns` once.
 They span all node pages and have no continuation offset. A truncated traversal
