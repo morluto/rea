@@ -92,6 +92,11 @@ const oggCrc = (crc: number, bytes: Buffer): number => {
   return crc;
 };
 
+interface MalformedOggPage {
+  readonly kind: "malformed";
+  readonly detail: string;
+}
+
 interface OggPageCutOff {
   readonly kind: "truncated";
   readonly requiredEnd: number;
@@ -129,12 +134,17 @@ const readOggPage = async (
   readRange: ReadBoundedRange,
   at: number,
   fileSize: number,
-): Promise<OggPageRecord | OggPageCutOff | "malformed"> => {
+): Promise<OggPageRecord | OggPageCutOff | MalformedOggPage> => {
   const pageHead = await readRange(at, 27);
   if (pageHead === "truncated")
     return { kind: "truncated", requiredEnd: at + 27 };
-  if (pageHead.toString("latin1", 0, 4) !== "OggS") return "malformed";
-  if (pageHead[4] !== 0) return "malformed";
+  if (pageHead.toString("latin1", 0, 4) !== "OggS")
+    return { kind: "malformed", detail: "Ogg capture pattern is missing" };
+  if (pageHead[4] !== 0)
+    return {
+      kind: "malformed",
+      detail: `Ogg page version ${String(pageHead[4])} is not supported`,
+    };
   const headerType = pageHead[5]!;
   const fields = new BinaryReader(pageHead, true, "ogg-opus");
   const serial = fields.u32(14);
@@ -397,16 +407,16 @@ export const oggOpusLayout = async (
   while (at < fileSize) {
     admitMediaAssetRegions(serials.length + 1, limits);
     const page = await readOggPage(readRange, at, fileSize);
-    if (page === "malformed")
-      throw malformed(
-        "ogg-opus",
-        headPage === undefined
-          ? "Ogg capture pattern is missing or version is not 0"
-          : "Ogg page capture pattern is missing or version is not 0",
-        at,
-      );
     if ("kind" in page) {
-      cutOff = page;
+      if (page.kind === "truncated") cutOff = page;
+      else {
+        if (headPage === undefined)
+          throw malformed("ogg-opus", page.detail, at);
+        limitations.push(
+          `${page.detail} at offset ${String(at)}. Page inspection stopped.`,
+        );
+        brokenHeader = true;
+      }
       break;
     }
     if ((page.headerType & 0xf8) !== 0) {

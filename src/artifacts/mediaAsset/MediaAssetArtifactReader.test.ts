@@ -444,6 +444,52 @@ describe("Ogg Opus headers", () => {
     },
   );
 
+  it.each([
+    [0, "capture pattern"],
+    [4, "version"],
+  ] as const)(
+    "keeps earlier pages after a bad Ogg byte at +%i (%s)",
+    async (offset, reason) => {
+      const head = oggPage(0, 0n, opusHeadPacket(), 2);
+      const tags = opusTagsPacket(Buffer.alloc(280, 0x41));
+      const start = oggPage(1, -1n, tags.subarray(0, 255), 0);
+      const continuation = oggPage(2, 0n, tags.subarray(255), 1);
+      continuation[offset] = 1;
+      const bytes = Buffer.concat([
+        head,
+        start,
+        continuation,
+        oggOpusFixture(),
+      ]);
+      expect(recognizeArtifactFormat(recognitionInput(bytes))).toMatchObject({
+        state: "recognized",
+        format: "ogg-opus",
+      });
+      const result = await read("ogg-opus", bytes);
+      expect(result.metadata).toMatchObject({
+        channel_count: 2,
+        vendor: null,
+        page_sequences: [0, 1],
+        extent_check: "trailing-bytes",
+      });
+      expect(result.coverage[0]?.status).toBe("unknown");
+      expectCoverageLimitation(result, reason);
+      expectCoverageLimitation(
+        result,
+        `offset ${String(head.length + start.length)}`,
+      );
+      expect([...result.contents]).toEqual([
+        ["pages/0.bin", head],
+        ["pages/1.bin", start],
+      ]);
+
+      head[offset] = 1;
+      await expect(read("ogg-opus", head)).rejects.toMatchObject({
+        parseFailure: { kind: "malformed", format: "ogg-opus", offset: 0 },
+      });
+    },
+  );
+
   it("reports a cut-off later page as truncated coverage after OpusHead", async () => {
     const whole = oggOpusFixture();
     const first = 27 + whole[26]! + whole[27]!;
