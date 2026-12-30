@@ -6309,6 +6309,7 @@
 * **browser:** simplify action gates and exercise trace admission directly ([#24822](https://github.com/morluto/rea/issues/24822)) ([6dace7b](https://github.com/morluto/rea/commit/6dace7b4467d64d49085475720db97debd8b156b))
 * **browser:** synchronize DevTools port publication with discovery ([#26710](https://github.com/morluto/rea/issues/26710)) ([907a5da](https://github.com/morluto/rea/commit/907a5da94018cc9ab72939d31d54ab3719ab261b))
 * **browser:** synchronize source map admission with the first fetch ([#19354](https://github.com/morluto/rea/issues/19354)) ([e5776f4](https://github.com/morluto/rea/commit/e5776f4173bf92c803301feac679ccc2ce1a8b9e))
+* **browser:** trigger verifier actions when observation is ready ([#26805](https://github.com/morluto/rea/issues/26805)) ([e25e8e7](https://github.com/morluto/rea/commit/e25e8e790fac0a32dceb7e6e4dced8ae3eea5c22))
 * **browser:** verify one transport close per cleanup retry ([#26695](https://github.com/morluto/rea/issues/26695)) ([b40ea1d](https://github.com/morluto/rea/commit/b40ea1d86dbab3d8b2f4c684fdab9498d8df8cc4))
 * **browser:** verify pixels beyond the reported screenshot viewport ([#26638](https://github.com/morluto/rea/issues/26638)) ([b1805b2](https://github.com/morluto/rea/commit/b1805b25793c55bb4ccb93bd9fff2c3bb08daeec))
 * **browser:** verify retries of all five attached environment resets ([#26729](https://github.com/morluto/rea/issues/26729)) ([d8426bc](https://github.com/morluto/rea/commit/d8426bc1ede9a1e4f329c50ba5578ef93c2a6e25))
