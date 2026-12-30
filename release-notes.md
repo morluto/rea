@@ -1290,6 +1290,7 @@
 * **desktop:** preserve the count of newly added duplicate SQLite rows ([#25223](https://github.com/morluto/rea/issues/25223)) ([38f79a9](https://github.com/morluto/rea/commit/38f79a97fcf6e0f7d5ab3a25d2adf3dcf8919632))
 * **desktop:** preserve XML content in task draft previews ([#25304](https://github.com/morluto/rea/issues/25304)) ([0fd3873](https://github.com/morluto/rea/commit/0fd38731c3bcddc9c31b2668ee9e3e7a0bbb8f02))
 * **desktop:** prevent distinct withheld files from sharing one variable and handle ([#19847](https://github.com/morluto/rea/issues/19847)) ([0ea668b](https://github.com/morluto/rea/commit/0ea668bbb54bf089becb031170e6638ae8dc3cdc))
+* **desktop:** read APT option terminators after bracketed values ([#26816](https://github.com/morluto/rea/issues/26816)) ([55a7f80](https://github.com/morluto/rea/commit/55a7f8087061bc48c79cbba95bdb9e5607b228e6))
 * **desktop:** read the application ID from qualified Flatpak refs ([#25651](https://github.com/morluto/rea/issues/25651)) ([8d33b77](https://github.com/morluto/rea/commit/8d33b77722cb4842cb27b9bb5ba9e9e719a01606))
 * **desktop:** recognize XML after comments and processing instructions ([#25258](https://github.com/morluto/rea/issues/25258)) ([cbb8945](https://github.com/morluto/rea/commit/cbb89454bf537dd1f7fbf62e2195356be93eff24))
 * **desktop:** refuse a seed archive the secret scan cannot open ([#15242](https://github.com/morluto/rea/issues/15242)) ([39e8155](https://github.com/morluto/rea/commit/39e815500cfc6779375829285acde8d48446c265))
