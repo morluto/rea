@@ -233,6 +233,48 @@ mcpTest(
       ]),
     });
     expect(error.remediation.action).toContain("Use 'offset'");
+    for (const args of [
+      { offset: 0, next_offset: 20 },
+      { next_offset: null },
+      { next_offset: "20" },
+      { next_offset: -1 },
+      { next_offset: 1.5 },
+      { next_offset: 0 },
+      { next_offset: Number.MAX_SAFE_INTEGER + 1 },
+    ]) {
+      const refusal = parseMcpToolError(
+        await client.callTool({
+          name: "list_unknowns",
+          arguments: args,
+        }),
+      ).error;
+      expect(refusal.details, JSON.stringify(args)).toMatchObject({
+        issues: expect.arrayContaining([
+          expect.objectContaining({
+            path: ["next_offset"],
+            reason: "unknown_argument",
+          }),
+        ]),
+      });
+      expect(refusal.remediation.action, JSON.stringify(args)).not.toContain(
+        "Use 'offset'",
+      );
+    }
+    const noOffset = parseMcpToolError(
+      await client.callTool({
+        name: "search_guidance",
+        arguments: { query: "module", next_offset: 20 },
+      }),
+    ).error;
+    expect(noOffset.details).toMatchObject({
+      issues: expect.arrayContaining([
+        expect.objectContaining({
+          path: ["next_offset"],
+          reason: "unknown_argument",
+        }),
+      ]),
+    });
+    expect(noOffset.remediation.action).not.toContain("Use 'offset'");
   },
 );
 

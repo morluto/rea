@@ -106,6 +106,8 @@ export const knownArgumentMistakeGuidance = (
     const token = argumentAt(argumentName);
     return offset instanceof z.ZodNumber &&
       typeof token === "number" &&
+      token > 0 &&
+      argumentAt("offset") === undefined &&
       offset.safeParse(token).success
       ? OFFSET_INSTEAD_OF_NEXT_OFFSET
       : undefined;
