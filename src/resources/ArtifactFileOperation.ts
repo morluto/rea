@@ -271,13 +271,17 @@ export const artifactFileCancellationCause = (
     : cause.cancellation.reason;
 };
 
+const cancelArtifactRead = (reason: unknown): never => {
+  throw new ArtifactReaderFailure("cancelled", "Artifact read cancelled", {
+    cause: reason,
+  });
+};
+
 export const assertArtifactReadActive = (
   signal: AbortSignal | undefined,
+  cancel = cancelArtifactRead,
 ): void => {
-  if (isAborted(signal))
-    throw new ArtifactReaderFailure("cancelled", "Artifact read cancelled", {
-      cause: signal.reason,
-    });
+  if (isAborted(signal)) cancel(signal.reason);
 };
 
 export const yieldArtifactRead = async (
