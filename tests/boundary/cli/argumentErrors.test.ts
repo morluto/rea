@@ -149,4 +149,12 @@ it("respects token windows on terminal argument validation errors", () => {
   expect(terminal("--token-limit", "1")).toContain("showing tokens 0–1 of");
   expect(terminal("--token-offset", "1")).toContain("showing tokens 1–");
   expect(terminal("--token-offset", "0")).toBe(terminal("--format", "toon"));
+  for (const flags of [
+    ["--token-limit", "0"],
+    ["--token-offset", "3", "--token-limit", "8"],
+    ["--token-offset", "9999"],
+    ["--token-limit", "9999"],
+  ]) {
+    expect(terminal(...flags)).toBe(terminal("--format", "toon", ...flags));
+  }
 });
