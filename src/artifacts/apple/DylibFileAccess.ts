@@ -19,9 +19,13 @@ import {
   readArtifactFileChunks,
 } from "../../resources/index.js";
 import type { ArtifactIntegrityCheck } from "../../domain/artifactOperationError.js";
-import { hasMachoMagic } from "../../domain/apple/machoContainer.js";
+import {
+  MACHO_FORMAT,
+  hasMachoMagic,
+} from "../../domain/apple/machoContainer.js";
 import { readMachoImage } from "../../domain/apple/machoLoadCommandReader.js";
 import { readFileHandleRange } from "../../filesystem/readFileHandleRange.js";
+import { readArtifactFileBytes } from "../ArtifactFileRange.js";
 
 export class DylibFileAccess {
   constructor(
@@ -40,10 +44,15 @@ export class DylibFileAccess {
     return this.#read(entry.adapterKey, async (file, initial) => {
       if (!sameArtifactSourceIdentity(entry.sourceIdentity, initial))
         throw changed(entry.adapterKey);
-      const magic = await readFileHandleRange(file, 0, 4, () =>
-        assertArtifactReadActive(this.signal),
+      const size = safeMachoSize(entry.adapterKey, initial.size);
+      const magic = await readArtifactFileBytes(
+        MACHO_FORMAT,
+        file,
+        0,
+        Math.min(4, size),
+        size,
+        () => assertArtifactReadActive(this.signal),
       );
-      assertArtifactReadActive(this.signal);
       if (!hasMachoMagic(magic)) return undefined;
       return this.#image(entry.adapterKey, file, initial, magic);
     });
@@ -61,12 +70,7 @@ export class DylibFileAccess {
     identity: BigIntStats,
     prefix?: Buffer,
   ) {
-    const size = Number(identity.size);
-    if (!Number.isSafeInteger(size))
-      throw new ArtifactReaderFailure(
-        "limit",
-        `Mach-O file extent is not safely addressable: ${path}`,
-      );
+    const size = safeMachoSize(path, identity.size);
     const facts = await readMachoImage(async (offset, length) => {
       const clamped = Math.max(0, Math.min(length, size - offset));
       if (prefix !== undefined && offset === 0 && clamped <= prefix.length)
@@ -183,3 +187,13 @@ const changed = (
     `${path} changed while its dyld load commands were traced`,
     cause === undefined ? { integrityCheck } : { cause, integrityCheck },
   );
+
+const safeMachoSize = (path: string, rawSize: bigint): number => {
+  const size = Number(rawSize);
+  if (!Number.isSafeInteger(size))
+    throw new ArtifactReaderFailure(
+      "limit",
+      `Mach-O file extent is not safely addressable: ${path}`,
+    );
+  return size;
+};
