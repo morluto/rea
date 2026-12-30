@@ -5,7 +5,11 @@ import type { Duplex } from "node:stream";
 import { WebSocket } from "ws";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { createDeferred } from "../../fixtures/deferred.js";
-import { phaseArrival, phaseGate } from "../../support/lifecycleHarness.js";
+import {
+  phaseArrival,
+  phaseGate,
+  settledCause,
+} from "../../support/lifecycleHarness.js";
 
 import { CdpTargetSessionOwner } from "../../../src/browser/CdpTargetSessionOwner.js";
 import { CdpConnection } from "../../../src/browser/CdpConnection.js";
@@ -307,7 +311,7 @@ it.each(["success", "failure"] as const)(
   },
 );
 
-it("retries only the failed transport and does not repeat successful child cleanup", async () => {
+it("joins a stalled transport close on retry and leaves the active peer alone", async () => {
   const browser = await startFakeCdpBrowser();
   const owner = new CdpTargetSessionOwner();
   let active: CdpConnection | undefined;
@@ -338,17 +342,26 @@ it("retries only the failed transport and does not repeat successful child clean
     .spyOn(WebSocket.prototype, "terminate")
     .mockImplementation(() => forced.arrive());
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  let failures: readonly unknown[];
   try {
     const finished = owner.finish(failed);
-    const outcome = finished.catch((cause: unknown) => cause);
+    const outcome = settledCause(finished);
     await forced.reached(finished, "forced close attempt");
-    await vi.advanceTimersByTimeAsync(1_000);
-    const failure = await outcome;
-    expect(failure).toBeInstanceOf(ProviderCleanupError);
-    expect(failure).toMatchObject({
-      cleanupIncomplete: true,
-      cleanupResources: ["failed-session"],
-    });
+    const settled = vi.fn();
+    const retry = settledCause(owner.retryPending()).finally(settled);
+    await vi.advanceTimersByTimeAsync(999);
+    const early = settled.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(1);
+    failures = await Promise.all([outcome, retry]);
+    expect(early).toBe(0);
+    for (const failure of failures) {
+      expect(failure).toBeInstanceOf(ProviderCleanupError);
+      expect(failure).toMatchObject({
+        cleanupIncomplete: true,
+        cleanupResources: ["failed-session"],
+      });
+    }
+    expect(terminate).toHaveBeenCalledTimes(1);
   } finally {
     vi.useRealTimers();
     close.mockRestore();
@@ -356,6 +369,8 @@ it("retries only the failed transport and does not repeat successful child clean
   }
 
   await owner.retryPending();
+  for (const failure of failures)
+    expect(failure).toMatchObject({ cleanupIncomplete: false });
   await waitFor(() => expect(browser.activeConnectionCount()).toBe(1));
   const cleanup = vi.fn(async () => undefined);
   await owner.finish(active, cleanup);
