@@ -156,10 +156,21 @@ count). Some apps limit how many tools a model can see at once:
 - **Windsurf (Devin Desktop):** at most 100 in total across all servers. Turn
   individual tools on or off on each server's settings page
   ([Windsurf docs](https://docs.windsurf.com/windsurf/cascade/mcp)).
+- **OpenCode V2** (`@opencode/cli` 2.x) uses
+  [Code Mode](https://opencode.ai/docs/tools/#execute) by default. Leave it on
+  so the model can look up tools as it needs them.
+  **OpenCode V1** (`opencode-ai` 1.x) sends the full description of every
+  allowed REA tool with each request. V2 does the same if you set
+  [`codemode: false`](https://opencode.ai/docs/mcp-servers/) for REA or the
+  agent's permissions deny `execute` for all resources (`*`).
 
-If your app sends every tool to the model, a smaller set can leave more room
-for your conversation. For example, to work on web and Electron apps in
-Cursor, run the following command or ask your agent to run it for you.
+Tool descriptions take up space in the model's context window. If your app
+sends the full list with every request, it can crowd out your instructions,
+especially on a local model with a small window.
+
+Choose a smaller set to leave more room for your conversation. For example,
+to work on web and Electron apps in Cursor, run the following command or
+ask your agent to run it for you.
 
 ```sh
 npx rea-agents@latest setup --client cursor --tool-pack web
