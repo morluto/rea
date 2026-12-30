@@ -142,6 +142,8 @@
 
 - Read Unity 2018 `global-metadata.dat` files with the older version 24 layouts (272-byte header). `inspect_il2cpp_metadata` names the layout in `version_layout`; linking a binary to these files is not supported yet. [#25537](https://github.com/morluto/rea/issues/25537).
 
+- Inspect standalone FAISS `IndexFlatL2` and `IndexFlatIP` files with `inspect-artifact` and `inspect_artifact`. The root occurrence reports the dimensions, vector count, metric and payload extent. [#3667](https://github.com/morluto/rea/issues/3667).
+
 - Read SQLite tables and their rows when a view or trigger refers to the database by the name its application uses. REA checks the full schema on a read-only copy. [#26076](https://github.com/morluto/rea/pull/26076)
 
 - Stop validating a retained Protobuf descriptor report when MCP cancels a summary request. The original report remains available. [#1065](https://github.com/morluto/rea/issues/1065).

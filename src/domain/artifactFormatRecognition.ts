@@ -2,6 +2,7 @@ import {
   recognizeArtifactDocument,
   type ArtifactDocumentFormat,
 } from "./artifactDocument.js";
+import { hasFaissFlatMagic } from "./faissFlatIndex.js";
 import { hasBamlHeader } from "./managed/baml.js";
 import { hasDelphiMapHeader } from "./native/delphiMapSyntax.js";
 import { hasLabviewRsrcHeader } from "./labview/labviewArtifact.js";
@@ -460,6 +461,7 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
       ? { state: "recognized", format: "esp-image" }
       : { state: "refused", format: "esp-image", reason: ESP8266_REFUSAL };
   },
+  when("faiss-flat", hasFaissFlatMagic),
   when("fit", hasFitImagesNode),
   ({ prefix, fileSize }) =>
     recognizesPrefetchCapture(prefix, fileSize)

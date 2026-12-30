@@ -44,6 +44,10 @@ import { EspImageArtifactReader } from "./EspImageArtifactReader.js";
 import { SwfArtifactReader } from "./SwfArtifactReader.js";
 import { FitArtifactReader } from "./FitArtifactReader.js";
 import { McubootArtifactReader } from "./McubootArtifactReader.js";
+import {
+  FaissFlatArtifactReader,
+  FAISS_FLAT_LIMITATION,
+} from "./FaissFlatArtifactReader.js";
 import { WindowsPrefetchArtifactReader } from "./WindowsPrefetchArtifactReader.js";
 import type { GodotPckAdmission } from "./GodotPckLocation.js";
 import { GodotPckArtifactReader } from "./GodotPckArtifactReader.js";
@@ -974,6 +978,14 @@ const NON_ZIP_FORMATS = {
         options.integrity,
         options.readerLimits?.expanded_bytes,
       ),
+  }),
+  "faiss-flat": container("faiss-flat", {
+    roleContainer: true,
+    retainClassifiedSource: true,
+    absentInventory: "unavailable",
+    readerLimitation: FAISS_FLAT_LIMITATION,
+    createReader: (path, options) =>
+      new FaissFlatArtifactReader(path, sourceOf(options)),
   }),
   "windows-prefetch": container("windows-prefetch", {
     roleContainer: true,

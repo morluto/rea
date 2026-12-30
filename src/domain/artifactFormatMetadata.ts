@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { faissFlatMetadataSchema } from "./formatMetadata/faissFlatMetadata.js";
 import { arEntryMetadataSchema, arMetadataSchema } from "./arFormat.js";
 import {
   jarEntryMetadataSchema,
@@ -163,6 +164,7 @@ import { ndsEntryMetadataSchema, ndsMetadataSchema } from "./ndsRom.js";
 import { jvmClassMetadataSchema } from "./formatMetadata/jvmClassMetadata.js";
 
 export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
+  faissFlatMetadataSchema,
   jvmClassMetadataSchema,
   z.strictObject({
     kind: z.literal("document-header"),
@@ -497,6 +499,8 @@ const declarationsByKind: {
     "Its familyID and addresses are in its path, family_name is REA's label for the familyID, and its block counts and positions are layout; content comparison covers its bytes.",
   "ntfs-mft":
     "Its fields come from the file's own FILE record headers and resident file-name attributes, which content comparison covers.",
+  "faiss-flat":
+    "Its fields describe the header and payload layout, which content comparison covers.",
   "windows-prefetch":
     "Its fields come from the Prefetch header's own bytes, which content comparison covers.",
   "systemd-journal":

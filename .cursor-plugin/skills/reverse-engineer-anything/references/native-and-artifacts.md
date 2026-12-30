@@ -206,6 +206,16 @@ labelled derived. A missing optional section is observed absence of that
 structure. See
 [Windows Shell Link shortcuts](https://github.com/morluto/rea/blob/main/docs/guides/native/windows-shortcut.md).
 
+## FAISS flat indexes
+
+Use `inspect_artifact` with `detail: "complete"` on a standalone FAISS
+`IndexFlatL2` or `IndexFlatIP` file. Read the root occurrence's
+`format_metadata` for dimensions, vector count, metric and payload extent.
+An inner product alone cannot establish cosine similarity or normalization.
+The header does not identify the embedding model or source documents.
+
+See [FAISS flat indexes](https://github.com/morluto/rea/blob/main/docs/guides/native/faiss-flat.md).
+
 ## Windows Prefetch files
 
 Use `inspect_artifact` on a local `.pf` file when the question concerns recorded

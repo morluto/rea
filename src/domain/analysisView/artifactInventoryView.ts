@@ -444,6 +444,7 @@ function* projectArtifactInventoryViewSteps(
     inventory.manifest.root_format === "android-dtbo" ||
     inventory.manifest.root_format === "android-sparse-image" ||
     inventory.manifest.root_format === "ubi-image" ||
+    inventory.manifest.root_format === "faiss-flat" ||
     inventory.manifest.root_format === "windows-prefetch" ||
     inventory.manifest.root_format === "romfs" ||
     inventory.manifest.root_format === "ext4" ||

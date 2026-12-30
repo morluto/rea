@@ -203,6 +203,17 @@ it("recognizes a Nintendo 64 ROM in every byte order", () => {
   }
 });
 
+it("claims only supported FAISS flat tags, including a short header", () => {
+  for (const tag of ["IxF2", "IxFI"])
+    expect(recognize(Buffer.from(tag))).toMatchObject(
+      recognizedFormat("faiss-flat"),
+    );
+  for (const tag of ["IxF", "IxFl", "IwFl", "\u00c9xF2"])
+    expect(recognize(Buffer.from(tag, "latin1"))).not.toEqual(
+      recognizedFormat("faiss-flat"),
+    );
+});
+
 it("recognizes a Prefetch header and its MAM container by signature", () => {
   for (const bytes of [
     prefetchRecognitionBytes(),

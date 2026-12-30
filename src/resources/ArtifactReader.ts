@@ -289,6 +289,7 @@ export interface ArtifactReader {
     | "bflt"
     | "esp-flash-image"
     | "fit"
+    | "faiss-flat"
     | "windows-prefetch"
     | "swf"
     | "mcuboot"
