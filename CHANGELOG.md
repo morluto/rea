@@ -69,6 +69,8 @@
 
 - Honor cancellation while Go binary and PE resource inspections wait for an earlier file handle to close. The existing cleanup continues.
 
+- Reject browser scenario results that arrive at or after the command deadline even when the timeout callback has not run yet. Release any late session.
+
 - Stop setting up service-worker rules for a detached browser frame when a command reply arrives late. Keep the replacement frame under the selected policy.
 
 - Avoid closing a late browser context again when retrying profile removal. Callers waiting for the same release now observe the same result.
