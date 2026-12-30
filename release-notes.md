@@ -2508,6 +2508,7 @@
 * **uf2:** report a short first block with the start magic as truncated ([#21214](https://github.com/morluto/rea/issues/21214)) ([353076a](https://github.com/morluto/rea/commit/353076ac49bd48ae94ca1aec711be230e090682a))
 * **uf2:** report nonzero data-area padding as unknown coverage ([#22007](https://github.com/morluto/rea/issues/22007)) ([1fbe279](https://github.com/morluto/rea/commit/1fbe279c84fec5ce1273b49b2ea56439c9176bb8))
 * **uf2:** report nonzero padding between metadata locations ([#25599](https://github.com/morluto/rea/issues/25599)) ([4f8a378](https://github.com/morluto/rea/commit/4f8a37848b0f3df3d70843183daf0b88d1040d3c))
+* **uf2:** report undefined block flag bits as unknown coverage ([#25782](https://github.com/morluto/rea/issues/25782)) ([d8ad67c](https://github.com/morluto/rea/commit/d8ad67c29da3f08fd60d0f807d9dccc150bf1d0a))
 * **uimage:** report a cut uImage signature as truncated ([#21918](https://github.com/morluto/rea/issues/21918)) ([99f1f3a](https://github.com/morluto/rea/commit/99f1f3af4768d4b592ea3ed45966cd0b696e0809))
 * **uimage:** report a short uImage header as truncated ([#20892](https://github.com/morluto/rea/issues/20892)) ([326dadc](https://github.com/morluto/rea/commit/326dadca9c276edc7969792a6a4d29e16a6cfaa4))
 * **uniffi:** cancel retained library summary validation ([#25894](https://github.com/morluto/rea/issues/25894)) ([b406ba8](https://github.com/morluto/rea/commit/b406ba8729e5ba75ce8c1235afe157adcf563fd5))
