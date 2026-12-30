@@ -62,6 +62,7 @@ import { createDebPackageService } from "./debPackage.js";
 import { createNugetNupkgService } from "./nugetNupkg.js";
 import { createPythonWheelService } from "./pythonWheel.js";
 import { createVsixPackageService } from "./vsixPackage.js";
+import { createTvPackageService } from "./tvPackage.js";
 import { createOciImageLayoutService } from "./ociImageLayout.js";
 import { createYaraMatchesService } from "./yara.js";
 import { createWebNetworkCaptureService } from "./webNetworkCaptures.js";
@@ -152,6 +153,7 @@ import type { DebPackageService } from "../application/deb/DebPackageService.js"
 import type { NugetNupkgService } from "../application/nuget/NugetNupkgService.js";
 import type { PythonWheelService } from "../application/python/PythonWheelService.js";
 import type { VsixPackageService } from "../application/vsix/VsixPackageService.js";
+import type { TvPackageService } from "../application/tvPackage/TvPackageService.js";
 import type { OciImageLayoutService } from "../application/oci/OciImageLayoutService.js";
 import type { YaraMatchesService } from "../application/yara/YaraMatchesService.js";
 import type { BeamService } from "../application/erlang/BeamService.js";
@@ -196,6 +198,7 @@ export interface CapabilityServiceOptions {
   readonly nugetNupkg?: NugetNupkgService;
   readonly pythonWheel?: PythonWheelService;
   readonly vsixPackage?: VsixPackageService;
+  readonly tvPackage?: TvPackageService;
   readonly ociImageLayout?: OciImageLayoutService;
   readonly yaraMatches?: YaraMatchesService;
   readonly erlangBeam?: BeamService;
@@ -509,6 +512,9 @@ const modules = {
   ),
   vsixPackage: service(
     ({ options }) => options.vsixPackage ?? createVsixPackageService(),
+  ),
+  tvPackage: service(
+    ({ options }) => options.tvPackage ?? createTvPackageService(),
   ),
   ociImageLayout: service(
     ({ options }) => options.ociImageLayout ?? createOciImageLayoutService(),

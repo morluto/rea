@@ -461,6 +461,16 @@ const formatProbes = (
       ? [...zipPackageProbes(inventory), ...firmwareProbes(inventory)]
       : zipPackageProbes(inventory);
   if (format === "tar") return firmwareProbes(inventory);
+  if (format === "ar" || format === "deb")
+    return [
+      ...probesForFormat(format),
+      {
+        operation: "inspect_webos_package",
+        rationale:
+          "Inspect the ar package for webOS application metadata and contents without installing it.",
+        authority: "artifact-bytes",
+      },
+    ];
   if (format === "fit") return fitProbes(inventory);
   if (
     format === "swf" &&
@@ -590,6 +600,18 @@ const zipPackageProbes = (
       operation: "inspect_vsix_package",
       rationale:
         "Decode the VS Code extension manifests, activation events and native members without installing or running the extension.",
+      authority: "artifact-bytes",
+    });
+  if (
+    inventory.occurrences.some(
+      ({ logical_path, entry_kind }) =>
+        logical_path === "config.xml" && entry_kind === "file",
+    )
+  )
+    probes.push({
+      operation: "inspect_tizen_package",
+      rationale:
+        "Inspect the Tizen widget manifest and package contents without installing it.",
       authority: "artifact-bytes",
     });
   const format = inventory.manifest.root_format;

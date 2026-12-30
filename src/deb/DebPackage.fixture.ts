@@ -7,7 +7,7 @@ import {
   arMemberHeader,
   type ArMemberSpec,
 } from "../domain/arFormat.fixture.js";
-import { compressXz } from "./xzDecoder.js";
+import { compressXz } from "../compression/xzDecoder.js";
 
 const TAR_BLOCK = 512;
 const octalField = (value: number, width: number): string =>

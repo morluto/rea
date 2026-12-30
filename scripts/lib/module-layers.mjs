@@ -79,6 +79,7 @@ export const UNIT_LAYERS = Object.freeze(
       "rust",
       "signals",
       "sqlite",
+      "tvPackage",
       "uefi",
       "v8",
       "wasm",
@@ -190,6 +191,7 @@ export const ENTRY_FILES = Object.freeze(
   Object.fromEntries(
     Object.entries({
       resources: ["index.ts"],
+      tvPackage: ["TvPackageProvider.ts", "TvPackageProviderIdentity.ts"],
       adb: ["AdbProvider.ts", "AdbProviderIdentity.ts"],
       android: [
         "JadxDoctor.ts",
