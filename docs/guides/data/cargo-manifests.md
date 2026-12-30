@@ -30,7 +30,8 @@ has no root package. It can declare shared dependencies in
 REA also flags misplaced `[lib]`, `[badges]`, `[lints]`, `[hints]`,
 `[[bin]]`, `[[example]]`, `[[test]]` and `[[bench]]` sections without
 inventorying their contents. Multiple binaries share one diagnostic at
-`/bin`. Use `[workspace.lints]` for shared lints.
+`/bin`. A single table such as `[bin]` is also flagged. Declare the target
+as `[[bin]]` in a package manifest. Use `[workspace.lints]` for shared lints.
 
 ## Declaration shape
 

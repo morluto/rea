@@ -41,7 +41,8 @@ const DEPENDENCY_TABLES = [
   "build_dependencies",
 ] as const;
 
-const PACKAGE_ONLY_TABLES = [
+const PACKAGE_TARGET_ARRAYS = ["bin", "example", "test", "bench"];
+const PACKAGE_ONLY_SECTIONS = [
   ...DEPENDENCY_TABLES,
   "target",
   "features",
@@ -49,8 +50,25 @@ const PACKAGE_ONLY_TABLES = [
   "badges",
   "lints",
   "hints",
+  ...PACKAGE_TARGET_ARRAYS,
 ];
-const PACKAGE_TARGET_ARRAYS = ["bin", "example", "test", "bench"];
+
+const virtualWorkspaceDiagnostic = (
+  name: string,
+  value: unknown,
+): string | undefined => {
+  if (value === undefined) return undefined;
+  const arrayTarget = PACKAGE_TARGET_ARRAYS.includes(name);
+  if (arrayTarget) {
+    if (isRecord(value))
+      return `[${name}] is a single table. Declare [[${name}]] in a package manifest instead.`;
+    if (!Array.isArray(value)) return undefined;
+  } else if (!isRecord(value)) return undefined;
+  if (name === "lints")
+    return "[lints] requires a root package. Use [workspace.lints] for shared lints or move [lints] to a package manifest.";
+  const section = arrayTarget ? `[[${name}]]` : `[${name}]`;
+  return `${section} requires a root package. Move it to a package manifest or declare a root [package].`;
+};
 
 interface DependencyTable {
   readonly pointer: string;
@@ -642,18 +660,13 @@ export const parseCargoManifest = (
       is_workspace_root: workspace !== undefined,
     });
   } else {
-    const misplaced = [
-      ...PACKAGE_ONLY_TABLES.filter((name) => isRecord(table[name])),
-      ...PACKAGE_TARGET_ARRAYS.filter((name) => Array.isArray(table[name])),
-    ];
-    for (const name of misplaced) {
-      const section = Array.isArray(table[name]) ? `[[${name}]]` : `[${name}]`;
+    for (const name of PACKAGE_ONLY_SECTIONS) {
+      const message = virtualWorkspaceDiagnostic(name, table[name]);
+      if (message === undefined) continue;
       const recorded = inventory.diagnostic(
         "invalid-manifest-form",
         `/${name}`,
-        name === "lints"
-          ? "[lints] requires a root package. Use [workspace.lints] for shared lints or move [lints] to a package manifest."
-          : `${section} requires a root package. Move it to a package manifest or declare a root [package].`,
+        message,
       );
       if (!recorded.ok) return recorded;
     }

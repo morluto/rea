@@ -158,6 +158,25 @@ name = "two"`);
     },
   );
 
+  it.each(["bin", "example", "test", "bench"])(
+    "flags a single [%s] table and suggests the array form in a package",
+    (name) => {
+      const report = read(`[workspace.dependencies]
+serde = "1"
+[${name}]
+name = "demo"`);
+      expect(report.diagnostics).toMatchObject([
+        {
+          code: "invalid-manifest-form",
+          source_pointer: `/${name}`,
+          message: expect.stringContaining(`[[${name}]]`),
+        },
+      ]);
+      expect(report.summary.workspace_dependencies).toBe(1);
+      expect(report.source_coverage.status).toBe("partial");
+    },
+  );
+
   it("keeps the existing diagnostic for a malformed section", () => {
     const report = read("dependencies = 42\n[workspace]");
     expect(report.diagnostics).toMatchObject([
