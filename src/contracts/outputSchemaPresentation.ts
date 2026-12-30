@@ -79,10 +79,9 @@ const throughRemovableLocation = (
 
 const throughRemovableTarget = (
   sourceScope: JsonSchemaScope | undefined,
-  targetScope: JsonSchemaScope | undefined,
+  targetScope: JsonSchemaScope,
   targetPath: readonly string[],
 ): boolean => {
-  if (targetScope === undefined) return true;
   if (
     throughRemovableLocation(
       targetScope.root,
@@ -198,26 +197,20 @@ const normalizationContext = (root: Readonly<Record<string, unknown>>) => {
     if (!ignoresSiblings && patternChanged) markChanged(fact);
     if (typeof schema.$ref === "string") {
       const target = references.resolve(scope, schema.$ref);
-      const targetScope =
-        target.kind === "target" ? (target.scope ?? scope) : scope;
-      if (
-        target.kind === "target" &&
-        !throughRemovableTarget(scope, targetScope, target.path)
-      ) {
-        const dependency = factAt(target.value, targetScope);
+      if (target.kind === "target") {
+        const dependency = factAt(target.value, target.scope);
         dependency?.dependents.add(fact);
         dependency?.evaluationDependents.add(fact);
-        if (
+        if (throughRemovableTarget(scope, target.scope, target.path))
+          untracked.push(fact);
+        else if (
           dependency !== undefined &&
           isObject(target.value) &&
           !sites
-            .get(references.enter(target.value, targetScope))
+            .get(references.enter(target.value, target.scope))
             ?.has(target.value)
         )
           fact.opaqueReference = dependency;
-      } else if (target.kind !== "unresolved") {
-        fact.opaqueReference = fact;
-        markChanged(fact);
       } else untracked.push(fact);
     }
     if (
@@ -278,6 +271,7 @@ const normalizationContext = (root: Readonly<Record<string, unknown>>) => {
       }
   return {
     references,
+    hasChanges: changed.length > 0,
     changed: (schema: object, scope: JsonSchemaScope | undefined) =>
       indexed.get(scope)?.get(schema)?.changed === true,
     lostEvaluation: (schema: object, scope: JsonSchemaScope | undefined) =>
@@ -436,8 +430,17 @@ export const presentOutputJsonSchema = (
     if (projection.kind !== "exact") widened = true;
     else if (projection.pattern !== pattern) rewritten = true;
   }
-  if (hasNonSubschemaReference(root) || widened)
+  if (widened)
     return normalizeAdvertisedSchema(root).schema as Record<string, unknown>;
+  if (hasNonSubschemaReference(root)) {
+    const context = normalizationContext(root);
+    if (context.hasChanges)
+      return normalizeAdvertisedSchema(
+        root,
+        context,
+        context.references.rootScope,
+      ).schema as Record<string, unknown>;
+  }
   return rewritten
     ? (replaceExactPatterns(root) as Record<string, unknown>)
     : root;
@@ -556,10 +559,9 @@ const hasNonSubschemaReference = (root: Record<string, unknown>): boolean => {
   if (!hasId && refs.every((ref) => ref.startsWith("#/")))
     return refs.some((ref) => pointsOutsideRootSubschemas(root, ref));
   const references = new JsonSchemaReferences(root);
-  for (const { scope, target } of references.references()) {
+  for (const { target } of references.references()) {
     if (target.kind !== "target") continue;
-    if (targetPointsOutsideSubschemas(target.scope ?? scope, target.path))
-      return true;
+    if (targetPointsOutsideSubschemas(target.scope, target.path)) return true;
   }
   return false;
 };

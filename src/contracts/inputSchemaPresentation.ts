@@ -39,6 +39,7 @@ const referencedDescription = (
     const target = references.resolve(scope, value.$ref);
     if (target.kind !== "target") return undefined;
     value = target.value;
+    scope = target.scope;
   }
   return undefined;
 };
@@ -92,14 +93,17 @@ const objectBranch = (
   branch: unknown,
 ): Readonly<Record<string, unknown>> | undefined => {
   let resolved = branch;
+  let targetScope = references.rootScope;
   if (isObject(branch) && typeof branch.$ref === "string") {
     if (Object.keys(branch).length !== 1) return undefined;
     const target = references.resolve(references.rootScope, branch.$ref);
     if (target.kind !== "target") return undefined;
     resolved = target.value;
+    targetScope = target.scope;
   }
   return isObject(resolved) &&
-    references.enter(resolved, references.rootScope) === references.rootScope &&
+    targetScope === references.rootScope &&
+    references.enter(resolved, targetScope) === references.rootScope &&
     ![
       "$id",
       "$schema",

@@ -27,9 +27,9 @@ type LocalReference =
       readonly kind: "target";
       readonly value: unknown;
       readonly path: readonly string[];
-      readonly scope?: JsonSchemaScope;
+      readonly scope: JsonSchemaScope;
     }
-  | { readonly kind: "anchor"; readonly scope?: JsonSchemaScope }
+  | { readonly kind: "anchor"; readonly scope: JsonSchemaScope }
   | {
       readonly kind: "unresolved";
       readonly reason:
@@ -228,7 +228,7 @@ export class JsonSchemaReferences {
         if (target.kind === "target" && isRecord(target.value)) {
           pending.push({
             value: target.value,
-            scope: target.scope ?? entry.scope,
+            scope: target.scope,
             path: target.path,
           });
           progressed = true;
@@ -260,7 +260,7 @@ export class JsonSchemaReferences {
       if (target.kind === "target" && isRecord(target.value))
         pending.push({
           value: target.value,
-          scope: target.scope ?? scope,
+          scope: target.scope,
           path: target.path,
         });
       else if (target.kind === "unresolved" && target.reason === "external")
@@ -360,7 +360,6 @@ export class JsonSchemaReferences {
         !(cached.kind === "unresolved" && cached.reason === "external") &&
         !(
           (cached.kind === "target" || cached.kind === "anchor") &&
-          cached.scope !== undefined &&
           this.enter(cached.scope.root, cached.scope) === undefined
         )
       )

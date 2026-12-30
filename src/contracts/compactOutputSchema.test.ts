@@ -282,4 +282,93 @@ describe("compact object-union output schemas", () => {
     expect(Array.isArray(schema.oneOf)).toBe(true);
     expect(schema.$id).toBeUndefined();
   });
+
+  it("preserves target resource scope when reducing properties referencing newly discovered embedded resources", () => {
+    const canonical = {
+      $id: "https://example.test/root.json",
+      type: "object",
+      $defs: {
+        Wanted: { type: "string", enum: ["root"] },
+        Child: {
+          $id: "dir/child.json",
+          default: {
+            inner: {
+              $id: "inner.json",
+              $defs: {
+                Alias: { $ref: "#/$defs/Wanted" },
+                Wanted: { type: "number", minimum: 1 },
+              },
+            },
+          },
+        },
+      },
+      properties: {
+        x: { $ref: "dir/inner.json#/$defs/Alias" },
+        helper: { $ref: "dir/child.json#/default/inner" },
+      },
+      required: ["x"],
+    };
+    const { schema, presentation } = compactAdvertisedOutputSchema(
+      canonical,
+      4096,
+    );
+    expect(presentation).toBe("reduced");
+    expect(schema).toHaveProperty("properties.x", {
+      type: "number",
+      minimum: 1,
+    });
+    const validate = ajv.compile(schema);
+    expect(validate({ x: 42, helper: {} })).toBe(true);
+    expect(validate({ x: "root", helper: {} })).toBe(false);
+  });
+
+  it("preserves target resource scope when reducing composition members from embedded resources", () => {
+    const canonical = {
+      $id: "https://example.test/root.json",
+      type: "object",
+      $defs: {
+        Wanted: { type: "string", enum: ["root"] },
+        Child: {
+          $id: "dir/child.json",
+          default: {
+            inner: {
+              $id: "inner.json",
+              $defs: {
+                Branch: {
+                  type: "object",
+                  properties: {
+                    x: { $ref: "#/$defs/Wanted" },
+                  },
+                  required: ["x"],
+                },
+                Wanted: { type: "number", minimum: 1 },
+              },
+            },
+          },
+        },
+      },
+      anyOf: [
+        { $ref: "dir/inner.json#/$defs/Branch" },
+        {
+          type: "object",
+          properties: {
+            helper: { $ref: "dir/child.json#/default/inner" },
+          },
+          required: ["helper"],
+        },
+      ],
+    };
+    const { schema, presentation } = compactAdvertisedOutputSchema(
+      canonical,
+      4096,
+    );
+    expect(presentation).toBe("reduced");
+    expect(schema).toHaveProperty(["anyOf", 0, "properties", "x"], {
+      type: "number",
+      minimum: 1,
+    });
+    const validate = ajv.compile(schema);
+    expect(validate({ x: 7 })).toBe(true);
+    expect(validate({ x: "root" })).toBe(false);
+  });
 });

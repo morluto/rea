@@ -321,11 +321,16 @@ const hasRelativeSchemaReference = (
       ) {
         if (key === "$dynamicRef" || key === "$recursiveRef") return true;
         if (!value.startsWith("#") && !URL.canParse(value)) return true;
-        if (key !== "$id" && value.startsWith("#")) {
+        if (key === "$ref") {
           const target = references.resolve(scope, value);
-          if (target.kind === "unresolved") return true;
+          if (value.startsWith("#") && target.kind === "unresolved")
+            return true;
           if (target.kind === "target")
-            pending.push({ value: target.value, scope, position: "schema" });
+            pending.push({
+              value: target.value,
+              scope: target.scope,
+              position: "schema",
+            });
         }
       }
       if (position === "schema" && schemaLiteralValues.has(key)) continue;
