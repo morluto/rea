@@ -92,15 +92,12 @@ export interface ArtifactExtractionScan {
   readonly readFailures: Map<ArtifactOccurrence, string>;
 }
 
-type ScanBinding =
-  | ArtifactExtractionScan
-  | {
-      readonly kind: "members";
-      readonly boundEntries: Map<
-        ArtifactOccurrence,
-        ArtifactInventoryBoundEntry
-      >;
-    };
+export interface ArtifactMemberScan {
+  readonly kind: "members";
+  readonly boundEntries: Map<ArtifactOccurrence, ArtifactInventoryBoundEntry>;
+}
+
+type ScanBinding = ArtifactExtractionScan | ArtifactMemberScan;
 
 interface ScanContext extends ScanEntries {
   readonly binding: ScanBinding | undefined;
