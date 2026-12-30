@@ -42,6 +42,8 @@ stdenvNoCC.mkDerivation {
     mkdir -p "$out/lib/node_modules/npm"
     tar -xzf ${npm} --strip-components=1 -C "$out/lib/node_modules/npm"
     for tool in npm npx; do
+      substituteInPlace "$out/lib/node_modules/npm/bin/$tool-cli.js" \
+        --replace-fail '#!/usr/bin/env node' "#!$out/bin/node"
       ln -s "../lib/node_modules/npm/bin/$tool-cli.js" "$out/bin/$tool"
     done
     runHook postInstall
@@ -52,6 +54,9 @@ stdenvNoCC.mkDerivation {
     test -s "$dev/include/node/node_api.h"
     test -s "$dev/include/node/common.gypi"
     test ! -e "$out/include"
+    for tool in npm npx; do
+      test "$(PATH=/no-ambient-tools "$out/bin/$tool" --version)" = "${npmVersion}"
+    done
     runHook postInstallCheck
   '';
   meta.platforms = [

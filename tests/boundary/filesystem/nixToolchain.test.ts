@@ -20,3 +20,26 @@ it("pins both Linux Node.js archives for the current Nix toolchain", async () =>
   expect(archives).toEqual({ [arm]: digest, [x64]: digest });
   expect(archives?.[arm]).not.toBe(archives?.[x64]);
 });
+
+it("runs the Nix npm and npx launchers through the bundled Node.js", async () => {
+  const toolchain = await readFile(
+    new URL("../../../nix/toolchain.nix", import.meta.url),
+    "utf8",
+  );
+  const installPhase = toolchain.slice(
+    toolchain.indexOf("installPhase ="),
+    toolchain.indexOf("installCheckPhase ="),
+  );
+  const installCheckPhase = toolchain.slice(
+    toolchain.indexOf("installCheckPhase ="),
+  );
+  expect(installPhase).toContain(
+    'substituteInPlace "$out/lib/node_modules/npm/bin/$tool-cli.js"',
+  );
+  expect(installPhase).toContain(
+    "--replace-fail '#!/usr/bin/env node' \"#!$out/bin/node\"",
+  );
+  expect(installCheckPhase).toContain(
+    'test "$(PATH=/no-ambient-tools "$out/bin/$tool" --version)" = "${npmVersion}"',
+  );
+});

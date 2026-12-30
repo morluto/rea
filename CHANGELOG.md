@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Stop suggesting flags such as `--json` where `--format` needs a format name. [#26798](https://github.com/morluto/rea/pull/26798) Thanks @XiaoBinGan.
+- Run the npm and npx launchers of the Nix toolchain with its bundled Node.js, so systems that do not provide `/usr/bin/env` can build REA. [#25977](https://github.com/morluto/rea/issues/25977).
 
 - Report incomplete RAM and Joybus entry instructions when inspecting a Game Boy Advance multiboot ROM. [#26691](https://github.com/morluto/rea/pull/26691).
 
