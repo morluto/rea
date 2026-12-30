@@ -590,6 +590,25 @@ it("normalizes unsafe and duplicate volume names into distinct paths", async () 
   ]);
 });
 
+it("allows only one autoresize volume in the selected UBI table", async () => {
+  const input = (flags: number) =>
+    ubiImage([
+      ...ubiLayoutPebs([
+        { id: 0, name: "system", type: "dynamic", reservedPebs: 1, flags: 1 },
+        { id: 2, name: "data", type: "dynamic", reservedPebs: 1, flags },
+      ]),
+      { kind: "free" },
+      { kind: "free" },
+    ]);
+  expect((await image(input(0))).volumes.map((v) => v.autoresize)).toEqual([
+    true,
+    false,
+  ]);
+  expect(await parse(input(1))).toMatchObject(
+    malformedResultContaining("volumes 0 and 2"),
+  );
+});
+
 describe("a volume table copy whose names Linux UBI attach rejects", () => {
   const slots = ubiVolumeTableSlots();
   const named = (...names: readonly (string | Buffer)[]) =>

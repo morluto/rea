@@ -865,6 +865,17 @@ const parseUbiVolumeTable = (
     VolumeTableCopy,
     { valid: true }
   >;
+  let autoresizeId: number | undefined;
+  for (const record of chosen.records) {
+    if ((record.flags & VTBL_AUTORESIZE_FLAG) === 0) continue;
+    if (autoresizeId !== undefined)
+      return err(
+        malformed(
+          `UBI volumes ${String(autoresizeId)} and ${String(record.id)} both request automatic resizing`,
+        ),
+      );
+    autoresizeId = record.id;
+  }
   return ok({
     records: chosen.records,
     copiesFound,
