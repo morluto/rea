@@ -151,6 +151,7 @@ interface SessionBinding extends SessionRun {
 
 interface CleanupFailureTracker {
   readonly error: AnalysisError | undefined;
+  readonly cancellationError: AnalysisError | undefined;
   readonly onFailure: (failure: AnalysisError) => void;
 }
 
@@ -165,6 +166,9 @@ const trackCleanupFailures = (
   return {
     get error() {
       return error;
+    },
+    get cancellationError() {
+      return cancellation === undefined ? undefined : error;
     },
     onFailure: (failure) => {
       if (
@@ -284,13 +288,11 @@ export class BinarySession
         { active: true },
       );
       if (unreported !== undefined) return err(unreported);
-      const pendingClosed = await this.#retryPendingCleanup();
-      if (!pendingClosed.ok) return pendingClosed;
-      const pendingResourcesClosed =
-        await this.#retryPendingBundleResourceCleanup();
-      if (!pendingResourcesClosed.ok) return pendingResourcesClosed;
-      if (isAborted(options.signal))
-        return err(cancelledBy("open_bundle_resources", options.signal));
+      const cleanup = await this.#retryCleanupBeforeOpen(
+        "open_bundle_resources",
+        options.signal,
+      );
+      if (!cleanup.ok) return cleanup;
       const runId = randomUUID();
       let bundleClient: Awaited<
         ReturnType<BundleResourceClientFactory["createClient"]>
@@ -621,13 +623,11 @@ export class BinarySession
       active: false,
     });
     if (unreported !== undefined) return err(unreported);
-    const pendingClosed = await this.#retryPendingCleanup();
-    if (!pendingClosed.ok) return pendingClosed;
-    const pendingResourcesClosed =
-      await this.#retryPendingBundleResourceCleanup();
-    if (!pendingResourcesClosed.ok) return pendingResourcesClosed;
-    if (isAborted(options.signal))
-      return err(cancelledBy("open_binary", options.signal));
+    const cleanup = await this.#retryCleanupBeforeOpen(
+      "open_binary",
+      options.signal,
+    );
+    if (!cleanup.ok) return cleanup;
     const retained = sameTarget && sameProfile ? this.#active : undefined;
     if (retained !== undefined) {
       const fastPath = await this.#tryRetainedFastPath(
@@ -1200,6 +1200,25 @@ export class BinarySession
         closed,
       ),
     );
+  }
+
+  async #retryCleanupBeforeOpen(
+    operation: "open_binary" | "open_bundle_resources",
+    signal: AbortSignal | undefined,
+  ): Promise<Result<null, AnalysisError>> {
+    const failures = trackCleanupFailures(signal, operation);
+    const binary = await this.#retryPendingCleanup(
+      undefined,
+      undefined,
+      failures.onFailure,
+    );
+    if (!binary.ok) return err(failures.cancellationError ?? binary.error);
+    const bundle = await this.#retryPendingBundleResourceCleanup(
+      undefined,
+      failures.onFailure,
+    );
+    if (!bundle.ok) return err(failures.cancellationError ?? bundle.error);
+    return isAborted(signal) ? err(cancelledBy(operation, signal)) : ok(null);
   }
 
   async #retryPendingBundleResourceCleanup(

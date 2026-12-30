@@ -170,7 +170,14 @@ const guidanceInterruption = (
   operation: string,
   signal: AbortSignal | undefined,
 ): GuidanceInterruption | undefined => {
-  if (isAbortOf(cause, signal)) return cancelledBy(operation, signal);
+  if (
+    isAbortOf(cause, signal) ||
+    (cause instanceof ArtifactReaderFailure &&
+      cause.reason === "cancelled" &&
+      cause.cleanup === undefined &&
+      isAbortOf(cause.cancellation?.reason, signal))
+  )
+    return cancelledBy(operation, signal);
   const cleanupFailed =
     cause instanceof RetainedRegularFileCleanupFailure ||
     (cause instanceof ArtifactReaderFailure && cause.cleanup !== undefined);
@@ -378,7 +385,7 @@ const runGuidanceOperation = async <Value>(
               });
             else await child.close();
           }
-        });
+        }, signal);
       } catch (cause: unknown) {
         const error = guidanceInterruption(
           cause,

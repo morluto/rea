@@ -6,6 +6,9 @@ createRuleTester({
   languageOptions: { sourceType: "module", env: { node: true } },
 }).run("no-buffer-deep-equality", noBufferDeepEquality, {
   valid: [
+    `import { expect } from "vitest";
+       const [first] = Buffer.from("x");
+       expect(first).toEqual(120);`,
     `import { readFile } from "node:fs/promises";
        import { expect } from "vitest";
        expect(await readFile(path, "utf8")).toEqual(text);`,

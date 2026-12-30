@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, it, vi } from "vitest";
+import { expect, it } from "vitest";
 import { GoBinaryProvider } from "../../../src/go/GoBinaryProvider.js";
 import { GoBinaryService } from "../../../src/application/go/GoBinaryService.js";
 import { OwnedFileHandle } from "../../../src/filesystem/OwnedFileHandle.js";
@@ -9,6 +9,7 @@ import { projectAnalysisError } from "../../../src/domain/analysisErrorProjectio
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { createGoBinaryFixture } from "../../fixtures/go/image.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { interceptFileCloses } from "../../support/interceptFileCloses.js";
 
 it.each(["control", "close-failure", "close-cancel", "close-both"] as const)(
   "retains completed Go acquisition through %s",
@@ -22,18 +23,18 @@ it.each(["control", "close-failure", "close-cancel", "close-both"] as const)(
     const closeFailure = Object.assign(new Error("controlled Go close EIO"), {
       code: "EIO",
     });
-    const original = OwnedFileHandle.prototype.close;
     let owner: OwnedFileHandle | undefined;
-    const close = vi
-      .spyOn(OwnedFileHandle.prototype, "close")
-      .mockImplementationOnce(async function (this: OwnedFileHandle) {
-        owner = this;
+    const close = interceptFileCloses(
+      async ({ owner: file, close }) => {
+        owner = file;
         if (mode === "close-cancel" || mode === "close-both")
           controller.abort(reason);
         if (mode === "close-failure" || mode === "close-both")
           throw closeFailure;
-        await original.call(this);
-      });
+        await close();
+      },
+      { once: true },
+    );
     const service = new GoBinaryService(new GoBinaryProvider());
     const parameters = { path, max_input_bytes: bytes.length + 64 };
     const sha256 = createHash("sha256").update(bytes).digest("hex");

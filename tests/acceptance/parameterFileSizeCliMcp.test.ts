@@ -19,37 +19,42 @@ import { MAX_INSPECT_V8_CODE_CACHE_FILE_BYTES } from "../../src/domain/v8/v8Code
 cliTest.for([
   {
     operation: "inspect_erlang_beam",
+    limits: { max_chunks: 42, max_atoms: 201, max_table_rows: 117 },
     filename: "sample.beam",
     create: () => erlangBeamFixture(),
     maximum: MAX_INSPECT_ERLANG_BEAM_FILE_BYTES,
   },
   {
     operation: "inspect_v8_code_cache",
+    limits: { max_strings: 707 },
     filename: "sample.jsc",
     create: () => v8CodeCacheFixture(),
     maximum: MAX_INSPECT_V8_CODE_CACHE_FILE_BYTES,
   },
   {
     operation: "inspect_windows_shortcut",
+    limits: {},
     filename: "sample.lnk",
     create: () => windowsShortcutBytes(),
     maximum: MAX_INSPECT_WINDOWS_SHORTCUT_FILE_BYTES,
   },
   {
     operation: "inspect_python_pyc",
+    limits: {},
     filename: "sample.pyc",
     create: () => pythonPycFixture(),
     maximum: PYTHON_PYC_READ_BUDGETS.max_file_bytes.maximum,
   },
   {
     operation: "inspect_devicetree",
+    limits: {},
     filename: "board.dtb",
     create: () => devicetreeFixture(),
     maximum: MAX_DEVICETREE_FILE_BYTES,
   },
 ] as const)(
   "$operation distinguishes exact file retries from inputs beyond the parameter range",
-  async ({ operation, filename, create, maximum }, { cli }) => {
+  async ({ operation, filename, create, maximum, limits }, { cli }) => {
     const path = join(
       await createTestTempDirectory("rea-file-size-"),
       filename,
@@ -64,10 +69,18 @@ cliTest.for([
           path,
           "--max-file-bytes",
           String(limit),
+          ...Object.entries(limits).flatMap(([name, value]) => [
+            `--${name.replaceAll("_", "-")}`,
+            String(value),
+          ]),
           "--json",
         ],
       });
-      const reply = await call(operation, { path, max_file_bytes: limit });
+      const reply = await call(operation, {
+        path,
+        max_file_bytes: limit,
+        ...limits,
+      });
       return { result, reply };
     };
     const refused = async (limit: number, size: number) => {
@@ -81,6 +94,7 @@ cliTest.for([
             operation,
             resource: "file-size",
             reported_limits: {
+              ...limits,
               max_file_bytes: limit,
               observed_file_bytes: size,
             },

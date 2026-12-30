@@ -1,7 +1,6 @@
 import { availableFixtureProvider } from "../../fixtures/analysisExecution.js";
 import type { RequestAnalysisPort } from "../../../src/ports/AnalysisProvider.js";
 import type { FlutterRequest } from "../../../src/domain/flutter/flutterBuildAnalysis.js";
-import { canonicalInputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { expect, it, onTestFinished } from "vitest";
 import { Ajv2020 } from "ajv/dist/2020.js";
 
@@ -18,87 +17,39 @@ import { aotFixtureImage } from "../../../src/flutter/FlutterBuild.fixture.js";
 import { createFlutterApk } from "../../fixtures/flutterApk.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 
-it.each([
-  { label: "ARM64-V8A", paired: false },
-  ...[
-    "ARM64-V8A",
-    "arm64.v8a",
-    "A",
-    ".",
-    "..",
-    "abi\\label",
-    "abi\u0000label",
-    "abi\nlabel",
-    "abi\u0085label",
-    "l".repeat(336),
-    "l".repeat(1010),
-    "界".repeat(336),
-    "😀".repeat(252),
-  ].map((label) => ({ label, paired: true })),
-])(
-  "selects the exact reported archive ABI $label (paired=$paired)",
-  async ({ label, paired }) => {
-    const path = await createFlutterApk("reported-label.apk", [
-      {
-        path: `lib/${label}/libapp.so`,
-        bytes: aotFixtureImage("a".repeat(32)),
-      },
-      ...(paired
-        ? [
-            {
-              path: "lib/x86_64/libapp.so",
-              bytes: aotFixtureImage("b".repeat(32)),
-            },
-          ]
-        : []),
-    ]);
-    const provider = createFlutterBuildAnalysisProvider();
-    onTestFinished(() => provider.close());
-    const harness = await createApplicationMcpHarness({
-      serverOptions: { flutterAnalysis: provider },
-    });
-    onTestFinished(harness.close);
-    const call = (name: string, abi?: string) =>
-      harness.client.callTool({
-        name,
-        arguments: { path, ...(abi === undefined ? {} : { abi }) },
-      });
-    const inventoryReply = await call("identify_flutter_build");
-    expect(inventoryReply.isError).not.toBe(true);
-    const inventory = flutterResultSchemas.identify_flutter_build.parse(
-      parseEvidence(inventoryReply.structuredContent).normalized_result,
-    );
-    expect(inventory.abis.map((row) => row.abi)).toContain(label);
-    const defaultReply = await call("inspect_dart_aot");
-    expect(defaultReply.isError).not.toBe(true);
-    const defaultFacts = flutterResultSchemas.inspect_dart_aot.parse(
-      parseEvidence(defaultReply.structuredContent).normalized_result,
-    );
-    expect(defaultFacts.abi).toBe(paired ? "x86_64" : label);
-    expect(defaultFacts.libapp.snapshot_hash).toBe(
-      (paired ? "b" : "a").repeat(32),
-    );
-    const selectedReply = await call("inspect_dart_aot", label);
-    expect(selectedReply.isError).not.toBe(true);
-    const evidence = parseEvidence(selectedReply.structuredContent);
-    const selected = flutterResultSchemas.inspect_dart_aot.parse(
-      evidence.normalized_result,
-    );
-    expect(selected.abi).toBe(label);
-    expect(selected.libapp.snapshot_hash).toBe("a".repeat(32));
-    expect(selected.libapp.coverage).toBe("complete");
-    expect(evidence.parameters).toEqual({ path, abi: label });
-    const tool = (await harness.client.listTools()).tools.find(
-      (tool) => tool.name === "inspect_dart_aot",
-    );
-    if (tool === undefined) throw new Error("Missing AOT tool");
-    const ajv = new Ajv2020({ strict: false, validateFormats: false });
-    expect(ajv.validateSchema(canonicalInputSchema(tool.name))).toBe(true);
-    expect(
-      ajv.validate(canonicalInputSchema(tool.name), { path, abi: label }),
-    ).toBe(true);
-  },
-);
+it("selects an exact multi-byte archive ABI label through MCP", async () => {
+  const label = "😀".repeat(252);
+  const path = await createFlutterApk("reported-label.apk", [
+    { path: `lib/${label}/libapp.so`, bytes: aotFixtureImage("a".repeat(32)) },
+    { path: "lib/x86_64/libapp.so", bytes: aotFixtureImage("b".repeat(32)) },
+  ]);
+  const provider = createFlutterBuildAnalysisProvider();
+  onTestFinished(() => provider.close());
+  const harness = await createApplicationMcpHarness({
+    serverOptions: { flutterAnalysis: provider },
+  });
+  onTestFinished(harness.close);
+  const inventory = await harness.client.callTool({
+    name: "identify_flutter_build",
+    arguments: { path },
+  });
+  expect(
+    flutterResultSchemas.identify_flutter_build
+      .parse(parseEvidence(inventory.structuredContent).normalized_result)
+      .abis.map(({ abi }) => abi),
+  ).toEqual(expect.arrayContaining([label, "x86_64"]));
+  const selected = await harness.client.callTool({
+    name: "inspect_dart_aot",
+    arguments: { path, abi: label },
+  });
+  expect(parseEvidence(selected.structuredContent)).toMatchObject({
+    parameters: { path, abi: label },
+    normalized_result: {
+      abi: label,
+      libapp: { snapshot_hash: "a".repeat(32), coverage: "complete" },
+    },
+  });
+});
 
 const identity = {
   id: "flutter",

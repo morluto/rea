@@ -69,8 +69,7 @@ export {
 } from "./ArtifactReaderLimits.js";
 export {
   admitArtifactExpansion,
-  chargeArtifactExpansion,
-  createArtifactExpansionBudget,
+  ArtifactExpansionBudget,
 } from "./ArtifactExpansionAdmission.js";
 export type {
   ArtifactEntry,

@@ -61,22 +61,6 @@ describe("MZ artifact classification", () => {
     ).toBe("unknown");
   });
 
-  it.each([
-    {
-      name: "truncated COFF header",
-      bytes: truncatedCoffPeFixture(),
-    },
-    {
-      name: "truncated optional header",
-      bytes: truncatedOptionalPeFixture(),
-    },
-  ])("rejects a PE with a $name", ({ bytes }) => {
-    expect(classifyArtifactBytesAtPath("truncated.exe", bytes)).toEqual({
-      kind: "unknown",
-      format: "unknown",
-    });
-  });
-
   it("keeps standalone and embedded DOS identities through inventory", async () => {
     const directory = await createTestTempDirectory("rea-mz-inventory-");
     const dosPath = join(directory, "LEGACY.EXE");

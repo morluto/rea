@@ -1,3 +1,5 @@
+import { cancelledToolCall } from "../support/mcp/cancelledToolCall.js";
+import { createHash } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterAll, expect, onTestFinished, vi } from "vitest";
@@ -6,7 +8,10 @@ import { managedFeatureInventorySchema } from "../../src/domain/managed/managedF
 import { isRecord } from "../../src/kernel/isRecord.js";
 import { expectCliMcpEvidenceParity } from "../fixtures/cliMcpEvidenceParity.js";
 import { featureAssembly } from "../fixtures/featureAssembly.js";
-import { parseMcpToolError } from "../fixtures/mcpToolError.js";
+import {
+  parseCancelledMcpDelivery,
+  parseMcpToolError,
+} from "../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { createSharedCliRunner } from "../support/cli/cliFixture.js";
 import {
@@ -15,10 +20,9 @@ import {
 } from "../support/mcp/fileInspection.js";
 import { callStructured, mcpTest } from "../support/mcp/mcpFixture.js";
 import { createServer } from "../../src/server/createServer.js";
+import { ToolResultDelivery } from "../../src/server/ToolResultDelivery.js";
 import { createTestBinarySession } from "../fixtures/binarySession.js";
 import { closedAfterTest } from "../support/closedAfterTest.js";
-import { phaseArrival, settledCause } from "../support/lifecycleHarness.js";
-import { observeToolCall } from "../support/mcpToolCallObserver.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
 import * as analysisViewBase from "../../src/domain/analysisView/analysisViewBase.js";
 
@@ -109,6 +113,85 @@ fileInspectionTest(
   },
 );
 
+mcpTest(
+  "stops attributing managed enum calls when the MCP caller cancels",
+  async ({ mcp }) => {
+    const session = createTestBinarySession(() => {
+      throw new Error(
+        "Managed feature inspection must not start a deep provider",
+      );
+    });
+    closedAfterTest(session);
+    const client = await mcp.connect(
+      createServer({ kind: "session", session }),
+    );
+    const count = 520;
+    const bytes = featureAssembly({ extraEnumCalls: count });
+    const path = join(
+      await createTestTempDirectory("rea-managed-inventory-cancel-"),
+      "Demo.dll",
+    );
+    await writeFile(path, bytes);
+    const request = {
+      name: operation,
+      arguments: { path, detail: "complete" },
+    };
+    const cancelled = cancelledToolCall(client, request);
+    const delivery = vi.spyOn(
+      ToolResultDelivery.prototype,
+      "toPartialErrorToolResult",
+    );
+    const push = Array.prototype.push;
+    const visited = new Set<number>();
+    const scan = vi.spyOn(Array.prototype, "push").mockImplementation(function (
+      this: unknown[],
+      ...values: unknown[]
+    ) {
+      const row = values.length === 1 ? values[0] : undefined;
+      if (
+        isRecord(row) &&
+        row.method_token === "0x06000002" &&
+        row.enum === "Demo.Mode" &&
+        row.callee === "Demo.Program.Use" &&
+        typeof row.il_offset === "number" &&
+        row.il_offset >= 37
+      ) {
+        if (visited.size === 0) {
+          cancelled.cancelNextTurn();
+        }
+        visited.add(row.il_offset);
+      }
+      return Reflect.apply(push, this, values) as number;
+    });
+    const restore = () => {
+      scan.mockRestore();
+      delivery.mockRestore();
+    };
+    onTestFinished(restore);
+
+    await cancelled.run();
+    const [prepared] = delivery.mock.results;
+    restore();
+    expect.soft(visited.size).toBeLessThan(count);
+    expect(cancelled.replies).toHaveLength(0);
+    if (prepared?.type !== "return")
+      throw new Error("Expected cancellation delivery");
+    const error = parseCancelledMcpDelivery(await prepared.value);
+    expect(error.details?.partial_observation).toEqual({
+      kind: "file-snapshot-hash",
+      path,
+      sha256: createHash("sha256").update(bytes).digest("hex"),
+      bytes: bytes.length,
+    });
+    await expect(client.ping()).resolves.toEqual({});
+
+    const retry = completeEvidenceSchema.parse(
+      await callStructured(client, request.name, request.arguments),
+    );
+    expect(retry.normalized_result.enum_arguments).toHaveLength(523);
+  },
+);
+
 mcpTest.for(["validation", "publication"] as const)(
   "stops retained managed summary publication after cancelling at %s",
   async (phase, { mcp }) => {
@@ -146,14 +229,10 @@ mcpTest.for(["validation", "publication"] as const)(
         view: { kind: "summary" },
       },
     };
-    const controller = new AbortController();
-    const reason = new Error("cancel retained managed feature summary");
-    const queued = phaseArrival();
-    const observed = observeToolCall(request.name, { kind: "none" });
+    const cancelled = cancelledToolCall(client, request);
     let visited = 0;
     const abort = () => {
-      setImmediate(() => controller.abort(reason));
-      queued.arrive();
+      cancelled.cancelNextTurn();
     };
     const argumentSchema =
       managedFeatureInventorySchema.shape.enum_arguments.element;
@@ -174,30 +253,16 @@ mcpTest.for(["validation", "publication"] as const)(
         return result;
       });
     onTestFinished(() => {
-      controller.abort();
       argument.mockRestore();
       summary.mockRestore();
-      observed.restore();
     });
 
-    const pending = settledCause(
-      client.callTool(request, { signal: controller.signal }),
-    );
-    await queued.reached(pending, "cancel retained managed feature summary");
-    expect(await pending).toMatchObject({
-      code: "REQUEST_TIMEOUT",
-      message: expect.stringContaining(reason.message),
-    });
-    await observed.settled(
-      new Promise<never>(() => undefined),
-      "managed summary cancellation",
-    );
-    observed.restore();
+    await cancelled.run();
     argument.mockRestore();
     summary.mockRestore();
     if (phase === "validation")
       expect.soft(visited).toBeLessThan(arguments_.length);
-    expect.soft(observed.replies).toEqual([]);
+    expect.soft(cancelled.replies).toEqual([]);
     expect(recordIds()).toEqual(before);
 
     await expect(client.ping()).resolves.toEqual({});

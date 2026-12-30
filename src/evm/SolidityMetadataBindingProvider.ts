@@ -70,7 +70,7 @@ export class SolidityMetadataBindingProvider implements SolidityMetadataBindingP
         fallbackMessage: "Solidity metadata verification failed.",
         first: carrierFile,
       },
-      options,
+      options?.signal,
       async (read) => {
         const carrier = await read(carrierFile);
         const code = decodeEvmBytecodeCarrier(carrier.bytes, input.encoding);

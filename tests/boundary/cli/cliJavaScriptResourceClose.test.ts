@@ -1,3 +1,4 @@
+import { createDeferred } from "../../fixtures/deferred.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
@@ -331,15 +332,12 @@ it("preserves the pre-delivery retry and final close retry before projecting the
 it("shares one in-flight JavaScript worker shutdown between callers", async () => {
   await closeCliResources();
   let calls = 0;
-  let release = (): void => {};
-  const gate = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+  const gate = createDeferred<void>();
   ArtifactResourceScope.prototype.close = function (
     this: ArtifactResourceScope,
   ) {
     calls += 1;
-    return gate.then(() => originalClose.call(this));
+    return gate.promise.then(() => originalClose.call(this));
   };
 
   try {
@@ -353,10 +351,10 @@ it("shares one in-flight JavaScript worker shutdown between callers", async () =
     await Promise.resolve();
     expect(secondSettled).toBe(false);
     expect(calls).toBe(1);
-    release();
+    gate.resolve();
     await Promise.all([first, second]);
     expect(calls).toBe(1);
   } finally {
-    release();
+    gate.resolve();
   }
 });

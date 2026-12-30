@@ -32,6 +32,7 @@ export const registerArtifactComparisonCommand = (
     logger,
     contractNamed(SESSION_TOOL_CONTRACTS, "compare_artifacts"),
     {
+      result: "contract",
       description:
         'Compare two artifact inventories, including FIT and legacy uImage firmware components, named as {left, right}: complete Evidence, {kind:"evidence-file",path,evidence_id?}, or {kind:"path",path} to inventory a file or directory in place. Complete delivery is the default. Use --detail summary --evidence_output PATH for counts and a complete Evidence bundle. A one-shot command retains no session Evidence for retained-evidence references.',
       document: "Inline workflow JSON or JSON file path",

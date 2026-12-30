@@ -174,6 +174,37 @@ describe("comparison", () => {
     });
   });
 
+  it.each([
+    ["lost events", lossy, child, "unknown", "unknown"],
+    ["one observer", undefined, child, "unknown", "unknown"],
+    ["complete events", child, child, "unchanged", "found"],
+    ["sampled only", undefined, undefined, undefined, "found"],
+  ] as const)(
+    "locates the first divergence only with comparable coverage for %s",
+    (_name, left, right, processEvents, firstStatus) => {
+      const terminal = (
+        tree: ProcessTreeObservation | undefined,
+        data: string,
+      ) =>
+        accountFullyObservedProcessCapture({
+          ...capture(tree),
+          frames: [{ sequence: 0, at_ms: 30, data }],
+        });
+      const result = compareUnverifiedProcessCaptures(
+        terminal(left, "left"),
+        terminal(right, "right"),
+      );
+      expect(result.status).toBe("changed");
+      expect(result.terminal).toBe("changed");
+      expect(result.process_events).toBe(processEvents);
+      expect(result.first_divergence).toMatchObject(
+        firstStatus === "found"
+          ? { status: firstStatus, dimension: "terminal", left_at_ms: 30 }
+          : { status: firstStatus },
+      );
+    },
+  );
+
   it("compares the recorded exit parent without claiming adoption history", () => {
     const externalExit = { ...exit, parent: "external" } as const;
     const withDerivedEvidence: ProcessTreeObservation = {
@@ -224,7 +255,7 @@ describe("comparison", () => {
       trace: { verdict: "equivalent" },
     });
     expect(
-      compare(withReportedEndpoints, {
+      compare(withDerivedEvidence, {
         coverage: observed,
         events: [spawn, exit],
       }),
@@ -235,6 +266,9 @@ describe("comparison", () => {
         dimension: "process_events",
         left_at_ms: exit.at_ms,
         right_at_ms: exit.at_ms,
+        fields: ["events[1].parent"],
+        left: { process: "root.1", events: withDerivedEvidence.events },
+        right: { process: "root.1", events: [spawn, exit] },
       },
     });
   });
@@ -689,6 +723,68 @@ describe("validation", () => {
         capture({ coverage: observed, events: [...events] }),
       ),
     ).toEqual([expect.objectContaining({ path: "process_tree" })]);
+  });
+
+  it("rejects a spawn after its creator's exit", () => {
+    const descendant = { ...spawn, process: 3, creator: 2 };
+    expect(
+      processCaptureIssues(
+        capture({
+          coverage: observed,
+          events: [spawn, exit, { ...descendant, sequence: 2, at_ms: 25 }],
+        }),
+      ),
+    ).toEqual([
+      {
+        path: "process_tree",
+        message: "a process instance cannot create a child after its exit",
+      },
+    ]);
+    expect(
+      processCaptureIssues(
+        capture({
+          coverage: observed,
+          events: [
+            spawn,
+            { ...descendant, sequence: 1, at_ms: 15 },
+            { ...exit, sequence: 2 },
+            {
+              ...exit,
+              process: 3,
+              sequence: 3,
+              at_ms: 30,
+              parent_endpoint_difference: { basis: "derived", creator: 2 },
+            },
+          ],
+        }),
+      ),
+    ).toEqual([]);
+  });
+
+  it.each<[string, ProcessTreeEvent[]]>([
+    ["creator", [{ ...spawn, creator: "unknown" }, exit]],
+    ["exit parent", [spawn, { ...exit, parent: "unknown" }]],
+  ])("requires coverage to disclose an unknown %s", (_name, events) => {
+    expect(processCaptureIssues(capture({ ...lossy, events }))).toEqual([
+      {
+        path: "process_tree",
+        message: "unknown relationships require unresolved parent endpoints",
+      },
+    ]);
+    expect(
+      processCaptureIssues(
+        capture({
+          coverage: {
+            ...lossy.coverage,
+            parent_history: {
+              ...lossy.coverage.parent_history,
+              unresolved_endpoints: true,
+            },
+          },
+          events,
+        }),
+      ),
+    ).toEqual([]);
   });
 
   it("rejects events from an unavailable observer", () => {

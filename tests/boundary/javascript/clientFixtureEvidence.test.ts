@@ -12,7 +12,9 @@ import {
   createJavaScriptApplicationNode,
 } from "../../../src/domain/javascript/javascriptApplicationGraph.js";
 import { createJavaScriptSemanticGraph } from "../../../src/domain/javascript/javascriptSemanticGraph.js";
-import { toolContract } from "../../../src/contracts/toolContracts.js";
+import { contractNamed } from "../../../src/cli/contractCliDescription.js";
+import { JAVASCRIPT_APPLICATION_CONTRACT } from "../../../src/contracts/javascript/javascriptApplicationContract.js";
+import { SESSION_TOOL_CONTRACTS } from "../../../src/contracts/sessionToolContracts.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { analyzeJavaScriptApplication } from "../../support/javascriptApplicationScope.js";
 
@@ -38,7 +40,7 @@ it("checks native client fixture Evidence, provenance, and every result observat
   const selectedContracts: string[] = [];
   await assertClientJavaScriptFixtureEvidence(result.value, target, (name) => {
     selectedContracts.push(name);
-    return toolContract(name);
+    return JAVASCRIPT_APPLICATION_CONTRACT;
   });
   expect(selectedContracts).toEqual(["analyze_javascript_application"]);
   await expect(
@@ -142,15 +144,13 @@ it("checks native client fixture Evidence, provenance, and every result observat
       projection_complete: false,
     },
   });
-  toolContract("analyze_javascript_application").outputSchema.parse(incomplete);
+  JAVASCRIPT_APPLICATION_CONTRACT.outputSchema.parse(incomplete);
   await expect(
     assertClientJavaScriptFixtureEvidence(incomplete, target),
   ).rejects.toThrow("complete return-shape coverage");
 
   const missingLiteral = withDuplicate({ ...shape, static_return_shapes: [] });
-  toolContract("analyze_javascript_application").outputSchema.parse(
-    missingLiteral,
-  );
+  JAVASCRIPT_APPLICATION_CONTRACT.outputSchema.parse(missingLiteral);
   await expect(
     assertClientJavaScriptFixtureEvidence(missingLiteral, target),
   ).rejects.toThrow("compatibility literal");
@@ -158,8 +158,8 @@ it("checks native client fixture Evidence, provenance, and every result observat
 
 it("uses the selected contract reader for full and scoped client catalogs", () => {
   const selected = [
-    toolContract("analyze_javascript_application"),
-    toolContract("binary_session"),
+    JAVASCRIPT_APPLICATION_CONTRACT,
+    contractNamed(SESSION_TOOL_CONTRACTS, "binary_session"),
   ];
   const readContracts: NonNullable<
     Parameters<typeof clientCatalogFixture>[1]

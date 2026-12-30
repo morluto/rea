@@ -11,6 +11,7 @@ import { advertisedInputJsonSchema } from "../../../src/contracts/toolSchemaMeta
 import { advertiseTool } from "../../../src/contracts/advertisedTool.js";
 import { createCatalogDigests } from "../../../src/contracts/catalog/catalogIdentity.js";
 import { analysisSettingIds } from "../../../src/domain/analysisSettingDefinitions.js";
+import { fetchedSourceMapLimitsSchema } from "../../../src/domain/sourceMapLimits.js";
 import { processScenarioSchema } from "../../../src/domain/process/processScenario.js";
 import { EvidenceMcpServer } from "../../../src/server/EvidenceMcpServer.js";
 import { createToolResultDelivery } from "../../../src/server/toolResult.js";
@@ -586,6 +587,35 @@ it.each([
     }
   },
 );
+
+it("advertises the opt-in required by fetched source map limits", async () => {
+  const name = "analyze_web_bundle";
+  const tool = (await servedToolCatalog()).find((entry) => entry.name === name);
+  const schema = toolContract(name).inputSchema;
+  const target = {
+    cdp_endpoint: "http://127.0.0.1:9222",
+    target_id: "fixture",
+  };
+  const input = { ...target, source_map_limits: { fetch_bytes: 100 } };
+  expect(schema.safeParse(input).success).toBe(false);
+  expect(schema.safeParse({ ...input, fetch_source_maps: false }).success).toBe(
+    false,
+  );
+  expect(schema.safeParse({ ...input, fetch_source_maps: true }).success).toBe(
+    true,
+  );
+  expect(
+    schema.safeParse({ ...target, source_map_fetch_timeout_ms: 1000 }),
+  ).toMatchObject({ success: true, data: { fetch_source_maps: false } });
+  const limits = tool?.inputSchema.properties?.source_map_limits;
+  for (const key of Object.keys(fetchedSourceMapLimitsSchema.shape))
+    expect(limits).toMatchObject({ description: expect.stringContaining(key) });
+  expect(limits).toMatchObject({
+    description: expect.stringMatching(
+      /requires fetch_source_maps.*true.*fetch_bytes/iu,
+    ),
+  });
+});
 
 it("serves every input schema within Codex's compaction threshold with setting IDs enumerated", async () => {
   const served = await servedToolCatalog();

@@ -173,3 +173,54 @@ describe("open_binary load input pairing", () => {
     ).toBeUndefined();
   });
 });
+
+describe("open_binary ESP flash address spelling", () => {
+  const input = {
+    path: "/tmp/dump.bin",
+    format: "esp-flash-image",
+  };
+
+  it.each([
+    ["0x1000", "0x8000"],
+    ["0X1000", "0x8000"],
+    ["0x1000", "0X8000"],
+    ["0X1000", "0X8000"],
+  ])(
+    "reads flash offset %s and partition table offset %s",
+    (flash_offset, partition_table_offset) => {
+      const selection = openBinaryTargetSelection(
+        openBinaryInputSchema.parse({
+          ...input,
+          flash_offset,
+          partition_table_offset,
+        }),
+      );
+      expect(selection).toMatchObject({
+        espFlash: { flashOffset: 0x1000, partitionTableOffset: 0x8000 },
+      });
+    },
+  );
+
+  it.each(["0x", "0X", "0x100000000", "0X100000000", "0x1G", "0X1G", "1000"])(
+    "refuses the malformed flash address %j",
+    (address) => {
+      for (const field of ["flash_offset", "partition_table_offset"]) {
+        const result = openBinaryInputSchema.safeParse({
+          ...input,
+          [field]: address,
+        });
+        expect(result).toMatchObject({
+          success: false,
+          error: {
+            issues: expect.arrayContaining([
+              expect.objectContaining({
+                path: [field],
+                message: expect.stringContaining("hexadecimal flash address"),
+              }),
+            ]),
+          },
+        });
+      }
+    },
+  );
+});

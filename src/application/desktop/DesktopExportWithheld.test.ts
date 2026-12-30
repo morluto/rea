@@ -12,7 +12,6 @@ import {
 import type { DesktopApplicationCapture } from "../../domain/desktop/desktopCapture.js";
 import * as selection from "../../domain/desktop/appWithheld.js";
 import type { Evidence } from "../../domain/evidence.js";
-import { OwnedFileHandle } from "../../filesystem/OwnedFileHandle.js";
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
 import { AnalysisCancelledError } from "../../domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
@@ -28,6 +27,7 @@ import {
   writeCaptureFolder,
   exists,
 } from "./desktopCapture.fixture.js";
+import { interceptFileCloses } from "../../../tests/support/interceptFileCloses.js";
 
 const SETTINGS = ".config/notes/settings.ini";
 const VARIABLE = "REA_NOTES_CONFIG_NOTES_SETTINGS_INI";
@@ -266,14 +266,11 @@ it.skipIf(process.platform === "win32")(
         return commit.apply(this, args);
       },
     );
-    const close = OwnedFileHandle.prototype.close;
-    const closing = vi
-      .spyOn(OwnedFileHandle.prototype, "close")
-      .mockImplementation(async function (this: OwnedFileHandle) {
-        if (!isPublished()) return close.call(this);
-        controller.abort(reason);
-        throw closeFailure;
-      });
+    const closing = interceptFileCloses(async ({ close }) => {
+      if (!isPublished()) return close();
+      controller.abort(reason);
+      throw closeFailure;
+    });
     try {
       const result = await exportDesktopApplication(
         {
@@ -350,14 +347,11 @@ it.skipIf(process.platform === "win32")(
         }
       },
     );
-    const close = OwnedFileHandle.prototype.close;
-    const closing = vi
-      .spyOn(OwnedFileHandle.prototype, "close")
-      .mockImplementation(async function (this: OwnedFileHandle) {
-        if (!closingPublished || !isPublished()) return close.call(this);
-        if (output === 2) controller.abort(reason);
-        throw output === 1 ? bundleClose : copyClose;
-      });
+    const closing = interceptFileCloses(async ({ close }) => {
+      if (!closingPublished || !isPublished()) return close();
+      if (output === 2) controller.abort(reason);
+      throw output === 1 ? bundleClose : copyClose;
+    });
     const release = ArtifactResourceScope.prototype.release;
     vi.spyOn(ArtifactResourceScope.prototype, "release").mockImplementation(
       async function (this: ArtifactResourceScope, owner) {

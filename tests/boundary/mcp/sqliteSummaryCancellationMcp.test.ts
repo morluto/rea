@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { expect, it, onTestFinished, vi } from "vitest";
+import { expect, it } from "vitest";
 import { SqliteDatabaseService } from "../../../src/application/sqlite/SqliteDatabaseService.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import {
@@ -13,9 +13,12 @@ import { SQLITE_NATIVE_LIMITS_AVAILABLE } from "../../fixtures/sqlite/database.j
 import { launchSqliteWorker } from "../../fixtures/sqlite/worker.js";
 import { writeDatabaseFixture } from "../../fixtures/sqlite/writeDatabase.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { phaseArrival, settledCause } from "../../support/lifecycleHarness.js";
 import { callStructured } from "../../support/mcp/mcpFixture.js";
-import { observeToolCall } from "../../support/mcpToolCallObserver.js";
+import {
+  cancelledViewScan,
+  watchOwnKeys,
+  watchSafeParse,
+} from "../../support/mcp/cancelledViewScan.js";
 
 it.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE).each([
   { count: 360, width: 2 },
@@ -68,22 +71,6 @@ it.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE).each([
     const markers = new Set(
       Array.from({ length: count }, (_, index) => String(7000001 + index)),
     );
-    const records = () =>
-      session.recordsForAnalysis().map(({ evidence_id }) => evidence_id);
-    const before = records();
-    expect(before).toContain(parent.evidence_id);
-    const request = {
-      name: "inspect_analysis_view",
-      arguments: {
-        source: { kind: "retained-evidence", evidence_id: parent.evidence_id },
-        view: { kind: "summary" },
-      },
-    };
-    const controller = new AbortController();
-    const reason = new Error("cancel retained SQLite summary");
-    const queued = phaseArrival();
-    const observed = observeToolCall(request.name, { kind: "none" });
-    const visited = new Set<string>();
     const markerOf = (value: unknown) =>
       isRecord(value) &&
       value.type === "integer" &&
@@ -91,57 +78,16 @@ it.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE).each([
       markers.has(value.value)
         ? value.value
         : undefined;
-    const visit = (value: unknown) => {
-      const marker = markerOf(value);
-      if (marker === undefined) return;
-      if (visited.size === 0) {
-        setImmediate(() => controller.abort(reason));
-        queued.arrive();
-      }
-      visited.add(marker);
-    };
-    const ownKeys = Reflect.ownKeys;
-    const compare = vi.spyOn(Reflect, "ownKeys").mockImplementation((value) => {
-      visit(value);
-      return ownKeys(value);
+    const summary = await cancelledViewScan({
+      client,
+      session,
+      parent,
+      total: count,
+      watch: (visit) => [
+        watchOwnKeys(markerOf, visit),
+        watchSafeParse(sqliteValueSchema, markerOf, visit),
+      ],
     });
-    const parseCell = sqliteValueSchema.safeParse;
-    const scan = vi
-      .spyOn(sqliteValueSchema, "safeParse")
-      .mockImplementation((value, parameters) => {
-        visit(value);
-        return parseCell(value, parameters);
-      });
-    const restore = () => {
-      scan.mockRestore();
-      compare.mockRestore();
-      observed.restore();
-    };
-    onTestFinished(() => {
-      controller.abort();
-      restore();
-    });
-    const pending = settledCause(
-      client.callTool(request, { signal: controller.signal }),
-    );
-    await queued.reached(pending, "SQLite row validation");
-    expect(await pending).toMatchObject({
-      code: "REQUEST_TIMEOUT",
-      message: expect.stringContaining(reason.message),
-    });
-    await observed.settled(
-      new Promise<never>(() => undefined),
-      "SQLite summary cancellation",
-    );
-    restore();
-    expect.soft(visited.size).toBeLessThan(count);
-    expect.soft(observed.replies).toEqual([]);
-    expect(records()).toEqual(before);
-    await expect(client.ping()).resolves.toEqual({});
-
-    const summary = parseEvidence(
-      await callStructured(client, request.name, request.arguments),
-    );
     expect(summary.normalized_result).toMatchObject({
       kind: "summary",
       parent_evidence_id: parent.evidence_id,

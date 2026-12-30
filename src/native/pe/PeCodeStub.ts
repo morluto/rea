@@ -145,21 +145,99 @@ export const peCodeStubMachine = (machine: number): boolean =>
   machine === IMAGE_FILE_MACHINE_AMD64 ||
   machine === IMAGE_FILE_MACHINE_ARM64;
 
+const X86_THIS_ADJUSTMENTS = [
+  { prefix: [0x83, 0xe9], bytes: 3 },
+  { prefix: [0x81, 0xe9], bytes: 6 },
+  { prefix: [0x83, 0x6c, 0x24, 0x04], bytes: 5 },
+  { prefix: [0x81, 0x6c, 0x24, 0x04], bytes: 8 },
+];
+const X64_THIS_ADJUSTMENTS = [
+  { prefix: [0x48, 0x83, 0xe9], bytes: 4 },
+  { prefix: [0x48, 0x81, 0xe9], bytes: 7 },
+];
+
+const thisAdjustmentBytes = (
+  sections: PeSectionBytes,
+  machine: number,
+  rva: number,
+): number => {
+  if (machine === IMAGE_FILE_MACHINE_ARM64) {
+    const instruction = sections.u32(rva);
+    return instruction !== null &&
+      (instruction & 0xff8003ff) >>> 0 === 0xd1000000
+      ? 4
+      : 0;
+  }
+  const forms =
+    machine === IMAGE_FILE_MACHINE_I386
+      ? X86_THIS_ADJUSTMENTS
+      : X64_THIS_ADJUSTMENTS;
+  return (
+    forms.find(({ prefix }) =>
+      prefix.every((byte, index) => sections.u8(rva + index) === byte),
+    )?.bytes ?? 0
+  );
+};
+
+const decodeStub = (
+  sections: PeSectionBytes,
+  machine: number,
+  rva: number,
+): DecodedStub | null => {
+  const decode = (start: number): DecodedStub | null =>
+    machine === IMAGE_FILE_MACHINE_ARM64
+      ? decodeArm64(sections, start)
+      : decodeX86(sections, machine, start);
+  const adjustment = thisAdjustmentBytes(sections, machine, rva);
+  if (adjustment === 0) return decode(rva);
+  const adjusted = decode(rva + adjustment);
+  return adjusted?.kind === "jump" || adjusted?.kind === "indirect-jump"
+    ? adjusted
+    : null;
+};
+
+interface PeCodeEnd {
+  readonly rva: number;
+  readonly decoded: Exclude<DecodedStub, { kind: "jump" }> | null;
+}
+
+const followPeJumps = (
+  sections: PeSectionBytes,
+  machine: number,
+  start: number,
+): PeCodeEnd => {
+  let rva = start;
+  for (let jumps = 0; jumps < MAXIMUM_JUMPS; jumps++) {
+    const decoded = decodeStub(sections, machine, rva);
+    if (decoded?.kind !== "jump") return { rva, decoded };
+    if (!sections.executable(decoded.rva)) return { rva, decoded: null };
+    rva = decoded.rva;
+  }
+  return { rva: start, decoded: null };
+};
+
 export const resolvePeCodeStub = (
   sections: PeSectionBytes,
   machine: number,
   start: number,
 ): PeCodeStub => {
-  let rva = start;
-  for (let jumps = 0; jumps < MAXIMUM_JUMPS; jumps++) {
-    const decoded =
-      machine === IMAGE_FILE_MACHINE_ARM64
-        ? decodeArm64(sections, rva)
-        : decodeX86(sections, machine, rva);
-    if (decoded === null) return { kind: "code", rva };
-    if (decoded.kind !== "jump") return decoded;
-    if (!sections.executable(decoded.rva)) return { kind: "code", rva };
-    rva = decoded.rva;
-  }
-  return { kind: "code", rva: start };
+  const { rva, decoded } = followPeJumps(sections, machine, start);
+  return decoded ?? { kind: "code", rva };
+};
+
+export interface PeCodeTarget {
+  readonly rva: number;
+  readonly importSlotRva: number | null;
+}
+
+export const resolvePeCodeTarget = (
+  sections: PeSectionBytes,
+  machine: number,
+  start: number,
+): PeCodeTarget => {
+  const { rva, decoded } = followPeJumps(sections, machine, start);
+  return {
+    rva,
+    importSlotRva: decoded?.kind === "indirect-jump" ? decoded.slotRva : null,
+  };
 };

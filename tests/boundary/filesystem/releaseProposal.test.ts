@@ -411,14 +411,17 @@ type CommitRecord = {
   message: string;
   files: string[];
   pullRequests?: ReturnType<typeof associatedPullRequest>[];
+  omitAssociationPageInfo?: boolean;
 };
 type HistoryVariables = {
   num: number;
   cursor?: string | undefined;
   includeFiles?: boolean | undefined;
+  associationLimit?: number | undefined;
 };
 type HistoryFailure = {
   cursor?: string;
+  associationLimit?: number;
   errors: { message: string; type?: string }[];
   status?: number;
   html?: string;
@@ -428,6 +431,20 @@ const internalError = {
   message:
     "Something went wrong while executing your query on 2026-10-24T08:20:11Z. Please include `fixture:request` when reporting this issue.",
 };
+
+function takeHistoryFailure(
+  failures: HistoryFailure[],
+  page: HistoryVariables,
+) {
+  const next = failures[0];
+  if (!next || next.cursor !== page.cursor) return undefined;
+  if (
+    next.associationLimit !== undefined &&
+    next.associationLimit !== page.associationLimit
+  )
+    return undefined;
+  return failures.shift();
+}
 
 function historyPage(
   commits: CommitRecord[],
@@ -442,21 +459,27 @@ function historyPage(
         ref: {
           target: {
             history: {
-              nodes: selected.map((commit) => ({
-                sha: commit.sha,
-                message: commit.message,
-                associatedPullRequests: {
-                  nodes: (
-                    commit.pullRequests ??
-                    (pullRequest && commit.sha === latest
-                      ? [associatedPullRequest()]
-                      : [])
-                  ).map(({ files, ...metadata }) => ({
-                    ...metadata,
-                    ...(page.includeFiles === false ? {} : { files }),
-                  })),
-                },
-              })),
+              nodes: selected.map((commit) => {
+                const associations =
+                  commit.pullRequests ??
+                  (pullRequest && commit.sha === latest
+                    ? [associatedPullRequest()]
+                    : []);
+                const nodes = associations.slice(0, page.associationLimit);
+                return {
+                  sha: commit.sha,
+                  message: commit.message,
+                  associatedPullRequests: {
+                    pageInfo: commit.omitAssociationPageInfo
+                      ? undefined
+                      : { hasNextPage: nodes.length < associations.length },
+                    nodes: nodes.map(({ files, ...metadata }) => ({
+                      ...metadata,
+                      ...(page.includeFiles === false ? {} : { files }),
+                    })),
+                  },
+                };
+              }),
               pageInfo: {
                 hasNextPage: offset + selected.length < commits.length,
                 endCursor: String(offset + selected.length),
@@ -578,6 +601,7 @@ async function releaseFixture({
             num: z.number(),
             cursor: z.string().optional(),
             includeFiles: z.boolean().optional(),
+            associationLimit: z.number().optional(),
           }),
         })
         .parse(JSON.parse(options.body ?? ""));
@@ -591,9 +615,8 @@ async function releaseFixture({
       }
       pages.push(query.variables);
       historyQueries.push(query.query);
-      const failure = failures[0];
-      if (failure && failure.cursor === query.variables.cursor) {
-        failures.shift();
+      const failure = takeHistoryFailure(failures, query.variables);
+      if (failure) {
         if (failure.disconnect)
           throw new TypeError("fetch failed", {
             cause: new Error("other side closed"),
@@ -863,6 +886,9 @@ it("uses the configured history page size and retains the same proposal", async 
   );
   expect(batched.pages.map(({ num }) => num)).toEqual([50, 50]);
   expect(batched.pages.every(({ includeFiles }) => !includeFiles)).toBe(true);
+  expect(batched.pages.map(({ associationLimit }) => associationLimit)).toEqual(
+    [1, 1],
+  );
   expect(baselinePages.pages).toHaveLength(7);
 });
 
@@ -885,6 +911,9 @@ it("builds the root Node proposal without commit-file lookups and retains extra-
   expect(fixture.pages.map((page) => page.num)).toEqual([10]);
   expect(fixture.pages[0]?.includeFiles).toBe(false);
   expect(fixture.historyQueries[0]).toContain("$includeFiles: Boolean!");
+  expect(fixture.historyQueries[0]).toMatch(
+    /associatedPullRequests\(first: \$associationLimit\)\s*\{\s*pageInfo\s*\{\s*hasNextPage\s*\}/u,
+  );
   expect(fixture.historyQueries[0]).toContain(
     "files(first: $maxFilesChanged) @include(if: $includeFiles)",
   );
@@ -903,6 +932,9 @@ it("keeps real associated PR metadata, body overrides and attribution", async ()
   expect(body).toContain("attributed override");
   expect(body).toContain("https://github.com/fixture/rea/issues/42");
   expect(body).not.toContain("direct change");
+  expect(fixture.pages.map(({ associationLimit }) => associationLimit)).toEqual(
+    [1],
+  );
   const commits = [];
   for await (const commit of fixture.github.mergeCommitIterator("main", {
     backfillFiles: false,
@@ -946,11 +978,9 @@ it.each([false, true])(
     const full = [];
     for await (const commit of fixture.github.mergeCommitIterator("main"))
       full.push(commit);
-    expect(fixture.pages.length).toBeGreaterThan(0);
-    expect(fixture.pages.every((page) => page.includeFiles === true)).toBe(
-      true,
-    );
-    const fullPageCount = fixture.pages.length;
+    expect(fixture.pages).toMatchObject([
+      { includeFiles: true, associationLimit: 10 },
+    ]);
     const options = {
       includeFiles: false,
       backfillFiles: true,
@@ -963,12 +993,10 @@ it.each([false, true])(
       options,
     ))
       omitted.push(commit);
-    expect(fixture.pages.length).toBeGreaterThan(fullPageCount);
-    expect(
-      fixture.pages
-        .slice(fullPageCount)
-        .every((page) => page.includeFiles === false),
-    ).toBe(true);
+    expect(fixture.pages.slice(1)).toMatchObject([
+      { includeFiles: false, associationLimit: 1 },
+      { includeFiles: false, associationLimit: 10 },
+    ]);
     expect(full[0]?.pullRequest?.number).toBe(rebased ? 7 : 42);
     expect(omitted).toEqual(
       full.map(({ files: _files, pullRequest, ...commit }) => ({
@@ -990,6 +1018,52 @@ it.each([false, true])(
     ).toEqual([]);
   },
 );
+
+it("widens an uncertain history page at the same cursor within the existing retry budget", async () => {
+  const sleep = spyOnReleaseSleep();
+  const fixture = await releaseFixture({
+    commits: [
+      ...Array.from({ length: 10 }, (_, index) => ({
+        sha: index.toString(16).padStart(40, "0"),
+        message: `fix: earlier change ${index}`,
+        files: ["src/change.ts"],
+      })),
+      {
+        sha: latest,
+        message: "fix: direct change",
+        files: ["src/feature.ts"],
+        pullRequests: [
+          associatedPullRequest(7, baseline),
+          associatedPullRequest(),
+        ],
+        omitAssociationPageInfo: true,
+      },
+      { sha: baseline, message: "chore: release 6.7.0", files: [] },
+    ],
+    historyFailures: [
+      { cursor: "10", associationLimit: 1, errors: [internalError] },
+      { cursor: "10", associationLimit: 10, errors: [internalError] },
+    ],
+  });
+  const [proposal] = await fixture.manifest.buildPullRequests();
+  expect(proposal?.body.toString()).toContain(
+    "https://github.com/fixture/rea/issues/42",
+  );
+  expect(
+    fixture.pages.map(({ cursor, num, associationLimit }) => [
+      cursor,
+      num,
+      associationLimit,
+    ]),
+  ).toEqual([
+    [undefined, 10, 1],
+    ["10", 10, 1],
+    ["10", 5, 1],
+    ["10", 5, 10],
+    ["10", 2, 10],
+  ]);
+  expect(sleep.mock.calls).toEqual([[1000], [2000]]);
+});
 
 it.each([
   {

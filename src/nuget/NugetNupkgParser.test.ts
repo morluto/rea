@@ -5,7 +5,7 @@ import { ParseFailureError } from "../domain/parseFailure.js";
 import { expect, it, vi } from "vitest";
 
 import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
-import { fixtureArtifact } from "../../tests/fixtures/artifactEvidence.js";
+import { fixtureArtifact } from "../../tests/fixtures/artifactMetadata.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
@@ -168,6 +168,109 @@ it("reads identity, license, repository, dependency groups and folder roles", as
     expect.stringContaining("beside <group> elements were omitted"),
   );
 });
+
+it.each([
+  {
+    fields:
+      "<id>Demo</id><version>1.0</version><authors>Me</authors><description>Test</description>",
+    expected: {
+      id: "Demo",
+      version: "1.0",
+      authors: "Me",
+      description: "Test",
+    },
+    missing: [],
+  },
+  {
+    fields:
+      "<Id>Demo</Id><version>1.0</version><authors>Me</authors><description>Test</description>",
+    expected: { id: null, version: "1.0", authors: "Me", description: "Test" },
+    missing: ["id"],
+  },
+  {
+    fields: "<id>Demo</id><version> </version><description/>",
+    expected: { id: "Demo", version: null, authors: null, description: null },
+    missing: ["version", "authors", "description"],
+  },
+  {
+    fields: `<id>Lib</id><version>1.2.3</version><description>Demo</description>
+      <packageTypes><packageType name="SymbolsPackage" /></packageTypes>`,
+    expected: {
+      id: "Lib",
+      version: "1.2.3",
+      authors: null,
+      description: "Demo",
+    },
+    missing: [],
+  },
+  {
+    fields: `<packageTypes xmlns="urn:types">
+      <packageType name="Dependency" />
+      <packageType name=" symbolspackage " version="0.0" />
+    </packageTypes>`,
+    expected: { id: null, version: null, authors: null, description: null },
+    missing: ["id", "version", "description"],
+  },
+  {
+    fields: `<id>Lib</id><version>1.2.3</version><description>Demo</description>
+      <packageTypes><packageType name="SymbolsPackage" version="1.0" /></packageTypes>`,
+    expected: {
+      id: "Lib",
+      version: "1.2.3",
+      authors: null,
+      description: "Demo",
+    },
+    missing: ["authors"],
+  },
+  {
+    fields: "",
+    expected: { id: null, version: null, authors: null, description: null },
+    missing: ["id", "version", "authors", "description"],
+  },
+])(
+  "reports missing fields $missing for $expected.id and preserves dependencies and ZIP members",
+  async ({ fields, expected, missing }) => {
+    const report = await parseFixtureReport(
+      await nugetNupkgFixture({
+        nuspec: `<package><metadata>${fields}
+          <dependencies>
+            <group targetFramework="net8.0">
+              <dependency id="Demo.Support" version="[1.0,2.0)" exclude="Build" />
+            </group>
+          </dependencies>
+        </metadata></package>`,
+      }),
+    );
+    expect(report).toMatchObject({
+      identity: { ...expected, development_dependency: null },
+      nuspec: { path: "Demo.Package.nuspec", source: "opc-relationship" },
+      coverage: { status: "complete", entries: 5 },
+      dependency_groups: [
+        {
+          target_framework: "net8.0",
+          dependencies: [
+            { id: "Demo.Support", version: "[1.0,2.0)", exclude: "Build" },
+          ],
+        },
+      ],
+    });
+    expect(report.contents.map((entry) => entry.path)).toEqual([
+      "[Content_Types].xml",
+      "_rels/.rels",
+      "Demo.Package.nuspec",
+      "lib/net8.0/Demo.dll",
+      "runtimes/win-x64/native/demo.dll",
+    ]);
+    const warnings = report.limitations.filter((line) =>
+      line.includes("required metadata"),
+    );
+    expect(warnings).toEqual(
+      missing.length === 0
+        ? []
+        : [expect.stringContaining(`field(s) ${missing.join(", ")}.`)],
+    );
+  },
+);
 
 it("keeps the stored ZIP member name beside its logical path", async () => {
   const bytes = await nugetNupkgFixture({

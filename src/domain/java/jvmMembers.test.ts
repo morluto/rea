@@ -1,6 +1,8 @@
+import { createHash } from "node:crypto";
 import { expect, it } from "vitest";
 import {
   javaClassFile,
+  javaClassFileWithDeclarations,
   javaClassFileWithOverloads,
   javaClassFileWithInterfaces,
   javaClassFileWithReferences,
@@ -17,6 +19,237 @@ import {
   JvmReferencePage,
   jvmMemberResultSchema,
 } from "./jvmMembers.js";
+
+const memberPage = (bytes: Buffer, selection: Record<string, unknown>) => {
+  const { table, ...rest } = jvmMemberInputSchema.parse(selection);
+  const identity = parseJvmClassMetadata(bytes);
+  if (identity === null) throw new Error("Expected intact class framing");
+  const page =
+    table === "references"
+      ? new JvmReferencePage({ table, ...rest }, identity)
+      : table === "interfaces" || table === "class_constants"
+        ? new JvmClassNamePage({ table, ...rest }, identity)
+        : new JvmMemberPage({ table, ...rest }, identity);
+  expect(parseJvmClassMetadata(bytes, page)).toEqual(identity);
+  return jvmMemberResultSchema.parse(page.result());
+};
+
+it("reads direct interfaces in declaration order", () => {
+  const bytes = javaClassFileWithInterfaces();
+  const all = memberPage(bytes, { table: "interfaces" });
+  expect(all.items).toEqual([
+    {
+      index: 0,
+      name: "java/lang/AutoCloseable",
+      class_index: 10,
+      name_index: 9,
+      byte_offset: bytes.length - 10,
+      byte_length: 2,
+    },
+    {
+      index: 1,
+      name: "sample/Reader",
+      class_index: 6,
+      name_index: 5,
+      byte_offset: bytes.length - 8,
+      byte_length: 2,
+    },
+  ]);
+  expect(
+    memberPage(bytes, { table: "interfaces", name: "sample/Reader" }),
+  ).toMatchObject({
+    items: [all.items[1]],
+    filter_coverage: { table_total: 2, unresolved: 0 },
+  });
+  expect(
+    memberPage(bytes, { table: "interfaces", name: "sample/reader" }).items,
+  ).toEqual([]);
+});
+
+it("keeps array names and repeated class constants and leaves string constants out", () => {
+  const bytes = javaClassFileWithInterfaces();
+  const table = "class_constants";
+  const all = memberPage(bytes, { table });
+  if (all.table !== table) throw new Error("Missing class constants");
+  expect(all.items.map((row) => [row.class_index, row.name])).toEqual([
+    [1, "Hello"],
+    [3, "java/lang/Object"],
+    [6, "sample/Reader"],
+    [8, "sample/Unused"],
+    [10, "java/lang/AutoCloseable"],
+    [14, "[Lsample/Reader;"],
+    [15, "[Lsample/Reader;"],
+  ]);
+  for (const [index, row] of all.items.entries()) {
+    expect(row).toMatchObject({ index, byte_length: 3 });
+    expect(bytes[row.byte_offset]).toBe(7);
+    expect(bytes.readUInt16BE(row.byte_offset + 1)).toBe(row.name_index);
+  }
+  const name = "[Lsample/Reader;";
+  expect(memberPage(bytes, { table, name, limit: 1 })).toMatchObject({
+    items: [all.items[5]],
+    coverage: { total: 2, next_offset: 1 },
+    filter_coverage: { table_total: 7, unresolved: 0 },
+  });
+  expect(memberPage(bytes, { table, name, offset: 1 }).items).toEqual([
+    all.items[6],
+  ]);
+  expect(memberPage(bytes, { table, name: "sample/Literal" }).items).toEqual(
+    [],
+  );
+});
+
+it("keeps other declarations beside an undecodable name and pages past the end", () => {
+  const bytes = javaClassFileWithDeclarations();
+  const first = bytes.indexOf("first");
+  expect(first).toBeGreaterThan(0);
+  bytes[first] = 0;
+  const page = memberPage(bytes, { table: "methods" });
+  expect(page).toMatchObject({
+    items: [
+      { name: null, descriptor: "()V" },
+      { name: "second", descriptor: "()V" },
+      { name: "Hello", descriptor: "()V" },
+    ],
+    coverage: { total: 3, exhausted: true, next_offset: null },
+  });
+  expect(page.limitations).toHaveLength(1);
+  expect(memberPage(bytes, { table: "methods", offset: 3 })).toMatchObject({
+    items: [],
+    coverage: { total: 3, examined: 0, exhausted: true, next_offset: null },
+  });
+});
+
+it("pages exact overload matches without renumbering declarations", () => {
+  const bytes = javaClassFileWithOverloads();
+  const query = { table: "methods", name: "read", limit: 1 };
+  expect(memberPage(bytes, query)).toMatchObject({
+    filter_coverage: { table_total: 3, unresolved: 0 },
+    items: [{ index: 0, name: "read", descriptor: "()I" }],
+    coverage: { total: 2, next_offset: 1 },
+  });
+  const overload = { index: 2, name: "read", descriptor: "(I)I" };
+  expect(memberPage(bytes, { ...query, offset: 1 })).toMatchObject({
+    items: [overload],
+    coverage: { total: 2, next_offset: null, exhausted: true },
+  });
+  expect(memberPage(bytes, { ...query, descriptor: "(I)I" })).toMatchObject({
+    items: [overload],
+    coverage: { total: 1, next_offset: null, exhausted: true },
+  });
+});
+
+it("reads method bytecode and keeps the methods whose code cannot be read", () => {
+  const bytes = javaClassFileWithCode();
+  const code = Buffer.from([0x08, 0xac]);
+  const all = memberPage(bytes, { table: "methods", include_bytecode: true });
+  if (all.table !== "methods") throw new Error("Missing method table");
+  expect(all.items).toMatchObject([
+    {
+      name: "broken",
+      bytecode: { status: "unavailable", reason: "malformed-code" },
+    },
+    {
+      name: "value",
+      bytecode: {
+        status: "present",
+        byte_offset: all.items[1]!.byte_offset + 22,
+        bytes_hex: "08ac",
+        byte_length: 2,
+        max_stack: 1,
+        max_locals: 0,
+        exception_count: 0,
+        attribute_count: 1,
+        sha256: createHash("sha256").update(code).digest("hex"),
+      },
+    },
+    { name: "nativeValue", bytecode: { status: "absent" } },
+    {
+      name: "duplicate",
+      bytecode: { status: "unavailable", reason: "duplicate-code" },
+    },
+  ]);
+  const start = all.items[1]!.byte_offset + 22;
+  expect(bytes.subarray(start, start + 2).equals(code)).toBe(true);
+  expect(all.limitations).toHaveLength(1);
+  expect(
+    memberPage(bytes, {
+      table: "methods",
+      name: "value",
+      include_bytecode: true,
+    }),
+  ).toMatchObject({ items: [all.items[1]], limitations: [] });
+  const ordinary = memberPage(bytes, { table: "methods" });
+  expect(ordinary.items.some((item) => Object.hasOwn(item, "bytecode"))).toBe(
+    false,
+  );
+  expect(ordinary.limitations).toEqual([]);
+});
+
+it("reads symbolic references with their constant-pool identities", () => {
+  const bytes = javaClassFileWithReferences();
+  const table = "references";
+  const all = memberPage(bytes, { table });
+  if (all.table !== table) throw new Error("Missing references");
+  const targets = { owner: "sample/Targets" };
+  expect(all.items).toMatchObject([
+    {
+      ...targets,
+      kind: "method",
+      constant_pool_index: 7,
+      name: "read",
+      descriptor: "()I",
+      class_index: 13,
+      owner_index: 18,
+      name_and_type_index: 14,
+      name_index: 19,
+      descriptor_index: 20,
+    },
+    {
+      ...targets,
+      kind: "field",
+      constant_pool_index: 8,
+      name: "size",
+      descriptor: "I",
+    },
+    {
+      kind: "interface-method",
+      constant_pool_index: 9,
+      owner: "sample/Reader",
+      name: "read",
+      descriptor: "()I",
+    },
+    { kind: "method", constant_pool_index: 10, descriptor: "(I)I" },
+    { kind: "method", constant_pool_index: 11, name: "read" },
+  ]);
+  for (const row of all.items) {
+    expect(row.byte_length).toBe(5);
+    expect(bytes[row.byte_offset]).toBe(
+      { field: 9, method: 10, "interface-method": 11 }[row.kind],
+    );
+    expect(bytes.readUInt16BE(row.byte_offset + 1)).toBe(row.class_index);
+    expect(bytes.readUInt16BE(row.byte_offset + 3)).toBe(
+      row.name_and_type_index,
+    );
+  }
+  const query = { table, name: "read", descriptor: "()I", limit: 2 };
+  expect(memberPage(bytes, query)).toMatchObject({
+    filter_coverage: { table_total: 5, unresolved: 0 },
+    items: [all.items[0], all.items[2]],
+    coverage: { total: 3, next_offset: 2 },
+  });
+  expect(memberPage(bytes, { ...query, offset: 2 })).toMatchObject({
+    items: [all.items[4]],
+    coverage: { exhausted: true },
+  });
+  expect(memberPage(bytes, { ...query, ...targets })).toMatchObject({
+    items: [all.items[0], all.items[4]],
+    coverage: { total: 2, exhausted: true },
+  });
+  expect(memberPage(bytes, { table, owner: "sample.Targets" }).items).toEqual(
+    [],
+  );
+});
 
 it("admits class names and rejects unrelated member selectors", () => {
   for (const table of ["interfaces", "class_constants"]) {
@@ -42,21 +275,8 @@ it("counts undecodable class names separately from confirmed matches in each tab
   const start = bytes.indexOf("sample/Reader");
   expect(start).toBeGreaterThan(0);
   bytes[start] = 0;
-  const identity = parseJvmClassMetadata(bytes);
-  if (!identity) throw new Error("Expected an intact interface table");
-  const read = (table: "interfaces" | "class_constants", name?: string) => {
-    const page = new JvmClassNamePage(
-      {
-        table,
-        offset: 0,
-        limit: 10,
-        ...(name === undefined ? {} : { name }),
-      },
-      identity,
-    );
-    expect(parseJvmClassMetadata(bytes, page)).toEqual(identity);
-    return page.result();
-  };
+  const read = (table: string, name?: string) =>
+    memberPage(bytes, { table, ...(name === undefined ? {} : { name }) });
   const all = read("interfaces");
   expect(all.items.map((item) => item.name)).toEqual([
     "java/lang/AutoCloseable",
@@ -181,17 +401,8 @@ it("distinguishes unknown matches from known mismatches and unfiltered text", ()
   const pos = bytes.indexOf("read");
   expect(pos).toBeGreaterThan(0);
   bytes[pos] = 0;
-  const identity = parseJvmClassMetadata(bytes);
-  if (identity === null)
-    throw new Error("Expected structurally complete JVM class");
-  const query = (filter: { name?: string; descriptor?: string }) => {
-    const page = new JvmMemberPage(
-      { table: "methods", offset: 0, limit: 1, ...filter },
-      identity,
-    );
-    expect(parseJvmClassMetadata(bytes, page)).toEqual(identity);
-    return page.result();
-  };
+  const query = (filter: { name?: string; descriptor?: string }) =>
+    memberPage(bytes, { table: "methods", limit: 1, ...filter });
   expect(query({ name: "Read" })).toMatchObject({
     items: [{ index: 1, name: "Read" }],
     filter_coverage: { table_total: 3, unresolved: 2 },
@@ -216,16 +427,13 @@ it("distinguishes unknown matches from known mismatches and unfiltered text", ()
 });
 
 const readCode = (bytes: Buffer, offset = 0) => {
-  const identity = parseJvmClassMetadata(bytes);
-  if (identity === null) throw new Error("Expected intact class framing");
-  const page = new JvmMemberPage(
-    { table: "methods", offset, limit: 32, include_bytecode: true },
-    identity,
-  );
-  expect(parseJvmClassMetadata(bytes, page)).toEqual(identity);
-  const result = jvmMemberResultSchema.parse(page.result());
-  if (result.table !== "methods") throw new Error("Missing method table");
-  return result;
+  const page = memberPage(bytes, {
+    table: "methods",
+    offset,
+    include_bytecode: true,
+  });
+  if (page.table !== "methods") throw new Error("Missing method table");
+  return page;
 };
 
 it("reports undecodable attribute names without assuming that Code is absent", () => {
@@ -407,23 +615,9 @@ it("preserves symbolic references when the owner or selected text is unreadable"
     expect(start).toBeGreaterThan(0);
     bytes[start] = 0;
   }
-  const identity = parseJvmClassMetadata(bytes);
-  if (!identity) throw new Error("Expected JVM class");
   const read = (
     filters: { name?: string; descriptor?: string; owner?: string } = {},
-  ) => {
-    const page = new JvmReferencePage(
-      {
-        table: "references",
-        offset: 0,
-        limit: 10,
-        ...filters,
-      },
-      identity,
-    );
-    expect(parseJvmClassMetadata(bytes, page)).toEqual(identity);
-    return page.result();
-  };
+  ) => memberPage(bytes, { table: "references", ...filters });
   const all = read();
   expect(all.items[1]).toMatchObject({ owner: "sample/Targets", name: "size" });
   expect(all.items[2]).toMatchObject({

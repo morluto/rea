@@ -161,7 +161,7 @@ export class WindowsShortcutProvider implements WindowsShortcutPort {
         );
         assertArtifactReadActive(options?.signal);
         return ok(report);
-      });
+      }, options?.signal);
     } catch (cause) {
       const failure = windowsShortcutFailure(cause, input);
       if (completed !== undefined)

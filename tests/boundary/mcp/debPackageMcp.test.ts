@@ -1,7 +1,7 @@
 import { rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { afterAll, expect, it, onTestFinished, vi } from "vitest";
+import { afterAll, expect, it } from "vitest";
 
 import { closedAfterTest } from "../../support/closedAfterTest.js";
 
@@ -13,14 +13,17 @@ import { createServer } from "../../../src/server/createServer.js";
 import { canonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { budgetedSummaryOf } from "../../fixtures/mcpClientProjection.js";
 import { testDeliveryEnvironment } from "../../support/completeEvidenceByDefault.js";
-import { phaseArrival, settledCause } from "../../support/lifecycleHarness.js";
 import { mcpTest } from "../../support/mcp/mcpFixture.js";
-import { observeToolCall } from "../../support/mcpToolCallObserver.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import {
+  cancelledViewScan,
+  watchOwnKeys,
+  watchRows,
+} from "../../support/mcp/cancelledViewScan.js";
 
 // distinct-adapter: Acceptance checks packaged CLI/MCP parity. This suite checks schemas, absolute paths, partial results, and retained paging.
 const debContract = DEB_PACKAGE_TOOL_CONTRACTS.find(
@@ -88,87 +91,27 @@ mcpTest(
       parent.normalized_result.data_entries.map((entry) => entry.path),
     );
     expect(paths.size).toBe(400);
-    const recordIds = () =>
-      session.recordsForAnalysis().map(({ evidence_id }) => evidence_id);
-    const before = recordIds();
-    expect(before).toContain(parent.evidence_id);
-
-    const request = {
-      name: "inspect_analysis_view",
-      arguments: {
-        source: { kind: "retained-evidence", evidence_id: parent.evidence_id },
-        view: { kind: "summary" },
-      },
-    };
-    const controller = new AbortController();
-    const reason = new Error("cancel retained Debian package summary");
-    const queued = phaseArrival();
-    const observed = observeToolCall(request.name, { kind: "none" });
-    const visited = new Set<string>();
     const entryPath = (value: unknown) =>
       isRecord(value) && typeof value.path === "string" && paths.has(value.path)
         ? value.path
         : undefined;
-    const visit = (row: unknown) => {
-      const name = entryPath(row);
-      if (name === undefined) return;
-      if (visited.size === 0) {
-        setImmediate(() => controller.abort(reason));
-        queued.arrive();
-      }
-      visited.add(name);
-    };
-    const ownKeys = Reflect.ownKeys;
-    const compare = vi.spyOn(Reflect, "ownKeys").mockImplementation((value) => {
-      visit(value);
-      return ownKeys(value);
+    const retry = await cancelledViewScan({
+      client,
+      session,
+      parent,
+      total: paths.size,
+      watch: (visit) => [
+        watchOwnKeys(entryPath, visit),
+        watchRows(
+          parent.normalized_result.data_entries,
+          "entries",
+          entryPath,
+          visit,
+        ),
+      ],
     });
-    const entries = Array.prototype.entries;
-    const scan = vi
-      .spyOn(Array.prototype, "entries")
-      .mockImplementation(function (this: unknown[]) {
-        const iterator = entries.call(this);
-        if (this.length !== paths.size || entryPath(this[0]) === undefined)
-          return iterator;
-        const next = iterator.next.bind(iterator);
-        iterator.next = () => {
-          const step = next();
-          if (!step.done) visit(step.value[1]);
-          return step;
-        };
-        return iterator;
-      });
-    const restore = () => {
-      scan.mockRestore();
-      compare.mockRestore();
-      observed.restore();
-    };
-    onTestFinished(() => {
-      controller.abort();
-      restore();
-    });
-    const pending = settledCause(
-      client.callTool(request, { signal: controller.signal }),
-    );
-    await queued.reached(pending, "Debian package entry scan");
-    expect(await pending).toMatchObject({
-      code: "REQUEST_TIMEOUT",
-      message: expect.stringContaining(reason.message),
-    });
-    await observed.settled(
-      new Promise<never>(() => undefined),
-      "Debian summary cancellation",
-    );
-    restore();
-    expect.soft(visited.size).toBeLessThan(paths.size);
-    expect.soft(observed.replies).toEqual([]);
-    expect(recordIds()).toEqual(before);
-
-    await expect(client.ping()).resolves.toEqual({});
-    const retry = await client.callTool(request);
-    expect(retry.isError).not.toBe(true);
     expect(
-      debContract.outputSchema.parse(retry.structuredContent).normalized_result,
+      debContract.outputSchema.parse(retry).normalized_result,
     ).toMatchObject({
       parent_evidence_id: parent.evidence_id,
       summary: { package: "hello", data_entry_count: paths.size },

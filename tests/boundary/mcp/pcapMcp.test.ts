@@ -1,16 +1,14 @@
+import { providerlessMcp } from "../../support/mcp/providerlessMcp.js";
 import { availableFixtureProvider } from "../../fixtures/analysisExecution.js";
 import type { RequestAnalysisPort } from "../../../src/ports/AnalysisProvider.js";
 import type { PcapRequest } from "../../../src/domain/pcap/pcapAnalysis.js";
-import { expect, it, onTestFinished } from "vitest";
+import { expect, it } from "vitest";
 
 import { createAnalysisExecution } from "../../../src/ports/AnalysisProvider.js";
 import { assertAdvertisedMcpContracts } from "./mcpContractHarness.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { ok } from "../../../src/domain/result.js";
-import { createServer } from "../../../src/server/createServer.js";
-import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { parseMcpEvidenceBundle } from "../../fixtures/mcpEvidenceBundle.js";
-import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const identity = { id: "pcap", name: "Packet capture analysis", version: null };
 
@@ -88,19 +86,7 @@ it("advertises exact valid pcap schemas and records inline evidence through MCP"
       );
     },
   };
-  const session = createTestBinarySession(() => {
-    throw new Error("deep provider must not start");
-  });
-  const server = createServer(
-    { kind: "session", session },
-    { pcapAnalysis: provider },
-  );
-  onTestFinished(() => server.close());
-  const client = await linkFixtureClient(server, {
-    name: "pcap-boundary",
-    version: "0.0.0",
-  });
-  onTestFinished(() => client.close());
+  const { client } = await providerlessMcp({ pcapAnalysis: provider });
 
   const { tools } = await client.listTools();
   assertAdvertisedMcpContracts(
