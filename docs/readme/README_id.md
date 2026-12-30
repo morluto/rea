@@ -28,15 +28,11 @@ menjelaskan cara kerja sebuah fitur, menunjukkan buktinya, dan membuat versi ser
 
 ## Apa yang dilakukan REA
 
-Ada fitur di sebuah aplikasi yang ingin Anda hadirkan di produk sendiri?
-Minta agen Anda menyelidikinya dengan REA. Agen dapat memeriksa aplikasi tanpa
-kode sumbernya, menjelaskan cara kerja fitur tersebut, menunjukkan buktinya, dan
-membuat versi serupa untuk proyek Anda.
-
-REA menghubungkan agen Anda dengan alat untuk memeriksa biner native, aplikasi
-JavaScript dan Electron, assembly .NET, serta situs web. Anda juga dapat memakai
-alat yang sama dari terminal. Analisis berjalan di komputer Anda sendiri, dan
-hasilnya mencakup bukti serta keterbatasan di balik setiap kesimpulan.
+Jika Anda memiliki file aplikasi hasil build atau sebuah rekaman, REA
+memungkinkan agen coding Anda memeriksa perangkat lunaknya secara lokal. REA
+mengembalikan bukti seperti fungsi, hubungan antarmodul, atau permintaan
+jaringan, beserta batasan dari apa yang diperiksanya. Gunakan REA melalui MCP,
+atau jalankan satu analisis langsung dari terminal.
 
 ## Mulai
 
@@ -70,8 +66,8 @@ agen Anda memperbarui REA. Dapatkan REA hanya dari repositori ini,
 Penyiapan berfungsi dengan [agen yang didukung](../getting-started/installation.md#supported-agents);
 agen lain yang mendukung server MCP lokal dapat menggunakan
 [pendaftaran manual](../getting-started/installation.md#mcp-registry).
-[Panduan instalasi](../getting-started/installation.md) juga membahas pembaruan
-dan pemecahan masalah.
+[Panduan instalasi](../getting-started/installation.md) juga membahas NixOS,
+pembaruan, dan pemecahan masalah. Paket Nix sudah menyertakan Node.js.
 
 ## Studi Kasus
 
@@ -138,17 +134,12 @@ pertanyaan Anda, dan apa yang Anda temukan.
 
 ## Cara Kerja REA
 
-1. **Anda bertanya** kepada agen tentang aplikasi, game, atau situs web di
-   komputer Anda.
-2. **REA membedah aplikasinya** untuk agen Anda, dengan alat seperti Hopper,
-   Ghidra, atau IDA, dan menemukan kode di balik fitur tersebut.
-3. **Agen Anda membaca buktinya**: kodenya, di mana kode itu dipakai, dan apa
-   yang masih belum diketahui. Agen dapat mengajukan pertanyaan lanjutan ke REA.
-4. **Agen Anda memakai apa yang dipelajarinya** untuk menjelaskan fitur tersebut,
-   atau untuk membuat dan menguji versinya bagi proyek Anda.
-
-Agen terhubung ke REA melalui MCP, dan alat baris perintah menjalankan langkah
-yang sama.
+Beri agen Anda target dan pertanyaan yang spesifik, misalnya modul mana yang
+mengirim sebuah permintaan. Agen memilih alat, membaca hasilnya, lalu
+menentukan apa yang perlu diperiksa berikutnya. Minta agen menyebutkan
+pengamatan yang menjadi dasar jawabannya dan menandai apa yang masih belum
+diketahui. Setiap pemanggilan CLI menjalankan satu perintah. Simpan buktinya
+agar bisa dipakai di perintah berikutnya.
 
 <a id="current-status"></a>
 
