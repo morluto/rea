@@ -18,6 +18,7 @@ interface JavaScriptIntrinsicInstanceMethods {
   readonly constructor: string;
   readonly methods: readonly string[];
   readonly constructionHooks?: readonly string[];
+  readonly receiverReturningMethods?: readonly string[];
 }
 
 export const isIntrinsicInstanceMethodCall = (
@@ -94,21 +95,25 @@ const KEYED_COLLECTION_ENTRY_CALLS: readonly JavaScriptIntrinsicInstanceMethods[
       constructor: "Map",
       methods: ["get", "has", "delete"],
       constructionHooks: ["set"],
+      receiverReturningMethods: ["set"],
     },
     {
       constructor: "WeakMap",
       methods: ["get", "has", "delete"],
       constructionHooks: ["set"],
+      receiverReturningMethods: ["set"],
     },
     {
       constructor: "Set",
       methods: ["has", "delete"],
       constructionHooks: ["add"],
+      receiverReturningMethods: ["add"],
     },
     {
       constructor: "WeakSet",
       methods: ["has", "delete"],
       constructionHooks: ["add"],
+      receiverReturningMethods: ["add"],
     },
     {
       constructor: "Headers",
@@ -132,6 +137,48 @@ const KEYED_COLLECTION_LOOKUPS = KEYED_COLLECTION_ENTRY_CALLS.map(
     ),
   }),
 );
+
+const KEYED_COLLECTION_RECEIVER_RETURNING_CALLS =
+  KEYED_COLLECTION_ENTRY_CALLS.map((intrinsic) => ({
+    ...intrinsic,
+    methods: intrinsic.receiverReturningMethods ?? [],
+  }));
+
+const discardedResults = new WeakMap<
+  JavaScriptSemanticAnalysisState,
+  WeakMap<t.Node, boolean>
+>();
+
+const semanticResultDiscarded = (
+  node: t.Node,
+  bindings: JavaScriptSemanticAnalysisState,
+): boolean => {
+  const known =
+    discardedResults.get(bindings) ?? new WeakMap<t.Node, boolean>();
+  discardedResults.set(bindings, known);
+  const visited: t.Node[] = [];
+  let child = node;
+  let discarded = known.get(child);
+  while (discarded === undefined) {
+    visited.push(child);
+    const parent = bindings.parentsByNode.get(child);
+    if (
+      t.isExpressionStatement(parent) ||
+      (t.isSequenceExpression(parent) && parent.expressions.at(-1) !== child)
+    )
+      discarded = true;
+    else if (
+      t.isSequenceExpression(parent) ||
+      t.isLogicalExpression(parent) ||
+      t.isConditionalExpression(parent)
+    ) {
+      discarded = known.get(parent);
+      child = parent;
+    } else discarded = false;
+  }
+  for (const item of visited) known.set(item, discarded);
+  return discarded;
+};
 
 const intrinsicKeyedCollectionCall = (
   intrinsics: readonly JavaScriptIntrinsicInstanceMethods[],
@@ -162,10 +209,21 @@ export const isIntrinsicKeyedCollectionEntryCall = (
   node: t.CallExpression | t.OptionalCallExpression | t.NewExpression,
   bindings: JavaScriptSemanticAnalysisState,
   index?: Pick<JavaScriptBindingIndex, "mayObserve">,
-): boolean | undefined =>
-  intrinsicKeyedCollectionCall(
+): boolean | undefined => {
+  const proof = intrinsicKeyedCollectionCall(
     KEYED_COLLECTION_ENTRY_CALLS,
     node,
     bindings,
     index,
   );
+  if (proof !== false) return proof;
+  const receiverProof = intrinsicKeyedCollectionCall(
+    KEYED_COLLECTION_RECEIVER_RETURNING_CALLS,
+    node,
+    bindings,
+    index,
+  );
+  return receiverProof !== false && semanticResultDiscarded(node, bindings)
+    ? receiverProof
+    : false;
+};
