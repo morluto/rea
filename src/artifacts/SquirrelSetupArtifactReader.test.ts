@@ -10,8 +10,8 @@ import {
   inventoryArtifact,
   materializeArtifactInventory,
   scanCanonicalArtifactInventory,
-  withArtifactResourceScope,
 } from "../../tests/fixtures/artifactInventory.js";
+import { withArtifactResourceScope } from "../../tests/fixtures/artifactResourceScope.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { bufferByteSource } from "../domain/byteSource.js";
 import { locateSquirrelSetupPayload } from "../domain/squirrel/squirrelSetupPayload.js";
