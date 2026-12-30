@@ -342,6 +342,7 @@ const MIPS_FIXED_OPS: FixedInstructionTable = {
   eret: { category: "privilege_or_trap", description: "MIPS ERET" },
   deret: { category: "privilege_or_trap", description: "MIPS DERET" },
   syscall: { category: "privilege_or_trap", description: "MIPS SYSCALL" },
+  break: { category: "privilege_or_trap", description: "MIPS BREAK" },
   sync: { category: "memory_barrier", description: "MIPS SYNC barrier" },
   ehb: { category: "memory_barrier", description: "MIPS EHB barrier" },
   wait: { category: "power_or_wait", description: "MIPS Wait for Interrupt" },

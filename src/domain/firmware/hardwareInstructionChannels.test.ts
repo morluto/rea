@@ -179,6 +179,21 @@ describe("analyzeProcedureHardwareInstructions Xtensa, MIPS, x86, address spaces
     });
   });
 
+  it("classifies MIPS syscall and break traps", () => {
+    const { channels } = analyzeProcedureHardwareInstructions({
+      procedure: procId("trap", "0x80001000"),
+      architecture: "mips",
+      instructions: ["syscall 0x0", "break 0x7", "_break 0x1c00"],
+    });
+    expect(
+      channels.map(({ mnemonic, category }) => [mnemonic, category]),
+    ).toEqual([
+      ["syscall", "privilege_or_trap"],
+      ["break", "privilege_or_trap"],
+      ["break", "privilege_or_trap"],
+    ]);
+  });
+
   it("keeps the delay-slot prefix rule to MIPS", () => {
     const { channels } = analyzeProcedureHardwareInstructions({
       procedure: procId("arm64_sleep", "0x1000"),

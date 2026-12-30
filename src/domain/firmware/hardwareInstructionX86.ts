@@ -23,7 +23,7 @@ const X86_KNOWN_IMM8_PORTS: Readonly<Record<number, string>> = {
   0xb3: "APM / SMI Status Port (APM_STS)",
 };
 
-const parseImmediatePortValue = (token: string): number | null => {
+const parseImmediateValue = (token: string): number | null => {
   const literal = token.replace(/^[$#]\s*/u, "");
   const hexPrefix = /^0x([0-9a-f]+)$/iu.exec(literal);
   if (hexPrefix !== null) return Number.parseInt(hexPrefix[1]!, 16);
@@ -48,7 +48,7 @@ const parseX86PortOperand = (
       basis: "unresolved_register",
     };
   }
-  const num = parseImmediatePortValue(trimmed);
+  const num = parseImmediateValue(trimmed);
   if (num !== null && Number.isSafeInteger(num) && num >= 0 && num <= 0xff) {
     const hex = `0x${num.toString(16)}`;
     const known = X86_KNOWN_IMM8_PORTS[num] ?? null;
@@ -172,6 +172,13 @@ const X86_SIMPLE_OPS: Readonly<
     "privilege_or_trap",
     "Return from Fast System Call",
   ),
+  sysenter: controlWithoutTarget("privilege_or_trap", "Fast System Call Entry"),
+  sysexit: controlWithoutTarget(
+    "privilege_or_trap",
+    "Return from Fast System Call Entry",
+  ),
+  int3: controlWithoutTarget("privilege_or_trap", "Software Breakpoint"),
+  into: controlWithoutTarget("privilege_or_trap", "Interrupt on Overflow"),
   iret: controlWithoutTarget("privilege_or_trap", "Interrupt Return"),
   iretd: controlWithoutTarget("privilege_or_trap", "Interrupt Return (32-bit)"),
   iretq: controlWithoutTarget("privilege_or_trap", "Interrupt Return (64-bit)"),
@@ -279,6 +286,19 @@ export const classifyX86Instruction = (
       target: simple.target,
       target_description: simple.description,
       target_basis: simple.basis,
+    };
+  }
+
+  if (mnemonic === "int" && operands.length === 1) {
+    const vector = parseImmediateValue(operands[0]!);
+    const known = vector !== null && vector <= 0xff;
+    return {
+      mnemonic,
+      category: "privilege_or_trap",
+      direction: "control",
+      target: known ? `0x${vector.toString(16)}` : null,
+      target_description: "Software Interrupt",
+      target_basis: known ? "immediate_constant" : "unresolved_operand",
     };
   }
 

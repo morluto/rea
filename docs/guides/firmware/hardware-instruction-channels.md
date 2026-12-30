@@ -30,7 +30,8 @@ Supported `hardware_architecture` families:
   writes, plus `mret`/`sret`/`ecall`/`wfi` and `fence`/`fence.i`/`sfence.vma`.
 - `xtensa`: `rsr`/`wsr`/`xsr` special registers (`PS`, `INTENABLE`, `VECBASE`,
   `CCOUNT`, `EXCCAUSE`), `rsil`, `waiti`, and `memw`/`isync`/`dsync`.
-- `mips`: `mfc0`/`mtc0` CP0 transfers, `ei`/`di`, `eret`, `sync`/`ehb`, and
+- `mips`: `mfc0`/`mtc0` CP0 transfers, `ei`/`di`, `eret`, `syscall`/`break`,
+  `sync`/`ehb`, and
   `cache`/`tlbwi`/`tlbwr`. Ghidra writes an instruction in a branch delay slot
   with a leading underscore, such as `_mtc0`; `mnemonic` omits it and
   `raw_instruction` keeps it.
@@ -40,7 +41,9 @@ Supported `hardware_architecture` families:
   and decimal syntax, while 16-bit ports such as `0xcf8`/`0xcfc` PCI or `0x3f8`
   UART accessed through `DX` report `target: null` with
   `target_basis: "unresolved_register"`), `rdmsr`/`wrmsr`, `mov cr*`/`dr*`,
-  `lgdt`/`lidt`, `cli`/`sti`, `wbinvd`/`invlpg`, `cpuid`, and `rsm`/`vmcall`.
+  `lgdt`/`lidt`, `cli`/`sti`, `wbinvd`/`invlpg`, `cpuid`, `rsm`/`vmcall`,
+  `syscall`/`sysenter` and their returns, and `int`/`int3`/`into`. An `int`
+  reports its vector as `target`, such as `0x13` for a BIOS disk call.
 
 ## CLI and MCP usage
 

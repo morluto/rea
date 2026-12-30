@@ -100,3 +100,49 @@ describe("x86 string port I/O", () => {
     expect(result.channels).toEqual([]);
   });
 });
+
+describe("x86 software interrupts and fast system calls", () => {
+  it.each([
+    ["INT 0x13", "0x13"],
+    ["int 13h", "0x13"],
+    ["int $0x80", "0x80"],
+    ["INT 21", "0x15"],
+  ])("reports the vector of %s", (instruction, target) => {
+    const result = analyzeX86("x86", [`0x7c00: ${instruction}`]);
+    expect(
+      hardwareInstructionChannelsResultSchema.safeParse(result).success,
+    ).toBe(true);
+    expect(result.channels).toEqual([
+      {
+        instruction_index: 0,
+        instruction_address: "0x7c00",
+        raw_instruction: `0x7c00: ${instruction}`,
+        mnemonic: "int",
+        category: "privilege_or_trap",
+        direction: "control",
+        target,
+        target_description: "Software Interrupt",
+        target_basis: "immediate_constant",
+      },
+    ]);
+  });
+
+  it("does not guess a vector outside one byte", () => {
+    expect(analyzeX86("x86", ["INT 0x100"]).channels).toMatchObject([
+      { target: null, target_basis: "unresolved_operand" },
+    ]);
+  });
+
+  it("reports entry, exit, breakpoint and overflow traps", () => {
+    expect(
+      analyzeX86("x86", ["SYSENTER", "SYSEXIT", "INT3", "INTO"]).channels.map(
+        ({ mnemonic, category }) => [mnemonic, category],
+      ),
+    ).toEqual(
+      ["sysenter", "sysexit", "int3", "into"].map((mnemonic) => [
+        mnemonic,
+        "privilege_or_trap",
+      ]),
+    );
+  });
+});
