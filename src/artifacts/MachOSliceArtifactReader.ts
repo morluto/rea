@@ -29,19 +29,21 @@ import {
   machoArchitectureFamily,
   machoKnownArm32Subtype,
 } from "../domain/apple/machoCpuIdentity.js";
+import { readMachoImage } from "../domain/apple/machoLoadCommandReader.js";
 import {
-  readMachoImage,
-  type ReadAt,
-} from "../domain/apple/machoLoadCommandReader.js";
-import { fatByteAccounting } from "../domain/apple/machoContainer.js";
+  MACHO_FORMAT,
+  fatByteAccounting,
+} from "../domain/apple/machoContainer.js";
 import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
-import { createExactArtifactRead } from "./ArtifactFileRange.js";
+import {
+  createBoundedArtifactRead,
+  createExactArtifactRead,
+} from "./ArtifactFileRange.js";
 import {
   PaddingByteCounts,
   scanArtifactPadding,
 } from "./ArtifactPaddingScan.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
-import { readFileHandleRange } from "../filesystem/readFileHandleRange.js";
 import type { ArtifactIntegrityPolicyName } from "../domain/artifactIntegrityPolicy.js";
 import {
   lipoDescribesCpu,
@@ -780,17 +782,15 @@ const uniqueSliceName = (
   return unique;
 };
 
-const readStructuralSlices = async (
+const readStructuralSlices = (
   file: FileHandle,
   size: number,
   signal?: AbortSignal,
-): Promise<MachoImageFacts> => {
-  const readAt: ReadAt = (offset, length) =>
-    readFileHandleRange(file, offset, length, () =>
-      assertArtifactReadActive(signal),
-    );
-  return readMachoImage(readAt, size);
-};
+): Promise<MachoImageFacts> =>
+  readMachoImage(
+    createBoundedArtifactRead(MACHO_FORMAT, file, size, signal),
+    size,
+  );
 
 const lipoMatchesSlice = (
   reported: LipoArchitecture,
