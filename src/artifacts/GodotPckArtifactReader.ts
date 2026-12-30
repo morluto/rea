@@ -192,6 +192,7 @@ export class GodotPckArtifactReader extends PositionalArtifactReader<GodotPckMet
       throw metadataLimit(this.limits, retainedBytes + pathBytes * 18);
     const pathOffset = cursor.offset;
     const rawPath = await cursor.bytes(pathBytes);
+    const offsetSite = { field: "offset", offset: cursor.offset };
     const offset = await cursor.uint64();
     const size = await cursor.uint64();
     const md5 = (await cursor.bytes(16)).toString("hex");
@@ -213,9 +214,13 @@ export class GodotPckArtifactReader extends PositionalArtifactReader<GodotPckMet
       header.file_base,
       header.pack_end,
       sourcePath,
+      offsetSite,
     );
     if (start < header.pack_start)
-      throw formatFailure(`member starts before the pack: ${sourcePath}`);
+      throw formatFailure(
+        `member starts before the pack: ${sourcePath}`,
+        offsetSite,
+      );
     if (
       size > 0n &&
       !godotPckDataStartsAfterHeader(
@@ -535,9 +540,10 @@ const toSafeOffset = (
   base: number,
   end: number,
   subject: string,
+  site?: { readonly field: string; readonly offset: number },
 ): number => {
   if (base > end || offset > BigInt(end - base))
-    throw formatFailure(`${subject} offset exceeds the pack`);
+    throw formatFailure(`${subject} offset exceeds the pack`, site);
   return base + Number(offset);
 };
 const formatFailure = malformedArtifactFor("godot-pck", "Godot PCK");

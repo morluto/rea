@@ -939,6 +939,27 @@ describe("GodotPckArtifactReader", () => {
     },
   );
 
+  it("locates an unrepresentable member offset in the carrier", async () => {
+    const invalid = (1n << 63n) + 1n;
+    const pack = buildGodotPck(4, [
+      { path: "first.gd", data: "one" },
+      { path: "second.gd", data: "two", offset: invalid },
+    ]);
+    const fieldOffset = pack.indexOf(pckU64(invalid));
+    expect(fieldOffset).toBeGreaterThan(0);
+    await withReader(pack, async (reader) => {
+      await expect(list(reader)).rejects.toMatchObject({
+        reason: "malformed",
+        parseFailure: {
+          kind: "malformed",
+          format: "godot-pck",
+          field: "offset",
+          offset: fieldOffset,
+        },
+      });
+    });
+  });
+
   it("keeps an unrepresentable directory offset malformed", async () => {
     const pack = buildGodotPck(4, [{ path: "a.gd", data: "x" }]);
     pack.writeBigUInt64LE((1n << 63n) + 1n, 32);

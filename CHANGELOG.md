@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Report the offset field and its byte offset in the containing file when a Godot pack member offset is malformed.
+
 - Report the path field and its byte offset in the containing file when a Godot pack member name is malformed. [#26868](https://github.com/morluto/rea/pull/26868) Thanks @2SinceJuly.
 
 - Let a cancelled file read return while REA finishes closing an earlier file.
