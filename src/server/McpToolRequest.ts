@@ -19,7 +19,18 @@ import { fitsMcpInputLimit } from "./mcpRecoveryAdmission.js";
 import type { ProjectedErrorEncoding } from "./ToolResultDelivery.js";
 import type { EvidenceWriter } from "../application/investigation/InvestigationRecordPort.js";
 
-const currentRequest = new AsyncLocalStorage<McpToolRequest>();
+export interface InFlightMcpRequest {
+  readonly id: RequestId;
+  toolRequest?: McpToolRequest;
+  toolList?: {
+    readonly cursor: string | undefined;
+    readonly cancellation: AbortController;
+  };
+  completion?: AbortController;
+  replySettling: boolean;
+}
+
+const currentRequest = new AsyncLocalStorage<InFlightMcpRequest>();
 
 export class McpToolRequest {
   readonly cancellation = new AbortController();
@@ -211,10 +222,22 @@ export class McpToolRequest {
   }
 }
 
-export const currentMcpToolRequest = (): McpToolRequest | undefined =>
+export const currentMcpRequest = (): InFlightMcpRequest | undefined =>
   currentRequest.getStore();
+
+export const currentMcpToolRequest = (): McpToolRequest | undefined =>
+  currentMcpRequest()?.toolRequest;
+
+export const runMcpRequest = <Value>(
+  owner: InFlightMcpRequest,
+  operation: () => Value,
+): Value => currentRequest.run(owner, operation);
 
 export const runMcpToolRequest = <Value>(
   request: McpToolRequest,
   operation: () => Value,
-): Value => currentRequest.run(request, operation);
+): Value =>
+  runMcpRequest(
+    { id: request.id, toolRequest: request, replySettling: false },
+    operation,
+  );
