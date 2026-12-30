@@ -191,6 +191,29 @@ describe("Nintendo 64 ROM reader", () => {
     expect(result.coverage).toEqual([{ status: "complete", limitations: [] }]);
     expect(result.metadata?.crc.status).toBe("match");
   });
+
+  it("marks coverage unknown for undocumented media and destination bytes", async () => {
+    const encoded = Buffer.from(n64RomImage({ fullWindow: true }).encoded);
+    encoded[0x3b] = 0x01;
+    encoded[0x3e] = 0x01;
+    const result = await read(encoded);
+    expect(result.metadata).toMatchObject({
+      media_byte: 0x01,
+      media_name: null,
+      destination_byte: 0x01,
+      destination_name: null,
+      crc: { status: "match" },
+    });
+    expect(result.coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          expect.stringContaining("Media byte 0x01"),
+          expect.stringContaining("Destination byte 0x01"),
+        ],
+      },
+    ]);
+  });
 });
 
 it.each(["v64", "n64"] as const)(

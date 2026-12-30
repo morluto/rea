@@ -1,6 +1,6 @@
 import { crc32 } from "node:zlib";
 
-import { hexBytes } from "../kernel/byteToHex.js";
+import { byteToHex, hexBytes } from "../kernel/byteToHex.js";
 import { printableAscii } from "./printableAscii.js";
 import type {
   N64RomEntryMetadata,
@@ -526,6 +526,16 @@ export const parseN64Rom = (
   const cartridge = fieldBytes(normalized, N64_HEADER_FIELD.cartridgeId);
   const mediaByte = normalized[N64_HEADER_FIELD.media] ?? 0;
   const destinationByte = normalized[N64_HEADER_FIELD.destination] ?? 0;
+  const mediaName = MEDIA_NAMES[mediaByte];
+  if (mediaName === undefined)
+    limitations.push(
+      `Media byte 0x${byteToHex(mediaByte)} is outside the documented table, so the media type is unknown.`,
+    );
+  const destinationName = DESTINATION_NAMES[destinationByte];
+  if (destinationName === undefined)
+    limitations.push(
+      `Destination byte 0x${byteToHex(destinationByte)} is outside the documented table, so the destination is unknown.`,
+    );
   const metadata = {
     kind: "n64-rom",
     source_order: order,
@@ -540,12 +550,12 @@ export const parseN64Rom = (
     title_raw_hex: hexBytes(title),
     title_ascii: printableAscii(title, "."),
     media_byte: mediaByte,
-    media_name: MEDIA_NAMES[mediaByte] ?? null,
+    media_name: mediaName ?? null,
     cartridge_id: printableAscii(cartridge),
     cartridge_id_hex: hexBytes(cartridge),
     destination_byte: destinationByte,
     destination_code: printableAscii(Uint8Array.of(destinationByte)),
-    destination_name: DESTINATION_NAMES[destinationByte] ?? null,
+    destination_name: destinationName ?? null,
     version: normalized[N64_HEADER_FIELD.version] ?? 0,
   } satisfies N64RomMetadata;
 
