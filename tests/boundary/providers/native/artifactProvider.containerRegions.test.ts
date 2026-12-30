@@ -88,6 +88,7 @@ import {
   fullAndroidOtaPayload,
   v1AndroidOtaPayload,
 } from "../../../../src/domain/firmware/androidOtaPayload.fixture.js";
+import { ANDROID_OTA_PAYLOAD_LIMITATIONS } from "../../../../src/domain/firmware/androidOtaPayload.js";
 import { sha256Hex } from "../../../../src/kernel/sha256Hex.js";
 import { AR_MAGIC } from "../../../../src/domain/arFormat.js";
 import { arArchive } from "../../../../src/domain/arFormat.fixture.js";
@@ -916,6 +917,7 @@ it.each([
     name: "a delta Android OTA payload",
     bytes: deltaAndroidOtaPayload(),
     region: "vendor.img",
+    reason: ANDROID_OTA_PAYLOAD_LIMITATIONS.unsupportedOperations,
     code: "artifact_operation_failed",
     details: {
       reason: "unavailable",
@@ -964,7 +966,7 @@ it.each([
   },
 ])(
   "inventories $name but refuses to extract it",
-  async ({ bytes, region, code, details }) => {
+  async ({ bytes, region, reason, code, details }) => {
     const directory = await createTestTempDirectory("rea-container-refused-");
     const path = join(directory, "input.bin");
     await writeFile(path, bytes);
@@ -977,12 +979,12 @@ it.each([
       expect.objectContaining({
         logical_path: region,
         artifact_id: null,
-        ...(code === "artifact_operation_failed"
-          ? {
+        ...(reason === undefined
+          ? {}
+          : {
               hash_status: "unavailable",
-              limitations: expect.arrayContaining([expect.any(String)]),
-            }
-          : {}),
+              limitations: expect.arrayContaining([reason]),
+            }),
       }),
     );
     const refused = await runProviderAnalysis(path, "extract_artifact", {
