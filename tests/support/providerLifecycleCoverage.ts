@@ -832,6 +832,42 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       ),
     },
   },
+  zword: {
+    ownership: "process",
+    stages: {
+      launch: covered(
+        test(
+          "tests/boundary/mcp/zwordMcp.test.ts",
+          "opens Zword and enforces document identity over MCP",
+        ),
+      ),
+      handshake: ONE_SHOT,
+      operation: covered(
+        test(
+          "tests/boundary/mcp/zwordMcp.test.ts",
+          "opens Zword and enforces document identity over MCP",
+        ),
+      ),
+      cancel: covered(
+        test(
+          "src/zword/ZwordProvider.test.ts",
+          "cancels queued work without releasing the active command",
+        ),
+      ),
+      cleanup: covered(
+        test(
+          "src/zword/ZwordProvider.test.ts",
+          "reports partial discovery, reuses the pinned inventory and removes the private store",
+        ),
+      ),
+      retry: covered(
+        test(
+          "src/zword/ZwordProvider.test.ts",
+          "retries discovery after output overflow without caching a failed inventory",
+        ),
+      ),
+    },
+  },
   kuna: {
     ownership: "process",
     stages: {

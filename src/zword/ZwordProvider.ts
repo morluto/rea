@@ -12,11 +12,9 @@ import {
   createAnalysisProfile,
   type AnalysisProfileCommitment,
 } from "../domain/analysisProfile.js";
-import { cancelledBy } from "../domain/analysisErrorCore.js";
-import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { ok, err } from "../domain/result.js";
 import { ZWORD, ZWORD_OPERATIONS } from "./ZwordProviderMetadata.js";
-import { ZwordClient, runZword } from "./ZwordClient.js";
+import { ZwordClient, runZword, zwordFailure } from "./ZwordClient.js";
 
 export class ZwordProvider implements AnalysisProviderCandidate {
   constructor(private readonly command: string) {}
@@ -127,14 +125,8 @@ export class ZwordProvider implements AnalysisProviderCandidate {
         ),
       });
     } catch (cause) {
-      if (options?.signal?.aborted)
-        return err(cancelledBy("zword:profile", options.signal));
       return err(
-        new ProviderAdapterError("zword", "resolve_analysis_profile", {
-          cause,
-          userMessage:
-            "Could not verify Zword 0.2.4. Check REA_ZWORD_COMMAND points to zword, not zword-mcp.",
-        }),
+        zwordFailure("resolve_analysis_profile", cause, options?.signal),
       );
     }
   }

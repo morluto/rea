@@ -1,3 +1,4 @@
+import { createDeferred } from "../../tests/fixtures/deferred.js";
 import { afterEach, expect, it, vi } from "vitest";
 import { existsSync } from "node:fs";
 import * as runner from "../process/ExecFileOutput.js";
@@ -155,4 +156,87 @@ it("does not run an unavailable command or a cancelled lookup", async () => {
   } finally {
     await client.close();
   }
+});
+it("cancels queued work without releasing the active command", async () => {
+  const mock = mockEngine();
+  const client = await open();
+  const gate = createDeferred<never>();
+  const started = createDeferred<void>();
+  vi.mocked(runner.execFileOutput).mockImplementationOnce(() => {
+    started.resolve();
+    return gate.promise;
+  });
+  const active = client.execute("list_procedures", {});
+  try {
+    await started.promise;
+    const controller = new AbortController();
+    const waiting = client.execute(
+      "list_procedures",
+      {},
+      { signal: controller.signal },
+    );
+    controller.abort();
+    expect(await waiting).toMatchObject({
+      ok: false,
+      error: { _tag: "AnalysisCancelledError" },
+    });
+    const deadline = new AbortController();
+    vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(deadline.signal);
+    const expired = client.execute("list_procedures", {});
+    deadline.abort();
+    expect(await expired).toMatchObject({
+      ok: false,
+      error: { _tag: "AnalysisTimeoutError", timeoutMs: 120000 },
+    });
+    const retry = client.execute("list_procedures", {});
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(mock.calls).toEqual(["--version"]);
+    gate.reject(new Error("import failed"));
+    expect((await active).ok).toBe(false);
+    expect((await retry).ok).toBe(true);
+  } finally {
+    gate.reject(new Error("closed"));
+    await client.close();
+  }
+});
+it("retries discovery after output overflow without caching a failed inventory", async () => {
+  mockEngine();
+  const client = await open();
+  try {
+    vi.mocked(runner.execFileOutput).mockRejectedValueOnce(
+      Object.assign(new Error("limit"), {
+        code: "ERR_CHILD_PROCESS_STDIO_MAXBUFFER",
+        stdout: "partial",
+        stderr: "",
+      }),
+    );
+    expect(await client.execute("list_procedures", {})).toMatchObject({
+      ok: false,
+      error: {
+        _tag: "AnalysisResourceConstraintError",
+        capturedOutput: { stdout: "partial" },
+      },
+    });
+    expect((await client.execute("list_procedures", {})).ok).toBe(true);
+  } finally {
+    await client.close();
+  }
+});
+it("preserves version probe timeouts and diagnostics", async () => {
+  mockEngine();
+  vi.mocked(runner.execFileOutput).mockRejectedValueOnce(
+    Object.assign(new Error("timeout"), {
+      code: "ETIMEDOUT",
+      stdout: "",
+      stderr: "busy",
+    }),
+  );
+  expect(await provider.resolveAnalysisProfile(target)).toMatchObject({
+    ok: false,
+    error: {
+      _tag: "AnalysisTimeoutError",
+      timeoutMs: 30000,
+      capturedOutput: { stderr: "busy" },
+    },
+  });
 });

@@ -3,11 +3,18 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
-import { execFileOutput } from "../process/ExecFileOutput.js";
+import { waitForCommandTurn } from "../process/AbortablePromise.js";
+import {
+  execFileOutput,
+  execFileOutputFailure,
+  execFileFailureCapturedOutput,
+} from "../process/ExecFileOutput.js";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 import type { AnalysisProfileCommitment } from "../domain/analysisProfile.js";
 import {
   AnalysisInputError,
+  AnalysisTimeoutError,
+  measuredResourceConstraint,
   AnalysisCapabilityUnavailableError,
   cancelledBy,
   OwnerCancellation,
@@ -26,6 +33,58 @@ import {
 import type { JsonValue } from "../domain/jsonValue.js";
 import { ZWORD_OPERATIONS } from "./ZwordProviderMetadata.js";
 
+const commandTimeout = 30000;
+const outputLimit = 8 * 1024 * 1024;
+const operationTimeout = 120000;
+
+export function zwordFailure(
+  operation: string,
+  cause: unknown,
+  signal?: AbortSignal,
+  deadline?: AbortSignal,
+) {
+  const failure = execFileOutputFailure(cause);
+  const details = failure
+    ? { capturedOutput: execFileFailureCapturedOutput(failure) }
+    : {};
+  if (
+    signal?.aborted &&
+    (!deadline?.aborted || signal.reason !== deadline.reason)
+  )
+    return cancelledBy(operation, signal, details);
+  if (signal?.aborted || failure?.code === "ETIMEDOUT")
+    return new AnalysisTimeoutError(
+      operation,
+      signal?.aborted ? operationTimeout : commandTimeout,
+      {
+        cause,
+        ...details,
+        remediationAction:
+          "Retry with a smaller input or choose another provider.",
+      },
+    );
+  if (failure?.outputTruncated)
+    return measuredResourceConstraint(
+      operation,
+      "transport",
+      "Zword exceeded the output limit per stream.",
+      { max_bytes: outputLimit },
+      {
+        cause,
+        ...details,
+        remediationAction: "Select a smaller input or another provider.",
+      },
+    );
+  return new ProviderAdapterError("zword", operation, {
+    cause,
+    ...details,
+    userMessage:
+      operation === "resolve_analysis_profile"
+        ? "Could not verify Zword 0.2.4. Check REA_ZWORD_COMMAND points to zword, not zword-mcp."
+        : "Zword could not verify a complete result for this input. Check the file and Zword version, or reopen with another provider.",
+  });
+}
+
 export async function runZword(
   command: string,
   args: string[],
@@ -34,8 +93,8 @@ export async function runZword(
   signal?.throwIfAborted();
   const output = await execFileOutput(command, args, {
     env: {},
-    timeout: 30000,
-    maxBuffer: 8 * 1024 * 1024,
+    timeout: commandTimeout,
+    maxBuffer: outputLimit,
     stopSignal: "SIGTERM",
     ...(signal ? { signal } : {}),
   });
@@ -157,36 +216,42 @@ export class ZwordClient implements AnalysisClient {
     this.#inventory = { rows, limitations };
     return this.#inventory;
   }
-  execute(
+  async execute(
     operation: AnalysisOperation,
     parameters: Readonly<Record<string, JsonValue>>,
     options: ExecutionOptions = {},
   ) {
-    const job = this.#queue.then(() =>
-      this.#execute(operation, parameters, options),
-    );
-    this.#queue = job.then(
-      () => undefined,
-      () => undefined,
-    );
-    return job;
-  }
-  async #execute(
-    operation: AnalysisOperation,
-    parameters: Readonly<Record<string, JsonValue>>,
-    options: ExecutionOptions,
-  ) {
     if (this.#stop.signal.aborted)
       return err(closedAnalysisClientError("zword", operation));
+    const deadline = AbortSignal.timeout(operationTimeout);
     const signal = AbortSignal.any([
       this.#stop.signal,
-      AbortSignal.timeout(120000),
+      deadline,
       ...(options.signal ? [options.signal] : []),
     ]);
-    const context = { analysisProfile: this.profile };
-    const provider = this.profile.provider;
+    const previous = this.#queue;
+    let release!: () => void;
+    const turn = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    this.#queue = previous.then(() => turn);
     try {
+      await waitForCommandTurn(previous, signal, operation);
+      const context = { analysisProfile: this.profile };
+      const provider = this.profile.provider;
       signal.throwIfAborted();
+      if (operation === "health")
+        return ok(createAnalysisExecution({ ready: true }, provider, context));
+      if (
+        parameters.document !== undefined &&
+        parameters.document !== this.target.path
+      )
+        return err(
+          new AnalysisInputError(operation, {
+            userMessage:
+              "Omit document or pass the path of the open Zword target.",
+          }),
+        );
       if (
         !ZWORD_OPERATIONS.some((op) => op === operation) ||
         parameters.analysis !== undefined
@@ -270,14 +335,9 @@ export class ZwordClient implements AnalysisClient {
         }),
       );
     } catch (cause) {
-      if (signal.aborted) return err(cancelledBy(operation, signal));
-      return err(
-        new ProviderAdapterError("zword", operation, {
-          cause,
-          userMessage:
-            "Zword could not verify a complete result for this input. Check the file and Zword version, or reopen with another provider.",
-        }),
-      );
+      return err(zwordFailure(operation, cause, signal, deadline));
+    } finally {
+      release();
     }
   }
 }
