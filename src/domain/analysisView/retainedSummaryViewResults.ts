@@ -7,6 +7,8 @@ import {
 } from "../native/nativeOperations.js";
 import {
   eachOf,
+  JAVASCRIPT_APPLICATION_OPERATION,
+  WEB_BUNDLE_OPERATION,
   type RetainedViewOperationName,
 } from "./retainedViewOperations.js";
 import {
@@ -132,7 +134,8 @@ const retainedSummaryViewResultSchemas = {
   inspect_rust_binary: rustBinarySummaryViewResultSchema,
   inspect_binary_layout: binaryLayoutSummaryViewResultSchema,
   inspect_desktop_application: desktopApplicationSummaryViewResultSchema,
-  analyze_javascript_application: javascriptApplicationSummaryViewResultSchema,
+  [JAVASCRIPT_APPLICATION_OPERATION]:
+    javascriptApplicationSummaryViewResultSchema,
   inspect_artifact: artifactInventorySummaryViewResultSchema,
   inventory_artifact: artifactInventorySummaryViewResultSchema,
   inspect_wasm_artifact: wasmArtifactSummaryViewResultSchema,
@@ -173,7 +176,7 @@ const retainedSummaryViewResultSchemas = {
   inspect_playwright_trace: playwrightTraceSummaryViewResultSchema,
   trace_application_feature: featureTraceSummaryViewResultSchema,
   batch_decompile: batchDecompileSummaryViewResultSchema,
-  analyze_web_bundle: webBundleSummaryViewResultSchema,
+  [WEB_BUNDLE_OPERATION]: webBundleSummaryViewResultSchema,
   inspect_web_page: webPageSummaryViewResultSchema,
   observe_web_execution: webExecutionSummaryViewResultSchema,
   decode_android_resources: apktoolResourcesSummaryViewResultSchema,

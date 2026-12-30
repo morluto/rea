@@ -1,3 +1,4 @@
+import { WEB_BUNDLE_OPERATION } from "../retainedViewOperations.js";
 import { z } from "zod";
 import { recordedBrowserOriginSchema } from "../../browserObservation.js";
 import { webBundleAnalysisSchema } from "../../webBundleAnalysis.js";
@@ -16,7 +17,7 @@ import {
 export const webBundleSummaryViewResultSchema = z.strictObject({
   ...summaryViewResultBase,
   artifact: artifactSchema.nullable(),
-  parent_operation: z.literal("analyze_web_bundle"),
+  parent_operation: z.literal(WEB_BUNDLE_OPERATION),
   target_url: z.string(),
   target_origin: recordedBrowserOriginSchema.nullable(),
   source_unknowns: webBundleViewSourceUnknownsSchema,
@@ -27,7 +28,7 @@ export const webBundlePageViewResultSchema = z.strictObject({
   ...viewResultBaseFields,
   artifact: artifactSchema.nullable(),
   kind: z.literal("web-bundle"),
-  parent_operation: z.literal("analyze_web_bundle"),
+  parent_operation: z.literal(WEB_BUNDLE_OPERATION),
   target_url: z.string(),
   target_origin: recordedBrowserOriginSchema.nullable(),
   source_unknowns: webBundleViewSourceUnknownsSchema,

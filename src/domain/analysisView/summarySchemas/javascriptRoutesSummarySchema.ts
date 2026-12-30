@@ -1,3 +1,4 @@
+import { JAVASCRIPT_ROUTE_OPERATIONS } from "../retainedViewOperations.js";
 import { z } from "zod";
 import { digestSchema } from "../../digests.js";
 import {
@@ -15,10 +16,7 @@ export const javaScriptRoutesViewResultSchema = z.strictObject({
   ...viewResultBaseFields,
   artifact: artifactSchema.nullable(),
   kind: z.literal("javascript-routes"),
-  parent_operation: z.enum([
-    "analyze_javascript_application",
-    "analyze_web_bundle",
-  ]),
+  parent_operation: z.enum(JAVASCRIPT_ROUTE_OPERATIONS),
   view: javaScriptRoutesViewRequestSchema,
   inventory_id: javaScriptRouteInventorySchema.shape.inventory_id,
   source_manifest_sha256: digestSchema,

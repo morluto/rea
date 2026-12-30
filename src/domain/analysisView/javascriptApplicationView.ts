@@ -1,3 +1,4 @@
+import { JAVASCRIPT_APPLICATION_OPERATION } from "./retainedViewOperations.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { addToMapSet } from "../addToMapSet.js";
 import { appendToMapList } from "../appendToMapList.js";
@@ -428,7 +429,7 @@ const parentFields = (
   return {
     limitationCount: limitations.count,
     fields: {
-      ...viewParentIdentity(parent, "analyze_javascript_application"),
+      ...viewParentIdentity(parent, JAVASCRIPT_APPLICATION_OPERATION),
       artifact: {
         path: analysis.input_path,
         sha256: analysis.root_artifact_sha256,

@@ -32,6 +32,14 @@ export const eachOf = <const Operation extends string, const Value>(
     operations.map((operation) => [operation, value]),
   ) as Record<Operation, Value>;
 
+export const JAVASCRIPT_APPLICATION_OPERATION =
+  "analyze_javascript_application";
+export const WEB_BUNDLE_OPERATION = "analyze_web_bundle";
+export const JAVASCRIPT_ROUTE_OPERATIONS = [
+  JAVASCRIPT_APPLICATION_OPERATION,
+  WEB_BUNDLE_OPERATION,
+] as const;
+
 const sharedResultParents = {
   trace_web_source_location: AGENT_BUDGET,
   inspect_python_pyc: AGENT_BUDGET,
@@ -62,8 +70,7 @@ const sharedResultParents = {
   frida_session_status: AGENT_BUDGET,
   inspect_with_objdump: AGENT_BUDGET,
   inspect_desktop_application: CONTRACT_DETAIL,
-  analyze_javascript_application: AGENT_BUDGET,
-  analyze_web_bundle: AGENT_BUDGET,
+  ...eachOf(JAVASCRIPT_ROUTE_OPERATIONS, AGENT_BUDGET),
   analyze_function: ANALYSIS_CONTRACT_DETAIL,
   procedure_pseudo_code: ANALYSIS_AGENT_BUDGET,
   inspect_artifact: AGENT_BUDGET,

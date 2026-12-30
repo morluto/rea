@@ -1,3 +1,4 @@
+import { JAVASCRIPT_APPLICATION_OPERATION } from "../retainedViewOperations.js";
 import { z } from "zod";
 import { digestSchema } from "../../digests.js";
 import { javaScriptSourceSelectionSchema } from "../../javascript/javascriptSourceSelection.js";
@@ -18,5 +19,5 @@ const javascriptSummarySchema = z.strictObject({
 export const javascriptApplicationSummaryViewResultSchema = z.strictObject({
   ...summaryViewResultBase,
   summary: javascriptSummarySchema,
-  parent_operation: z.literal("analyze_javascript_application"),
+  parent_operation: z.literal(JAVASCRIPT_APPLICATION_OPERATION),
 });

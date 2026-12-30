@@ -30,6 +30,8 @@ import {
 } from "../native/nativeOperations.js";
 import {
   eachOf,
+  JAVASCRIPT_APPLICATION_OPERATION,
+  WEB_BUNDLE_OPERATION,
   isRetainedViewOperation,
   type RetainedViewOperationName,
 } from "./retainedViewOperations.js";
@@ -243,7 +245,7 @@ export function* prepareJavaScriptApplicationProjector(
     }
   >,
 ): Generator<void, AnalysisViewProjection["project"] | undefined> {
-  if (parent.operation !== "analyze_javascript_application") return undefined;
+  if (parent.operation !== JAVASCRIPT_APPLICATION_OPERATION) return undefined;
   const analysis = readJavaScriptParent(parent);
   if (!analysis.ok) return () => analysis;
   const result = yield* projectJavaScriptApplicationViewSteps(
@@ -474,7 +476,7 @@ const retainedViewProjectors: {
       ? projectBinaryLayoutView(parent, layout.value, view)
       : layout;
   },
-  analyze_javascript_application(parent, view) {
+  [JAVASCRIPT_APPLICATION_OPERATION](parent, view) {
     const analysis = readJavaScriptParent(parent);
     return analysis.ok
       ? projectJavaScriptApplicationView(parent, analysis.value, view)
@@ -552,7 +554,7 @@ const retainedViewProjectors: {
   batch_decompile: projectBatchDecompileView,
   inspect_artifact: projectArtifactInventoryView,
   inventory_artifact: projectArtifactInventoryView,
-  analyze_web_bundle: projectWebBundleView,
+  [WEB_BUNDLE_OPERATION]: projectWebBundleView,
   inspect_web_page: projectWebPageView,
   observe_web_execution: projectWebExecutionView,
   decode_android_resources: projectApktoolResourcesView,

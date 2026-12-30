@@ -3,7 +3,10 @@ import { bundleComparisonPageViewResultSchema } from "./bundleComparisonView.js"
 import { nativeInventoryOperationSchema } from "../native/nativeInventory.js";
 import { z } from "zod";
 import { fileStringsPageViewResultSchema } from "./summarySchemas/fileStringsSummarySchema.js";
-import { SHARED_VIEW_PARENT_OPERATIONS } from "./retainedViewOperations.js";
+import {
+  JAVASCRIPT_APPLICATION_OPERATION,
+  SHARED_VIEW_PARENT_OPERATIONS,
+} from "./retainedViewOperations.js";
 import { retainedSummaryViewResultSchema } from "./retainedSummaryViewResults.js";
 import { knownCoverageStatusSchema } from "../coverage.js";
 import { digestSchema, prefixedDigestSchema } from "../digests.js";
@@ -288,32 +291,42 @@ export const cycloneDxViewResultSchema = z.strictObject({
   document: cycloneDxDocumentSchema,
 });
 
-export const javascriptModuleReferencesViewResultSchema = z.strictObject({
-  ...viewResultBase,
-  kind: z.literal("javascript"),
-  view: javascriptModuleReferencesRequestSchema,
-  parent_operation: z.literal("analyze_javascript_application"),
-  rows: z.array(javascriptModuleReferenceSchema),
-  source_coverage: javascriptApplicationSourceCoverageSchema,
-});
+const javascriptApplicationPage = <
+  Kind extends string,
+  View extends z.ZodType,
+  Row extends z.ZodType,
+>(
+  kind: Kind,
+  view: View,
+  row: Row,
+) =>
+  z.strictObject({
+    ...viewResultBase,
+    kind: z.literal(kind),
+    view,
+    parent_operation: z.literal(JAVASCRIPT_APPLICATION_OPERATION),
+    rows: z.array(row),
+    source_coverage: javascriptApplicationSourceCoverageSchema,
+  });
 
-const javascriptFactsViewResultSchema = z.strictObject({
-  ...viewResultBase,
-  kind: z.literal("javascript-facts"),
-  view: javascriptFactsViewRequestSchema,
-  parent_operation: z.literal("analyze_javascript_application"),
-  rows: z.array(javascriptFactRowSchema),
-  source_coverage: javascriptApplicationSourceCoverageSchema,
-});
+export const javascriptModuleReferencesViewResultSchema =
+  javascriptApplicationPage(
+    "javascript",
+    javascriptModuleReferencesRequestSchema,
+    javascriptModuleReferenceSchema,
+  );
 
-const javascriptFactGroupsViewResultSchema = z.strictObject({
-  ...viewResultBase,
-  kind: z.literal("javascript-fact-groups"),
-  view: javascriptFactGroupsViewRequestSchema,
-  parent_operation: z.literal("analyze_javascript_application"),
-  rows: z.array(javascriptFactGroupRowSchema),
-  source_coverage: javascriptApplicationSourceCoverageSchema,
-});
+const javascriptFactsViewResultSchema = javascriptApplicationPage(
+  "javascript-facts",
+  javascriptFactsViewRequestSchema,
+  javascriptFactRowSchema,
+);
+
+const javascriptFactGroupsViewResultSchema = javascriptApplicationPage(
+  "javascript-fact-groups",
+  javascriptFactGroupsViewRequestSchema,
+  javascriptFactGroupRowSchema,
+);
 
 const androidPackageViewResultSchema = z.discriminatedUnion("facet", [
   androidManifestViewResultSchema,
