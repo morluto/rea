@@ -25,6 +25,7 @@ import {
 import { machoBinaryArchitecture } from "../../domain/binaryTarget.js";
 import { decodeMachoFixedName } from "../../domain/apple/appleMachoNames.js";
 import { elfStringTableText } from "../../domain/elfStringTable.js";
+import { HardeningStringTable } from "./HardeningStringTable.js";
 import {
   STREAM_WINDOW_BYTES,
   HardeningSymbolNameWindow,
@@ -582,6 +583,17 @@ const arm64Row = (
   );
 };
 
+const readStringTableWindow = async (
+  readAt: ReadAt,
+  strings: HardeningStringTable,
+  position: number,
+  length: number,
+): Promise<Buffer> => {
+  for (const { start, end } of strings.missing(position, length))
+    strings.store(start, bufferView(await readAt(start, end - start)));
+  return strings.window(position, length);
+};
+
 const stackRow = async (
   readAt: ReadAt,
   fileSize: number,
@@ -620,6 +632,7 @@ const stackRow = async (
   let symReader = new BinaryReader(symChunk, true, "macho");
   let symChunkFirst = 0;
   let symChunkCount = 0;
+  const strings = new HardeningStringTable(stringAt, stringSize);
   const names = new HardeningSymbolNameWindow();
   let scanned = 0;
   let unterminated = false;
@@ -659,7 +672,12 @@ const stackRow = async (
       names.replace(
         absPos,
         remaining,
-        bufferView(await readAt(absPos, names.readLength(remaining))),
+        await readStringTableWindow(
+          readAt,
+          strings,
+          absPos,
+          names.readLength(remaining),
+        ),
       );
     if (observed.state === "outside")
       malformed("Mach-O symbol name offset is outside the string table");

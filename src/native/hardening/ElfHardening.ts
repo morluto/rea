@@ -59,6 +59,7 @@ import {
   elfStringTableText,
   observeElfStringTableEntry,
 } from "../../domain/elfStringTable.js";
+import { HardeningStringTable } from "./HardeningStringTable.js";
 import {
   STREAM_WINDOW_BYTES,
   HardeningSymbolNameWindow,
@@ -733,6 +734,16 @@ const agreeingSectionCount = (
 
 const STB_LOCAL = 0;
 
+function* readStringTableWindow(
+  strings: HardeningStringTable,
+  position: number,
+  length: number,
+): Generator<HardeningStep, Buffer, HardeningStepResult> {
+  for (const { start, end } of strings.missing(position, length))
+    strings.store(start, yield* readSlice(start, end - start));
+  return strings.window(position, length);
+}
+
 function* readSymbolNames(
   offset: number,
   count: number,
@@ -747,6 +758,7 @@ function* readSymbolNames(
   let symChunkFirst = 0;
   let symChunkCount = 0;
   const stringEnd = stringFileOffset + stringSize;
+  const strings = new HardeningStringTable(stringFileOffset, stringSize);
   const names = new HardeningSymbolNameWindow();
   let stackProtector: SymbolName | undefined;
   let fortify: SymbolName | undefined;
@@ -782,7 +794,11 @@ function* readSymbolNames(
       names.replace(
         absPos,
         remaining,
-        yield* readSlice(absPos, names.readLength(remaining)),
+        yield* readStringTableWindow(
+          strings,
+          absPos,
+          names.readLength(remaining),
+        ),
       );
     if (observed.state === "outside")
       malformed("ELF dynamic symbol name offset is outside the string table");
