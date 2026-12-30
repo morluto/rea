@@ -602,7 +602,6 @@ cliTest(
         arguments: [...args, "--json"],
         cwd: home,
         environment,
-        freshProcess: true,
       });
     const setup = await run([
       "setup",
@@ -792,7 +791,6 @@ ${lookup}`;
           DSH_HOME: dirname(cordis),
           ...missingHopperAndGhidraEnvironment(home),
         },
-        freshProcess: true,
       });
     const configRoot = join(home, "rea-settings");
     const config = join(configRoot, "rea", "rea.json");
@@ -910,7 +908,6 @@ XDG_CONFIG_HOME = ${JSON.stringify(clientRoot)}
           XDG_CONFIG_HOME: terminalRoot,
           ...missingHopperAndGhidraEnvironment(home),
         },
-        freshProcess: true,
       });
     const setup = await run(["setup", "--yes"]);
     expect(setup.exitCode, setup.stdout).toBe(0);
@@ -988,7 +985,6 @@ cliTest(
           ...missingHopperAndGhidraEnvironment(home),
           REA_IDA_MCP_CONFIG: idaOverride,
         },
-        freshProcess: true,
       });
     const setup = await run(["setup", "--yes"], configHome);
     expect(setup.exitCode, setup.stdout).toBe(0);
