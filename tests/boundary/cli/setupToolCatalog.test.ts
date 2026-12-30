@@ -257,7 +257,9 @@ cliTest(
       plannedActions: [
         expect.objectContaining({
           id: "configure_client:dsh",
-          detail: expect.stringContaining("toolLoading to on-demand"),
+          detail: expect.stringMatching(
+            /toolLoading to on-demand\..*full catalog.*selected tool families.*Restart DSH/u,
+          ),
         }),
       ],
     });
@@ -288,7 +290,20 @@ cliTest(
       remediation: expect.stringContaining("--dsh-tool-loading eager"),
     });
     expect(await read()).toBe(updated);
-    const restored = await run("--yes", ...clients, option, "eager");
+    const eager = [...clients, option, "eager"];
+    const restorePlan = await run("--dry-run", ...eager);
+    expect(restorePlan.json).toMatchObject({
+      plannedActions: [
+        expect.objectContaining({
+          id: "configure_client:dsh",
+          detail: expect.stringMatching(
+            /toolLoading to eager\..*up front.*Restart DSH/u,
+          ),
+        }),
+      ],
+    });
+    expect(await read()).toBe(updated);
+    const restored = await run("--yes", ...eager);
     expect(restored.exitCode, restored.stderr).toBe(0);
     expect(parseDshCordisDocument(await read()).servers.rea).toMatchObject({
       toolLoading: "eager",

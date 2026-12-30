@@ -465,9 +465,11 @@ const clientConfigurationDetail = (
       : " The HOPPER_LAUNCHER_PATH value shown above is the current fallback; if this plan installs Hopper, REA will replace it with the launcher path reported by that installation."
     : "";
   const loading =
-    client.dshToolLoading === undefined
-      ? ""
-      : ` Set DSH toolLoading to ${client.dshToolLoading}.`;
+    client.dshToolLoading === "on-demand"
+      ? " Set DSH toolLoading to on-demand. REA will offer the full catalog for the selected tool families. DSH will load each definition when needed and reuse it in this chat. Restart DSH and start a new chat after setup."
+      : client.dshToolLoading === "eager"
+        ? " Set DSH toolLoading to eager. DSH will load the selected tool definitions up front. Restart DSH and start a new chat after setup."
+        : "";
   const persistence = registrationPersistenceDetail(client);
   const privateProfile =
     client.privateProfile === undefined
