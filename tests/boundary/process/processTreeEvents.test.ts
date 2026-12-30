@@ -29,6 +29,7 @@ import {
 import { ProcessCaptureResourceScope } from "../../../src/process/capture/ProcessCaptureLifecycle.js";
 import { captureProcessScenario } from "../../../src/process/capture/ProcessHarness.js";
 import type { StartProcessObserver } from "../../../src/process/capture/ProcessTreeCapture.js";
+import { CAPTURE_CAPABILITY } from "./processCaptureCapability.js";
 import { waitFor } from "../../support/testWait.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
@@ -44,7 +45,9 @@ await probe.observer?.close();
 await rm(join(tmpdir(), `rea-observer-probe-${String(process.pid)}.sock`), {
   force: true,
 });
-const linuxIt = it.runIf(process.platform === "linux");
+const sampledIt = it.runIf(
+  process.platform === "linux" && CAPTURE_CAPABILITY.available,
+);
 const observedIt = it.skipIf(probe.state !== "listening");
 
 type Mode = "tree" | "extra" | "empty" | "burst" | "hold";
@@ -185,7 +188,7 @@ const expectLineage = (
   expect(events.filter(({ kind }) => kind === "exit")).toHaveLength(4);
 };
 
-linuxIt.each(["cli", "mcp"] as const)(
+sampledIt.each(["cli", "mcp"] as const)(
   "matches the fixture's own account of its process tree through %s",
   { timeout: 90_000 },
   async (adapter) => {
@@ -382,7 +385,7 @@ observedIt(
   },
 );
 
-linuxIt(
+sampledIt(
   "keeps the sampled capture when no observer is available",
   { timeout: 30_000 },
   async () => {
