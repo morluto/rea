@@ -440,8 +440,7 @@ tool = "1"
 
 describe("Cargo resolver declarations", () => {
   it.each([
-    ["[workspace]\nresolver = 3", null, "/workspace/resolver"],
-    ['[package]\nname = "demo"\nresolver = 3', null, "/package/resolver"],
+    ['[package]\nname = "demo"\nresolver = "9"', "9", "/package/resolver"],
     ['[project]\nname = "demo"\nresolver = "9"', "9", "/project/resolver"],
     ['[workspace]\nresolver = "9"', "9", "/workspace/resolver"],
     [

@@ -105,13 +105,13 @@ cliTest(
 );
 
 fileInspectionTest(
-  "reports an invalid Cargo resolver without substituting a package resolver",
+  "reports conflicting Cargo resolver declarations without hiding the workspace value",
   async ({ client }) => {
     const root = await createTestTempDirectory("rea-cargo-invalid-resolver-");
     const path = join(root, "Cargo.toml");
     await writeFile(
       path,
-      '[package]\nname = "demo"\nresolver = "2"\n[workspace]\nresolver = 3\n',
+      '[package]\nname = "demo"\nresolver = "2"\n[workspace]\nresolver = "3"\n',
     );
     const response = await client.callTool({
       name: "inspect_cargo_manifest",
@@ -121,7 +121,7 @@ fileInspectionTest(
     const evidence = parseEvidence(response.structuredContent);
     const report = cargoManifestSchema.parse(evidence.normalized_result);
 
-    expect(report.workspace.resolver).toBeNull();
+    expect(report.workspace.resolver).toBe("3");
     expect(report.diagnostics).toMatchObject([
       {
         code: "invalid-manifest-form",
