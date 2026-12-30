@@ -101,7 +101,7 @@ interface BrowserSocketWaiter {
   readonly signal: AbortSignal | undefined;
   readonly resolve: (connection: CdpConnection) => void;
   readonly reject: (cause: unknown) => void;
-  detachAbort: () => void;
+  readonly subscription: ReturnType<typeof addAbortListener> | undefined;
 }
 
 interface PendingBrowserSocketOutcome {
@@ -111,7 +111,7 @@ interface PendingBrowserSocketOutcome {
 interface PendingBrowserSocket {
   readonly controller: AbortController;
   readonly waiters: Set<BrowserSocketWaiter>;
-  done: Promise<PendingBrowserSocketOutcome | undefined>;
+  readonly done: Promise<PendingBrowserSocketOutcome | undefined>;
 }
 
 export class CdpTargetSessionOwner {
@@ -175,119 +175,108 @@ export class CdpTargetSessionOwner {
     options: ExecutionOptions,
     commandTimeoutMs: number,
   ): Promise<CdpConnection> {
-    let pending = this.#pendingBrowserSockets.get(url);
-    let startPending: (() => void) | undefined;
-    if (pending === undefined) {
-      const created: PendingBrowserSocket = {
-        controller: new AbortController(),
-        waiters: new Set(),
-        done: Promise.resolve(undefined),
-      };
-      this.#pendingBrowserSockets.set(url, created);
-      startPending = () => {
-        created.done = this.#runPendingBrowserSocket({
-          url,
-          pending: created,
-          initialOperation: operation,
-          commandTimeoutMs,
-        });
-      };
-      pending = created;
-    }
-    const activePending = pending;
+    const { signal } = options;
+    const pending =
+      this.#pendingBrowserSockets.get(url) ??
+      this.#startBrowserSocket(url, operation, commandTimeoutMs);
     return new Promise((resolve, reject) => {
-      const waiter: BrowserSocketWaiter = {
-        operation,
-        commandTimeoutMs,
-        signal: options.signal,
-        resolve,
-        reject,
-        detachAbort: () => undefined,
-      };
       const onAbort = (): void => {
-        waiter.detachAbort();
-        if (!activePending.waiters.delete(waiter)) return;
+        waiter.subscription?.[Symbol.dispose]();
+        if (!pending.waiters.delete(waiter)) return;
         const cancelError = cancelledBy(
           operation,
-          carriedReason(options.signal?.reason),
+          carriedReason(signal?.reason),
         );
-        if (activePending.waiters.size > 0) {
+        if (pending.waiters.size > 0) {
           reject(cancelError);
           return;
         }
-        if (this.#pendingBrowserSockets.get(url) === activePending)
+        if (this.#pendingBrowserSockets.get(url) === pending)
           this.#pendingBrowserSockets.delete(url);
-        activePending.controller.abort(options.signal?.reason);
-        void activePending.done.then((outcome) => {
+        pending.controller.abort(signal?.reason);
+        void pending.done.then((outcome) => {
           if (outcome !== undefined)
             reject(rebindPendingConnectFailure(outcome.cleanupFailure, waiter));
           else reject(cancelError);
         }, reject);
       };
-      if (options.signal !== undefined) {
-        const subscription = addAbortListener(options.signal, onAbort);
-        waiter.detachAbort = () => subscription[Symbol.dispose]();
-      }
-      activePending.waiters.add(waiter);
-      if (options.signal?.aborted === true) {
-        onAbort();
-        return;
-      }
-      startPending?.();
+      const waiter: BrowserSocketWaiter = {
+        operation,
+        commandTimeoutMs,
+        signal,
+        resolve,
+        reject,
+        subscription:
+          signal === undefined ? undefined : addAbortListener(signal, onAbort),
+      };
+      pending.waiters.add(waiter);
+      if (signal?.aborted === true) onAbort();
     });
   }
 
-  async #runPendingBrowserSocket(context: {
-    readonly url: string;
-    readonly pending: PendingBrowserSocket;
-    readonly initialOperation: BrowserObservationOperation;
-    readonly commandTimeoutMs: number;
-  }): Promise<PendingBrowserSocketOutcome | undefined> {
-    const { url, pending, initialOperation, commandTimeoutMs } = context;
-    try {
-      const root = await this.connect(
-        url,
-        initialOperation,
-        { signal: pending.controller.signal },
-        "browser-endpoint",
-        {
-          commandTimeoutMs,
-          handshakeTimeoutMs: MAX_NODE_TIMER_DELAY_MS,
-        },
-      );
-      if (this.#pendingBrowserSockets.get(url) === pending)
+  #startBrowserSocket(
+    url: string,
+    initialOperation: BrowserObservationOperation,
+    commandTimeoutMs: number,
+  ): PendingBrowserSocket {
+    const controller = new AbortController();
+    const waiters = new Set<BrowserSocketWaiter>();
+    const opening = this.connect(
+      url,
+      initialOperation,
+      { signal: controller.signal },
+      "browser-endpoint",
+      { commandTimeoutMs, handshakeTimeoutMs: MAX_NODE_TIMER_DELAY_MS },
+    );
+    const pending = {
+      controller,
+      waiters,
+      done: this.#publishBrowserSocket(url, waiters, opening),
+    };
+    this.#pendingBrowserSockets.set(url, pending);
+    return pending;
+  }
+
+  async #publishBrowserSocket(
+    url: string,
+    waiters: Set<BrowserSocketWaiter>,
+    opening: Promise<CdpConnection>,
+  ): Promise<PendingBrowserSocketOutcome | undefined> {
+    const takeWaiters = (): BrowserSocketWaiter[] => {
+      if (this.#pendingBrowserSockets.get(url)?.waiters === waiters)
         this.#pendingBrowserSockets.delete(url);
-      if (pending.waiters.size === 0) {
+      const snapshot = [...waiters];
+      waiters.clear();
+      for (const waiter of snapshot) waiter.subscription?.[Symbol.dispose]();
+      return snapshot;
+    };
+    try {
+      const root = await opening;
+      const callers = takeWaiters();
+      if (callers.length === 0) {
         await this.finish(root);
         return undefined;
       }
       const record = this.#connections.get(root);
       if (record !== undefined) {
         record.reusableUrl = url;
-        record.activeLeases = pending.waiters.size;
+        record.activeLeases = callers.length;
         if (!this.#closing && !record.evicted && root.isReusable())
           this.#candidateBrowserSockets.set(url, root);
       }
-      const snapshot = [...pending.waiters];
-      pending.waiters.clear();
-      for (const waiter of snapshot) {
-        waiter.detachAbort();
+      for (const waiter of callers) {
         waiter.resolve(
           root.withOperation(waiter.operation, waiter.commandTimeoutMs),
         );
       }
       return undefined;
     } catch (cause: unknown) {
-      if (this.#pendingBrowserSockets.get(url) === pending)
-        this.#pendingBrowserSockets.delete(url);
-      const snapshot = [...pending.waiters];
-      pending.waiters.clear();
-      for (const waiter of snapshot) {
-        waiter.detachAbort();
+      const callers = takeWaiters();
+      for (const waiter of callers) {
         waiter.reject(rebindPendingConnectFailure(cause, waiter));
       }
       if (
-        snapshot.length === 0 &&
+        callers.length === 0 &&
         ((cause instanceof AnalysisError && cause.cleanupIncomplete) ||
           cause instanceof AggregateError)
       )

@@ -18,6 +18,7 @@ import {
 } from "../../../src/domain/analysisErrorCore.js";
 import { ProviderCleanupError } from "../../../src/domain/providerCleanupError.js";
 import { startFakeCdpBrowser } from "../../fixtures/fakeCdpBrowser.js";
+import type { ExecutionOptions } from "../../../src/ports/AnalysisProvider.js";
 import { waitFor } from "../../support/testWait.js";
 
 it.each(["connect", "acquireBrowserSocket"] as const)(
@@ -45,15 +46,15 @@ it.each(["connect", "acquireBrowserSocket"] as const)(
   },
 );
 
-it("shares one socket when another discovery starts as the handshake returns", async () => {
+const discoveryFixture = async () => {
   const browser = await startFakeCdpBrowser();
   const owner = new CdpTargetSessionOwner();
   const url = browser.browserWebSocketUrl;
-  const discover = async () => {
+  const discover = async (options: ExecutionOptions = {}) => {
     const connection = await owner.acquireBrowserSocket(
       url,
       "list_browser_targets",
-      {},
+      options,
       5_000,
     );
     try {
@@ -65,20 +66,26 @@ it("shares one socket when another discovery starts as the handshake returns", a
     }
   };
   const connect = owner.connect.bind(owner);
-  const peer = createDeferred<Awaited<ReturnType<typeof discover>>>();
-  const dial = vi
-    .spyOn(owner, "connect")
-    .mockImplementationOnce(async (...args) => {
-      const connection = await connect(...args);
-      void discover().then(peer.resolve, peer.reject);
-      return connection;
-    });
+  const dial = vi.spyOn(owner, "connect");
   onTestFinished(async () => {
     dial.mockRestore();
-    await owner.close();
-    await browser.close();
+    try {
+      await owner.close();
+    } finally {
+      await browser.close();
+    }
   });
+  return { owner, browser, connect, discover, dial };
+};
 
+it("shares one socket when another discovery starts as the handshake returns", async () => {
+  const { owner, browser, connect, discover, dial } = await discoveryFixture();
+  const peer = createDeferred<Awaited<ReturnType<typeof discover>>>();
+  dial.mockImplementationOnce(async (...args) => {
+    const connection = await connect(...args);
+    void discover().then(peer.resolve, peer.reject);
+    return connection;
+  });
   const replies = await Promise.all([discover(), peer.promise]);
   for (const reply of replies)
     expect(reply.targetInfos).toContainEqual(
@@ -89,6 +96,58 @@ it("shares one socket when another discovery starts as the handshake returns", a
   await owner.close();
   await waitFor(() => expect(browser.activeConnectionCount()).toBe(0));
 });
+
+it.each(["opening", "connected"] as const)(
+  "keeps the replacement handshake when a cancelled attempt finishes from %s",
+  async (stage) => {
+    const { owner, browser, connect, discover, dial } =
+      await discoveryFixture();
+    const first = phaseGate();
+    const second = phaseGate();
+    dial
+      .mockImplementationOnce(async (...args) => {
+        if (stage === "opening") await first.hold();
+        const root = await connect(...args);
+        if (stage === "connected") await first.hold();
+        return root;
+      })
+      .mockImplementationOnce(async (...args) => {
+        const root = await connect(...args);
+        await second.hold();
+        return root;
+      });
+    const caller = new AbortController();
+    const reason = new Error("cancelled discovery");
+    const cancelled = discover({ signal: caller.signal }).catch(
+      (error: unknown) => error,
+    );
+    try {
+      await first.reached(cancelled, "first handshake");
+      caller.abort(reason);
+      const replacement = discover();
+      await second.reached(replacement, "replacement handshake");
+      first.release();
+      expect(await cancelled).toMatchObject({
+        _tag: "AnalysisCancelledError",
+        cause: reason,
+        operation: "list_browser_targets",
+      });
+      const peer = discover();
+      second.release();
+      for (const reply of await Promise.all([replacement, peer]))
+        expect(reply.targetInfos).toContainEqual(
+          expect.objectContaining({ targetId: "allowed-page" }),
+        );
+      expect(dial).toHaveBeenCalledTimes(2);
+      expect(browser.openedConnectionCount()).toBe(stage === "opening" ? 1 : 2);
+      await owner.close();
+      await waitFor(() => expect(browser.activeConnectionCount()).toBe(0));
+    } finally {
+      first.release();
+      second.release();
+    }
+  },
+);
 
 it("joins a late owned handshake and waits for its active operation", async () => {
   const lateUpgrade = phaseGate<string>();
