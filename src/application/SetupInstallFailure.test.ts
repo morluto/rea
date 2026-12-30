@@ -174,3 +174,26 @@ it.each([
 ] as const)("retains %s as a distinct setup failure", (reason, code) => {
   expect(setupInstallFailure(reason).code).toBe(code);
 });
+
+describe("package runner setup failure projection", () => {
+  it.each(["npx rea-agents@latest", "bunx rea-agents@latest"])(
+    "names %s in every recovery command",
+    (invocation) => {
+      for (const [reason, expected] of [
+        ["launcher_missing", `Run ${invocation} doctor`],
+        [
+          "runtime_dependencies",
+          `Inspect ${invocation} doctor --provider hopper`,
+        ],
+        ["destination_exists", `rerun ${invocation} setup`],
+        ["cancelled", `Run ${invocation} doctor`],
+        ["unsupported_host", `rerun ${invocation} setup`],
+        ["authorization_or_package_manager", `rerun ${invocation} setup`],
+      ] as const) {
+        const result = setupInstallFailure(reason, { invocation });
+        expect(result.remediation).toContain(expected);
+        expect(result.remediation).not.toMatch(/\brea (?:setup|doctor)\b/u);
+      }
+    },
+  );
+});

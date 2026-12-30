@@ -285,6 +285,7 @@ export const systemSetupHost = (
               platform: "linux",
               download: result.download,
               distribution: result.distribution,
+              invocation: setupInvocation,
             });
             const detail =
               result.download !== undefined
@@ -302,7 +303,9 @@ export const systemSetupHost = (
               : failure;
           }
           if (macHopperHost === undefined)
-            return setupInstallFailure("unsupported_host");
+            return setupInstallFailure("unsupported_host", {
+              invocation: setupInvocation,
+            });
           const result = await installMacHopper(
             { replaceExisting, ...cancellation },
             macHopperHost,
@@ -322,6 +325,7 @@ export const systemSetupHost = (
             };
           const failure = setupInstallFailure(result.reason, {
             download: result.download,
+            invocation: setupInvocation,
           });
           const diagnostic = setupInstallerDiagnostic(result.diagnostic);
           return {
