@@ -5,6 +5,7 @@ import {
   jsonValueSchema,
   pruneSchemaBeyondDepth,
   reduceToShallowProperties,
+  resolveScopedSchema,
   schemaDepth,
   serializedBytes,
 } from "./compactJsonSchema.js";
@@ -43,19 +44,10 @@ const shallowCompositionMember = (
   member: Record<string, unknown>,
   references: JsonSchemaReferences,
 ): Record<string, unknown> | undefined => {
-  let resolved = member;
-  let scope = references.enter(member, references.rootScope);
-  if (typeof member.$ref === "string") {
-    const target = references.resolve(scope, member.$ref);
-    if (target.kind !== "target" || !isSchemaObject(target.value))
-      return undefined;
-    resolved = target.value;
-    scope = references.enter(resolved, target.scope);
-  }
-  if (
-    scope === undefined ||
-    (resolved.type !== "object" && !isSchemaObject(resolved.properties))
-  )
+  const target = resolveScopedSchema(member, references, references.rootScope);
+  if (target === undefined || !isSchemaObject(target.value)) return undefined;
+  const { value: resolved, scope } = target;
+  if (resolved.type !== "object" && !isSchemaObject(resolved.properties))
     return jsonValueSchema();
   const reduced = reduceToShallowProperties(
     resolved,

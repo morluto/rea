@@ -704,3 +704,172 @@ it("keeps relative, parent and root paths distinct without an absolute document 
     ),
   });
 });
+
+it.each(["oneOf", "anyOf"] as const)(
+  "preserves finite reference chains in an open %s input group",
+  (keyword) => {
+    for (const length of [1, 8, 9, 64]) {
+      const link = (i: number) => ({ $ref: `#/$defs/a${i}` });
+      const schema = {
+        $defs: Object.fromEntries(
+          Array.from({ length }, (_, i) => [
+            `a${i}`,
+            i + 1 === length ? { type: "string" } : link(i + 1),
+          ]),
+        ),
+        [keyword]: [
+          { type: "object", properties: { x: link(0) }, required: ["x"] },
+          {
+            type: "object",
+            properties: { b: { type: "number" } },
+            required: ["b"],
+            additionalProperties: false,
+          },
+        ],
+      };
+      const compact = compactAdvertisedInputSchema(
+        presentInputJsonSchema(schema, () => undefined),
+        350,
+      );
+      expect(compact.schema.properties).toEqual({ x: { type: "string" } });
+      expect(compact.guidance).toContainEqual(
+        expect.stringContaining("Provide a complete input group: x; b."),
+      );
+      const validate = schemaValidator();
+      for (const data of [{ x: "ok" }, { b: 1 }, { x: "v", b: false }]) {
+        expect(validate(schema, data)).toBe(true);
+        expect(validate(compact.schema, data)).toBe(true);
+      }
+    }
+  },
+);
+it("keeps independent fields when a group has a cycle of references", () => {
+  const schema = {
+    $defs: { a: { $ref: "#/$defs/b" }, b: { $ref: "#/$defs/a" } },
+    anyOf: [
+      {
+        type: "object",
+        properties: { x: { $ref: "#/$defs/a" }, y: { type: "number" } },
+        required: ["y"],
+      },
+      {
+        type: "object",
+        properties: { b: { type: "string" } },
+        required: ["b"],
+        additionalProperties: false,
+      },
+    ],
+  };
+  const compact = compactAdvertisedInputSchema(
+    presentInputJsonSchema(schema, () => undefined),
+    350,
+  );
+  expect(compact.schema.properties).toMatchObject({ y: { type: "number" } });
+  expect(JSON.stringify(compact.schema)).not.toContain("$ref");
+});
+
+it.each(["anyOf", "oneOf"] as const)(
+  "keeps %s item summaries valid when a field has no portable element type",
+  (keyword) => {
+    const exact = { type: "array", items: { type: "number" } };
+    for (const array of [
+      { type: "array" },
+      { type: "array", items: {} },
+      {
+        type: "array",
+        prefixItems: [{ type: "integer" }],
+        items: { type: "string" },
+      },
+      { type: "array", items: { type: "array", items: {} } },
+      exact,
+    ]) {
+      const schema = {
+        [keyword]: [
+          {
+            type: "object",
+            properties: { a: array, x: { type: "string" } },
+            required: ["a", "x"],
+          },
+          {
+            type: "object",
+            properties: { b: { type: "integer" } },
+            required: ["b"],
+            additionalProperties: false,
+          },
+        ],
+      };
+      const { schema: compact, guidance } = compactAdvertisedInputSchema(
+        schema,
+        5000,
+      );
+      expect(hasAdvertisedInputDialectViolation(compact)).toBe(false);
+      expect(compact).toMatchObject({ properties: { x: { type: "string" } } });
+      if (array === exact)
+        expect(compact).toMatchObject({ properties: { a: array } });
+      expect(guidance).toContainEqual(
+        expect.stringContaining("Provide a complete input group: a + x; b."),
+      );
+      const validate = schemaValidator();
+      for (const value of [
+        { a: [], x: "text" },
+        { a: [1, "tail"], x: "text" },
+        { a: [[]], x: "text" },
+        { a: [null], x: "text" },
+        { b: 1 },
+      ]) {
+        if (validate(schema, value))
+          expect(validate(compact, value)).toBe(true);
+      }
+    }
+  },
+);
+it.each(["oneOf", "anyOf"] as const)(
+  "does not copy inline resources into synthesized %s discriminator constraints",
+  (keyword) => {
+    const validate = schemaValidator();
+    for (const nested of [false, true]) {
+      const item = { $id: "sub.json", type: "string", default: "blue" };
+      const schema = {
+        $id: "https://example.test/root.json",
+        [keyword]: [
+          {
+            type: "object",
+            properties: {
+              mode: { const: "select" },
+              a: nested ? { type: "array", items: item } : item,
+              b: { $ref: "sub.json" },
+            },
+            required: ["mode", "b"],
+            additionalProperties: false,
+          },
+          {
+            type: "object",
+            properties: {
+              mode: { const: "fallback" },
+              b: { $ref: "sub.json" },
+            },
+            required: ["b"],
+            additionalProperties: false,
+          },
+        ],
+      };
+      const projected = presentInputJsonSchema(schema, () => undefined, {
+        rootDiscriminator: "mode",
+      });
+      expect(projected).toHaveProperty(keyword);
+      const compact = compactAdvertisedInputSchema(projected, 5000).schema;
+      expect(compact).toMatchObject({ properties: { b: { type: "string" } } });
+      for (const value of [
+        { b: "ok" },
+        { b: 1 },
+        { mode: "select", b: "ok", a: nested ? ["x"] : "x" },
+        { mode: "select", b: "ok", a: 1 },
+        { mode: "other", b: "text" },
+      ]) {
+        const valid = validate(schema, value);
+        expect(validate(projected, value)).toBe(valid);
+        if (valid) expect(validate(compact, value)).toBe(true);
+      }
+    }
+  },
+);

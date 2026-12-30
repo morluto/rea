@@ -4,6 +4,7 @@ import {
 } from "./jsonSchemaReferences.js";
 import { isDeepStrictEqual } from "node:util";
 
+import { hasAdvertisedInputDialectViolation } from "./advertisedDialect.js";
 import { summarizeUnionProperty } from "./compactJsonSchema.js";
 import type { SchemaAnnotations } from "../domain/schemaAnnotations.js";
 import { isRecord as isObject } from "../kernel/isRecord.js";
@@ -350,7 +351,19 @@ export const rootUnionSchemaForReduction = (
     properties: Object.fromEntries(
       [...names].flatMap((name) => {
         const property = shallowUnionProperty(name, branches);
-        return property === undefined ? [] : [[name, property]];
+        if (property === undefined) return [];
+        if (
+          property.type === "array" &&
+          hasAdvertisedInputDialectViolation(
+            {
+              type: "object",
+              properties: { [name]: property },
+            },
+            { skipRootBounds: true },
+          )
+        )
+          return [];
+        return [[name, property]];
       }),
     ),
   };
@@ -553,6 +566,44 @@ const flattenRootObjectUnion = (
   };
 };
 
+const discriminatorBranches = (
+  branches: readonly ObjectBranch[],
+  discriminator: string,
+) => {
+  if (branches.length !== 2)
+    throw new TypeError(
+      "A presented root discriminator requires two object alternatives",
+    );
+  const requiredBranch = branches.find((branch) =>
+    requiredProperties(branch).includes(discriminator),
+  );
+  const fallback = branches.find(
+    (branch) => !requiredProperties(branch).includes(discriminator),
+  );
+  const literals = (branch: ObjectBranch | undefined) => {
+    const values =
+      branch === undefined ? undefined : literalValues(branch, discriminator);
+    return values?.every((value) => typeof value === "string")
+      ? values
+      : undefined;
+  };
+  const selectedValues = literals(requiredBranch),
+    otherwiseValues = literals(fallback);
+  const selected = selectedValues?.[0];
+  if (
+    requiredBranch === undefined ||
+    fallback === undefined ||
+    selectedValues === undefined ||
+    otherwiseValues === undefined ||
+    selected === undefined ||
+    otherwiseValues.length === 0 ||
+    selectedValues.some((value) => otherwiseValues.includes(value))
+  )
+    throw new TypeError(
+      "A presented root discriminator requires distinct literals and one default alternative",
+    );
+  return { requiredBranch, fallback, selectedValues, selected };
+};
 const presentDiscriminatedRoot = (
   canonical: Record<string, unknown>,
   discriminator: string | undefined,
@@ -566,47 +617,15 @@ const presentDiscriminatedRoot = (
     return canonical;
   const references = new JsonSchemaReferences(canonical);
   const branches = flattenableRootBranches(canonical, references);
-  if (branches === undefined) return canonical;
+  if (
+    branches === undefined ||
+    (discriminator !== undefined && branches.some(containsScope))
+  )
+    return canonical;
   const flattened = flattenRootObjectUnion(canonical, references, branches);
   if (discriminator === undefined) return flattened;
-  if (branches.length !== 2)
-    throw new TypeError(
-      "A presented root discriminator requires two object alternatives",
-    );
-  const requiredBranch = branches.find((branch) =>
-    requiredProperties(branch).includes(discriminator),
-  );
-  const fallback = branches.find(
-    (branch) => !requiredProperties(branch).includes(discriminator),
-  );
-  const literals = (
-    branch: ObjectBranch | undefined,
-  ): readonly string[] | undefined => {
-    const schema = branch?.properties[discriminator];
-    if (!isObject(schema)) return undefined;
-    if (typeof schema.const === "string") return [schema.const];
-    return Array.isArray(schema.enum) &&
-      schema.enum.length > 0 &&
-      schema.enum.every((value) => typeof value === "string")
-      ? schema.enum
-      : undefined;
-  };
-  const selectedValues = literals(requiredBranch),
-    otherwiseValues = literals(fallback);
-  const selected = selectedValues?.[0],
-    otherwise = otherwiseValues?.[0];
-  if (
-    requiredBranch === undefined ||
-    fallback === undefined ||
-    selectedValues === undefined ||
-    otherwiseValues === undefined ||
-    selected === undefined ||
-    otherwise === undefined ||
-    selectedValues.some((value) => otherwiseValues.includes(value))
-  )
-    throw new TypeError(
-      "A presented root discriminator requires distinct literals and one default alternative",
-    );
+  const { requiredBranch, fallback, selectedValues, selected } =
+    discriminatorBranches(branches, discriminator);
   const properties = Object.fromEntries(
     Object.entries(
       isObject(flattened.properties) ? flattened.properties : {},

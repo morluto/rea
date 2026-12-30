@@ -395,3 +395,43 @@ it("keeps referenced field types when root guidance alone exceeds the output bud
   expect(schemaBytes(schema)).toBeLessThanOrEqual(1024);
   expect(schema).toMatchObject({ properties: { result: { type: "string" } } });
 });
+
+it("keeps only property lists from draft 7 dependencies in a shallow object", () => {
+  const schema = {
+    $schema: "http://json-schema.org/draft-07/schema#",
+    type: "object",
+    description: "notes".repeat(1024),
+    definitions: {
+      word: {
+        type: "string",
+        enum: Array.from({ length: 100 }, (_, i) => String(i)),
+      },
+    },
+    properties: {
+      flag: { type: "boolean" },
+      value: { type: "string" },
+      tag: { type: "string" },
+    },
+    dependencies: {
+      flag: { properties: { value: { $ref: "#/definitions/word" } } },
+      tag: ["value"],
+    },
+  };
+  const full = validatorFor("draft-07").compile(schema);
+  for (const budget of [500, 750]) {
+    const compact = compactAdvertisedOutputSchema(schema, budget);
+    expect(compact.presentation).toBe("reduced");
+    expect(schemaBytes(compact.schema)).toBeLessThanOrEqual(budget);
+    const check = validatorFor("draft-07").compile(compact.schema);
+    expect(compact.schema).toMatchObject({
+      properties: { value: { type: "string" } },
+    });
+    expect(compact.schema.dependencies).toEqual({ tag: ["value"] });
+    for (const item of [
+      { tag: "ok", value: "2", flag: true },
+      { tag: "ok" },
+      { flag: false, value: "7" },
+    ])
+      expect(check(item)).toBe(full(item));
+  }
+});
