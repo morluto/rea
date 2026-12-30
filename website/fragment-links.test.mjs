@@ -327,6 +327,51 @@ await test("tabbing out closes the home navigation overlay but keeps the sidebar
   assert.equal(await page.evaluate(() => window.scrollY), 600);
 });
 
+await test("the home sidebar keeps the last link's keyboard focus outline visible", async (t) => {
+  closePagesAfter(t, browser);
+  const page = await openFragmentPage(
+    browser,
+    `<!doctype html><link rel="stylesheet" href="styles.css">
+    <details class="home-page-nav" data-home-nav>
+      <summary><span data-home-nav-current>Sections</span></summary>
+      <nav class="home-nav-links"><div class="container"><ul>
+        <li><a href="#first">First</a></li>
+        <li><a href="#last">Last</a></li>
+      </ul></div></nav>
+    </details>
+    <section id="first">First section</section>
+    <section id="last">Last section</section>
+    <script defer src="main.js"></script><script type="module" src="home.js"></script>`,
+  );
+  await page.setViewportSize({ width: 1900, height: 900 });
+  const sidebar = page.locator("[data-home-nav]");
+  const first = sidebar.getByRole("link", { name: "First" });
+  await first.waitFor();
+  await first.focus();
+  await page.keyboard.press("Tab");
+  const last = sidebar.getByRole("link", { name: "Last" });
+  await last.and(page.locator(":focus-visible")).waitFor();
+  const outline = await last.evaluate((link) => {
+    const box = link.getBoundingClientRect();
+    const clip = link.closest("[data-home-nav]").getBoundingClientRect();
+    const style = getComputedStyle(link);
+    const width = parseFloat(style.outlineWidth);
+    const outset = width + parseFloat(style.outlineOffset);
+    return {
+      style: style.outlineStyle,
+      width,
+      clipped:
+        box.left - outset < clip.left ||
+        box.right + outset > clip.right ||
+        box.top - outset < clip.top ||
+        box.bottom + outset > clip.bottom,
+    };
+  });
+  assert.notEqual(outline.style, "none");
+  assert.ok(outline.width > 0);
+  assert.equal(outline.clipped, false, "the entire focus outline fits");
+});
+
 await test("a focused home navigation summary hands focus to the current sidebar link", async (t) => {
   closePagesAfter(t, browser);
   const page = await openFragmentPage(

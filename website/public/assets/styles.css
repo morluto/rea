@@ -1799,6 +1799,9 @@ pre code {
     margin-inline-start: -1px;
     font-size: 0.78rem;
   }
+  .home-nav-links a:focus-visible {
+    outline-offset: -2px;
+  }
   .home-page section[id],
   .home-workflow[id] {
     scroll-margin-top: 2rem;
