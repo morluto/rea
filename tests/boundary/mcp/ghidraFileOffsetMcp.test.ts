@@ -1,3 +1,4 @@
+import { directAnalysisDependencies } from "../../fixtures/directAnalysisDependencies.js";
 import { access } from "node:fs/promises";
 
 import { expect, it } from "vitest";
@@ -8,7 +9,6 @@ import { z } from "zod";
 import { AnalysisProviderRegistry } from "../../../src/application/binary/AnalysisProviderRegistry.js";
 import { composeBinarySession } from "../../../src/application/binary/BinarySessionComposition.js";
 import { runDirectAnalysis } from "../../../src/application/DirectAnalysis.js";
-import type { DirectAnalysisDependencies } from "../../../src/application/DirectAnalysisDependencies.js";
 import { projectCliAnalysisResult } from "../../../src/cli/projectCliAnalysisResult.js";
 import { parseConfig } from "../../../src/config/parseConfig.js";
 import { analysisCliErrorEnvelopeSchema } from "../../../src/contracts/errorSchemas.js";
@@ -246,15 +246,10 @@ it("maps the last byte of a file-backed block and refuses the first address past
 it("gives the CLI analysis path the same unbacked-address outcome as MCP", async () => {
   const launcher = new GhidraFixtureLauncher();
   const create = () => ghidraSession(launcher);
-  const dependencies: DirectAnalysisDependencies = {
+  const dependencies = directAnalysisDependencies(create, {
     readConfiguration: () =>
       parseConfig({ GHIDRA_INSTALL_DIR: "/fixture/ghidra" }),
-    createBinarySession: create,
-    createNativeDispatchBinarySession: create,
-    createArtifactBinarySession: create,
-    createNativeBinarySession: create,
-    createManagedBinarySession: create,
-  };
+  });
   try {
     const projected = analysisCliErrorEnvelopeSchema.parse(
       projectCliAnalysisResult(

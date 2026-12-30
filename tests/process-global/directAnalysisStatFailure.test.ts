@@ -1,3 +1,4 @@
+import { directAnalysisDependencies } from "../fixtures/directAnalysisDependencies.js";
 import { projectCliAnalysisResult } from "../../src/cli/projectCliAnalysisResult.js";
 import { afterEach, expect, it, vi } from "vitest";
 
@@ -15,9 +16,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
   };
 });
 
-import { parseConfig } from "../../src/config/parseConfig.js";
 import type { BinarySession } from "../../src/application/binary/BinarySession.js";
-import type { DirectAnalysisDependencies } from "../../src/application/DirectAnalysisDependencies.js";
 import { runProviderAnalysis } from "../../src/application/DirectAnalysis.js";
 import { classifyBinaryTargetFilesystemFailure } from "../../src/domain/binaryTargetFilesystemFailure.js";
 
@@ -56,14 +55,7 @@ it.each([
       openBundleResources: vi.fn(),
       execute: vi.fn(),
     } as unknown as BinarySession;
-    const dependencies: DirectAnalysisDependencies = {
-      readConfiguration: () => parseConfig({}),
-      createBinarySession: () => session,
-      createNativeDispatchBinarySession: () => session,
-      createArtifactBinarySession: () => session,
-      createNativeBinarySession: () => session,
-      createManagedBinarySession: () => session,
-    };
+    const dependencies = directAnalysisDependencies(() => session);
 
     const output = await runProviderAnalysis(
       dependencies,
@@ -97,14 +89,7 @@ it("rethrows an unclassified stat failure instead of treating it as a file", asy
     openBundleResources: vi.fn(),
     execute: vi.fn(),
   } as unknown as BinarySession;
-  const dependencies: DirectAnalysisDependencies = {
-    readConfiguration: () => parseConfig({}),
-    createBinarySession: () => session,
-    createNativeDispatchBinarySession: () => session,
-    createArtifactBinarySession: () => session,
-    createNativeBinarySession: () => session,
-    createManagedBinarySession: () => session,
-  };
+  const dependencies = directAnalysisDependencies(() => session);
 
   await expect(
     runProviderAnalysis(dependencies, path, "inspect_keyed_archive", {

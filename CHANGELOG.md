@@ -2,13 +2,21 @@
 
 ## Unreleased
 
+- Report the path field and its byte offset in the containing file when a Godot pack member name is malformed. [#26868](https://github.com/morluto/rea/pull/26868) Thanks @2SinceJuly.
+
+- Let a cancelled file read return while REA finishes closing an earlier file.
+
 - Let a cancelled binary hardening inspection return while a previous file close finishes. [#26825](https://github.com/morluto/rea/pull/26825) Thanks @XiaoBinGan.
 
 - Let a cancelled source map request return while REA retries an earlier file close. [#26843](https://github.com/morluto/rea/pull/26843) Thanks @XiaoBinGan.
 
 - Stop suggesting flags such as `--json` where `--format` needs a format name. [#26798](https://github.com/morluto/rea/pull/26798) Thanks @XiaoBinGan.
 
+- Report the declared source of a Cargo workspace dependency and count inheritance only at the package level. [#26861](https://github.com/morluto/rea/pull/26861) Thanks @2SinceJuly.
+
 - Report unknown coverage for undocumented Game Boy destinations and keep the original destination byte. [#26828](https://github.com/morluto/rea/pull/26828) Thanks @2SinceJuly.
+
+- Let cancelled firmware requests return while retained files, output folders and workspaces finish cleanup. [#26878](https://github.com/morluto/rea/pull/26878) Thanks @XiaoBinGan.
 
 - Let cancelled Solidity ABI and metadata requests return while a previous file close finishes.
 
@@ -20,7 +28,11 @@
 
 - Let cancelled inspections return while a previous file closes. Keep the close attached to its original operation.
 
+- Let a cancelled Ghidra language catalog read return while a previous descriptor close is retried. [#26871](https://github.com/morluto/rea/pull/26871) Thanks @XiaoBinGan.
+
 - Keep the selected BEAM and V8 reader limits in file-size errors from the CLI and MCP. Only `max_file_bytes` controls whether the file fits.
+
+- Keep the available CLI flags in `--full-output` errors when a filter or format cannot display the result. [#26873](https://github.com/morluto/rea/pull/26873) Thanks @2SinceJuly.
 
 - Keep empty CLI selections free of truncation markers at every token offset. [#26836](https://github.com/morluto/rea/pull/26836) Thanks @2SinceJuly.
 
@@ -34,6 +46,8 @@
 - Suggest `offset` for a misplaced `next_offset` whenever the active tool accepts the number, including zero. [#26832](https://github.com/morluto/rea/pull/26832) Thanks @XiaoBinGan.
 
 - Honor token limits and offsets when a terminal command is missing a required argument. [#26855](https://github.com/morluto/rea/pull/26855) Thanks @2SinceJuly.
+
+- Let a cancelled Ghidra endpoint observation return while a previous file close finishes. [#26876](https://github.com/morluto/rea/pull/26876) Thanks @XiaoBinGan.
 
 - Show the seven `semantic_precision` settings and their defaults in CLI and MCP help for JavaScript applications and web bundles. [#26812](https://github.com/morluto/rea/pull/26812) Thanks @2SinceJuly.
 
@@ -140,6 +154,10 @@
 - CLI help shows the accepted choices for repeatable options such as `rea doctor --provider`. The same choices appear in shell completions.
 
 - Report the saved snapshot path when a batch is cancelled after publication.
+
+- Keep Cargo resolver strings visible and report unsupported versions or conflicting declarations. [#26879](https://github.com/morluto/rea/pull/26879) Thanks @Zarl-prog.
+
+- Report non-string Cargo resolver declarations at their source locations and keep any declared string. [#25692](https://github.com/morluto/rea/pull/25692) Thanks @2SinceJuly.
 
 - Distinguish Go string literals omitted by an output limit from incomplete string discovery in retained Evidence views.
 

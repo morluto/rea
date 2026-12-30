@@ -1,5 +1,5 @@
+import { directAnalysisDependencies } from "../../fixtures/directAnalysisDependencies.js";
 import { projectCliAnalysisResult } from "../../../src/cli/projectCliAnalysisResult.js";
-import { parseConfig } from "../../../src/config/parseConfig.js";
 import { access, chmod, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
@@ -17,7 +17,6 @@ import {
   type AnalysisProvider,
   type CapabilityDescriptor,
 } from "../../../src/ports/AnalysisProvider.js";
-import type { DirectAnalysisDependencies } from "../../../src/application/DirectAnalysisDependencies.js";
 import { runDirectAnalysis } from "../../../src/application/DirectAnalysis.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -358,14 +357,9 @@ describe("MCP composed workflow snapshot replay", () => {
     expect(calls).toEqual(afterAnalysisCalls);
     expect(starts).toEqual(afterAnalysisStarts);
 
-    const dependencies: DirectAnalysisDependencies = {
-      readConfiguration: () => parseConfig({}),
-      createBinarySession: () => createWorkflowSession(provider),
-      createArtifactBinarySession: () => createWorkflowSession(provider),
-      createNativeDispatchBinarySession: () => createWorkflowSession(provider),
-      createNativeBinarySession: () => createWorkflowSession(provider),
-      createManagedBinarySession: () => createWorkflowSession(provider),
-    };
+    const dependencies = directAnalysisDependencies(() =>
+      createWorkflowSession(provider),
+    );
     const replay = await runDirectAnalysis(
       dependencies,
       targetPath,
