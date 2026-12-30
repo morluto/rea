@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { Client, type Transport } from "@modelcontextprotocol/client";
 import { expect, it, vi, type MockInstance } from "vitest";
 
+import { withLargeResultMcp } from "../../../scripts/lib/large-result-mcp.mjs";
 import { closedAfterTest } from "../../support/closedAfterTest.js";
 import {
   createVerifierMcpOwner,
@@ -58,6 +59,30 @@ const verifierOptions = (workspace: string, mode: string) => ({
     REA_TEST_OWNERSHIP_MARKER: join(workspace, "ownership.txt"),
   },
 });
+
+it.each(["initialize", "discovery", "large"])(
+  "owns the large-result verifier through %s",
+  async (mode) => {
+    const workspace = await createTestTempDirectory("rea-large-result-owner-");
+    const { env } = verifierOptions(workspace, mode);
+    const verification = withLargeResultMcp(
+      {
+        entrypoint: verifierMcpFailure,
+        environment: env,
+        maxBufferSize: 12 * 1024 * 1024,
+      },
+      async (client) =>
+        (await client.listTools()).tools[0]?.description?.length,
+    );
+    if (mode === "large") {
+      await expect(verification).resolves.toBe(11 * 1024 * 1024);
+    } else {
+      await expect(verification).rejects.toThrow(`intentional ${mode} failure`);
+    }
+    expect(await readFile(env.REA_TEST_OWNERSHIP_MARKER, "utf8")).toBe("owned");
+    expect(await readFile(env.REA_TEST_EXIT_MARKER, "utf8")).toBe("exited");
+  },
+);
 
 it.each([
   ["logged", "initialize"],

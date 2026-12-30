@@ -756,7 +756,12 @@ try {
       const value =
         fixture.expectation === "resolved" && mode === "mcp"
           ? await withLargeResultMcp(
-              { entrypoint, environment, maxBufferSize: 256 * 1024 * 1024 },
+              {
+                commands,
+                entrypoint,
+                environment,
+                maxBufferSize: 256 * 1024 * 1024,
+              },
               (largeClient) =>
                 inspect(mode, path, undefined, environment, largeClient),
             )

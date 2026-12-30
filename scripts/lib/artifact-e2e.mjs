@@ -95,6 +95,9 @@ const environment = () => {
     process.env.REA_ARTIFACT_NODE_COMPILE_CACHE;
   return {
     PATH: process.env.PATH ?? "/usr/bin:/bin",
+    ...(process.platform === "win32" && process.env.SystemRoot !== undefined
+      ? { SystemRoot: process.env.SystemRoot }
+      : {}),
     ...(compileCache &&
     process.env.NODE_V8_COVERAGE === undefined &&
     process.env.NODE_DISABLE_COMPILE_CACHE !== "1"

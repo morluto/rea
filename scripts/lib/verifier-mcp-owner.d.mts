@@ -39,6 +39,7 @@ export function withVerifierMcpClient<T>(
     readonly commands?: Pick<VerifierCommands, "adopt">;
     readonly cwd?: string;
     readonly version?: string;
+    readonly maxFrameBytes?: number;
     readonly onStderr?: (chunk: unknown) => void;
   },
   probe: (
