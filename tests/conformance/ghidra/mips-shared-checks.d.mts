@@ -23,6 +23,8 @@ export interface MipsSharedFacts {
   dynamic: Map<string, number>;
   symbols: Map<number, MipsSharedSymbol>;
   relocations: MipsSharedRelocation[];
+  declaresInterpreter: boolean;
+  declaresPie: boolean;
 }
 export interface MipsSharedCoverage {
   delta: string;

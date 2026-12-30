@@ -87,7 +87,14 @@ export function parseMipsSharedReadelf(text) {
     assert.equal(entries.length, Number(header[2]), `${header[1]} entry count`);
     relocations.push(...entries);
   }
-  return { loads, dynamic, symbols, relocations };
+  return {
+    loads,
+    dynamic,
+    symbols,
+    relocations,
+    declaresInterpreter: /^\s*INTERP\s+0x/mu.test(text),
+    declaresPie: /\(FLAGS_1\)\s+Flags:.*\bPIE\b/u.test(text),
+  };
 }
 
 export async function inspectMipsSharedReadelf(

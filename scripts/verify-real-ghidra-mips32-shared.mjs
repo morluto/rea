@@ -79,12 +79,36 @@ async function loadedWords(call, independent, delta, byteOrder) {
   return words;
 }
 
-async function verifyFixture(byteOrder, softFloat) {
+const EXPECTED_LOAD = {
+  shared: {
+    rel32_local: 1,
+    rel32_defined: 1,
+    rel32_external: 1,
+    got_local: 2,
+    got_defined: 2,
+    got_external: 3,
+    tls: [38, 39, 47],
+  },
+  pie: {
+    rel32_local: 2,
+    rel32_defined: 0,
+    rel32_external: 1,
+    got_local: 3,
+    got_defined: 0,
+    got_external: 2,
+    tls: [47],
+  },
+};
+
+async function verifyFixture(byteOrder, softFloat, kind) {
+  const pie = kind === "pie";
+  const expectedLoad = EXPECTED_LOAD[kind];
   const fixture = await buildMipsSharedFixture(
     workspace,
     byteOrder,
     softFloat,
     execOwned,
+    pie,
   );
   const independent = await inspectMipsSharedReadelf(
     fixture.path,
@@ -95,14 +119,17 @@ async function verifyFixture(byteOrder, softFloat) {
   const resolved = await parseBinaryTarget(fixture.path);
   if (!resolved.ok) throw resolved.error;
   const { sharedLoad, ...declared } = resolved.value.mips;
+  assert.equal(independent.declaresPie, pie, "readelf DF_1_PIE");
+  assert.equal(independent.declaresInterpreter, pie, "readelf PT_INTERP");
   assert.deepEqual(
     declared,
-    independent.mips,
+    { ...independent.mips, ...(pie ? { hasInterpreter: true } : {}) },
     "REA ELF/ABI interpretation disagrees with GNU readelf",
   );
   const { loadAddresses, ...relocationFacts } = sharedLoad;
   assert.deepEqual(relocationFacts, {
     status: "complete",
+    ...(pie ? { declaresPie: true } : {}),
     relocationCount: independent.relocations.length,
     relocationTypes: [
       ...new Set(independent.relocations.map((item) => item.type)),
@@ -119,7 +146,7 @@ async function verifyFixture(byteOrder, softFloat) {
   );
   assert.ok(loadAddresses.every((load) => load.headerIndex < 20));
   assert.equal(resolved.value.sha256, fixture.sha256);
-  const label = `${byteOrder}${softFloat ? "-soft-float" : ""}`;
+  const label = `${byteOrder}${softFloat ? "-soft-float" : ""}-${kind}`;
   const snapshotPath = join(workspace, `${label}.snapshot.json`);
   const { client, transport, readStderr } = createGhidraVerifierMcpSession(
     entrypoint,
@@ -160,10 +187,18 @@ async function verifyFixture(byteOrder, softFloat) {
       names,
       byteOrder,
     });
-    assert.equal(coverage.rel32_local, 1, "Local REL32");
-    assert.equal(coverage.rel32_defined, 1, "REL32 to an exported function");
-    assert.equal(coverage.rel32_external, 1, "REL32 to an import");
-    assert.equal(coverage.tls, 3, "TLS DTPMOD32/DTPREL32/TPREL32 slots");
+    assert.equal(coverage.rel32_local, expectedLoad.rel32_local, "Local REL32");
+    assert.equal(
+      coverage.rel32_defined,
+      expectedLoad.rel32_defined,
+      "REL32 to an exported function",
+    );
+    assert.equal(
+      coverage.rel32_external,
+      expectedLoad.rel32_external,
+      "REL32 to an import",
+    );
+    assert.equal(coverage.tls, expectedLoad.tls.length, "TLS slots");
     assert.deepEqual(
       [
         ...new Set(
@@ -172,12 +207,24 @@ async function verifyFixture(byteOrder, softFloat) {
             .filter((type) => type >= 38),
         ),
       ].sort((left, right) => left - right),
-      [38, 39, 47],
-      "Fixture declares every admitted TLS relocation type",
+      expectedLoad.tls,
+      "Fixture declares its TLS relocation types",
     );
-    assert.ok(coverage.got_defined > 0, "Global GOT entry for a definition");
-    assert.ok(coverage.got_external >= 3, "Global GOT entries for imports");
-    assert.equal(coverage.got_local, 2, "Local GOT page entries");
+    assert.equal(
+      coverage.got_defined,
+      expectedLoad.got_defined,
+      "Global GOT entries for definitions",
+    );
+    assert.equal(
+      coverage.got_external,
+      expectedLoad.got_external,
+      "Global GOT entries for imports",
+    );
+    assert.equal(
+      coverage.got_local,
+      expectedLoad.got_local,
+      "Local GOT page entries",
+    );
     assert.ok(
       coverage.got_local_zero > 0,
       "Zero-valued non-reserved GOT page entry",
@@ -199,7 +246,7 @@ async function verifyFixture(byteOrder, softFloat) {
     );
     assert.match(dossier.pseudocode, /\brea_mips_so_local\(/u);
     assert.match(dossier.pseudocode, /\b_?rea_mips_so_external_data\b/u);
-    assert.match(dossier.pseudocode, /\b__tls_get_addr\(/u);
+    if (!pie) assert.match(dossier.pseudocode, /\b__tls_get_addr\(/u);
     assert.doesNotMatch(dossier.pseudocode, /\(\*\(code \*\)PTR_/u);
     assert.doesNotMatch(dossier.pseudocode, /\(\*\(code \*\)0x/u);
     assert.doesNotMatch(dossier.pseudocode, /\bin_f\d+\b/u);
@@ -241,6 +288,19 @@ async function verifyFixture(byteOrder, softFloat) {
     const evidence = parseEvidence(JSON.parse(cli.stdout));
     assert.equal(evidence.subject?.identity.architecture, "mips");
     assert.equal(evidence.subject?.identity.sha256, fixture.sha256);
+    for (const caveat of [
+      pie ? "MIPS32 position-independent executable:" : "MIPS32 shared ELF:",
+      "External GOT bindings remain unverified",
+      "TLS relocations",
+    ])
+      assert.ok(
+        evidence.limitations.some((item) => item.includes(caveat)),
+        `Evidence limitation: ${caveat}`,
+      );
+    assert.equal(
+      parameters.mips_elf.shared_load.declares_pie,
+      pie ? true : undefined,
+    );
     assert.equal(
       functionDossierSchema.parse(evidence.normalized_result).procedure.address,
       dossier.procedure.address,
@@ -263,7 +323,7 @@ async function verifyFixture(byteOrder, softFloat) {
     };
   } catch (cause) {
     throw new Error(
-      `MIPS ${label} shared-library verification failed; MCP stderr: ${readStderr()}`,
+      `MIPS ${label} image verification failed; MCP stderr: ${readStderr()}`,
       { cause },
     );
   } finally {
@@ -278,12 +338,14 @@ async function verifyFixture(byteOrder, softFloat) {
 const reports = [];
 let primaryFailure;
 try {
-  for (const [byteOrder, softFloat] of [
-    ["little", false],
-    ["big", false],
-    ["little", true],
+  for (const [byteOrder, softFloat, kind] of [
+    ["little", false, "shared"],
+    ["big", false, "shared"],
+    ["little", true, "shared"],
+    ["little", false, "pie"],
+    ["big", false, "pie"],
   ])
-    reports.push(await verifyFixture(byteOrder, softFloat));
+    reports.push(await verifyFixture(byteOrder, softFloat, kind));
 } catch (cause) {
   primaryFailure = cause;
 }
