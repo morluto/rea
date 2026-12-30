@@ -7011,6 +7011,7 @@
 * **process:** publish PID file contents on reader retries ([#25388](https://github.com/morluto/rea/issues/25388)) ([5c5cba4](https://github.com/morluto/rea/commit/5c5cba46fd0308fa5a72d716cfd367c98ffca043))
 * **process:** record debugger stop order in one fake ([#24153](https://github.com/morluto/rea/issues/24153)) ([1b08670](https://github.com/morluto/rea/commit/1b086704224b7be8dec71121e0a519b87e020a39))
 * **process:** release real regex workers after observing queue cancellation ([#24941](https://github.com/morluto/rea/issues/24941)) ([a619844](https://github.com/morluto/rea/commit/a619844868970340a6508f7512503c394e2fc32d))
+* **process:** release the inherited output writer through stdin ([#26769](https://github.com/morluto/rea/issues/26769)) ([d71bbf4](https://github.com/morluto/rea/commit/d71bbf42df018d4dbb0747211b17cda3410856d4))
 * **process:** require post-signal absence in the final ownership sweep ([#24921](https://github.com/morluto/rea/issues/24921)) ([b652b84](https://github.com/morluto/rea/commit/b652b845df7a2744db4c68ebe026cc8e88a33b53))
 * **process:** retain the original failure in cleanup intervention reports ([#24890](https://github.com/morluto/rea/issues/24890)) ([9d1fcb8](https://github.com/morluto/rea/commit/9d1fcb82da021b2667f63b9d78e5613ac874ea5c))
 * **process:** reuse filesystem snapshots across effect classifications ([#24886](https://github.com/morluto/rea/issues/24886)) ([4fc4619](https://github.com/morluto/rea/commit/4fc4619dcc712b20ae5b5d6d8fe910a77ed26922))
