@@ -103,6 +103,8 @@
 
 - **Breaking** Repeated `--filter-output` paths to one field now return the same value as a single selector. Scripts that use the former object wrapper should read the selected value directly. CSV and TSV accept repeated paths to one collection. [#25631](https://github.com/morluto/rea/pull/25631). Thanks @ShuaixinHuang.
 
+- Explain how to request a retained MCP result without `inspect_analysis_view` and when to enable paging.
+
 - Show help without guessing a command when the command name is empty. [#26764](https://github.com/morluto/rea/pull/26764)
 
 - Press Tab to complete client names after `rea setup --client`, `rea setup --skill-client` or `rea doctor --client`. Bash also completes `--option=value` without repeating the option name. [#26069](https://github.com/morluto/rea/issues/26069) [#26788](https://github.com/morluto/rea/pull/26788) Thanks @XiaoBinGan.

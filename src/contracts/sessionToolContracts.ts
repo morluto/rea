@@ -242,7 +242,7 @@ export const SESSION_TOOL_CONTRACTS = [
   session(
     "get_evidence_bundle",
     toolEffects(),
-    `Read Evidence and questions without reruns. Only complete is importable. summary lists metadata by Evidence ID. records pages full records and missing direct evidence_links. For a summary parent use detail=records and filters.evidence_id=normalized_result.parent_evidence_id. links lists edges. linked_evidence_id finds direct referrers. Page via offset, limit and page.next_offset. Counts span pages. With compact=true (summary/records/links), merge groups[row.group] into each row (zero-based) and drop group. Filter by source ID, operation, target SHA-256, profile digest or procedure address. ${evidenceProcedureFilterGuidance} Retention cannot prove coverage. Try inspect_analysis_view with evidence_id for specifics.`,
+    `Read Evidence and questions without reruns. Only complete is importable. summary lists metadata by Evidence ID. records pages full records and missing direct evidence_links. For a summary parent use detail=records and filters.evidence_id=normalized_result.parent_evidence_id. links lists edges. linked_evidence_id finds direct referrers. Page via offset, limit and page.next_offset. Counts span pages. With compact=true (summary/records/links), merge groups[row.group] into each row (zero-based) and drop group. Filter by source ID, operation, target SHA-256, profile digest or procedure address. ${evidenceProcedureFilterGuidance} Retention cannot prove coverage. For specifics use inspect_analysis_view with evidence_id if enabled.`,
     getEvidenceBundleInputSchema,
   ),
   {
