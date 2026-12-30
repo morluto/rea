@@ -2583,6 +2583,8 @@
 
 - Reject a UBI volume table copy whose volume name holds a NUL byte within `name_len`, is not NUL-terminated at `name_len`, or repeats another volume's name, as Linux UBI attach does, instead of counting the copy valid and inventing sanitized volume paths. Thanks @mvanhorn.
 
+- Report a malformed PyTorch ZIP checkpoint when a storage record has more or fewer bytes than its persistent ID declares. Name the record and both sizes. [#26177](https://github.com/morluto/rea/pull/26177) Thanks @pedrocormann.
+
 - Refuse a PyTorch checkpoint whose byteorder record is not exactly `little` or `big`, such as `little` with a trailing newline or a leading space, as `torch.load` does, instead of trimming it and reporting little-endian storage. Thanks @mvanhorn.
 
 - Describe a PyTorch archive's missing byteorder record as an unknown checkpoint byte order.
