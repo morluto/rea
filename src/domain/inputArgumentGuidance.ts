@@ -36,6 +36,12 @@ const ADDRESS_INSTEAD_OF_PROCEDURE = argumentCorrection("procedure", "address");
 const PATTERN_INSTEAD_OF_QUERY = argumentCorrection("query", "pattern");
 const QUERY_INSTEAD_OF_PATTERN = argumentCorrection("pattern", "query");
 
+const CURSOR_INSTEAD_OF_NEXT_CURSOR = argumentCorrection(
+  "next_cursor",
+  "cursor",
+  " with the non-empty token returned by the previous page",
+);
+
 const semanticQueryAction =
   "Supply a 'query' object with 'seed' and 'direction'.";
 
@@ -57,6 +63,8 @@ const textCorrection = (
   argumentName: string,
 ): ArgumentMistakeGuidance | undefined => {
   switch (argumentName) {
+    case "next_cursor":
+      return CURSOR_INSTEAD_OF_NEXT_CURSOR;
     case "address":
       return PROCEDURE_INSTEAD_OF_ADDRESS;
     case "procedure":

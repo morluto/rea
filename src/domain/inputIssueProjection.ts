@@ -274,6 +274,10 @@ const projectUnrecognizedKeyIssues = (
   return keys.map((key) => {
     const issue = { path: [...path, key], reason: "unknown_argument" as const };
     if (!root || contract === undefined) return issue;
+    if (key === "next_cursor") {
+      const token = valueAtPath(input, issue.path);
+      if (typeof token !== "string" || token.length === 0) return issue;
+    }
     const hint = knownArgumentMistakeGuidance(
       contract.operation,
       key,

@@ -113,6 +113,7 @@ mcpTest(
       ["procedure", "address"],
       ["query", "pattern"],
       ["pattern", "query"],
+      ["next_cursor", "cursor"],
     ] as const;
     const checked = new Set<string>();
     for (const { name, inputSchema } of tools) {
@@ -164,6 +165,22 @@ mcpTest(
       }
     }
     expect(checked).toEqual(new Set(pairs.map(([given]) => given)));
+    for (const args of [
+      { cursor: "first", next_cursor: "second" },
+      { next_cursor: null },
+      { next_cursor: "" },
+    ]) {
+      const refusal = parseMcpToolError(
+        await client.callTool({
+          name: "search_guidance",
+          arguments: { query: "module", ...args },
+        }),
+      ).error;
+      expect(refusal.details).toMatchObject({
+        issues: [{ path: ["next_cursor"], reason: "unknown_argument" }],
+      });
+      expect(refusal.remediation.action).not.toContain("Use 'cursor'");
+    }
     const structured = parseMcpToolError(
       await client.callTool({
         name: "trace_javascript_semantics",
