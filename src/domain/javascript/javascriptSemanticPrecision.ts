@@ -29,7 +29,10 @@ export const javaScriptSemanticPrecisionSchema = z.strictObject({
   alias_selections: work.exactOptional(),
   wrapper_visits: work.exactOptional(),
   wrapper_depth: work.exactOptional(),
-});
+} satisfies Record<
+  keyof typeof JAVASCRIPT_SEMANTIC_PRECISION_DEFAULTS,
+  z.ZodType<number | undefined>
+>);
 export type JavaScriptSemanticPrecisionInput = z.output<
   typeof javaScriptSemanticPrecisionSchema
 >;
