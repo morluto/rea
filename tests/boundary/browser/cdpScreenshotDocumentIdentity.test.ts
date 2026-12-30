@@ -712,6 +712,63 @@ it("preserves the screenshot when navigation events leave the selected document 
   expect(result.value.completeness.attach_limited_sections).toEqual([]);
 });
 
+describe("screenshot navigation precedence", () => {
+  const changes = [
+    {
+      name: "route",
+      reason: "target_changed",
+      frame: { id: "frame-main", loaderId: "loader-main" },
+    },
+    {
+      name: "unidentified",
+      reason: "protocol_error",
+      frame: { id: "frame-main", parentId: "frame-main" },
+    },
+    {
+      name: "outside",
+      reason: "target_not_allowed",
+      frame: {
+        id: "frame-main",
+        loaderId: "loader-main",
+        url: "https://outside.test/",
+      },
+    },
+    {
+      name: "replacement",
+      reason: "target_changed",
+      frame: { id: "frame-main", loaderId: "replacement" },
+    },
+  ] as const;
+  it.each(
+    changes.flatMap((first, i) =>
+      changes.map((second, j) => ({
+        first,
+        second,
+        reason: (i >= j ? first : second).reason,
+      })),
+    ),
+  )(
+    "keeps the stronger refusal for $first.name then $second.name",
+    async ({ first, second, reason }) => {
+      const { browser, result } = await captureWithFake({
+        eventsBeforeReply: ["Page.getLayoutMetrics"],
+        commandEvents: (command, origin) =>
+          command.method === "Page.getLayoutMetrics"
+            ? [first, second].map(({ frame }) =>
+                frameNavigated(command, { url: `${origin}/next`, ...frame }),
+              )
+            : undefined,
+      });
+      expect(result).toMatchObject({ ok: false, error: { reason } });
+      expect(
+        browser.commands.some(
+          ({ method }) => method === "Page.captureScreenshot",
+        ),
+      ).toBe(false);
+    },
+  );
+});
+
 it("rejects a changed root frame or loader even when the screenshot URL is unchanged", async () => {
   const replacements = [
     { id: "replacement-main", loaderId: "loader-main" },
