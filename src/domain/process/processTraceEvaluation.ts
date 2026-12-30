@@ -500,9 +500,9 @@ const cardinalityFailure = (
     const [minimum, maximum] = processTraceCardinalityBounds(event.cardinality);
     const locations = trace.locationsById.get(event.id) ?? [];
     if (locations.length < minimum || locations.length > maximum) {
-      rejected.push(
-        ...locations.map((location) => ({ source: event.source, location })),
-      );
+      for (const location of locations) {
+        rejected.push({ source: event.source, location });
+      }
       first ??= failure(
         {
           kind: "cardinality",

@@ -270,6 +270,40 @@ describe("process trace constraints and evidence sufficiency", () => {
     });
   });
 
+  it("returns a cardinality failure for a very large repeated observation", () => {
+    const count = 150_000;
+    const repeated = capture({
+      frames: Array.from({ length: count }, (_, sequence) => ({
+        sequence,
+        at_ms: sequence,
+        data: "tick",
+      })),
+      process_samples: [],
+      event_journal: Array.from({ length: count }, (_, index) => ({
+        collection: "frames" as const,
+        index,
+      })),
+    });
+    const specification: ProcessTraceSpecification = {
+      events: [
+        {
+          id: "tick",
+          source: "terminal_raw",
+          exact: { data: "tick" },
+          ignore_fields: ["sequence", "at_ms"],
+          cardinality: { kind: "required" },
+        },
+      ],
+      language: partialOrder(),
+    };
+    expect(
+      compareProcessTraces(repeated, repeated, specification),
+    ).toMatchObject({
+      verdict: "nonconforming",
+      diagnostic: { kind: "cardinality", side: "left" },
+    });
+  });
+
   it("enforces an explicit not-before relation between terminal and process events", () => {
     const specification: ProcessTraceSpecification = {
       events: [
