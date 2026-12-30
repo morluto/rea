@@ -203,6 +203,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 ## EVM contracts
 
 - [Offline EVM bytecode](guides/evm/evm-bytecode.md)
+- [EVM proxy recognition](guides/evm/evm-proxies.md)
 - [Solidity metadata verification](guides/evm/solidity-metadata.md)
 - [Solidity ABI payload decoding](guides/evm/solidity-abi-payloads.md)
 

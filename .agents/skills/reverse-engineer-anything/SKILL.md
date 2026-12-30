@@ -264,6 +264,9 @@ explicit path or endpoint and do not need it.
   - EVM bytecode interface. `inspect_evm_interface`; raw, hex, or `solc-json`
     with an exact source unit, contract and creation or deployed kind.
     [EVM bytecode guide](https://github.com/morluto/rea/blob/main/docs/guides/evm/evm-bytecode.md).
+  - Standard ERC-1167 clone proxy. `inspect_evm_proxy`; `none_recognized` does
+    not rule out a proxy.
+    [EVM proxy guide](https://github.com/morluto/rea/blob/main/docs/guides/evm/evm-proxies.md).
   - Solidity metadata comparison. `verify_solidity_metadata`.
     [metadata guide](https://github.com/morluto/rea/blob/main/docs/guides/evm/solidity-metadata.md).
   - Solidity source lines for bytecode PCs. `map_solidity_source`.
