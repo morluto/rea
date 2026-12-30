@@ -103,6 +103,8 @@
 
 - Share a single browser WebSocket when a second observation starts as the first connection opens. This avoids an extra connection to the same browser endpoint.
 
+- Report each unavailable optional browser method once in `inspect_web_page`, even if a section requests it more than once. [#26723](https://github.com/morluto/rea/pull/26723)
+
 - Keep both errors when a browser WebSocket fails to close and forced termination also throws, even if the first exception was `undefined`.
 
 - Keep both cleanup failures when a browser scenario cannot detach its page session and the subsequent browser disconnect also fails.
