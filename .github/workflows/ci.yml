@@ -1075,7 +1075,7 @@ jobs:
             ${{ steps.runtime.outputs.path }}
             skills/
             .cache/ci-test-history/test-results.json
-            .cache/ci-fast-test-data.json
+            .cache/ci-fast-test-data.json.zst
             docs/public/product-catalog.json
             docs/verification/managed-conformance-*.json
           include-hidden-files: true

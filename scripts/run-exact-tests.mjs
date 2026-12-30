@@ -1,6 +1,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { lstat, readFile, realpath, stat } from "node:fs/promises";
 import { join, parse, relative, resolve, sep } from "node:path";
+import { zstdDecompressSync } from "node:zlib";
 
 import { createVitest, parseCLI } from "vitest/node";
 
@@ -175,7 +176,9 @@ async function provideBuiltTestData(specifications) {
     return;
   }
   const { cliDetailCommands, schemas } = JSON.parse(
-    await readFile(".cache/ci-fast-test-data.json", "utf8"),
+    zstdDecompressSync(
+      await readFile(".cache/ci-fast-test-data.json.zst"),
+    ).toString(),
   );
   if (shutdownSignal !== undefined) return;
   const directory = join(
