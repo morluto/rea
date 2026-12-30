@@ -164,7 +164,7 @@ it("reads the callable inventory, ignoring fields a later release adds", () => {
           {
             name: "_inflate",
             address: 4294995696,
-            address_hex: "0x100006ef0",
+            address_hex: "0x0100006ef0",
             aliases: ["inflate"],
             object_location: null,
             size: 252,
@@ -179,7 +179,7 @@ it("reads the callable inventory, ignoring fields a later release adds", () => {
       functions: [
         {
           name: "_inflate",
-          address: "0x100006ef0",
+          address: "0x0100006ef0",
           aliases: ["inflate"],
           size: 252,
         },
