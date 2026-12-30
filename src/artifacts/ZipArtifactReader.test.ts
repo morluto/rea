@@ -29,6 +29,7 @@ import {
   Uint8ArrayWriter,
   ZipReader,
   ZipWriter,
+  type ZipWriterConstructorOptions,
 } from "@zip.js/zip.js";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 
@@ -139,11 +140,13 @@ const holdZipProducerSettlement = (failure?: Error) => {
   return { reached: gate.reached, release: gate.release, enumeration };
 };
 
-const admittedZip = async () => {
+const admittedZip = async (
+  content = "Complete ZIP member bytes, including café.",
+  options?: ZipWriterConstructorOptions,
+) => {
   const directory = await createTestTempDirectory("rea-zip-short-read-");
   const path = join(directory, "valid.zip");
-  const content = "Complete ZIP member bytes, including café.";
-  const writer = new ZipWriter(new Uint8ArrayWriter());
+  const writer = new ZipWriter(new Uint8ArrayWriter(), options);
   await writer.add("member.txt", new TextReader(content));
   await writeFile(path, await writer.close());
   const { handle, initial } = await openRegularFile(path, {
@@ -159,6 +162,12 @@ const admittedZip = async () => {
   } = handle;
   return { path, content, handle, positional, initial };
 };
+
+const zipSpanningReadAheadWindow = () =>
+  admittedZip(randomBytes(32 * 1024).toString("hex"), {
+    level: 0,
+    dataDescriptor: false,
+  });
 
 const readFirstZstandardMember = async (archive: Buffer): Promise<Buffer> => {
   const root = await createTestTempDirectory("rea-zip-zstd-");
@@ -569,7 +578,7 @@ describe("ZipArtifactReader positional reads", () => {
       let refused = false;
       reads.mockImplementation(async (...args) => {
         const [, , length, position] = args;
-        if (position === 30 && position + length === fixture.initial.size) {
+        if (position === 0 && length > 30) {
           refused = true;
           throw new Error("Optional ZIP read-ahead failed");
         }
@@ -578,6 +587,7 @@ describe("ZipArtifactReader positional reads", () => {
       const bytes = await buffer(await reader.open(entry));
       expect(bytes.equals(Buffer.from(fixture.content))).toBe(true);
       expect(refused).toBe(true);
+      expect(reads.mock.calls[1]?.slice(2)).toEqual([30, 0]);
     } finally {
       await reader.close();
       await fixture.handle.close();
@@ -679,7 +689,7 @@ it("serves adjacent stored ZIP members from the read-ahead window", async () => 
     expect((await buffer(await reader.open(first))).toString()).toBe(
       contents[0],
     );
-    expect(reads).toHaveBeenCalled();
+    expect(reads).toHaveBeenCalledTimes(1);
 
     reads.mockClear();
     const extracted = [];
@@ -694,6 +704,62 @@ it("serves adjacent stored ZIP members from the read-ahead window", async () => 
     } finally {
       await admitted.handle.close();
     }
+  }
+});
+
+it("reads only the missing suffix when a stored ZIP member crosses the window", async () => {
+  const fixture = await zipSpanningReadAheadWindow();
+  const reader = new ZipArtifactReader(fixture.path, "zip", {
+    admitted: fixture,
+  });
+  const reads = vi.spyOn(fixture.positional, "read");
+  try {
+    const [entry] = await collectEntries(reader);
+    if (!entry) throw new Error("Expected a ZIP member");
+    reads.mockClear();
+    expect((await buffer(await reader.open(entry))).toString()).toBe(
+      fixture.content,
+    );
+    expect(reads).toHaveBeenCalledTimes(2);
+    const [first, second] = reads.mock.calls;
+    if (!first || !second) throw new Error("Expected two ZIP reads");
+    expect(second[3]).toBe(first[3] + first[2]);
+  } finally {
+    reads.mockRestore();
+    try {
+      await reader.close();
+    } finally {
+      await fixture.handle.close();
+    }
+  }
+});
+
+it("propagates a required ZIP read failure when a window-crossing retry fails", async () => {
+  const fixture = await zipSpanningReadAheadWindow();
+  const reader = new ZipArtifactReader(fixture.path, "zip", {
+    admitted: fixture,
+  });
+  try {
+    const [entry] = await collectEntries(reader);
+    if (entry === undefined) throw new Error("Expected a ZIP member");
+    const nativeRead = fixture.positional.read.bind(fixture.handle);
+    const reads = vi
+      .spyOn(fixture.positional, "read")
+      .mockImplementationOnce(nativeRead)
+      .mockRejectedValueOnce(new Error("Wider read failed"))
+      .mockRejectedValueOnce(new Error("Required ZIP read failed"));
+    onTestFinished(() => reads.mockRestore());
+    await expect(buffer(await reader.open(entry))).rejects.toThrow(
+      "Required ZIP read failed",
+    );
+    expect(reads).toHaveBeenCalledTimes(3);
+    const [, wider, retry] = reads.mock.calls;
+    if (!wider || !retry) throw new Error("Expected a ZIP read retry");
+    expect(retry[3]).toBe(wider[3]);
+    expect(retry[2]).toBeLessThan(wider[2]);
+  } finally {
+    await reader.close();
+    await fixture.handle.close();
   }
 });
 
