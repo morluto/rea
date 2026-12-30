@@ -6,6 +6,7 @@ import { inspectElectronIpcNode } from "./electronStaticAnalysisIpc.js";
 import { inspectElectronNativeNode } from "./electronStaticAnalysisNative.js";
 import { inspectElectronProtocolNode } from "./electronStaticAnalysisProtocol.js";
 import type { JavaScriptFindingContext } from "./javascriptStaticAnalysisState.js";
+import type { JavaScriptSemanticAnalysisState } from "./javascriptSemanticState.js";
 import {
   electronCandidateAuthority,
   electronCalleePath,
@@ -16,11 +17,12 @@ import { range } from "./javascriptStaticAnalysisHelpers.js";
 export const inspectElectronStaticNode = (
   node: t.Node,
   context: JavaScriptFindingContext,
+  bindings: JavaScriptSemanticAnalysisState,
 ): void => {
   inspectElectronBrowserNode(node, context);
   inspectElectronIpcNode(node, context);
   inspectElectronNativeNode(node, context);
-  deferElectronDynamicCode(node, context);
+  deferElectronDynamicCode(node, context, bindings);
   const path =
     t.isCallExpression(node) || t.isOptionalCallExpression(node)
       ? (electronCalleePath(node.callee, context) ??
