@@ -59,6 +59,7 @@ export const regfBaseChecksum = (baseBlock: Buffer): number => {
 };
 
 const filetimeText = (filetime: bigint): string | null => {
+  if (filetime === 0n) return null;
   const milliseconds =
     (filetime - FILETIME_UNIX_EPOCH) / FILETIME_TICKS_PER_MILLISECOND;
   return milliseconds >= -MAX_DATE_MILLISECONDS &&
@@ -231,6 +232,40 @@ const walkCells = async (
   return walk;
 };
 
+const examineTail = async (
+  start: number,
+  fileSize: number,
+  source: RegfHiveSource,
+  budget: ReadBudget,
+  diagnostics: Diagnostics,
+): Promise<void> => {
+  const bytes = `${String(fileSize - start)} byte(s) after the declared hive bins`;
+  let cursor = start;
+  while (cursor < fileSize) {
+    const length = Math.min(WINDOW_BYTES, fileSize - cursor);
+    if (length > budget.remaining) {
+      diagnostics.add(
+        "trailing_bytes",
+        start,
+        `${bytes} were not all examined because the read allowance ran out at offset ${String(cursor)}`,
+      );
+      return;
+    }
+    budget.remaining -= length;
+    const window = await source.read(cursor, length);
+    if (window.some((byte) => byte !== 0)) {
+      diagnostics.add(
+        "trailing_bytes",
+        start,
+        `${bytes} include data other than zeros and are not decoded`,
+      );
+      return;
+    }
+    cursor += length;
+  }
+  diagnostics.add("trailing_zero_bytes", start, `${bytes} are all zero`);
+};
+
 const binPath = (index: number): string =>
   `bins/${String(index).padStart(6, "0")}.hbin`;
 
@@ -315,12 +350,6 @@ export const parseRegfHive = async (
       "bins_past_end",
       40,
       `Hive bins data size ${String(binsSize)} ends at offset ${String(binsEnd)}, past the ${String(fileSize)}-byte file`,
-    );
-  else if (fileSize > binsEnd)
-    diagnostics.add(
-      "trailing_bytes",
-      binsEnd,
-      `${String(fileSize - binsEnd)} byte(s) after the declared hive bins are not examined`,
     );
 
   const regions: RegfBinRegion[] = [];
@@ -435,6 +464,8 @@ export const parseRegfHive = async (
     });
     cursor += size;
   }
+  if (fileSize > binsEnd)
+    await examineTail(binsEnd, fileSize, source, budget, diagnostics);
 
   return {
     regions,

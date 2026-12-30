@@ -23,7 +23,8 @@ but have another file type, so they are not claimed as hives.
 The root's `format_metadata` (`kind: "regf-hive"`) gives:
 
 - The version, the file format, the embedded file name and the last written time
-  (`last_written_filetime` as stored, `last_written` as an ISO time when it fits).
+  (`last_written_filetime` as stored, `last_written` as an ISO time when it fits
+  and is not zero).
 - The primary and secondary sequence numbers and whether they match.
 - The stored base block checksum, the checksum REA computed and whether they
   match.
@@ -51,7 +52,8 @@ rest.
 ## Diagnostics
 
 A dirty hive and a checksum mismatch are reported and the bins are still walked.
-They do not change `coverage.status`.
+Neither do trailing bytes that are all zero. These do not change
+`coverage.status`.
 
 | Kind                     | Meaning                                                                         |
 | ------------------------ | ------------------------------------------------------------------------------- |
@@ -61,7 +63,8 @@ They do not change `coverage.status`.
 | `unsupported_version`    | The major version is not 1, so bins are not walked.                             |
 | `bins_size_unaligned`    | The declared bins size is not a multiple of 4096.                               |
 | `bins_past_end`          | The declared bins run past the end of the file.                                 |
-| `trailing_bytes`         | Bytes follow the declared bins. They are not examined.                          |
+| `trailing_bytes`         | Bytes after the declared bins hold data, or could not all be read.              |
+| `trailing_zero_bytes`    | Every byte after the declared bins is zero.                                     |
 | `bad_bin_signature`      | A bin does not start with `hbin`. Later bins are not walked.                    |
 | `bad_bin_size`           | A bin size is not a whole number of pages that fits. Later bins are not walked. |
 | `bin_offset_mismatch`    | A bin records an offset other than its own. Later bins are not walked.          |
@@ -78,7 +81,8 @@ still listed.
 
 Coverage is `complete` when the whole declared range was walked with no
 framing problem. It is `unknown`, with a limitation naming the file offset, when
-a diagnostic other than `dirty`, `checksum_mismatch` or `root_cell_outside_bins`
+a diagnostic other than `dirty`, `checksum_mismatch`, `root_cell_outside_bins` or
+`trailing_zero_bytes`
 was raised.
 
 ## Not covered

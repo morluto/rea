@@ -199,15 +199,45 @@ describe("registry hive bin and cell framing", () => {
     expect(reads.every(({ offset }) => offset < 3 * 4096)).toBe(true);
   });
 
-  it("reports bytes after the declared bins without reading them", async () => {
-    const bytes = regfHiveFixture({ trailing: 4096 });
-    const { source, reads } = sourceOf(bytes);
-    const layout = await parseRegfHive(bytes.length, source);
+  it("reports data after the declared bins as a coverage gap", async () => {
+    const layout = await parse({ trailing: 4096 });
     expect(layout.metadata.diagnostics).toMatchObject([
       { kind: "trailing_bytes", offset: 8192 },
     ]);
     expect(layout.complete).toBe(false);
-    expect(reads.every(({ offset }) => offset < 8192)).toBe(true);
+  });
+
+  it("stays complete when every byte after the declared bins is zero", async () => {
+    const layout = await parse({ trailing: 200_000, trailingFill: 0 });
+    expect(layout.metadata.diagnostics).toMatchObject([
+      { kind: "trailing_zero_bytes", offset: 8192 },
+    ]);
+    expect(layout.complete).toBe(true);
+    expect(layout.limitations).toEqual([]);
+  });
+
+  it("finds data in a later part of the tail", async () => {
+    const bytes = regfHiveFixture({ trailing: 200_000, trailingFill: 0 });
+    bytes[bytes.length - 1] = 1;
+    const layout = await parseRegfHive(bytes.length, sourceOf(bytes).source);
+    expect(kinds(layout)).toEqual(["trailing_bytes"]);
+  });
+
+  it("does not call an unread tail zero when the read allowance runs out", async () => {
+    const layout = await parse({ trailing: 4096, trailingFill: 0 }, 8192);
+    expect(kinds(layout)).toEqual(["trailing_bytes"]);
+    expect(layout.complete).toBe(false);
+  });
+
+  it("reports no last written time for a zero FILETIME", async () => {
+    const bytes = regfHiveFixture();
+    bytes.writeBigUInt64LE(0n, 12);
+    bytes.writeUInt32LE(regfBaseChecksum(bytes), 508);
+    const layout = await parseRegfHive(bytes.length, sourceOf(bytes).source);
+    expect(layout.metadata).toMatchObject({
+      last_written_filetime: "0",
+      last_written: null,
+    });
   });
 
   it.each([

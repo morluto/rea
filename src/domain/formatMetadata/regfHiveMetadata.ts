@@ -10,6 +10,7 @@ export const REGF_DIAGNOSTIC_KINDS = [
   "root_cell_outside_bins",
   "bins_past_end",
   "trailing_bytes",
+  "trailing_zero_bytes",
   "bad_bin_signature",
   "bad_bin_size",
   "bin_offset_mismatch",

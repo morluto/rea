@@ -24,6 +24,7 @@ export interface RegfFixtureOptions {
   readonly rootCell?: number;
   readonly binsSize?: number;
   readonly trailing?: number;
+  readonly trailingFill?: number;
   readonly truncateTo?: number;
   readonly name?: string;
   readonly filetime?: bigint;
@@ -85,7 +86,7 @@ export const regfHiveFixture = (options: RegfFixtureOptions = {}): Buffer => {
   const file = Buffer.concat([
     base,
     ...bins,
-    Buffer.alloc(options.trailing ?? 0, 0xaa),
+    Buffer.alloc(options.trailing ?? 0, options.trailingFill ?? 0xaa),
   ]);
   return options.truncateTo === undefined
     ? file
