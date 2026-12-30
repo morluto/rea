@@ -94,6 +94,16 @@ user's Ghidra settings unchanged.
 | `npm run verify:ghidra:dol`                | Any supported Ghidra host; source-owned PowerPC GameCube DOL fixture built from a linker script (never executed)                                            | Clang with PowerPC target, LLD, GNU readelf, supported Ghidra and JDK |
 | `npm run verify:ghidra:ppc64`              | Linux/macOS Ghidra host; source-owned ELFv2 PPC64 executables in both byte orders through CLI and MCP (never executed)                                      | Clang with PowerPC target, LLD, GNU readelf, supported Ghidra and JDK |
 
+`npm run verify:call-path-goals -- ghidra` and
+`npm run verify:call-path-goals -- hopper` compile a small owned shared library
+and exercise `trace_call_path` through stdio MCP. They verify a three-call path,
+an unrelated export, an indirect-only caller, and single-goal compatibility,
+symbol selectors, and forward traversal. Ghidra verifies confirmed backward
+roots; Hopper verifies that unknown caller coverage leaves roots unconfirmed. Use each
+provider's normal installation settings;
+the fixture is analyzed without executing it. The verifier closes the provider
+and checks owned process/session cleanup before succeeding.
+
 The Xtensa lane writes its windowed and call0 base fixtures from annotated
 instruction bytes, so it needs no Xtensa compiler. It also opens copies with
 changed `.xtensa.info` declarations: copies that declare absolute literals or

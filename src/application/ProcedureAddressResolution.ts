@@ -32,6 +32,8 @@ export const resolveProcedureAddress = async (
   return parseProcedureAddress(result.value);
 };
 
+type SelectorLocation = readonly [string] | readonly [string, number];
+
 const remapRecovery = (
   recovery: SelectorRecovery | undefined,
   field: string,
@@ -78,6 +80,7 @@ const remapObservedSelector = (
 const copySharedOptions = (
   error: AnalysisInputError,
   field: string,
+  location: SelectorLocation,
 ): AnalysisErrorOptions => {
   const related =
     error.related === undefined
@@ -94,7 +97,7 @@ const copySharedOptions = (
         };
   const continuingCallerGuidance = remapContinuingGuidance(
     error.continuingCallerGuidance,
-    field,
+    location.join("."),
   );
   return {
     ...(error.cause === undefined ? {} : { cause: error.cause }),
@@ -125,13 +128,17 @@ const copySharedOptions = (
 const remapInputErrorOptions = (
   error: AnalysisInputError,
   field: string,
+  location: SelectorLocation,
 ): AnalysisInputErrorOptions => {
-  const sharedOptions = copySharedOptions(error, field);
-  const selectorRecovery = remapRecovery(error.selectorRecovery, field);
+  const sharedOptions = copySharedOptions(error, field, location);
+  const selectorRecovery = remapRecovery(
+    error.selectorRecovery,
+    location.join("."),
+  );
   if (error.ambiguousSelector !== undefined) {
     const remappedField =
       error.ambiguousSelector.field[0] === "procedure"
-        ? ([field, ...error.ambiguousSelector.field.slice(1)] as const)
+        ? [...location, ...error.ambiguousSelector.field.slice(1)]
         : error.ambiguousSelector.field;
     return {
       ...sharedOptions,
@@ -192,6 +199,7 @@ export const remapProcedureAddressError = (
   error: AnalysisError,
   operation: string,
   field: string,
+  index?: number,
 ): AnalysisError => {
   if (
     !(error instanceof AnalysisInputError) ||
@@ -199,11 +207,13 @@ export const remapProcedureAddressError = (
   ) {
     return error;
   }
+  const location: SelectorLocation =
+    index === undefined ? [field] : [field, index];
   const remappedIssues = error.issues.map((issue) =>
     issue.path[0] === "procedure"
       ? {
           ...issue,
-          path: [field, ...issue.path.slice(1)],
+          path: [...location, ...issue.path.slice(1)],
           ...(issue.observed === undefined
             ? {}
             : { observed: remapObservedSelector(issue.observed, field) }),
@@ -212,7 +222,7 @@ export const remapProcedureAddressError = (
   );
   return new AnalysisInputError(
     operation,
-    remapInputErrorOptions(error, field),
+    remapInputErrorOptions(error, field, location),
     remappedIssues,
   );
 };

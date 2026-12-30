@@ -191,6 +191,62 @@ describe("delegated procedure_address input error attribution", () => {
     });
   });
 
+  it("identifies the refused trace_call_path goals entry", async () => {
+    const tools = new EnhancedTools(
+      portReturning(
+        (procedure) =>
+          new AnalysisInputError(
+            "procedure_address",
+            {
+              related: { parameters: ["procedure"] },
+              ambiguousSelector: {
+                field: ["procedure"],
+                candidates: ["0x402000", "0x403000"],
+              },
+            },
+            [
+              {
+                path: ["procedure"],
+                reason: "invalid_value",
+                observed: { procedure: String(procedure) },
+              },
+            ],
+          ),
+      ),
+    );
+
+    const result = await tools.executeValidated({
+      name: "trace_call_path",
+      input: {
+        start: "0x401000",
+        goals: ["0x401000", "duplicate"],
+        direction: "backward",
+      },
+    });
+
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    const projected = projectAnalysisError(result.error);
+    expect(projected.details).toMatchObject({
+      operation: "trace_call_path",
+      issues: [
+        {
+          path: ["goals", 1],
+          reason: "invalid_value",
+          observed: { goals: "duplicate" },
+        },
+      ],
+      related_parameters: ["goals"],
+      refusal: {
+        kind: "ambiguous_selector",
+        operation: "trace_call_path",
+        field: ["goals", 1],
+        candidates: ["0x402000", "0x403000"],
+      },
+    });
+    expect(projected.remediation?.action).toContain("goals.1");
+  });
+
   it("keeps non-input errors and unrelated operations unchanged", async () => {
     const outputErrTools = new EnhancedTools(
       portReturning(
