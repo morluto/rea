@@ -317,8 +317,7 @@ const isFlatObject = (value: Record<string, unknown>): boolean =>
 const isObjectArray = (value: unknown): value is Record<string, unknown>[] =>
   Array.isArray(value) &&
   value.length > 0 &&
-  value.every((item) => isRecord(item)) &&
-  value.some((item) => Object.keys(item).length > 0);
+  value.every((item) => isRecord(item));
 
 const escapeInlineSyntax = (
   match: string,
@@ -428,12 +427,22 @@ const markdownCell = (value: unknown): string =>
       ? ""
       : String(value);
 
+function* markdownFields(
+  value: Record<string, unknown>,
+): Generator<[string, unknown]> {
+  for (const name of Object.keys(value)) {
+    const child = value[name];
+    if (child !== undefined) yield [name, child];
+  }
+}
+
 const formatKeyValueTable = (value: Record<string, unknown>): string =>
   renderTable(
     ["Key", "Value"],
-    Object.entries(value)
-      .filter(([, child]) => child !== undefined)
-      .map(([key, child]) => [key, markdownCell(child)]),
+    Array.from(markdownFields(value), ([key, child]) => [
+      key,
+      markdownCell(child),
+    ]),
   );
 
 const formatObjectTable = (
@@ -442,8 +451,7 @@ const formatObjectTable = (
   const keys = new Set<string>();
   let fields = 0;
   for (const item of items) {
-    for (const name of Object.keys(item)) {
-      if (item[name] === undefined) continue;
+    for (const [name] of markdownFields(item)) {
       fields++;
       keys.add(name);
     }
@@ -454,7 +462,7 @@ const formatObjectTable = (
       items.map((item) => [stringifyJson(item)]),
     );
   const headers = [...keys];
-  if (headers.length === 0) return markdownCell(items);
+  if (headers.length === 0) return escapeMarkdownText(markdownCell(items));
   return renderTable(
     headers,
     items.map((item) =>
@@ -488,7 +496,7 @@ const formatMarkdown = (value: unknown): string => {
         if (ancestors.has(object))
           throw new TypeError("Cannot render a circular Markdown section");
         ancestors.add(object);
-        frames.push({ object, entries: Object.entries(object).values() });
+        frames.push({ object, entries: markdownFields(object) });
         return;
       }
       text = formatKeyValueTable(object);
@@ -506,7 +514,6 @@ const formatMarkdown = (value: unknown): string => {
       continue;
     }
     const [key, child] = next.value;
-    if (child === undefined) continue;
     path.length = frames.length - 1;
     path.push(markdownHeadingKey(key));
     visit(child);

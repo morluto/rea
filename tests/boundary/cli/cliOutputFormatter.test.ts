@@ -105,6 +105,19 @@ it("omits absent Markdown fields without losing empty strings or later cells", (
   ).toBe(formatCliOutput([present, later], "md"));
 });
 
+it("renders records with only absent fields like empty records at every depth", () => {
+  for (const rows of [
+    [{ absent: undefined }],
+    [{}, { absent: undefined }, {}],
+  ]) {
+    const empty = rows.map(() => ({}));
+    expect(formatCliOutput(rows, "md")).toBe(formatCliOutput(empty, "md"));
+    expect(formatCliOutput({ rows }, "md")).toBe(
+      formatCliOutput({ rows: empty }, "md"),
+    );
+  }
+});
+
 it("counts only populated fields when selecting the sparse Markdown layout", () => {
   const records = Array.from({ length: 5 }, (_, i) => ({
     [`value_${i}`]: i,
