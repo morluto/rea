@@ -3886,6 +3886,7 @@
 * **ci:** stop comment scans after the last possible opener ([#24168](https://github.com/morluto/rea/issues/24168)) ([2632d0b](https://github.com/morluto/rea/commit/2632d0b86b8e701f33a959bbd158ae02dab0eea2))
 * **ci:** stop extracting the verified Node archive after the gate binary ([#23902](https://github.com/morluto/rea/issues/23902)) ([13147cb](https://github.com/morluto/rea/commit/13147cbd8086c6971b0ed0fa56b2c5d5657db1b5))
 * **ci:** stop reading diagnostic files once source identity differs ([#20834](https://github.com/morluto/rea/issues/20834)) ([5966789](https://github.com/morluto/rea/commit/59667892f91c0e4808a173b773a4c4b0cc413d25))
+* **ci:** stop test reference searches at the last .mjs suffix ([#26613](https://github.com/morluto/rea/issues/26613)) ([35977ec](https://github.com/morluto/rea/commit/35977ec981eb09d4434ecd80a53bf650f6aee3bf))
 * **ci:** stop transferring stale Knip analysis caches ([#24807](https://github.com/morluto/rea/issues/24807)) ([b105530](https://github.com/morluto/rea/commit/b1055309c1f3c56bf374737d8d063f7f98bb2879))
 * **ci:** store redundant if branch locations once per coverage row ([#23772](https://github.com/morluto/rea/issues/23772)) ([e5afb15](https://github.com/morluto/rea/commit/e5afb153b11fa7b6f5b35478cbd21e2c41981a6a))
 * **ci:** stream archive headers during packed bridge verification ([#23529](https://github.com/morluto/rea/issues/23529)) ([c2f40f8](https://github.com/morluto/rea/commit/c2f40f8e8629e26967be7b3a13044cd4db9db7e3))
