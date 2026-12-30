@@ -4,6 +4,7 @@ import { createServer } from "node:http";
 import { createServer as createNetServer, type Socket } from "node:net";
 
 import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest";
+import { WebSocket } from "ws";
 
 import {
   CdpConnection,
@@ -111,6 +112,61 @@ describe("CDP connection admission cancellation", () => {
     expect(failure.cause).toBe(reason);
   });
 });
+
+it.each(["timeout", "error", "undefined"] as const)(
+  "retains forced close errors and retries after a graceful close failure (%s)",
+  async (mode) => {
+    const browser = await startFakeCdpBrowser();
+    browsers.push(browser);
+    const connection = await CdpConnection.connect(
+      browser.browserWebSocketUrl,
+      "inspect_web_page",
+    );
+    const first = mode === "error" ? new Error("close failed") : undefined;
+    const second = new Error("terminate failed");
+    const close = vi
+      .spyOn(WebSocket.prototype, "close")
+      .mockImplementationOnce(() => {
+        if (mode !== "timeout") throw first;
+      });
+    const terminate = vi
+      .spyOn(WebSocket.prototype, "terminate")
+      .mockImplementationOnce(() => {
+        throw second;
+      });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const finished = vi.fn();
+      const pending = settledCause(connection.close()).finally(finished);
+      if (mode === "timeout") {
+        await vi.advanceTimersByTimeAsync(999);
+        expect(terminate).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(1);
+      }
+      expect(terminate).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(999);
+      expect(finished).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      const failure = await pending;
+      if (mode === "timeout") expect(failure).toBe(second);
+      else {
+        expect(failure).toBeInstanceOf(AggregateError);
+        expect(failure).toMatchObject({
+          errors: [first, second],
+          cause: first,
+        });
+      }
+      expect(close).toHaveBeenCalledTimes(1);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      close.mockRestore();
+      terminate.mockRestore();
+      vi.useRealTimers();
+    }
+    await connection.close();
+    await waitFor(() => expect(browser.activeConnectionCount()).toBe(0));
+  },
+);
 
 it("shares the transport close with callers reentering from disconnect listeners", async () => {
   const browser = await startFakeCdpBrowser();

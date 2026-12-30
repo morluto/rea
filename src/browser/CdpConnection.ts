@@ -269,61 +269,45 @@ class CdpTransportCore {
     this.#disconnect("disconnected");
     if (socketIsClosed(this.socket)) return;
     await new Promise<void>((resolve, reject) => {
-      let settled = false;
-      let fallbackStarted = false;
-      let fallbackTimer: ReturnType<typeof setTimeout> | undefined;
-      const finish = (cause?: unknown): void => {
-        if (settled) return;
-        settled = true;
+      const onClose = (): void => {
         clearTimeout(timer);
-        if (fallbackTimer !== undefined) clearTimeout(fallbackTimer);
         this.socket.off("close", onClose);
-        if (cause === undefined) resolve();
-        else reject(cause);
+        resolve();
       };
-      const onClose = (): void => finish();
-      const forceClose = (gracefulFailure?: unknown): void => {
-        if (settled || fallbackStarted) return;
-        fallbackStarted = true;
+      const forceClose = (graceful?: { readonly cause: unknown }): void => {
         clearTimeout(timer);
-        if (socketIsClosed(this.socket)) {
-          finish();
-          return;
-        }
+        if (socketIsClosed(this.socket)) return onClose();
+        let failure = graceful?.cause;
         try {
           this.socket.terminate();
         } catch (cause: unknown) {
-          gracefulFailure =
-            gracefulFailure === undefined
+          failure =
+            graceful === undefined
               ? cause
               : new AggregateError(
-                  [gracefulFailure, cause],
+                  [graceful.cause, cause],
                   "Graceful and forced CDP WebSocket close both failed.",
-                  { cause: gracefulFailure },
+                  { cause: graceful.cause },
                 );
         }
-        if (socketIsClosed(this.socket)) finish();
-        else {
-          fallbackTimer = setTimeout(() => {
-            if (socketIsClosed(this.socket)) {
-              finish();
-              return;
-            }
-            finish(
-              gracefulFailure ??
-                new BrowserObservationError(operation, "cleanup_failed", {
-                  detail: "REA could not confirm release of its CDP WebSocket.",
-                }),
-            );
-          }, 1_000);
-        }
+        if (socketIsClosed(this.socket)) return onClose();
+        timer = setTimeout(() => {
+          if (socketIsClosed(this.socket)) return onClose();
+          this.socket.off("close", onClose);
+          reject(
+            failure ??
+              new BrowserObservationError(operation, "cleanup_failed", {
+                detail: "REA could not confirm release of its CDP WebSocket.",
+              }),
+          );
+        }, 1_000);
       };
-      const timer = setTimeout(() => forceClose(), 1_000);
+      let timer = setTimeout(() => forceClose(), 1_000);
       this.socket.once("close", onClose);
       try {
         this.socket.close();
-      } catch (closeCause: unknown) {
-        forceClose(closeCause);
+      } catch (cause: unknown) {
+        forceClose({ cause });
       }
     });
   }
