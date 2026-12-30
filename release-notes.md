@@ -6542,6 +6542,7 @@
 * **doctor:** make client probe fixtures portable on Windows ([#21700](https://github.com/morluto/rea/issues/21700)) ([512df02](https://github.com/morluto/rea/commit/512df0288fecd3a415c3990ae9199d38ad6ae2f1))
 * **doctor:** share the DeepSeek registration fixture header ([#18475](https://github.com/morluto/rea/issues/18475)) ([d4ec6ab](https://github.com/morluto/rea/commit/d4ec6ab527297f9ee13446c16caa812cdff0a30a))
 * **doctor:** stop waiting out the Java probe limit ([#26754](https://github.com/morluto/rea/issues/26754)) ([0f98a4a](https://github.com/morluto/rea/commit/0f98a4a77b58c670095692d0b75c4e4a682dd4e4))
+* **doctor:** use a fixed catalog identity in isolated suites ([#26811](https://github.com/morluto/rea/issues/26811)) ([2709e09](https://github.com/morluto/rea/commit/2709e0968442691386c37ee66cc9115e6c7d9ccc))
 * **domain:** add unit tests for artifactNameSelection ([#18839](https://github.com/morluto/rea/issues/18839)) ([f97cbc2](https://github.com/morluto/rea/commit/f97cbc289fd53a784f9b759f1b7888596a5c769b))
 * **domain:** check which rule each refusal is about ([#26322](https://github.com/morluto/rea/issues/26322)) ([b3e525f](https://github.com/morluto/rea/commit/b3e525fc9d37ce492cc02cbb422cde1be881b48a))
 * **domain:** check why each value is not JSON ([#26328](https://github.com/morluto/rea/issues/26328)) ([d2ab764](https://github.com/morluto/rea/commit/d2ab7647d8ae24b85f6d09ad9dbeb517dba72165))
