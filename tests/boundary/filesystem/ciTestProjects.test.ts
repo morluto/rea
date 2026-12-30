@@ -240,7 +240,7 @@ describe("Vitest project configuration", () => {
         );
         expect((await results)[index]).toEqual({
           fsModuleCachePath: join(repository, ".cache", "vitest"),
-          execArgv: ["--max-old-space-size=512"],
+          execArgv: ["--max-old-space-size=1024"],
           deadlines: {
             default: [timeout * scale, timeout * scale],
             source: [timeout * scale, timeout * scale],
