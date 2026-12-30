@@ -1,4 +1,3 @@
-import { setImmediate as nextTurn } from "node:timers/promises";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -7,7 +6,7 @@ import { expect, it, onTestFinished } from "vitest";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { phaseGate } from "../../support/lifecycleHarness.js";
 import { readAndroidMapping } from "../../../src/android/AndroidMappingFile.js";
-import { AnalysisCancelledError } from "../../../src/domain/analysisErrorCore.js";
+import { expectCancellationDuringRetry } from "../../fixtures/descriptorCloseFailure.js";
 import {
   ArtifactResourceScope,
   type ArtifactResourceOwner,
@@ -20,7 +19,7 @@ it("honors cancellation while retrying a retained mapping close", async () => {
   const path = join(root, "mapping.txt");
   await writeFile(path, "example.Old -> a:\n");
   const resources = new ArtifactResourceScope();
-  onTestFinished(() => resources.close().catch(() => undefined));
+  onTestFinished(() => resources.close());
   const gate = phaseGate();
   let releases = 0;
   const owner: ArtifactResourceOwner = {
@@ -39,30 +38,14 @@ it("honors cancellation while retrying a retained mapping close", async () => {
   const failed = await resources.release(owner);
   expect(failed.kind).toBe("failed");
 
-  const waiting = new AbortController();
-  const reading = readAndroidMapping(
-    path,
-    OPERATION,
-    resources,
-    waiting.signal,
+  await expectCancellationDuringRetry(
+    gate,
+    (signal) => readAndroidMapping(path, OPERATION, resources, signal),
+    () => {
+      expect(releases).toBe(2);
+      expect(resources.hasPending).toBe(true);
+    },
   );
-  try {
-    await gate.reached(reading, "retained mapping close retry");
-    const reason = new Error("cancelled while mapping cleanup retries");
-    waiting.abort(reason);
-    const outcome = await Promise.race([
-      reading,
-      nextTurn("waiting for retained mapping cleanup" as const),
-    ]);
-    if (typeof outcome === "string") throw new Error(outcome);
-    if (outcome.ok) throw new Error("Expected cancellation during cleanup");
-    expect(outcome.error).toBeInstanceOf(AnalysisCancelledError);
-    expect(outcome.error.cause).toBe(reason);
-    expect(releases).toBe(2);
-  } finally {
-    waiting.abort();
-    gate.release();
-  }
   const retried = await readAndroidMapping(
     path,
     OPERATION,

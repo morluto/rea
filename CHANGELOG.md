@@ -2,8 +2,6 @@
 
 ## Unreleased
 
-- Let a cancelled Android class mapping read return while a previous mapping file close is still being retried. Cleanup continues, and a later request reads the released file.
-
 - Let a cancelled binary hardening inspection return while a previous file close finishes. [#26825](https://github.com/morluto/rea/pull/26825) Thanks @XiaoBinGan.
 
 - Stop suggesting flags such as `--json` where `--format` needs a format name. [#26798](https://github.com/morluto/rea/pull/26798) Thanks @XiaoBinGan.
@@ -50,6 +48,8 @@
 - Keep the checks you asked for when repeating `rea doctor --skill=false`, with or without a target path. [#26803](https://github.com/morluto/rea/pull/26803) Thanks @XiaoBinGan.
 
 - Have `rea doctor` explain when this computer cannot run REA and show how to repeat the requested checks on another computer. [#26704](https://github.com/morluto/rea/pull/26704)
+
+- Let a cancelled Android inspection return while REA retries an earlier mapping file close. [#26846](https://github.com/morluto/rea/pull/26846) Thanks @XiaoBinGan.
 
 - Preserve cancellation and completed systemd journal header pages when the reader fails to close. Keep cleanup available for retry. [#1065](https://github.com/morluto/rea/issues/1065).
 
