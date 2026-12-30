@@ -6225,6 +6225,7 @@
 * **browser:** share WebMCP frame discovery setup ([#24922](https://github.com/morluto/rea/issues/24922)) ([94ce3ac](https://github.com/morluto/rea/commit/94ce3acd23b15188a36e995912ba3572b95d6564))
 * **browser:** simplify action gates and exercise trace admission directly ([#24822](https://github.com/morluto/rea/issues/24822)) ([6dace7b](https://github.com/morluto/rea/commit/6dace7b4467d64d49085475720db97debd8b156b))
 * **browser:** synchronize source map admission with the first fetch ([#19354](https://github.com/morluto/rea/issues/19354)) ([e5776f4](https://github.com/morluto/rea/commit/e5776f4173bf92c803301feac679ccc2ce1a8b9e))
+* **browser:** verify one transport close per cleanup retry ([#26695](https://github.com/morluto/rea/issues/26695)) ([b40ea1d](https://github.com/morluto/rea/commit/b40ea1d86dbab3d8b2f4c684fdab9498d8df8cc4))
 * **browser:** verify pixels beyond the reported screenshot viewport ([#26638](https://github.com/morluto/rea/issues/26638)) ([b1805b2](https://github.com/morluto/rea/commit/b1805b25793c55bb4ccb93bd9fff2c3bb08daeec))
 * **browser:** verify the selected worker command deadline ([#26664](https://github.com/morluto/rea/issues/26664)) ([0f85dd0](https://github.com/morluto/rea/commit/0f85dd0e6430017da0daa722bcf4ca58b2474642))
 * **bundle:** compare relative and absolute path evidence across adapters ([#20733](https://github.com/morluto/rea/issues/20733)) ([e51aa7b](https://github.com/morluto/rea/commit/e51aa7b6e6d6a6b2b1a8a174a5d3134067ddc5e6))
