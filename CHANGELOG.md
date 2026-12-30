@@ -248,6 +248,8 @@
 - Flag conflicting KTX and KTX2 face declarations while keeping readable mip levels, including the single stored level of a paletted KTX texture. [#25567](https://github.com/morluto/rea/pull/25567). Thanks @2SinceJuly.
 
 - Read a HAR file that Chrome or Edge DevTools saved before a page finished loading. REA refused the whole file because its page load time was `null`. [#25306](https://github.com/morluto/rea/pull/25306). Thanks @Plastic-time.
+- Flag conflicting wheel versions in the filename, distribution directory, and package metadata. Equivalent Python version spellings still agree. [#26197](https://github.com/morluto/rea/pull/26197). Thanks @ShuaixinHuang.
+
 - Report the exact input size when a Rust binary exceeds its inspection limit so CLI and MCP callers can retry at that size.
 
 - Report the available and declared file bytes for truncated ELF export tables when the size can be represented exactly.
