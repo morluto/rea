@@ -15,11 +15,11 @@ import {
   truncatedArtifact,
   type ArtifactEntry,
 } from "../resources/index.js";
+import { createExactArtifactRead } from "./ArtifactFileRange.js";
 import {
   PositionalArtifactReader,
   type PositionalArtifactEntries,
 } from "./PositionalArtifactReader.js";
-import { readFileHandleRange } from "../filesystem/readFileHandleRange.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 
 export class NtfsMftArtifactReader extends PositionalArtifactReader<ArtifactFormatMetadata> {
@@ -64,8 +64,8 @@ export class NtfsMftArtifactReader extends PositionalArtifactReader<ArtifactForm
         const written = decoder.value.write(chunk);
         if (!written.ok) throw await this.#stableFailure(written.error, signal);
       }
-    const image = await decoder.value.finish((offset, length) =>
-      readFileHandleRange(handle, offset, length, () =>
+    const image = await decoder.value.finish(
+      createExactArtifactRead(this.format, handle, initial.size, () =>
         this.assertOpen(signal),
       ),
     );
