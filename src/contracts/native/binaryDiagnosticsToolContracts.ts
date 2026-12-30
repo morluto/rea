@@ -49,6 +49,11 @@ import {
   identifyNativeToolchainInputSchema,
   nativeToolchainSchema,
 } from "../../domain/native/nativeToolchain.js";
+import {
+  delphiBinarySchema,
+  inspectDelphiBinaryInputSchema,
+} from "../../domain/native/delphiBinary.js";
+import { delphiBinarySummaryViewResultSchema } from "../../domain/analysisView/summarySchemas/delphiBinarySummarySchema.js";
 import { inspectByteEntropyInputSchema } from "../../domain/native/byteEntropy.js";
 import { byteEntropyOutputSchema } from "./byteEntropyOutputSchema.js";
 import { inspectFileStringsInputSchema } from "../../domain/native/fileStrings.js";
@@ -337,6 +342,28 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
       {
         title: "Identify the toolchain of a stripped executable",
         input: { path: "/artifacts/program" },
+      },
+    ],
+  },
+  {
+    name: "inspect_delphi_binary",
+    availability: "standalone",
+    cli: true,
+    ...toolContractMetadata("inspect_delphi_binary", evidenceEffects),
+    kind: "native-provider",
+    description:
+      "Identify a Delphi or C++Builder EXE or DLL offline. Reads PACKAGEINFO (producer, packages, units), VMT classes (RVA, parent, published methods and fields) and TPF0 forms (components, properties, event handler RVAs). Forms alone stay unknown: Lazarus writes them too. Page inspect_analysis_view kind evidence-json.",
+    inputSchema: inspectDelphiBinaryInputSchema.extend({
+      detail: analysisDetailSchema,
+    }),
+    outputSchema: analysisDetailOutputSchemaOf(
+      delphiBinarySchema,
+      delphiBinarySummaryViewResultSchema,
+    ),
+    examples: [
+      {
+        title: "Read the classes and forms of a Delphi executable",
+        input: { path: "/artifacts/app.exe" },
       },
     ],
   },

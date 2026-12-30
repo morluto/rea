@@ -100,6 +100,7 @@ import {
   projectPeResourcesViewSteps,
 } from "./peResourcesView.js";
 import { projectElfDependenciesView } from "./elfDependenciesView.js";
+import { projectDelphiBinaryView } from "./delphiBinaryView.js";
 import { projectByteEntropyView } from "./byteEntropyView.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 import { projectJavaScriptRoutesView } from "./javascriptRoutesView.js";
@@ -504,6 +505,7 @@ const retainedViewProjectors: {
   inspect_pe_imports: projectPeImportsView,
   inspect_pe_resources: projectPeResourcesView,
   inspect_elf_dependencies: projectElfDependenciesView,
+  inspect_delphi_binary: projectDelphiBinaryView,
   inspect_native_load_image: projectNativeLoadImageView,
   inspect_python_pyc: projectPythonPycView,
   inspect_deb_package: projectDebPackageView,

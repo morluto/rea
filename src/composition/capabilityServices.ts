@@ -123,6 +123,7 @@ import { createElfNotesService } from "./binaryDiagnostics/elfNotes.js";
 import { createDelphiMapService } from "./binaryDiagnostics/delphiMap.js";
 import { createDwarfUnitsService } from "./binaryDiagnostics/dwarfUnits.js";
 import { createNativeToolchainService } from "./binaryDiagnostics/nativeToolchain.js";
+import { createDelphiBinaryService } from "./binaryDiagnostics/delphiBinary.js";
 import { createElfDebugLinkService } from "./binaryDiagnostics/elfDebugLink.js";
 import { createNativeInitializersService } from "./binaryDiagnostics/nativeInitializers.js";
 import { createElfUnwindRangesService } from "./binaryDiagnostics/elfUnwindRanges.js";
@@ -458,6 +459,7 @@ const modules = {
   dwarfUnits: service(() => createDwarfUnitsService()),
   delphiMap: service(() => createDelphiMapService()),
   nativeToolchain: service(() => createNativeToolchainService()),
+  delphiBinary: service(() => createDelphiBinaryService()),
   elfDebugLink: service(() => createElfDebugLinkService()),
   nativeInitializers: service(() => createNativeInitializersService()),
   elfUnwindRanges: service(() => createElfUnwindRangesService()),

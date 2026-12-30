@@ -44,6 +44,7 @@ import {
   DELPHI_MAP_PROVIDER,
   DWARF_UNITS_PROVIDER,
   NATIVE_TOOLCHAIN_PROVIDER,
+  DELPHI_BINARY_PROVIDER,
   ELF_DEBUG_LINK_PROVIDER,
   ELF_DEPENDENCIES_PROVIDER,
   ELF_NOTES_PROVIDER,
@@ -288,6 +289,10 @@ export const CAPABILITY_DECLARATIONS = {
   nativeToolchain: singleOperation(
     NATIVE_TOOLCHAIN_PROVIDER,
     "identify_native_toolchain",
+  ),
+  delphiBinary: singleOperation(
+    DELPHI_BINARY_PROVIDER,
+    "inspect_delphi_binary",
   ),
   electronActiveObservation: singleOperation(
     PLAYWRIGHT_ELECTRON_ACTIVE_PROVIDER_IDENTITY,

@@ -296,6 +296,8 @@ explicit path or endpoint and do not need it.
     [hardening guide](https://github.com/morluto/rea/blob/main/docs/binary-hardening.md).
   - ELF declarations. `inspect_elf_notes`, `inspect_elf_debug_link`, `inspect_elf_dependencies`, `inspect_elf_unwind_ranges`.
     [notes](https://github.com/morluto/rea/blob/main/docs/elf-notes.md), [debug files](https://github.com/morluto/rea/blob/main/docs/guides/native/elf-debug-link.md), [dependencies](https://github.com/morluto/rea/blob/main/docs/elf-dependencies.md), [unwind ranges](https://github.com/morluto/rea/blob/main/docs/guides/native/elf-unwind-ranges.md).
+  - Delphi or C++Builder binaries. `inspect_delphi_binary`.
+    [Delphi guide](https://github.com/morluto/rea/blob/main/docs/guides/native/delphi-binaries.md).
   - DWARF compile units. `inspect_dwarf_units`.
     [DWARF guide](https://github.com/morluto/rea/blob/main/docs/guides/native/dwarf-units.md).
   - Native initializers. `inspect_native_initializers`.

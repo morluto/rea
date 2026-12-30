@@ -138,6 +138,7 @@ import { Il2cppMetadataProvider } from "../../src/il2cpp/Il2cppMetadataProvider.
 import { ElfNotesProvider } from "../../src/native/elf/ElfNotesProvider.js";
 import { DwarfUnitsProvider } from "../../src/native/dwarf/DwarfUnitsProvider.js";
 import { NativeToolchainProvider } from "../../src/native/toolchain/NativeToolchainProvider.js";
+import { DelphiBinaryProvider } from "../../src/native/delphi/DelphiBinaryProvider.js";
 import { NativeInitializersProvider } from "../../src/native/initializers/NativeInitializersProvider.js";
 import { ElfUnwindRangesProvider } from "../../src/native/elf/ElfUnwindRangesProvider.js";
 import { AppleIpsProvider } from "../../src/native/apple/AppleIpsProvider.js";
@@ -153,6 +154,7 @@ import { BeamProvider } from "../../src/erlang/BeamProvider.js";
 import { inspectElfNotesInputSchema } from "../../src/domain/native/elfNotes.js";
 import { inspectDwarfUnitsInputSchema } from "../../src/domain/native/dwarfUnits.js";
 import { identifyNativeToolchainInputSchema } from "../../src/domain/native/nativeToolchain.js";
+import { inspectDelphiBinaryInputSchema } from "../../src/domain/native/delphiBinary.js";
 import { inspectNativeInitializersInputSchema } from "../../src/domain/native/nativeInitializers.js";
 import { inspectElfUnwindRangesInputSchema } from "../../src/domain/native/elfUnwindRanges.js";
 import { inspectProvisioningProfileInputSchema } from "../../src/domain/apple/provisioningProfile.js";
@@ -1447,6 +1449,7 @@ const stableArtifactProviders = [
     fileProvider(ElfNotesProvider, inspectElfNotesInputSchema),
     fileProvider(DwarfUnitsProvider, inspectDwarfUnitsInputSchema),
     fileProvider(NativeToolchainProvider, identifyNativeToolchainInputSchema),
+    fileProvider(DelphiBinaryProvider, inspectDelphiBinaryInputSchema),
     fileProvider(ElfUnwindRangesProvider, inspectElfUnwindRangesInputSchema),
     fileProvider(KernelModuleProvider, inspectKernelModuleInputSchema),
     fileProvider(ElfDebugLinkProvider, inspectElfDebugLinkInputSchema),

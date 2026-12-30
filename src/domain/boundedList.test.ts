@@ -4,6 +4,7 @@ import {
   BoundedListCollector,
   boundedList,
   byteBoundedList,
+  byteBoundedMappedList,
   describeBoundedList,
 } from "./boundedList.js";
 
@@ -54,6 +55,38 @@ it("keeps the leading items whose compact JSON array fits the bytes", () => {
     items: [],
     omitted: 2,
   });
+});
+
+it("projects only the retained prefix and the first non-fitting candidate", () => {
+  for (const maximum of [0, 6, 11, 16, 21]) {
+    const visited: number[] = [];
+    const expected = byteBoundedList(["xx", "xx", "xx", "xx"], maximum);
+    const result = byteBoundedMappedList([0, 1, 2, 3], maximum, (item) => {
+      visited.push(item);
+      if (visited.length > expected.items.length + 1)
+        throw new Error("Projected beyond the first rejected candidate");
+      return "xx";
+    });
+    expect(result).toEqual(expected);
+    expect(visited).toEqual(
+      [0, 1, 2, 3].slice(0, Math.min(4, expected.items.length + 1)),
+    );
+  }
+  expect(
+    byteBoundedMappedList([], 100, () => {
+      throw new Error("No candidate exists");
+    }),
+  ).toEqual({ items: [], omitted: 0 });
+});
+
+it("keeps mapped source order and counts oversized candidates as omitted", () => {
+  const visited: string[] = [];
+  const result = byteBoundedMappedList(["large", "small"], 10, (item) => {
+    visited.push(item);
+    return item === "large" ? "x".repeat(20) : "y";
+  });
+  expect(result).toEqual({ items: [], omitted: 2 });
+  expect(visited).toEqual(["large"]);
 });
 
 it("retains nothing when the maximum is not a usable count", () => {
