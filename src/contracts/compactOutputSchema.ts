@@ -5,6 +5,7 @@ import {
   jsonValueSchema,
   pruneSchemaBeyondDepth,
   reduceToShallowProperties,
+  resolveScopedSchema,
   schemaDepth,
   serializedBytes,
 } from "./compactJsonSchema.js";
@@ -43,19 +44,16 @@ const shallowCompositionMember = (
   member: Record<string, unknown>,
   references: JsonSchemaReferences,
 ): Record<string, unknown> | undefined => {
-  let resolved = member;
-  if (typeof member.$ref === "string") {
-    const target = references.resolve(references.rootScope, member.$ref);
-    if (target.kind !== "target" || !isSchemaObject(target.value))
-      return undefined;
-    resolved = target.value;
-  }
+  const target = resolveScopedSchema(member, references, references.rootScope);
+  if (target === undefined || !isSchemaObject(target.value)) return undefined;
+  const { value: resolved, scope } = target;
   if (resolved.type !== "object" && !isSchemaObject(resolved.properties))
     return jsonValueSchema();
   const reduced = reduceToShallowProperties(
     resolved,
     OUTPUT_REDUCED_ANNOTATION,
     references,
+    { scope },
   );
   const own =
     typeof resolved.description === "string" ? resolved.description : undefined;
@@ -139,6 +137,14 @@ export const compactAdvertisedOutputSchema = (
       : jsonValueSchema();
   if (serializedBytes(reduced) <= budgetBytes)
     return { schema: reduced, presentation: "reduced" };
+  if (
+    "description" in reduced &&
+    reduced.description !== OUTPUT_REDUCED_ANNOTATION
+  ) {
+    const fields = { ...reduced, description: OUTPUT_REDUCED_ANNOTATION };
+    if (serializedBytes(fields) <= budgetBytes)
+      return { schema: fields, presentation: "reduced" };
+  }
   const minimal = reduceToShallowProperties(
     { type: "object" },
     OUTPUT_REDUCED_ANNOTATION,

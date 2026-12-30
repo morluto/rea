@@ -1,9 +1,11 @@
 import {
   JsonSchemaReferences,
+  rootDocumentPath,
   type JsonSchemaScope,
 } from "./jsonSchemaReferences.js";
 import { isDeepStrictEqual } from "node:util";
 
+import { summarizeUnionProperty, schemaChoices } from "./compactJsonSchema.js";
 import type { SchemaAnnotations } from "../domain/schemaAnnotations.js";
 import { isRecord as isObject } from "../kernel/isRecord.js";
 import { setJsonProperty } from "../kernel/setJsonProperty.js";
@@ -12,6 +14,7 @@ import {
   schemaChildren,
   schemaMaps,
   schemaPointerSteps,
+  schemaSubschemas,
 } from "./jsonSchemaKeywords.js";
 
 export type PropertyDescriber = (
@@ -39,6 +42,7 @@ const referencedDescription = (
     const target = references.resolve(scope, value.$ref);
     if (target.kind !== "target") return undefined;
     value = target.value;
+    scope = target.scope;
   }
   return undefined;
 };
@@ -87,52 +91,85 @@ const describeSchema = (
   return visit(root, references.rootScope);
 };
 
+const ownsScope = (schema: Readonly<Record<string, unknown>>): boolean =>
+  [
+    "$id",
+    "$schema",
+    "$anchor",
+    "$dynamicAnchor",
+    "$recursiveAnchor",
+    "$dynamicRef",
+    "$recursiveRef",
+  ].some((key) => Object.hasOwn(schema, key));
+
+const containsScope = (value: unknown): boolean =>
+  isObject(value) &&
+  (ownsScope(value) ||
+    schemaSubschemas(value, { includeDefinitions: true }).some(containsScope));
+
+type ObjectBranch = Readonly<Record<string, unknown>> & {
+  readonly type: "object";
+  readonly properties: Readonly<Record<string, unknown>>;
+};
+const isObjectBranch = (value: unknown): value is ObjectBranch =>
+  isObject(value) && value.type === "object" && isObject(value.properties);
+type BranchPurpose = "flatten" | "summarize";
+
 const objectBranch = (
   references: JsonSchemaReferences,
   branch: unknown,
-): Readonly<Record<string, unknown>> | undefined => {
+  purpose: BranchPurpose,
+): ObjectBranch | undefined => {
   let resolved = branch;
+  let targetScope = references.rootScope;
   if (isObject(branch) && typeof branch.$ref === "string") {
     if (Object.keys(branch).length !== 1) return undefined;
     const target = references.resolve(references.rootScope, branch.$ref);
     if (target.kind !== "target") return undefined;
     resolved = target.value;
+    targetScope = target.scope;
   }
-  return isObject(resolved) &&
-    references.enter(resolved, references.rootScope) === references.rootScope &&
-    ![
-      "$id",
-      "$schema",
-      "$anchor",
-      "$dynamicAnchor",
-      "$recursiveAnchor",
-      "$dynamicRef",
-      "$recursiveRef",
-    ].some((key) => Object.hasOwn(resolved, key)) &&
-    resolved.type === "object" &&
-    isObject(resolved.properties)
-    ? resolved
-    : undefined;
+  if (!isObjectBranch(resolved)) return undefined;
+  const scope = references.enter(resolved, targetScope);
+  if (scope === undefined) return undefined;
+  if (purpose === "flatten") {
+    if (scope !== references.rootScope || ownsScope(resolved)) return undefined;
+    if (
+      resolved !== branch &&
+      Object.values(resolved.properties).some(containsScope)
+    )
+      return undefined;
+    return resolved;
+  }
+  return {
+    ...resolved,
+    properties: Object.fromEntries(
+      Object.entries(resolved.properties).map(([name, value]) => [
+        name,
+        summarizeUnionProperty(value, references, scope),
+      ]),
+    ),
+  };
 };
 
 const rootObjectAlternatives = (
   root: Readonly<Record<string, unknown>>,
   references: JsonSchemaReferences,
-): readonly Readonly<Record<string, unknown>>[] | undefined => {
-  const alternatives = Array.isArray(root.anyOf) ? root.anyOf : root.oneOf;
+  keyword: "anyOf" | "oneOf",
+  purpose: BranchPurpose,
+) => {
+  const alternatives = root[keyword];
   if (!Array.isArray(alternatives) || alternatives.length === 0)
     return undefined;
   const branches = alternatives.map((branch) =>
-    objectBranch(references, branch),
+    objectBranch(references, branch, purpose),
   );
   return branches.every((branch) => branch !== undefined)
     ? branches
     : undefined;
 };
 
-const isClosedObjectBranch = (
-  branch: Readonly<Record<string, unknown>>,
-): boolean =>
+const isClosedObjectBranch = (branch: ObjectBranch): boolean =>
   branch.additionalProperties === false &&
   (!isObject(branch.patternProperties) ||
     Object.keys(branch.patternProperties).length === 0);
@@ -145,7 +182,7 @@ const requiredProperties = (
     : [];
 
 const sharedRequiredProperties = (
-  branches: readonly Readonly<Record<string, unknown>>[],
+  branches: readonly ObjectBranch[],
 ): readonly string[] => {
   const [first = [], ...others] = branches.map(requiredProperties);
   if (first.length === 0 || others.length === 0) return first;
@@ -154,12 +191,12 @@ const sharedRequiredProperties = (
 };
 
 const inputGroup = (
-  branch: Readonly<Record<string, unknown>>,
+  branch: ObjectBranch,
   selectorValues: ReadonlyMap<string, string> = new Map(),
 ): string => {
   const required = requiredProperties(branch);
   const requiredSet = new Set(required);
-  const optional = Object.keys(branch.properties ?? {})
+  const optional = Object.keys(branch.properties)
     .filter((name) => !requiredSet.has(name))
     .map((name) => `[${name}]`);
   return [
@@ -172,29 +209,28 @@ const inputGroup = (
 };
 
 const literalValues = (
-  branch: Readonly<Record<string, unknown>>,
+  branch: ObjectBranch,
   name: string,
 ): readonly unknown[] | undefined => {
-  const schema = isObject(branch.properties)
-    ? branch.properties[name]
-    : undefined;
-  if (!isObject(schema)) return undefined;
-  if (Object.hasOwn(schema, "const")) return [schema.const];
-  return Array.isArray(schema.enum) ? schema.enum : undefined;
+  return schemaChoices(branch.properties[name]);
 };
-
 const inputGroups = (
-  branches: readonly Readonly<Record<string, unknown>>[],
+  branches: readonly ObjectBranch[],
   required: readonly string[],
 ): readonly string[] => {
-  const shapes = branches.map((branch) => inputGroup(branch));
-  const distinct = [...new Set(shapes)];
-  if (distinct.length < 2) return distinct;
+  const groups = new Map<string, [ObjectBranch, ...ObjectBranch[]]>();
+  for (const branch of branches) {
+    const shape = inputGroup(branch);
+    const members = groups.get(shape);
+    if (members === undefined) groups.set(shape, [branch]);
+    else members.push(branch);
+  }
+  if (groups.size < 2) return [...groups.keys()];
   const selectors = required.filter((name) =>
     branches.every((branch) => literalValues(branch, name) !== undefined),
   );
-  return distinct.map((shape) => {
-    const members = branches.filter((_, index) => shapes[index] === shape);
+  if (selectors.length === 0) return [...groups.keys()];
+  return [...groups.values()].map((members) => {
     const values = new Map(
       selectors.map((name) => [
         name,
@@ -209,12 +245,12 @@ const inputGroups = (
         ].join("|"),
       ]),
     );
-    return inputGroup(members[0] ?? {}, values);
+    return inputGroup(members[0], values);
   });
 };
 
 const inputGroupGuidance = (
-  branches: readonly Readonly<Record<string, unknown>>[],
+  branches: readonly ObjectBranch[],
   required: readonly string[],
 ): string | undefined => {
   const groups = inputGroups(branches, required);
@@ -224,6 +260,7 @@ const inputGroupGuidance = (
 };
 
 const shallowUnionTypes = new Set([
+  "array",
   "string",
   "number",
   "integer",
@@ -234,12 +271,13 @@ const shallowUnionTypes = new Set([
 
 const shallowUnionProperty = (
   name: string,
-  branches: readonly Readonly<Record<string, unknown>>[],
+  branches: readonly ObjectBranch[],
 ): Record<string, unknown> | undefined => {
   const types = new Set<string>();
   const descriptions = new Set<unknown>();
+  let array: Readonly<Record<string, unknown>> | undefined;
   for (const branch of branches) {
-    const properties = isObject(branch.properties) ? branch.properties : {};
+    const { properties } = branch;
     if (!Object.hasOwn(properties, name)) {
       if (!isClosedObjectBranch(branch)) return undefined;
       continue;
@@ -252,15 +290,25 @@ const shallowUnionProperty = (
       !shallowUnionTypes.has(property.type)
     )
       return undefined;
+    if (property.type === "array") {
+      if (
+        array !== undefined &&
+        !isDeepStrictEqual(array.items, property.items)
+      )
+        return undefined;
+      array = property;
+    }
     types.add(property.type);
     descriptions.add(property.description);
   }
   const [type] = types;
   if (type === undefined || (types.size === 1 && type === "null"))
     return undefined;
+  if (array !== undefined && types.size !== 1) return undefined;
   const [description] = descriptions;
   return {
     type: types.size === 1 ? type : [...types],
+    ...(array === undefined ? {} : { items: array.items }),
     ...(descriptions.size === 1 && typeof description === "string"
       ? { description }
       : {}),
@@ -274,10 +322,12 @@ export const rootUnionSchemaForReduction = (
 ): Record<string, unknown> => {
   if (root.properties !== undefined || root.additionalProperties === false)
     return root;
-  const branches = rootObjectAlternatives(root, references);
+  const branches =
+    rootObjectAlternatives(root, references, "anyOf", "summarize") ??
+    rootObjectAlternatives(root, references, "oneOf", "summarize");
   if (branches === undefined) return root;
   const names = new Set(
-    branches.flatMap((branch) => Object.keys(branch.properties ?? {})),
+    branches.flatMap((branch) => Object.keys(branch.properties)),
   );
   const guidance =
     guidanceBudgetBytes > 0 && names.size > 0
@@ -338,12 +388,12 @@ const referencedDefaultOwners = (
   references: JsonSchemaReferences,
 ): ReadonlySet<object> => {
   const owners = new Set<object>();
-  for (const { scope, target } of references.references()) {
+  for (const { target } of references.references()) {
     if (target.kind !== "target") continue;
     const steps = schemaPointerSteps(target.path);
     const last = steps.at(-1);
     if (last?.kind !== "value" || last.keyword !== "default") continue;
-    let owner: unknown = (target.scope ?? scope).root;
+    let owner: unknown = target.scope.root;
     for (const key of target.path.slice(0, steps.length - 1)) {
       if (owner === null || typeof owner !== "object") break;
       owner = Reflect.get(owner, key);
@@ -353,28 +403,72 @@ const referencedDefaultOwners = (
   return owners;
 };
 
+const survivesRootUnionFlattening = (
+  scope: JsonSchemaScope,
+  path: readonly string[],
+  rootScope: JsonSchemaScope,
+): boolean => {
+  const scopePath =
+    scope === rootScope ? path : rootDocumentPath(scope, rootScope);
+  if (scopePath === undefined || scopePath.length === 0) return false;
+  if (
+    scopePath[0] === "additionalProperties" ||
+    scopePath[0] === "dependencies" ||
+    scopePath[0] === "dependentRequired"
+  )
+    return false;
+  if (scopePath[0] === "anyOf" || scopePath[0] === "oneOf") {
+    if (
+      scope === rootScope ||
+      scopePath[2] !== "properties" ||
+      scopePath.length < 4
+    )
+      return false;
+    const last = schemaPointerSteps(scopePath.slice(4)).at(-1);
+    if (last?.kind === "value" && last.keyword === "default") return false;
+  }
+  return true;
+};
+
+const flattenableRootBranches = (
+  root: Record<string, unknown>,
+  references: JsonSchemaReferences,
+) => {
+  if (root.properties !== undefined) return undefined;
+  if (Array.isArray(root.anyOf) && Array.isArray(root.oneOf)) return undefined;
+  const branches = rootObjectAlternatives(
+    root,
+    references,
+    Array.isArray(root.anyOf) ? "anyOf" : "oneOf",
+    "flatten",
+  );
+  if (branches === undefined || !branches.every(isClosedObjectBranch))
+    return undefined;
+  for (const { scope, target } of references.references()) {
+    if (target.kind === "unresolved") {
+      if (target.reason === "dynamic" || scope === references.rootScope)
+        return undefined;
+    } else if (
+      !survivesRootUnionFlattening(
+        target.scope,
+        target.kind === "anchor" ? [] : target.path,
+        references.rootScope,
+      )
+    )
+      return undefined;
+  }
+  return branches;
+};
+
 const flattenRootObjectUnion = (
   root: Record<string, unknown>,
   references: JsonSchemaReferences,
+  branches: readonly ObjectBranch[],
 ): Record<string, unknown> => {
-  if (root.properties !== undefined) return root;
-  const branches = rootObjectAlternatives(root, references);
-  if (branches === undefined) return root;
-  for (const { scope, target } of references.references())
-    if (
-      (target.kind === "unresolved" && target.reason === "dynamic") ||
-      (scope === references.rootScope &&
-        (target.kind !== "target" ||
-          target.path.length === 0 ||
-          target.path[0] === "anyOf" ||
-          target.path[0] === "oneOf"))
-    )
-      return root;
-  if (!branches.every(isClosedObjectBranch)) return root;
   const { anyOf: _anyOf, oneOf: _oneOf, ...rest } = root;
   const variants = new Map<string, unknown[]>();
   for (const branch of branches)
-    for (const [name, schema] of Object.entries(branch.properties ?? {})) {
+    for (const [name, schema] of Object.entries(branch.properties)) {
       const known = variants.get(name) ?? [];
       if (!known.some((seen) => isDeepStrictEqual(seen, schema)))
         known.push(schema);
@@ -383,9 +477,7 @@ const flattenRootObjectUnion = (
   const required = sharedRequiredProperties(branches);
   const referencedOwners = referencedDefaultOwners(references);
   for (const [name, schemas] of variants) {
-    const properties = branches.map((branch) =>
-      isObject(branch.properties) ? branch.properties[name] : undefined,
-    );
+    const properties = branches.map((branch) => branch.properties[name]);
     const ownedByEveryGroup = properties.every(isObject);
     const defaults = properties.map((property) =>
       isObject(property) ? property.default : undefined,
@@ -440,67 +532,70 @@ const flattenRootObjectUnion = (
     ),
     ...(required.length > 0 ? { required } : {}),
     ...(fewestRequired > 0 ? { minProperties: fewestRequired } : {}),
-    ...(branches.every((branch) => branch.additionalProperties === false)
-      ? { additionalProperties: false }
-      : {}),
+    additionalProperties: false,
   };
 };
 
-const presentDiscriminatedRoot = (
-  canonical: Record<string, unknown>,
-  discriminator: string | undefined,
-): Record<string, unknown> => {
-  const references = new JsonSchemaReferences(canonical);
-  const flattened = flattenRootObjectUnion(canonical, references);
-  if (discriminator === undefined || flattened === canonical) return flattened;
-  const alternatives = canonical.anyOf ?? canonical.oneOf;
-  if (!Array.isArray(alternatives) || alternatives.length !== 2)
+const discriminatorBranches = (
+  branches: readonly ObjectBranch[],
+  discriminator: string,
+) => {
+  if (branches.length !== 2)
     throw new TypeError(
       "A presented root discriminator requires two object alternatives",
     );
-  const branches = alternatives.map((alternative) => {
-    const branch = objectBranch(references, alternative);
-    if (branch === undefined || branch.additionalProperties !== false)
-      throw new TypeError(
-        "A presented root discriminator requires strict objects",
-      );
-    return branch;
-  });
   const requiredBranch = branches.find((branch) =>
     requiredProperties(branch).includes(discriminator),
   );
   const fallback = branches.find(
     (branch) => !requiredProperties(branch).includes(discriminator),
   );
-  const literals = (
-    branch: Readonly<Record<string, unknown>> | undefined,
-  ): readonly string[] | undefined => {
-    const properties = branch?.properties;
-    const schema = isObject(properties) ? properties[discriminator] : undefined;
-    if (!isObject(schema)) return undefined;
-    if (typeof schema.const === "string") return [schema.const];
-    return Array.isArray(schema.enum) &&
-      schema.enum.length > 0 &&
-      schema.enum.every((value) => typeof value === "string")
-      ? schema.enum
+  const literals = (branch: ObjectBranch | undefined) => {
+    const values =
+      branch === undefined ? undefined : literalValues(branch, discriminator);
+    return values?.every((value) => typeof value === "string")
+      ? values
       : undefined;
   };
   const selectedValues = literals(requiredBranch),
     otherwiseValues = literals(fallback);
-  const selected = selectedValues?.[0],
-    otherwise = otherwiseValues?.[0];
+  const selected = selectedValues?.[0];
   if (
     requiredBranch === undefined ||
     fallback === undefined ||
     selectedValues === undefined ||
     otherwiseValues === undefined ||
     selected === undefined ||
-    otherwise === undefined ||
+    otherwiseValues.length === 0 ||
     selectedValues.some((value) => otherwiseValues.includes(value))
   )
     throw new TypeError(
       "A presented root discriminator requires distinct literals and one default alternative",
     );
+  return { requiredBranch, fallback, selectedValues, selected };
+};
+const presentDiscriminatedRoot = (
+  canonical: Record<string, unknown>,
+  discriminator: string | undefined,
+): Record<string, unknown> => {
+  if (
+    discriminator !== undefined &&
+    (canonical.if !== undefined ||
+      canonical.then !== undefined ||
+      canonical.else !== undefined)
+  )
+    return canonical;
+  const references = new JsonSchemaReferences(canonical);
+  const branches = flattenableRootBranches(canonical, references);
+  if (
+    branches === undefined ||
+    (discriminator !== undefined && branches.some(containsScope))
+  )
+    return canonical;
+  const flattened = flattenRootObjectUnion(canonical, references, branches);
+  if (discriminator === undefined) return flattened;
+  const { requiredBranch, fallback, selectedValues, selected } =
+    discriminatorBranches(branches, discriminator);
   const properties = Object.fromEntries(
     Object.entries(
       isObject(flattened.properties) ? flattened.properties : {},
@@ -520,8 +615,8 @@ const presentDiscriminatedRoot = (
     }),
   );
   const commonRequired = new Set(requiredProperties(flattened));
-  const constraints = (branch: Readonly<Record<string, unknown>>) => {
-    const own = isObject(branch.properties) ? branch.properties : {};
+  const constraints = (branch: ObjectBranch) => {
+    const { properties: own } = branch;
     const differences = Object.fromEntries(
       Object.entries(properties).flatMap(([key, schema]) => {
         if (key === discriminator || isDeepStrictEqual(schema, own[key]))

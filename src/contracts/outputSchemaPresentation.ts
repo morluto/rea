@@ -73,6 +73,45 @@ const throughRemovableLocation = (
   return false;
 };
 
+const throughRemovableTarget = (
+  sourceScope: JsonSchemaScope | undefined,
+  targetScope: JsonSchemaScope,
+  targetPath: readonly string[],
+): boolean => {
+  if (
+    throughRemovableLocation(
+      targetScope.root,
+      targetPath,
+      targetScope.dialect === "draft-07",
+    )
+  )
+    return true;
+  const sourceAncestors = new Set<JsonSchemaScope>();
+  for (
+    let ancestor = sourceScope;
+    ancestor !== undefined;
+    ancestor = ancestor.parent
+  )
+    sourceAncestors.add(ancestor);
+  for (
+    let current: JsonSchemaScope | undefined = targetScope;
+    current !== undefined && !sourceAncestors.has(current);
+    current = current.parent
+  ) {
+    if (current.parent === undefined) break;
+    if (
+      current.parentPath === undefined ||
+      throughRemovableLocation(
+        current.parent.root,
+        current.parentPath,
+        current.parent.dialect === "draft-07",
+      )
+    )
+      return true;
+  }
+  return false;
+};
+
 const normalizationContext = (root: Readonly<Record<string, unknown>>) => {
   const references = new JsonSchemaReferences(root);
   type Fact = {
@@ -156,19 +195,17 @@ const normalizationContext = (root: Readonly<Record<string, unknown>>) => {
       const target = references.resolve(scope, schema.$ref);
       if (
         target.kind === "target" &&
-        !throughRemovableLocation(
-          scope?.root,
-          target.path,
-          scope?.dialect === "draft-07",
-        )
+        !throughRemovableTarget(scope, target.scope, target.path)
       ) {
-        const dependency = factAt(target.value, scope);
+        const dependency = factAt(target.value, target.scope);
         dependency?.dependents.add(fact);
         dependency?.evaluationDependents.add(fact);
         if (
           dependency !== undefined &&
           isObject(target.value) &&
-          !sites.get(references.enter(target.value, scope))?.has(target.value)
+          !sites
+            .get(references.enter(target.value, target.scope))
+            ?.has(target.value)
         )
           fact.opaqueReference = dependency;
       } else if (target.kind !== "unresolved") {

@@ -1,4 +1,7 @@
-import { JsonSchemaReferences } from "../../src/contracts/jsonSchemaReferences.js";
+import {
+  JsonSchemaReferences,
+  rootDocumentPath,
+} from "../../src/contracts/jsonSchemaReferences.js";
 import {
   schemaArrays,
   schemaChildren,
@@ -30,8 +33,8 @@ const isSchemaObject = (value: unknown): value is SchemaObject =>
 const referenceTargetPath = (
   root: SchemaObject,
   tokens: readonly string[],
-  path: string,
 ): string => {
+  let path = "$";
   let value: unknown = root;
   for (const token of tokens) {
     path += Array.isArray(value) ? `[${token}]` : `.${token}`;
@@ -45,14 +48,12 @@ export function* clientSchemaPositions(
 ): IterableIterator<ClientSchemaPosition> {
   if (!isSchemaObject(schema)) return;
   const seen = new Set<object>();
-  const paths = new WeakMap<object, string>();
   function* visit(
     value: unknown,
     path: string,
   ): IterableIterator<ClientSchemaPosition> {
     if (!isSchemaObject(value) || seen.has(value)) return;
     seen.add(value);
-    paths.set(value, path);
     yield { kind: "schema", schema: value, path };
     for (const [keyword, child] of Object.entries(value)) {
       const childPath = `${path}.${keyword}`;
@@ -74,15 +75,19 @@ export function* clientSchemaPositions(
     }
   }
   yield* visit(schema, "$");
-  for (const { scope, target } of new JsonSchemaReferences(
-    schema,
-  ).references()) {
-    if (target.kind !== "target") continue;
-    const scopePath = paths.get(scope.root);
-    if (scopePath !== undefined)
+  const references = new JsonSchemaReferences(schema);
+  for (const { target } of references.references()) {
+    if (
+      target.kind !== "target" ||
+      !isSchemaObject(target.value) ||
+      seen.has(target.value)
+    )
+      continue;
+    const path = rootDocumentPath(target.scope, references.rootScope);
+    if (path !== undefined)
       yield* visit(
         target.value,
-        referenceTargetPath(scope.root, target.path, scopePath),
+        referenceTargetPath(schema, [...path, ...target.path]),
       );
   }
 }

@@ -13,6 +13,7 @@ import {
 import { compactAdvertisedInputSchema } from "./compactInputSchema.js";
 import {
   pruneSchemaBeyondDepth,
+  reduceToShallowProperties,
   schemaDepth,
   inlineWithinBudget,
   jsonValueSchema,
@@ -222,16 +223,19 @@ describe("compact advertised input schema", () => {
   });
 
   it("keeps unconstrained JSON values accepting every value", () => {
-    const { schema, presentation } = compactAtAdvertisedBudget({
+    const canonical = {
       type: "object",
       properties: {
         normalized_result: {},
         json_value: jsonValueSchema(),
         literal: { const: {} },
       },
-    });
+    };
+    const { schema, presentation } = compactAtAdvertisedBudget(canonical);
     expect(presentation).toBe("reduced");
-    expect(schema.properties).toEqual({
+    expect(hasAdvertisedInputDialectViolation(schema)).toBe(false);
+    expect(schema.properties).toEqual({});
+    expect(reduceToShallowProperties(canonical, "").properties).toEqual({
       normalized_result: {},
       json_value: expect.anything(),
       literal: {},
@@ -887,10 +891,39 @@ it.each(["$dynamicRef", "$recursiveRef"])(
   },
 );
 
+it.each(["#root", "#root.v1", ""])(
+  "retains the document URI of a Draft 7 root with suffix %j",
+  (suffix) => {
+    const document = "https://example.test/schema/root.json";
+    const source = {
+      $schema: schemaUri("draft-07"),
+      $id: document + suffix,
+      type: "object",
+      definitions: { text: { type: "string" } },
+      properties: {
+        a: { $ref: document + "#/definitions/text" },
+        b: { $ref: "root.json#/definitions/text" },
+      },
+    };
+    checkExpansion("draft-07", source, [
+      {},
+      { a: "text", b: "label" },
+      { a: 1 },
+      { b: false },
+    ]);
+    const { schema } = compactAtAdvertisedBudget(source);
+    expect(hasAdvertisedInputDialectViolation(schema)).toBe(false);
+    expect(schema.properties).toMatchObject({
+      a: { type: "string" },
+      b: { type: "string" },
+    });
+  },
+);
+
 it.each(["", "#legacy", "https://example.test/root.json"])(
   "does not invent a pointer resource for an aliased or ambiguous nested ID %j",
   (id) => {
-    const result = compactAtAdvertisedBudget({
+    const canonical = {
       $id: "https://example.test/root.json",
       type: "object",
       definitions: {
@@ -903,9 +936,15 @@ it.each(["", "#legacy", "https://example.test/root.json"])(
         },
       },
       properties: { child: { $ref: "#/definitions/nested" } },
-    });
+    };
+    const result = compactAtAdvertisedBudget(canonical);
     expect(result.presentation).toBe("reduced");
-    expect(result.schema.properties).toEqual({ child: {} });
+    expect(hasAdvertisedInputDialectViolation(result.schema)).toBe(false);
+    expect(result.schema.properties).toEqual({});
+
+    expect(reduceToShallowProperties(canonical, "").properties).toEqual({
+      child: {},
+    });
   },
 );
 
@@ -954,7 +993,7 @@ it.each(drafts)(
 it.each(["child.json", "https://example.test/child.json"])(
   "does not expand ambiguous sibling resources with ID %s",
   ($id) => {
-    const result = compactAtAdvertisedBudget({
+    const canonical = {
       type: "object",
       properties: Object.fromEntries(
         ["string", "number"].map((type) => [
@@ -967,9 +1006,16 @@ it.each(["child.json", "https://example.test/child.json"])(
           },
         ]),
       ),
-    });
+    };
+    const result = compactAtAdvertisedBudget(canonical);
     expect(result.presentation).toBe("reduced");
-    expect(result.schema.properties).toEqual({ string: {}, number: {} });
+    expect(hasAdvertisedInputDialectViolation(result.schema)).toBe(false);
+    expect(result.schema.properties).toEqual({});
+
+    expect(reduceToShallowProperties(canonical, "").properties).toEqual({
+      string: {},
+      number: {},
+    });
   },
 );
 
@@ -1008,12 +1054,11 @@ const reducedPresentation = (
   };
   const result = compactAtAdvertisedBudget(canonical);
   expect(result.presentation).toBe("reduced");
-  const { mode: _mode, ...advertised } = result.schema.properties as Record<
-    string,
-    unknown
-  >;
+  expect(hasAdvertisedInputDialectViolation(result.schema)).toBe(false);
+  const shallow = reduceToShallowProperties(canonical, "");
   return {
-    advertised,
+    advertised: result.schema.properties,
+    shallow: shallow.properties,
     validateCanonical: ajv.compile(canonical),
     validateAdvertised: ajv.compile(result.schema),
   };
@@ -1087,7 +1132,7 @@ const reducedArrayCases = [
         ],
       },
     },
-    { type: "array", items: {} },
+    { omitted: { type: "array", items: {} } },
     [["text", ["nested"]]],
   ],
   [
@@ -1097,7 +1142,7 @@ const reducedArrayCases = [
       prefixItems: [{ type: "integer" }],
       items: { type: "string" },
     },
-    { type: "array", items: {} },
+    { omitted: { type: "array", items: {} } },
     [[1, "rest"]],
   ],
   [
@@ -1116,12 +1161,17 @@ describe("reduced array item presentation", () => {
   it.each(reducedArrayCases)(
     "advertises %s without placing items beside a non-array type",
     (_label, property, expected, canonicalValues) => {
-      const { advertised, validateCanonical, validateAdvertised } =
+      const { advertised, shallow, validateCanonical, validateAdvertised } =
         reducedPresentation(
           { values: property },
           { ordinal: { type: "integer", minimum: 0 } },
         );
-      expect(advertised).toEqual({ values: expected });
+      const omitted = "omitted" in expected;
+      expect(shallow).toEqual({
+        mode: {},
+        values: omitted ? expected.omitted : expected,
+      });
+      expect(advertised).toEqual(omitted ? {} : { values: expected });
       for (const values of canonicalValues) {
         expect(validateCanonical({ values })).toBe(true);
         expect(validateAdvertised({ values })).toBe(true);
@@ -1133,10 +1183,12 @@ describe("reduced array item presentation", () => {
     let property: Record<string, unknown> = { type: "string" };
     for (let level = 0; level < 5; level += 1)
       property = { type: "array", items: property };
-    const { advertised, validateAdvertised } = reducedPresentation({
+    const { advertised, shallow, validateAdvertised } = reducedPresentation({
       values: property,
     });
-    expect(advertised).toEqual({
+    expect(advertised).toEqual({});
+    expect(shallow).toEqual({
+      mode: {},
       values: {
         type: "array",
         items: {
@@ -1404,5 +1456,134 @@ it.each([
       { child: { value: 7 } },
       { child: { value: "x" } },
     ]);
+  },
+);
+
+it("preserves embedded resource scope when reducing properties that reference nested definitions", () => {
+  const padding = Object.fromEntries(
+    Array.from({ length: 500 }, (_, index) => [
+      `field_${index}`,
+      { type: "string", minLength: 1 },
+    ]),
+  );
+  const source = {
+    $id: "https://example.test/root.json",
+    type: "object",
+    $defs: {
+      sub: {
+        $id: "sub.json",
+        $defs: {
+          tag: { type: "string", enum: ["alpha", "beta"], default: "alpha" },
+          tagAlias: { $ref: "#/$defs/tag" },
+          item: { type: "integer" },
+          list: { type: "array", items: { $ref: "#/$defs/item" } },
+          choiceA: { type: "string", const: "fast" },
+          choiceB: { type: "string", const: "full" },
+          modeUnion: {
+            anyOf: [{ $ref: "#/$defs/choiceA" }, { $ref: "#/$defs/choiceB" }],
+          },
+        },
+      },
+    },
+    properties: {
+      tag: { $ref: "sub.json#/$defs/tagAlias" },
+      tags: { $ref: "sub.json#/$defs/list" },
+      mode: { $ref: "sub.json#/$defs/modeUnion" },
+      extra: { type: "object", properties: padding },
+    },
+    required: ["tag", "tags", "mode"],
+  };
+  const compacted = compactAtAdvertisedBudget(source);
+  expect(compacted.presentation).toBe("reduced");
+  expect(compacted.schema).toHaveProperty(["properties", "tag"], {
+    type: "string",
+    enum: ["alpha", "beta"],
+  });
+  expect(compacted.schema).toHaveProperty(["properties", "tags"], {
+    type: "array",
+    items: { type: "integer" },
+  });
+  expect(compacted.schema).toHaveProperty(["properties", "mode"], {
+    type: "string",
+    enum: ["fast", "full"],
+  });
+  expect(compacted.guidance.join(" ")).toContain('tag="alpha"');
+});
+
+it("records chained references reached through embedded resource data in the target scope", () => {
+  const references = new JsonSchemaReferences({
+    $id: "https://example.test/root.json",
+    type: "object",
+    properties: {
+      alias: { $ref: "sub.json#/default/first" },
+    },
+    $defs: {
+      sub: {
+        $id: "sub.json",
+        $defs: { leaf: { type: "string" } },
+        default: {
+          first: { $ref: "#/$defs/leaf" },
+        },
+      },
+    },
+  });
+  const resolved = [...references.references()].map(({ scope, target }) => ({
+    baseUri: scope.baseUri,
+    target,
+  }));
+  expect(resolved).toContainEqual({
+    baseUri: "https://example.test/sub.json",
+    target: expect.objectContaining({
+      kind: "target",
+      value: { type: "string" },
+    }),
+  });
+});
+
+it.each(drafts)(
+  "keeps portable siblings when reduced %s fields cannot describe their items",
+  (dialect) => {
+    const validator = validatorFor(dialect);
+    const names = Array.from({ length: 5 }, (_, i) => "array" + String(i));
+    for (const closed of [false, true]) {
+      for (const items of [
+        {},
+        { type: "array", items: {} },
+        { type: "null" },
+      ]) {
+        const original = {
+          $schema: schemaUri(dialect),
+          type: "object",
+          properties: {
+            key: { type: "string" },
+            ids: { type: "array", items: { type: "integer" } },
+            ...Object.fromEntries(
+              names.map((name) => [
+                name,
+                { type: "array", items, description: "a".repeat(2_000) },
+              ]),
+            ),
+          },
+          required: ["key", "array0"],
+          additionalProperties: !closed,
+        };
+        const { schema, presentation } = compactAtAdvertisedBudget(original);
+        expect(presentation).toBe("reduced");
+        expect(hasAdvertisedInputDialectViolation(schema)).toBe(false);
+        expect(schema.properties).toEqual({
+          key: { type: "string" },
+          ids: { type: "array", items: { type: "integer" } },
+        });
+        expect(schema.required).toEqual(["key"]);
+        const canonical = validator.compile(original);
+        const compact = validator.compile(schema);
+        for (const array0 of [[], [null], [[]], [[1]], ["mixed", {}]]) {
+          const input = { key: "text", ids: [1, 2], array0 };
+          if (canonical(input)) expect(compact(input)).toBe(true);
+        }
+        expect(compact({ key: "text", ids: [false], array0: [] })).toBe(false);
+        expect(compact({ ids: [1], array0: [] })).toBe(false);
+      }
+    }
   },
 );

@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import { Ajv2020 } from "ajv/dist/2020.js";
+import { clientSchemaPositions } from "../../../scripts/lib/client-schema-positions.mjs";
 import { assertClientSchemaPatterns } from "../../../scripts/lib/client-schema-patterns.mjs";
 
 it("keeps pattern-looking fields inside valid literal values opaque", () => {
@@ -104,4 +105,43 @@ it("keeps pattern encounter order while visiting a shared schema object only onc
       $ref: "#/patternProperties/^first",
     }),
   ).toEqual(["^first", "nested$", "^second"]);
+});
+
+it("uses the target document for a reference selected in a nested resource", () => {
+  const root = "https://example.test/root.json";
+  const schema = {
+    $id: root,
+    default: {},
+    $defs: {
+      text: { type: "string", pattern: "root" },
+      sub: {
+        $id: "sub.json",
+        default: {
+          alias: { $ref: root + "#/$defs/text" },
+          secondary: { $ref: "other.json#/examples/0" },
+        },
+      },
+      other: {
+        $id: "other.json",
+        examples: [
+          { type: "string", pattern: "linked" },
+          { pattern: "ignored" },
+        ],
+      },
+    },
+    properties: {
+      first: { $ref: "sub.json#/default/alias" },
+      second: { $ref: "sub.json#/default/secondary" },
+    },
+  };
+  expect([...assertClientSchemaPatterns(schema)].sort()).toEqual([
+    "linked",
+    "root",
+  ]);
+  expect(
+    [...clientSchemaPositions(schema)]
+      .filter((p) => p.kind === "keyword" && p.keyword === "pattern")
+      .map((p) => p.path)
+      .sort(),
+  ).toEqual(["$.$defs.other.examples[0].pattern", "$.$defs.text.pattern"]);
 });

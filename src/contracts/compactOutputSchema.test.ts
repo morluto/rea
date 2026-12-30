@@ -283,3 +283,155 @@ describe("compact object-union output schemas", () => {
     expect(schema.$id).toBeUndefined();
   });
 });
+
+it("preserves embedded resource scope when reducing a referenced object-union member", () => {
+  const padding = Object.fromEntries(
+    Array.from({ length: 40 }, (_, index) => [
+      `pad_${index}`,
+      { type: "string", description: "padding ".repeat(20) },
+    ]),
+  );
+  const canonical = {
+    $id: "https://example.test/root.json",
+    type: "object",
+    $defs: {
+      sub: {
+        $id: "sub.json",
+        $defs: {
+          status: { type: "string", enum: ["ok", "error"] },
+          branch: {
+            type: "object",
+            properties: {
+              status: { $ref: "#/$defs/status" },
+              details: { type: "object", properties: padding },
+            },
+            required: ["status"],
+          },
+        },
+      },
+    },
+    oneOf: [
+      { $ref: "sub.json#/$defs/branch" },
+      {
+        type: "object",
+        properties: {
+          status: { type: "string", const: "empty" },
+          details: { type: "object", properties: padding },
+        },
+        required: ["status"],
+      },
+    ],
+  };
+  const { schema, presentation } = compactAdvertisedOutputSchema(
+    canonical,
+    2048,
+  );
+  expect(presentation).toBe("reduced");
+  expect(schema).toHaveProperty(["anyOf", 0, "properties", "status"], {
+    type: "string",
+    enum: ["ok", "error"],
+  });
+  const validate = ajv.compile(schema);
+  expect(validate({ status: "ok" })).toBe(true);
+  expect(validate({ status: "unexpected" })).toBe(false);
+});
+
+it.each(["target-first", "owner-first"] as const)(
+  "keeps the type of a reference discovered through an embedded default (%s)",
+  (order) => {
+    const target = { $ref: "dir/inner.json#/$defs/Alias" };
+    const owner = { $ref: "dir/child.json#/default/inner" };
+    const canonical = {
+      $id: "https://example.test/root.json",
+      type: "object",
+      $defs: {
+        Wanted: { type: "string" },
+        child: {
+          $id: "dir/child.json",
+          default: {
+            inner: {
+              $id: "inner.json",
+              $defs: {
+                Alias: { $ref: "#/$defs/Wanted" },
+                Wanted: { type: "number" },
+              },
+            },
+          },
+        },
+      },
+      properties:
+        order === "target-first"
+          ? { x: target, helper: owner }
+          : { helper: owner, x: target },
+    };
+    const { schema } = compactAdvertisedOutputSchema(canonical, 4096);
+    expect(schema).toHaveProperty(["properties", "x", "type"], "number");
+    const validate = ajv.compile(schema);
+    expect(validate({ x: 7 })).toBe(true);
+    expect(validate({ x: "root" })).toBe(false);
+  },
+);
+
+it("keeps referenced field types when root guidance alone exceeds the output budget", () => {
+  const canonical = {
+    type: "object",
+    description: "Output guidance. ".repeat(1024),
+    properties: { result: { $ref: "sub.json#/$defs/alias" } },
+    $defs: {
+      sub: {
+        $id: "sub.json",
+        $defs: {
+          alias: { $ref: "sub.json#/$defs/leaf" },
+          leaf: { type: "string" },
+        },
+      },
+    },
+  };
+  const { schema, presentation } = compactAdvertisedOutputSchema(
+    canonical,
+    1024,
+  );
+  expect(presentation).toBe("reduced");
+  expect(schemaBytes(schema)).toBeLessThanOrEqual(1024);
+  expect(schema).toMatchObject({ properties: { result: { type: "string" } } });
+});
+
+it("keeps only property lists from draft 7 dependencies in a shallow object", () => {
+  const schema = {
+    $schema: "http://json-schema.org/draft-07/schema#",
+    type: "object",
+    description: "notes".repeat(1024),
+    definitions: {
+      word: {
+        type: "string",
+        enum: Array.from({ length: 100 }, (_, i) => String(i)),
+      },
+    },
+    properties: {
+      flag: { type: "boolean" },
+      value: { type: "string" },
+      tag: { type: "string" },
+    },
+    dependencies: {
+      flag: { properties: { value: { $ref: "#/definitions/word" } } },
+      tag: ["value"],
+    },
+  };
+  const full = validatorFor("draft-07").compile(schema);
+  for (const budget of [500, 750]) {
+    const compact = compactAdvertisedOutputSchema(schema, budget);
+    expect(compact.presentation).toBe("reduced");
+    expect(schemaBytes(compact.schema)).toBeLessThanOrEqual(budget);
+    const check = validatorFor("draft-07").compile(compact.schema);
+    expect(compact.schema).toMatchObject({
+      properties: { value: { type: "string" } },
+    });
+    expect(compact.schema.dependencies).toEqual({ tag: ["value"] });
+    for (const item of [
+      { tag: "ok", value: "2", flag: true },
+      { tag: "ok" },
+      { flag: false, value: "7" },
+    ])
+      expect(check(item)).toBe(full(item));
+  }
+});
