@@ -8,6 +8,7 @@ import {
 } from "./advertisedDialect.js";
 import { advertiseToolInput } from "./advertisedTool.js";
 import { presentInputJsonSchema } from "./inputSchemaPresentation.js";
+import { shareOutputDefinitions } from "./outputSchemaDefinitions.js";
 import { presentOutputJsonSchema } from "./outputSchemaPresentation.js";
 import { projectPortablePattern } from "./portablePattern.js";
 
@@ -615,5 +616,67 @@ describe("advertised output pattern presentation across embedded resources", () 
       ["properties", "fromSub", "description"],
       expect.stringContaining("reduced form"),
     );
+  });
+
+  it("reduces references into embedded resources under removable ancestors", () => {
+    const canonical = {
+      $id: "https://example.test/root.json",
+      type: "object",
+      not: {
+        $id: "sub.json",
+        type: "object",
+        required: ["inner"],
+        properties: {
+          inner: { type: "string", pattern: lookAround },
+        },
+      },
+      properties: {
+        outside: { $ref: "sub.json#/properties/inner" },
+      },
+    };
+    const presented = shareOutputDefinitions(
+      presentOutputJsonSchema(canonical),
+    );
+    expect(presented).not.toHaveProperty("not");
+    expect(presented).not.toHaveProperty(["properties", "outside", "$ref"]);
+    expect(presented).toHaveProperty(
+      ["properties", "outside", "description"],
+      expect.stringContaining("reduced form"),
+    );
+    const validate = new Ajv2020({ strict: false }).compile(presented);
+    expect(validate({ outside: "abc" })).toBe(true);
+    expect(validate({ outside: "con" })).toBe(true);
+  });
+
+  it("reduces references into deeply nested embedded resources under removable ancestors", () => {
+    const canonical = {
+      $id: "https://example.test/root.json",
+      type: "object",
+      if: {
+        properties: {
+          flag: { type: "string", pattern: lookAround },
+        },
+      },
+      then: {
+        $id: "branch.json",
+        $defs: {
+          nested: {
+            $id: "nested.json",
+            type: "string",
+          },
+        },
+      },
+      properties: {
+        flag: { type: "string" },
+        outside: { $ref: "nested.json" },
+      },
+    };
+    const presented = shareOutputDefinitions(
+      presentOutputJsonSchema(canonical),
+    );
+    expect(presented).not.toHaveProperty("then");
+    expect(presented).not.toHaveProperty(["properties", "outside", "$ref"]);
+    const validate = new Ajv2020({ strict: false }).compile(presented);
+    expect(validate({ flag: "con", outside: "abc" })).toBe(true);
   });
 });

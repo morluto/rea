@@ -357,6 +357,46 @@ const referencedDefaultOwners = (
   return owners;
 };
 
+const rootDocumentPath = (
+  scope: JsonSchemaScope,
+  rootScope: JsonSchemaScope,
+): readonly string[] | undefined => {
+  const segments: (readonly string[])[] = [];
+  let current: JsonSchemaScope | undefined = scope;
+  while (current !== undefined && current !== rootScope) {
+    if (current.parentPath === undefined) return undefined;
+    segments.push(current.parentPath);
+    current = current.parent;
+  }
+  return current === rootScope ? segments.reverse().flat() : undefined;
+};
+
+const survivesRootUnionFlattening = (
+  scope: JsonSchemaScope,
+  path: readonly string[],
+  rootScope: JsonSchemaScope,
+): boolean => {
+  if (scope === rootScope) {
+    return (
+      path.length > 0 &&
+      path[0] !== "anyOf" &&
+      path[0] !== "oneOf" &&
+      path[0] !== "dependencies" &&
+      path[0] !== "dependentRequired"
+    );
+  }
+  const scopePath = rootDocumentPath(scope, rootScope);
+  if (scopePath === undefined || scopePath.length === 0) return false;
+  if (scopePath[0] === "dependencies" || scopePath[0] === "dependentRequired")
+    return false;
+  if (scopePath[0] === "anyOf" || scopePath[0] === "oneOf") {
+    if (scopePath[2] !== "properties" || scopePath.length < 4) return false;
+    const last = schemaPointerSteps(scopePath.slice(4)).at(-1);
+    if (last?.kind === "value" && last.keyword === "default") return false;
+  }
+  return true;
+};
+
 const flattenRootObjectUnion = (
   root: Record<string, unknown>,
   references: JsonSchemaReferences,
@@ -367,12 +407,19 @@ const flattenRootObjectUnion = (
   for (const { scope, target } of references.references())
     if (
       (target.kind === "unresolved" && target.reason === "dynamic") ||
-      (target.kind !== "target"
-        ? scope === references.rootScope
-        : (target.scope ?? scope) === references.rootScope &&
-          (target.path.length === 0 ||
-            target.path[0] === "anyOf" ||
-            target.path[0] === "oneOf"))
+      (target.kind === "target"
+        ? !survivesRootUnionFlattening(
+            target.scope ?? scope,
+            target.path,
+            references.rootScope,
+          )
+        : target.kind === "anchor"
+          ? !survivesRootUnionFlattening(
+              target.scope ?? scope,
+              [],
+              references.rootScope,
+            )
+          : scope === references.rootScope)
     )
       return root;
   if (!branches.every(isClosedObjectBranch)) return root;

@@ -240,3 +240,79 @@ it("checks target resource scope when guarding root union flattening", () => {
   expect(validate(preserved, { wrapper: { nested: { b: 7 } } })).toBe(true);
   expect(validate(preserved, { wrapper: { nested: { b: "x" } } })).toBe(false);
 });
+
+it.each(["defs-first", "union-first"] as const)(
+  "preserves root unions when a chained embedded reference follows %s key order",
+  (order) => {
+    const defs = {
+      sub: {
+        $id: "sub.json",
+        anyOf: [
+          {
+            default: {
+              $ref: "https://example.test/root.json#/anyOf/1",
+            },
+          },
+        ],
+      },
+    };
+    const anyOf = [
+      {
+        type: "object",
+        properties: { a: { $ref: "sub.json#/anyOf/0/default" } },
+        required: ["a"],
+        additionalProperties: false,
+      },
+      {
+        type: "object",
+        properties: { b: { type: "number" } },
+        required: ["b"],
+        additionalProperties: false,
+      },
+    ];
+    const canonical =
+      order === "defs-first"
+        ? { $id: "https://example.test/root.json", $defs: defs, anyOf }
+        : { $id: "https://example.test/root.json", anyOf, $defs: defs };
+    const presented = presentInputJsonSchema(canonical, () => undefined);
+    expect(presented).toHaveProperty("anyOf");
+    const validate = schemaValidator();
+    expect(validate(presented, { a: { b: 7 } })).toBe(true);
+    expect(validate(presented, { a: { b: "x" } })).toBe(false);
+    expect(validate(presented, { b: 7 })).toBe(true);
+  },
+);
+
+it.each(["with-root-id", "relative-only"] as const)(
+  "does not drop branch-owned embedded resources when flattening root unions (%s)",
+  (mode) => {
+    const canonical = {
+      ...(mode === "with-root-id"
+        ? { $id: "https://example.test/root.json" }
+        : {}),
+      anyOf: [
+        {
+          type: "object",
+          $defs: {
+            sub: { $id: "sub.json", type: "string" },
+          },
+          properties: { a: { $ref: "sub.json" } },
+          required: ["a"],
+          additionalProperties: false,
+        },
+        {
+          type: "object",
+          properties: { b: { type: "number" } },
+          required: ["b"],
+          additionalProperties: false,
+        },
+      ],
+    };
+    const presented = presentInputJsonSchema(canonical, () => undefined);
+    expect(presented).toHaveProperty("anyOf");
+    const validate = schemaValidator();
+    expect(validate(presented, { a: "ok" })).toBe(true);
+    expect(validate(presented, { a: 123 })).toBe(false);
+    expect(validate(presented, { b: 7 })).toBe(true);
+  },
+);

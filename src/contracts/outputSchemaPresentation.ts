@@ -73,6 +73,46 @@ const throughRemovableLocation = (
   return false;
 };
 
+const throughRemovableTarget = (
+  sourceScope: JsonSchemaScope | undefined,
+  targetScope: JsonSchemaScope | undefined,
+  targetPath: readonly string[],
+): boolean => {
+  if (targetScope === undefined) return true;
+  if (
+    throughRemovableLocation(
+      targetScope.root,
+      targetPath,
+      targetScope.dialect === "draft-07",
+    )
+  )
+    return true;
+  const sourceAncestors = new Set<JsonSchemaScope>();
+  for (
+    let ancestor = sourceScope;
+    ancestor !== undefined;
+    ancestor = ancestor.parent
+  )
+    sourceAncestors.add(ancestor);
+  for (
+    let current: JsonSchemaScope | undefined = targetScope;
+    current !== undefined && !sourceAncestors.has(current);
+    current = current.parent
+  ) {
+    if (current.parent === undefined) break;
+    if (
+      current.parentPath === undefined ||
+      throughRemovableLocation(
+        current.parent.root,
+        current.parentPath,
+        current.parent.dialect === "draft-07",
+      )
+    )
+      return true;
+  }
+  return false;
+};
+
 const normalizationContext = (root: Readonly<Record<string, unknown>>) => {
   const references = new JsonSchemaReferences(root);
   type Fact = {
@@ -158,11 +198,7 @@ const normalizationContext = (root: Readonly<Record<string, unknown>>) => {
         target.kind === "target" ? (target.scope ?? scope) : scope;
       if (
         target.kind === "target" &&
-        !throughRemovableLocation(
-          targetScope?.root,
-          target.path,
-          targetScope?.dialect === "draft-07",
-        )
+        !throughRemovableTarget(scope, targetScope, target.path)
       ) {
         const dependency = factAt(target.value, targetScope);
         dependency?.dependents.add(fact);
