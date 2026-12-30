@@ -6,9 +6,6 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 import { registrationEnvironment } from "../../support/cli/registrationEnvironment.js";
 
-const needsSavedDefaultsAtStartup = (args: readonly string[]) =>
-  args[0] !== "config";
-
 cliTest(
   "bare help checks the saved configuration while explicit help remains available",
   async ({ cli }) => {
@@ -21,7 +18,6 @@ cliTest(
       cli.run({
         arguments: args,
         environment: { HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: xdg },
-        freshProcess: true,
       });
     const bare = await run([]);
     expect(bare.exitCode).toBe(1);
@@ -45,7 +41,6 @@ cliTest("rejects JSON Lines before creating a config file", async ({ cli }) => {
     ],
     cwd: home,
     environment: { HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: xdg },
-    freshProcess: true,
   });
   expect(result.exitCode).toBe(1);
   await expect(lstat(join(xdg, "rea", "rea.json"))).rejects.toMatchObject({
@@ -128,7 +123,6 @@ cliTest(
           REA_KUNA_COMMAND: undefined,
           ...overrides,
         },
-        freshProcess: true,
       });
       const { REA_WABT_BIN_DIRECTORY: wabt, REA_KUNA_COMMAND: kuna } = selected;
       expect(report.json, report.stderr).toMatchObject({
@@ -171,7 +165,6 @@ cliTest(
         arguments: arguments_,
         cwd: home,
         environment: env,
-        freshProcess: needsSavedDefaultsAtStartup(arguments_),
       });
 
     const set = await run(["config", "--set", `JAVA_HOME=${saved}`, "--json"]);
@@ -278,7 +271,6 @@ for (const purgeData of [false, true]) {
         ],
         cwd: home,
         environment,
-        freshProcess: true,
       });
       expect(result.exitCode, result.stdout).toBe(0);
       expect(result.json).toMatchObject({
@@ -318,7 +310,6 @@ cliTest(
         arguments: arguments_,
         cwd: home,
         environment: env,
-        freshProcess: needsSavedDefaultsAtStartup(arguments_),
       });
     const save = async (path: string) => {
       const result = await run([
@@ -422,7 +413,6 @@ cliTest(
         ],
         cwd: home,
         environment,
-        freshProcess: true,
       });
     const expectInspection = async (
       setting: string,
@@ -466,7 +456,6 @@ cliTest(
       ],
       cwd: home,
       environment: { ...environment, XDG_CONFIG_HOME: undefined },
-      freshProcess: true,
     });
     expect(setup.json, setup.stderr).toMatchObject({ status: "ready" });
     const configured = await readFile(codexConfig, "utf8");
@@ -521,7 +510,6 @@ cliTest.skipIf(process.platform === "win32")(
         arguments: arguments_,
         cwd: home,
         environment: { HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: xdg },
-        freshProcess: true,
         timeoutMs: 5_000,
       });
       expect(result.exitCode, JSON.stringify(arguments_)).toBe(1);
@@ -588,7 +576,6 @@ cliTest.runIf(process.platform === "darwin")(
           HOPPER_LAUNCHER_PATH: undefined,
           REA_ILSPY_CMD_PATH: undefined,
         },
-        freshProcess: true,
       });
     const report = await run("doctor");
     expect(report.json).toMatchObject({
@@ -723,7 +710,6 @@ describe("rea config request recovery", () => {
             JAVA_HOME: java,
             ...extra,
           },
-          freshProcess: needsSavedDefaultsAtStartup(args),
         });
       const invalid = await run(
         ["config", "--set", "JAVA_HOME=relative"],

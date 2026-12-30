@@ -47,6 +47,12 @@ const webBundleScriptTimeoutDescription = `Startup, analysis and result transfer
 
 const webBundleTotalTimeoutDescription = `Analysis of all captured scripts on the next call, in ${webBundleDeadline(DEFAULT_WEB_BUNDLE_TOTAL_TIMEOUT_MS)}. Excludes capture and source-map fetch. Must cover analysis_timeout_ms. Unstarted scripts remain unknown.`;
 
+const sourceMapLimitsRequirement =
+  "source_map_limits requires fetch_source_maps: true";
+const fetchedLimitNames = Object.keys(fetchedSourceMapLimitsSchema.shape).join(
+  ", ",
+);
+
 export const analyzeWebBundleInputSchema = inspectWebPageWithSourceInputSchema
   .safeExtend({
     fetch_source_maps: z.boolean().default(false),
@@ -58,7 +64,7 @@ export const analyzeWebBundleInputSchema = inspectWebPageWithSourceInputSchema
     source_map_limits: fetchedSourceMapLimitsSchema
       .exactOptional()
       .describe(
-        "Source-map fetch/representation and decoder admission for this call. Omitted fields keep existing defaults; no restart required.",
+        `${sourceMapLimitsRequirement}. Per-call keys: ${fetchedLimitNames}. Omitted keys keep their defaults.`,
       ),
     max_heap_mb: z
       .number()
@@ -82,8 +88,7 @@ export const analyzeWebBundleInputSchema = inspectWebPageWithSourceInputSchema
       context.addIssue({
         code: "custom",
         path: ["source_map_limits"],
-        message:
-          "source_map_limits requires fetch_source_maps: true; inspection does not fetch maps unless explicitly selected.",
+        message: `${sourceMapLimitsRequirement}; inspection does not fetch maps unless explicitly selected.`,
       });
     const perScript =
       input.analysis_timeout_ms ?? DEFAULT_WEB_BUNDLE_SCRIPT_TIMEOUT_MS;

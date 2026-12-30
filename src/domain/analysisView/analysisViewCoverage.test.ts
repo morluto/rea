@@ -1,5 +1,8 @@
 import { expect, it } from "vitest";
-import { pageViewCoverage } from "./analysisViewCoverage.js";
+import {
+  pageViewCoverage,
+  selectViewLimitations,
+} from "./analysisViewCoverage.js";
 
 it.each([
   { offset: 0, examined: 2, total: 5, status: "page", next_offset: 2 },
@@ -21,3 +24,31 @@ it.each([
     });
   },
 );
+
+it("keeps the distinct count as limitations move between sources and out of the inline list", () => {
+  const evidenceId = `ev_${"b".repeat(64)}`;
+  const required = "Review the complete record.";
+  const messages = [
+    "b",
+    "a",
+    "a",
+    "x".repeat(5_000),
+    "y".repeat(5_000),
+    "b",
+    required,
+  ];
+  for (let split = 0; split <= messages.length; split++) {
+    const selection = selectViewLimitations(
+      { evidenceId, limitations: messages.slice(0, split) },
+      [messages.slice(split), ["b", required]],
+      [required],
+    );
+    expect(selection.count).toBe(5);
+    expect(selection.messages).toEqual([
+      required,
+      "a",
+      "b",
+      expect.stringContaining("2 additional limitations omitted"),
+    ]);
+  }
+});

@@ -34,7 +34,7 @@ import {
   rejectForeignZip,
   rejectModel,
 } from "./ModelFormat.js";
-import { operationZipMemberCount } from "../config/artifactMemberCount.js";
+import { runtimeArtifactMemberCount } from "../config/artifactMemberCount.js";
 import {
   pickleFacts,
   placeTensors,
@@ -516,7 +516,7 @@ export const readPytorchZip = async (
   signal: AbortSignal | undefined,
   retain: RetainPickleFacts,
 ): Promise<PickleArtifact> => {
-  const memberCount = operationZipMemberCount(process.env);
+  const memberCount = runtimeArtifactMemberCount(process.env);
   const reader = new ZipArtifactReader(path, "zip", {
     maximumMetadataReadBytes: budget.maximum,
     admitted: source,

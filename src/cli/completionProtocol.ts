@@ -44,7 +44,6 @@ export const bashCompletionInput = (
 ) => {
   const assembled: string[] = [];
   let end = 0;
-  let replacementPrefix = "";
   for (let position = 0; position <= index; position += 1) {
     const atCursor = position === index;
     const word = atCursor
@@ -63,12 +62,9 @@ export const bashCompletionInput = (
       !BASH_OPERATOR.test(words[position - 1]!) &&
       !BASH_OPERATOR.test(word)
     ) {
-      const joined = previous + word;
-      assembled[assembled.length - 1] = joined;
-      if (atCursor && joined.endsWith(fragment))
-        replacementPrefix = joined.slice(0, joined.length - fragment.length);
+      assembled[assembled.length - 1] = previous + word;
     } else {
-      assembled.push(atCursor ? (words[position] ?? word) : word);
+      assembled.push(cursorBeforeWordBreak ? (words[position] ?? word) : word);
     }
     end = start + word.length;
   }
@@ -79,13 +75,13 @@ export const bashCompletionInput = (
     !fragment.startsWith("-") &&
     current.slice(opening[0].length) === fragment
   ) {
-    replacementPrefix = opening[0].slice(0, -1);
-    current = replacementPrefix + fragment;
+    current = opening[0].slice(0, -1) + fragment;
   }
+  const valueStart = current.indexOf("=") + 1;
   return {
     before: assembled.slice(1),
     current,
-    replacementPrefix,
+    prefixLength: current.slice(valueStart) === fragment ? valueStart : 0,
   };
 };
 
@@ -243,7 +239,7 @@ const valueCandidates = (
   const key = optionKey(option, options, alias);
   if (key === undefined) return undefined;
   const field = (options.shape as Record<string, z.ZodType>)[key]!;
-  const values = optionEnumValues(declaredOptionType(field));
+  const values = optionEnumValues(declaredOptionType(field), "completion");
   if (values !== undefined)
     return values
       .filter((value) => value.startsWith(current))
