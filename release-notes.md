@@ -1784,6 +1784,7 @@
 * **jimage:** keep non-terminal compressed resources undecoded ([#24728](https://github.com/morluto/rea/issues/24728)) ([52a0b81](https://github.com/morluto/rea/commit/52a0b81d05a3731d44174fb074d01dbfb64fc1d3))
 * **json:** check escape expansion before allocating a sizing chunk ([#20761](https://github.com/morluto/rea/issues/20761)) ([01f6932](https://github.com/morluto/rea/commit/01f6932fef40c794b229d50886f5156528fba781))
 * **jvm:** cancel debug inspections waiting for JAR cleanup ([#25874](https://github.com/morluto/rea/issues/25874)) ([a24d15b](https://github.com/morluto/rea/commit/a24d15b4c2d36d7d194d7ec8e34aaf9cdbff22b1))
+* **jvm:** cancel member pages while retained cleanup retries ([#26916](https://github.com/morluto/rea/issues/26916)) ([8f44875](https://github.com/morluto/rea/commit/8f44875546ed50853a20cd419f7de87d84f4af98))
 * **jvm:** distinguish absent classes from manifest uncertainty ([#24279](https://github.com/morluto/rea/issues/24279)) ([22dd832](https://github.com/morluto/rea/commit/22dd8327ea6873cee84bc8cc83eec0b7cd4ab1d7))
 * **jvm:** honor the configured JAR member limit for debug metadata ([#25238](https://github.com/morluto/rea/issues/25238)) ([027d8c5](https://github.com/morluto/rea/commit/027d8c532c60972123dde50a5ce3d7f0ea25d95f))
 * **jvm:** keep debug table coverage partial when declared rows are missing ([#25634](https://github.com/morluto/rea/issues/25634)) ([489089d](https://github.com/morluto/rea/commit/489089d398b3ff0bf262d1b41cf69a42097ad8e9))
