@@ -101,3 +101,11 @@ it("keeps an explicitly sensitive negative time out of the report", () => {
   expect(records[0]?.limitations.join(" ")).toContain(LIMITATION);
   expect(JSON.stringify(records)).not.toContain("2.75");
 });
+
+it("keeps an explicitly sensitive producer out of the limitation", () => {
+  const { records } = decode([{ wait: -2.75 }], DEVTOOLS, ["537.36"]);
+  expect(records[0]?.limitations.join(" ")).toContain(
+    "declares a redacted producer and reports a negative timings.wait",
+  );
+  expect(JSON.stringify(records)).not.toContain("537.36");
+});

@@ -28,6 +28,16 @@ type Projection = Pick<
   "reported" | "numeric_literals" | "binary_fields" | "redactions"
 >;
 
+const visibleProducer = (
+  producer: string,
+  sensitiveValues: readonly string[],
+): string =>
+  sensitiveValues.some(
+    (literal) => literal !== "" && producer.includes(literal),
+  )
+    ? "a redacted producer"
+    : producer;
+
 const validateHarDocument = (raw: unknown) =>
   createHarValidator()(projectHar(raw, [], "validation").reported);
 
@@ -37,6 +47,8 @@ export const decodeHarCapture = (
 ): DecodedCapture => {
   const raw = parseCaptureJson(text, "HAR");
   const adaptations = validateHarDocument(raw);
+  const producerOf = (producer: string) =>
+    visibleProducer(producer, sensitiveValues);
   const ipv6Adaptation = adaptations.bracketedIpv6;
   const { unmeasuredTimings } = adaptations;
   const unmeasuredTimingEntries = new Set(unmeasuredTimings?.entries);
@@ -63,7 +75,7 @@ export const decodeHarCapture = (
     ipv6Adaptation === null
       ? []
       : [
-          `This capture declares ${ipv6Adaptation.producer} and reports bracketed IPv6 serverIPAddress. Original spellings are retained; brackets were removed only from valid IPv6 values in the validation copy. Producer declarations are not authenticated.`,
+          `This capture declares ${producerOf(ipv6Adaptation.producer)} and reports bracketed IPv6 serverIPAddress. Original spellings are retained; brackets were removed only from valid IPv6 values in the validation copy. Producer declarations are not authenticated.`,
         ];
   if (
     !captureObject(raw) ||
@@ -107,50 +119,50 @@ export const decodeHarCapture = (
         ...(adaptedIpv6Entries.has(ordinal) ? ipv6Limitations : []),
         ...(emptyAddressAdaptation !== null && emptyAddressEntries.has(ordinal)
           ? [
-              `This capture declares ${emptyAddressAdaptation.producer} and reports an empty serverIPAddress. The empty value is retained; only the validation copy omits the optional field. The server address is unknown. Producer declarations are not authenticated.`,
+              `This capture declares ${producerOf(emptyAddressAdaptation.producer)} and reports an empty serverIPAddress. The empty value is retained; only the validation copy omits the optional field. The server address is unknown. Producer declarations are not authenticated.`,
             ]
           : []),
         ...(emptyExpiryAdaptation !== null && emptyExpiryEntries.has(ordinal)
           ? [
-              `This capture declares ${emptyExpiryAdaptation.producer} and reports a response cookie with an empty expires, which its HAR writer emits when it has no expiry date for the cookie. The empty value is retained; only the validation copy omits the optional field. Whether the cookie ends with the session is unknown: some WebKit versions also write an empty value for Max-Age, and REA excludes the Set-Cookie value that would tell. Producer declarations are not authenticated.`,
+              `This capture declares ${producerOf(emptyExpiryAdaptation.producer)} and reports a response cookie with an empty expires, which its HAR writer emits when it has no expiry date for the cookie. The empty value is retained; only the validation copy omits the optional field. Whether the cookie ends with the session is unknown: some WebKit versions also write an empty value for Max-Age, and REA excludes the Set-Cookie value that would tell. Producer declarations are not authenticated.`,
             ]
           : []),
         ...(nullStringAdaptation !== undefined && nullStringEntries.has(ordinal)
           ? [
-              `This capture declares ${nullStringAdaptation.producer} and reports null where HAR requires text, in one or more of request.postData.mimeType, response.statusText, response.redirectURL, response.content.mimeType or a response cookie's domain or comment. The nulls are retained; only the validation copy uses an empty string for required fields and omits the optional cookie fields. A null value is unknown, not empty. Producer declarations are not authenticated.`,
+              `This capture declares ${producerOf(nullStringAdaptation.producer)} and reports null where HAR requires text, in one or more of request.postData.mimeType, response.statusText, response.redirectURL, response.content.mimeType or a response cookie's domain or comment. The nulls are retained; only the validation copy uses an empty string for required fields and omits the optional cookie fields. A null value is unknown, not empty. Producer declarations are not authenticated.`,
             ]
           : []),
         ...(firefoxOmissions !== undefined &&
         firefoxOmissionEntries.has(ordinal)
           ? [
-              `This capture declares ${firefoxOmissions.producer} and leaves out values that HAR requires, in one or more of cache.afterRequest, timings, request.headersSize, response.headersSize or response.content.size. The recorded values are retained; only the validation copy omits the cache entry and fills in the others. A missing value is unknown, and a time of 0 with empty timings is not a measurement. Producer declarations are not authenticated.`,
+              `This capture declares ${producerOf(firefoxOmissions.producer)} and leaves out values that HAR requires, in one or more of cache.afterRequest, timings, request.headersSize, response.headersSize or response.content.size. The recorded values are retained; only the validation copy omits the cache entry and fills in the others. A missing value is unknown, and a time of 0 with empty timings is not a measurement. Producer declarations are not authenticated.`,
             ]
           : []),
         ...(negativeTimings !== undefined && negativeTimingEntries.has(ordinal)
           ? [
-              `This capture declares ${negativeTimings.producer} and reports a negative timings.wait, or a negative timings.blocked other than -1, which its HAR writer can calculate for a redirect, a cached response or a request without a response. The recorded values are retained; only the validation copy replaces them. A negative time is not a measurement. Producer declarations are not authenticated.`,
+              `This capture declares ${producerOf(negativeTimings.producer)} and reports a negative timings.wait, or a negative timings.blocked other than -1, which its HAR writer can calculate for a redirect, a cached response or a request without a response. The recorded values are retained; only the validation copy replaces them. A negative time is not a measurement. Producer declarations are not authenticated.`,
             ]
           : []),
         ...(unavailableTimings !== undefined &&
         unavailableTimingEntries.has(ordinal)
           ? [
-              `This capture declares ${unavailableTimings.producer} and reports -1 for one or more of timings.send, timings.wait or timings.receive, which HAR requires to be nonnegative. The recorded values are retained; only the validation copy replaces them. A time of -1 is unknown, not a measurement, and the other timings may be placeholders too. Producer declarations are not authenticated.`,
+              `This capture declares ${producerOf(unavailableTimings.producer)} and reports -1 for one or more of timings.send, timings.wait or timings.receive, which HAR requires to be nonnegative. The recorded values are retained; only the validation copy replaces them. A time of -1 is unknown, not a measurement, and the other timings may be placeholders too. Producer declarations are not authenticated.`,
             ]
           : []),
         ...(reqableOmissions !== undefined &&
         reqableOmissionEntries.has(ordinal)
           ? [
-              `This capture declares ${reqableOmissions.producer} and leaves out response.content.mimeType, or reports response.status 0 without response.statusText or with a time of -1. The recorded values are retained; only the validation copy fills them in. A missing media type is unknown, and a response with status 0 was not recorded, so its sizes are not measurements. Producer declarations are not authenticated.`,
+              `This capture declares ${producerOf(reqableOmissions.producer)} and leaves out response.content.mimeType, or reports response.status 0 without response.statusText or with a time of -1. The recorded values are retained; only the validation copy fills them in. A missing media type is unknown, and a response with status 0 was not recorded, so its sizes are not measurements. Producer declarations are not authenticated.`,
             ]
           : []),
         ...(failedRequests !== undefined && failedRequestEntries.has(ordinal)
           ? [
-              `This capture declares ${failedRequests.producer} and reports response.status 0 with an empty response.content, which its HAR writer emits when it has no response to record, such as after a refused connection. The recorded values are retained; only the validation copy fills in the missing size and media type. The entry records no response. Producer declarations are not authenticated.`,
+              `This capture declares ${producerOf(failedRequests.producer)} and reports response.status 0 with an empty response.content, which its HAR writer emits when it has no response to record, such as after a refused connection. The recorded values are retained; only the validation copy fills in the missing size and media type. The entry records no response. Producer declarations are not authenticated.`,
             ]
           : []),
         ...(unmeasuredTimings !== null && unmeasuredTimingEntries.has(ordinal)
           ? [
-              `This capture declares ${unmeasuredTimings.producer} and reports unavailable timings (-1) in one or more of time, timings.send, timings.wait or timings.receive. Its HAR writer leaves -1 where it measured nothing, such as for a failed or unfinished request, a WebSocket or an open event stream. The recorded values are retained; only the validation copy replaces them. A time of -1 is unknown, and the entry time can leave out parts that were not measured. Producer declarations are not authenticated.`,
+              `This capture declares ${producerOf(unmeasuredTimings.producer)} and reports unavailable timings (-1) in one or more of time, timings.send, timings.wait or timings.receive. Its HAR writer leaves -1 where it measured nothing, such as for a failed or unfinished request, a WebSocket or an open event stream. The recorded values are retained; only the validation copy replaces them. A time of -1 is unknown, and the entry time can leave out parts that were not measured. Producer declarations are not authenticated.`,
             ]
           : []),
         ...(recordsExcluded
@@ -173,7 +185,7 @@ export const decodeHarCapture = (
       ? {}
       : {
           limitations: [
-            `This capture declares ${adaptations.nullPageTimings.producer} and reports null for onContentLoad or onLoad of one or more pages, which its HAR writer does when it recorded no such event for the page before the export. REA omits those optional fields only from its validation copy. A null page time is unknown, and requests that had not finished may be missing. Producer declarations are not authenticated.`,
+            `This capture declares ${producerOf(adaptations.nullPageTimings.producer)} and reports null for onContentLoad or onLoad of one or more pages, which its HAR writer does when it recorded no such event for the page before the export. REA omits those optional fields only from its validation copy. A null page time is unknown, and requests that had not finished may be missing. Producer declarations are not authenticated.`,
           ],
         }),
     total_records: records.length,
