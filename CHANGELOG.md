@@ -10,6 +10,8 @@
 
 - Accept literal filenames and other positional arguments after `--` in registered CLI commands. [#25985](https://github.com/morluto/rea/issues/25985).
 
+- Keep macOS process helper files out of the application directory when you run `analyze` or `analyze-javascript-application` with your cache inside it.
+
 - Shorten the `detail` guidance shared by MCP tools. The `files` and `native` packs use less space in `tools/list` and keep the same tools, defaults and recovery options.
 
 - Preserve cancellation and completed systemd journal header pages when the reader fails to close. Keep cleanup available for retry. [#1065](https://github.com/morluto/rea/issues/1065).

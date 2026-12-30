@@ -18,6 +18,7 @@ import { expect, it, vi } from "vitest";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { writeFakeXcrun } from "../../fixtures/darwinHelperToolchain.js";
+import { withCacheOutsideInput } from "../../../src/filesystem/cacheWriteScope.js";
 import { waitFor } from "../../support/testWait.js";
 import {
   createDarwinHelperCache,
@@ -59,6 +60,31 @@ const fixtureCache = async (
     });
   return { directory, source, compiled, root, xcrun, create };
 };
+
+it.runIf(posix)(
+  "keeps helper lookup and publication outside linked input roots for this operation",
+  async () => {
+    const fixture = await fixtureCache("rea-helper-cache-input-");
+    const input = join(fixture.directory, "application");
+    await mkdir(input);
+    await symlink(input, dirname(fixture.root));
+    const cache = fixture.create();
+    const root = await realpath(input);
+    await withCacheOutsideInput(root, async () => {
+      expect(await cache.lookup()).toEqual({ kind: "unavailable" });
+      expect(await readdir(input)).toEqual([]);
+    });
+    const key = await missKey(cache);
+    await withCacheOutsideInput(root, async () => {
+      expect(await cache.publish(key, fixture.compiled)).toBeUndefined();
+      expect(await readdir(fixture.root)).toEqual([]);
+    });
+    const executable = await cache.publish(key, fixture.compiled);
+    expect(executable).toBeDefined();
+    expect(await cache.lookup()).toEqual({ kind: "hit", executable });
+    await cache.close();
+  },
+);
 
 const missKey = async (
   cache: ReturnType<typeof createDarwinHelperCache>,

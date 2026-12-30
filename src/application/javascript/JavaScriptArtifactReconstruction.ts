@@ -5,6 +5,7 @@ import { artifactNameForClassification } from "../../domain/artifactNameSelectio
 import type { AnalysisSettingValues } from "../../domain/analysisSettings.js";
 import { currentAnalysisRefusalSpelling } from "../../domain/analysisRefusalSpelling.js";
 import { selectedAnalysisSetting } from "../../domain/analysisSettingDefinitions.js";
+import { withCacheOutsideInput } from "../../filesystem/cacheWriteScope.js";
 import { absoluteCallerPath } from "../../filesystem/callerPath.js";
 import {
   DEFAULT_ASAR_HEADER_ADMISSION,
@@ -82,6 +83,12 @@ export interface JavaScriptArtifactReconstructionResult extends Readonly<
   readonly limitations: readonly string[];
 }
 
+interface SelectedInput {
+  readonly selectedPath: string;
+  readonly path: string;
+  readonly metadata: Stats;
+}
+
 export const reconstructJavaScriptArtifact = async (
   input: AnalyzeJavaScriptApplicationInput,
   scope: ArtifactResourceScope,
@@ -91,8 +98,12 @@ export const reconstructJavaScriptArtifact = async (
   asarHeaderAdmission: AsarHeaderAdmission = DEFAULT_ASAR_HEADER_ADMISSION,
   overrides?: Readonly<Partial<AnalysisSettingValues>>,
   memberMutationAllowance?: JavaScriptMemberMutationAllowance,
-): Promise<JavaScriptArtifactReconstructionResult> =>
-  scope.run(async () => {
+): Promise<JavaScriptArtifactReconstructionResult> => {
+  const reconstruct = async ({
+    selectedPath,
+    path,
+    metadata,
+  }: SelectedInput): Promise<JavaScriptArtifactReconstructionResult> => {
     const reportPhase = async (
       phase: string,
       message: string,
@@ -105,9 +116,6 @@ export const reconstructJavaScriptArtifact = async (
       });
       await checkpointJavaScriptAnalysis(signal);
     };
-    assertReconstructionActive(signal);
-    const selectedPath = absoluteCallerPath(input.input_path);
-    const { path, metadata } = await resolveSelectedInput(selectedPath, signal);
     const format = resolveFormat(path, metadata, input, selectedPath);
     const snapshot = await scanCanonicalArtifactInventoryInScope(
       path,
@@ -486,14 +494,23 @@ export const reconstructJavaScriptArtifact = async (
     if (reconstructionOutcome.kind === "failed")
       throw reconstructionOutcome.cause;
     return reconstructionOutcome.result;
+  };
+  return scope.run(async () => {
+    assertReconstructionActive(signal);
+    const selected = await resolveSelectedInput(
+      absoluteCallerPath(input.input_path),
+      signal,
+    );
+    return withCacheOutsideInput(selected.path, () => reconstruct(selected));
   });
+};
 
 const OPERATION = "analyze_javascript_application";
 
 const resolveSelectedInput = async (
   inputPath: string,
   signal: AbortSignal | undefined,
-): Promise<{ readonly path: string; readonly metadata: Stats }> => {
+): Promise<SelectedInput> => {
   try {
     const metadata = await stat(inputPath);
     assertReconstructionActive(signal);
@@ -504,7 +521,7 @@ const resolveSelectedInput = async (
       metadata.isDirectory() ? constants.R_OK | constants.X_OK : constants.R_OK,
     );
     assertReconstructionActive(signal);
-    return { path, metadata };
+    return { selectedPath: inputPath, path, metadata };
   } catch (cause: unknown) {
     const code =
       cause instanceof Error && "code" in cause ? String(cause.code) : "";
