@@ -1,5 +1,5 @@
 import { ChildProcess } from "node:child_process";
-import { once } from "node:events";
+import { EventEmitter, once } from "node:events";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -183,6 +183,31 @@ describe("browser startup outcomes", () => {
         clock.mockRestore();
         vi.useRealTimers();
       }
+    },
+  );
+
+  it.each(["connected", "already disconnected", "disconnecting"] as const)(
+    "observes a %s Playwright browser while reading its port",
+    async (state) => {
+      const activePortPath = join(await temporaryRoot(), "DevToolsActivePort");
+      await writeFile(activePortPath, "43117\n/devtools/browser/fixture");
+      const browser = Object.assign(new EventEmitter(), {
+        isConnected: () => state !== "already disconnected",
+      });
+      const pending = waitForBrowserDevtoolsPort({
+        browser,
+        executable: process.execPath,
+        activePortPath,
+      });
+      if (state === "disconnecting") browser.emit("disconnected");
+      if (state === "connected") await expect(pending).resolves.toBe(43117);
+      else
+        await expect(pending).rejects.toMatchObject({
+          failure: "disconnected",
+          exitCode: null,
+          signalCode: null,
+        });
+      expect(browser.listenerCount("disconnected")).toBe(0);
     },
   );
 
