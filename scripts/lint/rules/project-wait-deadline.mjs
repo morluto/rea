@@ -43,10 +43,34 @@ const unwrapValue = createExpressionUnwrapper(
   "TSTypeAssertion",
 );
 
+const isEventWait = (sourceCode, call) =>
+  call?.type === "CallExpression" &&
+  call.arguments.length >= 3 &&
+  (isModuleExport(sourceCode, call.callee, "node:events", "once") ||
+    isModuleExport(sourceCode, call.callee, "events", "once"));
+
+const onlyEventOptions = (sourceCode, variable) =>
+  variable.references.every(({ init, identifier }) => {
+    if (init) return true;
+    let call = identifier.parent;
+    while (unwrapValue(call) === identifier) call = call.parent;
+    return (
+      isEventWait(sourceCode, call) &&
+      unwrapValue(call.arguments[2]) === identifier
+    );
+  });
+
 const resolvedValue = (sourceCode, expression) => {
   const node = unwrapValue(expression);
   if (node?.type !== "Identifier") return node;
-  return unwrapValue(constInitializer(findBinding(sourceCode, node)) ?? node);
+  const variable = findBinding(sourceCode, node);
+  const value = unwrapValue(constInitializer(variable));
+  if (
+    value?.type === "ObjectExpression" &&
+    !onlyEventOptions(sourceCode, variable)
+  )
+    return;
+  return value;
 };
 
 const eventSignal = (sourceCode, expression) => {
@@ -62,12 +86,7 @@ const eventSignal = (sourceCode, expression) => {
 };
 
 const fixedEventTimeout = (sourceCode, call) => {
-  if (
-    call.arguments.length < 3 ||
-    (!isModuleExport(sourceCode, call.callee, "node:events", "once") &&
-      !isModuleExport(sourceCode, call.callee, "events", "once"))
-  )
-    return;
+  if (!isEventWait(sourceCode, call)) return;
   const timeout = eventSignal(sourceCode, call.arguments[2]);
   if (timeout?.type !== "CallExpression") return;
   const callee = unwrap(timeout.callee);

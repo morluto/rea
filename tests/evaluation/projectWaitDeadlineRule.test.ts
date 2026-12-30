@@ -9,6 +9,11 @@ const filename = fileURLToPath(
 const vitest = `import { expect, vi } from "vitest";`;
 tester.run("project-wait-deadline", rule, {
   valid: [
+    `import { once } from "node:events"; const options = { signal: AbortSignal.timeout(500) }; options.signal = controller.signal; await once(socket, "message", options);`,
+    `import { once } from "node:events"; const options = { signal: AbortSignal.timeout(500) }; delete options.signal; await once(socket, "message", options);`,
+    `import { once } from "node:events"; const options = { signal: AbortSignal.timeout(500) }; const alias = options; alias["signal"] = controller.signal; await once(socket, "message", options);`,
+    `import { once } from "node:events"; const options = { signal: AbortSignal.timeout(500) }; Object.assign(options, { signal: controller.signal }); await once(socket, "message", options);`,
+    `import { once } from "node:events"; const options = { signal: AbortSignal.timeout(500) }; configure(options); await once(socket, "message", options);`,
     `import { once } from "node:events"; const key = "signal"; await once(socket, "message", { signal: AbortSignal.timeout(500), [key]: controller.signal });`,
     `import { once } from "node:events"; const { options } = { signal: AbortSignal.timeout(500), options: { signal: controller.signal } }; await once(socket, "message", options);`,
     `import { once } from "node:events"; await once(socket, "message", { signal: AbortSignal.timeout(500), ...{ signal: controller.signal } });`,
@@ -33,12 +38,18 @@ tester.run("project-wait-deadline", rule, {
     `${vitest} vi.waitUntil;`,
   ].map((code) => ({ code, filename })),
   invalid: [
+    {
+      code: `import { once as wait } from "node:events"; const options = { signal: AbortSignal.timeout(500) }; await wait(socket, "open", options); await wait(socket, "message", options);`,
+      filename,
+      errors: [{ messageId: "eventTimeout" }, { messageId: "eventTimeout" }],
+    },
     ...[
       `import { once } from "node:events"; await once(socket, "message", { ...defaults, signal: AbortSignal.timeout(500), capture: true });`,
       `import { once } from "node:events"; const maxWait = 5_000 as const; const signal = AbortSignal.timeout(maxWait); await once(socket, "ready", { signal } as const);`,
       `import { once } from "node:events"; const signal = AbortSignal.timeout(1_000); await once(socket, "message", { signal });`,
       `import { once as receive } from "events"; await receive(socket, "data", { signal: AbortSignal.timeout(500) });`,
       `import * as events from "node:events"; await events["once"](socket, "open", { ["signal"]: AbortSignal["timeout"](500) });`,
+      `import { once } from "node:events"; const options = { signal: AbortSignal.timeout(500) }; await once(socket, "message", options as EventOptions);`,
       `import { once } from "node:events"; const limit = 1_000; const options = { signal: AbortSignal.timeout(limit) }; await once(socket, "close", options);`,
     ].map((code) => ({
       code,
