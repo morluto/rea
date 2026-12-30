@@ -74,6 +74,28 @@ it("shows the array repeat hint when only the default mentions repeat", () => {
   expect(help.match(/\(repeat the flag for each value\)/g)).toHaveLength(1);
 });
 
+it("names the accepted values of repeatable enum options", () => {
+  const help = formatCommandHelp("rea sample", {
+    options: z.object({
+      engine: z
+        .array(z.enum(["fast", "full"]))
+        .default([])
+        .describe("Engine"),
+      rules: z
+        .array(z.enum(["left", "right"]))
+        .min(1)
+        .optional()
+        .describe("Rule; repeat to select several"),
+      names: z.array(z.string()).default([]).describe("Names"),
+    }),
+  });
+  expect(help.split("\n").slice(-3)).toEqual([
+    "  --engine <fast|full>  Engine (repeat the flag for each value)",
+    "  --rules <left|right>  Rule; repeat to select several",
+    "  --names <array>       Names (repeat the flag for each value)",
+  ]);
+});
+
 it("preserves blank description spacing by row type", () => {
   const list = formatCommandListHelp("rea", {
     commands: [

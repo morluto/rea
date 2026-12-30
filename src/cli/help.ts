@@ -67,6 +67,13 @@ const typeName = (field: z.ZodType): string => {
   return "value";
 };
 
+const optionValueName = (field: z.ZodType, type: string): string => {
+  const declared = declaredOptionType(field);
+  return declared instanceof z.ZodArray && declared.element instanceof z.ZodEnum
+    ? typeName(declared.element)
+    : type;
+};
+
 const shownDefault = (field: z.ZodType, type: string): unknown => {
   const metadata = field.meta();
   const value =
@@ -106,7 +113,8 @@ const optionRows = (
 ): HelpCommandRow[] =>
   fields(options).map(({ key, field, type }) => {
     const short = alias?.[key];
-    const value = type === "boolean" ? "" : ` <${type}>`;
+    const value =
+      type === "boolean" ? "" : ` <${optionValueName(field, type)}>`;
     const label = `${optionFlagName(key)}${short === undefined ? "" : `, -${short}`}${value}`;
     const description = fieldDescription(field, type);
     return optionRow(
