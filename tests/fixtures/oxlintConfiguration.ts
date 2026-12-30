@@ -64,7 +64,7 @@ export const lintRepositoryProject = async (
       "json",
       ...files.map(([file]) => file),
     ],
-    { cwd: root, encoding: "utf8" },
+    { cwd: root, encoding: "utf8", timeout: 30_000 },
   );
   if (result.error !== undefined) throw result.error;
   return result;
