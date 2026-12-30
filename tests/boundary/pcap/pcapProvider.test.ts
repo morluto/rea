@@ -1001,6 +1001,42 @@ it("keeps the packet summary when only the DNS wire pass exits unsuccessfully", 
   });
 });
 
+it("names the output budget that stopped only the DNS pass and admits both passes once raised", async () => {
+  const padded = (json: string) =>
+    `[${" ".repeat(8 * 1024 * 1024 + 1024)}${json.slice(1)}`;
+  const dnsJson = padded(TSHARK_DNS_JSON);
+  const stopped = await providerWith({ dnsJson });
+  expect(await captureResult(stopped.provider, stopped.root)).toMatchObject({
+    coverage: "partial",
+    dns_identity_limit: {
+      control_kind: "parameter",
+      parameter: "producer_limits.output_bytes",
+      effective_value: 8 * 1024 * 1024,
+      default_value: 8 * 1024 * 1024,
+      unit: "bytes",
+      minimum: 1,
+      applies_at: "next_call",
+    },
+  });
+
+  const raised = await providerWith({
+    dnsJson,
+    tsharkJson: padded(TSHARK_JSON),
+  });
+  const result = await evidenceResult(raised.provider, {
+    operation: "inspect_pcap_capture",
+    input: {
+      path: await captureFixture(raised.root),
+      producer_limits: { output_bytes: 9 * 1024 * 1024 },
+    },
+  });
+  expect(result).toMatchObject({
+    coverage: "complete",
+    tls_sni_values: ["api.example.com"],
+  });
+  expect(result).not.toHaveProperty("dns_identity_limit");
+});
+
 it("reports partial DNS coverage when raw extraction fails without selected DNS facts", async () => {
   const base: { _source: { layers: Record<string, unknown> } }[] =
     JSON.parse(TSHARK_JSON);
