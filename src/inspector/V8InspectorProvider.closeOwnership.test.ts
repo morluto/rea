@@ -24,6 +24,32 @@ import {
   V8InspectorProvider,
 } from "./V8InspectorProvider.js";
 
+it("runs a fresh close for work admitted as the previous file cleanup settles", async () => {
+  const admission = new V8InspectorAdmission();
+  const started = createDeferred<void>();
+  const release = createDeferred<void>();
+  const cleanup = vi
+    .spyOn(admission.files, "retryCleanup")
+    .mockImplementationOnce(() => {
+      started.resolve();
+      return release.promise;
+    });
+  const first = admission.close();
+  onTestFinished(async () => {
+    release.resolve();
+    cleanup.mockRestore();
+    await first;
+  });
+  await awaitAcknowledgement(started.promise, first, "inspector file cleanup");
+  release.resolve();
+  await release.promise;
+  const next = await admission.run(async () => ({
+    closing: Promise.all([admission.close(), admission.close()]),
+  }));
+  await Promise.all([first, next.closing]);
+  expect(cleanup).toHaveBeenCalledTimes(2);
+});
+
 const inspectorCloseFixture = async () => {
   const root = await createTestTempDirectory("rea-inspector-close-owner-");
   const scriptPath = join(root, "target.js");
