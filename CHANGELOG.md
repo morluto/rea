@@ -2,8 +2,6 @@
 
 ## Unreleased
 
-- Use the command that started setup in Hopper installation failure guidance, including `npx` and `bunx`.
-
 - Report incomplete RAM and Joybus entry instructions when inspecting a Game Boy Advance multiboot ROM. [#26691](https://github.com/morluto/rea/pull/26691).
 
 - Count distinct limitations from both the parent Evidence and the report in native export summaries and pages, including limitations omitted from the inline list. [#26692](https://github.com/morluto/rea/pull/26692)
@@ -24,6 +22,8 @@
 - Keep macOS process helper files out of the application directory when you run `analyze` or `analyze-javascript-application` with your cache inside it.
 
 - Shorten the `detail` guidance shared by MCP tools. The `files` and `native` packs use less space in `tools/list` and keep the same tools, defaults and recovery options.
+
+- Keep the setup command you used, including `npx` or `bunx`, when suggesting how to retry a failed Hopper installation. [#26753](https://github.com/morluto/rea/pull/26753)
 
 - Have `rea doctor` explain when this computer cannot run REA and show how to repeat the requested checks on another computer. [#26704](https://github.com/morluto/rea/pull/26704)
 
