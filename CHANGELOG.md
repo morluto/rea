@@ -3,7 +3,6 @@
 ## Unreleased
 
 - Let a cancelled JVM member page read return while a previous file close is retried. [#26916](https://github.com/morluto/rea/pull/26916) Thanks @XiaoBinGan.
-- Let cancelled YARA scans return while a previous snapshot file close finishes.
 
 - Let cancelled ELF note, dependency, unwind, build-config and kernel-module inspections return while a previous file close finishes. [#26897](https://github.com/morluto/rea/pull/26897) Thanks @XiaoBinGan.
 
@@ -14,6 +13,8 @@
 - Let cancelled binary target resolution return while REA retries an earlier file close. [#26896](https://github.com/morluto/rea/pull/26896) Thanks @XiaoBinGan.
 
 - Let a cancelled file read return while REA finishes closing an earlier file.
+
+- Let cancelled YARA scans return while a previous snapshot file close finishes. [#26935](https://github.com/morluto/rea/pull/26935) Thanks @XiaoBinGan.
 
 - Let a cancelled binary hardening inspection return while a previous file close finishes. [#26825](https://github.com/morluto/rea/pull/26825) Thanks @XiaoBinGan.
 
@@ -36,6 +37,8 @@
 - Let cancelled Solidity ABI and metadata requests return while a previous file close finishes.
 
 - Check DX10 DDS payload sizes for packed AYUV, Y410 and Y416 and for single-level NV12, P010 and P016 textures and arrays. [#26198](https://github.com/morluto/rea/pull/26198) Thanks @ShuaixinHuang.
+
+- Let cancelled UEFI firmware inspections return while a previous file close finishes. [#26922](https://github.com/morluto/rea/pull/26922) Thanks @XiaoBinGan. [#26922](https://github.com/morluto/rea/pull/26922) Thanks @XiaoBinGan.
 
 - Keep DDS volume payloads visible without estimating their size when the DX10 array count is invalid. [#26872](https://github.com/morluto/rea/pull/26872) Thanks @2SinceJuly.
 
@@ -77,6 +80,8 @@
 - Require complete ZIP, 7z and gzip signatures before reporting archive contents as observed in VSIX members. Keep filename hints marked as inferred. [#26887](https://github.com/morluto/rea/pull/26887) Thanks @2SinceJuly.
 
 - List every supported `artifact_limits` key in CLI and MCP help for inspecting and extracting artifacts. [#26784](https://github.com/morluto/rea/pull/26784)
+
+- Keep journal byte offsets and MFT record indexes separate when exporting NTFS pages to CSV or TSV. [#26932](https://github.com/morluto/rea/pull/26932) Thanks @ShuaixinHuang.
 
 - Keep continuation cursors off CSV and TSV tables that repeat across search pages. Matches and page-specific blocks retain their cursors. [#26848](https://github.com/morluto/rea/pull/26848) Thanks @2SinceJuly.
 

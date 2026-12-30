@@ -1,5 +1,4 @@
 import { createHash, randomUUID } from "node:crypto";
-import { setImmediate as nextTurn } from "node:timers/promises";
 import {
   chmod,
   copyFile,
@@ -52,20 +51,12 @@ import {
 } from "../../fixtures/yara/yaraXRecordings.js";
 import { yaraImplementationOf } from "../../../src/yara/YaraProviderIdentity.js";
 import { expectProviderLaunchCleanup } from "../../support/process/expectProviderLaunchCleanup.js";
-import { interceptFileCloses } from "../../support/interceptFileCloses.js";
+import { waitForTestPidFile } from "../../support/process/pidFile.js";
+import { expectCancellationDuringRetry } from "../../fixtures/descriptorCloseFailure.js";
 import { phaseGate } from "../../support/lifecycleHarness.js";
+import { interceptFileCloses } from "../../support/interceptFileCloses.js";
 
 const it = test.skipIf(process.platform === "win32");
-
-const stubPid = async (args: string): Promise<number> => {
-  for (;;) {
-    try {
-      return Number(await readFile(`${args}.pid`, "utf8"));
-    } catch {
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    }
-  }
-};
 
 const colonRule = async (root: string, name: string): Promise<string> => {
   const directory = join(root, `rea-yara-ns:rea-yara-split-${randomUUID()}`);
@@ -75,7 +66,10 @@ const colonRule = async (root: string, name: string): Promise<string> => {
   return rule;
 };
 
-const fixture = async (mode: string) => {
+const fixture = async (
+  mode: string,
+  launcher: YaraLauncher = interpreterLauncher,
+) => {
   const root = await createTestTempDirectory("rea-yara-provider-");
   const command = await writeYaraStub(root);
   const sample = join(root, "sample.bin");
@@ -83,11 +77,7 @@ const fixture = async (mode: string) => {
   const rule = join(root, "packers.yar");
   await writeFile(rule, RULE);
   const args = join(root, "args.json");
-  const service = stubService(command, {
-    ...process.env,
-    YARA_STUB_MODE: mode,
-    YARA_STUB_ARGS: args,
-  });
+  const service = stubMode(command, mode, launcher, args);
   return { root, command, sample, rule, args, service };
 };
 
@@ -124,6 +114,16 @@ const stubMode = (
     },
     launcher,
   );
+const hangingFixture = async (launch: YaraLauncher = interpreterLauncher) => {
+  const launches: { pid: number; cwd: undefined }[] = [];
+  const setup = await fixture("hang", async (options) => {
+    const child = await launch(options);
+    launches.push({ pid: child.ownership.processGroupId, cwd: undefined });
+    return child;
+  });
+  return { ...setup, launches };
+};
+
 const snapshotService = (
   command: string,
   mode: string,
@@ -447,7 +447,7 @@ describe("inspect_yara_matches with a yara stand-in", () => {
   });
 
   it("stops a scan at command_timeout_ms", async () => {
-    const { sample, rule, args, service } = await fixture("hang");
+    const { sample, rule, launches, service } = await hangingFixture();
     const error = await refusal(
       service.inspect({
         path: sample,
@@ -463,9 +463,8 @@ describe("inspect_yara_matches with a yara stand-in", () => {
       }),
     });
     expect(error.cleanupIncomplete).toBe(false);
-    await expectProviderLaunchCleanup([
-      { pid: await stubPid(args), cwd: undefined },
-    ]);
+    expect(launches).toHaveLength(1);
+    await expectProviderLaunchCleanup(launches);
     await expect(service.close()).resolves.toBeUndefined();
   });
 
@@ -476,19 +475,26 @@ describe("inspect_yara_matches with a yara stand-in", () => {
       { path: sample, rule_paths: [rule] },
       { signal: controller.signal },
     );
-    const pid = await stubPid(args);
-    controller.abort();
-    const result = await pending;
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.error._tag).toBe("AnalysisCancelledError");
-    expect(result.error.cleanupIncomplete).toBe(false);
-    await expectProviderLaunchCleanup([{ pid, cwd: undefined }]);
-    await expect(service.close()).resolves.toBeUndefined();
+    try {
+      let pid: number;
+      let result: Awaited<typeof pending>;
+      try {
+        pid = await waitForTestPidFile(`${args}.pid`, 10_000);
+      } finally {
+        controller.abort();
+        result = await pending;
+      }
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.error._tag).toBe("AnalysisCancelledError");
+      expect(result.error.cleanupIncomplete).toBe(false);
+      await expectProviderLaunchCleanup([{ pid, cwd: undefined }]);
+    } finally {
+      await expect(service.close()).resolves.toBeUndefined();
+    }
   });
 
   it("retains a failed process cleanup and retries it before the next scan", async () => {
-    const { command, sample, rule, args } = await fixture("hang");
     let attempts = 0;
     const launcher: YaraLauncher = async (spawn) => {
       const launched = await interpreterLauncher(spawn);
@@ -504,7 +510,7 @@ describe("inspect_yara_matches with a yara stand-in", () => {
         },
       };
     };
-    const service = stubMode(command, "hang", launcher, args);
+    const { sample, rule, service, launches } = await hangingFixture(launcher);
     const error = await refusal(
       service.inspect({
         path: sample,
@@ -513,7 +519,7 @@ describe("inspect_yara_matches with a yara stand-in", () => {
       }),
     );
     expect(error.cleanupIncomplete).toBe(true);
-    const pid = await stubPid(args);
+    expect(launches).toHaveLength(1);
     const second = await service.inspect({
       path: sample,
       rule_paths: [rule],
@@ -523,7 +529,8 @@ describe("inspect_yara_matches with a yara stand-in", () => {
     if (second.ok) return;
     expect(second.error._tag).toBe("AnalysisTimeoutError");
     expect(second.error.cleanupIncomplete).toBe(false);
-    await expectProviderLaunchCleanup([{ pid, cwd: undefined }]);
+    expect(launches).toHaveLength(2);
+    await expectProviderLaunchCleanup(launches);
     await expect(service.close()).resolves.toBeUndefined();
   });
 
@@ -1071,87 +1078,54 @@ describe("inspect_yara_matches with a yara stand-in", () => {
     });
   });
 
-  it("retains completed target file identity when target snapshot handle close fails", async () => {
-    const { command, sample, rule } = await fixture("match");
-    let failedCloseOnce = false;
-    let closeAttempts = 0;
-    const service = snapshotService(command, "match", {
-      openSnapshotFile: async (path) => {
-        const handle = await open(path, "wx", 0o600);
-        if (failedCloseOnce || !path.endsWith("target.bin")) return handle;
-        failedCloseOnce = true;
-        return withClose(handle, async (target) => {
-          closeAttempts += 1;
-          if (closeAttempts === 1)
-            throw new Error("injected target handle close failure");
-          return target.close();
-        });
-      },
-    });
-    const error = await refusal(
-      service.inspect({ path: sample, rule_paths: [rule] }),
-    );
-    expect(error.cleanupIncomplete).toBe(true);
-    expect(error.partialObservation).toEqual(snapshotHash(sample, SAMPLE));
-    await expect(service.close()).resolves.toBeUndefined();
-    expect(closeAttempts).toBe(2);
-    expect(error.cleanupIncomplete).toBe(false);
-  });
-
-  it("cancels a scan waiting for a retained target snapshot handle close", async () => {
-    const { command, sample, rule } = await fixture("match");
-    const cleanupRetry = phaseGate<FileHandle>();
-    let closeAttempts = 0;
-    const service = snapshotService(command, "match", {
-      openSnapshotFile: async (path) => {
-        const handle = await open(path, "wx", 0o600);
-        if (!path.endsWith("target.bin")) return handle;
-        return withClose(handle, async (target) => {
-          closeAttempts += 1;
-          if (closeAttempts === 1)
-            throw new Error("injected target handle close failure");
-          await cleanupRetry.hold(target);
-          return target.close();
-        });
-      },
-    });
-    try {
-      const error = await refusal(
-        service.inspect({ path: sample, rule_paths: [rule] }),
-      );
-      expect(error.cleanupIncomplete).toBe(true);
-      const controller = new AbortController();
-      const reason = new Error("Cancelled during target snapshot cleanup");
-      const inspection = service.inspect(
-        { path: sample, rule_paths: [rule] },
-        { signal: controller.signal },
-      );
+  it.each(["close", "cancelled request"] as const)(
+    "retains completed target file identity after a failed snapshot close during %s",
+    async (state) => {
+      const cleanupRetry = phaseGate<FileHandle>();
+      const handles: FileHandle[] = [];
+      const { command, sample, rule } = await fixture("match");
+      let closeAttempts = 0;
+      const service = snapshotService(command, "match", {
+        openSnapshotFile: async (path) => {
+          const handle = await open(path, "wx", 0o600);
+          if (!path.endsWith("target.bin")) return handle;
+          handles.push(handle);
+          return withClose(handle, async (target) => {
+            closeAttempts += 1;
+            if (closeAttempts === 1)
+              throw new Error("injected target handle close failure");
+            if (state === "cancelled request") await cleanupRetry.hold(target);
+            return target.close();
+          });
+        },
+      });
+      const input = { path: sample, rule_paths: [rule] };
+      let error: AnalysisError;
       try {
-        const retained = await cleanupRetry.reached(
-          inspection,
-          "retained snapshot cleanup",
-        );
-        expect(retained.fd).toBeGreaterThanOrEqual(0);
-        controller.abort(reason);
-        const outcome = await Promise.race([
-          inspection,
-          nextTurn("waiting for retained snapshot cleanup" as const),
-        ]);
-        if (typeof outcome === "string") throw new Error(outcome);
-        expect(outcome.ok).toBe(false);
-        if (outcome.ok) return;
-        expect(outcome.error._tag).toBe("AnalysisCancelledError");
-        expect(projectAnalysisError(outcome.error).code).toBe("cancelled");
+        error = await refusal(service.inspect(input));
+        expect(error.cleanupIncomplete).toBe(true);
+        expect(error.partialObservation).toEqual(snapshotHash(sample, SAMPLE));
+        if (state === "cancelled request") {
+          await expectCancellationDuringRetry(
+            cleanupRetry,
+            (signal) => service.inspect(input, { signal }),
+            (held) => {
+              expect(held).toBe(handles[0]);
+              expect(held.fd).toBeGreaterThanOrEqual(0);
+              expect(error.cleanupIncomplete).toBe(true);
+            },
+          );
+        }
       } finally {
-        controller.abort();
         cleanupRetry.release();
-        await Promise.allSettled([inspection]);
+        await expect(service.close()).resolves.toBeUndefined();
       }
-    } finally {
-      cleanupRetry.release();
-      await service.close();
-    }
-  });
+      expect(handles).toHaveLength(1);
+      expect(handles[0]?.fd).toBe(-1);
+      expect(closeAttempts).toBe(2);
+      expect(error.cleanupIncomplete).toBe(false);
+    },
+  );
 
   it("retains completed target file identity when cancelled during target snapshot handle close", async () => {
     const { command, sample, rule } = await fixture("match");
