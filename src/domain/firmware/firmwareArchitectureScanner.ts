@@ -152,6 +152,11 @@ const appendElfAndUImageCandidates = (
       }),
     });
   }
+  if (uimage.unmappedCount > 0) {
+    limitations.push(
+      `${String(uimage.unmappedCount)} of ${String(uimage.report.total)} CRC-verified U-Boot uImage headers declare an ih_arch with no CPU family mapping.`,
+    );
+  }
 };
 
 const appendEspImageCandidates = (
