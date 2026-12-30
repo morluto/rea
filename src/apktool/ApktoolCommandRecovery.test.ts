@@ -480,3 +480,60 @@ it.each([
     }
   },
 );
+
+it("cancels a command waiting for retained cleanup before acquiring its replacement", async () => {
+  const { ApktoolCommandCleanup } = await import("./ApktoolCommandCleanup.js");
+  const commands = new ApktoolCommandCleanup();
+  const gate = phaseGate();
+  const stop = vi.fn(async () => {
+    await gate.hold();
+    return { status: "verified-cleanup" as const };
+  });
+  const failure = commands.retainFailure(
+    new OwnedCommandFailure(
+      "process",
+      "failed",
+      null,
+      "denied",
+      undefined,
+      ["process"],
+      { stop } as unknown as ProviderProcessSupervisor,
+    ),
+    new ProviderAdapterError("apktool", "inspect_apktool_client"),
+    "inspect_apktool_client",
+  );
+  const controller = new AbortController();
+  const reason = { caller: "cancel waiting command" };
+  const acquire = vi.fn(async () => undefined);
+  const running = commands.run(
+    acquire,
+    "inspect_apktool_client",
+    controller.signal,
+  );
+  try {
+    await gate.reached(running, "retained command cleanup");
+    controller.abort(reason);
+    const outcome = await Promise.race([
+      running.then(
+        () => ({ kind: "resolved" as const }),
+        (cause: unknown) => ({ kind: "rejected" as const, cause }),
+      ),
+      nextTurn("waiting for retained command cleanup" as const),
+    ]);
+    if (typeof outcome === "string") throw new Error(outcome);
+    if (outcome.kind !== "rejected") throw new Error("Expected cancellation");
+    expect(outcome.cause).toMatchObject({
+      _tag: "AnalysisCancelledError",
+      cause: reason,
+    });
+    expect(acquire).not.toHaveBeenCalled();
+    expect(stop).toHaveBeenCalledOnce();
+    expect(failure.cleanupIncomplete).toBe(true);
+  } finally {
+    controller.abort();
+    gate.release();
+    await running.catch(() => undefined);
+    await commands.close();
+    expect(failure.cleanupIncomplete).toBe(false);
+  }
+});

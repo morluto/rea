@@ -58,6 +58,7 @@ import { projectApktoolStringTables } from "./ApktoolStringTables.js";
 import {
   AnalysisProtocolError,
   cancelledBy,
+  carriedReason,
   isAborted,
   OwnerCancellation,
   unsupportedTarget,
@@ -124,6 +125,12 @@ const apktoolDecodeTimeoutGuidance = (timeoutMs: number) => ({
       : `decode_timeout_ms is already at the maximum ${String(MAX_NODE_TIMER_DELAY_MS)} ms; do not increase it further.`
   } A change applies on the next decode. It does not raise producer_limits.output_bytes or the version probe. Allow execution, cleanup and delivery headroom in the outer MCP client deadline. Confirm outstanding work and cleanup before retrying.`,
 });
+
+const cancelApktool =
+  (operation: string) =>
+  (reason: unknown): never => {
+    throw cancelledBy(operation, carriedReason(reason));
+  };
 
 const throwIfCancelled = (
   operation: string,
@@ -353,10 +360,13 @@ export class ApktoolProvider {
       this.#commands
         .run(
           () =>
-            this.#artifacts.run(() =>
-              this.#inspectAvailability(operationSignal),
+            this.#artifacts.run(
+              () => this.#inspectAvailability(operationSignal),
+              operationSignal,
+              cancelApktool("inspect_apktool_client"),
             ),
           "inspect_apktool_client",
+          operationSignal,
         )
         .catch((cause: unknown) => {
           throw analysisClientFailureForOperation(
@@ -424,8 +434,14 @@ export class ApktoolProvider {
     return this.#track(
       this.#commands
         .run(
-          () => this.#artifacts.run(() => this.#execute(request, signal)),
+          () =>
+            this.#artifacts.run(
+              () => this.#execute(request, signal),
+              signal,
+              cancelApktool(request.operation),
+            ),
           request.operation,
+          signal,
         )
         .catch((cause: unknown) =>
           err(

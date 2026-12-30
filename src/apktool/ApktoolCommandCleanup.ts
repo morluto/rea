@@ -10,6 +10,7 @@ import {
   ArtifactReaderFailure,
 } from "../resources/index.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
+import { carriedReason, cancelledBy } from "../domain/analysisErrorCore.js";
 import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { RegularFileCleanupFailure } from "../filesystem/OwnedRegularFile.js";
@@ -27,12 +28,22 @@ export class ApktoolCommandCleanup {
   readonly #scope = new ArtifactResourceScope();
   readonly #owners = new Set<CommandOwner>();
 
-  async run<T>(operation: () => Promise<T>, name: string): Promise<T> {
+  async run<T>(
+    operation: () => Promise<T>,
+    name: string,
+    signal?: AbortSignal,
+  ): Promise<T> {
     try {
-      return await this.#scope.run(() => {
-        this.#prune();
-        return operation();
-      });
+      return await this.#scope.run(
+        () => {
+          this.#prune();
+          return operation();
+        },
+        signal,
+        (reason) => {
+          throw cancelledBy(name, carriedReason(reason));
+        },
+      );
     } catch (cause) {
       throw this.#retryFailure(cause, name);
     }
