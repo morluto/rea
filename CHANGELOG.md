@@ -23,6 +23,8 @@
 
 - Keep listing object files after the XFG hash map in Windows SDK libraries. A leading COFF map records its offset and size separately from the symbol tables. [#26272](https://github.com/morluto/rea/pull/26272). Thanks @mvanhorn.
 
+- `rea analyze` now reads an ASAR selected through a link ending in `.asar` even when the file it points to has no extension.
+
 - Read Unity 2018 `global-metadata.dat` files with the older version 24 layouts (272-byte header). `inspect_il2cpp_metadata` names the layout in `version_layout`; linking a binary to these files is not supported yet. [#25537](https://github.com/morluto/rea/issues/25537).
 
 - Stop validating a retained Protobuf descriptor report when MCP cancels a summary request. The original report remains available. [#1065](https://github.com/morluto/rea/issues/1065).

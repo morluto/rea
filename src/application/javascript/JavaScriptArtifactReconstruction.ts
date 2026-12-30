@@ -2,7 +2,7 @@ import { javaScriptSemanticPrecisionControls } from "./JavaScriptSemanticPrecisi
 import type { JavaScriptMemberMutationAllowance } from "../../domain/javascript/javascriptSemanticWorkAllowance.js";
 import { discoverJavaScriptPreloadPaths } from "./JavaScriptPreloadDiscovery.js";
 import {
-  artifactNameForClassification,
+  selectsAsarArchive,
   asarUnpackedPath,
 } from "../../domain/artifactNameSelection.js";
 import type { AnalysisSettingValues } from "../../domain/analysisSettings.js";
@@ -615,10 +615,7 @@ const resolveFormat = (
 ): "asar" | "directory" => {
   const observed = metadata.isDirectory()
     ? "directory"
-    : metadata.isFile() &&
-        artifactNameForClassification(selectedPath, path)
-          .toLowerCase()
-          .endsWith(".asar")
+    : metadata.isFile() && selectsAsarArchive(selectedPath, path)
       ? "asar"
       : undefined;
   if (observed === undefined)
