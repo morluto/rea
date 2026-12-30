@@ -1,6 +1,6 @@
 import { join } from "node:path";
 
-import { expect, it as test } from "vitest";
+import { expect, it as test, vi } from "vitest";
 
 import { inspectJadxAvailability } from "../../../src/android/JadxConfiguration.js";
 import { createDoctorHostFixture } from "../../../src/application/Doctor.fixture.js";
@@ -14,6 +14,12 @@ import { createFakeJdk } from "../../fixtures/android/jadxJavaHome.js";
 import { writeJadxJarInventory } from "../../fixtures/android/jadxJar.js";
 import { createTestArtifactResourceScope } from "../../fixtures/artifactResourceScope.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+
+vi.mock(
+  import("../../../src/contracts/catalog/defaultCatalogIdentity.js"),
+  () =>
+    import("../../../src/contracts/catalog/defaultCatalogIdentity.fixture.js"),
+);
 
 const it = test.skipIf(process.platform === "win32");
 

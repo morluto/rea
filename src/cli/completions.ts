@@ -158,7 +158,7 @@ export const readCliCompletionInput = (
     kind: "words",
     before: bash?.before ?? words.slice(1, index),
     current: bash?.current ?? words[index] ?? "",
-    prefixLength: bash?.replacementPrefix.length ?? 0,
+    prefixLength: bash?.prefixLength ?? 0,
   };
 };
 
@@ -210,8 +210,7 @@ export const createCliCompletions = (
       VALUED_OUTPUT_FLAGS.has(previous);
     const suppressOutputValueCandidates =
       pendingOutputValue &&
-      (previous !== "--format" ||
-        (current.startsWith("--") && current.includes("=")));
+      (previous !== "--format" || current.startsWith("-"));
     const input = [cli.name, ...before, current];
     const doctor = before[0] === "mcp" && before[1] === "doctor";
     const candidates =

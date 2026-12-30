@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   createDoctorHostFixture,
@@ -13,6 +13,11 @@ import type { ClientRegistrationStatus } from "../application/ClientRegistration
 import type { DoctorProviderInspection } from "../ports/DoctorProviderInspection.js";
 import { toolSetupRemediation } from "../domain/toolSetupRemediation.js";
 import { doctorSummary } from "./doctorSummary.js";
+
+vi.mock(
+  import("../contracts/catalog/defaultCatalogIdentity.js"),
+  () => import("../contracts/catalog/defaultCatalogIdentity.fixture.js"),
+);
 
 const codex: ClientRegistrationStatus = {
   client: "codex",
@@ -44,10 +49,11 @@ const ghidra = (configured: boolean): DoctorProviderInspection => ({
 const summary = async (
   overrides: Partial<DoctorHost>,
   scope?: DoctorScope,
+  target?: string,
 ): Promise<string> =>
   doctorSummary(
     await runDoctor(
-      undefined,
+      target,
       createDoctorHostFixture({
         platform: "linux",
         executable: async () => false,
@@ -198,6 +204,40 @@ describe("doctor summary for a person", () => {
     expect(text).not.toContain("REA runs on this computer.");
     expect(text).toContain("Everything you asked about is ready.");
   });
+});
+
+describe("repeating doctor checks", () => {
+  it("keeps an explicit skill exclusion in the command for the details", async () => {
+    const text = await summary({}, { skill: false });
+
+    expect(text).toContain(
+      "All details: `npx rea-agents doctor --skill=false --json`",
+    );
+  });
+
+  it.each([
+    [undefined, ""],
+    [{ skill: false }, "--skill=false "],
+  ] as const)(
+    "keeps the scope with a target and selection %j",
+    async (scope, selection) => {
+      const text = await summary(
+        {
+          inspectTarget: async (path) => ({
+            name: "target",
+            ok: true,
+            classification: "healthy",
+            detail: path,
+          }),
+        },
+        scope,
+        "/fixture/My App",
+      );
+      expect(text).toContain(
+        `All details: \`npx rea-agents doctor ${selection}'--target=/fixture/My App' --json\``,
+      );
+    },
+  );
 
   it("keeps the requested checks in the command for the details", async () => {
     const text = await summary(

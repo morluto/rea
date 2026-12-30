@@ -872,20 +872,21 @@ export type ArtifactReaderLimitParameter =
     }[ReaderLimitGroup]
   | "artifact_limits.expanded_bytes";
 
-export interface ArtifactReaderLimitFact {
-  readonly parameter: string;
+export type ArtifactReaderLimitFact = {
+  readonly parameter: ArtifactReaderLimitParameter;
   readonly effective_value: number;
   readonly unit: "bytes" | "count";
   readonly minimum: 1;
   readonly maximum: number;
-  readonly required_value?: number | string;
-  readonly lower_bound?: number | string;
   readonly applies_at: "next_operation";
   readonly agent_editable: true;
   readonly can_increase: boolean;
   readonly update_mode: "parameter";
   readonly pending_restart: false;
-}
+} & (
+  | { readonly required_value?: number | string; readonly lower_bound?: never }
+  | { readonly lower_bound: number | string; readonly required_value?: never }
+);
 
 export const artifactReaderParameterLimit = (fact: ArtifactReaderLimitFact) => {
   if (

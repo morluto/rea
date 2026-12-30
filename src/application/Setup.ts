@@ -300,17 +300,19 @@ const runSetupWorkflow = async (
   progress.clientStates = clientStates;
   const hopperRefusal = hopperInstallRefusal(discovery);
   if (hopperRefusal !== undefined) return fail(hopperRefusal);
-  const clientSelectionAllowed =
-    options.clientIds === undefined &&
-    options.readinessScope?.clients === undefined &&
-    options.allDetectedClients !== true &&
-    options.installHopper !== true &&
-    options.skillClientIds === undefined &&
-    options.installSkill === undefined;
-  const interactiveSelection =
-    confirm !== undefined && !options.structured && clientSelectionAllowed;
   const requestedClientIds =
     options.clientIds ?? options.readinessScope?.clients;
+  const canChooseAgents =
+    requestedClientIds === undefined &&
+    options.allDetectedClients !== true &&
+    !options.installHopper &&
+    options.desktopBuild !== true;
+  const interactiveSelection =
+    canChooseAgents &&
+    confirm !== undefined &&
+    !options.structured &&
+    options.skillClientIds === undefined &&
+    options.installSkill !== true;
   let selectedClientIds = [
     ...new Set(
       options.allDetectedClients
@@ -344,7 +346,7 @@ const runSetupWorkflow = async (
       ...elevatedSetupContext(host),
       clientStates,
       selectedClientIds: discovery.pickerClientIds,
-      clientSelectionAllowed,
+      clientSelectionAllowed: true,
     });
     assertSetupActive(options.signal);
     if (isSetupDecisionCancelled(decision))
@@ -382,19 +384,14 @@ const runSetupWorkflow = async (
       ({ id, kind }) => kind === "install_skill" && selectedActionIds.has(id),
     );
     skillSelected =
-      options.installSkill === true ||
-      (skillActionSelected && selectedClientIds.length === 0) ||
-      (options.installSkill !== false && selectedClientIds.length > 0);
+      offerSkillAction && (skillActionSelected || selectedClientIds.length > 0);
     selectedSkillClientIds = selectedClientIds;
   }
   const needsAgentChoice =
     (confirm === undefined || options.structured) &&
-    requestedClientIds === undefined &&
-    options.allDetectedClients !== true &&
+    canChooseAgents &&
     selectedClientIds.length === 0 &&
-    !skillSelected &&
-    !options.installHopper &&
-    options.desktopBuild !== true;
+    !skillSelected;
   if (needsAgentChoice) {
     selectedClientIds = [
       ...(await plannableClientIds(host, discovery, providerEnvironment)),

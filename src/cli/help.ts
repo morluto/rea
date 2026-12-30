@@ -56,17 +56,12 @@ const alignedRows = (
 };
 
 const typeName = (type: z.ZodType): string => {
-  const choices = optionEnumValues(type);
+  const choices = optionEnumValues(type, "help");
   if (choices !== undefined) return choices.join("|");
   if (type instanceof z.ZodString) return "string";
   if (type instanceof z.ZodNumber) return "number";
   if (type instanceof z.ZodBoolean) return "boolean";
   if (type instanceof z.ZodArray) return "array";
-  if (
-    type instanceof z.ZodUnion &&
-    type.options.every((option) => option instanceof z.ZodLiteral)
-  )
-    return type.options.map((option) => String(option.value)).join("|");
   return "value";
 };
 

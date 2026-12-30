@@ -386,6 +386,7 @@ rejected.
 | `decode_android_resources`                                   | `output_bytes` 4 MiB of retained `apktool d` stdout and stderr, at most the JavaScript string limit                                                                                           |
 | `decompile_jvm_artifact`                                     | `diagnostic_bytes` 4 MiB of retained Vineflower stdout and stderr, at most 64 MiB                                                                                                             |
 | `inspect_asset_catalog`                                      | `output_bytes` 64 MiB for each assetutil stream and the JSON retained across all catalogs, at most 128 MiB (the in-process decode bound)                                                      |
+| `sample_windows_process`                                     | `output_bytes` 64 MiB of cumulative weighted sample output, at most 256 MiB (does not raise the fixed 64 MiB per-reply worker limit)                                                          |
 
 #### Session default for producer output
 
@@ -1181,9 +1182,11 @@ including repeated readable logical occurrences. For CWS (zlib) and ZWS
 eight-byte SWF header. Stored FWS movies have no expansion charge. All
 three formats also obey `artifact_limits.swf.movie_bytes`. Amiga Hunk does not use
 `artifact_limits.expanded_bytes`; its entries are stored ranges of the admitted
-file. Omission retains each archive's encoded-size-derived default. The
-.NET bundle group's own `expanded_bytes` controls its independently enforced
-bundle expansion.
+file. Omission retains each archive's encoded-size-derived default.
+The `artifact_limits.dotnet_bundle.expanded_bytes` setting controls .NET
+bundle expansion independently. If reading stops before the last manifest
+entry, `details.reader_limit.lower_bound` includes the entry that exceeded
+the budget. A refusal on the last entry reports `required_value` instead.
 
 When a reader admits a declared total of stored member bytes, a refusal
 reports `boundary: capacity`. This includes each Android DTBO payload and

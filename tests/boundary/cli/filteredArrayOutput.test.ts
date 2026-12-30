@@ -600,6 +600,64 @@ it.each(["csv", "tsv"] as const)(
   },
 );
 
+it.each(["csv", "tsv"] as const)(
+  "keeps the native trace node cursor off unpaged %s rows",
+  async (format) => {
+    const exportTable = async (
+      table: string,
+      column: string,
+      capped = false,
+    ) => {
+      const output = await runFilteredCli(
+        {
+          operation: "trace_native_values",
+          normalized_result: {
+            nodes: [{ id: "n1" }],
+            edges: [{ source: "n1", target: "n2" }],
+            procedures: [{ address: "main" }],
+            unknowns: [{ procedure: "main", reason: "unresolved" }],
+            next_offset: 1,
+            page_truncated: true,
+            traversal: capped
+              ? { status: "truncated", reasons: ["max_nodes"] }
+              : { status: "complete" },
+            truncated: true,
+          },
+        },
+        format,
+        `normalized_result.${table}`,
+        [column],
+      );
+      const [line, ...rows] = output.trimEnd().split(/\r?\n/u);
+      return {
+        rows,
+        pagination: JSON.parse(line!.slice("# rea-delimited-v1 ".length))
+          .pagination,
+      };
+    };
+    for (const [table, column] of [
+      ["procedures", "address"],
+      ["unknowns", "procedure"],
+    ] as const) {
+      expect(await exportTable(table, column)).toEqual({
+        rows: [column, "main"],
+        pagination: {},
+      });
+      expect((await exportTable(table, column, true)).pagination).toEqual({
+        truncated: true,
+      });
+    }
+    for (const [table, column] of [
+      ["nodes", "id"],
+      ["edges", "source"],
+    ] as const)
+      expect(await exportTable(table, column)).toEqual({
+        rows: [column, "n1"],
+        pagination: { next_offset: 1, truncated: true },
+      });
+  },
+);
+
 it("does not substitute an outer field for a selected metadata collection", async () => {
   const output = await runFilteredCli(
     {

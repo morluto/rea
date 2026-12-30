@@ -29,7 +29,10 @@ import {
   skillDestinations,
   type SkillInstallFileOperations,
 } from "../../../src/application/SetupSkill.js";
-import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import {
+  createTestTempDirectory,
+  writeTestFileWithMode,
+} from "../../fixtures/temporaryDirectory.js";
 import { interceptFileHandles } from "../../support/interceptFileHandles.js";
 
 const testPlatform = process.platform;
@@ -68,7 +71,7 @@ describe("skill publication ownership", () => {
       const manifest = skillManifest(home);
       await mkdir(dirname(manifest), { recursive: true });
       if (existing)
-        await writeFile(manifest, "original instructions\n", { mode: 0o640 });
+        await writeTestFileWithMode(manifest, "original instructions\n", 0o640);
       let published: Buffer | undefined;
       const userBytes = Buffer.from("new user instructions\n");
       const result = await installCanonicalSkill(
@@ -89,8 +92,10 @@ describe("skill publication ownership", () => {
                   const replacement = `${manifest}.user`;
                   await writeFile(replacement, userBytes);
                   await rename(replacement, manifest);
-                } else if (change === "mode") await chmod(manifest, 0o600);
-                else await writeFile(manifest, userBytes);
+                } else if (change === "mode") {
+                  expect((await stat(manifest)).mode & 0o777).toBe(0o640);
+                  await chmod(manifest, 0o600);
+                } else await writeFile(manifest, userBytes);
                 throw new Error("post-publication failure");
               });
             }
@@ -225,7 +230,7 @@ it.each([
     const home = await createTestTempDirectory("rea-skill-readback-recovery-");
     const manifest = skillManifest(home);
     await mkdir(dirname(manifest), { recursive: true });
-    await writeFile(manifest, bytes, { mode: 0o640 });
+    await writeTestFileWithMode(manifest, bytes, 0o640);
     let edited = false;
     const result = await installCanonicalSkill(home, [], {}, process.platform, {
       ...skillPublicationOperations,

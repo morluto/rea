@@ -618,6 +618,69 @@ describe("CMSIS-SVD peripherals", () => {
     ).toMatchObject(LIMIT);
   });
 
+  it.each([
+    ["0X40020C00", "0X400", "0X14"],
+    ["+0x40020c00", "+1024", "+20"],
+    ["+1073875968", "+64", "+0X14"],
+    ["#1000000000000100000110000000000", "#10000000000", "#10100"],
+    ["+0x100083K", "1k", "+20"],
+  ])(
+    "reads the CMSIS-SVD integer spellings %s, %s and %s, including on a derived peripheral",
+    (base, blockSize, offset) => {
+      const svd = svdMap(
+        `<device><peripherals>
+          <peripheral>
+            <name>GPIOD</name>
+            <baseAddress>${base}</baseAddress>
+            <addressBlock><offset>0X0</offset><size>${blockSize}</size></addressBlock>
+            <registers><register><name>IDR</name><addressOffset>${offset}</addressOffset><size>32</size></register></registers>
+          </peripheral>
+          <peripheral derivedFrom="GPIOD">
+            <name>GPIOE</name>
+            <baseAddress>0X40021000</baseAddress>
+          </peripheral>
+        </peripherals></device>`,
+      );
+      expect(svd.skipped).toEqual([]);
+      expect(matchSvdAddress(svd.peripherals, 0x4002_0c14n)).toMatchObject({
+        peripheralName: "GPIOD",
+        peripheralBase: 0x4002_0c00n,
+        registerOffset: 0x14n,
+        registerName: "IDR",
+      });
+      expect(matchSvdAddress(svd.peripherals, 0x4002_1014n)).toMatchObject({
+        peripheralName: "GPIOE",
+        peripheralBase: 0x4002_1000n,
+        registerOffset: 0x14n,
+        registerName: "IDR",
+      });
+    },
+  );
+
+  it.each([
+    "0x",
+    "0b1",
+    "#102",
+    "-4",
+    "++4",
+    "0xFFQ",
+    "4q",
+    "4kk",
+    "0x10000000000000000",
+    "18446744073709551616",
+    "18014398509481984k",
+    `#1${"0".repeat(64)}`,
+    `1${"0".repeat(20)}`,
+  ])("skips a peripheral whose base address is %s", (base) => {
+    expect(
+      svdMap(
+        `<device><peripherals><peripheral><name>BAD</name><baseAddress>${base}</baseAddress></peripheral></peripherals></device>`,
+      ).skipped,
+    ).toEqual([
+      "Skipped CMSIS-SVD <peripheral> (BAD) without a valid non-negative <baseAddress>.",
+    ]);
+  });
+
   it("skips an address block whose size is out of range", () => {
     const children = Array.from(
       { length: 200 },
@@ -687,6 +750,70 @@ describe("CMSIS-SVD peripherals", () => {
       ok: false,
       error: {
         failure: { kind: "limit", limit: { name: "max_representation_bytes" } },
+      },
+    });
+  });
+
+  it("admits the two emitted copies of an escaped peripheral name at the exact JSON limit", () => {
+    const name = '"'.repeat(40_000);
+    const { peripherals: svdPeripherals } = svdMap(
+      `<device><peripherals><peripheral><name>${name}</name><baseAddress>0x40013000</baseAddress><addressBlock><offset>0</offset><size>0x100</size><usage>registers</usage></addressBlock></peripheral></peripherals></device>`,
+      { maxExpandedChars: 100_000 },
+    );
+    const read = (maxRepresentationBytes: number) =>
+      parse("riscv32", littleEndian(0x4001_37b7, 0x0007_a703), {
+        baseAddressHex: "0x08000000",
+        maxRepresentationBytes,
+        svdPeripherals,
+      });
+    const expected = expectResultValue(read(200_000));
+    expect(expected.accesses).toMatchObject([
+      { peripheral_name: name, architectural_block: null },
+    ]);
+    expect(expected.peripheral_groups).toMatchObject([
+      { peripheral_name: name, architectural_block: null },
+    ]);
+    const required = Buffer.byteLength(JSON.stringify(expected));
+    expect(read(required)).toEqual({ ok: true, value: expected });
+    expect(read(required - 1)).toMatchObject({
+      ok: false,
+      error: {
+        failure: {
+          kind: "limit",
+          limit: {
+            name: "max_representation_bytes",
+            maximum: required - 1,
+            required,
+          },
+        },
+      },
+    });
+  });
+
+  it("counts JSON escaping of ambiguous peripheral names against max_representation_bytes", () => {
+    const prefix = '"'.repeat(60_000);
+    const { peripherals: svdPeripherals } = svdMap(
+      `<device><peripherals>${["Z", "A"]
+        .map(
+          (suffix) =>
+            `<peripheral><name>${prefix}${suffix}</name><baseAddress>0x40013000</baseAddress><addressBlock><offset>0</offset><size>0x100</size><usage>registers</usage></addressBlock></peripheral>`,
+        )
+        .join("")}</peripherals></device>`,
+      { maxExpandedChars: 300_000 },
+    );
+    expect(
+      parse("riscv32", littleEndian(0x4001_37b7, 0x0007_a703), {
+        baseAddressHex: "0x08000000",
+        maxRepresentationBytes: 150_000,
+        svdPeripherals,
+      }),
+    ).toMatchObject({
+      ok: false,
+      error: {
+        failure: {
+          kind: "limit",
+          limit: { name: "max_representation_bytes" },
+        },
       },
     });
   });

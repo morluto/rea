@@ -164,19 +164,24 @@ export const selectConfiguredDoctorScope = (
 };
 
 export const doctorScopeArguments = ({
+  mode,
   clients,
   providers,
   skill,
   target,
-}: Pick<
-  DoctorScopeReport,
-  "clients" | "providers" | "skill" | "target"
->): readonly string[] => [
-  ...clients.flatMap((client) => ["--client", client]),
-  ...providers.flatMap((provider) => ["--provider", provider]),
-  ...(skill ? ["--skill"] : []),
-  ...(target === null ? [] : [`--target=${target}`]),
-];
+}: DoctorScopeReport): readonly string[] => {
+  const checks = [
+    ...clients.flatMap((client) => ["--client", client]),
+    ...providers.flatMap((provider) => ["--provider", provider]),
+    ...(skill ? ["--skill"] : []),
+  ];
+  return [
+    ...(mode === "explicit" && checks.length === 0
+      ? ["--skill=false"]
+      : checks),
+    ...(target === null ? [] : [`--target=${target}`]),
+  ];
+};
 
 export const configuredDoctorScope = (
   input: Omit<DoctorScopeInput, "scope"> & {
@@ -189,26 +194,15 @@ export const configuredDoctorScope = (
 ): DoctorConfiguredScopeReport => {
   const { clients, providers } = input.selection;
   const skill = input.skillInstalled;
-  const judged = scopeDoctorChecks({
-    ...input,
-    scope: {
-      mode: "explicit",
-      clients,
-      providers,
-      skill,
-      target: input.target,
-    },
-  });
-  const argv = [
-    ...input.launcher,
-    "doctor",
-    ...doctorScopeArguments({
-      clients,
-      providers,
-      skill,
-      target: input.target,
-    }),
-  ];
+  const scope: DoctorScopeReport = {
+    mode: "explicit",
+    clients,
+    providers,
+    skill,
+    target: input.target,
+  };
+  const judged = scopeDoctorChecks({ ...input, scope });
+  const argv = [...input.launcher, "doctor", ...doctorScopeArguments(scope)];
   return {
     clients,
     providers,

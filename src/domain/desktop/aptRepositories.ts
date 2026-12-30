@@ -340,17 +340,10 @@ const decodeAptListWord = (word: string): string | undefined => {
 const readAptListWord = (
   text: string,
   start: number,
-  inOptions = false,
 ): (AptListWord & { readonly end: number }) | undefined => {
   let end = start;
   while (end < text.length && !isAsciiSpace(text[end] ?? "")) {
     const character = text[end];
-    if (
-      inOptions &&
-      character === "]" &&
-      (end + 1 === text.length || isAsciiSpace(text[end + 1] ?? ""))
-    )
-      break;
     if (character === '"' || character === "[") {
       const closing = text.indexOf(character === '"' ? '"' : "]", end + 1);
       if (closing === -1) return undefined;
@@ -388,13 +381,17 @@ const readAptListOptions = (
   while (offset < text.length) {
     while (isAsciiSpace(text[offset] ?? "")) offset += 1;
     if (text[offset] === "]") return { options, end: offset + 1 };
-    const word = readAptListWord(text, offset, true);
+    const word = readAptListWord(text, offset);
     if (word === undefined) return undefined;
-    const { effective, end } = word;
-    const equals = effective.indexOf("=");
-    if (equals <= 0 || equals === effective.length - 1) return undefined;
-    options.set(effective.slice(0, equals), effective.slice(equals + 1));
-    offset = end;
+    const closesOptions = word.authored.endsWith("]");
+    const assignment = closesOptions
+      ? word.effective.slice(0, -1)
+      : word.effective;
+    const equals = assignment.indexOf("=");
+    if (equals <= 0 || equals === assignment.length - 1) return undefined;
+    options.set(assignment.slice(0, equals), assignment.slice(equals + 1));
+    if (closesOptions) return { options, end: word.end };
+    offset = word.end;
   }
   return undefined;
 };

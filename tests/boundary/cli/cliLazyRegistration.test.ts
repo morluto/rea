@@ -563,6 +563,25 @@ describe("lazy CLI discovery", () => {
 
   processTest.concurrent.for([
     { words: ["--json", "demangle-s"], index: 2, expected: "demangle-swift" },
+    ...["setup", "doctor"].flatMap((name) => [
+      { words: [name, "--client", "cur"], index: 3, expected: "cursor" },
+      {
+        words: [name, "--client", "codex", "--client", "cur"],
+        index: 5,
+        expected: "cursor",
+      },
+      {
+        words: [name, "--client=gem"],
+        index: 2,
+        expected: "--client=gemini_cli",
+      },
+    ]),
+    { words: ["setup", "--skill-client", "sha"], index: 3, expected: "shared" },
+    {
+      words: ["setup", "--skill-client=codeb"],
+      index: 2,
+      expected: "--skill-client=codebuddy",
+    },
     { words: ["--format", "ya"], index: 2, expected: "yaml" },
     {
       words: ["cutter-command", "--json-"],
@@ -580,7 +599,7 @@ describe("lazy CLI discovery", () => {
       expected: "cutter-command",
     },
   ])(
-    "completes $expected from the words before the cursor",
+    "completes $expected from $words before the cursor",
     async ({ words, index, expected }, { processes, onTestFinished }) => {
       const home = await createTestTempDirectory(
         "rea-cli-completion-",

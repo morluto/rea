@@ -2,10 +2,13 @@ import { parse } from "@babel/parser";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { expect } from "vitest";
+import { expect, it } from "vitest";
 import { z } from "zod";
 
-import { writeRepositoryOxlintConfiguration } from "../../fixtures/oxlintConfiguration.js";
+import {
+  lintRepositoryProject,
+  writeRepositoryOxlintConfiguration,
+} from "../../fixtures/oxlintConfiguration.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { processTest } from "../../support/process/processFixture.js";
 
@@ -18,7 +21,6 @@ interface AcceptanceCase {
   readonly name: string;
   readonly filename: string;
   readonly source: string;
-  readonly exitCode: number;
   readonly diagnostics: readonly {
     readonly code?: string;
     readonly severity: "error" | "warning";
@@ -35,7 +37,6 @@ const cases: readonly AcceptanceCase[] = [
       import { jsonValueSchema as json } from "../domain/jsonValue.js";
       export const evidence = record(undefined, {}, { result: json.parse({ ready: true }) });
     `,
-    exitCode: 1,
     diagnostics: [
       { code: "rea(no-evidence-json-preadmission)", severity: "error" },
     ],
@@ -48,7 +49,6 @@ const cases: readonly AcceptanceCase[] = [
       import { jsonValueSchema as json } from ${JSON.stringify(pathToFileURL(join(repository, "src/domain/jsonValue.js")).href)};
       export const evidence = record(undefined, {}, { result: json.parse({ ready: true }) });
     `,
-    exitCode: 1,
     diagnostics: [
       { code: "rea(no-evidence-json-preadmission)", severity: "error" },
     ],
@@ -65,7 +65,6 @@ const cases: readonly AcceptanceCase[] = [
       const result = jsonValueSchema.parse({ ready: true });
       export const stored = createEvidence(undefined, {}, { result });
     `,
-    exitCode: 0,
     diagnostics: [],
   },
   {
@@ -75,7 +74,6 @@ const cases: readonly AcceptanceCase[] = [
       import { GPU_TOOL_CONTRACTS as contracts } from "../contracts/gpu/gpuToolContracts.js";
       export type Selected = (typeof contracts)[0];
     `,
-    exitCode: 1,
     diagnostics: [
       { code: "rea(no-positional-tool-contract)", severity: "error" },
     ],
@@ -90,7 +88,6 @@ const cases: readonly AcceptanceCase[] = [
       const root = await createTestTempDirectory("rea-lint-rule-");
       afterEach(() => rm(root, { recursive: true, force: true }));
     `,
-    exitCode: 1,
     diagnostics: [{ code: "rea(no-fixture-root-cleanup)", severity: "error" }],
   },
   {
@@ -102,7 +99,6 @@ const cases: readonly AcceptanceCase[] = [
       const root = await createTestTempDirectory("rea-lint-rule-");
       await rm(root, { recursive: true, force: true });
     `,
-    exitCode: 0,
     diagnostics: [],
   },
   {
@@ -112,7 +108,6 @@ const cases: readonly AcceptanceCase[] = [
       import { expect } from "vitest";
       await expect.poll(() => true, { timeout: 5_000 }).toBe(true);
     `,
-    exitCode: 1,
     diagnostics: [{ code: "rea(project-wait-deadline)", severity: "error" }],
   },
   {
@@ -123,7 +118,6 @@ const cases: readonly AcceptanceCase[] = [
       const signal = AbortSignal.timeout(1_000);
       await once(new EventEmitter(), "ready", { signal });
     `,
-    exitCode: 1,
     diagnostics: [{ code: "rea(project-wait-deadline)", severity: "error" }],
   },
   {
@@ -135,7 +129,6 @@ const cases: readonly AcceptanceCase[] = [
         Promise.resolve("ready").then(value => { expect(value).toBe("ready"); });
       });
     `,
-    exitCode: 1,
     diagnostics: [
       { code: "vitest(valid-expect-in-promise)", severity: "error" },
     ],
@@ -147,7 +140,6 @@ const cases: readonly AcceptanceCase[] = [
       import { expect, it } from "vitest";
       it.only("focused assertion", () => { expect("ready").toBe("ready"); });
     `,
-    exitCode: 1,
     diagnostics: [{ code: "vitest(no-focused-tests)", severity: "error" }],
   },
   {
@@ -160,7 +152,6 @@ const cases: readonly AcceptanceCase[] = [
         await assertion;
       });
     `,
-    exitCode: 0,
     diagnostics: [{ code: "vitest(valid-expect)", severity: "warning" }],
   },
   {
@@ -172,7 +163,6 @@ const cases: readonly AcceptanceCase[] = [
         expect("ready", "controlled diagnostic context").toBe("ready");
       });
     `,
-    exitCode: 0,
     diagnostics: [],
   },
   {
@@ -182,7 +172,6 @@ const cases: readonly AcceptanceCase[] = [
       // oxlint-disable-next-line no-var
       export const ready = true;
     `,
-    exitCode: 1,
     diagnostics: [
       {
         severity: "error",
@@ -195,6 +184,7 @@ const cases: readonly AcceptanceCase[] = [
 const reportSchema = z.object({
   diagnostics: z.array(
     z.object({
+      filename: z.string(),
       code: z.string().optional(),
       severity: z.enum(["error", "warning"]),
       message: z.string(),
@@ -249,45 +239,45 @@ const relocateImports = (scenario: AcceptanceCase, path: string): string => {
   return relocated;
 };
 
-for (const scenario of cases) {
-  processTest(scenario.name, async ({ processes }) => {
-    const project = await createTestTempDirectory("rea-lint-configuration-");
-    const configuration = await writeRepositoryOxlintConfiguration(project);
-    const path = join(project, scenario.filename);
-    await mkdir(dirname(path), { recursive: true });
-    await writeFile(path, relocateImports(scenario, path));
-    const result = await processes.run(
-      process.execPath,
-      [
-        oxlint,
-        "--config",
-        configuration,
-        "--threads",
-        "1",
-        "--format",
-        "json",
+it.each([
+  { outcome: "rejects", exitCode: 1 },
+  { outcome: "accepts", exitCode: 0 },
+])(
+  "$outcome sources through the repository configuration",
+  async ({ exitCode }) => {
+    const scenarios = cases
+      .filter(({ diagnostics }) =>
+        exitCode === 1
+          ? diagnostics.some(({ severity }) => severity === "error")
+          : diagnostics.every(({ severity }) => severity === "warning"),
+      )
+      .map((scenario, index) => ({
+        ...scenario,
+        filename: scenario.filename.replace("Acceptance", `$&${String(index)}`),
+      }));
+    const result = await lintRepositoryProject(
+      "rea-lint-configuration-",
+      scenarios.map((scenario) => [
         scenario.filename,
-      ],
-      {
-        cwd: project,
-      },
+        (path) => relocateImports(scenario, path),
+      ]),
     );
-    expect(result.signal, result.stderr).toBeNull();
-    expect(result.exitCode, result.stderr || result.stdout).toBe(
-      scenario.exitCode,
-    );
+    expect(result.status, result.stderr || result.stdout).toBe(exitCode);
     const { diagnostics } = reportSchema.parse(JSON.parse(result.stdout));
-    expect(
-      diagnostics.map(({ code, severity }) => ({ code, severity })),
-    ).toEqual(
-      scenario.diagnostics.map(({ code, severity }) => ({ code, severity })),
+    for (const { name, filename, diagnostics: expected } of scenarios)
+      expect
+        .soft(
+          diagnostics.filter(
+            (found) => found.filename.replaceAll("\\", "/") === filename,
+          ),
+          name,
+        )
+        .toEqual(expected.map((row) => expect.objectContaining(row)));
+    expect(diagnostics).toHaveLength(
+      scenarios.flatMap((scenario) => scenario.diagnostics).length,
     );
-    for (const [index, expected] of scenario.diagnostics.entries()) {
-      if (expected.message !== undefined)
-        expect(diagnostics[index]?.message).toBe(expected.message);
-    }
-  });
-}
+  },
+);
 
 processTest.for([
   {
