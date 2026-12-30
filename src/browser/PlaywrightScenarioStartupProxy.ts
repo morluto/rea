@@ -428,7 +428,6 @@ export interface CoordinatedChromiumLaunchInput {
 export interface CoordinatedChromiumInstance {
   readonly chromeWsEndpoint: string;
   readonly proxy: PlaywrightScenarioStartupProxy;
-  closeProcess(): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -511,6 +510,28 @@ const throwIfCoordinatedLaunchCancelled = (
   if (signal?.aborted === true)
     throw new BrowserObservationError(OPERATION, "cancelled", {
       cause: signal.reason,
+    });
+};
+
+export const createCoordinatedClose = <Input = void>(
+  message: string,
+  ...steps: ((input: Input) => Promise<void>)[]
+): ((input: Input) => Promise<void>) => {
+  const shutdown = new RetryableClose();
+  const pending = new Map(steps.entries());
+  return (input) =>
+    shutdown.run(async () => {
+      const failures: unknown[] = [];
+      for (const [index, close] of pending) {
+        try {
+          await close(input);
+          pending.delete(index);
+        } catch (cause: unknown) {
+          failures.push(cause);
+        }
+      }
+      if (failures.length === 1) throw failures[0];
+      if (failures.length > 1) throw new AggregateError(failures, message);
     });
 };
 
@@ -638,43 +659,24 @@ export const launchCoordinatedScenarioChromium = async (
 
   let chromeWsEndpoint: string | undefined;
   let proxy: PlaywrightScenarioStartupProxy | undefined;
-  let processClosed = false;
-  const closeProcess = async (): Promise<void> => {
-    if (processClosed) return;
-    proxy?.coordinator.releaseAll();
-    if (chromeWsEndpoint !== undefined && !hasExited()) {
-      await sendGracefulBrowserClose(
-        chromeWsEndpoint,
-        GRACEFUL_BROWSER_CLOSE_WAIT_MS,
-      );
-      if (!hasExited()) await waitForExitWithin(GRACEFUL_BROWSER_CLOSE_WAIT_MS);
-    }
-    await terminateLaunchedProcess();
-    processClosed = true;
-  };
-  const close = async (): Promise<void> => {
-    let proxyFailure: unknown;
-    if (proxy !== undefined) {
-      try {
-        await proxy.close();
-      } catch (cause: unknown) {
-        proxyFailure = cause;
+  const close = createCoordinatedClose(
+    "Coordinated Chromium cleanup failed",
+    async () => {
+      await proxy?.close();
+    },
+    async () => {
+      proxy?.coordinator.releaseAll();
+      if (chromeWsEndpoint !== undefined && !hasExited()) {
+        await sendGracefulBrowserClose(
+          chromeWsEndpoint,
+          GRACEFUL_BROWSER_CLOSE_WAIT_MS,
+        );
+        if (!hasExited())
+          await waitForExitWithin(GRACEFUL_BROWSER_CLOSE_WAIT_MS);
       }
-    }
-    let processFailure: unknown;
-    try {
-      await closeProcess();
-    } catch (cause: unknown) {
-      processFailure = cause;
-    }
-    if (proxyFailure !== undefined && processFailure !== undefined)
-      throw new AggregateError(
-        [proxyFailure, processFailure],
-        "Coordinated Chromium cleanup failed",
-      );
-    if (proxyFailure !== undefined) throw proxyFailure;
-    if (processFailure !== undefined) throw processFailure;
-  };
+      await terminateLaunchedProcess();
+    },
+  );
   onStartupCleanup?.(close);
 
   try {
@@ -722,7 +724,6 @@ export const launchCoordinatedScenarioChromium = async (
   return {
     chromeWsEndpoint,
     proxy,
-    closeProcess,
     close,
   };
 };

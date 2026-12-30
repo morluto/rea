@@ -32,6 +32,7 @@ import { PLAYWRIGHT_CLEANUP_CONFIRMATION_TIMEOUT_MS } from "./PlaywrightExecutio
 import { isRecord } from "../kernel/isRecord.js";
 import { absoluteCallerPath } from "../filesystem/callerPath.js";
 import { snapshotEnvironment } from "../process/snapshotEnvironment.js";
+import { createCoordinatedClose } from "./PlaywrightScenarioStartupProxy.js";
 import {
   attachedScenarioLeaseKey,
   failBrowserOpen,
@@ -2015,6 +2016,9 @@ const coordinatedBrowserFixture = () => {
   const browserClose = vi.fn(async () => undefined);
   const proxyClose = vi.fn(async () => undefined);
   const processClose = vi.fn(async () => undefined);
+  const chromiumClose = vi.fn(
+    createCoordinatedClose("Chromium cleanup failed", proxyClose, processClose),
+  );
   const coordinator = {
     enable: vi.fn(),
     releaseTarget: vi.fn(),
@@ -2043,11 +2047,7 @@ const coordinatedBrowserFixture = () => {
         coordinator,
         close: proxyClose,
       },
-      closeProcess: processClose,
-      close: async () => {
-        await proxyClose();
-        await processClose();
-      },
+      close: chromiumClose,
     }),
   );
   const launchPersistentContext = vi.fn(async () => {
@@ -2058,6 +2058,7 @@ const coordinatedBrowserFixture = () => {
     browserClose,
     proxyClose,
     processClose,
+    chromiumClose,
     coordinator,
     newContext,
     connectOverCDP,
@@ -2172,6 +2173,50 @@ it("uses coordinated Chromium launch only when non-cookie storage seeds exist", 
   }
 });
 
+const coordinatedSteps = [
+  "contextClose",
+  "browserClose",
+  "proxyClose",
+  "processClose",
+] as const;
+
+it.each(coordinatedSteps)(
+  "retains the profile when %s rejects without a reason and retries only that step",
+  async (step) => {
+    const fixture = coordinatedBrowserFixture();
+    fixture[step].mockRejectedValueOnce(undefined);
+    const opened = await openPlaywrightScenarioBrowser(
+      seededScenario,
+      {},
+      fixture.options,
+    );
+    if (opened.profilePath === undefined)
+      throw new Error("Expected a coordinated profile");
+    try {
+      await expect(opened.cleanup.close()).rejects.toMatchObject({
+        reason: "cleanup_failed",
+        cleanupIncomplete: true,
+        cleanupResources: ["browser_transport", "browser_profile"],
+      });
+      expect(opened.cleanup.cleanupResources).toEqual([
+        "browser_transport",
+        "browser_profile",
+      ]);
+      await expect(access(opened.profilePath)).resolves.toBeUndefined();
+      for (const action of coordinatedSteps)
+        expect(fixture[action]).toHaveBeenCalledOnce();
+    } finally {
+      await opened.cleanup.close();
+    }
+    expect(opened.cleanup.cleanupResources).toEqual([]);
+    await expect(access(opened.profilePath)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+    for (const action of coordinatedSteps)
+      expect(fixture[action]).toHaveBeenCalledTimes(action === step ? 2 : 1);
+  },
+);
+
 it.each(["context", "browser"] as const)(
   "terminates the coordinated Chromium process when the %s close never settles",
   async (stuckStep) => {
@@ -2201,6 +2246,8 @@ it.each(["context", "browser"] as const)(
       await opened.cleanup.close();
       expect(opened.cleanup.cleanupResources).toEqual([]);
       expect(stuck).toHaveBeenCalledTimes(2);
+      expect(fixture.processClose).toHaveBeenCalledOnce();
+      expect(fixture.chromiumClose).toHaveBeenCalledOnce();
       await expect(access(opened.profilePath)).rejects.toMatchObject({
         code: "ENOENT",
       });
@@ -2227,12 +2274,9 @@ const checkLateCoordinatedLaunch = async (registered: boolean) => {
         order.push("proxy.close");
       }),
     },
-    closeProcess: vi.fn(async () => {
-      order.push("process.close");
-    }),
     close: vi.fn(async () => {
       await lateStub.proxy.close();
-      await lateStub.closeProcess();
+      order.push("process.close");
       await closeGate.hold();
     }),
   };
@@ -2454,7 +2498,6 @@ it("bounds coordinated newContext and newPage calls by command_timeout_ms and cl
               coordinator,
               close: proxyClose,
             },
-            closeProcess: processClose,
             close: async () => {
               await proxyClose();
               await processClose();
