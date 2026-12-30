@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { parameterBudgetLimit } from "./parameterBudget.js";
 import { constants as bufferConstants } from "node:buffer";
 
 const bytes = z.int().min(1).max(Number.MAX_SAFE_INTEGER);
@@ -86,6 +87,20 @@ export const godotReaderLimitsSchema = z.strictObject({
   directory_bytes: representedBytes,
 });
 export type GodotReaderLimits = z.output<typeof godotReaderLimitsSchema>;
+
+export const DEFAULT_QT_RESOURCE_READER_LIMITS = {
+  entry_count: 262_144,
+  directory_bytes: 64 * 1024 * 1024,
+  path_bytes: 64 * 1024 * 1024,
+};
+export const qtResourceReaderLimitsSchema = z.strictObject({
+  entry_count: count,
+  directory_bytes: bytes,
+  path_bytes: bytes,
+});
+export type QtResourceReaderLimits = z.output<
+  typeof qtResourceReaderLimitsSchema
+>;
 
 export const DEFAULT_ANDROID_VBMETA_READER_LIMITS = {
   authentication_block_bytes: 64 * 1024,
@@ -312,11 +327,29 @@ export const ubiImageReaderLimitsSchema = z.strictObject({
 });
 export type UbiImageReaderLimits = z.output<typeof ubiImageReaderLimitsSchema>;
 
+export const AUDIT_LOG_FILE_PARAMETER = {
+  "auditd-log": "artifact_limits.auditd_log.file_bytes",
+  "kubernetes-audit-log": "artifact_limits.kubernetes_audit_log.file_bytes",
+} as const satisfies Readonly<Record<string, ArtifactReaderLimitParameter>>;
+
+const DEFAULT_AUDIT_LOG_FILE_BYTES = 4 * 1024 ** 3;
+export const DEFAULT_AUDITD_LOG_READER_LIMITS = {
+  file_bytes: DEFAULT_AUDIT_LOG_FILE_BYTES,
+};
+const auditdLogReaderLimitsSchema = z.strictObject({
+  file_bytes: bytes,
+});
+export type AuditdLogReaderLimits = z.output<
+  typeof auditdLogReaderLimitsSchema
+>;
+
 export const DEFAULT_KUBERNETES_AUDIT_LOG_READER_LIMITS = {
+  file_bytes: DEFAULT_AUDIT_LOG_FILE_BYTES,
   line_bytes: 4 * 1024 * 1024,
 };
 export const MAX_KUBERNETES_AUDIT_LINE_BYTES = 16 * 1024 * 1024;
 const kubernetesAuditLogReaderLimitsSchema = z.strictObject({
+  file_bytes: bytes,
   line_bytes: bytes.max(MAX_KUBERNETES_AUDIT_LINE_BYTES),
 });
 export type KubernetesAuditLogReaderLimits = z.output<
@@ -402,6 +435,18 @@ export const artifactReaderLimitsInputSchema = z.strictObject({
     .exactOptional()
     .describe(
       `Godot directory representation admission; omitted fields use ${JSON.stringify(DEFAULT_GODOT_READER_LIMITS)}. Applies before path allocation and again to retained metadata.`,
+    ),
+  qt_rcc: z
+    .strictObject({
+      entry_count:
+        qtResourceReaderLimitsSchema.shape.entry_count.exactOptional(),
+      directory_bytes:
+        qtResourceReaderLimitsSchema.shape.directory_bytes.exactOptional(),
+      path_bytes: qtResourceReaderLimitsSchema.shape.path_bytes.exactOptional(),
+    })
+    .exactOptional()
+    .describe(
+      `Qt resource admission; omitted fields use ${JSON.stringify(DEFAULT_QT_RESOURCE_READER_LIMITS)}. Directory bytes bound the tree and name tables.`,
     ),
   android_vbmeta: z
     .strictObject({
@@ -612,14 +657,24 @@ export const artifactReaderLimitsInputSchema = z.strictObject({
     .describe(
       `UBI image admission; omitted fields use ${JSON.stringify(DEFAULT_UBI_IMAGE_READER_LIMITS)}. Eraseblock bytes bound the PEB-size search window and static-evidence span; eraseblock count bounds the PEBs scanned and retained for one image.`,
     ),
+  auditd_log: z
+    .strictObject({
+      file_bytes: auditdLogReaderLimitsSchema.shape.file_bytes.exactOptional(),
+    })
+    .exactOptional()
+    .describe(
+      `auditd log admission; omitted fields use ${JSON.stringify(DEFAULT_AUDITD_LOG_READER_LIMITS)}. File bytes bound the log, which is streamed rather than held in memory.`,
+    ),
   kubernetes_audit_log: z
     .strictObject({
+      file_bytes:
+        kubernetesAuditLogReaderLimitsSchema.shape.file_bytes.exactOptional(),
       line_bytes:
         kubernetesAuditLogReaderLimitsSchema.shape.line_bytes.exactOptional(),
     })
     .exactOptional()
     .describe(
-      `Kubernetes audit log admission; omitted fields use ${JSON.stringify(DEFAULT_KUBERNETES_AUDIT_LOG_READER_LIMITS)}. Line bytes bound one JSON record before decoding.`,
+      `Kubernetes audit log admission; omitted fields use ${JSON.stringify(DEFAULT_KUBERNETES_AUDIT_LOG_READER_LIMITS)}. File bytes bound the log, which is streamed rather than held in memory; line bytes bound one JSON record before decoding.`,
     ),
   expanded_bytes: bytes
     .exactOptional()
@@ -635,6 +690,7 @@ const readerLimitGroups = {
   dotnet_bundle: dotnetBundleReaderLimitsSchema,
   node_sea: nodeSeaReaderLimitsSchema,
   godot: godotReaderLimitsSchema,
+  qt_rcc: qtResourceReaderLimitsSchema,
   android_vbmeta: androidVbmetaReaderLimitsSchema,
   android_sparse_image: androidSparseImageReaderLimitsSchema,
   android_super_image: androidSuperImageReaderLimitsSchema,
@@ -653,6 +709,7 @@ const readerLimitGroups = {
   dotnet_resources: dotnetResourcesReaderLimitsSchema,
   tar: tarReaderLimitsSchema,
   ubi_image: ubiImageReaderLimitsSchema,
+  auditd_log: auditdLogReaderLimitsSchema,
   kubernetes_audit_log: kubernetesAuditLogReaderLimitsSchema,
 } as const;
 
@@ -677,7 +734,10 @@ export const artifactReaderLimitsSchema =
     dotnet_resources: dotnetResourcesReaderLimitsSchema.exactOptional(),
     zip: zipReaderLimitsSchema.exactOptional(),
     ubi_image: ubiImageReaderLimitsSchema.exactOptional(),
-    kubernetes_audit_log: kubernetesAuditLogReaderLimitsSchema.exactOptional(),
+    auditd_log: auditdLogReaderLimitsSchema.exactOptional(),
+    kubernetes_audit_log: kubernetesAuditLogReaderLimitsSchema
+      .extend({ file_bytes: bytes.exactOptional() })
+      .exactOptional(),
   });
 
 export const ARTIFACT_MEMBER_COUNT_PARAMETERS = [
@@ -711,6 +771,7 @@ export const resolveArtifactReaderLimits = (
     ...selected?.node_sea,
   },
   godot: { ...DEFAULT_GODOT_READER_LIMITS, ...selected?.godot },
+  qt_rcc: { ...DEFAULT_QT_RESOURCE_READER_LIMITS, ...selected?.qt_rcc },
   android_vbmeta: {
     ...DEFAULT_ANDROID_VBMETA_READER_LIMITS,
     ...selected?.android_vbmeta,
@@ -764,6 +825,10 @@ export const resolveArtifactReaderLimits = (
   },
   tar: { ...DEFAULT_TAR_READER_LIMITS, ...selected?.tar },
   ubi_image: { ...DEFAULT_UBI_IMAGE_READER_LIMITS, ...selected?.ubi_image },
+  auditd_log: {
+    ...DEFAULT_AUDITD_LOG_READER_LIMITS,
+    ...selected?.auditd_log,
+  },
   kubernetes_audit_log: {
     ...DEFAULT_KUBERNETES_AUDIT_LOG_READER_LIMITS,
     ...selected?.kubernetes_audit_log,
@@ -821,6 +886,20 @@ export interface ArtifactReaderLimitFact {
   readonly update_mode: "parameter";
   readonly pending_restart: false;
 }
+
+export const artifactReaderParameterLimit = (fact: ArtifactReaderLimitFact) => {
+  if (
+    fact.parameter !== AUDIT_LOG_FILE_PARAMETER["auditd-log"] &&
+    fact.parameter !== AUDIT_LOG_FILE_PARAMETER["kubernetes-audit-log"]
+  )
+    return undefined;
+  return parameterBudgetLimit(
+    fact.parameter,
+    { ...fact, default_value: DEFAULT_AUDIT_LOG_FILE_BYTES },
+    fact.effective_value,
+    typeof fact.required_value === "number" ? fact.required_value : undefined,
+  );
+};
 
 export const artifactReaderLimitMaximum = (
   parameter: ArtifactReaderLimitParameter,

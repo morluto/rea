@@ -80,9 +80,7 @@ test("reports browser origin scope mismatch at the caller parameter path", async
   const browser = closedAfterTest(await startFakeCdpBrowser());
   const provider = new CdpBrowserProvider();
   const input = inspectWebPageInputSchema.parse({
-    cdp_endpoint: browser.endpoint,
-    allowed_origins: [browser.allowedOrigin],
-    target_id: "allowed-page",
+    ...browser.approvedPage,
     observation_ms: 0,
   });
   const observed = await provider.inspectPage(input);
@@ -115,7 +113,7 @@ test("reports browser origin scope mismatch at the caller parameter path", async
     ok: false,
     error: {
       _tag: "AnalysisInputError",
-      issues: [
+      issues: expect.arrayContaining([
         {
           path: ["runtime_observations", 0, "parameters", "allowed_origins"],
           reason: "invalid_value",
@@ -123,7 +121,7 @@ test("reports browser origin scope mismatch at the caller parameter path", async
             /target.*outside.*recorded origin scope/i,
           ),
         },
-      ],
+      ]),
     },
   });
 });

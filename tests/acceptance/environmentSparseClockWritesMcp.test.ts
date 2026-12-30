@@ -1,24 +1,11 @@
-import {
-  Client,
-  StreamableHTTPClientTransport,
-} from "@modelcontextprotocol/client";
+import type { Client } from "@modelcontextprotocol/client";
 import { expect } from "vitest";
 
-import { closedAfterTest } from "../support/closedAfterTest.js";
 import { z } from "zod";
 import { jsonObjectSchema } from "../../src/domain/jsonValue.js";
-import {
-  timedCaptureEvidence,
-  type TimedCaptureRow,
-} from "../fixtures/analysisView.js";
-import {
-  environmentStateServeFixture,
-  writeEnvironmentServeFiles,
-} from "../fixtures/environmentServe.js";
-import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
-import { startListeningProcess } from "../support/mcp/streamableHttpProcess.js";
+import type { TimedCaptureRow } from "../fixtures/analysisView.js";
+import { serveCapturedEnvironment } from "../support/mcp/environmentServer.js";
 import { processTest } from "../support/process/processFixture.js";
-import { createMcpSchemaValidation } from "../fixtures/mcpSchemaValidation.js";
 
 const rowsWithClocks = (
   mode:
@@ -112,8 +99,9 @@ for (const [mode, appended] of [
   processTest(
     `${appended ? "appends writes" : "keeps ID-sorted writes"} with ${mode} creation clocks over HTTP MCP`,
     async ({ processes }) => {
-      const fixture = environmentStateServeFixture(
-        timedCaptureEvidence(rowsWithClocks(mode)),
+      const { client, fixture } = await serveCapturedEnvironment(
+        processes,
+        rowsWithClocks(mode),
       );
       expect(fixture.state.normalized_result).toMatchObject({
         writes: expect.arrayContaining([
@@ -126,23 +114,6 @@ for (const [mode, appended] of [
           }),
         ]),
       });
-      const root = await createTestTempDirectory("rea-sparse-clock-writes-");
-      const files = await writeEnvironmentServeFiles(root, fixture);
-      const started = await startListeningProcess(processes, [
-        "environment-serve",
-        files.manifestPath,
-        "--evidence",
-        files.capturePath,
-        "--port",
-        "0",
-      ]);
-      const client = closedAfterTest(
-        new Client(
-          { name: "sparse-clock-writes", version: "1" },
-          { jsonSchemaValidator: createMcpSchemaValidation() },
-        ),
-      );
-      await client.connect(new StreamableHTTPClientTransport(started.url));
       await checkCreatedItems(client, appended);
     },
   );

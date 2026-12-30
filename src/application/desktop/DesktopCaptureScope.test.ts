@@ -1,10 +1,11 @@
-import { mkdir, realpath, symlink, writeFile } from "node:fs/promises";
+import { mkdir, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 import type { DesktopApplicationInventory } from "../../domain/desktop/desktopCapture.js";
+import { closedAfterTest } from "../../../tests/support/closedAfterTest.js";
 import { DesktopContentStore } from "../../desktop/DesktopContentStore.js";
 import { walkHomeState } from "../../desktop/HomeStateWalker.js";
 import {
@@ -46,9 +47,7 @@ const request = (arguments_: readonly string[]) => ({
 
 describe("captureScope", () => {
   it("keeps / and directories containing the home directory out of the walked and content roots", async () => {
-    const root = await realpath(
-      await createTestTempDirectory("desktop-scope-"),
-    );
+    const root = await createTestTempDirectory("desktop-scope-");
     const home = join(root, "home/ada");
     const outside = join(root, "data/books.gnucash");
     await mkdir(home, { recursive: true });
@@ -69,9 +68,7 @@ describe("captureScope", () => {
   });
 
   it("records the logs beside a database selected on its own, and none beside a directory", async () => {
-    const root = await realpath(
-      await createTestTempDirectory("desktop-scope-"),
-    );
+    const root = await createTestTempDirectory("desktop-scope-");
     const home = join(root, "home/ada");
     const library = join(root, "data/library");
     const database = join(root, "data/books.db");
@@ -87,7 +84,9 @@ describe("captureScope", () => {
       home,
       join(root, "out"),
     );
-    const store = new DesktopContentStore(join(root, "out"), 1024, 4096);
+    const store = closedAfterTest(
+      new DesktopContentStore(join(root, "out"), 1024, 4096),
+    );
     await store.prepare();
     const recorder = new CheckpointRecorder(scope, store, walkHomeState);
     await recorder.record("baseline", "baseline", 0);
@@ -111,9 +110,7 @@ describe("captureScope", () => {
   });
 
   it("records each selected path as named beside the physical path it walks, so a link keeps what its name means", async () => {
-    const root = await realpath(
-      await createTestTempDirectory("desktop-scope-"),
-    );
+    const root = await createTestTempDirectory("desktop-scope-");
     const home = join(root, "home/ada");
     const settings = join(home, "settings/MuseScore");
     const linked = join(home, ".config/MuseScore");
@@ -145,9 +142,7 @@ describe("captureScope", () => {
   });
 
   it("follows a selected symlink before its parent segment for capture and exclusion", async () => {
-    const root = await realpath(
-      await createTestTempDirectory("desktop-scope-parent-"),
-    );
+    const root = await createTestTempDirectory("desktop-scope-parent-");
     const home = join(root, "home");
     await mkdir(home);
     await mkdir(join(root, "physical", "child"), { recursive: true });
@@ -170,15 +165,18 @@ describe("captureScope", () => {
       },
     ]);
     expect(scope.contentRoots).toContain(join(root, "physical", "selected"));
-    expect(scope.excluded).toContain(join(root, "physical", "selected"));
+    expect(scope.excluded).toEqual(
+      expect.arrayContaining([
+        join(root, "out"),
+        join(root, "physical", "selected"),
+      ]),
+    );
     expect(scope.excluded).not.toContain(join(root, "named", "selected"));
   });
 });
 
 it("keeps discovered state directories whose physical path cannot be established", async () => {
-  const root = await realpath(
-    await createTestTempDirectory("desktop-scope-unknown-"),
-  );
+  const root = await createTestTempDirectory("desktop-scope-unknown-");
   const home = join(root, "home");
   const dangling = join(home, ".config/notes-link");
   const file = join(root, "outside/not-a-directory");

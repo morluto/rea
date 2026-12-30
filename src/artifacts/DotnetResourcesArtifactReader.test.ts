@@ -452,11 +452,19 @@ it("refuses a set over its resource count or header bytes", async () => {
   });
 });
 
-it("rejects a header cut short by the end of the file as truncated", async () => {
-  const bytes = dotnetResourcesFile({ a: resourceString("value") });
-  const result = await inspect(bytes.subarray(0, 40));
+it("reports a truncated type past the initial header read using the file extent", async () => {
+  const readerType = "R".repeat(65537);
+  const bytes = dotnetResourcesFile({}, { readerType });
+  const end = bytes.indexOf(readerType) + readerType.length;
+  const result = await inspect(bytes.subarray(0, end - 1));
   expect(result.entries).toEqual([]);
-  expect(result.failure).toMatchObject({ reason: "truncated" });
+  expect(result.failure).toMatchObject({
+    reason: "truncated",
+    parseFailure: {
+      field: "Resource reader type",
+      extent: { availableBytes: end - 1, requiredBytes: end },
+    },
+  });
 });
 
 it("bounds names that several table entries share and keeps the prefix", async () => {

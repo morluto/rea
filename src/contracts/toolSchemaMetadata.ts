@@ -31,14 +31,16 @@ import { isAgentBudgetOperation } from "../domain/analysisView/retainedViewOpera
 
 type JsonSchemaProjection = z.ZodType["~standard"]["jsonSchema"]["input"];
 
-const advertisedInputSchemas = new WeakMap<ToolContract, z.ZodType>();
-const advertisedOutputSchemas = new WeakMap<ToolContract, z.ZodType>();
+export type OutputSchemaContract<OutputSchema extends z.ZodType = z.ZodType> = {
+  readonly name: string;
+  readonly outputSchema: OutputSchema;
+};
 
-const oncePerContract = <
-  Contract extends ToolContract,
-  Schema extends z.ZodType,
->(
-  cache: WeakMap<ToolContract, z.ZodType>,
+const advertisedInputSchemas = new WeakMap<ToolContract, z.ZodType>();
+const advertisedOutputSchemas = new WeakMap<OutputSchemaContract, z.ZodType>();
+
+const oncePerContract = <Contract extends object, Schema extends z.ZodType>(
+  cache: WeakMap<Contract, z.ZodType>,
   contract: Contract,
   build: () => Schema,
 ): Schema => {
@@ -127,7 +129,7 @@ export const toolInputSchemaWithMetadata = <Contract extends ToolContract>(
         );
         const sourceGuidance = getEvidenceInputContract(contract.inputSchema)
           .hasEvidence
-          ? 'Declared Evidence fields accept complete records or {"kind":"retained-evidence","evidence_id":"ev_..."}. For a complete source, use the summary\'s parent_evidence_id.'
+          ? 'Declared Evidence fields accept complete records or {"kind":"retained-evidence","evidence_id":"ev_..."}. Use parent_evidence_id from a summary.'
           : undefined;
         return {
           ...presented,
@@ -151,7 +153,7 @@ export const advertisedInputJsonSchema = <Contract extends ToolContract>(
     target: "draft-2020-12",
   }) as Record<string, unknown>;
 
-const deliveredOutputSchema = (contract: ToolContract): z.ZodType =>
+const deliveredOutputSchema = (contract: OutputSchemaContract): z.ZodType =>
   isAgentBudgetOperation(contract.name)
     ? presentObjectRoot(
         z.union([
@@ -161,7 +163,9 @@ const deliveredOutputSchema = (contract: ToolContract): z.ZodType =>
       )
     : contract.outputSchema;
 
-export const toolOutputSchemaWithMetadata = <Contract extends ToolContract>(
+export const toolOutputSchemaWithMetadata = <
+  Contract extends OutputSchemaContract,
+>(
   contract: Contract,
 ): Contract["outputSchema"] =>
   oncePerContract(advertisedOutputSchemas, contract, () => {
@@ -194,7 +198,9 @@ export const toolOutputSchemaWithMetadata = <Contract extends ToolContract>(
     ) as Contract["outputSchema"];
   });
 
-export const advertisedOutputJsonSchema = <Contract extends ToolContract>(
+export const advertisedOutputJsonSchema = <
+  Contract extends OutputSchemaContract,
+>(
   contract: Contract,
   target: Parameters<JsonSchemaProjection>[0]["target"] = "draft-2020-12",
 ): Record<string, unknown> =>

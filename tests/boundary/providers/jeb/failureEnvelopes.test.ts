@@ -1,3 +1,4 @@
+import { listenOnLoopback } from "../../../support/listenOnLoopback.js";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { expect, it } from "vitest";
 import { z } from "zod";
@@ -71,10 +72,7 @@ const startProducer = async (
         .end(JSON.stringify({ jsonrpc: "2.0", id: message.id, result }));
     },
   );
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address();
-  if (address === null || typeof address === "string")
-    throw new Error("Expected TCP listener");
+  const address = await listenOnLoopback(server);
   return { endpoint: `http://127.0.0.1:${address.port}/mcp`, calls, close };
 };
 

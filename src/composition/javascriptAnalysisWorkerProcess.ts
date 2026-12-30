@@ -3,7 +3,7 @@ import { moduleResolutionModeForJavaScriptReference } from "../domain/javascript
 import { parseJavaScriptSource } from "../domain/javascript/javascriptSourceParser.js";
 import {
   analyzeParsedJavaScriptStaticSourceSteps,
-  memberMutationRefusedJavaScriptStaticAnalysis,
+  memberMutationRefusedJavaScriptStaticAnalysisSteps,
 } from "../domain/javascript/javascriptStaticAnalysis.js";
 import type { JavaScriptStaticAnalysis } from "../domain/javascript/javascriptStaticAnalysisTypes.js";
 import { isJavaScriptMemberMutationRefusal } from "../domain/javascript/javascriptSemanticWorkAllowance.js";
@@ -167,7 +167,7 @@ const staticCheckpoint = async (
       : { resultBudgetBytes, callPaths: reused.call_paths };
   }
   let facts: JavaScriptStaticAnalysis;
-  let lexicalIndex: JavaScriptReceiverIndex;
+  let lexicalIndex: JavaScriptReceiverIndex | undefined;
   try {
     lexicalIndex = await runAnalysisSteps(
       indexJavaScriptBindingsWithReceiversSteps(
@@ -192,7 +192,14 @@ const staticCheckpoint = async (
       isJavaScriptMemberMutationRefusal(cause)
     )
       await callbacks.checkpoint(
-        memberMutationRefusedJavaScriptStaticAnalysis(source, parsed, cause),
+        await runAnalysisSteps(
+          memberMutationRefusedJavaScriptStaticAnalysisSteps(
+            source,
+            parsed,
+            cause,
+            lexicalIndex,
+          ),
+        ),
       );
     throw cause;
   }

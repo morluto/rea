@@ -5,6 +5,8 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { expect, it } from "vitest";
+
+import { closedAfterTest } from "../../../tests/support/closedAfterTest.js";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 import {
   JAVASCRIPT_ANALYSIS_WORKER_DEFAULTS,
@@ -95,48 +97,42 @@ const startServer = async () => {
 };
 
 it("consumes fragmented CRLF admission and coalesced next-job frames in order", async () => {
-  const server = await startServer();
-  try {
-    expect(await server.next()).toMatchObject({ kind: "ready" });
-    const first = await server.request();
-    const second = await server.request();
-    server.child.stdin.write(frame(first));
-    expect(await server.next()).toMatchObject({ kind: "static", id: first.id });
-    const encoded = JSON.stringify(admission(first.id));
-    server.child.stdin.write(encoded.slice(0, 12));
-    server.child.stdin.write(`${encoded.slice(12)}\r`);
-    server.child.stdin.write(
-      `\n${frame(second)}${frame(admission(second.id))}`,
-    );
-    expect(await server.next()).toMatchObject({
-      kind: "phase",
-      id: first.id,
-      phase: "transfer",
-    });
-    expect(await server.next()).toEqual({
-      kind: "complete",
-      id: first.id,
-      descriptor: null,
-    });
-    expect(await server.next()).toMatchObject({
-      kind: "static",
-      id: second.id,
-    });
-    expect(await server.next()).toMatchObject({
-      kind: "phase",
-      id: second.id,
-      phase: "transfer",
-    });
-    expect(await server.next()).toEqual({
-      kind: "complete",
-      id: second.id,
-      descriptor: null,
-    });
-    server.child.stdin.end();
-    expect((await server.closed)[0]).toBe(0);
-  } finally {
-    await server.close();
-  }
+  const server = closedAfterTest(await startServer());
+  expect(await server.next()).toMatchObject({ kind: "ready" });
+  const first = await server.request();
+  const second = await server.request();
+  server.child.stdin.write(frame(first));
+  expect(await server.next()).toMatchObject({ kind: "static", id: first.id });
+  const encoded = JSON.stringify(admission(first.id));
+  server.child.stdin.write(encoded.slice(0, 12));
+  server.child.stdin.write(`${encoded.slice(12)}\r`);
+  server.child.stdin.write(`\n${frame(second)}${frame(admission(second.id))}`);
+  expect(await server.next()).toMatchObject({
+    kind: "phase",
+    id: first.id,
+    phase: "transfer",
+  });
+  expect(await server.next()).toEqual({
+    kind: "complete",
+    id: first.id,
+    descriptor: null,
+  });
+  expect(await server.next()).toMatchObject({
+    kind: "static",
+    id: second.id,
+  });
+  expect(await server.next()).toMatchObject({
+    kind: "phase",
+    id: second.id,
+    phase: "transfer",
+  });
+  expect(await server.next()).toEqual({
+    kind: "complete",
+    id: second.id,
+    descriptor: null,
+  });
+  server.child.stdin.end();
+  expect((await server.closed)[0]).toBe(0);
 });
 
 it.each([
@@ -145,125 +141,109 @@ it.each([
 ] as const)(
   "reports %s checkpoint admission and serves the next job",
   async (kind, failure) => {
-    const server = await startServer();
-    try {
-      await server.next();
-      const first = await server.request();
-      const second = await server.request();
-      server.child.stdin.write(frame(first));
-      expect(await server.next()).toMatchObject({
-        kind: "static",
-        id: first.id,
-      });
-      if (kind === "oversized") {
-        server.child.stdin.write(
-          "x".repeat(JAVASCRIPT_ANALYSIS_WORKER_DEFAULTS.protocolBytes + 1),
-        );
-      } else {
-        server.child.stdin.write(
-          Buffer.concat([
-            Buffer.from('{"id":"'),
-            Buffer.of(0xff),
-            Buffer.from(`",${JSON.stringify(admission(first.id)).slice(1)}`),
-          ]),
-        );
-      }
+    const server = closedAfterTest(await startServer());
+    await server.next();
+    const first = await server.request();
+    const second = await server.request();
+    server.child.stdin.write(frame(first));
+    expect(await server.next()).toMatchObject({
+      kind: "static",
+      id: first.id,
+    });
+    if (kind === "oversized") {
       server.child.stdin.write(
-        `\n${frame(second)}${frame(admission(second.id))}`,
+        "x".repeat(JAVASCRIPT_ANALYSIS_WORKER_DEFAULTS.protocolBytes + 1),
       );
-      expect(await server.next()).toEqual({
-        kind: "failure",
-        id: first.id,
-        reason: "output",
-        resource: null,
-        limits: null,
-        message: expect.stringMatching(failure),
-      });
-      expect(await server.next()).toMatchObject({
-        kind: "static",
-        id: second.id,
-      });
-      expect(await server.next()).toMatchObject({
-        kind: "phase",
-        id: second.id,
-        phase: "transfer",
-      });
-      expect(await server.next()).toEqual({
-        kind: "complete",
-        id: second.id,
-        descriptor: null,
-      });
-      server.child.stdin.end();
-      expect((await server.closed)[0]).toBe(0);
-    } finally {
-      await server.close();
+    } else {
+      server.child.stdin.write(
+        Buffer.concat([
+          Buffer.from('{"id":"'),
+          Buffer.of(0xff),
+          Buffer.from(`",${JSON.stringify(admission(first.id)).slice(1)}`),
+        ]),
+      );
     }
+    server.child.stdin.write(
+      `\n${frame(second)}${frame(admission(second.id))}`,
+    );
+    expect(await server.next()).toEqual({
+      kind: "failure",
+      id: first.id,
+      reason: "output",
+      resource: null,
+      limits: null,
+      message: expect.stringMatching(failure),
+    });
+    expect(await server.next()).toMatchObject({
+      kind: "static",
+      id: second.id,
+    });
+    expect(await server.next()).toMatchObject({
+      kind: "phase",
+      id: second.id,
+      phase: "transfer",
+    });
+    expect(await server.next()).toEqual({
+      kind: "complete",
+      id: second.id,
+      descriptor: null,
+    });
+    server.child.stdin.end();
+    expect((await server.closed)[0]).toBe(0);
   },
 );
 
 it("reports missing checkpoint admission as output failure at stdin EOF", async () => {
-  const server = await startServer();
-  try {
-    await server.next();
-    const request = await server.request();
-    server.child.stdin.write(frame(request));
-    expect(await server.next()).toMatchObject({
-      kind: "static",
-      id: request.id,
-    });
-    server.child.stdin.end();
-    expect(await server.next()).toMatchObject({
-      kind: "failure",
-      id: request.id,
-      reason: "output",
-      resource: null,
-      message: expect.stringMatching(/admission frame.*missing or oversized/iu),
-    });
-    expect((await server.closed)[0]).toBe(0);
-  } finally {
-    await server.close();
-  }
+  const server = closedAfterTest(await startServer());
+  await server.next();
+  const request = await server.request();
+  server.child.stdin.write(frame(request));
+  expect(await server.next()).toMatchObject({
+    kind: "static",
+    id: request.id,
+  });
+  server.child.stdin.end();
+  expect(await server.next()).toMatchObject({
+    kind: "failure",
+    id: request.id,
+    reason: "output",
+    resource: null,
+    message: expect.stringMatching(/admission frame.*missing or oversized/iu),
+  });
+  expect((await server.closed)[0]).toBe(0);
 });
 
 it.each(["lf", "eof", "open"] as const)(
   "rejects oversized initial requests with %s input",
   async (boundary) => {
-    const server = await startServer();
-    try {
-      await server.next();
-      const oversized = "x".repeat(
-        JAVASCRIPT_ANALYSIS_WORKER_DEFAULTS.protocolBytes + 1,
-      );
-      if (boundary === "open") server.child.stdin.write(oversized);
-      else server.child.stdin.end(oversized + (boundary === "lf" ? "\n" : ""));
-      expect((await server.closed)[0]).not.toBe(0);
-      expect(server.stderr()).toContain(
-        "RangeError: JavaScript worker request exceeds its byte budget",
-      );
-    } finally {
-      await server.close();
-    }
+    const server = closedAfterTest(await startServer());
+    await server.next();
+    const oversized = "x".repeat(
+      JAVASCRIPT_ANALYSIS_WORKER_DEFAULTS.protocolBytes + 1,
+    );
+    if (boundary === "open") server.child.stdin.write(oversized);
+    else server.child.stdin.end(oversized + (boundary === "lf" ? "\n" : ""));
+    expect((await server.closed)[0]).not.toBe(0);
+    expect(server.stderr()).toContain(
+      "RangeError: JavaScript worker request exceeds its byte budget",
+    );
   },
 );
 
 it("rejects a valid-shaped initial request containing invalid UTF-8", async () => {
-  const server = await startServer();
-  try {
-    await server.next();
-    const request = await server.request();
-    const [before, after] = frame(request).split("app.mjs");
-    server.child.stdin.end(
-      Buffer.concat([
-        Buffer.from(before ?? ""),
-        Buffer.of(0xff),
-        Buffer.from(after ?? ""),
-      ]),
-    );
-    expect((await server.closed)[0]).not.toBe(0);
-    expect(server.stderr()).toContain(
-      "TypeError: JavaScript worker request is not valid UTF-8",
-    );
-  } finally {
-    await server.close();
-  }
+  const server = closedAfterTest(await startServer());
+  await server.next();
+  const request = await server.request();
+  const [before, after] = frame(request).split("app.mjs");
+  server.child.stdin.end(
+    Buffer.concat([
+      Buffer.from(before ?? ""),
+      Buffer.of(0xff),
+      Buffer.from(after ?? ""),
+    ]),
+  );
+  expect((await server.closed)[0]).not.toBe(0);
+  expect(server.stderr()).toContain(
+    "TypeError: JavaScript worker request is not valid UTF-8",
+  );
 });

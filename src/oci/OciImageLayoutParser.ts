@@ -11,6 +11,7 @@ import {
   decodeLimit,
   malformedInput,
   ParseFailureError,
+  unsupportedInput,
 } from "../domain/parseFailure.js";
 import {
   isOciConfigMediaType,
@@ -111,6 +112,16 @@ const stringRecordsOf = (
   };
 };
 
+const missingPlatformFields = (platform: Record<string, unknown>) =>
+  ["os", "architecture"].filter((name) => {
+    const value = platform[name];
+    return (
+      value === undefined ||
+      value === null ||
+      (typeof value === "string" && nonempty(value) === null)
+    );
+  });
+
 const platformOf = (
   value: unknown,
 ): OciImageLayoutIndex["entries"][number]["platform"] => {
@@ -183,18 +194,19 @@ const descriptorSizeDefect = (value: unknown): string | undefined => {
     return undefined;
   return size === undefined
     ? "lacks a size"
-    : `size ${describeSizeValue(size)} is not a non-negative integer`;
+    : `size ${describeJsonValue(size)} is not a non-negative integer`;
 };
 
-const describeSizeValue = (size: unknown): string => {
-  if (typeof size === "number" || typeof size === "boolean")
-    return String(size);
-  if (size === null) return "null";
-  if (typeof size === "string")
-    return size.length <= 32
-      ? JSON.stringify(size)
-      : `(a ${String(size.length)}-character string)`;
-  if (Array.isArray(size)) return `(an array of ${String(size.length)} items)`;
+const describeJsonValue = (value: unknown): string => {
+  if (typeof value === "number" || typeof value === "boolean")
+    return String(value);
+  if (value === null) return "null";
+  if (typeof value === "string")
+    return value.length <= 32
+      ? JSON.stringify(value)
+      : `(a ${String(value.length)}-character string)`;
+  if (Array.isArray(value))
+    return `(an array of ${String(value.length)} items)`;
   return "(an object)";
 };
 
@@ -214,16 +226,20 @@ const artifactTypeDefect = (
     ? undefined
     : "artifactType is not a string; it is omitted";
 
+type DescriptorRole = "content" | "index-entry";
+
 const descriptorMetadataDefects = (
   value: unknown,
   annotationDefect: string | undefined,
+  role: DescriptorRole,
 ): string[] => {
   if (!isRecord(value)) return [];
   const defects: string[] = [];
   const { platform } = value;
+  const isIndexEntry = role === "index-entry";
   const typeDefect = artifactTypeDefect(value);
   if (typeDefect !== undefined) defects.push(typeDefect);
-  if (platform !== undefined && platform !== null) {
+  if (platform !== undefined && (isIndexEntry || platform !== null)) {
     if (!isRecord(platform))
       defects.push("platform is not a JSON object; it is not modeled");
     else {
@@ -237,6 +253,11 @@ const descriptorMetadataDefects = (
         defects.push(
           `platform ${bad.join(", ")} ${bad.length === 1 ? "is" : "are"} not a string; ${bad.length === 1 ? "it is" : "they are"} omitted`,
         );
+      if (isIndexEntry) {
+        const missing = missingPlatformFields(platform);
+        if (missing.length > 0)
+          defects.push(`platform lacks nonempty ${missing.join(", ")}`);
+      }
     }
   }
   if (annotationDefect !== undefined) defects.push(annotationDefect);
@@ -510,6 +531,7 @@ const HISTORY_FIELDS = [
   ["created", "string"],
   ["created_by", "string"],
   ["createdBy", "string"],
+  ["author", "string"],
   ["empty_layer", "boolean"],
   ["emptyLayer", "boolean"],
   ["comment", "string"],
@@ -519,6 +541,7 @@ const historyRecordOf = (
   item: Record<string, unknown>,
 ): OciImageLayoutImage["history"][number] => ({
   created: nonempty(item.created),
+  ...(typeof item.author === "string" ? { author: item.author } : {}),
   created_by:
     typeof item.created_by === "string"
       ? item.created_by
@@ -535,12 +558,16 @@ const historyRecordOf = (
 });
 
 const EMPTY_HISTORY_RECORD_BYTES = jsonByteLength(historyRecordOf({}));
+const HISTORY_AUTHOR_PREFIX_BYTES = Buffer.byteLength(',"author":');
 const historyRecordBytes = (
   record: OciImageLayoutImage["history"][number],
 ): number =>
   EMPTY_HISTORY_RECORD_BYTES +
   nullableStringBytesDelta(record.created) +
   nullableStringBytesDelta(record.created_by) +
+  (record.author === undefined
+    ? 0
+    : HISTORY_AUTHOR_PREFIX_BYTES + jsonByteLength(record.author)) +
   (record.empty_layer === false ? 1 : 0) +
   nullableStringBytesDelta(record.comment);
 
@@ -771,6 +798,8 @@ const parseConfig = (
   };
   charge(CONFIG_FACTS_BASE_BYTES);
   const defects: string[] = [];
+  const missing = missingPlatformFields(value);
+  if (missing.length > 0) defects.push(`lacks nonempty ${missing.join(", ")}`);
   const config = configSubobject(
     value.config ?? undefined,
     "config is not a JSON object; its runtime facts are not modeled",
@@ -781,6 +810,13 @@ const parseConfig = (
     "rootfs is not a JSON object; its diff IDs are not modeled",
     defects,
   );
+  const rootfsType = rootfs.type;
+  const rootfsLayers =
+    rootfsType === undefined || rootfsType === null || rootfsType === "layers";
+  if (!rootfsLayers)
+    defects.push(
+      `rootfs.type ${describeJsonValue(rootfsType)} is not "layers"; its diff IDs are not modeled`,
+    );
   const configField = <Field>(
     key: string,
     alternate: string,
@@ -818,7 +854,7 @@ const parseConfig = (
       volumes: configField("Volumes", "volumes", configKeys),
       labels: labelsField(config.Labels ?? config.labels, defects, charge),
       stop_signal: configField("StopSignal", "stopSignal", stringField),
-      rootfs_diff_ids: diffIdsOf(rootfs, defects, charge),
+      rootfs_diff_ids: diffIdsOf(rootfsLayers ? rootfs : {}, defects, charge),
       history: historyOf(value.history, defects, charge),
     },
     defects,
@@ -1041,6 +1077,15 @@ const inventoryOciImageLayout = async (
       ).failure,
       layoutObservation,
     );
+  if (layoutVersion !== "1.0.0")
+    throw new OciImageLayoutRefusal(
+      unsupportedInput(
+        OCI_IMAGE_LAYOUT_FORMAT,
+        `oci-layout imageLayoutVersion ${describeJsonValue(layoutVersion)} is unsupported. Expected "1.0.0".`,
+        { field: "imageLayoutVersion" },
+      ).failure,
+      layoutObservation,
+    );
   let jsonBytesRead = layoutDocument.bytes;
 
   const indexEntry = byPath.get("index.json");
@@ -1121,6 +1166,7 @@ const inventoryOciImageLayout = async (
     value: unknown,
     ownerDigest: string,
     annotationDefect: string | undefined,
+    role: DescriptorRole = "content",
   ): void => {
     const defect = descriptorSizeDefect(value);
     if (defect !== undefined)
@@ -1132,6 +1178,7 @@ const inventoryOciImageLayout = async (
     for (const metadataDefect of descriptorMetadataDefects(
       value,
       annotationDefect,
+      role,
     ))
       recordFinding(
         "malformed_blob_json",
@@ -1608,6 +1655,7 @@ const inventoryOciImageLayout = async (
         item,
         digest,
         annotationDefect,
+        "index-entry",
       );
       remember(descriptor.digest, descriptor.media_type, descriptor.size);
       if (!isOciKnownMediaType(descriptor.media_type)) {

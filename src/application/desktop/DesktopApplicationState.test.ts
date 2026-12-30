@@ -43,6 +43,7 @@ import {
   writeCaptureFolder,
 } from "./desktopCapture.fixture.js";
 import { SQLITE_HEADER } from "../../domain/sqliteFormat.js";
+import { interceptFileCloses } from "../../../tests/support/interceptFileCloses.js";
 
 it("retains invalid capture JSON and the descriptor owner through failed final cleanup", async () => {
   const root = await createTestTempDirectory("rea-capture-read-cleanup-");
@@ -346,38 +347,6 @@ describe("inspectDesktopApplicationState", () => {
         (entry) => entry.home_path === ".config/notes/settings.ini",
       )?.role,
     ).toBe("application_state");
-  });
-
-  it("refuses to read a database whose write-ahead log was not retained", async () => {
-    const database = `${HOME}/.config/notes/log.db`;
-    const folder = await writeCaptureFolder(
-      extended({
-        baseline: [retained(database, `${SQLITE_HEADER}v1`)],
-        changes: [
-          {
-            path: `${database}-wal`,
-            kind: "created",
-            before: null,
-            after: {
-              type: "file",
-              size: 6,
-              mode: 0o644,
-              mtime_ns: "1",
-              sha256: null,
-            },
-            in_state_directory: true,
-            opened_by_application: false,
-          },
-        ],
-      }),
-    );
-
-    const byPath = await statePathsOf(folder);
-
-    expect(byPath.get(".config/notes/log.db")?.versions[1]).toMatchObject({
-      view: null,
-      view_error: "the database's write-ahead log was not retained",
-    });
   });
 });
 
@@ -1043,37 +1012,38 @@ describe("inspectDesktopApplicationState database sidecars", () => {
     ]);
   });
 
-  it("refuses a database whose rollback journal existed but was not retained", async () => {
-    const database = `${HOME}/.config/notes/log.db`;
-    const folder = await writeCaptureFolder(
-      extended({
-        baseline: [retained(database, `${SQLITE_HEADER}v1`)],
-        changes: [
-          {
-            path: `${database}-journal`,
-            kind: "created",
-            before: null,
-            after: {
-              type: "file",
-              size: 7,
-              mode: 0o644,
-              mtime_ns: "1",
-              sha256: null,
-            },
-            in_state_directory: true,
-            opened_by_application: false,
-          },
-        ],
-      }),
-    );
-
-    const byPath = await statePathsOf(folder);
-
-    expect(byPath.get(".config/notes/log.db")?.versions[1]).toMatchObject({
-      view: null,
-      view_error: "the database's rollback journal was not retained",
-    });
-  });
+  it.each([
+    ["-wal", "write-ahead log", false],
+    ["-journal", "rollback journal", false],
+    ["-wal", "write-ahead log", true],
+  ] as const)(
+    "refuses unavailable %s data for the %s (recorded digest: %s)",
+    async (suffix, label, recorded) => {
+      const database = `${HOME}/.config/notes/log.db`;
+      const path = database + suffix;
+      const bytes = "sidecar";
+      const created = change(path, { after: bytes }, { state: true });
+      const folder = await writeCaptureFolder(
+        extended({
+          baseline: [retained(database, `${SQLITE_HEADER}v1`)],
+          changes: [
+            recorded
+              ? created
+              : { ...created, after: { ...created.after, sha256: null } },
+          ],
+          later: recorded ? [retained(path, bytes)] : [],
+        }),
+      );
+      const byPath = await statePathsOf(folder);
+      const problem = recorded
+        ? "is missing or unreadable"
+        : "was not retained";
+      expect(byPath.get(".config/notes/log.db")?.versions).toMatchObject([
+        { view_error: null },
+        { view: null, view_error: `the database's ${label} ${problem}` },
+      ]);
+    },
+  );
 
   it("adds no version while a database stays absent and only its log changes", async () => {
     const database = `${HOME}/.config/notes/late.db`;
@@ -1111,38 +1081,36 @@ describe("inspectDesktopApplicationState database sidecars", () => {
       changes: [{ kind: "created", from_index: 0, to_index: 2 }],
     });
   });
+});
 
-  it("reports cancellation during the last database read instead of Evidence", async () => {
-    const controller = new AbortController();
-    const reason = { stage: "last database read" };
-    let reads = 0;
-    const folder = await writeCaptureFolder(
-      extended({
-        baseline: [
-          retained(`${HOME}/.local/share/notes/zz.db`, `${SQLITE_HEADER}v1`),
-        ],
-      }),
-    );
+it("reports cancellation during the last database read instead of Evidence", async () => {
+  const controller = new AbortController();
+  const reason = { stage: "last database read" };
+  let reads = 0;
+  const folder = await writeCaptureFolder(
+    extended({
+      baseline: [
+        retained(`${HOME}/.local/share/notes/zz.db`, `${SQLITE_HEADER}v1`),
+      ],
+    }),
+  );
 
-    const result = await inspectDesktopApplicationState(
-      folder,
-      {
-        ...readers,
-        sqlite: async (database, signal) => {
-          reads += 1;
-          if (reads === 3) controller.abort(reason);
-          return readers.sqlite(database, signal);
-        },
+  const result = await inspectDesktopApplicationState(
+    folder,
+    {
+      ...readers,
+      sqlite: async (database, signal) => {
+        reads += 1;
+        if (reads === 3) controller.abort(reason);
+        return readers.sqlite(database, signal);
       },
-      controller.signal,
-    );
+    },
+    controller.signal,
+  );
 
-    expect(reads).toBe(3);
-    expect(result).toBeInstanceOf(AnalysisCancelledError);
-    expect(result instanceof AnalysisCancelledError && result.cause).toBe(
-      reason,
-    );
-  });
+  expect(reads).toBe(3);
+  expect(result).toBeInstanceOf(AnalysisCancelledError);
+  expect(result instanceof AnalysisCancelledError && result.cause).toBe(reason);
 });
 
 describe("inspectDesktopApplicationState database selected on its own", () => {
@@ -1160,21 +1128,6 @@ describe("inspectDesktopApplicationState database selected on its own", () => {
       },
     };
   };
-
-  it("refuses it when the capture did not record whether its logs existed", async () => {
-    const folder = await writeCaptureFolder(selecting([books]));
-
-    const byPath = await statePathsOf(folder);
-
-    expect(byPath.get(null)?.versions).toMatchObject([
-      {
-        present: true,
-        view: null,
-        view_error:
-          "the capture did not record whether the database's write-ahead log existed",
-      },
-    ]);
-  });
 
   it("reads it when its logs were content roots that held no file", async () => {
     const folder = await writeCaptureFolder(
@@ -1194,6 +1147,7 @@ describe("inspectDesktopApplicationState database selected on its own", () => {
     if (baseline === undefined) throw new Error("missing baseline");
     const { excluded: _unrecorded, ...older } = logged.state;
     const unwalked = [
+      selecting([books]).state,
       { ...logged.state, excluded: [`${books}-wal`] },
       {
         ...logged.state,
@@ -1211,6 +1165,7 @@ describe("inspectDesktopApplicationState database selected on its own", () => {
       const byPath = await statePathsOf(folder);
       expect(byPath.get(null)?.versions).toMatchObject([
         {
+          present: true,
           view: null,
           view_error:
             "the capture did not record whether the database's write-ahead log existed",
@@ -1329,15 +1284,12 @@ it.each([false, true])(
     const extra = closeFails
       ? new OwnedFileHandle(await open(join(folder, "capture.json"), "r"))
       : undefined;
-    const originalFileClose = OwnedFileHandle.prototype.close;
     const fileClose = closeFails
-      ? vi
-          .spyOn(OwnedFileHandle.prototype, "close")
-          .mockImplementation(function (this: OwnedFileHandle) {
-            return this === extra
-              ? Promise.reject(new Error("descriptor close failed"))
-              : originalFileClose.call(this);
-          })
+      ? interceptFileCloses(({ owner, close }) => {
+          return owner === extra
+            ? Promise.reject(new Error("descriptor close failed"))
+            : close();
+        })
       : undefined;
     const scopeClose = vi
       .spyOn(ArtifactResourceScope.prototype, "close")

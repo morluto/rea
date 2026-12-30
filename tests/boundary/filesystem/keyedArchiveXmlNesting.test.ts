@@ -1,20 +1,40 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
+import { build } from "plist";
 import { expect, it } from "vitest";
 
 import { ArtifactReaderFailure } from "../../../src/resources/ArtifactReader.js";
 import { inspectBundleKeyedArchive } from "../../../src/artifacts/apple/KeyedArchiveReader.js";
 import type { OpenStepPropertyListCode } from "../../../src/domain/propertyListOpenStep.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { inspectKeyedArchiveBytes } from "../../fixtures/keyedArchiveInspection.js";
 import { deeplyNestedXmlPlist } from "../../fixtures/keyedArchiveXmlNesting.js";
 import { XML_ELEMENT_DEPTH_LIMIT } from "../../../src/domain/xmlDocument.js";
 
-it.each([129, XML_ELEMENT_DEPTH_LIMIT - 2])(
-  "reports XML nesting of %i levels as the keyed archive decode limit",
-  async (depth) => {
+const syntaxLegalDepth = XML_ELEMENT_DEPTH_LIMIT - 2;
+
+it.each([
+  ["129 dictionaries", deeplyNestedXmlPlist(129)],
+  ["dictionaries at the syntax limit", deeplyNestedXmlPlist(syntaxLegalDepth)],
+  [
+    "quoted attributes",
+    deeplyNestedXmlPlist(syntaxLegalDepth).replaceAll(
+      "<dict>",
+      '<dict note="/>">',
+    ),
+  ],
+  [
+    "plist wrappers",
+    "<plist>".repeat(XML_ELEMENT_DEPTH_LIMIT - 1) +
+      "<string>x</string>" +
+      "</plist>".repeat(XML_ELEMENT_DEPTH_LIMIT - 1),
+  ],
+])(
+  "reports deeply nested XML %s as the keyed archive decode limit",
+  async (_name, xml) => {
     const root = await createTestTempDirectory("rea-keyed-depth-");
-    await writeFile(join(root, "Deep.plist"), deeplyNestedXmlPlist(depth));
+    await writeFile(join(root, "Deep.plist"), xml);
     const rejected = await inspectBundleKeyedArchive({
       bundlePath: root,
       targetSha256: "a".repeat(64),
@@ -102,3 +122,21 @@ it.each([
     });
   },
 );
+
+it("decodes a shallow archive with opaque DOCTYPE markup", async () => {
+  const archive = build({
+    $archiver: "NSKeyedArchiver",
+    $version: 100000,
+    $objects: ["$null", "leaf"],
+    $top: { root: { UID: 1 } },
+  }).replace(
+    /<!DOCTYPE[^>]*>/u,
+    `<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "${"<dict>".repeat(130)}">`,
+  );
+  expect(await inspectKeyedArchiveBytes(Buffer.from(archive))).toMatchObject({
+    archive_format: "xml-plist",
+    objects: expect.arrayContaining([
+      expect.objectContaining({ value: "leaf" }),
+    ]),
+  });
+});

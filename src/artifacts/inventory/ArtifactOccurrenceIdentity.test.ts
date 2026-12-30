@@ -6,10 +6,8 @@ import { TextReader, Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js";
 import canonicalize from "canonicalize";
 import { describe, expect, it } from "vitest";
 
-import {
-  inventoryArtifact,
-  withArtifactResourceScope,
-} from "../../../tests/fixtures/artifactInventory.js";
+import { inventoryArtifact } from "../../../tests/fixtures/artifactInventory.js";
+import { withArtifactResourceScope } from "../../../tests/fixtures/artifactResourceScope.js";
 import { sha256 } from "../../../tests/support/sha256.js";
 import { extractArtifact } from "../extraction/ArtifactExtraction.js";
 import {

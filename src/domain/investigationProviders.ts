@@ -106,6 +106,12 @@ export const PROVISIONING_PROFILE_PROVIDER = Object.freeze({
   version: "1",
 } as const);
 
+export const PRIVACY_MANIFEST_PROVIDER = Object.freeze({
+  id: "rea-privacy-manifest",
+  name: "REA Apple privacy manifest reader",
+  version: "1",
+} as const);
+
 export const KERNEL_MODULE_PROVIDER = Object.freeze({
   id: "rea-kernel-module",
   name: "REA kernel module parser",
@@ -139,6 +145,12 @@ export const BYTE_ENTROPY_PROVIDER = Object.freeze({
 export const FILE_STRINGS_PROVIDER = Object.freeze({
   id: "file-strings",
   name: "REA file strings",
+  version: "1",
+} as const);
+
+export const FILE_BYTES_PROVIDER = Object.freeze({
+  id: "file-bytes",
+  name: "REA file bytes",
   version: "1",
 } as const);
 
@@ -232,9 +244,15 @@ export const RECONSTRUCTION_PROVIDER = {
   version: "1",
 } as const;
 
+export const CPP_CLASSES_PROVIDER = Object.freeze({
+  id: "rea-cpp-classes",
+  name: "REA C++ class reader",
+  version: "1",
+} as const);
+
 export const PE_UNWIND_RANGES_PROVIDER = Object.freeze({
   id: "rea-pe-unwind-ranges",
-  name: "REA PE x64 exception-directory parser",
+  name: "REA PE exception-directory parser",
   version: "1",
 } as const);
 

@@ -20,6 +20,10 @@ import type {
 } from "../resources/ArtifactReader.js";
 import { FFS2_FILE_SYSTEM_GUID, FFS3_FILE_SYSTEM_GUID } from "./UefiGuid.js";
 import { UefiArtifactReader } from "./UefiArtifactReader.js";
+import { parseBinaryTarget } from "../application/BinaryTargetResolver.js";
+import { pe } from "../domain/binaryTarget.fixture.js";
+import { minimalElfImage } from "../../tests/fixtures/nativeHeaders.js";
+import { scanCanonicalArtifactInventory } from "../../tests/fixtures/artifactInventory.js";
 
 const DRIVER_GUID = "9e21fd93-9c72-4c15-8c4b-e77f9db8d4d2";
 
@@ -541,3 +545,39 @@ it("retains an aligned volume with a corrupted header checksum and surfaces fv-c
     ]),
   });
 });
+
+it("lists a volume with an unsupported file system without files and leaves coverage unknown", async () => {
+  const volume = buildFv({
+    fileSystemGuid: "fff12b8d-7696-4c8b-a985-2747075b4f50",
+    files: [
+      buildFfsFile({
+        guid: DRIVER_GUID,
+        typeCode: 0x07,
+        payload: Buffer.from("driver bytes"),
+      }),
+    ],
+  });
+  const { entries, coverage } = await inventory(volume.buffer);
+  expect(entries.map(({ path }) => path)).toEqual(["firmware-volume-0x0"]);
+  expect(coverage?.status).toBe("unknown");
+});
+
+it.each([
+  { format: "elf", native: minimalElfImage() },
+  { format: "pe", native: pe(0x8664) },
+])(
+  "keeps a leading $format image native when a firmware volume follows it",
+  async ({ format, native }) => {
+    const aligned = Buffer.alloc(0x1000);
+    native.copy(aligned);
+    const path = await writeImage(
+      Buffer.concat([aligned, buildFv({ files: [] }).buffer]),
+    );
+    expect(await parseBinaryTarget(path)).toMatchObject({
+      ok: true,
+      value: { format, kind: "executable" },
+    });
+    const { manifest } = await scanCanonicalArtifactInventory(path);
+    expect(manifest.root_format).toBe(format);
+  },
+);

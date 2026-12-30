@@ -1,13 +1,18 @@
 import { createHash, randomUUID } from "node:crypto";
 import { ChildProcess, execFile } from "node:child_process";
+import { existsSync } from "node:fs";
 import { access, chmod, open, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
+import {
+  expectResultError,
+  expectResultValue,
+} from "../../../support/expectResultValue.js";
 
 import {
   HopperApplicationLauncher,
@@ -75,6 +80,68 @@ const options = (launcherPath: string): HopperApplicationLauncherOptions => ({
   demoHelperPath: "/rea/hopper-demo-x11.py",
 });
 
+const bridgeSession = (directory: string) => ({
+  directory,
+  socketPath: join(directory, "bridge.sock"),
+  token: "fixture-token",
+  runId: randomUUID(),
+});
+
+const targetFile = async (contents: string | Buffer = "fixture target") => {
+  const directory = await createTestTempDirectory("rea-hopper-launch-");
+  const targetPath = join(directory, "target");
+  await writeFile(targetPath, contents);
+  return { directory, targetPath };
+};
+
+const launchSupervised = async (
+  launcher: HopperApplicationLauncher,
+  directory: string,
+) => {
+  const launch = expectResultValue(
+    await launcher.launch(bridgeSession(directory)),
+  );
+  const supervisor = new ProviderProcessSupervisor(launch);
+  onTestFinished(async () => {
+    await supervisor.stop();
+    await launch.releaseLease?.();
+  });
+  return { launch, supervisor };
+};
+
+const launchLockHelper = async (
+  environment: Readonly<Record<string, string>> = {},
+  demoOrderlyShutdownGraceMs?: number,
+) => {
+  const directory = await createTestTempDirectory("rea-hopper-orderly-");
+  const lockPath = join(directory, ".X199-lock");
+  const launched = await launchSupervised(
+    new HopperApplicationLauncher(
+      {
+        ...options(process.execPath),
+        launchMode: "verified_linux_demo",
+        environment: { REA_FIXTURE_LOCK_DIR: directory, ...environment },
+        demoHelperPath: fileURLToPath(
+          new URL(
+            "../../../fixtures/hopperOrderlyShutdown.py",
+            import.meta.url,
+          ),
+        ),
+      },
+      {
+        verifyLinuxLauncher: async () => ok(launcherVerification()),
+        selectPrivateDisplay: readyDirectDisplay,
+        ...(demoOrderlyShutdownGraceMs === undefined
+          ? {}
+          : { demoOrderlyShutdownGraceMs }),
+      },
+    ),
+    directory,
+  );
+  await expect.poll(() => existsSync(lockPath)).toBe(true);
+  return { ...launched, directory, lockPath };
+};
+
 for (const deniedStops of [0, 2])
   it.skipIf(process.platform === "win32")(
     `retains a timed-out private-display probe through cleanup retry (denied stops=${String(deniedStops)})`,
@@ -120,12 +187,7 @@ for (const deniedStops of [0, 2])
         },
       );
       try {
-        const launched = await launcher.launch({
-          directory,
-          socketPath: join(directory, "bridge.sock"),
-          token: "fixture-token",
-          runId: randomUUID(),
-        });
+        const launched = await launcher.launch(bridgeSession(directory));
         if (launched.ok) throw new Error("Expected private-display timeout");
         const original = launched.error;
         expect(projectAnalysisError(original).details).toMatchObject({
@@ -251,12 +313,7 @@ it("resolves mixed image and publisher cleanup only after each owner releases", 
       retryPublisherCleanup,
     },
   );
-  const session = {
-    directory,
-    socketPath: join(directory, "bridge.sock"),
-    token: "fixture-token",
-    runId: "fixture-run",
-  };
+  const session = bridgeSession(directory);
 
   try {
     const launched = await launcher.launch(session);
@@ -410,12 +467,7 @@ describe("Hopper bridge launcher selection", () => {
   it("builds the namespace launch without sudo or a shell command", () => {
     const launch = linuxDemoLaunch(
       options("/opt/hopper/bin/Hopper"),
-      {
-        directory: "/tmp/rea-fixture",
-        socketPath: "/tmp/rea-fixture/bridge.sock",
-        token: "not-forwarded",
-        runId: "fixture-run",
-      },
+      bridgeSession("/tmp/rea-fixture"),
       ["--analysis"],
       "user-mount-namespace",
       verifiedSha256,
@@ -455,12 +507,7 @@ describe("Hopper bridge launcher selection", () => {
     expect(
       linuxDemoLaunch(
         options("/opt/hopper/bin/Hopper"),
-        {
-          directory: "/tmp/rea-fixture",
-          socketPath: "/tmp/rea-fixture/bridge.sock",
-          token: "not-forwarded",
-          runId: "fixture-run",
-        },
+        bridgeSession("/tmp/rea-fixture"),
         [],
         "direct",
         verifiedSha256,
@@ -517,43 +564,29 @@ describe("Hopper bridge launcher selection", () => {
 });
 
 it("launches Hopper helpers with the caller-selected environment without restoring ambient values", async () => {
-  const directory = await createTestTempDirectory("rea-hopper-selected-env-");
-  const targetPath = join(directory, "target");
-  await writeFile(targetPath, "fixture target");
-  const launcher = new HopperApplicationLauncher({
-    environment: { REA_SELECTED_VALUE: "caller-value" },
-    launcherPath: process.execPath,
-    targetPath,
-    targetKind: "executable",
-    loaderArgs: [
-      "-e",
-      "process.stdout.write(JSON.stringify({ selected: process.env.REA_SELECTED_VALUE ?? null, home: process.env.HOME ?? null }))",
-      "--",
-    ],
-    bridgeScriptPath: "/rea/unused-bridge.py",
-    launchMode: "native",
-  });
-  const launched = await launcher.launch({
+  const { directory, targetPath } = await targetFile();
+  const { supervisor } = await launchSupervised(
+    new HopperApplicationLauncher({
+      environment: { REA_SELECTED_VALUE: "caller-value" },
+      launcherPath: process.execPath,
+      targetPath,
+      targetKind: "executable",
+      loaderArgs: [
+        "-e",
+        "process.stdout.write(JSON.stringify({ selected: process.env.REA_SELECTED_VALUE ?? null, home: process.env.HOME ?? null }))",
+        "--",
+      ],
+      bridgeScriptPath: "/rea/unused-bridge.py",
+      launchMode: "native",
+    }),
     directory,
-    socketPath: join(directory, "bridge.sock"),
-    token: "fixture-token",
-    runId: randomUUID(),
+  );
+  expect(await supervisor.waitForOutputClose(5_000)).toBe(true);
+  expect(JSON.parse(supervisor.snapshot().stdout.text)).toEqual({
+    selected: "caller-value",
+    home: null,
   });
-  if (!launched.ok) throw launched.error;
-  const supervisor = new ProviderProcessSupervisor(launched.value);
-  try {
-    expect(await supervisor.waitForOutputClose(5_000)).toBe(true);
-    expect(JSON.parse(supervisor.snapshot().stdout.text)).toEqual({
-      selected: "caller-value",
-      home: null,
-    });
-    expect(await supervisor.stop()).toMatchObject({
-      status: "verified-cleanup",
-    });
-  } finally {
-    await supervisor.stop();
-    await launched.value.releaseLease?.();
-  }
+  expect(await supervisor.stop()).toMatchObject({ status: "verified-cleanup" });
 });
 
 it.skipIf(process.platform !== "linux")(
@@ -561,301 +594,124 @@ it.skipIf(process.platform !== "linux")(
   async () => {
     const directory = await createTestTempDirectory("rea-hopper-owner-stdio-");
     const selectPrivateDisplay = vi.fn(readyDirectDisplay);
-    const launcher = new HopperApplicationLauncher(
-      {
-        ...options(process.execPath),
-        launchMode: "verified_linux_demo",
-        demoHelperPath: fileURLToPath(
-          new URL("../../../fixtures/hopperLifetimeLaunch.py", import.meta.url),
-        ),
-      },
-      {
-        verifyLinuxLauncher: async () => ok(launcherVerification()),
-        selectPrivateDisplay,
-      },
-    );
-    const launched = await launcher.launch({
+    const { supervisor } = await launchSupervised(
+      new HopperApplicationLauncher(
+        {
+          ...options(process.execPath),
+          launchMode: "verified_linux_demo",
+          demoHelperPath: fileURLToPath(
+            new URL(
+              "../../../fixtures/hopperLifetimeLaunch.py",
+              import.meta.url,
+            ),
+          ),
+        },
+        {
+          verifyLinuxLauncher: async () => ok(launcherVerification()),
+          selectPrivateDisplay,
+        },
+      ),
       directory,
-      socketPath: join(directory, "bridge.sock"),
-      token: "fixture-token",
-      runId: randomUUID(),
-    });
-    if (!launched.ok) throw launched.error;
+    );
     expect(selectPrivateDisplay).toHaveBeenCalledOnce();
-    const supervisor = new ProviderProcessSupervisor(launched.value);
-    try {
-      expect(await supervisor.waitForOutputClose(5_000)).toBe(true);
-      expect(supervisor.snapshot().exitCode).toBe(0);
-      expect(JSON.parse(supervisor.snapshot().stdout.text)).toEqual({
-        owner_alive: true,
-      });
-    } finally {
-      await supervisor.stop();
-      await launched.value.releaseLease?.();
-    }
+    expect(await supervisor.waitForOutputClose(5_000)).toBe(true);
+    expect(supervisor.snapshot().exitCode).toBe(0);
+    expect(JSON.parse(supervisor.snapshot().stdout.text)).toEqual({
+      owner_alive: true,
+    });
   },
 );
+
+const refusedLaunch = async (
+  dependencies: ConstructorParameters<typeof HopperApplicationLauncher>[1],
+) => {
+  const { directory, targetPath } = await targetFile();
+  const selectPrivateDisplay = vi.fn(readyDirectDisplay);
+  const launcher = new HopperApplicationLauncher(
+    { ...options("/unused/Hopper"), targetPath },
+    { ...dependencies, selectPrivateDisplay },
+  );
+  const error = expectResultError(
+    await launcher.launch(bridgeSession(directory)),
+  );
+  expect(selectPrivateDisplay).not.toHaveBeenCalled();
+  return projectAnalysisError(error);
+};
+
+const publisherRejection = (reason: string) => ({
+  code: "provider_unavailable",
+  details: {
+    stage: "launch",
+    launch_rejection: { boundary: "publisher_verification", reason },
+  },
+});
 
 it.skipIf(process.platform !== "linux")(
   "preserves a publisher rejection through the public error without inventing a helper exit",
   async () => {
-    const directory = await createTestTempDirectory("rea-publisher-rejection-");
-    const targetPath = join(directory, "target");
-    await writeFile(targetPath, "fixture target");
-    const rejected = new HopperReleaseError(
-      "unsupported_hopper_build",
-      "Fixture launcher is outside verified releases",
-    );
-    const selectPrivateDisplay = vi.fn(readyDirectDisplay);
-    const launcher = new HopperApplicationLauncher(
-      { ...options("/unused/Hopper"), targetPath },
-      {
-        selectPrivateDisplay,
-        verifyLinuxLauncher: async () => err(rejected),
-      },
-    );
-    const result = await launcher.launch({
-      directory,
-      socketPath: join(directory, "bridge.sock"),
-      token: "fixture-token",
-      runId: randomUUID(),
+    const projected = await refusedLaunch({
+      verifyLinuxLauncher: async () =>
+        err(
+          new HopperReleaseError(
+            "unsupported_hopper_build",
+            "Fixture launcher is outside verified releases",
+          ),
+        ),
     });
-    if (result.ok) throw new Error("Unverified launcher started");
-    const projected = projectAnalysisError(result.error);
-    expect(projected).toMatchObject({
-      code: "provider_unavailable",
-      details: {
-        stage: "launch",
-        launch_rejection: {
-          boundary: "publisher_verification",
-          reason: rejected.reason,
-        },
-      },
-    });
+    expect(projected).toMatchObject(
+      publisherRejection("unsupported_hopper_build"),
+    );
     expect(projected.details).not.toHaveProperty("exit_code");
     expect(projected.details).not.toHaveProperty("launcher");
-    expect(selectPrivateDisplay).not.toHaveBeenCalled();
   },
 );
 
 it("refuses a Linux demo launch when no launcher verification was supplied", async () => {
-  const directory = await createTestTempDirectory(
-    "rea-publisher-unconfigured-",
+  expect(await refusedLaunch({ platform: "linux" })).toMatchObject(
+    publisherRejection("verification_unavailable"),
   );
-  const targetPath = join(directory, "target");
-  await writeFile(targetPath, "fixture target");
-  const selectPrivateDisplay = vi.fn(readyDirectDisplay);
-  const launcher = new HopperApplicationLauncher(
-    { ...options("/unused/Hopper"), targetPath },
-    { platform: "linux", selectPrivateDisplay },
-  );
-  const result = await launcher.launch({
-    directory,
-    socketPath: join(directory, "bridge.sock"),
-    token: "fixture-token",
-    runId: randomUUID(),
-  });
-  if (result.ok) throw new Error("Unverified launcher started");
-  expect(projectAnalysisError(result.error)).toMatchObject({
-    code: "provider_unavailable",
-    details: {
-      stage: "launch",
-      launch_rejection: {
-        boundary: "publisher_verification",
-        reason: "verification_unavailable",
-      },
-    },
-  });
-  expect(selectPrivateDisplay).not.toHaveBeenCalled();
 });
 
-it.skipIf(process.platform !== "linux")(
-  "asks the demo helper to shut down orderly so its X lock is removed",
-  async () => {
-    const directory = await createTestTempDirectory("rea-hopper-orderly-");
-    const lockPath = join(directory, ".X199-lock");
-    const markerPath = join(directory, "orderly-shutdown");
-    const launcher = new HopperApplicationLauncher(
-      {
-        ...options(process.execPath),
-        launchMode: "verified_linux_demo",
-        environment: { REA_FIXTURE_LOCK_DIR: directory },
-        demoHelperPath: fileURLToPath(
-          new URL(
-            "../../../fixtures/hopperOrderlyShutdown.py",
-            import.meta.url,
-          ),
-        ),
-      },
-      {
-        verifyLinuxLauncher: async () => ok(launcherVerification()),
-        selectPrivateDisplay: readyDirectDisplay,
-      },
-    );
-    const launched = await launcher.launch({
-      directory,
-      socketPath: join(directory, "bridge.sock"),
-      token: "fixture-token",
-      runId: randomUUID(),
+describe.skipIf(process.platform !== "linux")("demo helper shutdown", () => {
+  it("asks the demo helper to shut down orderly so its X lock is removed", async () => {
+    const { supervisor, directory, lockPath } = await launchLockHelper();
+    expect(await supervisor.stop()).toMatchObject({
+      status: "verified-cleanup",
     });
-    if (!launched.ok) throw launched.error;
-    const supervisor = new ProviderProcessSupervisor(launched.value);
-    try {
-      const deadline = Date.now() + 5_000;
-      for (;;) {
-        try {
-          await access(lockPath);
-          break;
-        } catch {
-          if (Date.now() >= deadline)
-            throw new Error("lock file never appeared");
-          await new Promise((resolve) => setTimeout(resolve, 50));
-        }
-      }
-      expect(await supervisor.stop()).toMatchObject({
-        status: "verified-cleanup",
-      });
-      await expect(access(lockPath)).rejects.toMatchObject({ code: "ENOENT" });
-      await expect(access(markerPath)).resolves.toBeUndefined();
-    } finally {
-      await supervisor.stop();
-      await launched.value.releaseLease?.();
-    }
-  },
-);
+    expect(existsSync(lockPath)).toBe(false);
+    expect(existsSync(join(directory, "orderly-shutdown"))).toBe(true);
+  });
 
-it.skipIf(process.platform !== "linux")(
-  "still cleans up when the demo helper ignores the orderly shutdown request",
-  async () => {
-    const directory = await createTestTempDirectory(
-      "rea-hopper-orderly-ignored-",
+  it("still cleans up when the demo helper ignores the orderly shutdown request", async () => {
+    const { launch, supervisor, lockPath } = await launchLockHelper(
+      { REA_FIXTURE_IGNORE_SHUTDOWN: "1" },
+      500,
     );
-    const lockPath = join(directory, ".X199-lock");
-    const launcher = new HopperApplicationLauncher(
-      {
-        ...options(process.execPath),
-        launchMode: "verified_linux_demo",
-        environment: {
-          REA_FIXTURE_LOCK_DIR: directory,
-          REA_FIXTURE_IGNORE_SHUTDOWN: "1",
-        },
-        demoHelperPath: fileURLToPath(
-          new URL(
-            "../../../fixtures/hopperOrderlyShutdown.py",
-            import.meta.url,
-          ),
-        ),
-      },
-      {
-        verifyLinuxLauncher: async () => ok(launcherVerification()),
-        selectPrivateDisplay: readyDirectDisplay,
-        demoOrderlyShutdownGraceMs: 500,
-      },
-    );
-    const launched = await launcher.launch({
-      directory,
-      socketPath: join(directory, "bridge.sock"),
-      token: "fixture-token",
-      runId: randomUUID(),
+    const started = Date.now();
+    expect(await supervisor.stop()).toMatchObject({
+      status: "verified-cleanup",
     });
-    if (!launched.ok) throw launched.error;
-    const supervisor = new ProviderProcessSupervisor(launched.value);
-    try {
-      const deadline = Date.now() + 5_000;
-      for (;;) {
-        try {
-          await access(lockPath);
-          break;
-        } catch {
-          if (Date.now() >= deadline)
-            throw new Error("lock file never appeared");
-          await new Promise((resolve) => setTimeout(resolve, 50));
-        }
-      }
-      const started = Date.now();
-      expect(await supervisor.stop()).toMatchObject({
-        status: "verified-cleanup",
-      });
-      expect(Date.now() - started).toBeLessThan(5_000);
-      expect(launched.value.process.signalCode).toBe("SIGKILL");
-      await expect(access(lockPath)).resolves.toBeUndefined();
-    } finally {
-      await supervisor.stop();
-      await launched.value.releaseLease?.();
-    }
-  },
-);
+    expect(Date.now() - started).toBeLessThan(5_000);
+    expect(launch.process.signalCode).toBe("SIGKILL");
+    expect(existsSync(lockPath)).toBe(true);
+  });
 
-it.skipIf(process.platform !== "linux")(
-  "does not wait out the orderly grace when the demo helper already died from a signal",
-  async () => {
-    const directory = await createTestTempDirectory("rea-hopper-signal-dead-");
-    const lockPath = join(directory, ".X199-lock");
-    const launcher = new HopperApplicationLauncher(
-      {
-        ...options(process.execPath),
-        launchMode: "verified_linux_demo",
-        environment: {
-          REA_FIXTURE_LOCK_DIR: directory,
-          REA_FIXTURE_SIGNAL_DEATH: "1",
-        },
-        demoHelperPath: fileURLToPath(
-          new URL(
-            "../../../fixtures/hopperOrderlyShutdown.py",
-            import.meta.url,
-          ),
-        ),
-      },
-      {
-        verifyLinuxLauncher: async () => ok(launcherVerification()),
-        selectPrivateDisplay: readyDirectDisplay,
-      },
-    );
-    const launched = await launcher.launch({
-      directory,
-      socketPath: join(directory, "bridge.sock"),
-      token: "fixture-token",
-      runId: randomUUID(),
+  it("does not wait out the orderly grace when the demo helper already died from a signal", async () => {
+    const { launch, supervisor } = await launchLockHelper({
+      REA_FIXTURE_SIGNAL_DEATH: "1",
     });
-    if (!launched.ok) throw launched.error;
-    const supervisor = new ProviderProcessSupervisor(launched.value);
-    try {
-      const lockDeadline = Date.now() + 5_000;
-      for (;;) {
-        try {
-          await access(lockPath);
-          break;
-        } catch {
-          if (Date.now() >= lockDeadline)
-            throw new Error("lock file never appeared");
-          await new Promise((resolve) => setTimeout(resolve, 50));
-        }
-      }
-      const exitDeadline = Date.now() + 5_000;
-      for (;;) {
-        if (launched.value.process.signalCode !== null) break;
-        if (Date.now() >= exitDeadline)
-          throw new Error("signal exit never observed");
-        await new Promise((resolve) => setTimeout(resolve, 50));
-      }
-      const started = Date.now();
-      expect(await supervisor.stop()).toMatchObject({
-        status: "verified-cleanup",
-      });
-      expect(Date.now() - started).toBeLessThan(5_000);
-      expect(launched.value.process.signalCode).toBe("SIGKILL");
-    } finally {
-      await supervisor.stop();
-      await launched.value.releaseLease?.();
-    }
-  },
-);
+    await expect.poll(() => launch.process.signalCode).toBe("SIGKILL");
+    const started = Date.now();
+    expect(await supervisor.stop()).toMatchObject({
+      status: "verified-cleanup",
+    });
+    expect(Date.now() - started).toBeLessThan(5_000);
+  });
+});
 
 it("ordinary executable launches pass a verified private image with configured loader arguments", async () => {
-  const directory = await createTestTempDirectory("rea-hopper-ordinary-image-");
-  const targetPath = join(directory, "target.exe");
   const selected = Buffer.from("MZ selected image");
-  await writeFile(targetPath, selected);
+  const { directory, targetPath } = await targetFile(selected);
   const launcher = new HopperApplicationLauncher({
     environment: {},
     launcherPath: process.execPath,
@@ -866,24 +722,13 @@ it("ordinary executable launches pass a verified private image with configured l
     bridgeScriptPath: "/rea/unused-bridge.py",
     launchMode: "native",
   });
-  const launched = await launcher.launch({
-    directory,
-    socketPath: join(directory, "bridge.sock"),
-    token: "fixture-token",
-    runId: randomUUID(),
-  });
-  if (!launched.ok) throw launched.error;
-  const supervisor = new ProviderProcessSupervisor(launched.value);
-  try {
-    expect(await supervisor.waitForOutputClose(5_000)).toBe(true);
-    const preparedPath = join(directory, "image.executable");
-    expect(supervisor.snapshot().stdout.text).toBe(preparedPath);
-    expect(launched.value.preparedImagePath).toBe(preparedPath);
-    await writeFile(targetPath, "replacement bytes");
-    expect(Buffer.compare(await readFile(preparedPath), selected)).toBe(0);
-  } finally {
-    await supervisor.stop();
-    await launched.value.releaseLease?.();
-    expect(await launcher.cleanup()).toEqual({ ok: true, value: null });
-  }
+  const { launch, supervisor } = await launchSupervised(launcher, directory);
+  expect(await supervisor.waitForOutputClose(5_000)).toBe(true);
+  const preparedPath = join(directory, "image.executable");
+  expect(supervisor.snapshot().stdout.text).toBe(preparedPath);
+  expect(launch.preparedImagePath).toBe(preparedPath);
+  await writeFile(targetPath, "replacement bytes");
+  expect(Buffer.compare(await readFile(preparedPath), selected)).toBe(0);
+  await supervisor.stop();
+  expect(await launcher.cleanup()).toEqual({ ok: true, value: null });
 });

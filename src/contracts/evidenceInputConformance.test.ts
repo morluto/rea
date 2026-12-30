@@ -222,14 +222,15 @@ describe("public Evidence input declarations", () => {
     );
   });
 
+  const choice = z.union([
+    z.strictObject({
+      kind: z.literal("source"),
+      source: evidenceInputSchema,
+    }),
+    z.strictObject({ kind: z.literal("none") }),
+  ]);
+
   it("rejects skipping defaults above Evidence-bearing request unions", () => {
-    const choice = z.union([
-      z.strictObject({
-        kind: z.literal("source"),
-        source: evidenceInputSchema,
-      }),
-      z.strictObject({ kind: z.literal("none") }),
-    ]);
     const fallback = {
       kind: "source" as const,
       source: {
@@ -244,13 +245,6 @@ describe("public Evidence input declarations", () => {
   });
 
   it("refuses to borrow a declaration that resolves by its parsed union branch", () => {
-    const choice = z.union([
-      z.strictObject({
-        kind: z.literal("source"),
-        source: evidenceInputSchema,
-      }),
-      z.strictObject({ kind: z.literal("none") }),
-    ]);
     expect(() =>
       getEvidenceInputContract(
         declareBorrowedEvidenceInput(z.unknown().nonoptional(), choice),

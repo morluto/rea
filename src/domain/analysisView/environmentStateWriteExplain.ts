@@ -72,7 +72,6 @@ import {
   sentRule,
   slugRule,
   type SlugIndex,
-  type SlugSource,
   type UpdateEvidence,
 } from "./environmentStateWriteChanges.js";
 

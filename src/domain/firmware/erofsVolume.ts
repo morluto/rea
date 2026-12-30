@@ -392,13 +392,16 @@ export class ErofsVolume {
         "delta",
       );
     const bit = map.algorithms[type === EROFS_CLUSTER.first ? 0 : 1];
-    const algorithm = EROFS_ALGORITHMS[bit];
-    if (
-      algorithm === undefined ||
-      !this.superblock.algorithms.includes(algorithm)
-    )
+    if ((this.superblock.algorithms.bits & (1 << bit)) === 0)
       throw erofsMalformed(
         `inode ${String(inode.number)} uses compression algorithm ${String(bit)}, which the superblock does not list`,
+        inode.offset,
+        "h_algorithmtype",
+      );
+    const algorithm = EROFS_ALGORITHMS[bit];
+    if (algorithm === undefined)
+      throw erofsUnsupported(
+        `inode ${String(inode.number)} uses compression algorithm ${String(bit)}, which this reader does not support`,
         inode.offset,
         "h_algorithmtype",
       );

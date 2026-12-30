@@ -80,161 +80,81 @@ it.each(["zombie", "absent", "live", "unavailable"] as const)(
   },
 );
 
-it.each(["ESRCH", "ENOENT"] as const)(
-  "settles %s from /proc/PID/environ only after native absence confirmation",
-  async (code) => {
-    const row: ProcessTableEntry = processRow(
-      900,
-      1,
-      900,
-      "short-lived-fixture",
-    );
-    let identityReads = 0;
-    const live: ProcessIdentityObservation = {
-      state: "readable",
-      identity: "start:900",
-      lifecycle: { state: "observed", lifecycle: "non-zombie" },
-      relation: { state: "observed", parentPid: 1, processGroupId: 900 },
-    };
+type Lifetime = "live" | "absent" | "unavailable" | "reused" | "reused-zombie";
+
+const nativeLifetime = (
+  row: ProcessTableEntry,
+  lifetime: Lifetime = "live",
+): ProcessIdentityObservation => {
+  if (lifetime === "absent")
+    return { state: "absent", reason: "not-found-in-caller-pid-namespace" };
+  if (lifetime === "unavailable")
+    return { state: "unavailable", reason: "native identity denied" };
+  return {
+    state: "readable",
+    identity: lifetime === "live" ? `start:${row.pid}` : "start:replacement",
+    lifecycle: {
+      state: "observed",
+      lifecycle: lifetime === "reused-zombie" ? "zombie" : "non-zombie",
+    },
+    relation: {
+      state: "observed",
+      parentPid: row.parentPid,
+      processGroupId: row.processGroupId,
+    },
+  };
+};
+
+it.each([
+  ["ESRCH", "absent", "absent", 3],
+  ["ENOENT", "absent", "absent", 3],
+  ["ESRCH", "live", "same-generation", 3],
+  ["ESRCH", "reused", "unavailable", 3],
+  ["ESRCH", "reused-zombie", "unavailable", 3],
+  ["ESRCH", "unavailable", "same-generation", 3],
+  ["EACCES", "absent", "same-generation", 2],
+  [undefined, "absent", "same-generation", 2],
+] as const)(
+  "checks native lifetime after a token-open error (%s, %s)",
+  async (code, lifetime, state, expectedReads) => {
+    const row = processRow(901);
+    let reads = 0;
+    let readsAtOpen: number | undefined;
+    const message =
+      code === undefined ? "ESRCH: misleading text" : "opaque failure";
     const host: ProcessOwnershipHost = {
       platform: "linux",
       listProcesses: async () => [row],
       environment: async () => {
+        readsAtOpen = reads;
         throw Object.assign(
-          new Error(code + ": no such process, open '/proc/900/environ'"),
-          { code },
+          new Error(message),
+          code === undefined ? {} : { code },
         );
       },
       processIdentities: async (rows) =>
-        new Map<number, ProcessIdentityObservation>(
-          rows.map(({ pid }) => [
-            pid,
-            ++identityReads < 3
-              ? live
-              : {
-                  state: "absent" as const,
-                  reason: "not-found-in-caller-pid-namespace" as const,
-                },
-          ]),
-        ),
+        byPid(rows, () => nativeLifetime(row, ++reads < 3 ? "live" : lifetime)),
       signalGroup: vi.fn(),
     };
     const [fact] = await readProcessOwnershipFacts([row], host);
-    expect(identityReads).toBe(3);
-    expect(fact?.token).toMatchObject({
+    expect(readsAtOpen).toBe(1);
+    expect(reads).toBe(expectedReads);
+    expect(fact?.token).toEqual({
       state: "unavailable",
-      reason: expect.stringContaining(code),
+      reason: message,
+      ...(code === undefined ? {} : { code }),
     });
-    expect(fact?.state).toBe("absent");
-    expect(fact?.identityAfter).toEqual({
-      state: "absent",
-      reason: "not-found-in-caller-pid-namespace",
-    });
-    expect(host.signalGroup).not.toHaveBeenCalled();
-  },
-);
-
-it.each([
-  {
-    code: "ESRCH",
-    mode: "live",
-    expectedReads: 3,
-    expectedState: "same-generation",
-  },
-  {
-    code: "ESRCH",
-    mode: "reused",
-    expectedReads: 3,
-    expectedState: "unavailable",
-  },
-  {
-    code: "ESRCH",
-    mode: "reused-zombie",
-    expectedReads: 3,
-    expectedState: "unavailable",
-  },
-  {
-    code: "ESRCH",
-    mode: "unknown",
-    expectedReads: 3,
-    expectedState: "same-generation",
-  },
-  {
-    code: "EACCES",
-    mode: "absent",
-    expectedReads: 2,
-    expectedState: "same-generation",
-  },
-] as const)(
-  "does not clear unverifiable /proc environ failures: $code / $mode",
-  async ({ code, mode, expectedReads, expectedState }) => {
-    const row: ProcessTableEntry = processRow(901, 1, 901, "fixture");
-    let identityReads = 0;
-    const live: ProcessIdentityObservation = {
-      state: "readable",
-      identity: "start:901",
-      lifecycle: { state: "observed", lifecycle: "non-zombie" },
-      relation: { state: "observed", parentPid: 1, processGroupId: 901 },
-    };
-    const host: ProcessOwnershipHost = {
-      platform: "linux",
-      listProcesses: async () => [row],
-      environment: async () => {
-        throw Object.assign(new Error(code + ": open '/proc/901/environ'"), {
-          code,
-        });
-      },
-      processIdentities: async (rows) =>
-        new Map<number, ProcessIdentityObservation>(
-          rows.map(({ pid }) => {
-            identityReads += 1;
-            if (identityReads < 3) return [pid, live] as const;
-            switch (mode) {
-              case "absent":
-                return [
-                  pid,
-                  {
-                    state: "absent" as const,
-                    reason: "not-found-in-caller-pid-namespace" as const,
-                  },
-                ] as const;
-              case "reused":
-                return [
-                  pid,
-                  { ...live, identity: "start:replacement" },
-                ] as const;
-              case "reused-zombie":
-                return [
-                  pid,
-                  {
-                    ...live,
-                    identity: "start:zombie-replacement",
-                    lifecycle: {
-                      state: "observed" as const,
-                      lifecycle: "zombie" as const,
-                    },
-                  },
-                ] as const;
-              case "unknown":
-                return [
-                  pid,
-                  {
-                    state: "unavailable" as const,
-                    reason: "permission denied",
-                  },
-                ] as const;
-              default:
-                return [pid, live] as const;
-            }
-          }),
-        ),
-      signalGroup: vi.fn(),
-    };
-    const [fact] = await readProcessOwnershipFacts([row], host);
-    expect(identityReads).toBe(expectedReads);
-    expect(fact?.state).toBe(expectedState);
-    expect(fact?.identityAfter.state).not.toBe("absent");
-    expect(fact?.token.state).toBe("unavailable");
+    expect(fact?.state).toBe(state);
+    if (state === "absent") {
+      expect(fact?.identityAfter).toEqual({
+        state: "absent",
+        reason: "not-found-in-caller-pid-namespace",
+      });
+    } else {
+      expect(fact?.identityAfter.state).toBe(
+        state === "unavailable" ? "unavailable" : "readable",
+      );
+    }
     expect(host.signalGroup).not.toHaveBeenCalled();
   },
 );
@@ -310,28 +230,17 @@ it.runIf(process.platform === "linux")(
 );
 
 it.each([
-  "absent",
-  "delayed-absent",
-  "live",
-  "reused",
-  "delayed-reused",
-  "unknown",
-  "reused-zombie",
+  ["absent", 3],
+  ["absent", 5],
+  ["live", 3],
+  ["reused", 3],
+  ["reused", 5],
+  ["unavailable", 3],
+  ["reused-zombie", 3],
 ] as const)(
-  "resolves a Linux token-read exit race after final sweep retry: %s",
-  async (lastIdentity) => {
-    const row: ProcessTableEntry = processRow(
-      902,
-      1,
-      902,
-      "short-lived-worker",
-    );
-    const live: ProcessIdentityObservation = {
-      state: "readable",
-      identity: "start:902",
-      lifecycle: { state: "observed", lifecycle: "non-zombie" },
-      relation: { state: "observed", parentPid: 1, processGroupId: 902 },
-    };
+  "resolves a token-read exit race after final sweep retry (%s at read %i)",
+  async (lastIdentity, transition) => {
+    const row = processRow(902, 1, 902, "short-lived-worker");
     let tokenReads = 0;
     let readsAfterLastToken = 0;
     const host: ProcessOwnershipHost = {
@@ -344,62 +253,21 @@ it.each([
         });
       },
       processIdentities: async (members) =>
-        new Map<number, ProcessIdentityObservation>(
-          members.map(({ pid }) => {
-            if (tokenReads < 4) return [pid, live] as const;
-            readsAfterLastToken += 1;
-            const delayed = lastIdentity.startsWith("delayed-");
-            if (readsAfterLastToken < (delayed ? 5 : 3))
-              return [pid, live] as const;
-            switch (lastIdentity) {
-              case "delayed-absent":
-              case "absent":
-                return [
-                  pid,
-                  {
-                    state: "absent" as const,
-                    reason: "not-found-in-caller-pid-namespace",
-                  },
-                ] as const;
-              case "delayed-reused":
-              case "reused":
-                return [
-                  pid,
-                  { ...live, identity: "start:replacement" },
-                ] as const;
-              case "reused-zombie":
-                return [
-                  pid,
-                  {
-                    ...live,
-                    identity: "start:zombie-replacement",
-                    lifecycle: {
-                      state: "observed" as const,
-                      lifecycle: "zombie" as const,
-                    },
-                  },
-                ] as const;
-              case "unknown":
-                return [
-                  pid,
-                  {
-                    state: "unavailable" as const,
-                    reason: "native identity permission denied",
-                  },
-                ] as const;
-              default:
-                return [pid, live] as const;
-            }
-          }),
+        byPid(members, () =>
+          nativeLifetime(
+            row,
+            tokenReads >= 4 && ++readsAfterLastToken >= transition
+              ? lastIdentity
+              : "live",
+          ),
         ),
       signalGroup: vi.fn(),
     };
     const result = await verifyNoTokenOwnedProcesses("run-token", host);
     expect(tokenReads).toBe(4);
     expect(readsAfterLastToken).toBeLessThanOrEqual(6);
-    if (lastIdentity === "delayed-absent" || lastIdentity === "delayed-reused")
-      expect(readsAfterLastToken).toBe(5);
-    if (lastIdentity === "absent" || lastIdentity === "delayed-absent")
+    if (transition === 5) expect(readsAfterLastToken).toBe(5);
+    if (lastIdentity === "absent")
       expect(result).toEqual({ cleaned: true, signaled: false });
     else
       expect(result).toMatchObject({
@@ -438,49 +306,12 @@ it.each(["absent", "live", "unavailable", "reused", "reused-zombie"] as const)(
         }));
       },
       processIdentities: async (members) =>
-        new Map<number, ProcessIdentityObservation>(
-          members.map(({ pid }) => {
-            const later = tokenRead && ++postTokenReads >= 3;
-            if (later && outcome === "absent") {
-              absent = true;
-              return [
-                pid,
-                {
-                  state: "absent" as const,
-                  reason: "not-found-in-caller-pid-namespace" as const,
-                },
-              ];
-            }
-            if (later && outcome === "unavailable") {
-              return [
-                pid,
-                { state: "unavailable" as const, reason: "identity denied" },
-              ];
-            }
-            return [
-              pid,
-              {
-                state: "readable" as const,
-                identity:
-                  later && outcome.startsWith("reused")
-                    ? "replacement"
-                    : "generation-910",
-                lifecycle: {
-                  state: "observed" as const,
-                  lifecycle:
-                    later && outcome === "reused-zombie"
-                      ? ("zombie" as const)
-                      : ("non-zombie" as const),
-                },
-                relation: {
-                  state: "observed" as const,
-                  parentPid: 1,
-                  processGroupId: 910,
-                },
-              },
-            ];
-          }),
-        ),
+        byPid(members, () => {
+          const lifetime =
+            tokenRead && ++postTokenReads >= 3 ? outcome : "live";
+          absent = lifetime === "absent";
+          return nativeLifetime(row, lifetime);
+        }),
       signalGroup,
     };
     const result = await cleanupOwnedProcessGroup(
@@ -566,30 +397,10 @@ it("does not signal a stale group after its last member exits during revalidatio
       );
     },
     processIdentities: async (members) =>
-      new Map<number, ProcessIdentityObservation>(
-        members.map(({ pid }) => {
-          if (tokenReads >= 2 && ++laterReads >= 3) {
-            absent = true;
-            return [
-              pid,
-              { state: "absent", reason: "not-found-in-caller-pid-namespace" },
-            ];
-          }
-          return [
-            pid,
-            {
-              state: "readable",
-              identity: "generation-912",
-              lifecycle: { state: "observed", lifecycle: "non-zombie" },
-              relation: {
-                state: "observed",
-                parentPid: 1,
-                processGroupId: 912,
-              },
-            },
-          ];
-        }),
-      ),
+      byPid(members, () => {
+        absent = tokenReads >= 2 && ++laterReads >= 3;
+        return nativeLifetime(row, absent ? "absent" : "live");
+      }),
     signalGroup,
   };
   expect(
@@ -619,24 +430,11 @@ it("revalidates a group after its observed launcher exits and a child appears", 
     },
     processIdentities: async (rows) =>
       byPid(rows, ({ pid }) =>
-        pid === launcher.pid && exited
-          ? {
-              state: "absent" as const,
-              reason: "not-found-in-caller-pid-namespace" as const,
-            }
-          : {
-              state: "readable" as const,
-              identity: `generation-${pid}`,
-              lifecycle: {
-                state: "observed" as const,
-                lifecycle: "non-zombie" as const,
-              },
-              relation: {
-                state: "observed" as const,
-                parentPid: 1,
-                processGroupId: 920,
-              },
-            },
+        pid === launcher.pid
+          ? nativeLifetime(launcher, exited ? "absent" : "live")
+          : pid === child.pid
+            ? nativeLifetime(child)
+            : nativeLifetime(launcher, "absent"),
       ),
     signalGroup: vi.fn(() => {
       signaled = true;
@@ -677,33 +475,15 @@ it("refreshes a group when its last member exits during revalidation and a child
       return { REA_PROCESS_RUN_ID: "run" };
     },
     processIdentities: async (rows) =>
-      new Map<number, ProcessIdentityObservation>(
-        rows.map(({ pid }) =>
-          pid === launcher.pid && phase === "after-snapshot"
-            ? [
-                pid,
-                {
-                  state: "absent" as const,
-                  reason: "not-found-in-caller-pid-namespace" as const,
-                },
-              ]
-            : [
-                pid,
-                {
-                  state: "readable" as const,
-                  identity: `generation-${pid}`,
-                  lifecycle: {
-                    state: "observed" as const,
-                    lifecycle: "non-zombie" as const,
-                  },
-                  relation: {
-                    state: "observed" as const,
-                    parentPid: pid === child.pid ? launcher.pid : 1,
-                    processGroupId: 940,
-                  },
-                },
-              ],
-        ),
+      byPid(rows, ({ pid }) =>
+        pid === launcher.pid
+          ? nativeLifetime(
+              launcher,
+              phase === "after-snapshot" ? "absent" : "live",
+            )
+          : pid === child.pid
+            ? nativeLifetime(child)
+            : nativeLifetime(launcher, "absent"),
       ),
     signalGroup,
   };
@@ -716,68 +496,3 @@ it("refreshes a group when its last member exits during revalidation and a child
   expect(refreshFoundChild).toBe(true);
   expect(signalGroup).toHaveBeenCalledWith(940, "SIGKILL");
 });
-
-it.each([
-  { code: "ESRCH", message: "opaque failure", expected: "absent" },
-  {
-    code: undefined,
-    message: "ESRCH: misleading text",
-    expected: "same-generation",
-  },
-] as const)(
-  "uses structured token error codes instead of message text ($message)",
-  async ({ code, message, expected }) => {
-    const row: ProcessTableEntry = processRow(930, 1, 930, "fixture");
-    let tokenRead = false;
-    let observedAfterToken = false;
-    const host: ProcessOwnershipHost = {
-      platform: "linux",
-      listProcesses: async () => [row],
-      environment: async () => {
-        tokenRead = true;
-        throw Object.assign(
-          new Error(message),
-          code === undefined ? {} : { code },
-        );
-      },
-      processIdentities: async (rows) =>
-        new Map<number, ProcessIdentityObservation>(
-          rows.map(({ pid }) => {
-            if (tokenRead && observedAfterToken)
-              return [
-                pid,
-                {
-                  state: "absent" as const,
-                  reason: "not-found-in-caller-pid-namespace" as const,
-                },
-              ];
-            if (tokenRead) observedAfterToken = true;
-            return [
-              pid,
-              {
-                state: "readable" as const,
-                identity: "generation-930",
-                lifecycle: {
-                  state: "observed" as const,
-                  lifecycle: "non-zombie" as const,
-                },
-                relation: {
-                  state: "observed" as const,
-                  parentPid: 1,
-                  processGroupId: 930,
-                },
-              },
-            ];
-          }),
-        ),
-      signalGroup: vi.fn(),
-    };
-    const [fact] = await readProcessOwnershipFacts([row], host);
-    expect(fact?.state).toBe(expected);
-    expect(fact?.token).toMatchObject({
-      state: "unavailable",
-      reason: message,
-      ...(code === undefined ? {} : { code }),
-    });
-  },
-);

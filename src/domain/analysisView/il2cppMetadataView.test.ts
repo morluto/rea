@@ -1,12 +1,20 @@
-import { projectAnalysisView } from "./analysisView.js";
+import { projectView } from "../../../tests/fixtures/projectAnalysisView.js";
+import {
+  PAGED_TEXTS,
+  readProjectedPages,
+} from "../../../tests/support/viewPages.js";
 import { ANALYSIS_VIEW_PAGE_BYTES } from "./analysisViewErrors.js";
 import { createEmptyIl2cppMetadataFixture } from "../il2cpp/il2cppMetadata.fixture.js";
 import { expect, it } from "vitest";
 import type { z } from "zod";
-import type { Il2cppMetadata } from "../il2cpp/il2cppMetadata.js";
+import {
+  il2cppMetadataSchema,
+  type Il2cppMetadata,
+} from "../il2cpp/il2cppMetadata.js";
 import { createEvidence } from "../evidence.js";
 import { freezeJsonSnapshot } from "../immutableJson.js";
 import { jsonObjectSchema } from "../jsonValue.js";
+import { AnalysisInputError } from "../analysisErrorCore.js";
 import type { SummaryAnalysisView } from "./analysisViewShape.js";
 import {
   il2cppMetadataViewRequestSchema,
@@ -72,6 +80,21 @@ const summarize = (source: ReturnType<typeof parent>) => {
   return result.value;
 };
 
+const refusedAt = (
+  normalizedResult: unknown,
+  view: Il2cppMetadataView | SummaryAnalysisView = { kind: "summary" },
+) => {
+  const result = projectIl2cppMetadataView(
+    parent(normalizedResult, false),
+    view,
+  );
+  if (result.ok) return undefined;
+  if (!(result.error instanceof AnalysisInputError)) throw result.error;
+  return result.error.issues.map(({ path }) =>
+    path.join(".").replace("source.normalized_result.", ""),
+  );
+};
+
 const page = {
   kind: "il2cpp-metadata",
   collection: "types",
@@ -133,13 +156,13 @@ it("treats Evidence retained before binary linking as unknown, not unlinked", ()
     ]),
   });
   expect(projectIl2cppMetadataView(source, page).ok).toBe(true);
-  const unavailable = projectIl2cppMetadataView(source, {
+  const addresses = {
     kind: "il2cpp-metadata",
     collection: "method_addresses",
     offset: 0,
     limit: 1,
-  });
-  expect(unavailable.ok).toBe(false);
+  } as const;
+  expect(refusedAt(historical, addresses)).toEqual(["view.collection"]);
   const current = projectIl2cppMetadataView(parent(report, false), {
     kind: "summary",
   });
@@ -154,31 +177,8 @@ it("treats Evidence retained before binary linking as unknown, not unlinked", ()
       },
     },
   });
-  expect(
-    projectIl2cppMetadataView(parent(report, false), {
-      kind: "il2cpp-metadata",
-      collection: "method_addresses",
-      offset: 0,
-      limit: 64,
-    }).ok,
-  ).toBe(false);
+  expect(refusedAt(report, addresses)).toEqual(["view.collection"]);
 });
-
-const linkedBinary = {
-  artifact: {
-    path: "/fixture/libil2cpp.so",
-    sha256: "c".repeat(64),
-    bytes: 64,
-  },
-  format: "elf" as const,
-  architecture: "arm64",
-  image_base: "0x0",
-  code_gen_modules_field: "0x10",
-  code_gen_modules_array: "0x20",
-  code_gen_modules: [],
-  types_field: "0x30",
-  types_count: 4,
-};
 
 it("refuses linked parameter types when the parent omitted their owners", () => {
   const historical = jsonObjectSchema.parse(linkedReport());
@@ -201,32 +201,68 @@ it("refuses linked parameter types when the parent omitted their owners", () => 
   });
 });
 
-it.each([{ method_addresses: undefined }, { binary: undefined }])(
-  "rejects a binary link field retained without its collections: %j",
-  (changed) => {
-    const result = projectIl2cppMetadataView(
-      parent({ ...report, ...changed }, false),
-      { kind: "summary" },
-    );
-    expect(result.ok).toBe(false);
-  },
-);
+it.each<[object, string]>([
+  [{ method_addresses: undefined }, "method_addresses"],
+  [{ generic_method_instances: [] }, "generic_method_instances"],
+  [{ fields: [{ name: "bad", declaring_type: 2 }] }, "fields.0.declaring_type"],
+  [{ parameters: [{ name: "bad", method: 1 }] }, "parameters.0.method"],
+  [
+    { string_literals: [{ value: null, value_base64: null }] },
+    "string_literals.0",
+  ],
+  [
+    { string_literals: [{ value: "Go", value_base64: "R28=" }] },
+    "string_literals.0",
+  ],
+])("refuses an unlinked report changed by %j", (changed, path) => {
+  expect(refusedAt(report)).toBeUndefined();
+  expect(refusedAt({ ...report, ...changed })).toEqual([path]);
+});
+
+it("refuses each native collection retained without its binary link", () => {
+  expect(refusedAt({ ...report, binary: undefined })).toEqual([
+    "method_addresses",
+    "return_types",
+    "field_types",
+    "parameter_types",
+  ]);
+});
 
 it.each([
-  { fields: [{ name: "bad", declaring_type: 2 }] },
-  { parameters: [{ name: "bad", method: 1 }] },
-  { string_literals: [{ value: null, value_base64: null }] },
-  { string_literals: [{ value: "Go", value_base64: "R28=" }] },
-])(
-  "rejects inconsistent member ownership or literal representation in authenticated parent facts: %j",
-  (changed) => {
-    const result = projectIl2cppMetadataView(
-      parent({ ...report, ...changed }, false),
-      { kind: "summary" },
-    );
-    expect(result.ok).toBe(false);
-  },
-);
+  ["a self-owned type", ["types", 0], [0, 0], 0],
+  ["an owner cycle", ["types", expect.any(Number)], [1, 0], 0],
+  ["a type owner past the table", ["types", 1], [-1, 2], 0],
+  ["a method owner past the table", ["methods", 0], [-1, 0], 2],
+] as const)("rejects %s", (_name, owner, types, method) => {
+  const changed = structuredClone(report);
+  types.forEach((declaringType, index) => {
+    changed.types[index]!.declaring_type = declaringType;
+  });
+  changed.methods[0]!.declaring_type = method;
+  expect(il2cppMetadataSchema.safeParse(report).success).toBe(true);
+  expect(il2cppMetadataSchema.safeParse(changed).error?.issues).toEqual([
+    expect.objectContaining({ path: [...owner, "declaring_type"] }),
+  ]);
+});
+
+it.each([
+  [0, []],
+  [-1, ["too_small"]],
+  [1, ["custom"]],
+])("admits code-generation module image %i as %j", (image, codes) => {
+  const linked = linkedReport();
+  expect(linked.images).toHaveLength(1);
+  linked.binary!.code_gen_modules[0]!.image = image;
+  const parsed = il2cppMetadataSchema.safeParse(linked);
+  expect(parsed.error?.issues ?? []).toEqual(
+    codes.map((code) =>
+      expect.objectContaining({
+        code,
+        path: ["binary", "code_gen_modules", 0, "image"],
+      }),
+    ),
+  );
+});
 
 it("selects a batch of parameter owners before paging and intersects exact identities and names", () => {
   const source = parent(
@@ -351,7 +387,10 @@ it("refuses a parent whose subject contradicts the recorded artifact identity", 
     },
     page,
   );
-  expect(result.ok).toBe(false);
+  expect(result).toMatchObject({
+    ok: false,
+    error: { issues: [{ path: ["source", "subject"] }] },
+  });
 });
 
 const linkedReport = (): Il2cppMetadata => ({
@@ -444,22 +483,17 @@ it.each([
 );
 
 it.each([
-  { state: "no-body", address: "0x1100", rva: null },
-  { state: "unknown", address: null, rva: "0x100" },
-  { state: "code", address: "0x1100", rva: "0x101" },
-  { state: "code", address: "0x10000000000000000", rva: "0x100" },
-  { state: "code", address: "malformed", rva: "0x100" },
-])(
-  "rejects malformed native facts without throwing during boundary validation: %j",
-  (row) => {
-    const value = jsonObjectSchema.parse(linkedReport());
-    value.method_addresses = [row, ...linkedReport().method_addresses.slice(1)];
-    const view = projectIl2cppMetadataView(parent(value, false), {
-      kind: "summary",
-    });
-    expect(view.ok).toBe(false);
-  },
-);
+  ["no-body", "0x1100", null, ""],
+  ["unknown", null, "0x100", ""],
+  ["code", "0x1100", "0x101", ""],
+  ["code", "0x10000000000000000", "0x100", ".address"],
+  ["code", "malformed", "0x100", ".address"],
+])("refuses %s at address %s and RVA %s", (state, address, rva, field) => {
+  const linked = linkedReport();
+  expect(refusedAt(linked)).toBeUndefined();
+  Object.assign(linked.method_addresses![0]!, { state, address, rva });
+  expect(refusedAt(linked)).toEqual([`method_addresses.0${field}`]);
+});
 
 it("keeps native summaries bounded while paging selected module facts", () => {
   const value = linkedReport(),
@@ -727,172 +761,96 @@ it("reads a link retained before generic instances existed as not collected", ()
   expect(summary.unknowns.join(" ")).toContain(
     "did not collect generic_method_instances",
   );
-  for (const forged of [
-    { ...historical, generic_method_instances: [] },
-    {
-      ...genericLinked(),
-      generic_method_instances: undefined,
-    },
-  ])
-    expect(
-      projectIl2cppMetadataView(parent(forged, false), { kind: "summary" }).ok,
-    ).toBe(false);
+  const generic_method_instances = undefined;
+  expect(refusedAt({ ...genericLinked(), generic_method_instances })).toEqual([
+    "generic_method_instances",
+    "binary.generic_methods.issues",
+  ]);
 });
 
-it("refuses generic rows that break the address or definition invariants", () => {
-  const variant = (
-    patch: Partial<
-      NonNullable<Il2cppMetadata["generic_method_instances"]>[number]
-    >,
-  ) => {
-    const linked = genericLinked();
-    linked.generic_method_instances![0] = {
-      ...linked.generic_method_instances![0]!,
-      ...patch,
-    };
-    return projectIl2cppMetadataView(parent(linked, false), {
-      kind: "summary",
-    }).ok;
-  };
-  expect(variant({})).toBe(true);
-  expect(variant({ rva: "0x200" })).toBe(false);
-  expect(variant({ rva: null })).toBe(false);
-  expect(variant({ address: null })).toBe(false);
-  expect(variant({ state: "no-body" })).toBe(false);
-  expect(variant({ state: "unknown", address: null, rva: null })).toBe(false);
-  expect(variant({ method: null })).toBe(false);
-  expect(variant({ method: 9 })).toBe(false);
-  expect(variant({ method: 9, name: null })).toBe(false);
-  const issued = (rows: number[], state: "code" | "unknown" = "unknown") => {
-    const linked = genericLinked();
-    linked.binary!.generic_methods!.issues = rows.map((row) => ({
-      row,
-      address: "0x1800",
-      message: `method spec ${row} contradicts the metadata`,
-    }));
-    linked.generic_method_instances![0] = {
-      ...linked.generic_method_instances![0]!,
-      method: 9,
-      name: null,
-      ...(state === "code" ? {} : { state, address: null, rva: null }),
-    };
-    return projectIl2cppMetadataView(parent(linked, false), {
-      kind: "summary",
-    }).ok;
-  };
-  expect(issued([0, 2])).toBe(true);
-  expect(issued([2])).toBe(false);
-  expect(issued([0, 2], "code")).toBe(false);
-  expect(issued([0, 2, 4])).toBe(false);
-  for (const field of [
-    "generic_method_pointers_field",
-    "generic_method_pointers_count",
-    "generic_method_table_stride",
-  ] as const) {
-    const unselected = genericLinked();
-    unselected.binary!.generic_methods![field] = null;
-    expect(
-      projectIl2cppMetadataView(parent(unselected, false), { kind: "summary" })
-        .ok,
-    ).toBe(false);
-  }
-  const empty = genericLinked();
-  empty.generic_method_instances = [];
-  empty.binary!.generic_methods = {
-    ...empty.binary!.generic_methods!,
-    generic_method_table_count: 0,
-    generic_method_pointers_field: null,
-    generic_method_pointers_count: null,
-    generic_method_table_stride: null,
-    issues: [],
-  };
-  expect(
-    projectIl2cppMetadataView(parent(empty, false), { kind: "summary" }).ok,
-  ).toBe(true);
-  empty.binary!.generic_methods!.generic_method_table_stride = 16;
-  expect(
-    projectIl2cppMetadataView(parent(empty, false), { kind: "summary" }).ok,
-  ).toBe(false);
-  const short = genericLinked();
-  short.generic_method_instances!.pop();
-  expect(
-    projectIl2cppMetadataView(parent(short, false), { kind: "summary" }).ok,
-  ).toBe(false);
+const genericLinkedWith = (first: object, link: object) => {
+  const linked = genericLinked();
+  Object.assign(linked.generic_method_instances![0]!, first);
+  Object.assign(linked.binary!.generic_methods!, link);
+  return linked;
+};
+const issuesFor = (...rows: number[]) => ({
+  issues: rows.map((row) => ({ row, address: "0x1800", message: "conflict" })),
+});
+const ROW = "generic_method_instances.0";
+const STATE = `${ROW}.state`;
+const TABLE = "binary.generic_methods";
+const UNKNOWN = { state: "unknown", address: null, rva: null };
+const CONTRADICTED = { ...UNKNOWN, method: 9, name: null };
+const NO_TABLE = {
+  generic_method_table_count: 0,
+  generic_method_pointers_field: null,
+  generic_method_pointers_count: null,
+  generic_method_table_stride: null,
+  issues: [],
+};
+
+it.each<[object, object, string?]>([
+  [{}, {}],
+  [{ rva: "0x200" }, {}, ROW],
+  [{ rva: null }, {}, ROW],
+  [{ address: null }, {}, ROW],
+  [{ state: "no-body" }, {}, ROW],
+  [UNKNOWN, {}, STATE],
+  [{ method: null }, {}, `${ROW}.method`],
+  [{ method: 9 }, {}, `${ROW}.method`],
+  [{ method: 9, name: null }, {}, STATE],
+  [CONTRADICTED, issuesFor(0, 2)],
+  [CONTRADICTED, issuesFor(2), STATE],
+  [{ method: 9, name: null }, issuesFor(0, 2), STATE],
+  [CONTRADICTED, issuesFor(0, 2, 4), `${TABLE}.issues`],
+  [{}, { generic_method_pointers_field: null }, TABLE],
+  [{}, { generic_method_pointers_count: null }, TABLE],
+  [{}, { generic_method_table_stride: null }, TABLE],
+  [{}, { generic_method_table_count: 5 }, "generic_method_instances"],
+])("reads generic row %j and table %j with issue %s", (first, link, path) => {
+  expect(refusedAt(genericLinkedWith(first, link))).toEqual(path && [path]);
 });
 
-it("continues byte-limited literal pages at the next metadata index", () => {
-  const string_literals = Array.from({ length: 40 }, (_, index) => ({
-    value: `${index}:${"x".repeat(32 * 1024)}`,
+it("reads an empty generic table only without the table's facts", () => {
+  const empty = (link: object) =>
+    refusedAt({
+      ...genericLinkedWith({}, { ...NO_TABLE, ...link }),
+      generic_method_instances: [],
+    });
+  expect(empty({})).toBeUndefined();
+  expect(empty({ generic_method_table_stride: 16 })).toEqual([TABLE]);
+});
+
+it("keeps every selected literal across byte-bounded pages in source order", () => {
+  const string_literals = ["unselected", ...PAGED_TEXTS].map((value) => ({
+    value,
     value_base64: null,
   }));
   const source = parent(
     freezeJsonSnapshot({ ...report, string_literals }),
     true,
   );
-  const read = (offset: number) => {
-    const result = projectIl2cppMetadataView(source, {
-      kind: "il2cpp-metadata",
-      collection: "string_literals",
-      offset,
-      limit: string_literals.length,
-    });
-    if (!result.ok) throw result.error;
-    if (result.value.kind !== "il2cpp-metadata")
-      throw new Error("Expected IL2CPP literals");
-    expect(Buffer.byteLength(JSON.stringify(result.value))).toBeLessThanOrEqual(
-      ANALYSIS_VIEW_PAGE_BYTES,
-    );
-    return result.value;
+  const indices = PAGED_TEXTS.map((_, index) => index + 1);
+  const view = {
+    kind: "il2cpp-metadata",
+    collection: "string_literals",
+    indices: [...indices.toReversed(), 1],
   };
-  const first = read(0);
-  const next = first.coverage.next_offset;
-  expect(next).toBe(first.items.length);
-  if (next === null) throw new Error("Expected a continuation offset");
-  const last = read(next);
-  expect([...first.items, ...last.items]).toEqual(
-    string_literals.map((row, index) => ({ index, ...row })),
+  expect(readProjectedPages(source, view, "items")).toEqual(
+    indices.map((index) => ({ index, ...string_literals[index]! })),
   );
-  expect(last.coverage).toMatchObject({
-    total: string_literals.length,
-    next_offset: null,
+  const compact = projectView(source, {
+    ...view,
+    fields: [],
+    offset: 0,
+    limit: 64,
   });
-});
-
-it("keeps an oversized selected literal readable and continues in source order", () => {
-  const string_literals = [
-    { value: "unselected", value_base64: null },
-    { value: "x".repeat(1_200_000), value_base64: null },
-    { value: "also unselected", value_base64: null },
-    { value: "last", value_base64: null },
-  ];
-  const source = parent(
-    freezeJsonSnapshot({ ...report, string_literals }),
-    true,
-  );
-  const read = (offset: number, fields: "value"[]) => {
-    const result = projectAnalysisView(source, {
-      kind: "il2cpp-metadata",
-      collection: "string_literals",
-      indices: [3, 1, 3],
-      fields,
-      offset,
-      limit: 10,
-    });
-    if (!result.ok) throw result.error;
-    if (result.value.kind !== "il2cpp-metadata")
-      throw new Error("Expected IL2CPP literals");
-    return result.value;
-  };
-  const first = read(0, ["value"]);
-  expect(first.items).toEqual([{ index: 1, value: string_literals[1]!.value }]);
-  expect(first.coverage).toMatchObject({ total: 2, next_offset: 1 });
-  const last = read(1, ["value"]);
-  expect(last.items).toEqual([{ index: 3, value: "last" }]);
-  expect(last.coverage).toMatchObject({ total: 2, next_offset: null });
-  const projected = read(0, []);
-  expect(projected.items).toEqual([{ index: 1 }, { index: 3 }]);
-  expect(projected.coverage).toMatchObject({ total: 2, next_offset: null });
-  expect(Buffer.byteLength(JSON.stringify(projected))).toBeLessThanOrEqual(
+  expect(compact).toMatchObject({
+    items: indices.map((index) => ({ index })),
+    coverage: { total: indices.length, next_offset: null },
+  });
+  expect(Buffer.byteLength(JSON.stringify(compact))).toBeLessThanOrEqual(
     ANALYSIS_VIEW_PAGE_BYTES,
   );
 });

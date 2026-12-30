@@ -65,6 +65,24 @@ it("classifies sparse image bytes as a container by magic, not by suffix", () =>
   ).toEqual({ kind: "resource", format: "file" });
 });
 
+it("keeps coverage unknown when the sparse minor version is newer than the decoded layout", async () => {
+  const snapshot = await scanCanonicalArtifactInventory(
+    await writeCarrier(
+      "system.img",
+      buildAndroidSparseImage({
+        blockSize: 4,
+        minorVersion: 1,
+        chunks: [{ type: "raw", data: Buffer.from("WXYZ") }],
+      }),
+    ),
+  );
+  expect(snapshot.manifest.root_format).toBe("android-sparse-image");
+  expect(snapshot.coverage.status).toBe("unknown");
+  expect(snapshot.limitations).toContain(
+    "Minor version 1 is newer than 0; only the version 1.0 header and chunk fields were decoded.",
+  );
+});
+
 it("inventories header facts and chunk counts and hashes the expanded image", async () => {
   const snapshot = await scanCanonicalArtifactInventory(
     await writeCarrier("system.img", mixedAndroidSparseImage()),

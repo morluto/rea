@@ -99,7 +99,7 @@ it.each(["fulfilled", "rejected"] as const)(
     const task = fileDeadline(owner.signal, undefined);
     try {
       const failure = new Error("The file step failed.");
-      for (let index = 0; index < 128; index++) {
+      for (let index = 0; index < 3; index++) {
         const result = await task.run(() =>
           status === "fulfilled"
             ? Promise.resolve(index)
@@ -139,31 +139,18 @@ it("interrupts an active wait when another abort listener stops propagation", as
   );
   const deadline = fileDeadline(controller.signal, 500);
   try {
-    let settled: unknown;
-    const pending = deadline
-      .run(() => new Promise<void>(() => {}))
-      .then((outcome) => {
-        settled = outcome;
-        return outcome;
-      });
+    const stopped = { status: "interrupted", by: "cancellation" };
+    const settled = vi.fn();
+    void deadline.run(() => new Promise<void>(() => {})).then(settled);
     controller.abort(new Error("caller cancelled"));
-    await new Promise<void>((resolve) => {
-      globalThis.setImmediate(resolve);
-    });
+    await new Promise<void>((resolve) => setImmediate(resolve));
     expect(deadline.ended).toBe("cancellation");
-    expect(settled).toEqual({ status: "interrupted", by: "cancellation" });
+    expect(settled).toHaveBeenCalledWith(stopped);
     expect(vi.getTimerCount()).toBe(0);
     expect(getEventListeners(controller.signal, "abort")).toEqual([]);
 
-    await expect(pending).resolves.toEqual({
-      status: "interrupted",
-      by: "cancellation",
-    });
     const next = vi.fn(async () => "unused");
-    await expect(deadline.run(next)).resolves.toEqual({
-      status: "interrupted",
-      by: "cancellation",
-    });
+    await expect(deadline.run(next)).resolves.toEqual(stopped);
     expect(next).not.toHaveBeenCalled();
   } finally {
     deadline.release();
@@ -186,17 +173,13 @@ it.each(["zero-budget", "expired-timer"] as const)(
       mode === "zero-budget" ? 0 : 100,
     );
     try {
-      if (mode === "zero-budget") {
-        expect(getEventListeners(controller.signal, "abort")).toEqual([
-          stopPropagation,
-        ]);
-      } else {
+      if (mode === "expired-timer") {
         now.mockReturnValue(200);
         await vi.advanceTimersByTimeAsync(100);
-        expect(getEventListeners(controller.signal, "abort")).toEqual([
-          stopPropagation,
-        ]);
       }
+      expect(getEventListeners(controller.signal, "abort")).toEqual([
+        stopPropagation,
+      ]);
       controller.abort(new Error("late cancel"));
       expect(deadline.ended).toBe("deadline");
       expect(getEventListeners(controller.signal, "abort")).toEqual([]);

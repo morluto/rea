@@ -199,6 +199,9 @@ const registerScreenshotDiff = (cli: CliInstance, logger: Logger): void => {
           description:
             "Maximum additional pixel visits across selected regions",
         },
+        max_working_memory_bytes: {
+          description: "Maximum estimated memory for the decoded images",
+        },
         regions: {
           description:
             "Rectangles in PNG pixels as a JSON array or JSON file path",

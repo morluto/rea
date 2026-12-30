@@ -65,6 +65,7 @@ export interface CliResultOutputMetadata {
   readonly duration: string;
   readonly cta?: CallToAction | undefined;
   readonly renderOutput?: boolean;
+  readonly terminalText?: string | undefined;
   readonly failure?: boolean;
   readonly cliControls?: CliResultControls | undefined;
   readonly collectCliControls?: () => CliResultControls | undefined;
@@ -163,7 +164,13 @@ const resolveHumanFailureProjection = (
   return hasPreservedFailureEvidence(projection) ? undefined : projection;
 };
 
+export interface CliRecordOutput {
+  readonly interrupted: boolean;
+  write(record: unknown, signal?: AbortSignal): Promise<void>;
+}
+
 export interface CliResultOutput {
+  beginRecords(): CliRecordOutput;
   readonly isTerminal: boolean;
   readonly handled: boolean;
   readonly failed: boolean;
@@ -320,7 +327,6 @@ export const createCliResultOutput = (
   ): Promise<boolean> => {
     completed = undefined;
     const outcome = input instanceof CliOutcome ? input : new CliOutcome(input);
-    const { value } = outcome;
     const cliControls = options.fullOutput
       ? metadata.collectCliControls?.()
       : undefined;
@@ -330,7 +336,7 @@ export const createCliResultOutput = (
       ? options.filterSelections.value
       : undefined;
     const operationFailure = metadata.failure
-      ? value
+      ? outcome.value
       : format === "jsonl" ||
           options.fullOutput ||
           filterSelections !== undefined
@@ -405,6 +411,24 @@ export const createCliResultOutput = (
       error = undefined;
       completed = undefined;
     },
+    beginRecords() {
+      handled = true;
+      return {
+        get interrupted() {
+          return interrupted;
+        },
+        async write(record, signal) {
+          try {
+            await writeOwnedOutput(() =>
+              writeJsonOutput(record, destination, "jsonl", signal),
+            );
+          } catch (cause: unknown) {
+            interrupted = true;
+            throw cause;
+          }
+        },
+      };
+    },
     async finish() {
       if (!interrupted && pendingPresentations.size > 0)
         await Promise.allSettled(pendingPresentations);
@@ -420,7 +444,7 @@ export const createCliResultOutput = (
     reportedFailure: unknown,
     onHumanFailure: () => void,
   ): Promise<boolean> {
-    const { value, failure } = outcome;
+    const { failure } = outcome;
     completed = {
       metadata,
       receipt: cliEvidencePublicationReceipt(),
@@ -438,6 +462,8 @@ export const createCliResultOutput = (
         writeOutputText(destination, renderHumanAnalysisError(humanFailure)),
       );
     }
+    const value =
+      reportedFailure === undefined ? outcome.value : reportedFailure;
     const filterPaths = options.filterSelections?.ok
       ? resolveOutputFilter(value, options.filterSelections.value)
       : undefined;
@@ -472,8 +498,14 @@ export const createCliResultOutput = (
       format !== "jsonl" &&
       !options.fullOutput &&
       !options.tokenCount
-    )
+    ) {
+      const { terminalText } = metadata;
+      if (terminalText !== undefined)
+        await writeOwnedOutput(() =>
+          writeOutputText(destination, terminalText),
+        );
       return false;
+    }
     if (format === "csv" || format === "tsv") {
       const meta = resultMeta(metadata);
       if (failureReported) {
@@ -602,11 +634,7 @@ export const createCliResultOutput = (
         writeOutputText(destination, `${formatCliOutput(document, format)}\n`),
       );
     };
-    if (
-      format === "md" &&
-      !options.tokenCount &&
-      containsUnrepresentableMarkdown(selected)
-    )
+    if (format === "md" && containsUnrepresentableMarkdown(selected))
       return refuseUnrepresentableText();
     const ownsSuccessfulTokenWindow =
       !failureReported &&
@@ -843,6 +871,77 @@ const resolveDelimitedRows = (
     : invalidSelection();
 };
 
+const countedPageRows = new Map([
+  ["inspect_evtx_archive", "events"],
+  ["inspect_nettrace", "events"],
+  ["inspect_elf_unwind_ranges", "ranges"],
+  ["inspect_pe_unwind_ranges", "entries"],
+  ["inspect_cpp_classes", "classes"],
+  ["inspect_dwarf_units", "units"],
+]);
+
+const delimitedPage = ({
+  ancestors,
+  path,
+  rows: selected,
+}: DelimitedRowsSelection) => {
+  const owner = ancestors.at(-1);
+  if (!owner || !isRecord(owner.page)) return undefined;
+  const { page } = owner;
+  const rows = path.at(-1);
+  const bounds = { offset: page.offset, limit: page.limit };
+  const cursor = { ...bounds, next_offset: page.next_offset };
+  if (
+    rows === "records" &&
+    (owner.kind === "evidence-bundle-summary" ||
+      owner.kind === "evidence-bundle-summary-compact")
+  )
+    return { ...cursor, matching_records: owner.matching_records };
+  if (path.length !== 2 || path[0] !== "normalized_result") return undefined;
+  const operation = ancestors[0]?.operation;
+  if (operation === "inspect_delphi_map" && rows === "rows")
+    return {
+      ...cursor,
+      status: page.status,
+      table_present: page.table_present,
+      observed_matches: page.observed_matches,
+    };
+  if (
+    typeof operation === "string" &&
+    countedPageRows.get(operation) === rows
+  ) {
+    const units = operation === "inspect_dwarf_units";
+    return {
+      ...bounds,
+      ...(operation === "inspect_pe_unwind_ranges" ||
+      operation === "inspect_cpp_classes"
+        ? { kind: page.kind }
+        : {}),
+      returned: units ? selected.length : page.returned,
+      total: units ? owner.total_units : page.total,
+      next_offset: page.next_offset,
+    };
+  }
+  if (operation !== "inspect_macho_function_starts") return undefined;
+  if (rows === "starts")
+    return {
+      ...bounds,
+      kind: page.kind,
+      returned: page.returned_starts,
+      total: page.total_starts,
+      next_offset: page.next_starts_offset,
+    };
+  if (rows === "data_in_code_entries")
+    return {
+      ...bounds,
+      kind: page.kind,
+      returned: page.returned_data,
+      total: page.total_data,
+      next_offset: page.next_data_offset,
+    };
+  return undefined;
+};
+
 const delimitedMetadata = (
   selection: DelimitedRowsSelection,
   format: "csv" | "tsv",
@@ -868,6 +967,25 @@ const delimitedMetadata = (
         return value === undefined ? [] : [[key, value]];
       }),
     );
+  const unpagedCatalogTable =
+    ancestors[0]?.operation === "inspect_asset_catalog" &&
+    path.length === 2 &&
+    path[0] === "normalized_result" &&
+    (path[1] === "catalogs" || path[1] === "resource_key_matches");
+  const pagination = {
+    ...projectOwnFields([
+      "offset",
+      "limit",
+      "total",
+      "total_matches",
+      "has_more",
+      "next_cursor",
+      "next_offset",
+      "truncated",
+      "pagination",
+    ]),
+    ...delimitedPage(selection),
+  };
   const metadataValue = (key: string): unknown => field(key) ?? null;
   return {
     version: 1,
@@ -887,17 +1005,7 @@ const delimitedMetadata = (
       "parent_digest",
       "inventory_evidence_ids",
     ]),
-    pagination: projectOwnFields([
-      "offset",
-      "limit",
-      "total",
-      "total_matches",
-      "has_more",
-      "next_cursor",
-      "next_offset",
-      "truncated",
-      "pagination",
-    ]),
+    pagination: unpagedCatalogTable ? {} : pagination,
   };
 };
 

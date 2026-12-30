@@ -31,4 +31,22 @@ export const nativeObservationSummaryViewResultSchemas = {
     "resolve_containing_procedure",
   ),
   get_call_graph: nativeObservationSummaryFor("get_call_graph"),
+} satisfies {
+  [Operation in NativeObservationOperation]: z.ZodType<{
+    parent_operation: Operation;
+  }>;
+};
+
+type ObservationSummary =
+  (typeof nativeObservationSummaryViewResultSchemas)[NativeObservationOperation];
+
+export const nativeObservationVariants = <Variant>(
+  project: (summary: ObservationSummary) => Variant,
+): [Variant, ...Variant[]] => {
+  const [first, ...others] = Object.values(
+    nativeObservationSummaryViewResultSchemas,
+  );
+  if (first === undefined)
+    throw new Error("No native observation view is registered.");
+  return [project(first), ...others.map(project)];
 };

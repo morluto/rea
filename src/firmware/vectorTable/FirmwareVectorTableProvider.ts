@@ -1,4 +1,4 @@
-import { firmwareInputFileSizeConstraint } from "../FirmwareFailures.js";
+import { artifactFileSizeConstraintFor } from "../../providers/offlineArtifactFailure.js";
 import { firmwareSvdXmlInputError } from "../firmwareSvdXmlInputError.js";
 import { AnalysisInputError } from "../../domain/analysisErrorCore.js";
 import {
@@ -323,13 +323,9 @@ const vectorTableFailure = (
         }
         return undefined;
       },
-      fileSize: (failure) =>
-        firmwareInputFileSizeConstraint(
-          OPERATION,
-          FORMAT,
-          failure,
-          firmwareVectorBudgetLimit("max_file_bytes", input.max_file_bytes),
-        ),
+      fileSize: artifactFileSizeConstraintFor(OPERATION, FORMAT, () =>
+        firmwareVectorBudgetLimit("max_file_bytes", input.max_file_bytes),
+      ),
     },
     observed,
     completed,

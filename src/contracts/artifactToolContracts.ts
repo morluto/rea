@@ -6,7 +6,7 @@ import { artifactOccurrenceSchema } from "../domain/artifactGraph.js";
 import type { ToolContract } from "./toolContractTypes.js";
 import { artifactOutputSchemas } from "./toolOutputSchemaGroups.js";
 import { artifactIntegrityPolicySchema } from "../domain/artifactIntegrityPolicy.js";
-import { jsonValueSchema } from "../domain/jsonValue.js";
+import { requestExamples } from "./deferredToolExample.js";
 import { distinctItems } from "../domain/schemaConstraints.js";
 import type { EffectAudit } from "./toolEffects.js";
 import {
@@ -78,12 +78,9 @@ export const artifactExtractionExecutionSchema = artifactExtractionInputSchema
     output_root: artifactExtractionInputSchema.shape.output_root.unwrap(),
   });
 
-const exampleInputSchema = z.record(z.string(), jsonValueSchema);
 const examples: Readonly<Record<string, Readonly<Record<string, unknown>>>> = {
   inspect_artifact: { detail: "summary" },
-  extract_artifact: {},
   inspect_jvm_members: { table: "methods", limit: 8 },
-  decode_interface_builder: {},
   inspect_asset_catalog: { offset: 0, limit: 1000 },
   inspect_keyed_archive: { path: "Contents/Resources/Model.plist" },
   trace_dylib_resolution: {
@@ -116,12 +113,7 @@ const artifact = <
     ...(retainedSummary === undefined ? {} : { retainedSummary }),
     inputSchema,
     outputSchema,
-    examples: [
-      {
-        title: `Example ${name.replaceAll("_", " ")} request`,
-        input: exampleInputSchema.parse(examples[name] ?? {}),
-      },
-    ],
+    examples: requestExamples(name, () => examples[name] ?? {}),
   } satisfies ToolContract<Name, Schema, typeof outputSchema>;
 };
 

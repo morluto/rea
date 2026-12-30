@@ -212,6 +212,16 @@ export const hasNonMinimalAsn1Length = (header: Asn1BerHeader): boolean => {
   );
 };
 
+export const isCanonicalDerBoolean = (content: Uint8Array): boolean =>
+  content.length === 1 && (content[0] === 0 || content[0] === 0xff);
+
+export const hasRedundantAsn1IntegerSign = (content: Uint8Array): boolean => {
+  if (content.length < 2) return false;
+  const first = content[0]!;
+  const negative = (content[1]! & 0x80) !== 0;
+  return first === (negative ? 0xff : 0x00);
+};
+
 export class Asn1BerReader {
   readonly #budget: Budget;
 

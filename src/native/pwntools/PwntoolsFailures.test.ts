@@ -18,6 +18,27 @@ const pwntoolsDecoderFailure = (
   ...phase: Parameters<typeof pwntoolsFailureDialect>
 ) => classifyProviderFailure(cause, pwntoolsFailureDialect(...phase));
 
+const inputLimitProjection = (
+  limits: Omit<
+    NonNullable<Parameters<typeof pwntoolsFailureDialect>[4]>,
+    "operation" | "providerId"
+  >,
+) =>
+  projectAnalysisError(
+    pwntoolsDecoderFailure(
+      new ArtifactReaderFailure(
+        "limit",
+        "artifact exceeds the input allowance",
+        { boundary: "file-size" },
+      ),
+      "artifact-read",
+      "/selected",
+      "/python",
+      {},
+      { operation: "inspect_binary_layout", providerId: "pwntools", ...limits },
+    ),
+  );
+
 it.each([undefined, null, false, 0, "stop", { stop: true }, new Error("stop")])(
   "preserves opaque cancellation from command and artifact owners: %s",
   (reason) => {
@@ -40,26 +61,11 @@ it.each([undefined, null, false, 0, "stop", { stop: true }, new Error("stop")])(
 );
 
 it("keeps the caller-selected pwntools input-limit source", () => {
-  const projected = projectAnalysisError(
-    pwntoolsDecoderFailure(
-      new ArtifactReaderFailure(
-        "limit",
-        "artifact exceeds the input allowance",
-        { boundary: "file-size" },
-      ),
-      "artifact-read",
-      "/selected",
-      "/python",
-      {},
-      {
-        operation: "inspect_binary_layout",
-        providerId: "pwntools",
-        producerLimits: resolvePwntoolsLimits(undefined, 4096),
-        inputBytesSource: "request",
-        omittedInputBytes: 67_108_864,
-      },
-    ),
-  );
+  const projected = inputLimitProjection({
+    producerLimits: resolvePwntoolsLimits(undefined, 4096),
+    inputBytesSource: "request",
+    omittedInputBytes: 67_108_864,
+  });
   expect(projected.details?.limit).toStrictEqual({
     control_kind: "parameter",
     parameter: "producer_limits.input_bytes",
@@ -77,26 +83,11 @@ it("keeps the caller-selected pwntools input-limit source", () => {
 });
 
 it("keeps the setting limit when omitting the per-call ceiling would fail configuration", () => {
-  const projected = projectAnalysisError(
-    pwntoolsDecoderFailure(
-      new ArtifactReaderFailure(
-        "limit",
-        "artifact exceeds the input allowance",
-        { boundary: "file-size" },
-      ),
-      "artifact-read",
-      "/selected",
-      "/python",
-      {},
-      {
-        operation: "inspect_binary_layout",
-        providerId: "pwntools",
-        producerLimits: resolvePwntoolsLimits(undefined, 4096),
-        inputBytesSource: "request",
-        omittedInputBytes: undefined,
-      },
-    ),
-  );
+  const projected = inputLimitProjection({
+    producerLimits: resolvePwntoolsLimits(undefined, 4096),
+    inputBytesSource: "request",
+    omittedInputBytes: undefined,
+  });
   expect(projected.details?.limit).not.toHaveProperty("control_kind");
   expect(projected.details?.limit).toMatchObject({
     setting: "pwntools.max_input_bytes",
@@ -106,25 +97,10 @@ it("keeps the setting limit when omitting the per-call ceiling would fail config
 });
 
 it("names a runtime pwntools ceiling instead of the built-in default", () => {
-  const projected = projectAnalysisError(
-    pwntoolsDecoderFailure(
-      new ArtifactReaderFailure(
-        "limit",
-        "artifact exceeds the input allowance",
-        { boundary: "file-size" },
-      ),
-      "artifact-read",
-      "/selected",
-      "/python",
-      {},
-      {
-        operation: "inspect_binary_layout",
-        providerId: "pwntools",
-        producerLimits: resolvePwntoolsLimits(undefined, 67_108_864),
-        inputBytesSource: "runtime",
-      },
-    ),
-  );
+  const projected = inputLimitProjection({
+    producerLimits: resolvePwntoolsLimits(undefined, 67_108_864),
+    inputBytesSource: "runtime",
+  });
   expect(projected.details?.limit).toMatchObject({
     setting: "pwntools.max_input_bytes",
     effective_value: 67_108_864,

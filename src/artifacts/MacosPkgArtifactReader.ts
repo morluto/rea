@@ -44,12 +44,11 @@ import {
   ArtifactReaderFailure,
   ArtifactResourceScope,
   artifactFormatFailure,
-  artifactReaderLimitFailure,
   assertArtifactReadActive,
   assertProducedEntry,
   copyArtifactEntry,
   malformedArtifact,
-  withoutCurrentDirectoryPrefix,
+  withoutRedundantSegments,
   type ArtifactEntry,
   type ArtifactReader,
   type ArtifactReaderTraversal,
@@ -65,7 +64,6 @@ import {
 } from "./macosPkg/CpioOdc.js";
 import {
   createBoundedXarInflate,
-  extractedSizeExceedsBudget,
   extractedSizeLimitError,
   extractedSizeMismatchError,
   inflateXarMemberBytes,
@@ -212,7 +210,7 @@ const basename = (path: string): string => {
 };
 
 const cpioRelativePath = (name: string): string | null => {
-  const stripped = withoutCurrentDirectoryPrefix(name);
+  const stripped = withoutRedundantSegments(name);
   return stripped === "" || stripped === "." ? null : stripped;
 };
 
@@ -395,16 +393,6 @@ export class MacosPkgArtifactReader implements ArtifactReader {
           cancellationFailure,
         });
       else if (isXarZlibEncoding(stored.origin.encoding)) {
-        const budget = this.#expansionBudgetBytes;
-        const declared = stored.declaredSize;
-        if (declared !== null && extractedSizeExceedsBudget(declared, budget))
-          throw artifactReaderLimitFailure(
-            "artifact_limits.expanded_bytes",
-            budget,
-            "bytes",
-            declared,
-            "memory",
-          );
         source = readFileHandleChunks(handle, {
           start: stored.origin.heapOffset,
           end: stored.origin.heapOffset + stored.origin.archivedLength - 1,
@@ -412,7 +400,7 @@ export class MacosPkgArtifactReader implements ArtifactReader {
           cancellationFailure,
         });
         decode = createBoundedXarInflate(
-          budget,
+          this.#expansionBudgetBytes,
           stored.path,
           stored.origin.archivedLength,
         );
@@ -474,8 +462,10 @@ export class MacosPkgArtifactReader implements ArtifactReader {
     this.#entries.clear();
     this.#refusedContent.clear();
     const { handle, initial } = await this.#source.read(signal);
-    this.#expansionBudgetBytes =
-      this.#expandedBytes ?? artifactExpansionBudgetBytes(initial.size);
+    this.#expansionBudgetBytes = artifactExpansionBudgetBytes(
+      initial.size,
+      this.#expandedBytes,
+    );
     const metadata = emptyMetadata();
     const extentLimitations: string[] = [];
     const finishUnknown = (message: string): void => {
@@ -543,9 +533,28 @@ export class MacosPkgArtifactReader implements ArtifactReader {
           `${String(extra.length)} XAR header byte(s) past the ${String(XAR_HEADER_MIN_BYTES)}-byte header contain nonzero data, the first at file offset ${String(XAR_HEADER_MIN_BYTES + nonzero)}, and were not interpreted or exposed as entries.`,
         );
     }
+    if (header.headerSize > initial.size) {
+      const message = `XAR header declares ${String(header.headerSize)} bytes but the file holds ${String(initial.size)}.`;
+      metadata.refusals.push({
+        code: "truncated-header",
+        offset: 0,
+        extent: {
+          availableBytes: initial.size,
+          requiredBytes: header.headerSize,
+        },
+        message,
+        path: null,
+      });
+      return finishUnknown(message);
+    }
     if (header.heapOffset > initial.size) {
       metadata.refusals.push({
         code: "toc-past-eof",
+        offset: header.headerSize,
+        extent: {
+          availableBytes: initial.size - header.headerSize,
+          requiredBytes: header.tocCompressedLength,
+        },
         message: `XAR TOC compressed length ${String(header.tocCompressedLength)} extends past the ${String(initial.size)}-byte file`,
         path: null,
       });
@@ -649,13 +658,9 @@ export class MacosPkgArtifactReader implements ArtifactReader {
     for (const [index, file] of toc.value.files.entries()) {
       if (index % 256 === 0) await setImmediate();
       this.#assertOpen(signal);
-      const rangeError = heapRangeRefusal(file, heapLength);
+      const rangeError = heapRangeRefusal(file, heapLength, header.heapOffset);
       if (rangeError !== undefined) {
-        metadata.refusals.push({
-          code: "heap-out-of-bounds",
-          message: rangeError.message,
-          path: file.path,
-        });
+        metadata.refusals.push(refusalFromParse(rangeError, file.path));
         limitations.push(rangeError.message);
         continue;
       }
@@ -1091,13 +1096,15 @@ export class MacosPkgArtifactReader implements ArtifactReader {
     }
     const chargedBytes = parsed.value.decodedBytes + parsed.value.aliasBytes;
     if (chargedBytes > remainingBudget) return "over-budget";
-    if (parsed.value.partialFailure !== null)
-      metadata.refusals.push(
-        refusalFromParse(parsed.value.partialFailure, entry.path),
-      );
+    const { members, partialFailures } = parsed.value;
+    metadata.refusals.push(
+      ...partialFailures.map((failure) =>
+        refusalFromParse(failure, entry.path),
+      ),
+    );
     const entryPathBytes = Buffer.byteLength(entry.path, "utf8");
     const admittedMembers: CpioMember[] = [];
-    for (const member of parsed.value.members) {
+    for (const member of members) {
       const stripped = cpioRelativePath(member.name);
       if (stripped === null) {
         admittedMembers.push(member);
@@ -1120,7 +1127,8 @@ export class MacosPkgArtifactReader implements ArtifactReader {
       admittedMembers.push(member);
     }
     expansionState.retainedMembers += admittedMembers.length;
-    this.#keepStoredArchive(entry, parsed.value.compression);
+    if (members.length > 0 || partialFailures.length === 0)
+      this.#keepStoredArchive(entry, parsed.value.compression);
     this.#mergeArchiveMetadata(
       metadata,
       role,
@@ -1255,7 +1263,7 @@ export class MacosPkgArtifactReader implements ArtifactReader {
       );
     };
     const declared = entry.declaredSize;
-    if (declared !== null && extractedSizeExceedsBudget(declared, maxBytes)) {
+    if (declared !== null && declared > maxBytes) {
       recordRefusal(
         refusalFromParse(
           extractedSizeLimitError(entry.path, declared, maxBytes),

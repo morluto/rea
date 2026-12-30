@@ -175,8 +175,17 @@ Restore the cached fields and remove the reference before using the record
 as Evidence. If the cache is lost, read
 `rea://evidence/{evidence_id}` for the complete record.
 
-Omit the digest to disable references. A mismatch, explicit `detail`,
-advertised output schemas, summaries and errors use their usual reply forms.
+For `binary_session`, cache `{ capabilities, tool_availability }` from
+`result` and send the digest of that object in the same request field.
+REA computes the current inventory on each call. Only an exact match replaces
+those two fields with `result.session_metadata_ref`. Remove the reference and
+merge the matching snapshot into `result` to restore the reply. Keep that
+snapshot with historical replies. A retry without the digest reads current
+state, which may have changed.
+
+Omit the digest to disable references. A mismatch, advertised output schemas
+and errors use their usual reply forms. Explicit `detail` and summary delivery
+also disable references for retained Evidence.
 
 Saved records from the pre-6.6 identity projection that omitted
 `relationship_coverage: null` from its digest remain incompatible, even when
@@ -756,13 +765,14 @@ response budget, keep its filters and offset and reduce its limit; export if a
 single metadata row still cannot fit. Omitted `detail` preserves complete
 canonical bundle delivery; filters require summary, records or links.
 
-For `summary` or `links`, set `compact: true` in `get_evidence_bundle` or
-`inspect-evidence-bundle` to share repeated fields within a page. When this
-reduces JSON size, the kind is `evidence-bundle-summary-compact` or
-`evidence-link-inspection-compact`. Expand each entry in `records` or `rows`
-as `{ evidence_id: entry.evidence_id, ...result.groups[entry.group] }` in
-order. Group indexes start at zero on each page. Otherwise the original
-format is returned. Filters, counts and pagination are unchanged.
+For `summary`, `records` or `links`, set `compact: true` in `get_evidence_bundle`
+or `inspect-evidence-bundle` to share repeated fields within a page. When this
+reduces JSON size, the kind is `evidence-bundle-summary-compact`,
+`evidence-record-selection-compact` or `evidence-link-inspection-compact`,
+respectively. Expand each entry in `records` or `rows` in order. Destructure
+`{ group, ...fields }` from the entry and merge `{ ...result.groups[group], ...fields }`.
+Group indexes start at zero on each page. Otherwise the original format is
+returned. Filters, counts and pagination are unchanged.
 
 To read a discovered record without transferring the whole bundle, call
 `get_evidence_bundle` with `detail: "records"` and the same exact `filters`.
@@ -1431,6 +1441,11 @@ arrays and nested sources declared by the tool's input schema:
 | `project_android_application_graph`, `project_apple_application_graph`, `project_harmony_application_graph` | `inventory_evidence[]`                                                                                                |
 | `build_call_path`, `find_changed_behavior`, `correlate_static_and_runtime`                                  | `functions[]`, `comparisons[]`, or `static_comparisons[]`/`runtime_comparisons[]`, respectively                       |
 
+`project_apple_application_graph` also accepts `artifact_path`, the absolute path
+of the inventoried `.app` directory, IPA or ZIP. It then reads the property lists
+and helpers it needs, checks them against the inventoried SHA-256 values, and fills
+[`relationships`](../guides/apple/apple-application-analysis.md#background-jobs-services-and-helpers).
+
 For example:
 
 ```json
@@ -1799,8 +1814,12 @@ When no format route recognizes a file's content, `open_binary` and
 `inspect_artifact` report `target_unavailable` with `details.constraint`
 `file_format_rejected`, `details.file_bytes`, and `details.leading_bytes`, the
 first 16 bytes or fewer in hex. The remediation names `inspect_byte_entropy`,
-`inspect_file_strings` and `inspect_yara_matches`, which accept any file, and
-the explicit `raw-binary` load for headerless machine code.
+`inspect_file_strings`, `read_file_bytes` and `inspect_yara_matches`, which
+accept any file. Check `tools/list` before calling them. For example, the
+native pack includes `read_file_bytes`. With the files pack, run
+`rea read-file-bytes PATH --offset N --length N` from the CLI to inspect
+the same range. Use the explicit `raw-binary` load only for headerless
+machine code with a known architecture and entry point.
 
 When the caller opens a directory, `inspect_macho` and `inspect_signature`
 include `normalized_result.bundle_provenance`. It records the canonical bundle
@@ -2564,8 +2583,11 @@ A JAR manifest CRC32 failure stops inspection by default. With
 `hash_status=unavailable` and no artifact ID. The JAR reports
 `status=unreadable` and `multi_release=null` for a single manifest in a
 complete directory. Use the same policy and an intact entry's occurrence ID
-with `extract_artifact`. The damaged manifest cannot be extracted. CRC32
-failures on other ZIP entries still stop inspection.
+with `extract_artifact`. The damaged manifest cannot be extracted. Java Card
+CAP Header and Applet CRC32 failures follow the same policy. A damaged
+component has `hash_status=unavailable` and its CAP status is `unreadable` in a
+complete directory. Applet recovery requires a Header file listed in the same
+directory. Other ZIP CRC32 failures still stop inspection.
 
 `analyze_javascript_application` accepts the same policy in MCP and as
 `--integrity-policy` on both JavaScript CLI routes. Its result returns the
@@ -2666,7 +2688,7 @@ contradictions.
 
 Occurrences use normalized logical paths for identity and lookup. Optional
 `source_path` retains the original path within the owning reader when
-normalization changes its spelling, including Unicode NFC, a leading `./`,
+normalization changes its spelling, including Unicode NFC, empty or `.` folder segments,
 Windows folder separators in a ZIP or a trailing slash. For example, a JAR directory named `app/Main.class/` cannot
 supply the stored file `app/Main.class`. Use `source_path` as source evidence
 and the logical path for extraction. New ASAR file occurrences explicitly record the boolean
@@ -2682,7 +2704,7 @@ when both are omitted, storage is not compared.
 (`pyinstaller-entry`), Node SEA members (`node-sea-entry`),
 UBI volumes (`ubi-volume`), ESP image segments (`esp-image-segment`), DfuSe elements (`dfuse-element`),
 ESP flash partitions (`esp-flash-partition`), Nintendo DS ROM members
-(`nds-entry`), FIT images (`fit-image`), romfs entries (`romfs-entry`), ext4 entries (`ext4-entry`), EROFS entries (`erofs-entry`), SWF binary data (`swf-binary-data`),
+(`nds-entry`), FIT images (`fit-image`), romfs entries (`romfs-entry`), ext4 entries (`ext4-entry`), EROFS entries (`erofs-entry`), Qt resources (`qt-rcc-entry`), SWF binary data (`swf-binary-data`),
 ActionScript blocks (`swf-script`), SWF event sounds (`swf-sound`),
 SWF audio blocks (`swf-sound-block`),
 SWF audio streams (`swf-sound-stream`),
@@ -3013,7 +3035,8 @@ suggests it. For example, with only `session` selected, asking for
 If no single focused pack fits, REA gives a setup command with the current
 families and just the missing ones. For example, if you selected
 `managed,session` and need `inspect_analysis_view`, the command uses
-`--tool-families managed,session,application`.
+`--tool-families managed,session,views`. If you also need another application
+tool, the command includes `application` once, which covers both.
 
 A rejected list of names loads nothing. Retry with only in-scope names, or search with `query` to find an
 alternative.
@@ -3038,16 +3061,28 @@ catalog payloads with each request (see
 and the
 [Claude Code measurements](../getting-started/client-configuration.md#claude-code))
 can spend more context on tool definitions than on the investigation. Setting
-the server's `REA_MCP_TOOL_FAMILIES` environment variable to a comma-separated
-subset of the catalog's tool-family ids (the `tools.families` entries in the
-product catalog) restricts the registration to those families. A selection
-outside the published family ids fails server startup with the complete id
-list; the setting is read at startup, so restart the server to apply changes.
+the server's `REA_MCP_TOOL_FAMILIES` environment variable restricts which
+tools appear. Supply a nonempty comma-separated list of tool family IDs
+(the `tools.families` entries in the product catalog) or the `views`
+selector. Unknown IDs stop startup and the error lists valid choices.
+Restart the server to apply changes.
+
+`views` selects just `inspect_analysis_view` from the `application` family.
+It keeps the same schema, family metadata and access to supported views.
+For example, `managed,session,views` lets an agent inspect a .NET assembly,
+keep the result and page through it without including unrelated application
+tools. The `application` family already includes this tool. Adding `views`
+to it has no effect. Include `session` for session status and Doctor checks.
 
 When a selection excludes families, the `initialize` instructions name the
 selected families and link to [workflow scopes](#choosing-families-for-common-workflows).
 Use that mapping to identify missing families even when guidance tools are
 outside the scope. A family filter says nothing about provider availability.
+
+Include `session` before starting work if you need to list Unknowns or export
+an Evidence bundle. A scoped session can record Unknowns even when those tools
+are disabled. Restarting to add `session` loses unsaved Evidence and Unknown
+history. An Evidence ID alone cannot restore either after a restart.
 
 Out-of-scope tools stay registered but disabled. `tools/list` omits their
 names and schemas. A direct call returns the SDK's `Tool ... disabled`
@@ -3110,6 +3145,7 @@ The catalog profile is independent of this selection.
 | `firmware` | `firmware,uefi,direct,session`                |
 | `evidence` | `application,session`                         |
 | `files`    | `artifact,session`                            |
+| `native`   | `native,session`                              |
 | `all`      | Every family in the installed version         |
 
 The `web` pack focuses on browser and Electron work. For JavaScript semantics
@@ -3119,7 +3155,15 @@ so the agent can page through supported results from a saved bundle.
 The `files` pack includes `inspect_artifact`, `extract_artifact` and
 package readers such as `inspect_python_wheel`. To also page through
 results with `inspect_analysis_view`, use
-`--tool-families artifact,session,application`.
+`--tool-families artifact,session,views`.
+The `native` pack covers program file details such as Windows resources,
+Mach-O headers and ELF dependencies. It also has the objdump, Rizin and GDB
+command tools, which need those programs installed; Rizin and GDB commands
+can execute code and change files. It omits the `direct` and `enhanced`
+families, so deep-analysis tools such as `procedure_pseudo_code`, `xrefs` and
+`list_procedures` are not included. For archives and program files in one
+session, use
+`--tool-families native,artifact,session`.
 The `all` preset records the current IDs. Rerun it after an update to add new
 families, or remove `REA_MCP_TOOL_FAMILIES` to follow the default automatically.
 The pack names are setup shortcuts only. See the
@@ -3134,9 +3178,9 @@ touches a binary. The `tools.families` entries in the product catalog list
 each family's current inventory; the groupings below describe what a scope
 covers, not a frozen tool count.
 
-Include `application` when a workflow pages retained summaries through
-`inspect_analysis_view` or changes analysis settings. `session` owns Evidence
-bundle import/export; it does not include those view and settings tools.
+Use `views` for paging retained summaries through `inspect_analysis_view`.
+Choose `application` if you also need to change analysis settings. `session`
+owns Evidence bundle import and export.
 
 | Workflow                                          | Scope                                                     | Coverage                                                                                                                                                     |
 | ------------------------------------------------- | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -3224,8 +3268,9 @@ unchanged. Set `include_normalized_views: true` to add separate normalized
 pseudocode and assembly views. These views preserve literals and comments,
 replace recognized address-derived identifiers and evidence-supported address
 operands, and retain exact function-relative offsets. Constants, ambiguous
-operands, and names that the dossier reports with a named symbol origin stay
-visible. Every replacement is delimited by U+0000, so literal provider text
+operands, assembly addresses and labels with explicit address-space qualifiers,
+and names that the dossier reports with a named symbol origin stay visible.
+Every replacement is delimited by U+0000, so literal provider text
 never matches a replacement; text that already contains U+0000 is not
 normalized, and its views are `unknown`. An `unchanged` result means the masked
 text matches, with the same masking counts on both sides; it does not establish

@@ -145,7 +145,7 @@ export const referencedValue = (
   blank?: WriteBody["blank"],
 ): Result<JsonValue | undefined, string> => {
   if (!Object.hasOwn(body, rule.member)) return ok(undefined);
-  const sent = body[rule.member]!;
+  const sent = body[rule.member];
   if (
     sent === null &&
     blank?.some((entry) => entry.member === rule.member && entry.sent === null)

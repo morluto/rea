@@ -1,3 +1,4 @@
+import { createDeferred } from "../../tests/fixtures/deferred.js";
 import { ProcessOwnershipInspectionCancelled } from "./ProcessInspectionCancellation.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { withVerifierCleanup } from "../../scripts/lib/verifier-cleanup.mjs";
@@ -16,7 +17,6 @@ import {
   host,
   processRow,
 } from "./ProcessOwnership.fixture.js";
-import { ProcessOwnershipEvidenceOwner } from "./ProcessOwnershipEvidence.js";
 
 let ownership = createOwnership();
 beforeEach(() => {
@@ -39,6 +39,7 @@ const readableRunTokens: NonNullable<ProcessOwnershipHost["runTokens"]> = (
 
 const nativeRelationHost = (
   rows: readonly ProcessTableEntry[],
+  zombiePid?: number,
 ): ProcessOwnershipHost => ({
   listProcesses: () => Promise.resolve(rows),
   environment: () => Promise.resolve({}),
@@ -48,6 +49,14 @@ const nativeRelationHost = (
       byPid(members, (member) => ({
         state: "readable" as const,
         identity: `start-${String(member.pid)}`,
+        ...(member.pid === zombiePid
+          ? {
+              lifecycle: {
+                state: "observed" as const,
+                lifecycle: "zombie" as const,
+              },
+            }
+          : {}),
         relation: {
           state: "observed" as const,
           parentPid: member.pid === 100 ? 1 : 100,
@@ -61,45 +70,24 @@ const nativeRelationHost = (
 it("uses native same-generation group relations instead of stale table groups", async () => {
   const rows = [
     { ...processes[0]!, processGroupId: 200 },
-    { ...processes[1]!, pid: 200, parentPid: 1, processGroupId: 100 },
+    { ...processes[1]!, pid: 200, parentPid: 1, processGroupId: 300 },
   ];
   const host = nativeRelationHost(rows);
 
   await expect(
-    observeOwnedProcessGroups(ownership.runId, [100, 200], host),
+    observeOwnedProcessGroups(ownership.runId, [100, 200, 300], host),
   ).resolves.toEqual(
     new Map([
       [100, { state: "alive" }],
       [200, { state: "alive" }],
+      [300, { state: "empty" }],
     ]),
   );
 });
 
 it("does not report a native zombie as a live owned group member", async () => {
-  const row = processes[0]!;
-  const host: ProcessOwnershipHost = {
-    listProcesses: () => Promise.resolve([row]),
-    environment: () => Promise.resolve({ REA_PROCESS_RUN_ID: ownership.runId }),
-    runTokens: readableRunTokens,
-    processIdentities: (members) =>
-      Promise.resolve(
-        byPid(members, ({ pid }) => ({
-          state: "readable" as const,
-          identity: `start-${String(pid)}`,
-          lifecycle: {
-            state: "observed" as const,
-            lifecycle: "zombie" as const,
-          },
-          relation: {
-            state: "observed" as const,
-            parentPid: 1,
-            processGroupId: 100,
-          },
-        })),
-      ),
-    signalGroup: vi.fn(),
-  };
-
+  const launcher = processes[0]!;
+  const host = nativeRelationHost([launcher], launcher.pid);
   await expect(
     observeOwnedProcessGroups(ownership.runId, [100], host),
   ).resolves.toEqual(new Map([[100, { state: "empty" }]]));
@@ -205,19 +193,15 @@ describe("multi-group ownership observation cancellation", () => {
     const controller = new AbortController();
     const reason = new Error("cancel process liveness recheck");
     const rows = [processes[0]!];
-    let listCalls = 0;
     let releaseSecondList: (() => void) | undefined;
     let signalAtSecondList: AbortSignal | undefined;
-    let announceSecondList: (() => void) | undefined;
-    const secondListStarted = new Promise<void>((resolve) => {
-      announceSecondList = resolve;
-    });
-    const listProcesses = vi.fn<ProcessOwnershipHost["listProcesses"]>(
-      (signal) => {
-        listCalls += 1;
-        if (listCalls === 1) return Promise.resolve(rows);
+    const secondListStarted = createDeferred<void>();
+    const listProcesses = vi
+      .fn<ProcessOwnershipHost["listProcesses"]>()
+      .mockResolvedValueOnce(rows)
+      .mockImplementation((signal) => {
         signalAtSecondList = signal;
-        announceSecondList?.();
+        secondListStarted.resolve();
         return new Promise((resolve, reject) => {
           releaseSecondList = () => resolve(rows);
           if (signal === undefined) return;
@@ -226,64 +210,46 @@ describe("multi-group ownership observation cancellation", () => {
           signal.addEventListener("abort", rejectOnAbort, { once: true });
           if (signal.aborted) rejectOnAbort();
         });
-      },
-    );
+      });
     const signalGroup = vi.fn();
+    let rejection: unknown;
     const observed = observeOwnedProcessGroups(
       ownership.runId,
       [ownership.processGroupId],
       {
         listProcesses,
-        environment: vi.fn(() => Promise.resolve({})),
-        runTokens: vi.fn(() =>
-          Promise.resolve(
-            new Map([
-              [
-                ownership.leaderPid,
-                { state: "unavailable" as const, reason: "token unavailable" },
-              ],
-            ]),
-          ),
-        ),
+        environment: async () => ({}),
+        runTokens: async () =>
+          new Map([
+            [
+              ownership.leaderPid,
+              { state: "unavailable", reason: "token unavailable" },
+            ],
+          ]),
         signalGroup,
       },
       controller.signal,
-    ).then(
-      (value) => ({ kind: "resolved" as const, value }),
-      (cause: unknown) => ({ kind: "rejected" as const, cause }),
-    );
-    let settled = false;
-    const observedOutcome = observed.then((outcome) => {
-      settled = true;
-      return outcome;
+    ).catch((cause: unknown) => {
+      rejection = cause;
     });
-    let settledBeforeRelease = false;
     await withVerifierCleanup(async () => {
       await awaitAcknowledgement(
-        secondListStarted,
-        observedOutcome,
+        secondListStarted.promise,
+        observed,
         "liveness recheck",
       );
       controller.abort(reason);
       await new Promise<void>((resolve) => setImmediate(resolve));
-      settledBeforeRelease = settled;
+      expect(rejection).toMatchObject({ reason, cause: reason });
     }, [
       () => controller.abort(reason),
       () => releaseSecondList?.(),
       async () => {
-        await observedOutcome;
+        await observed;
       },
     ]);
 
-    const outcome = await observedOutcome;
-    expect(settledBeforeRelease).toBe(true);
     expect(signalAtSecondList).toBe(controller.signal);
-    expect(outcome.kind).toBe("rejected");
-    if (outcome.kind !== "rejected")
-      throw new Error(
-        "The cancelled process observation unexpectedly resolved",
-      );
-    expect(outcome.cause).toMatchObject({ reason, cause: reason });
     expect(signalGroup).not.toHaveBeenCalled();
     expect(listProcesses).toHaveBeenCalledTimes(2);
   });
@@ -484,7 +450,7 @@ it.each([100, 101])(
 it.each(["parent", "group"] as const)(
   "keeps a changed native launcher %s relation unavailable instead of publishing the earlier relation",
   async (changedRelation) => {
-    const evidenceOwner = new ProcessOwnershipEvidenceOwner();
+    const { evidenceOwner } = ownership;
     const launcher = processRow(100, 20, 100, "fixture");
     let tokenRead = false;
     const currentRelation = () => ({
@@ -497,10 +463,7 @@ it.each(["parent", "group"] as const)(
       environment: async () => ({}),
       runTokens: async (members) => {
         tokenRead = true;
-        return byPid(members, () => ({
-          state: "readable" as const,
-          runId: "run",
-        }));
+        return readableRunTokens(members);
       },
       processIdentities: async (members) =>
         byPid(members, () => ({
@@ -512,11 +475,8 @@ it.each(["parent", "group"] as const)(
     };
     const result = await observeOwnedProcessLineage(
       {
-        runId: "run",
-        leaderPid: 100,
-        processGroupId: 100,
+        ...ownership,
         expectedParentPid: 20,
-        evidenceOwner,
       },
       host,
     );

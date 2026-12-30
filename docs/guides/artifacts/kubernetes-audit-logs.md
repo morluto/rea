@@ -141,8 +141,17 @@ A final line without a newline is still processed when it fits the allowance.
 
 ## Bounds and recovery
 
-The reader refuses files larger than 4 GiB. Use smaller exported files for
-larger captures.
+The reader admits files up to 4 GiB by default. A larger file is refused with
+`details.reader_limit` naming `artifact_limits.kubernetes_audit_log.file_bytes`
+and the measured size as `required_value`. Set that value on the next call to
+read the whole file:
+
+```bash
+rea inspect-artifact /artifacts/audit.jsonl \
+  --artifact-limits '{"kubernetes_audit_log":{"file_bytes":8589934592}}' --json
+```
+
+The log is streamed, so a larger allowance costs time rather than memory.
 
 The default line allowance is 4 MiB. Larger lines count as oversized and do not
 contribute to event, stage or verb totals. Raise the allowance on the next call,
@@ -190,7 +199,9 @@ lines together in a separate local export.
 
 Optional sample text, including timestamp strings, shares a 128 KiB budget.
 ID and verb keys longer than
-128 UTF-16 units are not sampled. JSON nesting stops at 64 containers.
+128 UTF-16 units are not sampled. An admitted event with a longer ID still
+contributes to event and stage totals and `unsampled_event_line_count`.
+JSON nesting stops at 64 containers.
 Omitted fields remain unknown. There is no pagination or filtering for the
 event sample.
 

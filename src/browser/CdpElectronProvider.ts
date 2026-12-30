@@ -1,3 +1,4 @@
+import { CdpProviderOperations } from "./CdpProviderOperations.js";
 import { selectCdpDiscoveryTarget } from "./CdpDiscoveryTargets.js";
 import {
   DEFAULT_ASAR_HEADER_ADMISSION,
@@ -66,28 +67,19 @@ export class CdpElectronProvider implements ElectronObservationPort {
   ) {
     this.#asarHeaderAdmission = asarHeaderAdmission;
   }
-  #activeOperations = 0;
-  #closing = false;
-  #closePromise: Promise<void> | undefined;
-  readonly #idleWaiters = new Set<() => void>();
+  readonly #operations = new CdpProviderOperations(
+    CDP_ELECTRON_PROVIDER_IDENTITY.id,
+    "Electron",
+  );
 
-  async close(): Promise<void> {
-    if (this.#closePromise === undefined) {
-      this.#closing = true;
-      const attempt = this.#closeAfterOperations();
-      let tracked: Promise<void>;
-      tracked = attempt.catch((cause: unknown) => {
-        if (this.#closePromise === tracked) this.#closePromise = undefined;
-        throw cause;
-      });
-      this.#closePromise = tracked;
-    }
-    await this.#closePromise;
+  close(): Promise<void> {
+    return this.#operations.close((drained) =>
+      this.#closeAfterOperations(drained),
+    );
   }
 
-  async #closeAfterOperations(): Promise<void> {
-    while (this.#activeOperations > 0)
-      await new Promise<void>((resolve) => this.#idleWaiters.add(resolve));
+  async #closeAfterOperations(drained: Promise<void>): Promise<void> {
+    await drained;
     const outcomes = await Promise.allSettled([
       this.#owner.close(),
       retryElectronFileCleanup(this.#files),
@@ -148,7 +140,6 @@ export class CdpElectronProvider implements ElectronObservationPort {
         { signal: options.signal, owner: this.#owner },
       );
       discovery = endpoint.discovery;
-      // Listing needs only discovery, so a browser socket closes here.
       if (endpoint.connection !== undefined)
         await this.#owner.finish(endpoint.connection);
       throwIfElectronOperationCancelled(
@@ -347,7 +338,6 @@ export class CdpElectronProvider implements ElectronObservationPort {
             cleanup: cleanupIncomplete ? "incomplete" : "transport-closed",
           }) satisfies ElectronPagePartialObservation,
         close: async () => {
-          // An unattached browser socket still belongs to this operation.
           const unattached =
             endpoint?.connection !== targetSession?.connection
               ? endpoint?.connection
@@ -385,25 +375,13 @@ export class CdpElectronProvider implements ElectronObservationPort {
     operation: "list_electron_targets" | "inspect_electron_page",
     work: () => Promise<Result<Value, AnalysisError>>,
   ): Promise<Result<Value, AnalysisError>> {
-    if (this.#closing)
-      return err(
-        new ProviderAdapterError(CDP_ELECTRON_PROVIDER_IDENTITY.id, operation, {
-          diagnostics: { reason: "provider_closed" },
-          userMessage: "Electron provider is closed to new observations.",
-        }),
-      );
-    this.#activeOperations += 1;
-    try {
-      return await work();
-    } catch (cause: unknown) {
-      return err(providerError(cause, operation));
-    } finally {
-      this.#activeOperations -= 1;
-      if (this.#activeOperations === 0) {
-        for (const resolve of this.#idleWaiters) resolve();
-        this.#idleWaiters.clear();
+    return this.#operations.run(operation, async () => {
+      try {
+        return await work();
+      } catch (cause: unknown) {
+        return err(providerError(cause, operation));
       }
-    }
+    });
   }
 }
 

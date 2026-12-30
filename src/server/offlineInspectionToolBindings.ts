@@ -2,9 +2,11 @@ import type { AnalysisViewRetention } from "../application/analysisView/Analysis
 import type { ApkSignatureService } from "../application/apkSignature/ApkSignatureService.js";
 import type { DesktopApplicationService } from "../application/artifacts/DesktopApplicationService.js";
 import type { AppleIpsService } from "../application/binaryDiagnostics/AppleIpsService.js";
+import type { PrivacyManifestService } from "../application/binaryDiagnostics/PrivacyManifestService.js";
 import type { ProvisioningProfileService } from "../application/binaryDiagnostics/ProvisioningProfileService.js";
 import type { BinaryHardeningService } from "../application/binaryDiagnostics/BinaryHardeningService.js";
 import type { ByteEntropyService } from "../application/binaryDiagnostics/ByteEntropyService.js";
+import type { FileBytesService } from "../application/binaryDiagnostics/FileBytesService.js";
 import type { FileStringsService } from "../application/binaryDiagnostics/FileStringsService.js";
 import type { DevicetreeService } from "../application/binaryDiagnostics/DevicetreeService.js";
 import type { EspNvsService } from "../application/binaryDiagnostics/EspNvsService.js";
@@ -27,6 +29,7 @@ import type { PeCertificatesService } from "../application/binaryDiagnostics/PeC
 import type { PeImportsService } from "../application/binaryDiagnostics/PeImportsService.js";
 import type { PeLoadConfigService } from "../application/binaryDiagnostics/PeLoadConfigService.js";
 import type { MachoFunctionStartsService } from "../application/binaryDiagnostics/MachoFunctionStartsService.js";
+import type { CppClassesService } from "../application/binaryDiagnostics/CppClassesService.js";
 import type { PeUnwindRangesService } from "../application/binaryDiagnostics/PeUnwindRangesService.js";
 import type { PeOverlayService } from "../application/binaryDiagnostics/PeOverlayService.js";
 import type { PeResourcesService } from "../application/binaryDiagnostics/PeResourcesService.js";
@@ -44,6 +47,7 @@ import type { GoBinaryService } from "../application/go/GoBinaryService.js";
 import type { GpuCodeObjectsService } from "../application/gpu/GpuCodeObjectsService.js";
 import type { Il2cppMetadataService } from "../application/il2cpp/Il2cppMetadataService.js";
 import { retainAnalysisResultSources } from "../application/investigation/recordEvidenceSources.js";
+import type { JvmDebugMetadataService } from "../application/java/JvmDebugMetadataService.js";
 import type { MavenGradleMetadataService } from "../application/java/MavenGradleMetadataService.js";
 import type { ModelArtifactService } from "../application/model/ModelArtifactService.js";
 import type { NugetNupkgService } from "../application/nuget/NugetNupkgService.js";
@@ -95,6 +99,12 @@ export const OFFLINE_INSPECTION_TOOL_BINDINGS = {
       summary: (input, options) => service.inspect(input, options),
     },
   })) satisfies Bind<FileStringsService>,
+  fileBytes: ((service) => ({
+    read_file_bytes: {
+      admission: "sdk",
+      run: (input, options) => service.inspect(input, options),
+    },
+  })) satisfies Bind<FileBytesService>,
   peResources: ((service) => ({
     inspect_pe_resources: applicationSummary(service),
   })) satisfies Bind<PeResourcesService>,
@@ -146,6 +156,12 @@ export const OFFLINE_INSPECTION_TOOL_BINDINGS = {
       run: (input, options) => service.inspect(input, options),
     },
   })) satisfies Bind<ProvisioningProfileService>,
+  privacyManifest: ((service) => ({
+    inspect_privacy_manifests: {
+      admission: "sdk",
+      run: (input, options) => service.inspect(input, options),
+    },
+  })) satisfies Bind<PrivacyManifestService>,
   kernelModule: ((service) => ({
     inspect_kernel_module: {
       admission: "sdk",
@@ -164,6 +180,12 @@ export const OFFLINE_INSPECTION_TOOL_BINDINGS = {
       run: (input, options) => service.inspect(input, options),
     },
   })) satisfies Bind<PeLoadConfigService>,
+  cppClasses: ((service) => ({
+    inspect_cpp_classes: {
+      admission: "sdk",
+      run: (input, options) => service.inspect(input, options),
+    },
+  })) satisfies Bind<CppClassesService>,
   peUnwindRanges: ((service) => ({
     inspect_pe_unwind_ranges: {
       admission: "sdk",
@@ -363,6 +385,12 @@ export const OFFLINE_INSPECTION_TOOL_BINDINGS = {
       run: (input, options) => service.inspect(input, options),
     },
   })) satisfies Bind<MavenGradleMetadataService>,
+  jvmDebugMetadata: ((service) => ({
+    inspect_jvm_debug_metadata: {
+      admission: "application",
+      run: (input, options) => service.inspect(input, options),
+    },
+  })) satisfies Bind<JvmDebugMetadataService>,
   dwarfUnits: ((service) => ({
     inspect_dwarf_units: {
       admission: "application",

@@ -9,7 +9,10 @@ import { analysisErrorProjectionSchema } from "./analysisErrorProjectionSchema.j
 import { createEvidence, type Evidence } from "./evidence.js";
 import { jsonStringCharacterByteLength } from "./jsonStringByteLength.js";
 import type { JsonValue } from "./jsonValue.js";
-import { jsonValueByteLength } from "./jsonValueByteLength.js";
+import {
+  jsonValueByteLength,
+  jsonValueByteLengthSteps,
+} from "./jsonValueByteLength.js";
 import { unknownTarget } from "./targetIdentity.js";
 
 const FAILURE_EVIDENCE = {
@@ -189,11 +192,12 @@ const truncateFailureHead = <Head extends FailureHeadFields>(
     : { head: core, truncated: [] };
 };
 
-export const boundedFailureSummary = (
+export function* boundedFailureSummarySteps(
   failure: AnalysisErrorProjection,
   limitBytes: number,
   delivery: AgentBudgetDelivery,
-): AnalysisErrorProjection => {
+  cooperative = false,
+): Generator<void, AnalysisErrorProjection> {
   const { details = {}, ...core } = failure;
   const keys = Object.keys(details);
   const build = (
@@ -216,34 +220,43 @@ export const boundedFailureSummary = (
         [FAILURE_DELIVERY]: delivery as unknown as JsonValue,
       },
     }) as unknown as AnalysisErrorProjection;
-  const size = (value: AnalysisErrorProjection) =>
-    jsonValueByteLength(value as JsonValue, limitBytes + 1);
+  function* size(value: JsonValue, budget?: number): Generator<void, number> {
+    return cooperative
+      ? yield* jsonValueByteLengthSteps(value, budget)
+      : jsonValueByteLength(value, budget);
+  }
 
   const { head, truncated } = truncateFailureHead(core, limitBytes, build);
   const kept = new Set<string>();
-  const candidates = keys
-    .map((key) => ({
-      key,
-      bytes: jsonValueByteLength(details[key] as JsonValue, limitBytes + 1),
-    }))
-    .filter(({ bytes }) => bytes <= limitBytes)
-    .sort((left, right) => left.bytes - right.bytes);
-  for (const { key } of candidates) {
-    kept.add(key);
-    if (size(build(head, kept, truncated)) > limitBytes) kept.delete(key);
+  const candidates: { key: string; bytes: number }[] = [];
+  for (const key of keys) {
+    const bytes = yield* size(details[key] as JsonValue, limitBytes + 1);
+    if (bytes <= limitBytes) candidates.push({ key, bytes });
   }
-  const conforms = () =>
-    analysisErrorProjectionSchema.safeParse(build(head, kept, truncated))
-      .success;
+  for (const { key } of candidates.sort(
+    (left, right) => left.bytes - right.bytes,
+  )) {
+    kept.add(key);
+    if (
+      (yield* size(build(head, kept, truncated) as JsonValue, limitBytes + 1)) >
+      limitBytes
+    )
+      kept.delete(key);
+  }
+  const conforms = (candidate = build(head, kept, truncated)) =>
+    analysisErrorProjectionSchema.safeParse(candidate).success;
+  const summary = build(head, kept, truncated);
+  if (kept.size === keys.length || conforms(summary)) return summary;
+
   const restored: string[] = [];
-  const omitted = keys
-    .filter((key) => !kept.has(key))
-    .map((key) => ({
-      key,
-      bytes: jsonValueByteLength(details[key] as JsonValue),
-    }))
-    .sort((left, right) => left.bytes - right.bytes);
-  for (const { key } of omitted) {
+  const omitted: { key: string; bytes: number }[] = [];
+  for (const key of keys) {
+    if (kept.has(key)) continue;
+    omitted.push({ key, bytes: yield* size(details[key] as JsonValue) });
+  }
+  for (const { key } of omitted.sort(
+    (left, right) => left.bytes - right.bytes,
+  )) {
     if (conforms()) break;
     kept.add(key);
     restored.push(key);
@@ -253,4 +266,19 @@ export const boundedFailureSummary = (
     if (!conforms()) kept.add(key);
   }
   return build(head, kept, truncated);
+}
+
+export const boundedFailureSummary = (
+  failure: AnalysisErrorProjection,
+  limitBytes: number,
+  delivery: AgentBudgetDelivery,
+): AnalysisErrorProjection => {
+  const summary = boundedFailureSummarySteps(
+    failure,
+    limitBytes,
+    delivery,
+  ).next();
+  if (!summary.done)
+    throw new Error("Synchronous failure summary sizing yielded");
+  return summary.value;
 };

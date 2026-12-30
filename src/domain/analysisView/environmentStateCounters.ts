@@ -2,8 +2,6 @@ import { jsonPointerTokens } from "../jsonPointer.js";
 import type { JsonValue } from "../jsonValue.js";
 import { isRecord } from "../../kernel/isRecord.js";
 
-type JsonObject = { [key: string]: JsonValue };
-
 export const counterPath = (counter: string): string[] =>
   counter.startsWith("/") ? jsonPointerTokens(counter) : [counter];
 

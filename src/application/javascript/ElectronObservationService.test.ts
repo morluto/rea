@@ -12,7 +12,6 @@ import {
   electronPageInspectionSchema,
   electronTargetListSchema,
   inspectElectronPageInputSchema,
-  listElectronTargetsInputSchema,
 } from "../../domain/javascript/electronObservation.js";
 import { emptyElectronPageCoverage } from "../../domain/javascript/electronPageInspection.fixture.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
@@ -29,12 +28,17 @@ import {
 } from "../../../tests/fixtures/ownerObservationExpectation.js";
 
 const identity = { id: "electron-fixture", name: "Fixture", version: "1" };
-const pageProvider = (failure: AnalysisError): ElectronObservationPort => ({
+const pageProvider = (
+  inspectPage: ElectronObservationPort["inspectPage"],
+): ElectronObservationPort => ({
   identity: () => identity,
-  listTargets: async () =>
-    err(new AnalysisCancelledError("list_electron_targets")),
-  inspectPage: async () => err(failure),
+  listTargets: async () => {
+    throw new Error("unexpected target listing");
+  },
+  inspectPage,
 });
+const failedPage = (failure: AnalysisError) =>
+  pageProvider(async () => err(failure));
 const input = inspectElectronPageInputSchema.parse({
   cdp_endpoint: "http://127.0.0.1:9222",
   target_id: "electron-page",
@@ -58,145 +62,103 @@ const inspection = electronPageInspectionSchema.parse({
   ...emptyElectronPageCoverage(),
 });
 
-it("converts a retained raw Electron inspection into partial Evidence", async () => {
-  const failure = new AnalysisCancelledError("inspect_electron_page", {
-    partialObservation: {
+it.each(["transport-closed", "incomplete"] as const)(
+  "promotes a retained inspection with %s cleanup and preserves its source",
+  async (cleanup) => {
+    const source = {
+      ...inspection,
+      provider_metadata: { source_id: "partial-source" },
+    };
+    const partialObservation = {
       kind: "electron-page-observation",
-      inspection,
-      cleanup: "transport-closed",
-    },
-  });
-  const result = await inspectElectronPage(pageProvider(failure), input);
-  expect(result.ok).toBe(false);
-  if (!result.ok) {
+      inspection: source,
+      cleanup,
+    } as const;
+    const incomplete = cleanup === "incomplete";
+    const failure = incomplete
+      ? new ProviderCleanupError(
+          "rea-cdp-electron",
+          ["electron-page"],
+          { reason: "target detach failed" },
+          { operation: "inspect_electron_page", partialObservation },
+        )
+      : new AnalysisCancelledError("inspect_electron_page", {
+          partialObservation,
+        });
+    const result = await inspectElectronPage(failedPage(failure), input);
+    if (result.ok) throw new Error("expected retained failure");
     expect(result.error).toBe(failure);
-    expect(parseEvidence(result.error.partialObservation)).toMatchObject({
+    if (incomplete) expect(result.error.cleanupIncomplete).toBe(true);
+    const limitation = incomplete
+      ? "CDP transport cleanup remains incomplete."
+      : "REA closed its CDP transport; this does not imply target shutdown.";
+    const evidence = parseEvidence(result.error.partialObservation);
+    expect(evidence.raw_result).toEqual(source);
+    expect(evidence).toMatchObject({
       operation: "inspect_electron_page",
-      normalized_result: {
-        ...inspection,
-        limitations: [
-          "REA closed its CDP transport; this does not imply target shutdown.",
-        ],
-      },
-      limitations: expect.arrayContaining([
-        "REA closed its CDP transport; this does not imply target shutdown.",
-      ]),
+      normalized_result: { ...inspection, limitations: [limitation] },
+      limitations: expect.arrayContaining([limitation]),
     });
-  }
-});
+  },
+);
 
-it("converts a raw inspection retained by provider cleanup failure", async () => {
-  const failure = new ProviderCleanupError(
-    "rea-cdp-electron",
-    ["electron-page"],
-    { reason: "target detach failed" },
-    {
-      operation: "inspect_electron_page",
-      partialObservation: {
-        kind: "electron-page-observation",
-        inspection,
-        cleanup: "incomplete",
-      },
-    },
-  );
-  const result = await inspectElectronPage(pageProvider(failure), input);
-  expect(result.ok).toBe(false);
-  if (!result.ok) {
-    expect(result.error).toBe(failure);
-    expect(result.error.cleanupIncomplete).toBe(true);
-    expect(parseEvidence(result.error.partialObservation)).toMatchObject({
-      operation: "inspect_electron_page",
-      normalized_result: {
-        ...inspection,
-        limitations: ["CDP transport cleanup remains incomplete."],
-      },
-      limitations: expect.arrayContaining([
-        "CDP transport cleanup remains incomplete.",
-      ]),
+it.each([false, true])(
+  "validates targets before late cancellation (malformed: %s)",
+  async (malformed) => {
+    const controller = new AbortController();
+    const reason = { requested: "stop after listing targets" };
+    const targets = electronTargetListSchema.parse({
+      browser: inspection.browser,
+      targets: [],
+      excluded: { unsupported_url: 0, non_page: 0 },
+      limitations: [],
     });
-  }
-});
-
-it("returns a typed output error for malformed Electron target output after abort", async () => {
-  const controller = new AbortController();
-  const malformed = {
-    browser: {
-      product: "Electron",
-      protocol_version: "1.3",
-      revision: "fixture",
-      user_agent: "Electron fixture",
-      js_version: "V8 fixture",
-    },
-    targets: [],
-    excluded: { unsupported_url: 0, non_page: 0 },
-    limitations: [() => undefined],
-  } as unknown as ReturnType<typeof electronTargetListSchema.parse>;
-  const provider: ElectronObservationPort = {
-    identity: () => identity,
-    listTargets: async () => {
-      controller.abort();
-      return { ok: true, value: malformed };
-    },
-    inspectPage: async () =>
-      err(new AnalysisCancelledError("inspect_electron_page")),
-  };
-  const result = await listElectronTargets(
-    provider,
-    listElectronTargetsInputSchema.parse({
-      cdp_endpoint: "http://127.0.0.1:9222",
-    }),
-    { signal: controller.signal },
-  );
-  expect(result.ok).toBe(false);
-  if (!result.ok) expect(result.error).toBeInstanceOf(AnalysisOutputError);
-});
-
-it("retains completed target facts when cancellation arrives before Evidence publication", async () => {
-  const controller = new AbortController();
-  const reason = { requested: "stop after listing targets" };
-  const targets = electronTargetListSchema.parse({
-    browser: inspection.browser,
-    targets: [],
-    excluded: { unsupported_url: 0, non_page: 0 },
-    limitations: [],
-  });
-  const provider: ElectronObservationPort = {
-    identity: () => identity,
-    listTargets: async () => {
-      controller.abort(reason);
-      return ok(targets);
-    },
-    inspectPage: async () =>
-      err(new AnalysisCancelledError("inspect_electron_page")),
-  };
-  const result = await listElectronTargets(
-    provider,
-    { cdp_endpoint: input.cdp_endpoint },
-    { signal: controller.signal },
-  );
-  expect(result.ok).toBe(false);
-  if (!result.ok) {
-    expect(result.error).toBeInstanceOf(AnalysisCancelledError);
-    expect(result.error.cause).toBe(reason);
-    expect(parseEvidence(result.error.partialObservation)).toMatchObject({
-      operation: "list_electron_targets",
-      provider: identity,
-      parameters: { cdp_endpoint: input.cdp_endpoint.recorded },
-      confidence: "observed",
-      authority: "external-service",
-      environment: {
-        id: `${inspection.browser.product}@${inspection.browser.revision}`,
-        platform: "unknown",
-        architecture: "unknown",
-        isolation: "none",
+    const provider: ElectronObservationPort = {
+      identity: () => identity,
+      listTargets: async () => {
+        controller.abort(reason);
+        return ok(
+          malformed
+            ? { ...targets, limitations: [() => undefined] as never }
+            : targets,
+        );
       },
-      limitations: expect.arrayContaining([
-        expect.stringMatching(/platform.*architecture.*not observed/iu),
-      ]),
-      normalized_result: targets,
-    });
-  }
-});
+      inspectPage: async () =>
+        err(new AnalysisCancelledError("inspect_electron_page")),
+    };
+    const result = await listElectronTargets(
+      provider,
+      { cdp_endpoint: input.cdp_endpoint },
+      { signal: controller.signal },
+    );
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      if (malformed) {
+        expect(result.error).toBeInstanceOf(AnalysisOutputError);
+        return;
+      }
+      expect(result.error).toBeInstanceOf(AnalysisCancelledError);
+      expect(result.error.cause).toBe(reason);
+      expect(parseEvidence(result.error.partialObservation)).toMatchObject({
+        operation: "list_electron_targets",
+        provider: identity,
+        parameters: { cdp_endpoint: input.cdp_endpoint.recorded },
+        confidence: "observed",
+        authority: "external-service",
+        environment: {
+          id: `${inspection.browser.product}@${inspection.browser.revision}`,
+          platform: "unknown",
+          architecture: "unknown",
+          isolation: "none",
+        },
+        limitations: expect.arrayContaining([
+          expect.stringMatching(/platform.*architecture.*not observed/iu),
+        ]),
+        normalized_result: targets,
+      });
+    }
+  },
+);
 
 it.each(["list", "inspect"] as const)(
   "preserves a pre-abort reason before Electron %s provider work",
@@ -248,7 +210,7 @@ it("keeps cancellation when the retained Electron inspection is incomplete", asy
     cause: reason,
     partialObservation: partial as never,
   });
-  const result = await inspectElectronPage(pageProvider(failure), input);
+  const result = await inspectElectronPage(failedPage(failure), input);
   expectKeptPartial(expectOwnerError(result, failure, reason), partial);
 });
 
@@ -269,7 +231,7 @@ it.each([
         ...unsafe,
       } as never,
     });
-    const result = await inspectElectronPage(pageProvider(failure), input);
+    const result = await inspectElectronPage(failedPage(failure), input);
     expectDroppedPartial(
       expectOwnerError(result, failure, reason),
       "Electron provider retained a non-JSON incomplete observation.",
@@ -286,11 +248,8 @@ it.each([
 ])(
   "refuses to attest a different selected page or capture window",
   async (report) => {
-    const provider = pageProvider(
-      new AnalysisCancelledError("inspect_electron_page"),
-    );
     const result = await inspectElectronPage(
-      { ...provider, inspectPage: async () => ok(report) },
+      pageProvider(async () => ok(report)),
       input,
     );
     expect(result).toMatchObject({
@@ -305,7 +264,7 @@ it.each([
       },
     });
     const partial = failure.partialObservation;
-    const cancelled = await inspectElectronPage(pageProvider(failure), input);
+    const cancelled = await inspectElectronPage(failedPage(failure), input);
     expect(cancelled).toMatchObject({ ok: false, error: failure });
     expect(failure.partialObservation).toEqual(partial);
     expect(failure.secondaryFailures).toMatchObject([
@@ -333,11 +292,9 @@ it.each(["completed", "partial"] as const)(
         cleanup: "transport-closed",
       },
     });
-    const provider = pageProvider(failure);
+    const provider = failedPage(failure);
     const result = inspectElectronPage(
-      phase === "partial"
-        ? provider
-        : { ...provider, inspectPage: async () => ok(report) },
+      phase === "partial" ? provider : pageProvider(async () => ok(report)),
       input,
     );
     await expect(result).resolves.toMatchObject({
@@ -359,12 +316,7 @@ it.each(["extension", "omission"])(
       kind === "extension"
         ? { ...inspection, provider_metadata: { source_id: "own-source" } }
         : withoutWorkers;
-    const provider: ElectronObservationPort = {
-      identity: () => identity,
-      listTargets: async () =>
-        err(new AnalysisCancelledError("list_electron_targets")),
-      inspectPage: async () => ok(source as typeof inspection),
-    };
+    const provider = pageProvider(async () => ok(source as typeof inspection));
     const result = await inspectElectronPage(provider, input);
     if (!result.ok) throw result.error;
     expect(result.value.raw_result).toEqual(source);
@@ -375,31 +327,9 @@ it.each(["extension", "omission"])(
   },
 );
 
-it("retains passive source metadata when promoting a completed failure inspection", async () => {
-  const source = {
-    ...inspection,
-    provider_metadata: { source_id: "partial-source" },
-  };
-  const failure = new AnalysisCancelledError("inspect_electron_page", {
-    partialObservation: {
-      kind: "electron-page-observation",
-      inspection: source,
-      cleanup: "transport-closed",
-    },
-  });
-  const result = await inspectElectronPage(pageProvider(failure), input);
-  if (result.ok) throw new Error("expected retained failure");
-  expect(parseEvidence(result.error.partialObservation).raw_result).toEqual(
-    source,
-  );
-});
-
 it("does not duplicate unchanged passive Electron source JSON", async () => {
   const result = await inspectElectronPage(
-    {
-      ...pageProvider(new AnalysisCancelledError("inspect_electron_page")),
-      inspectPage: async () => ok(inspection),
-    },
+    pageProvider(async () => ok(inspection)),
     input,
   );
   if (!result.ok) throw result.error;

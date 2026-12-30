@@ -513,6 +513,47 @@ it("requires the declared section to contain the fixed PE export name ordinal ta
 });
 
 describe("PE export directories", () => {
+  it.each([
+    [28, "AddressOfFunctions"],
+    [32, "AddressOfNames"],
+    [36, "AddressOfNameOrdinals"],
+  ] as const)(
+    "refuses a zero RVA at directory offset %i (%s) for a nonempty export table",
+    async (offset, field) => {
+      for (const bits of [32, 64] as const) {
+        const bytes = peExportImage({
+          bits,
+          functions: [{ rva: 0x2000 }],
+          names: [{ name: "Named", index: 0 }],
+        });
+        bytes.writeUInt32LE(0, 0x400 + offset);
+        const error = {
+          failure: {
+            kind: "malformed",
+            format: "pe",
+            offset: 0x400 + offset,
+            field,
+          },
+        };
+        expect(refusal(bytes)).toMatchObject(error);
+        await expect(inspectHandle(bytes)).rejects.toMatchObject(error);
+      }
+    },
+  );
+
+  it("allows zero table RVAs when the corresponding counts are zero", async () => {
+    for (const used of [false, true]) {
+      const bytes = peExportImage({ functions: used ? [{ rva: 0x2000 }] : [] });
+      bytes.fill(0, 0x400 + (used ? 32 : 28), 0x400 + 40);
+      const result = parse(bytes);
+      expect(result.coverage.status).toBe("complete");
+      expect(result.exports).toMatchObject(
+        used ? [{ name: null, ordinal: 1 }] : [],
+      );
+      expect(await inspectHandle(bytes)).toEqual(result);
+    }
+  });
+
   it.each([32, 64] as const)(
     "reports named, aliased, ordinal-only and forwarded PE%d exports",
     (bits) => {
@@ -1806,3 +1847,28 @@ it("distinguishes a PE export text limit from an unreadable name", async () => {
     parseNativeExports(bytes, artifact, { ...budgets, textBytes: 5 }).exports,
   ).toMatchObject([{ name: "Valid" }]);
 });
+
+it.each([24n, 24n << 50n])(
+  "keeps exact bounds for a dynamic symbol table declaring %s bytes",
+  async (size) => {
+    const bytes = elfExportImage({ symbols: [{ name: "exported" }] });
+    const section = Number(bytes.readBigUInt64LE(40)) + 64;
+    const offset = bytes.length - 16;
+    bytes.writeBigUInt64LE(BigInt(offset), section + 24);
+    bytes.writeBigUInt64LE(size, section + 32);
+    const failure = {
+      kind: "truncated",
+      format: "elf",
+      field: "ELF dynamic symbols",
+      offset,
+      detail: "ELF dynamic symbols range is outside the file",
+      ...(size === 24n
+        ? { extent: { availableBytes: 16, requiredBytes: 24 } }
+        : {}),
+    };
+    expect(refusal(bytes)).toEqual(expect.objectContaining({ failure }));
+    await expect(inspectHandle(bytes)).rejects.toEqual(
+      expect.objectContaining({ failure }),
+    );
+  },
+);

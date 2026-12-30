@@ -379,7 +379,10 @@ instructions into field declarations, leaving an empty or incomplete method
 body. The selected method's disassembly preserves those instructions and retains
 the same source byte limit and explicit truncation reporting.
 
-## Apply an R8/ProGuard mapping
+<a id="apply-an-r8-proguard-mapping"></a>
+<a id="apply-an-r8proguard-mapping"></a>
+
+## Apply an R8 or ProGuard mapping
 
 Release builds shrunk by R8 or ProGuard rename classes and members. Select the
 build's `mapping.txt` with `mapping_path` on `inspect_android_class` or
@@ -437,6 +440,10 @@ requested summary does not fit.
 
 The mapping path must be absolute. Mapping records accept optional spacing
 around `->` and spaces or tabs between a member type and its name.
+Method mappings also allow spacing before the opening parenthesis and
+around parameter types. For example, `void log (java.lang.String, int[])`
+matches the same descriptor as `void log(java.lang.String,int[])`.
+An empty argument between commas still makes the record malformed.
 Selectors still take the observed names, such as
 `a.b`, and observed rows are unchanged. The result adds one `mapping` block with
 the file's path, SHA-256 and size, the header values the file reports
@@ -463,8 +470,8 @@ renamed reserved word. Each symbol resolves as:
 - `unmapped`: no valid record matched the raw identity.
 - `unknown` with reason `projection-budget`: this claim did not fit the combined
   reply budget. The observed raw symbol remains present; `coverage.unknown`
-  counts these omissions. Inspect that specific class or method separately,
-  or consult the selected local mapping file for complete source records.
+  counts these omissions. Raise `mapping_limits.projection_bytes`, inspect that
+  specific class or method separately, or consult the selected local mapping file for complete source records.
 
 A line continues an inline frame stack when it repeats the previous line's
 minified range and obfuscated name and gives a single call-site line, such as
@@ -939,23 +946,36 @@ complete, case-sensitive search contract. A protocol frame above **8 MiB**, or c
 as complete. These are memory-safety boundaries, not undocumented result caps.
 
 A selected R8/ProGuard mapping is re-read and SHA-256 checked on every call, up
-to **64 MiB**. The serialized provider keeps one successful parsed index, keyed
-by byte length and digest with fixed parser options. Identical bytes reuse that
-index; changed bytes are reparsed, missing files still fail, and each response
+to `mapping_limits.file_bytes` (**64 MiB** by default, at most 256 MiB). The
+serialized provider keeps one successful parsed index, keyed by byte length,
+digest, `index_bytes` and `projection_bytes`. Identical bytes under the same
+parse limits reuse that index; changed bytes or parse limits are reparsed, missing files still fail, and each response
 preserves the currently selected path. The index is released on provider idle
 retirement or close. Omitting `mapping_path` never applies the cached mapping.
 During replacement, the old index can coexist with the new parse until it
 succeeds; these transient allocations count toward process memory.
 
-Before retaining records, the parser admits an estimated **128 MiB** index
-representation and **8 MiB** of expanded mapped claims per residual class,
-including shared header facts. The index allowance accounts for strings and
+Before retaining records, the parser admits an estimated index representation of
+`mapping_limits.index_bytes` (**128 MiB** by default, at most 1 GiB) and expanded
+mapped claims per residual class, including shared header facts, of
+`mapping_limits.projection_bytes` (**8 MiB** by default, at most 64 MiB). The index allowance accounts for strings and
 containers; it is not a measured V8 heap cap. Parameter and metadata expansion
-is admitted before splitting or JSON decoding. These fixed resource bounds
-have no runtime override; refusal reports `resource_constraint`, the source
-line and mapping SHA-256. Ambiguous lookups count all candidates while keeping
-only the first eight in stable file order. A separate **8 MiB** combined claim
-budget applies to the actual query set, including outer and inner classes,
+is admitted before splitting or JSON decoding. A refusal reports `resource_constraint`.
+For an adjustable budget, `details.limit` names the field to raise. When a
+mapping exceeds the selected file budget but fits within 256 MiB,
+`required_value` gives the measured size. A mapping larger than 256 MiB
+reports `fixed_ceiling` and omits `details.limit`. Parse refusals stop at the
+first excess and report the source line and mapping SHA-256 instead. To raise
+the file and index budgets for the next call, use
+
+```sh
+rea inspect-android-class /path/Example.apk a.b --mapping-path /path/mapping.txt \
+  --mapping-limits '{"file_bytes":134217728,"index_bytes":536870912}' --json
+```
+
+`mapping_limits` without `mapping_path` is rejected. Ambiguous lookups count all candidates while keeping
+only the first eight in stable file order. A separate combined claim budget of
+the same `projection_bytes` applies to the actual query set, including outer and inner classes,
 before cloning the report. Claims that do not fit become explicit `unknown`
 entries; other admitted claims and all observed identities remain available.
 

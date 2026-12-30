@@ -3,6 +3,7 @@ import {
   supportedFixtureTarget,
 } from "../../../tests/fixtures/analysisExecution.js";
 import { unknownTarget } from "../../domain/targetIdentity.js";
+import { setImmediate } from "node:timers/promises";
 import { access, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { expect, it, vi } from "vitest";
@@ -23,13 +24,25 @@ import { BinarySession } from "./BinarySession.js";
 import { SessionProviderRouter } from "./SessionProviderRouter.js";
 import {
   ControllableAnalysisClient,
-  createBinarySessionTargets,
   createCacheProvider,
-  createDeferred,
   createTestBinarySession,
 } from "../../../tests/fixtures/binarySession.js";
-import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
-import { awaitAcknowledgement } from "../../../tests/fixtures/lifecycleAcknowledgement.js";
+import {
+  createTestTempDirectory,
+  createTestTempFile,
+} from "../../../tests/fixtures/temporaryDirectory.js";
+import { phaseGate } from "../../../tests/support/lifecycleHarness.js";
+
+const sessionTarget = () =>
+  createTestTempFile("rea-investigation-", "first.hop", "one");
+
+const readAddress = async (session: BinarySession) => {
+  const read = await session.execute("address_name", {
+    address: "0x1000",
+    document: "fixture",
+  });
+  if (!read.ok) throw read.error;
+};
 
 const observation = (label: string) =>
   createEvidence(
@@ -70,17 +83,15 @@ const seed = (session: ReturnType<typeof createTestBinarySession>) => {
 };
 
 it("publishes engine retirement with its pending cleanup owner already visible", async () => {
-  const [target] = await createBinarySessionTargets();
-  const entered = createDeferred<void>();
-  const release = createDeferred<void>();
+  const target = await sessionTarget();
+  const gate = phaseGate();
   const provider = createCacheProvider([]);
   const session = createTestBinarySession({
     ...provider,
     createClient: (...arguments_) => ({
       ...provider.createClient(...arguments_),
       close: async () => {
-        entered.resolve();
-        await release.promise;
+        await gate.hold();
         return ok(null);
       },
     }),
@@ -90,26 +101,19 @@ it("publishes engine retirement with its pending cleanup owner already visible",
   let unsubscribe: () => void = () => undefined;
   try {
     expect((await session.open(target)).ok).toBe(true);
-    expect(
-      (
-        await session.execute("address_name", {
-          address: "0x1000",
-          document: "fixture",
-        })
-      ).ok,
-    ).toBe(true);
+    await readAddress(session);
     unsubscribe = session.onAnalysisSnapshotChanged(() => {
       notifications.push(session.status());
     });
     const closing = session.close();
     pending.push(closing);
-    await awaitAcknowledgement(entered.promise, closing, "engine close entry");
+    await gate.reached(closing, "engine close entry");
     expect(notifications.length).toBeGreaterThan(0);
     for (const status of await Promise.all(notifications)) {
       expect(status).toMatchObject({ open: false, cleanup_pending: true });
       expect(status).not.toHaveProperty("cleanup_retry");
     }
-    release.resolve();
+    gate.release();
     expect((await closing).ok).toBe(true);
     expect(await session.status()).toMatchObject({
       open: false,
@@ -117,14 +121,14 @@ it("publishes engine retirement with its pending cleanup owner already visible",
     });
   } finally {
     unsubscribe();
-    release.resolve();
+    gate.release();
     await Promise.allSettled(pending);
     await session.close();
   }
 });
 
 it("preserves metadata invalidation across reset until the mutated engine is retired", async () => {
-  const [target] = await createBinarySessionTargets();
+  const target = await sessionTarget();
   const calls: string[] = [];
   const base = createCacheProvider(calls);
   const createClient = vi.fn(base.createClient);
@@ -182,7 +186,7 @@ it("preserves metadata invalidation across reset until the mutated engine is ret
 });
 
 it("keeps a staged snapshot when an external mutation ran without a bound target", async () => {
-  const [target] = await createBinarySessionTargets();
+  const target = await sessionTarget();
   const calls: string[] = [];
   const session = createTestBinarySession(createCacheProvider(calls));
   const parameters = { address: "0x1000", document: "fixture" };
@@ -212,7 +216,7 @@ it("keeps a staged snapshot when an external mutation ran without a bound target
 });
 
 it("preserves records through failed disposal and clears them only after its owned cleanup succeeds", async () => {
-  const [target] = await createBinarySessionTargets();
+  const target = await sessionTarget();
   const client = new ControllableAnalysisClient();
   const realClose = client.close.bind(client);
   const failure = new ProviderCleanupError(
@@ -230,14 +234,7 @@ it("preserves records through failed disposal and clears them only after its own
   const session = createTestBinarySession(createClient);
   try {
     expect((await session.open(target)).ok).toBe(true);
-    expect(
-      (
-        await session.execute("address_name", {
-          address: "0x1000",
-          document: "fixture",
-        })
-      ).ok,
-    ).toBe(true);
+    await readAddress(session);
     const before = seed(session);
     for (let attempt = 0; attempt < 2; attempt += 1) {
       expect(await session.dispose()).toMatchObject({
@@ -267,7 +264,7 @@ it("preserves records through failed disposal and clears them only after its own
 it.each(["retired", "healthy"] as const)(
   "refuses reset while separate candidate cleanup is pending with a %s engine",
   async (engineState) => {
-    const [target] = await createBinarySessionTargets();
+    const target = await sessionTarget();
     const root = await createTestTempDirectory("rea-reset-candidate-cleanup-");
     const ownedRoot = join(root, "candidate-owned-inspection");
     const checkpoint = join(root, "checkpoint.json");
@@ -406,31 +403,21 @@ it.each(["retired", "healthy"] as const)(
 );
 
 it("drains prior metadata writes and refuses later admissions and direct writes after disposal", async () => {
-  const [target] = await createBinarySessionTargets();
-  const calls: string[] = [];
-  const session = createTestBinarySession(createCacheProvider(calls));
-  const entered = createDeferred<void>();
-  const release = createDeferred<void>();
+  const target = await sessionTarget();
+  const session = createTestBinarySession(createCacheProvider([]));
+  const gate = phaseGate();
   let committedBeforeClear = false;
   const pending: Promise<unknown>[] = [];
   try {
     expect((await session.open(target)).ok).toBe(true);
-    expect(
-      (
-        await session.execute("address_name", {
-          address: "0x1000",
-          document: "fixture",
-        })
-      ).ok,
-    ).toBe(true);
+    await readAddress(session);
     const snapshot = session.exportAnalysisSnapshot();
     if (!snapshot.ok) throw snapshot.error;
     const before = session.withAdmittedAnalysis(
       "before_dispose",
       undefined,
       async () => {
-        entered.resolve();
-        await release.promise;
+        await gate.hold();
         const record = observation("admitted_before_disposal");
         const written = session.recordEvidence(record);
         committedBeforeClear =
@@ -439,7 +426,7 @@ it("drains prior metadata writes and refuses later admissions and direct writes 
       },
     );
     pending.push(before);
-    await awaitAcknowledgement(entered.promise, before, "metadata write entry");
+    await gate.reached(before, "metadata write entry");
     const disposing = session.dispose();
     pending.push(disposing);
     const late = vi.fn(async () =>
@@ -453,7 +440,9 @@ it("drains prior metadata writes and refuses later admissions and direct writes 
       late,
     );
     pending.push(after);
-    release.resolve();
+    await setImmediate();
+    expect(session.activeTarget()?.path).toBe(target);
+    gate.release();
     expect((await before).ok).toBe(true);
     expect(committedBeforeClear).toBe(true);
     expect(await disposing).toEqual(ok(null));
@@ -488,7 +477,7 @@ it("drains prior metadata writes and refuses later admissions and direct writes 
     expect((await session.openBundleResources(target)).ok).toBe(false);
     expect(session.exportEvidenceBundle()).toEqual(createEvidenceBundle([]));
   } finally {
-    release.resolve();
+    gate.release();
     await Promise.allSettled(pending);
     await session.dispose();
   }
@@ -502,34 +491,24 @@ it.each(["preaborted", "queued"] as const)(
       () => new ControllableAnalysisClient(),
     );
     const before = seed(session);
-    const entered = createDeferred<void>();
-    const release = createDeferred<void>();
+    const gate = phaseGate();
     const reason = { caller: "explicit reset cancellation", phase };
     const controller = new AbortController();
     const path = join(root, "must-not-publish.json");
     let blocker: Promise<unknown> | undefined;
     try {
       if (phase === "queued") {
-        blocker = session.withAdmittedAnalysis(
-          "before_reset",
-          undefined,
-          async () => {
-            entered.resolve();
-            await release.promise;
-          },
+        blocker = session.withAdmittedAnalysis("before_reset", undefined, () =>
+          gate.hold(),
         );
-        await awaitAcknowledgement(
-          entered.promise,
-          blocker,
-          "reset blocker entry",
-        );
+        await gate.reached(blocker, "reset blocker entry");
       } else controller.abort(reason);
       const resetting = session.resetInvestigation({
         savePath: path,
         signal: controller.signal,
       });
       if (phase === "queued") controller.abort(reason);
-      release.resolve();
+      gate.release();
       await blocker;
       const result = await resetting;
       if (result.ok) throw new Error("Cancelled reset reported success");
@@ -538,7 +517,7 @@ it.each(["preaborted", "queued"] as const)(
       expect(session.exportEvidenceBundle()).toEqual(before);
       await expect(access(path)).rejects.toMatchObject({ code: "ENOENT" });
     } finally {
-      release.resolve();
+      gate.release();
       await blocker;
       await session.dispose();
     }
@@ -610,11 +589,10 @@ it.each(
 )(
   "seals new $entrypoint admission at shutdown with caller aborted=$aborted",
   async ({ entrypoint, aborted }) => {
-    const [target] = await createBinarySessionTargets();
+    const target = await sessionTarget();
     const calls: string[] = [];
     const session = createTestBinarySession(createCacheProvider(calls));
-    const entered = createDeferred<void>();
-    const release = createDeferred<void>();
+    const gate = phaseGate();
     const parameters = { address: "0x1000", document: "fixture" };
     const mutation = vi.fn(async () => ok(null));
     let earlier: Promise<unknown> | undefined;
@@ -625,16 +603,11 @@ it.each(
         "earlier",
         undefined,
         async (analysis) => {
-          entered.resolve();
-          await release.promise;
+          await gate.hold();
           return analysis.execute("address_name", parameters);
         },
       );
-      await awaitAcknowledgement(
-        entered.promise,
-        earlier,
-        "earlier analysis admission",
-      );
+      await gate.reached(earlier, "earlier analysis admission");
       const controller = new AbortController();
       const reason = { caller: "opaque shutdown cancellation", entrypoint };
       if (aborted) controller.abort(reason);
@@ -662,7 +635,7 @@ it.each(
         "open binary": () => session.open(target, options),
         "open resources": () => session.openBundleResources(target, options),
       }[entrypoint]();
-      release.resolve();
+      gate.release();
       const result = await late;
       if (result.ok) throw new Error("Expected shutdown admission refusal");
       expect(result.error._tag).toBe("AnalysisCancelledError");
@@ -673,7 +646,7 @@ it.each(
       expect(await earlier).toMatchObject({ ok: true, value: { ok: true } });
       expect(calls.filter((name) => name === "address_name")).toHaveLength(1);
     } finally {
-      release.resolve();
+      gate.release();
       await earlier;
       await session.dispose();
     }
@@ -681,7 +654,7 @@ it.each(
 );
 
 it("stops prompt completion dispatch as soon as shutdown seals admission", async () => {
-  const [target] = await createBinarySessionTargets();
+  const target = await sessionTarget();
   const calls: string[] = [];
   const base = createCacheProvider(calls);
   const session = createTestBinarySession({

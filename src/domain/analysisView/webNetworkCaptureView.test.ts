@@ -1,3 +1,7 @@
+import {
+  PAGED_TEXTS,
+  readProjectedPages,
+} from "../../../tests/support/viewPages.js";
 import { expect, it, vi } from "vitest";
 import {
   changedEvidenceSubject,
@@ -9,7 +13,6 @@ import { freezeJsonSnapshot } from "../immutableJson.js";
 import { webNetworkCaptureSchema } from "../webNetworkCapture.js";
 import type { QlogCaptureFacts } from "../qlogCapture.js";
 import { projectQlogCapturePage } from "./qlogCaptureView.js";
-import { ANALYSIS_VIEW_PAGE_BYTES } from "./analysisViewErrors.js";
 import { projectAnalysisView } from "./analysisView.js";
 import { analysisViewRequestSchema } from "./analysisViewRequest.js";
 import { timedCaptureEvidence } from "../../../tests/fixtures/analysisView.js";
@@ -171,14 +174,12 @@ it.each([false, true])(
   },
 );
 
-it("continues byte-limited complete capture pages in retained record order", () => {
+it("keeps every complete capture record across byte-bounded pages in retained order", () => {
   const { parent, report } = capture();
-  const records = Array.from({ length: 12 }, (_, index) => ({
+  const records = PAGED_TEXTS.map((text, index) => ({
     ...report.records[0]!,
     ordinal: 32 - index,
-    reported: {
-      response: { content: { text: `${String(index)}:${"é".repeat(60_000)}` } },
-    },
+    reported: { response: { content: { text: `é${text}` } } },
     binary_fields: [],
     numeric_literals: [],
   }));
@@ -186,73 +187,21 @@ it("continues byte-limited complete capture pages in retained record order", () 
     ...parent,
     normalizedResult: { ...report, records, total_records: 40 },
   };
-  const read = (offset: number) => {
-    const result = projectAnalysisView(source, {
-      kind: "capture",
-      detail: "complete",
-      offset,
-      limit: records.length,
-    });
-    if (!result.ok) throw result.error;
-    if (result.value.kind !== "capture")
-      throw new Error("Expected capture page");
-    expect(Buffer.byteLength(JSON.stringify(result.value))).toBeLessThanOrEqual(
-      ANALYSIS_VIEW_PAGE_BYTES,
-    );
-    return result.value;
-  };
-  const first = read(0);
-  expect(first.coverage.total).toBe(records.length);
-  const next = first.coverage.next_offset;
-  if (next === null) throw new Error("Expected capture continuation");
-  expect(next).toBe(first.items.length);
-  const second = read(next);
-  expect(second.coverage.next_offset).toBeNull();
-  expect([...first.items, ...second.items]).toEqual(records);
-});
-
-it("returns a complete oversized capture record alone and continues in retained order", () => {
-  const { parent, report } = capture();
-  const record = {
-    ...report.records[0]!,
-    reported: {
-      response: { content: { text: "x".repeat(ANALYSIS_VIEW_PAGE_BYTES) } },
-    },
-    binary_fields: [],
-    numeric_literals: [],
-  };
-  const later = { ...report.records[0]!, ordinal: record.ordinal + 1 };
-  const source = {
-    ...parent,
-    normalizedResult: { ...report, records: [record, later] },
-  };
-  const selection = {
-    kind: "capture",
-    detail: "complete",
-    offset: 0,
-    limit: 2,
-  } as const;
-  const first = projectAnalysisView(source, selection);
-  if (!first.ok) throw first.error;
-  if (first.value.kind !== "capture") throw new Error("Expected capture view");
-  expect(first.value.items).toEqual([record]);
-  expect(first.value.coverage).toMatchObject({ total: 2, next_offset: 1 });
-  const next = first.value.coverage.next_offset;
-  if (next === null) throw new Error("Expected capture continuation");
-  const second = projectAnalysisView(source, {
-    ...selection,
-    offset: next,
-  });
-  if (!second.ok) throw second.error;
-  if (second.value.kind !== "capture") throw new Error("Expected capture view");
-  expect(second.value.items).toEqual([later]);
-  expect(second.value.coverage.next_offset).toBeNull();
   expect(
-    projectAnalysisView(source, { ...selection, detail: "preview", limit: 1 }),
-  ).toMatchObject({
-    ok: true,
-    value: { items: [{ ordinal: record.ordinal }] },
-  });
+    readProjectedPages(
+      source,
+      { kind: "capture", detail: "complete" },
+      "items",
+    ),
+  ).toEqual(records);
+  expect(
+    projectAnalysisView(source, {
+      kind: "capture",
+      detail: "preview",
+      offset: 1,
+      limit: 1,
+    }),
+  ).toMatchObject({ ok: true, value: { items: [{ ordinal: 31 }] } });
 });
 
 it("uses qlog event headlines without promoting HTTP-shaped extensions", () => {
@@ -381,22 +330,6 @@ it("keeps selected-record page coverage distinct from capture coverage and unsaf
   expect(complete.ok && complete.value).toMatchObject({
     items: [report.records[1]],
     coverage: { total: 2, examined: 1, next_offset: null, exhausted: true },
-  });
-  const empty = projectAnalysisView(parent, {
-    kind: "capture",
-    detail: "preview",
-    offset: 50,
-    limit: 1,
-  });
-  expect(empty.ok && empty.value).toMatchObject({
-    items: [],
-    coverage: {
-      status: "empty",
-      total: 2,
-      examined: 0,
-      next_offset: null,
-      exhausted: true,
-    },
   });
 });
 

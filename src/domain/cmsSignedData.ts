@@ -135,7 +135,7 @@ const expectOctetString = (
   return tlv;
 };
 
-const oidText = (content: Uint8Array): string => {
+const oidText = (content: Uint8Array, what = "object identifier"): string => {
   const decoded = decodeAsn1Oid(content, { bytes: 64, arcBytes: 64 });
   if (decoded.ok) return decoded.value;
   if (decoded.error.kind === "byte-limit" || decoded.error.kind === "arc-limit")
@@ -145,18 +145,16 @@ const oidText = (content: Uint8Array): string => {
         decoded.error.kind === "byte-limit" ? "oid-bytes" : "oid-arc-bytes",
       limit: decoded.error.limit,
     });
-  if (decoded.error.kind === "truncated")
-    throw malformed("object identifier is truncated");
-  throw malformed(`object identifier of ${String(content.length)} bytes`);
+  throw malformed(`${what} is ${decoded.error.kind}`);
 };
 
+const requiredOid = (tlv: Asn1BerNode | undefined, what: string) =>
+  oidText(expectTag(tlv, TAG.oid, what).content, what);
+
 const algorithmOid = (tlv: Asn1BerNode | undefined, what: string) =>
-  oidText(
-    expectTag(
-      expectTag(tlv, TAG.sequence, what).children[0],
-      TAG.oid,
-      `${what} algorithm`,
-    ).content,
+  requiredOid(
+    expectTag(tlv, TAG.sequence, what).children[0],
+    `${what} algorithm`,
   );
 
 const equalBytes = (a: Uint8Array, b: Uint8Array): boolean =>
@@ -389,8 +387,15 @@ const signerInfo = (
   };
 };
 
-const encapsulatedContent = (info: Asn1BerNode): CmsEncapsulatedContent => {
-  const [, explicit] = info.children;
+const encapsulatedContent = (
+  info: Asn1BerNode | undefined,
+): CmsEncapsulatedContent => {
+  const [type, explicit] = expectTag(
+    info,
+    TAG.sequence,
+    "encapContentInfo",
+  ).children;
+  requiredOid(type, "eContentType");
   if (explicit === undefined) return { status: "detached" };
   const what = "eContent";
   try {
@@ -419,7 +424,7 @@ const decode = (bytes: Uint8Array): CmsSignedData => {
     "ContentInfo",
   );
   const [contentType, explicit] = contentInfo.children;
-  const type = oidText(expectTag(contentType, TAG.oid, "contentType").content);
+  const type = requiredOid(contentType, "contentType");
   if (type !== OID_SIGNED_DATA)
     throw malformed(`contentType ${type} is not SignedData`);
   const signedData = expectTag(
@@ -434,11 +439,7 @@ const decode = (bytes: Uint8Array): CmsSignedData => {
       `SignedData version ${String(version)} is outside the supported set`,
     );
   expectTag(fields[1], TAG.set, "digestAlgorithms");
-  const encapContentInfo = expectTag(
-    fields[2],
-    TAG.sequence,
-    "encapContentInfo",
-  );
+  const content = encapsulatedContent(fields[2]);
   let at = 3;
   const certificates: Asn1BerNode[] = [];
   if (fields[at]?.tag === TAG.context0) {
@@ -469,7 +470,7 @@ const decode = (bytes: Uint8Array): CmsSignedData => {
     certificateIdentity(reader, certificate),
   );
   return {
-    content: encapsulatedContent(encapContentInfo),
+    content,
     certificates: certificates.map((certificate) =>
       reader.rawEncodedSpan(certificate),
     ),

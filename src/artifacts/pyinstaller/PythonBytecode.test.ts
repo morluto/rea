@@ -1,6 +1,8 @@
 import { open } from "node:fs/promises";
 import { expect, it } from "vitest";
 
+import { closedAfterTest } from "../../../tests/support/closedAfterTest.js";
+
 import { createTestTempFile } from "../../../tests/fixtures/temporaryDirectory.js";
 import { pyzArchive } from "./CArchive.fixture.js";
 import { pythonVersionForMagic } from "./PythonBytecode.js";
@@ -39,19 +41,15 @@ it("lists modules from a Python 3.15 PYZ", async () => {
     modules: [{ name: "json.decoder", typeCode: 0, body: Buffer.from("x") }],
   });
   const path = await createTestTempFile("rea-pyz-315-", "image.pyz", image);
-  const handle = await open(path, "r");
-  try {
-    const parsed = await readPyzArchive(handle, 0, image.length);
-    expect(parsed).toMatchObject({
-      ok: true,
-      value: { kind: "entries", pythonVersion: "3.15" },
-    });
-    if (!parsed.ok || parsed.value.kind !== "entries")
-      throw new Error("Expected PYZ entries");
-    expect(parsed.value.entries).toMatchObject([
-      { name: "json.decoder", typeCode: 0, role: "module" },
-    ]);
-  } finally {
-    await handle.close();
-  }
+  const handle = closedAfterTest(await open(path, "r"));
+  const parsed = await readPyzArchive(handle, 0, image.length);
+  expect(parsed).toMatchObject({
+    ok: true,
+    value: { kind: "entries", pythonVersion: "3.15" },
+  });
+  if (!parsed.ok || parsed.value.kind !== "entries")
+    throw new Error("Expected PYZ entries");
+  expect(parsed.value.entries).toMatchObject([
+    { name: "json.decoder", typeCode: 0, role: "module" },
+  ]);
 });

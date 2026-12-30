@@ -6,6 +6,7 @@ import { jsonRecordSchema } from "../jsonRecord.js";
 import { ok } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import { EnvironmentStateAccumulator } from "./EnvironmentStateAccumulator.js";
+import { webNetworkProjectionBytesSchema } from "./webNetworkProjectionBudget.js";
 import { DELETED_FLAGS } from "./environmentStateRules.js";
 import {
   checkedSchema,
@@ -26,6 +27,7 @@ export const environmentStateViewRequestSchema = z.strictObject({
   template_rules: templateRulesSchema.describe(
     "Opt-in template rules as for environment-manifest, each listed at most once. Use the rules of the manifest the state accompanies so tool names match.",
   ),
+  max_projection_bytes: webNetworkProjectionBytesSchema,
 });
 
 const queryParameterSchema = z.discriminatedUnion("role", [
@@ -518,8 +520,12 @@ export const environmentStateFields = {
 
 export const createEnvironmentStateAccumulator = (view: {
   readonly template_rules: z.output<typeof templateRulesSchema>;
+  readonly max_projection_bytes?: number;
 }): EnvironmentStateAccumulator =>
-  new EnvironmentStateAccumulator(undefined, view.template_rules);
+  new EnvironmentStateAccumulator(
+    view.max_projection_bytes,
+    view.template_rules,
+  );
 
 export const projectEnvironmentStateView = (
   parent: AnalysisViewParent,

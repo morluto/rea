@@ -36,12 +36,10 @@ export const FIRMWARE_ARCH_CANDIDATE_BUDGETS = {
 export const firmwareArchBudgetLimit = (
   parameter: keyof typeof FIRMWARE_ARCH_CANDIDATE_BUDGETS,
   effectiveValue: number,
-  requiredValue?: number,
 ): AnalysisParameterLimit => ({
   control_kind: "parameter",
   parameter,
   effective_value: effectiveValue,
-  ...(requiredValue === undefined ? {} : { required_value: requiredValue }),
   unit: "bytes",
   ...FIRMWARE_ARCH_CANDIDATE_BUDGETS[parameter],
   applies_at: "next_call",

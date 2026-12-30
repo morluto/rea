@@ -6,8 +6,10 @@ import { expect } from "vitest";
 import { closedAfterTest } from "../../support/closedAfterTest.js";
 
 import { toolContract } from "../../../src/contracts/toolContracts.js";
+import { parseEvidence } from "../../../src/domain/evidence.js";
 import { peImportsSchema } from "../../../src/domain/native/peImports.js";
 import { peResourcesSchema } from "../../../src/domain/native/peResources.js";
+import { isRecord } from "../../../src/kernel/isRecord.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import {
@@ -23,11 +25,110 @@ import { clientProjections } from "../../fixtures/mcpClientProjection.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { testDeliveryEnvironment } from "../../support/completeEvidenceByDefault.js";
 import { mcpTest } from "../../support/mcp/mcpFixture.js";
+import {
+  cancelledViewScan,
+  watchRows,
+} from "../../support/mcp/cancelledViewScan.js";
 
 const DEFAULT_BUDGET_BYTES = 32_768;
 
 const importsContract = toolContract("inspect_pe_imports");
 const resourcesContract = toolContract("inspect_pe_resources");
+
+const peCancellationCases = [
+  {
+    title: "import",
+    operation: "inspect_pe_imports",
+    image: kernel32LikeImportImage,
+    rows: (value: unknown) => peImportsSchema.parse(value).imports,
+    rowIdentity: (row: unknown) =>
+      isRecord(row) && typeof row.name === "string" ? row.name : undefined,
+    count: KERNEL32_LIKE_DLLS.length,
+    summary: {
+      coverage: { examined_dlls: 220 },
+      dlls: {
+        items: expect.arrayContaining([
+          {
+            name: KERNEL32_LIKE_DLLS[0],
+            delay_load: false,
+            function_count: KERNEL32_LIKE_FUNCTIONS_PER_DLL,
+          },
+        ]),
+      },
+    },
+  },
+  {
+    title: "resource",
+    operation: "inspect_pe_resources",
+    image: explorerLikeResourceImage,
+    rows: (value: unknown) => peResourcesSchema.parse(value).resources,
+    rowIdentity: (row: unknown) =>
+      isRecord(row) && typeof row.index === "number" && isRecord(row.payload)
+        ? row.index
+        : undefined,
+    count: 202,
+    summary: {
+      resource_count: 202,
+      types: {
+        items: [
+          { type: { kind: "id", id: 3 }, resource_count: 40 },
+          { type: { kind: "id", id: 6 }, resource_count: 160 },
+          { type: { kind: "id", id: 16 }, resource_count: 1 },
+          { type: { kind: "id", id: 24 }, resource_count: 1 },
+        ],
+        omitted: 0,
+      },
+      languages: {
+        items: [
+          { language: { kind: "id", id: 1033 }, resource_count: 122 },
+          { language: { kind: "id", id: 1041 }, resource_count: 80 },
+        ],
+        omitted: 0,
+      },
+    },
+  },
+] as const;
+
+mcpTest.for(peCancellationCases)(
+  "stops scanning retained PE $title rows on MCP cancellation",
+  async (fixture, { mcp }) => {
+    const session = closedAfterTest(
+      createTestBinarySession(() => {
+        throw new Error("PE inspection must not start a deep provider");
+      }),
+    );
+    const client = await mcp.connect(
+      createServer({ kind: "session", session }),
+    );
+    const path = join(
+      await createTestTempDirectory("rea-pe-summary-cancel-"),
+      "fixture.exe",
+    );
+    await writeFile(path, fixture.image());
+    const inspected = await client.callTool({
+      name: fixture.operation,
+      arguments: { path, detail: "complete" },
+    });
+    expect(inspected.isError, JSON.stringify(inspected.content)).not.toBe(true);
+    const parent = parseEvidence(inspected.structuredContent);
+    const reportRows = fixture.rows(parent.normalized_result);
+    expect(reportRows).toHaveLength(fixture.count);
+    const retry = await cancelledViewScan({
+      client,
+      session,
+      parent,
+      total: fixture.count,
+      watch: (visit) =>
+        (["map", "iterator"] as const).map((method) =>
+          watchRows(reportRows, method, fixture.rowIdentity, visit),
+        ),
+    });
+    expect(retry.normalized_result).toMatchObject({
+      parent_evidence_id: parent.evidence_id,
+      summary: fixture.summary,
+    });
+  },
+);
 
 interface BudgetedReply {
   readonly summary: {
@@ -109,6 +210,20 @@ mcpTest(
         },
         issue_count: 0,
       },
+    });
+    const explicitImports = await client.callTool({
+      name: "inspect_pe_imports",
+      arguments: { path: imports, detail: "summary" },
+    });
+    expect(
+      explicitImports.isError,
+      JSON.stringify(explicitImports.content),
+    ).not.toBe(true);
+    expect(
+      parseEvidence(explicitImports.structuredContent).normalized_result,
+    ).toMatchObject({
+      parent_evidence_id: importsView.parent_evidence_id,
+      summary: importsView.summary,
     });
     const dlls = importsView.summary.dlls as {
       readonly items: readonly {
