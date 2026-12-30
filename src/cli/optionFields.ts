@@ -49,7 +49,8 @@ export const optionEnumValues = (
     return optionEnumValues(option.element as unknown as z.ZodType);
   if (option instanceof z.ZodEnum)
     return option.options.map((value) => String(value));
-  if (option instanceof z.ZodLiteral) return [String(option.value)];
+  if (option instanceof z.ZodLiteral)
+    return [...option.values].map((value) => String(value));
   if (option instanceof z.ZodUnion) {
     const values: string[] = [];
     for (const branch of option.options) {
