@@ -101,17 +101,32 @@ describe("canonical test-project ownership", () => {
     );
   });
 
-  it("matches only the listed directories in grouped source globs", () => {
+  it("matches root and nested tests without admitting hidden paths", () => {
     expect(projectForTest("src//domain/sub/example.test.ts")).toBe(
       projectForTest("src/domain/sub/example.test.ts"),
     );
+    expect(projectForTest("src/root.test.ts").name).toBe("adapters");
     expect(projectForTest("src/cli/example.test.ts").name).toBe("adapters");
     for (const path of [
       "src/clients/example.test.ts",
+      "src/.hidden.test.ts",
       "src/domain/.hidden/example.test.ts",
+      "src/domain/some/.hidden.test.ts",
+      "tests/acceptance/.hidden/example.test.ts",
     ])
       expect(() => projectForTest(path)).toThrow(
         `No test project owns ${path}`,
+      );
+  });
+
+  it("rejects dot segments before checking project ownership", () => {
+    for (const path of [
+      "./src/domain/sample.test.ts",
+      "src/./domain/sample.test.ts",
+      "src/domain/../cli/sample.test.ts",
+    ])
+      expect(() => projectForTest(path)).toThrow(
+        `Expected a normalized repository test path: ${path}`,
       );
   });
 
