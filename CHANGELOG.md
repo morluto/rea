@@ -116,6 +116,8 @@
 - Keep cold tools hidden when an MCP client cancels `discover_tools` before loading starts. [#1065](https://github.com/morluto/rea/issues/1065).
 - Keep cold tools hidden when an MCP client cancels `discover_tools` while its reply is being encoded. [#1065](https://github.com/morluto/rea/issues/1065).
 
+- Read the signing state of known Mach-O slices such as `arm64e.x1`, `arm64v8`, `x86_64h` and 32-bit Arm variants. Report unknown and shadowed slices as incomplete. [#24108](https://github.com/morluto/rea/pull/24108). Thanks @Lew1sWong.
+
 - Report incomplete reads of ELF debug sections as read failures so a short read cannot supply a partial alternate build ID or make a valid debug link look malformed.
 
 - Defer analysis startup while an MCP client discovers tools over stdio with both a family selection and on-demand loading. [#13275](https://github.com/morluto/rea/issues/13275).
@@ -176,8 +178,6 @@
 - Keep ISO 9660 images recognizable when their system area starts with `NSO0` and contains no complete Switch executable layout. [#16515](https://github.com/morluto/rea/issues/16515).
 
 - Reject DER property lists with indefinite lengths or extra length octets, including inside a dictionary entry. [#24846](https://github.com/morluto/rea/pull/24846). Thanks @XiaoBinGan.
-
-- Read the signing state of known Mach-O slices such as `arm64e.x1`, `arm64v8`, `x86_64h` and 32-bit Arm variants. Report unknown and shadowed slices as incomplete. [#24108](https://github.com/morluto/rea/pull/24108). Thanks @Lew1sWong.
 
 - Keep the parsed Apple IPS report and flag incomplete Mach-O reads as integrity failures instead of reporting an unreadable image.
 
