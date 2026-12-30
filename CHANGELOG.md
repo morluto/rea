@@ -1656,6 +1656,8 @@
 
 - Report IL2CPP metadata that ends inside its four-byte magic as truncated. Thanks @Plastic-time.
 
+- Mark Game Boy Advance ROM coverage as unknown when the cartridge entry points to an incomplete or missing instruction. [#26282](https://github.com/morluto/rea/issues/26282), [#26283](https://github.com/morluto/rea/pull/26283). Thanks @Zarl-prog.
+
 - Report a Game Boy Advance ROM with a recognized logo and an incomplete header as truncated. [#21441](https://github.com/morluto/rea/pull/21441). Thanks @XiaoBinGan.
 
 - Distinguish SQLite allocation failures from JavaScript heap exhaustion. A native allocation failure no longer reports the worker’s JavaScript heap size as the cause.
