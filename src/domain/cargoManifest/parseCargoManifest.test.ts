@@ -13,6 +13,7 @@ import {
 import {
   CARGO_MANIFEST_BUDGETS,
   CARGO_MANIFEST_FACT_BYTES,
+  cargoManifestSchema,
 } from "./cargoManifest.js";
 
 const artifact: CargoManifest["artifact"] = {
@@ -123,6 +124,48 @@ tool = { git = "https://example.test/tool", tag = "v1" }
 });
 
 describe("parseCargoManifest virtual workspaces", () => {
+  it("retains misplaced package declarations in a virtual workspace with partial coverage", () => {
+    const report = cargoManifestSchema.parse(
+      read(`[workspace.dependencies]
+serde = "1"
+[dependencies]
+log = "0.4"
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+[target.'cfg(windows)'.build-dependencies]
+cc = "1"
+[features]
+default = []
+[lints.rust]
+unsafe_code = "forbid"
+[[bin]]
+name = "demo"
+`),
+    );
+    expect([...keyedByPointer(report).keys()].toSorted()).toEqual([
+      "/dependencies/log",
+      "/target/cfg(unix)/dependencies/libc",
+      "/target/cfg(windows)/build-dependencies/cc",
+      "/workspace/dependencies/serde",
+    ]);
+    expect(report.summary).toMatchObject({
+      packages: 0,
+      dependencies: 4,
+      target_dependencies: 2,
+      workspace_dependencies: 1,
+      diagnostics: 5,
+    });
+    expect(report.features).toMatchObject([{ name: "default", enables: [] }]);
+    expect(report.diagnostics).toMatchObject([
+      { code: "invalid-manifest-form", source_pointer: "/dependencies" },
+      { code: "invalid-manifest-form", source_pointer: "/target" },
+      { code: "invalid-manifest-form", source_pointer: "/features" },
+      { code: "invalid-manifest-form", source_pointer: "/lints" },
+      { code: "invalid-manifest-form", source_pointer: "/bin" },
+    ]);
+    expect(report.source_coverage.status).toBe("partial");
+  });
+
   it.each([
     "dev-dependencies",
     "dev_dependencies",
