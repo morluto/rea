@@ -1480,6 +1480,10 @@ and `next_offset` refer to the selected table, either `normalized_result.starts`
 or `normalized_result.data_in_code_entries`. Check `kind` to see which tables
 the command requested. With a positive limit, pass the selected table's
 `next_offset` to `--offset` until it is `null`. A zero limit returns counts only.
+For `trace-native-values`, use `pagination.next_offset` for `normalized_result.nodes`
+and the `edges` sourced by those nodes. Export `procedures` and `unknowns` once.
+They span all node pages and have no continuation offset. A truncated traversal
+still reports `pagination.truncated` on those tables.
 For `inspect-asset-catalog`, only `normalized_result.records` is paged.
 The `catalogs` and `resource_key_matches` tables span all record pages and
 have empty `pagination` metadata. Export each of those tables once.
