@@ -12,7 +12,7 @@ import {
 import { join } from "node:path";
 import { setImmediate as nextTurn } from "node:timers/promises";
 
-import { expect, it, onTestFinished } from "vitest";
+import { expect, it, vi } from "vitest";
 
 import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { phaseGate } from "../../support/lifecycleHarness.js";
@@ -158,12 +158,12 @@ it("does not create a staged bundle on pre-aborted cancellation and leaves the s
 it("cancels dSYM staging while retained file cleanup waits", async () => {
   const fixture = await stagingFixture();
   const resources = new ArtifactResourceScope();
-  onTestFinished(() => resources.close());
   const cleanup = phaseGate();
+  const release = vi.fn(() => cleanup.hold());
   const owner: ArtifactResourceOwner = {
     kind: "lease",
     resource: fixture.companion.memberPath,
-    lease: { release: () => cleanup.hold() },
+    lease: { release },
   };
   resources.retain(owner);
   const controller = new AbortController();
@@ -194,6 +194,9 @@ it("cancels dSYM staging while retained file cleanup waits", async () => {
     await staging.catch(() => undefined);
     await resources.close();
   }
+  expect(release).toHaveBeenCalledTimes(1);
+  expect(resources.hasPending).toBe(false);
+  expect(await readdir(fixture.runtime)).toEqual([]);
 });
 
 it("reads a UUID after a sparse command span above the former allocation ceiling", async () => {
