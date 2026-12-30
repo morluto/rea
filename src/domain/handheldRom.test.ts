@@ -146,6 +146,19 @@ describe("Game Boy cartridge header", () => {
     });
   });
 
+  it.each([0x81, 0xff] as const)(
+    "marks an undocumented CGB flag 0x%s as unknown coverage",
+    (cgbFlag) => {
+      const image = parseGb(gameBoyRom({ cgbFlag }));
+      expect(image.metadata).toMatchObject({ cgb_flag: cgbFlag, cgb: "other" });
+      expect(image.limitations).toEqual([
+        expect.stringContaining(
+          `CGB flag 0x${cgbFlag.toString(16).padStart(2, "0")} is outside the documented table`,
+        ),
+      ]);
+    },
+  );
+
   it("reports checksum mismatches as facts, not refusals", () => {
     const image = parseGb(
       gameBoyRom({ badHeaderChecksum: true, badGlobalChecksum: true }),

@@ -270,6 +270,11 @@ export const parseGameBoyRom = (
     );
 
   const cgbFlag = byte(GAME_BOY_FIELD.cgbFlag);
+  const cgb = cgbMode(cgbFlag);
+  if (cgb === "other")
+    limitations.push(
+      `CGB flag ${hex(cgbFlag, 2)} is outside the documented table, so CGB support is unknown.`,
+    );
   const manufacturer = manufacturerCode(header, cgbFlag);
   const [titleStart, titleEnd] = GAME_BOY_FIELD.title;
   const titleSpanEnd =
@@ -351,7 +356,7 @@ export const parseGameBoyRom = (
     ),
     manufacturer_code: manufacturer,
     cgb_flag: cgbFlag,
-    cgb: cgbMode(cgbFlag),
+    cgb,
     sgb_flag: sgbFlag,
     sgb_supported: sgbFlag === 0x03 && oldLicensee === 0x33,
     cartridge_type: typeByte,

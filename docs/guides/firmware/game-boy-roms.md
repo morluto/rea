@@ -39,7 +39,7 @@ Root `format_metadata` (`kind: "game-boy-rom"`) holds the header at
   title runs to `0x143` (CGB flag set) or `0x144`. `title` keeps printable
   ASCII before the first NUL and shows other bytes as `?`.
 - `cgb_flag` and `cgb`: `compatible` (`0x80`), `required` (`0xC0`), `none`
-  (bit 7 clear) or `other`.
+  (bit 7 clear) or `other` for a flag with bit 7 set outside that table.
 - `sgb_flag` and `sgb_supported`. Super Game Boy functions need flag `0x03`
   and old licensee code `0x33`.
 - `cartridge_type`, `mapper` (`none`, `mbc1`, `mbc2`, `mmm01`, `mbc3`,
@@ -86,7 +86,9 @@ Coverage is `complete` only when nothing below applies. Otherwise coverage is
   bytes outside the declared size begin).
 - The cartridge type, ROM size code, RAM size code or destination code is
   outside the documented table. An unknown destination keeps the raw byte
-  in `destination_code` and sets `destination` to null.
+  in `destination_code` and sets `destination` to null. A CGB flag with
+  bit 7 set that is neither `0x80` nor `0xC0` keeps the raw byte in
+  `cgb_flag` and sets `cgb` to `other`.
 
 There is no fixed size ceiling. The header is parsed and the global checksum
 is summed in bounded reads, so the file is not held in memory. Inventory
