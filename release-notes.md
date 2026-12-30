@@ -2,7 +2,7 @@
 ---
 
 
-## [7.2.0](https://github.com/morluto/rea/compare/rea-agents-7.1.0...rea-agents-7.2.0) (2026-12-29)
+## [7.2.0](https://github.com/morluto/rea/compare/rea-agents-7.1.0...rea-agents-7.2.0) (2026-12-30)
 
 
 ### ⚠ BREAKING CHANGES
@@ -6969,6 +6969,7 @@
 * **setup:** check malformed configuration on the file functions ([#25523](https://github.com/morluto/rea/issues/25523)) ([867ce1a](https://github.com/morluto/rea/commit/867ce1ab30dc84f5052c3fbe77b257dcf2f919ea))
 * **setup:** check plain JSON clients from shared location tables ([#24076](https://github.com/morluto/rea/issues/24076)) ([575dd1c](https://github.com/morluto/rea/commit/575dd1cdfc4cb597c05f5b025412b6a47f5dd4da))
 * **setup:** check TOML and NUL configuration on the file functions ([#25572](https://github.com/morluto/rea/issues/25572)) ([1b74fa8](https://github.com/morluto/rea/commit/1b74fa83bce552fc8cd194bffbac63b4174852ca))
+* **setup:** keep client lifecycles in their direct suites ([#26593](https://github.com/morluto/rea/issues/26593)) ([7c4c527](https://github.com/morluto/rea/commit/7c4c527ac94226be05061a4b979036a547f9112c))
 * **setup:** repeat an approved setup in the Linux verifier ([ebd659d](https://github.com/morluto/rea/commit/ebd659d5f3c54bb9652ccbf5a1a93b6165f8be11))
 * **setup:** reuse the project config writer for Pi ([#18494](https://github.com/morluto/rea/issues/18494)) ([c320a3b](https://github.com/morluto/rea/commit/c320a3b06ca88072490a49854562206707f5e17f))
 * **setup:** run the command returned for an unselected agent ([83e619e](https://github.com/morluto/rea/commit/83e619ef6b312bb06d7696648211ee9823de6b65))
