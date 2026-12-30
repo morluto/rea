@@ -13,6 +13,7 @@ import {
 } from "../domain/analysisErrorCore.js";
 import type { BrowserObservationEndpoint } from "../domain/browserObservation.js";
 import { BrowserObservationError } from "../domain/browserObservationError.js";
+import { RetryableClose } from "../kernel/RetryableClose.js";
 import { isCdpSessionGoneRejection } from "./CdpCommandRejection.js";
 import { CdpTargetSessionOwner } from "./CdpTargetSessionOwner.js";
 import {
@@ -77,9 +78,7 @@ export class PlaywrightScenarioServiceWorkers {
   #closed = false;
   #released = false;
   #detached = false;
-  #loadingStopped = false;
-  #stopRequested = false;
-  #stopPromise: Promise<void> | undefined;
+  #stopRequest: RetryableClose | undefined;
   #removeListener: (() => void) | undefined;
   #removeProtocolFailure: (() => void) | undefined;
   #removeDisconnect: (() => void) | undefined;
@@ -391,7 +390,7 @@ export class PlaywrightScenarioServiceWorkers {
 
   close(stopLoading = false): Promise<void> {
     this.#closed = true;
-    this.#stopRequested ||= stopLoading;
+    if (stopLoading) this.#stopRequest ??= new RetryableClose();
     this.#session?.connection.beginCleanupGrace(
       POLICY_CLEANUP_CONFIRMATION_TIMEOUT_MS,
     );
@@ -409,36 +408,27 @@ export class PlaywrightScenarioServiceWorkers {
   }
 
   private fulfillStopRequest(): Promise<void> {
-    if (!this.#stopRequested || this.#loadingStopped) return Promise.resolve();
-    if (this.#stopPromise !== undefined) return this.#stopPromise;
-    const stopping = (async () => {
-      if (this.page.isClosed()) {
-        this.#loadingStopped = true;
+    return (
+      this.#stopRequest?.run(() => this.stopLoading()) ?? Promise.resolve()
+    );
+  }
+
+  private async stopLoading(): Promise<void> {
+    if (this.page.isClosed()) return;
+    const session = this.#session;
+    if (
+      !this.#released &&
+      !this.#detached &&
+      session?.sessionId !== undefined
+    ) {
+      try {
+        await this.send(session.sessionId, "Page.stopLoading");
         return;
+      } catch (cause: unknown) {
+        if (!this.#detached) throw cause;
       }
-      const session = this.#session;
-      if (
-        !this.#released &&
-        !this.#detached &&
-        session?.sessionId !== undefined
-      ) {
-        try {
-          await this.send(session.sessionId, "Page.stopLoading");
-        } catch (cause: unknown) {
-          if (!this.#detached) throw cause;
-          await this.stopMainFrame(this.page.mainFrame());
-        }
-      } else {
-        await this.stopMainFrame(this.page.mainFrame());
-      }
-      this.#loadingStopped = true;
-    })();
-    this.#stopPromise = stopping;
-    const clearStop = (): void => {
-      if (this.#stopPromise === stopping) this.#stopPromise = undefined;
-    };
-    void stopping.then(clearStop, clearStop);
-    return stopping;
+    }
+    await this.stopMainFrame(this.page.mainFrame());
   }
 
   private async removeTargetScript(target: PolicyTarget): Promise<void> {
