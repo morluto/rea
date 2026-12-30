@@ -28,6 +28,8 @@
 
 - Let cancelled inspections return while a previous file closes. Keep the close attached to its original operation.
 
+- Let a cancelled Ghidra language catalog read return while a previous descriptor close is retried. [#26871](https://github.com/morluto/rea/pull/26871) Thanks @XiaoBinGan.
+
 - Keep the selected BEAM and V8 reader limits in file-size errors from the CLI and MCP. Only `max_file_bytes` controls whether the file fits.
 
 - Keep the available CLI flags in `--full-output` errors when a filter or format cannot display the result. [#26873](https://github.com/morluto/rea/pull/26873) Thanks @2SinceJuly.

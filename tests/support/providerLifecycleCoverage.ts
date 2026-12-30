@@ -148,6 +148,10 @@ const CDP_BROWSER_SOCKET =
   "tests/boundary/browser/cdpBrowserProvider.browserSocket.test.ts";
 const CDP_CLEANUP_CANCELLATION =
   "tests/boundary/browser/cdpCleanupCancellation.test.ts";
+const GHIDRA_LANGUAGE_CLEANUP = test(
+  "tests/boundary/filesystem/ghidraLanguageCatalogCleanup.test.ts",
+  "cancels a read waiting for retained definition cleanup without dropping the owner",
+);
 const BINARY_NINJA_SESSION = "src/binaryNinja/BinaryNinjaSessionClient.test.ts";
 
 export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
@@ -571,6 +575,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
         ),
       ),
       cancel: covered(
+        GHIDRA_LANGUAGE_CLEANUP,
         test(
           "tests/boundary/providers/ghidra/ghidraClient.test.ts",
           "retains cancellation reasons before admission, in the queue, and on the wire (%j)",
@@ -585,12 +590,14 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
         ),
       ),
       cleanup: covered(
+        GHIDRA_LANGUAGE_CLEANUP,
         test(
           "tests/boundary/mcp/ghidraReopen.test.ts",
           "retains failed cleanup and refuses replacement until cleanup can be retried",
         ),
       ),
       retry: covered(
+        GHIDRA_LANGUAGE_CLEANUP,
         test(
           "src/ghidra/GhidraProvider.behavior.test.ts",
           "reports rejection cleanup that failed and retries it on close",
