@@ -314,6 +314,24 @@ const indexOf = (value: unknown): number | undefined =>
 const isDataUri = (value: unknown): boolean =>
   typeof value === "string" && /^data:/iu.test(value);
 
+const imageViewRange = (
+  view: Readonly<Record<string, unknown>>,
+  limit: number | undefined,
+) => {
+  const start =
+    view["byteOffset"] === undefined ? 0 : indexOf(view["byteOffset"]);
+  const length = indexOf(view["byteLength"]);
+  if (
+    limit === undefined ||
+    start === undefined ||
+    length === undefined ||
+    length === 0 ||
+    length > limit - start
+  )
+    return undefined;
+  return { start, length };
+};
+
 const readGlbJsonChunk = async (
   read: AssetRead,
   offset: number,
@@ -440,6 +458,7 @@ export const glbLayout = async (
   }
   const images = boundedList(arrayOf(json["images"]), MAX_GLB_IMAGES);
   if (images.omitted > 0) regionsExamined = "unknown";
+  let invalidUriViews = 0;
   let conflictingImages = 0;
   let unresolvedImages = 0;
   let externalImages = 0;
@@ -501,23 +520,17 @@ export const glbLayout = async (
       bufferIndex === undefined ? undefined : asRecord(buffers[bufferIndex]);
     if (buffer !== undefined && typeof buffer["uri"] === "string") {
       if (!isDataUri(buffer["uri"])) externalImages++;
+      if (imageViewRange(view, indexOf(buffer["byteLength"])) === undefined)
+        invalidUriViews++;
       return;
     }
-    const start =
-      view["byteOffset"] === undefined ? 0 : indexOf(view["byteOffset"]);
-    const length = indexOf(view["byteLength"]);
-    if (
-      bin === undefined ||
-      bufferIndex !== 0 ||
-      embeddedByteLimit === undefined ||
-      start === undefined ||
-      length === undefined ||
-      length === 0 ||
-      length > embeddedByteLimit - start
-    ) {
+    const range =
+      bufferIndex === 0 ? imageViewRange(view, embeddedByteLimit) : undefined;
+    if (bin === undefined || range === undefined) {
       unresolvedImages++;
       return;
     }
+    const { start, length } = range;
     const mime = imageRecord["mimeType"];
     const extension =
       typeof mime === "string"
@@ -531,6 +544,12 @@ export const glbLayout = async (
       length,
     });
   });
+  if (invalidUriViews > 0) {
+    regionsExamined = "unknown";
+    limitations.push(
+      `${String(invalidUriViews)} GLB image(s) lack a valid nonempty range within their declared URI-backed buffer.`,
+    );
+  }
   if (conflictingImages > 0) {
     regionsExamined = "unknown";
     limitations.push(

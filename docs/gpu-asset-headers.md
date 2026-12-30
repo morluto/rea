@@ -63,14 +63,14 @@ Detection reads the bytes, so the file name does not matter:
   When an image declares both `uri` and `bufferView`, its source is ambiguous.
   Coverage becomes `unknown`. The reader skips that image without counting it
   as external and preserves the indices of other images.
-  `external_images` counts images stored outside the GLB, either named by a
-  non-`data:` URI or held in a buffer with a non-`data:` URI. These are not
-  regions of the file and do not make coverage unknown. An image whose `uri`
-  is a `data:` URI, or whose `bufferView` names a buffer with one, is inline in
-  the JSON chunk; it is not counted as external or listed as a region, and
-  coverage stays unchanged. An image whose `bufferView` resolves to neither the
-  BIN chunk nor a URI-backed buffer is not listed, and coverage is `unknown`.
-  This includes a zero-length view into the BIN chunk or a view of a buffer
+  `external_images` counts references to non-`data:` URIs, including images
+  that name a buffer with an external URI. A `data:` URI stays inline in the
+  JSON chunk. Neither kind of URI creates a separate region in the file.
+  An image view must have a positive length and fit within its buffer's
+  declared byte length, even when the buffer has a URI. An invalid range
+  makes coverage `unknown` and leaves the external reference count intact.
+  REA checks the declaration without opening the URI or decoding inline data.
+  Coverage is also `unknown` for a missing buffer or a buffer
   with a non-string `uri`, such as `null`. Only a buffer that omits `uri` can
   supply embedded image bytes from the BIN chunk.
 - **KTX 1.1**: endianness, the GL type and format fields, dimensions, array
