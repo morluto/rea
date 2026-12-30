@@ -5,7 +5,10 @@ import {
 } from "./analysisResourceLimits.js";
 import type { AnalysisControlLimit } from "./analysisSettings.js";
 import { analysisResultLimitSchema } from "./analysisSettingDefinitions.js";
-import { javaScriptSemanticPrecisionSchema } from "./javascript/javascriptSemanticPrecision.js";
+import {
+  javaScriptSemanticPrecisionSchema,
+  semanticPrecisionDefaultsText,
+} from "./javascript/javascriptSemanticPrecision.js";
 import { javaScriptRefusedPhaseSchema } from "./javascript/javascriptSemanticWorkAllowance.js";
 import { fetchedSourceMapLimitsSchema } from "./sourceMapLimits.js";
 import { z } from "zod";
@@ -59,7 +62,7 @@ export const analyzeWebBundleInputSchema = inspectWebPageWithSourceInputSchema
     semantic_precision: javaScriptSemanticPrecisionSchema
       .exactOptional()
       .describe(
-        "Per-script semantic evaluator budgets; omitted fields preserve defaults. Independent of worker memory, deadlines and reply budgets.",
+        `Per-script evaluator budgets. Defaults: ${semanticPrecisionDefaultsText}. Independent of worker memory, deadlines and reply budgets.`,
       ),
     source_map_limits: fetchedSourceMapLimitsSchema
       .exactOptional()
