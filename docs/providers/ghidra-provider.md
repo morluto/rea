@@ -225,15 +225,15 @@ replayed from snapshots; completed Evidence remains available for historical
 inspection. Other observation caches keep their existing policy.
 
 `ghidra.decompile_max_payload_mib` controls the native decompiler's response
-payload, separately from p-code projection and decompile time. Its launch seed
-is `REA_GHIDRA_DECOMPILE_MAX_PAYLOAD_MIB`; explicit values are 1..2047 MiB to
-avoid overflow in Ghidra's signed integer byte conversion. Omission or runtime
-`null` preserves the installed provider's default. Changes apply before the
-next native decompile, and native option changes clear its old cached function
-state. A failed decompile preserves the original diagnostic. REA reports the
-effective payload allowance and how to raise it only when that diagnostic
-identifies payload exhaustion. Raising these controls does not raise the MCP
-client's deadline or receive buffer.
+payload, separately from p-code projection and decompile time. It defaults to
+100 MiB. Its launch seed is `REA_GHIDRA_DECOMPILE_MAX_PAYLOAD_MIB`; explicit
+values are 1..2047 MiB to avoid overflow in Ghidra's signed integer byte
+conversion. Runtime `null` preserves the installed provider's default. Changes
+apply before the next native decompile, and native option changes clear its
+old cached function state. A failed decompile preserves the original
+diagnostic. REA reports the effective payload allowance and how to raise it
+only when that diagnostic identifies payload exhaustion. Raising these
+controls does not raise the MCP client's deadline or receive buffer.
 
 `Low-level Error: PTRSUB off of non structured pointer type` is a defect in
 Ghidra's decompiler that no REA setting changes. Ghidra 12.2 is known to fail

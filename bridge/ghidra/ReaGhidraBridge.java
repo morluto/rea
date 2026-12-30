@@ -6749,7 +6749,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
             "(integer MiB from 1 to " + MAX_DECOMPILE_PAYLOAD_MIB +
             ") and repeat the selected operation on this Program without restarting REA. " +
             "For a one-shot CLI retry, set REA_GHIDRA_DECOMPILE_MAX_PAYLOAD_MIB to a larger MiB value in the environment that starts the next rea invocation, then repeat the selected operation; the previous invocation's Program is no longer active. " +
-            "Runtime null or an omitted launch seed restores the installed Ghidra default. This does not raise the decompile deadline, high-pcode projection budgets or MCP client limits.";
+            "Runtime null restores the installed Ghidra default. This does not raise the decompile deadline, high-pcode projection budgets or MCP client limits.";
     }
 
     private static String decompiledText(DecompileResults results) {
