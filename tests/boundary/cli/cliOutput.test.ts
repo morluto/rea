@@ -91,7 +91,15 @@ describe("CLI output argument boundary", () => {
     ).toMatchObject({ ok: false, code: "UNSUPPORTED_OUTPUT_COMBINATION" });
   });
 
-  it.each(["\u0080", "\u0085", "\u2028", "\uffff"])(
+  it.each([
+    ...Array.from({ length: 0x9f - 0x7f + 1 }, (_, index) =>
+      String.fromCodePoint(0x7f + index),
+    ),
+    "\u2028",
+    "\u2029",
+    "\ufffe",
+    "\uffff",
+  ])(
     "preserves special characters in YAML argument errors (%j)",
     (character) => {
       const validation = outputValidation([
