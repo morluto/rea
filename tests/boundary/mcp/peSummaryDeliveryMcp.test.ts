@@ -9,7 +9,9 @@ import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { peImportsSchema } from "../../../src/domain/native/peImports.js";
 import { peResourcesSchema } from "../../../src/domain/native/peResources.js";
+import { visualBasicSchema } from "../../../src/domain/native/visualBasic.js";
 import { isRecord } from "../../../src/kernel/isRecord.js";
+import { visualBasicFixture } from "../../../src/native/pe/VisualBasic.fixture.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import {
@@ -83,6 +85,36 @@ const peCancellationCases = [
           { language: { kind: "id", id: 1033 }, resource_count: 122 },
           { language: { kind: "id", id: 1041 }, resource_count: 80 },
         ],
+        omitted: 0,
+      },
+    },
+  },
+  {
+    title: "Visual Basic control",
+    operation: "inspect_visual_basic",
+    image: () =>
+      visualBasicFixture({
+        objects: [
+          {
+            name: "frmMain",
+            flags: 0x18083,
+            controls: Array.from({ length: 1500 }, (_, index) => ({
+              name: `txtField${String(index)}`,
+              id: index + 1,
+            })),
+          },
+        ],
+      }).bytes,
+    rows: (value: unknown) =>
+      visualBasicSchema.parse(value).objects[0]!.controls,
+    rowIdentity: (row: unknown) =>
+      isRecord(row) && typeof row.control_id === "number"
+        ? row.control_id
+        : undefined,
+    count: 1500,
+    summary: {
+      objects: {
+        items: [{ name: { text: "frmMain", hex: null }, control_count: 1500 }],
         omitted: 0,
       },
     },

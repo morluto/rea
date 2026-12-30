@@ -670,6 +670,7 @@ const ABSOLUTE_PATH_FIELDS = [
   "inspect_uefi_nvram path",
   "inspect_uniffi_library path",
   "inspect_v8_code_cache path",
+  "inspect_visual_basic path",
   "inspect_vsix_package path",
   "inspect_yara_matches path",
   "inspect_yara_matches rule_paths.[]",

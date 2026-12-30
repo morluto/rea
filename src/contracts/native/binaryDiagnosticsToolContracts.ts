@@ -29,6 +29,7 @@ import { elfDependenciesSummaryViewResultSchema } from "../../domain/analysisVie
 import { nativeExportsSummaryViewResultSchema } from "../../domain/analysisView/summarySchemas/nativeExportsSummarySchema.js";
 import { peImportsSummaryViewResultSchema } from "../../domain/analysisView/summarySchemas/peImportsSummarySchema.js";
 import { peResourcesSummaryViewResultSchema } from "../../domain/analysisView/summarySchemas/peResourcesSummarySchema.js";
+import { visualBasicSummaryViewResultSchema } from "../../domain/analysisView/summarySchemas/visualBasicSummarySchema.js";
 import {
   peLoadConfigSchema,
   inspectPeLoadConfigInputSchema,
@@ -96,6 +97,10 @@ import {
   inspectPeResourcesInputSchema,
   peResourcesSchema,
 } from "../../domain/native/peResources.js";
+import {
+  inspectVisualBasicInputSchema,
+  visualBasicSchema,
+} from "../../domain/native/visualBasic.js";
 import {
   inspectWindowsMinidumpInputSchema,
   windowsMinidumpSchema,
@@ -741,6 +746,28 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
       {
         title: "Inspect PE resource identities and icon relationships",
         input: { path: "/artifacts/application.exe" },
+      },
+    ],
+  },
+  {
+    name: "inspect_visual_basic",
+    availability: "standalone",
+    cli: true,
+    ...toolContractMetadata("inspect_visual_basic", evidenceEffects),
+    kind: "native-provider",
+    description:
+      "Read a Classic Visual Basic (VB5/VB6) EXE offline, recognized by its entry call to ThunRTMain in MSVBVM60/MSVBVM50. Lists forms, modules and classes with method names, event and control counts, controls (name, type GUID, ID) and form data ranges, with RVAs and file offsets. Reports native or P-code compilation and P-code ranges in confirmed VB6 builds, without decompiling. Unmapped pointers, VB5 P-code methods and max_* stops give partial coverage. Page inspect_analysis_view kind evidence-json.",
+    inputSchema: inspectVisualBasicInputSchema.extend({
+      detail: analysisDetailSchema,
+    }),
+    outputSchema: analysisDetailOutputSchemaOf(
+      visualBasicSchema,
+      visualBasicSummaryViewResultSchema,
+    ),
+    examples: [
+      {
+        title: "Read the forms, modules and classes of a VB6 executable",
+        input: { path: "/artifacts/legacy.exe" },
       },
     ],
   },

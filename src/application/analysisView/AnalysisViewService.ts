@@ -443,6 +443,7 @@ const projectInterruptibleResolvedView = async (
       parent.operation === "inspect_baml" ||
       parent.operation === "inspect_pe_imports" ||
       parent.operation === "inspect_pe_resources" ||
+      parent.operation === "inspect_visual_basic" ||
       parent.operation === "inspect_uniffi_library" ||
       parent.operation === "inspect_vsix_package" ||
       parent.operation === EXTRACT_ARTIFACT_OPERATION);

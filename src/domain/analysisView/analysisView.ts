@@ -99,6 +99,10 @@ import {
   projectPeResourcesView,
   projectPeResourcesViewSteps,
 } from "./peResourcesView.js";
+import {
+  projectVisualBasicView,
+  projectVisualBasicViewSteps,
+} from "./visualBasicView.js";
 import { projectElfDependenciesView } from "./elfDependenciesView.js";
 import { projectByteEntropyView } from "./byteEntropyView.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
@@ -286,6 +290,10 @@ export function* prepareReportArrayProjector(
   }
   if (view.kind === "summary" && parent.operation === "inspect_pe_resources") {
     const result = yield* projectPeResourcesViewSteps(parent, view);
+    return () => result;
+  }
+  if (view.kind === "summary" && parent.operation === "inspect_visual_basic") {
+    const result = yield* projectVisualBasicViewSteps(parent, view);
     return () => result;
   }
   if (view.kind === "summary" && parent.operation === "inspect_vsix_package") {
@@ -503,6 +511,7 @@ const retainedViewProjectors: {
   inspect_native_exports: projectNativeExportsView,
   inspect_pe_imports: projectPeImportsView,
   inspect_pe_resources: projectPeResourcesView,
+  inspect_visual_basic: projectVisualBasicView,
   inspect_elf_dependencies: projectElfDependenciesView,
   inspect_native_load_image: projectNativeLoadImageView,
   inspect_python_pyc: projectPythonPycView,

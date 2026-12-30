@@ -16,6 +16,7 @@ import { createPeImportsService } from "../../../src/composition/binaryDiagnosti
 import { createPeLoadConfigService } from "../../../src/composition/binaryDiagnostics/peLoadConfig.js";
 import { createPeOverlayService } from "../../../src/composition/binaryDiagnostics/peOverlay.js";
 import { createPeResourcesService } from "../../../src/composition/binaryDiagnostics/peResources.js";
+import { createVisualBasicService } from "../../../src/composition/binaryDiagnostics/visualBasic.js";
 import { createPythonPycService } from "../../../src/composition/pythonPyc.js";
 import { createWindowsShortcutService } from "../../../src/composition/binaryDiagnostics/windowsShortcut.js";
 import { symlink, writeFile } from "node:fs/promises";
@@ -45,6 +46,7 @@ it.each([
   ["inspect_pe_load_config", createPeLoadConfigService],
   ["inspect_pe_overlay", createPeOverlayService],
   ["inspect_pe_resources", createPeResourcesService],
+  ["inspect_visual_basic", createVisualBasicService],
   ["inspect_python_pyc", createPythonPycService],
   ["inspect_windows_shortcut", createWindowsShortcutService],
 ] as const)(

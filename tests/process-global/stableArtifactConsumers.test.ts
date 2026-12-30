@@ -134,6 +134,7 @@ import { VsixPackageService } from "../../src/application/vsix/VsixPackageServic
 import { vsixPackageFixture } from "../../src/vsix/VsixPackage.fixture.js";
 import { inspectVsixPackageInputSchema } from "../../src/domain/vsix/vsixPackage.js";
 import { PeResourcesProvider } from "../../src/native/pe/PeResourcesProvider.js";
+import { VisualBasicProvider } from "../../src/native/pe/VisualBasicProvider.js";
 import { Il2cppMetadataProvider } from "../../src/il2cpp/Il2cppMetadataProvider.js";
 import { ElfNotesProvider } from "../../src/native/elf/ElfNotesProvider.js";
 import { DwarfUnitsProvider } from "../../src/native/dwarf/DwarfUnitsProvider.js";
@@ -170,6 +171,7 @@ import { inspectErlangBeamInputSchema } from "../../src/domain/erlang/beam.js";
 import { ModelArtifactProvider } from "../../src/model/ModelArtifactProvider.js";
 import { ggufFixture, safetensorsFixture } from "../fixtures/model/model.js";
 import { inspectPeResourcesInputSchema } from "../../src/domain/native/peResources.js";
+import { inspectVisualBasicInputSchema } from "../../src/domain/native/visualBasic.js";
 import { peResourceFixture } from "../../src/domain/pe/peResources.fixture.js";
 import { createServer } from "../../src/server/createServer.js";
 import { createTestBinarySession } from "../fixtures/binarySession.js";
@@ -1444,6 +1446,7 @@ const pathInput = z.strictObject({ path: z.string() });
 const stableArtifactProviders = [
   ...[
     fileProvider(PeResourcesProvider, inspectPeResourcesInputSchema),
+    fileProvider(VisualBasicProvider, inspectVisualBasicInputSchema),
     fileProvider(ElfNotesProvider, inspectElfNotesInputSchema),
     fileProvider(DwarfUnitsProvider, inspectDwarfUnitsInputSchema),
     fileProvider(NativeToolchainProvider, identifyNativeToolchainInputSchema),

@@ -59,6 +59,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { inspectDelphiMapInputSchema } from "../../../src/domain/native/delphiMap.js";
+import { inspectVisualBasicInputSchema } from "../../../src/domain/native/visualBasic.js";
 import { inspectPythonPycInputSchema } from "../../../src/domain/python/pythonPyc.js";
 import { DelphiMapProvider } from "../../../src/native/debugMap/DelphiMapProvider.js";
 import type { ExecutionOptions } from "../../../src/ports/AnalysisProvider.js";
@@ -67,6 +68,8 @@ import { PythonPycProvider } from "../../../src/python/PythonPycProvider.js";
 import { GoBinaryProvider } from "../../../src/go/GoBinaryProvider.js";
 import { LabviewArtifactProvider } from "../../../src/labview/LabviewArtifactProvider.js";
 import { PeResourcesProvider } from "../../../src/native/pe/PeResourcesProvider.js";
+import { visualBasicFixture } from "../../../src/native/pe/VisualBasic.fixture.js";
+import { VisualBasicProvider } from "../../../src/native/pe/VisualBasicProvider.js";
 import { createGoBinaryFixture } from "../../fixtures/go/image.js";
 import { labviewContainer } from "../../fixtures/labview/rsrc.js";
 import { peResourceFixture } from "../../../src/domain/pe/peResources.fixture.js";
@@ -102,6 +105,16 @@ it.each([
     bytes: () => peResourceFixture().bytes,
     create: (path: string) =>
       bindInspection(new PeResourcesProvider(), { path, ...fileLimits }),
+  },
+  {
+    name: "Visual Basic",
+    filename: "legacy.exe",
+    bytes: () => visualBasicFixture().bytes,
+    create: (path: string) =>
+      bindInspection(
+        new VisualBasicProvider(),
+        inspectVisualBasicInputSchema.parse({ path }),
+      ),
   },
   {
     name: "LabVIEW artifact",

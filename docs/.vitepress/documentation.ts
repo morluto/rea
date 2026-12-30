@@ -158,6 +158,11 @@ export const documentationSections = [
       guideAtRoute("PE Authenticode certificate tables", "/pe-certificates"),
       guideAtRoute("PE import and delay-load tables", "/pe-imports"),
       guideAtRoute(
+        "Visual Basic 5 and 6 executables",
+        "/visual-basic",
+        "guides/native/",
+      ),
+      guideAtRoute(
         "PE TLS callbacks and load configuration",
         "/pe-load-config",
       ),
