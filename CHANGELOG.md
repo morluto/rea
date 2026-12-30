@@ -6,6 +6,8 @@
 
 - Report the path field and its byte offset in the containing file when a Godot pack member name is malformed. [#26868](https://github.com/morluto/rea/pull/26868) Thanks @2SinceJuly.
 
+- Let cancelled binary target resolution return while REA retries an earlier file close. [#26896](https://github.com/morluto/rea/pull/26896) Thanks @XiaoBinGan.
+
 - Let a cancelled file read return while REA finishes closing an earlier file.
 
 - Let a cancelled binary hardening inspection return while a previous file close finishes. [#26825](https://github.com/morluto/rea/pull/26825) Thanks @XiaoBinGan.
