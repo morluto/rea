@@ -512,7 +512,7 @@ export const copyAndHash = async (
         );
       },
     );
-  });
+  }, options.signal);
 
 const capturedKunaOutput = (
   snapshot: ProviderProcessSnapshot | null,

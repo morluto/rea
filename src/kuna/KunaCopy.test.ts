@@ -7,6 +7,7 @@ import {
   bindArtifactFileCleanup,
 } from "../resources/ArtifactFileOperation.js";
 import { createHash } from "node:crypto";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import * as fs from "node:fs/promises";
 import { readFile, writeFile, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
@@ -390,3 +391,48 @@ it.each([false, true])(
     } else expect(resources.hasPending).toBe(false);
   },
 );
+
+it("cancels a copy waiting for retained descriptor cleanup", async () => {
+  const root = await createTestTempDirectory("rea-kuna-copy-retained-");
+  const source = join(root, "source");
+  await writeFile(source, "retained copy input");
+  const resources = new ArtifactResourceScope();
+  const retry = phaseGate();
+  let refuse = true;
+  interceptFileCloses(async ({ close }) => {
+    if (refuse) throw new Error("controlled copy descriptor close refusal");
+    await retry.hold();
+    await close();
+  });
+  onTestFinished(async () => {
+    refuse = false;
+    retry.release();
+    await resources.close();
+    vi.restoreAllMocks();
+  });
+  const first = await copyAndHash(source, join(root, "first"), {
+    signal: new AbortController().signal,
+    resources,
+  }).catch((cause: unknown) => cause);
+  expect(first).toBeInstanceOf(ArtifactFileCleanupFailure);
+  expect(resources.hasPending).toBe(true);
+  refuse = false;
+  const controller = new AbortController();
+  const waiting = copyAndHash(source, join(root, "second"), {
+    signal: controller.signal,
+    resources,
+  }).catch((cause: unknown) => cause);
+  await retry.reached(waiting, "retained copy descriptor cleanup");
+  const reason = new Error("cancelled while retained copy cleanup retried");
+  controller.abort(reason);
+  const outcome = await Promise.race([
+    waiting,
+    nextTurn("waiting for retained copy cleanup" as const),
+  ]);
+  if (typeof outcome === "string") throw new Error(outcome);
+  expect(outcome).toBeInstanceOf(ArtifactReaderFailure);
+  if (!(outcome instanceof ArtifactReaderFailure))
+    throw new Error("Missing copy cancellation");
+  expect(outcome.reason).toBe("cancelled");
+  expect(outcome.cancellation?.reason).toBe(reason);
+});
