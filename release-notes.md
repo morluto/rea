@@ -6007,6 +6007,7 @@
 * **adb:** bind snapshot cleanup fixtures to runtime ownership ([#4741](https://github.com/morluto/rea/issues/4741)) ([0c4d3bc](https://github.com/morluto/rea/commit/0c4d3bc2301e895ee925084d7cf1af752a929312))
 * **adb:** check listing numbers on the parsers ([#26550](https://github.com/morluto/rea/issues/26550)) ([79685b5](https://github.com/morluto/rea/commit/79685b5e55be7aa06f4348d20d06fbfb58d72a01))
 * **adb:** check parser facts without launching adb ([#24144](https://github.com/morluto/rea/issues/24144)) ([773fe0d](https://github.com/morluto/rea/commit/773fe0dea545c55c9b003613dacfc6c709698d67))
+* **adb:** check refused local paths in one suite ([#26608](https://github.com/morluto/rea/issues/26608)) ([40d9a9d](https://github.com/morluto/rea/commit/40d9a9d5f97b10d01a2a695ebdf794aa1ba65224))
 * **adb:** check screenshot, push and extra rules without the CLI ([#25487](https://github.com/morluto/rea/issues/25487)) ([8df3799](https://github.com/morluto/rea/commit/8df3799acc39ddb114d00427f92b06142bb2de8d))
 * **adb:** follow one stuck close through every error ([#26481](https://github.com/morluto/rea/issues/26481)) ([d8ff4e7](https://github.com/morluto/rea/commit/d8ff4e7bc3205bcffdfefc44ca47fb94294b3ded))
 * **adb:** give digest failures one owner ([#26385](https://github.com/morluto/rea/issues/26385)) ([ef6595b](https://github.com/morluto/rea/commit/ef6595becc06f741a8d3098cbda29090106ace32))
