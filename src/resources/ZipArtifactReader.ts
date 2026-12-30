@@ -172,6 +172,35 @@ interface ZipWindowRead {
   readonly ahead: ZipReadAhead | undefined;
 }
 
+const readZipRange = async (
+  handle: FileHandle,
+  start: number,
+  required: number,
+  headroom: number,
+): Promise<Buffer> => {
+  if (headroom === 0) return readFileHandleRange(handle, start, required);
+
+  const bytes = Buffer.alloc(required + headroom);
+  let filled: number;
+  try {
+    const result = await handle.read(bytes, 0, bytes.length, start);
+    filled = result.bytesRead;
+  } catch {
+    return readFileHandleRange(handle, start, required);
+  }
+  if (filled > 0 && filled < required) {
+    const rest = await readFileHandleRange(
+      handle,
+      start + filled,
+      required - filled,
+      undefined,
+      bytes.subarray(filled, required),
+    );
+    filled += rest.length;
+  }
+  return bytes.subarray(0, filled);
+};
+
 class NodeFileReader extends Reader<string> {
   #readAhead: ZipReadAhead | undefined;
   #readAheadBytes = ZIP_READ_AHEAD_BYTES;
@@ -217,6 +246,13 @@ class NodeFileReader extends Reader<string> {
 
   verify(): Promise<StableRegularFileDescriptor> {
     return this.#source.read();
+  }
+
+  readCoverageView(index: number, length: number): Promise<Uint8Array> {
+    const prefix = this.#bufferedPrefix(index, length);
+    return prefix?.length === length
+      ? Promise.resolve(prefix)
+      : this.readUint8Array(index, length);
   }
 
   override async readUint8Array(
@@ -302,13 +338,7 @@ class NodeFileReader extends Reader<string> {
     const reused = cached?.length ?? 0;
     const missing = readBytes - reused;
     const start = index + reused;
-    let range: Buffer;
-    try {
-      range = await readFileHandleRange(handle, start, missing + headroom);
-    } catch (cause) {
-      if (headroom === 0) throw cause;
-      range = await readFileHandleRange(handle, start, missing);
-    }
+    const range = await readZipRange(handle, start, missing, headroom);
     const suffix = range.subarray(0, missing);
     assertArtifactReadLength(
       this.#sourceLabel,
@@ -320,7 +350,7 @@ class NodeFileReader extends Reader<string> {
       bytes:
         cached !== undefined
           ? Buffer.concat([cached, suffix])
-          : range.length === missing
+          : range.buffer.byteLength === missing
             ? range
             : Buffer.from(suffix),
       ahead:
@@ -529,7 +559,7 @@ export class ZipArtifactReader implements ArtifactReader {
         this.#source.size,
         (at, length) => {
           this.#assertOpen(signal);
-          return this.#source.readUint8Array(at, length);
+          return this.#source.readCoverageView(at, length);
         },
       );
       this.#assertOpen(signal);
