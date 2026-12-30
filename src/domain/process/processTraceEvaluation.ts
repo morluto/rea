@@ -96,9 +96,12 @@ const unknownSide = (
   raw_trace: rawTrace,
 });
 
+export type PredicateRejection = Pick<TraceRecord, "source" | "location">;
+
 export type EvaluatedSide = {
   readonly result: z.infer<typeof sideResultSchema>;
   readonly diagnostic: Omit<z.infer<typeof diagnosticSchema>, "side"> | null;
+  readonly rejectedPredicates: readonly PredicateRejection[];
 };
 
 type FailureInput = {
@@ -109,7 +112,10 @@ type FailureInput = {
   readonly rawTrace: z.infer<typeof matchedEventSchema>[];
 };
 
-const failure = (input: FailureInput): EvaluatedSide => ({
+const failure = (
+  input: FailureInput,
+  rejectedPredicates: readonly PredicateRejection[] = [],
+): EvaluatedSide => ({
   result: {
     status: "fail",
     matched_variant: null,
@@ -122,6 +128,7 @@ const failure = (input: FailureInput): EvaluatedSide => ({
     event_ids: [...input.eventIds],
     locations: [...input.locations],
   },
+  rejectedPredicates,
 });
 
 const unknownCrossSourceOrder = (
@@ -135,6 +142,7 @@ const unknownCrossSourceOrder = (
     event_ids: [...input.eventIds],
     locations: [...input.locations],
   },
+  rejectedPredicates: [],
 });
 
 type FiniteTraceLanguage = Extract<
@@ -373,8 +381,13 @@ const collectRecords = (
 const matchRecords = (
   records: readonly TraceRecord[],
   specification: ProcessTraceSpecification,
-): MatchedTrace | EvaluatedSide => {
+): {
+  readonly trace: MatchedTrace;
+  readonly rejectedPredicates: readonly PredicateRejection[];
+  readonly failure: EvaluatedSide | null;
+} => {
   const rawTrace: z.infer<typeof matchedEventSchema>[] = [];
+  const diagnosticTrace: z.infer<typeof matchedEventSchema>[] = [];
   const locationsById = new Map<string, ProcessObservationLocation[]>();
   const ignoredFieldsBySource = new Map<
     ProcessObservationSource,
@@ -394,6 +407,7 @@ const matchRecords = (
       event,
     );
   }
+  const rejectedPredicates: PredicateRejection[] = [];
   for (const record of records) {
     const match = eventsByKey.get(
       `${record.source}\0${canonicalTraceJson(
@@ -404,36 +418,104 @@ const matchRecords = (
       )}`,
     );
     if (match === undefined)
-      return failure({
-        kind: "predicate",
-        message: "Observed event does not match any declared exact predicate.",
-        eventIds: [],
-        locations: [record.location],
-        rawTrace,
+      rejectedPredicates.push({
+        source: record.source,
+        location: record.location,
       });
-    rawTrace.push({ event_id: match.id, location: record.location });
-    appendToMapList(locationsById, match.id, record.location);
+    else {
+      rawTrace.push({ event_id: match.id, location: record.location });
+      appendToMapList(locationsById, match.id, record.location);
+      if (rejectedPredicates.length === 0)
+        diagnosticTrace.push({ event_id: match.id, location: record.location });
+    }
   }
-  return { rawTrace, locationsById };
+  const first = rejectedPredicates[0];
+  return {
+    trace: { rawTrace, locationsById },
+    rejectedPredicates,
+    failure:
+      first === undefined
+        ? null
+        : failure(
+            {
+              kind: "predicate",
+              message:
+                "Observed event does not match any declared exact predicate.",
+              eventIds: [],
+              locations: [first.location],
+              rawTrace: diagnosticTrace,
+            },
+            rejectedPredicates,
+          ),
+  };
+};
+
+const unionRejectedPredicates = (
+  ...groups: readonly (readonly PredicateRejection[])[]
+): readonly PredicateRejection[] => {
+  const rejected: PredicateRejection[] = [];
+  const seen = new Set<string>();
+  for (const group of groups) {
+    for (const item of group) {
+      const key = `${item.source}\0${item.location.collection}:${String(item.location.index)}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      rejected.push(item);
+    }
+  }
+  return rejected;
+};
+
+const rejectedFromLocations = (
+  trace: MatchedTrace,
+  specification: ProcessTraceSpecification,
+  locations: readonly ProcessObservationLocation[],
+): readonly PredicateRejection[] => {
+  const sourceById = new Map(
+    specification.events.map(({ id, source }) => [id, source]),
+  );
+  const wanted = new Set(
+    locations.map(({ collection, index }) => `${collection}:${String(index)}`),
+  );
+  const rejected: PredicateRejection[] = [];
+  const seen = new Set<string>();
+  for (const { event_id, location } of trace.rawTrace) {
+    const key = `${location.collection}:${String(location.index)}`;
+    if (!wanted.has(key) || seen.has(key)) continue;
+    const source = sourceById.get(event_id);
+    if (source === undefined) continue;
+    seen.add(key);
+    rejected.push({ source, location });
+  }
+  return rejected;
 };
 
 const cardinalityFailure = (
   trace: MatchedTrace,
   specification: ProcessTraceSpecification,
 ): EvaluatedSide | null => {
+  let first: EvaluatedSide | null = null;
+  const rejected: PredicateRejection[] = [];
   for (const event of specification.events) {
     const [minimum, maximum] = processTraceCardinalityBounds(event.cardinality);
     const locations = trace.locationsById.get(event.id) ?? [];
-    if (locations.length < minimum || locations.length > maximum)
-      return failure({
-        kind: "cardinality",
-        message: `${event.id} observed ${String(locations.length)} times; expected ${String(minimum)}..${String(maximum)}.`,
-        eventIds: [event.id],
-        locations,
-        rawTrace: trace.rawTrace,
-      });
+    if (locations.length < minimum || locations.length > maximum) {
+      for (const location of locations) {
+        rejected.push({ source: event.source, location });
+      }
+      first ??= failure(
+        {
+          kind: "cardinality",
+          message: `${event.id} observed ${String(locations.length)} times; expected ${String(minimum)}..${String(maximum)}.`,
+          eventIds: [event.id],
+          locations,
+          rawTrace: trace.rawTrace,
+        },
+        [],
+      );
+    }
   }
-  return null;
+  return first === null ? null : { ...first, rejectedPredicates: rejected };
 };
 
 type PartialOrderLanguage = Extract<
@@ -443,6 +525,7 @@ type PartialOrderLanguage = Extract<
 
 const evaluateOrderingConstraints = (
   trace: MatchedTrace,
+  specification: ProcessTraceSpecification,
   language: PartialOrderLanguage,
 ): {
   readonly failure: EvaluatedSide | null;
@@ -450,7 +533,7 @@ const evaluateOrderingConstraints = (
   readonly satisfied: string[];
 } => {
   const satisfied: string[] = [];
-  const failures: FailureInput[] = [];
+  const failures: Array<FailureInput & { readonly missingEvent: boolean }> = [];
   let uncertainty: EvaluatedSide | null = null;
   const ordered = (
     left: ProcessObservationLocation,
@@ -485,6 +568,7 @@ const evaluateOrderingConstraints = (
         eventIds: [edge.before, edge.after],
         locations: [firstAfter],
         rawTrace: trace.rawTrace,
+        missingEvent: true,
       });
     else if (
       lastBefore !== undefined &&
@@ -497,6 +581,7 @@ const evaluateOrderingConstraints = (
         eventIds: [edge.before, edge.after],
         locations: [lastBefore, firstAfter],
         rawTrace: trace.rawTrace,
+        missingEvent: false,
       });
     else satisfied.push(`happens_before:${edge.before}:${edge.after}`);
   }
@@ -518,6 +603,7 @@ const evaluateOrderingConstraints = (
         eventIds: [constraint.event, constraint.anchor],
         locations: [firstEvent],
         rawTrace: trace.rawTrace,
+        missingEvent: true,
       });
     else if (
       firstEvent !== undefined &&
@@ -530,6 +616,7 @@ const evaluateOrderingConstraints = (
         eventIds: [constraint.event, constraint.anchor],
         locations: [firstEvent, firstAnchor],
         rawTrace: trace.rawTrace,
+        missingEvent: false,
       });
     else satisfied.push(`not_before:${constraint.event}:${constraint.anchor}`);
   }
@@ -537,20 +624,30 @@ const evaluateOrderingConstraints = (
   const unique = <T>(values: readonly T[], key: (value: T) => string): T[] => [
     ...new Map(values.map((value) => [key(value), value])).values(),
   ];
+  const locations = unique(
+    failures.flatMap(({ locations }) => locations),
+    ({ collection, index }) => `${collection}:${String(index)}`,
+  );
+  const rejectedLocations = unique(
+    failures
+      .filter(({ missingEvent }) => !missingEvent)
+      .flatMap(({ locations }) => locations),
+    ({ collection, index }) => `${collection}:${String(index)}`,
+  );
   return {
-    failure: failure({
-      kind: "edge",
-      message: failures.map(({ message }) => message).join(" "),
-      eventIds: unique(
-        failures.flatMap(({ eventIds }) => eventIds),
-        String,
-      ),
-      locations: unique(
-        failures.flatMap(({ locations }) => locations),
-        ({ collection, index }) => `${collection}:${String(index)}`,
-      ),
-      rawTrace: trace.rawTrace,
-    }),
+    failure: failure(
+      {
+        kind: "edge",
+        message: failures.map(({ message }) => message).join(" "),
+        eventIds: unique(
+          failures.flatMap(({ eventIds }) => eventIds),
+          String,
+        ),
+        locations,
+        rawTrace: trace.rawTrace,
+      },
+      rejectedFromLocations(trace, specification, rejectedLocations),
+    ),
     uncertainty,
     satisfied,
   };
@@ -558,6 +655,7 @@ const evaluateOrderingConstraints = (
 
 const evaluateBoundary = (
   trace: MatchedTrace,
+  specification: ProcessTraceSpecification,
   kind: "prefix" | "suffix",
   expected: readonly string[],
   order: MixedTraceOrder | null,
@@ -585,13 +683,35 @@ const evaluateBoundary = (
       canonicalTraceJson(required)
     )
       continue;
-    return failure({
-      kind,
-      message: `Observed trace does not satisfy the declared ${kind}.`,
-      eventIds: expected,
-      locations: actual.map(({ location }) => location),
-      rawTrace: trace.rawTrace,
-    });
+    const locations = actual.map(({ location }) => location);
+    const presentIds = new Set(trace.rawTrace.map(({ event_id }) => event_id));
+    const sourceById = new Map(
+      specification.events.map(({ id, source }) => [id, source]),
+    );
+    const rejectedLocations = actual.flatMap(
+      ({ event_id, location }, index) => {
+        const requiredId = required[index];
+        if (event_id === requiredId) return [];
+        if (requiredId !== undefined && presentIds.has(requiredId))
+          return [location];
+        const requiredSource =
+          requiredId === undefined ? undefined : sourceById.get(requiredId);
+        const observedSource = sourceById.get(event_id);
+        return requiredSource !== undefined && requiredSource === observedSource
+          ? [location]
+          : [];
+      },
+    );
+    return failure(
+      {
+        kind,
+        message: `Observed trace does not satisfy the declared ${kind}.`,
+        eventIds: expected,
+        locations,
+        rawTrace: trace.rawTrace,
+      },
+      rejectedFromLocations(trace, specification, rejectedLocations),
+    );
   }
   return order === null
     ? null
@@ -605,14 +725,27 @@ const evaluateBoundary = (
 
 const evaluatePartialOrder = (
   trace: MatchedTrace,
+  specification: ProcessTraceSpecification,
   language: PartialOrderLanguage,
   order: MixedTraceOrder | null,
 ): EvaluatedSide => {
-  const ordering = evaluateOrderingConstraints(trace, language);
+  const ordering = evaluateOrderingConstraints(trace, specification, language);
   if (ordering.failure !== null) return ordering.failure;
-  const prefix = evaluateBoundary(trace, "prefix", language.prefix, order);
+  const prefix = evaluateBoundary(
+    trace,
+    specification,
+    "prefix",
+    language.prefix,
+    order,
+  );
   if (prefix?.result.status === "fail") return prefix;
-  const suffix = evaluateBoundary(trace, "suffix", language.suffix, order);
+  const suffix = evaluateBoundary(
+    trace,
+    specification,
+    "suffix",
+    language.suffix,
+    order,
+  );
   if (suffix?.result.status === "fail") return suffix;
   const uncertain = ordering.uncertainty ?? prefix ?? suffix;
   if (uncertain !== null) return uncertain;
@@ -633,6 +766,7 @@ const evaluatePartialOrder = (
       satisfied_constraints: satisfied,
       raw_trace: trace.rawTrace,
     },
+    rejectedPredicates: [],
     diagnostic: null,
   };
 };
@@ -642,10 +776,28 @@ const evaluateMatchedTrace = (
   specification: ProcessTraceSpecification,
 ): EvaluatedSide => {
   const invalidCardinality = cardinalityFailure(trace, specification);
-  if (invalidCardinality !== null) return invalidCardinality;
+  const language = evaluateTraceLanguage(trace, specification);
+  const rejectedPredicates = unionRejectedPredicates(
+    invalidCardinality?.rejectedPredicates ?? [],
+    language.rejectedPredicates,
+  );
+  if (invalidCardinality !== null)
+    return { ...invalidCardinality, rejectedPredicates };
+  return { ...language, rejectedPredicates };
+};
+
+const evaluateTraceLanguage = (
+  trace: MatchedTrace,
+  specification: ProcessTraceSpecification,
+): EvaluatedSide => {
   const order = mixedTraceOrder(trace, specification);
   if (specification.language.kind === "partial_order")
-    return evaluatePartialOrder(trace, specification.language, order);
+    return evaluatePartialOrder(
+      trace,
+      specification,
+      specification.language,
+      order,
+    );
   const ids = trace.rawTrace.map(({ event_id }) => event_id);
   let evaluation: FiniteTraceEvaluation;
   if (order === null)
@@ -661,29 +813,35 @@ const evaluateMatchedTrace = (
       });
     evaluation = mixed;
   }
-  return evaluation.status === "fail"
-    ? failure({
+  if (evaluation.status === "fail") {
+    const locations = evaluation.locationIndexes.flatMap((index) => {
+      const location = trace.rawTrace[index]?.location;
+      return location === undefined ? [] : [location];
+    });
+    return failure(
+      {
         kind: "trace",
         message:
           order === null
             ? "Observed events do not match any finite trace variant."
             : "No finite trace variant matches the event counts and order within the observed streams.",
         eventIds: evaluation.eventIds,
-        locations: evaluation.locationIndexes.flatMap((index) => {
-          const location = trace.rawTrace[index]?.location;
-          return location === undefined ? [] : [location];
-        }),
+        locations,
         rawTrace: trace.rawTrace,
-      })
-    : {
-        result: {
-          status: "pass",
-          matched_variant: evaluation.variant,
-          satisfied_constraints: [`variant:${evaluation.variant}`],
-          raw_trace: trace.rawTrace,
-        },
-        diagnostic: null,
-      };
+      },
+      rejectedFromLocations(trace, specification, locations),
+    );
+  }
+  return {
+    result: {
+      status: "pass",
+      matched_variant: evaluation.variant,
+      satisfied_constraints: [`variant:${evaluation.variant}`],
+      raw_trace: trace.rawTrace,
+    },
+    rejectedPredicates: [],
+    diagnostic: null,
+  };
 };
 
 export const evaluateProcessTraceSide = (
@@ -698,6 +856,7 @@ export const evaluateProcessTraceSide = (
   if (capture.event_journal.length === 0)
     return {
       result: unknownSide(),
+      rejectedPredicates: [],
       diagnostic: {
         kind: "journal",
         message: "Capture has no cross-source event journal.",
@@ -708,12 +867,17 @@ export const evaluateProcessTraceSide = (
   const matched = matchRecords(collectRecords(capture, sources), specification);
   if (incomplete)
     return {
-      result: unknownSide(
-        "rawTrace" in matched ? matched.rawTrace : matched.result.raw_trace,
-      ),
+      result: unknownSide(matched.trace.rawTrace),
+      rejectedPredicates: [],
       diagnostic: null,
     };
-  return "rawTrace" in matched
-    ? evaluateMatchedTrace(matched, specification)
-    : matched;
+  const evaluated = evaluateMatchedTrace(matched.trace, specification);
+  if (matched.failure === null) return evaluated;
+  return {
+    ...matched.failure,
+    rejectedPredicates: unionRejectedPredicates(
+      matched.rejectedPredicates,
+      evaluated.rejectedPredicates,
+    ),
+  };
 };
