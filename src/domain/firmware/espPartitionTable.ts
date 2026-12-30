@@ -107,6 +107,16 @@ export const decodeEspPartitionTable = (
     const magic = u16(entry, 0);
     if (magic === PARTITION_MAGIC) {
       if (md5.entryOffset !== null) partitionsAfterMd5 += 1;
+      const label = entry.subarray(12, 28);
+      const end = label.indexOf(0);
+      if (end !== -1) {
+        const tail = label.subarray(end + 1);
+        const extra = tail.findIndex((byte) => byte !== 0 && byte !== 0xff);
+        if (extra !== -1)
+          limitations.push(
+            `Partition entry ${String(slot)} has data after its label terminator at table-relative offset ${offsetText(at + 12 + end + 1 + extra)}. The displayed label stops at the first NUL.`,
+          );
+      }
       partitions.push(partition(entry, partitions.length, at));
       continue;
     }
