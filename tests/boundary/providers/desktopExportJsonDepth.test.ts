@@ -84,6 +84,7 @@ const runPython = (program: string, input?: unknown): unknown => {
           JSON.stringify(JSON.stringify(input)),
         ),
         encoding: "utf8",
+        timeout: 30_000,
       },
     ),
   );
@@ -151,7 +152,11 @@ recursion_limit = sys.getrecursionlimit()
 tracemalloc.start()
 entry = _json_view(text, len(text))
 peak = tracemalloc.get_traced_memory()[1]
-print(json.dumps({"entry": entry, "bounded": peak < 1024 * 1024, "recursion_unchanged": sys.getrecursionlimit() == recursion_limit}))
+print(json.dumps({"entry": entry, "peak": peak, "recursion_unchanged": sys.getrecursionlimit() == recursion_limit}))
 `),
-  ).toEqual({ entry, bounded: true, recursion_unchanged: true });
+  ).toEqual({
+    entry,
+    peak: expect.toSatisfy((peak: number) => peak < 1024 * 1024),
+    recursion_unchanged: true,
+  });
 });
