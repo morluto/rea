@@ -206,6 +206,14 @@ export const parseDebianVersion = (
       issue =
         "Version epoch must be a non-negative decimal integer that fits in a signed 32-bit field.";
   }
+  if (issue === null) {
+    if (!/^[0-9]/u.test(upstream))
+      issue = "Upstream version must start with an ASCII digit.";
+    else if (!/^[A-Za-z0-9.+:~\-]+$/u.test(upstream))
+      issue = "Upstream version contains an invalid character.";
+    else if (revision !== null && !/^[A-Za-z0-9.+~]+$/u.test(revision))
+      issue = "Debian revision contains an invalid character.";
+  }
   return { version: { raw: trimmed, epoch, upstream, revision }, issue };
 };
 
