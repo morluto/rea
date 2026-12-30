@@ -146,17 +146,59 @@ describe.each(versions)("parseLuaBytecode %s", (version) => {
 });
 
 describe("Lua 5.1 OpenWrt separate integer type", () => {
-  it("decodes the OpenWrt chunk with its integer constants", () => {
-    const bytes = Buffer.from(
-      "G0x1YVEAAQQEBAgEAAAAAAAAAAAAAAAAAAACAgQAAAAFAAAAQUAAABxAAAEeAIAAAgAAAAQGAAAAcHJpbnQACQcAAAAAAAAAAAAAAAAAAAAAAAAA",
-      "base64",
-    );
-    const layout = parseLuaBytecode(bytes);
-    expect(layout.metadata.version).toBe("5.1");
-    expect(layout.metadata.sizes.integer).toBe(4);
-    expect(layout.metadata.integral_numbers).toBe(false);
-    expect(layout.metadata.prototype_count).toBe(1);
-    expect(layout.metadata.trailing_bytes).toBe(0);
+  const printSeven =
+    "G0x1YVEAAQQEBAgEAAAAAAAAAAAAAAAAAAACAgQAAAAFAAAAQUAAABxAAAEeAIAAAgAAAAQGAAAAcHJpbnQACQcAAAAAAAAAAAAAAAAAAAAAAAAA";
+  it.each([
+    [4, printSeven],
+    [
+      8,
+      "G0x1YVEAAQQEBAgIAAAAAAAAAAAAAAAAAAACAgQAAAAFAAAAQUAAABxAAAEeAIAAAgAAAAQGAAAAcHJpbnQACQcAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+    ],
+  ] as const)(
+    "reads a stripped print(7) chunk with %i-byte integer constants",
+    (width, encoded) => {
+      const bytes = Buffer.from(encoded, "base64");
+      const layout = parseLuaBytecode(bytes);
+      expect(layout.metadata.version).toBe("5.1");
+      expect(layout.metadata.sizes.integer).toBe(width);
+      expect(layout.metadata.integral_numbers).toBe(false);
+      expect(layout.metadata.prototype_count).toBe(1);
+      expect(layout.metadata.trailing_bytes).toBe(0);
+    },
+  );
+
+  it("reports the actual width byte for every unsupported Lua 5.1 integer representation", () => {
+    const bytes = Buffer.from(printSeven, "base64");
+    for (let width = 2; width <= 255; width++) {
+      if (width === 4 || width === 8) continue;
+      bytes[11] = width;
+      expect(refusal(bytes).failure).toMatchObject({
+        kind: "unsupported",
+        field: "sizes.integer",
+        offset: 11,
+        undecodedContent: true,
+      });
+    }
+  });
+
+  it("does not claim an integer tag without a declared width", () => {
+    const bytes = Buffer.from(printSeven, "base64");
+    bytes[11] = 0;
+    expect(refusal(bytes).failure).toMatchObject({
+      kind: "malformed",
+      field: "constants",
+      offset: 63,
+    });
+  });
+
+  it("does not interpret the Lua 5.2 number flag as an integer size", () => {
+    const bytes = chunk("5.2");
+    bytes[11] = 4;
+    expect(refusal(bytes).failure).toMatchObject({
+      kind: "unsupported",
+      field: "integral_numbers",
+      offset: 11,
+    });
   });
 
   it("still refuses a Lua 5.1 chunk that declares integral lua_Number values", () => {

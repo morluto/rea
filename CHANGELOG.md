@@ -123,6 +123,8 @@
 
 - Stop projecting JVM debug tables when MCP cancels `inspect_jvm_debug_metadata`, including during the local-variable scan of one method. [#1065](https://github.com/morluto/rea/issues/1065).
 
+- Read Lua 5.1 chunks written by OpenWrt with separate integer constants. Unsupported widths now point to the header byte that declared them. [#26568](https://github.com/morluto/rea/issues/26568)
+
 - Honor cancellation while a JVM debug inspection waits for an earlier JAR reader to close. The existing cleanup continues. [#1065](https://github.com/morluto/rea/issues/1065).
 
 - Apply the configured archive member limit when inspecting JVM debug metadata from a JAR. The error identifies `artifact.member_count` and how to raise it.
