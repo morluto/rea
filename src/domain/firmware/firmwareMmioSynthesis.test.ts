@@ -754,6 +754,70 @@ describe("CMSIS-SVD peripherals", () => {
     });
   });
 
+  it("admits the two emitted copies of an escaped peripheral name at the exact JSON limit", () => {
+    const name = '"'.repeat(40_000);
+    const { peripherals: svdPeripherals } = svdMap(
+      `<device><peripherals><peripheral><name>${name}</name><baseAddress>0x40013000</baseAddress><addressBlock><offset>0</offset><size>0x100</size><usage>registers</usage></addressBlock></peripheral></peripherals></device>`,
+      { maxExpandedChars: 100_000 },
+    );
+    const read = (maxRepresentationBytes: number) =>
+      parse("riscv32", littleEndian(0x4001_37b7, 0x0007_a703), {
+        baseAddressHex: "0x08000000",
+        maxRepresentationBytes,
+        svdPeripherals,
+      });
+    const expected = expectResultValue(read(200_000));
+    expect(expected.accesses).toMatchObject([
+      { peripheral_name: name, architectural_block: null },
+    ]);
+    expect(expected.peripheral_groups).toMatchObject([
+      { peripheral_name: name, architectural_block: null },
+    ]);
+    const required = Buffer.byteLength(JSON.stringify(expected));
+    expect(read(required)).toEqual({ ok: true, value: expected });
+    expect(read(required - 1)).toMatchObject({
+      ok: false,
+      error: {
+        failure: {
+          kind: "limit",
+          limit: {
+            name: "max_representation_bytes",
+            maximum: required - 1,
+            required,
+          },
+        },
+      },
+    });
+  });
+
+  it("counts JSON escaping of ambiguous peripheral names against max_representation_bytes", () => {
+    const prefix = '"'.repeat(60_000);
+    const { peripherals: svdPeripherals } = svdMap(
+      `<device><peripherals>${["Z", "A"]
+        .map(
+          (suffix) =>
+            `<peripheral><name>${prefix}${suffix}</name><baseAddress>0x40013000</baseAddress><addressBlock><offset>0</offset><size>0x100</size><usage>registers</usage></addressBlock></peripheral>`,
+        )
+        .join("")}</peripherals></device>`,
+      { maxExpandedChars: 300_000 },
+    );
+    expect(
+      parse("riscv32", littleEndian(0x4001_37b7, 0x0007_a703), {
+        baseAddressHex: "0x08000000",
+        maxRepresentationBytes: 150_000,
+        svdPeripherals,
+      }),
+    ).toMatchObject({
+      ok: false,
+      error: {
+        failure: {
+          kind: "limit",
+          limit: { name: "max_representation_bytes" },
+        },
+      },
+    });
+  });
+
   it("reports one anomaly for 4096 accesses to one ambiguous address with long names", () => {
     const prefix = "SHARED_".repeat(57_000);
     const { peripherals: svdPeripherals } = svdMap(
