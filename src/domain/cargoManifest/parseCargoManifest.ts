@@ -341,8 +341,12 @@ class CargoInventory {
     pointer: string,
   ): Result<void, AnalysisError> {
     const declaredBy = table.declaredBy;
-    const declaration =
+    const fields: Record<string, unknown> | undefined =
       typeof value === "string" ? { version: value } : record(value);
+    const declaration =
+      declaredBy === "workspace" && fields?.workspace !== undefined
+        ? { ...fields, workspace: undefined }
+        : fields;
     if (declaration === undefined) {
       const admitted = this.retain(key, pointer, table.target ?? "");
       if (!admitted.ok) return admitted;

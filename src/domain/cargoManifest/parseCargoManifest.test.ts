@@ -201,6 +201,32 @@ helper = { version = "1", optional = true }
     },
   );
 
+  it("only inherits a dependency at the package level", () => {
+    const value = readDemo(`
+[workspace.dependencies]
+serde = { workspace = true, version = "1" }
+missing = { workspace = true }
+[dependencies]
+serde = { workspace = true }
+`);
+    const byPointer = keyedByPointer(value);
+    expect(byPointer.get("/workspace/dependencies/serde")).toMatchObject({
+      source: "registry",
+      requirement: "1",
+    });
+    expect(byPointer.get("/dependencies/serde")).toMatchObject({
+      source: "workspace",
+    });
+    expect(value.summary.inherited_dependencies).toBe(1);
+    expect(value.diagnostics).toMatchObject([
+      {
+        code: "invalid-dependency-declaration",
+        source_pointer: "/workspace/dependencies/missing",
+      },
+    ]);
+    expect(value.source_coverage.status).toBe("partial");
+  });
+
   it("diagnoses an optional workspace dependency but lets a member opt in", () => {
     const value = readDemo(`
 [workspace.dependencies]
