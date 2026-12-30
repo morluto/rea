@@ -19,6 +19,18 @@ it.each(["\n", "\r\n"])(
   },
 );
 
+it.each(["\n", "\r\n"])(
+  "accepts empty lines around pointer fields with %j line endings",
+  (ending) => {
+    const extended = pointer.replace(version, `${version}ext-0-Test ${oid}\n`);
+    const expected = { oid, sizeBytes: "9223372036854775807" };
+    for (const text of [pointer, extended]) {
+      const spaced = text.replaceAll("\n", ending.repeat(2));
+      expect(parse(spaced)).toEqual(expected);
+      expect(parse(ending + spaced)).toEqual(expected);
+    }
+  },
+);
 it("counts the original bytes when checking the pointer limit", () => {
   const extended = (name: string) =>
     pointer.replace(version, `${version}ext-0-${name} ${oid}\n`);
@@ -27,6 +39,8 @@ it("counts the original bytes when checking the pointer limit", () => {
   );
   expect(parse(nearLimit)).toEqual({ oid, sizeBytes: "9223372036854775807" });
   expect(parse(nearLimit.replace("\n", "\r\n"))).toBeUndefined();
+  expect(parse("\n" + nearLimit)).toBeUndefined();
+  expect(parse(nearLimit + "\n")).toBeUndefined();
   expect(parse(extended("name").replace("\n", "\r\n"))).toEqual({
     oid,
     sizeBytes: "9223372036854775807",
@@ -75,6 +89,8 @@ it.each([
   pointer.replaceAll("\n", "\r"),
   pointer.replace("\n", "\r\r\n"),
   pointer.replaceAll("\n", "\r\n").slice(0, -1),
+  pointer.replace(version, `${version} \n`),
+  pointer.replace(version, `${version}\t\n`),
   pointer + "unrelated text\n",
   pointer.replace(version, `${version}ext-0-a ${oid}\next-0-b ${oid}\n`),
   pointer.replace(version, `${version}ext-0-${"x".repeat(1024)} ${oid}\n`),

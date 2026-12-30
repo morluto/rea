@@ -26,7 +26,9 @@ export const couldBeGitLfsPointer = (
 ): boolean =>
   fileSize < POINTER_LIMIT &&
   fileSize >= VERSION_PREFIX.length &&
-  VERSION_PREFIX.every((byte, index) => prefix[index] === byte);
+  (VERSION_PREFIX.every((byte, index) => prefix[index] === byte) ||
+    prefix[0] === 0x0a ||
+    (prefix[0] === 0x0d && prefix[1] === 0x0a));
 
 export const parseGitLfsPointer = (
   prefix: Uint8Array,
@@ -36,8 +38,7 @@ export const parseGitLfsPointer = (
     return undefined;
   const text = decodeUtf8PreservingBomOrNull(prefix.subarray(0, fileSize));
   if (text === null || !text.endsWith("\n")) return undefined;
-  const lines = text.split(/\r?\n/u);
-  lines.pop();
+  const lines = text.split(/\r?\n/u).filter((line) => line.length > 0);
   const oid = OID.exec(lines.at(-2) ?? "")?.[1];
   const sizeBytes = SIZE.exec(lines.at(-1) ?? "")?.[1];
   if (

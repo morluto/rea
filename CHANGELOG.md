@@ -52,6 +52,8 @@
 - Start the largest upcoming functions early in Ghidra `decompile-all` and `batch_decompile` runs, so one slow function no longer leaves the other decompiler processes idle. Results and their order are unchanged. [#25282](https://github.com/morluto/rea/issues/25282).
 - List the C++ classes in a Windows, Linux or Android program or library without a disassembler. `inspect_cpp_classes` and `rea inspect-cpp-classes` read the RTTI in PE and ELF files and return class names, base classes, vftables and virtual function addresses, and can find the class that owns a function. [#3624](https://github.com/morluto/rea/issues/3624).
 
+- Recognize Git LFS pointers with empty lines and report the object ID and size when the actual file is missing. [#26814](https://github.com/morluto/rea/pull/26814) Thanks @XiaoBinGan.
+
 - Recognize Git LFS extension names such as `MyExt` and `my_ext` when a selected file still points to its download. [#26770](https://github.com/morluto/rea/pull/26770)
 
 - Recognize Git LFS pointers with Windows line endings and show how to get the actual file when selecting a binary or inspecting a model. [#26716](https://github.com/morluto/rea/pull/26716)
