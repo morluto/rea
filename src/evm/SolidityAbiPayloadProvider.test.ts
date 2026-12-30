@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto";
-import { writeFile } from "node:fs/promises";
+import { open, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
 
+import { expectDescriptorRetryCancellation } from "../../tests/fixtures/descriptorCloseFailure.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { SolidityAbiPayloadService } from "../application/evm/SolidityAbiPayloadService.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
@@ -25,6 +26,8 @@ const ABI = JSON.stringify({
   ],
 });
 const PAYLOAD = `0x70a08231${"5".padStart(64, "0")}\n`;
+
+vi.mock(import("node:fs/promises"), { spy: true });
 
 const files = async (abi: string | Uint8Array, payload: string) => {
   const root = await createTestTempDirectory("rea-solidity-abi-");
@@ -56,6 +59,19 @@ const sha256 = (content: string | Uint8Array) =>
   createHash("sha256").update(content).digest("hex");
 
 describe("decode_solidity_abi_payload", () => {
+  it("cancels while retrying a retained payload close and recovers both files", async () => {
+    const input = decodeSolidityAbiPayloadInputSchema.parse(
+      await files(ABI, PAYLOAD),
+    );
+    const recovered = await expectDescriptorRetryCancellation({
+      openFile: vi.mocked(open),
+      provider: new SolidityAbiPayloadProvider(),
+      input,
+      operation: "decode_solidity_abi_payload",
+    });
+    expect(await decode(input)).toEqual({ ok: true, value: recovered });
+  });
+
   it("identifies both files, the decoded payload and rejected entries", async () => {
     const input = await files(ABI, PAYLOAD);
     const result = await decode(input);

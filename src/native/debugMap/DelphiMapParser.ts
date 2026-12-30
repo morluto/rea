@@ -4,6 +4,7 @@ import type {
 } from "../../domain/native/delphiMap.js";
 import {
   delphiMapLines,
+  isDelphiMapCoordinate,
   parseDelphiMapHeader,
 } from "../../domain/native/delphiMapSyntax.js";
 import {
@@ -14,7 +15,6 @@ import {
 const PUBLIC_SEPARATOR = /[ \t]+/u;
 const SYMBOL_LINE_BREAK = /[\r\n\u2028\u2029]/u;
 const SOURCE_LINE_NUMBER = /^[0-9]+$/u;
-const COORDINATE = /^[0-9a-f]+:[0-9a-f]+$/iu;
 const COORDINATE_FIELDS = /^[^:\s]+:[^:\s]+$/u;
 const SEGMENT_COLUMNS =
   /^([0-9a-f]+:[0-9a-f]+)[ \t]+([0-9a-f]+)[ \t]+C=(\S+)[ \t]+S=(\S+)[ \t]+G=(\S+)[ \t]+M=/iu;
@@ -147,6 +147,8 @@ export const parseDelphiMap = async (
   let active: keyof typeof tables | undefined;
   let sourceTable: SourceTable | undefined;
   let programEntryPoint: ProgramEntryPoint | null = null;
+  let firstMalformedEntryPointLine: number | undefined;
+  let malformedEntryPoints = 0;
   let recognized = false;
   let observedMatches = 0;
   let mapLine = 0;
@@ -175,12 +177,17 @@ export const parseDelphiMap = async (
     const header = parseDelphiMapHeader(line);
     if (header !== undefined) {
       if (header.kind === "entry-point") {
-        recognized = true;
         active = undefined;
-        programEntryPoint = recordProgramEntryPoint(programEntryPoint, {
-          address: header.address,
-          map_line: mapLine,
-        });
+        if (header.address === null) {
+          firstMalformedEntryPointLine ??= mapLine;
+          malformedEntryPoints++;
+        } else {
+          recognized = true;
+          programEntryPoint = recordProgramEntryPoint(programEntryPoint, {
+            address: header.address,
+            map_line: mapLine,
+          });
+        }
       } else if (header.kind === "resource-end") {
         active = undefined;
       } else if (header.kind === "malformed-lines") {
@@ -204,7 +211,7 @@ export const parseDelphiMap = async (
       const address = line.slice(0, separator.index);
       const symbol = line.slice(separator.index + separator[0].length);
       if (
-        !COORDINATE.test(address) ||
+        !isDelphiMapCoordinate(address) ||
         symbol.length === 0 ||
         SYMBOL_LINE_BREAK.test(symbol)
       ) {
@@ -262,7 +269,7 @@ export const parseDelphiMap = async (
           break;
         }
         const validLineNumber = SOURCE_LINE_NUMBER.test(sourceLine);
-        const validAddress = COORDINATE.test(address);
+        const validAddress = isDelphiMapCoordinate(address);
         if (!validLineNumber || !validAddress) {
           malformedLine = true;
           const delimited =
@@ -330,6 +337,11 @@ export const parseDelphiMap = async (
     },
     limitations: [
       `${coordinateDescription} Executable association and conversion to file offsets, RVAs, or runtime addresses require separate evidence.`,
+      ...(firstMalformedEntryPointLine === undefined
+        ? []
+        : [
+            `Skipped ${malformedEntryPoints} malformed program entry point declaration${malformedEntryPoints === 1 ? "" : "s"}. The first is at MAP line ${firstMalformedEntryPointLine}.`,
+          ]),
     ],
   };
 };

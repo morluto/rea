@@ -28,7 +28,7 @@ import * as jsonSerialization from "../../../src/domain/jsonSerialization.js";
 import { PrivateRuntimeRoot } from "../../../src/process/PrivateRuntimeRoot.js";
 import { ToolResultDelivery } from "../../../src/server/ToolResultDelivery.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
-import { createDeferred } from "../../fixtures/binarySession.js";
+import { createDeferred } from "../../fixtures/deferred.js";
 import { awaitAcknowledgement } from "../../fixtures/lifecycleAcknowledgement.js";
 import {
   parseCancelledMcpDelivery,

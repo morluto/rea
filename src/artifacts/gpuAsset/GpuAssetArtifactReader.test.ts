@@ -447,6 +447,65 @@ describe("DDS headers", () => {
     },
   );
 
+  it.each([
+    { format: 103, name: "NV12", bytes: 1 },
+    { format: 104, name: "P010", bytes: 2 },
+    { format: 105, name: "P016", bytes: 2 },
+  ])(
+    "requires the chroma rows in every $name array layer without a pitch",
+    async ({ format, name, bytes }) => {
+      const width = 10,
+        height = 6,
+        layers = 3;
+      const row = width * bytes;
+      const luma = row * height;
+      const chroma = row * (height / 2);
+      const expected = layers * (luma + chroma);
+      for (const payload of [expected - chroma, expected, expected + chroma]) {
+        const image = ddsDx10Fixture(format, payload, {
+          width,
+          height,
+          layers,
+        });
+        const result = await read("dds", image);
+        expect(result.metadata).toMatchObject({
+          dx10: { dxgi_format_name: name, array_size: layers },
+          expected_payload_bytes: expected,
+          payload_bytes: payload,
+          extent_check:
+            payload === expected
+              ? "consistent"
+              : payload < expected
+                ? "truncated"
+                : "trailing-bytes",
+        });
+        expect(result.coverage[0]?.status).toBe(
+          payload === expected ? "complete" : "unknown",
+        );
+      }
+    },
+  );
+
+  it.each([100, 101, 102, 103, 104, 105])(
+    "does not size invalid volume arrays for DXGI format %i",
+    async (format) => {
+      const image = ddsDx10Fixture(format, 16, {
+        width: 4,
+        height: 4,
+        layers: 2,
+      });
+      image.writeUInt32LE(4, 132);
+      const result = await read("dds", image);
+      expect(result.metadata).toMatchObject({
+        dx10: { array_size: 2, resource_dimension: 4 },
+        expected_payload_bytes: null,
+      });
+      expect(result.coverage[0]?.status).toBe("unknown");
+      expect(result.coverage[0]?.limitations).toContainEqual(
+        expect.stringContaining("arraySize"),
+      );
+    },
+  );
   it.each([0, 24])(
     "reports a missing NV12 chroma plane with %i stored bytes and no pitch",
     async (stored) => {

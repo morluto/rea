@@ -37,8 +37,9 @@ export class LocalWebModuleArtifacts implements WebModuleArtifactPort {
   async load(input: WebModuleTraceInput, options?: ExecutionOptions) {
     const acquisition = new WebArtifactAcquisition();
     try {
-      return await this.#cleanup.resources.run(() =>
-        this.#load(input, acquisition, options),
+      return await this.#cleanup.resources.run(
+        () => this.#load(input, acquisition, options),
+        options?.signal,
       );
     } catch (cause: unknown) {
       return err(

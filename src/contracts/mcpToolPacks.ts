@@ -29,7 +29,7 @@ export const MCP_TOOL_PACKS = [
   },
   {
     id: "native",
-    label: "Windows, Mac and Linux program files",
+    label: "Windows, Mac and Linux program files, without deep analysis",
     families: ["native", "session"],
   },
   { id: "all", label: "All current tools", families: TOOL_FAMILY_IDS },

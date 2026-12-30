@@ -657,6 +657,7 @@ const SERVICE_TOOL_BINDINGS = {
             retryCleanup: sessionResourceCleanupRetry(
               options,
               "reset_investigation",
+              signal,
             ),
           }),
       },

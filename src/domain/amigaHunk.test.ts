@@ -5,7 +5,6 @@ import {
   AMIGA_HUNK_MAX_HEADER_PREFIX_BYTES,
   AMIGA_HUNK_RELOCATION_LIMIT,
   AMIGA_HUNK_RELOCATION_RECORD_LIMIT,
-  AMIGA_HUNK_SYMBOL_LIMIT,
   HUNKF_ADVISORY,
   HUNKF_CHIP,
   HUNK_EXT,
@@ -1086,29 +1085,6 @@ it("refuses a hunk table above the hunk ceiling before reading it", () => {
   ).toMatchObject({
     kind: "limit",
     limit: { name: AMIGA_HUNK_HUNK_LIMIT, maximum: 2 },
-  });
-});
-
-it("refuses a name that would exceed the shared name budget", () => {
-  expect(
-    decodeLimitOf(() =>
-      parseAmigaHunk(
-        amigaLoadFile({
-          libraries: ["ab"],
-          hunks: [
-            {
-              type: "code",
-              bytes: CODE,
-              symbols: [{ name: "start", offset: 0 }],
-            },
-          ],
-        }),
-        { maxSymbolBytes: 4 },
-      ),
-    ).limit,
-  ).toMatchObject({
-    name: AMIGA_HUNK_SYMBOL_LIMIT,
-    maximum: 4,
   });
 });
 

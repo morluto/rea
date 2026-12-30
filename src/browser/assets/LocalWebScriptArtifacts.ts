@@ -36,7 +36,10 @@ export class LocalWebScriptArtifacts implements WebScriptArtifactPort {
 
   async load(input: SelectedWebScriptInput, options?: ExecutionOptions) {
     try {
-      return await this.resources.run(() => this.#load(input, options));
+      return await this.resources.run(
+        () => this.#load(input, options),
+        options?.signal,
+      );
     } catch (cause: unknown) {
       return err(
         webArtifactReadError(

@@ -1,6 +1,7 @@
 import type { FileHandle } from "node:fs/promises";
 import { open, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { afterEach, expect, it, vi } from "vitest";
 
 import {
@@ -23,6 +24,8 @@ import {
 } from "../../../src/filesystem/OwnedRegularFile.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { closedAfterTest } from "../../support/closedAfterTest.js";
+import { phaseGate, settledCause } from "../../support/lifecycleHarness.js";
+import { interceptFileCloses } from "../../support/interceptFileCloses.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -47,17 +50,14 @@ it.each(
     const controller = new AbortController();
     const reason = { caller: "cancel during final close" };
     const primary = new Error("physical read refused");
-    const nativeClose = OwnedFileHandle.prototype.close;
     let denied = true;
     const owners: OwnedFileHandle[] = [];
-    vi.spyOn(OwnedFileHandle.prototype, "close").mockImplementation(
-      async function (this: OwnedFileHandle) {
-        owners.push(this);
-        if (owners.length === abortAttempt) controller.abort(reason);
-        if (denied) throw new Error("controlled close denial");
-        await nativeClose.call(this);
-      },
-    );
+    interceptFileCloses(async ({ owner, close }) => {
+      owners.push(owner);
+      if (owners.length === abortAttempt) controller.abort(reason);
+      if (denied) throw new Error("controlled close denial");
+      await close();
+    });
     const failure: unknown = await withRegularFile(
       path,
       async (handle) => {
@@ -354,15 +354,12 @@ it("observes cancellation during a recovered descriptor close", async () => {
   const controller = new AbortController();
   const reason = new Error("cancel during close retry");
   const resources = closedAfterTest(new ArtifactResourceScope());
-  const nativeClose = OwnedFileHandle.prototype.close;
   let attempts = 0;
-  vi.spyOn(OwnedFileHandle.prototype, "close").mockImplementation(
-    async function (this: OwnedFileHandle) {
-      if (++attempts === 1) throw new Error("transient close failure");
-      await nativeClose.call(this);
-      controller.abort(reason);
-    },
-  );
+  interceptFileCloses(async ({ close }) => {
+    if (++attempts === 1) throw new Error("transient close failure");
+    await close();
+    controller.abort(reason);
+  });
   await expect(
     withRegularFile(path, (handle) => handle.readFile(), {
       signal: controller.signal,
@@ -432,14 +429,11 @@ it.each(
     const path = await inputFile("file bytes");
     const controller = new AbortController();
     const resources = closedAfterTest(new ArtifactResourceScope());
-    const nativeClose = OwnedFileHandle.prototype.close;
     let allowClose = false;
-    vi.spyOn(OwnedFileHandle.prototype, "close").mockImplementation(
-      async function (this: OwnedFileHandle) {
-        if (!allowClose) throw new Error("close unavailable");
-        await nativeClose.call(this);
-      },
-    );
+    interceptFileCloses(async ({ close }) => {
+      if (!allowClose) throw new Error("close unavailable");
+      await close();
+    });
     const failure: unknown = await withRegularFile(
       path,
       async () => {
@@ -459,5 +453,63 @@ it.each(
     expect(retried.outcome.cause).toBe(reason);
     expect(retried.cleanup !== undefined).toBe(retryFails);
     expect(resources.hasPending).toBe(retryFails);
+  },
+);
+
+it.each(["raw", "mapped"] as const)(
+  "leaves a pending descriptor retry on %s cancellation without opening another file",
+  async (mode) => {
+    const path = await inputFile();
+    const resources = closedAfterTest(new ArtifactResourceScope());
+    const retry = phaseGate<OwnedFileHandle>();
+    const attempts: OwnedFileHandle[] = [];
+    interceptFileCloses(async ({ owner, close }) => {
+      attempts.push(owner);
+      if (attempts.length <= 2) throw new Error("prior close refused");
+      if (attempts.length === 3) await retry.hold(owner);
+      await close();
+    });
+    const failure = await settledCause(readRegularFile(path, { resources }));
+    if (!(failure instanceof RetainedRegularFileCleanupFailure))
+      throw new Error("expected a retained descriptor");
+    const waiting = new AbortController();
+    const reason = new RegularFileReadFailure(new Error("caller-owned reason"));
+    const mapped = new Error("mapped cancellation");
+    const cancellationFailure = vi.fn(() => mapped);
+    const admit = vi.fn();
+    const pending = settledCause(
+      readRegularFile(path, {
+        resources,
+        signal: waiting.signal,
+        admit,
+        ...(mode === "raw" ? {} : { cancellationFailure }),
+      }),
+    );
+    const survivor = readRegularFile(path, { resources });
+    try {
+      const owner = await retry.reached(pending, "retained close");
+      waiting.abort(reason);
+      expect(await Promise.race([pending, nextTurn("still waiting")])).toBe(
+        mode === "raw" ? reason : mapped,
+      );
+      expect(cancellationFailure.mock.calls).toEqual(
+        mode === "raw" ? [] : [[reason]],
+      );
+      expect(attempts).toHaveLength(3);
+      expect(attempts.every((item) => item === owner)).toBe(true);
+      expect(owner).toBe(failure.owner);
+      expect(owner.handle.fd).toBeGreaterThanOrEqual(0);
+      expect(resources.cleanupResources).toEqual([path]);
+      expect(failure.cleanupLease.released).toBe(false);
+    } finally {
+      retry.release();
+      await pending;
+      expect((await survivor).equals(Buffer.from("fixture bytes"))).toBe(true);
+    }
+    expect(admit).not.toHaveBeenCalled();
+    expect(failure.cleanupLease.released).toBe(true);
+    expect(failure.owner.handle.fd).toBe(-1);
+    expect(resources.hasPending).toBe(false);
+    expect(attempts).toHaveLength(4);
   },
 );

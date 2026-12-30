@@ -35,7 +35,7 @@ import {
 } from "../../src/process/OwnedCommand.js";
 import type { ProviderProcessSupervisor } from "../../src/process/ProviderProcess.js";
 import { REVERSE_ENGINEERING_TOOL_CONTRACTS } from "../../src/contracts/reverseEngineeringToolContracts.js";
-import { createDeferred } from "../fixtures/binarySession.js";
+import { createDeferred } from "../fixtures/deferred.js";
 import { awaitAcknowledgement } from "../fixtures/lifecycleAcknowledgement.js";
 import { waitFor } from "../support/testWait.js";
 import { withVerifierCleanup } from "../../scripts/lib/verifier-cleanup.mjs";

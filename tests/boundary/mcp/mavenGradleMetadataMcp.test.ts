@@ -1,12 +1,11 @@
+import { cancelledToolCall } from "../../support/mcp/cancelledToolCall.js";
 import { createHash } from "node:crypto";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { MavenGradleUnresolvedCollector } from "../../../src/java/MavenGradleUnresolvedCollector.js";
 import { ToolResultDelivery } from "../../../src/server/ToolResultDelivery.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { parseCancelledMcpDelivery } from "../../fixtures/mcpToolError.js";
-import { phaseArrival, settledCause } from "../../support/lifecycleHarness.js";
 import { callStructured } from "../../support/mcp/mcpFixture.js";
-import { observeToolCall } from "../../support/mcpToolCallObserver.js";
 import { contractNamed } from "../../../src/cli/contractCliDescription.js";
 import { MAVEN_GRADLE_METADATA_TOOL_CONTRACTS } from "../../../src/contracts/java/mavenGradleMetadataToolContracts.js";
 import { mavenGradleMetadataSchema } from "../../../src/domain/java/mavenGradleMetadata.js";
@@ -133,10 +132,7 @@ it("stops projecting Gradle dependency rows when the MCP caller cancels", async 
     name: "inspect_maven_gradle_metadata",
     arguments: { path },
   };
-  const controller = new AbortController();
-  const reason = new Error("cancel Gradle dependency projection");
-  const queued = phaseArrival();
-  const observed = observeToolCall(request.name, { kind: "none" });
+  const cancelled = cancelledToolCall(client, request);
   const delivery = vi.spyOn(
     ToolResultDelivery.prototype,
     "toPartialErrorToolResult",
@@ -156,34 +152,21 @@ it("stops projecting Gradle dependency rows when the MCP caller cancels", async 
         markers.has(artifact_id) &&
         ++projected === 1
       ) {
-        setImmediate(() => controller.abort(reason));
-        queued.arrive();
+        cancelled.cancelNextTurn();
       }
       return coordinates.apply(this, args);
     });
   const restore = () => {
     scan.mockRestore();
     delivery.mockRestore();
-    observed.restore();
   };
-  onTestFinished(() => {
-    controller.abort();
-    restore();
-  });
+  onTestFinished(restore);
 
-  const pending = settledCause(
-    client.callTool(request, { signal: controller.signal }),
-  );
-  await queued.reached(pending, reason.message);
-  expect.soft(await pending).toMatchObject({
-    code: "REQUEST_TIMEOUT",
-    message: expect.stringContaining(reason.message),
-  });
-  await observed.settled(new Promise<never>(() => undefined), request.name);
+  await cancelled.run();
   const [prepared] = delivery.mock.results;
   restore();
   expect.soft(projected).toBeLessThan(names.length);
-  expect(observed.replies).toHaveLength(0);
+  expect(cancelled.replies).toHaveLength(0);
   if (prepared?.type !== "return")
     throw new Error("Expected cancellation delivery");
   const error = parseCancelledMcpDelivery(await prepared.value);

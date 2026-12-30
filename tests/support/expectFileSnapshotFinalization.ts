@@ -1,11 +1,12 @@
 import { createHash } from "node:crypto";
-import { expect, vi } from "vitest";
+import { expect } from "vitest";
 
 import type { AnalysisError } from "../../src/domain/analysisErrorBase.js";
 import { projectAnalysisError } from "../../src/domain/analysisErrorProjection.js";
 import type { Evidence } from "../../src/domain/evidence.js";
 import type { Result } from "../../src/domain/result.js";
 import { OwnedFileHandle } from "../../src/filesystem/OwnedFileHandle.js";
+import { interceptFileCloses } from "./interceptFileCloses.js";
 
 export const fileSnapshotFinalizationModes = [
   "control",
@@ -37,16 +38,16 @@ export const expectFileSnapshotFinalization = async (
   );
   const cancel = mode === "close-cancel" || mode === "close-both";
   const failedClose = mode === "close-failure" || mode === "close-both";
-  const original = OwnedFileHandle.prototype.close;
   let owner: OwnedFileHandle | undefined;
-  const close = vi
-    .spyOn(OwnedFileHandle.prototype, "close")
-    .mockImplementationOnce(async function (this: OwnedFileHandle) {
-      owner = this;
+  const close = interceptFileCloses(
+    async ({ owner: file, close }) => {
+      owner = file;
       if (cancel) controller.abort(reason);
       if (failedClose) throw closeFailure;
-      await original.call(this);
-    });
+      await close();
+    },
+    { once: true },
+  );
   const service = createService();
   try {
     const result = await service.inspect(

@@ -70,12 +70,9 @@ const DDS_RESOURCE_MISC_TEXTURECUBE = 0x4;
 const D3D10_RESOURCE_DIMENSION_TEXTURE2D = 3;
 const D3D10_RESOURCE_DIMENSION_TEXTURE3D = 4;
 
-interface DdsStorageUnit {
-  readonly width: number;
-  readonly height: number;
-  readonly bytes: number;
-  readonly planar420?: true;
-}
+type DdsStorageUnit =
+  | { readonly width: number; readonly height: number; readonly bytes: number }
+  | { readonly lumaBytes: 1 | 2 };
 
 const dxgiRange = (first: number, last: number): number[] =>
   Array.from({ length: last - first + 1 }, (_, index) => first + index);
@@ -122,9 +119,9 @@ const DDS_STORAGE_UNITS = new Map<number | string, DdsStorageUnit>([
   ...storageUnits([...dxgiRange(48, 59), 85, 86, 115, 191], 1, 1, 2),
   ...storageUnits(dxgiRange(60, 65), 1, 1, 1),
   [66, { width: 8, height: 1, bytes: 1 }],
-  [103, { width: 1, height: 1, bytes: 1, planar420: true }],
-  [104, { width: 1, height: 1, bytes: 2, planar420: true }],
-  [105, { width: 1, height: 1, bytes: 2, planar420: true }],
+  [103, { lumaBytes: 1 }],
+  [104, { lumaBytes: 2 }],
+  [105, { lumaBytes: 2 }],
   ...storageUnits([68, 69, 107, "RGBG", "GRGB", "UYVY", "YUY2"], 2, 1, 4),
   ...storageUnits([108, 109], 2, 1, 8),
   ...storageUnits(numericLegacyFourCcs(116), 1, 1, 16),
@@ -143,25 +140,45 @@ const ddsStorageUnit = (
 };
 
 const ddsRowBytes = (width: number, unit: DdsStorageUnit): number =>
-  Math.ceil(width / unit.width) * unit.bytes;
+  "lumaBytes" in unit
+    ? width * unit.lumaBytes
+    : Math.ceil(width / unit.width) * unit.bytes;
+
+interface DdsGeometry {
+  readonly width: number;
+  readonly height: number;
+  readonly depth: number;
+  readonly layers: number;
+  readonly faces: number;
+  readonly mips: number;
+  readonly dx10: DdsMetadata["dx10"];
+}
 
 const ddsExpectedBytes = (
-  width: number,
-  height: number,
-  depth: number,
-  mips: number,
-  layers: number,
-  unit: DdsStorageUnit | undefined,
+  unit: DdsStorageUnit,
+  { width, height, depth, layers, faces, mips, dx10 }: DdsGeometry,
 ): number | null => {
-  if (unit === undefined) return null;
   let total = 0;
-  for (let level = 0; level < mips; level++) {
-    const w = Math.max(1, width >>> level);
-    const h = Math.max(1, height >>> level);
-    const d = Math.max(1, depth >>> level);
-    const rows = unit.planar420 ? h + h / 2 : Math.ceil(h / unit.height);
-    total += ddsRowBytes(w, unit) * rows * d;
-  }
+  if ("lumaBytes" in unit) {
+    if (
+      dx10?.resource_dimension !== D3D10_RESOURCE_DIMENSION_TEXTURE2D ||
+      dx10.array_size === 0 ||
+      faces !== 1 ||
+      mips !== 1 ||
+      width === 0 ||
+      height === 0 ||
+      width % 2 !== 0 ||
+      height % 2 !== 0
+    )
+      return null;
+    total = ddsRowBytes(width, unit) * (height + height / 2);
+  } else
+    for (let level = 0; level < mips; level++) {
+      const w = Math.max(1, width >>> level);
+      const h = Math.max(1, height >>> level);
+      const d = Math.max(1, depth >>> level);
+      total += ddsRowBytes(w, unit) * Math.ceil(h / unit.height) * d;
+    }
   total *= layers;
   return Number.isSafeInteger(total) ? total : null;
 };
@@ -207,6 +224,7 @@ export const ddsLayout = (
     dx10 === null
       ? (caps2 & DDSCAPS2_VOLUME) !== 0
       : dx10.resource_dimension === D3D10_RESOURCE_DIMENSION_TEXTURE3D;
+  const invalidVolumeArray = volume && dx10 !== null && dx10.array_size !== 1;
   const depth = volume ? Math.max(1, u32(24)) : 1;
   const declaredMips = Math.max(1, u32(28));
   const mips = declaredMips <= MAX_LEVELS ? declaredMips : undefined;
@@ -225,23 +243,24 @@ export const ddsLayout = (
   const pitchDeclared = (u32(8) & DDSD_PITCH) !== 0;
   const rowsUnpadded =
     unit === undefined ||
-    unit.height > 1 ||
+    ("height" in unit && unit.height > 1) ||
     !pitchDeclared ||
     u32(20) === ddsRowBytes(width, unit);
-  const supportedShape =
-    !unit?.planar420 ||
-    (dx10?.resource_dimension === D3D10_RESOURCE_DIMENSION_TEXTURE2D &&
-      dx10.array_size > 0 &&
-      faces === 1 &&
-      mips === 1 &&
-      width > 0 &&
-      width % 2 === 0 &&
-      height > 0 &&
-      height % 2 === 0);
   const expected =
-    mips === undefined || !rowsUnpadded || !supportedShape
+    unit === undefined ||
+    invalidVolumeArray ||
+    mips === undefined ||
+    !rowsUnpadded
       ? null
-      : ddsExpectedBytes(width, height, depth, mips, layers, unit);
+      : ddsExpectedBytes(unit, {
+          width,
+          height,
+          depth,
+          layers,
+          faces,
+          mips,
+          dx10,
+        });
   const payloadOffset = hasDx10 ? 148 : 128;
   const payloadBytes = Math.max(0, fileSize - payloadOffset);
   const limitations: string[] = [];
@@ -262,13 +281,21 @@ export const ddsLayout = (
     limitations.push(
       `DDS numeric FourCC ${String(u32(84))} can name a D3DFORMAT or DXGI_FORMAT. The payload size was not derived.`,
     );
-  if (expected === null && (!ambiguousFourCc || mips === undefined))
+  if (invalidVolumeArray)
     limitations.push(
-      mips === undefined
-        ? `The DDS header declares ${String(declaredMips)} mip levels, more than ${String(MAX_LEVELS)}; the payload size was not derived.`
-        : !rowsUnpadded
-          ? "The DDS rows are padded to a declared pitch; the payload size was not derived."
-          : "The DDS payload size was not derived for this pixel format; payload bytes are listed but not checked against the declared dimensions.",
+      `DDS 3D textures require arraySize 1. The DX10 header declares ${String(dx10.array_size)}; the payload size was not derived.`,
+    );
+  if (mips === undefined)
+    limitations.push(
+      `The DDS header declares ${String(declaredMips)} mip levels, more than ${String(MAX_LEVELS)}; the payload size was not derived.`,
+    );
+  else if (!rowsUnpadded)
+    limitations.push(
+      "The DDS rows are padded to a declared pitch; the payload size was not derived.",
+    );
+  else if (expected === null && !invalidVolumeArray && !ambiguousFourCc)
+    limitations.push(
+      "The DDS payload size was not derived for this pixel format; payload bytes are listed but not checked against the declared dimensions.",
     );
   return {
     metadata: {
@@ -303,7 +330,8 @@ export const ddsLayout = (
             },
           ],
     limitations,
-    regionsExamined: ambiguousFourCc ? "unknown" : "complete",
+    regionsExamined:
+      invalidVolumeArray || ambiguousFourCc ? "unknown" : "complete",
   };
 };
 
@@ -330,6 +358,24 @@ const indexOf = (value: unknown): number | undefined =>
     : undefined;
 const isDataUri = (value: unknown): boolean =>
   typeof value === "string" && /^data:/iu.test(value);
+
+const imageViewRange = (
+  view: Readonly<Record<string, unknown>>,
+  limit: number | undefined,
+) => {
+  const start =
+    view["byteOffset"] === undefined ? 0 : indexOf(view["byteOffset"]);
+  const length = indexOf(view["byteLength"]);
+  if (
+    limit === undefined ||
+    start === undefined ||
+    length === undefined ||
+    length === 0 ||
+    length > limit - start
+  )
+    return undefined;
+  return { start, length };
+};
 
 const readGlbJsonChunk = async (
   read: AssetRead,
@@ -432,6 +478,18 @@ export const glbLayout = async (
       `GLB chunks end at ${String(at)}, not at the declared length ${String(declaredLength)}`,
       at,
     );
+  if (version === 2) {
+    const misplaced = chunks.find(
+      ({ type }, index) =>
+        (type === "JSON" && index !== 0) || (type === "BIN" && index !== 1),
+    );
+    if (misplaced !== undefined) {
+      regionsExamined = "unknown";
+      limitations.push(
+        `GLB 2 allows one initial JSON chunk and an optional BIN chunk in second position. The ${misplaced.type} chunk with data at offset ${String(misplaced.offset)} is out of place.`,
+      );
+    }
+  }
   if (jsonStatus !== "parsed") regionsExamined = "unknown";
   const counts: Record<string, number> = {};
   for (const [key, value] of Object.entries(json))
@@ -445,6 +503,7 @@ export const glbLayout = async (
   }
   const images = boundedList(arrayOf(json["images"]), MAX_GLB_IMAGES);
   if (images.omitted > 0) regionsExamined = "unknown";
+  let invalidUriViews = 0;
   let conflictingImages = 0;
   let unresolvedImages = 0;
   let externalImages = 0;
@@ -506,23 +565,17 @@ export const glbLayout = async (
       bufferIndex === undefined ? undefined : asRecord(buffers[bufferIndex]);
     if (buffer !== undefined && typeof buffer["uri"] === "string") {
       if (!isDataUri(buffer["uri"])) externalImages++;
+      if (imageViewRange(view, indexOf(buffer["byteLength"])) === undefined)
+        invalidUriViews++;
       return;
     }
-    const start =
-      view["byteOffset"] === undefined ? 0 : indexOf(view["byteOffset"]);
-    const length = indexOf(view["byteLength"]);
-    if (
-      bin === undefined ||
-      bufferIndex !== 0 ||
-      embeddedByteLimit === undefined ||
-      start === undefined ||
-      length === undefined ||
-      length === 0 ||
-      length > embeddedByteLimit - start
-    ) {
+    const range =
+      bufferIndex === 0 ? imageViewRange(view, embeddedByteLimit) : undefined;
+    if (bin === undefined || range === undefined) {
       unresolvedImages++;
       return;
     }
+    const { start, length } = range;
     const mime = imageRecord["mimeType"];
     const extension =
       typeof mime === "string"
@@ -536,6 +589,12 @@ export const glbLayout = async (
       length,
     });
   });
+  if (invalidUriViews > 0) {
+    regionsExamined = "unknown";
+    limitations.push(
+      `${String(invalidUriViews)} GLB image(s) lack a valid nonempty range within their declared URI-backed buffer.`,
+    );
+  }
   if (conflictingImages > 0) {
     regionsExamined = "unknown";
     limitations.push(

@@ -1,3 +1,4 @@
+import { cancelledToolCall } from "../../support/mcp/cancelledToolCall.js";
 import { advertisedMcpToolSchemas } from "../../fixtures/advertisedMcpTool.js";
 import { unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -15,8 +16,9 @@ import { createToolResultDelivery } from "../../../src/server/toolResult.js";
 import { DevicetreeProvider } from "../../../src/firmware/devicetree/DevicetreeProvider.js";
 import { DevicetreeService } from "../../../src/application/binaryDiagnostics/DevicetreeService.js";
 import { silentLogger } from "../../../src/logger.js";
-import type { Evidence } from "../../../src/domain/evidence.js";
+import { parseEvidence, type Evidence } from "../../../src/domain/evidence.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
+import { budgetedSummaryOf } from "../../fixtures/mcpClientProjection.js";
 import {
   parseCancelledMcpDelivery,
   parseMcpToolError,
@@ -28,9 +30,12 @@ import {
   dtString,
 } from "../../../src/domain/firmware/devicetree.fixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { phaseArrival, settledCause } from "../../support/lifecycleHarness.js";
-import { callStructured, mcpTest } from "../../support/mcp/mcpFixture.js";
-import { observeToolCall } from "../../support/mcpToolCallObserver.js";
+import {
+  callStructured,
+  mcpTest,
+  successfulTool,
+} from "../../support/mcp/mcpFixture.js";
+import { cancelledViewScan } from "../../support/mcp/cancelledViewScan.js";
 
 const createDtbServer = (
   session: ReturnType<typeof createTestBinarySession>,
@@ -57,6 +62,99 @@ const createDtbServer = (
   );
   return server;
 };
+
+mcpTest.for(["property rows", "coverage checks"] as const)(
+  "stops validating retained Devicetree %s when MCP cancels a summary",
+  async (phase, { mcp }) => {
+    const session = closedAfterTest(
+      createTestBinarySession(() => {
+        throw new Error("DTB inspection must not start an engine");
+      }),
+    );
+    const server = createDtbServer(session);
+    const client = await mcp.connect(server, undefined, undefined, "budgeted");
+    const count = 768;
+    const marker = 0x00face00;
+    const path = join(
+      await createTestTempDirectory("rea-dtb-summary-cancel-"),
+      "board.dtb",
+    );
+    await writeFile(
+      path,
+      devicetreeFixture({
+        name: "",
+        properties: { phandle: cells(1) },
+        children: Array.from({ length: count }, (_, index) => ({
+          name: `summary-child-${index}`,
+          properties: {
+            "interrupt-parent": cells(1),
+            "summary-marker": cells(marker + index),
+          },
+        })),
+      }),
+    );
+    const parent = parseEvidence(
+      await callStructured(client, "inspect_devicetree", {
+        path,
+        detail: "complete",
+      }),
+    );
+    const retry = await cancelledViewScan({
+      client,
+      session,
+      parent,
+      total: count,
+      watch: (visit) => {
+        const testPattern = RegExp.prototype.test;
+        const add = Set.prototype.add;
+        const scan =
+          phase === "property rows"
+            ? vi.spyOn(RegExp.prototype, "test").mockImplementation(function (
+                this: RegExp,
+                value: string,
+              ) {
+                const index = Number.parseInt(value, 16) - marker;
+                if (
+                  this.source === "^[0-9a-f]*$" &&
+                  value.length === 8 &&
+                  index >= 0 &&
+                  index < count
+                )
+                  visit(index);
+                return testPattern.call(this, value);
+              })
+            : vi.spyOn(Set.prototype, "add").mockImplementation(function (
+                this: Set<unknown>,
+                value: unknown,
+              ) {
+                if (
+                  typeof value === "string" &&
+                  value.startsWith("/summary-child-")
+                )
+                  visit(value);
+                return add.call(this, value);
+              });
+        return [() => scan.mockRestore()];
+      },
+    });
+    expect(retry.normalized_result).toMatchObject({
+      kind: "summary",
+      parent_evidence_id: parent.evidence_id,
+      summary: {
+        coverage: { status: "complete", examined_nodes: count + 1 },
+        reservation_count: 1,
+        reference_count: count,
+        unresolved_reference_count: 0,
+      },
+    });
+    const automatic = parseEvidence(
+      budgetedSummaryOf(
+        await successfulTool(client, "inspect_devicetree", { path }),
+      ),
+    );
+    expect(automatic.evidence_id).toBe(retry.evidence_id);
+  },
+);
 
 mcpTest.for(["structure", "references"] as const)(
   "stops walking devicetree %s when the MCP caller cancels",
@@ -85,10 +183,7 @@ mcpTest.for(["structure", "references"] as const)(
       name: "inspect_devicetree",
       arguments: { path, detail: "summary" },
     };
-    const controller = new AbortController();
-    const reason = new Error(`cancel devicetree ${phase} walk`);
-    const queued = phaseArrival();
-    const observed = observeToolCall(request.name, { kind: "none" });
+    const cancelled = cancelledToolCall(client, request);
     const delivery = vi.spyOn(
       ToolResultDelivery.prototype,
       "toPartialErrorToolResult",
@@ -115,8 +210,7 @@ mcpTest.for(["structure", "references"] as const)(
           rowPath.startsWith("/cancel-node-")
         ) {
           if (visited.size === 0) {
-            setImmediate(() => controller.abort(reason));
-            queued.arrive();
+            cancelled.cancelNextTurn();
           }
           visited.add(rowPath);
         }
@@ -126,26 +220,14 @@ mcpTest.for(["structure", "references"] as const)(
     const restore = () => {
       scan.mockRestore();
       delivery.mockRestore();
-      observed.restore();
     };
-    onTestFinished(() => {
-      controller.abort();
-      restore();
-    });
+    onTestFinished(restore);
 
-    const pending = settledCause(
-      client.callTool(request, { signal: controller.signal }),
-    );
-    await queued.reached(pending, reason.message);
-    expect.soft(await pending).toMatchObject({
-      code: "REQUEST_TIMEOUT",
-      message: expect.stringContaining(reason.message),
-    });
-    await observed.settled(new Promise<never>(() => undefined), request.name);
+    await cancelled.run();
     const [prepared] = delivery.mock.results;
     restore();
     expect.soft(visited.size).toBeLessThan(count);
-    expect(observed.replies).toHaveLength(0);
+    expect(cancelled.replies).toHaveLength(0);
     if (prepared?.type !== "return")
       throw new Error("Expected cancellation delivery");
     const error = parseCancelledMcpDelivery(await prepared.value);

@@ -1,14 +1,26 @@
+import { setImmediate } from "node:timers/promises";
+
 import { BinaryReader } from "../../domain/binaryContainer.js";
 import type { PeImage } from "../../domain/native/peImage.js";
 import { indexPeSectionRvas } from "../../domain/pe/peSectionRvaIndex.js";
-import { readAdmittedRange } from "../../resources/index.js";
+import {
+  assertArtifactReadActive,
+  readAdmittedRange,
+} from "../../resources/index.js";
 import type { ByteSource } from "../../domain/byteSource.js";
+import { decodeUtf8PreservingBomOrNull } from "../../domain/strictUtf8.js";
 import { PE_RVA_END } from "./PeRvaSpans.js";
 
 const IMAGE_SCN_MEM_EXECUTE = 0x20000000;
 const IMAGE_SCN_MEM_DISCARDABLE = 0x02000000;
 const RESOURCE_DIRECTORY = 2;
 const EXCEPTION_DIRECTORY = 3;
+const SLOTS_PER_YIELD = 65536;
+
+export interface PeText {
+  readonly text: string;
+  readonly utf8: boolean;
+}
 
 export interface PeLoadedSection {
   readonly start: number;
@@ -16,6 +28,11 @@ export interface PeLoadedSection {
   readonly fileOffset: number;
   readonly executable: boolean;
   readonly reader: BinaryReader;
+}
+
+export interface PeCodeSections {
+  readonly pe: PeImage;
+  readonly sections: PeSectionBytes;
 }
 
 export class PeSectionBytes {
@@ -86,6 +103,23 @@ export class PeSectionBytes {
     return new PeSectionBytes(sections, image);
   }
 
+  async eachPointerSlot(
+    signal: AbortSignal | undefined,
+    visit: (section: PeLoadedSection, offset: number) => void,
+  ): Promise<void> {
+    let slots = 0;
+    for (const section of this.sections) {
+      const last = section.end - section.start - this.pointerBytes;
+      for (let offset = 0; offset <= last; offset += this.pointerBytes) {
+        if (++slots % SLOTS_PER_YIELD === 0) {
+          await setImmediate();
+          assertArtifactReadActive(signal);
+        }
+        visit(section, offset);
+      }
+    }
+  }
+
   sectionAt(rva: number, bytes = 1): PeLoadedSection | undefined {
     const { section, overlaps, nextStart } = this.#sectionAt(rva);
     const end = rva + bytes;
@@ -145,15 +179,16 @@ export class PeSectionBytes {
     );
   }
 
-  cString(rva: number, maximumBytes: number): string | null {
+  cString(rva: number, maximumBytes: number): PeText | null {
     const section = this.sectionAt(rva);
     if (section === undefined) return null;
     const start = rva - section.start;
     const { bytes } = section.reader;
     const window = bytes.subarray(start, start + maximumBytes + 1);
     const end = window.indexOf(0);
-    return end <= 0 || this.sectionAt(rva, end + 1) === undefined
-      ? null
-      : window.toString("latin1", 0, end);
+    if (end <= 0 || this.sectionAt(rva, end + 1) === undefined) return null;
+    const encoded = window.subarray(0, end);
+    const text = decodeUtf8PreservingBomOrNull(encoded);
+    return { text: text ?? encoded.toString("latin1"), utf8: text !== null };
   }
 }

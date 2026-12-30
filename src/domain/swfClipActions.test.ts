@@ -243,6 +243,8 @@ it("counts each handler against the shared action list allowance", () => {
 });
 
 it.each([
+  [0x82, 0, 0, 23, 0, ...handler],
+  [0x82, 4, 0, 0, 0, ...handler],
   [...placement, 1, 0, ...handler.slice(2)],
   [...placement, ...clip(1, ...record(2, [7, 0]))],
   [...placement, ...clip(1, ...record(1, []))],

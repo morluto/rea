@@ -11,15 +11,32 @@ import {
 import { traceApplicationFeature } from "./javascriptFeatureTrace.js";
 
 describe("application feature seed property matching", () => {
-  it("finds a string after 512 other property values", () => {
-    const node = graphNodeWithProperties({
-      values: Array.from({ length: 513 }, (_, index) => `value-${index}`),
-    });
+  it.each([
+    {
+      place: "after 512 other property values",
+      properties: {
+        values: Array.from({ length: 513 }, (_, index) => `value-${index}`),
+      },
+      value: "value-512",
+      field: "values[512]",
+    },
+    {
+      place: "seven properties deep",
+      properties: {
+        one: {
+          two: { three: { four: { five: { six: { seven: "deep-value" } } } } },
+        },
+      },
+      value: "deep-value",
+      field: "one.two.three.four.five.six.seven",
+    },
+  ])("finds a string $place", ({ properties, value, field }) => {
+    const node = graphNodeWithProperties(properties);
 
     expect(
       findApplicationFeatureSeeds([node], {
         kind: "string",
-        value: "value-512",
+        value,
         match: "exact",
         case_sensitive: true,
       }),
@@ -28,31 +45,7 @@ describe("application feature seed property matching", () => {
         node_id: node.node_id,
         kind: node.kind,
         basis: "property",
-        field: "observations[0].properties.values[512]",
-      },
-    ]);
-  });
-
-  it("finds a string seven properties deep", () => {
-    const node = graphNodeWithProperties({
-      one: {
-        two: { three: { four: { five: { six: { seven: "deep-value" } } } } },
-      },
-    });
-
-    expect(
-      findApplicationFeatureSeeds([node], {
-        kind: "string",
-        value: "deep-value",
-        match: "exact",
-        case_sensitive: true,
-      }),
-    ).toEqual([
-      {
-        node_id: node.node_id,
-        kind: node.kind,
-        basis: "property",
-        field: "observations[0].properties.one.two.three.four.five.six.seven",
+        field: `observations[0].properties.${field}`,
       },
     ]);
   });

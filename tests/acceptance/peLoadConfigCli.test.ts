@@ -53,6 +53,16 @@ for (const bits of [32, 64] as const) {
       const root = await createTestTempDirectory("rea-pe-config-valid-");
       const report = await inspect(cli, root, peLoadConfigImage({ bits }));
       expect(report.bits).toBe(bits);
+      const base = bits === 32 ? 0x10000000n : 0x180000000n;
+      const rawStart = base + BigInt(PE_LOAD_CONFIG_FIXTURE.rawDataRva);
+      const rawEnd = rawStart + BigInt(PE_LOAD_CONFIG_FIXTURE.rawDataSize);
+      expect(report.tls).toMatchObject({
+        start_address_of_raw_data: `0x${rawStart.toString(16)}`,
+        end_address_of_raw_data: `0x${rawEnd.toString(16)}`,
+        raw_data_size: 0x80,
+        raw_data_file_offset: 0x0a00,
+        raw_data_section: ".data",
+      });
       expect(report.tls?.callbacks).toHaveLength(3);
       expect(report.tls?.callbacks[0]?.file_offset).toBe(0x1600);
       expect(report.load_config).toMatchObject({

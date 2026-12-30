@@ -1126,6 +1126,24 @@ it("keeps an NRO when the leading bytes look like ar without a member header", (
   expect(recognize(bytes)).toMatchObject(recognizedFormat("nro"));
 });
 
+it.each([
+  ["a truncated cartridge", Buffer.from([0x4e, 0x45, 0x53, 0x1a, 255])],
+  ["a Godot pack", Buffer.from("GDPC")],
+  ["a UnityFS bundle", Buffer.from("UnityFS")],
+])("keeps an ISO descriptor when its system area resembles %s", (_, marker) => {
+  const { bytes } = buildIso9660Image();
+  marker.copy(bytes);
+  expect(recognize(bytes)).toMatchObject(recognizedFormat("iso9660"));
+  expect(
+    recognizeBoundedArtifactFormat({
+      prefix: bytes.subarray(0, 4096),
+      fileSize: bytes.length,
+      xmlPlistSignature: false,
+      iso9660Descriptor: bytes.subarray(32768, 32775),
+    }),
+  ).toBe("iso9660");
+});
+
 it.each(["readme.txt", "report--NRO0"])(
   "keeps ISO recognition ahead of an ar member named %s in the system area",
   (name) => {

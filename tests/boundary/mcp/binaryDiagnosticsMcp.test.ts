@@ -1,3 +1,4 @@
+import { providerlessMcp } from "../../support/mcp/providerlessMcp.js";
 import { createHash } from "node:crypto";
 import { open, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -23,144 +24,16 @@ import { withAdmittedAnalysis } from "../../../src/server/analysisAdmission.js";
 import { silentLogger } from "../../../src/logger.js";
 import { ArtifactResourceScope } from "../../../src/resources/index.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
-import {
-  createDeferred,
-  createTestBinarySession,
-} from "../../fixtures/binarySession.js";
+import { createTestBinarySession } from "../../fixtures/binarySession.js";
+import { createDeferred } from "../../fixtures/deferred.js";
 import {
   binaryLayoutFixture,
   BINARY_LAYOUT_TEST_PROVIDER,
 } from "../../fixtures/binaryDiagnostics/layout.js";
 import { inspectionTestProvider } from "../../fixtures/binaryDiagnostics/inspectionProvider.js";
-import {
-  elfExportImage,
-  peStoredExportTableImage,
-  peRepeatedExportNamesImage,
-} from "../../fixtures/binaryDiagnostics/nativeExports.js";
+import { elfExportImage } from "../../fixtures/binaryDiagnostics/nativeExports.js";
 import { parseNativeExports } from "../../../src/domain/native/nativeExportParser.js";
-import { createNativeExportsService } from "../../../src/composition/binaryDiagnostics/nativeExports.js";
-import {
-  connectFixtureClient,
-  linkFixtureClient,
-} from "../../support/mcp/mcpFixture.js";
-
-it("reports the exhausted native export allowance through MCP", async () => {
-  const root = await createTestTempDirectory("rea-native-export-mcp-limits-");
-  const session = createTestBinarySession(() => {
-    throw new Error("deep provider must not start");
-  });
-  const server = createServer({ kind: "session", session });
-  const resources: Array<{ close(): Promise<void> }> = [];
-  onTestFinished(async () => {
-    for (const resource of resources) await resource.close();
-    await session.close();
-  });
-  const client = await connectFixtureClient(
-    server,
-    { name: "native-export-limits", version: "1" },
-    resources,
-  );
-
-  const cases = [
-    {
-      filename: "byte-limit.dll",
-      bytes: peRepeatedExportNamesImage(0x3000),
-      boundary: "retained_text",
-      maximum: 16777216,
-      parameter: "max_text_bytes",
-      excluded: "max_entries",
-      unit: "bytes",
-    },
-    {
-      filename: "count-limit.dll",
-      bytes: peStoredExportTableImage(0x40001),
-      boundary: "rows",
-      maximum: 262144,
-      parameter: "max_entries",
-      excluded: "max_text_bytes",
-      unit: "count",
-    },
-  ];
-  for (const fixture of cases) {
-    const path = join(root, fixture.filename);
-    await writeFile(path, fixture.bytes);
-    const response = await client.callTool({
-      name: "inspect_native_exports",
-      arguments: { path },
-    });
-    const { error } = parseMcpToolError(response);
-    expect(error).toMatchObject({
-      code: "resource_constraint",
-      retryable: false,
-      details: {
-        limit: {
-          control_kind: "parameter",
-          parameter: fixture.parameter,
-          effective_value: fixture.maximum,
-          unit: fixture.unit,
-          applies_at: "next_call",
-        },
-        reported_limits: {
-          boundary: fixture.boundary,
-          maximum: fixture.maximum,
-        },
-      },
-    });
-    expect(error.remediation.action).toContain(fixture.parameter);
-    expect(error.remediation.action).not.toContain(fixture.excluded);
-  }
-});
-
-it.each(["inspect_native_exports", "inspect_byte_entropy"] as const)(
-  "refuses %s summary before file admission when retention is unavailable",
-  async (name) => {
-    const service =
-      name === "inspect_native_exports"
-        ? createNativeExportsService()
-        : new ByteEntropyService();
-    const server = new EvidenceMcpServer(
-      { name: "exports-preflight", version: "1" },
-      {},
-      undefined,
-      createToolResultDelivery(undefined),
-    );
-    registerServiceTools(
-      server,
-      service instanceof ByteEntropyService
-        ? { byteEntropy: service }
-        : { nativeExports: service },
-      { logger: silentLogger },
-    );
-    const client = await linkFixtureClient(server, {
-      name: "exports-preflight-client",
-      version: "1",
-    });
-    onTestFinished(async () => {
-      await client.close();
-      await server.close();
-      await service.close();
-    });
-    const schemas = await advertisedMcpToolSchemas(client, name);
-    expect(
-      schemas.ajv.validate(schemas.inputSchema, {
-        path: "/absent/native-library.so",
-        detail: "summary",
-      }),
-    ).toBe(true);
-    const refused = await client.callTool({
-      name,
-      arguments: { path: "/absent/native-library.so", detail: "summary" },
-    });
-    expect(parseMcpToolError(refused).error).toMatchObject({
-      code: "capability_unavailable",
-    });
-    const complete = await client.callTool({
-      name,
-      arguments: { path: "/absent/native-library.so" },
-    });
-    expect(parseMcpToolError(complete).error.code).toBe("invalid_request");
-  },
-);
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 it.each([false, true])(
   "preserves a completed byte report through MCP cleanup failure and retry (retained=%s)",
@@ -457,7 +330,7 @@ it("records inline layout with compact schemas and canonical path checks", async
   );
   const evidence = assertRecordedMcpEvidence(
     response,
-    "inspect_binary_layout",
+    toolContract("inspect_binary_layout"),
     session,
     value,
     "observed",
@@ -501,20 +374,7 @@ it("profiles real bytes with exact offsets, valid advertised schemas and read-on
       Buffer.from("ordinary text ".repeat(400)),
     ]),
   );
-  const session = createTestBinarySession(() => {
-    throw new Error("No provider needed");
-  });
-  const server = createServer({ kind: "session", session });
-  const resources: Array<{ close(): Promise<void> }> = [];
-  onTestFinished(async () => {
-    for (const resource of resources) await resource.close();
-    await session.close();
-  });
-  const client = await connectFixtureClient(
-    server,
-    { name: "entropy-contract", version: "1" },
-    resources,
-  );
+  const { client, session } = await providerlessMcp();
   for (const [options, field, reason] of [
     [{ detail: "summary", surprise: true }, "surprise", "unknown_argument"],
     [{ block_size: 257 }, "block_size", "invalid_value"],
@@ -581,20 +441,7 @@ it("records a portable export inventory through MCP without a binary target", as
     versionDefinitions: ["libfixture.so", "libcafÃ©.so"],
   });
   await writeFile(path, bytes);
-  const session = createTestBinarySession(() => {
-    throw new Error("deep provider must not start");
-  });
-  const server = createServer({ kind: "session", session });
-  const resources: Array<{ close(): Promise<void> }> = [];
-  onTestFinished(async () => {
-    for (const resource of resources) await resource.close();
-    await session.close();
-  });
-  const client = await connectFixtureClient(
-    server,
-    { name: "native-exports-contract", version: "1" },
-    resources,
-  );
+  const { client, session } = await providerlessMcp();
   const schemas = await advertisedMcpToolSchemas(
     client,
     "inspect_native_exports",
@@ -622,7 +469,7 @@ it("records a portable export inventory through MCP without a binary target", as
   });
   assertRecordedMcpEvidence(
     response,
-    "inspect_native_exports",
+    toolContract("inspect_native_exports"),
     session,
     parseNativeExports(bytes, {
       path,

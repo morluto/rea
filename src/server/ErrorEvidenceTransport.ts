@@ -66,11 +66,6 @@ import {
 } from "./McpToolRequest.js";
 import { isRecord } from "../kernel/isRecord.js";
 
-const currentRequestSignal = new AsyncLocalStorage<AbortSignal>();
-
-export const currentMcpRequestSignal = (): AbortSignal | undefined =>
-  currentRequestSignal.getStore();
-
 interface TransportConstraint {
   readonly operation: string;
   readonly reason: string;
@@ -90,6 +85,9 @@ interface InFlightMcpRequest {
 }
 
 const currentInFlight = new AsyncLocalStorage<InFlightMcpRequest>();
+
+export const currentMcpRequestSignal = (): AbortSignal | undefined =>
+  currentInFlight.getStore()?.completion?.signal;
 
 const diagnosticPreview = (text: string, maximum: number) => {
   const prefix = text.slice(0, excerptEnd(text, maximum));
@@ -287,8 +285,7 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
     const deliver = (): void => this.onmessage?.(message, extra);
     if (owner.toolRequest !== undefined)
       runMcpToolRequest(owner.toolRequest, deliver);
-    else if (owner.completion === undefined) deliver();
-    else currentRequestSignal.run(owner.completion.signal, deliver);
+    else deliver();
   }
 
   private cancelOwnedRequest(message: JSONRPCNotification): void {
@@ -486,14 +483,13 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
       return;
     }
     if (paged.result.isError !== true) {
-      const known = request?.knownMetadata;
       const result =
-        known?.retainedId === undefined
+        request?.knownMetadata === undefined
           ? paged.result
           : await this.delivery.presentKnownMetadata(
               paged.result,
-              known.retainedId,
-              known.digest,
+              request.tool,
+              request.knownMetadata,
               signal,
             );
       if (result === undefined || isAborted(signal)) return;

@@ -905,6 +905,40 @@ describe("GodotPckArtifactReader", () => {
     });
   });
 
+  it.each([
+    ["invalid UTF-8", Buffer.of(0xff)],
+    ["empty path", Buffer.alloc(0)],
+    ["embedded NUL", Buffer.from("x\0y")],
+    ["empty resource path", Buffer.from("res://./")],
+  ] as const)(
+    "locates a second member with %s in the carrier",
+    async (_, malformed) => {
+      const target = "res://xy";
+      const carrier = embedGodotPck(
+        buildGodotPck(4, [
+          { path: "first.gd", data: "one" },
+          { path: target, data: "two" },
+        ]),
+      );
+      const offset = carrier.indexOf(target);
+      expect(offset).toBeGreaterThan(0);
+      const path = carrier.subarray(offset, offset + Buffer.byteLength(target));
+      path.fill(0);
+      expect(malformed.copy(path)).toBe(malformed.length);
+      await withReader(carrier, async (reader) => {
+        await expect(list(reader)).rejects.toMatchObject({
+          reason: "malformed",
+          parseFailure: {
+            kind: "malformed",
+            format: "godot-pck",
+            field: "path",
+            offset,
+          },
+        });
+      });
+    },
+  );
+
   it("keeps an unrepresentable directory offset malformed", async () => {
     const pack = buildGodotPck(4, [{ path: "a.gd", data: "x" }]);
     pack.writeBigUInt64LE((1n << 63n) + 1n, 32);

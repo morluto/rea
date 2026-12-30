@@ -85,7 +85,7 @@ import { privateWorkspaceFailure } from "../process/privateWorkspaceFailure.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import type { AnalysisSettingsReader } from "../domain/analysisSettings.js";
 import type { ArtifactMemberCount } from "../domain/artifactReaderLimits.js";
-import { operationZipMemberCount } from "../config/artifactMemberCount.js";
+import { runtimeArtifactMemberCount } from "../config/artifactMemberCount.js";
 
 const IDENTIFIER_PATTERN = /^[A-Za-z_$][A-Za-z0-9_$]*$/u;
 
@@ -724,7 +724,7 @@ export class FlutterBuildProvider {
     let result: Result<AnalysisExecution, AnalysisError>;
     try {
       const limits = flutterApkLimits(request.input.apk_limits);
-      const memberCount = operationZipMemberCount(
+      const memberCount = runtimeArtifactMemberCount(
         this.environment,
         this.settings,
       );

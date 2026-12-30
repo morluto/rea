@@ -6,7 +6,6 @@ import {
 } from "../resources/index.js";
 import type { BeamPort } from "../ports/erlang/BeamPort.js";
 import type { ExecutionOptions } from "../ports/AnalysisProvider.js";
-import { parameterFileSizeConstraint } from "../domain/analysisErrorCore.js";
 import {
   erlangBeamBudgetLimit,
   type ErlangBeam,
@@ -35,6 +34,7 @@ export class BeamProvider implements BeamPort {
   }
 
   async inspect(input: InspectErlangBeamInput, options?: ExecutionOptions) {
+    const signal = options?.signal;
     let completed: ErlangBeam | undefined;
     let observed:
       | { readonly sha256: string; readonly bytes: number }
@@ -46,7 +46,7 @@ export class BeamProvider implements BeamPort {
           input.max_file_bytes,
           {
             retainBytes: (size) => Math.min(size, 12),
-            signal: options?.signal,
+            signal,
             resourceScope: this.#resources,
             onIdentity: (identity) => {
               observed = identity;
@@ -63,7 +63,7 @@ export class BeamProvider implements BeamPort {
             ),
         );
         return ok(report);
-      });
+      }, signal);
     } catch (cause) {
       return err(beamFailure(cause, input, observed, completed));
     }
@@ -97,15 +97,10 @@ const beamFailure = (
       path: input.path,
       description: "BEAM file",
       fallbackMessage: "BEAM inspection failed.",
-      reportedReaderLimits: reportedLimits,
-      fileSize: (failure) =>
-        parameterFileSizeConstraint(
-          OPERATION,
-          failure.message,
-          erlangBeamBudgetLimit("max_file_bytes", input.max_file_bytes),
-          failure.observedBytes,
-          { cause: failure },
-        ),
+      readerLimits: {
+        fileSize: erlangBeamBudgetLimit("max_file_bytes", input.max_file_bytes),
+        context: reportedLimits,
+      },
       recognise: (failure, origin) => {
         if (origin === "owned-or-classified" && isParseLimit(failure, "beam")) {
           const { limit } = failure.failure;
