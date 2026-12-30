@@ -347,12 +347,15 @@ const asSafeUint = (
 const hex = (bytes: Uint8Array): string =>
   Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("hex");
 
-const protobufFailure = (cause: unknown): AndroidOtaPayloadParseError =>
+const protobufFailure = (
+  cause: unknown,
+  field: string,
+): AndroidOtaPayloadParseError =>
   malformed(
     cause instanceof Error
       ? `DeltaArchiveManifest protobuf is truncated or malformed: ${cause.message}`
       : "DeltaArchiveManifest protobuf is truncated or malformed",
-    "manifest",
+    field,
   );
 
 const fail = (failure: AndroidOtaPayloadParseError): never => {
@@ -370,6 +373,7 @@ const readSafeUint = (reader: BinaryReader, label: string): number =>
 const walk = (
   bytes: Uint8Array,
   visit: (field: number, wire: WireType, reader: BinaryReader) => void,
+  region: "manifest" | "signatures" = "manifest",
 ): Result<undefined, AndroidOtaPayloadParseError> => {
   try {
     const reader = new BinaryReader(bytes);
@@ -380,7 +384,9 @@ const walk = (
     return ok(undefined);
   } catch (cause: unknown) {
     return err(
-      cause instanceof ParseFailureError ? cause : protobufFailure(cause),
+      cause instanceof ParseFailureError
+        ? cause
+        : protobufFailure(cause, region),
     );
   }
 };
@@ -819,18 +825,26 @@ const countAndroidOtaSignatures = (
   bytes: Uint8Array,
 ): Result<number, AndroidOtaPayloadParseError> => {
   let count = 0;
-  const walked = walk(bytes, (field, wire, reader) => {
-    if (field === 1 && wire === WireType.LengthDelimited) {
+  const walked = walk(
+    bytes,
+    (field, wire, reader) => {
+      if (field === 1 && wire === WireType.LengthDelimited) {
+        reader.skip(wire);
+        count += 1;
+        if (count > ANDROID_OTA_MAX_SIGNATURES)
+          fail(
+            capacity(
+              "signature count",
+              ANDROID_OTA_MAX_SIGNATURES,
+              "signature",
+            ),
+          );
+        return;
+      }
       reader.skip(wire);
-      count += 1;
-      if (count > ANDROID_OTA_MAX_SIGNATURES)
-        fail(
-          capacity("signature count", ANDROID_OTA_MAX_SIGNATURES, "signature"),
-        );
-      return;
-    }
-    reader.skip(wire);
-  });
+    },
+    "signatures",
+  );
   return walked.ok ? ok(count) : walked;
 };
 

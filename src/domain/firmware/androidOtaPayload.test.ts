@@ -659,6 +659,17 @@ it("refuses a truncated protobuf field in the manifest", () => {
   });
 });
 
+it("names the signatures when a signature protobuf is malformed", () => {
+  const bytes = buildAndroidOtaPayload({
+    partitions: [],
+    metadataSignature: Buffer.of(0x0a),
+  });
+  expect(parse(bytes)).toMatchObject({
+    ok: false,
+    error: malformedAt("signatures"),
+  });
+});
+
 it("reports a manifest beyond EOF before applying the manifest allowance", () => {
   const manifestSize = ANDROID_OTA_MAX_MANIFEST_BYTES + 1;
   const bytes = header({ manifestSize: BigInt(manifestSize) });
