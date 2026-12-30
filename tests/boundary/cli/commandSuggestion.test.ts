@@ -20,3 +20,7 @@ it.each([
   expect(suggestCommand(name.toUpperCase(), [name, longer])).toBe(name);
   expect(suggestCommand(name.toUpperCase(), [longer, name])).toBe(name);
 });
+
+it("does not suggest a command for an empty input", () => {
+  expect(suggestCommand("", ["mcp", "inspect-byte-entropy"])).toBeUndefined();
+});
