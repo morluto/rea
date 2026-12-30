@@ -7,6 +7,8 @@ import {
   analysisSettingIds,
 } from "../domain/analysisSettingDefinitions.js";
 import { artifactReaderLimitsInputSchema } from "../domain/artifactReaderLimits.js";
+import { JAVASCRIPT_SEMANTIC_PRECISION_DEFAULTS } from "../domain/javascript/javascriptSemanticPrecision.js";
+import { JAVASCRIPT_APPLICATION_CONTRACT } from "./javascript/javascriptApplicationContract.js";
 import { ADVERTISED_INPUT_SCHEMA_MAX_BYTES } from "./advertisedDialect.js";
 import { ANALYSIS_SETTINGS_TOOL_CONTRACTS } from "./analysisSettingsContracts.js";
 import { APPLICATION_TOOL_CONTRACTS } from "./applicationToolContracts.js";
@@ -24,6 +26,26 @@ import {
   toolInputSchemaWithMetadata,
   toolOutputSchemaWithMetadata,
 } from "./toolSchemaMetadata.js";
+
+it("exposes the same semantic precision keys and defaults for captured and local scripts", () => {
+  const bundle = BROWSER_TOOL_CONTRACTS.find(
+    ({ name }) => name === "analyze_web_bundle",
+  );
+  if (bundle === undefined) throw new Error("Missing web bundle contract");
+  for (const contract of [bundle, JAVASCRIPT_APPLICATION_CONTRACT]) {
+    const { schema } = compactAdvertisedInputSchema(
+      advertisedInputJsonSchema(contract),
+      ADVERTISED_INPUT_SCHEMA_MAX_BYTES,
+    );
+    for (const [key, value] of Object.entries(
+      JAVASCRIPT_SEMANTIC_PRECISION_DEFAULTS,
+    ))
+      expect(schema, contract.name).toHaveProperty(
+        "properties.semantic_precision.description",
+        expect.stringContaining(`${key} ${String(value)}`),
+      );
+  }
+});
 
 it.each(["inspect_artifact", "extract_artifact"])(
   "names the accepted artifact limit keys in the compact %s input",
