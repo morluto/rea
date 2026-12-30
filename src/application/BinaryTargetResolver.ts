@@ -33,9 +33,9 @@ import {
   AnalysisCleanupLeaseGroup,
   type ArtifactResourceScope,
   ArtifactReaderFailure,
+  artifactFileCancellationError,
 } from "../resources/index.js";
 import { jsonValueSchema, type JsonValue } from "../domain/jsonValue.js";
-import { artifactFileCancellationError } from "../resources/StableArtifactFailure.js";
 import { analysisErrorWithCancellation } from "../domain/analysisErrorCancellation.js";
 import { childFailureDiagnostics } from "../domain/analysisErrorProjection.js";
 import { constants } from "node:fs";
