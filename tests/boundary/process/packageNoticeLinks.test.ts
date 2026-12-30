@@ -6,7 +6,7 @@ import { expect } from "vitest";
 import { npmInvocation } from "../../../scripts/lib/npm-invocation.mjs";
 import { processTest as test } from "../../support/process/processFixture.js";
 
-test("packs the local license texts linked from the shipped notices", async ({
+test("packs the security policy and local license texts linked from shipped docs", async ({
   processes,
 }) => {
   const npm = npmInvocation(
@@ -19,6 +19,7 @@ test("packs the local license texts linked from the shipped notices", async ({
     { files: { path: string }[] },
   ];
   const paths = new Set(files.map(({ path }) => path));
+  expect(paths).toContain("SECURITY.md");
   for (const document of ["THIRD_PARTY_NOTICES.md", "licenses/README.md"]) {
     expect(paths.has(document)).toBe(true);
     const text = await readFile(document, "utf8");
