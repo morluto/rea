@@ -5,6 +5,7 @@ import {
   startFakeCdpBrowser,
   type FakeOptions,
 } from "../../tests/fixtures/fakeCdpBrowser.js";
+import { waitFor } from "../../tests/support/testWait.js";
 import { CdpConnection } from "./CdpConnection.js";
 import { PlaywrightScenarioServiceWorkers } from "./PlaywrightScenarioServiceWorkers.js";
 
@@ -36,6 +37,7 @@ it.each([
       commandResult: ({ method }) =>
         method === "Target.getTargets" ? { targetInfos } : undefined,
     });
+    onTestFinished(() => browser.close());
     const policy = new PlaywrightScenarioServiceWorkers(
       {
         frames: () => [],
@@ -81,7 +83,7 @@ it.each([
       ]);
     } finally {
       close?.mockRestore();
-      await policy.close().finally(() => browser.close());
+      await policy.close();
     }
   },
 );
@@ -97,6 +99,7 @@ const startPolicyFixture = async (
           return { identifier: "policy-script" };
         case "Runtime.evaluate":
           return { result: { type: "object", value: null } };
+        case "Runtime.runIfWaitingForDebugger":
         case "Target.setAutoAttach":
         case "Page.removeScriptToEvaluateOnNewDocument":
           return {};
@@ -123,6 +126,73 @@ const startPolicyFixture = async (
   );
   return { browser, policy, frame };
 };
+
+const frameSetup = [
+  "Page.enable",
+  "Page.addScriptToEvaluateOnNewDocument",
+  "Target.setAutoAttach",
+] as const;
+
+it.each(
+  frameSetup.flatMap((phase) =>
+    ["current", "retiring"].map((replacement) => ({ phase, replacement })),
+  ),
+)(
+  "retires frame setup before the $phase reply with replacement session $replacement",
+  async ({ phase, replacement }) => {
+    const attach = (sessionId: string) => ({
+      method: "Target.attachedToTarget",
+      sessionId: "session-1",
+      params: { sessionId, targetInfo: { type: "iframe" } },
+    });
+    const turnover = [
+      {
+        method: "Target.detachedFromTarget",
+        sessionId: "session-1",
+        params: { sessionId: "retiring" },
+      },
+      attach(replacement),
+    ];
+    const { browser, policy } = await startPolicyFixture({
+      eventsBeforeReply: frameSetup,
+      commandEvents: ({ method, sessionId }) => {
+        if (method === "Target.setAutoAttach" && sessionId === "session-1")
+          return [attach("retiring")];
+        if (method === phase && sessionId === "retiring")
+          return turnover.splice(0);
+        return [];
+      },
+    });
+    onTestFinished(() => browser.close());
+    const childCommands = () =>
+      browser.commands.filter(
+        ({ sessionId }) =>
+          sessionId === "retiring" || sessionId === replacement,
+      );
+    try {
+      await policy.initialize();
+      await waitFor(() =>
+        expect(
+          childCommands().filter(({ method }) => method === "Page.enable"),
+        ).toHaveLength(2),
+      );
+      await policy.assertBlocked();
+      await policy.close();
+      const setup = frameSetup.slice(0, frameSetup.indexOf(phase) + 1);
+      expect(
+        childCommands().map(({ sessionId, method }) => [sessionId, method]),
+      ).toEqual([
+        ...setup.map((method) => ["retiring", method]),
+        ...frameSetup.map((method) => [replacement, method]),
+        [replacement, "Runtime.runIfWaitingForDebugger"],
+        [replacement, "Page.removeScriptToEvaluateOnNewDocument"],
+      ]);
+      await expect.poll(() => browser.activeConnectionCount()).toBe(0);
+    } finally {
+      await policy.close();
+    }
+  },
+);
 
 it("reports a malformed target event the policy listener rejected at the next policy check", async () => {
   const { browser, policy } = await startPolicyFixture();

@@ -215,11 +215,15 @@ export class PlaywrightScenarioServiceWorkers {
     void ready.catch(() => undefined);
   }
 
+  private isCurrent(target: PolicyTarget): boolean {
+    return this.#targets.get(target.id) === target;
+  }
+
   private async initializeTarget(target: PolicyTarget): Promise<void> {
     try {
       if (this.#closed) return;
       await this.send(target.id, "Page.enable");
-      if (this.#closed) return;
+      if (this.#closed || !this.isCurrent(target)) return;
       const added = await this.send(
         target.id,
         "Page.addScriptToEvaluateOnNewDocument",
@@ -246,6 +250,7 @@ export class PlaywrightScenarioServiceWorkers {
         })()`,
         },
       );
+      if (!this.isCurrent(target)) return;
       target.identifier = added.identifier;
       if (!this.#closed)
         await this.send(target.id, "Target.setAutoAttach", {
@@ -255,10 +260,7 @@ export class PlaywrightScenarioServiceWorkers {
           filter: [{ type: "iframe", exclude: false }, { exclude: true }],
         });
     } finally {
-      if (
-        this.#targets.has(target.id) &&
-        target.id !== this.#session?.sessionId
-      )
+      if (this.isCurrent(target) && target.id !== this.#session?.sessionId)
         await this.send(target.id, "Runtime.runIfWaitingForDebugger");
     }
   }
@@ -286,7 +288,7 @@ export class PlaywrightScenarioServiceWorkers {
       await Promise.all(targets.map((target) => this.settleTarget(target)));
       if (
         targets.length === this.#targets.size &&
-        targets.every((target) => this.#targets.get(target.id) === target)
+        targets.every((target) => this.isCurrent(target))
       )
         return;
     }
@@ -296,7 +298,7 @@ export class PlaywrightScenarioServiceWorkers {
     try {
       await Promise.race([target.ready, target.detached]);
     } catch (cause: unknown) {
-      if (this.#targets.get(target.id) === target) throw cause;
+      if (this.isCurrent(target)) throw cause;
     }
   }
 
@@ -439,6 +441,23 @@ export class PlaywrightScenarioServiceWorkers {
     return stopping;
   }
 
+  private async removeTargetScript(target: PolicyTarget): Promise<void> {
+    if (this.#detached || target.identifier === undefined) return;
+    try {
+      await this.send(target.id, "Page.removeScriptToEvaluateOnNewDocument", {
+        identifier: target.identifier,
+      });
+    } catch (cause: unknown) {
+      if (!this.isCurrent(target)) return;
+      if (!isCdpSessionGoneRejection(cause)) throw cause;
+      if (target.id !== this.#session?.sessionId) {
+        target.markDetached();
+        this.#targets.delete(target.id);
+      }
+    }
+    delete target.identifier;
+  }
+
   private async restore(): Promise<void> {
     await this.#initialization?.catch(() => undefined);
     await this.#transportOwner.retryPending();
@@ -460,25 +479,8 @@ export class PlaywrightScenarioServiceWorkers {
           this.settleTargetForRestore(target),
         ),
       );
-      for (const target of this.#targets.values()) {
-        if (!this.#detached && target.identifier !== undefined) {
-          try {
-            await this.send(
-              target.id,
-              "Page.removeScriptToEvaluateOnNewDocument",
-              { identifier: target.identifier },
-            );
-          } catch (cause: unknown) {
-            const gone = isCdpSessionGoneRejection(cause);
-            if (!gone && this.#targets.get(target.id) === target) throw cause;
-            if (gone && target.id !== session.sessionId) {
-              target.markDetached();
-              this.#targets.delete(target.id);
-            }
-          }
-          delete target.identifier;
-        }
-      }
+      for (const target of this.#targets.values())
+        await this.removeTargetScript(target);
       if (!this.#detached && session.sessionId !== undefined) {
         await this.restoreMainFrame(session.sessionId);
       } else {
