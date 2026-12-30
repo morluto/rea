@@ -426,6 +426,44 @@ describe("createPlaywrightScenarioStartupProxy", () => {
     await expectCommands(upstream, 10);
   });
 
+  it.each([false, true])(
+    "shares shutdown until sockets close (first termination fails: %s)",
+    async (refused) => {
+      const upstream = await startFakeUpstream();
+      const proxy = await startProxy(upstream.wsUrl);
+      const client = await connectClient(proxy.endpoint);
+      client.send(JSON.stringify({ id: 1, method: "Browser.getVersion" }));
+      await expectCommands(upstream, 1);
+
+      if (refused) {
+        const failure = new Error("termination failed");
+        const terminate = vi
+          .spyOn(WebSocket.prototype, "terminate")
+          .mockImplementationOnce(() => {
+            throw failure;
+          });
+        try {
+          const outcomes = await Promise.allSettled([
+            proxy.close(),
+            proxy.close(),
+          ]);
+          const refusal = { status: "rejected", reason: failure };
+          expect(outcomes).toEqual([refusal, refusal]);
+          expect(terminate).toHaveBeenCalledOnce();
+        } finally {
+          terminate.mockRestore();
+        }
+      }
+
+      const closed = once(client, "close");
+      const first = proxy.close();
+      const joined = proxy.close();
+      await Promise.all([first, joined, closed]);
+      expect(joined).toBe(first);
+      expect(client.readyState).toBe(WebSocket.CLOSED);
+    },
+  );
+
   it("flushes held commands cleanly on releaseAll", async () => {
     const upstream = await startFakeUpstream();
     const proxy = await startProxy(upstream.wsUrl);
