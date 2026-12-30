@@ -1994,6 +1994,7 @@
 * **mcp:** retry artifact cleanup on session close ([#25489](https://github.com/morluto/rea/issues/25489)) ([6bcce8f](https://github.com/morluto/rea/commit/6bcce8f33201667cef89d132625dad451aecf334))
 * **mcp:** share SDK shutdown across direct and runtime close calls ([#19824](https://github.com/morluto/rea/issues/19824)) ([615efe6](https://github.com/morluto/rea/commit/615efe671501e2884c6a2a34e029fcac88644eed))
 * **mcp:** show how to resume byte and instruction searches with cursor ([#26748](https://github.com/morluto/rea/issues/26748)) ([16c7478](https://github.com/morluto/rea/commit/16c7478c0addc098c3e6f0c7ecfd3b4d3c9cae5e))
+* **mcp:** show how to resume guidance search pages with cursor ([#26774](https://github.com/morluto/rea/issues/26774)) ([f694bb7](https://github.com/morluto/rea/commit/f694bb7610ba7583b2fb924877a976f702ab7440))
 * **mcp:** show process startup recovery in doctor ([#20661](https://github.com/morluto/rea/issues/20661)) ([d89b073](https://github.com/morluto/rea/commit/d89b0736cff3da95e4f25cf3095f505c47e753f5))
 * **mcp:** skip abandoned HTTP initialization ([#24255](https://github.com/morluto/rea/issues/24255)) ([25612f1](https://github.com/morluto/rea/commit/25612f1d089662357493095014e03f427bd8b212))
 * **mcp:** skip cancelled partial Evidence summaries ([#24682](https://github.com/morluto/rea/issues/24682)) ([2c219e5](https://github.com/morluto/rea/commit/2c219e5e3f6010007962577116879fea363b2cb3))
