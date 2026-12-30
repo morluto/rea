@@ -235,6 +235,8 @@
 
 - Report the file offset and command-local byte counts for incomplete Mach-O segment headers and section tables during Apple metadata selection.
 
+- Explain how to retry a command split across lines in PowerShell or Command Prompt when a trailing backslash arrives as an extra argument. [#26014](https://github.com/morluto/rea/pull/26014). Thanks @qaicore.
+
 - Return an `invalid_request` error with the tool name, validation details and a recovery action when a served environment rejects MCP arguments. Replay answers and errors keep their target-content marker. [#18939](https://github.com/morluto/rea/issues/18939).
 
 - Report missing or invalid MCP tool output as `unreadable_output` with the tool name and a recovery action. [#18939](https://github.com/morluto/rea/issues/18939)
