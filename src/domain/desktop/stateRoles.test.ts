@@ -135,13 +135,14 @@ describe("titleMatcher with many titles and changes", () => {
   it("avoids scanning every window title for each unrelated save", () => {
     const titles = Array.from(
       { length: 64 },
-      (_, i) => `note-${i}.txt - Editor`,
+      (_, i) => `~/Photos/Photo (${i}).jpg - Viewer`,
     );
     const named = titleMatcher("/home/ada", titles, []);
-    const paths = Array.from(
-      { length: 128 },
-      (_, i) => `/home/ada/build/${i}.js`,
-    );
+    const paths = Array.from({ length: titles.length }, (_, i) => [
+      `/home/ada/build/${i}.js`,
+      `/home/ada/Photos/Photo (${i + titles.length}).jpg`,
+      `/home/ada/Archive/Photo (${i}).jpg`,
+    ]).flat();
     const includes = vi.spyOn(String.prototype, "includes");
     let found: boolean;
     let scans: number;
@@ -154,6 +155,7 @@ describe("titleMatcher with many titles and changes", () => {
 
     expect(found).toBe(false);
     expect(scans).toBeLessThan((paths.length * titles.length) / 2);
+    expect(named("/home/ada/Photos/Photo (63).jpg")).toBe(true);
   });
 
   it("keeps exact path and filename boundaries across a long title history", () => {
@@ -171,6 +173,8 @@ describe("titleMatcher with many titles and changes", () => {
         "𐐀e\u0301.md - Editor",
         "notes.txt.bak - Editor",
         "~/other/readme.md - Editor",
+        "~/other/Shared Report.pdf - Viewer",
+        "~/project/Shared Report.pdf - Viewer",
         "+++ - Editor",
       ],
       [{ path: "/home/ada/project", physical }],
@@ -186,6 +190,8 @@ describe("titleMatcher with many titles and changes", () => {
     expect(named(`${physical}/e\u0301.md`)).toBe(false);
     expect(named(`${physical}/notes.txt`)).toBe(false);
     expect(named(`${physical}/readme.md`)).toBe(false);
+    expect(named(`${physical}/Shared Report.pdf`)).toBe(true);
+    expect(named("/home/ada/elsewhere/Shared Report.pdf")).toBe(false);
     expect(named(`${physical}/+++`)).toBe(true);
   });
 
