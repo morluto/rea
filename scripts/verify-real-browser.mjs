@@ -162,6 +162,11 @@ await withVerifierCleanup(async () => {
       "Real Chrome did not return independently approved accessibility text",
     );
   assertSensitiveShapes(withSource.value);
+  const scriptExport = await verifyBrowserScriptExport(executable, undefined, {
+    cdp_endpoint: endpoint,
+    target_id: target,
+    sourceSha256: source.source.artifact.sha256,
+  });
 
   const bundle = await verifyPublicBundle(endpoint, target, site.origin);
 
@@ -415,10 +420,6 @@ await withVerifierCleanup(async () => {
     undefined,
     { cdp_endpoint: endpoint, target_id: target },
   );
-  const scriptExport = await verifyBrowserScriptExport(executable, undefined, {
-    cdp_endpoint: endpoint,
-    target_id: target,
-  });
   const moduleTrace = await verifyBrowserModules(executable);
   const captureMetadata = await verifyBrowserCaptureMetadataBudget(endpoint);
   const urlUserInfo = await verifyBrowserUrlUserInfo(endpoint, site.origin);
