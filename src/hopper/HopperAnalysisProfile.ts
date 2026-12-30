@@ -218,6 +218,7 @@ const HOPPER_ARCHITECTURE_FLAGS = {
   hexagon: null,
   xtensa: null,
   "8051": "raw-only",
+  mcs96: "raw-only",
 } as const satisfies Record<BinaryArchitecture, string | null>;
 
 type HopperDeclinedArchitecture = {

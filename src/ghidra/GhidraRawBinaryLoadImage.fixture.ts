@@ -8,13 +8,19 @@ import type {
 import { rawLoadAtEntry } from "../domain/rawBinary.fixture.js";
 import { ghidraRawBinaryLanguage } from "./GhidraRawBinaryLanguage.js";
 
-export type FixtureRawBinaryArchitecture = "arm" | "arm64" | "x86" | "x86_64";
+export type FixtureRawBinaryArchitecture =
+  | "arm"
+  | "arm64"
+  | "x86"
+  | "x86_64"
+  | "mcs96";
 
 const DEFAULT_ENTRY_POINTS: Record<FixtureRawBinaryArchitecture, string> = {
   arm: "0x8000000",
   arm64: "0x40080000",
   x86: "0x100000",
   x86_64: "0x100000000",
+  mcs96: "0x2080",
 };
 export const fixtureRawBinaryLoadImage = (
   bytes: Buffer = Buffer.from("1eff2fe1", "hex"),

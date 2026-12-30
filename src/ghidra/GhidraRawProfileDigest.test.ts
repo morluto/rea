@@ -45,6 +45,7 @@ const LEGACY_RAW_LOADS = [
   ["arm64", "0x80000"],
   ["m68k", "0x1000"],
   ["8051", "0x0"],
+  ["mcs96", "0x2080"],
 ] as const;
 
 const RAW_LOAD_KEYS = ["raw_load", "entry_context", "processor_labels"];
@@ -128,6 +129,19 @@ it("binds raw 8051 to the 16-bit MCS-51 language in the CODE space", async () =>
     compiler_spec_id: "default",
     language_selection: "caller-supplied",
     entry_point: "0x0",
+  });
+});
+
+it("binds raw mcs96 to the 16-bit MCS96 language in the ram space", async () => {
+  const profile = await rawProfile(raw("mcs96", "0x2080"));
+  expect(profile.parameters).toMatchObject({
+    target_format: "raw-binary",
+    architecture: "mcs96",
+    loader: "BinaryLoader",
+    language_id: "MCS96:LE:16:default",
+    compiler_spec_id: "default",
+    language_selection: "caller-supplied",
+    entry_point: "0x2080",
   });
 });
 

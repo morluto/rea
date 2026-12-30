@@ -918,6 +918,39 @@ describe("Ghidra raw 8051 support", () => {
   });
 });
 
+describe("Ghidra raw mcs96 support", () => {
+  it("binds raw mcs96 to the 16-bit MCS96 language outside Windows P0", async () => {
+    const target: BinaryTarget = {
+      path: "/tmp/mcs96.bin",
+      sha256: "a".repeat(64),
+      kind: "executable",
+      format: "raw-binary",
+      architecture: "mcs96",
+      availableArchitectures: ["mcs96"],
+      rawLoad: rawLoadAtEntry("0x2080"),
+    };
+    const ghidra = provider();
+    expect(ghidra.inspectTargetSupport(target).status).toBe("supported");
+    const resolved = await ghidra.resolveAnalysisProfile(target);
+    if (!resolved.ok) throw resolved.error;
+    expect(resolved.value.profile?.parameters).toMatchObject({
+      target_format: "raw-binary",
+      architecture: "mcs96",
+      loader: "BinaryLoader",
+      language_id: "MCS96:LE:16:default",
+      compiler_spec_id: "default",
+      language_selection: "caller-supplied",
+      entry_point: "0x2080",
+    });
+    expect(
+      provider(installationHost("win32")).inspectTargetSupport(target),
+    ).toMatchObject({
+      status: "unsupported",
+      code: "target_format_unsupported",
+    });
+  });
+});
+
 describe("Ghidra Mach-O slice support", () => {
   it("declines parsed thin arm64_32 Mach-O targets, naming every admitted family", () => {
     const parsed = parseExecutableHeader(
@@ -948,6 +981,7 @@ describe("Ghidra Mach-O slice support", () => {
         "6502",
         "m68k",
         "8051",
+        "mcs96",
       ]),
     );
   });
