@@ -1,6 +1,6 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { createHash } from "node:crypto";
-import RESERVATION_ORACLE from "../../../tests/fixtures/devicetree-reservations/oracle.json" with { type: "json" };
 import { completeSteps } from "../../../tests/support/completeSteps.js";
 import { readDevicetreeSummary } from "../analysisView/devicetreeSummarySource.js";
 import {
@@ -21,6 +21,24 @@ import {
   emptyStringsAtReservationBoundaryFixture,
   type FixtureNode,
 } from "./devicetree.fixture.js";
+const RESERVATION_ORACLE: {
+  readonly cases: readonly {
+    readonly version: 16 | 17;
+    readonly table_hex: string;
+    readonly reservations: readonly {
+      readonly address: string;
+      readonly size: string;
+    }[];
+  }[];
+} = JSON.parse(
+  readFileSync(
+    new URL(
+      "../../../tests/fixtures/devicetree-reservations/oracle.json",
+      import.meta.url,
+    ),
+    "utf8",
+  ),
+);
 const parse = (b: Buffer, limits = {}) =>
   parseDevicetree(
     b,
