@@ -643,3 +643,38 @@ it("retries an overlapping-encoding cap with a positive window and advances", as
     { summary: { string_count: 3 } },
   );
 });
+
+it("keeps a closed UTF-8 string when the next UTF-16LE run overlaps it at the cap", async () => {
+  const root = await createTestTempDirectory("rea-file-strings-retry-");
+  const path = join(root, "mixed.bin");
+  const prefix = "word\0\x01".repeat(MAX_FILE_STRINGS - 1);
+  await writeFile(path, prefix + "ABCD\0E\0F\0G\0H\0");
+  const { client } = await connect();
+  const name = "inspect_file_strings";
+  const refused = await client.callTool({ name, arguments: { path } });
+  const failure = parseMcpToolError(refused).error;
+  expect(failure.code).toBe("resource_constraint");
+  const limit = analysisParameterLimitSchema.parse(failure.details?.limit);
+  expect(limit.parameter).toBe("length");
+  const first = await client.callTool({
+    name,
+    arguments: { path, length: limit.maximum, detail: "summary" },
+  });
+  expect(
+    parseEvidence(first.structuredContent).normalized_result,
+  ).toMatchObject({
+    summary: { string_count: MAX_FILE_STRINGS - 1 },
+  });
+  const next = await client.callTool({
+    name,
+    arguments: { path, offset: limit.maximum },
+  });
+  expect(
+    fileStringsSchema.parse(
+      parseEvidence(next.structuredContent).normalized_result,
+    ).strings,
+  ).toMatchObject([
+    { encoding: "utf-8", offset: prefix.length, value: "ABCD" },
+    { encoding: "utf-16le", offset: prefix.length + 3, value: "DEFGH" },
+  ]);
+});

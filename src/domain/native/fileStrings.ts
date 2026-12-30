@@ -154,6 +154,17 @@ export const createFileStringScanner = (options: {
     if (run.characters <= MAX_FILE_STRING_VALUE_CHARACTERS)
       run.value += String.fromCodePoint(codePoint);
   };
+  const retryBoundary = (start: number) => {
+    let boundary = start;
+    for (const other of open) boundary = Math.min(boundary, other.start);
+    if (boundary > windowStart && options.encodings.length > 1) {
+      strings.sort((a, b) => b.offset - a.offset);
+      for (const { offset, byte_length } of strings)
+        if (offset < boundary && offset + byte_length > boundary)
+          boundary = offset;
+    }
+    return boundary > windowStart ? boundary : lastFittingEnd;
+  };
   const close = (
     run: Run | undefined,
     encoding: FileStringEncoding,
@@ -165,13 +176,7 @@ export const createFileStringScanner = (options: {
     if (qualifies) qualifyingOpenRuns -= 1;
     if (!qualifies || overflow !== undefined) return undefined;
     if (strings.length === maxStrings) {
-      let completeBefore = run.start;
-      for (const other of open)
-        completeBefore = Math.min(completeBefore, other.start);
-      overflow = {
-        completeBefore:
-          completeBefore > windowStart ? completeBefore : lastFittingEnd,
-      };
+      overflow = { completeBefore: retryBoundary(run.start) };
       return undefined;
     }
     const end = run.start + run.bytes;
