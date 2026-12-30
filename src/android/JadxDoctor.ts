@@ -114,7 +114,11 @@ const configurationCheck = (
       availability.status === "available"
         ? JADX_JAR_CONFIGURATION_REMEDIATION
         : availability.remediation,
-    classification: jadxFailureClassification(kind, configured),
+    classification:
+      availability.status === "unavailable" &&
+      availability.diagnostics["process_observation_failure"] !== undefined
+        ? "runtime_failure"
+        : jadxFailureClassification(kind, configured),
     ...(kind === "java_probe" && availability.status === "unavailable"
       ? { details: probeDetails(availability.diagnostics) }
       : kind !== null &&
@@ -152,6 +156,7 @@ const probeDetails = (
     "output_truncated",
     "exit_code",
     "process_error_code",
+    "process_observation_failure",
     "signal",
     "killed",
     "output_limit_bytes",

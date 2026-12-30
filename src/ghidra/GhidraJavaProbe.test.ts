@@ -12,6 +12,7 @@ import { inspectGhidraInstallation } from "./GhidraInstallation.js";
 import { projectGhidraDoctorInspection } from "./GhidraDoctor.js";
 import { describe, expect, it, afterEach } from "vitest";
 import { probeGhidraJava, parseGhidraJavaOutput } from "./GhidraJavaProbe.js";
+import { ProcessAdmissionError } from "../process/ProcessAdmissionError.js";
 import { createInspectionResources } from "../../tests/fixtures/inspectionResources.js";
 import { spawnFailure } from "../../tests/support/process/spawnFailure.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
@@ -75,6 +76,57 @@ describe("Ghidra Java prerequisite process facts", () => {
         },
       });
       expect(result.ok ? null : result.error).not.toHaveProperty("output");
+    },
+  );
+
+  it.each([
+    {
+      code: "baseline_unavailable" as const,
+      detail: {
+        system_code: "EPERM",
+        ps_command: "/bin/ps",
+        ps_source: "system",
+      },
+      expectedSystemCode: "EPERM",
+    },
+    {
+      code: "identity_snapshot_unavailable" as const,
+      detail: { live_processes: 2 },
+      expectedSystemCode: undefined,
+    },
+  ])(
+    "classifies process-ownership admission failure $code as process observation rather than a Java execution fault",
+    async ({ code, detail, expectedSystemCode }) => {
+      const result = await probeGhidraJava(
+        "/opt/homebrew/opt/openjdk@25/bin/java",
+        {},
+        {
+          resourceOwner: resources.owner,
+          launcher: async () => {
+            throw new ProcessAdmissionError(code, detail);
+          },
+        },
+      );
+      expect(result).toMatchObject({
+        ok: false,
+        error: {
+          _tag: "GhidraJavaProbeFailure",
+          code: "runtime_unavailable",
+          processErrorCode: code,
+          processObservationFailure: {
+            admissionCode: code,
+            ...(expectedSystemCode === undefined
+              ? {}
+              : { systemCode: expectedSystemCode }),
+          },
+          detail: expect.stringMatching(
+            new RegExp(
+              `Host process ownership observation failed \\(${code}.*before probing /opt/homebrew/opt/openjdk@25/bin/java; Java was not executed\\.`,
+              "u",
+            ),
+          ),
+        },
+      });
     },
   );
 

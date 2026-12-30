@@ -151,6 +151,7 @@ class JadxConfigurationFailure extends Error {
     readonly diagnostics: Readonly<Record<string, JsonValue>>,
     readonly kind: JadxFailureKind,
     options?: ErrorOptions,
+    readonly remediation?: string,
   ) {
     super(message, options);
   }
@@ -198,7 +199,7 @@ export const inspectJadxAvailability = async (
         status: "unavailable",
         code: cause.code,
         reason: cause.message,
-        remediation: jadxFailureRemediation(cause.kind),
+        remediation: cause.remediation ?? jadxFailureRemediation(cause.kind),
         diagnostics: { ...cause.diagnostics, failure_kind: cause.kind },
       };
     const prerequisite = ownedProcessPrerequisiteAvailability(cause);
@@ -288,7 +289,8 @@ const projectConfigurationFailure = (
     {
       cause,
       userMessage: cause.message,
-      remediationAction: jadxFailureRemediation(cause.kind),
+      remediationAction:
+        cause.remediation ?? jadxFailureRemediation(cause.kind),
       diagnostics: {
         ...facts,
         failure_kind: cause.kind,
@@ -748,6 +750,7 @@ const inspectJavaRuntime = async (
       failure.diagnostics,
       failure.kind,
       failure.inspectionFailure,
+      failure.remediation,
     );
   }
 };
@@ -758,6 +761,7 @@ const configurationFailure = (
   diagnostics: Readonly<Record<string, JsonValue>>,
   kind: JadxFailureKind,
   cause?: unknown,
+  remediation?: string,
 ): JadxConfigurationFailure =>
   new JadxConfigurationFailure(
     code,
@@ -765,4 +769,5 @@ const configurationFailure = (
     diagnostics,
     kind,
     cause === undefined ? undefined : { cause },
+    remediation,
   );

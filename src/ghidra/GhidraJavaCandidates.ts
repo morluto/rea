@@ -84,7 +84,8 @@ export const discoverCompatibleGhidraJavaCandidates = async (
   const { platform, architecture, javaRequirement } = installation;
   if (
     javaRequirement.unresolved !== null ||
-    installation.javaProbeFailure?.timeoutMs !== undefined
+    installation.javaProbeFailure?.timeoutMs !== undefined ||
+    installation.javaProbeFailure?.processObservationFailure !== undefined
   )
     return [];
   const path = platform === "win32" ? win32 : posix;
@@ -127,6 +128,7 @@ export const discoverCompatibleGhidraJavaCandidates = async (
           OPERATION,
           carriedReason(probe.error.cancellation.reason),
         );
+      if (probe.error.processObservationFailure !== undefined) break;
       continue;
     }
     const observed = probe.value;

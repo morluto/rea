@@ -21,6 +21,10 @@ import { jsonValueSchema } from "../domain/jsonValue.js";
 import type { RetainedResourceScope } from "../ports/AnalysisProvider.js";
 import { DarwinProcessOwnershipInspectionError } from "../process/DarwinProcessRunTokenReader.js";
 import {
+  processOwnershipAdmissionFailure,
+  type ProcessOwnershipAdmissionFailureFacts,
+} from "../process/ProcessOwnershipObservation.js";
+import {
   OwnedCommandFailure,
   preparationHostCapacityFailure,
   runOwnedCommand,
@@ -59,6 +63,7 @@ export interface GhidraJavaProbeFailure {
   readonly detail: string;
   readonly cancellation?: { readonly reason: unknown };
   readonly processErrorCode?: string;
+  readonly processObservationFailure?: ProcessOwnershipAdmissionFailureFacts;
   readonly timeoutMs?: number;
   readonly output?: AnalysisCapturedOutput;
   readonly properties?: {
@@ -272,20 +277,31 @@ const observeGhidraJava = async (
         details: { cause, diagnostics: { java_executable: command } },
       });
     if (primary === undefined) {
+      const processObservationFailure =
+        processOwnershipAdmissionFailure(commandFailure?.processError) ??
+        processOwnershipAdmissionFailure(cause);
       const code =
         commandFailure?.reason === "timeout"
           ? "ETIMEDOUT"
           : commandFailure?.reason === "output-limit"
             ? "ENOBUFS"
-            : systemCodeFromError(commandFailure?.processError ?? cause);
+            : (processObservationFailure?.admissionCode ??
+              systemCodeFromError(commandFailure?.processError ?? cause));
+      const detail =
+        processObservationFailure === undefined
+          ? `${command}: ${errorMessage(cause)}`
+          : `Host process ownership observation failed (${processObservationFailure.admissionCode}${processObservationFailure.systemCode === undefined ? "" : `, ${processObservationFailure.systemCode}`}) before probing ${command}; Java was not executed.`;
       const failed: GhidraJavaProbeFailure = {
         _tag: "GhidraJavaProbeFailure",
         code:
           launch?.kind === "missing"
             ? "runtime_missing"
             : "runtime_unavailable",
-        detail: `${command}: ${errorMessage(cause)}`,
+        detail,
         ...(code === undefined ? {} : { processErrorCode: code }),
+        ...(processObservationFailure === undefined
+          ? {}
+          : { processObservationFailure }),
         ...(commandFailure?.reason === "timeout" ? { timeoutMs } : {}),
         ...(output === undefined ? {} : { output }),
       };
