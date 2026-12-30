@@ -204,6 +204,39 @@ mcpTest(
 );
 
 mcpTest(
+  "suggests offset when a page input receives a next_offset value",
+  async ({ mcp }) => {
+    const server = createServer();
+    for (const contract of TOOL_CONTRACTS)
+      server.registerTool(
+        contract.name,
+        toolRegistrationOptions(contract),
+        async (): Promise<CallToolResult> => ({ content: [] }),
+      );
+    const client = await mcp.connect(server, {
+      name: "argument-recovery",
+      version: "0",
+    });
+    const { error } = parseMcpToolError(
+      await client.callTool({
+        name: "list_unknowns",
+        arguments: { next_offset: 20 },
+      }),
+    );
+    expect(error.details).toMatchObject({
+      issues: expect.arrayContaining([
+        expect.objectContaining({
+          path: ["next_offset"],
+          reason: "unknown_argument",
+          expected: "offset",
+        }),
+      ]),
+    });
+    expect(error.remediation.action).toContain("Use 'offset'");
+  },
+);
+
+mcpTest(
   "uses the current shape even when a tool name is familiar",
   async ({ mcp }) => {
     const server = createServer();

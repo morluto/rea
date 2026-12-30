@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Let a cancelled binary hardening inspection return while a previous file close finishes. [#26825](https://github.com/morluto/rea/pull/26825) Thanks @XiaoBinGan.
+- Suggest `offset` when a tool input receives the `next_offset` value returned by a previous page, instead of rejecting it as an unknown argument.
 
 - Stop suggesting flags such as `--json` where `--format` needs a format name. [#26798](https://github.com/morluto/rea/pull/26798) Thanks @XiaoBinGan.
 

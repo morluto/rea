@@ -42,6 +42,12 @@ const CURSOR_INSTEAD_OF_NEXT_CURSOR = argumentCorrection(
   " with the non-empty token returned by the previous page",
 );
 
+const OFFSET_INSTEAD_OF_NEXT_OFFSET = argumentCorrection(
+  "next_offset",
+  "offset",
+  " with the next_offset returned by the previous page",
+);
+
 const semanticQueryAction =
   "Supply a 'query' object with 'seed' and 'direction'.";
 
@@ -93,6 +99,15 @@ export const knownArgumentMistakeGuidance = (
       token.length > 0 &&
       cursor.safeParse(token).success
       ? CURSOR_INSTEAD_OF_NEXT_CURSOR
+      : undefined;
+  }
+  if (argumentName === "next_offset") {
+    const offset = argumentType(fields.offset);
+    const token = argumentAt(argumentName);
+    return offset instanceof z.ZodNumber &&
+      typeof token === "number" &&
+      offset.safeParse(token).success
+      ? OFFSET_INSTEAD_OF_NEXT_OFFSET
       : undefined;
   }
   if (
