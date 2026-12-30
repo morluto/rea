@@ -2232,6 +2232,8 @@
 
 - Explain during setup when REA uses a separate tool for deeper analysis of compiled programs. [#21440](https://github.com/morluto/rea/issues/21440). Thanks @Monochrome-debug.
 
+- List the exports that webpack 5.108 and later and Rspack 2.1 and later define as values in JavaScript module `exports`. Production bundles used to lose constants, functions and most default exports.
+
 - Resolve responsive image sources and their figure translations on localized website pages. [#21281](https://github.com/morluto/rea/pull/21281). Thanks @XiaoBinGan.
 
 - Report when Claude Code's managed `allowedMcpServers` list leaves out REA and `allowManagedMcpServersOnly` is on, instead of calling the registration aligned. Setup and `rea mcp add` stop and name the policy file. Thanks @mvanhorn.
