@@ -84,9 +84,10 @@ const comparesKey = (tokens, start, { binding, member }) => {
 const groupPairs = (tokens) => {
   const pairs = new Map();
   const open = [];
-  for (const [index, token] of tokens.entries()) {
+  for (let index = 0; index < tokens.length; index += 1) {
+    const token = tokens[index];
     if (token.kind !== "punct") continue;
-    if (GROUP_OPEN.has(token.text)) open.push(index);
+    if (GROUP_OPEN.has(token.text)) open.push(token.start);
     else if (GROUP_CLOSE.has(token.text)) {
       const start = open.pop();
       if (start !== undefined) pairs.set(start, index);
@@ -97,11 +98,12 @@ const groupPairs = (tokens) => {
 
 const keyBinding = (tokens, start, groups) => {
   const token = tokens[start];
-  if (token?.kind === "id")
+  if (token === undefined) return undefined;
+  if (token.kind === "id")
     return { binding: token.text, member: true, end: start + 1 };
-  const close = groups.get(start);
+  const close = groups.get(token.start);
   if (close === undefined) return undefined;
-  if (token?.text === "[") {
+  if (token.text === "[") {
     const field = tokens[start + 1];
     return close === start + 2 &&
       field?.kind === "id" &&
@@ -109,7 +111,7 @@ const keyBinding = (tokens, start, groups) => {
       ? { binding: field.text, member: false, end: close + 1 }
       : undefined;
   }
-  if (token?.text !== "{") return undefined;
+  if (token.text !== "{") return undefined;
   for (let index = start + 1; index < close; index += 1) {
     const field = tokens[index];
     if (
@@ -119,7 +121,7 @@ const keyBinding = (tokens, start, groups) => {
       tokens[index + 1]?.text !== ":"
     )
       return { binding: field.text, member: false, end: close + 1 };
-    index = groups.get(index) ?? index;
+    index = groups.get(field.start) ?? index;
   }
   return undefined;
 };
@@ -132,19 +134,19 @@ const arrowAfterType = (tokens, start, end, groups) => {
     if (token.text === "," || token.text === ";" || token.text === "=")
       return undefined;
     if (token.text === "<") index = afterTypeArguments(tokens, index) - 1;
-    else index = groups.get(index) ?? index;
+    else index = groups.get(token.start) ?? index;
   }
   return undefined;
 };
 
 const lookupPredicate = (tokens, open, groups) => {
-  const close = groups.get(open);
+  const close = groups.get(tokens[open].start);
   if (close === undefined) return undefined;
   const first = open + 1;
   const start =
     tokens[first]?.text === "<" ? afterTypeArguments(tokens, first) : first;
   const parenthesized = tokens[start]?.text === "(";
-  const paramEnd = parenthesized ? groups.get(start) : undefined;
+  const paramEnd = parenthesized ? groups.get(tokens[start].start) : undefined;
   if ((parenthesized || start !== first) && paramEnd === undefined)
     return undefined;
   const key = keyBinding(tokens, parenthesized ? start + 1 : start, groups);
@@ -218,10 +220,9 @@ const indexesFirstResult = (content, open, endOfGroup) => {
 export const countKeyedFirstMatches = (content) => {
   if (!/\.(?:find(?:Last)?|filter)\(/u.test(content)) return 0;
   const { tokens } = tokenize(content);
-  const positions = new Map(tokens.map(({ start }, index) => [start, index]));
   const groups = groupPairs(tokens);
   const endOfGroup = (start) => {
-    const close = tokens[groups.get(positions.get(start))];
+    const close = tokens[groups.get(start)];
     return close === undefined ? undefined : close.start + close.text.length;
   };
   let total = 0;

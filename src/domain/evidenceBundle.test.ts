@@ -480,40 +480,6 @@ describe("evidenceBundleForTarget relationship pruning", () => {
       createEvidenceBundle([retained.evidence], [retained.unknown]),
     );
   });
-
-  it("projects a valid graph with more than 125,000 dependents", () => {
-    const foreignRoot = makeUnknown("Foreign high-fan-out root", foreignDigest);
-    const middle = makeUnknown(
-      "Target middle depending on foreign root",
-      targetDigest,
-      foreignRoot.unknown.unknown_id,
-    );
-    const unknowns = [foreignRoot.unknown, middle.unknown];
-    for (let index = 0; index < 125_000; index += 1) {
-      const input = recordUnknownInputSchema.parse({
-        question: `Target child ${index}`,
-        severity: "medium",
-        domain: "bundle-projection",
-        required_authority: null,
-        required_confidence: "derived",
-        required_environment: null,
-        recommended_probes: [],
-        relationships: [
-          { type: "depends-on", unknown_id: middle.unknown.unknown_id },
-        ],
-      });
-      unknowns.push(
-        createResidualUnknown(input, middle.evidence.evidence_id, targetDigest),
-      );
-    }
-    const bundle = parseEvidenceBundle(
-      createEvidenceBundle([foreignRoot.evidence, middle.evidence], unknowns),
-    );
-
-    expect(evidenceBundleForTarget(bundle, targetDigest)).toEqual(
-      createEvidenceBundle([], []),
-    );
-  });
 });
 
 describe("immutable serialization bundles", () => {

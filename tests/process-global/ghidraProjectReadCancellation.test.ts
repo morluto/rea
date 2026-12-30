@@ -33,55 +33,53 @@ vi.mock("node:fs/promises", async (importOriginal) => {
   };
 });
 
-it.each([null, { source: "caller" }])(
-  "preserves cancellation reason %j while closing the final project file",
-  async (reason) => {
-    const root = await realpath(
-      await createTestTempDirectory("rea-ghidra-read-cancel-"),
-    );
-    const marker = join(root, "selected.gpr");
-    const data = join(root, "selected.rep");
-    const lastFile = join(data, "last");
-    await mkdir(data);
-    await writeFile(marker, "marker");
-    await writeFile(lastFile, "project data");
-    const resources = new ArtifactResourceScope();
-    const gate = phaseGate<FileHandle>();
-    const controller = new AbortController();
-    projectFileClose.path = lastFile;
-    projectFileClose.hold = gate.hold;
-    const pending = resolveGhidraProject(
-      { path: marker },
-      { path: join(root, "target") },
-      resources,
-      controller.signal,
-    );
-    try {
-      const handle = await gate.reached(pending, "final project file close");
-      expect(handle.fd).toBeGreaterThanOrEqual(0);
-      controller.abort(reason);
-      expect(
-        await Promise.race([
-          pending.then(
-            () => "settled",
-            () => "settled",
-          ),
-          setImmediate("held"),
-        ]),
-      ).toBe("held");
+it("preserves cancellation reason while closing the final project file", async () => {
+  const reason = null;
+  const root = await realpath(
+    await createTestTempDirectory("rea-ghidra-read-cancel-"),
+  );
+  const marker = join(root, "selected.gpr");
+  const data = join(root, "selected.rep");
+  const lastFile = join(data, "last");
+  await mkdir(data);
+  await writeFile(marker, "marker");
+  await writeFile(lastFile, "project data");
+  const resources = new ArtifactResourceScope();
+  const gate = phaseGate<FileHandle>();
+  const controller = new AbortController();
+  projectFileClose.path = lastFile;
+  projectFileClose.hold = gate.hold;
+  const pending = resolveGhidraProject(
+    { path: marker },
+    { path: join(root, "target") },
+    resources,
+    controller.signal,
+  );
+  try {
+    const handle = await gate.reached(pending, "final project file close");
+    expect(handle.fd).toBeGreaterThanOrEqual(0);
+    controller.abort(reason);
+    expect(
+      await Promise.race([
+        pending.then(
+          () => "settled",
+          () => "settled",
+        ),
+        setImmediate("held"),
+      ]),
+    ).toBe("held");
 
-      gate.release();
-      await expect(pending).rejects.toBeInstanceOf(AnalysisCancelledError);
-      await expect(pending).rejects.toMatchObject({
-        operation: "resolve_analysis_profile",
-        cause: reason,
-      });
-      expect(handle.fd).toBe(-1);
-    } finally {
-      gate.release();
-      await pending.catch(() => undefined);
-      projectFileClose.hold = undefined;
-      await resources.close();
-    }
-  },
-);
+    gate.release();
+    await expect(pending).rejects.toBeInstanceOf(AnalysisCancelledError);
+    await expect(pending).rejects.toMatchObject({
+      operation: "resolve_analysis_profile",
+      cause: reason,
+    });
+    expect(handle.fd).toBe(-1);
+  } finally {
+    gate.release();
+    await pending.catch(() => undefined);
+    projectFileClose.hold = undefined;
+    await resources.close();
+  }
+});

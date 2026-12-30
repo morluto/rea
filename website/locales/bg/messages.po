@@ -14928,17 +14928,17 @@ msgctxt "runtime"
 msgid "For multiplication, 10 becomes 0.1. Press = to multiply."
 msgstr "При умножение 10 става 0,1. Натиснете =, за да умножите."
 
-#: website/public/assets/main.js:319
+#: website/public/assets/main.js:331
 msgctxt "runtime"
 msgid "Copy section as Markdown"
 msgstr "Копиране на раздела като Markdown"
 
-#: website/public/assets/main.js:346
+#: website/public/assets/main.js:358
 msgctxt "runtime"
 msgid "Copy manually"
 msgstr "Ръчно копиране"
 
-#: website/public/assets/main.js:121 website/public/assets/main.js:331
+#: website/public/assets/main.js:121 website/public/assets/main.js:343
 msgctxt "runtime"
 msgid "Copied"
 msgstr "Копирано"
@@ -15609,18 +15609,6 @@ msgstr "{ph0}Сътрудници{ph1}"
 msgctxt "shared"
 msgid "{ph0}MIT license{ph1}"
 msgstr "{ph0}Лиценз MIT{ph1}"
-
-#: website/public/get-started/index.html:1623
-msgctxt "page:get-started/index.html"
-msgid ""
-"On macOS or Linux, prepare Node.js first. Review an installer from a release"
-" tag before running it. This example uses 6.10.1. The default-branch script "
-"tracks main and is not a pinned release."
-msgstr ""
-"На macOS или Linux първо подгответе Node.js. Прегледайте инсталатора от таг "
-"на издадена версия, преди да го стартирате. Този пример използва 6.10.1. "
-"Скриптът от клона по подразбиране следва main и не е фиксиран към конкретна "
-"издадена версия."
 
 #: website/public/first-investigation/index.html:6
 msgctxt "page:first-investigation/index.html"
@@ -18400,17 +18388,17 @@ msgctxt "runtime"
 msgid "Search guides"
 msgstr "Търсене в ръководствата"
 
-#: website/public/assets/guide-search.js:105
+#: website/public/assets/guide-search.js:110
 msgctxt "runtime"
 msgid "No matching guides"
 msgstr "Няма съвпадащи ръководства"
 
-#: website/public/assets/guide-search.js:112
+#: website/public/assets/guide-search.js:117
 msgctxt "runtime"
 msgid "Guide search unavailable"
 msgstr "Търсенето в ръководствата не е достъпно"
 
-#: website/public/assets/guide-search.js:100
+#: website/public/assets/guide-search.js:105
 #, python-brace-format
 msgctxt "runtime"
 msgid "Results ({count})"
@@ -18515,6 +18503,31 @@ msgstr ""
 msgctxt "page:guides/javascript/index.html"
 msgid "Trace the export channel"
 msgstr "Проследяване на канала за експортиране"
+
+#. {ph0}: <code>latest</code>
+#: website/public/get-started/index.html:1623
+#, python-brace-format
+msgctxt "page:get-started/index.html"
+msgid ""
+"On macOS or Linux, prepare Node.js first. Review an installer from a release"
+" tag before running it. This example uses {ph0}. The default-branch script "
+"tracks main and is not a pinned release."
+msgstr ""
+"На macOS или Linux първо подгответе Node.js. Прегледайте инсталатора от таг "
+"на издадена версия, преди да го стартирате. Този пример използва {ph0}. "
+"Скриптът от клона по подразбиране следва main и не е фиксиран към конкретна "
+"издадена версия."
+
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "On macOS or Linux, prepare Node.js first. Review an installer from a release"
+#~ " tag before running it. This example uses 6.10.1. The default-branch script "
+#~ "tracks main and is not a pinned release."
+#~ msgstr ""
+#~ "На macOS или Linux първо подгответе Node.js. Прегледайте инсталатора от таг "
+#~ "на издадена версия, преди да го стартирате. Този пример използва 6.10.1. "
+#~ "Скриптът от клона по подразбиране следва main и не е фиксиран към конкретна "
+#~ "издадена версия."
 
 #, python-brace-format
 #~ msgctxt "page:get-started/index.html"

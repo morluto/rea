@@ -75,13 +75,16 @@ export const viewPageRows = (page: unknown, path: string): unknown[] =>
 export const readProjectedPages = (
   parent: AnalysisViewParent,
   view: Readonly<Record<string, unknown>>,
-  rowsAt: string,
+  rowsAt: string | ((page: AnalysisViewResult) => readonly unknown[]),
 ): unknown[] => {
   const pages = collectViewPages<unknown>();
   let offset: number | null = 0;
   while (offset !== null) {
     const page = projectView(parent, { ...view, offset, limit: 64 });
-    offset = pages.add(page, viewPageRows(page, rowsAt));
+    offset = pages.add(
+      page,
+      typeof rowsAt === "string" ? viewPageRows(page, rowsAt) : rowsAt(page),
+    );
   }
   return pages.finish();
 };

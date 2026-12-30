@@ -550,6 +550,10 @@ New attempts wait for that cleanup; failed cleanup retains its original error
 and owned directories until a successful close. Closing the provider reports a
 provider-state failure to live callers rather than cancelling their signals.
 
+If REA ends before it can clean up, for example after `SIGKILL`, Ghidra stops
+itself on macOS and Linux once the target import has finished. The private
+`rea-ghidra-*` runtime directory then stays in the temporary directory.
+
 Configured analysis extensions and seeds use owned file reads during profile
 resolution and launch snapshots. A changed read extent or descriptor state
 refuses the commitment. Failed source or snapshot descriptor closes remain

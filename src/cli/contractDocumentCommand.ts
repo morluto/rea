@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { Logger } from "pino";
 
+import type { OutputSchemaContract } from "../contracts/toolSchemaMetadata.js";
 import {
   cliOutcomeFromResult,
   logCliOutcome,
@@ -10,8 +11,14 @@ import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import type { AnalysisInputError } from "../domain/analysisErrorCore.js";
 import { analysisInputErrorFromIssues } from "../domain/inputIssueProjection.js";
 import { err, ok, type Result } from "../domain/result.js";
+import { budgetUndeliveredFailure } from "./analysisEvidenceDelivery.js";
 import { withCommandCancellation } from "./commandCancellation.js";
-import { parseCliJsonInput, resolveCliJsonPaths } from "./cliJsonInput.js";
+import {
+  parseCliJsonInput,
+  resolveCliJsonPaths,
+  selectCliJsonPaths,
+} from "./cliJsonInput.js";
+import { isRecord } from "../kernel/isRecord.js";
 import { jsonInputArgument } from "./jsonInputArgument.js";
 import {
   describeContractDocumentCommand,
@@ -29,6 +36,15 @@ import {
   registerCliCommand,
 } from "./commandRegistry.js";
 import type { CliInstance } from "./types.js";
+
+type DocumentCommandRegistration<
+  Contract extends DocumentContract,
+  CliOptions extends CliOptionShape,
+> = CliDocumentProjection<ContractField<Contract>, CliOptions> & {
+  readonly result: [Contract] extends [OutputSchemaContract]
+    ? "contract" | "local"
+    : "local";
+};
 
 export interface ContractDocumentContext<
   CliOptions extends Readonly<Record<string, unknown>> = Readonly<
@@ -73,7 +89,7 @@ export const registerContractDocumentCommand = <
   cli: CliInstance,
   logger: Logger,
   contract: Contract,
-  projection: CliDocumentProjection<ContractField<Contract>, CliOptions>,
+  projection: DocumentCommandRegistration<Contract, CliOptions>,
   run: (
     document: unknown,
     context: ContractDocumentContext<
@@ -118,8 +134,27 @@ export const registerContractDocumentCommand = <
       }) =>
         withCommandCancellation((signal) =>
           logCliOutcome(logger, description.command, async () => {
+            const budgetFailure = (outcome: CliOutcome, document?: unknown) =>
+              budgetUndeliveredFailure(outcome, {
+                operation: contract.name,
+                signal,
+                values: {
+                  ...values,
+                  ...args,
+                  detail:
+                    values.detail ??
+                    (isRecord(document) ? document.detail : undefined),
+                },
+                inputPaths: () => [
+                  ...(description.sessionTarget === undefined
+                    ? []
+                    : [args[description.sessionTarget.key]!]),
+                  ...selectCliJsonPaths(document, description.callerPaths),
+                ],
+              });
             const delivery = description.admitDelivery(values);
-            if (!delivery.ok) return cliOutcomeFromResult(delivery);
+            if (!delivery.ok)
+              return budgetFailure(cliOutcomeFromResult(delivery));
             const opening =
               description.sessionTarget === undefined
                 ? ok({} as Readonly<Record<string, unknown>>)
@@ -127,13 +162,15 @@ export const registerContractDocumentCommand = <
                     description.contract.name,
                     { ...values, ...args },
                   );
-            if (!opening.ok) return cliOutcomeFromResult(opening);
+            if (!opening.ok)
+              return budgetFailure(cliOutcomeFromResult(opening));
             const decoded = await parseCliJsonInput(
               args[description.key]!,
               contract.name,
               signal,
             );
-            if (!decoded.ok) return cliOutcomeFromResult(decoded);
+            if (!decoded.ok)
+              return budgetFailure(cliOutcomeFromResult(decoded));
             const refused =
               typeof decoded.value === "object" && decoded.value !== null
                 ? refusedDocumentFieldError(
@@ -143,7 +180,10 @@ export const registerContractDocumentCommand = <
                   )
                 : undefined;
             if (refused !== undefined)
-              return cliOutcomeFromResult(err(refused));
+              return budgetFailure(
+                cliOutcomeFromResult(err(refused)),
+                decoded.value,
+              );
             const document = resolveCliJsonPaths(
               decoded.value,
               description.callerPaths,
@@ -165,29 +205,32 @@ export const registerContractDocumentCommand = <
                       ),
                     );
               })());
-            return run(document, {
-              signal,
-              operation: contract.name,
-              spelled: decoded.value,
-              parsed: undefined,
-              parseWholeInput,
-              frame: description.content,
-              delivery: delivery.value,
-              opening: opening.value,
-              sessionTarget:
-                description.sessionTarget === undefined
-                  ? undefined
-                  : args[description.sessionTarget.key],
-              cliOptions: description.cliOptionValues(
-                values,
-              ) as CliOptionValues<CliOptions>,
-            });
+            return budgetFailure(
+              await run(document, {
+                signal,
+                operation: contract.name,
+                spelled: decoded.value,
+                parsed: undefined,
+                parseWholeInput,
+                frame: description.content,
+                delivery: delivery.value,
+                opening: opening.value,
+                sessionTarget:
+                  description.sessionTarget === undefined
+                    ? undefined
+                    : args[description.sessionTarget.key],
+                cliOptions: description.cliOptionValues(
+                  values,
+                ) as CliOptionValues<CliOptions>,
+              }),
+              document,
+            );
           }),
         ),
     } as never,
     {
       operations: contractDescriptionOperations(description),
-      source: { kind: "document", description },
+      source: { kind: "document", description, result: projection.result },
     },
   );
 };

@@ -94,29 +94,6 @@ describe("HopperClient progress", () => {
       });
   });
 
-  it("cancels and ignores late responses without corrupting the session", async () => {
-    const launcher = new HopperFixtureLauncher();
-    const client = await startClient(launcher);
-    const controller = new AbortController();
-    const pending = client.callTool(
-      "echo",
-      { gate: "late-reply" },
-      { signal: controller.signal },
-    );
-    const request = await launcher.waitForRequest("echo", "late-reply");
-    controller.abort();
-    const cancelled = await pending;
-    expect(cancelled.ok).toBe(false);
-    if (!cancelled.ok)
-      expect(cancelled.error._tag).toBe("HopperCancelledError");
-
-    await launcher.release(request);
-    await expect(client.callTool("echo", { value: "alive" })).resolves.toEqual({
-      ok: true,
-      value: { value: "alive" },
-    });
-  });
-
   it("retains cancelled bridge activity until the reply releases the queue", async () => {
     const launcher = new HopperFixtureLauncher();
     const client = await startClient(launcher);

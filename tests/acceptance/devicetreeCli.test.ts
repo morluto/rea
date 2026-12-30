@@ -2,7 +2,8 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
 import { z } from "zod";
-import { toolContract } from "../../src/contracts/toolContracts.js";
+import { contractNamed } from "../../src/cli/contractCliDescription.js";
+import { BINARY_DIAGNOSTICS_TOOL_CONTRACTS } from "../../src/contracts/native/binaryDiagnosticsToolContracts.js";
 import { devicetreeFixture } from "../../src/domain/firmware/devicetree.fixture.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import {
@@ -11,6 +12,11 @@ import {
 } from "../fixtures/mcpToolError.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 import { callOk } from "../support/mcp/toolResult.js";
+
+const deviceTreeOutput = contractNamed(
+  BINARY_DIAGNOSTICS_TOOL_CONTRACTS,
+  "inspect_devicetree",
+).outputSchema;
 
 cliTest("inspects a relative DTB and preserves the source", async ({ cli }) => {
   const root = await createTestTempDirectory("rea-dtb-cli-");
@@ -32,9 +38,7 @@ cliTest("inspects a relative DTB and preserves the source", async ({ cli }) => {
     cwd: root,
   });
   expect(result.exitCode, result.stderr).toBe(0);
-  const report = toolContract("inspect_devicetree").outputSchema.parse(
-    result.json,
-  ).normalized_result;
+  const report = deviceTreeOutput.parse(result.json).normalized_result;
   expect(report).toMatchObject({
     artifact: { path },
     summary: { model: "Test board" },
@@ -59,8 +63,7 @@ cliTest(
     const call = await cli.sharedMcpCall!();
     const reply = await callOk(call, "inspect_devicetree", { path });
     for (const value of [result.json, reply.structuredContent]) {
-      const evidence =
-        toolContract("inspect_devicetree").outputSchema.parse(value);
+      const evidence = deviceTreeOutput.parse(value);
       expect(evidence.limitations).toContain(limitation);
       expect(evidence.normalized_result.limitations).toContain(limitation);
     }
@@ -87,7 +90,7 @@ cliTest(
     });
     expect(result.exitCode, result.stderr).toBe(0);
     expect(
-      toolContract("inspect_devicetree").outputSchema.parse(
+      deviceTreeOutput.parse(
         z.object({ summary: z.unknown() }).parse(result.json).summary,
       ).normalized_result,
     ).toMatchObject({
@@ -97,7 +100,7 @@ cliTest(
     const bundle = z
       .object({ records: z.array(z.unknown()).length(1) })
       .parse(JSON.parse(await readFile(output, "utf8")));
-    const retained = toolContract("inspect_devicetree").outputSchema.parse(
+    const retained = deviceTreeOutput.parse(
       bundle.records[0],
     ).normalized_result;
     if (!("nodes" in retained)) throw new Error("Expected complete evidence");

@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 
-import { fixtureArtifact } from "../../tests/fixtures/artifactEvidence.js";
+import { fixtureArtifact } from "../../tests/fixtures/artifactMetadata.js";
 import { pythonPycEqualityGolden } from "../../tests/fixtures/python-pyc-equality/golden.js";
 import {
   inspectPythonPycInputSchema,

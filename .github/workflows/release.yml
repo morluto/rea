@@ -81,12 +81,12 @@ jobs:
             echo "frozen=true" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Check out proposal controller and complete Git history
+      - name: Check out proposal inputs and all commits
         if: steps.editorial.outputs.frozen != 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-          filter: blob:none
+          filter: tree:0
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /.nvmrc
@@ -323,9 +323,32 @@ jobs:
       actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
+        with: &package-verification-checkout
           ref: ${{ github.sha }}
           persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/*/
+            !/CHANGELOG.md
+            /.github/actions/prepare-release-package/
+            /bridge/process/*.swift
+            /patches/
+            /scripts/*.mjs
+            /scripts/*.mts
+            /scripts/ci/
+            /scripts/lib/
+            /src/*.ts
+            /src/config/
+            /src/domain/
+            /src/filesystem/
+            /src/kernel/
+            /src/platform/
+            /src/process/
+            /src/providers/
+            /src/resources/
+            /src/windows/
+            !/src/**/*.test.ts
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
@@ -402,6 +425,15 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.gitattributes
+            /.nvmrc
+            /.npmrc
+            /package.json
+            /scripts/ci/prepare-npm-publication.mjs
+            /scripts/ci/qualified-package-envelope.mjs
+            /scripts/ci/npm-release-state.mjs
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
@@ -437,9 +469,7 @@ jobs:
       actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
+        with: *package-verification-checkout
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
@@ -538,6 +568,14 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.gitattributes
+            /.npmrc
+            /package.json
+            /server.json
+            /scripts/verify-mcp-registry-metadata.mjs
+            /.github/actions/publish-mcp/
 
       - name: Verify package and registry metadata versions
         run: npm run mcp-registry:check

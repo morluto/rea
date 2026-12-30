@@ -188,6 +188,27 @@ it.each([
   },
 );
 
+it.each(["UTF-16LE", "UTF-16BE"])(
+  "identifies a renamed BOM-less %s Maven POM by content",
+  async (encoding) => {
+    const bytes = Buffer.from(
+      '<?xml version="1.0" encoding="' +
+        encoding +
+        '"?><project><modelVersion>4.0.0</modelVersion><artifactId>demo</artifactId><name>café Å</name></project>',
+      "utf16le",
+    );
+    if (encoding === "UTF-16BE") bytes.swap16();
+    const inspected = await inspectBytes("renamed.dat", bytes);
+    expect(inspected).toMatchObject({
+      format: "maven-pom",
+      subject: "maven-pom",
+    });
+    expect(inspected.probes).toContainEqual(
+      expect.objectContaining({ operation: "inspect_maven_gradle_metadata" }),
+    );
+  },
+);
+
 it.each([
   {
     name: "an EVTX log under a misleading extension",

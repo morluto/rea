@@ -1,3 +1,4 @@
+import { cancelledToolCall } from "../support/mcp/cancelledToolCall.js";
 import { createHash } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -22,8 +23,6 @@ import { createServer } from "../../src/server/createServer.js";
 import { ToolResultDelivery } from "../../src/server/ToolResultDelivery.js";
 import { createTestBinarySession } from "../fixtures/binarySession.js";
 import { closedAfterTest } from "../support/closedAfterTest.js";
-import { phaseArrival, settledCause } from "../support/lifecycleHarness.js";
-import { observeToolCall } from "../support/mcpToolCallObserver.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
 import * as analysisViewBase from "../../src/domain/analysisView/analysisViewBase.js";
 
@@ -137,10 +136,7 @@ mcpTest(
       name: operation,
       arguments: { path, detail: "complete" },
     };
-    const controller = new AbortController();
-    const reason = new Error("cancel managed enum attribution");
-    const queued = phaseArrival();
-    const observed = observeToolCall(request.name, { kind: "none" });
+    const cancelled = cancelledToolCall(client, request);
     const delivery = vi.spyOn(
       ToolResultDelivery.prototype,
       "toPartialErrorToolResult",
@@ -161,8 +157,7 @@ mcpTest(
         row.il_offset >= 37
       ) {
         if (visited.size === 0) {
-          setImmediate(() => controller.abort(reason));
-          queued.arrive();
+          cancelled.cancelNextTurn();
         }
         visited.add(row.il_offset);
       }
@@ -171,26 +166,14 @@ mcpTest(
     const restore = () => {
       scan.mockRestore();
       delivery.mockRestore();
-      observed.restore();
     };
-    onTestFinished(() => {
-      controller.abort();
-      restore();
-    });
+    onTestFinished(restore);
 
-    const pending = settledCause(
-      client.callTool(request, { signal: controller.signal }),
-    );
-    await queued.reached(pending, reason.message);
-    expect.soft(await pending).toMatchObject({
-      code: "REQUEST_TIMEOUT",
-      message: expect.stringContaining(reason.message),
-    });
-    await observed.settled(new Promise<never>(() => undefined), request.name);
+    await cancelled.run();
     const [prepared] = delivery.mock.results;
     restore();
     expect.soft(visited.size).toBeLessThan(count);
-    expect(observed.replies).toHaveLength(0);
+    expect(cancelled.replies).toHaveLength(0);
     if (prepared?.type !== "return")
       throw new Error("Expected cancellation delivery");
     const error = parseCancelledMcpDelivery(await prepared.value);
@@ -246,14 +229,10 @@ mcpTest.for(["validation", "publication"] as const)(
         view: { kind: "summary" },
       },
     };
-    const controller = new AbortController();
-    const reason = new Error("cancel retained managed feature summary");
-    const queued = phaseArrival();
-    const observed = observeToolCall(request.name, { kind: "none" });
+    const cancelled = cancelledToolCall(client, request);
     let visited = 0;
     const abort = () => {
-      setImmediate(() => controller.abort(reason));
-      queued.arrive();
+      cancelled.cancelNextTurn();
     };
     const argumentSchema =
       managedFeatureInventorySchema.shape.enum_arguments.element;
@@ -274,30 +253,16 @@ mcpTest.for(["validation", "publication"] as const)(
         return result;
       });
     onTestFinished(() => {
-      controller.abort();
       argument.mockRestore();
       summary.mockRestore();
-      observed.restore();
     });
 
-    const pending = settledCause(
-      client.callTool(request, { signal: controller.signal }),
-    );
-    await queued.reached(pending, "cancel retained managed feature summary");
-    expect(await pending).toMatchObject({
-      code: "REQUEST_TIMEOUT",
-      message: expect.stringContaining(reason.message),
-    });
-    await observed.settled(
-      new Promise<never>(() => undefined),
-      "managed summary cancellation",
-    );
-    observed.restore();
+    await cancelled.run();
     argument.mockRestore();
     summary.mockRestore();
     if (phase === "validation")
       expect.soft(visited).toBeLessThan(arguments_.length);
-    expect.soft(observed.replies).toEqual([]);
+    expect.soft(cancelled.replies).toEqual([]);
     expect(recordIds()).toEqual(before);
 
     await expect(client.ping()).resolves.toEqual({});

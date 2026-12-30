@@ -1,3 +1,4 @@
+import { createDeferred } from "../fixtures/deferred.js";
 import { ProviderProcessSupervisor } from "../../src/process/ProviderProcess.js";
 import { systemUpdateHost } from "../../src/application/UpdateRuntime.js";
 import { UpdateCommandRunner } from "../../src/application/UpdateCommandRunner.js";
@@ -124,14 +125,11 @@ it("waits for physical close after an early process error", async () => {
 
 it("joins the final human progress write before reporting success", async () => {
   let acknowledge!: (cause?: Error | null) => void;
-  let started!: () => void;
-  const writing = new Promise<void>((resolve) => {
-    started = resolve;
-  });
+  const writing = createDeferred<void>();
   const destination = new Writable({
     write(_chunk, _encoding, callback) {
       acknowledge = callback;
-      started();
+      writing.resolve();
     },
   });
   vi.spyOn(process, "stderr", "get").mockReturnValue(
@@ -152,7 +150,7 @@ it("joins the final human progress write before reporting success", async () => 
   const closed = new Promise<void>((resolve) => {
     child!.once("close", resolve);
   });
-  await writing;
+  await writing.promise;
   await closed;
   expect(settled).toBe(false);
   acknowledge(new Error("final progress refused"));
@@ -374,10 +372,7 @@ it("joins an install past the metadata deadline without cancelling it", async ()
 it("preserves cancellation during final progress acknowledgement", async () => {
   let acknowledge: (() => void) | undefined;
   let releasing = false;
-  let writing!: () => void;
-  const started = new Promise<void>((resolve) => {
-    writing = resolve;
-  });
+  const started = createDeferred<void>();
   const destination = new Writable({
     write(_chunk, _encoding, callback) {
       if (releasing) {
@@ -385,7 +380,7 @@ it("preserves cancellation during final progress acknowledgement", async () => {
         return;
       }
       acknowledge = callback;
-      writing();
+      started.resolve();
     },
   });
   vi.spyOn(process, "stderr", "get").mockReturnValue(
@@ -397,7 +392,11 @@ it("preserves cancellation during final progress acknowledgement", async () => {
     "human",
   );
   try {
-    await awaitAcknowledgement(started, pending, "update progress write");
+    await awaitAcknowledgement(
+      started.promise,
+      pending,
+      "update progress write",
+    );
     const closing = updateCommands.close();
     acknowledge?.();
     acknowledge = undefined;
@@ -419,15 +418,12 @@ it("preserves cancellation during final progress acknowledgement", async () => {
 
 it("drains a real child after a progress writer closes before acknowledging its write", async () => {
   let acknowledge: (() => void) | undefined;
-  let enter!: () => void;
-  const writing = new Promise<void>((resolve) => {
-    enter = resolve;
-  });
+  const writing = createDeferred<void>();
   const destination = new Writable({
     highWaterMark: 1024,
     write(_chunk, _encoding, callback) {
       acknowledge = callback;
-      enter();
+      writing.resolve();
     },
   });
   vi.spyOn(process, "stderr", "get").mockReturnValue(
@@ -447,7 +443,11 @@ it("drains a real child after a progress writer closes before acknowledging its 
       return result;
     });
   try {
-    await awaitAcknowledgement(writing, pending, "update progress write");
+    await awaitAcknowledgement(
+      writing.promise,
+      pending,
+      "update progress write",
+    );
     const closed = new Promise<void>((resolve) =>
       destination.once("close", resolve),
     );

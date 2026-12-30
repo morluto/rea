@@ -1,3 +1,5 @@
+import { z } from "zod";
+import { digestSchema } from "../domain/digests.js";
 import type { ProgressReporter } from "../ports/ProgressReporter.js";
 import type {
   CaptureWebScreenshotInput,
@@ -30,14 +32,16 @@ import {
   RegularFileCancelled,
   RegularFileCleanupFailure,
   regularFileCancellation,
-  withOwnedRegularFile,
 } from "../filesystem/OwnedRegularFile.js";
 import type { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
 import {
   NonRegularFileReadError,
   RegularFileChangedError,
 } from "../filesystem/RegularFile.js";
-import { hashStableRegularFileDescriptor } from "../filesystem/StableFileHash.js";
+import {
+  hashStableFile,
+  stableFileHashCause,
+} from "../filesystem/StableFileHash.js";
 import { fileUrlPath } from "./CdpFileScope.js";
 import { FILE_PAGE_ORIGIN } from "../domain/browserObservation.js";
 
@@ -55,7 +59,7 @@ const screenshotOperation = "capture_web_screenshot";
 
 export const captureCdpScreenshot = async (
   context: ScreenshotContext,
-  retainFailedClose?: (owner: OwnedFileHandle, path: string) => void,
+  retainFailedClose: (owner: OwnedFileHandle, path: string) => void,
 ): Promise<WebScreenshot> => {
   const origins = new Set(context.input.allowed_origins);
   await context.progress?.report({
@@ -102,31 +106,26 @@ export const captureCdpScreenshot = async (
     selected === undefined
   )
     throw new BrowserObservationError(screenshotOperation, "protocol_error");
-  const navigation: ScreenshotNavigation = {
-    document: CdpTargetDocument.watch(context, selected),
-    urlChanged: false,
-    leftScope: false,
-    leftScopeUrl: undefined,
-    invalidIdentity: false,
-    completeness: new CdpCaptureCompleteness(),
-  };
-  navigation.document.onNavigation((root) =>
-    observeScreenshotNavigation(root, origins, navigation),
-  );
+  const document = CdpTargetDocument.watch(context, selected);
+  const completeness = new CdpCaptureCompleteness();
+  let navigation: ScreenshotNavigation = { kind: "current" };
+  document.onNavigation((event) => {
+    navigation = observeScreenshotNavigation(
+      navigation,
+      event,
+      origins,
+      completeness,
+    );
+  });
   const assertCurrentDocument = () => {
-    if (navigation.document.changed)
+    if (document.changed)
       throw new BrowserObservationError(screenshotOperation, "target_changed");
-    if (navigation.leftScope)
+    if (navigation.kind === "target_not_allowed")
       throw cdpOriginScopeRefusal(screenshotOperation, {
-        frame: {
-          allowedOrigins: origins,
-          observedUrl: navigation.leftScopeUrl,
-        },
+        frame: { allowedOrigins: origins, observedUrl: navigation.url },
       });
-    if (navigation.invalidIdentity)
-      throw new BrowserObservationError(screenshotOperation, "protocol_error");
-    if (navigation.urlChanged)
-      throw new BrowserObservationError(screenshotOperation, "target_changed");
+    if (navigation.kind !== "current")
+      throw new BrowserObservationError(screenshotOperation, navigation.kind);
   };
   let screenshot: Awaited<ReturnType<typeof captureScreenshotImage>>;
   let after: CdpFrameTree;
@@ -162,7 +161,7 @@ export const captureCdpScreenshot = async (
     );
   } catch (cause: unknown) {
     if (
-      navigation.document.changed &&
+      document.changed &&
       context.signal?.aborted !== true &&
       !(cause instanceof AnalysisCancelledError) &&
       !(cause instanceof AnalysisError && cause.userCategory === "cancelled")
@@ -172,14 +171,13 @@ export const captureCdpScreenshot = async (
       });
     throw cause;
   } finally {
-    navigation.document.close();
+    document.close();
   }
   assertCurrentDocument();
   const final = cdpRootDocument(after);
   if (final === undefined)
     throw new BrowserObservationError(screenshotOperation, "protocol_error");
-  const comparison = navigation.document.observeTree(after);
-  if (comparison === "changed")
+  if (document.observe(final) === "changed")
     throw new BrowserObservationError(screenshotOperation, "target_changed");
   const afterObservation = after.root.url;
   const afterFacts = classifyCdpFrameUrl(afterObservation, origins);
@@ -201,8 +199,8 @@ export const captureCdpScreenshot = async (
     throw new BrowserObservationError(screenshotOperation, "protocol_error");
   if (afterFacts.url === undefined || final.url !== selected.url)
     throw new BrowserObservationError(screenshotOperation, "target_changed");
-  const unverified = navigation.document.unknown || comparison === "unknown";
-  if (unverified) navigation.completeness.attachLimited("screenshot");
+  const unverified = document.unknown;
+  if (unverified) completeness.attachLimited("screenshot");
   await context.progress?.report({
     phase: "browser_observation",
     completed: 2,
@@ -233,7 +231,7 @@ export const captureCdpScreenshot = async (
             bytes: documentFile.bytes,
           },
         }),
-    completeness: navigation.completeness.snapshot(),
+    completeness: completeness.snapshot(),
     limitations: [
       ...(unverified ? [unverifiedDocumentLimitation(selected)] : []),
       "The screenshot contains the visible viewport, including on-screen content.",
@@ -253,21 +251,33 @@ export const captureCdpScreenshot = async (
   };
 };
 
-interface DocumentFile {
+const completedDigestSchema = z.object({
+  sha256: digestSchema,
+  bytes: z.int().min(0),
+});
+
+type CompletedDigest = Readonly<z.infer<typeof completedDigestSchema>>;
+type MissingDigest =
+  | "unreadable"
+  | "not_regular_file"
+  | "changed"
+  | "cancelled";
+
+type DocumentFile = {
   readonly path: string;
-  readonly sha256: string | null;
-  readonly bytes: number | null;
-  readonly missing?:
-    | "unreadable"
-    | "not_regular_file"
-    | "changed"
-    | "cancelled";
-  readonly closeFailed?: boolean;
-}
+  readonly closeFailed: boolean;
+} & (
+  | ({ readonly status: "hashed" } & CompletedDigest)
+  | {
+      readonly status: MissingDigest;
+      readonly sha256: null;
+      readonly bytes: null;
+    }
+);
 
 const documentFileLimitation = (file: DocumentFile): string => {
-  switch (file.missing) {
-    case undefined:
+  switch (file.status) {
+    case "hashed":
       return "The page's file is hashed after capture; a change to the file between page load and hashing is not detected.";
     case "not_regular_file":
       return `${file.path} is not a regular file, so REA did not read it and the page's file has no digest.`;
@@ -276,7 +286,6 @@ const documentFileLimitation = (file: DocumentFile): string => {
     case "cancelled":
       return "Hashing the page's file stopped at cancellation after the capture finished, so the page's file has no digest.";
     case "unreadable":
-    default:
       return `REA could not read ${file.path} after capture, so the page's file has no digest.`;
   }
 };
@@ -284,77 +293,51 @@ const documentFileLimitation = (file: DocumentFile): string => {
 const hashDocumentFile = async (
   url: string,
   signal: AbortSignal | undefined,
-  retainFailedClose:
-    | ((owner: OwnedFileHandle, path: string) => void)
-    | undefined,
+  retainFailedClose: (owner: OwnedFileHandle, path: string) => void,
 ): Promise<DocumentFile> => {
   const path = fileUrlPath(url);
   if (path === undefined)
     throw new BrowserObservationError(screenshotOperation, "protocol_error");
   const missing = (
-    reason: NonNullable<DocumentFile["missing"]>,
+    status: MissingDigest,
     closeFailed = false,
   ): DocumentFile => ({
     path,
+    status,
     sha256: null,
     bytes: null,
-    missing: reason,
-    ...(closeFailed ? { closeFailed } : {}),
+    closeFailed,
   });
   const cancelled = () => signal?.aborted === true;
   if (cancelled()) return missing("cancelled");
-  const hash = (
-    source: Parameters<typeof hashStableRegularFileDescriptor>[0],
-  ) =>
-    hashStableRegularFileDescriptor(source, path, {
-      symlinks: "follow",
-      ...(signal === undefined ? {} : { signal }),
-    });
   try {
-    const { sha256, bytes } = await withOwnedRegularFile(
-      path,
-      {
-        ...(signal === undefined ? {} : { signal }),
-        ...(retainFailedClose === undefined
-          ? {}
-          : { retainFailedClose: (owner) => retainFailedClose(owner, path) }),
-      },
-      hash,
-    );
-    return { path, sha256, bytes };
-  } catch (cause: unknown) {
+    const digest = await hashStableFile(path, {
+      ...(signal === undefined ? {} : { signal }),
+      retainFailedClose: (owner) => retainFailedClose(owner, path),
+    });
+    return { path, status: "hashed", ...digest, closeFailed: false };
+  } catch (error: unknown) {
+    const cause = stableFileHashCause(error);
     const closeFailed = cause instanceof RegularFileCleanupFailure;
     if (
-      (cause instanceof RegularFileCleanupFailure ||
-        cause instanceof RegularFileCancelled) &&
+      (closeFailed || cause instanceof RegularFileCancelled) &&
       cause.outcome.kind === "completed"
     ) {
-      const { sha256, bytes } = cause.outcome.value as {
-        sha256: string;
-        bytes: number;
-      };
-      return { path, sha256, bytes, ...(closeFailed ? { closeFailed } : {}) };
+      const digest = completedDigestSchema.parse(cause.outcome.value);
+      return { path, status: "hashed", ...digest, closeFailed };
     }
     if (regularFileCancellation(cause) !== undefined || cancelled())
       return missing("cancelled", closeFailed);
-    if (hasCause(cause, NonRegularFileReadError))
+    const primary =
+      closeFailed && cause.outcome.kind === "failed"
+        ? cause.outcome.cause
+        : cause;
+    if (primary instanceof NonRegularFileReadError)
       return missing("not_regular_file", closeFailed);
-    if (hasCause(cause, RegularFileChangedError))
+    if (primary instanceof RegularFileChangedError)
       return missing("changed", closeFailed);
     return missing("unreadable", closeFailed);
   }
-};
-
-const hasCause = (
-  error: unknown,
-  type: abstract new (...args: never[]) => unknown,
-): boolean => {
-  for (let current = error, depth = 0; depth < 8; depth += 1) {
-    if (current instanceof type) return true;
-    if (!(current instanceof Error)) return false;
-    current = current.cause;
-  }
-  return false;
 };
 
 const readScreenshotViewport = async (context: ScreenshotContext) => {
@@ -460,37 +443,36 @@ const decodeScreenshot = (
   return dimensions === undefined ? undefined : { bytes, dimensions };
 };
 
-interface ScreenshotNavigation {
-  readonly document: CdpTargetDocument;
-  urlChanged: boolean;
-  leftScope: boolean;
-  leftScopeUrl: string | undefined;
-  invalidIdentity: boolean;
-  readonly completeness: CdpCaptureCompleteness;
-}
+type ScreenshotNavigation =
+  | { readonly kind: "current" | "target_changed" | "protocol_error" }
+  | { readonly kind: "target_not_allowed"; readonly url: string };
 
 const observeScreenshotNavigation = (
-  navigation: CdpRootNavigation,
+  previous: ScreenshotNavigation,
+  event: CdpRootNavigation,
   origins: ReadonlySet<string>,
-  state: ScreenshotNavigation,
-): void => {
-  if (navigation.kind === "unreadable_child") {
-    state.completeness.exclude("screenshot", "invalid_protocol_value");
-    return;
+  completeness: CdpCaptureCompleteness,
+): ScreenshotNavigation => {
+  if (event.kind === "unreadable_child" || event.kind === "unidentified") {
+    completeness.exclude("screenshot", "invalid_protocol_value");
+    return event.kind === "unreadable_child" ||
+      previous.kind === "target_not_allowed"
+      ? previous
+      : { kind: "protocol_error" };
   }
-  if (navigation.kind === "unidentified") {
-    state.completeness.exclude("screenshot", "invalid_protocol_value");
-    state.invalidIdentity = true;
-    return;
+  if (event.comparison === "same") return previous;
+  const observed = event.frame.url;
+  if (observed.kind !== "missing") {
+    const { scope } = classifyCdpFrameUrl(observed, origins);
+    if (scope === "outside_policy" || scope === "unsupported")
+      return { kind: "target_not_allowed", url: observed.scopeUrl };
   }
-  if (navigation.comparison === "same") return;
-  state.urlChanged = true;
-  const observed = navigation.frame.url;
-  const facts = classifyCdpFrameUrl(observed, origins);
-  if (facts.scope === "outside_policy" || facts.scope === "unsupported") {
-    state.leftScope = true;
-    state.leftScopeUrl =
-      observed.kind === "missing" ? undefined : observed.scopeUrl;
-  }
-  if (observed.kind !== "observed") state.invalidIdentity = true;
+  if (
+    previous.kind === "target_not_allowed" ||
+    previous.kind === "protocol_error"
+  )
+    return previous;
+  return {
+    kind: observed.kind === "observed" ? "target_changed" : "protocol_error",
+  };
 };

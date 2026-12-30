@@ -112,6 +112,20 @@ it("keeps import library@version identity through selected fields", () => {
   });
 });
 
+it("selects imports by name prefix", () => {
+  expect(
+    project(report, {
+      kind: "elf-dependencies",
+      collection: "imports",
+      name_prefixes: ["pri"],
+      fields: ["name"],
+    }),
+  ).toMatchObject({
+    items: [{ source_index: 0, name: "printf" }],
+    coverage: { examined: 1, total: 1 },
+  });
+});
+
 it("returns a summary without row bodies and a stable view digest", () => {
   const viewed = project(report, { kind: "summary" });
   expect(viewed).toMatchObject({

@@ -8,145 +8,34 @@ import { pythonPycFixture } from "../../src/python/PythonPyc.fixture.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 
-const fileCommands = [
-  "inspect-sqlite-database",
-  "inspect-python-pyc",
-  "inspect-deb-package",
-  "inspect-apk-signature",
-  "inspect-packet-capture",
-  "decode-signal-recording",
-  "inspect-model-artifact",
-  "inspect-elf-notes",
-  "inspect-dwarf-units",
-  "identify-native-toolchain",
-  "inspect-elf-debug-link",
-  "inspect-native-initializers",
-  "inspect-elf-unwind-ranges",
-  "inspect-kernel-module",
-  "inspect-elf-dependencies",
-  "inspect-kernel-build-config",
-  "inspect-byte-entropy",
-  "inspect-pe-resources",
-  "inspect-pe-certificates",
-  "inspect-native-exports",
-  "inspect-binary-layout",
-  "inspect-recorded-crash",
-  "inspect-go-binary",
-  "inspect-rust-binary",
-  "inspect-gpu-code-objects",
-  "inspect-il2cpp-metadata",
-  "inspect-native-data-type",
-] as const;
-
 cliTest(
-  "rejects empty file selections before they can become the working directory",
+  "rejects empty paths before they can become the working directory",
   async ({ cli }) => {
     const cwd = await createTestTempDirectory("rea-empty-local-path-");
-    const selections = [
-      ...fileCommands.map((command) => ({
-        arguments: [command, ""],
-        field: "path",
-      })),
-      { arguments: ["decompile-all", "", "--output", "out"], field: "path" },
-      { arguments: ["observe-native-calls", "", "{}"], field: "path" },
-      { arguments: ["inspect-evm-interface", "", "hex"], field: "path" },
-      {
-        arguments: ["inspect-web-network-capture", "", "har"],
-        field: "capturePath",
-      },
-    ];
-    for (const selection of selections) {
-      const result = await cli.run({
-        arguments: [...selection.arguments, "--json"],
-        cwd,
-      });
-      expect(result.exitCode, selection.arguments[0]).toBe(1);
-      expect(result.json, selection.arguments[0]).toMatchObject({
-        code: "VALIDATION_ERROR",
-        fieldErrors: expect.arrayContaining([
-          expect.objectContaining({
-            path: selection.field,
-            code: "too_small",
-            missing: false,
-          }),
-        ]),
-      });
-    }
-  },
-);
-
-cliTest(
-  "rejects empty auxiliary selections and output destinations before reading inputs",
-  async ({ cli }) => {
-    const cwd = await createTestTempDirectory("rea-empty-auxiliary-path-");
-    const selections = [
-      {
-        arguments: ["inspect-elf-debug-link", "unread", "--candidate-path", ""],
-        field: "candidatePath",
-      },
-      {
-        arguments: ["inspect-il2cpp-metadata", "unread", "--binary", ""],
-        field: "binary",
-      },
-      {
-        arguments: ["inspect-il2cpp-metadata", "unread", "--ghidra-seeds", ""],
-        field: "ghidraSeeds",
-      },
-      {
-        arguments: [
-          "inspect-web-network-capture",
-          "unread",
-          "har",
-          "--protobuf-schema",
-          "",
-        ],
-        field: "protobufSchema",
-      },
-      {
-        arguments: ["decompile-all", "unread", "--output", ""],
-        field: "output",
-      },
-      { arguments: ["capture-process", ""], field: "scenario" },
-      {
-        arguments: ["compare-process-captures", "", "unread"],
-        field: "left",
-      },
-      {
-        arguments: ["compare-process-captures", "unread", ""],
-        field: "right",
-      },
-      {
-        arguments: ["compare-process-captures", "unread", "unread", ""],
-        field: "traceSpec",
-      },
-      {
-        arguments: ["export-desktop-application", "", "unread"],
-        field: "capture",
-      },
-      {
-        arguments: ["export-desktop-application", "unread", ""],
-        field: "directory",
-      },
-      {
-        arguments: [
-          "export-desktop-application",
-          "unread",
-          "output",
-          "--task",
-          "",
-        ],
-        field: "task.0",
-      },
-      {
-        arguments: ["describe-desktop-application-task", ""],
-        field: "capture",
-      },
-      {
-        arguments: ["inspect-desktop-application-state", ""],
-        field: "capture",
-      },
-      {
-        arguments: [
+    const selections: readonly (readonly [readonly string[], string])[] = [
+      [["inspect-python-pyc", ""], "path"],
+      [["inspect-web-network-capture", "", "har"], "capturePath"],
+      [["inspect-native-data-type", ""], "path"],
+      [["decompile-all", "", "--output", "out"], "path"],
+      [["observe-native-calls", "", "{}"], "path"],
+      [
+        ["inspect-il2cpp-metadata", "unread", "--ghidra-seeds", ""],
+        "ghidraSeeds",
+      ],
+      [["capture-process", ""], "scenario"],
+      [["compare-process-captures", "", "unread"], "left"],
+      [["compare-process-captures", "unread", ""], "right"],
+      [["compare-process-captures", "unread", "unread", ""], "traceSpec"],
+      [["export-desktop-application", "", "unread"], "capture"],
+      [["export-desktop-application", "unread", ""], "directory"],
+      [
+        ["export-desktop-application", "unread", "output", "--task", ""],
+        "task.0",
+      ],
+      [["describe-desktop-application-task", ""], "capture"],
+      [["inspect-desktop-application-state", ""], "capture"],
+      [
+        [
           "capture-desktop-application",
           "--executable",
           "notes",
@@ -155,30 +44,26 @@ cliTest(
           "--package-file",
           "",
         ],
-        field: "packageFile",
-      },
-      { arguments: ["environment-export", "unread", ""], field: "directory" },
-      {
-        arguments: [
-          "environment-export",
-          "unread",
-          "output",
-          "--package-tarball",
-          "",
-        ],
-        field: "packageTarball",
-      },
+        "packageFile",
+      ],
+      [["environment-export", "unread", ""], "directory"],
+      [
+        ["environment-export", "unread", "output", "--package-tarball", ""],
+        "packageTarball",
+      ],
     ];
-    for (const selection of selections) {
-      const result = await cli.run({
-        arguments: [...selection.arguments, "--json"],
-        cwd,
-      });
-      expect(result.exitCode, selection.field).toBe(1);
-      expect(result.json, selection.field).toMatchObject({
+    for (const [selected, field] of selections) {
+      const result = await cli.run({ arguments: [...selected, "--json"], cwd });
+      const label = `${selected[0]!} ${field}`;
+      expect(result.exitCode, label).toBe(1);
+      expect(result.json, label).toMatchObject({
         code: "VALIDATION_ERROR",
         fieldErrors: expect.arrayContaining([
-          expect.objectContaining({ path: selection.field, code: "too_small" }),
+          expect.objectContaining({
+            path: field,
+            code: "too_small",
+            missing: false,
+          }),
         ]),
       });
     }

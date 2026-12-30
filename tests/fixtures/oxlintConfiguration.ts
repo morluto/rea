@@ -41,14 +41,17 @@ export const writeRepositoryOxlintConfiguration = async (
 
 export const lintRepositoryProject = async (
   prefix: string,
-  files: readonly (readonly [filename: string, source: string])[],
+  files: readonly (readonly [
+    filename: string,
+    source: string | ((path: string) => string),
+  ])[],
 ) => {
   const root = await createTestTempDirectory(prefix);
   const config = await writeRepositoryOxlintConfiguration(root);
   for (const [file, source] of files) {
     const path = join(root, file);
     await mkdir(dirname(path), { recursive: true });
-    await writeFile(path, source);
+    await writeFile(path, typeof source === "string" ? source : source(path));
   }
   const result = spawnSync(
     process.execPath,
@@ -61,7 +64,7 @@ export const lintRepositoryProject = async (
       "json",
       ...files.map(([file]) => file),
     ],
-    { cwd: root, encoding: "utf8" },
+    { cwd: root, encoding: "utf8", timeout: 30_000 },
   );
   if (result.error !== undefined) throw result.error;
   return result;

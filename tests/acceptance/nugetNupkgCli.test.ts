@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { expect } from "vitest";
 import { ANALYSIS_VIEW_TOOL_CONTRACTS } from "../../src/contracts/analysisViewToolContracts.js";
 import { NUGET_NUPKG_TOOL_CONTRACTS } from "../../src/contracts/nuget/nupkgToolContracts.js";
-import { toolContract } from "../../src/contracts/toolContracts.js";
+import { SESSION_TOOL_CONTRACTS } from "../../src/contracts/sessionToolContracts.js";
 import { nugetNupkgSummaryViewResultSchema } from "../../src/domain/analysisView/summarySchemas/nugetNupkgSummarySchema.js";
 import { parseEvidenceBundle } from "../../src/domain/evidenceBundle.js";
 import { contractNamed } from "../../src/cli/contractCliDescription.js";
@@ -120,9 +120,10 @@ cliTest(
     const retained = await call("get_evidence_bundle", { detail: "complete" });
     expect(retained.isError, JSON.stringify(retained)).not.toBe(true);
     const bundle = parseEvidenceBundle(
-      toolContract("get_evidence_bundle").outputSchema.parse(
-        retained.structuredContent,
-      ).result,
+      contractNamed(
+        SESSION_TOOL_CONTRACTS,
+        "get_evidence_bundle",
+      ).outputSchema.parse(retained.structuredContent).result,
     );
     expect(
       bundle.records.find(

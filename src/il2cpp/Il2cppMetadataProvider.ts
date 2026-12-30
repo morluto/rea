@@ -714,7 +714,7 @@ export class Il2cppMetadataProvider implements Il2cppMetadataPort {
           );
         assertArtifactReadActive(options?.signal);
         return ok(parsed.data);
-      });
+      }, options?.signal);
     } catch (cause: unknown) {
       const failure = failureFor(cause, input.path, "path", maxFileBytes);
       if (observed.artifact !== undefined)

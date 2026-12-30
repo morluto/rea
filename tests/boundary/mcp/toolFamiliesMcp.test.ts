@@ -1,3 +1,4 @@
+import { createDeferred } from "../../fixtures/deferred.js";
 import type { Client } from "@modelcontextprotocol/client";
 import { STDIO_DEFAULT_MAX_BUFFER_SIZE } from "@modelcontextprotocol/server";
 import { expect, it, onTestFinished, vi } from "vitest";
@@ -158,14 +159,8 @@ it.each([
     const server = scopedServer(
       new Set(["session", "android", "adb", "apktool"]),
     );
-    let started!: () => void;
-    let release!: () => void;
-    const adbStarted = new Promise<void>((resolve) => {
-      started = resolve;
-    });
-    const adbRelease = new Promise<void>((resolve) => {
-      release = resolve;
-    });
+    const adbStarted = createDeferred<void>();
+    const adbRelease = createDeferred<void>();
     registerSessionStatus({
       server,
       session: sessionWithDirectOperations(),
@@ -179,7 +174,7 @@ it.each([
             reason: null,
             diagnostics: {},
           };
-        await adbStarted;
+        await adbStarted.promise;
         throw unknown
           ? new Error("controlled Android probe failure")
           : new AnalysisProtocolError("controlled Android probe failure");
@@ -194,8 +189,8 @@ it.each([
           }
         : {}),
       adbAnalysisAvailability: async () => {
-        started();
-        await adbRelease;
+        adbStarted.resolve();
+        await adbRelease.promise;
         if (cleanup)
           throw new ProviderCleanupError("adb", ["controlled ADB descriptor"], {
             reason: "controlled close failure",
@@ -217,10 +212,14 @@ it.each([
           return result;
         });
       try {
-        await awaitAcknowledgement(adbStarted, call, "ADB availability probe");
+        await awaitAcknowledgement(
+          adbStarted.promise,
+          call,
+          "ADB availability probe",
+        );
         await new Promise<void>((resolve) => setImmediate(resolve));
         expect(settled).toBe(false);
-        release();
+        adbRelease.resolve();
         const result = await call;
         expect(parseMcpToolError(result).error).toMatchObject({
           code: cleanup ? "cleanup_incomplete" : "unreadable_output",
@@ -239,8 +238,8 @@ it.each([
             : {}),
         });
       } finally {
-        started();
-        release();
+        adbStarted.resolve();
+        adbRelease.resolve();
         await call;
       }
     });

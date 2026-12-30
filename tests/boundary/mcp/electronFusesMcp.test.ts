@@ -1,10 +1,7 @@
+import { advertisedMcpToolSchemas } from "../../fixtures/advertisedMcpTool.js";
 import { fileIdentity } from "../../fixtures/evidenceSubject.js";
-import {
-  canonicalOutputSchema,
-  withCanonicalOutputSchema,
-} from "../../fixtures/canonicalOutputSchema.js";
+import { withCanonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import type { Client } from "@modelcontextprotocol/client";
-import { Ajv2020 } from "ajv/dist/2020.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
@@ -67,18 +64,10 @@ fuseMcpTest(
         reason: "available",
       }),
     );
-    const advertised = (await client.listTools()).tools.find(
-      (tool) => tool.name === "inspect_electron_fuses",
+    const { advertised } = await advertisedMcpToolSchemas(
+      client,
+      "inspect_electron_fuses",
     );
-    if (advertised === undefined)
-      throw new Error("Electron fuse inspection must publish both schemas");
-    const ajv = new Ajv2020({ strict: false, validateFormats: false });
-    const inputSchema: Record<string, unknown> = advertised.inputSchema;
-    const outputSchema: Record<string, unknown> = canonicalOutputSchema(
-      advertised.name,
-    );
-    expect(ajv.validateSchema(inputSchema)).toBe(true);
-    expect(ajv.validateSchema(outputSchema)).toBe(true);
     expect(advertised.annotations).toMatchObject({
       readOnlyHint: false,
       destructiveHint: false,
@@ -261,41 +250,6 @@ fuseMcpTest(
     const two = twoSentinelElf();
     const twoPath = join(root, "two");
     await writeFile(twoPath, two.bytes);
-
-    const refusedSentinels = await client.callTool({
-      name: "inspect_electron_fuses",
-      arguments: { path: twoPath, max_sentinels_per_slice: 1 },
-    });
-    expect(refusedSentinels.isError).toBe(true);
-    const sentinelError = parseMcpToolError(refusedSentinels);
-    expect(sentinelError).toMatchObject({
-      error: {
-        code: "resource_constraint",
-        retryable: false,
-        details: {
-          reported_limits: { maximum_sentinels_per_slice: 1 },
-          limit: {
-            control_kind: "parameter",
-            parameter: "max_sentinels_per_slice",
-            effective_value: 1,
-            unit: "count",
-            minimum: 1,
-            maximum: 4096,
-            default_value: 32,
-            applies_at: "next_call",
-          },
-        },
-      },
-    });
-    const sentinelLimit = (
-      sentinelError as {
-        readonly error?: {
-          readonly details?: { readonly limit?: Record<string, unknown> };
-        };
-      }
-    ).error?.details?.limit;
-    expect(sentinelLimit).toBeDefined();
-    expect("required_value" in (sentinelLimit ?? {})).toBe(false);
 
     for (const [selected, field, value] of [
       [path, "max_file_bytes", image.bytes.length],

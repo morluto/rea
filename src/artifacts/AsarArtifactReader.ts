@@ -1,3 +1,4 @@
+import { asarUnpackedPath } from "../domain/artifactNameSelection.js";
 import { reportedSystemCode } from "../kernel/reportedSystemCode.js";
 import { appendCallerPath } from "../filesystem/callerPath.js";
 import { localPathStringSchema } from "../domain/localPath.js";
@@ -614,7 +615,9 @@ export class AsarArtifactReader implements ArtifactReader {
         `ASAR unpacked member path cannot be represented without replacement: ${JSON.stringify(entry.path)}`,
         "ASAR unpacked member path cannot be represented without replacement on the local filesystem; companion bytes were not read and no content hash or child artifact was produced.",
       );
-    const unpackedRoot = `${this.options.selectedPath ?? this.path}.unpacked`;
+    const unpackedRoot = asarUnpackedPath(
+      this.options.selectedPath ?? this.path,
+    );
     let handle: SharedAsarFileHandle | undefined;
     try {
       await this.#validateSelectedArchive();

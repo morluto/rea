@@ -29,6 +29,7 @@ const BATCH_DIRECTORY = join(".cache", "ci-job-timings");
 const MAX_JSON_BYTES = 8 * 1024 * 1024;
 const JOB_PAGE_SIZE = 100;
 const MAX_FAILED_RUNS = 20;
+const PR_LOOKUP_CONCURRENCY = 2;
 const MAX_MAIN_CANDIDATES = 5;
 const MAX_MAIN_RUN_LOOKUPS = 100;
 const MAX_PATHS_PER_COMPARISON = 50;
@@ -95,28 +96,14 @@ export async function reportCiFailures({
       // Unverified metadata cannot consume the eligible-main candidate budget.
     }
   }
-  const entries = [];
-  for (const entry of candidates) {
-    try {
-      entries.push(
-        ...(await analyzeFailedRun({
-          repository,
-          defaultBranch,
-          entry,
-          run: await lookupRun(entry),
-          mainCandidates,
-          api,
-        })),
-      );
-    } catch (error) {
-      entries.push({
-        runId: entry.id,
-        runAttempt: entry.runAttempt,
-        classification: "unknown",
-        reason: errorCode(error),
-      });
-    }
-  }
+  const entries = await analyzeCandidates({
+    candidates,
+    lookupRun,
+    repository,
+    defaultBranch,
+    mainCandidates,
+    api,
+  });
   const report = {
     version: 1,
     observedAt,
@@ -155,15 +142,60 @@ export async function reportCiFailures({
   return report;
 }
 
+async function analyzeCandidates({
+  candidates,
+  lookupRun,
+  repository,
+  defaultBranch,
+  mainCandidates,
+  api,
+}) {
+  const entries = [];
+  for (let i = 0; i < candidates.length; i += PR_LOOKUP_CONCURRENCY) {
+    const batch = candidates.slice(i, i + PR_LOOKUP_CONCURRENCY);
+    const snapshots = await Promise.allSettled(
+      batch.map(async (entry) => {
+        const run = await lookupRun(entry);
+        const jobs = await api.getJobs(repository, entry.id, entry.runAttempt);
+        return { run, jobs };
+      }),
+    );
+    for (const [index, snapshot] of snapshots.entries()) {
+      const entry = batch[index];
+      try {
+        if (snapshot.status === "rejected") throw snapshot.reason;
+        entries.push(
+          ...(await analyzeFailedRun({
+            repository,
+            defaultBranch,
+            entry,
+            ...snapshot.value,
+            mainCandidates,
+            api,
+          })),
+        );
+      } catch (error) {
+        entries.push({
+          runId: entry.id,
+          runAttempt: entry.runAttempt,
+          classification: "unknown",
+          reason: errorCode(error),
+        });
+      }
+    }
+  }
+  return entries;
+}
+
 async function analyzeFailedRun({
   repository,
   defaultBranch,
   entry,
   run,
+  jobs,
   mainCandidates,
   api,
 }) {
-  const jobs = await api.getJobs(repository, entry.id, entry.runAttempt);
   if (jobs.some((job) => !hasJobIdentity(job, entry)))
     throw new Error("workflow_job_identity_mismatch");
   const ambiguous = ambiguousJobNames(jobs);

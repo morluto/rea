@@ -1,3 +1,4 @@
+import { createDeferred } from "../../fixtures/deferred.js";
 import { cliOutcomeFromResult } from "../../../src/cliLogging.js";
 import { getEventListeners } from "node:events";
 import { createReadStream } from "node:fs";
@@ -62,6 +63,7 @@ import {
   zstandardZipFixture,
 } from "../../fixtures/zipZstandard.js";
 import { ZipArtifactReader } from "../../../src/resources/index.js";
+import { interceptFileCloses } from "../../support/interceptFileCloses.js";
 
 vi.mock("node:fs", async (importOriginal) => {
   const original = await importOriginal<typeof import("node:fs")>();
@@ -623,17 +625,14 @@ it.each(["close", "elf", "pool", "zip-library", "cleanup"] as const)(
           imageWriter = handle;
         return handle;
       });
-      const originalClose = OwnedFileHandle.prototype.close;
-      vi.spyOn(OwnedFileHandle.prototype, "close").mockImplementation(
-        async function (this: OwnedFileHandle) {
-          await originalClose.call(this);
-          if (this.handle === imageWriter && !writerCloseObserved) {
-            writerCloseObserved = true;
-            if (stage === "close") controller.abort(reason);
-            else setImmediate(() => controller.abort(reason));
-          }
-        },
-      );
+      interceptFileCloses(async ({ owner, close }) => {
+        await close();
+        if (owner.handle === imageWriter && !writerCloseObserved) {
+          writerCloseObserved = true;
+          if (stage === "close") controller.abort(reason);
+          else setImmediate(() => controller.abort(reason));
+        }
+      });
     }
     if (stage === "pool") {
       const original = dartElf.readElfSymbols;
@@ -1484,16 +1483,13 @@ it.each([0, 1, 2, 3])(
       { path: "lib/arm64-v8a/libapp.so", bytes: aotImage() },
     ]);
     const owners: OwnedFileHandle[] = [];
-    const originalClose = OwnedFileHandle.prototype.close;
     let failing = true;
-    const close = vi
-      .spyOn(OwnedFileHandle.prototype, "close")
-      .mockImplementation(async function (this: OwnedFileHandle) {
-        if (!owners.includes(this)) owners.push(this);
-        if (failing && owners[stage] === this)
-          throw new Error("handle close refused");
-        await originalClose.call(this);
-      });
+    interceptFileCloses(async ({ owner, close }) => {
+      if (!owners.includes(owner)) owners.push(owner);
+      if (failing && owners[stage] === owner)
+        throw new Error("handle close refused");
+      await close();
+    });
     const removeRoot = vi.fn((root: string) =>
       realRm(root, { recursive: true, force: true }),
     );
@@ -1502,8 +1498,6 @@ it.each([0, 1, 2, 3])(
     onTestFinished(async () => {
       failing = false;
       await provider.close();
-      for (const owner of owners) await originalClose.call(owner);
-      close.mockRestore();
     });
     const result = await provider.execute({
       operation: "inspect_dart_aot",
@@ -2036,14 +2030,8 @@ it("drains admitted snapshot work before close and fences later execution", asyn
   const path = await buildApk("drain-root.apk", [
     { path: "lib/arm64-v8a/libapp.so", bytes: aotImage() },
   ]);
-  let reached!: () => void;
-  let proceed!: () => void;
-  const boundary = new Promise<void>((resolve) => {
-    reached = resolve;
-  });
-  const barrier = new Promise<void>((resolve) => {
-    proceed = resolve;
-  });
+  const boundary = createDeferred<void>();
+  const barrier = createDeferred<void>();
   const original = ZipArtifactReader.prototype.open;
   const list = vi
     .spyOn(ZipArtifactReader.prototype, "open")
@@ -2051,8 +2039,8 @@ it("drains admitted snapshot work before close and fences later execution", asyn
       this: ZipArtifactReader,
       ...args: Parameters<typeof original>
     ) {
-      reached();
-      await barrier;
+      boundary.resolve();
+      await barrier.promise;
       return original.apply(this, args);
     });
   const removeRoot = vi.fn((root: string) =>
@@ -2061,7 +2049,7 @@ it("drains admitted snapshot work before close and fences later execution", asyn
   interceptFlutterRootRemoval(removeRoot);
   const provider = new FlutterBuildProvider();
   onTestFinished(async () => {
-    proceed();
+    barrier.resolve();
     list.mockRestore();
     await provider.close();
   });
@@ -2069,7 +2057,7 @@ it("drains admitted snapshot work before close and fences later execution", asyn
     operation: "identify_flutter_build",
     input: { path },
   });
-  await boundary;
+  await boundary.promise;
   let closed = false;
   const closing = provider.close().then(() => {
     closed = true;
@@ -2077,7 +2065,7 @@ it("drains admitted snapshot work before close and fences later execution", asyn
   await Promise.resolve();
   expect(closed).toBe(false);
   expect(removeRoot).not.toHaveBeenCalled();
-  proceed();
+  barrier.resolve();
   expect((await running).ok).toBe(true);
   await closing;
   expect(removeRoot).toHaveBeenCalledTimes(1);

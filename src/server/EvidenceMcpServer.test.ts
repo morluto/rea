@@ -878,6 +878,41 @@ const registerCompletion = (
   );
 };
 
+it("isolates a reentrant tool call from the outer completion signal", async () => {
+  const server = evidenceServer({ records: new InvestigationRecords() });
+  const seen: (AbortSignal | undefined)[] = [];
+  server.registerTool(
+    "admitted_tool",
+    { inputSchema: z.strictObject({}) },
+    async () => {
+      seen.push(currentMcpRequestSignal());
+      return { content: [{ type: "text", text: "ok" }] };
+    },
+  );
+  registerCompletion(server, async (signal, value) => {
+    await raw.callTool(42);
+    await expect
+      .poll(() => responseFor(raw.received, 42, "result"))
+      .toBeDefined();
+    expect(currentMcpRequestSignal()).toBe(signal);
+    return [value];
+  });
+  const raw = await connectRaw(server);
+  await raw.complete(41, "test");
+  await expect
+    .poll(() => responseFor(raw.received, 41, "result"))
+    .toBeDefined();
+  expect(seen).toEqual([undefined]);
+  const tool = responseFor(raw.received, 42, "result");
+  expect(tool).toMatchObject({
+    result: { content: [{ type: "text", text: "ok" }] },
+  });
+  expect(tool).not.toMatchObject({ result: { isError: true } });
+  expect(responseFor(raw.received, 41, "result")).toMatchObject({
+    result: { completion: { values: ["test"] } },
+  });
+});
+
 describe("duplicate in-flight request IDs", () => {
   it("rejects duplicate in-flight tools/call request IDs without orphaning BinarySession admission", async () => {
     const server = evidenceServer({ records: new InvestigationRecords() });

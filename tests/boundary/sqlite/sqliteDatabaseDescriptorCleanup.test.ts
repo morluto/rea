@@ -1,3 +1,5 @@
+import { expectCancellationDuringRetry } from "../../fixtures/descriptorCloseFailure.js";
+import { phaseGate, type PhaseGate } from "../../support/lifecycleHarness.js";
 import { createCommandCli } from "../../support/cli/commandCli.js";
 import { access, readFile, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
@@ -36,6 +38,7 @@ const descriptorCleanup = vi.hoisted(() => ({
   invalidate: false,
   attempts: 0,
   handles: [] as FileHandle[],
+  retryGate: undefined as PhaseGate | undefined,
   readFailure: undefined as Error | undefined,
   onOpen: undefined as (() => void) | undefined,
   onClose: undefined as (() => void) | undefined,
@@ -66,6 +69,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
             descriptorCleanup.onClose?.();
             throw new Error("injected SQLite descriptor close failure");
           }
+          await descriptorCleanup.retryGate?.hold();
           await close();
           descriptorCleanup.onClose?.();
         };
@@ -131,6 +135,7 @@ const fixture = async (
   descriptorCleanup.reply = undefined;
   onTestFinished(async () => {
     descriptorCleanup.denied = false;
+    descriptorCleanup.retryGate = undefined;
     try {
       await provider.close();
     } catch (cause) {
@@ -609,6 +614,19 @@ it("retries source cleanup before admitting another snapshot", async () => {
   const first = descriptorCleanup.handles[0];
   if (first === undefined) throw new Error("Expected source descriptor");
   descriptorCleanup.denied = false;
+  const retry = phaseGate();
+  descriptorCleanup.retryGate = retry;
+  await expectCancellationDuringRetry(
+    retry,
+    (signal) =>
+      selected.provider.inspect({ path: selected.database.path }, { signal }),
+    () => {
+      expect(selected.roots).toHaveLength(1);
+      expect(descriptorCleanup.handles).toEqual([first]);
+      expect(first.fd).toBeGreaterThanOrEqual(0);
+    },
+  );
+  descriptorCleanup.retryGate = undefined;
   const resumed = await selected.provider.inspect({
     path: selected.database.path,
   });
