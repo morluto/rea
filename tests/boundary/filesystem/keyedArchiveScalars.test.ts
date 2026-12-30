@@ -449,6 +449,9 @@ it("keeps malformed XML scalars as explicit unknowns beside valid ones", async (
     true,
     false,
   ]);
+  expect(new Set(result.objects.slice(1).map(({ kind }) => kind))).toEqual(
+    new Set(["scalar"]),
+  );
   expect(result.limitations).toContainEqual(
     expect.stringContaining(`${String(invalid.length)} XML scalar value(s)`),
   );

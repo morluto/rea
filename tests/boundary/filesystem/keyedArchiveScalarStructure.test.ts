@@ -114,17 +114,18 @@ it("names each object's kind and whether its class is recorded", () => {
     { offset: 0, limit: 10 },
   );
   expect(
-    graph.objects.map(({ kind, status, class_name }) => [
+    graph.objects.map(({ kind, status, class_id, class_name }) => [
       kind,
       status,
+      class_id,
       class_name,
     ]),
   ).toEqual([
-    ["nil", "nil", null],
-    ["array", "observed", null],
-    ["archived-object", "unknown-class", "Holder"],
-    ["archived-object", "unresolved-class", null],
-    ["class-descriptor", "observed", null],
+    ["nil", "nil", null, null],
+    ["array", "observed", null, null],
+    ["archived-object", "unknown-class", 4, "Holder"],
+    ["archived-object", "unresolved-class", 9, null],
+    ["class-descriptor", "observed", null, null],
   ]);
   expect(graph.references).toContainEqual(
     expect.objectContaining({
