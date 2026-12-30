@@ -1,10 +1,10 @@
-import { EventEmitter } from "node:events";
+import { EventEmitter, once } from "node:events";
 import { PassThrough, Writable } from "node:stream";
 import {
   serializeMessage,
   type JSONRPCMessage,
 } from "@modelcontextprotocol/client";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { ProviderCleanupError } from "../../../src/domain/providerCleanupError.js";
 import { OwnedMcpStdioTransport } from "../../../src/process/OwnedMcpStdioTransport.js";
 import type { ProviderProcessHandle } from "../../../src/process/ProviderProcess.js";
@@ -30,23 +30,29 @@ class FixtureProcess extends EventEmitter implements ProviderProcessHandle {
 
 const fixtureLauncher =
   (process: FixtureProcess): JadxLauncher =>
-  async ({ runId }) => ({
-    process,
-    ownership: {
-      runId,
-      leaderPid: process.pid,
-      processGroupId: process.pid,
-      expectedParentPid: process.pid,
-    },
-    cleanup: async () => {
+  async ({ runId }) => {
+    const exit = () => {
       process.emit("exit", 0, null);
       process.emit("close", 0, null);
-      process.stdout.end();
-      process.stderr.end();
-      process.stdin.end();
-      return { cleaned: true, signaled: false };
-    },
-  });
+    };
+    process.stdin.once("finish", exit);
+    process.once("exit", () => process.stdin.off("finish", exit));
+    return {
+      process,
+      ownership: {
+        runId,
+        leaderPid: process.pid,
+        processGroupId: process.pid,
+        expectedParentPid: process.pid,
+      },
+      cleanup: async () => {
+        process.stdout.end();
+        process.stderr.end();
+        process.stdin.end();
+        return { cleaned: true, signaled: false };
+      },
+    };
+  };
 
 it("lets JADX exit on stdin EOF before verifying process cleanup", async () => {
   const process = new FixtureProcess();
@@ -71,6 +77,53 @@ it("lets JADX exit on stdin EOF before verifying process cleanup", async () => {
   await transport.close();
   expect(exited).toBe(true);
 });
+
+it.each(["before EOF", "after EOF", "no interruption"] as const)(
+  "verifies a slow exit once with interruption %s",
+  async (phase) => {
+    const child = new FixtureProcess();
+    const eof = once(child.stdin, "finish");
+    let attempts = 0;
+    const transport = new JadxMcpTransport(
+      { command: "fixture", arguments: [] },
+      async ({ runId }) => ({
+        process: child,
+        ownership: { runId, leaderPid: child.pid, processGroupId: child.pid },
+        cleanup: async () => {
+          attempts += 1;
+          child.emit("exit", 0, null);
+          child.emit("close", 0, null);
+          return { cleaned: true, signaled: true };
+        },
+      }),
+    );
+    await transport.start();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const reason = new Error("cancelled");
+      const closing =
+        phase === "before EOF"
+          ? transport.interrupt(reason)
+          : transport.close();
+      await eof;
+      if (phase === "after EOF")
+        expect(transport.interrupt(reason)).toBe(closing);
+      await vi.advanceTimersByTimeAsync(0);
+      const initial = attempts;
+      await vi.runAllTimersAsync();
+      await closing;
+      expect(initial).toBe(phase === "no interruption" ? 0 : 1);
+      expect(attempts).toBe(1);
+      if (phase !== "no interruption")
+        expect(transport.observedFailure()).toEqual({
+          kind: "interrupted",
+          reason,
+        });
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
 
 it("joins pending input errors before detaching the owned protocol stream", async () => {
   let completeWrite: ((cause: Error) => void) | undefined;

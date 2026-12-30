@@ -1819,7 +1819,7 @@ export class GhidraClient {
       this.#failAll(this.#failure("process", "Ghidra session closed"));
       this.#releaseSocket();
       if (this.#process !== undefined) {
-        await this.#process.waitForExit(exitGraceMs);
+        await this.#process.waitForExit(exitGraceMs, escalation);
         this.#processSnapshot = this.#process.snapshot();
         const stopped = await this.#process.stop();
         this.#processSnapshot = this.#process.snapshot();

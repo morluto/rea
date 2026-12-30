@@ -663,8 +663,12 @@ export class ProviderProcessSupervisor {
     this.#resetMarkers();
   }
 
-  async waitForExit(timeoutMs: number): Promise<boolean> {
-    return this.#exit.wait(this.#exitObservation !== undefined, timeoutMs);
+  async waitForExit(timeoutMs: number, signal?: AbortSignal): Promise<boolean> {
+    return this.#exit.wait(
+      this.#exitObservation !== undefined,
+      timeoutMs,
+      signal,
+    );
   }
 
   async waitForOutputClose(
