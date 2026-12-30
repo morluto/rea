@@ -33,7 +33,9 @@ The root reports the carrier, layout, module count, entry point, raw flags and
 compile exec-argv. Each module retains its source name, loader and encoding values,
 entry-point status, sizes and SHA-256. Sourcemaps, bytecode and module-info regions
 are separate children. Source names such as `/$bunfs/root/main.js` remain in
-metadata; extraction uses a relative path. Unsafe or non-UTF-8 names receive an
+metadata; extraction uses a relative path. Windows executables name modules under
+the virtual root `B:/~BUN/`, so `B:/~BUN/root/main.js` is written to
+`~BUN/root/main.js`. Unsafe or non-UTF-8 names receive an
 indexed path and retain their source spelling or bytes. Virtual names deeper
 than the selected `path_parts` allowance (default 256) also use an indexed path with an explicit limitation,
 preventing unbounded path-tree work while retaining the source fact. Duplicate names remain

@@ -40,6 +40,7 @@ import {
 import { splitArtifactReaderAdmission } from "./ArtifactReaderAdmission.js";
 
 const BUN_LINKED_BYTECODE_PAYLOAD = 1 << 13;
+const BUN_WINDOWS_VIRTUAL_DRIVE = "B:/";
 
 const REGIONS = [
   { field: "contents", region: "contents", suffix: "" },
@@ -311,7 +312,12 @@ const logicalModulePath = (
       : `bun-modules/${String(module.index)}`;
   const text = module.nameText.text;
   if (text === null || text.length === 0) return { path: fallback };
-  const candidate = text.startsWith("/") ? text.slice(1) : text;
+  const rootLength = text.startsWith(`${BUN_WINDOWS_VIRTUAL_DRIVE}~BUN/`)
+    ? BUN_WINDOWS_VIRTUAL_DRIVE.length
+    : text.startsWith("/")
+      ? 1
+      : 0;
+  const candidate = text.slice(rootLength);
   let parts = 1;
   for (let index = 0; index < candidate.length; index++)
     if (candidate.charCodeAt(index) === 47 && ++parts > maximumParts)
