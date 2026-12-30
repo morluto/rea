@@ -1309,6 +1309,41 @@ it.each([true, false])(
   },
 );
 
+it.each([
+  ["2.5.4.5", "0603550405", "serialNumber"],
+  ["2.5.4.7", "0603550407", "localityName"],
+  ["2.5.4.8", "0603550408", "stateOrProvinceName"],
+  ["2.5.4.9", "0603550409", "streetAddress"],
+  ["2.5.4.15", "060355040f", "businessCategory"],
+  ["2.5.4.17", "0603550411", "postalCode"],
+  ["1.2.840.113549.1.9.1", "06092a864886f70d010901", "emailAddress"],
+  ["0.9.2342.19200300.100.1.25", "060a0992268993f22c640119", "domainComponent"],
+  [
+    "1.3.6.1.4.1.311.60.2.1.1",
+    "060b2b0601040182373c020101",
+    "jurisdictionLocalityName",
+  ],
+  [
+    "1.3.6.1.4.1.311.60.2.1.2",
+    "060b2b0601040182373c020102",
+    "jurisdictionStateOrProvinceName",
+  ],
+  [
+    "1.3.6.1.4.1.311.60.2.1.3",
+    "060b2b0601040182373c020103",
+    "jurisdictionCountryName",
+  ],
+])("names the %s name attribute", (oid, encoded, oidName) => {
+  const name = derSeq(
+    derSet(derSeq(Buffer.from(encoded, "hex"), der(0x0c, Buffer.from("A")))),
+  );
+  const { subject } = parseCertificate(readAsn1(namedCertificate(name, name)));
+  expect(subject.attributes).toEqual([
+    { oid, oid_name: oidName, value: "A", rdn_index: 0 },
+  ]);
+  expect(subject.text).toBe(`${oidName}=A`);
+});
+
 it("distinguishes an empty RDNSequence from an empty RDN", () => {
   const certificate = readAsn1(
     namedCertificate(directoryName(der(0x0c, Buffer.from("Issuer"))), derSeq()),
