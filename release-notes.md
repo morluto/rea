@@ -1527,6 +1527,7 @@
 * **flutter:** forward caller aborts to active file digest streams ([#19928](https://github.com/morluto/rea/issues/19928)) ([838baac](https://github.com/morluto/rea/commit/838baacb3e1685920a1479f4e2d0db19960422dd))
 * **flutter:** keep recorded APK labels when selecting libraries ([#25255](https://github.com/morluto/rea/issues/25255)) ([43f8225](https://github.com/morluto/rea/commit/43f822588200822e9e2c243173d114378a379611))
 * **game-boy-rom:** report a header cut after the logo as truncated ([#21373](https://github.com/morluto/rea/issues/21373)) ([8bfebff](https://github.com/morluto/rea/commit/8bfebff93e6d4b01b5220d9c089a32a1d8e6ff39))
+* **game-boy:** report unknown destination codes in ROM coverage ([#26828](https://github.com/morluto/rea/issues/26828)) ([2b8e271](https://github.com/morluto/rea/commit/2b8e271f93d3da79aefbe53e4d78666e013ecf69))
 * **gba-rom:** report a logo-bearing short header as truncated ([#21178](https://github.com/morluto/rea/issues/21178)) ([da28cb3](https://github.com/morluto/rea/commit/da28cb3f2513f0b28312ddd01162c9429bdda797))
 * **gba-rom:** report a logo-bearing short header as truncated ([#21441](https://github.com/morluto/rea/issues/21441)) ([139fea3](https://github.com/morluto/rea/commit/139fea3e0b3849e5407e971886fe07a53e56312c))
 * **gba:** distinguish an entry branch before the ROM from a non-branch ([#20669](https://github.com/morluto/rea/issues/20669)) ([b464928](https://github.com/morluto/rea/commit/b46492835536dfb282d68c474762ef1d8a00d47f))
