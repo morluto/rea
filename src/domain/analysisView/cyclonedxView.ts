@@ -15,6 +15,7 @@ import { err, ok, type Result } from "../result.js";
 import type { RustPackage } from "../rust/rustBinary.js";
 import type { AnalysisError } from "../analysisErrorBase.js";
 import {
+  boundedViewLimitations,
   boundedViewMessages,
   completeWithinViewCoverage,
 } from "./analysisViewCoverage.js";
@@ -342,7 +343,7 @@ const projectSizedDocument = (
   sourceCoverage: SourceCoverage,
   unknownValues: readonly string[],
   requiredUnknowns: readonly string[],
-  extraLimitations: readonly string[],
+  requiredLimitations: readonly string[],
   components: CycloneDxDocument["components"],
   dependencies: CycloneDxDocument["dependencies"],
   documentProperties: readonly CycloneDxProperty[],
@@ -371,10 +372,10 @@ const projectSizedDocument = (
       ? [...requiredUnknowns, FILE_NAME_UNKNOWN]
       : requiredUnknowns,
   );
-  const limitations = boundedViewMessages(
-    [...extraLimitations, ...parent.limitations, ...report.limitations],
-    parent.evidenceId,
-    "limitations",
+  const limitations = boundedViewLimitations(
+    parent,
+    report.limitations,
+    requiredLimitations,
   );
   const binaryRef = `sha256:${report.artifact.sha256}`;
   const componentRefs = components.map((component) => component["bom-ref"]);
