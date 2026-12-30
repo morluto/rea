@@ -14,8 +14,10 @@ additional permission flag or degraded mode is required.
 - an operator-installed Ghidra distribution and 64-bit full JDK in the
   [supported range](../getting-started/installation.md#ghidra);
 - an explicit native, non-managed x86, x86-64, ARMNT (Thumb-2) or ARM64 PE application/DLL, a
-  [DOS MZ executable](ghidra-dos.md), or a
-  [raw NMOS 6502 image](raw-binary.md#nmos-6502) with a caller-supplied entry; and
+  [DOS MZ executable](ghidra-dos.md), a
+  [raw NMOS 6502 image](raw-binary.md#nmos-6502) with a caller-supplied entry, or a
+  [raw 32-bit ARM image](raw-binary.md), including
+  [ARM M-profile firmware](raw-binary.md#arm-m-profile-images); and
 - read-only Ghidra inventory, memory, and function-analysis operations.
 
 Loaded memory reads and file offsets preserve Ghidra's observed source mappings.
@@ -23,8 +25,8 @@ PE load-image inspection returns an explicit unsupported attestation status.
 Independent verification covers admitted DOS MZ, explicit COM, explicit
 [raw-binary imports](raw-binary.md), and explicit
 [GameCube DOL images](../ghidra-dol.md) on their supported hosts, including the
-admitted DOS MZ and raw NMOS 6502 mappings on Windows. Windows P0 admission remains limited
-to native PE, DOS MZ, and raw NMOS 6502 images; explicit COM is not admitted. For x64 PE
+admitted DOS MZ, raw NMOS 6502 and raw ARM mappings on Windows. Windows P0 admission remains limited
+to native PE, DOS MZ, raw NMOS 6502 and raw ARM images; explicit COM is not admitted. For x64 PE
 NativeAOT RTR 9.1, the read-only snapshot parser can report metadata through
 `inspect_native_load_image` and `inspect_native_data_type` without a JAR or
 database mutation: MethodTable relationships, virtual slots and frozen strings.
@@ -47,11 +49,13 @@ supported Linux host. Follow the
 then reopen the target using its Linux path. Launch the REA MCP server in that
 environment so it uses the Linux provider.
 
-Raw 6502 imports retain the same native filesystem and process ownership
-requirements. The complete image must fit in the 16-bit address space; no
+Raw 6502 and ARM imports retain the same native filesystem and process ownership
+requirements. A complete 6502 image must fit in the 16-bit address space; no
 console-specific cartridge loader, CPU variant, or bank-switching model is
 implied. Run `npm run verify:ghidra:6502` with caller-installed `ca65`/`ld65`
-to check the source-built fixture through real CLI and MCP workflows.
+to check the source-built 6502 fixture through real CLI and MCP workflows. Run
+`npm run verify:ghidra:cortex-m` with caller-installed LLVM to check the ARM
+M-profile and ARM-state fixtures the same way.
 
 REA does not install or upgrade Ghidra, Java, Python, npm, Node.js, Hopper, or a
 compiler. The adapter uses the packaged Java `HeadlessScript`; Python and

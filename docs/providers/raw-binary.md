@@ -89,8 +89,9 @@ observations are retained with `mismatch`, even when the source hashes agree.
 
 Hopper and IDA refuse raw-binary targets.
 [Windows Ghidra P0](windows-ghidra-p0.md#supported-boundary) admits native PE
-applications and DLLs, and explicitly selected raw 6502 images. Other raw CPU families
-remain outside the Windows boundary. Native path admission, private DACLs, Job
+applications and DLLs, DOS MZ executables, and explicitly selected raw 6502 and
+`arm` images, including every `architecture_variant` below. Other raw CPU
+families remain outside the Windows boundary. Native path admission, private DACLs, Job
 Object ownership, immutable snapshots, and the no-mutation policy still apply.
 
 ## ARM M-profile images

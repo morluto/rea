@@ -150,7 +150,7 @@ Check `bytes_written` against `stored_bytes`. If that code hunk declares
 four longwords but stores one, the extracted file contains four bytes.
 The loader would supply the remaining twelve bytes as zeros. The raw lane
 does not read a Hunk header or a vector table. Windows Ghidra P0 admits raw
-images only for `6502`.
+images only for `6502` and `arm`.
 
 ## Limits
 

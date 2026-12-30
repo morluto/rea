@@ -44,9 +44,10 @@ import { VerifierFixture } from "./lib/verifier-fixture.mjs";
 
 if (process.argv.length !== 2)
   throw new Error("Usage: node scripts/verify-real-ghidra-cortex-m.mjs");
-if (!["linux", "darwin"].includes(process.platform))
+const windows = process.platform === "win32";
+if (!windows && !["linux", "darwin"].includes(process.platform))
   throw new Error(
-    "Cortex-M verification requires a Linux or macOS Ghidra host.",
+    "Cortex-M verification requires a Linux, macOS or Windows Ghidra host.",
   );
 if (process.env.GHIDRA_INSTALL_DIR === undefined)
   throw new Error(
@@ -58,6 +59,7 @@ const run = createVerifierRun();
 const commands = await createVerifierCommands();
 const workspaceFixture = await VerifierFixture.open({
   prefix: "rea-cortex-m-proof-",
+  private: !windows,
 });
 const workspace = workspaceFixture.path;
 const llvm = {
@@ -71,7 +73,17 @@ const runtime = join(workspace, "runtime");
 await mkdir(runtime);
 const entrypoint = fileURLToPath(new URL("./rea.mjs", import.meta.url));
 const env = {
-  PATH: process.env.PATH ?? "/usr/bin:/bin",
+  ...(windows
+    ? {
+        ...Object.fromEntries(
+          Object.entries(process.env).filter(
+            ([name]) => !/^(?:REA|GHIDRA)_/iu.test(name),
+          ),
+        ),
+        TMP: runtime,
+        TEMP: runtime,
+      }
+    : { PATH: process.env.PATH ?? "/usr/bin:/bin" }),
   TMPDIR: runtime,
   REA_LOG_LEVEL: "silent",
   REA_ANALYSIS_PROVIDER: "ghidra",
@@ -83,6 +95,9 @@ const env = {
   ...(process.env.GHIDRA_HEADLESS_MAXMEM === undefined
     ? {}
     : { GHIDRA_HEADLESS_MAXMEM: process.env.GHIDRA_HEADLESS_MAXMEM }),
+  ...(process.env.GHIDRA_MAXMEM === undefined
+    ? {}
+    : { GHIDRA_MAXMEM: process.env.GHIDRA_MAXMEM }),
 };
 const transport = new StdioClientTransport({
   command: process.execPath,
@@ -179,6 +194,7 @@ try {
       loopBranches: [0x46, 0x58],
     }),
   );
+  const armState = await verifyArmState();
   const identity = await verifyIdentityAndSnapshots();
   assert.deepEqual(
     (await readdir(runtime)).filter((name) => name.startsWith("rea-ghidra-")),
@@ -193,6 +209,7 @@ try {
     provider: { id: "ghidra", version: installation.providerVersion },
     oracle: "llvm",
     cases,
+    arm_state: armState,
     identity,
     transport: { cli: true, stdio_mcp: true },
     original_unchanged: true,
@@ -206,7 +223,7 @@ try {
   await workspaceFixture.closeEarly([() => commands.close()]);
 }
 const verifierRun = await completeVerifierRun(run);
-assertVerifierCleanupComplete(verifierRun.process_lineage);
+if (!windows) assertVerifierCleanupComplete(verifierRun.process_lineage);
 await workspaceFixture.release();
 process.stdout.write(
   JSON.stringify({
@@ -503,6 +520,41 @@ async function verifyOddEntryAndCli(fixture, selection, image, path) {
   assert.deepEqual(await readFile(path), fixture.bytes);
 }
 
+async function verifyArmState() {
+  const bytes = Buffer.from("030080e21eff2fe1", "hex");
+  const digest = createHash("sha256").update(bytes).digest("hex");
+  const path = join(workspace, "arm-state.bin");
+  await writeFile(path, bytes);
+  await call("open_binary", {
+    path,
+    format: "raw-binary",
+    architecture: "arm",
+    entry_point: "0x8000",
+  });
+  const image = await call("inspect_native_load_image", {}, digest);
+  assert.equal(
+    image.normalized_result.status,
+    "verified",
+    JSON.stringify(image),
+  );
+  const decoded = [];
+  for (const address of ["0x8000", "0x8004"])
+    decoded.push(
+      (await call("inspect_native_instruction", { address }, digest))
+        .normalized_result.mnemonic,
+    );
+  assert.deepEqual(decoded, ["add", "bx"]);
+  const code = await call(
+    "procedure_pseudo_code",
+    { procedure: "0x8000" },
+    digest,
+  );
+  assert.match(code.normalized_result, /\+\s*(?:3|0x3)\b/u);
+  await call("close_binary");
+  assert.deepEqual(await readFile(path), bytes);
+  return { sha256: digest, entry: "0x8000", decoded };
+}
+
 async function verifyIdentityAndSnapshots() {
   const base = 0x08000000;
   const bytes = cortexM0Fixture(base);
@@ -554,11 +606,21 @@ async function verifyIdentityAndSnapshots() {
     base_address: "0x8000000",
     snapshot_path: snapshotPath,
   });
+  if (windows) {
+    const admission = await call("list_procedures", {}, digest);
+    assert.equal(admission.evidence_id, procedures.evidence_id);
+  }
   const replayed = await call("list_procedures", {}, digest);
   assert.deepEqual(replayed.normalized_result, procedures.normalized_result);
   assert.ok(
     replayed.evidence_links.includes(procedures.evidence_id),
     JSON.stringify(replayed.evidence_links),
+  );
+  assert.ok(
+    replayed.limitations.some((limitation) =>
+      limitation.startsWith("Loaded from a local REA analysis snapshot"),
+    ),
+    JSON.stringify(replayed.limitations),
   );
   await call("close_binary");
   const refused = await client.callTool({

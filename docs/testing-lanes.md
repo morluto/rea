@@ -759,12 +759,18 @@ also checks:
 - the Reset-derived entry, and that it is the only entry Ghidra reports;
 - the `segments` load image and its `TMode` check;
 - decompilation of the Cortex-M0 image;
+- an 8-byte ARM-state (A32) image opened without a variant, with its mapping,
+  both instructions and decompilation;
 - refusal of an odd entry with its code address, while the session is kept;
 - CLI/MCP parity and unchanged legacy identity;
 - snapshot reuse across base spellings, and refusal across variants;
 - unchanged source bytes and owned cleanup.
 
-It does not execute target code, model peripherals, or qualify Windows.
+On Windows x64 the lane also requires the matching native addon and local
+NTFS/ReFS volumes. Its verifier lineage is reported as unavailable there, as in
+the other Windows lanes.
+
+It does not execute target code or model peripherals.
 
 `npm run verify:ghidra:loader-relocation` runs
 `tests/conformance/ghidra/ReaLoaderRelocationProbe.java` inside a real Linux

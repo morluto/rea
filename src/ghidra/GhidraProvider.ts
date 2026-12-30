@@ -12,6 +12,7 @@ import {
   EXISTING_PROJECT_WINDOWS_UNAVAILABLE,
   windowsP0Capabilities,
   WINDOWS_P0_NATIVE_PE_ARCHITECTURES,
+  WINDOWS_P0_RAW_ARCHITECTURES,
 } from "./GhidraProviderCapabilities.js";
 import {
   existingGhidraAnalysisProfile,
@@ -885,7 +886,10 @@ const inspectWindowsP0TargetSupport = (
         "Windows Ghidra P0 does not admit ELF targets. For a Linux import, run REA and Ghidra inside WSL2 or on a supported Linux host. See https://github.com/morluto/rea/blob/main/docs/providers/windows-ghidra-p0.md#elf-targets-on-windows.",
       diagnostics,
     };
-  if (target.format === "raw-binary" && target.architecture === "6502")
+  if (
+    target.format === "raw-binary" &&
+    WINDOWS_P0_RAW_ARCHITECTURES.includes(target.architecture)
+  )
     return { status: "supported", code: null, reason: null, diagnostics };
   if (target.format === "dos-mz")
     return { status: "supported", code: null, reason: null, diagnostics };
@@ -902,7 +906,7 @@ const inspectWindowsP0TargetSupport = (
       status: "unsupported",
       code: "target_format_unsupported",
       reason:
-        "Windows Ghidra P0 accepts native PE, DOS MZ, and explicitly selected raw 6502 targets only.",
+        "Windows Ghidra P0 accepts native PE, DOS MZ, and explicitly selected raw 6502 and ARM targets only.",
       diagnostics,
     };
   if (!WINDOWS_P0_NATIVE_PE_ARCHITECTURES.includes(target.architecture))
