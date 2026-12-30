@@ -7,6 +7,7 @@
 
 ### ⚠ BREAKING CHANGES
 
+* **limits:** make sample_windows_process output budget adjustable ([#25772](https://github.com/morluto/rea/issues/25772))
 * **cli:** keep repeated field selectors consistent across output formats ([#25631](https://github.com/morluto/rea/issues/25631))
 * **setup:** prevent duplicate Copilot registrations in mixed project files ([#25635](https://github.com/morluto/rea/issues/25635))
 * **config:** Commands that passed different values for the same setting now fail. Supply a single value per setting. Identical repeats remain valid.
@@ -143,6 +144,7 @@
 * **kuna:** read bytes at an address ([#24340](https://github.com/morluto/rea/issues/24340)) ([d81bad4](https://github.com/morluto/rea/commit/d81bad4a1aeb43b6ed35638ff83e761c30903e1e))
 * **kuna:** take the caller's function boundaries ([#24319](https://github.com/morluto/rea/issues/24319)) ([05dcee4](https://github.com/morluto/rea/commit/05dcee4756b04b476bc73024867a4fe35168f8fc))
 * **limits:** give fixed resource ceilings per-call controls ([#24293](https://github.com/morluto/rea/issues/24293)) ([1d6756d](https://github.com/morluto/rea/commit/1d6756de7f28d255ecadfbe6b8c037e11153d59b))
+* **limits:** make sample_windows_process output budget adjustable ([#25772](https://github.com/morluto/rea/issues/25772)) ([6b8a904](https://github.com/morluto/rea/commit/6b8a9044bfd15e8337132d3eb4d9d84f24d8f4d2))
 * **macos-pkg:** report stapled notarization ticket SHA-256 and offline verification caveats ([#21926](https://github.com/morluto/rea/issues/21926)) ([19f046c](https://github.com/morluto/rea/commit/19f046cd2460b0664701d093c46f5af33538125b)), refs [#4305](https://github.com/morluto/rea/issues/4305)
 * **managed:** correlate WPF BAML event handlers and rich Binding declarations ([#21927](https://github.com/morluto/rea/issues/21927)) ([f1facf9](https://github.com/morluto/rea/commit/f1facf91ccbbb09e12c0219339f32e099a6615db))
 * **managed:** filter retained type namespaces and member names ([#25246](https://github.com/morluto/rea/issues/25246)) ([eece8e1](https://github.com/morluto/rea/commit/eece8e197a37b5cc9624deb9552653674dd19f53))
@@ -6704,6 +6706,7 @@
 * **hermes:** share YAML registration fixtures ([#19350](https://github.com/morluto/rea/issues/19350)) ([854efa5](https://github.com/morluto/rea/commit/854efa5734ffd2cc958bdfa88d712cd95e0910e4))
 * **hopper:** check that every caller scan fact reaches its reason ([#26402](https://github.com/morluto/rea/issues/26402)) ([d6e7705](https://github.com/morluto/rea/commit/d6e7705dd5f32469c06a1e77a3ab0bad565b29f3))
 * **hopper:** exercise retained CLI cleanup without waiting for a missing socket ([#20678](https://github.com/morluto/rea/issues/20678)) ([126204b](https://github.com/morluto/rea/commit/126204b9e49e05c3fe899663535faac1287bc0f8))
+* **hopper:** remove repeated startup and search rows ([#26796](https://github.com/morluto/rea/issues/26796)) ([18ecc90](https://github.com/morluto/rea/commit/18ecc906aa5f5d0c4d83ecfa41d314d892f56525))
 * **hopper:** require kept documents to stay open ([#24674](https://github.com/morluto/rea/issues/24674)) ([5cfb8aa](https://github.com/morluto/rea/commit/5cfb8aa20b4d19b1c06cbc54fb670c9ac0b42088))
 * **hopper:** share launch and shutdown setup ([#24985](https://github.com/morluto/rea/issues/24985)) ([5072e9c](https://github.com/morluto/rea/commit/5072e9c4496e3771a82ec38f2c7dd1f39a3dcd86))
 * **hopper:** stop the oversized-frame fixture at the refusal boundary ([#19404](https://github.com/morluto/rea/issues/19404)) ([c8f4907](https://github.com/morluto/rea/commit/c8f4907d50d0e43449f8d3d52f005447d8191f27))
@@ -6817,6 +6820,7 @@
 * **kuna:** check build phases for every waiting request ([#26467](https://github.com/morluto/rea/issues/26467)) ([014e0b1](https://github.com/morluto/rea/commit/014e0b1a6e684f86fed9b3e74afb8048bec50bb3))
 * **kuna:** check verifier comparisons without launching the verifier ([#25961](https://github.com/morluto/rea/issues/25961)) ([3263518](https://github.com/morluto/rea/commit/3263518733bef3888bd5cd19c7c3cc9b4353a61a))
 * **kuna:** let the session fixture close its clients ([#24816](https://github.com/morluto/rea/issues/24816)) ([bd9c9c2](https://github.com/morluto/rea/commit/bd9c9c2ea7d38293f815ad1f58764c8eff11697f))
+* **kuna:** remove repeated parser and launcher rows ([#26787](https://github.com/morluto/rea/issues/26787)) ([7246b55](https://github.com/morluto/rea/commit/7246b558ac7f9f963ae883e45f5eef74a7d37d08))
 * **kuna:** share independent MCP target fixtures ([0ee20df](https://github.com/morluto/rea/commit/0ee20df3ca1a28e95c7a336a54c1819ad44debe0))
 * **kuna:** share installation and specification setup ([#24140](https://github.com/morluto/rea/issues/24140)) ([1dc8b7c](https://github.com/morluto/rea/commit/1dc8b7c7ecd9252ad1ef5686249eab3aa4409f8b))
 * **kuna:** share spec identity setup ([#24262](https://github.com/morluto/rea/issues/24262)) ([c9a80eb](https://github.com/morluto/rea/commit/c9a80eb58ccaa8ddaca6f92524b754c083fc8353))
