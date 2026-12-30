@@ -1,5 +1,5 @@
 import { browserObservationEndpointSchema } from "../domain/browserObservation.js";
-import { expect, it, vi } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 
 import {
   startFakeCdpBrowser,
@@ -105,16 +105,23 @@ const startPolicyFixture = async (
       }
     },
   });
+  const frame = {
+    evaluate: vi
+      .fn<(expression: string) => Promise<unknown>>()
+      .mockResolvedValue(null),
+    isDetached: vi.fn(() => false),
+    url: () => browser.allowedOrigin,
+  };
   const policy = new PlaywrightScenarioServiceWorkers(
     {
-      frames: () => [],
+      frames: () => [frame],
       isClosed: () => false,
-      mainFrame: () => ({ evaluate: async () => null }) as never,
+      mainFrame: () => frame,
     },
     browserObservationEndpointSchema.parse(browser.browserWebSocketUrl),
     "allowed-page",
   );
-  return { browser, policy };
+  return { browser, policy, frame };
 };
 
 it("reports a malformed target event the policy listener rejected at the next policy check", async () => {
@@ -216,3 +223,29 @@ it("does not report its own policy session detachment during cleanup as a loss",
     await browser.close();
   }
 });
+
+it.each(["live", "detached"] as const)(
+  "checks whether a frame is still %s when its service-worker query fails",
+  async (state) => {
+    const { browser, policy, frame } = await startPolicyFixture();
+    onTestFinished(() => browser.close());
+    try {
+      await policy.initialize();
+      const failure = new Error("frame evaluation failed");
+      frame.evaluate.mockClear().mockImplementationOnce(async () => {
+        frame.isDetached.mockReturnValue(state === "detached");
+        throw failure;
+      });
+      if (state === "live")
+        await expect(policy.assertBlocked()).rejects.toSatisfy(
+          (error: unknown) =>
+            error === failure ||
+            (error instanceof Error && error.cause === failure),
+        );
+      else await expect(policy.assertBlocked()).resolves.toBeUndefined();
+      expect(frame.evaluate).toHaveBeenCalledOnce();
+    } finally {
+      await policy.close();
+    }
+  },
+);

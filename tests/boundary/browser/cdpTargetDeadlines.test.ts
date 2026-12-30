@@ -470,9 +470,7 @@ it("stops a stalled blocked-service-worker check before discovery", async () => 
       frames: () => [frame],
       isClosed: () => false,
       mainFrame: () => frame,
-    } as unknown as ConstructorParameters<
-      typeof PlaywrightScenarioServiceWorkers
-    >[0],
+    },
     browserObservationEndpointSchema.parse(browser.endpoint),
     "allowed-page",
     commandTimeoutMs,
@@ -525,9 +523,7 @@ it("keeps blocked service-worker attachment outside the discovery deadline", asy
       frames: () => [frame],
       isClosed: () => false,
       mainFrame: () => frame,
-    } as unknown as ConstructorParameters<
-      typeof PlaywrightScenarioServiceWorkers
-    >[0],
+    },
     browserObservationEndpointSchema.parse(browser.endpoint),
     "allowed-page",
     commandTimeoutMs,

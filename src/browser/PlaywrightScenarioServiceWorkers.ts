@@ -54,6 +54,15 @@ type PolicyTarget = {
   identifier?: string;
 };
 
+interface PolicyFrame extends Pick<Frame, "isDetached" | "url"> {
+  evaluate(expression: string): Promise<unknown>;
+}
+
+interface PolicyPage extends Pick<Page, "isClosed"> {
+  frames(): readonly PolicyFrame[];
+  mainFrame(): PolicyFrame;
+}
+
 export class PlaywrightScenarioServiceWorkers {
   readonly #transportOwner = new CdpTargetSessionOwner();
   private readonly marker = JSON.stringify(
@@ -78,7 +87,7 @@ export class PlaywrightScenarioServiceWorkers {
   #setup = new AbortController();
 
   constructor(
-    private readonly page: Pick<Page, "frames" | "isClosed" | "mainFrame">,
+    private readonly page: PolicyPage,
     private readonly endpoint: BrowserObservationEndpoint,
     private readonly targetId: string,
     private readonly commandTimeoutMs: number = selectedCdpCommandTimeoutMs(
@@ -321,7 +330,7 @@ export class PlaywrightScenarioServiceWorkers {
       throw new BrowserObservationError(OPERATION, "protocol_error");
   }
 
-  private async restorePlaywrightFrame(frame: Frame): Promise<void> {
+  private async restorePlaywrightFrame(frame: PolicyFrame): Promise<void> {
     try {
       const failure = await frame.evaluate(this.restorationScript());
       if (failure === "policy_owned")
@@ -335,7 +344,7 @@ export class PlaywrightScenarioServiceWorkers {
     }
   }
 
-  private async stopMainFrame(frame: Frame): Promise<void> {
+  private async stopMainFrame(frame: PolicyFrame): Promise<void> {
     try {
       await frame.evaluate("globalThis.stop()");
     } catch (cause: unknown) {

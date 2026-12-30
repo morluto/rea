@@ -1,5 +1,4 @@
 import { expect, it, vi } from "vitest";
-import type { Page } from "playwright-core";
 import { CdpConnection } from "../../../src/browser/CdpConnection.js";
 import { PlaywrightScenarioServiceWorkers } from "../../../src/browser/PlaywrightScenarioServiceWorkers.js";
 import { AnalysisError } from "../../../src/domain/analysisErrorBase.js";
@@ -29,10 +28,16 @@ it.each(["Target.getTargets", "Target.attachToTarget"])(
           },
         ),
       );
+    const frame = {
+      evaluate: async () => null,
+      isDetached: () => false,
+      url: () => browser.allowedOrigin,
+    };
     const page = {
-      frames: () => [{ evaluate: async () => null, isDetached: () => false }],
+      frames: () => [frame],
       isClosed: () => true,
-    } as unknown as Page;
+      mainFrame: () => frame,
+    };
     const policy = new PlaywrightScenarioServiceWorkers(
       page,
       browserObservationEndpointSchema.parse(browser.browserWebSocketUrl),
