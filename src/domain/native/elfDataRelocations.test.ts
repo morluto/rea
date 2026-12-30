@@ -20,6 +20,16 @@ it.each([
   },
 );
 
+it("maps LoongArch absolute data relocation widths for 32-bit and 64-bit objects", () => {
+  expect(elfAbsoluteDataRelocationWidths(258, 32)).toEqual(new Map([[1, 4]]));
+  expect(elfAbsoluteDataRelocationWidths(258, 64)).toEqual(
+    new Map([
+      [1, 4],
+      [2, 8],
+    ]),
+  );
+});
+
 it("does not decode MIPS64 compound relocations or unknown machines", () => {
   expect(elfAbsoluteDataRelocationWidths(8, 64)).toBeUndefined();
   expect(elfAbsoluteDataRelocationWidths(0xfeed, 64)).toBeUndefined();
