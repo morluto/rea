@@ -17,6 +17,7 @@ import { projectAnalysisView } from "./analysisView.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import { goBinaryUnknowns } from "./goBinaryView.js";
 import { rustBinaryUnknowns } from "./rustBinaryView.js";
+import { ANALYSIS_VIEW_MESSAGE_BYTE_LIMIT } from "./analysisViewCoverage.js";
 import { CYCLONEDX_DOCUMENT_BYTE_LIMIT } from "./cyclonedxView.js";
 
 const SHA = "a".repeat(64);
@@ -387,18 +388,36 @@ it("carries reader limitations into the standalone Go and Rust documents", () =>
   );
 });
 
-it("keeps the omission notice when reader limitations overflow the budget", () => {
-  const view = projectGo({
-    ...goReport(null),
-    limitations: Array.from(
-      { length: 400 },
-      (_, index) => `${String(index)} ${"n".repeat(1_000)}`,
-    ),
+it("keeps projection limitations when reader notes overflow the budget", () => {
+  const limitations = Array.from(
+    { length: 400 },
+    (_, index) => `${String(index)} reader limitation`,
+  );
+  limitations.push("0".repeat(1_000), limitations[0]!);
+  const go = projectGo({ ...goModuleList([]), limitations });
+  const rust = projectRust({
+    ...rustMetadata([{ ...cratesIoPackage("app"), kind: null }], [], [], null),
+    limitations,
   });
-  const delivered = propertyValues(view.document.properties, "rea:limitation");
-  expect(delivered).toEqual(view.limitations);
-  expect(delivered.length).toBeLessThan(400);
-  expect(unknownsNaming(delivered, view.parent_evidence_id)).toHaveLength(1);
+  for (const [view, warning] of [
+    [go, "no module graph"],
+    [rust, "can read as required"],
+  ] as const) {
+    const delivered = propertyValues(
+      view.document.properties,
+      "rea:limitation",
+    );
+    expect(delivered).toEqual(view.limitations);
+    expect(delivered.length).toBeLessThan(limitations.length);
+    expect(delivered).toContain("0".repeat(1_000));
+    expect(new Set(delivered).size).toBe(delivered.length);
+    expect(Buffer.byteLength(JSON.stringify(delivered))).toBeLessThanOrEqual(
+      ANALYSIS_VIEW_MESSAGE_BYTE_LIMIT,
+    );
+    expect(unknownsNaming(delivered, view.parent_evidence_id)).toHaveLength(1);
+    expect(unknownsNaming(delivered, "composition aggregate")).toHaveLength(1);
+    expect(unknownsNaming(delivered, warning)).toHaveLength(1);
+  }
 });
 
 it("marks partial Go module coverage incomplete and absent build info unknown", () => {
