@@ -294,4 +294,14 @@ describe("createJournalDecoder", () => {
       ),
     ).toBe(false);
   });
+
+  it("formats bit-31 unknown incompatible flags as unsigned hex", () => {
+    const header = makeJournalHeader({ incompatibleFlags: 0x8000_0000 });
+    const result = decodeAll(header);
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error.kind).toBe("unsupported");
+    expect(result.error.message).toContain("0x80000000");
+    expect(result.error.message).not.toContain("0x-");
+  });
 });

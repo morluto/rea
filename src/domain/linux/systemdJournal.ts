@@ -463,7 +463,8 @@ class JournalScanner {
       this.#limitations.push(
         `the header declares ${String(declared)} bytes; ${String(unmodeledHeaderBytes)} byte(s) after the modeled ${String(JOURNAL_HEADER_BYTES)}-byte header were not interpreted`,
       );
-    const unknownFlags = header.incompatible_flags & ~INCOMPATIBLE_FLAGS_KNOWN;
+    const unknownFlags =
+      (header.incompatible_flags & ~INCOMPATIBLE_FLAGS_KNOWN) >>> 0;
     if (unknownFlags !== 0) {
       this.#refusal = unsupported(
         `the header sets incompatible flag bit(s) 0x${unknownFlags.toString(16)} outside the known set, so its object layout is not one this reader can interpret`,
