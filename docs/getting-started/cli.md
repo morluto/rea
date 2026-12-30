@@ -529,6 +529,11 @@ invalid existing registration; they do not establish target support. `target`
 entries record a refused kind, format, architecture, or role. An availability-only
 message describes the recorded rejections without claiming that every provider
 is unconfigured or that target support is known.
+When no engine was named and none is ready, `remediation.action` holds the setup
+steps for each engine, so its rejection does not repeat them. An engine nobody
+has configured also leaves out `diagnostics`, and `details.omitted_fields` says
+so. To see them, call `binary_session` with `detail` set to `complete`, or run
+`rea doctor --json`.
 For Hopper, Ghidra, IDA, Binary Ninja, JADX, and Kuna, run
 `rea doctor --provider ID --json` to diagnose the selected engine.
 Use `rea doctor --provider desktop_build` to check the desktop application build
@@ -1516,6 +1521,22 @@ Filtering applies to command schemas and structured `--llms` and `--llms-full`
 manifests before token counting or slicing. For example,
 `rea config --schema --json --filter-output options.type` prints
 `{"options":{"type":"object"}}`. The Markdown command index stays intact.
+
+`rea <command> --schema --format json` (or `--schema --json`) returns the
+input and global schemas (`args`, `options`, `globals`). When a command owns
+a result contract, the JSON document also includes `outputSchemas`. For a
+single contract, look up the CLI command name. For commands with several
+contracts, such as `analyze`, `search` and `guidance`, look up the canonical
+REA operation name. Other formats keep the input and global schemas only.
+
+For example, `validate-browser-scenario` accepts the same scenario as
+`capture-browser-scenario` and returns only `valid`, `actions` and `secrets`.
+Only the capture command advertises a result schema.
+
+Each JSON Schema uses Draft 2020-12 and describes the canonical result before
+`--full-output` adds the `{ok, data, meta}` envelope. With `--detail summary`
+and `--evidence_output`, CLI delivery uses `{summary, evidence_bundle}`. The
+canonical schema describes the MCP summary envelope `{summary, delivery}`.
 
 Check key presence separately from the command's exit status. For example:
 

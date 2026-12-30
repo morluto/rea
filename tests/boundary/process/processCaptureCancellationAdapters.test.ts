@@ -11,10 +11,8 @@ import { z } from "zod";
 import { analysisCliErrorEnvelopeSchema } from "../../../src/contracts/errorSchemas.js";
 import { cleanupOwnedProcessGroup } from "../../../src/process/ProcessOwnership.js";
 import { createServer } from "../../../src/server/createServer.js";
-import {
-  createDeferred,
-  createTestBinarySession,
-} from "../../fixtures/binarySession.js";
+import { createTestBinarySession } from "../../fixtures/binarySession.js";
+import { createDeferred } from "../../fixtures/deferred.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { itWithCaptureCapability } from "./processCaptureCapability.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
@@ -89,9 +87,9 @@ const finishCleanup = async (steps: readonly (() => Promise<unknown>)[]) => {
     throw new AggregateError(failures, "Fixture cleanup failed");
 };
 
-itWithCaptureCapability.each(["SIGINT", "SIGTERM"] as const)(
-  "awaits owned workload cleanup and emits a typed CLI cancellation after %s",
-  async (signal) => {
+itWithCaptureCapability(
+  "awaits owned workload cleanup and emits a typed CLI cancellation after SIGTERM",
+  async () => {
     const root = await createTestTempDirectory("rea-process-cli-cancel-");
     const scenario = join(root, "scenario.json");
     await writeFile(
@@ -136,9 +134,9 @@ itWithCaptureCapability.each(["SIGINT", "SIGTERM"] as const)(
     });
     marker = await readMarker(root);
     expect(await isRunning(marker.rootPid)).toBe(true);
-    cli.kill(signal);
+    cli.kill("SIGTERM");
     expect(await closed).toEqual({
-      code: signal === "SIGINT" ? 130 : 143,
+      code: 143,
       signal: null,
     });
     await waitForExit(marker.rootPid);

@@ -1,3 +1,4 @@
+import { createDeferred } from "../../tests/fixtures/deferred.js";
 import { createInspectorDiscoveryFixture } from "../../tests/fixtures/inspector/inspectorDiscoveryFixture.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -23,10 +24,7 @@ const createPartialInspectorServer = (
   scriptUrl: string,
   reportedScriptUrl: string,
 ) => {
-  let signalScriptSent: (() => void) | undefined;
-  const scriptSent = new Promise<void>((resolve) => {
-    signalScriptSent = resolve;
-  });
+  const scriptSent = createDeferred<void>();
   const { server, listen } = createInspectorDiscoveryFixture(scriptUrl, {
     targetId: "target-1",
     v8Version: "12.0",
@@ -65,7 +63,7 @@ const createPartialInspectorServer = (
         return;
       }
       if (command.method === "Debugger.enable") {
-        signalScriptSent?.();
+        scriptSent.resolve();
         if (failure === "protocol failure") {
           socket.send(JSON.stringify({ id: command.id, result: "malformed" }));
         } else {
@@ -89,7 +87,7 @@ const createPartialInspectorServer = (
       socket.send(JSON.stringify({ id: command.id, result: {} }));
     });
   });
-  return { server, sockets, scriptSent, listen };
+  return { server, sockets, scriptSent: scriptSent.promise, listen };
 };
 
 it.each(failureCases)(

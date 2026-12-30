@@ -35,7 +35,6 @@ import {
   ArtifactReaderFailure,
   DirectoryArtifactReader,
 } from "../resources/index.js";
-import { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
 import { RegularFileCleanupFailure } from "../filesystem/OwnedRegularFile.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import {
@@ -54,6 +53,7 @@ import {
   parseOciImageLayout,
 } from "./OciImageLayoutParser.js";
 import { OciImageLayoutProvider } from "./OciImageLayoutProvider.js";
+import { interceptFileCloses } from "../../tests/support/interceptFileCloses.js";
 
 const OCI_INDEX = "application/vnd.oci.image.index.v1+json";
 const OCI_MANIFEST = "application/vnd.oci.image.manifest.v1+json";
@@ -1668,19 +1668,16 @@ it("keeps the parse refusal and its layout snapshot when reader cleanup also fai
 it("keeps malformed index.json as the primary when its handle close fails", async () => {
   const { root } = await layoutFixture();
   await writeIndex(root, "{not json");
-  const nativeClose = OwnedFileHandle.prototype.close;
   const index = await stat(join(root, "index.json"));
   const faulted: string[] = [];
-  const close = vi
-    .spyOn(OwnedFileHandle.prototype, "close")
-    .mockImplementation(function (this: OwnedFileHandle) {
-      const opened = fstatSync(this.handle.fd);
-      if (opened.dev === index.dev && opened.ino === index.ino) {
-        faulted.push("index.json");
-        return Promise.reject(new Error("controlled handle close failure"));
-      }
-      return nativeClose.call(this);
-    });
+  const close = interceptFileCloses(({ owner, close }) => {
+    const opened = fstatSync(owner.handle.fd);
+    if (opened.dev === index.dev && opened.ino === index.ino) {
+      faulted.push("index.json");
+      return Promise.reject(new Error("controlled handle close failure"));
+    }
+    return close();
+  });
   const provider = new OciImageLayoutProvider();
   onTestFinished(async () => {
     close.mockRestore();

@@ -290,51 +290,46 @@ describe("CommonJS assignment-chain receiver identity", () => {
     expectCountChange(comparison);
   });
 
-  it("keeps receiver identity unresolved when module.exports is reassigned to the same function", async () => {
-    const fixture = await analyzeVersions(
-      (count) =>
-        `const VERSION = ${String(count)};\nfunction parse() { return { count: VERSION }; }\nmodule.exports = parse;\nmodule.exports.parse = (module.exports = parse);`,
-      "parse",
-      "app.cjs",
-    );
-    for (const path of [fixture.leftPath, fixture.rightPath]) {
-      const value = requireFixture(path);
-      expect(value.parse).toBe(value);
-      expect(value.parse()).toEqual({
-        count: path === fixture.leftPath ? 1 : 2,
+  it.each([
+    {
+      receiver: "the same function",
+      setup: "module.exports = parse;\n",
+      called: (value: { parse: unknown }) => {
+        expect(value.parse).toBe(value);
+      },
+    },
+    {
+      receiver: "an existing function",
+      setup: "",
+      called: (value: { parse: unknown }) => {
+        expect(value.parse).toBeUndefined();
+      },
+    },
+  ])(
+    "keeps receiver identity unresolved when module.exports is reassigned to $receiver",
+    async ({ setup, called }) => {
+      const fixture = await analyzeVersions(
+        (count) =>
+          `const VERSION = ${String(count)};\nfunction parse() { return { count: VERSION }; }\n${setup}module.exports.parse = (module.exports = parse);`,
+        "parse",
+        "app.cjs",
+      );
+      for (const path of [fixture.leftPath, fixture.rightPath]) {
+        const value = requireFixture(path);
+        called(value);
+        expect(value()).toEqual({
+          count: path === fixture.leftPath ? 1 : 2,
+        });
+      }
+      for (const evidence of [fixture.input.left, fixture.input.right])
+        expectUnresolvedExportBinding(evidence, "parse");
+      const comparison = compareExports(fixture.input);
+      expect(comparison).toMatchObject({
+        left: { status: "unavailable" },
+        right: { status: "unavailable" },
       });
-    }
-    for (const evidence of [fixture.input.left, fixture.input.right])
-      expectUnresolvedExportBinding(evidence, "parse");
-    const comparison = compareExports(fixture.input);
-    expect(comparison).toMatchObject({
-      left: { status: "unavailable" },
-      right: { status: "unavailable" },
-    });
-  });
-
-  it("keeps receiver replacement by an existing function unresolved", async () => {
-    const fixture = await analyzeVersions(
-      (count) =>
-        `const VERSION = ${String(count)};\nfunction parse() { return { count: VERSION }; }\nmodule.exports.parse = (module.exports = parse);`,
-      "parse",
-      "app.cjs",
-    );
-    for (const path of [fixture.leftPath, fixture.rightPath]) {
-      const value = requireFixture(path);
-      expect(value.parse).toBeUndefined();
-      expect(value()).toEqual({
-        count: path === fixture.leftPath ? 1 : 2,
-      });
-    }
-    for (const evidence of [fixture.input.left, fixture.input.right])
-      expectUnresolvedExportBinding(evidence, "parse");
-    const comparison = compareExports(fixture.input);
-    expect(comparison).toMatchObject({
-      left: { status: "unavailable" },
-      right: { status: "unavailable" },
-    });
-  });
+    },
+  );
 
   it("resolves a nested lexical parse binding in an ordinary module.exports chain", async () => {
     const fixture = await analyzeVersions(

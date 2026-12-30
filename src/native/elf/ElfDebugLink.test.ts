@@ -10,7 +10,13 @@ import {
   MAX_ELF_DEBUG_ALT_BUILD_ID_BYTES,
   MAX_ELF_DEBUG_LINK_NAME_BYTES,
 } from "../../domain/native/elfDebugLink.js";
-import { elfNote, gnuBuildIdNote } from "./ElfNotes.fixture.js";
+import {
+  compressedElfNoteSectionFixture,
+  coreFileNote,
+  elfNote,
+  gnuBuildIdNote,
+  withElf64DirectSectionCount,
+} from "./ElfNotes.fixture.js";
 import { readElfImage } from "../../domain/native/elfImage.js";
 import {
   parseElfDebugLinkFromHandle,
@@ -470,6 +476,110 @@ it("reports CRC32 and build-id mismatches together", async () => {
     crc32: { status: "mismatch" },
     build_id: { status: "mismatch" },
   });
+});
+
+it("compares build IDs beside unrelated CORE mappings", async () => {
+  const fileNote = coreFileNote(
+    Array.from({ length: 60 }, (_, index) => ({
+      start: 0x1000 + index * 0x1000,
+      end: 0x2000 + index * 0x1000,
+      file_ofs: 0,
+      path: "/bin/core-app",
+    })),
+  );
+  const image = (buildId: string) =>
+    elfDebugLinkFixture({
+      type: 4,
+      debuglink: null,
+      notes: Buffer.concat([fileNote, gnuBuildIdNote(buildId)]),
+    });
+  const candidateId = "dd".repeat(20);
+  const report = await verify(
+    image(FIXTURE_BUILD_ID_HEX),
+    image(candidateId),
+    "/artifacts/other.debug",
+  );
+  expect(report.verification?.build_id).toMatchObject({
+    status: "mismatch",
+    binary_hex: FIXTURE_BUILD_ID_HEX,
+    candidate_hex: candidateId,
+  });
+});
+
+it("retains separate readable build IDs beside compressed notes", async () => {
+  const compressed = withElf64DirectSectionCount(
+    compressedElfNoteSectionFixture(64, true, "both"),
+    4,
+  );
+  const buildId = "a1".repeat(20);
+  const program = gnuBuildIdNote(buildId);
+  const section = gnuBuildIdNote(buildId);
+  const programOffset = compressed.length;
+  const sectionOffset = programOffset + program.length;
+  const mixed = Buffer.concat([compressed, program, section]);
+
+  mixed.writeBigUInt64LE(BigInt(programOffset), 64 + 8);
+  mixed.writeBigUInt64LE(BigInt(program.length), 64 + 32);
+  mixed.writeBigUInt64LE(BigInt(program.length), 64 + 40);
+  mixed.writeBigUInt64LE(4n, 64 + 48);
+  const row = Number(mixed.readBigUInt64LE(40)) + 3 * 64;
+  mixed.writeUInt32LE(1, row);
+  mixed.writeUInt32LE(7, row + 4);
+  mixed.writeBigUInt64LE(BigInt(sectionOffset), row + 24);
+  mixed.writeBigUInt64LE(BigInt(section.length), row + 32);
+  mixed.writeBigUInt64LE(4n, row + 48);
+  const withAlias = Buffer.from(mixed);
+  const compressedRow = row - 2 * 64;
+  const compressedOffset = withAlias.readBigUInt64LE(compressedRow + 24);
+  const compressedBytes = withAlias.readBigUInt64LE(compressedRow + 32);
+  const aliasHeader = 64 + 56;
+  withAlias.writeUInt16LE(2, 56);
+  withAlias.fill(0, aliasHeader, aliasHeader + 56);
+  withAlias.writeUInt32LE(4, aliasHeader);
+  withAlias.writeBigUInt64LE(compressedOffset + 4n, aliasHeader + 8);
+  withAlias.writeBigUInt64LE(compressedBytes - 4n, aliasHeader + 32);
+  withAlias.writeBigUInt64LE(compressedBytes - 4n, aliasHeader + 40);
+  withAlias.writeBigUInt64LE(4n, aliasHeader + 48);
+
+  const candidate = elfDebugCandidateFixture({ buildIdHex: buildId });
+  for (const image of [mixed, withAlias]) {
+    const report = await verify(image, candidate, "/artifacts/candidate.debug");
+    expect(report.build_id).toMatchObject({
+      status: "unknown",
+      reason: "note_tables_unsupported",
+      hex: null,
+      ids: [buildId],
+      sources: [
+        {
+          hex: buildId,
+          table_kind: "program",
+          table_index: 0,
+          note: { offset: programOffset, bytes: program.length },
+          descriptor: { offset: programOffset + 16, bytes: 20 },
+        },
+        {
+          hex: buildId,
+          table_kind: "section",
+          table_index: 3,
+          note: { offset: sectionOffset, bytes: section.length },
+          descriptor: { offset: sectionOffset + 16, bytes: 20 },
+        },
+      ],
+    });
+    expect(report.coverage.status).toBe("partial");
+    expect(report.lookup_paths.some(({ kind }) => kind === "build_id")).toBe(
+      false,
+    );
+    expect(report.verification).toMatchObject({
+      status: "cannot_verify",
+      build_id: {
+        status: "unavailable",
+        reason: "binary_build_id_unknown",
+        binary_hex: null,
+        candidate_hex: buildId,
+      },
+    });
+  }
 });
 
 it("cannot verify when neither CRC32 nor build-id is comparable", async () => {

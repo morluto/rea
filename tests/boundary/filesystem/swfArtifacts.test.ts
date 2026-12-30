@@ -11,8 +11,8 @@ import {
 import {
   inventoryArtifact,
   scanArtifactInventory,
-  withArtifactResourceScope,
 } from "../../fixtures/artifactInventory.js";
+import { withArtifactResourceScope } from "../../fixtures/artifactResourceScope.js";
 import { haxeBatches, mtascEcho } from "../../fixtures/swfCompiler.js";
 import {
   embeddedImages,

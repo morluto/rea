@@ -1,3 +1,4 @@
+import { createDeferred } from "../../../tests/fixtures/deferred.js";
 import { setTimeout as delay } from "node:timers/promises";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { IPty } from "@lydell/node-pty";
@@ -328,11 +329,8 @@ it("returns at once when a cancellation kill cannot be delivered", async () => {
 });
 
 it("joins a pending delivery after an observed exit and cancels its grace waits", async () => {
-  let release: () => void = () => undefined;
-  const hold = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  const fake = fakeTerminal({ SIGTERM: "signaled" }, hold);
+  const hold = createDeferred<void>();
+  const fake = fakeTerminal({ SIGTERM: "signaled" }, hold.promise);
   const pending = start(fake, { timeout_ms: 100, finalization_ms: 5_000 });
   let graceWaits = Promise.resolve<PromiseSettledResult<unknown>[]>([]);
   try {
@@ -353,7 +351,7 @@ it("joins a pending delivery after an observed exit and cancels its grace waits"
       "the result waits for the outstanding delivery",
     ).toBeUndefined();
   } finally {
-    release();
+    hold.resolve();
     await Promise.allSettled([pending]);
   }
   const exit = observed(await pending);
@@ -414,16 +412,13 @@ it.each(["signal transport failed", ""])(
 );
 
 it("keeps an observed exit when a late kill delivery reports unverified", async () => {
-  let release: () => void = () => undefined;
-  const hold = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  const fake = fakeTerminal({ SIGKILL: "unverified" }, hold);
+  const hold = createDeferred<void>();
+  const fake = fakeTerminal({ SIGKILL: "unverified" }, hold.promise);
   const pending = start(fake, { timeout_ms: 100, finalization_ms: 100 });
   await vi.advanceTimersByTimeAsync(200);
   expect(fake.signals).toEqual(["SIGTERM", "SIGKILL"]);
   fake.deliverExit({ exitCode: 0, signal: 9 });
-  release();
+  hold.resolve();
 
   const result = await pending;
 

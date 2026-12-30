@@ -1,6 +1,14 @@
 import { createHash } from "node:crypto";
-import { readFile, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  readFile,
+  stat,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { expect, it } from "vitest";
 import { parse } from "yaml";
 import { z } from "zod";
@@ -11,6 +19,14 @@ import {
   verifyRecoveryPackage,
 } from "../../../scripts/ci/release-recovery.mjs";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { releaseVerifierSources } from "../../support/scriptImportClosure.js";
+import {
+  commitWorkflowInputs,
+  executeWorkflowFixture,
+  filteredWorkflowCheckout,
+  workflowGit,
+} from "../../support/workflowGit.js";
+import { listFixtureFiles } from "../../support/workspace/listFixtureFiles.js";
 
 const sourceSha = "a".repeat(40);
 const job = (name: string, conclusion = "success") => ({
@@ -349,6 +365,22 @@ it("limits recovery to verification and dependent MCP publication from the relea
     "pull-requests": "read",
   });
   const steps = workflow.jobs.verify.steps;
+  expect(steps[0]?.with).toEqual({
+    "fetch-depth": 0,
+    filter: "blob:none",
+    "persist-credentials": false,
+    "sparse-checkout-cone-mode": false,
+    "sparse-checkout":
+      "/*\n!/docs/\n!/website/\n!/src/**/*.test.ts\n!/tests/**/*.test.ts\n",
+  });
+  expect(
+    steps.find((candidate) => candidate.with?.path === ".cache/release-source")
+      ?.with,
+  ).toEqual({
+    ref: "${{ steps.release.outputs.source_sha }}",
+    path: ".cache/release-source",
+    "persist-credentials": false,
+  });
   for (const name of ["verified-release-package", "rea-test-runtime"])
     expect(
       steps.find((candidate) => candidate.with?.name === name)?.with,
@@ -411,6 +443,318 @@ it("limits recovery to verification and dependent MCP publication from the relea
     expect(candidate.uses ?? "").not.toContain("release-please");
   }
 });
+
+it("keeps recovery controller inputs and complete tagged metadata with a real main checkpoint fetch", async () => {
+  const workflow = z
+    .object({
+      jobs: z.object({
+        verify: z.object({
+          steps: z.array(
+            z.object({ with: z.record(z.string(), z.unknown()).optional() }),
+          ),
+        }),
+      }),
+    })
+    .parse(
+      parse(await readFile(".github/workflows/release-recovery.yml", "utf8")),
+    );
+  const rules = z
+    .string()
+    .parse(workflow.jobs.verify.steps[0]?.with?.["sparse-checkout"]);
+  const closure = await releaseVerifierSources([
+    "scripts/ci/release-recovery.mjs",
+    ".github/actions/publish-mcp/registry-state.mjs",
+  ]);
+  expect(closure).toEqual(
+    expect.arrayContaining([
+      "scripts/ci/release-attempt.mjs",
+      "scripts/ci/verified-package.mjs",
+      "scripts/release-npm-tag.mjs",
+      "scripts/verify-package-home.mjs",
+      "scripts/lib/package-command-owner.mts",
+      "scripts/lib/verifier-command-owner.mts",
+      "src/process/PrivateRuntimeRoot.ts",
+      "src/process/OwnedMcpStdioTransport.ts",
+      "src/providers/OwnedCommandCleanup.ts",
+      ".github/actions/publish-mcp/registry-state.mjs",
+    ]),
+  );
+  const inputs = [
+    ...new Set([
+      ...closure,
+      ".gitattributes",
+      ".nvmrc",
+      ".npmrc",
+      ".husky/pre-commit",
+      ".husky/pre-push",
+      "package.json",
+      "package-lock.json",
+      "server.json",
+      "tsconfig.json",
+      ".release-please-manifest.json",
+      ".github/actions/npm-cache/action.yml",
+      "patches/release-please+17.11.2.patch",
+      "scripts/verify-mcp-registry-metadata.mjs",
+      "scripts/verify-package-home.d.mts",
+      "scripts/lib/verifier-artifact-scope.mjs",
+      "scripts/generate-product-catalog.mjs",
+      "scripts/generate-skill-metadata.mjs",
+      ".agents/skills/reverse-engineer-anything/SKILL.md",
+    ]),
+  ];
+  const files = Object.fromEntries(
+    await Promise.all(
+      inputs.map(async (path) => [path, await readFile(path, "utf8")]),
+    ),
+  );
+  const excluded = [
+    "docs/releases/notes.json",
+    "website/worker.mjs",
+    "src/domain/example.test.ts",
+    "tests/example.test.ts",
+  ];
+  const metadata = z
+    .looseObject({ version: z.string() })
+    .parse(JSON.parse(z.string().parse(files["package.json"])));
+  const server = z
+    .looseObject({ packages: z.array(z.record(z.string(), z.unknown())) })
+    .parse(JSON.parse(z.string().parse(files["server.json"])));
+  const version = "6.5.0";
+  expect(metadata.version).not.toBe(version);
+  const remote = await createTestTempDirectory("rea-recovery-history-");
+  await commitWorkflowInputs(remote, {
+    ...files,
+    ...Object.fromEntries(
+      excluded.map((path) => [path, "excluded controller input\n"]),
+    ),
+    "package.json": JSON.stringify({ ...metadata, version }),
+    "server.json": JSON.stringify({
+      ...server,
+      version,
+      packages: server.packages.map((entry) => ({
+        ...entry,
+        version,
+      })),
+    }),
+    ".release-please-manifest.json": JSON.stringify({ ".": "0.0.0" }),
+  });
+  for (const path of inputs)
+    await chmod(join(remote, path), (await stat(path)).mode & 0o777);
+  await writeFile(
+    join(remote, ".release-please-manifest.json"),
+    JSON.stringify({ ".": version }),
+  );
+  await workflowGit(remote, ["add", "."]);
+  await workflowGit(remote, [
+    "commit",
+    "-qm",
+    "released checkpoint and input modes",
+  ]);
+  await workflowGit(remote, ["branch", "-M", "main"]);
+  const released = await workflowGit(remote, ["rev-parse", "HEAD"]);
+  const tag = `rea-agents-${version}`;
+  await workflowGit(remote, ["tag", "-a", tag, "-m", "released metadata"]);
+  for (const path of ["package.json", "server.json"])
+    await writeFile(join(remote, path), z.string().parse(files[path]));
+  await workflowGit(remote, ["commit", "-qam", "current controller metadata"]);
+  const controller = await workflowGit(remote, ["rev-parse", "HEAD"]);
+  expect(controller).not.toBe(released);
+  const root = await createTestTempDirectory("rea-recovery-controller-");
+  await filteredWorkflowCheckout(remote, root, rules, [
+    "--filter=blob:none",
+    "--tags",
+  ]);
+  expect(await workflowGit(root, ["rev-parse", "HEAD"])).toBe(controller);
+  expect(
+    await workflowGit(root, ["rev-parse", "--is-shallow-repository"]),
+  ).toBe("false");
+  expect(await workflowGit(root, ["rev-list", "--count", "--all"])).toBe(
+    await workflowGit(remote, ["rev-list", "--count", "--all"]),
+  );
+  expect(await workflowGit(root, ["rev-parse", `${tag}^{commit}`])).toBe(
+    released,
+  );
+  expect(
+    (await listFixtureFiles(root)).filter((path) => !path.startsWith(".git/")),
+  ).toEqual(inputs.toSorted());
+  for (const path of inputs) {
+    expect(
+      (await readFile(join(root, path))).equals(
+        await readFile(join(remote, path)),
+      ),
+    ).toBe(true);
+    expect((await stat(join(root, path))).mode & 0o111).toBe(
+      (await stat(join(remote, path))).mode & 0o111,
+    );
+  }
+  const tagged = join(root, ".cache/release-source");
+  await mkdir(tagged, { recursive: true });
+  await workflowGit(tagged, ["init", "-q", "--template="]);
+  await workflowGit(tagged, [
+    "remote",
+    "add",
+    "origin",
+    pathToFileURL(remote).href,
+  ]);
+  await workflowGit(tagged, [
+    "fetch",
+    "--depth=1",
+    "origin",
+    `refs/tags/${tag}`,
+  ]);
+  await workflowGit(tagged, ["checkout", "--detach", "FETCH_HEAD"]);
+  expect(await workflowGit(tagged, ["rev-parse", "HEAD"])).toBe(released);
+  for (const path of excluded)
+    expect(await readFile(join(tagged, path), "utf8")).toBe(
+      "excluded controller input\n",
+    );
+  expect(
+    (
+      await executeWorkflowFixture("npm", ["run", "mcp-registry:check"], {
+        cwd: tagged,
+        env: { ...process.env, GIT_ALLOW_PROTOCOL: "file" },
+      })
+    ).stdout,
+  ).toContain(`rea-agents@${version}`);
+  const repository = fileURLToPath(new URL("../../../", import.meta.url));
+  await symlink(
+    join(repository, "node_modules"),
+    join(root, "node_modules"),
+    "dir",
+  );
+  await symlink(join(repository, "dist"), join(root, "dist"), "dir");
+  await verifySparseRecoveryRuntime(root, released);
+  await workflowGit(remote, [
+    "commit",
+    "--allow-empty",
+    "-qm",
+    "unrelated main change",
+  ]);
+  const advance = await workflowGit(remote, ["rev-parse", "HEAD"]);
+  await expect(
+    workflowGit(root, ["--no-lazy-fetch", "cat-file", "-e", advance]),
+  ).rejects.toMatchObject({ code: 1 });
+  await expect(
+    verifySparseRecoveryCheckpoint(root, released, advance),
+  ).resolves.toMatchObject({ stdout: "" });
+  expect(await workflowGit(root, ["rev-parse", "HEAD"])).toBe(controller);
+  await writeFile(
+    join(remote, ".release-please-manifest.json"),
+    '{".":"6.6.0"}\n',
+  );
+  await workflowGit(remote, ["commit", "-qam", "new release checkpoint"]);
+  await expect(
+    verifySparseRecoveryCheckpoint(
+      root,
+      released,
+      await workflowGit(remote, ["rev-parse", "HEAD"]),
+    ),
+  ).rejects.toMatchObject({
+    stderr: expect.stringContaining(
+      "not the current main release metadata checkpoint",
+    ),
+  });
+  expect(await workflowGit(root, ["rev-parse", "HEAD"])).toBe(controller);
+});
+
+const verifySparseRecoveryCheckpoint = (
+  root: string,
+  source: string,
+  tip: string,
+) =>
+  executeWorkflowFixture(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { requireCurrentMainCheckpoint } from "./scripts/ci/release-attempt.mjs";
+const execute = promisify(execFile);
+let fetched = false;
+await requireCurrentMainCheckpoint(async (program, args) => {
+  assert.equal(program, "git");
+  if (args[0] === "fetch") fetched = true;
+  return (await execute(program, args)).stdout.trim();
+}, async (path) => {
+  assert.equal(path, "git/ref/heads/main");
+  return Response.json({ ref: "refs/heads/main", object: { type: "commit", sha: ${JSON.stringify(tip)} } });
+}, ${JSON.stringify(source)});
+assert(fetched);
+`,
+    ],
+    {
+      cwd: root,
+      env: {
+        ...process.env,
+        GIT_ALLOW_PROTOCOL: "file",
+        GIT_NO_LAZY_FETCH: "1",
+      },
+    },
+  );
+
+async function verifySparseRecoveryRuntime(root: string, released: string) {
+  await expect(
+    executeWorkflowFixture(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { selectRecoveryRelease, verifyRecoveryPackage } from "./scripts/ci/release-recovery.mjs";
+globalThis.fetch = async () => { throw new Error("Unexpected network request"); };
+const sourceSha = ${JSON.stringify(released)};
+const input = ${JSON.stringify(selection())};
+input.tagSha = sourceSha;
+assert.equal(selectRecoveryRelease(input).source_sha, sourceSha);
+assert.throws(() => selectRecoveryRelease({ ...input, runId: 456 }));
+const directory = join(process.cwd(), ".cache/verified-package");
+await mkdir(directory, { recursive: true });
+const archive = "original qualified archive";
+await writeFile(join(directory, "package.tgz"), archive);
+const packageInput = { directory, sourceSha, runId: 123, runAttempt: 1, version: "6.5.0", integrity: "sha512-" + createHash("sha512").update(archive).digest("base64") };
+for (const schemaVersion of [1, 2]) {
+  await writeFile(join(directory, "manifest.json"), JSON.stringify({ schemaVersion, ...(schemaVersion === 2 ? { releaseTag: "latest" } : {}), sourceSha, runId: 123, runAttempt: 1, platform: "linux", architecture: "x64", packageVersion: "6.5.0", nodeVersion: process.version, sha256: createHash("sha256").update(archive).digest("hex") }));
+  assert.equal((await verifyRecoveryPackage(packageInput)).sourceSha, sourceSha);
+  await assert.rejects(verifyRecoveryPackage({ ...packageInput, integrity: "sha512-wrong" }), /npm integrity differs/);
+  await assert.rejects(verifyRecoveryPackage({ ...packageInput, sourceSha: "b".repeat(40) }), /source SHA mismatch/);
+  await assert.rejects(verifyRecoveryPackage({ ...packageInput, runId: 456 }), /workflow run ID mismatch/);
+}
+const { PACKAGE_METADATA } = await import("#dist/generatedPackageMetadata.js");
+assert.equal(PACKAGE_METADATA.version, JSON.parse(await readFile("package.json", "utf8")).version);
+const { withVerifierArtifactScope } = await import("./scripts/lib/verifier-artifact-scope.mjs");
+assert.equal(await withVerifierArtifactScope(async () => "restored runtime"), "restored runtime");
+await import("./scripts/lib/release-package-canary.mjs");
+const { VerifierFixture } = await import("./scripts/lib/verifier-fixture.mjs");
+const fixture = await VerifierFixture.open({ parent: process.cwd(), prefix: "owned-recovery-" });
+await fixture.release();
+const { createOwnedMcpStdioTransport } = await import("./scripts/lib/owned-mcp-stdio.mjs");
+await (await createOwnedMcpStdioTransport({ command: process.execPath, arguments: [] })).close();
+const { withPackageVerifierCommands } = await import("./scripts/lib/verify-package-commands.mjs");
+let closed = false;
+await withPackageVerifierCommands({ path: process.cwd(), close: async () => { closed = true; } }, async (commands) => {
+  assert.equal((await commands.exec(process.execPath, ["-e", "process.stdout.write('source owner')"])).stdout, "source owner");
+});
+assert(closed);
+const { registryPublicationState } = await import("./.github/actions/publish-mcp/registry-state.mjs");
+const server = JSON.parse(await readFile(".cache/release-source/server.json", "utf8"));
+assert.equal(server.version, "6.5.0");
+assert.equal(await registryPublicationState(server, async (url) => {
+  assert.equal(url.searchParams.get("version"), "6.5.0");
+  return Response.json({ metadata: {}, servers: [{ server, _meta: { "io.modelcontextprotocol.registry/official": { status: "active" } } }] });
+}), "present");
+`,
+      ],
+      { cwd: root, env: { ...process.env, GIT_ALLOW_PROTOCOL: "file" } },
+    ),
+  ).resolves.toMatchObject({ stdout: "" });
+}
 
 it("requires the requested release run and its own publication evidence", () => {
   const input = selection();

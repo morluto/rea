@@ -17,7 +17,7 @@ import {
   type InspectCppClassesInput,
 } from "../../domain/native/cppClasses.js";
 import { ok } from "../../domain/result.js";
-import { CppClassesProvider } from "./CppClassesProvider.js";
+import { CppClassesProvider } from "../cpp/CppClassesProvider.js";
 
 const inspectBytes = async (
   bytes: Buffer,

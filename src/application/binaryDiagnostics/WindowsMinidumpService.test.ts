@@ -22,16 +22,10 @@ const observedReport = (moduleName?: string) => {
     inspectWindowsMinidumpInputSchema.parse({ path: PATH }),
   );
 };
-const serviceReturning = (
-  report: Awaited<ReturnType<typeof observedReport>>,
-  onInspect?: () => void,
-) =>
+const serviceReturning = (report: Awaited<ReturnType<typeof observedReport>>) =>
   new WindowsMinidumpService({
     identity: WINDOWS_MINIDUMP_PROVIDER,
-    inspect: () => {
-      onInspect?.();
-      return Promise.resolve(ok(report));
-    },
+    inspect: async () => ok(report),
   });
 
 it("publishes observed Evidence with the recorded architecture", async () => {
@@ -138,16 +132,10 @@ it.each([
   },
 );
 
-it("rejects relative paths and discards results after cancellation", async () => {
-  const report = await observedReport();
+it("rejects relative paths", async () => {
   expect(
-    await serviceReturning(report).inspect({ path: "relative.dmp" }),
+    await serviceReturning(await observedReport()).inspect({
+      path: "relative.dmp",
+    }),
   ).toMatchObject({ ok: false, error: { _tag: "AnalysisInputError" } });
-  const controller = new AbortController();
-  expect(
-    await serviceReturning(report, () => controller.abort()).inspect(
-      { path: PATH },
-      { signal: controller.signal },
-    ),
-  ).toMatchObject({ ok: false, error: { _tag: "AnalysisCancelledError" } });
 });

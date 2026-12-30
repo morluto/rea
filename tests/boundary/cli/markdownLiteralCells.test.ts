@@ -6,7 +6,7 @@ import { parseFragment, type DefaultTreeAdapterTypes } from "parse5";
 import { createMarkdownRenderer, disposeMdItInstance } from "vitepress";
 import { afterAll, expect, it } from "vitest";
 
-import { toolContract } from "../../../src/contracts/toolContracts.js";
+import { INSPECT_MODEL_ARTIFACT_CONTRACT } from "../../../src/contracts/model/modelToolContracts.js";
 import { createEvidence } from "../../../src/domain/evidence.js";
 import { createEvidenceBundle } from "../../../src/domain/evidenceBundle.js";
 import { modelArtifactSchema } from "../../../src/domain/model/modelArtifact.js";
@@ -336,7 +336,7 @@ cliTest(
     expect(json.exitCode, json.stderr).toBe(0);
     expect(markdown.exitCode, markdown.stderr).toBe(0);
 
-    const response = toolContract("inspect_model_artifact").outputSchema.parse(
+    const response = INSPECT_MODEL_ARTIFACT_CONTRACT.outputSchema.parse(
       json.json,
     );
     const report = modelArtifactSchema.parse(response.normalized_result);

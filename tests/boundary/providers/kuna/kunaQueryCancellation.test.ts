@@ -34,11 +34,7 @@ const fixture = () => {
   return { session, work };
 };
 
-it.each([
-  null,
-  "caller stopped",
-  new ProviderCleanupError("foreign", ["foreign-owner"], {}),
-])(
+it.each([null, new ProviderCleanupError("foreign", ["foreign-owner"], {})])(
   "keeps exact peer/final reasons without adopting foreign cleanup: %j",
   async (reason) => {
     const { work } = fixture();

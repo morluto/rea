@@ -167,6 +167,7 @@ describe("CLI command outcome classification", () => {
 
   it("returns nonzero when the real uninstall outcome contains a failed action", async () => {
     const host: UninstallHost = {
+      plannedRemovals: () => ({ clients: [], skills: [] }),
       clients: () => Promise.resolve([]),
       inspectClient: () => Promise.resolve(undefined),
       removeClient: () =>

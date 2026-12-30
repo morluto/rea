@@ -40,5 +40,14 @@ export const declaredOptionType = (field: z.ZodType): z.ZodType => {
   return current;
 };
 
+export const optionEnumValues = (
+  option: z.ZodType,
+): readonly string[] | undefined => {
+  const type = option instanceof z.ZodArray ? option.element : option;
+  return type instanceof z.ZodEnum
+    ? type.options.map((value) => String(value))
+    : undefined;
+};
+
 export const isCountOption = (field: z.ZodType): boolean =>
   field.meta()?.count === true;

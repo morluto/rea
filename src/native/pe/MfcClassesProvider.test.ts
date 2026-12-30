@@ -17,7 +17,7 @@ import {
 import { MFC_CLASS_LIMITATIONS } from "../../domain/native/mfcClasses.js";
 import { hexLiteral as hex } from "../../domain/hexLiteral.js";
 import { ok } from "../../domain/result.js";
-import { CppClassesProvider } from "./CppClassesProvider.js";
+import { CppClassesProvider } from "../cpp/CppClassesProvider.js";
 
 const inspectBytes = async (
   bytes: Buffer,
