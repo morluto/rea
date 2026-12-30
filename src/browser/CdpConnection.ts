@@ -6,6 +6,7 @@ import { isUtf8 } from "node:buffer";
 import { cancelledBy, carriedReason } from "../domain/analysisErrorCore.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
 import { BrowserObservationError } from "../domain/browserObservationError.js";
+import { RetryableClose } from "../kernel/RetryableClose.js";
 import { CdpCommandRejection } from "./CdpCommandRejection.js";
 import {
   admitCdpReply,
@@ -83,7 +84,7 @@ class CdpTransportCore {
   readonly #protocolFailureListeners = new Set<() => void>();
   #nextId = 1;
   #closed = false;
-  #closePromise: Promise<void> | undefined;
+  readonly #closeAttempt = new RetryableClose();
   #protocolFailed = false;
   #listenerFailed = false;
   #listenerFailure: unknown;
@@ -107,7 +108,6 @@ class CdpTransportCore {
   isReusable(): boolean {
     return (
       !this.#closed &&
-      this.#closePromise === undefined &&
       !this.#protocolFailed &&
       !this.#listenerFailed &&
       this.socket.readyState === WebSocket.OPEN
@@ -257,13 +257,7 @@ class CdpTransportCore {
   }
 
   close(operation: BrowserObservationOperation): Promise<void> {
-    this.#closePromise ??= this.#closeTransport(operation).catch(
-      (cause: unknown) => {
-        this.#closePromise = undefined;
-        throw cause;
-      },
-    );
-    return this.#closePromise;
+    return this.#closeAttempt.run(() => this.#closeTransport(operation));
   }
 
   async #closeTransport(operation: BrowserObservationOperation): Promise<void> {

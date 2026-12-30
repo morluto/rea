@@ -111,6 +111,26 @@ describe("CDP connection admission cancellation", () => {
   });
 });
 
+it("shares the transport close with callers reentering from disconnect listeners", async () => {
+  const browser = await startFakeCdpBrowser();
+  browsers.push(browser);
+  const root = await CdpConnection.connect(
+    browser.browserWebSocketUrl,
+    "inspect_web_page",
+  );
+  const peer = root.withOperation("list_browser_targets", 5_000);
+  const joined: Promise<void>[] = [];
+  for (const connection of [peer, root])
+    connection.onDisconnect(() => joined.push(connection.close()));
+
+  const closing = root.close();
+  await Promise.all([closing, ...joined]);
+  expect(joined).toHaveLength(2);
+  for (const attempt of joined) expect(attempt).toBe(closing);
+  expect(peer.isReusable()).toBe(false);
+  await waitFor(() => expect(browser.activeConnectionCount()).toBe(0));
+});
+
 describe("CDP connection response correlation", () => {
   it("rejects one malformed registered reply without poisoning the connection", async () => {
     const browser = await startFakeCdpBrowser({
