@@ -82,12 +82,16 @@ const inspectVendor = (
 describe.skipIf(
   process.platform !== "linux" || !existsSync("/usr/bin/apt-get"),
 )("repository identity from real APT targets", () => {
-  it.each(["list", "sources"] as const)(
-    "preserves commas in %s repository fields through key retention and package attribution",
-    async (format) => {
+  it.each([
+    ["list", "vendor.gpg"],
+    ["list", "vendor[stable.gpg"],
+    ["sources", "vendor.gpg"],
+  ] as const)(
+    "preserves commas in %s repository fields through key retention and package attribution with %s",
+    async (format, keyFile) => {
       const root = await createTestTempDirectory("apt-source-commas-");
       const sources = join(root, `vendor.${format}`);
-      const key = join(root, "vendor.gpg");
+      const key = join(root, keyFile);
       const lists = join(root, "lists");
       await mkdir(lists);
       await writeFile(key, VENDOR_A.key);

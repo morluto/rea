@@ -29,7 +29,7 @@ import { sha256Hex } from "../kernel/sha256Hex.js";
 import { invariantViolation } from "../domain/internalInvariant.js";
 import type { AnalysisSettingsReader } from "../domain/analysisSettings.js";
 import {
-  operationZipMemberCount,
+  runtimeArtifactMemberCount,
   zipMemberCountReason,
   ZIP_MEMBER_COUNT_PARAMETER,
 } from "../config/artifactMemberCount.js";
@@ -84,7 +84,7 @@ export const readAndroidJniLibraries = async (input: {
 }): Promise<AndroidJniLibraries> =>
   input.resources
     .run(async () => {
-      const memberCount = operationZipMemberCount(
+      const memberCount = runtimeArtifactMemberCount(
         input.environment ?? process.env,
         input.settings,
       );
@@ -268,12 +268,8 @@ export const readAndroidJniLibraries = async (input: {
             : undefined;
         if (readerLimit?.parameter === ZIP_MEMBER_COUNT_PARAMETER) {
           inventory.status = "partial";
-          const stopped =
-            readerLimit.effective_value === memberCount.value
-              ? memberCount.value
-              : readerLimit.effective_value;
           inventory.unknowns.push(
-            `${zipMemberCountReason(stopped)} Remaining libraries are unknown.`,
+            `${zipMemberCountReason(readerLimit.effective_value)} Remaining libraries are unknown.`,
           );
         } else {
           failed = true;

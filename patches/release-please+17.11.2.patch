@@ -112,15 +112,27 @@
  const request_error_1 = require("@octokit/request-error");
  const code_suggester_1 = require("./util/code-suggester");
  const errors_1 = require("./errors");
-@@ -25,6 +26,7 @@
+@@ -25,6 +26,8 @@
  const signoff_commit_message_1 = require("./util/signoff-commit-message");
  const git_file_utils_1 = require("@google-automations/git-file-utils");
  const composite_1 = require("./updaters/composite");
 +class IncompleteGitBlobError extends Error {}
++const MAX_PR_ASSOCIATIONS = 10;
  class GitHub {
      constructor(options) {
          var _a;
-@@ -72,14 +74,26 @@
+@@ -67,19 +70,37 @@
+                 try {
+                     const response = await this.graphql(opts);
+                     if (response) {
++                        if (options?.retryHistoryErrors && opts.associationLimit === 1 &&
++                            response.repository?.ref?.target?.history?.nodes?.some(commit =>
++                                commit.associatedPullRequests?.pageInfo?.hasNextPage !== false)) {
++                            opts.associationLimit = MAX_PR_ASSOCIATIONS;
++                            continue;
++                        }
+                         return response;
+                     }
                      this.logger.trace('no GraphQL response, retrying');
                  }
                  catch (err) {
@@ -149,7 +161,7 @@
                      if (typeof opts.num === 'number') {
                          if (maxRetries === 1) {
                              this.logger.info('last retry, forcing batch size to 1');
-@@ -163,6 +177,16 @@
+@@ -163,6 +184,16 @@
          this.repository = options.repository;
          this.octokit = options.octokitAPIs.octokit;
          this.graphql = options.octokitAPIs.graphql;
@@ -166,18 +178,27 @@
          this.fileCache = new git_file_utils_1.RepositoryFileCache(this.octokit, this.repository);
          this.logger = (_a = options.logger) !== null && _a !== void 0 ? _a : logger_1.logger;
          this.gitHubApi = new github_api_1.GitHubApi({
-@@ -244,8 +268,9 @@
+@@ -244,15 +275,17 @@
      async mergeCommitsGraphQL(targetBranch, cursor, options = {}) {
          var _a, _b, _c, _d, _e, _f, _g, _h, _j, _k;
          var _l;
 +        const includeFiles = options.includeFiles ?? true;
          this.logger.debug(`Fetching merge commits on branch ${targetBranch} with cursor: ${cursor}`);
 -        const query = `query pullRequestsSince($owner: String!, $repo: String!, $num: Int!, $maxFilesChanged: Int, $targetBranch: String!, $cursor: String) {
-+        const query = `query pullRequestsSince($owner: String!, $repo: String!, $num: Int!, $maxFilesChanged: Int, $includeFiles: Boolean!, $targetBranch: String!, $cursor: String) {
++        const query = `query pullRequestsSince($owner: String!, $repo: String!, $num: Int!, $maxFilesChanged: Int, $includeFiles: Boolean!, $associationLimit: Int!, $targetBranch: String!, $cursor: String) {
        repository(owner: $owner, name: $repo) {
          ref(qualifiedName: $targetBranch) {
            target {
-@@ -267,7 +292,7 @@
+             ... on Commit {
+               history(first: $num, after: $cursor) {
+                 nodes {
+-                  associatedPullRequests(first: 10) {
++                  associatedPullRequests(first: $associationLimit) {
++                    pageInfo { hasNextPage }
+                     nodes {
+                       number
+                       title
+@@ -267,7 +300,7 @@
                        mergeCommit {
                          oid
                        }
@@ -186,11 +207,12 @@
                          nodes {
                            path
                          }
-@@ -305,11 +330,12 @@
+@@ -305,11 +338,13 @@
              num: (_a = options.batchSize) !== null && _a !== void 0 ? _a : 10,
              targetBranch,
              maxFilesChanged: 100, // max is 100
 +            includeFiles,
++            associationLimit: includeFiles ? MAX_PR_ASSOCIATIONS : 1,
          };
          const response = await this.graphqlRequest({
              query,
@@ -200,7 +222,7 @@
          if (!response) {
              this.logger.warn(`Did not receive a response for query: ${query}`, params);
              return null;
-@@ -369,10 +395,12 @@
+@@ -369,10 +404,12 @@
                      title: pullRequest.title,
                      body: pullRequest.body,
                      labels: pullRequest.labels.nodes.map(node => node.name),
@@ -215,7 +237,7 @@
                  if (((_j = (_h = mergePullRequest.files) === null || _h === void 0 ? void 0 : _h.pageInfo) === null || _j === void 0 ? void 0 : _j.hasNextPage) &&
                      options.backfillFiles) {
                      this.logger.info(`PR #${mergePullRequest.number} has many files, backfilling`);
-@@ -384,7 +412,7 @@
+@@ -384,7 +421,7 @@
                      commit.files = (((_k = mergePullRequest.files) === null || _k === void 0 ? void 0 : _k.nodes) || []).map(node => node.path);
                  }
              }
@@ -224,7 +246,7 @@
                  // In this case, there is no squashed merge commit. This could be a simple
                  // merge commit, a rebase merge commit, or a direct commit to the branch.
                  // Fallback to fetching the list of commits from the REST API. In the future
-@@ -475,14 +503,27 @@
+@@ -475,14 +512,27 @@
       */
      async getFileContentsOnBranch(path, branch) {
          this.logger.debug(`Fetching ${path} from branch ${branch}`);

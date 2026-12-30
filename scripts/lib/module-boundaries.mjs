@@ -65,10 +65,18 @@ const readPackageImports = (root) => {
 };
 
 export const packageImportTarget = (root, specifier) => {
-  const target = readPackageImports(root)[specifier];
+  const imports = readPackageImports(root);
+  let target = imports[specifier];
+  if (
+    !Object.hasOwn(imports, specifier) &&
+    imports["#dist/*"] === "./dist/*" &&
+    /^#dist\/(?:[\w-]+\/)*[\w-]+\.js$/u.test(specifier) &&
+    Object.keys(imports).every((key) => !key.includes("*") || key === "#dist/*")
+  )
+    target = "./" + specifier.slice(1);
   if (typeof target !== "string" || !target.startsWith("./"))
     throw new Error(
-      `Cannot resolve package import ${JSON.stringify(specifier)}: only exact "./" string mappings are supported; use a relative source import for conditional, array, pattern, or undeclared mappings.`,
+      `Cannot resolve package import ${JSON.stringify(specifier)}: use an exact "./" string mapping, the repository's "#dist/*" mapping, or a relative source import.`,
     );
   return fileURLToPath(
     new URL(target, pathToFileURL(resolve(root, "package.json"))),

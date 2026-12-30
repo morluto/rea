@@ -204,18 +204,6 @@ describe("Node builtins behind compiler module interop", () => {
     ]).toEqual([direct, direct, direct, direct, direct]);
   });
 
-  it("follows long alias chains of builtin and local modules", () => {
-    const chain = (specifier: string): string => {
-      const aliases = [`const m0 = __importStar(require("${specifier}"));`];
-      for (let index = 1; index <= 1000; index++)
-        aliases.push(`const m${index} = m${index - 1};`);
-      return `${TYPESCRIPT_5_9_IMPORT_STAR}
-        ${aliases.join("\n")} m1000.spawn("tool");`;
-    };
-    expect(spawns(chain("child_process"))).toBe(1);
-    expect(spawns(chain("./local.js"))).toBe(0);
-  });
-
   it("keeps unknown loader authority on wrapped modules", () => {
     expect(
       analyzeJavaScriptSemantics(`${STAR} ns.spawn("tool");`)

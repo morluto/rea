@@ -2,7 +2,7 @@ import { NATIVE_ANALYSIS_PROVIDER_IDS } from "../domain/providerSelection.js";
 import { uniqueSorted } from "../domain/canonicalOrdering.js";
 import type { DoctorDiagnostics } from "./DoctorDiagnostics.js";
 import { blocksProcessStart } from "../config/processStart.js";
-import { doctorShellArgument } from "./DoctorShellArgument.js";
+import { doctorShellCommand } from "./DoctorShellArgument.js";
 import type { ClientRegistrationStatus } from "./ClientRegistrationStatus.js";
 import { manualRegistrationRemediation } from "./SupportedClients.js";
 import { isDesktopBuildInformationalCheck } from "./DesktopBuildDoctor.js";
@@ -163,6 +163,26 @@ export const selectConfiguredDoctorScope = (
     : { clients: uniqueSorted(clients), providers: selectedProviders };
 };
 
+export const doctorScopeArguments = ({
+  mode,
+  clients,
+  providers,
+  skill,
+  target,
+}: DoctorScopeReport): readonly string[] => {
+  const checks = [
+    ...clients.flatMap((client) => ["--client", client]),
+    ...providers.flatMap((provider) => ["--provider", provider]),
+    ...(skill ? ["--skill"] : []),
+  ];
+  return [
+    ...(mode === "explicit" && checks.length === 0
+      ? ["--skill=false"]
+      : checks),
+    ...(target === null ? [] : [`--target=${target}`]),
+  ];
+};
+
 export const configuredDoctorScope = (
   input: Omit<DoctorScopeInput, "scope"> & {
     readonly selection: DoctorConfiguredSelection;
@@ -174,33 +194,22 @@ export const configuredDoctorScope = (
 ): DoctorConfiguredScopeReport => {
   const { clients, providers } = input.selection;
   const skill = input.skillInstalled;
-  const judged = scopeDoctorChecks({
-    ...input,
-    scope: {
-      mode: "explicit",
-      clients,
-      providers,
-      skill,
-      target: input.target,
-    },
-  });
-  const argv = [
-    ...input.launcher,
-    "doctor",
-    ...clients.flatMap((client) => ["--client", client]),
-    ...providers.flatMap((provider) => ["--provider", provider]),
-    ...(skill ? ["--skill"] : []),
-    ...(input.target === null ? [] : [`--target=${input.target}`]),
-  ];
+  const scope: DoctorScopeReport = {
+    mode: "explicit",
+    clients,
+    providers,
+    skill,
+    target: input.target,
+  };
+  const judged = scopeDoctorChecks({ ...input, scope });
+  const argv = [...input.launcher, "doctor", ...doctorScopeArguments(scope)];
   return {
     clients,
     providers,
     skill,
     healthy: judged.healthy,
     argv,
-    command: argv
-      .map((argument) => doctorShellArgument(argument, input.platform))
-      .join(" "),
+    command: doctorShellCommand(argv, input.platform),
     failing_checks: judged.scopeChecks.filter(({ ok }) => !ok),
   };
 };

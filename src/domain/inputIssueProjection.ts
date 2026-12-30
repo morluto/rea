@@ -271,6 +271,8 @@ const projectUnrecognizedKeyIssues = (
     contract?.wrapped === true
       ? path.length === 1 && path[0] === "input"
       : path.length === 0;
+  const argumentAt = (name: string): unknown =>
+    valueAtPath(input, [...path, name]);
   return keys.map((key) => {
     const issue = { path: [...path, key], reason: "unknown_argument" as const };
     if (!root || contract === undefined) return issue;
@@ -278,11 +280,9 @@ const projectUnrecognizedKeyIssues = (
       contract.operation,
       key,
       contract.schema,
+      argumentAt,
     );
-    if (
-      hint === undefined ||
-      valueAtPath(input, [...path, hint.expected]) !== undefined
-    )
+    if (hint === undefined || argumentAt(hint.expected) !== undefined)
       return issue;
     chargeProjectionBytes(
       budget,

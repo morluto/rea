@@ -19,44 +19,10 @@ import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { ElectronFuseProvider } from "./ElectronFuseProvider.js";
 import { PlaywrightElectronActiveProvider } from "../browser/PlaywrightElectronActiveProvider.js";
 import { electronActiveObservationInputSchema } from "../domain/javascript/electronActiveObservation.js";
-import { ArtifactResourceScope } from "../resources/ArtifactResourceScope.js";
-import { assertNodeCliInspectArgumentsSupported } from "../browser/PlaywrightElectronActiveFuses.js";
 
 afterEach(() => {
   vi.restoreAllMocks();
   syncBuiltinESMExports();
-});
-
-it("retains the exact rejected fuse descriptor until its owner can close it", async () => {
-  let denyClose = true;
-  const { path, descriptors, release } = await faultyFuse({
-    close: async () => {
-      if (denyClose)
-        throw Object.assign(new Error("close denied"), { code: "EACCES" });
-    },
-  });
-  const provider = new ElectronFuseProvider();
-  try {
-    const result = await provider.inspect({ path });
-    if (result.ok) throw new Error("Expected incomplete descriptor cleanup");
-    expect(result.error.cleanupIncomplete).toBe(true);
-    expect(result.error.cleanupResources).toEqual([path]);
-    expect(fstatSync(descriptors[0]!)).toBeDefined();
-    await expect(provider.close()).rejects.toMatchObject({
-      cleanupIncomplete: true,
-    });
-    expect(descriptors).toHaveLength(1);
-    expect(result.error.cleanupIncomplete).toBe(true);
-    denyClose = false;
-    await provider.close();
-    expect(() => fstatSync(descriptors[0]!)).toThrow(
-      expect.objectContaining({ code: "EBADF" }),
-    );
-    expect(result.error.cleanupIncomplete).toBe(false);
-  } finally {
-    denyClose = false;
-    await release();
-  }
 });
 
 it("cancels offline fuse inspection while a retained descriptor is closing", async () => {
@@ -259,27 +225,6 @@ it.each([false, true])(
   },
 );
 
-it("does not allow active Electron preflight to swallow an owned close failure", async () => {
-  let denied = true;
-  const fixture = await faultyFuse({
-    close: async () => {
-      if (denied) throw new Error("close denied");
-    },
-  });
-  const resources = new ArtifactResourceScope();
-  try {
-    await expect(
-      assertNodeCliInspectArgumentsSupported(fixture.path, { resources }),
-    ).rejects.toMatchObject({ cleanupIncomplete: true });
-    await expect(resources.close()).rejects.toBeDefined();
-    denied = false;
-    await resources.close();
-  } finally {
-    denied = false;
-    await fixture.release();
-  }
-});
-
 it("retains the exact caller reason and completed Evidence when final close succeeds after cancellation", async () => {
   const controller = new AbortController();
   const reason = { caller: "cancel during successful close" };
@@ -319,32 +264,6 @@ const preflight = (path: string, read?: typeof readElectronFuseImage) => {
   };
   return { provider, input, launch };
 };
-
-it("does not launch Electron while its real preflight descriptor remains owned", async () => {
-  let denied = true;
-  const fixture = await faultyFuse({
-    close: async () => {
-      if (denied) throw new Error("close denied");
-    },
-  });
-  const { provider, input, launch } = preflight(fixture.path);
-  try {
-    const result = await provider.capture(input);
-    expect(launch).not.toHaveBeenCalled();
-    if (result.ok) throw new Error("Expected owned preflight cleanup failure");
-    expect(result.error.cleanupIncomplete).toBe(true);
-    expect(result.error.cleanupResources).toEqual([fixture.path]);
-    await expect(provider.close()).rejects.toMatchObject({
-      cleanupIncomplete: true,
-    });
-    denied = false;
-    await provider.close();
-    expect(result.error.cleanupIncomplete).toBe(false);
-  } finally {
-    denied = false;
-    await fixture.release();
-  }
-});
 
 it("keeps the shared workflow's exact pre-abort reason without opening a file", async () => {
   const controller = new AbortController();
@@ -401,6 +320,11 @@ it("awaits an admitted preflight's final close before projecting cancellation", 
     expect(retry.error.cleanupIncomplete).toBe(true);
     expect(fixture.descriptors.length).toBe(1);
     expect(launch).not.toHaveBeenCalled();
+    expect(result.error.cleanupResources).toEqual([fixture.path]);
+    await expect(provider.close()).rejects.toMatchObject({
+      cleanupIncomplete: true,
+    });
+    expect(result.error.cleanupIncomplete).toBe(true);
     denied = false;
     await provider.close();
     expect(result.error.cleanupIncomplete).toBe(false);

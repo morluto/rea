@@ -31,7 +31,6 @@ import {
 import { DecompileExport, INDEX_CHUNK_CHARACTERS } from "./exportTree.js";
 import { ExportResources } from "./exportResources.js";
 import { selectProcedures, validateDecompileBounds } from "./selection.js";
-import { OwnedFileHandle } from "../../filesystem/OwnedFileHandle.js";
 import { OwnedStagedOutput } from "../../filesystem/OwnedStagedOutput.js";
 import {
   composedLimitationBudget,
@@ -59,6 +58,7 @@ import {
 import type { JsonValue } from "../../domain/jsonValue.js";
 import { err, ok } from "../../domain/result.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
+import { interceptFileCloses } from "../../../tests/support/interceptFileCloses.js";
 
 const readIndex = async (root: string) =>
   decompileDirectoryIndexSchema.parse(
@@ -2484,22 +2484,19 @@ describe("decompile_all resumed file cleanup", () => {
         await writeFile(journal, `${header}\n`);
       }
       const identity = await stat(join(directory(), "functions/0x1000.c"));
-      const close = OwnedFileHandle.prototype.close;
       let failed = false;
-      vi.spyOn(OwnedFileHandle.prototype, "close").mockImplementation(
-        async function (this: OwnedFileHandle) {
-          const observed = await this.handle.stat();
-          if (
-            !failed &&
-            observed.dev === identity.dev &&
-            observed.ino === identity.ino
-          ) {
-            failed = true;
-            throw new Error("verification close denied");
-          }
-          return close.call(this);
-        },
-      );
+      interceptFileCloses(async ({ owner, close }) => {
+        const observed = await owner.handle.stat();
+        if (
+          !failed &&
+          observed.dev === identity.dev &&
+          observed.ino === identity.ino
+        ) {
+          failed = true;
+          throw new Error("verification close denied");
+        }
+        return close();
+      });
       const result = await run(tools, directory(), { resume: true });
       expect(failed).toBe(true);
       expect(result.ok).toBe(false);

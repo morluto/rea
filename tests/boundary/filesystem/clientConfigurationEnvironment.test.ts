@@ -35,7 +35,7 @@ import {
 
 const staleOwnedCommand = ["npx", "-y", "rea-agents@6.6.0", "mcp"] as const;
 
-it.each([
+it.concurrent.for([
   {
     platform: "win32",
     env: {
@@ -68,9 +68,10 @@ it.each([
   },
 ] as const)(
   "writes the deadline derived from $env on $platform",
-  async ({ platform, env, deadline }) => {
+  async ({ platform, env, deadline }, { onTestFinished }) => {
     const root = await createTestTempDirectory(
       "rea-registration-launch-deadline-",
+      onTestFinished,
     );
     const configPath = join(root, "mcp.json");
     const original = JSON.stringify({
@@ -180,10 +181,13 @@ it("preserves owner-parsed registration facts and revalidates later inspections"
   });
 });
 
-it.each(["win32", "linux"] as const)(
+it.concurrent.for(["win32", "linux"] as const)(
   "uses the selected %s identity when inspecting lowercase registration settings",
-  async (platform) => {
-    const home = await createTestTempDirectory("rea-selected-platform-env-");
+  async (platform, { onTestFinished }) => {
+    const home = await createTestTempDirectory(
+      "rea-selected-platform-env-",
+      onTestFinished,
+    );
     const path = join(home, ".cursor/mcp.json");
     await mkdir(join(home, ".cursor"));
     await writeFile(
@@ -212,7 +216,7 @@ it.each(["win32", "linux"] as const)(
   },
 );
 
-it.skipIf(process.platform !== "win32").each([
+it.skipIf(process.platform !== "win32").concurrent.for([
   {
     key: "rea_analysis_provider",
     override: "REA_ANALYSIS_PROVIDER",
@@ -229,8 +233,11 @@ it.skipIf(process.platform !== "win32").each([
   },
 ])(
   "preserves DSH scalar-key identity and comments when replacing $key",
-  async ({ key, override, value, duplicate }) => {
-    const root = await createTestTempDirectory("rea-dsh-alias-comments-");
+  async ({ key, override, value, duplicate }, { onTestFinished }) => {
+    const root = await createTestTempDirectory(
+      "rea-dsh-alias-comments-",
+      onTestFinished,
+    );
     const configPath = join(root, "cordis.patch.yml");
     const source = `- insert:\n    - id: rea-mcp\n      name: "@deepseek-ai/dsh-mcp-client"\n      config:\n        serverName: rea\n        transport: stdio\n        command: old-rea\n        args: [mcp]\n        env:\n          # retain preceding rationale\n          ${key}: "hopper" # retain inline rationale\n${duplicate ? `          ${override}: "ghidra" # retain winning rationale\n` : ""}          CUSTOM: !!js caller.custom\n`;
     await writeFile(configPath, source);
@@ -443,15 +450,18 @@ it.skipIf(process.platform !== "win32")(
   },
 );
 
-it.each([
+it.concurrent.for([
   ["cursor", "json", "mcpServers", "env"],
   ["codex", "toml", "mcp_servers", "env"],
   ["opencode", "opencode", "mcp", "environment"],
   ["hermes", "hermes", "mcp_servers", "env"],
 ] as const)(
   "preserves %s server environment through command and provider updates",
-  async (name, format, serversKey, environmentKey) => {
-    const root = await createTestTempDirectory("rea-setup-environment-");
+  async ([name, format, serversKey, environmentKey], { onTestFinished }) => {
+    const root = await createTestTempDirectory(
+      "rea-setup-environment-",
+      onTestFinished,
+    );
     const configPath = join(root, "config");
     const client = {
       name,
@@ -1024,7 +1034,7 @@ it.each([
   },
 );
 
-it.each([
+it.concurrent.for([
   ["non-string own key", { ["__proto__"]: 123 }, "env.__proto__"],
   [
     "environment name containing an equals delimiter",
@@ -1051,8 +1061,11 @@ it.each([
   ],
 ] as const)(
   "refuses %s before changing the configuration",
-  async (_name, env, setting) => {
-    const home = await createTestTempDirectory("rea-invalid-environment-");
+  async ([, env, setting], { onTestFinished }) => {
+    const home = await createTestTempDirectory(
+      "rea-invalid-environment-",
+      onTestFinished,
+    );
     const directory = join(home, ".cursor");
     const configPath = join(directory, "mcp.json");
     await mkdir(directory);

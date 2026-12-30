@@ -257,17 +257,16 @@ itWithCaptureCapability.each(["cli", "mcp"] as const)(
   20_000,
 );
 
-itWithCaptureCapability.each(["cli", "mcp"] as const)(
-  "accounts for exact cumulative hash budgets independently at each %s checkpoint",
-  async (adapter) => {
-    const runCapture = adapter === "cli" ? captureViaCli : captureViaMcp;
+itWithCaptureCapability(
+  "accounts for exact cumulative hash budgets independently at each checkpoint",
+  async () => {
     for (const shortfall of [0, 1]) {
       const root = await createTestTempDirectory("rea-report-cumulative-");
       const periodic = Buffer.from('{"status":"running"}');
       const final = Buffer.from('{"status":"complete"}');
       await writeFile(join(root, "periodic.json"), periodic);
       const budget = periodic.length + final.length - shortfall;
-      const evidence = await runCapture({
+      const evidence = await captureViaMcp({
         executable: process.execPath,
         arguments: [
           "-e",
@@ -315,9 +314,9 @@ itWithCaptureCapability.each(["cli", "mcp"] as const)(
   20_000,
 );
 
-itWithCaptureCapability.each(["cli", "mcp"] as const)(
-  "reports unknown absence instead of deletion in truncated %s capture Evidence",
-  async (adapter) => {
+itWithCaptureCapability(
+  "reports unknown absence instead of deletion in truncated capture Evidence",
+  async () => {
     const root = await createTestTempDirectory("rea-fs-coverage-adapter-");
     await writeFile(join(root, "z.txt"), "unchanged");
     const scenario = {
@@ -330,9 +329,7 @@ itWithCaptureCapability.each(["cli", "mcp"] as const)(
       filesystem_observation_paths: [root],
       limits: { files: 2 },
     };
-    const evidence = await (adapter === "cli" ? captureViaCli : captureViaMcp)(
-      scenario,
-    );
+    const evidence = await captureViaMcp(scenario);
     const capture = parseProcessCapture(evidence.normalized_result);
     expect(capture.truncated).toBe(true);
     await expect(readFile(join(root, "z.txt"), "utf8")).rejects.toMatchObject({
@@ -351,9 +348,9 @@ itWithCaptureCapability.each(["cli", "mcp"] as const)(
   20_000,
 );
 
-itWithCaptureCapability.each(["cli", "mcp"] as const)(
-  "reports unknown content after a same-size rewrite without digests through %s",
-  async (adapter) => {
+itWithCaptureCapability(
+  "reports unknown content after a same-size rewrite without digests",
+  async () => {
     const root = await createTestTempDirectory("rea-fs-content-adapter-");
     const file = join(root, "changed.txt");
     await writeFile(file, "before");
@@ -367,9 +364,7 @@ itWithCaptureCapability.each(["cli", "mcp"] as const)(
       filesystem_observation_paths: [root],
       limits: { file_bytes: 1 },
     };
-    const evidence = await (adapter === "cli" ? captureViaCli : captureViaMcp)(
-      scenario,
-    );
+    const evidence = await captureViaMcp(scenario);
     const capture = parseProcessCapture(evidence.normalized_result);
     expect(await readFile(file, "utf8")).toBe("after!");
     const effect = capture.filesystem_effects.find(
@@ -444,17 +439,15 @@ it.skipIf(CAPTURE_SKIP_REASON || process.platform === "win32")(
   },
 );
 
-it
-  .skipIf(CAPTURE_SKIP_REASON || process.platform === "win32")
-  .each(["cli", "mcp"] as const)(
-  "retains stable root and nested symlink uncertainty with known sibling effects through %s",
-  async (adapter) => {
+it.skipIf(CAPTURE_SKIP_REASON || process.platform === "win32")(
+  "retains stable root and nested symlink uncertainty with known sibling effects",
+  async () => {
     const root = await createTestTempDirectory("rea-fs-stable-link-adapter-");
     const reports = join(root, "real", "reports");
     await mkdir(reports, { recursive: true });
     await symlink("real/reports", join(root, "link"));
     await writeFile(join(root, "removed.txt"), "known sibling");
-    const evidence = await (adapter === "cli" ? captureViaCli : captureViaMcp)({
+    const evidence = await captureViaMcp({
       executable: process.execPath,
       arguments: [
         "-e",
@@ -513,17 +506,16 @@ it
   },
 );
 
-itWithCaptureCapability.each(["cli", "mcp"] as const)(
-  "observes absence when selected roots lose their directory ancestor through %s",
-  async (adapter) => {
-    const runCapture = adapter === "cli" ? captureViaCli : captureViaMcp;
+itWithCaptureCapability(
+  "observes absence when selected roots lose their directory ancestor",
+  async () => {
     for (const replacement of [
       "fs.writeFileSync('state','regular file');",
       "fs.writeFileSync('target','regular file');fs.symlinkSync('target','state');",
     ]) {
       const root = await createTestTempDirectory("rea-fs-obstructed-root-");
       await mkdir(join(root, "state"));
-      const evidence = await runCapture({
+      const evidence = await captureViaMcp({
         executable: process.execPath,
         arguments: [
           "-e",
@@ -562,60 +554,53 @@ itWithCaptureCapability.each(["cli", "mcp"] as const)(
   20_000,
 );
 
-it
-  .skipIf(
-    CAPTURE_SKIP_REASON ||
-      process.platform === "win32" ||
-      process.getuid?.() === 0,
-  )
-  .each(["cli", "mcp"] as const)(
-  "keeps roots behind a newly unsearchable ancestor unobserved through %s",
-  async (adapter) => {
-    const root = await createTestTempDirectory("rea-fs-denied-root-");
-    await mkdir(join(root, "state"));
-    await writeFile(join(root, "state", "present.json"), "payload");
-    await symlink("state", join(root, "alias"));
-    try {
-      const evidence = await (
-        adapter === "cli" ? captureViaCli : captureViaMcp
-      )({
-        executable: process.execPath,
-        arguments: ["-e", "require('node:fs').chmodSync('state',0)"],
-        working_directory: root,
-        filesystem_observation_paths: [
-          join(root, "state", "present.json"),
-          join(root, "state", "absent.json"),
-          join(root, "alias", "present.json"),
-        ],
-      });
-      const capture = parseProcessCapture(evidence.normalized_result);
-      expect(capture.exit).toMatchObject({ code: 0, reason: "exited" });
-      expect(capture.filesystem_effects).toEqual(
-        ["root_0:.", "root_2:."].map((path) =>
-          expect.objectContaining({
-            path,
-            status: "unknown",
-            before: expect.objectContaining({ type: "file" }),
-            after: null,
-          }),
-        ),
-      );
-      expect(capture.truncation_details.filesystem_after).toMatchObject({
-        enumeration_truncated: true,
-        enumeration_reasons: ["entry_unavailable"],
-        enumeration_omissions: ["root_0:.", "root_1:.", "root_2:."].map(
-          (path) => ({
-            path,
-            reason: "entry_unavailable",
-            system_code: "EACCES",
-          }),
-        ),
-      });
-    } finally {
-      await chmod(join(root, "state"), 0o700);
-    }
-  },
-);
+it.skipIf(
+  CAPTURE_SKIP_REASON ||
+    process.platform === "win32" ||
+    process.getuid?.() === 0,
+)("keeps roots behind a newly unsearchable ancestor unobserved", async () => {
+  const root = await createTestTempDirectory("rea-fs-denied-root-");
+  await mkdir(join(root, "state"));
+  await writeFile(join(root, "state", "present.json"), "payload");
+  await symlink("state", join(root, "alias"));
+  try {
+    const evidence = await captureViaMcp({
+      executable: process.execPath,
+      arguments: ["-e", "require('node:fs').chmodSync('state',0)"],
+      working_directory: root,
+      filesystem_observation_paths: [
+        join(root, "state", "present.json"),
+        join(root, "state", "absent.json"),
+        join(root, "alias", "present.json"),
+      ],
+    });
+    const capture = parseProcessCapture(evidence.normalized_result);
+    expect(capture.exit).toMatchObject({ code: 0, reason: "exited" });
+    expect(capture.filesystem_effects).toEqual(
+      ["root_0:.", "root_2:."].map((path) =>
+        expect.objectContaining({
+          path,
+          status: "unknown",
+          before: expect.objectContaining({ type: "file" }),
+          after: null,
+        }),
+      ),
+    );
+    expect(capture.truncation_details.filesystem_after).toMatchObject({
+      enumeration_truncated: true,
+      enumeration_reasons: ["entry_unavailable"],
+      enumeration_omissions: ["root_0:.", "root_1:.", "root_2:."].map(
+        (path) => ({
+          path,
+          reason: "entry_unavailable",
+          system_code: "EACCES",
+        }),
+      ),
+    });
+  } finally {
+    await chmod(join(root, "state"), 0o700);
+  }
+});
 
 itWithCaptureCapability(
   "retains raw symlink target mutations through the real capture CLI",

@@ -15,12 +15,10 @@ const SEED_KINDS = [
 ];
 
 const advertisedSeed = async (
-  profile: "compact",
   parentEnvironment: NodeJS.ProcessEnv = process.env,
 ) => {
   const environment: NodeJS.ProcessEnv = {
     ...parentEnvironment,
-    REA_MCP_INPUT_SCHEMA_PROFILE: profile,
     REA_MCP_TOOL_CATALOG_PROFILE: "full",
   };
   delete environment.REA_MCP_TOOL_FAMILIES;
@@ -43,12 +41,9 @@ const advertisedSeed = async (
   return properties?.seed;
 };
 
-it.each([
-  ["compact", false],
-  ["compact", true],
-] as const)(
-  "names every trace seed kind (%s schema, restricted parent: %s)",
-  async (profile, restricted) => {
+it.each([false, true])(
+  "names every trace seed kind (restricted parent: %s)",
+  async (restricted) => {
     const parent = restricted
       ? {
           ...process.env,
@@ -56,7 +51,7 @@ it.each([
           REA_MCP_TOOL_CATALOG_PROFILE: "hot-cold",
         }
       : process.env;
-    const seed = await advertisedSeed(profile, parent);
+    const seed = await advertisedSeed(parent);
     expect(seed).toBeDefined();
     for (const kind of SEED_KINDS) expect(seed?.description).toContain(kind);
   },

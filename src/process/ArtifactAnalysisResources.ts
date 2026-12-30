@@ -16,7 +16,6 @@ import {
 import {
   AnalysisArtifactChangedError,
   AnalysisResourceConstraintError,
-  AnalysisOutputError,
   cancelledBy,
   carriedReason,
 } from "../domain/analysisErrorCore.js";
@@ -124,15 +123,10 @@ export class ArtifactAnalysisResources {
     signal?: AbortSignal,
     operation = this.operation,
   ): Promise<Result<T, AnalysisError>> {
-    if (this.#closed || signal?.aborted)
-      return Promise.resolve(
-        err(
-          cancelledBy(
-            operation,
-            carriedReason(signal?.aborted ? signal.reason : undefined),
-          ),
-        ),
-      );
+    if (this.#closed || signal?.aborted) {
+      const reason = carriedReason(signal?.aborted ? signal.reason : undefined);
+      return Promise.resolve(err(cancelledBy(operation, reason)));
+    }
     if (this.#busy)
       return Promise.resolve(
         err(
@@ -153,13 +147,17 @@ export class ArtifactAnalysisResources {
           if (signal?.aborted)
             return Promise.resolve(err(cancelledBy(operation, signal)));
           return work();
-        }),
+        }, signal),
       )
       .catch((cause: unknown) =>
         err(
           this.classify(cause, {
             kind: "resources",
-            operation: this.#artifacts.operation,
+            operation:
+              cause instanceof ArtifactReaderFailure &&
+              cause.reason === "cancelled"
+                ? operation
+                : this.#artifacts.operation,
           }),
         ),
       )

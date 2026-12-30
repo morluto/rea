@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+
+import { refusedAt } from "../../../tests/support/issueFacts.js";
 import {
   dwarfLanguageName,
   dwarfUnitsSchema,
@@ -57,18 +59,13 @@ describe("DWARF compile-unit schema", () => {
       limit: 32,
       max_file_bytes: 67_108_864,
     });
-    expect(
-      inspectDwarfUnitsInputSchema.safeParse({
-        path: "/artifacts/program",
-        limit: 0,
-      }).success,
-    ).toBe(false);
-    expect(
-      inspectDwarfUnitsInputSchema.safeParse({
-        path: "/artifacts/program",
-        limit: 257,
-      }).success,
-    ).toBe(false);
+    for (const limit of [0, 257])
+      expect(
+        refusedAt(inspectDwarfUnitsInputSchema, {
+          path: "/artifacts/program",
+          limit,
+        }),
+      ).toEqual(["limit"]);
   });
 
   it("lets absent debug info leave coverage partial but holds no units", () => {
@@ -76,7 +73,7 @@ describe("DWARF compile-unit schema", () => {
       ...report,
       coverage: { status: "partial", reason: "Type units were not read." },
     };
-    expect(dwarfUnitsSchema.safeParse(unread).success).toBe(true);
+    expect(refusedAt(dwarfUnitsSchema, unread)).toEqual([]);
     expect(
       dwarfUnitsSchema.safeParse({
         ...unread,
@@ -94,87 +91,71 @@ describe("DWARF compile-unit schema", () => {
       }),
     ).toMatchObject({ offset: 250_000 });
     expect(
-      dwarfUnitsSchema.safeParse({
+      refusedAt(dwarfUnitsSchema, {
         ...report,
         page: { offset: 0, limit: 32, next_offset: 0 },
-      }).success,
-    ).toBe(false);
+      }),
+    ).toEqual(["page.next_offset"]);
   });
 
-  it("rejects a debug section, a short page, and a file offset on compressed info", () => {
+  const info = {
+    name: ".debug_info",
+    role: ".debug_info",
+    offset: 16,
+    size: 20,
+    compression: "zlib",
+    uncompressed_size: 40,
+  };
+  const unit = {
+    offset: 0,
+    file_offset: null,
+    length: 8,
+    version: 4,
+    unit_type: null,
+    address_size: 8,
+    offset_size: 4,
+    abbrev_offset: 0,
+    tag: 0x11,
+    die_complete: true,
+    name: absent,
+    comp_dir: absent,
+    producer: absent,
+    dwo_name: absent,
+    language: absent,
+    language_name: null,
+    stmt_list: absent,
+    low_pc_present: false,
+    issues: [],
+  };
+
+  it.each<[string, object, string[]]>([
+    ["one unit in compressed info", {}, []],
+    [
+      "a debug section it calls absent",
+      { debug_info: "absent", units: [], total_units: 0 },
+      ["debug_info"],
+    ],
+    [
+      "a file offset in compressed info",
+      { units: [{ ...unit, file_offset: 16 }] },
+      ["units"],
+    ],
+    [
+      "a page shorter than its units",
+      { total_units: 2, page: { offset: 0, limit: 32, next_offset: 1 } },
+      ["units"],
+    ],
+  ])("reads a report with %s", (_name, change, refused) => {
     expect(
-      dwarfUnitsSchema.safeParse({
-        ...report,
-        sections: [
-          {
-            name: ".debug_info",
-            role: ".debug_info",
-            offset: 0,
-            size: 4,
-            compression: "none",
-            uncompressed_size: 4,
-          },
-        ],
-      }).success,
-    ).toBe(false);
-    expect(
-      dwarfUnitsSchema.safeParse({
-        ...report,
-        coverage: { status: "complete", reason: null },
-        total_units: 2,
-        units: [],
-      }).success,
-    ).toBe(false);
-    const info = {
-      name: ".debug_info",
-      role: ".debug_info" as const,
-      offset: 16,
-      size: 20,
-      compression: "zlib" as const,
-      uncompressed_size: 40,
-    };
-    const unit = {
-      offset: 0,
-      file_offset: 16,
-      length: 8,
-      version: 4,
-      unit_type: null,
-      address_size: 8,
-      offset_size: 4 as const,
-      abbrev_offset: 0,
-      tag: 0x11,
-      die_complete: true,
-      name: absent,
-      comp_dir: absent,
-      producer: absent,
-      dwo_name: absent,
-      language: absent,
-      language_name: null,
-      stmt_list: absent,
-      low_pc_present: false,
-      issues: [],
-    };
-    expect(
-      dwarfUnitsSchema.safeParse({
+      refusedAt(dwarfUnitsSchema, {
         ...report,
         sections: [info],
         debug_info: "present",
         omissions: [],
         units: [unit],
         total_units: 1,
-        coverage: { status: "complete", reason: null },
-      }).success,
-    ).toBe(false);
-    expect(
-      dwarfUnitsSchema.safeParse({
-        ...report,
-        sections: [info],
-        debug_info: "present",
-        omissions: [],
-        units: [{ ...unit, file_offset: null }],
-        total_units: 1,
-        coverage: { status: "complete", reason: null },
-      }).success,
-    ).toBe(true);
+        ...change,
+      }),
+    ).toEqual(refused);
   });
 });

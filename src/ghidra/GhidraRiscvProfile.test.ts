@@ -874,45 +874,54 @@ describe("RISC-V calling-convention handshake", () => {
       value: ilp32(),
       reported: undefined,
       operation: "list_procedures",
+      names: ["ilp32-prototype-v1"],
     },
     {
       reason: "a report from a double-float session",
       value: target(),
       reported: report,
       operation: "list_procedures",
+      names: [],
     },
     {
       reason: "an ilp32f refusal before any analysis call",
       value: ilp32f(),
       reported: refusal,
       operation: "list_procedures",
+      names: [refusal.refused],
     },
     {
       reason: "an ilp32 refusal of another source language",
       value: ilp32(),
       reported: languageRefusal,
       operation: "list_procedures",
+      names: [languageRefusal.refused],
     },
-  ] as const)("rejects $reason", async ({ value, reported, operation }) => {
-    const { counts, client } = await session(value, reported);
-    const failed = await client.execute(operation, {});
-    expect(failed).toMatchObject({
-      ok: false,
-      error: {
-        _tag: "ProviderAdapterError",
-        operation,
-        diagnostics: { reason: expect.any(String) },
-      },
-    });
-    if (!failed.ok)
+  ] as const)(
+    "rejects $reason",
+    async ({ value, reported, operation, names }) => {
+      const { counts, client } = await session(value, reported);
+      const failed = await client.execute(operation, {});
+      expect(failed).toMatchObject({
+        ok: false,
+        error: {
+          _tag: "ProviderAdapterError",
+          operation,
+          diagnostics: { reason: expect.any(String) },
+        },
+      });
+      if (failed.ok) throw new Error("expected the session to be refused");
       expect(failed.error.userMessage).toBe(
         ghidraRiscvCallingConventionFailure(
           ghidraRiscvCallingConvention(value),
           reported,
         ),
       );
-    expect(counts).toEqual({ starts: 1, calls: 0, closes: 1 });
-  });
+      for (const name of names)
+        expect(failed.error.userMessage).toContain(name);
+      expect(counts).toEqual({ starts: 1, calls: 0, closes: 1 });
+    },
+  );
 
   it("refuses a profile whose policy disagrees with the target", async () => {
     for (const [value, profileFor] of [

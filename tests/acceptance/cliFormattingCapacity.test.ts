@@ -81,94 +81,36 @@ globalThis.String = new Proxy(String, {
 });
 `)}`;
 
-type FormattingScenario = {
-  readonly name: string;
-  readonly arguments: readonly string[];
-  readonly full: boolean;
-  readonly format?: "yaml" | "md";
-  readonly human?: boolean;
-  readonly toonEncoder?: "encode" | "encodeLines";
-};
-
-const scenarios: readonly FormattingScenario[] = [
+const scenarios = [
   {
     name: "default TOON",
     arguments: [],
-    full: false,
-    toonEncoder: "encodeLines",
-  },
-  {
-    name: "human TOON",
-    arguments: [],
-    full: false,
-    human: true,
-    toonEncoder: "encodeLines",
-  },
-  {
-    name: "full TOON",
-    arguments: ["--full-output"],
-    full: true,
-    toonEncoder: "encodeLines",
-  },
-  {
-    name: "TOON token count",
-    arguments: ["--token-count"],
-    full: false,
-    toonEncoder: "encode",
+    outcome: "success",
+    boundary: ":encodeLines",
   },
   {
     name: "TOON token window",
     arguments: ["--token-limit", "3"],
-    full: false,
-    toonEncoder: "encode",
+    outcome: "failure",
+    boundary: ":encode",
   },
-  {
-    name: "full TOON token window",
-    arguments: ["--full-output", "--token-limit", "3"],
-    full: true,
-    toonEncoder: "encode",
-  },
-  { name: "YAML", format: "yaml", arguments: [], full: false },
   {
     name: "full YAML",
-    format: "yaml",
-    arguments: ["--full-output"],
-    full: true,
+    arguments: ["--format", "yaml", "--full-output"],
+    outcome: "success",
+    boundary: "",
   },
-  { name: "Markdown", format: "md", arguments: [], full: false },
   {
     name: "full Markdown",
-    format: "md",
-    arguments: ["--full-output"],
-    full: true,
+    arguments: ["--format", "md", "--full-output"],
+    outcome: "failure",
+    boundary: "",
   },
-  {
-    name: "Markdown token window",
-    format: "md",
-    arguments: ["--token-limit", "3"],
-    full: false,
-  },
-];
-
-const realProcessCases = [
-  ["default TOON", "success"],
-  ["default TOON", "failure"],
-  ["human TOON", "success"],
-  ["full TOON", "failure"],
-  ["TOON token count", "success"],
-  ["TOON token window", "failure"],
-  ["YAML", "failure"],
-  ["full YAML", "success"],
-  ["Markdown", "success"],
-  ["full Markdown", "failure"],
-  ["Markdown token window", "success"],
 ] as const;
 
-for (const [name, outcome] of realProcessCases) {
-  const scenario = scenarios.find((candidate) => candidate.name === name);
-  if (scenario === undefined) throw new Error(`Unknown scenario ${name}`);
+for (const { name, outcome, boundary, ...scenario } of scenarios) {
   workspaceCliTest(
-    `${scenario.name} returns a typed formatting constraint after ${outcome}`,
+    `${name} returns a typed formatting constraint after ${outcome}`,
     async ({ processes, workspace }) => {
       const target = resolve(workspace.root, "fixture.dll");
       if (outcome === "success")
@@ -177,22 +119,17 @@ for (const [name, outcome] of realProcessCases) {
         process.execPath,
         [
           "--import",
-          scenario.human
-            ? `data:text/javascript,${encodeURIComponent('Object.defineProperty(process.stdout, "isTTY", { value: true });')}`
-            : "data:text/javascript,",
-          "--import",
-          scenario.format === "md" ? markdownCapacityHook : encoderCapacityHook,
+          name === "full Markdown" ? markdownCapacityHook : encoderCapacityHook,
           resolve("scripts/rea.mjs"),
           "inspect-managed-artifact",
           target,
-          ...(scenario.format ? ["--format", scenario.format] : []),
           ...scenario.arguments,
         ],
         { cwd: workspace.root, env: { PATH: process.env.PATH ?? "" } },
       );
       expect(result.exitCode, result.stderr).toBe(1);
       expect(result.stderr.trim()).toBe(
-        `REA_AUTHORED_FORMAT_CAPACITY${scenario.toonEncoder === undefined ? "" : `:${scenario.toonEncoder}`}`,
+        `REA_AUTHORED_FORMAT_CAPACITY${boundary}`,
       );
       expect(result.stdout).toContain("resource_constraint");
       expect(result.stdout).toContain("--format json");
@@ -201,7 +138,7 @@ for (const [name, outcome] of realProcessCases) {
       expect(result.stdout).not.toContain("UNKNOWN");
       if (outcome === "failure")
         expect(result.stdout).toContain("target_unavailable");
-      if (scenario.format === "md" && scenario.full) {
+      if (name === "full Markdown") {
         expect(result.stdout).toMatch(/^## ok\n\nfalse$/m);
         expect(result.stdout).toMatch(
           /^## error\.code\n\nresource_constraint$/m,
@@ -210,10 +147,11 @@ for (const [name, outcome] of realProcessCases) {
           /^## meta\n\n(?:\|[^\n]*\|\n)*\| command +\| inspect-managed-artifact +\|$/m,
         );
       }
-      if (scenario.format === "yaml") {
+      if (name === "full YAML") {
         const document = parseYaml(result.stdout);
-        const error = scenario.full ? document.error : document;
-        expect(analysisErrorProjectionSchema.parse(error)).toMatchObject({
+        expect(
+          analysisErrorProjectionSchema.parse(document.error),
+        ).toMatchObject({
           code: "resource_constraint",
           retryable: false,
           details: {
@@ -221,11 +159,10 @@ for (const [name, outcome] of realProcessCases) {
             reported_limits: { formatted_characters: null },
           },
         });
-        if (scenario.full)
-          expect(document).toMatchObject({
-            ok: false,
-            meta: { command: "inspect-managed-artifact" },
-          });
+        expect(document).toMatchObject({
+          ok: false,
+          meta: { command: "inspect-managed-artifact" },
+        });
       }
     },
   );

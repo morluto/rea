@@ -1,4 +1,6 @@
-import { findBinding } from "../bindings.mjs";
+import { findBinding, mayImport } from "../bindings.mjs";
+
+const fromBabel = (node) => node?.source?.value === "@babel/types";
 
 const nameOf = (node) =>
   node.type === "Identifier"
@@ -21,6 +23,18 @@ export default {
   },
   create(context) {
     const source = context.sourceCode;
+    const reExports = {
+      ExportNamedDeclaration(node) {
+        if (!fromBabel(node)) return;
+        for (const specifier of node.specifiers)
+          if (
+            specifier.type === "ExportSpecifier" &&
+            nameOf(specifier.local) === "VISITOR_KEYS"
+          )
+            context.report({ node: specifier, messageId: "owner" });
+      },
+    };
+    if (!mayImport(source, fromBabel)) return reExports;
     const isBabelNamespace = (node) => {
       if (node?.type !== "Identifier") return false;
       const definition = findBinding(source, node)?.defs[0];
@@ -30,24 +44,16 @@ export default {
       )
         return false;
       const declaration = definition.parent ?? definition.node.parent;
-      return declaration?.source?.value === "@babel/types";
+      return fromBabel(declaration);
     };
     return {
+      ...reExports,
       ImportSpecifier(node) {
         if (
-          node.parent.source.value === "@babel/types" &&
+          fromBabel(node.parent) &&
           (node.imported.name ?? node.imported.value) === "VISITOR_KEYS"
         )
           context.report({ node, messageId: "owner" });
-      },
-      ExportNamedDeclaration(node) {
-        if (node.source?.value !== "@babel/types") return;
-        for (const specifier of node.specifiers)
-          if (
-            specifier.type === "ExportSpecifier" &&
-            nameOf(specifier.local) === "VISITOR_KEYS"
-          )
-            context.report({ node: specifier, messageId: "owner" });
       },
       MemberExpression(node) {
         if (

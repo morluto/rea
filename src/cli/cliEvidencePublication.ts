@@ -8,6 +8,7 @@ export interface PublishedEvidenceReceipt {
 }
 
 interface PublicationContext {
+  settled?: true;
   receipt?: PublishedEvidenceReceipt;
   readonly invocation?: CliPublicationInvocation;
 }
@@ -27,6 +28,14 @@ export const withCliEvidencePublication = <Value>(
 
 export const cliPublicationInvocation = (): CliPublicationInvocation =>
   publication.getStore()?.invocation ?? {};
+
+export const settleCliEvidenceDelivery = (): void => {
+  const context = publication.getStore();
+  if (context !== undefined) context.settled = true;
+};
+
+export const cliEvidenceDeliverySettled = (): boolean =>
+  publication.getStore()?.settled === true;
 
 export const recordCliEvidencePublication = (
   receipt: PublishedEvidenceReceipt,
