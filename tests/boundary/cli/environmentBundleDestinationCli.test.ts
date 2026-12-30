@@ -27,6 +27,7 @@ cliTest.for(["environment-export", "environment-build"] as const)(
           : [command, files.capturePath];
       const result = await cli.run({
         arguments: [...arguments_, directory, "--json"],
+        environment: { REA_LOG_LEVEL: "silent" },
       });
       expect(result.exitCode, result.stderr).toBe(1);
       expect(result.json).toMatchObject({
@@ -86,6 +87,7 @@ cliTest.for(["environment-export", "environment-build"] as const)(
           : [command, files.capturePath];
       const result = await cli.run({
         arguments: [...arguments_, directory, "--json"],
+        environment: { REA_LOG_LEVEL: "silent" },
       });
       expect(result.exitCode, result.stderr).toBe(0);
       expect(result.json).toMatchObject({

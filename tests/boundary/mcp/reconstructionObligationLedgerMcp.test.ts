@@ -1,5 +1,5 @@
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
-import { reconstructionProofApplicabilityCases } from "../../fixtures/reconstructionProofApplicability.js";
+import { publicReconstructionProofCases } from "../../fixtures/reconstructionProofApplicability.js";
 import { reconstructionObligationLedgerSchema } from "../../../src/domain/reconstructionObligationLedgerSchemas.js";
 import type { ReconstructionObligationManifest } from "../../../src/domain/reconstructionObligationLedgerSchemas.js";
 import { ok as resultOk } from "../../../src/domain/result.js";
@@ -395,7 +395,7 @@ describe("reconstruction proof applicability through MCP", () => {
     status,
     reason,
     codes,
-  } of reconstructionProofApplicabilityCases())
+  } of publicReconstructionProofCases())
     it(name, async () => {
       await withLedgerClient(async (request) => {
         const response = await request(

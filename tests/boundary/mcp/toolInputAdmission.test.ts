@@ -131,6 +131,25 @@ mcpTest(
           arguments: { [given]: "entry" },
         });
         const { error } = parseMcpToolError(result);
+        const symbolFilter = fields.symbol;
+        if (
+          given === "procedure" &&
+          isRecord(symbolFilter) &&
+          symbolFilter.type === "string"
+        ) {
+          expect(error.details).toMatchObject({
+            issues: expect.arrayContaining([
+              { path: [given], reason: "unknown_argument" },
+            ]),
+          });
+          expect(error.details, name).not.toMatchObject({
+            issues: expect.arrayContaining([
+              expect.objectContaining({ path: [given], expected }),
+            ]),
+          });
+          expect(error.remediation.action, name).not.toContain("Use 'address'");
+          continue;
+        }
         expect(error.details, name).toMatchObject({
           issues: expect.arrayContaining([
             expect.objectContaining({

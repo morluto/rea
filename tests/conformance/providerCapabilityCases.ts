@@ -16,7 +16,7 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
     cases: ["tests/boundary/mcp/mobileApplicationGraphMcp.test.ts"],
   },
   apkSignature: {
-    cases: ["tests/acceptance/apkSignatureLimitsCliMcp.test.ts"],
+    cases: ["tests/acceptance/apkSignatureV1Cli.test.ts"],
   },
   apktool: { cases: ["tests/boundary/cli/apktoolCli.test.ts"] },
   appleApplicationGraph: {
@@ -85,6 +85,7 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
   solidityMetadata: {
     cases: ["tests/boundary/mcp/solidityMetadataMcpCli.test.ts"],
   },
+  fileBytes: { cases: ["tests/boundary/mcp/fileBytesMcp.test.ts"] },
   fileStrings: { cases: ["tests/boundary/mcp/fileStringsMcp.test.ts"] },
   firmwareAnalysis: { cases: ["tests/boundary/mcp/firmwareMcp.test.ts"] },
   firmwareArchitectureCandidates: {
@@ -172,7 +173,7 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
   peCertificates: { cases: ["tests/acceptance/peCertificatesCli.test.ts"] },
   peImports: { cases: ["tests/acceptance/peImportsCli.test.ts"] },
   peLoadConfig: { cases: ["tests/acceptance/peLoadConfigCli.test.ts"] },
-  mfcClasses: { cases: ["tests/acceptance/mfcClassesCli.test.ts"] },
+  cppClasses: { cases: ["tests/acceptance/cppClassesCli.test.ts"] },
   peUnwindRanges: { cases: ["tests/acceptance/peUnwindRangesCli.test.ts"] },
   machoFunctionStarts: {
     cases: ["tests/acceptance/machoFunctionStartsCli.test.ts"],

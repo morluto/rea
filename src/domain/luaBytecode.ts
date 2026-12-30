@@ -275,31 +275,35 @@ class ChunkCursor {
   }
 }
 
-interface HeaderFacts {
-  readonly metadata: Omit<
-    LuaBytecodeMetadata,
-    | "main_upvalues"
-    | "prototype_count"
-    | "max_depth"
-    | "source"
-    | "trailing_bytes"
-    | "luajit"
-  > & { readonly version: LuaVersion };
-  readonly sizeT: number;
-}
+type HeaderFacts = Omit<
+  LuaBytecodeMetadata,
+  | "main_upvalues"
+  | "prototype_count"
+  | "max_depth"
+  | "source"
+  | "trailing_bytes"
+  | "luajit"
+> & { readonly version: LuaVersion };
 
 const dataCheck = (cursor: ChunkCursor): boolean => {
   const found = cursor.bytesOf(LUAC_DATA.length, "LUAC_DATA");
   return LUAC_DATA.every((byte, index) => found[index] === byte);
 };
 
+type SizeField = keyof LuaBytecodeSizes | "integral_numbers";
+
 const assertDeclaredSizes = (
   version: LuaVersion,
   sizes: LuaBytecodeSizes,
   integralNumbers: boolean | null,
-  offsets: ReadonlyMap<string, number>,
+  offsets: ReadonlyMap<SizeField, number>,
 ): void => {
-  const at = (field: string) => offsets.get(field) ?? 0;
+  const at = (field: SizeField): number => {
+    const offset = offsets.get(field);
+    if (offset === undefined)
+      throw new Error(`Missing Lua ${version} header offset for ${field}`);
+    return offset;
+  };
   if (sizes.int !== null && sizes.int !== 4)
     throw unsupportedInput(
       LUA_BYTECODE_FORMAT,
@@ -322,10 +326,16 @@ const assertDeclaredSizes = (
       `Lua ${version} chunk declares sizeof(lua_Number) ${String(sizes.number)}; only 8-byte numbers are decoded`,
       { offset: at("number"), field: "sizes.number", undecodedContent: true },
     );
-  if (sizes.integer !== null && sizes.integer !== 8)
+  if (
+    sizes.integer !== null &&
+    sizes.integer !== 8 &&
+    !(version === "5.1" && sizes.integer === 4)
+  )
     throw unsupportedInput(
       LUA_BYTECODE_FORMAT,
-      `Lua ${version} chunk declares sizeof(lua_Integer) ${String(sizes.integer)}; only 8-byte integers are decoded`,
+      version === "5.1"
+        ? `Lua 5.1 integer marker ${String(sizes.integer)} is unsupported. Separate integer constants require a width of 4 or 8 bytes.`
+        : `Lua ${version} chunk declares sizeof(lua_Integer) ${String(sizes.integer)}; only 8-byte integers are decoded`,
       {
         offset: at("integer"),
         field: "sizes.integer",
@@ -419,7 +429,7 @@ const parseHeader = (bytes: Uint8Array): HeaderFacts => {
   const cursor = new ChunkCursor(bytes, declared !== 0);
   cursor.at = early ? 7 : 6;
 
-  const sizeOffsets = new Map<string, number>();
+  const sizeOffsets = new Map<SizeField, number>();
   const readSize = (field: keyof LuaBytecodeSizes): number => {
     sizeOffsets.set(field, cursor.at);
     return cursor.byte(`sizes.${field}`);
@@ -443,8 +453,26 @@ const parseHeader = (bytes: Uint8Array): HeaderFacts => {
     sizes.size_t = readSize("size_t");
     sizes.instruction = readSize("instruction");
     sizes.number = readSize("number");
-    sizeOffsets.set("integral_numbers", cursor.at);
-    integralNumbers = cursor.byte("integral_numbers") !== 0;
+    const markerOffset = cursor.at;
+    const marker = cursor.byte("integral_numbers");
+    if (version === "5.1" && marker > 1) {
+      sizeOffsets.set("integer", markerOffset);
+      sizes.integer = marker;
+      integralNumbers = false;
+    } else {
+      if (marker > 1)
+        throw unsupportedInput(
+          LUA_BYTECODE_FORMAT,
+          `Lua ${version} chunk declares an unsupported lua_Number flag ${String(marker)}`,
+          {
+            offset: markerOffset,
+            field: "integral_numbers",
+            undecodedContent: true,
+          },
+        );
+      sizeOffsets.set("integral_numbers", markerOffset);
+      integralNumbers = marker === 1;
+    }
     if (version === "5.2") checks = { ...checks, data: dataCheck(cursor) };
   } else {
     checks = { ...checks, data: dataCheck(cursor) };
@@ -479,10 +507,7 @@ const parseHeader = (bytes: Uint8Array): HeaderFacts => {
     };
   }
   const headerBytes = cursor.at;
-  const resolved = new ChunkCursor(bytes, little);
-  resolved.at = headerBytes;
 
-  const sizeT = sizes.size_t ?? 8;
   if (checks.data === false)
     throw malformedInput(
       LUA_BYTECODE_FORMAT,
@@ -491,25 +516,22 @@ const parseHeader = (bytes: Uint8Array): HeaderFacts => {
     );
 
   return {
-    metadata: {
-      kind: "lua-bytecode",
-      version,
-      version_byte: versionByte,
-      format_byte: formatByte,
-      endianness: little ? "little" : "big",
-      header_bytes: headerBytes,
-      sizes,
-      checks,
-      integral_numbers: integralNumbers,
-    },
-    sizeT,
+    kind: "lua-bytecode",
+    version,
+    version_byte: versionByte,
+    format_byte: formatByte,
+    endianness: little ? "little" : "big",
+    header_bytes: headerBytes,
+    sizes,
+    checks,
+    integral_numbers: integralNumbers,
   };
 };
 
 interface ParseContext {
   readonly cursor: ChunkCursor;
   readonly version: LuaVersion;
-  readonly sizeT: number;
+  readonly sizes: LuaBytecodeSizes;
   readonly regions: (LuaBytecodeRegion | undefined)[];
   readonly pathBudget: Budget;
   readonly limitations: string[];
@@ -563,13 +585,12 @@ const readLineNumber = (context: ParseContext, field: string): number => {
 const readStringSize = (context: ParseContext, field: string): number => {
   const { cursor } = context;
   if (context.version === "5.4") return cursor.varUnsigned(`${field}.size`);
+  const sizeT = context.sizes.size_t ?? 8;
   if (context.version === "5.3") {
     const short = cursor.byte(`${field}.size`);
-    return short === 0xff
-      ? cursor.fixed(context.sizeT, `${field}.size`)
-      : short;
+    return short === 0xff ? cursor.fixed(sizeT, `${field}.size`) : short;
   }
-  return cursor.fixed(context.sizeT, `${field}.size`);
+  return cursor.fixed(sizeT, `${field}.size`);
 };
 
 const storedStringBytes = (context: ParseContext, length: number): number =>
@@ -642,6 +663,10 @@ const constantPayload = (
       return "none";
     }
     if (tag === 4) return "string";
+    if (tag === 9 && context.sizes.integer !== null) {
+      context.cursor.skip(context.sizes.integer, `${field}.integer`);
+      return "none";
+    }
   } else if (version === "5.3") {
     if (tag === 0) return "none";
     if (tag === 1) {
@@ -1039,14 +1064,14 @@ export const parseLuaBytecode = (bytes: Uint8Array): LuaBytecodeLayout => {
   if (hasLuaJitHeader(bytes)) return parseLuaJitBytecode(bytes);
   const header = parseHeader(bytes);
   const context: ParseContext = {
-    cursor: new ChunkCursor(bytes, header.metadata.endianness === "little"),
-    version: header.metadata.version,
-    sizeT: header.sizeT,
+    cursor: new ChunkCursor(bytes, header.endianness === "little"),
+    version: header.version,
+    sizes: header.sizes,
     regions: [],
     pathBudget: new Budget(LUA_BYTECODE_MAX_PATH_BYTES),
     limitations: [],
   };
-  context.cursor.at = header.metadata.header_bytes;
+  context.cursor.at = header.header_bytes;
   const mainUpvalues =
     context.version === "5.3" || context.version === "5.4"
       ? context.cursor.byte("main_upvalues")
@@ -1077,7 +1102,7 @@ export const parseLuaBytecode = (bytes: Uint8Array): LuaBytecodeLayout => {
   }
   return {
     metadata: {
-      ...header.metadata,
+      ...header,
       main_upvalues: mainUpvalues,
       prototype_count: regions.length,
       max_depth: maxDepth,

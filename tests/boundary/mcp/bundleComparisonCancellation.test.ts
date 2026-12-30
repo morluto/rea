@@ -1,4 +1,5 @@
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
+import { cancelledToolCall } from "../../support/mcp/cancelledToolCall.js";
 import { closeVerifierResources } from "../../../scripts/lib/verifier-cleanup.mjs";
 import { InMemoryTransport } from "@modelcontextprotocol/client";
 import { writeFile } from "node:fs/promises";
@@ -23,7 +24,6 @@ import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { holdFirstFileRead } from "../../support/holdFirstFileRead.js";
 import { createSchemaClient } from "../../support/mcp/mcpFixture.js";
-import { observeToolCall } from "../../support/mcpToolCallObserver.js";
 
 const comparisonFixture = async () => {
   const session = createTestBinarySession(() => {
@@ -299,44 +299,21 @@ it("stops validating bundle comparison summary rows after SDK cancellation", asy
       detail: "summary",
     },
   };
-  const observer = observeToolCall(request.name, { kind: "none" });
-  const controller = new AbortController();
-  const reason = new Error("cancel bundle comparison summary");
-  const queued = phaseArrival();
+  const cancelled = cancelledToolCall(client, request);
   const row = bundleComparisonResultSchema.shape.changes.element;
   const parse = row.safeParse.bind(row);
   const parseRow = vi
     .spyOn(row, "safeParse")
     .mockImplementationOnce((value) => {
-      setImmediate(() => controller.abort(reason));
-      queued.arrive();
+      cancelled.cancelNextTurn();
       return parse(value);
     });
-  onTestFinished(() => {
-    controller.abort();
-    parseRow.mockRestore();
-    observer.restore();
-  });
+  onTestFinished(() => parseRow.mockRestore());
 
-  const pending = client.callTool(request, { signal: controller.signal }).then(
-    () => "fulfilled",
-    (cause: unknown) => cause,
-  );
-  await queued.reached(
-    pending,
-    "queue cancellation during bundle row validation",
-  );
-  expect(await pending).toMatchObject({
-    message: expect.stringContaining(reason.message),
-  });
-  await observer.settled(
-    new Promise<never>(() => undefined),
-    "cancelled bundle summary",
-  );
+  await cancelled.run();
   expect.soft(parseRow.mock.calls.length).toBeLessThan(count);
-  expect(observer.replies).toEqual([]);
+  expect(cancelled.replies).toEqual([]);
   parseRow.mockRestore();
-  observer.restore();
 
   const saved = session.recordsForAnalysis();
   expect(saved.map(({ operation }) => operation)).not.toContain(

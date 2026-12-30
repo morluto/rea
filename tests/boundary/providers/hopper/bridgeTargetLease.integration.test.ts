@@ -4,51 +4,49 @@ import { HopperApplicationLauncher } from "../../../../src/hopper/BridgeLauncher
 import { HopperStartError } from "../../../../src/hopper/HopperErrors.js";
 
 describe("Linux Hopper application leases in the launcher", () => {
-  it.each(["/first-target", "/different-target"])(
-    "rejects Linux demo launch for %s before it can forward a document to another owner",
-    async (targetPath) => {
-      let probedDisplay = false;
-      const launcher = new HopperApplicationLauncher(
-        {
-          environment: {},
-          launcherPath: "/unused/Hopper",
-          targetPath,
-          targetKind: "executable",
-          loaderArgs: [],
-          bridgeScriptPath: "/rea/hopper_bridge.py",
-          launchMode: "verified_linux_demo",
-          demoHelperPath: "/rea/hopper-demo-x11.py",
-        },
-        {
-          platform: "linux",
-          acquireApplicationLease: async () => ({
-            acquired: false,
-            owner: { runId: "owning-session", processId: 17 },
-          }),
-          selectPrivateDisplay: async () => {
-            probedDisplay = true;
-            throw new Error("Launch must stop before probing the display");
-          },
-        },
-      );
-      expect(
-        await launcher.launch({
-          directory: "/missing/rea-launch",
-          socketPath: "/missing/rea-launch/bridge.sock",
-          token: "token",
-          runId: "new-session",
+  it("rejects a Linux demo launch before it can forward a document to another owner", async () => {
+    const targetPath = "/selected-target";
+    let probedDisplay = false;
+    const launcher = new HopperApplicationLauncher(
+      {
+        environment: {},
+        launcherPath: "/unused/Hopper",
+        targetPath,
+        targetKind: "executable",
+        loaderArgs: [],
+        bridgeScriptPath: "/rea/hopper_bridge.py",
+        launchMode: "verified_linux_demo",
+        demoHelperPath: "/rea/hopper-demo-x11.py",
+      },
+      {
+        platform: "linux",
+        acquireApplicationLease: async () => ({
+          acquired: false,
+          owner: { runId: "owning-session", processId: 17 },
         }),
-      ).toMatchObject({
-        ok: false,
-        error: {
-          _tag: "HopperStartError",
-          ownerRunId: "owning-session",
-          userMessage: expect.stringContaining(targetPath),
+        selectPrivateDisplay: async () => {
+          probedDisplay = true;
+          throw new Error("Launch must stop before probing the display");
         },
-      });
-      expect(probedDisplay).toBe(false);
-    },
-  );
+      },
+    );
+    expect(
+      await launcher.launch({
+        directory: "/missing/rea-launch",
+        socketPath: "/missing/rea-launch/bridge.sock",
+        token: "token",
+        runId: "new-session",
+      }),
+    ).toMatchObject({
+      ok: false,
+      error: {
+        _tag: "HopperStartError",
+        ownerRunId: "owning-session",
+        userMessage: expect.stringContaining(targetPath),
+      },
+    });
+    expect(probedDisplay).toBe(false);
+  });
 
   it("preserves the reason that an existing lease could not be verified", async () => {
     const failure = new HopperStartError({

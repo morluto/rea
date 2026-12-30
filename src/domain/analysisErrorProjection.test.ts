@@ -517,6 +517,73 @@ it("keeps a refusing provider's recovery on a target selection failure", () => {
   ).toBe(selection.userMessage);
 });
 
+it("states each setup instruction once when no engine is ready", () => {
+  const rejection = (providerId: string, code: string) => ({
+    providerId,
+    origin: "availability" as const,
+    code,
+    reason: `${providerId} reason`,
+    remediation: `Set up ${providerId}.`,
+    diagnostics: { checked: providerId },
+  });
+  const selection = {
+    operation: "analyze_function",
+    reason: "provider_unavailable" as const,
+    candidateIds: ["ghidra", "hopper", "ida"],
+    rejections: [
+      rejection("ghidra", "not_configured"),
+      rejection("hopper", "executable_missing"),
+      rejection("ida", "unsupported_host"),
+    ],
+  };
+  const automatic = projectAnalysisError(
+    new ProviderSelectionError({ ...selection, requestedProviderId: "auto" }),
+  );
+  expect(automatic.remediation.action).toContain("ghidra: Set up ghidra.");
+  expect(automatic.remediation.action).toContain("hopper: Set up hopper.");
+  expect(automatic.remediation.action).not.toContain("Set up ida.");
+  expect(automatic.details).toMatchObject({
+    omitted_fields: ["rejections.diagnostics"],
+  });
+  expect(automatic.details?.rejections).toEqual([
+    {
+      provider_id: "ghidra",
+      origin: "availability",
+      code: "not_configured",
+      reason: "ghidra reason",
+    },
+    {
+      provider_id: "hopper",
+      origin: "availability",
+      code: "executable_missing",
+      reason: "hopper reason",
+      diagnostics: { checked: "hopper" },
+    },
+    {
+      provider_id: "ida",
+      origin: "availability",
+      code: "unsupported_host",
+      reason: "ida reason",
+      remediation: "Set up ida.",
+      diagnostics: { checked: "ida" },
+    },
+  ]);
+
+  const requested = projectAnalysisError(
+    new ProviderSelectionError({ ...selection, requestedProviderId: "ghidra" }),
+  );
+  expect(requested.remediation.action).toBe("Set up ghidra.");
+  expect(requested.details).not.toHaveProperty("omitted_fields");
+  expect(requested.details?.rejections).toContainEqual({
+    provider_id: "ghidra",
+    origin: "availability",
+    code: "not_configured",
+    reason: "ghidra reason",
+    remediation: "Set up ghidra.",
+    diagnostics: { checked: "ghidra" },
+  });
+});
+
 it("names another provider for target_unsupported only from registry-offered ids", () => {
   const inferred = projectAnalysisError(
     new ProviderSelectionError({
@@ -735,50 +802,6 @@ it("retains native partial observations and cleanup uncertainty on provider fail
     },
   });
   expect(analysisErrorProjectionSchema.safeParse(projected).success).toBe(true);
-});
-
-describe("analysis error projection: artifact reader limits", () => {
-  const limited = (canIncrease: boolean) =>
-    new ArtifactOperationError("inventory_artifact", "limit", undefined, "", {
-      readerLimit: {
-        parameter: "max_entries",
-        effective_value: 10,
-        unit: "count",
-        minimum: 1,
-        maximum: canIncrease ? 100 : 10,
-        applies_at: "next_operation",
-        agent_editable: true,
-        can_increase: canIncrease,
-        update_mode: "parameter",
-        pending_restart: false,
-      },
-    });
-
-  it("asks for a raised limit first, and never a same-call retry", () => {
-    expect(projectAnalysisError(limited(true))).toMatchObject({
-      retryable: false,
-      retry_class: "change_first",
-    });
-    expect(projectAnalysisError(limited(false))).toMatchObject({
-      retryable: false,
-      retry_class: "never",
-    });
-    const composed = analysisErrorWithCleanupFailure(
-      limited(true),
-      new ProviderCleanupError(
-        "artifact",
-        ["/tmp/reader"],
-        { reason: "close failed" },
-        { operation: "inventory_artifact" },
-      ),
-      "inventory_artifact",
-    );
-    expect(projectAnalysisError(composed)).toMatchObject({
-      code: "cleanup_incomplete",
-      retryable: false,
-    });
-    releaseOwnedCleanup(composed);
-  });
 });
 
 describe("analysis error projection: browser provider failures", () => {

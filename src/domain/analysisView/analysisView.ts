@@ -38,7 +38,10 @@ import { projectRecordedArrayView } from "./recordedArrayView.js";
 import { projectEvidenceJsonView } from "./evidenceJsonView.js";
 import { projectNativeInstructionReferencesView } from "./nativeInstructionReferencesView.js";
 import { projectNativeValueTraceView } from "./nativeValueTraceView.js";
-import { projectDevicetreeView } from "./devicetreeView.js";
+import {
+  projectDevicetreeSummarySteps,
+  projectDevicetreeView,
+} from "./devicetreeView.js";
 import { projectEspNvsView } from "./espNvsView.js";
 import { projectFirmwareMmioView } from "./firmwareMmioView.js";
 import { projectFirmwareVectorTableView } from "./firmwareVectorTableView.js";
@@ -74,7 +77,10 @@ import {
   projectBamlDocumentView,
   projectBamlDocumentViewSteps,
 } from "./bamlDocumentView.js";
-import { projectUniffiLibraryView } from "./uniffiLibraryView.js";
+import {
+  projectUniffiLibrarySummarySteps,
+  projectUniffiLibraryView,
+} from "./uniffiLibraryView.js";
 import { projectProtobufDescriptorsView } from "./protobufDescriptorsView.js";
 import {
   projectManagedFeatureInventoryView,
@@ -172,7 +178,10 @@ import {
 } from "./environmentStateView.js";
 import { projectEnvironmentCoverageView } from "./environmentCoverageView.js";
 import { projectPcapCaptureView } from "./pcapCaptureView.js";
-import { projectAndroidPackageView } from "./androidPackageView.js";
+import {
+  projectAndroidPackageSummarySteps,
+  projectAndroidPackageView,
+} from "./androidPackageView.js";
 import { projectAndroidSymbolSummary } from "./androidSymbolView.js";
 import { projectAndroidClassView } from "./androidClassView.js";
 import { projectAndroidJniView } from "./androidJniView.js";
@@ -264,6 +273,13 @@ export function* prepareReportArrayProjector(
     }
   >,
 ): Generator<void, AnalysisViewProjection["project"] | undefined> {
+  if (
+    view.kind === "summary" &&
+    parent.operation === "inspect_android_package"
+  ) {
+    const result = yield* projectAndroidPackageSummarySteps(parent, view);
+    return () => result;
+  }
   if (view.kind === "summary" && parent.operation === "inspect_pe_imports") {
     const result = yield* projectPeImportsViewSteps(parent, view);
     return () => result;
@@ -278,6 +294,10 @@ export function* prepareReportArrayProjector(
   }
   if (view.kind === "summary" && parent.operation === "inspect_evtx_archive") {
     const result = yield* projectEvtxArchiveView.steps(parent, view);
+    return () => result;
+  }
+  if (view.kind === "summary" && parent.operation === "inspect_devicetree") {
+    const result = yield* projectDevicetreeSummarySteps(parent, view);
     return () => result;
   }
   if (view.kind === "summary" && parent.operation === "inspect_python_wheel") {
@@ -324,6 +344,13 @@ export function* prepareReportArrayProjector(
   }
   if (view.kind === "summary" && parent.operation === "inspect_baml") {
     const result = yield* projectBamlDocumentViewSteps(parent, view);
+    return () => result;
+  }
+  if (
+    view.kind === "summary" &&
+    parent.operation === "inspect_uniffi_library"
+  ) {
+    const result = yield* projectUniffiLibrarySummarySteps(parent, view);
     return () => result;
   }
   if (

@@ -34,8 +34,7 @@ const unknownClientMessage = (
   candidates: readonly string[],
 ): string | undefined => {
   if (typeof input !== "string") return undefined;
-  const key = normalizedClientName(input);
-  const suggestion = key === "" ? undefined : suggestCommand(key, candidates);
+  const suggestion = suggestCommand(normalizedClientName(input), candidates);
   return suggestion === undefined
     ? `Unknown client '${input}'. Supported clients: ${candidates.join(", ")}.`
     : `Unknown client '${input}'. Did you mean '${suggestion}'?`;

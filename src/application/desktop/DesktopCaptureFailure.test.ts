@@ -25,6 +25,7 @@ import {
   projectFailure,
   publishedCaptureCleanup,
 } from "./DesktopCaptureFailure.js";
+import { interceptFileCloses } from "../../../tests/support/interceptFileCloses.js";
 
 const PROCESS_REASON = "token-owned process remained after cleanup";
 const PROCESS_RESOURCES = ["run-1", "pid:10", "process-group:10"];
@@ -259,16 +260,12 @@ describe("projectFailure", () => {
       const controller = new AbortController();
       const reason = new Error("cancelled while closing the desktop entry");
       let owner: OwnedFileHandle | undefined;
-      const actualClose = OwnedFileHandle.prototype.close;
-      const close = vi
-        .spyOn(OwnedFileHandle.prototype, "close")
-        .mockImplementation(async function (this: OwnedFileHandle) {
-          // oxlint-disable-next-line typescript/no-this-alias -- Release the exact denied descriptor after the public call.
-          owner = this;
-          if (!closeFails) await actualClose.call(this);
-          controller.abort(reason);
-          if (closeFails) throw new Error("close denied");
-        });
+      const close = interceptFileCloses(async ({ owner: file, close }) => {
+        owner = file;
+        if (!closeFails) await close();
+        controller.abort(reason);
+        if (closeFails) throw new Error("close denied");
+      });
       try {
         const result = await captureDesktopApplication(
           {

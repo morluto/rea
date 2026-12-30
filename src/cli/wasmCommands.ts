@@ -22,6 +22,7 @@ export const registerWasmCommands = (
     logger,
     COMPARE_WASM_INTERFACES_CONTRACT,
     {
+      result: "contract",
       description:
         "Compare core WASM interfaces from two exact inspection Evidence records",
       document:

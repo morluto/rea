@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { chromium } from "playwright-core";
+import { closePagesAfter, launchBrowser } from "./page-fixture.mjs";
+
+const browser = await launchBrowser();
 
 const origin = "https://rea.tools";
 const body =
@@ -13,10 +15,7 @@ const body =
   "<p data-contributors-empty hidden>No matching contributors.</p></body></html>";
 
 async function contributorsPage(t, translations, locale) {
-  const browser = await chromium.launch({
-    executablePath: process.env.REA_BROWSER_EXECUTABLE,
-  });
-  t.after(() => browser.close());
+  closePagesAfter(t, browser);
   const page = await browser.newPage({ locale });
   await page.route("**/*", (route) => {
     const url = new URL(route.request().url());
@@ -216,10 +215,7 @@ await test("a contributor link starts filtered without making the query sticky",
 });
 
 await test("changing contributor editions preserves a shared filter", async (t) => {
-  const browser = await chromium.launch({
-    executablePath: process.env.REA_BROWSER_EXECUTABLE,
-  });
-  t.after(() => browser.close());
+  closePagesAfter(t, browser);
   const source = "/rea/contributors/";
   const destination = "/rea/es/contributors/";
   const sourceBody = body
@@ -289,3 +285,5 @@ await test("changing contributor editions preserves a shared filter", async (t) 
     });
   }
 });
+
+await browser.close();

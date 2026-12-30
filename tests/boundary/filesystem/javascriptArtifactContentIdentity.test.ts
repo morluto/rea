@@ -6,6 +6,7 @@ import { createPackage, createPackageWithOptions } from "@electron/asar";
 import { describe, expect, it, vi } from "vitest";
 
 import { closedAfterTest } from "../../support/closedAfterTest.js";
+import { stageArtifact } from "../../fixtures/stagedJavaScriptArtifact.js";
 
 import { scanArtifactInventory } from "../../fixtures/artifactInventory.js";
 import { readJavaScriptArtifactFiles } from "../../support/javascriptApplicationScope.js";
@@ -14,8 +15,7 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { asarHeaderBytes } from "../../fixtures/asarHeader.js";
 import { DirectoryArtifactReader } from "../../../src/resources/index.js";
 
-const fixture = async () => {
-  const root = await createTestTempDirectory("rea-ingestion-content-identity-");
+const writeContainer = async (root: string) => {
   const source = join(root, "source");
   const bundle = join(root, "bundle");
   await Promise.all([mkdir(source), mkdir(bundle)]);
@@ -28,14 +28,14 @@ const fixture = async () => {
 
 describe("JavaScript artifact ingestion content identities", () => {
   it.each([
-    ["changed-asset", "directory"],
-    ["added-asset", "directory"],
-    ["changed-asset", "asar"],
-    ["added-asset", "asar"],
-  ])(
+    ["changed-asset", "directory", stageArtifact(writeContainer)],
+    ["added-asset", "directory", stageArtifact(writeContainer)],
+    ["changed-asset", "asar", stageArtifact(writeContainer)],
+    ["added-asset", "asar", stageArtifact(writeContainer)],
+  ] as const)(
     "rejects a rebuilt container with %s for a %s input and unchanged source",
-    async (change, format) => {
-      const { source, bundle, archive } = await fixture();
+    async (change, format, fixture) => {
+      const { source, bundle, archive } = fixture();
       const snapshot = await scanArtifactInventory(
         format === "asar" ? archive : bundle,
       );
@@ -70,8 +70,9 @@ describe("JavaScript artifact ingestion content identities", () => {
     ).rejects.toMatchObject({ reason: "integrity" });
   });
 
+  const direct = stageArtifact(writeContainer);
   it("preserves an unchanged direct ASAR raw identity and source", async () => {
-    const { archive } = await fixture();
+    const { archive } = direct();
     const snapshot = await scanArtifactInventory(archive);
     const reader = closedAfterTest(new AsarArtifactReader(archive));
     const files = await readJavaScriptArtifactFiles(reader, snapshot);
@@ -82,8 +83,9 @@ describe("JavaScript artifact ingestion content identities", () => {
     });
   });
 
+  const replacement = stageArtifact(writeContainer);
   it("rejects a same-size ASAR replacement against the inventoried root digest", async () => {
-    const { source, archive } = await fixture();
+    const { source, archive } = replacement();
     const snapshot = await scanArtifactInventory(archive);
     const original = await lstat(archive);
     await writeFile(join(source, "main.js"), "module.exports = 43;\n");
@@ -96,8 +98,9 @@ describe("JavaScript artifact ingestion content identities", () => {
     ).rejects.toMatchObject({ reason: "integrity" });
   });
 
+  const cancellation = stageArtifact(writeContainer);
   it("preserves typed cancellation when the direct ASAR filesystem stream aborts", async () => {
-    const { archive } = await fixture();
+    const { archive } = cancellation();
     const snapshot = await scanArtifactInventory(archive);
     const reader = closedAfterTest(new AsarArtifactReader(archive));
     const controller = new AbortController();
@@ -110,8 +113,9 @@ describe("JavaScript artifact ingestion content identities", () => {
     await expect(reading).rejects.toMatchObject({ reason: "cancelled" });
   });
 
+  const missing = stageArtifact(writeContainer);
   it("retains filesystem error context in typed IO failures", async () => {
-    const { archive } = await fixture();
+    const { archive } = missing();
     const snapshot = await scanArtifactInventory(archive);
     await rm(archive);
     const reader = closedAfterTest(new AsarArtifactReader(archive));
@@ -120,8 +124,9 @@ describe("JavaScript artifact ingestion content identities", () => {
     ).rejects.toMatchObject({ reason: "io", cause: { code: "ENOENT" } });
   });
 
+  const opaque = stageArtifact(writeContainer);
   it("preserves unchanged container and opaque addon identities", async () => {
-    const { bundle } = await fixture();
+    const { bundle } = opaque();
     await writeFile(join(bundle, "addon.node"), Buffer.from([1, 2, 3]));
     const snapshot = await scanArtifactInventory(bundle);
     const reader = closedAfterTest(new DirectoryArtifactReader(bundle));
@@ -139,8 +144,9 @@ describe("JavaScript artifact ingestion content identities", () => {
 });
 
 describe("JavaScript artifact inventory indexing cancellation", () => {
+  const preAborted = stageArtifact(writeContainer);
   it("reports a pre-aborted inventory read before validating missing source paths", async () => {
-    const { bundle } = await fixture();
+    const { bundle } = preAborted();
     const snapshot = await scanArtifactInventory(bundle);
     const reader = closedAfterTest(new DirectoryArtifactReader(bundle));
     const reason = new Error("cancel before inventory indexing");
@@ -153,8 +159,9 @@ describe("JavaScript artifact inventory indexing cancellation", () => {
     expect(entries).not.toHaveBeenCalled();
   });
 
+  const interrupted = stageArtifact(writeContainer);
   it("checks cancellation from the final inventory batch before validating selectors", async () => {
-    const { bundle } = await fixture();
+    const { bundle } = interrupted();
     const snapshot = await scanArtifactInventory(bundle);
     const controller = new AbortController();
     const reason = new Error("cancel during the last inventory batch");
@@ -349,8 +356,7 @@ it.each(["file-first", "link-first"] as const)(
   },
 );
 
-const createSelectiveAsarFixture = async () => {
-  const root = await createTestTempDirectory("rea-asar-source-paths-");
+const writeSelectiveArchive = async (root: string) => {
   const source = join(root, "source");
   const archive = join(root, "app.asar");
   await mkdir(source);
@@ -368,8 +374,9 @@ const createSelectiveAsarFixture = async () => {
 };
 
 describe("JavaScript ASAR source_paths verification", () => {
+  const selection = stageArtifact(writeSelectiveArchive);
   it("skips opening unselected packed entries while reading selected files and verifying unpacked binaries", async () => {
-    const { archive, largeBody } = await createSelectiveAsarFixture();
+    const { archive, largeBody } = selection();
     const snapshot = await scanArtifactInventory(archive);
     const reader = new AsarArtifactReader(archive);
     const openSpy = vi.spyOn(reader, "open");
@@ -430,8 +437,9 @@ describe("JavaScript ASAR source_paths verification", () => {
     }
   });
 
+  const replacement = stageArtifact(writeSelectiveArchive);
   it("rejects same-size packed archive replacement even when only main.js is selected", async () => {
-    const { source, archive } = await createSelectiveAsarFixture();
+    const { source, archive } = replacement();
     const snapshot = await scanArtifactInventory(archive);
     const original = await lstat(archive);
     await writeFile(
@@ -447,8 +455,9 @@ describe("JavaScript ASAR source_paths verification", () => {
     ).rejects.toMatchObject({ reason: "integrity" });
   });
 
+  const sizeMismatch = stageArtifact(writeSelectiveArchive);
   it("rejects unselected packed entry size mismatch against inventory under source_paths", async () => {
-    const { archive } = await createSelectiveAsarFixture();
+    const { archive } = sizeMismatch();
     const snapshot = await scanArtifactInventory(archive);
     const unselectedOccurrence = snapshot.occurrences.find(
       ({ logical_path }) => logical_path === "unselected.js",
@@ -477,8 +486,9 @@ describe("JavaScript ASAR source_paths verification", () => {
     });
   });
 
+  const unpacked = stageArtifact(writeSelectiveArchive);
   it("rejects mutated unpacked companion bytes even when only packed main.js is selected", async () => {
-    const { archive } = await createSelectiveAsarFixture();
+    const { archive } = unpacked();
     const snapshot = await scanArtifactInventory(archive);
     await writeFile(
       join(`${archive}.unpacked`, "addon.node"),

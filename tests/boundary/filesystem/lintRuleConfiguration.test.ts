@@ -116,6 +116,17 @@ const cases: readonly AcceptanceCase[] = [
     diagnostics: [{ code: "rea(project-wait-deadline)", severity: "error" }],
   },
   {
+    name: "rejects a fixed timeout on a Node event wait through the repository plugin",
+    filename: testSource,
+    source: `
+      import { EventEmitter, once } from "node:events";
+      const signal = AbortSignal.timeout(1_000);
+      await once(new EventEmitter(), "ready", { signal });
+    `,
+    exitCode: 1,
+    diagnostics: [{ code: "rea(project-wait-deadline)", severity: "error" }],
+  },
+  {
     name: "rejects an unreturned promise callback containing assertions",
     filename: testSource,
     source: `

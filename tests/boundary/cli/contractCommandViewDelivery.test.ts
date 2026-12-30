@@ -99,6 +99,7 @@ const harness = () => {
       }),
     },
     {
+      result: "local",
       command: "document",
       description: "Document",
       document: "Capture document",

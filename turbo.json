@@ -58,7 +58,12 @@
         "!docs/.vitepress/dist/**"
       ],
       "outputs": [],
-      "env": ["REA_TYPESCRIPT_COMPILER", "TSRS_BINARY"]
+      "env": [
+        "REA_TYPESCRIPT_COMPILER",
+        "TSRS_BINARY",
+        "REA_TSRS_TYPECHECK_CACHE",
+        "REA_WINDOWS_TYPECHECK_CACHE"
+      ]
     },
     "metadata:check": {
       "inputs": [
@@ -75,6 +80,25 @@
       ]
     },
     "lint": {
+      "cache": false,
+      "passThroughEnv": ["REA_OXLINT_THREADS", "GITHUB_ACTIONS"]
+    },
+    "verify:module-boundaries": {
+      "inputs": [
+        ".gitignore",
+        "package.json",
+        "package-lock.json",
+        "scripts/run-turbo.mjs",
+        "scripts/verify-module-boundaries.mjs",
+        "scripts/lib/import-specifiers.mjs",
+        "scripts/lib/module-boundaries.mjs",
+        "scripts/lib/module-layers.mjs",
+        "scripts/lib/module-layers.baseline.json",
+        "src/**/*.ts",
+        "src/**/.gitignore"
+      ]
+    },
+    "lint:checks": {
       "passThroughEnv": ["REA_OXLINT_THREADS", "GITHUB_ACTIONS"],
       "outputs": [".cache/static-checks/oxlint.json"],
       "inputs": [
@@ -82,7 +106,7 @@
         ".oxlintrc.json",
         "package.json",
         "package-lock.json",
-        "scripts/lib/module-layers.baseline.json",
+        "bridge/hopper_bridge.py",
         "nix/**/*.{cjs,cts,js,jsx,mjs,mts,ts,tsx}",
         "scripts/**/*.{cjs,cts,js,jsx,mjs,mts,ts,tsx}",
         "src/**/*.{cjs,cts,js,jsx,mjs,mts,ts,tsx}",
@@ -103,6 +127,7 @@
     },
     "format:check": {},
     "knip": {
+      "passThroughEnv": ["GITHUB_ACTIONS"],
       "dependsOn": ["compile"],
       "inputs": [
         ".gitignore",
@@ -177,6 +202,7 @@
         "src/contracts/**/*.ts",
         "licenses/**",
         "docs/**",
+        "!docs/releases/*.contributions.json",
         "!docs/public/product-catalog.json",
         "!docs/verification/managed-conformance-*.json",
         ".agents/skills/**",
@@ -217,7 +243,12 @@
         "package.json",
         "package-lock.json",
         "scripts/generate-product-catalog.mjs",
-        "scripts/lib/**/*.mjs",
+        "scripts/lib/catalog-builders.mjs",
+        "scripts/lib/catalog-cli.mjs",
+        "scripts/lib/catalog-core.mjs",
+        "scripts/lib/format-generated-file.mjs",
+        "scripts/lib/generated-file.mjs",
+        "scripts/lib/product-catalog.mjs",
         ".oxfmtrc.json"
       ],
       "outputs": ["docs/public/product-catalog.json"]
