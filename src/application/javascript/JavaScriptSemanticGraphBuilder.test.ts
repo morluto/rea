@@ -1587,7 +1587,7 @@ it("projects conditional, side-effectful, and member sequence call targets accur
     member.unknowns.filter(({ reason }) => reason === "dynamic-call"),
   ).toEqual([
     expect.objectContaining({
-      detail: "Unsupported MemberExpression call target.",
+      detail: "Member receiver obj is not constructed with new.",
     }),
   ]);
   expect(
