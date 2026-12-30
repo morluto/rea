@@ -34,7 +34,10 @@ export const readReferenceSource = async (
 ): Promise<ReferenceSourceResult<ReferenceSourceRead>> => {
   let result: ReferenceSourceResult<ReferenceSourceRead>;
   try {
-    result = await resources.run(() => readSource(root, resources, options));
+    result = await resources.run(
+      () => readSource(root, resources, options),
+      options.signal?.aborted === true ? undefined : options.signal,
+    );
   } catch (cause: unknown) {
     if (!(cause instanceof ArtifactReaderFailure)) throw cause;
     result = err(referenceSourceResourceFailure(cause));
