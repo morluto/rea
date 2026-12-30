@@ -138,6 +138,57 @@ afterAll(async () => {
 const ghidra = (environment: Record<string, string> = {}) =>
   new GhidraProvider(configOf(installDir, environment), silentLogger, {}, host);
 
+const issueRiscvElf = async (
+  name: string,
+  elfClass: 32 | 64,
+  executable = true,
+) => {
+  const code = Buffer.from(
+    "411106e4ef00c000a260050541018280aa87014591e3828098679c633a95ddbf",
+    "hex",
+  );
+  const headerSize = elfClass === 32 ? 52 : 64;
+  const programSize = elfClass === 32 ? 32 : 56;
+  const codeOffset = headerSize + programSize;
+  const fileSize = codeOffset + code.length;
+  const bytes = Buffer.alloc(fileSize);
+  bytes.set([0x7f, 0x45, 0x4c, 0x46, elfClass === 32 ? 1 : 2, 1, 1]);
+  bytes.writeUInt16LE(2, 16);
+  bytes.writeUInt16LE(243, 18);
+  bytes.writeUInt32LE(1, 20);
+  bytes.writeUInt32LE(0x5, elfClass === 32 ? 36 : 48);
+  bytes.writeUInt16LE(headerSize, elfClass === 32 ? 40 : 52);
+  bytes.writeUInt16LE(programSize, elfClass === 32 ? 42 : 54);
+  bytes.writeUInt16LE(1, elfClass === 32 ? 44 : 56);
+  bytes.writeUInt16LE(elfClass === 32 ? 40 : 64, elfClass === 32 ? 46 : 58);
+  if (elfClass === 32) {
+    bytes.writeUInt32LE(0x10000 + codeOffset, 24);
+    bytes.writeUInt32LE(headerSize, 28);
+    bytes.writeUInt32LE(1, headerSize);
+    bytes.writeUInt32LE(0x10000, headerSize + 8);
+    bytes.writeUInt32LE(0x10000, headerSize + 12);
+    bytes.writeUInt32LE(fileSize, headerSize + 16);
+    bytes.writeUInt32LE(fileSize, headerSize + 20);
+    bytes.writeUInt32LE(executable ? 5 : 4, headerSize + 24);
+    bytes.writeUInt32LE(4096, headerSize + 28);
+  } else {
+    bytes.writeBigUInt64LE(BigInt(0x10000 + codeOffset), 24);
+    bytes.writeBigUInt64LE(BigInt(headerSize), 32);
+    bytes.writeUInt32LE(1, headerSize);
+    bytes.writeUInt32LE(executable ? 5 : 4, headerSize + 4);
+    bytes.writeBigUInt64LE(0n, headerSize + 8);
+    bytes.writeBigUInt64LE(0x10000n, headerSize + 16);
+    bytes.writeBigUInt64LE(0x10000n, headerSize + 24);
+    bytes.writeBigUInt64LE(BigInt(fileSize), headerSize + 32);
+    bytes.writeBigUInt64LE(BigInt(fileSize), headerSize + 40);
+    bytes.writeBigUInt64LE(4096n, headerSize + 48);
+  }
+  code.copy(bytes, codeOffset);
+  const path = join(installDir, name);
+  await writeFile(path, bytes);
+  return path;
+};
+
 const registerRiscvLanguageCommitmentCases = () => {
   it("pins the generic language per width instead of accepting the header guess", async () => {
     const provider = ghidra();
@@ -180,6 +231,145 @@ const registerRiscvLanguageCommitmentCases = () => {
     expect(wide.value.profile?.digest).toEqual(expect.any(String));
     expect(narrow.value.profile?.digest).toEqual(expect.any(String));
     expect(wide.value.profile?.digest).not.toBe(narrow.value.profile?.digest);
+  });
+
+  it("reports RV64 compressed-code candidates in an ELF32 image without changing its default pin", async () => {
+    const resolved = await parseBinaryTarget(
+      await issueRiscvElf("rv64-in-elf32.elf", 32),
+    );
+    if (!resolved.ok || resolved.value.architecture !== "riscv")
+      throw new Error("expected the issue's RISC-V target");
+    const value = resolved.value;
+    expect(value.riscv.rv64CodeCandidates).toEqual([
+      {
+        address: "0x10056",
+        fileOffset: "0x56",
+        bytes: "06e4",
+        mnemonic: "c.sdsp",
+      },
+      {
+        address: "0x1005c",
+        fileOffset: "0x5c",
+        bytes: "a260",
+        mnemonic: "c.ldsp",
+      },
+      {
+        address: "0x1006c",
+        fileOffset: "0x6c",
+        bytes: "9867",
+        mnemonic: "c.ld",
+      },
+      {
+        address: "0x1006e",
+        fileOffset: "0x6e",
+        bytes: "9c63",
+        mnemonic: "c.ld",
+      },
+    ]);
+    expect(ghidraPinnedLanguage(value)).toEqual({
+      languageId: "RISCV:LE:32:default",
+      compilerSpecId: "gcc",
+    });
+    expect(ghidraRiscvLimitations(value)).toContainEqual(
+      expect.stringMatching(
+        /(?=.*looks like RV64)(?=.*ELF32)(?=.*0x10056)(?=.*c\.sdsp)(?=.*REA_GHIDRA_LANGUAGE_ID=RISCV:LE:64:default)/u,
+      ),
+    );
+    const profile = await ghidra().resolveAnalysisProfile(value);
+    if (!profile.ok) throw profile.error;
+    expect(profile.value.profile?.parameters.rv64_code_candidates).toEqual(
+      value.riscv.rv64CodeCandidates,
+    );
+  });
+
+  it("does not infer code from a non-executable segment", async () => {
+    const resolved = await parseBinaryTarget(
+      await issueRiscvElf("rv64-bytes-in-data.elf", 32, false),
+    );
+    if (!resolved.ok || resolved.value.architecture !== "riscv")
+      throw new Error("expected the non-executable control");
+    expect(resolved.value.riscv.rv64CodeCandidates).toEqual([]);
+    expect(ghidraRiscvLimitations(resolved.value)).not.toContainEqual(
+      expect.stringContaining("looks like RV64"),
+    );
+  });
+
+  it("keeps established RV32 lanes without F out of the double-float heuristic", () => {
+    const candidates: NonNullable<RiscvElfMetadata["rv64CodeCandidates"]> = [
+      {
+        address: "0x10056",
+        fileOffset: "0x56",
+        bytes: "06e4",
+        mnemonic: "c.sdsp",
+      },
+    ];
+    expect(
+      ghidraRiscvLimitations(
+        ilp32(C3_ARCH, { rv64CodeCandidates: candidates }),
+      ),
+    ).not.toContainEqual(expect.stringContaining("looks like RV64"));
+    expect(
+      ghidraRiscvLimitations(
+        ilp32(C3_ARCH, { flags: 0x5, rv64CodeCandidates: candidates }),
+      ),
+    ).toContainEqual(expect.stringContaining("looks like RV64"));
+  });
+
+  it("accepts an explicit generic RV64 language for the affected ELF32 lane", async () => {
+    const resolved = await parseBinaryTarget(
+      await issueRiscvElf("rv64-in-elf32-override.elf", 32),
+    );
+    if (!resolved.ok) throw resolved.error;
+    const profile = await ghidra({
+      REA_GHIDRA_LANGUAGE_ID: "RISCV:LE:64:default",
+      REA_GHIDRA_COMPILER_SPEC_ID: "gcc",
+    }).resolveAnalysisProfile(resolved.value);
+    if (!profile.ok) throw profile.error;
+    expect(profile.value.profile?.parameters).toMatchObject({
+      language_id: "RISCV:LE:64:default",
+      compiler_spec_id: "gcc",
+      language_selection: "configured",
+    });
+    expect(
+      ghidraRiscvLimitations(resolved.value, {
+        languageId: "RISCV:LE:64:default",
+        compilerSpecId: "gcc",
+      }),
+    ).toContainEqual(
+      expect.stringContaining("caller selected `RISCV:LE:64:default`"),
+    );
+  });
+
+  it("does not report shared compressed encodings when the declaration establishes RV32F", () => {
+    const value = target({
+      elfClass: 32,
+      isa: riscvIsaDeclaration(
+        "rv32i2p1_m2p0_a2p1_f2p2_c2p0_zicsr2p0_zifencei2p0",
+      ),
+      rv64CodeCandidates: [
+        {
+          address: "0x1006c",
+          fileOffset: "0x6c",
+          bytes: "9867",
+          mnemonic: "c.ld",
+        },
+      ],
+    });
+    expect(ghidraRiscvLimitations(value)).not.toContainEqual(
+      expect.stringContaining("looks like RV64"),
+    );
+  });
+
+  it("does not inspect RV64 candidates in an ELF64 image", async () => {
+    const resolved = await parseBinaryTarget(
+      await issueRiscvElf("rv64-in-elf64.elf", 64),
+    );
+    if (!resolved.ok || resolved.value.architecture !== "riscv")
+      throw new Error("expected the ELF64 control");
+    expect(resolved.value.riscv.rv64CodeCandidates).toBeUndefined();
+    expect(ghidraRiscvLimitations(resolved.value)).not.toContainEqual(
+      expect.stringContaining("looks like RV64"),
+    );
   });
 
   it("names the pinned RISC-V language when the session readback refuses", async () => {
@@ -756,11 +946,12 @@ const session = async (
   reported: GhidraRiscvCallingConventionReport | undefined,
   profileFor: BinaryTarget = value,
   prepared?: GhidraRiscvLoadPreparationReport,
+  environment: Record<string, string> = {},
 ) => {
   const counts = { starts: 0, calls: 0, closes: 0 };
   const launches: Parameters<GhidraProviderClientFactory>[0][] = [];
   const provider = new GhidraProvider(
-    configOf(installDir),
+    configOf(installDir, environment),
     silentLogger,
     {},
     host,
@@ -795,6 +986,33 @@ const session = async (
   });
   return { counts, launches, client };
 };
+
+describe("RISC-V RV64 candidate session limitations", () => {
+  it("carries the inference and caller-selected RV64 language through health", async () => {
+    const resolved = await parseBinaryTarget(
+      await issueRiscvElf("rv64-in-elf32-session.elf", 32),
+    );
+    if (!resolved.ok || resolved.value.architecture !== "riscv")
+      throw new Error("expected the issue's RISC-V target");
+    const value = resolved.value;
+    const { client } = await session(value, undefined, value, undefined, {
+      REA_GHIDRA_LANGUAGE_ID: "RISCV:LE:64:default",
+      REA_GHIDRA_COMPILER_SPEC_ID: "gcc",
+    });
+    const health = await client.execute("health", {});
+    if (!health.ok) throw health.error;
+    expect(health.value.limitations).toContainEqual(
+      expect.stringMatching(
+        /(?=.*looks like RV64)(?=.*do not prove RV64)(?=.*caller selected `RISCV:LE:64:default`)/u,
+      ),
+    );
+    expect(health.value.limitations).toContainEqual(
+      expect.stringContaining(
+        "caller-selected Ghidra generic `RISCV:LE:64:default` language with the `gcc`",
+      ),
+    );
+  });
+});
 
 describe("RISC-V calling-convention handshake", () => {
   it("launches the policy and reports its outcome as session limitations", async () => {

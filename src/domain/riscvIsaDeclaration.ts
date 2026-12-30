@@ -3,12 +3,14 @@ import { readElfAttributeUleb } from "./elfAttributeUleb.js";
 import type {
   ElfSectionOverlap,
   RiscvIsaDeclaration,
+  RiscvRv64CodeCandidate,
 } from "./binaryTargetTypes.js";
 import type { ElfDeclarationRead } from "./elfDeclaredRanges.js";
 import type { ElfSectionHeader } from "./elfSectionHeader.js";
 import { elfSectionOverlapCollector } from "./elfSectionOverlap.js";
 import { visitElfSectionHeaders } from "./elfSectionTable.js";
 import { err, ok, type Result } from "./result.js";
+import { readRiscvRv64CodeCandidates } from "./riscvRv64Code.js";
 
 export const RISCV_FLOAT_ABIS = ["soft", "single", "double", "quad"] as const;
 export type RiscvFloatAbi = (typeof RISCV_FLOAT_ABIS)[number];
@@ -231,6 +233,7 @@ export function* readRiscvElfDeclarations(
   {
     readonly isa: RiscvIsaDeclaration;
     readonly sectionOverlap?: ElfSectionOverlap;
+    readonly rv64CodeCandidates?: readonly RiscvRv64CodeCandidate[];
   },
   Buffer
 > {
@@ -261,7 +264,12 @@ export function* readRiscvElfDeclarations(
     };
   const little = visited.value.header.byteOrder === "little";
   const declared = yield* isa.finish(little, fileSize);
-  return overlap === undefined
-    ? { isa: declared }
-    : { isa: declared, sectionOverlap: yield* overlap.finish(fileSize) };
+  const rv64CodeCandidates = yield* readRiscvRv64CodeCandidates(visited.value);
+  return {
+    isa: declared,
+    ...(overlap === undefined
+      ? {}
+      : { sectionOverlap: yield* overlap.finish(fileSize) }),
+    ...(rv64CodeCandidates === undefined ? {} : { rv64CodeCandidates }),
+  };
 }

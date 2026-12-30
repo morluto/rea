@@ -33,6 +33,7 @@ import {
 } from "./GhidraMipsProfile.js";
 import {
   ghidraRiscvLanguageOverride,
+  ghidraRiscvMaySelectRv64Language,
   ghidraRiscvProfileParameters,
 } from "./GhidraRiscvProfile.js";
 import {
@@ -289,11 +290,15 @@ export const resolveGhidraAnalysisProfile = async (
     );
   const callerMaySelectLegacyMipsLanguage =
     target.architecture === "mips" && isLegacyMipsAdmission(target);
+  const callerMaySelectRiscvWidth =
+    languageOverride !== undefined &&
+    ghidraRiscvMaySelectRv64Language(target, languageOverride);
   if (
     pinnedLanguage !== undefined &&
     target.architecture !== "powerpc" &&
     target.architecture !== "arm" &&
     !callerMaySelectLegacyMipsLanguage &&
+    !callerMaySelectRiscvWidth &&
     languageOverride !== undefined &&
     (languageOverride.languageId !== pinnedLanguage.languageId ||
       (languageOverride.compilerSpecId !== undefined &&

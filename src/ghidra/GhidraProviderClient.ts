@@ -789,7 +789,7 @@ export const createGhidraProviderClient = (input: {
     ),
     ...ghidraMipsRelocatableLimitations(target),
     ...ghidraMipsSharedLimitations(target),
-    ...ghidraRiscvLimitations(target),
+    ...ghidraRiscvLimitations(target, importLanguage),
     ...(project === undefined
       ? []
       : ghidraXtensaExistingProjectLimitations(target)),
