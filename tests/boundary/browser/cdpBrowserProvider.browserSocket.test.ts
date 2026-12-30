@@ -764,11 +764,11 @@ describe("CdpTargetSessionOwner: callback failures and idle protocol eviction", 
       const browser = await startFakeCdpBrowser();
       trackBrowser(browser);
       const owner = new CdpTargetSessionOwner();
-      const { connection } = await owner.acquireBrowserSocket(
+      const connection = await owner.acquireBrowserSocket(
         browser.browserWebSocketUrl,
         "inspect_web_page",
         {},
-        { commandTimeoutMs: 1_000, handshakeTimeoutMs: 1_000 },
+        1_000,
       );
       owner.admitBrowserSocket(browser.browserWebSocketUrl, connection);
       const transport = new Error("transport close failed");

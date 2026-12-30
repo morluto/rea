@@ -95,20 +95,11 @@ const settleActivity = (record: OwnedConnection): void => {
   if (activity.kind === "draining") activity.settle();
 };
 
-interface BrowserSocketLimits {
-  readonly maxPayloadBytes?: number;
-  readonly commandTimeoutMs: number;
-  readonly handshakeTimeoutMs: number;
-}
-
 interface BrowserSocketWaiter {
   readonly operation: BrowserObservationOperation;
   readonly commandTimeoutMs: number;
   readonly signal: AbortSignal | undefined;
-  readonly resolve: (acquired: {
-    readonly connection: CdpConnection;
-    readonly reused: boolean;
-  }) => void;
+  readonly resolve: (connection: CdpConnection) => void;
   readonly reject: (cause: unknown) => void;
   detachAbort: () => void;
 }
@@ -137,8 +128,8 @@ export class CdpTargetSessionOwner {
     url: string,
     operation: BrowserObservationOperation,
     options: ExecutionOptions,
-    limits: BrowserSocketLimits,
-  ): Promise<{ readonly connection: CdpConnection; readonly reused: boolean }> {
+    commandTimeoutMs: number,
+  ): Promise<CdpConnection> {
     this.#assertOpen(operation);
     await this.retryPending();
     while (true) {
@@ -148,7 +139,12 @@ export class CdpTargetSessionOwner {
       const admitted = this.#browserSockets.get(url);
       const socket = admitted ?? this.#candidateBrowserSockets.get(url);
       if (socket === undefined)
-        return this.#joinPendingBrowserSocket(url, operation, options, limits);
+        return this.#joinPendingBrowserSocket(
+          url,
+          operation,
+          options,
+          commandTimeoutMs,
+        );
       const record = this.#connections.get(socket);
       if (
         record !== undefined &&
@@ -160,10 +156,7 @@ export class CdpTargetSessionOwner {
           record.activity = { kind: "active" };
         record.activeLeases += 1;
         record.operation = operation;
-        return {
-          connection: socket.withOperation(operation, limits.commandTimeoutMs),
-          reused: admitted !== undefined,
-        };
+        return socket.withOperation(operation, commandTimeoutMs);
       }
       if (admitted === socket) this.#browserSockets.delete(url);
       if (this.#candidateBrowserSockets.get(url) === socket)
@@ -180,8 +173,8 @@ export class CdpTargetSessionOwner {
     url: string,
     operation: BrowserObservationOperation,
     options: ExecutionOptions,
-    limits: BrowserSocketLimits,
-  ): Promise<{ readonly connection: CdpConnection; readonly reused: boolean }> {
+    commandTimeoutMs: number,
+  ): Promise<CdpConnection> {
     let pending = this.#pendingBrowserSockets.get(url);
     let startPending: (() => void) | undefined;
     if (pending === undefined) {
@@ -196,7 +189,7 @@ export class CdpTargetSessionOwner {
           url,
           pending: created,
           initialOperation: operation,
-          limits,
+          commandTimeoutMs,
         });
       };
       pending = created;
@@ -205,7 +198,7 @@ export class CdpTargetSessionOwner {
     return new Promise((resolve, reject) => {
       const waiter: BrowserSocketWaiter = {
         operation,
-        commandTimeoutMs: limits.commandTimeoutMs,
+        commandTimeoutMs,
         signal: options.signal,
         resolve,
         reject,
@@ -248,9 +241,9 @@ export class CdpTargetSessionOwner {
     readonly url: string;
     readonly pending: PendingBrowserSocket;
     readonly initialOperation: BrowserObservationOperation;
-    readonly limits: BrowserSocketLimits;
+    readonly commandTimeoutMs: number;
   }): Promise<PendingBrowserSocketOutcome | undefined> {
-    const { url, pending, initialOperation, limits } = context;
+    const { url, pending, initialOperation, commandTimeoutMs } = context;
     try {
       const root = await this.connect(
         url,
@@ -258,10 +251,7 @@ export class CdpTargetSessionOwner {
         { signal: pending.controller.signal },
         "browser-endpoint",
         {
-          ...(limits.maxPayloadBytes === undefined
-            ? {}
-            : { maxPayloadBytes: limits.maxPayloadBytes }),
-          commandTimeoutMs: limits.commandTimeoutMs,
+          commandTimeoutMs,
           handshakeTimeoutMs: MAX_NODE_TIMER_DELAY_MS,
         },
       );
@@ -282,13 +272,9 @@ export class CdpTargetSessionOwner {
       pending.waiters.clear();
       for (const waiter of snapshot) {
         waiter.detachAbort();
-        waiter.resolve({
-          connection: root.withOperation(
-            waiter.operation,
-            waiter.commandTimeoutMs,
-          ),
-          reused: false,
-        });
+        waiter.resolve(
+          root.withOperation(waiter.operation, waiter.commandTimeoutMs),
+        );
       }
       return undefined;
     } catch (cause: unknown) {
