@@ -25,7 +25,10 @@ import {
   staticObjectCopyPropertyReader,
   unwrapJavaScriptExpression,
 } from "./javascriptAstValues.js";
-import { isUnmodifiedGlobalReference } from "./javascriptSemanticGlobalReference.js";
+import {
+  isIntrinsicGlobalReference,
+  isUnmodifiedGlobalReference,
+} from "./javascriptSemanticGlobalReference.js";
 import {
   bindingEffectsConfinedToReceiverCalls,
   bindingMethodMayHaveChanged,
@@ -78,7 +81,11 @@ export const collectJavaScriptSemanticResources = (
   callables: readonly JavaScriptSemanticCallable[],
 ): JavaScriptSemanticResourceOperation[] => {
   const context = createDataEffectTraversalContext(state, callables);
-  const acquisitions = collectAcquisitions(program, context)
+  const { candidates, rejectedOpenCalls } = collectAcquisitions(
+    program,
+    context,
+  );
+  const acquisitions = candidates
     .map((candidate): ResourceCandidate =>
       streamOptionsInSecondArgument(candidate) &&
       (!builtinModuleSlotUnmodified(
@@ -186,7 +193,7 @@ export const collectJavaScriptSemanticResources = (
     );
   return [
     ...acquisitions.map(immutableAcquisition),
-    ...collectReleases(program, context, acquisitions),
+    ...collectReleases(program, context, acquisitions, rejectedOpenCalls),
   ];
 };
 
@@ -206,6 +213,35 @@ const rejectsFlagOrModeLiteral = (value: t.Node): boolean => {
     (t.isUnaryExpression(value) &&
       t.isBigIntLiteral(unwrapJavaScriptExpression(value.argument).node))
   );
+};
+
+const rejectsOpenPath = (
+  node: t.CallExpression | t.OptionalCallExpression,
+  state: JavaScriptSemanticAnalysisState,
+): boolean => {
+  const path = node.arguments[0];
+  if (path === undefined) return true;
+  if (t.isSpreadElement(path)) return false;
+  const value = unwrapJavaScriptExpression(path).node;
+  if (
+    t.isNullLiteral(value) ||
+    t.isBooleanLiteral(value) ||
+    t.isNumericLiteral(value) ||
+    t.isBigIntLiteral(value) ||
+    (t.isIdentifier(value) &&
+      (value.name === "undefined" ||
+        value.name === "NaN" ||
+        value.name === "Infinity") &&
+      isIntrinsicGlobalReference(value, state, value.name))
+  )
+    return true;
+  if (t.isUnaryExpression(value)) return value.operator !== "typeof";
+  const text = t.isStringLiteral(value)
+    ? value.value
+    : t.isTemplateLiteral(value) && value.expressions.length === 0
+      ? value.quasis[0]?.value.cooked
+      : undefined;
+  return text?.includes("\0") ?? false;
 };
 
 const streamOptionsInSecondArgument = (
@@ -682,8 +718,12 @@ const rejectsOpenCallbackLiteral = (
 const collectAcquisitions = (
   program: t.Program,
   context: DataEffectTraversalContext,
-): ResourceCandidate[] => {
-  const output: ResourceCandidate[] = [];
+): {
+  candidates: ResourceCandidate[];
+  rejectedOpenCalls: ReadonlySet<t.Node>;
+} => {
+  const candidates: ResourceCandidate[] = [];
+  const rejectedOpenCalls = new Set<t.Node>();
   traverseDataEffects(program, context, (node) => {
     if (!t.isCallExpression(node) && !t.isOptionalCallExpression(node)) return;
     const reference = acquisitionMethod(node.callee, context.state);
@@ -694,11 +734,17 @@ const collectAcquisitions = (
     ) {
       const callbackForm =
         reference.specifier === "fs" && reference.method === "open";
-      if (callbackForm && rejectsOpenCallbackLiteral(node)) return;
-      if (rejectsOpenFlagLiteral(node, context, callbackForm)) return;
-      if (rejectsOpenModeLiteral(node, context, callbackForm)) return;
+      if (
+        rejectsOpenPath(node, context.state) ||
+        (callbackForm && rejectsOpenCallbackLiteral(node)) ||
+        rejectsOpenFlagLiteral(node, context, callbackForm) ||
+        rejectsOpenModeLiteral(node, context, callbackForm)
+      ) {
+        rejectedOpenCalls.add(node);
+        return;
+      }
     }
-    output.push({
+    candidates.push({
       node,
       specifier: reference.specifier,
       method: reference.method,
@@ -718,7 +764,7 @@ const collectAcquisitions = (
         ),
     });
   });
-  return output;
+  return { candidates, rejectedOpenCalls };
 };
 
 const hasOnlyDirectCloseInvocations = (
@@ -742,6 +788,7 @@ const collectReleases = (
   program: t.Program,
   context: DataEffectTraversalContext,
   acquisitions: readonly ResourceCandidate[],
+  rejectedOpenCalls: ReadonlySet<t.Node>,
 ): JavaScriptSemanticResourceOperation[] => {
   const byBinding = new Map<string, ResourceCandidate[]>();
   for (const acquisition of acquisitions) {
@@ -807,6 +854,7 @@ const collectReleases = (
             receiver.binding,
             acquisition,
             knownAcquisitions,
+            rejectedOpenCalls,
             context.state,
           )),
     );
@@ -952,6 +1000,7 @@ const mayReceiveFulfilledHandle = (
   binding: JavaScriptSemanticBindingState,
   acquisition: ResourceCandidate,
   knownAcquisitions: ReadonlySet<t.Node>,
+  rejectedOpenCalls: ReadonlySet<t.Node>,
   state: JavaScriptSemanticAnalysisState,
 ): boolean =>
   [...binding.initializers, ...binding.referenceInitializers].some(
@@ -960,7 +1009,7 @@ const mayReceiveFulfilledHandle = (
       const { value, awaited } = resourceInitializer(node);
       if (value === acquisition.node) return awaited;
       if (isNullishPlaceholder(value, state)) return false;
-      return !knownAcquisitions.has(value);
+      return !knownAcquisitions.has(value) && !rejectedOpenCalls.has(value);
     },
   );
 
