@@ -48,6 +48,7 @@ import {
   type PlaywrightCdpSession,
 } from "./PlaywrightCdpSession.js";
 import {
+  createCoordinatedClose,
   launchCoordinatedScenarioChromium,
   type BrowserStartupCoordinator,
   type CoordinatedChromiumInstance,
@@ -85,9 +86,11 @@ export interface PlaywrightScenarioBrowserReleaseGate {
   run(): Promise<void>;
 }
 
+type DisconnectAtBoundary = (disconnect: () => Promise<void>) => Promise<void>;
+
 interface PlaywrightScenarioCleanupResources {
   readonly closeBrowser: (
-    disconnectAtBoundary: (disconnect: () => Promise<void>) => Promise<void>,
+    disconnectAtBoundary: DisconnectAtBoundary,
   ) => Promise<void>;
   readonly removeProfile: (() => Promise<void>) | undefined;
   readonly onSettled?: (browserClosed: boolean) => void;
@@ -985,7 +988,6 @@ const openCoordinatedScenarioBrowser = async (input: {
   let releaseProcess: (() => Promise<void>) | undefined;
   let browser: ScenarioBrowserHandle | undefined;
   let createdContext: BrowserContext | undefined;
-  let contextClosed = false;
   let launchStarted = false;
   const launchAbortController = new AbortController();
   const subscription =
@@ -1068,54 +1070,33 @@ const openCoordinatedScenarioBrowser = async (input: {
   }
 
   const cleanup = new PlaywrightScenarioBrowserCleanupOwner({
-    closeBrowser: async (disconnectAtBoundary) => {
-      coordinated.proxy.coordinator.releaseAll();
-      let contextFailure: unknown;
-      if (
-        createdContext !== undefined &&
-        !contextClosed &&
-        (browser?.isConnected() ?? true)
-      ) {
+    closeBrowser: createCoordinatedClose<DisconnectAtBoundary>(
+      "Coordinated browser session cleanup failed",
+      async () => {
+        coordinated.proxy.coordinator.releaseAll();
+        const context = createdContext;
+        if (context === undefined || browser?.isConnected() === false) return;
         try {
           await withPlaywrightExecutionBoundary(
-            () => createdContext!.close(),
+            () => context.close(),
             CDP_CLEANUP_GRACE_MS,
           );
-          contextClosed = true;
         } catch (cause: unknown) {
-          if (browser?.isConnected() === false) contextClosed = true;
-          else contextFailure = cause;
+          if (browser?.isConnected() !== false) throw cause;
         }
-      }
-      let browserFailure: unknown;
-      if (browser !== undefined) {
-        try {
-          await disconnectAtBoundary(() =>
-            withPlaywrightExecutionBoundary(
-              () => browser!.close(),
-              CDP_CLEANUP_GRACE_MS,
-            ),
-          );
-        } catch (cause: unknown) {
-          browserFailure = cause;
-        }
-      }
-      let processFailure: unknown;
-      try {
-        await coordinated.close();
-      } catch (cause: unknown) {
-        processFailure = cause;
-      }
-      const failures = [contextFailure, browserFailure, processFailure].filter(
-        (failure): failure is NonNullable<unknown> => failure !== undefined,
-      );
-      if (failures.length === 1) throw failures[0];
-      if (failures.length > 1)
-        throw new AggregateError(
-          failures,
-          "Coordinated browser session cleanup failed",
+      },
+      async (disconnectAtBoundary) => {
+        const connection = browser;
+        if (connection === undefined) return;
+        await disconnectAtBoundary(() =>
+          withPlaywrightExecutionBoundary(
+            () => connection.close(),
+            CDP_CLEANUP_GRACE_MS,
+          ),
         );
-    },
+      },
+      () => coordinated.close(),
+    ),
     removeProfile: () => removeDirectory(profilePath),
   });
 

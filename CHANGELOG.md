@@ -91,7 +91,7 @@
 
 - Preserve pre-1970 modification times in Qt resource inventories for standalone and embedded resources. [#25675](https://github.com/morluto/rea/pull/25675). Thanks @2SinceJuly.
 
-- Report failed Chromium shutdown steps even when a browser proxy rejects without a reason. Retry only the steps that failed.
+- Keep the browser profile until Chromium shutdown succeeds, even when a cleanup step rejects without a reason. Retry only the failed steps.
 
 - Wait for browser startup proxy shutdown to finish before reporting success to another caller. A failed shutdown can be retried.
 
