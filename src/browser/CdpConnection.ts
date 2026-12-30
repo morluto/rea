@@ -65,10 +65,20 @@ export interface CdpTransportEvent extends CdpReceivedEvent {
   readonly wireBytes: number;
 }
 
-interface PendingCommand {
-  readonly method: string;
+interface CommandRoute {
+  readonly method: CdpCommand;
+  readonly sessionId: string | undefined;
+}
+
+interface CommandContext {
   readonly operation: BrowserObservationOperation;
-  readonly sessionId?: string;
+  readonly commandTimeoutMs: () => number;
+  readonly deadlineKind: () => "command" | "cleanup";
+  readonly scopedIds: Set<number>;
+}
+
+interface PendingCommand extends CommandRoute {
+  readonly operation: BrowserObservationOperation;
   readonly resolve: (value: unknown) => void;
   readonly reject: (error: AnalysisError) => void;
   readonly dispose: () => void;
@@ -154,16 +164,10 @@ class CdpTransportCore {
   }
 
   async send(
-    method: string,
+    route: CommandRoute,
     params: Readonly<Record<string, unknown>>,
-    sessionId: string | undefined,
     signal: AbortSignal | undefined,
-    context: {
-      readonly operation: BrowserObservationOperation;
-      readonly commandTimeoutMs: () => number;
-      readonly deadlineKind: () => "command" | "cleanup";
-      readonly scopedIds: Set<number>;
-    },
+    context: CommandContext,
   ): Promise<unknown> {
     const { operation } = context;
     if (
@@ -183,12 +187,7 @@ class CdpTransportCore {
     if (signal?.aborted === true) throw cancelledBy(operation, signal);
     const id = this.#nextId;
     this.#nextId += 1;
-    const message = JSON.stringify({
-      id,
-      method,
-      params,
-      ...(sessionId === undefined ? {} : { sessionId }),
-    });
+    const message = JSON.stringify({ id, ...route, params });
     return await new Promise((resolve, reject) => {
       const onAbort = (): void => {
         const pending = this.#pending.get(id);
@@ -214,7 +213,7 @@ class CdpTransportCore {
         const recovery = cdpCommandDeadlineRecovery(
           timeoutMs,
           "command",
-          method,
+          route.method,
           cdpCommandTimeoutIsSelectable(operation),
         );
         reject(
@@ -234,9 +233,8 @@ class CdpTransportCore {
         signal === undefined ? undefined : addAbortListener(signal, onAbort);
       context.scopedIds.add(id);
       this.#pending.set(id, {
-        method,
+        ...route,
         operation,
-        ...(sessionId === undefined ? {} : { sessionId }),
         resolve,
         reject,
         reschedule: (timeoutMs: number): void => {
@@ -654,9 +652,8 @@ export class CdpConnection {
       if (disable !== undefined) targetDomains.disable.add(disable);
     }
     const reply = await this.core.send(
-      method,
+      { method, sessionId },
       params ?? {},
-      sessionId,
       signal,
       {
         operation: this.operation,

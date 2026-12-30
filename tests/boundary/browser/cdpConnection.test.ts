@@ -344,6 +344,22 @@ describe("CDP handshake cancellation", () => {
   });
 });
 
+const replyToPageEnable = async (
+  browser: FakeCdpBrowser,
+  connection: CdpConnection,
+  sessionId: string,
+  reply: Readonly<Record<string, unknown>>,
+) => {
+  const rejection = settledCause(connection.send("Page.enable", {}, sessionId));
+  await waitFor(() => expect(browser.commands).toHaveLength(1));
+  const [command] = browser.commands;
+  if (command === undefined)
+    throw new Error("Fake browser received no command");
+  expect(command).toMatchObject({ method: "Page.enable", sessionId });
+  browser.emitRawMessage(JSON.stringify({ ...reply, id: command.id }));
+  return rejection;
+};
+
 describe("CDP connection command responses", () => {
   it("rejects invalid UTF-8 replies without aliasing a literal replacement character", async () => {
     const browser = await startFakeCdpBrowser({
@@ -366,10 +382,7 @@ describe("CDP connection command responses", () => {
         ),
       );
       await expect(control).resolves.toEqual({ storageKey: "�" });
-      const pending = connection.send("Storage.getStorageKey");
-      const rejected = expect(pending).rejects.toMatchObject({
-        reason: "protocol_error",
-      });
+      const rejected = settledCause(connection.send("Storage.getStorageKey"));
       await waitFor(() => expect(browser.commands).toHaveLength(2));
       browser.emitRawMessage(
         Buffer.concat([
@@ -380,7 +393,7 @@ describe("CDP connection command responses", () => {
           Buffer.from('"}}'),
         ]),
       );
-      await rejected;
+      expect(await rejected).toMatchObject({ reason: "protocol_error" });
       expect(connection.isReusable()).toBe(false);
     } finally {
       await connection.close();
@@ -399,17 +412,16 @@ describe("CDP connection command responses", () => {
         "observe_web_session",
       );
       try {
-        const pending = connection.send("Page.enable", {}, selectedSession);
-        const rejection = expect(pending).rejects.toMatchObject({
+        const failure = await replyToPageEnable(
+          browser,
+          connection,
+          selectedSession,
+          reply,
+        );
+        expect(failure).toMatchObject({
           _tag: "BrowserObservationError",
           reason: "protocol_error",
         });
-        await waitFor(() => expect(browser.commands).toHaveLength(1));
-        const command = browser.commands[0];
-        if (command === undefined)
-          throw new Error("Fake browser received no command");
-        browser.emitRawMessage(JSON.stringify({ id: command.id, ...reply }));
-        await rejection;
         await expect(connection.send("Runtime.enable")).rejects.toMatchObject({
           reason: "protocol_error",
         });
@@ -427,26 +439,17 @@ describe("CDP connection command responses", () => {
       "capture_browser_scenario",
     );
     try {
-      const pending = connection.send("Page.enable", {}, "detached-session");
-      const rejection = expect(pending).rejects.toMatchObject({
+      const failure = await replyToPageEnable(
+        browser,
+        connection,
+        "detached-session",
+        { error: detachedError },
+      );
+      expect(failure).toMatchObject({
         command: "Page.enable",
         code: -32_001,
         reportedMessage: "Session with given id not found.",
       });
-      await waitFor(() => expect(browser.commands).toHaveLength(1));
-      const command = browser.commands[0];
-      if (command === undefined)
-        throw new Error("Fake browser received no command");
-      browser.emitRawMessage(
-        JSON.stringify({
-          id: command.id,
-          error: {
-            code: -32_001,
-            message: "Session with given id not found.",
-          },
-        }),
-      );
-      await rejection;
       await expect(connection.send("Runtime.enable")).resolves.toEqual({});
     } finally {
       await connection.close();
