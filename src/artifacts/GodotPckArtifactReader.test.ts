@@ -1008,6 +1008,32 @@ describe("GodotPckArtifactReader", () => {
       });
     },
   );
+  it.each([false, true])(
+    "locates a member size beyond the pack in the carrier (embedded=%s)",
+    async (embedded) => {
+      const invalid = 1n << 40n;
+      const pack = buildGodotPck(4, [
+        { path: "first.gd", data: "one" },
+        { path: "big.bin", data: "x", size: invalid },
+      ]);
+      const carrier = embedded ? embedGodotPck(pack) : pack;
+      const fieldOffset = carrier.indexOf(pckU64(invalid));
+      expect(fieldOffset).toBeGreaterThan(0);
+      await withReader(carrier, async (reader) => {
+        await expect(list(reader)).rejects.toMatchObject({
+          reason: "malformed",
+          parseFailure: {
+            kind: "malformed",
+            format: "godot-pck",
+            field: "size",
+            offset: fieldOffset,
+            detail: expect.stringContaining("member exceeds the pack"),
+          },
+        });
+      });
+    },
+  );
+
   it("keeps an unrepresentable directory offset malformed", async () => {
     const pack = buildGodotPck(4, [{ path: "a.gd", data: "x" }]);
     pack.writeBigUInt64LE((1n << 63n) + 1n, 32);
