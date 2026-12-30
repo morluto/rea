@@ -80,6 +80,37 @@ const unrelatedFileIo = async (directory: string): Promise<void> => {
   }
 };
 
+const captureWithCloseCheck = async (
+  page: Awaited<ReturnType<typeof pageFile>>,
+  failClose: boolean,
+) => {
+  const browser = await fakeWithFilePage(page.url);
+  const identity = await stat(page.path);
+  let closes = 0;
+  interceptFileCloses(async ({ owner, close }) => {
+    if (await sameFile(owner.handle, identity)) {
+      closes += 1;
+      if (failClose && closes === 1) throw new Error("close failed");
+    }
+    await close();
+  });
+  const provider = new CdpBrowserProvider();
+  let result: Awaited<ReturnType<typeof capture>>;
+  try {
+    await unrelatedFileIo(page.directory);
+    expect(closes).toBe(0);
+    result = await capture(browser.endpoint, [page.path], {}, provider);
+    expect(closes).toBe(1);
+  } finally {
+    await provider.close();
+  }
+  expect(closes).toBe(failClose ? 2 : 1);
+  if (!result.ok) throw result.error;
+  const warning = `Closing ${page.path} failed after hashing; the browser provider keeps it and closes it again at shutdown.`;
+  expect(result.value.limitations.includes(warning)).toBe(failClose);
+  return result.value;
+};
+
 describe("file: page scope keys", () => {
   it("names a host-less file URL by its path, ignoring query and fragment", () => {
     const path = resolve("/tmp/a b.html");
@@ -202,21 +233,19 @@ describe("file: page screenshots", () => {
     );
   });
 
-  it.skipIf(process.platform === "win32")(
-    "does not wait on a named pipe at the allowed path",
-    async () => {
+  it.skipIf(process.platform === "win32").each([false, true])(
+    "does not wait on a named pipe at the allowed path (close fails: %s)",
+    async (failClose) => {
       const page = await pageFile();
       await rm(page.path);
       execFileSync("mkfifo", [page.path]);
-      const browser = await fakeWithFilePage(page.url);
-      const result = await capture(browser.endpoint, [page.path]);
-      if (!result.ok) throw result.error;
-      expect(result.value.document_file).toEqual({
+      const result = await captureWithCloseCheck(page, failClose);
+      expect(result.document_file).toEqual({
         path: page.path,
         sha256: null,
         bytes: null,
       });
-      expect(result.value.limitations).toContain(
+      expect(result.limitations).toContain(
         `${page.path} is not a regular file, so REA did not read it and the page's file has no digest.`,
       );
     },
@@ -296,61 +325,43 @@ describe("file: page screenshots", () => {
     }
   });
 
-  it("leaves the digest out when the file grows while it is hashed", async () => {
-    const page = await pageFile("<h1>before</h1>");
-    const browser = await fakeWithFilePage(page.url);
-    const identity = await stat(page.path);
-    let injected = false;
-    interceptFileHandles("read", async ({ handle, args, run }) => {
-      if (!injected && (await sameFile(handle, identity))) {
-        injected = true;
-        await appendFile(page.path, "<p>after</p>");
-      }
-      return await run(...args);
-    });
-    await unrelatedFileIo(page.directory);
-    expect(injected).toBe(false);
-    const result = await capture(browser.endpoint, [page.path]);
-    if (!result.ok) throw result.error;
-    expect(result.value.document_file).toEqual({
-      path: page.path,
-      sha256: null,
-      bytes: null,
-    });
-    expect(result.value.limitations).toContain(
-      `${page.path} changed or was replaced while REA hashed it, so the page's file has no digest.`,
-    );
-  });
+  it.each([false, true])(
+    "reports a file that grows while hashing (close fails: %s)",
+    async (failClose) => {
+      const page = await pageFile("<h1>before</h1>");
+      const identity = await stat(page.path);
+      let injected = false;
+      interceptFileHandles("read", async ({ handle, args, run }) => {
+        if (!injected && (await sameFile(handle, identity))) {
+          injected = true;
+          await appendFile(page.path, "<p>after</p>");
+        }
+        return await run(...args);
+      });
+      await unrelatedFileIo(page.directory);
+      expect(injected).toBe(false);
+      const result = await captureWithCloseCheck(page, failClose);
+      expect(injected).toBe(true);
+      expect(result.document_file).toEqual({
+        path: page.path,
+        sha256: null,
+        bytes: null,
+      });
+      expect(result.limitations).toContain(
+        `${page.path} changed or was replaced while REA hashed it, so the page's file has no digest.`,
+      );
+    },
+  );
 
   it("keeps the digest and closes the file again at shutdown when its close fails", async () => {
     const contents = "<h1>local page</h1>";
     const page = await pageFile(contents);
-    const browser = await fakeWithFilePage(page.url);
-    const identity = await stat(page.path);
-    let calls = 0;
-    interceptFileCloses(async ({ owner, close }) => {
-      if (await sameFile(owner.handle, identity)) {
-        calls += 1;
-        if (calls === 1) throw new Error("close failed");
-      }
-      await close();
-    });
-    const provider = new CdpBrowserProvider();
-    await unrelatedFileIo(page.directory);
-    expect(calls).toBe(0);
-    const result = await capture(browser.endpoint, [page.path], {}, provider);
-    if (!result.ok) throw result.error;
-    expect(result.value.document_file).toEqual({
+    const result = await captureWithCloseCheck(page, true);
+    expect(result.document_file).toEqual({
       path: page.path,
       sha256: createHash("sha256").update(contents).digest("hex"),
       bytes: Buffer.byteLength(contents),
     });
-    expect(result.value.limitations).toContain(
-      `Closing ${page.path} failed after hashing; the browser provider keeps it and closes it again at shutdown.`,
-    );
-    expect(calls).toBe(1);
-    await provider.close();
-    expect(calls).toBe(2);
   });
 
   it("rejects navigation to a file that was not allowed", async () => {
