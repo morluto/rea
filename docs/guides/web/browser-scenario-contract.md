@@ -32,9 +32,18 @@ primary diagnostic when socket cleanup also fails; later policy cleanup retries
 that retained transport and clears cleanup uncertainty only after close succeeds.
 For attached browsers, `block` rejects captures when the selected page or its
 frames are controlled by a service worker or already have a registration,
-including after navigation. Policy checks bracket each artifact capture, including
-the final step. If an external worker takes control while artifacts are being
-captured, REA rejects the capture and retains the completed artifacts in
+including after navigation. Frames with an opaque origin, such as sandboxed
+frames without `allow-same-origin`, can neither be controlled nor hold a
+registration. Some Chromium documents, including `about:blank` and `blob:`,
+may lack a service-worker container. REA reads registrations from an ancestor
+only when Chromium reports matching storage keys for the intervening frames
+and their document identities remain stable throughout the check. When no
+eligible ancestor answers, or a live frame cannot be checked, the capture
+fails with reason `service_worker_state_unknown`. The
+`details.diagnostics.frame_state` field names which case applied. Policy checks
+bracket each artifact capture, including the final step. If an external worker
+takes control while artifacts are being captured, REA rejects the capture and
+retains the completed artifacts in
 `details.diagnostics.collected_artifacts`; they do not establish policy-compliant
 completion. Existing caller registrations are never removed.
 Navigation can run destination code before a newly discovered worker is rejected;
