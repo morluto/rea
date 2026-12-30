@@ -1,11 +1,13 @@
 import { isMissingPathError } from "../filesystem/isMissingPathError.js";
 import { readdir } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import { join } from "node:path";
 import {
   decodeLimit,
   malformedInput,
   ParseFailureError,
 } from "../domain/parseFailure.js";
+import { updateGhidraRegularFileHash } from "./GhidraFileArtifacts.js";
 import { GhidraAdmissionError } from "./GhidraAdmissionError.js";
 import { parseXmlDocument } from "../domain/xmlDocument.js";
 import { decodeXmlPlistText } from "../domain/propertyListXmlText.js";
@@ -84,8 +86,7 @@ const languageDirectories = async (
     try {
       modules = await readdir(join(installDir, root));
     } catch (cause: unknown) {
-      if (cause instanceof Error && "code" in cause && cause.code === "ENOENT")
-        continue;
+      if (isMissingPathError(cause)) continue;
       throw cause;
     }
     for (const module of modules.sort())
@@ -248,6 +249,74 @@ export const readGhidraLanguageCatalog = (
       oversizedFiles: files.filter((_, index) => results[index] === undefined),
     };
   });
+
+export const readGhidraLanguageFingerprint = async (
+  installDir: string,
+  languageId: string,
+  resources: ArtifactResourceScope,
+  signal?: AbortSignal,
+): Promise<string | null> => {
+  const directories = await languageDirectories(installDir, signal);
+  const definitionFiles = await discoverLanguageDefinitionFiles(
+    directories,
+    signal,
+  );
+  const matching: string[] = [];
+  for (const file of definitionFiles) {
+    const definitions = await readLanguageDefinitionFile(
+      file,
+      resources,
+      signal,
+    );
+    if (definitions?.some((definition) => definition.id === languageId))
+      matching.push(join(file, "..", "..", ".."));
+  }
+  if (matching.length === 0) return null;
+  const files: string[] = [];
+  const visit = async (path: string): Promise<void> => {
+    assertArtifactReadActive(signal);
+    const entries = await readdir(path, { withFileTypes: true });
+    assertArtifactReadActive(signal);
+    for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+      assertArtifactReadActive(signal);
+      const child = join(path, entry.name);
+      if (entry.isDirectory()) await visit(child);
+      else if (
+        entry.isFile() &&
+        /\.(?:ldefs|sla|pspec|cspec|sinc)$/u.test(entry.name)
+      )
+        files.push(child);
+    }
+  };
+  for (const module of [...new Set(matching)].sort()) await visit(module);
+  const hash = createHash("sha256");
+  const buffer = Buffer.allocUnsafe(64 * 1024);
+  for (const path of files.sort()) {
+    const relative = path.slice(installDir.length + 1).replaceAll("\\", "/");
+    await withArtifactRegularFile(
+      path,
+      resources,
+      signal,
+      async (descriptor) => {
+        hash
+          .update(relative)
+          .update("\0")
+          .update(String(descriptor.initial.size))
+          .update("\0");
+        await updateGhidraRegularFileHash(
+          descriptor,
+          path,
+          hash,
+          buffer,
+          signal,
+        );
+        assertArtifactReadActive(signal);
+        hash.update("\0");
+      },
+    );
+  }
+  return hash.digest("hex");
+};
 
 /**
  * Check a configured import language against the installation before launch,

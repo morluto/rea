@@ -103,6 +103,11 @@ const SPECIAL_ROM_BYTES: Readonly<Record<number, number>> = {
   0x54: 96 * 16 * 1024,
 };
 
+export const gameBoyDeclaredRomBytes = (sizeCode: number): number | null =>
+  sizeCode <= MAX_ROM_SIZE_CODE
+    ? 0x8000 << sizeCode
+    : (SPECIAL_ROM_BYTES[sizeCode] ?? null);
+
 const testLogos = new Set<string>();
 const testTopHalves = new Set<string>();
 
@@ -125,7 +130,7 @@ export const registerGameBoyTestLogo = (logo: Uint8Array): void => {
 export const hex = (value: number, digits: number): string =>
   `0x${value.toString(16).padStart(digits, "0")}`;
 
-const logoStatus = (
+export const gameBoyLogoStatus = (
   prefix: Uint8Array,
 ): GameBoyRomMetadata["nintendo_logo"] => {
   const logo = prefix.subarray(
@@ -158,7 +163,7 @@ const truncatedHeader = (fileSize: number) =>
 
 export const hasGameBoyRomSignature = (prefix: Uint8Array): boolean =>
   prefix.length >= GAME_BOY_RECOGNITION_BYTES &&
-  logoStatus(prefix) !== "mismatch";
+  gameBoyLogoStatus(prefix) !== "mismatch";
 
 export const gameBoyHeaderChecksum = (header: Uint8Array): number => {
   let sum = 0;
@@ -243,6 +248,31 @@ export const gameBoyRomRegions = (
   },
 ];
 
+export const readGameBoyHeaderFacts = (header: Uint8Array) => {
+  const reader = BinaryReader.fromView(header, true, GAME_BOY_FORMAT);
+  const cgbFlag = reader.u8(GAME_BOY_FIELD.cgbFlag);
+  const cartridgeType = reader.u8(GAME_BOY_FIELD.cartridgeType);
+  const romSizeCode = reader.u8(GAME_BOY_FIELD.romSize);
+  const declaredHeader = reader.u8(GAME_BOY_FIELD.headerChecksum);
+  const declaredGlobal =
+    (reader.u8(GAME_BOY_FIELD.globalChecksum) << 8) |
+    reader.u8(GAME_BOY_FIELD.globalChecksum + 1);
+  return {
+    reader,
+    titleArea: header.subarray(...GAME_BOY_FIELD.title),
+    cgbFlag,
+    cartridgeType,
+    cartridge: CARTRIDGE_TYPES[cartridgeType],
+    romSizeCode,
+    declaredRomBytes: gameBoyDeclaredRomBytes(romSizeCode),
+    ramSizeCode: reader.u8(GAME_BOY_FIELD.ramSize),
+    logo: gameBoyLogoStatus(header),
+    declaredHeader,
+    computedHeader: gameBoyHeaderChecksum(header),
+    declaredGlobal,
+  };
+};
+
 export const parseGameBoyRom = (
   header: Uint8Array,
   fileSize: number,
@@ -256,10 +286,11 @@ export const parseGameBoyRom = (
       { offset: 0, field: "header" },
     );
   const limitations: string[] = [];
-  const reader = BinaryReader.fromView(header, true, GAME_BOY_FORMAT);
+  const facts = readGameBoyHeaderFacts(header);
+  const { reader } = facts;
   const byte = (offset: number): number => reader.u8(offset);
 
-  const nintendoLogo = logoStatus(header);
+  const nintendoLogo = facts.logo;
   if (nintendoLogo === "top-half")
     limitations.push(
       "Logo bytes 0x11C..0x134 differ from the boot logo. The Game Boy Color boot ROM compares only 0x104..0x11C; the original Game Boy compares all 48 bytes.",
@@ -269,7 +300,7 @@ export const parseGameBoyRom = (
       "Logo bytes 0x104..0x134 differ from the boot logo the boot ROM compares.",
     );
 
-  const cgbFlag = byte(GAME_BOY_FIELD.cgbFlag);
+  const cgbFlag = facts.cgbFlag;
   const manufacturer = manufacturerCode(header, cgbFlag);
   const [titleStart, titleEnd] = GAME_BOY_FIELD.title;
   const titleSpanEnd =
@@ -279,18 +310,15 @@ export const parseGameBoyRom = (
         ? GAME_BOY_FIELD.cgbFlag
         : titleEnd;
 
-  const typeByte = byte(GAME_BOY_FIELD.cartridgeType);
-  const type = CARTRIDGE_TYPES[typeByte];
+  const typeByte = facts.cartridgeType;
+  const type = facts.cartridge;
   if (type === undefined)
     limitations.push(
       `Cartridge type ${hex(typeByte, 2)} is outside the documented table, so the mapper is unknown.`,
     );
 
-  const romSizeCode = byte(GAME_BOY_FIELD.romSize);
-  const declaredRomBytes =
-    romSizeCode <= MAX_ROM_SIZE_CODE
-      ? 0x8000 << romSizeCode
-      : (SPECIAL_ROM_BYTES[romSizeCode] ?? null);
+  const romSizeCode = facts.romSizeCode;
+  const declaredRomBytes = facts.declaredRomBytes;
   if (declaredRomBytes === null)
     limitations.push(
       `ROM size code ${hex(romSizeCode, 2)} is outside the documented table, so the declared ROM size is unknown.`,
@@ -304,7 +332,7 @@ export const parseGameBoyRom = (
       `The header declares ${String(declaredRomBytes)} ROM bytes; the ${String(fileSize - declaredRomBytes)} bytes from offset ${hex(declaredRomBytes, 1)} to the end of the file are outside it.`,
     );
 
-  const ramSizeCode = byte(GAME_BOY_FIELD.ramSize);
+  const ramSizeCode = facts.ramSizeCode;
   const declaredRamBytes = RAM_BYTES[ramSizeCode] ?? null;
   if (declaredRamBytes === null)
     limitations.push(
@@ -315,15 +343,13 @@ export const parseGameBoyRom = (
   const oldLicensee = byte(GAME_BOY_FIELD.oldLicensee);
   const sgbFlag = byte(GAME_BOY_FIELD.sgbFlag);
 
-  const declaredHeader = byte(GAME_BOY_FIELD.headerChecksum);
-  const computedHeader = gameBoyHeaderChecksum(header);
+  const declaredHeader = facts.declaredHeader;
+  const computedHeader = facts.computedHeader;
   if (declaredHeader !== computedHeader)
     limitations.push(
       `Declared header checksum ${hex(declaredHeader, 2)} differs from computed ${hex(computedHeader, 2)} over 0x134..0x14C.`,
     );
-  const declaredGlobal =
-    (byte(GAME_BOY_FIELD.globalChecksum) << 8) |
-    byte(GAME_BOY_FIELD.globalChecksum + 1);
+  const declaredGlobal = facts.declaredGlobal;
   const computedGlobal = globalSum & 0xffff;
   if (declaredGlobal !== computedGlobal)
     limitations.push(
@@ -339,9 +365,9 @@ export const parseGameBoyRom = (
     ),
     entry_jump_target: entryJumpTarget(reader),
     nintendo_logo: nintendoLogo,
-    title_raw_hex: hexBytes(header.subarray(titleStart, titleEnd)),
+    title_raw_hex: hexBytes(facts.titleArea),
     title: nulTerminatedPrintableAscii(
-      header.subarray(titleStart, titleSpanEnd),
+      facts.titleArea.subarray(0, titleSpanEnd - titleStart),
     ),
     manufacturer_code: manufacturer,
     cgb_flag: cgbFlag,

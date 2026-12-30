@@ -1,4 +1,9 @@
 import type { ArtifactResourceScope } from "../resources/index.js";
+import { GHIDRA_GAME_BOY_LANGUAGE } from "./GhidraGameBoyProfile.js";
+import {
+  readGhidraLanguageCatalog,
+  readGhidraLanguageFingerprint,
+} from "./GhidraLanguageCatalog.js";
 import type {
   AnalysisProfileResolution,
   ProviderIdentity,
@@ -81,6 +86,7 @@ const readOnlyLoaderRelocationSemantics = "read-only-relocation-limitations";
 export const ghidraPinnedLanguage = (
   target: BinaryTarget,
 ): GhidraLanguageOverride | undefined =>
+  (target.format === "gameboy-rom" ? GHIDRA_GAME_BOY_LANGUAGE : undefined) ??
   ghidraMipsLanguageOverride(target) ??
   ghidraArmLanguageOverride(target) ??
   ghidraRiscvLanguageOverride(target) ??
@@ -94,7 +100,7 @@ export const ghidraEffectiveImportLanguage = (
   configured !== undefined &&
   configured.compilerSpecId === undefined &&
   pinned?.languageId === configured.languageId &&
-  target.architecture === "mips"
+  (target.format === "gameboy-rom" || target.architecture === "mips")
     ? pinned
     : (configured ?? pinned);
 
@@ -116,7 +122,10 @@ const languageOverrideConflict = (
   });
 
 const binaryLoaderPolicy = (
-  target: Extract<BinaryTarget, { format: "raw-binary" | "gamecube-dol" }>,
+  target: Extract<
+    BinaryTarget,
+    { format: "raw-binary" | "gamecube-dol" | "gameboy-rom" }
+  >,
   installation: GhidraInstallationInspection,
 ): Readonly<Record<string, JsonValue>> => ({
   target_kind: target.kind,
@@ -196,6 +205,74 @@ export const resolveGhidraAnalysisProfile = async (
     );
   };
   const analyzerParameters = ghidraAnalyzerParameters(analysis);
+  if (target.format === "gameboy-rom") {
+    if (
+      languageOverride !== undefined &&
+      (languageOverride.languageId !== GHIDRA_GAME_BOY_LANGUAGE.languageId ||
+        (languageOverride.compilerSpecId !== undefined &&
+          languageOverride.compilerSpecId !== "default"))
+    )
+      return err(
+        languageOverrideConflict(
+          languageOverride,
+          "Game Boy ROMs require SM83:LE:16:default with the default compiler specification.",
+          GHIDRA_GAME_BOY_LANGUAGE,
+        ),
+      );
+    const catalog = await readGhidraLanguageCatalog(
+      installation.installDir,
+      resources,
+      signal,
+    );
+    if (
+      !catalog.definitions.some(
+        (language) =>
+          language.id === GHIDRA_GAME_BOY_LANGUAGE.languageId &&
+          language.compilerSpecIds.includes("default"),
+      )
+    )
+      return err(
+        unsupportedTarget(
+          "resolve_analysis_profile",
+          target.path,
+          target.format,
+          "Install a compatible SM83 language (SM83:LE:16:default, compiler default) in GHIDRA_INSTALL_DIR/Ghidra/Processors or Ghidra/Extensions. Stock Ghidra Z80 cannot decode Game Boy ROMs. REA does not install this prerequisite.",
+        ),
+      );
+    const languageFingerprint = await readGhidraLanguageFingerprint(
+      installation.installDir,
+      GHIDRA_GAME_BOY_LANGUAGE.languageId,
+      resources,
+      signal,
+    );
+    if (languageFingerprint === null)
+      return err(
+        unsupportedTarget(
+          "resolve_analysis_profile",
+          target.path,
+          target.format,
+          "The installed SM83 language definition disappeared while the analysis profile was being resolved.",
+        ),
+      );
+    return ok({
+      profile: createProfile({
+        ...binaryLoaderPolicy(target, installation),
+        loader: "BinaryLoader",
+        language_id: GHIDRA_GAME_BOY_LANGUAGE.languageId,
+        compiler_spec_id: "default",
+        language_selection:
+          languageOverride === undefined ? "provider-pinned" : "configured",
+        language_fingerprint: languageFingerprint,
+        entry_point: "0x100",
+        gameboy_import: "physical-banks-overlays-v1",
+        gameboy_header: {
+          ...target.gameBoy,
+          limitations: [...target.gameBoy.limitations],
+        },
+        ...analyzerParameters,
+      }),
+    });
+  }
   if (target.format === "gamecube-dol") {
     const reason = ghidraDolLanguageUnsupportedReason(languageOverride);
     if (reason !== null && languageOverride !== undefined)
