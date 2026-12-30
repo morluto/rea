@@ -273,11 +273,7 @@ export const parseGameBoyRom = (
   const manufacturer = manufacturerCode(header, cgbFlag);
   const [titleStart, titleEnd] = GAME_BOY_FIELD.title;
   const titleSpanEnd =
-    manufacturer !== null
-      ? GAME_BOY_FIELD.manufacturerCode[0]
-      : (cgbFlag & 0x80) !== 0
-        ? GAME_BOY_FIELD.cgbFlag
-        : titleEnd;
+    (cgbFlag & 0x80) !== 0 ? GAME_BOY_FIELD.manufacturerCode[0] : titleEnd;
 
   const typeByte = byte(GAME_BOY_FIELD.cartridgeType);
   const type = CARTRIDGE_TYPES[typeByte];

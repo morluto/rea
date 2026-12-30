@@ -146,6 +146,22 @@ describe("Game Boy cartridge header", () => {
     });
   });
 
+  it("keeps the manufacturer field out of an eleven-character CGB title", () => {
+    expect(
+      parseGb(
+        gameBoyRom({
+          cgbFlag: 0xc0,
+          title: "COLORFUL 11",
+          manufacturerCode: "a!b?",
+        }),
+      ).metadata,
+    ).toMatchObject({
+      title: "COLORFUL 11",
+      cgb: "required",
+      manufacturer_code: null,
+    });
+  });
+
   it("reports checksum mismatches as facts, not refusals", () => {
     const image = parseGb(
       gameBoyRom({ badHeaderChecksum: true, badGlobalChecksum: true }),
