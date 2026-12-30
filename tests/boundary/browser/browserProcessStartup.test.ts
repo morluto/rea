@@ -1,10 +1,13 @@
 import { ChildProcess } from "node:child_process";
-import { once } from "node:events";
+import { EventEmitter, once } from "node:events";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { describe, expect } from "vitest";
+import { describe, expect, vi } from "vitest";
 
+import { ProviderStartupDeadline } from "../../../src/process/ProviderDeadline.js";
+import { observeOutcome } from "../../support/lifecycleHarness.js";
+import { waitFor } from "../../support/testWait.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import {
   processTest as it,
@@ -41,29 +44,38 @@ describe("browser process startup", () => {
     }
   });
 
-  it("returns a delayed valid DevToolsActivePort", async ({ processes }) => {
-    const root = await temporaryRoot();
-    const portPath = join(root, "DevToolsActivePort");
-    const child = processes.spawn(process.execPath, [
-      "-e",
-      `setTimeout(() => require("node:fs").writeFileSync(${JSON.stringify(portPath)}, "43117\\n/browser"), 20); setTimeout(() => {}, 1000)`,
-    ]);
-    try {
-      await expect(
-        waitForBrowserDevtoolsPort({
-          child,
-          executable: process.execPath,
-          activePortPath: portPath,
-          stderr: () => "",
-          timeoutMs: 1_000,
-          pollIntervalMs: 5,
-        }),
-      ).resolves.toBe(43_117);
-    } finally {
-      child.kill("SIGKILL");
-      expect(await waitForExit(child, 5_000)).toBe(true);
-    }
-  });
+  it.for(["missing", "partial"] as const)(
+    "waits for the child to finish publishing a %s DevTools port file",
+    async (initial, { processes }) => {
+      const portPath = join(await temporaryRoot(), "DevToolsActivePort");
+      if (initial === "partial") await writeFile(portPath, "431");
+      const child = processes.spawn(process.execPath, [
+        "-e",
+        'process.stdin.on("data", () => require("node:fs").writeFileSync(process.argv[1], "43117\\n/browser"))',
+        portPath,
+      ]);
+      const poll = vi.spyOn(ProviderStartupDeadline.prototype, "wait");
+      try {
+        const port = observeOutcome(
+          waitForBrowserDevtoolsPort({
+            child,
+            executable: process.execPath,
+            activePortPath: portPath,
+            stderr: () => "",
+            timeoutMs: 1_000,
+            pollIntervalMs: 5,
+          }),
+        );
+        await waitFor(() => expect(poll).toHaveBeenCalled());
+        child.stdin.write("publish");
+        expect(await port).toEqual({ ok: true, value: 43_117 });
+      } finally {
+        poll.mockRestore();
+        child.kill("SIGKILL");
+        expect(await waitForExit(child, 5_000)).toBe(true);
+      }
+    },
+  );
 
   it("classifies signal termination instead of timing out", async ({
     processes,
@@ -71,7 +83,7 @@ describe("browser process startup", () => {
     const root = await temporaryRoot();
     const child = processes.spawn(process.execPath, [
       "-e",
-      "setInterval(() => {}, 1000)",
+      "process.stdin.resume()",
     ]);
     await once(child, "spawn");
     const pending = waitForBrowserDevtoolsPort({
@@ -146,6 +158,71 @@ describe("DevToolsActivePort", () => {
 });
 
 describe("browser startup outcomes", () => {
+  it.each(
+    (["running", "paused"] as const).flatMap((timers) =>
+      [49, 50, 51].map((elapsed) => ({ timers, elapsed })),
+    ),
+  )(
+    "settles a valid port read at $elapsed ms with timers $timers",
+    async ({ elapsed, timers }) => {
+      const activePortPath = join(await temporaryRoot(), "DevToolsActivePort");
+      await writeFile(activePortPath, "43117\n/devtools/browser/fixture");
+      const child = new ChildProcess();
+      const timeoutMs = 50;
+      vi.useFakeTimers({
+        toFake: ["performance", "setTimeout", "clearTimeout"],
+      });
+      const clock = vi.spyOn(performance, "now");
+      try {
+        const pending = waitForBrowserDevtoolsPort({
+          child,
+          executable: process.execPath,
+          activePortPath,
+          stderr: () => "pending read",
+          timeoutMs,
+        });
+        if (timers === "running") vi.advanceTimersByTime(elapsed);
+        else clock.mockReturnValue(elapsed);
+        if (elapsed < timeoutMs) await expect(pending).resolves.toBe(43117);
+        else
+          await expect(pending).rejects.toMatchObject({
+            failure: "timeout",
+            startupTimeoutMs: timeoutMs,
+            stderr: "pending read",
+          });
+        expect(vi.getTimerCount()).toBe(0);
+      } finally {
+        clock.mockRestore();
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it.each(["connected", "already disconnected", "disconnecting"] as const)(
+    "observes a %s Playwright browser while reading its port",
+    async (state) => {
+      const activePortPath = join(await temporaryRoot(), "DevToolsActivePort");
+      await writeFile(activePortPath, "43117\n/devtools/browser/fixture");
+      const browser = Object.assign(new EventEmitter(), {
+        isConnected: () => state !== "already disconnected",
+      });
+      const pending = waitForBrowserDevtoolsPort({
+        browser,
+        executable: process.execPath,
+        activePortPath,
+      });
+      if (state === "disconnecting") browser.emit("disconnected");
+      if (state === "connected") await expect(pending).resolves.toBe(43117);
+      else
+        await expect(pending).rejects.toMatchObject({
+          failure: "disconnected",
+          exitCode: null,
+          signalCode: null,
+        });
+      expect(browser.listenerCount("disconnected")).toBe(0);
+    },
+  );
+
   it("reports bounded timeout diagnostics", async () => {
     await expect(
       waitForBrowserDevtoolsPort({
@@ -170,10 +247,7 @@ describe("browser startup outcomes", () => {
     processes,
   }) => {
     const root = await temporaryRoot();
-    const child = processes.spawn(process.execPath, [
-      "-e",
-      "setTimeout(() => process.exit(3), 10)",
-    ]);
+    const child = processes.spawn(process.execPath, ["-e", "process.exit(3)"]);
 
     const failure = await waitForBrowserDevtoolsPort({
       child,
@@ -186,6 +260,7 @@ describe("browser startup outcomes", () => {
     expect(failure).toBeInstanceOf(BrowserStartupError);
     expect(failure).toMatchObject({
       failure: "exited",
+      exitCode: 3,
       startupTimeoutMs: BROWSER_DEVTOOLS_STARTUP_TIMEOUT_MS,
     });
     expect(String(failure)).toContain(

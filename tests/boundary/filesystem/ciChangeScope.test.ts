@@ -3511,6 +3511,9 @@ it.each([
       web_network: false,
     },
     "scripts/lib/browser-process-startup.mts",
+    "src/process/ProviderDeadline.ts",
+    "src/domain/deadline.ts",
+    "src/kernel/RetryableClose.ts",
     "scripts/lib/browser-runtime-fixture-lifecycle.mjs",
   ),
   [

@@ -18,6 +18,7 @@ import { ellipsisExcerpt } from "../domain/excerpt.js";
 import { safeParseJson } from "../domain/safeJson.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import { isRecord } from "../kernel/isRecord.js";
+import { RetryableClose } from "../kernel/RetryableClose.js";
 import {
   cleanupOwnedProcessGroup,
   cleanupWindowsProcessTree,
@@ -154,8 +155,8 @@ const isAllowedLoopbackRequest = (
 export const createPlaywrightScenarioStartupProxy = async (
   upstreamWsUrl: string,
 ): Promise<PlaywrightScenarioStartupProxy> => {
-  let enabled = false;
-  let closed = false;
+  let mode: "forwarding" | "holding" | "closed" = "forwarding";
+  const shutdown = new RetryableClose();
   const releasedTargets = new Set<string>();
   const waiters = new Map<string, Set<() => void>>();
   const activeSockets = new Set<WebSocket>();
@@ -169,21 +170,21 @@ export const createPlaywrightScenarioStartupProxy = async (
 
   const coordinator: BrowserStartupCoordinator = {
     enable: () => {
-      if (!closed) enabled = true;
+      if (mode !== "closed") mode = "holding";
     },
     releaseTarget: (targetId: string) => {
       releasedTargets.add(targetId);
       releaseWaitersFor(targetId);
     },
     releaseAll: () => {
-      enabled = false;
+      if (mode !== "closed") mode = "forwarding";
       const targetIds = [...waiters.keys()];
       for (const targetId of targetIds) releaseWaitersFor(targetId);
     },
   };
 
   const awaitRelease = (targetId: string): Promise<void> => {
-    if (!enabled || closed || releasedTargets.has(targetId))
+    if (mode !== "holding" || releasedTargets.has(targetId))
       return Promise.resolve();
     return new Promise((resolve) => {
       let callbacks = waiters.get(targetId);
@@ -233,7 +234,7 @@ export const createPlaywrightScenarioStartupProxy = async (
       request.url ?? "/",
       "http://127.0.0.1",
     )?.pathname;
-    if (closed || requestPath !== wsPath) {
+    if (mode === "closed" || requestPath !== wsPath) {
       socket.destroy();
       return;
     }
@@ -243,7 +244,7 @@ export const createPlaywrightScenarioStartupProxy = async (
   });
 
   wss.on("connection", (client) => {
-    if (closed) {
+    if (mode === "closed") {
       client.terminate();
       return;
     }
@@ -293,7 +294,7 @@ export const createPlaywrightScenarioStartupProxy = async (
           }
           const target = sessionTargets.get(sessionId);
           if (
-            enabled &&
+            mode === "holding" &&
             method === "Runtime.runIfWaitingForDebugger" &&
             target !== undefined &&
             target.waitingForDebugger &&
@@ -398,15 +399,15 @@ export const createPlaywrightScenarioStartupProxy = async (
   return {
     endpoint,
     coordinator,
-    close: async () => {
-      if (closed) return;
-      closed = true;
-      coordinator.releaseAll();
-      for (const socket of activeSockets) socket.terminate();
-      activeSockets.clear();
-      await new Promise<void>((resolve) => wss.close(() => resolve()));
-      await new Promise<void>((resolve) => httpServer.close(() => resolve()));
-    },
+    close: () =>
+      shutdown.run(async () => {
+        mode = "closed";
+        coordinator.releaseAll();
+        for (const socket of activeSockets) socket.terminate();
+        activeSockets.clear();
+        await new Promise<void>((resolve) => wss.close(() => resolve()));
+        await new Promise<void>((resolve) => httpServer.close(() => resolve()));
+      }),
   };
 };
 

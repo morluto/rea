@@ -2,9 +2,12 @@
 
 ## Unreleased
 
+- Report incomplete RAM and Joybus entry instructions when inspecting a Game Boy Advance multiboot ROM. [#26691](https://github.com/morluto/rea/pull/26691).
+
 - Keep the selected BEAM and V8 reader limits in file-size errors from the CLI and MCP. Only `max_file_bytes` controls whether the file fits.
 
 - Shorten the refusal you get when no analysis engine is set up, from about 7 KB to about 4 KB. Each setup instruction now appears once, in `remediation.action`, and `details.omitted_fields` says when diagnostics of engines nobody has configured are left out. [#26516](https://github.com/morluto/rea/issues/26516).
+- Rank `uimage-header` firmware architecture candidates by CRC-verified header count, so an architecture with more verified headers outranks one that only appears first in the file. Equal counts keep the earlier file offset first, and `uimage_headers.items` stays in file order. [#25841](https://github.com/morluto/rea/issues/25841).
 
 - Shorten the descriptions of 26 tools that repeated how results over the agent budget are delivered. The `detail` argument of each tool still explains it. [#13302](https://github.com/morluto/rea/issues/13302).
 
@@ -23,11 +26,15 @@
 
 - Keep listing object files after the XFG hash map in Windows SDK libraries. A leading COFF map records its offset and size separately from the symbol tables. [#26272](https://github.com/morluto/rea/pull/26272). Thanks @mvanhorn.
 
+- `rea analyze` now reads an ASAR selected through a link ending in `.asar` even when the file it points to has no extension.
+
 - Read Unity 2018 `global-metadata.dat` files with the older version 24 layouts (272-byte header). `inspect_il2cpp_metadata` names the layout in `version_layout`; linking a binary to these files is not supported yet. [#25537](https://github.com/morluto/rea/issues/25537).
 
 - Stop validating a retained Protobuf descriptor report when MCP cancels a summary request. The original report remains available. [#1065](https://github.com/morluto/rea/issues/1065).
 
 - Stop matching Playwright trace resource references when MCP cancels an import. Earlier verified streams remain available as partial Evidence. [#1065](https://github.com/morluto/rea/issues/1065).
+
+- Reduce the size of MCP tool lists by sharing the path separator in absolute path patterns. Windows drive roots and rooted paths follow the same rules as before.
 
 - Stop validating and summarizing a retained OCI image layout when MCP cancels the request. The original report remains available. [#1065](https://github.com/morluto/rea/issues/1065).
 
@@ -46,6 +53,8 @@
 
 - **Breaking** Repeated `--filter-output` paths to one field now return the same value as a single selector. Scripts that use the former object wrapper should read the selected value directly. CSV and TSV accept repeated paths to one collection. [#25631](https://github.com/morluto/rea/pull/25631). Thanks @ShuaixinHuang.
 
+- CLI help shows the accepted choices for repeatable options such as `rea doctor --provider`. The same choices appear in shell completions.
+
 - Report the saved snapshot path when a batch is cancelled after publication.
 
 - Distinguish Go string literals omitted by an output limit from incomplete string discovery in retained Evidence views.
@@ -62,7 +71,11 @@
 
 - Stop setting up service-worker rules for a detached browser frame when a command reply arrives late. Keep the replacement frame under the selected policy.
 
+- Avoid closing a late browser context again when retrying profile removal. Callers waiting for the same release now observe the same result.
+
 - Share a single browser WebSocket when a second observation starts as the first connection opens. This avoids an extra connection to the same browser endpoint.
+
+- Keep both errors when a browser WebSocket fails to close and forced termination also throws, even if the first exception was `undefined`.
 
 - Report browser target cleanup failures even when the callback rejects without a reason. If the socket also fails to close, retain both failures in order.
 
@@ -73,6 +86,8 @@
 - Stop validating a retained SQLite report when MCP cancels a summary request. The original report remains available. [#1065](https://github.com/morluto/rea/issues/1065).
 
 - Preserve pre-1970 modification times in Qt resource inventories for standalone and embedded resources. [#25675](https://github.com/morluto/rea/pull/25675). Thanks @2SinceJuly.
+
+- Wait for browser startup proxy shutdown to finish before reporting success to another caller. A failed shutdown can be retried.
 
 - When a local page changes during screenshot hashing or is not a regular file, `capture_web_screenshot` now reports that reason even if closing the file also fails.
 
@@ -198,6 +213,8 @@
 - Report the observed file size when `inspect_devicetree` reaches its byte budget. Give the exact retry size when the file fits within the supported ceiling, and show the fixed ceiling when it exceeds it. [#25488](https://github.com/morluto/rea/pull/25488). Thanks @2SinceJuly.
 
 - Keep Flutter libraries whose APK records `.` as the ABI visible to `identify_flutter_build` and selectable in `inspect_dart_aot`. Apply the library path limit to the recorded member name.
+- When an archive member is unreadable, `extract-artifact` reports which member stopped extraction before any files were written and explains how to select other readable entries.
+
 - List and extract the QML files, images and other resources inside programs and libraries built with Qt, and in `.rcc` files. `inspect-artifact` and `extract-artifact` read them without Qt and without running the program. [#3630](https://github.com/morluto/rea/issues/3630).
 
 - Report unknown inventory coverage when a Bink 2 file declares zero frames, width or height. The offset table and any readable frame bytes stay available. [#25551](https://github.com/morluto/rea/pull/25551). Thanks @2SinceJuly.
@@ -549,6 +566,8 @@
 
 - Keep cold tools hidden when an MCP client cancels `discover_tools` before loading starts. [#1065](https://github.com/morluto/rea/issues/1065).
 - Keep cold tools hidden when an MCP client cancels `discover_tools` while its reply is being encoded. [#1065](https://github.com/morluto/rea/issues/1065).
+
+- Read the signing state of known Mach-O slices such as `arm64e.x1`, `arm64v8`, `x86_64h` and 32-bit Arm variants. Report unknown and shadowed slices as incomplete. [#24108](https://github.com/morluto/rea/pull/24108). Thanks @Lew1sWong.
 
 - Report incomplete reads of ELF debug sections as read failures so a short read cannot supply a partial alternate build ID or make a valid debug link look malformed.
 

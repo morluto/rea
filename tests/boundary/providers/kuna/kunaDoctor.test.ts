@@ -554,6 +554,12 @@ it.each([
       name: "version",
       ok: false,
       code: "version_unresolved",
+      details: {
+        probe_failure_reason: "process",
+        exit_code: 3,
+        signal: null,
+        deadline_ms: VERSION_PROBE_DEADLINE_MS,
+      },
     });
 });
 

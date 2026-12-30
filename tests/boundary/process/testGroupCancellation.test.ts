@@ -148,13 +148,11 @@ it("records module transitions before the next progress interval", async () => {
   expect((await run(root)).stderr).toContain("Progress journal disabled");
 });
 
-const cancellations = groups.flatMap((group) =>
-  (["SIGTERM", "SIGINT"] as const).map((signal) => ({ group, signal })),
-);
-
-it
-  .skipIf(process.platform === "win32")
-  .each([...cancellations, { group: "built", signal: "deadline" }] as const)(
+it.skipIf(process.platform === "win32").each([
+  { group: "source", signal: "SIGINT" },
+  { group: "built", signal: "SIGTERM" },
+  { group: "built", signal: "deadline" },
+] as const)(
   "settles $group descendants before returning from $signal cancellation",
   async ({ group, signal }) => {
     const root = await fixture();

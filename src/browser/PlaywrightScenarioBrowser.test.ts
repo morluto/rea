@@ -24,6 +24,10 @@ import {
   DEFAULT_CDP_COMMAND_TIMEOUT_MS,
 } from "../domain/browserDeadline.js";
 import { browserScenarioSchema } from "../domain/browserScenario.js";
+import {
+  releaseLateScenarioCommand,
+  withScenarioCommandDeadline,
+} from "./ScenarioCommandDeadline.js";
 import { PLAYWRIGHT_CLEANUP_CONFIRMATION_TIMEOUT_MS } from "./PlaywrightExecutionBoundary.js";
 import { absoluteCallerPath } from "../filesystem/callerPath.js";
 import { snapshotEnvironment } from "../process/snapshotEnvironment.js";
@@ -1160,24 +1164,18 @@ it("tracks only pending browser cleanup resources and resolves prior errors afte
   const profile = join(root, "profile");
   await mkdir(profile);
   await writeFile(join(profile, "authored-data"), "profile control");
-  let browserDenied = true;
-  let profileDenied = true;
-  let browserCloses = 0;
+  const disconnect = vi
+    .fn(async () => undefined)
+    .mockRejectedValueOnce(new Error("controlled transport close failure"));
+  const removeProfile = vi
+    .fn(async () => rm(profile, { recursive: true }))
+    .mockRejectedValueOnce(new Error("controlled profile removal failure"));
   const finishEvents = vi.fn(async () => undefined);
   const settlements: boolean[] = [];
   const owner = new PlaywrightScenarioBrowserCleanupOwner({
-    closeBrowser: async (disconnectAtBoundary) => {
-      browserCloses++;
-      await disconnectAtBoundary(async () => {
-        if (browserDenied)
-          throw new Error("controlled transport close failure");
-      });
-    },
+    closeBrowser: (atBoundary) => atBoundary(disconnect),
     onSettled: (closed) => settlements.push(closed),
-    removeProfile: async () => {
-      if (profileDenied) throw new Error("controlled profile removal failure");
-      await rm(profile, { recursive: true });
-    },
+    removeProfile,
   });
   try {
     const initial = await Promise.allSettled([
@@ -1196,7 +1194,8 @@ it("tracks only pending browser cleanup resources and resolves prior errors afte
       return failure;
     });
     expect(settlements).toEqual([false]);
-    browserDenied = false;
+    expect(removeProfile).not.toHaveBeenCalled();
+    await access(profile);
     const second: unknown = await owner
       .close()
       .catch((cause: unknown) => cause);
@@ -1207,7 +1206,7 @@ it("tracks only pending browser cleanup resources and resolves prior errors afte
         cleanupResources: ["browser_profile"],
       });
     await access(profile);
-    profileDenied = false;
+    expect(removeProfile).toHaveBeenCalledOnce();
     await owner.close();
     await expect(access(profile)).rejects.toMatchObject({ code: "ENOENT" });
     for (const error of [...firstFailures, second])
@@ -1216,12 +1215,13 @@ it("tracks only pending browser cleanup resources and resolves prior errors afte
         cleanupResources: [],
       });
     await owner.close(finishEvents);
-    expect(browserCloses).toBe(2);
+    expect(disconnect).toHaveBeenCalledTimes(2);
+    expect(removeProfile).toHaveBeenCalledTimes(2);
     expect(finishEvents).toHaveBeenCalledOnce();
     expect(settlements).toEqual([false, true, true]);
   } finally {
-    browserDenied = false;
-    profileDenied = false;
+    disconnect.mockReset();
+    removeProfile.mockReset();
     await owner.close();
   }
 });
@@ -1441,6 +1441,43 @@ it("applies command_timeout_ms to primary target lookup when service workers are
     }
   }
 });
+
+it.each(["close", "detach"] as const)(
+  "shares a late %s failure and retries only until release succeeds",
+  async (method) => {
+    const command = phaseGate();
+    const refusal = new Error("release failed");
+    const release = vi.fn(async () => undefined).mockRejectedValueOnce(refusal);
+    vi.useFakeTimers();
+    try {
+      const operation = observeOutcome(
+        withScenarioCommandDeadline(
+          async () => {
+            await command.hold();
+            return { [method]: release };
+          },
+          40,
+          "command",
+        ),
+      );
+      await vi.advanceTimersByTimeAsync(40);
+      const result = await operation;
+      if (result.ok) throw new Error("Expected command timeout");
+      const retry = () => releaseLateScenarioCommand(result.cause);
+      const first = Promise.allSettled([retry(), retry()]);
+      command.release();
+      const refused = { status: "rejected", reason: refusal };
+      expect(await first).toEqual([refused, refused]);
+      expect(release).toHaveBeenCalledOnce();
+      await retry();
+      await retry();
+      expect(release).toHaveBeenCalledTimes(2);
+    } finally {
+      command.release();
+      vi.useRealTimers();
+    }
+  },
+);
 
 it.each(["resolved", "rejected"] as const)(
   "records a late launch (%s) and keeps its profile until cleanup",

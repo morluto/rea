@@ -14,6 +14,7 @@ import { zstdCompressSync } from "node:zlib";
 
 import { describe, expect, it } from "vitest";
 
+import { unrelatedTestBaseMessage } from "../../../scripts/lib/development-tests.mjs";
 import { npmInvocation } from "../../../scripts/lib/npm-invocation.mjs";
 import { execFileOutput } from "../../../src/process/ExecFileOutput.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -190,6 +191,32 @@ describe("development test runner comparison base", () => {
       vitestArguments: expect.arrayContaining([`--changed=${head}`]),
     });
     expect(plan.stderr).toContain("merge-base");
+  });
+
+  it("distinguishes unrelated history from an unresolved base ref", async () => {
+    const root = await fixture();
+    await git(root, "switch", "--orphan", "unrelated");
+    await writeFile(join(root, "README.md"), "# Unrelated history\n");
+    await git(root, "add", "README.md");
+    await commit(root, "unrelated root");
+    await git(root, "switch", "main");
+
+    await expect(
+      testCommand(root, "changed", "--base", "unrelated", "--dry-run"),
+    ).rejects.toMatchObject({
+      code: 1,
+      stderr: expect.stringContaining(unrelatedTestBaseMessage("unrelated")),
+    });
+
+    const head = (await git(root, "rev-parse", "HEAD")).stdout.trim();
+    const recovered = await testCommand(
+      root,
+      "changed",
+      "--base",
+      "main",
+      "--dry-run",
+    );
+    expect(JSON.parse(recovered.stdout).baseCommit).toBe(head);
   });
 
   it("tells a shallow checkout to deepen history when the base ref exists", async () => {
