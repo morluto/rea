@@ -385,7 +385,7 @@ fi`,
 it("inspects a device through the getprop whitelist", async () => {
   const { binary } = await writeDeviceStub(
     () => `if [ "$1" = "-s" ] && [ "$3" = "shell" ] && [ "$4" = "getprop" ]; then
-  printf '[ro.build.version.sdk]: [34]\\n[ro.kernel.qemu]: [1]\\n[sys.private]: [x]\\n'
+  printf '[ro.build.version.sdk]: [34]\\n[ro.boot.qemu]: [1]\\n[sys.private]: [x]\\n'
   exit 0
 fi`,
   );
@@ -396,7 +396,7 @@ fi`,
   expect(result.emulator_observed).toBe(true);
   expect(result.properties).toEqual([
     { name: "ro.build.version.sdk", value: "34" },
-    { name: "ro.kernel.qemu", value: "1" },
+    { name: "ro.boot.qemu", value: "1" },
   ]);
 });
 

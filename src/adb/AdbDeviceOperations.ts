@@ -130,7 +130,7 @@ export const inspectAdbDeviceOperation = async (
       {
         limitations: [
           "Properties are a fixed whitelist of build identity facts, not the full getprop dump",
-          "emulator_observed is null when the build does not report ro.kernel.qemu",
+          "emulator_observed is null when the build reports neither ro.boot.qemu nor ro.kernel.qemu",
         ],
       },
     ),

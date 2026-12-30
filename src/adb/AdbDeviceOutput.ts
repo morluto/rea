@@ -192,6 +192,8 @@ export const parseAdbDevicesOutput = (
   return { devices, unparsedLines: unparsed.facts(), daemonStarted };
 };
 
+const EMULATOR_PROPERTIES = ["ro.boot.qemu", "ro.kernel.qemu"] as const;
+
 const DEVICE_PROPERTY_WHITELIST = [
   "ro.build.version.release",
   "ro.build.version.sdk",
@@ -200,7 +202,7 @@ const DEVICE_PROPERTY_WHITELIST = [
   "ro.build.fingerprint",
   "ro.build.characteristics",
   "ro.debuggable",
-  "ro.kernel.qemu",
+  ...EMULATOR_PROPERTIES,
   "ro.product.brand",
   "ro.product.device",
   "ro.product.manufacturer",
@@ -231,10 +233,12 @@ export const parseGetpropOutput = (
       ? []
       : [{ name, value } satisfies AdbDeviceProperty];
   });
-  const qemu = values.get("ro.kernel.qemu");
+  const reported = EMULATOR_PROPERTIES.flatMap(
+    (name) => values.get(name) ?? [],
+  );
   return {
     properties,
-    emulatorObserved: qemu === undefined ? null : qemu === "1",
+    emulatorObserved: reported.length === 0 ? null : reported.includes("1"),
   };
 };
 

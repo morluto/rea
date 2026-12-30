@@ -104,7 +104,7 @@ existing analysis families directly, for example
 | ----------------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `inspect_adb_client`    | read               | Resolved binary, version, install path; never contacts the server                                                                                                                                                                     |
 | `list_adb_devices`      | read               | Serial, state, transport, model metadata, inferred emulator/physical kind with basis                                                                                                                                                  |
-| `inspect_adb_device`    | read               | Fixed `getprop` whitelist: build, SDK, patch, fingerprint, product, ABIs, debuggable, `ro.kernel.qemu`                                                                                                                                |
+| `inspect_adb_device`    | read               | Fixed `getprop` whitelist: build, SDK, patch, fingerprint, product, ABIs, debuggable, `ro.boot.qemu`, `ro.kernel.qemu`                                                                                                                |
 | `inspect_adb_display`   | read               | `wm size` and `wm density` as declared                                                                                                                                                                                                |
 | `list_adb_features`     | read               | `pm list features` (hardware/software features, hex GL versions); optional `limit` and `offset` paging                                                                                                                                |
 | `list_adb_services`     | read               | `service list` binder services and interfaces; optional `limit` and `offset` paging                                                                                                                                                   |
@@ -215,9 +215,10 @@ changes between calls.
 - **Inferences carry their basis.** Device `kind` reports
   `kind_basis` (serial prefix or USB transport); APK `role` reports
   `role_basis: file_name`; `emulator_observed` is derived from the build's
-  `ro.kernel.qemu` property: `true` only when its value is `"1"`, `false` for
-  any other reported value, and `null` when the property is absent. The raw
-  property value remains available in `properties`.
+  `ro.boot.qemu` property, which Android 12 and later emulators report, and the
+  older `ro.kernel.qemu`: `true` when either value is `"1"`, `false` when only
+  other values are reported, and `null` when both properties are absent. The raw
+  property values remain available in `properties`.
 - **Device paths are not host paths.** `base_apk_device_path` values live on
   the device filesystem. Only pulls and captures produce host-local paths,
   with byte size and SHA-256 digest on success. A pulled file's host name is

@@ -559,6 +559,26 @@ describe("parseGetpropOutput", () => {
     expect(emulatorObserved).toBe(false);
   });
 
+  it.each([
+    [
+      "the boot property of Android 12 and later",
+      ["[ro.boot.qemu]: [1]"],
+      true,
+    ],
+    [
+      "either property when they differ",
+      ["[ro.kernel.qemu]: [0]", "[ro.boot.qemu]: [1]"],
+      true,
+    ],
+    ["a boot property that denies it", ["[ro.boot.qemu]: [0]"], false],
+  ])("reads the emulator indicator from %s", (_, dump, expected) => {
+    const { properties, emulatorObserved } = parseGetpropOutput(
+      dump.join("\n"),
+    );
+    expect(emulatorObserved).toBe(expected);
+    expect(properties).toHaveLength(dump.length);
+  });
+
   it("reports the emulator indicator unknown when the build omits it", () => {
     const { emulatorObserved } = parseGetpropOutput(
       "[ro.build.version.sdk]: [33]\n",
