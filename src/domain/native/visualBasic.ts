@@ -297,58 +297,77 @@ export const visualBasicFieldsSchema = z.strictObject({
   limitations: z.array(z.string().min(1)).min(1),
 });
 
-export const visualBasicSchema = visualBasicFieldsSchema.superRefine(
-  (report, context) => {
-    const expected = classifyVisualBasic(report);
-    if (
-      expected.status !== report.verdict.status ||
-      expected.unknown_reason !== report.verdict.unknown_reason ||
-      expected.basis !== report.verdict.basis
-    )
-      context.addIssue({
-        code: "custom",
-        path: ["verdict"],
-        message:
-          "Verdict does not follow from the entry stub, header and runtime import",
-      });
-    if (
-      report.header !== null &&
-      report.entry?.header_magic_hex !== VB_HEADER_MAGIC_HEX
-    )
-      context.addIssue({
-        code: "custom",
-        path: ["header"],
-        message: "A header is decoded only behind a VB5! signature",
-      });
-    const expectedCompilation =
-      report.project === null
-        ? null
-        : report.project.native_code_va === null
-          ? "p-code"
-          : "native";
-    if (report.compilation !== expectedCompilation)
-      context.addIssue({
-        code: "custom",
-        path: ["compilation"],
-        message: "Compilation follows from ProjectInfo lpNativeCode",
-      });
-    const partial =
-      report.coverage.stop_reason !== null || report.issues.length > 0;
-    if ((report.coverage.status === "partial") !== partial)
-      context.addIssue({
-        code: "custom",
-        path: ["coverage", "status"],
-        message:
-          "Coverage is partial exactly when a cap stopped decoding or a structure did not validate",
-      });
-    if (report.coverage.issues !== report.issues.length)
-      context.addIssue({
-        code: "custom",
-        path: ["coverage", "issues"],
-        message: "Coverage counts every reported issue",
-      });
-  },
-);
+type DerivedFacts = Omit<
+  z.infer<typeof visualBasicFieldsSchema>,
+  "objects" | "gui_table" | "issues"
+> & { readonly issues: readonly unknown[] };
+
+const checkDerivedFacts = (
+  report: DerivedFacts,
+  context: Pick<z.RefinementCtx, "addIssue">,
+): void => {
+  const expected = classifyVisualBasic(report);
+  if (
+    expected.status !== report.verdict.status ||
+    expected.unknown_reason !== report.verdict.unknown_reason ||
+    expected.basis !== report.verdict.basis
+  )
+    context.addIssue({
+      code: "custom",
+      path: ["verdict"],
+      message:
+        "Verdict does not follow from the entry stub, header and runtime import",
+    });
+  if (
+    report.header !== null &&
+    report.entry?.header_magic_hex !== VB_HEADER_MAGIC_HEX
+  )
+    context.addIssue({
+      code: "custom",
+      path: ["header"],
+      message: "A header is decoded only behind a VB5! signature",
+    });
+  const expectedCompilation =
+    report.project === null
+      ? null
+      : report.project.native_code_va === null
+        ? "p-code"
+        : "native";
+  if (report.compilation !== expectedCompilation)
+    context.addIssue({
+      code: "custom",
+      path: ["compilation"],
+      message: "Compilation follows from ProjectInfo lpNativeCode",
+    });
+  const partial =
+    report.coverage.stop_reason !== null || report.issues.length > 0;
+  if ((report.coverage.status === "partial") !== partial)
+    context.addIssue({
+      code: "custom",
+      path: ["coverage", "status"],
+      message:
+        "Coverage is partial exactly when a cap stopped decoding or a structure did not validate",
+    });
+  if (report.coverage.issues !== report.issues.length)
+    context.addIssue({
+      code: "custom",
+      path: ["coverage", "issues"],
+      message: "Coverage counts every reported issue",
+    });
+};
+
+export const visualBasicSchema =
+  visualBasicFieldsSchema.superRefine(checkDerivedFacts);
+
+const uncheckedRows = z.array(z.unknown());
+
+export const visualBasicHeaderSchema = visualBasicFieldsSchema
+  .extend({
+    objects: uncheckedRows,
+    gui_table: uncheckedRows,
+    issues: uncheckedRows,
+  })
+  .superRefine(checkDerivedFacts);
 
 export type VisualBasicReport = z.infer<typeof visualBasicSchema>;
 export type VisualBasicObject = VisualBasicReport["objects"][number];

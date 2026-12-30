@@ -130,54 +130,52 @@ export class VisualBasicProvider {
       | { readonly sha256: string; readonly bytes: number }
       | undefined;
     try {
-      return ok(
-        await this.#resources.run(async () =>
-          withStableArtifactHandle<VisualBasicReport>(
-            input.path,
-            PE_FILE_CEILING_BYTES,
-            {
-              readBudget: maxFileBytesReadBudget(
-                input.max_file_bytes,
-                MAX_INSPECT_PE_FILE_BYTES,
-              ),
-              retainBytes: (size) => Math.min(size, HEADER_PREFIX_BYTES),
-              signal: options?.signal,
-              resourceScope: this.#resources,
-              ...(this.#fileSystem === undefined
-                ? {}
-                : { fileSystem: this.#fileSystem }),
-              onIdentity: (identity) => {
-                observed = identity;
-              },
-              onVerifiedResult: (value) => {
-                completed = value;
-              },
+      const inspect = async () =>
+        withStableArtifactHandle<VisualBasicReport>(
+          input.path,
+          PE_FILE_CEILING_BYTES,
+          {
+            readBudget: maxFileBytesReadBudget(
+              input.max_file_bytes,
+              MAX_INSPECT_PE_FILE_BYTES,
+            ),
+            retainBytes: (size) => Math.min(size, HEADER_PREFIX_BYTES),
+            signal: options?.signal,
+            resourceScope: this.#resources,
+            ...(this.#fileSystem === undefined
+              ? {}
+              : { fileSystem: this.#fileSystem }),
+            onIdentity: (identity) => {
+              observed = identity;
             },
-            async (handle) => {
-              try {
-                const report = await inspectImage(
-                  admittedByteSource("Visual Basic", handle),
-                  {
-                    path: input.path,
-                    sha256: handle.sha256,
-                    bytes: handle.size,
-                  },
-                  input,
-                  options?.signal,
-                );
-                return report;
-              } catch (cause) {
-                if (
-                  isParseLimit(cause, "pe") &&
-                  !Object.is(cause, options?.signal?.reason)
-                )
-                  throw cause;
-                throw artifactParseFailure(cause, options?.signal);
-              }
+            onVerifiedResult: (value) => {
+              completed = value;
             },
-          ),
-        ),
-      );
+          },
+          async (handle) => {
+            try {
+              const report = await inspectImage(
+                admittedByteSource("Visual Basic", handle),
+                {
+                  path: input.path,
+                  sha256: handle.sha256,
+                  bytes: handle.size,
+                },
+                input,
+                options?.signal,
+              );
+              return report;
+            } catch (cause) {
+              if (
+                isParseLimit(cause, "pe") &&
+                !Object.is(cause, options?.signal?.reason)
+              )
+                throw cause;
+              throw artifactParseFailure(cause, options?.signal);
+            }
+          },
+        );
+      return ok(await this.#resources.run(inspect, options?.signal));
     } catch (cause) {
       return err(visualBasicFailure(cause, input, observed, completed));
     }
