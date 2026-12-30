@@ -215,18 +215,19 @@ export class PlaywrightScenarioBrowserCleanupOwner {
 
 interface AttachedScenarioWaiter {
   readonly signal: AbortSignal | undefined;
-  readonly resolve: (release: () => void) => void;
+  readonly resolve: (lease: AttachedScenarioLease) => void;
   readonly reject: (error: BrowserObservationError) => void;
   subscription: Disposable | undefined;
 }
 
 interface AttachedScenarioAdmission {
-  active: boolean;
+  current: AttachedScenarioLease | undefined;
   readonly waiters: AttachedScenarioWaiter[];
   cleanupOwner: PlaywrightScenarioBrowserCleanupOwner | undefined;
 }
 
 interface AttachedScenarioLease {
+  readonly active: boolean;
   readonly admission: AttachedScenarioAdmission;
   readonly release: () => void;
 }
@@ -237,40 +238,45 @@ const releaseAttachedScenario = (
   key: string,
   admission: AttachedScenarioAdmission,
 ): void => {
-  const waiter = admission.waiters.shift();
-  if (waiter === undefined) {
-    admission.active = false;
-    if (
-      admission.cleanupOwner === undefined &&
-      attachedScenarioAdmissions.get(key) === admission
-    )
-      attachedScenarioAdmissions.delete(key);
-    return;
-  }
-
-  waiter.subscription?.[Symbol.dispose]();
-  if (isAborted(waiter.signal)) {
+  for (;;) {
+    const waiter = admission.waiters.shift();
+    if (waiter === undefined) {
+      admission.current = undefined;
+      if (
+        admission.cleanupOwner === undefined &&
+        attachedScenarioAdmissions.get(key) === admission
+      )
+        attachedScenarioAdmissions.delete(key);
+      return;
+    }
+    waiter.subscription?.[Symbol.dispose]();
+    if (!isAborted(waiter.signal)) {
+      waiter.resolve(grantAttachedScenario(key, admission));
+      return;
+    }
     waiter.reject(
       new BrowserObservationError(OPERATION, "cancelled", {
         cause: waiter.signal.reason,
       }),
     );
-    releaseAttachedScenario(key, admission);
-    return;
   }
-  waiter.resolve(createAttachedScenarioRelease(key, admission));
 };
 
-const createAttachedScenarioRelease = (
+const grantAttachedScenario = (
   key: string,
   admission: AttachedScenarioAdmission,
-): (() => void) => {
-  let released = false;
-  return () => {
-    if (released) return;
-    released = true;
-    releaseAttachedScenario(key, admission);
+): AttachedScenarioLease => {
+  const lease: AttachedScenarioLease = {
+    admission,
+    get active() {
+      return admission.current === lease;
+    },
+    release: () => {
+      if (lease.active) releaseAttachedScenario(key, admission);
+    },
   };
+  admission.current = lease;
+  return lease;
 };
 
 export const attachedScenarioLeaseKey = (
@@ -300,24 +306,21 @@ const acquireAttachedScenario = (
   const admission =
     attachedScenarioAdmissions.get(key) ??
     ({
-      active: false,
+      current: undefined,
       waiters: [],
       cleanupOwner: undefined,
     } satisfies AttachedScenarioAdmission);
   attachedScenarioAdmissions.set(key, admission);
 
   return new Promise((resolve, reject) => {
-    const grant = (release: () => void): void =>
-      resolve({ admission, release });
-    if (!admission.active) {
-      admission.active = true;
-      grant(createAttachedScenarioRelease(key, admission));
+    if (admission.current === undefined) {
+      resolve(grantAttachedScenario(key, admission));
       return;
     }
 
     const waiter: AttachedScenarioWaiter = {
       signal,
-      resolve: (release) => grant(release),
+      resolve,
       reject,
       subscription: undefined,
     };
@@ -333,8 +336,6 @@ const acquireAttachedScenario = (
             cause: signal?.reason,
           }),
         );
-        if (!admission.active && admission.waiters.length === 0)
-          releaseAttachedScenario(key, admission);
       };
       waiter.subscription = addAbortListener(signal, onAbort);
       if (isAborted(signal)) {
@@ -833,32 +834,19 @@ const openAttachedScenarioBrowser = async (
   } catch (cause: unknown) {
     if (cleanupOwner === undefined) {
       if (scenarioCommandPending(cause) !== undefined) {
-        let browserReleased = false;
-        let artifactsRemoved = artifactsDir === undefined;
-        let leaseReleased = false;
-        const releaseLeaseOnce = (): void => {
-          if (leaseReleased) return;
-          leaseReleased = true;
-          lease.release();
-        };
-        const ownedArtifactsDir = artifactsDir;
         const late = new AnalysisCleanupLease(
           async () => {
-            if (!browserReleased) {
+            if (lease.active) {
               await releaseLateScenarioCommand(cause);
-              browserReleased = true;
-              releaseLeaseOnce();
+              lease.release();
             }
-            if (!artifactsRemoved && ownedArtifactsDir !== undefined) {
-              await removeDirectory(ownedArtifactsDir);
-              artifactsRemoved = true;
-            }
+            if (artifactsDir !== undefined) await removeDirectory(artifactsDir);
           },
           {
             get cleanupResources() {
               return [
-                ...(!browserReleased ? ["browser_transport"] : []),
-                ...(!artifactsRemoved ? ["browser_profile"] : []),
+                ...(lease.active ? ["browser_transport"] : []),
+                ...(artifactsDir === undefined ? [] : ["browser_profile"]),
               ];
             },
           },

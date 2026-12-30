@@ -658,8 +658,10 @@ const attachedBrowserFixture = (
       ? {}
       : { command_timeout_ms: commandTimeoutMs }),
   });
+  const connectOverCDP = vi.fn(async () => browser);
   return {
     browser,
+    connectOverCDP,
     environmentSession,
     page,
     open: (signal?: AbortSignal) =>
@@ -668,7 +670,7 @@ const attachedBrowserFixture = (
         {},
         {
           launcher: {
-            connectOverCDP: async () => browser,
+            connectOverCDP,
             launchPersistentContext: async () => {
               throw new Error("Unexpected launch");
             },
@@ -1097,6 +1099,32 @@ it("cancels same-target queued connection before acquiring a browser", async () 
     firstConnection.reject(firstRefusal);
     await first.catch(() => undefined);
   }
+});
+
+it("keeps the next attachment exclusive while retrying an earlier disconnect", async () => {
+  const retry = vi.fn(async () => undefined);
+  const disconnect = vi
+    .fn(retry)
+    .mockRejectedValueOnce(new Error("disconnect failed"));
+  const first = await attachedBrowserFixture({
+    closeBrowser: disconnect,
+  }).open();
+  await expect(first.cleanup.close()).rejects.toMatchObject({
+    reason: "cleanup_failed",
+  });
+
+  const releaseSecond = vi.fn(async () => undefined);
+  const second = attachedBrowserFixture({ closeBrowser: releaseSecond });
+  const third = attachedBrowserFixture();
+  const use = async (fixture: ReturnType<typeof attachedBrowserFixture>) => {
+    const opened = await fixture.open();
+    await opened.cleanup.close();
+  };
+  await Promise.all([use(second), use(third)]);
+
+  expect(disconnect).toHaveBeenCalledTimes(2);
+  expect(retry).toHaveBeenCalledBefore(second.connectOverCDP);
+  expect(releaseSecond).toHaveBeenCalledBefore(third.connectOverCDP);
 });
 
 it("serializes concurrent attach across loopback spellings of one browser", async () => {
