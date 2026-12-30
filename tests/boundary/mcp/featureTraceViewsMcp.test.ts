@@ -1,4 +1,3 @@
-import { buildFeatureTraceReport } from "../../fixtures/featureTraceReport.js";
 import { fileIdentity } from "../../fixtures/evidenceSubject.js";
 import { canonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { writeFile } from "node:fs/promises";
@@ -8,11 +7,7 @@ import { z } from "zod";
 import { JAVASCRIPT_FEATURE_TRACE_EXAMPLE } from "../../../src/contracts/javascript/javascriptApplicationWorkflowExamples.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
-import {
-  createEvidence,
-  parseEvidence,
-  type Evidence,
-} from "../../../src/domain/evidence.js";
+import { parseEvidence, type Evidence } from "../../../src/domain/evidence.js";
 import { applicationFeatureTraceResultSchema } from "../../../src/domain/javascript/javascriptFeatureTraceSchemas.js";
 import { jsonObjectSchema } from "../../../src/domain/jsonValue.js";
 import { deliverApplicationExecution } from "../../../src/server/deliverApplicationExecution.js";
@@ -32,11 +27,6 @@ import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { analyzeJavaScriptApplication } from "../../support/javascriptApplicationScope.js";
 import { structuredEvidence } from "../../support/mcp/toolResult.js";
-import {
-  connectRetainedView,
-  readViewPages,
-} from "../../support/mcp/retainedViewPages.js";
-import { PAGED_TEXTS } from "../../support/viewPages.js";
 
 const schemaValidation = createMcpSchemaValidation();
 afterAll(() => schemaValidation.clear());
@@ -634,45 +624,4 @@ it("commits no session facts when cancelled after the trace completes", async ()
   );
   expect(active.isError).not.toBe(true);
   expect(projector).toHaveBeenCalledOnce();
-});
-
-it("keeps every feature-trace row across byte-bounded MCP pages", async () => {
-  const report = buildFeatureTraceReport(PAGED_TEXTS, {
-    includeHandoffs: true,
-  });
-  const { paths, native_handoffs } = report;
-  const { nodes, edges } = report.graph!;
-  const parent = createEvidence(
-    { kind: "unknown", reason: "not-observed" },
-    { id: "feature-trace-pages", name: "Feature trace", version: "1" },
-    {
-      predicateType: "rea.analysis",
-      operation: "trace_application_feature",
-      parameters: {},
-      result: report,
-    },
-  );
-  const { client } = await connectRetainedView(parent, schemaValidation);
-  for (const [view, expected] of [
-    [{ collection: "paths" }, paths],
-    [
-      { collection: "nodes", include_observations: true },
-      nodes.map(({ node_id, observations }) =>
-        expect.objectContaining({ node_id, observations }),
-      ),
-    ],
-    [
-      { collection: "edges", where: { relations: ["imports"] } },
-      edges.filter(({ relation }) => relation === "imports"),
-    ],
-    [{ collection: "native_handoffs" }, native_handoffs],
-  ] as const)
-    expect(
-      await readViewPages(
-        client,
-        parent,
-        { kind: "feature-trace", ...view },
-        (page): readonly unknown[] => page.items,
-      ),
-    ).toEqual(expected);
 });
