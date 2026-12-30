@@ -189,6 +189,7 @@ const createFridaRecorder = () => {
           sourcePath: source.sourceKind === "file" ? source.path : null,
           sourceSha256: "a".repeat(64),
           messages: [{ type: "send", payload: "observed" }],
+          messagesReceived: 1,
           messagesTruncated: false,
         },
       };
@@ -211,6 +212,7 @@ const createFridaRecorder = () => {
         targetResumeObserved: false,
         scripts: [],
         messages: [],
+        messagesReceived: 0,
         messagesTruncated: false,
       };
     },

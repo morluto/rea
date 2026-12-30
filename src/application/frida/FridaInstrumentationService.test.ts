@@ -38,6 +38,7 @@ const createScriptObservation = () => ({
   sourcePath: null,
   sourceSha256: "a".repeat(64),
   messages: [],
+  messagesReceived: 0,
   messagesTruncated: false,
 });
 
@@ -82,6 +83,7 @@ const createStatus = (
   targetResumeObserved: false,
   scripts: [],
   messages: [],
+  messagesReceived: 0,
   messagesTruncated: false,
   ...overrides,
 });
@@ -243,6 +245,7 @@ it("keeps default Frida status identity and messages and refreshes every summary
       return createStatus({
         state: reads === 1 ? "paused" : "detached",
         messages: [{ observed: reads }],
+        messagesReceived: 1,
         messagesTruncated: reads > 1,
       });
     },
@@ -280,6 +283,7 @@ it("keeps default Frida status identity and messages and refreshes every summary
     source_parameters: input,
     summary: {
       state: "detached",
+      messages_received: 1,
       messages_retained: 1,
       messages_truncated: true,
     },
@@ -315,6 +319,7 @@ it("names the Frida field cap and ignores flags inside a caller payload", async 
               payload: { messages_truncated: true, type_truncated: true },
             },
           ],
+          messagesReceived: 1,
         });
       },
     }),

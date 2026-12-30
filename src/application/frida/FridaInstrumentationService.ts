@@ -204,6 +204,7 @@ export class FridaInstrumentationService {
       targetResumeObserved: false,
       scripts: [],
       messages: loaded?.messages ?? [],
+      messagesReceived: loaded?.messagesReceived ?? 0,
       messagesTruncated: loaded?.messagesTruncated ?? false,
     };
     const closed = await this.#provider.closeSession(session.sessionId);
@@ -400,6 +401,7 @@ export class FridaInstrumentationService {
       targetResumeObserved: false,
       scripts: [],
       messages: loaded.value.messages,
+      messagesReceived: loaded.value.messagesReceived,
       messagesTruncated: loaded.value.messagesTruncated,
     };
     const closed = await this.#provider.closeSession(started.value.sessionId);
@@ -594,6 +596,7 @@ const scriptOutput = (script: FridaScriptObservation) => ({
   script_id: script.scriptId,
   ...sourceOutput(script),
   messages: script.messages,
+  messages_received: script.messagesReceived,
   messages_truncated: script.messagesTruncated,
 });
 
@@ -613,6 +616,7 @@ const sessionStatusOutput = (status: FridaSessionStatus) => ({
     name: script.name,
   })),
   messages: status.messages,
+  messages_received: status.messagesReceived,
   messages_truncated: status.messagesTruncated,
 });
 

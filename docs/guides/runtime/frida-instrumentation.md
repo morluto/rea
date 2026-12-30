@@ -18,6 +18,18 @@ exits can shift rows between pages.
 
 For state and capture-coverage checks, pass `{"session_id":"SESSION_ID","detail":"summary"}` to `frida_session_status`. Each call reads the observed session state and retains the complete observation. The reply is an `inspect_analysis_view` Evidence summary with the session identity, state, scripts, `messages_retained`, and `messages_truncated`; message payloads remain in its `parent_evidence_id`. The count covers retained queued messages, not every target event.
 
+Each captured message has a `sequence`, its zero-based arrival order across all
+scripts in the session, and `received_elapsed_ms`, whole milliseconds on REA's
+monotonic clock from when the session became ready to when REA received the
+message. That is receive time, not the time of the event in the target; send a
+timestamp from the script when target time matters. `messages_received` counts
+messages delivered to REA, including any it could not retain. In
+`frida_session_status` and `instrument_with_frida`, subtracting the number of
+returned messages gives how many whole messages were dropped. In a
+`load_frida_script` result, the count covers only that script, and a gap in
+`sequence` can belong to another script. Evidence saved by earlier versions has
+none of these fields.
+
 The `detail` choice controls delivery only, not how much state is observed:
 
 - `summary` retains the complete observation and returns the summary above.
@@ -50,6 +62,7 @@ A summary's selected fields look like this (excerpt):
 {
   "summary": {
     "state": "running",
+    "messages_received": 50,
     "messages_retained": 50,
     "messages_truncated": false
   }
