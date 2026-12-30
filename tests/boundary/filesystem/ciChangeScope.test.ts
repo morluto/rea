@@ -2022,8 +2022,8 @@ it.for([
   [
     "src/artifacts/ArArtifactReader.ts",
     [
-      "tests/acceptance/arArchiveExtraction.test.ts",
       "tests/boundary/filesystem/arArchiveExtraction.test.ts",
+      "tests/boundary/providers/native/artifactProvider.containerRegions.test.ts",
     ],
   ],
   [
@@ -2036,8 +2036,8 @@ it.for([
   [
     "src/artifacts/tar/TarArtifactReader.ts",
     [
-      "tests/acceptance/tarArchiveCli.test.ts",
       "tests/boundary/mcp/tarArchiveMcp.test.ts",
+      "tests/boundary/providers/native/artifactProvider.containerRegions.test.ts",
     ],
   ],
   [
