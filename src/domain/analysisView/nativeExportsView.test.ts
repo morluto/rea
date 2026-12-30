@@ -37,3 +37,34 @@ it("counts the deduplicated parent and report limitations in the summary", () =>
   ]);
   expect(view.summary).toMatchObject({ limitation_count: 3 });
 });
+
+it("preserves the distinct source count across omission and paging", () => {
+  const omitted = ["A".repeat(6000), "B".repeat(6000)];
+  const parent = {
+    evidenceId: `ev_${"b".repeat(64)}`,
+    operation: "inspect_native_exports",
+    predicateType: "rea.analysis",
+    normalizedResult: {
+      ...report(),
+      limitations: [...report().limitations, ...omitted],
+    },
+    limitations: ["parent caveat", "shared caveat", ...omitted, ...omitted],
+  };
+  const summary = projectView(parent, { kind: "summary" });
+  if (summary.kind !== "summary") throw new Error("expected summary");
+  expect(summary.summary).toMatchObject({ limitation_count: 5 });
+  expect(summary.limitations).toEqual([
+    "parent caveat",
+    "report caveat",
+    "shared caveat",
+    expect.stringContaining("2 additional limitations omitted"),
+  ]);
+  expect(summary.limitations.at(-1)).toContain(parent.evidenceId);
+  for (const collection of ["exports", "issues"]) {
+    const page = projectView(parent, { kind: "native-exports", collection });
+    expect(page).toMatchObject({
+      exports: { limitation_count: 5 },
+      limitations: summary.limitations,
+    });
+  }
+});
