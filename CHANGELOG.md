@@ -3,7 +3,6 @@
 ## Unreleased
 
 - Let a cancelled JVM member page read return while a previous file close is retried. [#26916](https://github.com/morluto/rea/pull/26916) Thanks @XiaoBinGan.
-- Let cancelled Jadx Java module probes return while an earlier retained resource cleanup finishes.
 
 - Let cancelled ELF note, dependency, unwind, build-config and kernel-module inspections return while a previous file close finishes. [#26897](https://github.com/morluto/rea/pull/26897) Thanks @XiaoBinGan.
 
@@ -44,6 +43,8 @@
 - Omit absent fields from Markdown tables while keeping empty strings, nulls and later values. [#26829](https://github.com/morluto/rea/pull/26829) Thanks @2SinceJuly.
 
 - Check GLB image ranges against declared buffer lengths for external and inline data URIs. [#26880](https://github.com/morluto/rea/pull/26880) Thanks @2SinceJuly.
+
+- Let cancelled Jadx Java module probes return while an earlier retained resource cleanup finishes. [#26920](https://github.com/morluto/rea/pull/26920) Thanks @XiaoBinGan.
 
 - Count distinct limitations from both the parent Evidence and the report in native export summaries and pages, including limitations omitted from the inline list. [#26692](https://github.com/morluto/rea/pull/26692)
 
