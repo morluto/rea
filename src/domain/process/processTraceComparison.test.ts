@@ -815,6 +815,84 @@ describe("finite trace dimension attribution", () => {
     });
   });
 
+  it("keeps a language-rejected timestamp ahead of a later screen mismatch", () => {
+    const permitted = { sequence: 0, at_ms: 10, data: "same" };
+    const forbidden = { ...permitted, at_ms: 20 };
+    const observed = (frame: typeof permitted, line: string) =>
+      capture({
+        frames: [frame],
+        rendered_frames: [
+          {
+            sequence: 0,
+            at_ms: 50,
+            columns: 5,
+            rows: 1,
+            cursor_x: line.length,
+            cursor_y: 0,
+            active_buffer: "normal",
+            lines: [line],
+            serialized_state: line,
+          },
+        ],
+        process_samples: [],
+        event_journal: [
+          { collection: "frames", index: 0 },
+          { collection: "rendered_frames", index: 0 },
+        ],
+      });
+    const specification = finiteTraceSpecification(
+      [
+        {
+          id: "early",
+          source: "terminal_raw",
+          exact: permitted,
+          cardinality: { kind: "optional" },
+        },
+        {
+          id: "late",
+          source: "terminal_raw",
+          exact: forbidden,
+          cardinality: { kind: "optional" },
+        },
+        {
+          id: "screen",
+          source: "terminal_rendered",
+          exact: {
+            sequence: 0,
+            at_ms: 50,
+            columns: 5,
+            rows: 1,
+            cursor_x: 4,
+            cursor_y: 0,
+            active_buffer: "normal",
+            lines: ["left"],
+            serialized_state: "left",
+          },
+          cardinality: { kind: "required" },
+        },
+      ],
+      [{ id: "early_screen", trace: ["early", "screen"] }],
+    );
+
+    expect(
+      compareProcessCaptures(
+        observed(permitted, "left"),
+        observed(forbidden, "right"),
+        { traceSpecification: specification },
+      ),
+    ).toMatchObject({
+      trace: { verdict: "different" },
+      first_divergence: {
+        status: "found",
+        dimension: "terminal",
+        left_at_ms: 10,
+        right_at_ms: 20,
+        left: { kind: "raw", ...permitted },
+        right: { kind: "raw", ...forbidden },
+      },
+    });
+  });
+
   it("reports a rendered change after raw timing accepted by the trace", () => {
     const raw = { sequence: 0, at_ms: 10, data: "same" };
     const laterRaw = { ...raw, at_ms: 20 };
