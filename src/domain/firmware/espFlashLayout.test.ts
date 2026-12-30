@@ -76,6 +76,19 @@ describe("ESP partition tables", () => {
     });
   });
 
+  it("locates data after a partition label terminator even with a valid table checksum", () => {
+    const parts = TWO_OTA_PARTITIONS.map((part, index) =>
+      index === 1 ? { ...part, label: "ota\0\0other" } : part,
+    );
+    const decoded = table(partitionTable(parts));
+    expect(decoded.md5.status).toBe("valid");
+    expect(decoded.partitions[1]?.label).toBe("ota");
+    expect(decoded.limitations).toEqual([
+      expect.stringContaining("table-relative offset 0x31"),
+    ]);
+    expect(table(partitionTable(TWO_OTA_PARTITIONS)).limitations).toEqual([]);
+  });
+
   it("accepts a table without an MD5 entry, as the bootloader does", () => {
     const decoded = table(
       partitionTable(TWO_OTA_PARTITIONS, { md5: "absent" }),
