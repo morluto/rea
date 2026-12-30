@@ -17,6 +17,7 @@ runCommand "rea-development-check"
     cp ${../.oxfmtrc.json} .oxfmtrc.json
     cp ${../.nvmrc} .nvmrc
     cp ${./node-archives.json} nix/node-archives.json
+    cp ${./toolchain.nix} nix/toolchain.nix
     cp ${../scripts/check-dependency-install.mjs} scripts/check-dependency-install.mjs
     cp ${../src/kernel/isRecord.ts} src/kernel/isRecord.ts
     cp ${../tests/boundary/filesystem/nixToolchain.test.ts} tests/boundary/filesystem/nixToolchain.test.ts
