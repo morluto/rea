@@ -645,6 +645,7 @@
 * **browser:** preserve cancellation in the CDP execution window ([#19659](https://github.com/morluto/rea/issues/19659)) ([481fd4b](https://github.com/morluto/rea/commit/481fd4ba2169d1c6355f79cd5667f3d6ed383ead))
 * **browser:** preserve cancellation when source map hosts stop abort propagation ([#19918](https://github.com/morluto/rea/issues/19918)) ([61733a0](https://github.com/morluto/rea/commit/61733a0cd6c398f6ac9d94db6f9294bce3a16b97))
 * **browser:** preserve detach failures when browser disconnect also fails ([#26728](https://github.com/morluto/rea/issues/26728)) ([c414971](https://github.com/morluto/rea/commit/c414971cd139f7e203062cdfd5292e73f50e6010))
+* **browser:** preserve navigation stops across storage cleanup failures ([#26790](https://github.com/morluto/rea/issues/26790)) ([88727ee](https://github.com/morluto/rea/commit/88727eea7bfe02803e4e6c2e87609752ec12d3b1))
 * **browser:** preserve screenshot hash failures when closing the file fails ([#26637](https://github.com/morluto/rea/issues/26637)) ([c439357](https://github.com/morluto/rea/commit/c4393571ee9643f7e0c5c54a83044192064dc58f))
 * **browser:** preserve shared socket cleanup rejections without a reason ([#26651](https://github.com/morluto/rea/issues/26651)) ([05c39e1](https://github.com/morluto/rea/commit/05c39e197f5b1aeaa4499d8478b4f063cf7d4bf1))
 * **browser:** propagate discovery cancellation before the CDP deadline ([#19656](https://github.com/morluto/rea/issues/19656)) ([9a7c5e0](https://github.com/morluto/rea/commit/9a7c5e0a509ad37f94bca59ee8fbe3985337f942))
