@@ -872,20 +872,21 @@ export type ArtifactReaderLimitParameter =
     }[ReaderLimitGroup]
   | "artifact_limits.expanded_bytes";
 
-export interface ArtifactReaderLimitFact {
-  readonly parameter: string;
+export type ArtifactReaderLimitFact = {
+  readonly parameter: ArtifactReaderLimitParameter;
   readonly effective_value: number;
   readonly unit: "bytes" | "count";
   readonly minimum: 1;
   readonly maximum: number;
-  readonly required_value?: number | string;
-  readonly lower_bound?: number | string;
   readonly applies_at: "next_operation";
   readonly agent_editable: true;
   readonly can_increase: boolean;
   readonly update_mode: "parameter";
   readonly pending_restart: false;
-}
+} & (
+  | { readonly required_value?: number | string; readonly lower_bound?: never }
+  | { readonly lower_bound: number | string; readonly required_value?: never }
+);
 
 export const artifactReaderParameterLimit = (fact: ArtifactReaderLimitFact) => {
   if (
@@ -901,7 +902,7 @@ export const artifactReaderParameterLimit = (fact: ArtifactReaderLimitFact) => {
   );
 };
 
-export const artifactReaderLimitMaximum = (
+const artifactReaderLimitMaximum = (
   parameter: ArtifactReaderLimitParameter,
 ): number => {
   const [, group, field] = parameter.split(".");
@@ -918,4 +919,46 @@ export const artifactReaderLimitMaximum = (
   if (maximum === undefined || maximum === null || !Number.isFinite(maximum))
     throw new TypeError(`${parameter} names no bounded reader admission`);
   return maximum;
+};
+
+export type ArtifactReaderRequirement =
+  | number
+  | bigint
+  | { readonly lowerBound: number | bigint };
+
+export const artifactReaderLimitFact = (
+  parameter: ArtifactReaderLimitParameter,
+  effectiveValue: number,
+  unit: ArtifactReaderLimitFact["unit"],
+  requirement?: ArtifactReaderRequirement,
+): ArtifactReaderLimitFact => {
+  const partial = typeof requirement === "object";
+  const value = partial ? requirement.lowerBound : requirement;
+  const required =
+    typeof value === "bigint"
+      ? value <= Number.MAX_SAFE_INTEGER
+        ? Number(value)
+        : value.toString()
+      : value;
+  const maximum = artifactReaderLimitMaximum(parameter);
+  const canIncrease =
+    effectiveValue < maximum && (value === undefined || value <= maximum);
+
+  return {
+    parameter,
+    effective_value: effectiveValue,
+    unit,
+    minimum: 1,
+    maximum,
+    ...(required === undefined
+      ? {}
+      : partial
+        ? { lower_bound: required }
+        : { required_value: required }),
+    applies_at: "next_operation",
+    agent_editable: true,
+    can_increase: canIncrease,
+    update_mode: "parameter",
+    pending_restart: false,
+  };
 };

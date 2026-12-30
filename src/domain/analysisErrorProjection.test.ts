@@ -14,6 +14,10 @@ import {
 } from "./analysisErrorCore.js";
 import { ArtifactOperationError } from "./artifactOperationError.js";
 import {
+  artifactReaderLimitFact,
+  MAXIMUM_ARTIFACT_READER_COUNT,
+} from "./artifactReaderLimits.js";
+import {
   BinaryTargetError,
   ConfigurationError,
 } from "./configurationErrors.js";
@@ -805,33 +809,35 @@ it("retains native partial observations and cleanup uncertainty on provider fail
 });
 
 describe("analysis error projection: artifact reader limits", () => {
-  const limited = (canIncrease: boolean) =>
+  const parameter = "artifact_limits.ar.header_count";
+  const limited = (effectiveValue: number) =>
     new ArtifactOperationError("inventory_artifact", "limit", undefined, "", {
-      readerLimit: {
-        parameter: "max_entries",
-        effective_value: 10,
-        unit: "count",
-        minimum: 1,
-        maximum: canIncrease ? 100 : 10,
-        applies_at: "next_operation",
-        agent_editable: true,
-        can_increase: canIncrease,
-        update_mode: "parameter",
-        pending_restart: false,
-      },
+      readerLimit: artifactReaderLimitFact(parameter, effectiveValue, "count"),
     });
 
   it("asks for a raised limit first, and never a same-call retry", () => {
-    expect(projectAnalysisError(limited(true))).toMatchObject({
+    expect(projectAnalysisError(limited(10))).toMatchObject({
       retryable: false,
       retry_class: "change_first",
+      details: {
+        reader_limit: { parameter, effective_value: 10, can_increase: true },
+      },
     });
-    expect(projectAnalysisError(limited(false))).toMatchObject({
+    expect(
+      projectAnalysisError(limited(MAXIMUM_ARTIFACT_READER_COUNT)),
+    ).toMatchObject({
       retryable: false,
       retry_class: "never",
+      details: {
+        reader_limit: {
+          parameter,
+          effective_value: MAXIMUM_ARTIFACT_READER_COUNT,
+          can_increase: false,
+        },
+      },
     });
     const composed = analysisErrorWithCleanupFailure(
-      limited(true),
+      limited(10),
       new ProviderCleanupError(
         "artifact",
         ["/tmp/reader"],
