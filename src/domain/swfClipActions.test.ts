@@ -64,6 +64,22 @@ it.each([
   },
 );
 
+it.each([
+  { code: 26, version: 3 },
+  { code: 70, version: 8 },
+  { code: 94, version: 19 },
+] as const)(
+  "refuses an empty placement payload for tag $code at SWF $version",
+  ({ code, version }) => {
+    const data = swfMovie([swfTag(code)]);
+    data[3] = version;
+    expect(decode(data)).toMatchObject({
+      ok: false,
+      error: { kind: "malformed" },
+    });
+  },
+);
+
 it.each(["FWS", "CWS"])(
   "extracts separate load and key handlers from a sprite placement in %s",
   (signature) => {

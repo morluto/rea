@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Stop suggesting flags such as `--json` where `--format` needs a format name. [#26798](https://github.com/morluto/rea/pull/26798) Thanks @XiaoBinGan.
+- Treat a zero-length `PlaceObject2`, `PlaceObject3` or `PlaceObject4` tag payload as malformed when inspecting an SWF movie.
 
 - Report incomplete RAM and Joybus entry instructions when inspecting a Game Boy Advance multiboot ROM. [#26691](https://github.com/morluto/rea/pull/26691).
 
