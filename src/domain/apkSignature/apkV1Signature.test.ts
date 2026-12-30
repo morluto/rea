@@ -388,6 +388,7 @@ const localRecord = (
   block: ApkV1Entry,
   data: readonly number[],
   override: {
+    readonly method?: number;
     readonly flags?: number;
     readonly crc32?: number;
     readonly compressedSize?: number;
@@ -405,6 +406,7 @@ const localRecord = (
   const view = new DataView(local.buffer);
   view.setUint32(0, 0x04034b50, true);
   view.setUint16(6, override.flags ?? block.flags, true);
+  view.setUint16(8, override.method ?? block.method, true);
   view.setUint32(14, override.crc32 ?? block.crc32, true);
   view.setUint32(18, override.compressedSize ?? block.compressedSize, true);
   view.setUint32(22, override.uncompressedSize ?? block.uncompressedSize, true);
@@ -531,6 +533,15 @@ describe("APK v1 signature block locations", () => {
     expect(refusal(localRecord(block, data, { flags: 0x8 }))).toBe(
       "local header and central directory disagree on the data-descriptor flag",
     );
+    expect(refusal(localRecord(block, data, { method: 8 }))).toBe(
+      "local header compression method 8 differs from the central directory's 0",
+    );
+    expect(
+      refusal(localRecord({ ...block, method: 8 }, data), {
+        ...block,
+        method: 8,
+      }),
+    ).toBeNull();
     const described = { ...block, flags: 0x8 };
     expect(
       refusal(

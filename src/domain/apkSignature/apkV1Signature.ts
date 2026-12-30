@@ -367,6 +367,11 @@ export const parseLocalEntryHeader = (
     return err({
       detail: `local header signature mismatch at byte ${String(at)}`,
     });
+  const method = reader.u16(8);
+  if (method !== entry.method)
+    return err({
+      detail: `local header compression method ${String(method)} differs from the central directory's ${String(entry.method)}`,
+    });
   const flags = reader.u16(6);
   const descriptor = (flags & FLAG_DATA_DESCRIPTOR) !== 0;
   if (descriptor !== ((entry.flags & FLAG_DATA_DESCRIPTOR) !== 0))
