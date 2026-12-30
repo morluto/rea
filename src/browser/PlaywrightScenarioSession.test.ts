@@ -34,6 +34,7 @@ const mocks = vi.hoisted(() => ({
         recordDiscoveredPopup: Mock<
           PlaywrightScenarioStorage["recordDiscoveredPopup"]
         >;
+        loadingStopped: boolean;
         close: Mock<PlaywrightScenarioStorage["close"]>;
       }
     | undefined,
@@ -257,6 +258,7 @@ const fixture = () => {
     limitations: vi.fn<PlaywrightScenarioStorage["limitations"]>(() => []),
     recordDiscoveredPopup:
       vi.fn<PlaywrightScenarioStorage["recordDiscoveredPopup"]>(),
+    loadingStopped: false,
     close: vi.fn<PlaywrightScenarioStorage["close"]>(
       async (stopLoading = false) => ({
         loadingStopped: stopLoading,
@@ -457,6 +459,49 @@ it("assigns attached navigation stopping to the storage owner once", async () =>
   expect(cleanup.close).toHaveBeenCalledTimes(1);
 });
 
+it.each([
+  ["close", "block"],
+  ["close", "allow"],
+  ["setup", "block"],
+] as const)(
+  "preserves a storage stop when detach fails during %s with workers set to %s",
+  async (phase, workers) => {
+    const { cleanup, page, storage } = fixture();
+    const cancellation = new AbortController();
+    storage.close.mockImplementationOnce(async () => {
+      storage.loadingStopped = true;
+      throw new Error("storage detach failed after stop");
+    });
+    if (phase === "setup")
+      storage.initialize.mockImplementationOnce(async () => {
+        cancellation.abort();
+      });
+    const opening = PlaywrightScenarioSession.open(
+      connectedScenario(workers),
+      {},
+      { signal: cancellation.signal },
+    );
+    if (phase === "setup") {
+      await expect(opening).rejects.toMatchObject({
+        _tag: "BrowserObservationError",
+        operation: "capture_browser_scenario",
+        reason: "cancelled",
+      });
+    } else {
+      const session = await opening;
+      await expect(session.close(true)).resolves.toBe("disconnected-external");
+    }
+    expect(storage.close.mock.calls).toEqual([[true]]);
+    expect(
+      mocks.policySend.mock.calls.filter(
+        ([method]) => method === "Page.stopLoading",
+      ),
+    ).toEqual([]);
+    expect(page.evaluate).not.toHaveBeenCalledWith("globalThis.stop()");
+    expect(cleanup.browserClosed).toBe(true);
+  },
+);
+
 it("transfers attached navigation stopping after storage cleanup fails", async () => {
   const { cleanup, storage } = fixture();
   const storageFailure = new Error("storage stop unconfirmed");
@@ -472,7 +517,7 @@ it("transfers attached navigation stopping after storage cleanup fails", async (
   });
   expect(cleanup.close).not.toHaveBeenCalled();
   await expect(session.close()).resolves.toBe("disconnected-external");
-  expect(storage?.close).toHaveBeenCalledWith(true);
+  expect(storage.close.mock.calls).toEqual([[true], [false]]);
   expect(
     mocks.policySend.mock.calls.filter(
       ([method]) => method === "Page.stopLoading",
@@ -480,6 +525,40 @@ it("transfers attached navigation stopping after storage cleanup fails", async (
   ).toHaveLength(2);
   expect(cleanup.close).toHaveBeenCalledTimes(1);
 });
+
+it.each(["block", "allow"] as const)(
+  "retries detach without reclaiming the page stop with workers set to %s",
+  async (workers) => {
+    const { cleanup, page, storage } = fixture();
+    const storageFailure = new Error("storage close failed");
+    const disconnectFailure = new Error("browser still connected");
+    storage.close.mockRejectedValueOnce(storageFailure);
+    cleanup.release.mockRejectedValueOnce(disconnectFailure);
+    const session = await PlaywrightScenarioSession.open(
+      connectedScenario(workers),
+      {},
+      {},
+    );
+
+    await expect(session.close(true)).rejects.toMatchObject({
+      cleanupIncomplete: true,
+      cause: { errors: [storageFailure, disconnectFailure] },
+    });
+    await expect(session.close(true)).resolves.toBe("disconnected-external");
+    expect(storage.close.mock.calls).toEqual([[true], [false]]);
+    expect(
+      mocks.policySend.mock.calls.filter(
+        ([method]) => method === "Page.stopLoading",
+      ),
+    ).toHaveLength(workers === "block" ? 1 : 0);
+    expect(
+      page.evaluate.mock.calls.filter(
+        ([script]) => script === "globalThis.stop()",
+      ),
+    ).toHaveLength(workers === "allow" ? 1 : 0);
+    expect(cleanup.browserClosed).toBe(true);
+  },
+);
 
 it("transfers a late stop request after storage has already released", async () => {
   const { cleanup, storage } = fixture();
@@ -846,6 +925,7 @@ it("retains transferred navigation stopping after setup cleanup fails", async ()
   expect(cleanup.close).not.toHaveBeenCalled();
   expect(retainCleanup).toHaveBeenCalledOnce();
   await retainCleanup.mock.calls[0]![0].release();
+  expect(storage.close.mock.calls).toEqual([[true], [false]]);
   expect(failure).toMatchObject({
     cleanupIncomplete: false,
     cleanupResources: [],

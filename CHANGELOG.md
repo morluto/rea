@@ -131,6 +131,8 @@
 
 - Keep both errors when a browser WebSocket fails to close and forced termination also throws, even if the first exception was `undefined`.
 
+- Preserve new requests in an attached browser tab when a scenario stops loading and then fails to detach or disconnect. Cleanup retries no longer stop the page a second time.
+
 - Keep both cleanup failures when a browser scenario cannot detach its page session and the subsequent browser disconnect also fails.
 
 - Report browser target cleanup failures even when the callback rejects without a reason. If the socket also fails to close, retain both failures in order.
