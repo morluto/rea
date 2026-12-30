@@ -494,10 +494,12 @@ optional inputs do not meet, and REA does not claim strict-mode support.
 
 ### Worker and subprocess limits
 
-The reused CLI boundary workers cap V8 old space at 512 MiB, with or without
-coverage. Ordinary CI also exhausted the former 384 MiB budget after earlier
-files loaded the shared source/contract graph, while later command registration
-and schema/help rendering still needed transient allocation space. This is a
+The reused CLI boundary workers cap V8 old space at 1024 MiB, with or without
+coverage. Loading the shared source/contract graph takes about 350 MiB. In one
+worker that ran all 281 files, the heap settled at 600 to 800 MiB and peaked at
+903 MiB. JavaScript analysis started inside a worker may only use that worker's
+free heap, so the former 512 MiB cap made such cases fail or crash depending on
+which files ran before them. This is a
 measured capacity control, not a suite-wide speedup claim. The worker count
 remains bounded, and spawned REA processes retain their own heap settings.
 Coverage enablement still controls instrumentation, test deadlines and coverage

@@ -54,6 +54,12 @@ const DXGI_NAMES = new Map<number, string>([
   [96, "BC6H_SF16"],
   [98, "BC7_UNORM"],
   [99, "BC7_UNORM_SRGB"],
+  [100, "AYUV"],
+  [101, "Y410"],
+  [102, "Y416"],
+  [103, "NV12"],
+  [104, "P010"],
+  [105, "P016"],
 ]);
 const DDPF_FOURCC = 0x4;
 const DDPF_UNCOMPRESSED = 0x2 | 0x40 | 0x200 | 0x20000;
@@ -61,13 +67,12 @@ const DDSCAPS2_CUBEMAP = 0x200;
 const DDSD_PITCH = 0x8;
 const DDSCAPS2_VOLUME = 0x200000;
 const DDS_RESOURCE_MISC_TEXTURECUBE = 0x4;
+const D3D10_RESOURCE_DIMENSION_TEXTURE2D = 3;
 const D3D10_RESOURCE_DIMENSION_TEXTURE3D = 4;
 
-interface DdsStorageUnit {
-  readonly width: number;
-  readonly height: number;
-  readonly bytes: number;
-}
+type DdsStorageUnit =
+  | { readonly width: number; readonly height: number; readonly bytes: number }
+  | { readonly lumaBytes: 1 | 2 };
 
 const dxgiRange = (first: number, last: number): number[] =>
   Array.from({ length: last - first + 1 }, (_, index) => first + index);
@@ -104,11 +109,19 @@ const DDS_STORAGE_UNITS = new Map<number | string, DdsStorageUnit>([
   ),
   ...storageUnits(dxgiRange(1, 4), 1, 1, 16),
   ...storageUnits(dxgiRange(5, 8), 1, 1, 12),
-  ...storageUnits(dxgiRange(9, 22), 1, 1, 8),
-  ...storageUnits([...dxgiRange(23, 47), 67, ...dxgiRange(87, 93)], 1, 1, 4),
+  ...storageUnits([...dxgiRange(9, 22), 102], 1, 1, 8),
+  ...storageUnits(
+    [...dxgiRange(23, 47), 67, ...dxgiRange(87, 93), 100, 101],
+    1,
+    1,
+    4,
+  ),
   ...storageUnits([...dxgiRange(48, 59), 85, 86, 115, 191], 1, 1, 2),
   ...storageUnits(dxgiRange(60, 65), 1, 1, 1),
   [66, { width: 8, height: 1, bytes: 1 }],
+  [103, { lumaBytes: 1 }],
+  [104, { lumaBytes: 2 }],
+  [105, { lumaBytes: 2 }],
   ...storageUnits([68, 69, 107, "RGBG", "GRGB", "UYVY", "YUY2"], 2, 1, 4),
   ...storageUnits([108, 109], 2, 1, 8),
   ...storageUnits(numericLegacyFourCcs(116), 1, 1, 16),
@@ -127,24 +140,45 @@ const ddsStorageUnit = (
 };
 
 const ddsRowBytes = (width: number, unit: DdsStorageUnit): number =>
-  Math.ceil(width / unit.width) * unit.bytes;
+  "lumaBytes" in unit
+    ? width * unit.lumaBytes
+    : Math.ceil(width / unit.width) * unit.bytes;
+
+interface DdsGeometry {
+  readonly width: number;
+  readonly height: number;
+  readonly depth: number;
+  readonly layers: number;
+  readonly faces: number;
+  readonly mips: number;
+  readonly dx10: DdsMetadata["dx10"];
+}
 
 const ddsExpectedBytes = (
-  width: number,
-  height: number,
-  depth: number,
-  mips: number,
-  layers: number,
-  unit: DdsStorageUnit | undefined,
+  unit: DdsStorageUnit,
+  { width, height, depth, layers, faces, mips, dx10 }: DdsGeometry,
 ): number | null => {
-  if (unit === undefined) return null;
   let total = 0;
-  for (let level = 0; level < mips; level++) {
-    const w = Math.max(1, width >>> level);
-    const h = Math.max(1, height >>> level);
-    const d = Math.max(1, depth >>> level);
-    total += ddsRowBytes(w, unit) * Math.ceil(h / unit.height) * d;
-  }
+  if ("lumaBytes" in unit) {
+    if (
+      dx10?.resource_dimension !== D3D10_RESOURCE_DIMENSION_TEXTURE2D ||
+      dx10.array_size === 0 ||
+      faces !== 1 ||
+      mips !== 1 ||
+      width === 0 ||
+      height === 0 ||
+      width % 2 !== 0 ||
+      height % 2 !== 0
+    )
+      return null;
+    total = ddsRowBytes(width, unit) * (height + height / 2);
+  } else
+    for (let level = 0; level < mips; level++) {
+      const w = Math.max(1, width >>> level);
+      const h = Math.max(1, height >>> level);
+      const d = Math.max(1, depth >>> level);
+      total += ddsRowBytes(w, unit) * Math.ceil(h / unit.height) * d;
+    }
   total *= layers;
   return Number.isSafeInteger(total) ? total : null;
 };
@@ -209,13 +243,24 @@ export const ddsLayout = (
   const pitchDeclared = (u32(8) & DDSD_PITCH) !== 0;
   const rowsUnpadded =
     unit === undefined ||
-    unit.height > 1 ||
+    ("height" in unit && unit.height > 1) ||
     !pitchDeclared ||
     u32(20) === ddsRowBytes(width, unit);
   const expected =
-    invalidVolumeArray || mips === undefined || !rowsUnpadded
+    unit === undefined ||
+    invalidVolumeArray ||
+    mips === undefined ||
+    !rowsUnpadded
       ? null
-      : ddsExpectedBytes(width, height, depth, mips, layers, unit);
+      : ddsExpectedBytes(unit, {
+          width,
+          height,
+          depth,
+          layers,
+          faces,
+          mips,
+          dx10,
+        });
   const payloadOffset = hasDx10 ? 148 : 128;
   const payloadBytes = Math.max(0, fileSize - payloadOffset);
   const limitations: string[] = [];

@@ -692,11 +692,16 @@ describe("reference source import behavior", () => {
       (_, index) => `entry-${String(index).padStart(5, "0")}.txt`,
     );
     const sizeFor = (index: number): number => sizes[index] ?? 1;
-    await Promise.all(
-      written.map((name, index) =>
-        writeFile(join(root, name), "a".repeat(sizeFor(index))),
-      ),
-    );
+    const batchSize = 64;
+    for (let offset = 0; offset < written.length; offset += batchSize) {
+      await Promise.all(
+        written
+          .slice(offset, offset + batchSize)
+          .map((name, index) =>
+            writeFile(join(root, name), "a".repeat(sizeFor(offset + index))),
+          ),
+      );
+    }
 
     const result = await importReferenceSource({
       root,

@@ -192,6 +192,76 @@ it("retains the exact caller reason when cancelled during import descriptor clos
   });
 });
 
+it.each([false, true])(
+  "cancels snapshot admission while retrying a retained close (fails again: %s)",
+  async (failsAgain) => {
+    const { path, runtime, sha256 } = await fixture();
+    const resources = new ArtifactResourceScope();
+    fault.blockSource = true;
+    const failure = await createGhidraTargetSnapshot(path, runtime, sha256, {
+      platform: "linux",
+      resourceScope: resources,
+    }).catch((cause: unknown) => cause);
+    expect(failure).toBeInstanceOf(ArtifactFileCleanupFailure);
+    if (!(failure instanceof ArtifactFileCleanupFailure))
+      throw new Error("Expected retained source cleanup");
+    const source = failure.fileCleanupFailure.owner.handle;
+    expect(source.fd).toBeGreaterThanOrEqual(0);
+    if (!failsAgain) fault.blocked.clear();
+    const gate = phaseGate<FileHandle>();
+    let attempts = 0;
+    fault.onClose = async (handle) => {
+      if (handle !== source) return;
+      attempts += 1;
+      await gate.hold(handle);
+    };
+    const controller = new AbortController();
+    const reason = { caller: "cancel retained import cleanup" };
+    const waiting = createGhidraTargetSnapshot(path, runtime, sha256, {
+      platform: "linux",
+      resourceScope: resources,
+      signal: controller.signal,
+    }).catch((cause: unknown) => cause);
+    try {
+      const retried = await gate.reached(
+        waiting,
+        "retained import close retry",
+      );
+      expect(retried).toBe(source);
+      expect(attempts).toBe(1);
+      const cleanup = resources.retryCleanup();
+      controller.abort(reason);
+      const outcome = await Promise.race([
+        waiting,
+        setImmediate("still waiting" as const),
+      ]);
+      if (outcome === "still waiting")
+        throw new Error("Ghidra import waited for retained descriptor cleanup");
+      expect(outcome).toMatchObject({
+        reason: "cancelled",
+        cancellation: { reason },
+      });
+      expect(source.fd).toBeGreaterThanOrEqual(0);
+      expect(fault.handles).toHaveLength(1);
+      expect(fault.destinations).toHaveLength(1);
+      gate.release();
+      if (failsAgain) {
+        await expect(cleanup).rejects.toMatchObject({ reason: "unavailable" });
+        expect(resources.hasPending).toBe(true);
+        expect(source.fd).toBeGreaterThanOrEqual(0);
+      } else await cleanup;
+    } finally {
+      gate.release();
+      fault.blocked.clear();
+      fault.onClose = undefined;
+      await waiting;
+      await resources.close();
+    }
+    expect(source.fd).toBe(-1);
+    expect(resources.hasPending).toBe(false);
+  },
+);
+
 it("waits for mixed finalization and resolves cleanup only after both exact descriptors release", async () => {
   const { path, runtime, sha256 } = await fixture();
   fault.blockSource = true;

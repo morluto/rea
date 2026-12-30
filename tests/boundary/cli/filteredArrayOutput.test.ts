@@ -153,14 +153,28 @@ it("keeps YAML path spellings and distinct keys in readers with implicit scalar 
 });
 
 it("quotes a standalone equals sign in YAML keys and scalar values", async () => {
-  const value = { query: "=", paths: { "=": "a=b" }, rows: ["="] };
+  const value = {
+    query: "=",
+    paths: { "=": "a=b", "==": "==" },
+    rows: ["=", "a=b", "=="],
+  };
   const selected = await runFilteredCli(value, "yaml", "query");
   expect(selected).toBe('"="\n');
   const output = await runFilteredCli(value, "yaml");
   expect(output).toContain('query: "="');
   expect(output).toContain('"=": a=b');
   expect(output).toContain('- "="');
-  expect(parseAllDocuments(output).map((doc) => doc.toJSON())).toEqual([value]);
+  for (const version of ["1.1", "1.2"] as const) {
+    for (const [text, expected] of [
+      [selected, value.query],
+      [output, value],
+      [renderCliDocument(value, "yaml", false), value],
+    ] as const) {
+      const docs = parseAllDocuments(text, { version });
+      expect(docs.flatMap((doc) => doc.errors)).toEqual([]);
+      expect(docs.map((doc) => doc.toJSON())).toEqual([expected]);
+    }
+  }
 });
 
 it("keeps Unicode line breaks distinct from spaces in YAML keys and paths", async () => {
@@ -678,6 +692,47 @@ it.each(["csv", "tsv"] as const)(
         rows: [column, "n1"],
         pagination: { next_offset: 1, truncated: true },
       });
+  },
+);
+
+it.each(["csv", "tsv"] as const)(
+  "keeps NTFS journal byte offsets separate from MFT record indices in %s",
+  async (format) => {
+    for (const [start, index, limit, nextByte, nextSlot] of [
+      [0, 0, 1, 8, 3],
+      [8, 0, 0, null, 0],
+      [0, 3, 1, 8, null],
+    ] as const) {
+      const report = {
+        operation: "inspect_ntfs_journal",
+        parameters: {
+          start_file_offset: start,
+          max_rows: 1,
+          mft_record_start: index,
+          mft_record_limit: limit,
+        },
+        normalized_result: {
+          rows: [{ kind: start === 0 ? "coverage" : "event" }],
+          nextFileOffset: nextByte,
+          mftMetadata: {
+            record_headers: limit === 0 ? [] : [{ index }],
+            record_header_start_index: index,
+            next_record_header_index: nextSlot,
+          },
+        },
+      };
+      for (const [table, column, pagination] of [
+        ["rows", "kind", { offset: start, limit: 1, next_offset: nextByte }],
+        [
+          "mftMetadata.record_headers",
+          "index",
+          { offset: index, limit, next_offset: nextSlot },
+        ],
+      ] as const) {
+        const exported = await exportColumn(report, format, table, column);
+        expect(exported.pagination).toEqual(pagination);
+      }
+    }
   },
 );
 

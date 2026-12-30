@@ -1554,7 +1554,13 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
         "resolves section note names from a compressed string table through CLI and MCP",
       ),
     ),
-    SHARED_INSPECTION_CANCEL,
+    covered(
+      SHARED_INSPECTION_CANCEL_TEST,
+      test(
+        "tests/boundary/filesystem/elfNotesCancellation.test.ts",
+        "cancels ELF note inspection while a retained descriptor closes",
+      ),
+    ),
   ),
   "rea-elf-unwind-ranges": inProcess(
     covered(
@@ -2523,6 +2529,10 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
         test(
           UEFI_PROVIDER,
           "waits for committed output finalization during late cancellation and retries retained cleanup",
+        ),
+        test(
+          "tests/boundary/uefi/retainedCleanupCancellation.test.ts",
+          "cancels UEFI inspection while a retained descriptor closes",
         ),
       ),
       cleanup: covered(
