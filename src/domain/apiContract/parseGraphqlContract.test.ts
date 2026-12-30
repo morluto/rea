@@ -9,6 +9,7 @@ import {
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { expect, it, vi } from "vitest";
+import { projectView } from "../../../tests/fixtures/projectAnalysisView.js";
 import { parseGraphqlContractSteps } from "./parseGraphqlContract.js";
 import { AnalysisCancelledError } from "../analysisErrorCore.js";
 import {
@@ -253,6 +254,47 @@ it("keeps duplicate fragment names ambiguous and missing fragments explicit", ()
   ]);
   expect(report.summary.unresolved_spreads).toBe(2);
   expect(report.source_coverage.status).toBe("partial");
+});
+
+it("selects each contract collection by its own keys", () => {
+  const report = successful(
+    "type Query { value: String other: String } type Extra { id: ID }",
+    "query Q { value ...A } query R { other ...B } fragment A on Query { value }",
+  );
+  const parent = {
+    evidenceId: `ev_${"a".repeat(64)}`,
+    operation: API_CONTRACT_OPERATION,
+    predicateType: "rea.analysis",
+    normalizedResult: report,
+    artifact: report.artifact,
+    limitations: [],
+  };
+  const missing = report.fragment_spreads.find((row) => row.name === "B");
+  const reference = report.references.find((row) => row.field_name === "other");
+  for (const [collection, filter, row] of [
+    ["types", { names: ["Extra"] }, report.types[1]],
+    ["definitions", { kinds: ["fragment"] }, report.definitions[2]],
+    [
+      "references",
+      { schema_field_ids: [reference?.schema_field_id] },
+      reference,
+    ],
+    ["fragment-spreads", { states: ["missing"] }, missing],
+  ] as const) {
+    expect(row, collection).toBeDefined();
+    expect(
+      projectView(parent, {
+        kind: "graphql-contract",
+        collection,
+        fields: [],
+        ...filter,
+      }),
+    ).toMatchObject({
+      items: [{ source: row?.source }],
+      coverage: { total: 1 },
+      source_coverage: report.source_coverage,
+    });
+  }
 });
 
 it("preserves duplicate SDL field occurrences without selecting a model winner", () => {

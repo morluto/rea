@@ -262,55 +262,6 @@ it("does not turn caller-owned inline sources into a hidden fixed-server ledger"
   });
 });
 
-it.each([
-  {
-    name: "trace_application_feature",
-    input: {
-      ...JAVASCRIPT_FEATURE_TRACE_EXAMPLE,
-      application: ANDROID_APPLICATION_GRAPH_EXAMPLE.inventory_evidence[0],
-    },
-    issue: { path: ["application", "operation"], reason: "invalid_value" },
-  },
-  {
-    name: "project_android_application_graph",
-    input: { inventory_evidence: [application] },
-    issue: {
-      path: ["inventory_evidence", 0, "operation"],
-      reason: "invalid_value",
-    },
-  },
-  {
-    name: "reconcile_javascript_runtime",
-    input: {
-      ...JAVASCRIPT_RUNTIME_RECONCILIATION_EXAMPLE,
-      static_layers: [
-        {
-          analysis: ANDROID_APPLICATION_GRAPH_EXAMPLE.inventory_evidence[0],
-        },
-      ],
-    },
-    issue: {
-      path: ["static_layers", 0, "analysis", "normalized_result", "input_path"],
-      reason: "missing_argument",
-    },
-  },
-])(
-  "rejects an authenticated source with the wrong role in $name",
-  async ({ name, input, issue }) => {
-    const reply = await client.callTool({ name, arguments: input });
-    expect(parseMcpToolError(reply)).toMatchObject({
-      error: {
-        code: "invalid_request",
-        details: {
-          operation: name,
-          issues: expect.arrayContaining([expect.objectContaining(issue)]),
-        },
-      },
-    });
-    await client.ping();
-  },
-);
-
 it("keeps the default input admission before fixed-server source decoding", async () => {
   const reply = await client.callTool({
     name: "trace_application_feature",

@@ -18,10 +18,13 @@ import {
   renderInputSchemaRemediation,
   type InputSchemaRemediationSpelling,
 } from "../domain/analysisErrorPresentation.js";
+import { analysisEvidenceDeliveryOptions } from "./analysisEvidenceDeliveryOptions.js";
+import { optionFlagName } from "./optionFields.js";
 import type { AnalysisRefusalSpelling } from "../domain/analysisRefusalSpelling.js";
 import { isRecord } from "../kernel/isRecord.js";
 import {
   cliCommandForOperation,
+  cliRegistrationForOperation,
   type CliCommandEntry,
   type CliCommandOperation,
 } from "./commandRegistry.js";
@@ -441,6 +444,41 @@ const cliFlagForOperations = (
   return undefined;
 };
 
+const recoveryControl = (
+  context: CliCommandOutputProjectionContext,
+  parameter: string,
+  operation: string,
+): string => {
+  const delivery = Object.hasOwn(analysisEvidenceDeliveryOptions, parameter);
+  const selected = context.operations.some(({ name }) => name === operation);
+  const registration =
+    selected && !delivery
+      ? undefined
+      : cliRegistrationForOperation(
+          operation,
+          context.commands,
+          context.recordedCommands,
+        );
+  const registered =
+    typeof registration === "object" ? registration : undefined;
+  const bindings =
+    !selected && registered !== undefined
+      ? [registered.operation]
+      : orderedOperations(context.operations, operation);
+  const flag = cliFlagForOperations(parameter, bindings);
+  if (flag !== undefined)
+    return bindings.some(({ flags }) => flags[parameter] === flag)
+      ? flag
+      : `${parameter} (in ${flag})`;
+  if (
+    delivery &&
+    registered !== undefined &&
+    Object.hasOwn(registered.entry.definition.options?.shape ?? {}, parameter)
+  )
+    return `--${optionFlagName(parameter)}`;
+  return parameter;
+};
+
 export const cliRefusalSpelling = (
   context: CliCommandOutputProjectionContext,
   selectedCommand?: string,
@@ -449,14 +487,8 @@ export const cliRefusalSpelling = (
   return {
     operationLabel: (operation) => projectedCommand(context, operation),
     callerLifetime: "invocation",
-    control: (parameter, operation) => {
-      const operations = orderedOperations(context.operations, operation);
-      const flag = cliFlagForOperations(parameter, operations);
-      if (flag === undefined) return parameter;
-      return operations.some(({ flags }) => flags[parameter] === flag)
-        ? flag
-        : `${parameter} (in ${flag})`;
-    },
+    control: (parameter, operation) =>
+      recoveryControl(context, parameter, operation),
     call: (operation) => {
       const selected = controls.find(({ name }) => name === operation);
       const command =

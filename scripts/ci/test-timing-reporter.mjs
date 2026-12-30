@@ -34,7 +34,7 @@ export default class TestTimingReporter {
     let selectionPassed;
     if (success && selection) {
       const { parseTestSelection } = await import(
-        new URL("./test-selection.mjs", import.meta.url).href
+        new URL("./test-plan.mjs", import.meta.url).href
       );
       const plan = parseTestSelection(selection);
       const paths = files.map(({ name }) =>

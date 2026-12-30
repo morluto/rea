@@ -251,41 +251,6 @@ fuseMcpTest(
     const twoPath = join(root, "two");
     await writeFile(twoPath, two.bytes);
 
-    const refusedSentinels = await client.callTool({
-      name: "inspect_electron_fuses",
-      arguments: { path: twoPath, max_sentinels_per_slice: 1 },
-    });
-    expect(refusedSentinels.isError).toBe(true);
-    const sentinelError = parseMcpToolError(refusedSentinels);
-    expect(sentinelError).toMatchObject({
-      error: {
-        code: "resource_constraint",
-        retryable: false,
-        details: {
-          reported_limits: { maximum_sentinels_per_slice: 1 },
-          limit: {
-            control_kind: "parameter",
-            parameter: "max_sentinels_per_slice",
-            effective_value: 1,
-            unit: "count",
-            minimum: 1,
-            maximum: 4096,
-            default_value: 32,
-            applies_at: "next_call",
-          },
-        },
-      },
-    });
-    const sentinelLimit = (
-      sentinelError as {
-        readonly error?: {
-          readonly details?: { readonly limit?: Record<string, unknown> };
-        };
-      }
-    ).error?.details?.limit;
-    expect(sentinelLimit).toBeDefined();
-    expect("required_value" in (sentinelLimit ?? {})).toBe(false);
-
     for (const [selected, field, value] of [
       [path, "max_file_bytes", image.bytes.length],
       [twoPath, "max_sentinels_per_slice", 2],

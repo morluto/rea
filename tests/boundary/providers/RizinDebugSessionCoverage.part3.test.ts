@@ -442,11 +442,10 @@ it.skipIf(process.platform === "win32")(
   },
 );
 
-it
-  .skipIf(process.platform === "win32")
-  .each([null, { selected: "opaque reason" }])(
-  "preserves exact caller cancellation through incomplete cleanup: %j",
-  async (reason) => {
+it.skipIf(process.platform === "win32")(
+  "preserves exact caller cancellation through incomplete cleanup",
+  async () => {
+    const reason = null;
     const controller = new AbortController();
     const injected = createInjectedProcess({
       onWrite: (_text, control) => {

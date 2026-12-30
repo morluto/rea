@@ -423,6 +423,7 @@ const runSetupWorkflow = async (
   );
   if (desktop.blocker !== undefined) return fail(desktop.blocker);
   const planned = await planSetupActions({
+    dshToolLoading: options.dshToolLoading,
     discovery: planDiscovery,
     host,
     providerEnvironment,

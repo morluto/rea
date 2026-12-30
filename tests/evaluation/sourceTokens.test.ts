@@ -159,7 +159,7 @@ it("distinguishes numeric starts from digits inside identifiers", () => {
 });
 
 it("keeps token offsets across control and Unicode whitespace", () => {
-  const source = "\uFEFFπ\v!\f~\u00A0名\u2028=>\r\nx";
+  const source = "\uFEFFπ\v!\f~\u00A0名\u2028=>\r\nx \t  y\u3000";
   const { tokens } = tokenize(source);
   expect(tokens.map(({ text, start }) => [text, start])).toEqual([
     ["π", 1],
@@ -168,6 +168,7 @@ it("keeps token offsets across control and Unicode whitespace", () => {
     ["名", 7],
     ["=>", 9],
     ["x", 13],
+    ["y", 18],
   ]);
 });
 

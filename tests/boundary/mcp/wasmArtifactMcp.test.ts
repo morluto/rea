@@ -8,8 +8,7 @@ import {
 import { afterAll, expect, it, onTestFinished, vi } from "vitest";
 
 import { closedAfterTest } from "../../support/closedAfterTest.js";
-import { phaseGate, settledCause } from "../../support/lifecycleHarness.js";
-import { observeToolCall } from "../../support/mcpToolCallObserver.js";
+import { phaseGate } from "../../support/lifecycleHarness.js";
 import * as jsonSizing from "../../../src/domain/jsonStringByteLength.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { readFile, realpath, writeFile } from "node:fs/promises";
@@ -31,6 +30,7 @@ import {
 } from "../../fixtures/wasm/artifact.js";
 import { waitFor } from "../../support/testWait.js";
 import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
+import { cancelledViewScan } from "../../support/mcp/cancelledViewScan.js";
 
 const schemaValidation = createMcpSchemaValidation();
 afterAll(() => schemaValidation.clear());
@@ -635,58 +635,24 @@ it("stops sizing a retained WAT page on cancellation and preserves it for retry"
     value,
     inspect,
   );
-  const before = harness.session.recordsForAnalysis();
-  const request = {
-    name: "inspect_analysis_view",
-    arguments: {
-      source: {
-        kind: "retained-evidence",
-        evidence_id: summary.parent_evidence_id,
-      },
-      view: { kind: "wasm", facet: "wat", offset: 0, limit },
+  const retry = await cancelledViewScan({
+    client: harness.client,
+    session: harness.session,
+    parent: retained,
+    total: limit / 2,
+    view: { kind: "wasm", facet: "wat", offset: 0, limit },
+    watch: (visit) => {
+      const measure = jsonSizing.jsonStringCharacterByteLength;
+      const sizing = vi
+        .spyOn(jsonSizing, "jsonStringCharacterByteLength")
+        .mockImplementation((body, offset) => {
+          if (body === text) visit();
+          return measure(body, offset);
+        });
+      return [() => sizing.mockRestore()];
     },
-  };
-  const controller = new AbortController();
-  const reason = new Error("cancel during WAT page sizing");
-  const observed = observeToolCall(request.name, { kind: "none" });
-  const measure = jsonSizing.jsonStringCharacterByteLength;
-  let measured = 0;
-  const sizing = vi
-    .spyOn(jsonSizing, "jsonStringCharacterByteLength")
-    .mockImplementation((body, offset) => {
-      if (body === text && ++measured === 1)
-        setImmediate(() => controller.abort(reason));
-      return measure(body, offset);
-    });
-  const call = settledCause(
-    harness.client.callTool(request, { signal: controller.signal }),
-  );
-  try {
-    expect(await call).toMatchObject({
-      code: "REQUEST_TIMEOUT",
-      message: expect.stringContaining(reason.message),
-    });
-    await observed.settled(
-      new Promise<never>(() => undefined),
-      "WAT page cancellation",
-    );
-    expect(measured).toBeGreaterThan(0);
-    expect(measured).toBeLessThan(limit / 2);
-    expect(observed.replies).toEqual([]);
-    expect(harness.session.recordsForAnalysis()).toEqual(before);
-    expect(harness.session.evidenceById(summary.parent_evidence_id)).toEqual(
-      retained,
-    );
-  } finally {
-    controller.abort();
-    await call;
-    sizing.mockRestore();
-    observed.restore();
-  }
-
-  const retry = await harness.client.callTool(request);
-  expect(retry.isError).not.toBe(true);
-  expect(parseEvidence(retry.structuredContent)).toMatchObject({
+  });
+  expect(retry).toMatchObject({
     evidence_links: [summary.parent_evidence_id],
     normalized_result: {
       item: { text: text.slice(0, limit - 1), unit: "utf16-code-units" },

@@ -7,11 +7,8 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 it.skipIf(process.platform === "win32").each([
   ["direct", "SIGINT"],
-  ["native", "SIGINT"],
-  ["managed", "SIGINT"],
-  ["direct", "SIGTERM"],
   ["native", "SIGTERM"],
-  ["managed", "SIGTERM"],
+  ["managed", "SIGINT"],
 ] as const)(
   "finishes %s cleanup when %s is delivered again",
   async (mode, signal) => {

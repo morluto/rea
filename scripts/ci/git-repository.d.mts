@@ -3,7 +3,7 @@ import type { ChangePlanRepository } from "./change-plan.mjs";
 export function gitRepository(
   cwd?: string,
   options?: { readonly prefetch?: boolean },
-): ChangePlanRepository & {
+): Required<ChangePlanRepository> & {
   readonly listRegularFilesAtHead: (
     paths: readonly string[],
     include?: (path: string) => boolean,

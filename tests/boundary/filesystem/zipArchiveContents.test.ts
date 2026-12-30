@@ -18,10 +18,8 @@ import { createEvidence } from "../../../src/domain/evidence.js";
 import { inspectNugetNupkgInputSchema } from "../../../src/domain/nuget/nupkg.js";
 import { ZIP_NON_ENTRY_LIMITATION } from "../../../src/domain/zipPackageFormat.js";
 import { parseNugetNupkg } from "../../../src/nuget/NugetNupkgParser.js";
-import {
-  artifactOccurrenceAt,
-  fixtureArtifact,
-} from "../../fixtures/artifactEvidence.js";
+import { artifactOccurrenceAt } from "../../fixtures/artifactEvidence.js";
+import { fixtureArtifact } from "../../fixtures/artifactMetadata.js";
 import { inventoryArtifact } from "../../fixtures/artifactInventory.js";
 import { withArtifactResourceScope } from "../../fixtures/artifactResourceScope.js";
 import {

@@ -420,6 +420,20 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       ),
     },
   },
+  "file-bytes": inProcess(
+    covered(
+      test(
+        "src/application/binaryDiagnostics/FileBytesService.test.ts",
+        "renders hex, ascii and the whole-file hash for a window spanning short reads",
+      ),
+    ),
+    covered(
+      test(
+        "src/application/binaryDiagnostics/FileBytesService.test.ts",
+        "closes the descriptor when cancelled during streaming",
+      ),
+    ),
+  ),
   "file-strings": inProcess(
     covered(
       test(
@@ -1411,8 +1425,8 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
   "rea-dotnet-static": inProcess(
     covered(
       test(
-        "tests/acceptance/dotnetBundleJourney.test.ts",
-        "inspects and extracts ${format} through public CLI and stdio MCP",
+        "tests/acceptance/managedMetadataDelta.test.ts",
+        "keeps EnC baseline-dependent metadata unknown through CLI and stdio MCP, then compares retained sources after deletion",
       ),
     ),
     covered(

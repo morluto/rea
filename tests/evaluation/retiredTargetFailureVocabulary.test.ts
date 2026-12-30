@@ -16,7 +16,15 @@ it.each([
     "a standalone name after a longer identifier",
     "type ExtendedMachoReadIssue = MachoReadIssue;",
   ],
+  [
+    "a retired error after an unrelated target error",
+    "const later = OtherTargetError ?? AnalysisMalformedTargetError;",
+  ],
   ["the retired detail field", "details.format_failure"],
+  [
+    "a quoted reason after a longer detail field",
+    "details.format_failure_count; failure.reason === 'format'",
+  ],
   ["a TypeScript format reason", '{ reason: "format", detail }'],
   ["a format reason comparison", 'if (failure.reason === "format") {}'],
   ["a format reason on a worker wire", '{"reason": "format", "detail": "x"}'],

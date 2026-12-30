@@ -10,7 +10,7 @@ import {
   parseTestSelection,
   planFastBuiltShard,
   testShards,
-} from "./test-selection.mjs";
+} from "./test-plan.mjs";
 
 const [group, ...arguments_] = process.argv.slice(2);
 if (

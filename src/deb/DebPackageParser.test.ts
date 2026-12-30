@@ -1485,6 +1485,20 @@ it("checks relationship versions like Version and keeps valid alternatives", asy
   ]);
 });
 
+it("reports the declared obsolete operator without lowering coverage", async () => {
+  const report = await parse(
+    debPackageFixture({
+      controlText:
+        "Package: hello\nVersion: 1.0\nArchitecture: all\nBreaks: libold (< 2.0)\n",
+    }),
+  );
+  expect(report.control?.relationships.breaks).toMatchObject([
+    [{ name: "libold", operator: "<=", obsolete_operator: "<" }],
+  ]);
+  expect(report.issues).toEqual([]);
+  expect(report.coverage.status).toBe("complete");
+});
+
 it("keeps an unreadable dependency alternative as an issue and reports partial coverage", async () => {
   const report = await parse(
     debPackageFixture({
@@ -1908,6 +1922,86 @@ const globalPaxHeader = (content: Buffer) => ({
   name: "./pax_global_header",
   type: "g" as const,
   content,
+});
+
+it("matches md5sums paths containing Unicode line separators", async () => {
+  const names = ["usr/share/doc/a\u2028b", "usr/share/doc/c\u2029"];
+  const report = await parse(
+    debPackageFixture({
+      conffiles: null,
+      scripts: false,
+      md5sums: names.map((name) => `${"0".repeat(32)}  ${name}\n`).join(""),
+      dataEntries: names.map((name) => ({ name: `./${name}`, content: "x" })),
+    }),
+  );
+  expect(report.data_entries.map((entry) => entry.path)).toEqual(names);
+  expect(report.md5sums_cross_check).toEqual({
+    listed: 2,
+    present: 2,
+    missing_from_inventory: 0,
+    missing_from_md5sums: 0,
+    conffiles_missing_from_md5sums: 0,
+  });
+});
+
+it("keeps length-delimited PAX text distinct from NUL-terminated header fields", async () => {
+  const report = await parse(
+    debPackageFixture({
+      controlEntries: [
+        {
+          name: "./control",
+          content: "Package: actual\nVersion: 1\nArchitecture: all\n",
+        },
+        {
+          name: "local",
+          type: "x",
+          content: paxRecord("path", "./control\0suffix"),
+        },
+        {
+          name: "./header",
+          content: "Package: spoofed\nVersion: 1\nArchitecture: all\n",
+        },
+      ],
+      dataEntries: [
+        {
+          name: "global",
+          type: "g",
+          content: Buffer.concat([
+            paxRecord("uname", "alice\0suffix"),
+            paxRecord("gname", "staff\0suffix"),
+          ]),
+        },
+        {
+          name: "local",
+          type: "x",
+          content: Buffer.concat([
+            paxRecord("path", "./one\0suffix"),
+            paxRecord("linkpath", "target\0suffix"),
+          ]),
+        },
+        { name: "./header-link", type: "2", linkname: "header-target" },
+        {
+          name: "local",
+          type: "x",
+          content: paxRecord("path", "./one\0other"),
+        },
+        { name: "./header-file", content: "payload" },
+      ],
+    }),
+  );
+  const owners = { user: "alice\0suffix", group: "staff\0suffix" };
+  expect(report).toMatchObject({
+    control: { package: "actual" },
+    data_entries: [
+      {
+        path: "one\0suffix",
+        type: "symlink",
+        link_target: "target\0suffix",
+        ...owners,
+      },
+      { path: "one\0other", type: "file", size: 7, ...owners },
+    ],
+  });
 });
 
 it("applies a global PAX record to every later entry", async () => {

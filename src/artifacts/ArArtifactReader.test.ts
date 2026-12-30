@@ -427,6 +427,100 @@ const coffLinkerMembers = [
 ] as const;
 const coffNameTable = arMember("//", "long-object-name.obj\0");
 
+it.each([false, true])(
+  "retains an XFG map in the COFF index slot with a name table %s",
+  async (longNames) => {
+    const prefix = arFile(
+      ...coffLinkerMembers,
+      ...(longNames ? [coffNameTable] : []),
+    );
+    const result = await inspect(
+      Buffer.concat([
+        prefix,
+        arMember("/<XFGHASHMAP>/", "map"),
+        arMember(longNames ? "/0" : "a.obj/", "next"),
+      ]),
+    );
+    expect([...result.contents]).toEqual([
+      [longNames ? "long-object-name.obj" : "a.obj", "next"],
+    ]);
+    expect(result.metadata).toEqual({
+      kind: "ar",
+      archive_kind: "regular",
+      symbol_tables: 2,
+      coff_xfg_hash_map: { header_offset: prefix.length, member_bytes: 3 },
+    });
+    expect(result.coverage).toEqual([{ status: "complete", limitations: [] }]);
+  },
+);
+
+it.each([
+  { label: "before linker members", prefix: [] },
+  { label: "after one linker member", prefix: [coffLinkerMembers[0]] },
+  {
+    label: "after an ordinary member",
+    prefix: [...coffLinkerMembers, arMember("a.obj/", "prior")],
+  },
+  {
+    label: "after an EC index",
+    prefix: [...coffLinkerMembers, arMember("/<ECSYMBOLS>/", "ec")],
+  },
+])(
+  "keeps an XFG name $label outside the COFF index slot",
+  async ({ prefix }) => {
+    const result = await inspect(
+      arFile(
+        ...prefix,
+        arMember("/<XFGHASHMAP>/", "map"),
+        arMember("next.obj/", "next"),
+      ),
+    );
+    expect(result.metadata).not.toHaveProperty("coff_xfg_hash_map");
+    expect(result.coverage).toMatchObject([{ status: "unknown" }]);
+    expect(result.contents.get("next.obj")).toBe("next");
+  },
+);
+
+it("keeps the first XFG map and reports a repeated name", async () => {
+  const prefix = arFile(...coffLinkerMembers);
+  const result = await inspect(
+    Buffer.concat([
+      prefix,
+      arMember("/<XFGHASHMAP>/", "map"),
+      arMember("/<XFGHASHMAP>/", "repeat"),
+      arMember("a.obj/", "next"),
+    ]),
+  );
+  expect(result.metadata).toMatchObject({
+    symbol_tables: 2,
+    coff_xfg_hash_map: { header_offset: prefix.length, member_bytes: 3 },
+  });
+  expect(result.coverage).toMatchObject([{ status: "unknown" }]);
+  expect([...result.contents]).toEqual([["a.obj", "next"]]);
+});
+
+it("does not report a truncated XFG map as complete metadata", async () => {
+  const result = await inspect(
+    arFile(...coffLinkerMembers, arMember("/<XFGHASHMAP>/", "map", 8)),
+  );
+  expect(result.metadata).not.toHaveProperty("coff_xfg_hash_map");
+  expect(result.coverage).toMatchObject([{ status: "unknown" }]);
+});
+
+it("leaves a thin XFG name as an external reference", async () => {
+  const result = await inspect(
+    Buffer.concat([
+      Buffer.from("!<thin>\n"),
+      ...coffLinkerMembers,
+      arMember("/<XFGHASHMAP>/", "", 8),
+    ]),
+  );
+  expect(result.metadata).not.toHaveProperty("coff_xfg_hash_map");
+  expect(result.entries.map(({ formatMetadata }) => formatMetadata)).toEqual([
+    expect.objectContaining({ source_path: "/<XFGHASHMAP>/", external: true }),
+  ]);
+});
+
 it.for([
   {
     label: "after /SYM64/ and a second linker member",

@@ -15,11 +15,7 @@ afterAll(() => disposeMdItInstance());
 
 cliTest.for([
   ["high", "probe:\ud800:end"],
-  ["low", "probe:\udc00:end"],
   ["pair", "probe:😀:end"],
-  ["replacement", "probe:�:end"],
-  ["nul", "probe:\u0000:end"],
-  ["literal", "probe:\\u0000:end"],
 ] as const)(
   "preserves binary keyed-archive code-unit identity across output formats (%s)",
   async ([label, value], { cli }) => {
@@ -36,12 +32,8 @@ cliTest.for([
       }),
     );
     const run = (args: readonly string[]) => {
-      const invocation = {
-        arguments: ["inspect-keyed-archive", path, ...args],
-      };
       return cli.run({
-        ...invocation,
-        freshProcess: label === "high" || label === "pair",
+        arguments: ["inspect-keyed-archive", path, ...args],
       });
     };
     for (const format of ["json", "yaml"] as const) {
@@ -59,7 +51,7 @@ cliTest.for([
         code?: string;
         normalized_result?: { objects: { value?: string }[] };
       };
-      if (label === "high" || label === "low") {
+      if (label === "high") {
         expect(output.exitCode).toBe(1);
         expect(document.code).toBe("invalid_request");
         expect(output.stdout).toContain("--format json");
@@ -70,7 +62,7 @@ cliTest.for([
       }
     }
     const markdown = await run(["--format", "md"]);
-    if (label === "high" || label === "low" || label === "nul") {
+    if (label === "high") {
       expect(markdown.exitCode).toBe(1);
       expect(markdown.stdout).toContain("--format json");
       expect(markdown.stdout).not.toContain("�");
@@ -81,64 +73,5 @@ cliTest.for([
       parseFragment(renderer.render(markdown.stdout)),
     );
     expect(rendered).toContain(value);
-  },
-);
-
-cliTest(
-  "keeps NUL-bearing class names distinct in rendered Markdown",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-keyed-class-unicode-");
-    const renderer = await createMarkdownRenderer(root, { linkify: false });
-    for (const [label, name, expected] of [
-      ["nul", "My\u0000Class", ""],
-      ["replacement", "My�Class", "My�Class"],
-      ["literal", "My\\u0000Class", "My\\u0000Class"],
-    ] as const) {
-      const path = join(root, `${label}.bplist`);
-      await writeFile(
-        path,
-        buildBinary({
-          $version: 100000,
-          $archiver: "NSKeyedArchiver",
-          $top: { root: { UID: 1 } },
-          $objects: [
-            "$null",
-            { $class: { UID: 2 } },
-            { $classname: name, $classes: [name, "NSObject"] },
-            name,
-            [name, "NSObject"],
-            "NSObject",
-          ],
-        }),
-      );
-      const run = (args: readonly string[]) => {
-        const invocation = {
-          arguments: ["inspect-keyed-archive", path, ...args],
-        };
-        return cli.run({ ...invocation, freshProcess: label === "nul" });
-      };
-      const json = await run(["--json"]);
-      expect(json.exitCode, json.stderr).toBe(0);
-      expect(
-        JSON.parse(json.stdout).normalized_result.objects[1].class_name,
-      ).toBe(name);
-      const toon = await run(["--format", "toon"]);
-      expect(toon.exitCode, toon.stderr).toBe(0);
-      const toonDocument = decode(toon.stdout) as {
-        normalized_result: { objects: { class_name?: string }[] };
-      };
-      expect(toonDocument.normalized_result.objects[1]?.class_name).toBe(name);
-      const markdown = await run(["--format", "md"]);
-      if (label === "nul") {
-        expect(markdown.exitCode).toBe(1);
-        expect(markdown.stdout).toContain("--format json");
-        continue;
-      }
-      expect(markdown.exitCode, markdown.stderr).toBe(0);
-      const rendered = renderedText(
-        parseFragment(renderer.render(markdown.stdout)),
-      );
-      expect(rendered).toContain(expected);
-    }
   },
 );

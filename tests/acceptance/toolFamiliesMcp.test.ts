@@ -309,66 +309,51 @@ it("distinguishes excluded families from unknown names without loading part of a
   );
 });
 
-it.each([
-  {
-    provider: "ghidra",
-    setting: "REA_GHIDRA_PROJECT_PATH",
-    value: "/projects/packed.gzf",
-  },
-  { provider: "ida", setting: "REA_IDA_MCP_CONFIG", value: "relative.json" },
-  {
-    provider: "binary-ninja",
-    setting: "REA_BINARY_NINJA_MCP_CONFIG",
-    value: "relative.json",
-  },
-])(
-  "serves unrelated tools and refuses $provider when $setting is invalid",
-  async ({ provider: providerId, setting, value }) => {
-    const root = await createTestTempDirectory("rea-provider-config-");
-    const path = join(root, "target.elf");
-    const elf = Buffer.alloc(64);
-    elf.set([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1]);
-    elf.writeUInt16LE(2, 16);
-    elf.writeUInt16LE(62, 18);
-    elf.writeUInt32LE(1, 20);
-    elf.writeUInt16LE(64, 52);
-    await writeFile(path, elf);
-    const { call } = await connectLocalToolsMcp({
-      REA_MCP_TOOL_FAMILIES: "session",
-      [setting]: value,
-    });
+it("serves unrelated tools and refuses every provider whose setting is invalid", async () => {
+  const settings = {
+    ghidra: ["REA_GHIDRA_PROJECT_PATH", "/projects/packed.gzf"],
+    ida: ["REA_IDA_MCP_CONFIG", "relative.json"],
+    "binary-ninja": ["REA_BINARY_NINJA_MCP_CONFIG", "relative.json"],
+  } as const;
+  const root = await createTestTempDirectory("rea-provider-config-");
+  const path = join(root, "target.elf");
+  const elf = Buffer.alloc(64);
+  elf.set([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1]);
+  elf.writeUInt16LE(2, 16);
+  elf.writeUInt16LE(62, 18);
+  elf.writeUInt32LE(1, 20);
+  elf.writeUInt16LE(64, 52);
+  await writeFile(path, elf);
+  const { call } = await connectLocalToolsMcp({
+    REA_MCP_TOOL_FAMILIES: "session",
+    ...Object.fromEntries(Object.values(settings)),
+  });
 
-    const status = toolContract("binary_session").outputSchema.parse(
-      (await call("binary_session", {})).structuredContent,
-    ).result;
+  const status = toolContract("binary_session").outputSchema.parse(
+    (await call("binary_session", {})).structuredContent,
+  ).result;
+  for (const [providerId, [setting]] of Object.entries(settings)) {
     expect(
       status.analysis_provider_candidates.find(
         ({ provider }) => provider.id === providerId,
       )?.availability,
+      providerId,
     ).toMatchObject({
       status: "unavailable",
       code: "open_options_invalid",
       reason: expect.stringContaining(setting),
     });
-
     const refused = await call("open_binary", {
       path,
       provider_id: providerId,
     });
-    expect(refused.isError).toBe(true);
-    const [content] = refused.content;
-    if (content?.type !== "text") throw new Error("Expected an error body");
-    expect(JSON.parse(content.text)).toMatchObject({
-      error: {
-        code: "provider_unavailable",
-        retry_class: "change_first",
-        remediation: {
-          action: expect.stringContaining(setting),
-        },
-      },
+    expect(parseMcpToolError(refused).error, providerId).toMatchObject({
+      code: "provider_unavailable",
+      retry_class: "change_first",
+      remediation: { action: expect.stringContaining(setting) },
     });
-  },
-);
+  }
+});
 
 const connectWithInputLimit = async (families: string, maximum: number) => {
   const { client, call } = await connectLocalToolsMcp({

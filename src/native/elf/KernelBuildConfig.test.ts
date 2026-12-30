@@ -192,6 +192,42 @@ it("reads the options that Linux v6.6 conf writes without a value", async () => 
   }
 });
 
+it("keeps an empty builder unknown and the Kconfig source spellings unchanged", async () => {
+  const banner = "Linux version 6.1.0 () (gcc 12.2.0) #1 SMP";
+  const text = 'oracle"quote\\slash\u2028line\u2029paragraph';
+  const config = [
+    `CONFIG_LOCALVERSION=${JSON.stringify(text)}`,
+    "CONFIG_BARE_HEX=AbCd",
+    "CONFIG_PADDED_HEX=00042",
+    "CONFIG_PREFIXED_HEX=0xABcd",
+    "CONFIG_NEGATIVE_INT=-42",
+    "",
+  ].join("\n");
+  const report = await parse(
+    Buffer.concat([Buffer.from(`${banner}\0`), framed(gzipSync(config))]),
+  );
+  expect(report.banner).toMatchObject({
+    status: "present",
+    text: banner,
+    version: "6.1.0",
+    builder: null,
+    compiler: "gcc 12.2.0",
+    location: { space: "file", offset: 0, bytes: banner.length },
+  });
+  expect(report.config.sha256).toBe(
+    createHash("sha256").update(config).digest("hex"),
+  );
+  expect(
+    report.config.entries.map(({ name, kind, value }) => [name, kind, value]),
+  ).toEqual([
+    ["CONFIG_LOCALVERSION", "string", text],
+    ["CONFIG_BARE_HEX", "number", "AbCd"],
+    ["CONFIG_PADDED_HEX", "number", "00042"],
+    ["CONFIG_PREFIXED_HEX", "number", "0xABcd"],
+    ["CONFIG_NEGATIVE_INT", "number", "-42"],
+  ]);
+});
+
 it("refuses malformed Kconfig values without returning entries", async () => {
   for (const value of [
     '"open',

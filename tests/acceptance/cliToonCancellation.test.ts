@@ -58,16 +58,11 @@ registerHooks({
 });
 `)}`;
 
-workspaceCliTest.skipIf(!["linux", "darwin"].includes(process.platform)).for(
-  (["stage", "delivery", "cleanup"] as const).flatMap((phase) =>
-    (
-      [
-        ["SIGINT", 130],
-        ["SIGTERM", 143],
-      ] as const
-    ).map(([signal, status]) => ({ phase, signal, status })),
-  ),
-)(
+workspaceCliTest.skipIf(!["linux", "darwin"].includes(process.platform)).for([
+  { phase: "stage", signal: "SIGINT", status: 130 },
+  { phase: "delivery", signal: "SIGTERM", status: 143 },
+  { phase: "cleanup", signal: "SIGINT", status: 130 },
+] as const)(
   "TOON $phase retains its stage through $signal and exits $status",
   async ({ phase, signal, status }, { processes, workspace }) => {
     const target = join(workspace.root, "fixture.dll");

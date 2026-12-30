@@ -781,6 +781,18 @@ describe("MCP process input JSON Schema", () => {
   });
 });
 
+it("reports duplicate required names even when the schema compiles", () => {
+  const errors = advertisedSchemaErrors([
+    {
+      name: "duplicate",
+      inputSchema: { type: "object", required: ["id", "id"] },
+    },
+  ]);
+  expect(errors).toHaveLength(1);
+  expect(errors[0]).toContain("duplicate.inputSchema");
+  expect(errors[0]).toContain("required");
+});
+
 it("compiles every output schema independently when IDs repeat, including uncalled tools", () => {
   const outputSchema = { $id: "urn:rea:test:shared-output", type: "string" };
   const errors = advertisedSchemaErrors([

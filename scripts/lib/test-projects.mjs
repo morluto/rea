@@ -1,4 +1,4 @@
-import { matchesGlob } from "node:path";
+import { matchesGlob, relative, resolve, sep } from "node:path";
 
 export const LINUX_X64_BUILT_TEST_FILES = Object.freeze([
   "tests/boundary/binaryDiagnostics/pwntoolsDecoderOwnership.test.ts",
@@ -93,9 +93,32 @@ export const BUILT_TEST_PROJECTS = groupedProjects("built", [
 
 const matchTestPath = (pattern) => {
   const prefix = /^[\w./-]*\//u.exec(pattern)?.[0] ?? "";
-  return (path) =>
-    (path.startsWith(prefix) || path.includes("//")) &&
-    matchesGlob(path, pattern);
+  const group = /^\{([\w-]+(?:,[\w-]+)+)\}\//u.exec(
+    pattern.slice(prefix.length),
+  );
+  const byDirectory =
+    group &&
+    new Map(
+      group[1]
+        .split(",")
+        .map((name) => [name, pattern.replace(group[0], name + "/")]),
+    );
+  const recursive =
+    pattern.slice(prefix.length + (group?.[0].length ?? 0)) === "**/*.test.ts";
+  const direct = pattern.slice(prefix.length) === "*.test.ts";
+  return (path, useGlob) => {
+    if (useGlob) return matchesGlob(path, pattern);
+    if (!path.startsWith(prefix)) return false;
+    if (direct && path.includes("/", prefix.length)) return false;
+    let glob = pattern;
+    if (byDirectory) {
+      const end = path.indexOf("/", prefix.length);
+      if (end < 0) return false;
+      glob = byDirectory.get(path.slice(prefix.length, end));
+      if (glob === undefined) return false;
+    }
+    return recursive || matchesGlob(path, glob);
+  };
 };
 
 const projects = [...SOURCE_TEST_PROJECTS, ...BUILT_TEST_PROJECTS].map(
@@ -106,21 +129,42 @@ const projects = [...SOURCE_TEST_PROJECTS, ...BUILT_TEST_PROJECTS].map(
   }),
 );
 
+export function relativeTestPath(root, name) {
+  const posixRoot = sep === "/" && root.startsWith("/");
+  const normalized =
+    posixRoot &&
+    !name.startsWith(".") &&
+    !name.endsWith("/") &&
+    !name.includes("//") &&
+    !name.includes("/.");
+  if (normalized && !name.startsWith("/")) return name;
+  const absolute = normalized ? name : resolve(root, name);
+  if (posixRoot) {
+    const prefix = root + "/";
+    if (absolute.startsWith(prefix)) return absolute.slice(prefix.length);
+  }
+  return relative(root, absolute).replaceAll(sep, "/");
+}
+
 export const projectForTest = (testPath) => {
   if (
     typeof testPath !== "string" ||
     testPath.startsWith("/") ||
     testPath.includes("\\") ||
-    testPath.split("/").some((part) => part === ".." || part === ".") ||
+    /(?:^|\/)\.{1,2}(?:\/|$)/u.test(testPath) ||
     !testPath.endsWith(".test.ts")
   )
     throw new Error(`Expected a normalized repository test path: ${testPath}`);
 
+  const useGlob =
+    testPath.includes("//") ||
+    testPath.includes("/.") ||
+    testPath.startsWith(".");
   const owners = projects
     .filter(
       ({ include, exclude }) =>
-        include.some((matches) => matches(testPath)) &&
-        !exclude?.some((matches) => matches(testPath)),
+        include.some((matches) => matches(testPath, useGlob)) &&
+        !exclude?.some((matches) => matches(testPath, useGlob)),
     )
     .map(({ project }) => project);
   if (owners.length !== 1)
