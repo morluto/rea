@@ -57,6 +57,10 @@ await test("Guide search preserves locale casing, folds width, and reconciles re
           path: "/tr/guides/setup/",
           sections: [
             ["Расчёт стереопанорамы звука", "example"],
+            ["सॉफ़्टवेयर की रिवर्स इंजीनियरिंग", "software"],
+            ["क्या यह क़ानूनी है?", "legal"],
+            ["खबर पढ़ें", "news"],
+            ["कागज जोड़ें", "document"],
             ["Ρύθμιση και ενημερώσεις", "greek-setup"],
             ["Χρησιμοποιήστε το REA από τερματικό", "terminal"],
             ["IDA kurulumu", "ida"],
@@ -136,6 +140,18 @@ await test("Guide search preserves locale casing, folds width, and reconciles re
     assert.match(list.children[0].children[0].textContent, /^Расчёт /);
   }
   assert.deepEqual(await lookup("расчеты"), []);
+  assert.deepEqual(await lookup("सॉफ्टवेयर"), []);
+  document.documentElement.lang = "hi-IN";
+  for (const query of ["सॉफ्टवेयर", "सॉफ़्टवेयर", "सॉ\u095e्टवेयर"]) {
+    assert.deepEqual(await lookup(query), ["#software"]);
+    assert.match(list.children[0].children[0].textContent, /^सॉफ़्टवेयर /);
+  }
+  assert.deepEqual(await lookup("कानूनी"), ["#legal"]);
+  assert.deepEqual(await lookup("ख़बर"), ["#news"]);
+  assert.deepEqual(await lookup("काग़ज़"), ["#document"]);
+  for (const query of ["साफ्टवेयर", "पढें", "जोडें"]) {
+    assert.deepEqual(await lookup(query), []);
+  }
   assert.deepEqual(await lookup("ρυθμιση"), []);
   document.documentElement.lang = "el";
   for (const query of [
