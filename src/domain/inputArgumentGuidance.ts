@@ -63,8 +63,6 @@ const textCorrection = (
   argumentName: string,
 ): ArgumentMistakeGuidance | undefined => {
   switch (argumentName) {
-    case "next_cursor":
-      return CURSOR_INSTEAD_OF_NEXT_CURSOR;
     case "address":
       return PROCEDURE_INSTEAD_OF_ADDRESS;
     case "procedure":
@@ -82,10 +80,21 @@ export const knownArgumentMistakeGuidance = (
   operation: string,
   argumentName: string,
   schema: z.ZodType | undefined,
+  argumentAt: (name: string) => unknown,
 ): ArgumentMistakeGuidance | undefined => {
   if (!(schema instanceof z.ZodObject)) return undefined;
   const fields: Readonly<Record<string, unknown>> = schema.shape;
   if (Object.hasOwn(fields, argumentName)) return undefined;
+  if (argumentName === "next_cursor") {
+    const cursor = argumentType(fields.cursor);
+    const token = argumentAt(argumentName);
+    return cursor instanceof z.ZodString &&
+      typeof token === "string" &&
+      token.length > 0 &&
+      cursor.safeParse(token).success
+      ? CURSOR_INSTEAD_OF_NEXT_CURSOR
+      : undefined;
+  }
   if (
     operation === "search_instructions" &&
     INSTRUCTION_QUERY_ALIASES.has(argumentName) &&

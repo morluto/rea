@@ -169,6 +169,8 @@ mcpTest(
       { cursor: "first", next_cursor: "second" },
       { next_cursor: null },
       { next_cursor: "" },
+      { next_cursor: 1 },
+      { next_cursor: "x".repeat(4097) },
     ]) {
       const refusal = parseMcpToolError(
         await client.callTool({
@@ -176,9 +178,9 @@ mcpTest(
           arguments: { query: "module", ...args },
         }),
       ).error;
-      expect(refusal.details).toMatchObject({
-        issues: [{ path: ["next_cursor"], reason: "unknown_argument" }],
-      });
+      expect(refusal.details).toHaveProperty("issues", [
+        { path: ["next_cursor"], reason: "unknown_argument" },
+      ]);
       expect(refusal.remediation.action).not.toContain("Use 'cursor'");
     }
     const structured = parseMcpToolError(
