@@ -128,3 +128,25 @@ it.for([
     });
   },
 );
+
+it("respects token windows on terminal argument validation errors", () => {
+  const cli = createCli({});
+  const entry = cliCommand(cli, "analyze")!;
+  const parsed = parseCliArgv([], entry.definition);
+  if (parsed.ok) throw new Error("Expected analyze to require a path");
+  const failure = cliArgumentFailure(cli.name, entry.name, parsed.error);
+  const terminal = (...flags: string[]) =>
+    renderCliCommandFailure(failure, {
+      cli: cli.name,
+      entry,
+      duration: "1ms",
+      stdoutIsTerminal: true,
+      controls: readCliOutputArguments(
+        parseRegisteredCliArguments(cli, ["analyze", ...flags]),
+      ),
+    });
+  expect(terminal()).toContain("See below for usage.");
+  expect(terminal("--token-limit", "1")).toContain("showing tokens 0–1 of");
+  expect(terminal("--token-offset", "1")).toContain("showing tokens 1–");
+  expect(terminal("--token-offset", "0")).toBe(terminal("--format", "toon"));
+});
