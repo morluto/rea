@@ -3,7 +3,6 @@
 ## Unreleased
 
 - Report the path field and its byte offset in the containing file when a Godot pack member name is malformed. [#26868](https://github.com/morluto/rea/pull/26868) Thanks @2SinceJuly.
-- Let a cancelled Ghidra endpoint observation return while a previous file close finishes.
 
 - Let a cancelled binary hardening inspection return while a previous file close finishes. [#26825](https://github.com/morluto/rea/pull/26825) Thanks @XiaoBinGan.
 
@@ -39,6 +38,8 @@
 - Suggest `offset` for a misplaced `next_offset` whenever the active tool accepts the number, including zero. [#26832](https://github.com/morluto/rea/pull/26832) Thanks @XiaoBinGan.
 
 - Honor token limits and offsets when a terminal command is missing a required argument. [#26855](https://github.com/morluto/rea/pull/26855) Thanks @2SinceJuly.
+
+- Let a cancelled Ghidra endpoint observation return while a previous file close finishes. [#26876](https://github.com/morluto/rea/pull/26876) Thanks @XiaoBinGan.
 
 - Show the seven `semantic_precision` settings and their defaults in CLI and MCP help for JavaScript applications and web bundles. [#26812](https://github.com/morluto/rea/pull/26812) Thanks @2SinceJuly.
 

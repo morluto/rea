@@ -112,18 +112,22 @@ describe("retained endpoint cleanup", () => {
         nextTurn("waiting for retained endpoint cleanup" as const),
       ]);
       if (typeof outcome === "string") throw new Error(outcome);
-      expect(outcome).toMatchObject({
-        ok: false,
-        error: {
-          kind: "cancelled",
-          message: "Ghidra endpoint observation was cancelled",
-          cancellation: { reason },
-        },
-      });
+      if (outcome.ok)
+        throw new Error("Endpoint observation completed after cancellation");
+      expect(outcome.error.kind).toBe("cancelled");
+      expect(outcome.error.message).toBe(
+        "Ghidra endpoint observation was cancelled",
+      );
+      expect(outcome.error.cancellation?.reason).toBe(reason);
+      expect(scope.hasPending).toBe(true);
       expect(attempts).toBe(1);
     } finally {
+      controller.abort();
       cleanup.release();
+      await observing;
       await scope.close();
     }
+    expect(scope.hasPending).toBe(false);
+    expect(attempts).toBe(1);
   });
 });
