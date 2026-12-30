@@ -37,8 +37,11 @@ header declares:
 - `checks`: whether `LUAC_DATA`, `LUAC_INT` and `LUAC_NUM` matched. The three
   are `null` for a version that writes no such check.
 - `integral_numbers` is `false` for accepted 5.1 and 5.2 chunks and `null`
-  for later versions and LuaJIT. A nonzero flag at offset 11 declares integral
-  `lua_Number` values and is refused as unsupported.
+  for later versions and LuaJIT. A flag of `1` at offset 11 declares integral
+  `lua_Number` values and is refused as unsupported. A value above 1 in Lua 5.1
+  declares a separate integer type of that size, as OpenWrt's Lua 5.1 writes:
+  its 4- and 8-byte integer constants (tag `0x09`) are decoded and
+  `sizes.integer` reports the declared width.
 - `main_upvalues`: the main chunk's declared upvalue count, 5.3 and 5.4 only.
 - `prototype_count`, `max_depth` and `source`. LuaJIT leaves `max_depth` as
   `null` and takes the source name from the unstripped chunk header. PUC-Rio

@@ -145,6 +145,27 @@ describe.each(versions)("parseLuaBytecode %s", (version) => {
   });
 });
 
+describe("Lua 5.1 OpenWrt separate integer type", () => {
+  it("decodes the OpenWrt chunk with its integer constants", () => {
+    const bytes = Buffer.from(
+      "G0x1YVEAAQQEBAgEAAAAAAAAAAAAAAAAAAACAgQAAAAFAAAAQUAAABxAAAEeAIAAAgAAAAQGAAAAcHJpbnQACQcAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "base64",
+    );
+    const layout = parseLuaBytecode(bytes);
+    expect(layout.metadata.version).toBe("5.1");
+    expect(layout.metadata.sizes.integer).toBe(4);
+    expect(layout.metadata.integral_numbers).toBe(false);
+    expect(layout.metadata.prototype_count).toBe(1);
+    expect(layout.metadata.trailing_bytes).toBe(0);
+  });
+
+  it("still refuses a Lua 5.1 chunk that declares integral lua_Number values", () => {
+    const bytes = chunk("5.1");
+    bytes[11] = 1;
+    expect(refusal(bytes).failure).toMatchObject({ kind: "unsupported" });
+  });
+});
+
 describe("parseLuaBytecode refusals", () => {
   it("refuses bytes without the signature", () => {
     expect(refusal(Buffer.from("not a chunk")).failure).toMatchObject({
