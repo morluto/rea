@@ -69,7 +69,7 @@ export class V8CodeCacheProvider implements V8CodeCachePort {
             ),
         );
         return ok(result);
-      });
+      }, options?.signal);
     } catch (cause) {
       return err(v8CodeCacheFailure(cause, input, observed, completed));
     }
