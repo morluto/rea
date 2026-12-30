@@ -428,6 +428,7 @@ const projectInterruptibleResolvedView = async (
     (parent.operation === "inspect_android_package" ||
       parent.operation === "compare_bundles" ||
       parent.operation === "inspect_nuget_nupkg" ||
+      parent.operation === "inspect_squirrel_package" ||
       parent.operation === "inspect_deb_package" ||
       parent.operation === "inspect_oci_image_layout" ||
       parent.operation === "inspect_sqlite_database" ||

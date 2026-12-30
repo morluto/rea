@@ -1,22 +1,31 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect } from "vitest";
+import { expect, it } from "vitest";
 import { z } from "zod";
 import { contractNamed } from "../../../src/cli/contractCliDescription.js";
 import { SQUIRREL_PACKAGE_TOOL_CONTRACTS } from "../../../src/contracts/squirrel/squirrelPackageToolContracts.js";
+import { parseEvidence } from "../../../src/domain/evidence.js";
 import { squirrelPackageSummarySchema } from "../../../src/domain/analysisView/squirrelPackageView.js";
 import { squirrelPackageSchema } from "../../../src/domain/squirrel/squirrelPackage.js";
+import { isRecord } from "../../../src/kernel/isRecord.js";
 import { createServer } from "../../../src/server/createServer.js";
 import {
+  releasesText,
   squirrelBundle,
   squirrelFullPackage,
   squirrelSetupImage,
   zipOf,
 } from "../../../src/squirrel/SquirrelPackage.fixture.js";
+import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { testDeliveryEnvironment } from "../../support/completeEvidenceByDefault.js";
-import { mcpTest } from "../../support/mcp/mcpFixture.js";
+import {
+  cancelledViewScan,
+  watchOwnKeys,
+  watchRows,
+} from "../../support/mcp/cancelledViewScan.js";
+import { callStructured, mcpTest } from "../../support/mcp/mcpFixture.js";
 
 const completeEvidenceSchema = contractNamed(
   SQUIRREL_PACKAGE_TOOL_CONTRACTS,
@@ -131,3 +140,56 @@ mcpTest(
     }
   },
 );
+
+it("stops validating retained RELEASES entries when MCP cancels a summary", async () => {
+  const { client, session } = await createApplicationMcpHarness();
+  const count = 400;
+  const path = join(
+    await createTestTempDirectory("rea-squirrel-summary-cancel-"),
+    "RELEASES",
+  );
+  await writeFile(
+    path,
+    releasesText(
+      Array.from({ length: count }, (_, index) => ({
+        sha1: "a".repeat(40),
+        filename: `DemoApp-1.2.${String(index)}-full.nupkg`,
+        size: 7_000_000 + index,
+      })),
+    ),
+  );
+  const parent = parseEvidence(
+    await callStructured(client, "inspect_squirrel_package", {
+      path,
+      detail: "complete",
+    }),
+  );
+  const entries =
+    squirrelPackageSchema.parse(parent.normalized_result).releases?.entries ??
+    [];
+  expect(entries).toHaveLength(count);
+  const sizeOf = (value: unknown) =>
+    isRecord(value) &&
+    typeof value.filename === "string" &&
+    typeof value.size === "number" &&
+    value.size >= 7_000_000
+      ? value.size
+      : undefined;
+  const retry = await cancelledViewScan({
+    client,
+    session,
+    parent,
+    total: count,
+    watch: (visit) => [
+      watchOwnKeys(sizeOf, visit),
+      watchRows(entries, "iterator", sizeOf, visit),
+    ],
+  });
+  expect(retry.normalized_result).toMatchObject({
+    kind: "summary",
+    summary: {
+      kind: "releases",
+      releases: { entry_count: count, checks: { missing: count } },
+    },
+  });
+});

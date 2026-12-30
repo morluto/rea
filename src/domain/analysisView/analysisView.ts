@@ -327,6 +327,13 @@ export function* prepareReportArrayProjector(
     const result = yield* projectNugetNupkgView.steps(parent, view);
     return () => result;
   }
+  if (
+    view.kind === "summary" &&
+    parent.operation === "inspect_squirrel_package"
+  ) {
+    const result = yield* projectSquirrelPackageView.steps(parent, view);
+    return () => result;
+  }
   if (view.kind === "summary" && parent.operation === "inspect_deb_package") {
     const result = yield* projectDebPackageViewSteps(parent, view);
     return () => result;
