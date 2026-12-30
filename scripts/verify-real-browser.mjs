@@ -34,7 +34,7 @@ import {
   browserScenario,
   browserScenarioInput,
   runScenarioCli as runBrowserScenarioCli,
-  scenarioProfiles,
+  localScenarioProfiles,
   verifyScenarioFailureEvidence,
 } from "./lib/browser-scenario-verifier.mjs";
 import {
@@ -321,7 +321,7 @@ await withVerifierCleanup(async () => {
   )
     throw new Error("Browser socket scenario exposed its socket identifier");
 
-  const profilesBefore = await scenarioProfiles();
+  const profilesBefore = await localScenarioProfiles();
   process.stderr.write("Browser verifier: scenario environment\n");
   const scenarioEnvironment = await verifyScenarioEnvironment(
     endpoint,
@@ -365,7 +365,7 @@ await withVerifierCleanup(async () => {
     launchedScenario.value.browser.process_ownership !== "provider-owned"
   )
     throw new Error("Scenario launch did not report owned-process cleanup");
-  const profilesAfter = await scenarioProfiles();
+  const profilesAfter = await localScenarioProfiles();
   if ([...profilesAfter].some((entry) => !profilesBefore.has(entry)))
     throw new Error("Scenario launch retained a temporary browser profile");
   assertScenarioCapture(launchedScenario.value);

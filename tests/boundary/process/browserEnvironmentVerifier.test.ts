@@ -159,3 +159,31 @@ it("isolates inputs and releases temporary directories when storage verifier run
     unchanged: true,
   });
 });
+
+it("counts only direct scenario profiles created by the verifier process", async () => {
+  const root = await createTestTempDirectory("rea-profile-owner-");
+  const { stdout } = await execute(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      String.raw`
+      import { mkdtemp } from "node:fs/promises";
+      import { tmpdir } from "node:os";
+      import { basename, join } from "node:path";
+      const { localScenarioProfiles } = await import(process.argv[1]);
+      const prefix = join(tmpdir(), "rea-browser-scenario-" + process.pid);
+      const own = await mkdtemp(prefix + "-");
+      await mkdtemp(prefix + "0-");
+      const profiles = await localScenarioProfiles();
+      console.log(JSON.stringify({ count: profiles.size, found: profiles.has(basename(own)) }));
+    `,
+      new URL(
+        "../../../scripts/lib/browser-scenario-verifier.mjs",
+        import.meta.url,
+      ).href,
+    ],
+    { env: { ...process.env, TMPDIR: root, TEMP: root, TMP: root } },
+  );
+  expect(JSON.parse(stdout)).toEqual({ count: 1, found: true });
+});

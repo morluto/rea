@@ -7,6 +7,7 @@ import { readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 
+import { SCENARIO_PROFILE_PREFIX } from "../../dist/browser/PlaywrightScenarioBrowser.js";
 import { browserScenarioSchema } from "../../dist/domain/browserScenario.js";
 import { requireMcpToolError } from "./mcp-verifier-results.mjs";
 import { completeEvidenceCliArguments } from "./complete-evidence.mjs";
@@ -234,10 +235,10 @@ const assertFailedNavigation = (error, requestedUrl) => {
   );
 };
 
-export async function scenarioProfiles() {
+export async function localScenarioProfiles() {
   return new Set(
     (await readdir(tmpdir())).filter((entry) =>
-      entry.startsWith("rea-browser-scenario-"),
+      entry.startsWith(SCENARIO_PROFILE_PREFIX),
     ),
   );
 }
