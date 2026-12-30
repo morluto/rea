@@ -85,6 +85,8 @@
 
 - Keep both errors when a browser WebSocket fails to close and forced termination also throws, even if the first exception was `undefined`.
 
+- Keep both cleanup failures when a browser scenario cannot detach its page session and the subsequent browser disconnect also fails.
+
 - Report browser target cleanup failures even when the callback rejects without a reason. If the socket also fails to close, retain both failures in order.
 
 - Honor cancellation while a LabVIEW inspection waits for an earlier file handle to close. The existing cleanup continues. [#1065](https://github.com/morluto/rea/issues/1065).

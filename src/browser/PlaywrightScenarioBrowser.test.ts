@@ -747,6 +747,31 @@ it("restores its environment overrides before releasing an attached browser", as
   expect(cleanupOrder).toEqual([...resetOrder, "session", "browser"]);
 });
 
+it.each([undefined, null, new Error("detach failed")])(
+  "retains detach rejection %s before a failed browser disconnect",
+  async (cause) => {
+    const disconnect = new Error("disconnect failed");
+    const detach = vi.fn(async () => undefined).mockRejectedValueOnce(cause);
+    const closeBrowser = vi
+      .fn(async () => undefined)
+      .mockRejectedValueOnce(disconnect);
+    const fixture = attachedBrowserFixture({ detach, closeBrowser });
+    const opened = await fixture.open();
+    try {
+      const result = await observeOutcome(opened.cleanup.release());
+      if (result.ok || !(result.cause instanceof AggregateError))
+        throw new Error("Expected both cleanup failures");
+      expect(result.cause.errors).toStrictEqual([cause, disconnect]);
+      expect(opened.cleanup.cleanupResources).toEqual(["browser_transport"]);
+    } finally {
+      await opened.cleanup.close();
+    }
+    expect(detach).toHaveBeenCalledTimes(2);
+    expect(closeBrowser).toHaveBeenCalledTimes(2);
+    expect(opened.cleanup.cleanupResources).toEqual([]);
+  },
+);
+
 it("checks a late stop after attached restoration and before transport disconnect", async () => {
   const restoration = phaseGate();
   const order: string[] = [];
