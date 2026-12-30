@@ -84,7 +84,7 @@ describe("gamecube-dol admission", () => {
       await admit(
         Buffer.alloc(0x100),
         { format: "gamecube-dol" },
-        2 * 1024 ** 3,
+        64 * 1024 ** 2,
       ),
     ).toMatchObject({
       ok: false,
