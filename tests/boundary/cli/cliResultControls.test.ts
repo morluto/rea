@@ -347,3 +347,26 @@ it.each(["yaml", "toon"] as const)(
     });
   },
 );
+
+it.each(["json", "jsonl", "yaml"] as const)(
+  "retains collected controls when a %s filter cannot represent the selected array",
+  async (format) => {
+    const { text, collected } = await written(
+      [
+        "--format",
+        format,
+        "--full-output",
+        "--filter-output",
+        "unknowns[0],unknowns.length",
+      ],
+      cliControls,
+    );
+    expect(collected).toBe(1);
+    const document = format === "yaml" ? parseYaml(text) : JSON.parse(text);
+    expect(format === "jsonl" ? document.result : document).toMatchObject({
+      ok: false,
+      error: { code: "invalid_request" },
+      meta: { command: "fixture", duration: "0ms", cli_controls: cliControls },
+    });
+  },
+);
