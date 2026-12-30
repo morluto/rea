@@ -162,6 +162,7 @@ enclosing `eContentType`, and `signedAttrs` may be omitted only when
 `SEQUENCE { OBJECT IDENTIFIER, SET }` shape, though its value is not
 interpreted. The message digest is not recomputed. Each embedded X.509
 certificate must include `subjectPublicKeyInfo` and `signatureValue`.
+An explicit X.509 Extensions sequence must contain at least one extension.
 Certificate issuer/subject and signer issuer names require nonempty RDN sets
 and exactly two fields (type and value) in each attribute, as defined in
 [RFC 5280](https://www.rfc-editor.org/rfc/rfc5280.html#section-4.1.2.4).
