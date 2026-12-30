@@ -29,6 +29,7 @@ export interface CliCommandRunContext<
   readonly structuredOutput: boolean;
   readonly stdoutIsTerminal: boolean;
   readonly presentInTerminal?: (text: string) => void;
+  readonly unfilteredOutput?: boolean;
   readonly records?: CliRecordOutput;
 }
 

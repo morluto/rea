@@ -33,6 +33,7 @@ import {
 import { MAC_HOPPER_SYSTEM_LAUNCHER } from "./hopperPaths/MacHopperPaths.js";
 import { waitForAbortable } from "./process/AbortablePromise.js";
 import * as commands from "./process/ExecFileOutput.js";
+import * as ghidraDoctor from "./ghidra/GhidraDoctor.js";
 import { AnalysisCleanupLease } from "./resources/AnalysisCleanupLease.js";
 import { CURRENT_ENTRYPOINT_PATH } from "./process/CurrentEntrypointPath.js";
 import * as configurationFiles from "./application/ClientConfigurationFiles.js";
@@ -45,6 +46,51 @@ vi.mock(
   import("./contracts/catalog/defaultCatalogIdentity.js"),
   () => import("./contracts/catalog/defaultCatalogIdentity.fixture.js"),
 );
+
+test("starts only selected provider probes through both doctor host paths", async () => {
+  const home = await createTestTempDirectory("rea-selected-doctor-");
+  const host = createSystemDoctorHost({ HOME: home, USERPROFILE: home });
+  const probe = vi
+    .spyOn(ghidraDoctor, "inspectSystemGhidraProvider")
+    .mockResolvedValue({
+      id: "ghidra",
+      configured: false,
+      available: false,
+      providerVersion: null,
+      registrationEnvironment: {},
+      checks: [],
+    });
+  try {
+    const selection = await host.forProviderDiagnostics?.([]);
+    const inspections = await selection?.host.providerInspections?.(
+      [],
+      ["ida"],
+    );
+    expect(inspections?.map(({ id }) => id)).toEqual(["ida"]);
+    expect(probe).not.toHaveBeenCalled();
+    const control = await host.providerInspections?.([], ["ghidra"]);
+    expect(control?.map(({ id }) => id)).toEqual(["ghidra"]);
+    expect(probe).toHaveBeenCalledTimes(1);
+  } finally {
+    probe.mockRestore();
+    await host.close?.();
+  }
+});
+
+test("doctor still audits discovered registrations alongside an explicit client", async () => {
+  const home = await createTestTempDirectory("rea-doctor-discovery-");
+  await mkdir(join(home, ".cursor"));
+  await writeFile(join(home, ".cursor", "mcp.json"), "{}");
+  const host = createSystemDoctorHost({ HOME: home, USERPROFILE: home });
+  try {
+    const statuses = await host.clientRegistrations!(["codex"]);
+    expect(statuses.map(({ client }) => client)).toEqual(
+      expect.arrayContaining(["codex", "cursor"]),
+    );
+  } finally {
+    await host.close?.();
+  }
+});
 
 const readyDisplay = {
   ok: true,

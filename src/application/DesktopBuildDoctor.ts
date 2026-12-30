@@ -16,8 +16,8 @@ export const AGENTENV_INSTALL_COMMAND = `uv tool install agentenv-framework==${D
 
 export interface DesktopBuildContext {
   readonly host: Pick<DoctorHost, "platform" | "architecture" | "runtime">;
-  readonly clients: readonly string[];
-  readonly skill: {
+  readonly clients: readonly string[] | undefined;
+  readonly skill?: {
     readonly state: DoctorSkillState;
     readonly remediation: string | null;
   };
@@ -53,15 +53,16 @@ const result = (
 
 export const selectedDesktopBuildChecks = async (
   host: DoctorHost,
-  scope: DoctorScopeReport,
-  skill: DesktopBuildContext["skill"],
+  scope: Pick<DoctorScopeReport, "providers"> &
+    Pick<DesktopBuildContext, "clients">,
+  skill?: NonNullable<DesktopBuildContext["skill"]>,
 ): Promise<readonly DoctorCheck[]> =>
   scope.providers.includes(DESKTOP_BUILD_PROVIDER_ID) &&
   host.desktopBuildFacts !== undefined
     ? desktopBuildChecks(await host.desktopBuildFacts(scope.clients), {
         host,
         clients: scope.clients,
-        skill,
+        ...(skill === undefined ? {} : { skill }),
       })
     : [];
 
@@ -87,9 +88,11 @@ export const desktopBuildChecks = (
   daemonCheck(facts.daemon),
   diskCheck(facts.disk),
   agentEnvCheck(facts),
-  archiveCheck(facts.archive, context.clients),
-  registrationCheck(facts, context.clients),
-  skillCheck(context.skill),
+  archiveCheck(facts.archive, context.clients ?? []),
+  ...(context.clients?.length === 0
+    ? []
+    : [registrationCheck(facts, context.clients ?? [])]),
+  ...(context.skill === undefined ? [] : [skillCheck(context.skill)]),
   solveEndpointCheck(facts.solveEndpoint),
   leftoverContainersCheck(facts.leftoverContainers),
 ];
@@ -352,7 +355,9 @@ const registrationDetail = (gap: {
     : `${gap.client}'s registration records the build settings, or this environment sets them.`;
 };
 
-const skillCheck = (skill: DesktopBuildContext["skill"]): DoctorCheck =>
+const skillCheck = (
+  skill: NonNullable<DesktopBuildContext["skill"]>,
+): DoctorCheck =>
   result(
     "skill",
     skill.state === "aligned",

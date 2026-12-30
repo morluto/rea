@@ -40,7 +40,7 @@ const isRuntimeConfigurationCheck = (check: DoctorCheck): boolean =>
   check.name.startsWith("runtime-configuration:") ||
   check.name === "hopper-startup-timeout";
 
-const checkedAvailability = (
+export const checkedAvailability = (
   available: boolean | null,
   checks: readonly Pick<DoctorCheck, "ok" | "classification">[],
 ): boolean | null => {

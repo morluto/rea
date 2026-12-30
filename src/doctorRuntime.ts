@@ -101,9 +101,14 @@ const selectedRegistrationEnvironment = async (
   if (selected === undefined || clients.length !== 1) return undefined;
   signal.throwIfAborted();
   const home = homeDirectoryFromEnvironment(processEnvironment, platform);
-  const client = (
-    await resolveSupportedClients(home, platform, processEnvironment)
-  ).find(({ name }) => name === selected);
+  const [client] = await resolveSupportedClients(
+    home,
+    platform,
+    processEnvironment,
+    undefined,
+    undefined,
+    clients,
+  );
   if (client === undefined)
     return {
       environment: {},
@@ -611,8 +616,8 @@ export const createSystemDoctorHost = (
     providerInspections: async (
       resourceScope,
       inspectionSignal,
-      _clients,
       configuration,
+      providers,
     ) => {
       const {
         environment: inspectionEnvironment,
@@ -620,114 +625,74 @@ export const createSystemDoctorHost = (
         unresolved,
         failure,
       } = configuration;
-      if (failure !== undefined)
-        return Object.keys(PROVIDER_SETTINGS).map((id) =>
-          unresolvedProviderInspection(
-            id,
-            providerConfigurationPresent(id, inspectionEnvironment)
-              ? true
-              : null,
-            failure,
+      const probes = {
+        ghidra: (scope: RetainedResourceScope) =>
+          inspectSystemGhidraProvider(
+            inspectionEnvironment,
+            scope,
+            inspectionSignal,
           ),
-        );
-      const ghidraUnresolved = unresolvedProvider(
-        "ghidra",
-        unresolved,
-        inspectionEnvironment,
-        platform,
-      );
-      const idaUnresolved = unresolvedProvider(
-        "ida",
-        unresolved,
-        inspectionEnvironment,
-        platform,
-      );
-      const binaryNinjaUnresolved = unresolvedProvider(
-        "binary-ninja",
-        unresolved,
-        inspectionEnvironment,
-        platform,
-      );
-      const jadxUnresolved = unresolvedProvider(
-        "jadx",
-        unresolved,
-        inspectionEnvironment,
-        platform,
-      );
-      const kunaUnresolved = unresolvedProvider(
-        "kuna",
-        unresolved,
-        inspectionEnvironment,
-        platform,
-      );
-      const inspections = await settleConcurrent([
-        ghidraUnresolved !== undefined
-          ? Promise.resolve(ghidraUnresolved)
-          : withProbeResourceScope(
-              resourceScope,
-              "ghidra-doctor",
-              (probeScope) =>
-                inspectSystemGhidraProvider(
-                  inspectionEnvironment,
-                  probeScope,
+        ida: (scope: RetainedResourceScope) => {
+          const path = inspectionEnvironment.REA_IDA_MCP_CONFIG;
+          return inspectIdaRegistration(
+            path,
+            scope,
+            inspectionSignal,
+            path === undefined
+              ? undefined
+              : readIdaRegistration(path, resourceScope, inspectionSignal),
+          );
+        },
+        "binary-ninja": (scope: RetainedResourceScope) => {
+          const path = inspectionEnvironment.REA_BINARY_NINJA_MCP_CONFIG;
+          return inspectBinaryNinjaRegistration(
+            path,
+            scope,
+            inspectionSignal,
+            path === undefined
+              ? undefined
+              : readBinaryNinjaRegistration(
+                  path,
+                  resourceScope,
                   inspectionSignal,
                 ),
-            ),
-        idaUnresolved !== undefined
-          ? Promise.resolve(idaUnresolved)
-          : withProbeResourceScope(resourceScope, "ida-doctor", (probeScope) =>
-              inspectIdaRegistration(
-                inspectionEnvironment.REA_IDA_MCP_CONFIG,
-                probeScope,
-                inspectionSignal,
-                inspectionEnvironment.REA_IDA_MCP_CONFIG === undefined
-                  ? undefined
-                  : readIdaRegistration(
-                      inspectionEnvironment.REA_IDA_MCP_CONFIG,
-                      resourceScope,
-                      inspectionSignal,
-                    ),
-              ),
-            ),
-        binaryNinjaUnresolved !== undefined
-          ? Promise.resolve(binaryNinjaUnresolved)
-          : withProbeResourceScope(
-              resourceScope,
-              "binary-ninja-doctor",
-              (probeScope) =>
-                inspectBinaryNinjaRegistration(
-                  inspectionEnvironment.REA_BINARY_NINJA_MCP_CONFIG,
-                  probeScope,
-                  inspectionSignal,
-                  inspectionEnvironment.REA_BINARY_NINJA_MCP_CONFIG ===
-                    undefined
-                    ? undefined
-                    : readBinaryNinjaRegistration(
-                        inspectionEnvironment.REA_BINARY_NINJA_MCP_CONFIG,
-                        resourceScope,
-                        inspectionSignal,
-                      ),
-                ),
-            ),
-        jadxUnresolved !== undefined
-          ? Promise.resolve(jadxUnresolved)
-          : withProbeResourceScope(resourceScope, "jadx-doctor", (probeScope) =>
-              inspectJadxProvider(
+          );
+        },
+        jadx: (scope: RetainedResourceScope) =>
+          inspectJadxProvider(
+            inspectionEnvironment,
+            scope,
+            host,
+            inspectionSignal,
+          ),
+        kuna: (scope: RetainedResourceScope) =>
+          inspectKunaProvider(inspectionEnvironment, platform, {
+            resourceScope: scope,
+            signal: inspectionSignal,
+          }),
+      };
+      const inspections = await settleConcurrent(
+        Object.entries(probes)
+          .filter(([id]) => providers === undefined || providers.includes(id))
+          .map(async ([id, probe]) => {
+            if (failure !== undefined)
+              return unresolvedProviderInspection(
+                id,
+                providerConfigurationPresent(id, inspectionEnvironment)
+                  ? true
+                  : null,
+                failure,
+              );
+            return (
+              unresolvedProvider(
+                id,
+                unresolved,
                 inspectionEnvironment,
-                probeScope,
-                host,
-                inspectionSignal,
-              ),
-            ),
-        kunaUnresolved !== undefined
-          ? Promise.resolve(kunaUnresolved)
-          : withProbeResourceScope(resourceScope, "kuna-doctor", (probeScope) =>
-              inspectKunaProvider(inspectionEnvironment, platform, {
-                resourceScope: probeScope,
-                signal: inspectionSignal,
-              }),
-            ),
-      ]);
+                platform,
+              ) ?? withProbeResourceScope(resourceScope, `${id}-doctor`, probe)
+            );
+          }),
+      );
       return inspections.map((inspection) =>
         providerSettingOrigins(
           inspection,

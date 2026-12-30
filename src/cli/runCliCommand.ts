@@ -209,6 +209,10 @@ export const runCliCommand = async (
                   : {}),
                 structuredOutput,
                 stdoutIsTerminal,
+                unfilteredOutput:
+                  controls.filterOutput === undefined &&
+                  !controls.tokenCount &&
+                  !controls.tokenWindow,
               }),
           );
           commandSignalStatus = commandCancellationStatus(rawValue);

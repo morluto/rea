@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { SUPPORTED_NODE_VERSION_PROSE } from "../domain/runtimeVersion.js";
 import { createDoctorHostFixture, scopeChecksOf } from "./Doctor.fixture.js";
 import { runDoctor, type DoctorHost } from "./Doctor.js";
+import { collectSupportReport } from "./SupportReport.js";
 import type { DoctorCheck } from "../ports/DoctorProviderInspection.js";
 import type { DesktopBuildFacts } from "../ports/DesktopBuildHost.js";
 
@@ -66,6 +67,23 @@ const failed = async (
   expect(check).toMatchObject({ ok: false });
   return check as DoctorCheck & { readonly remediation: string };
 };
+
+it("limits a desktop support report to host checks without a client or skill request", async () => {
+  const host = buildHost();
+  const facts = vi.spyOn(host, "desktopBuildFacts");
+  const report = await collectSupportReport(host, {
+    providers: ["desktop_build"],
+    clients: [],
+    skill: false,
+  });
+  expect(facts).toHaveBeenCalledWith([]);
+  const provider = report.checks.providers?.[0];
+  expect(provider?.available).toBe(true);
+  const names = provider?.checks.map(({ name }) => name);
+  expect(names).toContain("desktop_build-docker");
+  expect(names).not.toContain("desktop_build-registration");
+  expect(names).not.toContain("desktop_build-skill");
+});
 
 describe("rea doctor --provider desktop_build", () => {
   it("requires the build checks in order and reports the rest", async () => {

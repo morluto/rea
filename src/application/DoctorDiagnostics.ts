@@ -61,57 +61,84 @@ export const collectDoctorDiagnostics = async (
   return { ...providers, checks };
 };
 
-const collectProviderDiagnostics = async (
+export const collectSelectedProviderDiagnostics = async (
   host: DoctorHost,
   clients: readonly string[],
-  observation: Promise<HostObservation>,
-): Promise<DoctorDiagnostics> => {
+  providers: readonly string[],
+) => {
   const selection = await host.forProviderDiagnostics?.(clients);
   const providerHost = selection?.host ?? host;
-  const configuration = selection?.configuration;
+  const selected = providers.filter((id) => id !== "hopper");
+  const inspections =
+    selected.length === 0
+      ? []
+      : ((await providerHost.providerInspections?.(clients, selected)) ?? []);
+  const unavailableProviders =
+    providerHost.nativeConfiguration?.unavailableProviders;
+  if (!providers.includes("hopper"))
+    return { inspections, unavailableProviders };
+  const hostObservation = await observeHost(host);
+  const { checks, hopperPath, hopperVersionCheck, hopperDemoCheck } =
+    await collectHopperDiagnostics(
+      providerHost,
+      selection?.configuration,
+      hostObservation,
+    );
+  if (hopperVersionCheck !== undefined) checks.push(hopperVersionCheck);
+  if (hopperDemoCheck !== undefined) checks.push(hopperDemoCheck);
+  const version = hopperVersionCheck?.details?.reported_release_version;
+  return {
+    inspections,
+    unavailableProviders,
+    hopper: {
+      checks,
+      hostCheck: hostObservation.check,
+      found: hopperPath !== undefined,
+      providerVersion: typeof version === "string" ? version : null,
+    },
+  };
+};
+
+const probeHopper = async (
+  providerHost: DoctorProviderProbeHost,
+  configuration: DoctorProviderConfiguration | undefined,
+) => {
   const configuredHopperFailure = staticProviderFailure(
     configuration,
     "hopper",
     "HOPPER_LAUNCHER_PATH",
   );
-  const ilspyFailure = staticProviderFailure(
-    configuration,
-    "ilspycmd",
-    "REA_ILSPY_CMD_PATH",
-  );
-  const [hopperOutcome, providerInspections, ilspyCheck] =
-    await settleConcurrent([
-      (async () => {
-        if (configuredHopperFailure !== undefined)
-          return { hopperFailure: configuredHopperFailure };
-        if (!hopperHostSupported(providerHost.platform))
-          return { hopperFailure: unsupportedHopperHostCheck(providerHost) };
-        const location = await findHopper(providerHost, configuration);
-        if (!location.ok) return { hopperFailure: location.error };
-        const hopperPath = location.value;
-        const hopperLinkerCheck =
-          providerHost.platform === "linux" && hopperPath !== undefined
-            ? await providerHost.linuxHopperLinkerCheck?.(hopperPath)
-            : undefined;
-        if (hopperLinkerCheck?.ok === false)
-          return { hopperPath, hopperLinkerCheck };
-        const [hopperVersionCheck, hopperDemoCheck] = await settleConcurrent([
-          optionalHopperVersionCheck(providerHost, hopperPath, configuration),
-          optionalHopperDemoCheck(providerHost, hopperPath, configuration),
-        ]);
-        return {
-          hopperPath,
-          hopperLinkerCheck,
-          hopperVersionCheck,
-          hopperDemoCheck,
-        };
-      })(),
-      Promise.resolve(providerHost.providerInspections?.(clients)),
-      ilspyFailure === undefined
-        ? optionalIlspyCheck(providerHost)
-        : Promise.resolve(ilspyFailure),
-    ]);
 
+  if (configuredHopperFailure !== undefined)
+    return { hopperFailure: configuredHopperFailure };
+  if (!hopperHostSupported(providerHost.platform))
+    return { hopperFailure: unsupportedHopperHostCheck(providerHost) };
+  const location = await findHopper(providerHost, configuration);
+  if (!location.ok) return { hopperFailure: location.error };
+  const hopperPath = location.value;
+  const hopperLinkerCheck =
+    providerHost.platform === "linux" && hopperPath !== undefined
+      ? await providerHost.linuxHopperLinkerCheck?.(hopperPath)
+      : undefined;
+  if (hopperLinkerCheck?.ok === false) return { hopperPath, hopperLinkerCheck };
+  const [hopperVersionCheck, hopperDemoCheck] = await settleConcurrent([
+    optionalHopperVersionCheck(providerHost, hopperPath, configuration),
+    optionalHopperDemoCheck(providerHost, hopperPath, configuration),
+  ]);
+  return {
+    hopperPath,
+    hopperLinkerCheck,
+    hopperVersionCheck,
+    hopperDemoCheck,
+  };
+};
+
+const collectHopperDiagnostics = async (
+  providerHost: DoctorProviderProbeHost,
+  configuration: DoctorProviderConfiguration | undefined,
+  observation: HostObservation | Promise<HostObservation>,
+) => {
+  const hopperOutcome = await probeHopper(providerHost, configuration);
   const {
     hopperPath,
     hopperLinkerCheck,
@@ -129,6 +156,32 @@ const collectProviderDiagnostics = async (
     configuration,
   );
   if (timeout !== undefined) checks.push(timeout);
+
+  return { checks, hopperPath, hopperVersionCheck, hopperDemoCheck };
+};
+
+const collectProviderDiagnostics = async (
+  host: DoctorHost,
+  clients: readonly string[],
+  observation: Promise<HostObservation>,
+): Promise<DoctorDiagnostics> => {
+  const selection = await host.forProviderDiagnostics?.(clients);
+  const providerHost = selection?.host ?? host;
+  const configuration = selection?.configuration;
+  const ilspyFailure = staticProviderFailure(
+    configuration,
+    "ilspycmd",
+    "REA_ILSPY_CMD_PATH",
+  );
+
+  const [hopper, providerInspections, ilspyCheck] = await settleConcurrent([
+    collectHopperDiagnostics(providerHost, configuration, observation),
+    Promise.resolve(providerHost.providerInspections?.(clients)),
+    ilspyFailure === undefined
+      ? optionalIlspyCheck(providerHost)
+      : Promise.resolve(ilspyFailure),
+  ]);
+  const { checks, hopperPath, hopperVersionCheck, hopperDemoCheck } = hopper;
   checks.push(...runtimeConfigurationChecks(providerHost));
   if (hopperVersionCheck !== undefined) checks.push(hopperVersionCheck);
   if (providerInspections !== undefined)
