@@ -137,7 +137,7 @@ export const iso9660LimitFailure = (
     { name: limit.name, maximum, required },
   );
 
-const bothEndianHalves = (
+export const bothEndianHalves = (
   bytes: Buffer,
   at: number,
   width: 2 | 4,
