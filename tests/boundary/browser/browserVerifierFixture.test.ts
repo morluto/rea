@@ -1,4 +1,4 @@
-import { mkdtemp, rmdir } from "node:fs/promises";
+import { mkdir, mkdtemp, rmdir } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -52,3 +52,36 @@ it("checks only its own scenario profiles and retries after release", async () =
   });
   expect(await fixturePathExists(fixture.path)).toBe(false);
 });
+
+it.each([1, 2])(
+  "retains a profile created on cleanup attempt %i until it is released",
+  async (attempt) => {
+    const { fixture } = await openScenarioProfileFixture();
+    const profile = join(fixture.path, "rea-browser-scenario-late");
+    let calls = 0;
+    fixture.releaseAfter(async () => {
+      calls += 1;
+      if (calls < attempt) throw new Error("close not confirmed");
+      await mkdir(profile);
+    });
+    try {
+      if (attempt === 2)
+        await expect(fixture.release()).rejects.toMatchObject({
+          cleanupLeases: [fixture],
+        });
+      const failure: unknown = await fixture
+        .release()
+        .catch((cause: unknown) => cause);
+      expect(verifierFailureReasons(failure)).toContain(
+        "A scenario profile survived cleanup",
+      );
+      expect(fixture.released).toBe(false);
+      expect(await fixturePathExists(profile)).toBe(true);
+    } finally {
+      if (await fixturePathExists(profile)) await rmdir(profile);
+      await fixture.release();
+    }
+    expect(calls).toBe(attempt);
+    expect(await fixturePathExists(fixture.path)).toBe(false);
+  },
+);
