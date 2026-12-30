@@ -1,4 +1,4 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 
@@ -35,6 +35,7 @@ import {
   buildBootImage,
   buildVendorBootImage,
   osVersionRaw,
+  truncateImage,
 } from "../../../fixtures/androidBootImage.js";
 import { projectView } from "../../../fixtures/projectAnalysisView.js";
 import {
@@ -312,6 +313,36 @@ it.each<RegionFormat>([
   },
 );
 
+const withWord = (image: Buffer, offset: number, value: number): Buffer => {
+  image.writeUInt32LE(value, offset);
+  return image;
+};
+
+it.each([
+  ["unsupported", withWord(buildBootImage({ version: 0 }), 40, 5)],
+  ["unsupported", withWord(buildVendorBootImage({ version: 4 }), 8, 5)],
+  ["malformed", withWord(buildBootImage({ version: 0 }), 36, 1024)],
+  ["truncated", truncateImage(buildBootImage({ version: 0 }))],
+] as const)(
+  "reports an Android boot image as %s, then reads a valid one",
+  async (kind, bytes) => {
+    const path = await createTestTempFile("rea-boot-refusal-", "a.img", bytes);
+    const refused = await runProviderAnalysis(path, "inspect_artifact", {});
+    expect(projectAnalysisError(expectResultError(refused))).toMatchObject({
+      code: "unsupported_target",
+      category: "unsupported_target",
+      details: {
+        operation: "inspect_artifact",
+        path,
+        failure_kind: kind,
+        format: "android-boot-image",
+      },
+    });
+    await writeFile(path, buildBootImage({ version: 0 }));
+    await analyzed(path, "inspect_artifact");
+  },
+);
+
 it("refuses a DfuSe image with a wrong CRC unless the policy records it", async () => {
   const bytes = dfuseFile({
     targets: [
@@ -323,20 +354,33 @@ it("refuses a DfuSe image with a wrong CRC unless the policy records it", async 
   });
   const calculated = bytes.readUInt32LE(bytes.length - 4);
   bytes.writeUInt32LE(0, bytes.length - 4);
-  const path = await createTestTempFile("rea-dfuse-crc-", "input.dfu", bytes);
+  const directory = await createTestTempDirectory("rea-dfuse-crc-");
+  const path = join(directory, "input.dfu");
+  await writeFile(path, bytes);
   const checksums = {
     algorithm: "dfu-crc32",
     declared_crc32: "00000000",
   };
-  const refused = await runProviderAnalysis(path, "inspect_artifact", {});
-  expect(projectAnalysisError(expectResultError(refused))).toMatchObject({
-    code: "artifact_integrity_mismatch",
-    details: {
-      ...checksums,
-      logical_path: ".",
-      calculated_crc32: calculated.toString(16).padStart(8, "0"),
-    },
-  });
+  const outputRoot = join(directory, "out");
+  for (const [operation, parameters] of [
+    ["inspect_artifact", {}],
+    ["extract_artifact", { output_root: outputRoot }],
+  ] as const)
+    expect(
+      projectAnalysisError(
+        expectResultError(
+          await runProviderAnalysis(path, operation, parameters),
+        ),
+      ),
+    ).toMatchObject({
+      code: "artifact_integrity_mismatch",
+      details: {
+        ...checksums,
+        logical_path: ".",
+        calculated_crc32: calculated.toString(16).padStart(8, "0"),
+      },
+    });
+  expect(await readdir(directory)).toEqual(["input.dfu"]);
   const inspection = artifactInspectionResultSchema.parse(
     (
       await analyzed(path, "inspect_artifact", {
