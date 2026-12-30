@@ -1,3 +1,4 @@
+import { safeParseBase64UrlJson } from "../domain/safeJson.js";
 import {
   isJSONRPCResultResponse,
   type JSONRPCMessage,
@@ -29,25 +30,19 @@ const encodeToolListCursor = (cursor: ToolListCursor): string =>
   Buffer.from(JSON.stringify(cursor), "utf8").toString("base64url");
 
 const decodeToolListCursor = (raw: string): ToolListCursor | undefined => {
-  try {
-    const parsed: unknown = JSON.parse(
-      Buffer.from(raw, "base64url").toString("utf8"),
-    );
-    if (typeof parsed !== "object" || parsed === null) return undefined;
-    const { v, offset, digest } = parsed as Record<string, unknown>;
-    if (
-      v !== 1 ||
-      typeof offset !== "number" ||
-      !Number.isInteger(offset) ||
-      offset < 0 ||
-      typeof digest !== "string" ||
-      digest.length === 0
-    )
-      return undefined;
-    return { v: 1, offset, digest };
-  } catch {
+  const parsed = safeParseBase64UrlJson(raw);
+  if (!parsed.ok || !isRecord(parsed.value)) return undefined;
+  const { v, offset, digest } = parsed.value;
+  if (
+    v !== 1 ||
+    typeof offset !== "number" ||
+    !Number.isInteger(offset) ||
+    offset < 0 ||
+    typeof digest !== "string" ||
+    digest.length === 0
+  )
     return undefined;
-  }
+  return { v: 1, offset, digest };
 };
 
 const toolsListCursorError = (
