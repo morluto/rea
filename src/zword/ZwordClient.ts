@@ -28,6 +28,7 @@ import {
   AnalysisCancelledError,
   AnalysisCapabilityUnavailableError,
   cancelledBy,
+  carriedReason,
   OwnerCancellation,
 } from "../domain/analysisErrorCore.js";
 import {
@@ -114,7 +115,7 @@ export async function runZword<T>(
     signal: AbortSignal | undefined;
   },
 ) {
-  return scope.run(async () => {
+  const execute = async () => {
     try {
       const checkExecutable = async () => {
         if (
@@ -191,7 +192,10 @@ export async function runZword<T>(
       }
       throw failure;
     }
-  }, signal);
+  };
+  return scope.run(execute, signal, (reason) => {
+    throw cancelledBy(operation, carriedReason(reason));
+  });
 }
 
 const candidate = z.object({

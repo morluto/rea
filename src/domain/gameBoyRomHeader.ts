@@ -312,6 +312,12 @@ export const parseGameBoyRom = (
     );
 
   const destinationCode = byte(GAME_BOY_FIELD.destination);
+  const destination =
+    destinationCode === 0 ? "japan" : destinationCode === 1 ? "overseas" : null;
+  if (destination === null)
+    limitations.push(
+      `Destination code ${hex(destinationCode, 2)} is outside the documented table, so the destination is unknown.`,
+    );
   const oldLicensee = byte(GAME_BOY_FIELD.oldLicensee);
   const sgbFlag = byte(GAME_BOY_FIELD.sgbFlag);
 
@@ -356,12 +362,7 @@ export const parseGameBoyRom = (
     ram_size_code: ramSizeCode,
     declared_ram_bytes: declaredRamBytes,
     destination_code: destinationCode,
-    destination:
-      destinationCode === 0
-        ? "japan"
-        : destinationCode === 1
-          ? "overseas"
-          : null,
+    destination,
     old_licensee_code: oldLicensee,
     new_licensee_code: printableAscii(
       header.subarray(licenseeStart, licenseeEnd),

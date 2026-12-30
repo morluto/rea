@@ -1,3 +1,4 @@
+import { createDeferred } from "../../../tests/fixtures/deferred.js";
 import { analyzeJavaScriptSemantics } from "../../domain/javascript/javascriptSemanticAnalysis.js";
 import { projectJavaScriptModuleSemantics } from "../../domain/javascript/javascriptModuleSemanticIr.js";
 import {
@@ -46,14 +47,6 @@ const sampleResult = (text: string): JavaScriptAnalyzedSource => ({
   module: null,
   projection: null,
 });
-
-const deferred = <T = void>() => {
-  let resolve!: (value: T | PromiseLike<T>) => void;
-  const promise = new Promise<T>((res) => {
-    resolve = res;
-  });
-  return { promise, resolve };
-};
 
 describe("JavaScriptSourceAnalysisCache", () => {
   it("changes cache key when any result-affecting input changes", () => {
@@ -158,9 +151,9 @@ describe("JavaScriptSourceAnalysisCache", () => {
     const key = "e".repeat(64);
     const first = sampleResult('fetch("https://first.example");');
     const second = sampleResult('fetch("https://second.example");');
-    const readStarted = deferred();
-    const oldFileRemoved = deferred();
-    const readFailed = deferred<unknown>();
+    const readStarted = createDeferred<void>();
+    const oldFileRemoved = createDeferred<void>();
+    const readFailed = createDeferred<unknown>();
     try {
       await cache.set(key, first);
       const firstMeta = cache.peek(key);
@@ -245,8 +238,8 @@ describe("JavaScriptSourceAnalysisCache", () => {
       );
     const first = sampleResult("export const first = 1;");
     const second = sampleResult("export const second = 2;");
-    const started = deferred();
-    const release = deferred();
+    const started = createDeferred<void>();
+    const release = createDeferred<void>();
     const cache = new JavaScriptSourceAnalysisCache();
     const serialize = vi.spyOn(JSON, "stringify");
     vi.mocked(rename).mockImplementationOnce(async (...args) => {

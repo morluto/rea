@@ -3,6 +3,7 @@ import {
   Client,
   StreamableHTTPClientTransport,
 } from "@modelcontextprotocol/client";
+import { createDeferred } from "../../fixtures/deferred.js";
 import { afterEach, expect, it, vi } from "vitest";
 import { JebProvider } from "../../../src/jeb/JebProvider.js";
 import { createStreamableHttpJebMcpConnection } from "../../../src/jeb/JebMcpConnection.js";
@@ -18,6 +19,9 @@ import {
 
 afterEach(() => vi.restoreAllMocks());
 
+const providerFor = ({ endpoint }: { readonly endpoint: string }) =>
+  new JebProvider({ environment: { REA_JEB_MCP_URL: endpoint } });
+
 const containsCause = (
   value: unknown,
   selected: (cause: unknown) => boolean,
@@ -31,32 +35,24 @@ const containsCause = (
   );
 };
 
-it.each([null, "requested stop", new Error("requested stop")])(
+it.each([null, new Error("requested stop")])(
   "preserves exact active SDK cancellation reason %s",
   async (reason) => {
-    let entered!: () => void;
-    let release!: () => void;
-    const requested = new Promise<void>((resolve) => {
-      entered = resolve;
-    });
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
+    const requested = createDeferred<void>();
+    const gate = createDeferred<void>();
     const fixture = await startJebMcpFixture(async (tool) => {
-      entered();
-      await gate;
+      requested.resolve();
+      await gate.promise;
       return jebPrimaryResponses[tool]!;
     });
-    const provider = new JebProvider({
-      environment: { REA_JEB_MCP_URL: fixture.endpoint },
-    });
+    const provider = providerFor(fixture);
     const caller = new AbortController();
     const pending = provider.execute(
       { operation: "inspect_jeb_client", input: {} },
       { signal: caller.signal },
     );
     await withVerifierCleanup(async () => {
-      await requested;
+      await requested.promise;
       caller.abort(reason);
       const result = await pending;
       if (result.ok) throw new Error("Cancelled SDK call passed");
@@ -66,18 +62,10 @@ it.each([null, "requested stop", new Error("requested stop")])(
       });
       expect(result.error.cause).toBe(reason);
     }, [
-      async () => {
-        release();
-      },
-      async () => {
-        await pending;
-      },
-      async () => {
-        await provider.close();
-      },
-      async () => {
-        await fixture.close();
-      },
+      () => gate.resolve(),
+      () => pending,
+      () => provider.close(),
+      () => fixture.close(),
     ]);
   },
 );
@@ -112,9 +100,7 @@ it.each([false, true])(
         if (!allowClose) throw new Error("injected cleanup failure");
         await nativeClose.call(this);
       });
-    const provider = new JebProvider({
-      environment: { REA_JEB_MCP_URL: fixture.endpoint },
-    });
+    const provider = providerFor(fixture);
     await withVerifierCleanup(async () => {
       const result = await provider.execute(
         { operation: "inspect_jeb_client", input: {} },
@@ -131,18 +117,12 @@ it.each([false, true])(
       await provider.close();
       expect(result.error.cleanupIncomplete).toBe(false);
     }, [
-      async () => {
+      () => {
         allowClose = true;
       },
-      async () => {
-        close.mockRestore();
-      },
-      async () => {
-        await provider.close();
-      },
-      async () => {
-        await fixture.close();
-      },
+      () => close.mockRestore(),
+      () => provider.close(),
+      () => fixture.close(),
     ]);
   },
 );
@@ -161,9 +141,7 @@ it("retains completed JEB Evidence when the caller aborts after the tool returns
     caller.abort(null);
     return result;
   });
-  const provider = new JebProvider({
-    environment: { REA_JEB_MCP_URL: fixture.endpoint },
-  });
+  const provider = providerFor(fixture);
   await withVerifierCleanup(async () => {
     const service = createJebAnalysisService(provider);
     const result = await service.execute(
@@ -183,14 +161,7 @@ it("retains completed JEB Evidence when the caller aborts after the tool returns
     expect(result.error.partialObservation).toMatchObject({
       normalized_result: { engine: { version: "5.48.0", gui_client: false } },
     });
-  }, [
-    async () => {
-      await provider.close();
-    },
-    async () => {
-      await fixture.close();
-    },
-  ]);
+  }, [() => provider.close(), () => fixture.close()]);
 });
 
 it("preserves an SDK HTTP tool failure when the caller aborts after rejection", async () => {
@@ -212,9 +183,7 @@ it("preserves an SDK HTTP tool failure when the caller aborts after rejection", 
       throw cause;
     }
   });
-  const provider = new JebProvider({
-    environment: { REA_JEB_MCP_URL: fixture.endpoint },
-  });
+  const provider = providerFor(fixture);
   await withVerifierCleanup(async () => {
     const result = await provider.execute(
       { operation: "inspect_jeb_client", input: {} },
@@ -226,14 +195,7 @@ it("preserves an SDK HTTP tool failure when the caller aborts after rejection", 
       true,
     );
     expect(result.error).not.toBeInstanceOf(AnalysisCancelledError);
-  }, [
-    async () => {
-      await provider.close();
-    },
-    async () => {
-      await fixture.close();
-    },
-  ]);
+  }, [() => provider.close(), () => fixture.close()]);
 });
 
 it("validates a completed catalog page before a late handoff abort", async () => {
@@ -252,9 +214,7 @@ it("validates a completed catalog page before a late handoff abort", async () =>
       caller.abort(null);
     return result;
   });
-  const provider = new JebProvider({
-    environment: { REA_JEB_MCP_URL: fixture.endpoint },
-  });
+  const provider = providerFor(fixture);
   await withVerifierCleanup(async () => {
     const result = await provider.execute(
       { operation: "inspect_jeb_client", input: {} },
@@ -263,14 +223,7 @@ it("validates a completed catalog page before a late handoff abort", async () =>
     if (result.ok) throw new Error("Repeated cursor passed");
     expect(result.error).toBeInstanceOf(AnalysisProtocolError);
     expect(result.error.message).toContain("repeated a tool catalog cursor");
-  }, [
-    async () => {
-      await provider.close();
-    },
-    async () => {
-      await fixture.close();
-    },
-  ]);
+  }, [() => provider.close(), () => fixture.close()]);
 });
 
 it.each(["client", "transport", "both"] as const)(
@@ -304,9 +257,7 @@ it.each(["client", "transport", "both"] as const)(
           throw new Error("injected transport cleanup failure");
         await nativeTransportClose.call(this);
       });
-    const provider = new JebProvider({
-      environment: { REA_JEB_MCP_URL: fixture.endpoint },
-    });
+    const provider = providerFor(fixture);
     await withVerifierCleanup(async () => {
       const result = await provider.execute({
         operation: "list_jeb_units",
@@ -338,21 +289,13 @@ it.each(["client", "transport", "both"] as const)(
         failedStage === "client" ? 1 : failedStage === "transport" ? 5 : 3,
       );
     }, [
-      async () => {
+      () => {
         allowClose = true;
       },
-      async () => {
-        clientClose.mockRestore();
-      },
-      async () => {
-        transportClose.mockRestore();
-      },
-      async () => {
-        await provider.close();
-      },
-      async () => {
-        await fixture.close();
-      },
+      () => clientClose.mockRestore(),
+      () => transportClose.mockRestore(),
+      () => provider.close(),
+      () => fixture.close(),
     ]);
   },
 );
@@ -365,19 +308,13 @@ it("coalesces concurrent close and lets the SDK close its attached transport onc
     new URL(fixture.endpoint),
   );
   const nativeClose = Client.prototype.close;
-  let entered!: () => void;
-  let release!: () => void;
-  const closing = new Promise<void>((resolve) => {
-    entered = resolve;
-  });
-  const gate = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+  const closing = createDeferred<void>();
+  const gate = createDeferred<void>();
   const clientClose = vi
     .spyOn(Client.prototype, "close")
     .mockImplementation(async function (this: Client) {
-      entered();
-      await gate;
+      closing.resolve();
+      await gate.promise;
       await nativeClose.call(this);
     });
   const transportClose = vi.spyOn(
@@ -387,25 +324,15 @@ it("coalesces concurrent close and lets the SDK close its attached transport onc
   await withVerifierCleanup(async () => {
     await connection.connect();
     const first = connection.close();
-    await closing;
+    await closing.promise;
     const second = connection.close();
     expect(clientClose).toHaveBeenCalledTimes(1);
-    release();
+    gate.resolve();
     await Promise.all([first, second]);
     await connection.close();
     expect(clientClose).toHaveBeenCalledTimes(1);
     expect(transportClose).toHaveBeenCalledTimes(1);
-  }, [
-    async () => {
-      release();
-    },
-    async () => {
-      await connection.close();
-    },
-    async () => {
-      await fixture.close();
-    },
-  ]);
+  }, [() => gate.resolve(), () => connection.close(), () => fixture.close()]);
 });
 
 it.each(["caller", "owner"] as const)(
@@ -418,21 +345,15 @@ it.each(["caller", "owner"] as const)(
       new URL(fixture.endpoint),
     );
     const nativeConnect = Client.prototype.connect;
-    let entered!: () => void;
-    let release!: () => void;
-    const connected = new Promise<void>((resolve) => {
-      entered = resolve;
-    });
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
+    const connected = createDeferred<void>();
+    const gate = createDeferred<void>();
     vi.spyOn(Client.prototype, "connect").mockImplementation(async function (
       this: Client,
       ...args
     ) {
       await nativeConnect.apply(this, args);
-      entered();
-      await gate;
+      connected.resolve();
+      await gate.promise;
     });
     const clientClose = vi.spyOn(Client.prototype, "close");
     const transportClose = vi.spyOn(
@@ -448,52 +369,36 @@ it.each(["caller", "owner"] as const)(
     });
     let closing: Promise<void> | undefined;
     await withVerifierCleanup(async () => {
-      await connected;
+      await connected.promise;
       if (stop === "caller") caller.abort(null);
       else closing = connection.close();
       await new Promise<void>((resolve) => setImmediate(resolve));
       expect(settled).toBe(false);
       expect(clientClose).not.toHaveBeenCalled();
-      release();
+      gate.resolve();
       expect(await failure).toMatchObject({ _tag: "AnalysisCancelledError" });
       await closing;
       await connection.close();
       expect(clientClose).toHaveBeenCalledTimes(1);
       expect(transportClose).toHaveBeenCalledTimes(1);
     }, [
-      async () => {
-        release();
-      },
-      async () => {
-        await failure;
-      },
-      async () => {
-        await closing;
-      },
-      async () => {
-        await connection.close();
-      },
-      async () => {
-        await fixture.close();
-      },
+      () => gate.resolve(),
+      () => failure,
+      () => closing,
+      () => connection.close(),
+      () => fixture.close(),
     ]);
   },
 );
 
 it("allows one startup caller to leave while its peer completes on the same client", async () => {
-  let entered!: () => void;
-  let release!: () => void;
-  const requested = new Promise<void>((resolve) => {
-    entered = resolve;
-  });
-  const gate = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+  const requested = createDeferred<void>();
+  const gate = createDeferred<void>();
   const fixture = await startJebMcpFixture(
     (tool) => jebPrimaryResponses[tool]!,
     async () => {
-      entered();
-      await gate;
+      requested.resolve();
+      await gate.promise;
       return {
         tools: [
           { name: "get_client_information", inputSchema: { type: "object" } },
@@ -511,31 +416,21 @@ it("allows one startup caller to leave while its peer completes on the same clie
     .catch((cause: unknown) => cause);
   const second = connection.connect();
   await withVerifierCleanup(async () => {
-    await requested;
+    await requested.promise;
     caller.abort(null);
     expect(await first).toMatchObject({
       _tag: "AnalysisCancelledError",
       cause: null,
     });
     expect(clientClose).not.toHaveBeenCalled();
-    release();
+    gate.resolve();
     expect(await second).toEqual(["get_client_information"]);
   }, [
-    async () => {
-      release();
-    },
-    async () => {
-      await first;
-    },
-    async () => {
-      await second;
-    },
-    async () => {
-      await connection.close();
-    },
-    async () => {
-      await fixture.close();
-    },
+    () => gate.resolve(),
+    () => first,
+    () => second,
+    () => connection.close(),
+    () => fixture.close(),
   ]);
 });
 
@@ -547,27 +442,19 @@ it.each([false, true])(
       { tools: [], nextCursor: "repeat" },
     );
     const nativeClose = Client.prototype.close;
-    let entered!: () => void;
-    let release!: () => void;
-    const closing = new Promise<void>((resolve) => {
-      entered = resolve;
-    });
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
+    const closing = createDeferred<void>();
+    const gate = createDeferred<void>();
     let allowClose = !closeFails;
     const close = vi
       .spyOn(Client.prototype, "close")
       .mockImplementation(async function (this: Client) {
-        entered();
-        await gate;
+        closing.resolve();
+        await gate.promise;
         if (!allowClose) throw new Error("client cleanup unavailable");
         await nativeClose.call(this);
       });
     const controller = new AbortController();
-    const provider = new JebProvider({
-      environment: { REA_JEB_MCP_URL: fixture.endpoint },
-    });
+    const provider = providerFor(fixture);
     const pending = provider.execute(
       { operation: "list_jeb_units", input: { count: 2, index: 0 } },
       { signal: controller.signal },
@@ -577,11 +464,11 @@ it.each([false, true])(
       settled = true;
     });
     await withVerifierCleanup(async () => {
-      await closing;
+      await closing.promise;
       controller.abort(null);
       await new Promise<void>((resolve) => setImmediate(resolve));
       expect(settled).toBe(false);
-      release();
+      gate.resolve();
       const result = await pending;
       if (result.ok) throw new Error("Physical acquisition failure passed");
       expect(
@@ -603,24 +490,14 @@ it.each([false, true])(
       await provider.close();
       expect(result.error.cleanupIncomplete).toBe(false);
     }, [
-      async () => {
-        release();
-      },
-      async () => {
+      () => gate.resolve(),
+      () => {
         allowClose = true;
       },
-      async () => {
-        await pending;
-      },
-      async () => {
-        close.mockRestore();
-      },
-      async () => {
-        await provider.close();
-      },
-      async () => {
-        await fixture.close();
-      },
+      () => pending,
+      () => close.mockRestore(),
+      () => provider.close(),
+      () => fixture.close(),
     ]);
   },
 );

@@ -145,7 +145,11 @@ const registerReconstructionDocumentCommand = <
     cli,
     logger,
     contractNamed(APPLICATION_TOOL_CONTRACTS, operation),
-    { description, document: workflowJsonDescription },
+    {
+      result: "contract",
+      description,
+      document: workflowJsonDescription,
+    },
     async (input) => {
       const result = await workflow(input);
       return result.ok
@@ -219,6 +223,7 @@ const registerEvidenceJsonCommand = ({
     logger,
     contractNamed(APPLICATION_TOOL_CONTRACTS, operation),
     {
+      result: "contract",
       description,
       document: workflowJsonDescription,
       ...(omit === undefined ? {} : { omit }),

@@ -440,6 +440,9 @@ it("recognizes version 1 and refuses other major versions by magic", () => {
   expect(
     recognizeAndroidSparseImage(buildAndroidSparseImage({ majorVersion: 2 })),
   ).toEqual({ state: "refused", reason: androidSparseUnsupportedMajor(2) });
+  expect(androidSparseUnsupportedMajor(2)).not.toBe(
+    androidSparseUnsupportedMajor(3),
+  );
   expect(recognizeAndroidSparseImage(Buffer.from("ANDROID!"))).toBeUndefined();
 });
 

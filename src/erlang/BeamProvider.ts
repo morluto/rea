@@ -6,7 +6,6 @@ import {
 } from "../resources/index.js";
 import type { BeamPort } from "../ports/erlang/BeamPort.js";
 import type { ExecutionOptions } from "../ports/AnalysisProvider.js";
-import { parameterFileSizeConstraint } from "../domain/analysisErrorCore.js";
 import {
   erlangBeamBudgetLimit,
   type ErlangBeam,
@@ -98,15 +97,10 @@ const beamFailure = (
       path: input.path,
       description: "BEAM file",
       fallbackMessage: "BEAM inspection failed.",
-      reportedReaderLimits: reportedLimits,
-      fileSize: (failure) =>
-        parameterFileSizeConstraint(
-          OPERATION,
-          failure.message,
-          erlangBeamBudgetLimit("max_file_bytes", input.max_file_bytes),
-          failure.observedBytes,
-          { cause: failure },
-        ),
+      readerLimits: {
+        fileSize: erlangBeamBudgetLimit("max_file_bytes", input.max_file_bytes),
+        context: reportedLimits,
+      },
       recognise: (failure, origin) => {
         if (origin === "owned-or-classified" && isParseLimit(failure, "beam")) {
           const { limit } = failure.failure;

@@ -39,6 +39,7 @@ import {
   ARTIFACT_GRAPH_PROVIDER,
   BINARY_HARDENING_PROVIDER,
   BYTE_ENTROPY_PROVIDER,
+  FILE_BYTES_PROVIDER,
   FILE_STRINGS_PROVIDER,
   DEVICETREE_PROVIDER,
   DELPHI_MAP_PROVIDER,
@@ -64,7 +65,7 @@ import {
   PE_IMPORTS_PROVIDER,
   PE_LOAD_CONFIG_PROVIDER,
   PE_UNWIND_RANGES_PROVIDER,
-  MFC_CLASSES_PROVIDER,
+  CPP_CLASSES_PROVIDER,
   PE_OVERLAY_PROVIDER,
   PE_RESOURCES_PROVIDER,
   UNIFFI_LIBRARY_PROVIDER,
@@ -267,6 +268,7 @@ export const CAPABILITY_DECLARATIONS = {
   },
   byteEntropy: singleOperation(BYTE_ENTROPY_PROVIDER, "inspect_byte_entropy"),
   fileStrings: singleOperation(FILE_STRINGS_PROVIDER, "inspect_file_strings"),
+  fileBytes: singleOperation(FILE_BYTES_PROVIDER, "read_file_bytes"),
   cutter: {
     providers: [
       providerBinding(CUTTER_PROVIDER_IDENTITY, {
@@ -552,7 +554,7 @@ export const CAPABILITY_DECLARATIONS = {
     PE_LOAD_CONFIG_PROVIDER,
     "inspect_pe_load_config",
   ),
-  mfcClasses: singleOperation(MFC_CLASSES_PROVIDER, "inspect_mfc_classes"),
+  cppClasses: singleOperation(CPP_CLASSES_PROVIDER, "inspect_cpp_classes"),
   peUnwindRanges: singleOperation(
     PE_UNWIND_RANGES_PROVIDER,
     "inspect_pe_unwind_ranges",

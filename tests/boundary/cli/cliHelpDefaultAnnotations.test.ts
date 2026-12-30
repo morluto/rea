@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { createCli } from "../../../src/cli.js";
+import { artifactInventoryInputSchema } from "../../../src/contracts/artifactToolContracts.js";
 import { serveInProcessCli as serve } from "../../support/cli/serveInProcessCli.js";
 
 const singleDefaultOptions: readonly {
@@ -38,6 +39,20 @@ const optionLine = (help: string, option: string): string | undefined => {
     .find((candidate) => candidate.trimStart().startsWith(`${option} `));
   return line?.trim();
 };
+
+it.each(["inspect-artifact", "extract-artifact"])(
+  "keeps %s help aligned with the artifact limit contract",
+  async (command) => {
+    const { stdout, exitCode } = await serve(createCli({}), [
+      command,
+      "--help",
+    ]);
+    expect(exitCode).toBe(0);
+    expect(optionLine(stdout, "--artifact-limits")).toContain(
+      artifactInventoryInputSchema.shape.artifact_limits.description,
+    );
+  },
+);
 
 it("shows capture help even when the decoder heap setting is invalid", async () => {
   const cli = createCli({

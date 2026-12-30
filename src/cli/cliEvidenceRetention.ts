@@ -80,16 +80,17 @@ const isOwnedEntry = (stats: { readonly uid: number }): boolean =>
 
 const admitDirectory = async (
   directory: string,
-  inputPath: string | undefined,
+  inputPaths: readonly string[],
   rejectResolvedDirectory: ((path: string) => string | undefined) | undefined,
 ): Promise<Result<string, string>> => {
-  const target =
-    inputPath === undefined ? undefined : await realpath(inputPath);
+  const targets: string[] = [];
+  for (const path of new Set(inputPaths))
+    targets.push(await canonicalCallerPath(path));
   const reject = (path: string) =>
-    target !== undefined && isPathWithinRoot(target, path)
-      ? "The retained-Evidence cache is inside the input directory. Choose a cache outside the input or use --detail complete."
+    targets.some((target) => isPathWithinRoot(target, path))
+      ? "The retained-Evidence cache is inside the input directory. Choose a cache outside the input or use --no-retain."
       : rejectResolvedDirectory?.(path);
-  if (target !== undefined) {
+  if (targets.length > 0) {
     const reason = reject(await canonicalCallerPath(directory));
     if (reason !== undefined) return err(reason);
   }
@@ -218,7 +219,7 @@ export const retainCliEvidence = async <Committed>(input: {
   readonly cacheKey: string;
   readonly completeBytes: number;
   readonly retention: CliEvidenceRetention;
-  readonly inputPath?: string | undefined;
+  readonly inputPaths?: readonly string[];
   readonly write: (path: string) => Promise<RetentionWrite<Committed>>;
   readonly rejectResolvedDirectory?: (directory: string) => string | undefined;
   readonly now?: number;
@@ -237,7 +238,7 @@ export const retainCliEvidence = async <Committed>(input: {
   try {
     const checked = await admitDirectory(
       directory,
-      input.inputPath,
+      input.inputPaths ?? [],
       input.rejectResolvedDirectory,
     );
     if (!checked.ok) return err({ reason: checked.error });

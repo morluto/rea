@@ -24,12 +24,17 @@ import { absoluteLocalPathStringSchema } from "../domain/localPath.js";
 import { analysisDetailSchema } from "./analysisDetail.js";
 import { jarClassSelectionSchema } from "../domain/java/jarClassSelection.js";
 import { artifactReaderLimitsInputSchema } from "../domain/artifactReaderLimits.js";
+
+const artifactLimitGroups = Object.keys(artifactReaderLimitsInputSchema.shape)
+  .filter((name) => name !== "expanded_bytes")
+  .join(", ");
+
 export const artifactInventoryInputSchema = z.strictObject({
   integrity_policy: artifactIntegrityPolicySchema,
   artifact_limits: artifactReaderLimitsInputSchema
     .exactOptional()
     .describe(
-      "Per-call Bun, .NET bundle, Node SEA, Godot, Android sparse image, Android vbmeta, and SWF producer admission, plus optional aggregate expanded plaintext work. Omitted fields retain existing defaults; changes apply on the next call without restart. Independent of summary/paging and MCP response limits.",
+      `Per-call JSON limit groups: ${artifactLimitGroups}. expanded_bytes caps aggregate plaintext work. Omitted keys use defaults. Paging and response limits are separate.`,
     ),
 });
 

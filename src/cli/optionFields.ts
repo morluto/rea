@@ -40,5 +40,30 @@ export const declaredOptionType = (field: z.ZodType): z.ZodType => {
   return current;
 };
 
+export const optionEnumValues = (
+  option: z.core.$ZodType,
+  purpose: "help" | "completion",
+): readonly string[] | undefined => {
+  if (purpose === "completion" && option instanceof z.ZodPreprocess)
+    return optionEnumValues(option.out, purpose);
+  if (option instanceof z.ZodPipe) return optionEnumValues(option.in, purpose);
+  if (option instanceof z.ZodArray)
+    return optionEnumValues(option.element, purpose);
+  if (option instanceof z.ZodEnum)
+    return option.options.map((value) => String(value));
+  if (option instanceof z.ZodLiteral)
+    return [...option.values].map((value) => String(value));
+  if (option instanceof z.ZodUnion) {
+    const values: string[] = [];
+    for (const branch of option.options) {
+      const branchValues = optionEnumValues(branch, purpose);
+      if (branchValues === undefined) return undefined;
+      values.push(...branchValues);
+    }
+    return [...new Set(values)];
+  }
+  return undefined;
+};
+
 export const isCountOption = (field: z.ZodType): boolean =>
   field.meta()?.count === true;

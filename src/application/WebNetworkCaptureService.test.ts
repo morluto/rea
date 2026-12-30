@@ -813,30 +813,47 @@ it("scans only HAR records for credential names", async () => {
   expect(credentialNameLimitation(result.value.limitations)).toEqual([]);
 });
 
-it("reports a body whose values would expand past the credential-name scan's bound", async () => {
-  const report = credentialNamedReport();
-  report.records[0]!.reported = {
-    request: { method: "GET", url: "https://example.test/expansive" },
-    response: {
-      status: 200,
-      content: {
-        mimeType: "application/json",
-        text: `[${"[],".repeat(300_000)}{"password":"x"}]`,
+it.each([
+  {
+    body: "whose values would expand past the scan's bound",
+    content: { text: `[${"[],".repeat(300_000)}{"password":"x"}]` },
+    reason: "record 0 response",
+  },
+  {
+    body: "whose retained source is unavailable",
+    content: { text: "eyJwYXNzd29yZCI6IngifQ==", encoding: "base64" },
+    reason: "retained source is unavailable",
+  },
+  {
+    body: "larger than the scan reads",
+    content: { text: `{"password":"${"x".repeat(4 * 1024 * 1024)}"}` },
+    reason: "record 0 response",
+  },
+])(
+  "reports a response body $body as unscanned",
+  async ({ content, reason }) => {
+    const report = credentialNamedReport();
+    report.records[0]!.reported = {
+      request: { method: "GET", url: "https://example.test/unscanned" },
+      response: {
+        status: 200,
+        content: { mimeType: "application/json", ...content },
       },
-    },
-  };
-  const result = await new WebNetworkCaptureService({
-    inspect: () => Promise.resolve(ok(report)),
-  }).inspect({ capture_path: "/capture.har", format: "har" });
-  if (!result.ok) throw result.error;
-  expect(credentialNameLimitation(result.value.limitations)).toEqual([]);
-  const skipped = result.value.limitations.filter((text) =>
-    text.includes("were not scanned"),
-  );
-  expect(skipped).toHaveLength(1);
-  expect(skipped[0]).toMatch(/^1 /);
-  expect(skipped[0]).toContain("record 0 response");
-});
+    };
+    const result = await new WebNetworkCaptureService({
+      inspect: () => Promise.resolve(ok(report)),
+    }).inspect({ capture_path: "/capture.har", format: "har" });
+    if (!result.ok) throw result.error;
+    expect(credentialNameLimitation(result.value.limitations)).toEqual([]);
+    const skipped = result.value.limitations.filter((text) =>
+      text.includes("were not scanned"),
+    );
+    expect(skipped).toHaveLength(1);
+    expect(skipped[0]).toMatch(/^1 /);
+    expect(skipped[0]).toContain("record 0 response");
+    expect(skipped[0]).toContain(reason);
+  },
+);
 
 it("shares the credential-name scan's value budget across the selected records", async () => {
   const expansive = (path: string) => ({
@@ -877,56 +894,4 @@ it("shares the credential-name scan's value budget across the selected records",
   expect(skipped).toHaveLength(1);
   expect(skipped[0]).toMatch(/^1 /);
   expect(skipped[0]).toContain("record 1 response");
-});
-
-it("reports a response body whose retained source is unavailable", async () => {
-  const report = credentialNamedReport();
-  report.records[0]!.reported = {
-    request: { method: "GET", url: "https://example.test/unretained" },
-    response: {
-      status: 200,
-      content: {
-        mimeType: "application/json",
-        text: "eyJwYXNzd29yZCI6IngifQ==",
-        encoding: "base64",
-      },
-    },
-  };
-  const result = await new WebNetworkCaptureService({
-    inspect: () => Promise.resolve(ok(report)),
-  }).inspect({ capture_path: "/capture.har", format: "har" });
-  if (!result.ok) throw result.error;
-  expect(credentialNameLimitation(result.value.limitations)).toEqual([]);
-  const skipped = result.value.limitations.filter((text) =>
-    text.includes("were not scanned"),
-  );
-  expect(skipped).toHaveLength(1);
-  expect(skipped[0]).toMatch(/^1 /);
-  expect(skipped[0]).toContain("record 0 response");
-  expect(skipped[0]).toContain("retained source is unavailable");
-});
-
-it("reports bodies the credential-name scan could not read", async () => {
-  const report = credentialNamedReport();
-  report.records[0]!.reported = {
-    request: { method: "GET", url: "https://example.test/large" },
-    response: {
-      status: 200,
-      content: {
-        mimeType: "application/json",
-        text: `{"password":"${"x".repeat(4 * 1024 * 1024)}"}`,
-      },
-    },
-  };
-  const result = await new WebNetworkCaptureService({
-    inspect: () => Promise.resolve(ok(report)),
-  }).inspect({ capture_path: "/capture.har", format: "har" });
-  if (!result.ok) throw result.error;
-  expect(credentialNameLimitation(result.value.limitations)).toEqual([]);
-  const skipped = result.value.limitations.filter((text) =>
-    text.includes("were not scanned"),
-  );
-  expect(skipped).toHaveLength(1);
-  expect(skipped[0]).toMatch(/^1 /);
-  expect(skipped[0]).toContain("record 0 response");
 });

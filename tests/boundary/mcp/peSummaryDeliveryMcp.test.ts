@@ -1,7 +1,7 @@
 import { rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { expect, onTestFinished, vi } from "vitest";
+import { expect } from "vitest";
 
 import { closedAfterTest } from "../../support/closedAfterTest.js";
 
@@ -24,9 +24,11 @@ import {
 import { clientProjections } from "../../fixtures/mcpClientProjection.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { testDeliveryEnvironment } from "../../support/completeEvidenceByDefault.js";
-import { phaseArrival, settledCause } from "../../support/lifecycleHarness.js";
 import { mcpTest } from "../../support/mcp/mcpFixture.js";
-import { observeToolCall } from "../../support/mcpToolCallObserver.js";
+import {
+  cancelledViewScan,
+  watchRows,
+} from "../../support/mcp/cancelledViewScan.js";
 
 const DEFAULT_BUDGET_BYTES = 32_768;
 
@@ -111,96 +113,17 @@ mcpTest.for(peCancellationCases)(
     const parent = parseEvidence(inspected.structuredContent);
     const reportRows = fixture.rows(parent.normalized_result);
     expect(reportRows).toHaveLength(fixture.count);
-    const recordIds = () =>
-      session.recordsForAnalysis().map(({ evidence_id }) => evidence_id);
-    const before = recordIds();
-    expect(before).toContain(parent.evidence_id);
-    const request = {
-      name: "inspect_analysis_view",
-      arguments: {
-        source: { kind: "retained-evidence", evidence_id: parent.evidence_id },
-        view: { kind: "summary" },
-      },
-    };
-    const controller = new AbortController();
-    const reason = new Error("cancel retained PE summary");
-    const queued = phaseArrival();
-    const observed = observeToolCall(request.name, { kind: "none" });
-    const iterator = Array.prototype[Symbol.iterator];
-    const map = Array.prototype.map;
-    const sample = [
-      0,
-      Math.floor(reportRows.length / 2),
-      reportRows.length - 1,
-    ];
-    const identities = sample.map((index) =>
-      fixture.rowIdentity(reportRows[index]),
-    );
-    expect(identities.every((identity) => identity !== undefined)).toBe(true);
-    const matches = (rows: readonly unknown[]) =>
-      rows.length === reportRows.length &&
-      sample.every(
-        (index, item) => fixture.rowIdentity(rows[index]) === identities[item],
-      );
-    let visited = 0;
-    const visit = () => {
-      if (++visited !== 1) return;
-      setImmediate(() => controller.abort(reason));
-      queued.arrive();
-    };
-    const mapScan = vi
-      .spyOn(Array.prototype, "map")
-      .mockImplementation(function (this: unknown[], callback, receiver) {
-        if (!matches(this)) return map.call(this, callback, receiver);
-        return map.call(this, (row, index, rows) => {
-          visit();
-          return callback.call(receiver, row, index, rows);
-        });
-      });
-    const restoreScan = () => {
-      mapScan.mockRestore();
-      Array.prototype[Symbol.iterator] = iterator;
-    };
-    Array.prototype[Symbol.iterator] = function (this: unknown[]) {
-      const rows = iterator.call(this);
-      if (!matches(this)) return rows;
-      const next = rows.next.bind(rows);
-      rows.next = () => {
-        const step = next();
-        if (!step.done) visit();
-        return step;
-      };
-      return rows;
-    };
-    onTestFinished(() => {
-      controller.abort();
-      restoreScan();
-      observed.restore();
+    const retry = await cancelledViewScan({
+      client,
+      session,
+      parent,
+      total: fixture.count,
+      watch: (visit) =>
+        (["map", "iterator"] as const).map((method) =>
+          watchRows(reportRows, method, fixture.rowIdentity, visit),
+        ),
     });
-    const pending = settledCause(
-      client.callTool(request, { signal: controller.signal }),
-    );
-    await queued.reached(pending, "PE summary row scan");
-    expect(await pending).toMatchObject({
-      code: "REQUEST_TIMEOUT",
-      message: expect.stringContaining(reason.message),
-    });
-    await observed.settled(
-      new Promise<never>(() => undefined),
-      "PE summary cancellation",
-    );
-    observed.restore();
-    restoreScan();
-    expect.soft(visited).toBeLessThan(reportRows.length);
-    expect.soft(observed.replies).toEqual([]);
-    expect(recordIds()).toEqual(before);
-
-    await expect(client.ping()).resolves.toEqual({});
-    const retry = await client.callTool(request);
-    expect(retry.isError).not.toBe(true);
-    expect(
-      parseEvidence(retry.structuredContent).normalized_result,
-    ).toMatchObject({
+    expect(retry.normalized_result).toMatchObject({
       parent_evidence_id: parent.evidence_id,
       summary: fixture.summary,
     });

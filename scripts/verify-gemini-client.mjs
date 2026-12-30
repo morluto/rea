@@ -1,14 +1,14 @@
 import { clientSystemEnvironment } from "./verify/clients/system-environment.mjs";
 import { initializeClientVerifierRepository } from "./verify/clients/workspace.mjs";
 import { clientCatalogFixture } from "./verify/clients/catalog.mjs";
+import { verifyClientSetup } from "./verify/clients/setup.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import Ajv2020 from "ajv/dist/2020.js";
 import { importSelectedRuntime } from "./verify/clients/selected-runtime.mjs";
-import { isPathWithinRoot } from "../dist/domain/localPath.js";
 import { createVerifierCommands } from "./lib/verify-commands.mjs";
 import { saveVerifierCommandOutput } from "./lib/verifier-command-output.mjs";
 import { withVerifierCleanup } from "./lib/verifier-cleanup.mjs";
@@ -66,13 +66,13 @@ const account = join(lab, "account");
 const profile = join(lab, "selected profile");
 const workspace = join(lab, "workspace");
 const configPath = join(profile, ".gemini", "settings.json");
-const skillPath = join(
+const skillDirectory = join(
   profile,
   ".agents",
   "skills",
   "reverse-engineer-anything",
-  "SKILL.md",
 );
+const skillPath = join(skillDirectory, "SKILL.md");
 let clientVersion = null;
 let fixture;
 let passed = false;
@@ -138,86 +138,22 @@ await withVerifierCleanup(async () => {
       2,
     );
     await writeFile(configPath, original);
-    for (const args of [
-      [
-        "setup",
-        "--client",
-        "gemini_cli",
-        ...catalogFixture.setupArguments,
-        "--dry-run",
-      ],
-      [
-        "setup",
-        "--client",
-        "gemini_cli",
-        ...catalogFixture.setupArguments,
-        "--yes",
-      ],
-      ["doctor", "--client", "gemini_cli", "--skill"],
-    ]) {
-      const result = await commands.exec(
-        process.execPath,
-        [join(runtimeRoot, "scripts/rea.mjs"), ...args, "--json"],
-        { env: environment, cwd: workspace, timeout: 60_000, stdin: "pipe" },
-      );
-      const parsed = JSON.parse(result.stdout);
-      if (args[0] === "doctor") assert.equal(parsed.healthy, true);
-      else {
-        assert.equal(
-          parsed.status,
-          args.includes("--dry-run") ? "planned" : "ready",
-        );
-        if (args.includes("--dry-run")) {
-          assert(parsed.plannedActions.some((a) => a.target === configPath));
-          assert(
-            parsed.plannedActions.some((a) => {
-              const skills = join(profile, ".agents", "skills");
-              return (
-                isAbsolute(a.target) &&
-                relative(skills, a.target) !== "" &&
-                isPathWithinRoot(skills, a.target)
-              );
-            }),
-          );
-          assert(
-            parsed.plannedActions.every(
-              (a) =>
-                isAbsolute(a.target) &&
-                relative(profile, a.target) !== "" &&
-                isPathWithinRoot(profile, a.target),
-            ),
-          );
-        }
-      }
-      await writeFile(
-        join(
-          lab,
-          `${args[0]}${args.includes("--dry-run") ? "-plan" : ""}.json`,
-        ),
-        result.stdout,
-      );
-    }
-    assert.equal(await readFile(`${configPath}.rea.backup`, "utf8"), original);
-    const configured = await readFile(configPath, "utf8");
-    assert.deepEqual(JSON.parse(configured).mcpServers.other, {
-      command: "unrelated-server",
+    await verifyClientSetup({
+      client: "gemini_cli",
+      commands,
+      runtimeRoot,
+      environment,
+      workspace,
+      lab,
+      configPath,
+      original,
+      skillDirectory,
+      setupArguments: catalogFixture.setupArguments,
+      checkConfigured: (configured) =>
+        assert.deepEqual(JSON.parse(configured).mcpServers.other, {
+          command: "unrelated-server",
+        }),
     });
-    const repeated = await commands.exec(
-      process.execPath,
-      [
-        join(runtimeRoot, "scripts/rea.mjs"),
-        "setup",
-        "--client",
-        "gemini_cli",
-        ...catalogFixture.setupArguments,
-        "--yes",
-        "--json",
-      ],
-      { env: environment, cwd: workspace, timeout: 60_000, stdin: "pipe" },
-    );
-    assert.deepEqual(JSON.parse(repeated.stdout).appliedActions, []);
-    assert.equal(await readFile(configPath, "utf8"), configured);
-    assert.equal(await readFile(`${configPath}.rea.backup`, "utf8"), original);
     const installedSkill = await readFile(skillPath, "utf8");
     assert(installedSkill.includes("name: reverse-engineer-anything"));
     const frontmatter = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n([\s\S]*))?/u.exec(
@@ -295,7 +231,7 @@ await withVerifierCleanup(async () => {
           .map((p) => p.functionResponse);
         skillLoaded ||=
           expectedSkillBody !== undefined &&
-          hasGeminiSkillBody(responses, dirname(skillPath), expectedSkillBody);
+          hasGeminiSkillBody(responses, skillDirectory, expectedSkillBody);
         const observed = findClientResult(
           responses,
           isClientJavaScriptEvidence,

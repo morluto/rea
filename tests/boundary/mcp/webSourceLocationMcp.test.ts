@@ -1,3 +1,4 @@
+import { providerlessMcp } from "../../support/mcp/providerlessMcp.js";
 import { withCanonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import {
   webSourceLocationArgs as args,
@@ -11,13 +12,10 @@ import { WebSourceLocationService } from "../../../src/application/WebSourceLoca
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { ok } from "../../../src/domain/result.js";
-import { createServer } from "../../../src/server/createServer.js";
-import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { SourceMapDecoder } from "../../../src/javascript/sourceMaps/SourceMapDecoder.js";
 import { createSystemProcessOwnershipHost } from "../../../src/process/ProcessOwnershipObservation.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
-import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 it("validates source-location delivery and retains Evidence without a binary target", async () => {
   const data = webSourceLocationFixture();
@@ -26,21 +24,8 @@ it("validates source-location delivery and retains Evidence without a binary tar
     { load },
     webSourceMapDecoderFixture,
   );
-  const session = createTestBinarySession(() => {
-    throw new Error("binary provider must not start");
-  });
-  const server = createServer(
-    { kind: "session", session },
-    { webSourceLocation: service },
-  );
-  const client = await linkFixtureClient(server, {
-    name: "source-location-contract",
-    version: "1",
-  });
-  onTestFinished(async () => {
-    await client.close();
-    await server.close();
-    await session.close();
+  const { client, session } = await providerlessMcp({
+    webSourceLocation: service,
   });
   const advertised = (await client.listTools()).tools.find(
     (tool) => tool.name === "trace_web_source_location",

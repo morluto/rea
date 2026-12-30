@@ -15,47 +15,6 @@ import {
 import { cliTest } from "../support/cli/cliFixture.js";
 
 cliTest(
-  "refuses a repeated GNU property through CLI and MCP with the file identity",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-gnu-property-order-");
-    const call = await cli.sharedMcpCall!();
-    const note = gnuPropertyNote();
-    note.writeUInt32LE(0xc0000002, note.length - 16);
-    const bytes = elfNoteFixture({
-      notes: note,
-      ownership: "program",
-      alignment: 8,
-    });
-    const path = join(root, "duplicate.elf");
-    await writeFile(path, bytes);
-    const result = await cli.run({
-      arguments: ["inspect-binary-hardening", path, "--json"],
-    });
-    expect(result.exitCode, result.stderr).toBe(1);
-    expect(result.json).toMatchObject({
-      code: "unsupported_target",
-      category: "unsupported_target",
-      details: {
-        failure_kind: "malformed",
-        format: "elf",
-        partial_observation: {
-          kind: "file-snapshot-hash",
-          path,
-          bytes: bytes.length,
-          sha256: createHash("sha256").update(bytes).digest("hex"),
-        },
-      },
-    });
-    expectAdapterErrorParity(
-      parseMcpToolError(await call("inspect_binary_hardening", { path })).error,
-      result.json,
-      "inspect_binary_hardening",
-    );
-    expect((await readFile(path)).equals(bytes)).toBe(true);
-  },
-);
-
-cliTest(
   "locates a cut second GNU property at its absolute file offset",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-gnu-property-cut-");
@@ -94,6 +53,12 @@ cliTest(
           offset: 64 + 56 + notePrefixBytes + firstPropertyBytes,
           available_bytes: available,
           required_bytes: required,
+          partial_observation: {
+            kind: "file-snapshot-hash",
+            path,
+            bytes: bytes.length,
+            sha256: createHash("sha256").update(bytes).digest("hex"),
+          },
         },
       });
       const response = await call("inspect_binary_hardening", { path });

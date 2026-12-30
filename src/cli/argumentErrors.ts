@@ -146,7 +146,7 @@ export const renderCliCommandFailure = (
     stdoutIsTerminal &&
     format !== "jsonl" &&
     !structuredOutputRequested(controls);
-  if (human && failure.fieldErrors !== undefined)
+  if (human && !controls.tokenWindow && failure.fieldErrors !== undefined)
     return `${validationUsage(input.cli, input.entry, failure.fieldErrors)}\n`;
   return renderFailure(
     failure,

@@ -59,6 +59,29 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/docs/
+            !/website/
+            !/.cursor-plugin/
+            !/.github/workflows/
+            !/CHANGELOG.md
+            !/assets/rea-plugin.png
+            !/licenses/
+            !/scripts/*website*.py
+            !/scripts/*/
+            /scripts/lib/
+            !/scripts/verify-*.mjs
+            /scripts/verify/jvm/
+            !/src/**/*.test.ts
+            !/tests/*/
+            /tests/support/
+            !/tests/support/analysis-efficiency/
+            /tests/fixtures/*.ts
+            /tests/fixtures/jvm/
+            !/tests/**/*.test.ts
+            /tests/acceptance/applications/jvmAdmissionIdentity.test.ts
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
