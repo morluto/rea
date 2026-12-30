@@ -1,7 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { scheduler } from "node:timers/promises";
 import { basename, join } from "node:path";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, assert, expect, it, vi } from "vitest";
 
 import {
   ArtifactResourceRetryFailure,
@@ -308,14 +308,17 @@ it("cancels a read waiting for retained definition cleanup without dropping the 
     ]);
     if (outcome === "still waiting")
       throw new Error("Catalog read waited for retained definition cleanup");
-    expect(outcome).toBeInstanceOf(ArtifactReaderFailure);
-    expect(outcome).toMatchObject({ reason: "cancelled", cause: reason });
+    assert.instanceOf(outcome, ArtifactReaderFailure);
+    expect(outcome.reason).toBe("cancelled");
+    expect(outcome.cause).toBe(reason);
     expect(resources.hasPending).toBe(true);
   } finally {
     controller.abort();
     cleanup.release();
     await reading;
+    await resources.retryCleanup();
   }
+  expect(resources.hasPending).toBe(false);
 });
 
 it("keeps one scope's retained close out of another scope", async () => {
