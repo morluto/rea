@@ -767,11 +767,40 @@ const KTX2_EXTENSION_LEVEL_ALIGNMENTS: readonly (readonly [
   [1000609011, 1000609011, 8],
 ];
 
-const ktx2FallbackLevelAlignment = async (
-  vkFormat: number,
-  dfd: { readonly offset: number; readonly length: number },
+const KHR_DF_MODEL_UASTC = 166;
+
+const ktx2BasicDescriptor = async (
+  dfd: Ktx2Metadata["dfd"],
+  header: Buffer,
   read: AssetRead,
-): Promise<number | undefined> => {
+) => {
+  const sizeWordBytes = 4;
+  const basicHeaderBytes = 24;
+  const prefixBytes = sizeWordBytes + basicHeaderBytes;
+  if (dfd.length < prefixBytes) return undefined;
+  const end = dfd.offset + prefixBytes;
+  const block =
+    end <= header.length
+      ? header.subarray(dfd.offset, end)
+      : await read(dfd.offset, prefixBytes);
+  if (block.length < prefixBytes) return undefined;
+  const fields = new BinaryReader(block, true, "ktx2");
+  const blockBytes = fields.u16(10);
+  if (
+    fields.u32(0) !== dfd.length ||
+    fields.u32(4) !== 0 ||
+    fields.u16(8) !== 2 ||
+    blockBytes < basicHeaderBytes ||
+    blockBytes > dfd.length - sizeWordBytes
+  )
+    return undefined;
+  return { colorModel: fields.u8(12), bytesPlane0: fields.u8(20) };
+};
+
+const ktx2FallbackLevelAlignment = (
+  vkFormat: number,
+  texelBlockBytes: number | undefined,
+): number | undefined => {
   if (vkFormat !== 0)
     return (
       KTX2_LEVEL_ALIGNMENTS.find(([highest]) => vkFormat <= highest)?.[1] ??
@@ -779,24 +808,7 @@ const ktx2FallbackLevelAlignment = async (
         ([first, last]) => vkFormat >= first && vkFormat <= last,
       )?.[2]
     );
-  const sizeWordBytes = 4;
-  const basicHeaderBytes = 24;
-  const prefixBytes = sizeWordBytes + basicHeaderBytes;
-  if (dfd.length < prefixBytes) return undefined;
-  const block = await read(dfd.offset, prefixBytes);
-  if (block.length < prefixBytes) return undefined;
-  const fields = new BinaryReader(block, true, "ktx2");
-  const blockBytes = fields.u16(10);
-  const texelBlockBytes = fields.u8(20);
-  if (
-    fields.u32(0) !== dfd.length ||
-    fields.u32(4) !== 0 ||
-    fields.u16(8) !== 2 ||
-    blockBytes < basicHeaderBytes ||
-    blockBytes > dfd.length - sizeWordBytes ||
-    texelBlockBytes === 0
-  )
-    return undefined;
+  if (texelBlockBytes === undefined || texelBlockBytes === 0) return undefined;
   return texelBlockBytes % 4 === 0
     ? texelBlockBytes
     : texelBlockBytes * (texelBlockBytes % 2 === 0 ? 2 : 4);
@@ -970,7 +982,15 @@ export const ktx2Layout = async (
     ...ktxDimensionLimitations(faces, dimensions, levelCount),
     ...ktx2LevelLengthLimitations(scheme, levelRows),
   ];
-  if (block || scheme === 1) {
+  const needsBlockCheck = dimensions.pixel_height === 0 || levelCount === 0;
+  const basic =
+    vkFormat === 0 &&
+    (scheme === 0 || (scheme !== 1 && needsBlockCheck)) &&
+    dfd.offset >= headerEnd &&
+    dfd.offset + dfd.length <= fileSize
+      ? await ktx2BasicDescriptor(dfd, header, read)
+      : undefined;
+  if (block || scheme === 1 || basic?.colorModel === KHR_DF_MODEL_UASTC) {
     if (dimensions.pixel_height === 0)
       headerLimitations.push(
         "Block-compressed KTX2 requires a nonzero pixel height.",
@@ -990,7 +1010,7 @@ export const ktx2Layout = async (
     fileSize,
     scheme === 0
       ? (block?.alignment ??
-          (await ktx2FallbackLevelAlignment(vkFormat, dfd, read)))
+          ktx2FallbackLevelAlignment(vkFormat, basic?.bytesPlane0))
       : undefined,
     regions,
     read,

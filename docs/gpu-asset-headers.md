@@ -107,10 +107,12 @@ disagreement is reported as a fact, not a refusal:
 - KTX 1.1 pads each mip level to a four-byte boundary with zeros. Nonzero
   padding bytes are counted in a limitation with the first offset, and make
   coverage `unknown`. The level region still ends at its stored size.
-- KTX2 textures with a known block-compressed Vulkan format or BasisLZ
-  require nonzero pixel height and level count. A 3D ASTC block also
-  requires nonzero pixel depth. The reader still exposes the base level
-  when the count is zero. It does not infer compression from the DFD.
+- KTX2 textures with a known block-compressed Vulkan format, BasisLZ or
+  UASTC require nonzero pixel height and level count. REA recognizes
+  UASTC by `VK_FORMAT_UNDEFINED` and color model 166 in the Khronos basic
+  descriptor, including under Zstandard. A 3D ASTC block also requires
+  nonzero pixel depth. The reader still exposes the base level when the
+  count is zero.
 - KTX2 levels without supercompression must declare equal stored and
   uncompressed lengths. BasisLZ levels must declare an uncompressed length
   of zero. A mismatch makes coverage `unknown`. The reader keeps both

@@ -1038,6 +1038,64 @@ describe("KTX headers", () => {
     },
   );
 
+  const uastcDfd = () =>
+    Buffer.from(
+      "2c0000000000000002002800a601010003030000100000000000000000007f030000000000000000ffffffff",
+      "hex",
+    );
+
+  it.each([
+    { scheme: 0, height: 0, levels: 1, reason: "pixel height" },
+    { scheme: 2, height: 4, levels: 0, reason: "level count" },
+    { scheme: 2, height: 0, levels: 1, reason: "pixel height", planeBytes: 0 },
+  ])(
+    "checks UASTC $reason with KTX2 supercompression scheme $scheme",
+    async ({ scheme, height, levels, reason, planeBytes }) => {
+      const base = ktx2Fixture();
+      const dfd = uastcDfd();
+      dfd[20] = planeBytes ?? 16;
+      const level = base.subarray(148);
+      const bytes = Buffer.concat([
+        base.subarray(0, 104),
+        dfd,
+        Buffer.alloc(scheme === 0 ? 12 : 0),
+        level,
+      ]);
+      bytes.writeUInt32LE(0, 12);
+      bytes.writeUInt32LE(height, 24);
+      bytes.writeUInt32LE(levels, 40);
+      bytes.writeUInt32LE(scheme, 44);
+      bytes.writeBigUInt64LE(BigInt(bytes.length - level.length), 80);
+      const result = await read("ktx2", bytes);
+      expect(result.coverage).toEqual([
+        { status: "unknown", limitations: [expect.stringContaining(reason)] },
+      ]);
+      expect(result.metadata).toMatchObject({
+        extent_check: "consistent",
+        pixel_height: height,
+        level_count: levels,
+      });
+      expect(result.contents.get("dfd.bin")).toEqual(dfd);
+      expect(result.contents.get("levels/0.bin")).toEqual(level);
+    },
+  );
+
+  it.each([
+    ["a different color model", 12, 1],
+    ["a non-Khronos descriptor", 4, 1],
+    ["a basic block past the DFD", 10, 56],
+  ] as const)("does not infer UASTC from %s", async (_name, at, value) => {
+    const bytes = ktx2Fixture();
+    const dfd = uastcDfd();
+    dfd[at] = value;
+    dfd.copy(bytes, 104);
+    bytes.writeUInt32LE(0, 12);
+    bytes.writeUInt32LE(0, 24);
+    bytes.writeUInt32LE(0, 40);
+    const result = await read("ktx2", bytes);
+    expect(result.coverage).toEqual([{ status: "complete", limitations: [] }]);
+  });
+
   it("allows a 1D RGBA KTX2 to request mip generation under Zstandard", async () => {
     const bytes = ktx2Fixture();
     bytes.writeUInt32LE(0, 24);
@@ -1403,10 +1461,7 @@ describe("KTX headers", () => {
     { case: "unknown basic block version", padding: 12, version: 3 },
   ])("accounts for KTX2 mip padding with $case", async (sample) => {
     const base = ktx2Fixture();
-    const dfd = Buffer.from(
-      "2c0000000000000002002800a601010003030000100000000000000000007f030000000000000000ffffffff",
-      "hex",
-    );
+    const dfd = uastcDfd();
     dfd.writeUInt32LE(sample.descriptorBytes ?? dfd.length, 0);
     dfd.writeUInt16LE(sample.version ?? 2, 8);
     dfd.writeUInt16LE(sample.blockBytes ?? 40, 10);
