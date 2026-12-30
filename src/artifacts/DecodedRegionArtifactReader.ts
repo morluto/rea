@@ -297,7 +297,10 @@ export class DecodedRegionArtifactReader<Image> implements ArtifactReader {
     const label = this.#decoding.label;
     switch (failure.kind) {
       case "malformed":
-        return malformedArtifactFor(this.format, label)(failure.message);
+        return malformedArtifactFor(this.format, label)(
+          failure.message,
+          failure.offset === undefined ? undefined : { offset: failure.offset },
+        );
       case "truncated":
         return truncatedArtifactFor(this.format, label)(
           failure.message,

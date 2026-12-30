@@ -103,4 +103,10 @@ export interface InvestigationRecordPort
   importEvidenceBundle(
     bundle: unknown,
   ): Result<EvidenceImportReceipt, AnalysisError>;
+  importEvidenceBundle(
+    bundle: unknown,
+    signal: AbortSignal | undefined,
+  ):
+    | Result<EvidenceImportReceipt, AnalysisError>
+    | Promise<Result<EvidenceImportReceipt, AnalysisError>>;
 }

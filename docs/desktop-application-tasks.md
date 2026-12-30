@@ -143,15 +143,35 @@ operation `describe_desktop_application_task` and predicate type
   arrays whose members were added or removed, of the members' kind where
   records share a `type`, `kind`, `format` or `category` field, as `/nodes`
   matching `[format=BOOK]`, and a count guard of the innermost array an edit
-  went through, as for XML; SQLite tables gain rows added,
-  changed and removed, plus their new row count. A primary key identifies
-  a row only when all its columns are non-null. For example, a SQLite
+  went through, as for XML. When an edit clears a named JSON array or a
+  root array, including in a ZIP entry, the draft checks that the array
+  still exists and has zero members of any kind. SQLite tables gain rows added,
+  changed and removed, plus their new row count. When an edit empties a
+  table, the draft checks for zero rows and a complete view of that table
+  together. A missing table also counts as zero rows, so the second check
+  keeps a dropped table from passing. These two checks replace the individual
+  removals, even when hundreds of rows were cleared. When a bulk edit changes
+  the row count and leaves rows in the table, the draft reserves one check
+  for the total. This catches extra deletions and incomplete inserts even
+  when the individual row checks fill the remaining slots. A primary key
+  identifies a row only when all its columns are non-null. For example, a SQLite
   table `items(id TEXT PRIMARY KEY, body TEXT NOT NULL)` can contain both
   `(NULL, 'alpha')` and `(NULL, 'beta')`. Replacing `alpha` with `gamma`
   produces a removal and an addition. The draft can suggest `row_absent`
   with `where: {"id":null,"body":"alpha"}` and `row_present` with
   `where: {"id":null,"body":"gamma"}`. Keep the body in both checks because
   the surviving `beta` row would match `{"id":null}` in either checkpoint.
+  When a rebuild changes which columns form the primary key, the draft
+  compares whole rows across both versions. For example, changing the key
+  from `id` to `rank` alone creates no row check. Editing a note at the same
+  time can produce checks for the full old and new rows, including both fields.
+  When the key columns stay the same, the draft omits new key values that
+  the app may regenerate for inserted rows. For a composite key it keeps each value already seen
+  in the same key column at the seed. For example, adding a track used in
+  another playlist to an existing playlist checks the new pair of playlist
+  and track IDs, so adding the wrong track cannot pass on row count alone.
+  When a replacement and an insert share content, a count across keys also
+  checks how many rows retain that content.
   An XML file,
   and the JSON, key file and XML views of a zip archive's entries, gain checks
   by [selectors](#pointers-and-selectors) and never through an element by
@@ -159,6 +179,11 @@ operation `describe_desktop_application_task` and predicate type
   text changed, then elements added or removed whole, then values changed,
   added and removed, an entry or a JSON value added whole through its
   members, and an empty array or object as it is.
+  For JSON entries and for removals inside any structured entry the draft
+  includes the saved format in the selector, as in
+  `/entries/[name=state.json][format=json]/view/obsolete`. If an incomplete
+  save leaves only text, its missing keys and its own `line_count` cannot
+  stand in for the document's values.
   - A selector names a member by its tag, then by its identifiers (`name`,
     `id`, `xid`, `xml:id`), then by one other attribute, a name-like key such
     as Scribus's `ANNAME` or `inkscape:label`, a worded value or an integer of
@@ -786,7 +811,9 @@ is cut. A position is decided on what the view holds. Like a file, an entry
 that has no view (binary, not read, or a database or archive inside the
 archive) fails every check into its `view`; its `null` there is no value, while
 an entry holding the JSON document `null` reads as `null`. Checks on its `name`,
-`size`, `sha256` and `format` still read.
+`size`, `sha256` and `format` still read. When a pointer into an entry's
+`view` selects it by name and format together, the name must also be unique.
+Two copies of `state.json` fail that check even if only one parses as JSON.
 
 XML that uses namespaces is named as the document spells it, in both
 evaluators: an element or attribute by its prefixed name, such as `text:p`

@@ -16,7 +16,10 @@ import type { SummaryAnalysisView } from "./analysisViewShape.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import { nameFilter, namePrefixesSchema } from "./namePrefixFilter.js";
 import { createReportProjector } from "./analysisViewParent.js";
-import { artifactReportContext } from "./analysisViewCoverage.js";
+import {
+  artifactReportIdentity,
+  selectViewLimitations,
+} from "./analysisViewCoverage.js";
 import { indexedRow, filterSet, pickFields } from "./selectViewRows.js";
 
 const peRow = pe.shape.exports.element;
@@ -118,14 +121,20 @@ export const projectNativeExportsView = createReportProjector(
     report,
   ) => {
     const { exports, issues, limitations, ...identity } = report;
+    const selectedLimitations = selectViewLimitations(parent, [limitations]);
     const summary = {
       ...identity,
       export_count: exports.length,
       issue_count: issues.length,
-      limitation_count: limitations.length,
+      limitation_count: selectedLimitations.count,
     };
     const shared = {
-      ...artifactReportContext(parent, "inspect_native_exports", report),
+      ...artifactReportIdentity(
+        parent,
+        "inspect_native_exports",
+        report.artifact,
+      ),
+      limitations: selectedLimitations.messages,
       unknowns:
         report.coverage.status === "complete"
           ? []

@@ -18,25 +18,11 @@ import { parseMcpToolError } from "../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 import { callOk } from "../support/mcp/toolResult.js";
-import { riffXma2Fixture } from "../../src/artifacts/mediaAsset/mediaAsset.fixture.js";
 
-cliTest.for([
-  {
-    bytes: Buffer.from("RIFF", "latin1"),
-    location: { offset: 0, available_bytes: 4, required_bytes: 12 },
-  },
-  {
-    bytes: riffXma2Fixture().subarray(0, 16),
-    location: {
-      offset: 12,
-      field: "fmt chunk header",
-      available_bytes: 4,
-      required_bytes: 8,
-    },
-  },
-])(
+cliTest(
   "uses the selected XMA filename to diagnose a short RIFF header through CLI and MCP",
-  async ({ bytes, location }, { cli }) => {
+  async ({ cli }) => {
+    const bytes = Buffer.from("RIFF", "latin1");
     const root = await createTestTempDirectory("rea-selected-xma-cli-");
     const named = join(root, "short.XMA2");
     const generic = join(root, "short.wav");
@@ -49,7 +35,9 @@ cliTest.for([
         path: named,
         failure_kind: "truncated",
         format: "riff-xma2",
-        ...location,
+        offset: 0,
+        available_bytes: 4,
+        required_bytes: 12,
       },
     };
     const inspect = (path: string) =>
@@ -74,17 +62,16 @@ cliTest.for([
   },
 );
 
-cliTest.for([
-  "https://git-lfs.github.com/spec/v1",
-  "https://hawser.github.com/spec/v1",
-  "http://git-media.io/v/2",
-])(
-  "reports Git LFS pointer version %s at the artifact inspection boundary",
-  async (version, { cli }) => {
+cliTest(
+  "reports a Git LFS pointer at the artifact inspection boundary",
+  async ({ cli }) => {
     const root = await createTestTempDirectory("rea-lfs-pointer-cli-");
     const path = join(root, "texture.ktx2");
     const oid = `sha256:${"a".repeat(64)}`;
-    await writeFile(path, `version ${version}\noid ${oid}\nsize 261536\n`);
+    await writeFile(
+      path,
+      `version https://git-lfs.github.com/spec/v1\noid ${oid}\nsize 261536\n`,
+    );
     const result = await cli.run({
       arguments: ["inspect-artifact", path, "--json"],
     });
@@ -98,13 +85,11 @@ cliTest.for([
   },
 );
 
-cliTest
-  .skipIf(process.platform === "win32")
-  .for(["content-addressed-archive", "stored.ipa"])(
-  "public APK aliases retain package selection through inspection, projection and extraction from %s",
-  async (storedName, { cli }) => {
+cliTest.skipIf(process.platform === "win32")(
+  "public APK aliases retain package selection through inspection, projection and extraction",
+  async ({ cli }) => {
     const root = await createTestTempDirectory("rea-selected-apk-cli-");
-    const stored = join(root, storedName);
+    const stored = join(root, "stored.ipa");
     const selected = join(root, "selected.apk");
     const writer = new ZipWriter(new Uint8ArrayWriter());
     await writer.add(

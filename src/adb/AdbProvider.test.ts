@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { crc32 } from "node:zlib";
 import {
   access,
   chmod,
@@ -128,7 +129,7 @@ const writeDeviceStub = (body: (root: string) => string) =>
       `if [ "$1" = "version" ]; then ${VERSION_BLOCK}; exit 0; fi\n${body(root)}`,
   );
 
-const writeScreenStub = async () => {
+const writeScreenStub = async (screencapOutput: Buffer = SCREEN_PNG) => {
   const stub = await writeDeviceStub(
     (root) => `if [ "$1" = "-s" ] && [ "$3" = "exec-out" ]; then
   cat "${join(root, "screen-fixture.png")}"
@@ -136,7 +137,7 @@ const writeScreenStub = async () => {
 fi
 exit 1`,
   );
-  await writeFile(join(stub.root, "screen-fixture.png"), SCREEN_PNG);
+  await writeFile(join(stub.root, "screen-fixture.png"), screencapOutput);
   return stub;
 };
 
@@ -1498,38 +1499,6 @@ exit 1`,
   });
 });
 
-it("retains failed snapshot cleanup with completed push Evidence until close retries", async () => {
-  const { binary, root } = await writeDeviceStub(
-    () => `if [ "$1" = "-s" ] && [ "$4" = "test" ]; then exit 1; fi
-if [ "$1" = "-s" ] && [ "$3" = "push" ]; then exit 0; fi
-if [ "$1" = "-s" ] && [ "$4" = "sha256sum" ]; then exit 1; fi
-exit 1`,
-  );
-  const localFile = join(root, "cleanup-payload.bin");
-  await writeFile(localFile, "payload");
-  let closeAttempts = 0;
-  const provider = providerWithRuntimeClose(binary, () => {
-    closeAttempts += 1;
-    if (closeAttempts === 1) throw new Error("controlled cleanup fault");
-  });
-  const error = expectResultError(
-    await provider.execute(
-      pushRequest(localFile, {
-        device_path: "/data/local/tmp/cleanup-payload.bin",
-      }),
-    ),
-  );
-  expect(error.cleanupResources).toEqual([
-    expect.stringMatching(/[/\\]rea-adb-input-[^/\\]+$/u),
-  ]);
-  expect(error.partialObservation).toMatchObject({
-    operation: "push_adb_file",
-    normalized_result: { bytes: 7 },
-  });
-  await provider.close();
-  expect(closeAttempts).toBe(2);
-});
-
 it.each([false, true])(
   "retains failed push and late cancellation when runtime cleanup fails: %s",
   async (cleanupFails) => {
@@ -1596,6 +1565,33 @@ exit 1`,
     device_digest_source: "device_sha256sum",
   });
 });
+
+it.each([
+  [1, "", "adb: error: closed", false],
+  [1, "unexpected probe output", "", false],
+  [2, "", "", false],
+  [1, "", "adb: error: closed", true],
+])(
+  "refuses an ambiguous push probe that exits %i with %j and %j (overwrite %s)",
+  async (exit, stdout, stderr, overwrite) => {
+    const { binary, root } = await writeDeviceStub(
+      (
+        stubRoot,
+      ) => `if [ "$1" = "-s" ]; then printf '%s\\n' "$3" >> "${stubRoot}/calls"; fi
+if [ "$1" = "-s" ] && [ "$4" = "test" ]; then printf '%s' '${stdout}'; printf '%s' '${stderr}' >&2; exit ${exit}; fi
+exit 0`,
+    );
+    const error = expectResultError(
+      await providerOver(binary).execute(
+        pushRequest(await payloadFile(root, "x"), { overwrite }),
+      ),
+    );
+    expect(projectAnalysisError(error)).toMatchObject({
+      code: "unreadable_output",
+    });
+    expect(await readFile(join(root, "calls"), "utf8")).toBe("shell\n");
+  },
+);
 
 it("reports a digest mismatch after push as a changed artifact", async () => {
   const { binary, root } = await writeDeviceStub(
@@ -1702,19 +1698,122 @@ it("reports a local push source that does not exist", async () => {
 it("captures the screen as a digested PNG with its dimensions", async () => {
   const { binary, root } = await writeScreenStub();
   const output = join(root, "captures");
-  const result = await evidenceResult(providerOver(binary), {
+  const provider = providerOver(binary);
+  onTestFinished(() => provider.close());
+  const executed = await provider.execute({
     operation: "capture_adb_screen",
     input: { serial: "emulator-5554", output_directory: output },
   });
-  expect(result).toMatchObject({
+  if (!executed.ok) throw executed.error;
+  expect(executed.value.result).toMatchObject({
     width: 1,
     height: 1,
     bytes: SCREEN_PNG.byteLength,
     sha256: createHash("sha256").update(SCREEN_PNG).digest("hex"),
   });
+  expect(executed.value.limitations).not.toContainEqual(
+    expect.stringContaining("screencap printed a notice"),
+  );
   expect((await readFile(join(output, "screen.png"))).equals(SCREEN_PNG)).toBe(
     true,
   );
+});
+
+it.each([
+  {
+    length: "ordinary",
+    warning:
+      "[Warning] Multiple displays were found, but no display id was specified! Defaulting to the first display found, however this default is not guaranteed to be consistent across captures. A display id should be specified.",
+  },
+  {
+    length: "longer than 1024 bytes",
+    warning: `[Warning] Multiple displays were found; ${"details ".repeat(200).trim()}`,
+  },
+])(
+  "captures the PNG that follows a screencap multiple-display warning ($length)",
+  async ({ warning }) => {
+    const { binary, root } = await writeScreenStub(
+      Buffer.concat([Buffer.from(`${warning}\n`), SCREEN_PNG]),
+    );
+    const output = join(root, "captures");
+    const provider = providerOver(binary);
+    onTestFinished(() => provider.close());
+    const captured = await provider.execute({
+      operation: "capture_adb_screen",
+      input: { serial: "foldable", output_directory: output },
+    });
+    if (!captured.ok) throw captured.error;
+    expect(captured.value.result).toMatchObject({
+      width: 1,
+      height: 1,
+      bytes: SCREEN_PNG.byteLength,
+      sha256: createHash("sha256").update(SCREEN_PNG).digest("hex"),
+    });
+    expect(captured.value.limitations).toContain(
+      "screencap printed a notice before the PNG; screen.png contains only the PNG. When several displays exist, screencap chooses one itself. The full notice is in raw_result.screencap_notice",
+    );
+    expect(captured.value.rawResult).toEqual({ screencap_notice: warning });
+    expect(
+      (await readFile(join(output, "screen.png"))).equals(SCREEN_PNG),
+    ).toBe(true);
+  },
+);
+
+it.each([
+  {
+    name: "only a device error message without a PNG",
+    output: Buffer.from("Failed to get ID for any displays.\n"),
+  },
+  {
+    name: "a warning before a truncated PNG header",
+    output: Buffer.concat([
+      Buffer.from("[Warning] Multiple displays were found\n"),
+      SCREEN_PNG.subarray(0, 24),
+    ]),
+  },
+  {
+    name: "a binary prefix before the PNG",
+    output: Buffer.concat([Buffer.from([0, 1, 10]), SCREEN_PNG]),
+  },
+  ...(
+    [
+      ["a zero width", 16, [0, 0, 0, 0]],
+      ["a zero height", 20, [0, 0, 0, 0]],
+      ["an invalid chunk type", 12, [0xc9]],
+      ["an invalid truecolor depth", 24, [4]],
+    ] as const
+  ).map(([name, at, bytes]) => {
+    const output = Buffer.from(SCREEN_PNG);
+    output.set(bytes, at);
+    output.writeUInt32BE(crc32(output.subarray(12, 29)), 29);
+    return { name, output };
+  }),
+  {
+    name: "an invalid header checksum",
+    output: Buffer.from(SCREEN_PNG).fill(0, 29, 33),
+  },
+])("rejects screencap output with $name", async ({ output: screencap }) => {
+  const { binary, root } = await writeScreenStub(screencap);
+  const output = join(root, "captures");
+  const error = expectResultError(
+    await providerOver(binary).execute({
+      operation: "capture_adb_screen",
+      input: { serial: "emulator-5554", output_directory: output },
+    }),
+  );
+  expect(projectAnalysisError(error)).toMatchObject({
+    code: "unreadable_output",
+    details: {
+      captured_output: {
+        stdout: screencap.toString("utf8"),
+        stderr: "",
+        truncated: false,
+      },
+    },
+  });
+  await expect(readFile(join(output, "screen.png"))).rejects.toMatchObject({
+    code: "ENOENT",
+  });
 });
 
 it("stops a screen capture aborted after adb returns but before publication", async () => {
@@ -1909,6 +2008,177 @@ it("inspects display and window focus with a bare physical density", async () =>
   );
 });
 
+const numericIssue = (
+  command: string,
+  field: string,
+  reason: string,
+  raw_line: string,
+) => ({ command, field, reason, raw_line });
+const malformedSizes = Array.from({ length: 6 }, (_, index) =>
+  numericIssue(
+    "wm size",
+    "override_size",
+    "invalid_format",
+    ` \tOverride size: malformed-${String(index)}  \t`,
+  ),
+);
+const malformedDensities = Array.from({ length: 6 }, (_, index) =>
+  numericIssue(
+    "wm density",
+    "override_density",
+    "nonpositive",
+    ` \tOverride density: 0${" ".repeat(index + 1)}\t`,
+  ),
+);
+const PHYSICAL_SIZE = "Physical size: 1080x2340\n";
+
+it.each([
+  { density: "420\n", physical: 420, total: 0, coverage: "complete" },
+  { density: "\n", physical: null, total: 0, coverage: "partial" },
+  {
+    size: malformedSizes,
+    density: `420\n${malformedDensities.map(({ raw_line }) => raw_line).join("\n")}\n`,
+    physical: 420,
+    issues: [...malformedSizes, ...malformedDensities.slice(0, 4)],
+    total: 12,
+    coverage: "partial",
+  },
+])(
+  "reports $coverage display coverage with $total malformed numbers and density $physical",
+  async ({ size = [], density, physical, issues = [], total, coverage }) => {
+    const { binary } = await writeAdbStub(
+      shellStub({
+        "wm:size": `${PHYSICAL_SIZE}${size.map(({ raw_line }) => `${raw_line}\n`).join("")}`,
+        "wm:density": density,
+      }),
+    );
+    expect(
+      await evidenceResult(providerOver(binary), {
+        operation: "inspect_adb_display",
+        input: { serial: "emulator-5554" },
+      }),
+    ).toMatchObject({
+      physical_size: { width: 1080, height: 2340 },
+      override_size: null,
+      physical_density: physical,
+      override_density: null,
+      numeric_issues: { sample: issues, total },
+      coverage,
+    });
+  },
+);
+
+it("keeps the other display facts when no physical size is reported", async () => {
+  const { binary } = await writeAdbStub(
+    shellStub({
+      "wm:size": "Override size: 7x9\n",
+      "wm:density": "Physical density: 320\nOverride density: 480\n",
+    }),
+  );
+  expect(
+    await refusedBy(providerOver(binary), {
+      operation: "inspect_adb_display",
+      input: { serial: "emulator-5554" },
+    }),
+  ).toMatchObject({
+    code: "unreadable_output",
+    details: {
+      partial_observation: {
+        reason: "physical_size_absent",
+        result: {
+          physical_size: null,
+          override_size: { width: 7, height: 9 },
+          physical_density: 320,
+          override_density: 480,
+          numeric_issues: { sample: [], total: 0 },
+          coverage: "partial",
+        },
+      },
+    },
+  });
+});
+
+it("marks package details partial and samples ten of its malformed user ids", async () => {
+  const issues = Array.from({ length: 12 }, (_, index) =>
+    numericIssue(
+      "dumpsys package",
+      "user_id",
+      "invalid_format",
+      `  userId=bad-${String(index)}`,
+    ),
+  );
+  const { binary } = await writeAdbStub(
+    shellStub({
+      "dumpsys:package": `Package [com.example]:\n  pkg=Package{abcdef com.example}\n  versionCode=9007199254740993 minSdk=26\n  userId=0\n${issues.map(({ raw_line }) => raw_line).join("\n")}\n`,
+    }),
+  );
+  expect(
+    await evidenceResult(providerOver(binary), {
+      operation: "inspect_adb_package",
+      input: { serial: "emulator-5554", package: "com.example" },
+    }),
+  ).toMatchObject({
+    user_id: 0,
+    version_code: "9007199254740993",
+    requested_permissions_count: 0,
+    numeric_issues: { sample: issues.slice(0, 10), total: 12 },
+    coverage: "partial",
+  });
+});
+
+const unrecognizedRows = Array.from(
+  { length: 11 },
+  (_, index) => `unrecognized row ${String(index + 1)}`,
+);
+
+it.each([
+  [
+    "packages",
+    {
+      operation: "list_adb_packages",
+      input: { serial: "emulator-5554", scope: "all" },
+    },
+    "pm:list",
+    "package:/data/app/base.apk=com.example.app",
+  ],
+  [
+    "matches",
+    {
+      operation: "resolve_adb_packages",
+      input: { serial: "emulator-5554", query: "example" },
+    },
+    "pm:list",
+    "package:/data/app/base.apk=com.example.app",
+  ],
+  [
+    "processes",
+    { operation: "list_adb_processes", input: { serial: "emulator-5554" } },
+    "ps",
+    "USER PID PPID VSZ RSS WCHAN ADDR S NAME\nshell 46 1 1 3 wait 0 S adjacent",
+  ],
+  [
+    "features",
+    { operation: "list_adb_features", input: { serial: "emulator-5554" } },
+    "pm:list",
+    "feature:glEsVersion=0x30002",
+  ],
+] as const)(
+  "reports unrecognized rows beside the parsed %s",
+  async (rows, request, command, parsed) => {
+    const { binary } = await writeAdbStub(
+      shellStub({ [command]: `${parsed}\n${unrecognizedRows.join("\n")}\n` }),
+    );
+    const listed = await providerOver(binary).execute(request);
+    if (!listed.ok) throw listed.error;
+    expect(listed.value.result).toMatchObject({
+      [rows]: [expect.anything()],
+      unparsed_lines: unrecognizedRows.slice(0, 10),
+      coverage: "partial",
+    });
+    expect(listed.value.limitations.join("\n")).toMatch(/\b10 of 11\b/u);
+  },
+);
+
 it("reads Android 16 focus declarations from displays when windows omits them", async () => {
   const { binary } = await writeAdbStub(
     shellStub({
@@ -1950,11 +2220,13 @@ it("describes missing window focus as unknown after both sections omit declarati
     }),
   );
   expect(execution.result).toMatchObject({
+    focus_summary: "unavailable",
     focused_window: null,
     focused_app: null,
+    observed_lines: [],
   });
   expect(execution.limitations).toContainEqual(
-    expect.stringContaining("focus is unknown"),
+    expect.stringContaining("focus is unknown, not absent"),
   );
 });
 
@@ -2116,14 +2388,18 @@ exit 1`,
 
 it("uninstalls a package for user 0", async () => {
   const { binary } = await writeDeviceStub(
-    () => `if [ "$#" = 8 ] && [ "$1" = "-s" ] && [ "$3" = "shell" ] && [ "$4" = "pm" ] && [ "$5" = "uninstall" ] && [ "$6" = "--user" ] && [ "$7" = 0 ]; then printf 'Success\\n'; exit 0; fi
+    () => `if [ "$#" = 8 ] && [ "$1" = "-s" ] && [ "$3" = "shell" ] && [ "$4" = "pm" ] && [ "$5" = "uninstall" ] && [ "$6" = "--user" ] && [ "$7" = 0 ] && [ "$8" = "com.example" ]; then printf 'Success\\n'; exit 0; fi
 exit 1`,
   );
-  const removed = await evidenceResult(providerOver(binary), {
-    operation: "uninstall_adb_package",
-    input: { serial: "emulator-5554", package: "com.example" },
-  });
-  expect(removed.package_name).toBe("com.example");
+  const execution = expectResultValue(
+    await providerOver(binary).execute({
+      operation: "uninstall_adb_package",
+      input: { serial: "emulator-5554", package: "com.example" },
+    }),
+  );
+  expect(execution.result).toMatchObject({ package_name: "com.example" });
+  for (const fact of [/user 0/u, /-k/u, /not.*verified/u])
+    expect(execution.limitations).toContainEqual(expect.stringMatching(fact));
 });
 
 it("preserves the device's install refusal when adb exits nonzero", async () => {

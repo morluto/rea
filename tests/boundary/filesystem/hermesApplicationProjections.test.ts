@@ -16,11 +16,11 @@ import {
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import {
   inventoryApplicationPackage,
+  projectAppleApplication,
   requireSuccessfulProjection,
 } from "../../support/applicationSessionFixture.js";
 import {
   projectAndroidApplicationEvidence,
-  projectAppleApplicationEvidence,
   projectHarmonyApplicationEvidence,
 } from "../../../src/application/InventoryProjectionEvidence.js";
 import { androidApplicationProjectionResultSchema } from "../../../src/domain/android/androidApplication.js";
@@ -52,7 +52,7 @@ it("keeps a Hermes bundle as the JavaScript component of an Apple application", 
   });
   const projection = appleApplicationProjectionResultSchema.parse(
     requireSuccessfulProjection(
-      projectAppleApplicationEvidence({
+      await projectAppleApplication({
         inventory_evidence: [await inventoryApplicationPackage(path)],
       }),
     ).normalized_result,

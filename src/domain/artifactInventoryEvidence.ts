@@ -264,19 +264,27 @@ export function* parseArtifactInventoryEvidenceSteps(
 export const parseArtifactInspectionInventoryResult = (
   input: unknown,
   subject: Evidence["subject"] | undefined,
-): ParsedArtifactInspectionInventory => {
+): ParsedArtifactInspectionInventory =>
+  finishInventorySteps(
+    parseArtifactInspectionInventoryResultSteps(input, subject),
+  );
+
+export function* parseArtifactInspectionInventoryResultSteps(
+  input: unknown,
+  subject: Evidence["subject"] | undefined,
+): Generator<void, ParsedArtifactInspectionInventory> {
   const checkpoint = inventoryCheckpoint();
-  const parsed = finishInventorySteps(
-    parseInspectionInventoryPayload(input, subject, checkpoint),
+  const parsed = yield* parseInspectionInventoryPayload(
+    input,
+    subject,
+    checkpoint,
   );
   return {
     inspection: parsed.inspection,
-    inventory: finishInventorySteps(
-      assembleInventoryResults(parsed.pages, checkpoint),
-    ),
+    inventory: yield* assembleInventoryResults(parsed.pages, checkpoint),
     evidenceIds: parsed.evidenceIds,
   };
-};
+}
 
 function* parseInspectionInventoryPayload(
   input: unknown,
@@ -369,16 +377,14 @@ const validateInspectionSubject = (
     );
 };
 
-export const parseArtifactInventoryResult = (
+export function* parseArtifactInventoryResultSteps(
   input: unknown,
   subject: Evidence["subject"] | undefined,
-): InventorySet => {
+): Generator<void, InventorySet> {
   const checkpoint = inventoryCheckpoint();
-  const page = finishInventorySteps(
-    parseInventoryPage(input, subject, checkpoint),
-  );
-  return finishInventorySteps(assembleInventoryResults([page], checkpoint));
-};
+  const page = yield* parseInventoryPage(input, subject, checkpoint);
+  return yield* assembleInventoryResults([page], checkpoint);
+}
 
 function* parseInventoryPage(
   input: unknown,

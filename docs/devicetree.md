@@ -85,6 +85,14 @@ with `phandle = <7>` and a two-cell `linux,phandle` leaves
 reference arrays and overlays are not resolved; an empty reference list does not
 prove absence of hardware links.
 
+An `interrupt-parent` or `remote-endpoint` value must be one cell. For
+example, `interrupt-parent = <7 8>` keeps its raw preview, adds a limitation
+naming the node and property, and makes coverage `partial`. Neither cell
+becomes a reference. A multi-cell `msi-parent` can include a device-specific
+specifier, so this check skips it. For the same property names in aliases
+and overlay metadata, the reader keeps the raw preview and any recognized
+alias string. It leaves the derived cell and reference unset.
+
 Check `references[].target` before following a link. A complete tree walk
 can leave a reference unresolved. For example, suppose `/consumer` has
 `interrupt-parent = <7>` and only `/provider` declares a phandle.
@@ -156,12 +164,19 @@ collection and parent Evidence; property indices are scoped to their node.
 `max_decoded_bytes` bounds the estimated decoded names, paths, values and row
 overhead, charged before expansion. Its minimum is 1,024 bytes.
 
-A budget refusal reports `details.limit` with `control_kind: "parameter"`, the
-field in `parameter`, its effective value, range and default, and
+A parser budget refusal reports `details.limit` with `control_kind: "parameter"`,
+the field in `parameter`, its effective value, range and default, and
 `applies_at: "next_call"`. `details.reported_limits` keeps the parser's
 `boundary` and `maximum`. For example, `--max-nodes 1` reports
 `{ "boundary": "max_nodes", "maximum": 1 }` and a `max_nodes` limit with
 effective value 1 if the blob contains more than one node.
+
+For a file-size refusal, `details.reported_limits` records `max_file_bytes`
+and the observed size in `observed_file_bytes` when known. If that size fits
+within the 16 MiB ceiling, retry with `details.limit.required_value` as
+`--max-file-bytes`. A larger file reports `details.refusal.kind: "fixed_ceiling"`
+with its byte ceiling in `details.refusal.limit`. Choose a DTB within that
+ceiling. See [per-call resource policies](reference/limits-and-recovery.md#per-call-resource-policies-and-selection).
 
 The reservation count also uses `max_properties`. CLI flags use kebab case,
 for example `--max-nodes 16384`. View pages contain at most 256 rows and may

@@ -26,6 +26,7 @@ import {
 } from "../../../src/domain/android/androidJniBindings.js";
 import { androidPartialObservationSchema } from "../../../src/domain/android/androidPartialObservation.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { phaseGate, settledCause } from "../../support/lifecycleHarness.js";
 import { ZIP_ZSTANDARD_WINDOW_CEILING } from "../../../src/resources/ZipArtifactReader.js";
 import {
   zstandardWindowFrameFixture,
@@ -438,7 +439,7 @@ it("refuses an integrity read failure that names no check and releases the reade
   }
 });
 
-it("retains the live reader after failed close and gates the next read on its cleanup retry", async () => {
+it("retains the live reader through a failed close and a cancelled wait for its retry", async () => {
   const source = await fixture();
   const originalClose = ZipArtifactReader.prototype.close;
   const attempts: ZipArtifactReader[] = [];
@@ -505,7 +506,36 @@ it("retains the live reader after failed close and gates the next read on its cl
     expect(attempts.every((attempt) => attempt === owner)).toBe(true);
     expect(open).toHaveBeenCalledTimes(1);
     expect(source.resources.hasPending).toBe(true);
-    allowClose = true;
+    const retry = phaseGate<ZipArtifactReader>();
+    close.mockImplementationOnce(async function (this: ZipArtifactReader) {
+      await retry.hold(this);
+      await originalClose.call(this);
+    });
+    const controller = new AbortController();
+    const reason = { caller: "stop while cleanup is retained" };
+    const waiting = settledCause(read(source, {}, controller.signal));
+    try {
+      const retained = await retry.reached(waiting, "retained library close");
+      expect(retained).toBe(owner);
+      controller.abort(reason);
+      const outcome = await Promise.race([
+        waiting,
+        scheduler.yield().then(() => "still waiting" as const),
+      ]);
+      if (outcome === "still waiting")
+        throw new Error("JNI scan waited for retained library cleanup");
+      expect(outcome).toBeInstanceOf(ArtifactReaderFailure);
+      expect(outcome).toMatchObject({ reason: "cancelled", cause: reason });
+      expect(first.cleanupIncomplete).toBe(true);
+      expect(blocked.cleanupIncomplete).toBe(true);
+      expect(source.resources.hasPending).toBe(true);
+      expect(open).toHaveBeenCalledTimes(1);
+    } finally {
+      controller.abort();
+      allowClose = true;
+      retry.release();
+      await waiting;
+    }
     const recovered = await read(source);
     expect(recovered.libraries).toEqual(
       expect.arrayContaining([

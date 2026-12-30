@@ -94,6 +94,7 @@ const registerElectronActiveCommand = (
     logger,
     contractNamed(ELECTRON_TOOL_CONTRACTS, "capture_electron_scenario"),
     {
+      result: "contract",
       description: "Run one owned Electron scenario with cancellable actions",
       document: "Inline JSON or a JSON file matching capture_electron_scenario",
       callerPaths: [
@@ -141,6 +142,7 @@ export const registerJavaScriptRuntimeReconciliationCommand = (
     logger,
     contractNamed(ELECTRON_TOOL_CONTRACTS, "reconcile_javascript_runtime"),
     {
+      result: "contract",
       description:
         "Reconcile static application and passive runtime Evidence JSON",
       document:

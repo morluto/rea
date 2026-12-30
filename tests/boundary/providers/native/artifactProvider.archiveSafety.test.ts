@@ -105,6 +105,11 @@ it("extracts case-distinct names only when the destination can preserve them", a
       .map(({ logical_path }) => logical_path)
       .sort(),
   ).toEqual(["Main.js", "main.js"]);
+  expect(
+    result.occurrences.filter(({ limitations }) =>
+      limitations.join("\n").includes("English (en-US) Unicode case folding"),
+    ),
+  ).toHaveLength(2);
   const output = join(root, "output");
   const extracted = await withArtifactClient(parsed.value, (client) =>
     client.execute(

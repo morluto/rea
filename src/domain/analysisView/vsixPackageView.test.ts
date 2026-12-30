@@ -2,6 +2,7 @@ import { projectView } from "../../../tests/fixtures/projectAnalysisView.js";
 import { vsixInspectionReport } from "../../../tests/fixtures/vsixInspectionReport.js";
 import { expect, it } from "vitest";
 import { createEvidence } from "../evidence.js";
+import { projectAnalysisView } from "./analysisView.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import { vsixPackageSummaryViewResultSchema } from "./summarySchemas/vsixPackageSummarySchema.js";
 
@@ -84,4 +85,43 @@ it("bounds oversized summary text fields without splitting surrogate pairs", () 
       expect.stringContaining("truncated"),
     ]),
   );
+});
+
+it("preserves validation paths for nested VSIX rows and the limitations list", () => {
+  const result = projectAnalysisView(
+    {
+      ...parent(),
+      normalizedResult: {
+        ...report,
+        contributes: {
+          ...report.contributes,
+          commands: [
+            { command: "demo.show", title: null, default_title: false },
+          ],
+        },
+        extension_dependencies: {
+          ...report.extension_dependencies,
+          vsixmanifest: [12],
+        },
+        limitations: [],
+      },
+    },
+    { kind: "summary" },
+  );
+  expect(result).toMatchObject({
+    ok: false,
+    error: {
+      issues: expect.arrayContaining(
+        [
+          ["contributes", "commands", 0, "default_title"],
+          ["extension_dependencies", "vsixmanifest", 0],
+          ["limitations"],
+        ].map((path) =>
+          expect.objectContaining({
+            path: ["source", "normalized_result", ...path],
+          }),
+        ),
+      ),
+    },
+  });
 });

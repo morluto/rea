@@ -5,10 +5,11 @@ import { describe, expect, it } from "vitest";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { DesktopApplicationReader } from "./DesktopApplicationReader.js";
 
-const SAMPLE_DEPS_JSON = JSON.stringify({
-  runtimeTarget: { name: ".NETCoreApp,Version=v6.0" },
+const target = ".NETCoreApp,Version=v6.0";
+const sampleDeps = {
+  runtimeTarget: { name: target },
   targets: {
-    ".NETCoreApp,Version=v6.0": {
+    [target]: {
       "Microsoft.ApplicationInsights/2.20.0": {
         runtime: {
           "lib/netstandard2.0/Microsoft.ApplicationInsights.dll": {},
@@ -16,19 +17,24 @@ const SAMPLE_DEPS_JSON = JSON.stringify({
       },
     },
   },
-});
+};
 
 describe("DesktopApplicationReader .deps.json probing", () => {
   it.each([
-    { encoding: "plain UTF-8", preamble: "" },
-    { encoding: "UTF-8 with a BOM", preamble: "\uFEFF" },
+    { form: "object", preamble: "", runtimeTarget: sampleDeps.runtimeTarget },
+    {
+      form: "object with a BOM",
+      preamble: "\uFEFF",
+      runtimeTarget: sampleDeps.runtimeTarget,
+    },
+    { form: "string", preamble: "", runtimeTarget: target },
   ])(
-    "emits dotnet-deps-manifest for a non-executable file in $encoding",
-    async ({ preamble }) => {
+    "emits dotnet-deps-manifest with runtimeTarget as $form",
+    async ({ preamble, runtimeTarget }) => {
       const dir = await createTestTempDirectory("rea-deps-");
       await writeFile(
         join(dir, "MSBuild.deps.json"),
-        preamble + SAMPLE_DEPS_JSON,
+        preamble + JSON.stringify({ ...sampleDeps, runtimeTarget }),
         "utf8",
       );
 
@@ -64,7 +70,11 @@ describe("DesktopApplicationReader .deps.json probing", () => {
 
   it("marks .deps.json partial when max_probe_bytes is too small to read it", async () => {
     const dir = await createTestTempDirectory("rea-deps-limit-");
-    await writeFile(join(dir, "App.deps.json"), SAMPLE_DEPS_JSON, "utf8");
+    await writeFile(
+      join(dir, "App.deps.json"),
+      JSON.stringify(sampleDeps),
+      "utf8",
+    );
 
     const reader = new DesktopApplicationReader();
     const result = await reader.inspect({

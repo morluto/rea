@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { gzipSync } from "node:zlib";
 import { expect, it, vi } from "vitest";
 import { AnalysisResourceConstraintError } from "../domain/analysisErrorCore.js";
 import {
@@ -338,7 +339,7 @@ it("accepts extended compact atom lengths and rejects truncated or overflowing v
 
 it("refuses truncated and non-BEAM FOR1 headers", async () => {
   await expect(parse(Buffer.from("FOR1"))).rejects.toMatchObject({
-    message: "BEAM range 0 + 12 leaves the artifact.",
+    message: "BEAM range 0 + 12 leaves the module.",
     failure: {
       kind: "truncated",
       format: "beam",
@@ -395,6 +396,91 @@ it("discloses bytes that trail the declared FOR1 form", async () => {
   expect(single.limitations.at(-1)).toBe(
     `The declared FOR1 form ends at offset ${String(valid.length)}; 1 trailing byte was not examined.`,
   );
+});
+
+it("reads a gzip-compressed module like the module it holds", async () => {
+  const plain = erlangBeamFixture();
+  const compressed = gzipSync(plain);
+  const { artifact: plainArtifact, ...expected } = await parse(plain);
+  const { artifact, decompressed, ...report } = await parse(compressed);
+  expect(report).toEqual(expected);
+  expect(artifact.bytes).toBe(compressed.length);
+  expect(artifact.sha256).not.toBe(plainArtifact.sha256);
+  expect(decompressed).toEqual({
+    compression: "gzip",
+    sha256: plainArtifact.sha256,
+    bytes: plain.length,
+  });
+  expect(expected).not.toHaveProperty("decompressed");
+});
+
+it("reports bytes after the gzip data of a compressed module", async () => {
+  const compressed = gzipSync(erlangBeamFixture());
+  for (const [tail, count] of [
+    ["tail", "4 trailing bytes were"],
+    ["t", "1 trailing byte was"],
+  ] as const) {
+    const report = await parse(Buffer.concat([compressed, Buffer.from(tail)]));
+    expect(report.coverage).toMatchObject({
+      status: "partial",
+      trailing_bytes: 0,
+    });
+    expect(report.limitations).toContain(
+      `The gzip data ends at file offset ${String(compressed.length)}; ${count} not examined.`,
+    );
+  }
+});
+
+it("measures a truncated module in its decompressed bytes", async () => {
+  const plain = erlangBeamFixture();
+  await expect(parse(gzipSync(plain.subarray(0, -4)))).rejects.toMatchObject({
+    message: `Decompressed BEAM module. BEAM range 8 + ${String(plain.length - 8)} leaves the module.`,
+    failure: {
+      kind: "truncated",
+      field: "form",
+      offset: 8,
+      offsetSpace: "decompressed",
+      extent: {
+        availableBytes: plain.length - 12,
+        requiredBytes: plain.length - 8,
+      },
+    },
+  });
+});
+
+it("refuses damaged gzip data and compressed files that hold no module", async () => {
+  const compressed = gzipSync(erlangBeamFixture());
+  const damaged = Buffer.from(compressed);
+  damaged.writeUInt8(
+    damaged.readUInt8(damaged.length - 8) ^ 1,
+    damaged.length - 8,
+  );
+  await expect(parse(damaged)).rejects.toThrow(
+    beamFailure(
+      "malformed",
+      "The gzip data of this BEAM file cannot be decompressed.",
+    ),
+  );
+  await expect(parse(compressed.subarray(0, -9))).rejects.toThrow(
+    beamFailure("truncated", "The gzip data of this BEAM file ends early."),
+  );
+  await expect(parse(gzipSync(Buffer.from("not a module")))).rejects.toThrow(
+    beamFailure(
+      "malformed",
+      "Decompressed BEAM module. Expected a FOR1 IFF container.",
+    ),
+  );
+});
+
+it("refuses a chunk whose required alignment bytes are missing", async () => {
+  const bytes = erlangBeamChunksFixture([["Test", Buffer.of(0)]]).subarray(
+    0,
+    -2,
+  );
+  bytes.writeUInt32BE(bytes.length - 8, 4);
+  await expect(parse(bytes)).rejects.toMatchObject({
+    failure: { kind: "malformed", format: "beam" },
+  });
 });
 
 it("reports nonzero alignment padding as unknown coverage", async () => {

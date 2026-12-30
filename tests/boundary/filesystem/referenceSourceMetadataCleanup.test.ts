@@ -1,3 +1,4 @@
+import { createDeferred } from "../../fixtures/deferred.js";
 import {
   mkdir,
   lstat as fsLstat,
@@ -538,26 +539,20 @@ it("preserves physical Git failure and exact cancellation across parallel traver
   const controller = new AbortController();
   const reason = { caller: "cancel while Git metadata fails" };
   const physical = Object.assign(new Error("HEAD read EIO"), { code: "EIO" });
-  let entered!: () => void;
-  let release!: () => void;
-  const opendirEntered = new Promise<void>((resolve) => {
-    entered = resolve;
-  });
-  const gate = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+  const opendirEntered = createDeferred<void>();
+  const gate = createDeferred<void>();
   opendirMock.mockImplementation(async (...args) => {
-    entered();
-    await gate;
+    opendirEntered.resolve();
+    await gate.promise;
     return actual.opendir(...args);
   });
   openMock.mockImplementation(async (...args) => {
     const handle = await actual.open(...args);
     if (resolve(String(args[0])) === resolve(head))
       vi.spyOn(handle, "read").mockImplementation(async () => {
-        await opendirEntered;
+        await opendirEntered.promise;
         controller.abort(reason);
-        release();
+        gate.resolve();
         throw physical;
       });
     return handle;
@@ -572,7 +567,7 @@ it("preserves physical Git failure and exact cancellation across parallel traver
     expect(result.error.secondaryCancellation?.cause).toBe(reason);
     expect(((result.error.cause as Error).cause as Error).cause).toBe(physical);
   } finally {
-    release();
+    gate.resolve();
     await resources.close();
   }
 });

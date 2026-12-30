@@ -36,6 +36,7 @@ import {
 import { CliInputFailure } from "../cliLogging.js";
 import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
 import { err, ok, type Result } from "../domain/result.js";
+import { isRecord } from "../kernel/isRecord.js";
 import { safeParseJson } from "../domain/safeJson.js";
 import {
   JSON_INPUT_RESOURCE_REMEDIATION,
@@ -295,6 +296,20 @@ export const resolveCliJsonPaths = (
   return resolved;
 };
 
+export const selectCliJsonPaths = (
+  value: unknown,
+  paths: ReadonlyArray<ReadonlyArray<string>>,
+): readonly string[] =>
+  paths.flatMap((keys) => {
+    const selected = keys.reduce<unknown>(
+      (parent, key) => (isRecord(parent) ? parent[key] : undefined),
+      value,
+    );
+    return typeof selected === "string" && !URL_REFERENCE.test(selected)
+      ? [selected]
+      : [];
+  });
+
 const resolveJsonPath = (
   value: unknown,
   keys: ReadonlyArray<string>,
@@ -340,7 +355,12 @@ const jsonFileCleanupError = (
           ? failure.cleanupCause.message
           : "file close failed",
     },
-    { operation, cause: failure },
+    {
+      operation,
+      cause: failure,
+      remediationAction:
+        "Review the pending cleanup for the reported JSON input and confirm the file handle is closed before retrying.",
+    },
   );
   const primary = jsonFileCleanupPrimary(path, operation, failure);
   return inputFailure(
@@ -422,9 +442,35 @@ const jsonFileReadFailure = (
 ): AnalysisInputError | AnalysisAccessDeniedError => {
   if ((code === "EACCES" || code === "EPERM") && cause instanceof Error)
     return new AnalysisAccessDeniedError(operation, path, code, { cause });
-  return new AnalysisInputError(operation, { cause }, [
-    readFailureIssue(path, cause, code),
-  ]);
+  const userMessage = path === "-" ? undefined : jsonInputPathMessage(code);
+  return new AnalysisInputError(
+    operation,
+    userMessage === undefined
+      ? { cause }
+      : {
+          cause,
+          userMessage,
+          conformsToInputContract: true,
+          remediationAction:
+            "Check the input path and retry with a regular JSON file.",
+        },
+    [readFailureIssue(path, cause, code)],
+  );
+};
+
+const jsonInputPathMessage = (code: string | undefined): string | undefined => {
+  switch (code) {
+    case "ENOENT":
+      return "The JSON input file was not found (ENOENT).";
+    case "ENOTDIR":
+      return "A parent of the JSON input path is not a directory (ENOTDIR).";
+    case "EISDIR":
+      return "The JSON input path points to a directory (EISDIR).";
+    case "ENOTFILE":
+      return "The JSON input path does not point to a regular file (ENOTFILE).";
+    default:
+      return undefined;
+  }
 };
 
 const readFailureIssue = (

@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { syncSkillMetadata } from "./generate-skill-metadata.mjs";
 import { syncCursorPluginSkill } from "./lib/cursor-plugin-bundle.mjs";
 import { assertDocumentationFacts } from "./lib/docs-facts.mjs";
 import { ensureGeneratedFile } from "./lib/generated-file.mjs";
@@ -135,6 +136,7 @@ if (!arguments_.has("--built")) {
   let settled = [];
   try {
     const catalogPromise = createProductCatalog(root);
+    const checkSkillAfterCatalogLoad = () => syncSkillMetadata({ check: true });
     settled = await Promise.allSettled([
       catalogPromise.then((catalog) => assertDocumentationFacts(root, catalog)),
       catalogPromise.then(async (catalog) =>
@@ -147,7 +149,10 @@ if (!arguments_.has("--built")) {
       ),
       syncCursorPluginSkill({ root, check: true }),
       runCheckScript("scripts/generate-package-metadata.mjs"),
-      runCheckScript("scripts/generate-skill-metadata.mjs"),
+      catalogPromise.then(
+        checkSkillAfterCatalogLoad,
+        checkSkillAfterCatalogLoad,
+      ),
       runCheckScript("scripts/generate-completion-ledger.mjs"),
       runCheckScript("scripts/generate-error-schema.mjs"),
       runCheckScript("scripts/generate-third-party-inventory.mjs"),

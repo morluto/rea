@@ -28,7 +28,10 @@ import {
   reconstructionObligationLedgerSchema,
 } from "../domain/reconstructionObligationLedgerSchemas.js";
 import { androidApplicationProjectionResultSchema } from "../domain/android/androidApplication.js";
-import { appleApplicationProjectionResultSchema } from "../domain/apple/appleApplication.js";
+import {
+  appleApplicationProjectionInputSchema,
+  appleApplicationProjectionResultSchema,
+} from "../domain/apple/appleApplication.js";
 import { harmonyApplicationProjectionResultSchema } from "../domain/harmony/harmonyApplication.js";
 import { deferredToolExample } from "./deferredToolExample.js";
 import type { ToolContract, ToolExample } from "./toolContractTypes.js";
@@ -122,7 +125,7 @@ export const APPLICATION_TOOL_CONTRACTS = [
     name: "search_guidance",
     ...toolContractMetadata("search_guidance", toolEffects()),
     description:
-      "Find installed REA workflow guidance by query words. Returns ranked sections, pages and locators for read_guidance_section; every non-generic word must match, with direct section matches ranked before matches spread across children. Reads documentation only, without accessing a target or provider.",
+      "Search installed REA docs without a target or provider. Every non-generic word must match. Direct hits outrank matches across subsections. Pass locators to read_guidance_section. Reuse next_cursor as cursor with the same query until absent.",
     kind: "application",
     inputSchema: searchGuidanceInputSchema,
     outputSchema: searchGuidanceOutputSchema,
@@ -332,9 +335,9 @@ export const APPLICATION_TOOL_CONTRACTS = [
     cli: true,
     ...toolContractMetadata("project_apple_application_graph", evidenceEffects),
     description:
-      "Build a static Apple application inventory from the authenticated nested inventory Evidence returned by inspect_artifact for an IPA, .app directory, ZIP or DMG. Returns application roots, nested-bundle roles, launchd plists, component paths/hashes, runtime hints and bridge hypotheses. Roles follow path conventions; plist/CMS semantics and runtime calls are not established.",
+      "Build a static Apple application inventory from the authenticated nested inventory Evidence returned by inspect_artifact for an IPA, .app directory, ZIP or DMG. Returns application roots, nested-bundle roles, launchd plists, component paths/hashes, runtime hints and bridge hypotheses. Roles follow path conventions; runtime calls are not established. To learn what a macOS app runs in the background, also pass artifact_path: relationships then links the app to its launchd jobs, Mach and XPC services, privileged helpers with their signing requirements, login items and system extensions as declared in its property lists. Without artifact_path, relationships is null.",
     kind: "application",
-    inputSchema: applicationInventoryProjectionInputSchema,
+    inputSchema: appleApplicationProjectionInputSchema,
     outputSchema: evidenceResultOf(appleApplicationProjectionResultSchema),
     examples: [
       {

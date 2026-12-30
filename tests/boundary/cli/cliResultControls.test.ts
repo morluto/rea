@@ -347,3 +347,62 @@ it.each(["yaml", "toon"] as const)(
     });
   },
 );
+
+it.each(["json", "jsonl", "yaml"] as const)(
+  "retains collected controls when a %s filter cannot represent the selected array",
+  async (format) => {
+    const { text, collected } = await written(
+      [
+        "--format",
+        format,
+        "--full-output",
+        "--filter-output",
+        "unknowns[0],unknowns.length",
+      ],
+      cliControls,
+    );
+    expect(collected).toBe(1);
+    const document = format === "yaml" ? parseYaml(text) : JSON.parse(text);
+    const envelope = format === "jsonl" ? document.result : document;
+    expect(envelope).toMatchObject({
+      ok: false,
+      error: { code: "invalid_request" },
+    });
+    expect(envelope.meta).toEqual({
+      command: "fixture",
+      duration: "0ms",
+      cli_controls: cliControls,
+    });
+  },
+);
+
+it.each([cliControls, undefined])(
+  "omits success suggestions when TOON refuses a value with controls %j",
+  async (controls) => {
+    const { output, text } = captureResultOutput([
+      "fixture",
+      "--format",
+      "toon",
+      "--full-output",
+    ]);
+    if (output === undefined) throw new Error("Missing output surface");
+    await output.write(
+      { label: "\ud800" },
+      {
+        command: "fixture",
+        duration: "0ms",
+        cta: { description: "Next", commands: [{ command: "rea mcp" }] },
+        cliControls: controls,
+      },
+    );
+    expect(decodeToon(text())).toEqual({
+      ok: false,
+      error: expect.objectContaining({ code: "invalid_request" }),
+      meta: {
+        command: "fixture",
+        duration: "0ms",
+        ...(controls === undefined ? {} : { cli_controls: controls }),
+      },
+    });
+  },
+);

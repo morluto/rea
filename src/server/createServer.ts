@@ -30,6 +30,7 @@ import { promptsForToolFamilies } from "../contracts/promptToolFamilyScope.js";
 import { retainedDebuggerDiagnostics } from "../process/ownedDebuggerCleanupError.js";
 import { snapshotEnvironment } from "../process/snapshotEnvironment.js";
 import { createByteEntropyService } from "../composition/binaryDiagnostics/byteEntropy.js";
+import { createFileBytesService } from "../composition/binaryDiagnostics/fileBytes.js";
 import { createFileStringsService } from "../composition/binaryDiagnostics/fileStrings.js";
 import { FridaInstrumentationService } from "../application/frida/FridaInstrumentationService.js";
 import { EvidenceMcpServer } from "./EvidenceMcpServer.js";
@@ -37,7 +38,7 @@ import { catalogIdentityForToolFamilies } from "../contracts/catalog/catalogIden
 import { parseMcpToolFamilies } from "../config/mcpToolFamilies.js";
 import { parseMcpToolCatalogProfile } from "../config/mcpToolCatalogProfile.js";
 import { createToolResultDelivery } from "./toolResult.js";
-import { summarizeOverBudgetEvidence } from "../application/analysisView/AnalysisViewService.js";
+import { summarizeOverBudgetEvidenceCooperatively } from "../application/analysisView/AnalysisViewService.js";
 import type { ToolResultDelivery } from "./ToolResultDelivery.js";
 import { parseMcpResponseBudget } from "../config/mcpResponseBudget.js";
 import { parseMcpOutputSchemaProfile } from "../config/mcpOutputSchemaProfile.js";
@@ -62,7 +63,7 @@ import {
 import { AdbDeviceAnalysisService } from "../application/adb/AdbDeviceAnalysisService.js";
 import { registerGuidedPrompts } from "./registerPrompts.js";
 import { registerSessionTools } from "./registerSessionTools.js";
-import type { AvailabilityPolicy } from "../application/CapabilityInventory.js";
+import type { AvailabilityPolicy } from "../application/CapabilityAvailability.js";
 import { sessionAvailabilityPolicy } from "./sessionAvailabilityPolicy.js";
 import {
   withAdmittedAnalysis,
@@ -232,7 +233,7 @@ export const createServer = (
     kernelModule,
     kernelBuildConfig,
     peLoadConfig,
-    mfcClasses,
+    cppClasses,
     peUnwindRanges,
     machoFunctionStarts,
     peOverlay,
@@ -434,6 +435,7 @@ export const createServer = (
         binaryLayout,
         byteEntropy: createByteEntropyService(artifactResources),
         fileStrings: createFileStringsService(artifactResources),
+        fileBytes: createFileBytesService(artifactResources),
         peResources,
         uniffiLibrary,
         labviewArtifact,
@@ -452,7 +454,7 @@ export const createServer = (
         kernelModule,
         kernelBuildConfig,
         peLoadConfig,
-        mfcClasses,
+        cppClasses,
         peUnwindRanges,
         machoFunctionStarts,
         peOverlay,
@@ -659,7 +661,9 @@ const selectToolResultDelivery = (
   selected: ToolResultDelivery | undefined,
 ): ToolResultDelivery => {
   if (selected !== undefined)
-    return selected.withDefaultEvidenceSummary(summarizeOverBudgetEvidence);
+    return selected.withDefaultEvidenceSummary(
+      summarizeOverBudgetEvidenceCooperatively,
+    );
   const configured = parseMcpResponseBudget(
     environment.REA_MCP_MAX_RESPONSE_BYTES,
   );

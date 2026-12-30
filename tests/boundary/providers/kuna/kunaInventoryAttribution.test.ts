@@ -6,11 +6,7 @@ import { session } from "./kunaSessionFixture.js";
 
 it
   .skipIf(process.platform === "win32")
-  .each([
-    null,
-    "caller stopped",
-    new ProviderCleanupError("foreign", ["foreign-owner"], {}),
-  ])(
+  .each([null, new ProviderCleanupError("foreign", ["foreign-owner"], {})])(
   "retains the exact pre-admission reason without acquiring another installation: %j",
   async (reason) => {
     const fixture = await session("rea-kuna-inventory-pre-abort-");

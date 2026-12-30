@@ -376,6 +376,130 @@ describe("draftTaskFiles generated record ids", () => {
   });
 });
 
+it.each([
+  ["json", 96],
+  ["json", 110],
+  ["zip", 0],
+] as const)(
+  "keeps regenerated references out of %s checks with %i metadata entries",
+  (format, count) => {
+    const archive = format === "zip";
+    const file = archive ? "Documents/state.zip" : FILE;
+    const seed = archive
+      ? { entries: [], entry_count: 0, truncated: false }
+      : { links: [], nodes: [] };
+    const state = (uid: string, title = "Meeting") => {
+      const document = {
+        links: [uid],
+        title,
+        ...(!archive && {
+          metadata: Array.from({ length: count }, () => "2026-01-01T16:00"),
+        }),
+        nodes: [{ name: "Note", uid }],
+      };
+      return archive ? jsonStateArchive(document) : document;
+    };
+    const { suggested, notes } = draftFile(file, format, seed, state(GUNS[0]));
+    const accepts = (view: JsonValue) =>
+      passingChecks(file, view, suggested, format).every(Boolean);
+    expect(accepts(state(SPQR[0]))).toBe(true);
+    expect(accepts(state(SPQR[0], "Wrong"))).toBe(false);
+    expect(accepts(seed)).toBe(false);
+    expect(notes).toContainEqual(
+      expect.objectContaining({
+        code: "generated_reference",
+        pointers: [
+          archive ? "/entries/[name=state.json]/view/links/0" : "/links/0",
+        ],
+      }),
+    );
+  },
+);
+
+it.each(["json", "zip"] as const)(
+  "keeps regenerated IDs out of changed %s containers while checking independent selections",
+  (format) => {
+    const file = format === "zip" ? "Documents/state.zip" : FILE;
+    const wrap = (view: JsonValue) =>
+      format === "zip" ? jsonStateArchive(view) : view;
+    const seed = wrap({
+      nodes: null,
+      links: null,
+      group: null,
+      parents: null,
+      choices: null,
+    });
+    const metadata = Object.fromEntries(
+      Array.from({ length: 110 }, (_, index) => [
+        `meta${String(index)}`,
+        "2026-01-01T16:00",
+      ]),
+    );
+    const state = (uid: string, selected: string) =>
+      wrap({
+        ...metadata,
+        nodes: [{ name: "Note", uid }],
+        links: [uid],
+        group: { children: [uid] },
+        parents: [{ name: "Parent", uid: "ID_329023692", children: [uid] }],
+        choices: [{ selected }],
+      });
+    const { suggested, notes } = draftFile(
+      file,
+      format,
+      seed,
+      state(GUNS[0], GUNS[0]),
+    );
+    const accepts = (view: JsonValue) =>
+      passingChecks(file, view, suggested, format).every(Boolean);
+    expect(accepts(state(SPQR[0], GUNS[0]))).toBe(true);
+    expect(accepts(state(SPQR[0], SPQR[0]))).toBe(false);
+    expect(accepts(seed)).toBe(false);
+    const root = format === "zip" ? "/entries/[name=state.json]/view" : "";
+    expect(notes).toContainEqual(
+      expect.objectContaining({
+        code: "generated_reference",
+        pointers: [`${root}/links`, `${root}/group`, `${root}/parents`],
+      }),
+    );
+  },
+);
+
+it("warns when the added reference list itself is the last listed JSON addition", () => {
+  const { notes } = drafted(
+    { nodes: [] },
+    {
+      metadata: Array.from({ length: 98 }, () => "2026-01-01T16:00"),
+      links: [GUNS[0]],
+      nodes: [{ name: "Note", uid: GUNS[0] }],
+    },
+  );
+  expect(notes).toContainEqual(
+    expect.objectContaining({
+      code: "generated_reference",
+      pointers: ["/links"],
+    }),
+  );
+});
+
+it("lists the visible archive reference once without also listing its changed container", () => {
+  const { notes } = draftFile(
+    "Documents/state.zip",
+    "zip",
+    jsonStateArchive({ nodes: null, links: null }),
+    jsonStateArchive({
+      nodes: [{ name: "Note", uid: GUNS[0] }],
+      links: [GUNS[0]],
+    }),
+  );
+  expect(notes).toContainEqual(
+    expect.objectContaining({
+      code: "generated_reference",
+      pointers: ["/entries/[name=state.json]/view/links/0"],
+    }),
+  );
+});
+
 describe("draftTaskFiles generated record ids in archives", () => {
   it("omits a generated record id in JSON inside an archive while keeping its account reference", () => {
     const selected = "550e8400-e29b-41d4-a716-446655440001";
@@ -907,6 +1031,42 @@ describe("jsonCounts over many edited records", () => {
       pairRecordsById(records("Ada Lane"), records("Ada")),
     ).toBeUndefined();
   });
+});
+
+it.each(["json", "zip"] as const)(
+  "checks a cleared %s list even when another kind of record replaces its members",
+  (format) => {
+    const file = format === "zip" ? "Documents/state.zip" : FILE;
+    const wrap = (view: JsonValue) =>
+      format === "zip" ? jsonStateArchive(view) : view;
+    const tasks = Array.from({ length: 15 }, (_, index) => ({
+      kind: "task",
+      id: String(index),
+    }));
+    const before = wrap({ tasks, selected: "first" });
+    const after = wrap({ tasks: [], selected: "none" });
+    const { suggested } = draftFile(file, format, before, after);
+    const accepts = (view: JsonValue) =>
+      passingChecks(file, wrap(view), suggested, format).every(Boolean);
+    expect(accepts({ tasks: [], selected: "none" })).toBe(true);
+    expect(
+      accepts({ tasks: [{ kind: "note", id: "new" }], selected: "none" }),
+    ).toBe(false);
+    expect(accepts({ selected: "none" })).toBe(false);
+    expect(accepts({ tasks: [], selected: "first" })).toBe(false);
+    expect(suggested).toHaveLength(2);
+  },
+);
+
+it("requires an empty root array after removing its only record", () => {
+  const { suggested } = draftFile(FILE, "json", [{ id: "old" }], []);
+  expect(suggested).toEqual([
+    { kind: "member_count", file: FILE, pointer: "", equals: 0 },
+  ]);
+  expect(passingChecks(FILE, [], suggested, "json")).toEqual([true]);
+  expect(passingChecks(FILE, [{ id: "other" }], suggested, "json")).toEqual([
+    false,
+  ]);
 });
 
 it("counts a large named array and preserves an unchanged sibling guard", () => {

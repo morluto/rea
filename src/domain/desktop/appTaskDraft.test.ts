@@ -1017,7 +1017,8 @@ describe("draftTaskFiles for elements without text beside a text edit", () => {
         edited: ["Hello there"],
         imageCheck: {
           kind: "value_absent",
-          pointer: `${paragraph}/children/[name=draw:frame]`,
+          pointer:
+            "/entries/[name=content.xml][format=xml]/view/root/children/[name=text:p][@n=a]/children/[name=draw:frame]",
         },
         textOnly: ["Hello there", image],
       },
@@ -1457,7 +1458,7 @@ describe("draftTaskFiles archives added to whole", () => {
     expect(checks).toContainEqual(
       expectedValueCheck(
         file,
-        "/entries/[name=a.json]/view/element/label",
+        "/entries/[name=a.json][format=json]/view/element/label",
         "keep",
       ),
     );
@@ -1495,12 +1496,12 @@ describe("draftTaskFiles archives added to whole", () => {
       ),
       expectedValueCheck(
         "Documents/a.zip",
-        "/entries/[name=a.json]/view/added/x",
+        "/entries/[name=a.json][format=json]/view/added/x",
         1,
       ),
       expectedValueCheck(
         "Documents/a.zip",
-        "/entries/[name=new.json]/view/y/0",
+        "/entries/[name=new.json][format=json]/view/y/0",
         2,
       ),
     ]);
@@ -1526,12 +1527,12 @@ describe("draftTaskFiles archives added to whole", () => {
     expect(file?.suggested).toEqual([
       expectedValueCheck(
         "Documents/a.zip",
-        "/entries/[name=a.json]/view/items",
+        "/entries/[name=a.json][format=json]/view/items",
         [],
       ),
       expectedValueCheck(
         "Documents/a.zip",
-        "/entries/[name=a.json]/view/meta",
+        "/entries/[name=a.json][format=json]/view/meta",
         {},
       ),
     ]);
@@ -1605,7 +1606,8 @@ describe("draftTaskFiles archive elements by identity", () => {
       {
         kind: "value_absent",
         file: "Documents/plate.zip",
-        pointer: `${objects}/[name=Object][@name=Hole]`,
+        pointer:
+          "/entries/[name=Document.xml][format=xml]/view/root/children/[name=Object][@name=Hole]",
       },
     ]);
   });
@@ -1729,7 +1731,7 @@ describe("draftTaskFiles archive entries without a view, and type changes", () =
     expect(file?.suggested).toEqual([
       expectedValueCheck(
         "Documents/a.zip",
-        "/entries/[name=null.json]/view",
+        "/entries/[name=null.json][format=json]/view",
         null,
       ),
     ]);
@@ -1761,7 +1763,7 @@ describe("draftTaskFiles archive entries without a view, and type changes", () =
     expect(file?.suggested).toEqual([
       expectedValueCheck(
         "Documents/a.zip",
-        "/entries/[name=a.json]/view/items/[name=x]/name",
+        "/entries/[name=a.json][format=json]/view/items/[name=x]/name",
         "x",
       ),
     ]);
@@ -1834,7 +1836,8 @@ describe("draftTaskFiles archives", () => {
       {
         kind: "value_absent",
         file: "Documents/plate.FCStd",
-        pointer: `${objects}/[name=Object][@name=Sketch]`,
+        pointer:
+          "/entries/[name=Document.xml][format=xml]/view/root/children/[name=Objects]/children/[name=Object][@name=Sketch]",
       },
       expectedValueCheck(
         "Documents/plate.FCStd",

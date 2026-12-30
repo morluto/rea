@@ -4,11 +4,9 @@ import { describe, expect, it, vi } from "vitest";
 
 import { runSetup } from "./Setup.js";
 import { manualRegistrationRemediation } from "./SupportedClients.js";
-import {
-  setupClientAt,
-  supportedClientRegistrationProfile,
-} from "../../tests/fixtures/clientRegistrationProfile.js";
+import { setupClientAt } from "../../tests/fixtures/clientRegistrationProfile.js";
 import type { SetupProgressEvent } from "./SetupTypes.js";
+import type { ClientRegistrationStatus } from "./ClientRegistrationStatus.js";
 import {
   createSupportedUbuntu,
   FakeSetupHost,
@@ -69,12 +67,7 @@ describe("selected skill admission", () => {
       host.hopper = "/Applications/Hopper";
       host.clients = [
         setupClientAt("claude_code", "/claude.json"),
-        {
-          name: "codex",
-          registrationProfile: supportedClientRegistrationProfile("codex"),
-          configPath: "/codex.toml",
-          format: "toml",
-        },
+        setupClientAt("codex", "/codex.toml", { format: "toml" }),
       ];
       host.validateSkillDirectories = async (ids) => {
         host.skillDirectoryValidations.push(ids);
@@ -162,19 +155,10 @@ describe("selected skill admission", () => {
     const host = new FakeSetupHost();
     host.hopper = "/Applications/Hopper";
     host.clients = [
-      {
-        name: "codex",
-        registrationProfile: supportedClientRegistrationProfile("codex"),
-        configPath: "/codex.toml",
-        format: "toml",
-      },
-      {
-        name: "claude_desktop",
-        registrationProfile:
-          supportedClientRegistrationProfile("claude_desktop"),
-        configPath: "/claude_desktop.json",
+      setupClientAt("codex", "/codex.toml", { format: "toml" }),
+      setupClientAt("claude_desktop", "/claude_desktop.json", {
         configPathError: "Register REA manually.",
-      },
+      }),
     ];
     host.availableClients = [
       ...host.clients,
@@ -274,20 +258,11 @@ describe("skill plan destinations", () => {
   it("asks to quit a client that rewrites its file before approval", async () => {
     const host = new FakeSetupHost();
     host.clients = [
-      {
-        name: "claude_desktop",
+      setupClientAt("claude_desktop", "/claude_desktop_config.json", {
         displayName: "Claude Desktop",
-        registrationProfile:
-          supportedClientRegistrationProfile("claude_desktop"),
-        configPath: "/claude_desktop_config.json",
         quitBeforeSetup: true,
-      },
-      {
-        name: "codex",
-        registrationProfile: supportedClientRegistrationProfile("codex"),
-        configPath: "/codex.toml",
-        format: "toml",
-      },
+      }),
+      setupClientAt("codex", "/codex.toml", { format: "toml" }),
     ];
 
     const result = await runSetup(
@@ -311,12 +286,7 @@ describe("skill plan destinations", () => {
     const host = new FakeSetupHost();
     host.clients = [
       setupClientAt("claude_code", "/claude.json"),
-      {
-        name: "codex",
-        registrationProfile: supportedClientRegistrationProfile("codex"),
-        configPath: "/codex.toml",
-        format: "toml",
-      },
+      setupClientAt("codex", "/codex.toml", { format: "toml" }),
     ];
 
     const result = await runSetup(
@@ -416,20 +386,10 @@ describe("setup client selection", () => {
     const host = new FakeSetupHost();
     host.hopper = "/Applications/Hopper";
     host.skill = "unchanged";
-    const codex = {
-      name: "codex",
-      registrationProfile: supportedClientRegistrationProfile("codex"),
-      configPath: "/codex.toml",
-      format: "toml" as const,
-    };
+    const codex = setupClientAt("codex", "/codex.toml", { format: "toml" });
     host.clients = [
       codex,
-      {
-        name: "grok_bot",
-        registrationProfile: supportedClientRegistrationProfile("grok_bot"),
-        configPath: "/grokbot",
-        format: "unsupported",
-      },
+      setupClientAt("grok_bot", "/grokbot", { format: "unsupported" }),
     ];
     host.availableClients = [
       setupClientAt("cursor", "/cursor.json"),
@@ -467,12 +427,7 @@ describe("automatic client readiness and selection identity", () => {
     async (installSkill) => {
       const host = new FakeSetupHost();
       host.clients = [
-        {
-          name: "grok_bot",
-          registrationProfile: supportedClientRegistrationProfile("grok_bot"),
-          configPath: "/grokbot",
-          format: "unsupported",
-        },
+        setupClientAt("grok_bot", "/grokbot", { format: "unsupported" }),
       ];
       const result = await runSetup(
         {
@@ -484,6 +439,11 @@ describe("automatic client readiness and selection identity", () => {
       );
       expect(result.status).toBe("ready");
       expect(result.doctor.scope.clients).toEqual([]);
+      expect(result.nextStep).toMatchObject({
+        action: "connect_client",
+        message:
+          "No AI agent can use REA yet. Setup did not find an AI agent it can connect on this computer. Run `npx rea-agents@latest setup` in a terminal to choose one, or name it, for example `npx rea-agents@latest setup --client claude_code`.",
+      });
       expect(result.clientStates).toMatchObject([
         { client: { name: "grok_bot" }, detected: true },
       ]);
@@ -500,12 +460,7 @@ describe("automatic client readiness and selection identity", () => {
       host.skill = "unchanged";
       host.clients = [
         setupClientAt("cursor", "/cursor.json"),
-        {
-          name: "codex",
-          registrationProfile: supportedClientRegistrationProfile("codex"),
-          configPath: "/codex.toml",
-          format: "toml",
-        },
+        setupClientAt("codex", "/codex.toml", { format: "toml" }),
       ];
       const inspected: string[] = [];
       const configured: string[] = [];
@@ -638,7 +593,7 @@ describe("explicit setup authorization and dry runs", () => {
   it("requires the Hopper flag for unattended setup", async () => {
     const host = new FakeSetupHost();
     const result = await runSetup(options(true), host);
-    expect(result.status).toBe("ready");
+    expect(result.plannedActions).toEqual([]);
     expect(host.hopperInstalls).toBe(0);
     expect(result.appliedActions).toEqual([]);
   });
@@ -690,22 +645,226 @@ describe("explicit setup authorization and dry runs", () => {
       remediation: expect.stringContaining("Open it manually"),
     });
   });
+});
 
-  it("reuses existing Hopper without selecting every detected client", async () => {
+describe("setup without a selected agent", () => {
+  const detectedHost = () => {
     const host = new FakeSetupHost();
     host.hopper = "/Applications/Hopper";
     host.clients = [
-      {
-        name: "claude",
-        registrationProfile: supportedClientRegistrationProfile("claude_code"),
-        configPath: "/claude.json",
-      },
+      setupClientAt("claude_code", "/claude.json"),
       setupClientAt("cursor", "/cursor.json"),
     ];
-    const result = await runSetup(options(true), host);
+    return host;
+  };
+  const cursorRegistration = {
+    client: "cursor",
+    config_path: "/cursor.json",
+    command_identity: "owned",
+    command: ["rea", "mcp"],
+  } as const;
+
+  it("lets a terminal user choose an agent without the bundled skill", async () => {
+    const host = detectedHost();
+    const result = await runSetup(
+      { ...options(false), structured: false, installSkill: false },
+      host,
+      async (actions, context) => {
+        if (context?.stage === "select") {
+          expect(actions).toEqual([]);
+          return {
+            approved: false,
+            selectedActionIds: ["configure_client:cursor"],
+          };
+        }
+        expect(actions.map(({ id }) => id)).toEqual([
+          "configure_client:cursor",
+        ]);
+        expect(host.configurations).toBe(0);
+        return true;
+      },
+    );
+
+    expect(result.appliedActions).toEqual(["configured_cursor"]);
     expect(result.status).toBe("ready");
-    expect(result.appliedActions).toEqual([]);
-    expect(host.hopperInstalls).toBe(0);
+    expect(host.configurations).toBe(1);
+    expect(host.skillInstalls).toBe(0);
+  });
+
+  it.each([
+    { mode: "no flags", flags: {}, status: "needs_confirmation" },
+    {
+      mode: "--yes",
+      flags: { approved: true },
+      status: "needs_confirmation",
+    },
+    { mode: "--dry-run", flags: { dryRun: true }, status: "planned" },
+  ])(
+    "plans the detected agents and asks which to connect ($mode)",
+    async ({ flags, status }) => {
+      const host = detectedHost();
+      const result = await runSetup({ ...options(false), ...flags }, host);
+
+      expect(result.status).toBe(status);
+      expect(result.plannedActions.map(({ id }) => id)).toEqual(
+        expect.arrayContaining([
+          "configure_client:claude_code",
+          "configure_client:cursor",
+        ]),
+      );
+      expect(result.plannedActions.map(({ kind }) => kind)).toContain(
+        "install_skill",
+      );
+      expect(result.nextStep).toBeUndefined();
+      expect(result.remediation).toBe(
+        "No AI agent was selected, so nothing was changed. Setup found Claude Code and Cursor on this computer. To connect them to REA, review this plan, then run `npx rea-agents@latest setup --client claude_code --client cursor --yes`. Leave out the `--client` option of any you do not want. An agent running setup for someone should show them the plan and ask first.",
+      );
+      expect(result.appliedActions).toEqual([]);
+      expect(host.configurations).toBe(0);
+      expect(host.skillInstalls).toBe(0);
+      expect(host.hopperInstalls).toBe(0);
+    },
+  );
+
+  it("keeps the options that shape the plan in the command to run", async () => {
+    const host = detectedHost();
+    const result = await runSetup(
+      {
+        ...options(true),
+        installSkill: false,
+        toolFamilies: "native, web",
+        toolCatalogProfile: "full",
+      },
+      host,
+    );
+
+    expect(result.plannedActions.map(({ kind }) => kind)).not.toContain(
+      "install_skill",
+    );
+    expect(result.remediation).toContain(
+      "`npx rea-agents@latest setup --client claude_code --client cursor --skill=false --tool-families native,web --tool-catalog-profile full --yes`",
+    );
+  });
+
+  it.each<ClientRegistrationStatus>([
+    { ...cursorRegistration, state: "aligned", remediation: null },
+    { ...cursorRegistration, state: "stale", remediation: "Refresh it." },
+  ])(
+    "refreshes only the existing registration when one is $state",
+    async (registration) => {
+      const host = detectedHost();
+      host.productRegistrations = [registration];
+      const result = await runSetup(options(true), host);
+
+      expect(result.status).toBe("ready");
+      expect(result.plannedActions.map(({ id }) => id)).not.toContain(
+        "configure_client:claude_code",
+      );
+      expect(result.remediation).toBeUndefined();
+    },
+  );
+
+  it("plans the other agents when one cannot be changed", async () => {
+    const host = detectedHost();
+    host.clientInspections.set("claude_code", {
+      status: "invalid",
+      remediation: "An administrator manages these servers.",
+    });
+    const result = await runSetup(
+      { ...options(true), installSkill: false },
+      host,
+    );
+
+    expect(result.status).toBe("needs_confirmation");
+    expect(result.plannedActions.map(({ id }) => id)).toEqual([
+      "configure_client:cursor",
+    ]);
+    expect(result.remediation).toContain(
+      "run `npx rea-agents@latest setup --client cursor --skill=false --yes`",
+    );
+    expect(result.remediation).toContain(
+      "Setup also found Claude Code, but the settings there need attention first. To see why, run `npx rea-agents@latest setup --client claude_code --skill=false --dry-run`.",
+    );
+    expect(host.configurations).toBe(0);
+  });
+
+  it.each([
+    {
+      selection: { clientIds: ["claude_code", "cursor"] },
+      advice: "run the same command without `--client claude_code`.",
+    },
+    {
+      selection: { allDetectedClients: true },
+      advice:
+        "run the same command without `--all-detected`, choosing agents with only `--client cursor`.",
+    },
+  ])(
+    "stops for a selected agent it cannot change and says how to go on: $advice",
+    async ({ selection, advice }) => {
+      const host = detectedHost();
+      host.clientInspections.set("claude_code", {
+        status: "invalid",
+        remediation: "The settings file has a mistake",
+      });
+      const result = await runSetup({ ...options(true), ...selection }, host);
+
+      expect(result.status).toBe("needs_human");
+      expect(result.remediation).toBe(
+        `claude_code: The settings file has a mistake. Setup made no changes. To set up the other agents now, ${advice}`,
+      );
+      expect(host.configurations).toBe(0);
+      expect(host.skillInstalls).toBe(0);
+    },
+  );
+
+  it("names every selected agent it cannot change", async () => {
+    const host = detectedHost();
+    for (const name of ["claude_code", "cursor"])
+      host.clientInspections.set(name, {
+        status: "invalid",
+        remediation: `Repair ${name}.`,
+      });
+    const result = await runSetup(
+      { ...options(true), clientIds: ["claude_code", "cursor"] },
+      host,
+    );
+
+    expect(result.remediation).toBe(
+      "claude_code: Repair claude_code. cursor: Repair cursor. Setup made no changes.",
+    );
+  });
+
+  it("leaves out every agent that shares a settings file it cannot read", async () => {
+    const host = detectedHost();
+    host.clients = [
+      {
+        ...setupClientAt("windsurf", "/shared.json"),
+        registrationOwner: "devin",
+      },
+      setupClientAt("devin", "/shared.json"),
+      setupClientAt("cursor", "/cursor.json"),
+    ];
+    host.clientInspections.set("windsurf", {
+      status: "invalid",
+      remediation: "Repair the shared file.",
+    });
+    const result = await runSetup(
+      { ...options(true), clientIds: ["windsurf", "devin", "cursor"] },
+      host,
+    );
+
+    expect(result.remediation).toBe(
+      "windsurf and devin: Repair the shared file. Setup made no changes. To set up the other agents now, run the same command without `--client windsurf --client devin`.",
+    );
+  });
+
+  it("says how to name an agent when none is found", async () => {
+    const result = await runSetup(options(true), new FakeSetupHost());
+    expect(result.status).toBe("needs_confirmation");
+    expect(result.plannedActions).toEqual([]);
+    expect(result.remediation).toBe(
+      "No AI agent was selected, so nothing was changed. Setup did not find an AI agent it can connect on this computer. Run `npx rea-agents@latest setup` in a terminal to choose one, or name it, for example `npx rea-agents@latest setup --client claude_code`.",
+    );
   });
 });
 
@@ -714,12 +873,7 @@ describe("setup workflow lifecycle and provider planning", () => {
     const host = new FakeSetupHost();
     host.hopper = "/Applications/Hopper";
     host.clients = [
-      {
-        name: "codex",
-        registrationProfile: supportedClientRegistrationProfile("codex"),
-        displayName: "Codex",
-        configPath: "/codex.toml",
-      },
+      setupClientAt("codex", "/codex.toml", { displayName: "Codex" }),
     ];
     host.productRegistrations = [
       {
@@ -821,13 +975,10 @@ describe("setup workflow lifecycle and provider planning", () => {
     host.doctorHealthy = true;
     host.skill = "unchanged";
     host.clients = [
-      {
-        name: "grok_bot",
-        registrationProfile: supportedClientRegistrationProfile("grok_bot"),
+      setupClientAt("grok_bot", "/home/user/.grokbot", {
         displayName: "Grok Bot",
-        configPath: "/home/user/.grokbot",
         format: "unsupported",
-      },
+      }),
     ];
 
     const planned = await runSetup(
@@ -887,13 +1038,10 @@ describe("manual registration approval", () => {
       host.hopper = "/fixture/Hopper";
       host.doctorHealthy = true;
       host.clients = [
-        {
-          name: "grok_bot",
+        setupClientAt("grok_bot", "/home/user/.grokbot", {
           displayName: "Grok Bot",
-          registrationProfile: supportedClientRegistrationProfile("grok_bot"),
-          configPath: "/home/user/.grokbot",
           format: "unsupported",
-        },
+        }),
       ];
       const result = await runSetup(
         { ...options(false), clientIds: ["grok_bot"], structured: false },

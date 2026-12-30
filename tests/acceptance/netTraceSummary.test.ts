@@ -104,6 +104,7 @@ cliTest(
       },
       unknowns: expect.arrayContaining([
         expect.stringContaining("truncated-stream"),
+        `${NETTRACE_MAX_PROVIDERS - 20} listed providers with fewer events are in the parent Evidence.`,
       ]),
     });
   },

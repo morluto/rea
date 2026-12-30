@@ -23,6 +23,9 @@ export const soundEncoding = (flags: number) =>
     channels: flags & 1 ? 2 : 1,
   }) as const;
 
+export const hasReservedSoundFormat = ({ sound_format }: Encoding) =>
+  sound_format > 6 && sound_format !== 11;
+
 export const hasInvalidMp3Rate = (encoding: Encoding) =>
   encoding.sound_format === 2 && encoding.rate_code === 0;
 
@@ -37,7 +40,7 @@ export const readSwfSound = (
   if (id === 0) return err("SWF DefineSound uses reserved character ID 0.");
   const encoding = soundEncoding(bytes[2]!);
   const format = encoding.sound_format;
-  if (format > 6 && format !== 11)
+  if (hasReservedSoundFormat(encoding))
     return err(`SWF DefineSound uses reserved sound format ${format}.`);
   const start = format === 2 ? 9 : 7;
   if (start > bytes.length)

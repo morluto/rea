@@ -45,13 +45,13 @@ export const readExceptionTable = (
     const start = input.uint();
     const end = input.uint();
     const target = input.uint();
-    if (start >= end || end > size || target >= size)
+    if (start > end || end > size || target >= size)
       throw new ScriptStop("malformed", input.offset);
     const index = input.uint();
     const text = publicType(index, input.offset);
     const name = input.uint();
     const binding = publicType(name, input.offset);
-    if (count !== 1 || (start !== 0 && !activation)) return;
+    if (count !== 1 || start === end || (start !== 0 && !activation)) return;
     if ((name && (!start || !binding)) || (index && (!start || !text))) return;
     region = {
       start,

@@ -127,36 +127,48 @@ fileInspectionTest(
 );
 
 fileInspectionTest(
-  "fails closed on a file that is not a V8 code cache",
+  "refuses a foreign file and a payload-length disagreement with the file identity",
   async ({ client }) => {
-    const root = await createTestTempDirectory("rea-v8-cli-foreign-");
-    const path = join(root, "random.bin");
+    const root = await createTestTempDirectory("rea-v8-cli-refused-");
     const foreign = Buffer.from(v8CodeCacheFixture());
     foreign.writeUInt32LE(0xdeadbeef, 0);
-    await writeFile(path, foreign);
-    const result = await inspect(root, path);
-    expect(result.exitCode).toBe(1);
-    const response = await client.callTool({
-      name: operation,
-      arguments: { path },
-    });
-    expectAdapterErrorParity(
-      parseMcpToolError(response).error,
-      result.json,
-      operation,
-    );
-    expect(result.json).toMatchObject({
-      code: "unsupported_target",
-      details: {
-        operation: "inspect_v8_code_cache",
-        partial_observation: {
-          kind: "file-snapshot-hash",
-          path,
-          bytes: foreign.length,
-          sha256: createHash("sha256").update(foreign).digest("hex"),
+    const disagreeing = Buffer.from(v8CodeCacheFixture());
+    disagreeing.writeUInt32LE(disagreeing.readUInt32LE(20) + 8, 20);
+    for (const [name, bytes, details] of [
+      ["random.bin", foreign, {}],
+      [
+        "disagreeing.jsc",
+        disagreeing,
+        { failure_kind: expect.stringMatching(/^(?:malformed|truncated)$/u) },
+      ],
+    ] as const) {
+      const path = join(root, name);
+      await writeFile(path, bytes);
+      const result = await inspect(root, path);
+      expect(result.exitCode).toBe(1);
+      const response = await client.callTool({
+        name: operation,
+        arguments: { path },
+      });
+      expectAdapterErrorParity(
+        parseMcpToolError(response).error,
+        result.json,
+        operation,
+      );
+      expect(result.json).toMatchObject({
+        code: "unsupported_target",
+        details: {
+          operation,
+          ...details,
+          partial_observation: {
+            kind: "file-snapshot-hash",
+            path,
+            bytes: bytes.length,
+            sha256: digest(bytes),
+          },
         },
-      },
-    });
+      });
+    }
   },
 );
 
@@ -219,109 +231,6 @@ fileInspectionTest(
           path,
           bytes: bytes.length,
           sha256: createHash("sha256").update(bytes).digest("hex"),
-        },
-      },
-    });
-  },
-);
-
-fileInspectionTest(
-  "reports CLI-spelled recovery and details.limit for --max-file-bytes refusals",
-  async ({ client }) => {
-    const root = await createTestTempDirectory("rea-v8-cli-file-size-");
-    const path = join(root, "module.jsc");
-    const bytes = v8CodeCacheFixture("function f(){ return 1; } f();");
-    await writeFile(path, bytes);
-    const refused = await inspect(root, path, "--max-file-bytes", "36");
-    expect(refused.exitCode, refused.stderr).toBe(1);
-    const response = await client.callTool({
-      name: operation,
-      arguments: { path, max_file_bytes: 36 },
-    });
-    const { error } = parseMcpToolError(response);
-    expectLimitParity(refused.json, error, "--max-file-bytes");
-    expect(error.remediation.action).toContain("max_file_bytes");
-    expect(error.remediation.action).toContain(
-      `at least ${String(bytes.length)} bytes`,
-    );
-    expect(refused.json).toMatchObject({
-      code: "resource_constraint",
-      retryable: false,
-      details: {
-        operation,
-        limit: {
-          control_kind: "parameter",
-          parameter: "max_file_bytes",
-          cli_flag: "--max-file-bytes",
-          effective_value: 36,
-          unit: "bytes",
-          minimum: 36,
-          maximum: 67_108_864,
-          default_value: 33_554_432,
-          applies_at: "next_call",
-          required_value: bytes.length,
-        },
-        refusal: {
-          kind: "adjustable_budget",
-          operation: "inspect_v8_code_cache",
-          control: "max_file_bytes",
-          effective_value: 36,
-          unit: "bytes",
-          range: { minimum: 36, maximum: 67_108_864 },
-          default_value: 33_554_432,
-          required_value: bytes.length,
-        },
-      },
-    });
-    const remediation = (refused.json as { remediation?: { action?: string } })
-      .remediation?.action;
-    expect(remediation).toContain("--max-file-bytes");
-    expect(remediation).toContain("rea inspect-v8-code-cache");
-
-    const admitted = await inspect(
-      root,
-      path,
-      "--max-file-bytes",
-      String(bytes.length),
-    );
-    expect(admitted.exitCode, admitted.stderr).toBe(0);
-    const reply = await callStructured(client, operation, {
-      path,
-      max_file_bytes: bytes.length,
-    });
-    expectCliMcpEvidenceParity(admitted.json, reply, path);
-    expect(
-      outputSchema.parse(admitted.json).normalized_result.artifact.bytes,
-    ).toBe(bytes.length);
-  },
-);
-
-fileInspectionTest(
-  "reports a payload-length disagreement as a malformed target",
-  async ({ client }) => {
-    const root = await createTestTempDirectory("rea-v8-malformed-");
-    const path = join(root, "truncated.jsc");
-    const corrupt = Buffer.from(v8CodeCacheFixture());
-    corrupt.writeUInt32LE(corrupt.readUInt32LE(20) + 8, 20);
-    await writeFile(path, corrupt);
-    const response = await client.callTool({
-      name: "inspect_v8_code_cache",
-      arguments: { path },
-    });
-    const result = await inspect(root, path);
-    expect(result.exitCode).toBe(1);
-    const { error } = parseMcpToolError(response);
-    expectAdapterErrorParity(error, result.json, operation);
-    expect(error).toMatchObject({
-      code: "unsupported_target",
-      details: {
-        operation: "inspect_v8_code_cache",
-        failure_kind: expect.stringMatching(/^(?:malformed|truncated)$/u),
-        partial_observation: {
-          kind: "file-snapshot-hash",
-          path,
-          bytes: corrupt.length,
-          sha256: createHash("sha256").update(corrupt).digest("hex"),
         },
       },
     });

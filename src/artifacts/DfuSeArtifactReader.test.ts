@@ -317,7 +317,7 @@ it("keeps a short DfuSe file with a wrong version outside automatic recognition"
     readArtifactEntries(new DfuSeArtifactReader(path)),
   ).rejects.toMatchObject({
     reason: "malformed",
-    parseFailure: { kind: "malformed", format: "dfuse" },
+    parseFailure: { kind: "malformed", format: "dfuse", offset: 0 },
   });
 });
 it("locates bytes after a DfuSe target name without changing the name or CRC", async () => {

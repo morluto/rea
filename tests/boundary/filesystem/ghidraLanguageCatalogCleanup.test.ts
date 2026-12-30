@@ -1,6 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
+import { scheduler } from "node:timers/promises";
 import { basename, join } from "node:path";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, assert, expect, it, vi } from "vitest";
 
 import {
   ArtifactResourceRetryFailure,
@@ -12,7 +13,11 @@ import { ghidraFileDialect } from "../../../src/ghidra/GhidraFileArtifacts.js";
 import { classifyProviderFailure } from "../../../src/providers/classifyProviderFailure.js";
 import { readGhidraLanguageCatalog } from "../../../src/ghidra/GhidraLanguageCatalog.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { phaseArrival, phaseGate } from "../../support/lifecycleHarness.js";
+import {
+  phaseArrival,
+  phaseGate,
+  settledCause,
+} from "../../support/lifecycleHarness.js";
 
 interface FileControl {
   closeFails: boolean;
@@ -274,6 +279,45 @@ it("blocks nonempty and empty reads until the caller scope releases the same des
   ]);
   expect(retained.closeCalls).toBe(4);
   expect(next.opens).toBe(1);
+  expect(resources.hasPending).toBe(false);
+});
+
+it("cancels a read waiting for retained definition cleanup without dropping the owner", async () => {
+  const resources = scope();
+  const cleanup = phaseGate();
+  resources.retain({
+    kind: "lease",
+    resource: "blocked definition reader",
+    lease: { release: () => cleanup.hold() },
+  });
+  const controller = new AbortController();
+  const reason = { caller: "cancel while cleanup is retained" };
+  const reading = settledCause(
+    readGhidraLanguageCatalog(
+      await installation("x86"),
+      resources,
+      controller.signal,
+    ),
+  );
+  try {
+    await cleanup.reached(reading, "retained definition cleanup");
+    controller.abort(reason);
+    const outcome = await Promise.race([
+      reading,
+      scheduler.yield().then(() => "still waiting" as const),
+    ]);
+    if (outcome === "still waiting")
+      throw new Error("Catalog read waited for retained definition cleanup");
+    assert.instanceOf(outcome, ArtifactReaderFailure);
+    expect(outcome.reason).toBe("cancelled");
+    expect(outcome.cause).toBe(reason);
+    expect(resources.hasPending).toBe(true);
+  } finally {
+    controller.abort();
+    cleanup.release();
+    await reading;
+    await resources.retryCleanup();
+  }
   expect(resources.hasPending).toBe(false);
 });
 

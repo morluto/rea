@@ -32,7 +32,8 @@ import {
 } from "../../domain/analysisView/analysisViewRequest.js";
 import {
   prepareAnalysisViewProjection,
-  prepareJavaScriptFactsProjector,
+  prepareBinaryLayoutItemProjector,
+  prepareJavaScriptApplicationProjector,
   prepareReportArrayProjector,
 } from "../../domain/analysisView/analysisView.js";
 import {
@@ -40,12 +41,18 @@ import {
   type AnalysisViewProjection,
 } from "../../domain/analysisView/analysisViewProjection.js";
 import { prepareArtifactComparisonProjector } from "../../domain/analysisView/artifactComparisonView.js";
+import { prepareElfDependenciesProjector } from "../../domain/analysisView/elfDependenciesView.js";
 import { prepareEvidenceJsonProjector } from "../../domain/analysisView/evidenceJsonView.js";
 import { prepareFileStringsSummaryProjector } from "../../domain/analysisView/fileStringsView.js";
+import { EXTRACT_ARTIFACT_OPERATION } from "../../domain/analysisView/artifactExtractionView.js";
 import {
   formatRecordPageSource,
-  prepareArtifactOccurrencesProjector,
+  prepareArtifactInventoryProjector,
 } from "../../domain/analysisView/artifactInventoryView.js";
+import {
+  isWasmTextFacet,
+  prepareWasmTextProjector,
+} from "../../domain/analysisView/wasmArtifactView.js";
 import { readFormatRecordHeaderPage } from "../../artifacts/formatRecordHeaderPage.js";
 import { translateArtifactFailure } from "../../resources/index.js";
 import { err, ok, type Result } from "../../domain/result.js";
@@ -59,6 +66,7 @@ import {
 } from "./AnalysisViewRetention.js";
 import {
   analysisViewParentOf,
+  evidenceSummaryContext,
   projectEvidenceSummary,
   projectPreparedView,
   projectResolvedAnalysisView,
@@ -156,25 +164,31 @@ const inspectFormatRecordPage = async (
       },
       (completed) => {
         projected = project(completed);
-        return projected.ok ? projected.value : undefined;
       },
     );
     projected = project(items);
   } catch (cause: unknown) {
+    const failure = translateArtifactFailure(
+      INSPECT_ANALYSIS_VIEW_OPERATION,
+      view.artifact_path,
+      cause,
+    );
+    if (!projected?.ok) return err(failure);
+    if (!signal?.aborted)
+      return err(failure.retainPartialObservation(projected.value));
     return err(
-      translateArtifactFailure(
+      analysisErrorWithCleanupDependencies(
+        cancelledBy(INSPECT_ANALYSIS_VIEW_OPERATION, signal, {
+          partialObservation: projected.value,
+        }),
+        failure,
         INSPECT_ANALYSIS_VIEW_OPERATION,
-        view.artifact_path,
-        cause,
       ),
     );
   }
-  if (!projected.ok || !signal?.aborted) return projected;
-  return err(
-    cancelledBy(INSPECT_ANALYSIS_VIEW_OPERATION, signal, {
-      partialObservation: projected.value,
-    }),
-  );
+  return projected.ok
+    ? cancelledFileViewResult(projected, signal, projected.value)
+    : projected;
 };
 
 const inspectFileView = async (
@@ -315,6 +329,23 @@ export const inspectAnalysisViewValidated = (
 ): Result<Evidence, AnalysisError> =>
   projectReadyAnalysisView(input, lookup, viewBudgetBytes(agentBudgetSeed));
 
+export const inspectAnalysisViewValidatedInterruptibly = (
+  input: ReadyAnalysisViewInput,
+  lookup: EvidenceLookup | undefined,
+  {
+    agentBudgetSeed,
+    signal,
+  }: Pick<AnalysisViewReadOptions, "agentBudgetSeed" | "signal">,
+): Promise<Result<Evidence, AnalysisError>> =>
+  projectInterruptibleAnalysisView(
+    input,
+    lookup,
+    viewBudgetBytes(agentBudgetSeed),
+    {
+      signal,
+    },
+  );
+
 const projectReadyAnalysisView = (
   input: ReadyAnalysisViewInput,
   lookup: EvidenceLookup | undefined,
@@ -368,36 +399,85 @@ const projectInterruptibleResolvedView = async (
   },
 ): Promise<Result<Evidence, AnalysisError>> => {
   const view = input.view;
+  const labviewSectionPage =
+    view.kind === "labview-artifact" &&
+    view.collection === "sections" &&
+    parent.operation === "inspect_labview_artifact";
+  const javascriptApplicationView =
+    (view.kind === "summary" &&
+      parent.operation === "analyze_javascript_application") ||
+    view.kind === "javascript" ||
+    view.kind === "javascript-facts" ||
+    view.kind === "javascript-fact-groups" ||
+    view.kind === "page" ||
+    view.kind === "item";
+  const binaryLayoutNameItem =
+    parent.operation === "inspect_binary_layout" &&
+    view.kind === "item" &&
+    view.collection !== "modules" &&
+    "name" in view.selector;
   const artifactComparisonSummary =
     view.kind === "summary" && parent.operation === "compare_artifacts";
+  const managedMemberPage =
+    view.kind === "managed-members" &&
+    parent.operation === "inspect_managed_members";
   const fileStringsSummary =
     view.kind === "summary" && parent.operation === "inspect_file_strings";
-  const sourceToBundleSummary =
-    view.kind === "summary" && parent.operation === "compare_source_to_bundle";
-  const scannedInventoryOccurrences =
-    view.kind === "inventory" &&
-    view.collection === "occurrences" &&
-    (view.order_by !== undefined ||
-      view.path_globs !== undefined ||
-      view.artifact_kinds !== undefined);
-  const filteredExtractionArtifacts =
-    view.kind === "artifact-extraction" &&
-    view.collection === "artifacts" &&
-    (view.relative_paths !== undefined ||
-      view.path_globs !== undefined ||
-      view.artifact_ids !== undefined);
+  const reportArraySummary =
+    view.kind === "summary" &&
+    (parent.operation === "inspect_android_package" ||
+      parent.operation === "compare_bundles" ||
+      parent.operation === "inspect_nuget_nupkg" ||
+      parent.operation === "inspect_deb_package" ||
+      parent.operation === "inspect_oci_image_layout" ||
+      parent.operation === "inspect_sqlite_database" ||
+      parent.operation === "recover_protobuf_descriptors" ||
+      parent.operation === "inspect_desktop_application" ||
+      parent.operation === "inspect_evtx_archive" ||
+      parent.operation === "inspect_devicetree" ||
+      parent.operation === "inspect_il2cpp_metadata" ||
+      parent.operation === "inspect_python_wheel" ||
+      parent.operation === "inspect_nettrace" ||
+      parent.operation === "compare_source_to_bundle" ||
+      parent.operation === "inventory_managed_features" ||
+      parent.operation === "inspect_baml" ||
+      parent.operation === "inspect_pe_imports" ||
+      parent.operation === "inspect_pe_resources" ||
+      parent.operation === "inspect_uniffi_library" ||
+      parent.operation === "inspect_vsix_package" ||
+      parent.operation === EXTRACT_ARTIFACT_OPERATION);
+  const artifactInventorySummary =
+    view.kind === "summary" &&
+    (parent.operation === "inventory_artifact" ||
+      parent.operation === "inspect_artifact");
+  const elfDependenciesView =
+    view.kind === "elf-dependencies" ||
+    (view.kind === "summary" &&
+      parent.operation === "inspect_elf_dependencies");
+  const wasmTextView =
+    view.kind === "wasm" &&
+    parent.operation === "inspect_wasm_artifact" &&
+    isWasmTextFacet(view.facet);
   if (
     signal === undefined ||
+    ((view.kind === "page" || view.kind === "item") &&
+      view.collection !== "modules" &&
+      !binaryLayoutNameItem) ||
     (!fileStringsSummary &&
-      !sourceToBundleSummary &&
+      !managedMemberPage &&
+      !labviewSectionPage &&
+      !reportArraySummary &&
+      !elfDependenciesView &&
       view.kind !== "evidence-json" &&
-      view.kind !== "javascript-facts" &&
-      view.kind !== "javascript-fact-groups" &&
+      !javascriptApplicationView &&
       view.kind !== "bundle-comparison" &&
       view.kind !== "file-strings" &&
+      view.kind !== "il2cpp-metadata" &&
       view.kind !== "source-to-bundle" &&
-      !scannedInventoryOccurrences &&
-      !filteredExtractionArtifacts &&
+      view.kind !== "inventory" &&
+      !artifactInventorySummary &&
+      !wasmTextView &&
+      view.kind !== "artifact-extraction" &&
       view.kind !== "artifact-comparison" &&
       !artifactComparisonSummary)
   )
@@ -422,16 +502,21 @@ const projectInterruptibleResolvedView = async (
     ? prepareArtifactComparisonProjector(viewParent, view)
     : undefined;
   if (signal.aborted) return cancelled();
-  const steps = fileStringsSummary
-    ? prepareFileStringsSummaryProjector(viewParent, view)
-    : view.kind === "inventory"
-      ? prepareArtifactOccurrencesProjector(viewParent, view)
-      : view.kind === "evidence-json"
-        ? prepareEvidenceJsonProjector(parent, view, budgetBytes)
-        : view.kind === "javascript-facts" ||
-            view.kind === "javascript-fact-groups"
-          ? prepareJavaScriptFactsProjector(viewParent, view)
-          : prepareReportArrayProjector(viewParent, view);
+  const steps = elfDependenciesView
+    ? prepareElfDependenciesProjector(viewParent, view)
+    : binaryLayoutNameItem
+      ? prepareBinaryLayoutItemProjector(viewParent, view)
+      : fileStringsSummary
+        ? prepareFileStringsSummaryProjector(viewParent, view)
+        : view.kind === "inventory" || artifactInventorySummary
+          ? prepareArtifactInventoryProjector(viewParent, view)
+          : view.kind === "evidence-json"
+            ? prepareEvidenceJsonProjector(parent, view, budgetBytes)
+            : javascriptApplicationView
+              ? prepareJavaScriptApplicationProjector(viewParent, view)
+              : view.kind === "wasm"
+                ? prepareWasmTextProjector(viewParent, view)
+                : prepareReportArrayProjector(viewParent, view);
   try {
     const readySteps = comparisonSteps ?? steps;
     let step = readySteps.next();
@@ -460,6 +545,19 @@ export const summarizeOverBudgetEvidence = (
     evidence,
     prepareAnalysisViewProjection({ kind: "summary" }),
   );
+
+export const summarizeOverBudgetEvidenceCooperatively = (
+  evidence: Evidence,
+  signal?: AbortSignal,
+): Promise<Result<Evidence, AnalysisError>> => {
+  const { input, options } = evidenceSummaryContext(evidence);
+  return projectInterruptibleResolvedView(
+    input,
+    prepareAnalysisViewProjection(input.view),
+    evidence,
+    { ...options, signal, preserveParent: true, operation: evidence.operation },
+  );
+};
 
 export const summarizeRetainedAnalysis = (
   evidence: Evidence,
