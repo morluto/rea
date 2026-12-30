@@ -473,16 +473,23 @@ describe("inspect_yara_matches with a yara stand-in", () => {
       { path: sample, rule_paths: [rule] },
       { signal: controller.signal },
     );
-    const pid = await waitForTestPidFile(`${args}.pid`, 10_000).finally(() =>
-      controller.abort(),
-    );
-    const result = await pending;
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.error._tag).toBe("AnalysisCancelledError");
-    expect(result.error.cleanupIncomplete).toBe(false);
-    await expectProviderLaunchCleanup([{ pid, cwd: undefined }]);
-    await expect(service.close()).resolves.toBeUndefined();
+    try {
+      let pid: number;
+      let result: Awaited<typeof pending>;
+      try {
+        pid = await waitForTestPidFile(`${args}.pid`, 10_000);
+      } finally {
+        controller.abort();
+        result = await pending;
+      }
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.error._tag).toBe("AnalysisCancelledError");
+      expect(result.error.cleanupIncomplete).toBe(false);
+      await expectProviderLaunchCleanup([{ pid, cwd: undefined }]);
+    } finally {
+      await expect(service.close()).resolves.toBeUndefined();
+    }
   });
 
   it("retains a failed process cleanup and retries it before the next scan", async () => {
