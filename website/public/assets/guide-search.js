@@ -202,7 +202,9 @@ function foldLatinAccents(text, locale) {
       ? /[áéíóú]/gu
       : /^pt(?:-|$)/i.test(locale)
         ? /[áàâãçéêíóôõú]/gu
-        : null;
+        : /^ro(?:-|$)/i.test(locale)
+          ? /[ăâîșşțţ]/gu
+          : null;
   return accents
     ? text.replaceAll(accents, (letter) => letter.normalize("NFD")[0])
     : text;
