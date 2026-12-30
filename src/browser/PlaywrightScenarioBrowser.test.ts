@@ -490,9 +490,9 @@ it("waits for bounded event finalization and owned browser teardown", async () =
 });
 
 it("keeps attached-target ownership after the cleanup response timeout", async () => {
+  const browserClose = phaseGate();
   vi.useFakeTimers();
   try {
-    const browserClose = phaseGate();
     const settled: boolean[] = [];
     const cleanup = new PlaywrightScenarioBrowserCleanupOwner({
       closeBrowser: async (disconnectAtBoundary) => {
@@ -502,38 +502,36 @@ it("keeps attached-target ownership after the cleanup response timeout", async (
       removeProfile: undefined,
       onSettled: (browserClosed) => settled.push(browserClosed),
     });
-    const timedOutClose = cleanup.close();
-    let timedOutFailure: unknown;
-    void timedOutClose.catch((cause: unknown) => {
-      timedOutFailure = cause;
-    });
-    const timeoutExpectation = expect(timedOutClose).rejects.toMatchObject({
-      reason: "cleanup_failed",
-      cleanup: { reason: expect.stringContaining("timed out") },
-    });
-    await browserClose.reached(timedOutClose, "browser close");
-    let responseSettled = false;
-    void timedOutClose
-      .finally(() => {
-        responseSettled = true;
-      })
-      .catch(() => {});
+    const response = observeOutcome(cleanup.close());
+    const reported = vi.fn();
+    void response.then(reported);
+    await browserClose.reached(response, "browser close");
     await vi.advanceTimersByTimeAsync(
       PLAYWRIGHT_CLEANUP_CONFIRMATION_TIMEOUT_MS - 1,
     );
-    expect(responseSettled).toBe(false);
+    expect(reported).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1);
-    await timeoutExpectation;
+    expect(reported).toHaveBeenCalledOnce();
+    const result = await response;
+    if (result.ok) throw new Error("Expected a cleanup timeout");
+    expect(result.cause).toMatchObject({
+      reason: "cleanup_failed",
+      cleanup: { reason: expect.stringContaining("timed out") },
+      cleanupIncomplete: true,
+      cleanupResources: ["browser_transport"],
+    });
     expect(settled).toEqual([]);
 
+    const retry = cleanup.close();
     browserClose.release();
-    await cleanup.close();
+    await retry;
     expect(settled).toEqual([true]);
-    expect(timedOutFailure).toMatchObject({
+    expect(result.cause).toMatchObject({
       cleanupIncomplete: false,
       cleanupResources: [],
     });
   } finally {
+    browserClose.release();
     vi.useRealTimers();
   }
 });
