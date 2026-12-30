@@ -626,10 +626,24 @@ describe("Windows read-only process sampling", () => {
     expect(value.limitations.at(-1)).toContain("producer_limits.output_bytes");
   });
 
-  it("keeps default limitations text unchanged and validates output_bytes bounds", async () => {
+  it("reports the effective sampling budget and validates output_bytes bounds", async () => {
     const defaulted = expectResultValue(await sample(() => ({})));
     expect(defaulted.limitations.at(-1)).toBe(
-      "Sampling is bounded by caller-selected duration_ms (500 ms), interval_ms (250 ms), max_samples (100), max_threads (256), max_modules (512), and the fixed 64 MiB output budget.",
+      "Sampling is bounded by caller-selected duration_ms (500 ms), interval_ms (250 ms), max_samples (100), max_threads (256), max_modules (512), and producer_limits.output_bytes (67108864 weighted bytes, default).",
+    );
+
+    const empty = expectResultValue(
+      await sample(() => ({}), { producer_limits: {} }),
+    );
+    expect(empty.limitations).toEqual(defaulted.limitations);
+
+    const explicit = expectResultValue(
+      await sample(() => ({}), {
+        producer_limits: { output_bytes: 67_108_864 },
+      }),
+    );
+    expect(explicit.limitations.at(-1)).toContain(
+      "producer_limits.output_bytes (67108864 weighted bytes, caller-selected)",
     );
 
     const atMaximum = expectResultValue(
@@ -639,6 +653,9 @@ describe("Windows read-only process sampling", () => {
       }),
     );
     expect(atMaximum.sampling.sample_count).toBe(1);
+    expect(atMaximum.limitations.at(-1)).toContain(
+      "producer_limits.output_bytes (268435456 weighted bytes, caller-selected)",
+    );
 
     for (const producer_limits of [
       { output_bytes: 0 },

@@ -2,8 +2,6 @@
 
 ## Unreleased
 
-- **Breaking** `sample_windows_process` accepts `producer_limits.output_bytes` to override its cumulative 64 MiB output budget per call up to 256 MiB; budget refusals now report `adjustable_budget` with `details.limit` for `producer_limits.output_bytes` instead of `fixed_ceiling` allowance metadata, and report the observed lower bound in `details.reported_limits`. [#14237](https://github.com/morluto/rea/issues/14237).
-
 - Preserve cancellation and completed systemd journal header pages when the reader fails to close. Keep cleanup available for retry. [#1065](https://github.com/morluto/rea/issues/1065).
 
 - Honor cancellation while `inspect_keyed_archive` closes its bundle reader. Keep the decoded archive in the cancellation details and preserve pending cleanup if the close fails. [#1065](https://github.com/morluto/rea/issues/1065).
@@ -3324,6 +3322,8 @@
 - Observe shared-signal cancellation even when another listener stops propagation. [#19606](https://github.com/morluto/rea/pull/19606). Thanks @ShuaixinHuang.
 
 - List and extract the classes inside a bundled Java runtime. `inspect-artifact` and `extract-artifact` now read `lib/modules` (jimage) files from JDKs and `jlink` or `jpackage` apps, without a JDK. [#3571](https://github.com/morluto/rea/issues/3571).
+- **Breaking** Set `producer_limits.output_bytes` for one `sample_windows_process` call (64 MiB by default, up to 256 MiB). Budget refusals report `adjustable_budget`, the parameter in `details.limit` and the observed lower bound in `details.reported_limits`. The worker still limits each reply to 64 MiB. [#14237](https://github.com/morluto/rea/issues/14237) [#25772](https://github.com/morluto/rea/pull/25772) Thanks @Guwen-yue.
+
 - Retire stalled Windows process sampling probes when the caller cancels, and preserve the cancellation reason. [#19791](https://github.com/morluto/rea/pull/19791). Thanks @ShuaixinHuang01.
 
 - Keep caller cancellation distinct from unrelated inspection failures during process sampling. [#19662](https://github.com/morluto/rea/pull/19662). Thanks @ShuaixinHuang01.

@@ -12,8 +12,7 @@ import {
 import { isPeFormat, type BinaryTarget } from "../domain/binaryTargetTypes.js";
 import {
   aggregateWindowsProcessSamples,
-  WINDOWS_PROCESS_SAMPLE_MAX_OUTPUT_BYTES,
-  WINDOWS_PROCESS_SAMPLE_OUTPUT_BUDGET_BYTES,
+  windowsProcessSampleOutputLimit,
   windowsProcessCpuTimesSchema,
   windowsProcessMemoryCountersSchema,
   windowsProcessSamplingInputSchema,
@@ -23,7 +22,7 @@ import {
   type WindowsProcessSamplingInput,
   type WindowsProcessSamplingResult,
 } from "../domain/native/windowsProcessSampling.js";
-import { producerLimitControl } from "../domain/producerResourceLimits.js";
+import type { AnalysisParameterLimit } from "../domain/analysisSettings.js";
 import { decodeLimit } from "../domain/parseFailure.js";
 import { parseLimitConstraint } from "../domain/parseFailureAnalysisError.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
@@ -153,28 +152,23 @@ const validateSnapshotIdentity = (
 
 const createOutputBudgetError = (
   lowerBoundBytes: number,
-  effectiveBudgetBytes: number,
+  limit: AnalysisParameterLimit,
 ): AnalysisResourceConstraintError =>
   parseLimitConstraint(
     OPERATION,
     "memory",
     decodeLimit(
       "windows-process-sample",
-      `Windows process samples exceeded the output budget of ${String(effectiveBudgetBytes)} bytes after observing at least ${String(lowerBoundBytes)} weighted bytes.`,
+      `Windows process samples exceeded the output budget of ${String(limit.effective_value)} bytes after observing at least ${String(lowerBoundBytes)} weighted bytes.`,
       {
         name: "sample_windows_process_output_bytes",
-        maximum: effectiveBudgetBytes,
+        maximum: limit.effective_value,
         lowerBound: lowerBoundBytes,
       },
     ),
     {
       retryable: false,
-      limit: producerLimitControl(
-        "output_bytes",
-        effectiveBudgetBytes,
-        WINDOWS_PROCESS_SAMPLE_OUTPUT_BUDGET_BYTES,
-        WINDOWS_PROCESS_SAMPLE_MAX_OUTPUT_BYTES,
-      ),
+      limit,
     },
   );
 
@@ -253,9 +247,7 @@ export const sampleWindowsProcess = async (
   let launchTime: number | undefined;
   let mappedNtPath: string | undefined;
   let accumulatedBytes = 0;
-  const outputBudgetBytes =
-    input.producer_limits?.output_bytes ??
-    WINDOWS_PROCESS_SAMPLE_OUTPUT_BUDGET_BYTES;
+  const outputLimit = windowsProcessSampleOutputLimit(input);
   let exitedDuringSampling = false;
   const extraGaps: string[] = [];
   let extraTruncated = false;
@@ -346,11 +338,11 @@ export const sampleWindowsProcess = async (
       const sampleBytes =
         OUTPUT_BUDGET_WEIGHT *
         Buffer.byteLength(JSON.stringify(response.result));
-      if (accumulatedBytes + sampleBytes > outputBudgetBytes)
+      if (accumulatedBytes + sampleBytes > outputLimit.effective_value)
         return err({
           error: createOutputBudgetError(
             accumulatedBytes + sampleBytes,
-            outputBudgetBytes,
+            outputLimit,
           ),
         });
       accumulatedBytes += sampleBytes;
