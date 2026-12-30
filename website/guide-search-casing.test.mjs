@@ -91,6 +91,8 @@ await test("Guide search preserves locale casing, folds width, and reconciles re
             ["Pingüino", "es-penguin"],
             ["Configuração e atualizações", "pt-setup"],
             ["Solução de problemas", "pt-troubleshooting"],
+            ["1. Chuẩn bị máy tính", "vi-computer"],
+            ["4. Thử lần phân tích đầu tiên", "first-task"],
           ],
         },
       ],
@@ -222,6 +224,23 @@ await test("Guide search preserves locale casing, folds width, and reconciles re
     );
   }
   assert.deepEqual(await lookup("solucao problemas"), ["#pt-troubleshooting"]);
+  assert.deepEqual(await lookup("thu lan phan tich dau tien"), []);
+  document.documentElement.lang = "vi";
+  for (const query of [
+    "thu lan phan tich dau tien",
+    "THỬ LẦN PHÂN TÍCH ĐẦU TIÊN",
+    "Thử lần phân tích đầu tiên".normalize("NFD"),
+  ]) {
+    assert.deepEqual(await lookup(query), ["#first-task"]);
+    assert.ok(
+      list.children[0].children[0].textContent.startsWith(
+        "4. Thử lần phân tích đầu tiên · ",
+      ),
+    );
+  }
+  document.documentElement.lang = "vi-VN";
+  assert.deepEqual(await lookup("chuan bi may tinh"), ["#vi-computer"]);
+  assert.deepEqual(await lookup("ano"), []);
   document.documentElement.lang = "fr-CA";
   assert.deepEqual(await lookup("solucao"), []);
   for (const query of [

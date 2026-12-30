@@ -196,6 +196,13 @@ function persianSearchText(text) {
 }
 
 function foldLatinAccents(text, locale) {
+  if (/^vi(?:-|$)/i.test(locale))
+    return text
+      .replaceAll("đ", "d")
+      .replaceAll(
+        /[àáâãèéêìíòóôõùúýăĩũơưạ-ỹ]/gu,
+        (letter) => letter.normalize("NFD")[0],
+      );
   const accents = /^fr(?:-|$)/i.test(locale)
     ? /[àâäçéèêëîïôöùûüÿ]/gu
     : /^es(?:-|$)/i.test(locale)
