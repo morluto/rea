@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Stop offering output flags such as `--json` as the value of `--format`. Typing `--format --j` no longer completes a flag the command would reject as its format value.
+- Stop suggesting flags such as `--json` where `--format` needs a format name. [#26798](https://github.com/morluto/rea/pull/26798) Thanks @XiaoBinGan.
 
 - Report incomplete RAM and Joybus entry instructions when inspecting a Game Boy Advance multiboot ROM. [#26691](https://github.com/morluto/rea/pull/26691).
 
