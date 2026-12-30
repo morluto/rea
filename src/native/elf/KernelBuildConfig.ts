@@ -534,7 +534,9 @@ const absentBanner = (status: "absent" | "unknown"): Report["banner"] => ({
 const kbuildPlaceholderPrefix = (text: string): string | null => {
   const marked = text.lastIndexOf(") #");
   if (marked < 0) return null;
-  return text.startsWith(" ", marked + 3) || text.endsWith(" ")
+  return text.startsWith(" ", marked + 3) ||
+    text.endsWith(" ") ||
+    text.includes("  (", marked + 3)
     ? text.slice(0, marked + 3)
     : null;
 };
