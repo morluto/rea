@@ -14,6 +14,8 @@ import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirect
 import { renameOpenParent } from "../../../tests/fixtures/renameOpenParent.js";
 import { buildGodotPck } from "../../../tests/fixtures/godotPck.js";
 import { ArtifactResourceScope } from "../../resources/ArtifactResourceScope.js";
+import * as RegularFile from "../../filesystem/RegularFile.js";
+import { mbnElfWithHashSegment } from "../../domain/qualcommMbnImage.fixture.js";
 import { GodotPckArtifactReader } from "../GodotPckArtifactReader.js";
 import { NodeSeaArtifactReader } from "../NodeSeaArtifactReader.js";
 import { PyInstallerArtifactReader } from "../PyInstallerArtifactReader.js";
@@ -402,3 +404,60 @@ it.each(
     }
   },
 );
+
+it("classifies a short Qualcomm MBN probe read during ELF extraction as read-coverage integrity", async () => {
+  const root = await createTestTempDirectory("rea-extraction-qcom-short-");
+  const path = join(root, "prog.elf");
+  await writeFile(path, mbnElfWithHashSegment({ loads: 2 }));
+  const output = join(root, "out");
+  const realOpen = RegularFile.openRegularFile;
+  const opened: RegularFile.StableRegularFileDescriptor["handle"][] = [];
+  const openSpy = vi
+    .spyOn(RegularFile, "openRegularFile")
+    .mockImplementation(async (targetPath, options) => {
+      const descriptor = await realOpen(targetPath, options);
+      if (targetPath !== path) return descriptor;
+      opened.push(descriptor.handle);
+      const nativeRead = descriptor.handle.read.bind(descriptor.handle);
+      let injected = false;
+      vi.spyOn(descriptor.handle, "read").mockImplementation(((
+        buffer: Buffer,
+        offset: number,
+        length: number,
+        position: number | bigint | null,
+      ) => {
+        if (!injected && Number(position) === 192 && length === 48) {
+          injected = true;
+          return nativeRead(buffer, offset, 4, position);
+        }
+        if (injected && Number(position) === 196 && length === 44)
+          return Promise.resolve({ bytesRead: 0, buffer });
+        return nativeRead(buffer, offset, length, position);
+      }) as typeof descriptor.handle.read);
+      return descriptor;
+    });
+  const resourceScope = new ArtifactResourceScope();
+  try {
+    await expect(
+      extractArtifact({
+        inputPath: path,
+        inputFormat: "elf",
+        outputRoot: output,
+        environment: {},
+        integrityPolicy: "fail",
+        resourceScope,
+      }),
+    ).rejects.toMatchObject({
+      reason: "integrity",
+      integrityCheck: "read-coverage",
+      message:
+        "qualcomm-mbn read at byte offset 192 returned 4 bytes instead of 48.",
+    });
+    expect(opened.length).toBeGreaterThan(0);
+    expect(opened.every((handle) => handle.fd === -1)).toBe(true);
+    await expect(stat(output)).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    openSpy.mockRestore();
+    await resourceScope.close();
+  }
+});
