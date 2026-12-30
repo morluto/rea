@@ -147,6 +147,8 @@
 
 - Run real JVM class identity checks when the artifact CLI command, shared artifact tool contracts, or the ZIP fixture that packages the compiled classes change. [#740](https://github.com/morluto/rea/issues/740).
 
+- In DeepSeek Harness, load tool definitions when you need them with `rea setup --client dsh --dsh-tool-loading on-demand`. Restart DeepSeek Harness to use the new setting. [#18097](https://github.com/morluto/rea/issues/18097)
+
 - Warn MCP clients at startup when their scope prevents listing Unknowns and exporting Evidence bundles. Restarting to add `session` loses unsaved history. [#8682](https://github.com/morluto/rea/issues/8682).
 
 - Let setup and `rea mcp add` register REA in supported JSONC client files that contain only comments. Keep the notes, line endings and original backup. [#25570](https://github.com/morluto/rea/pull/25570). Thanks @ShuaixinHuang.

@@ -255,6 +255,7 @@ export interface SetupOptions {
   readonly chooseToolPack?: (
     signal?: AbortSignal,
   ) => Promise<McpToolPackId | "keep" | "cancel">;
+  readonly dshToolLoading?: SetupClient["dshToolLoading"];
   readonly toolCatalogProfile?: McpToolCatalogProfile;
   readonly readinessScope?: DoctorScope;
   readonly dryRun?: boolean;
