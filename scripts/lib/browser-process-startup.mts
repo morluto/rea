@@ -82,6 +82,8 @@ export const waitForBrowserDevtoolsPort = async (
       ]);
       if (outcome !== null) throw outcome;
     }
+  } catch (cause: unknown) {
+    throw terminal.failure ?? cause;
   } finally {
     terminal.close();
   }
@@ -160,16 +162,15 @@ const startupError = (
 
 const readDevtoolsPort = async (path: string): Promise<number | null> => {
   try {
-    const firstLine = (await readFile(path, "utf8")).split(/\r?\n/u, 1)[0];
-    if (firstLine === undefined || !/^[0-9]{1,5}$/u.test(firstLine))
-      return null;
-    const port = Number(firstLine);
-    return Number.isSafeInteger(port) && port > 0 && port <= 65_535
-      ? port
-      : null;
+    const contents = await readFile(path, "utf8");
+    const line = /^([0-9]{1,5})\r?\n/u.exec(contents)?.[1];
+    if (line === undefined) return null;
+    const port = Number(line);
+    return port > 0 && port <= 65_535 ? port : null;
   } catch (cause: unknown) {
-    void cause;
-    return null;
+    if (cause instanceof Error && "code" in cause && cause.code === "ENOENT")
+      return null;
+    throw cause;
   }
 };
 
