@@ -13,6 +13,7 @@ import { pathToFileURL } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
+import { unrelatedTestBaseMessage } from "../../../scripts/lib/development-tests.mjs";
 import { npmInvocation } from "../../../scripts/lib/npm-invocation.mjs";
 import { execFileOutput } from "../../../src/process/ExecFileOutput.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -203,10 +204,18 @@ describe("development test runner comparison base", () => {
       testCommand(root, "changed", "--base", "unrelated", "--dry-run"),
     ).rejects.toMatchObject({
       code: 1,
-      stderr: expect.stringContaining(
-        "HEAD and unrelated have no common ancestor. Pass --base with a revision that shares history with HEAD.",
-      ),
+      stderr: expect.stringContaining(unrelatedTestBaseMessage("unrelated")),
     });
+
+    const head = (await git(root, "rev-parse", "HEAD")).stdout.trim();
+    const recovered = await testCommand(
+      root,
+      "changed",
+      "--base",
+      "main",
+      "--dry-run",
+    );
+    expect(JSON.parse(recovered.stdout).baseCommit).toBe(head);
   });
 
   it("tells a shallow checkout to deepen history when the base ref exists", async () => {

@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import {
   developmentTestPlan,
   parseDevelopmentTestRequest,
+  unrelatedTestBaseMessage,
 } from "./lib/development-tests.mjs";
 import { projectForTest } from "./lib/test-projects.mjs";
 
@@ -60,9 +61,7 @@ try {
             `No merge base found for HEAD and ${request.base} in this shallow checkout. Deepen the history for both refs (for example, with git fetch --unshallow), then retry.`,
           );
         if (shallow.stdout.trim() === "false")
-          throw new Error(
-            `HEAD and ${request.base} have no common ancestor. Pass --base with a revision that shares history with HEAD.`,
-          );
+          throw new Error(unrelatedTestBaseMessage(request.base));
       }
     }
     if (base.code !== 0)
