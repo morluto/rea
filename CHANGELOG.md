@@ -34,6 +34,8 @@
 
 - Let cancelled Solidity ABI and metadata requests return while a previous file close finishes.
 
+- Keep record offsets and the matching record count with compact Evidence groups exported as CSV or TSV. [#26911](https://github.com/morluto/rea/pull/26911) Thanks @2SinceJuly.
+
 - Check DX10 DDS payload sizes for packed AYUV, Y410 and Y416 and for single-level NV12, P010 and P016 textures and arrays. [#26198](https://github.com/morluto/rea/pull/26198) Thanks @ShuaixinHuang.
 
 - Let cancelled UEFI firmware inspections return while a previous file close finishes. [#26922](https://github.com/morluto/rea/pull/26922) Thanks @XiaoBinGan. [#26922](https://github.com/morluto/rea/pull/26922) Thanks @XiaoBinGan.

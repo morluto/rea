@@ -905,6 +905,11 @@ const ntfsJournalPage = ({ ancestors, path }: DelimitedRowsSelection) => {
   return undefined;
 };
 
+const isEvidenceSummaryTable = (kind: unknown, table: string | undefined) =>
+  kind === "evidence-bundle-summary-compact"
+    ? table === "records" || table === "groups"
+    : kind === "evidence-bundle-summary" && table === "records";
+
 const delimitedPage = (
   selection: DelimitedRowsSelection,
   operation: unknown,
@@ -917,11 +922,7 @@ const delimitedPage = (
   const rows = path.at(-1);
   const bounds = { offset: page.offset, limit: page.limit };
   const cursor = { ...bounds, next_offset: page.next_offset };
-  if (
-    rows === "records" &&
-    (owner.kind === "evidence-bundle-summary" ||
-      owner.kind === "evidence-bundle-summary-compact")
-  )
+  if (isEvidenceSummaryTable(owner.kind, rows))
     return { ...cursor, matching_records: owner.matching_records };
   if (path.length !== 2 || path[0] !== "normalized_result") return undefined;
   if (operation === "inspect_delphi_map" && rows === "rows")
