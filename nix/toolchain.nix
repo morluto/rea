@@ -41,6 +41,7 @@ stdenvNoCC.mkDerivation {
     cp -r include "$dev/"
     mkdir -p "$out/lib/node_modules/npm"
     tar -xzf ${npm} --strip-components=1 -C "$out/lib/node_modules/npm"
+    HOST_PATH="$out/bin" patchShebangs --host "$out/lib/node_modules/npm"
     for tool in npm npx; do
       ln -s "../lib/node_modules/npm/bin/$tool-cli.js" "$out/bin/$tool"
     done
@@ -52,6 +53,10 @@ stdenvNoCC.mkDerivation {
     test -s "$dev/include/node/node_api.h"
     test -s "$dev/include/node/common.gypi"
     test ! -e "$out/include"
+    if grep -rI '^#!/usr/bin/env node' "$out/lib/node_modules/npm"; then
+      echo "unpatched npm launcher uses /usr/bin/env node" >&2
+      exit 1
+    fi
     runHook postInstallCheck
   '';
   meta.platforms = [
