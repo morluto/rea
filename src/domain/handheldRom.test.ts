@@ -330,6 +330,25 @@ describe("Game Boy Advance cartridge header", () => {
     ).toMatchObject({ boot_mode: null, slave_id: null });
   });
 
+  it("reports multiboot entry branches whose instruction bytes are not present", () => {
+    const ram = gbaRom({ ramEntryWord: 0xea00_03ce });
+    const ramImage = parseGbaRom(ram, ram.length);
+    expect(ramImage.metadata.multiboot?.ram_entry.target_offset).toBe(0x1000);
+    expect(ramImage.limitations).toEqual([
+      "The multiboot RAM entry branch targets offset 0x1000, but its 4-byte instruction is not fully present in the supplied ROM, which ends at offset 0x1000.",
+    ]);
+
+    const joybus = gbaRom({ ramEntryWord: 0xea00_0006 });
+    joybus.writeUInt32LE(0xea00_03c6, 0xe0);
+    const joybusImage = parseGbaRom(joybus, joybus.length);
+    expect(joybusImage.metadata.multiboot?.joybus_entry?.target_offset).toBe(
+      0x1000,
+    );
+    expect(joybusImage.limitations).toEqual([
+      "The multiboot Joybus entry branch targets offset 0x1000, but its 4-byte instruction is not fully present in the supplied ROM, which ends at offset 0x1000.",
+    ]);
+  });
+
   it("distinguishes a branch before the image from one targeting offset zero", () => {
     const before = gbaRom({ entryWord: 0xeaff_fffd });
     const image = parseGbaRom(before, before.length);

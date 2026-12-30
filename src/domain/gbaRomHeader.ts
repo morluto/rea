@@ -238,6 +238,20 @@ export const parseGbaRom = (
     limitations.push(
       `The multiboot fields run to ${hex(GBA_MULTIBOOT_HEADER_END, 2)}; the file ends at offset ${hex(fileSize, 2)}, so the fields past it are unknown.`,
     );
+  if (multiboot !== null && fileSize >= GBA_MULTIBOOT_HEADER_END) {
+    for (const [label, entry] of [
+      ["RAM", multiboot.ram_entry],
+      ["Joybus", multiboot.joybus_entry],
+    ] as const)
+      if (
+        entry !== null &&
+        entry.target_offset !== null &&
+        entry.target_offset + 4 > fileSize
+      )
+        limitations.push(
+          `The multiboot ${label} entry branch targets offset ${hex(entry.target_offset, 2)}, but its 4-byte instruction is not fully present in the supplied ROM, which ends at offset ${hex(fileSize, 2)}.`,
+        );
+  }
 
   const [titleStart, titleEnd] = GBA_FIELD.title;
   const [gameStart, gameEnd] = GBA_FIELD.gameCode;
