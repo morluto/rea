@@ -142,6 +142,21 @@ it("reads the obsolete < and > operators as dpkg does and keeps what was written
   });
 });
 
+it.each(["==", "=>", "<<<", ">>>", "<=>", "<= >", "> >", "= ="])(
+  "does not split %s into a valid comparison and a version",
+  (operator) => {
+    const malformed = `libold (${operator}2.0)`;
+    const field = parseDebianRelationshipField(
+      `${malformed} | libnew (>= 1.0)`,
+    );
+    expect(field).toMatchObject({
+      groups: [[{ name: "libnew", operator: ">=", version: "1.0" }]],
+      unreadCount: 1,
+      firstUnread: malformed,
+    });
+  },
+);
+
 it("classifies ar member roles and compression from stored names", () => {
   expect(debArMemberRole("debian-binary")).toBe("debian-binary");
   expect(debArMemberRole("control.tar.gz")).toBe("control");

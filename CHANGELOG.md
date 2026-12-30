@@ -89,6 +89,8 @@
 
 - Stop walking Interface Builder hierarchy entries when an MCP request is cancelled. [#1065](https://github.com/morluto/rea/issues/1065).
 
+- Read Debian’s legacy `<` and `>` dependency comparisons as inclusive, and preserve the original spelling. Invalid operators no longer become part of a version. [#26464](https://github.com/morluto/rea/pull/26464). Thanks @tobiager.
+
 - Run the hosted Apple formats checks when their keyed archive, asset catalog, dispatch, or Interface Builder fixtures change. [#740](https://github.com/morluto/rea/issues/740).
 
 - Run real Chrome source-map verification when a source-map parser or the shared browser command contract changes. [#740](https://github.com/morluto/rea/issues/740).
