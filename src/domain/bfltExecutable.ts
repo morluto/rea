@@ -246,14 +246,18 @@ export const parseBflt = (
     );
     complete = false;
   }
-  if (bssEnd < dataEnd)
+  if (bssEnd < dataEnd) {
     limitations.push(
       `bss_end ${hex(bssEnd)} precedes data_end ${hex(dataEnd)}; the bss size is unknown.`,
     );
-  if (segmentsConsistent && (entry < BFLT_HEADER_SIZE || entry >= dataStart))
+    complete = false;
+  }
+  if (segmentsConsistent && (entry < BFLT_HEADER_SIZE || entry >= dataStart)) {
     limitations.push(
       `The entry point ${hex(entry)} lies outside the text segment [${hex(BFLT_HEADER_SIZE)}, ${hex(dataStart)}).`,
     );
+    complete = false;
+  }
 
   const segments: BfltSegment[] = [];
   const addSegment = (

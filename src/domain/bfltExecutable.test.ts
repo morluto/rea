@@ -246,6 +246,25 @@ it("surfaces unknown revisions, unknown flags and out-of-range offsets with unkn
   );
 });
 
+it("marks coverage unknown when bss_end precedes data_end", () => {
+  const bytes = bfltFile({ text: TEXT, data: DATA, entry: 0x44 });
+  bytes.writeUInt32BE(0x57, 20);
+  const image = parsed(bytes);
+  expect(image.complete).toBe(false);
+  expect(image.metadata.bss_size).toBeNull();
+  expect(image.limitations).toEqual([
+    "bss_end 0x57 precedes data_end 0x58; the bss size is unknown.",
+  ]);
+});
+
+it("marks coverage unknown when the entry point lies outside the text segment", () => {
+  const image = parsed(bfltFile({ text: TEXT, data: DATA, entry: 0x1000 }));
+  expect(image.complete).toBe(false);
+  expect(image.limitations).toEqual([
+    "The entry point 0x1000 lies outside the text segment [0x40, 0x50).",
+  ]);
+});
+
 it("marks coverage unknown while preserving unmapped trailing-byte limitations on unknown revision or flags", () => {
   for (const options of [
     { revision: 5, flags: 0x01, trailingBytes: Buffer.from("tail") },
