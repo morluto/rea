@@ -44,19 +44,15 @@ export interface CliDelimitedOutputOptions {
 
 type DelimitedScalar = string | number | boolean | null | undefined;
 
-export const containsUnpairedSurrogate = (value: unknown): boolean => {
-  return containsText(value, hasUnpairedSurrogate);
-};
+export const containsUnpairedSurrogate = (value: unknown): boolean =>
+  containsUnrepresentableText(value, "toon");
 
 export const containsUnrepresentableMarkdown = (value: unknown): boolean =>
-  containsText(
-    value,
-    (text) => text.includes("\u0000") || hasUnpairedSurrogate(text),
-  );
+  containsUnrepresentableText(value, "md");
 
-const containsText = (
+const containsUnrepresentableText = (
   value: unknown,
-  predicate: (text: string) => boolean,
+  format: "toon" | "md",
 ): boolean => {
   const pending: Iterator<unknown>[] = [[value][Symbol.iterator]()];
   const seen = new WeakSet<object>();
@@ -68,25 +64,37 @@ const containsText = (
     }
     const current: unknown = next.value;
     if (typeof current === "string") {
-      if (predicate(current)) return true;
+      if (
+        (format === "md" && current.includes("\u0000")) ||
+        hasUnpairedSurrogate(current)
+      )
+        return true;
       continue;
     }
     if (typeof current !== "object" || current === null || seen.has(current))
       continue;
     seen.add(current);
-    pending.push(outputValues(current));
+    pending.push(outputValues(current, format));
   }
   return false;
 };
 
-function* outputValues(value: object): Generator<unknown> {
+function* outputValues(
+  value: object,
+  format: "toon" | "md",
+): Generator<unknown> {
   if (Array.isArray(value)) {
     yield* value;
     return;
   }
-  for (const key of Object.keys(value)) {
+  const record = value as Record<string, unknown>;
+  if (format === "md") {
+    for (const entry of markdownFields(record)) yield* entry;
+    return;
+  }
+  for (const key of Object.keys(record)) {
     yield key;
-    yield (value as Record<string, unknown>)[key];
+    yield record[key];
   }
 }
 
