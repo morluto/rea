@@ -3,6 +3,7 @@ import { execFile } from "node:child_process";
 import { writeFile, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const fault = vi.hoisted(() => ({
@@ -336,3 +337,54 @@ it.each(["command", "completion"] as const)(
     }
   },
 );
+
+it("cancels descriptor discovery waiting for a retained close to finish", async () => {
+  const root = await createTestTempDirectory(
+    "rea-cutter-cancel-retained-close-",
+  );
+  await descriptor(root, 1);
+  fault.root = root;
+  const client = new CutterBridgeClient({ REA_CUTTER_BRIDGE_DIR: root });
+  const controller = new AbortController();
+  const reason = new Error("cancel while descriptor close is retried");
+  const closeGate = phaseGate();
+  try {
+    const original = await client
+      .listSessions()
+      .catch((cause: unknown) => cause);
+    if (!(original instanceof AnalysisError))
+      throw new Error("Expected typed descriptor cleanup failure");
+    expect(original.cleanupIncomplete).toBe(true);
+    fault.blocked.clear();
+    fault.onClose = async () => {
+      await closeGate.hold();
+    };
+    const pending = client.listSessions({ signal: controller.signal });
+    await closeGate.reached(pending, "retained descriptor close retry");
+    controller.abort(reason);
+    const outcome = await Promise.race([
+      pending.then(
+        (value) => ({ settled: true as const, value }),
+        (cause: unknown) => ({ settled: false as const, cause }),
+      ),
+      nextTurn("waiting for retained descriptor close" as const),
+    ]);
+    if (outcome === "waiting for retained descriptor close")
+      throw new Error("Descriptor discovery waited for retained cleanup");
+    if (outcome.settled) throw new Error("Expected cancellation");
+    if (!(outcome.cause instanceof AnalysisError))
+      throw new Error("Expected typed cancellation");
+    expect(outcome.cause).toMatchObject({
+      _tag: "AnalysisCancelledError",
+      operation: "list_cutter_sessions",
+      cause: reason,
+      cleanupIncomplete: false,
+    });
+  } finally {
+    closeGate.release();
+    fault.onClose = undefined;
+    fault.blocked.clear();
+    await client.close();
+    expect(fault.handles.every((handle) => handle.fd === -1)).toBe(true);
+  }
+});

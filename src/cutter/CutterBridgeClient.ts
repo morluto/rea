@@ -862,8 +862,9 @@ export class CutterBridgeClient {
     signal?: AbortSignal,
   ) {
     try {
-      return await this.#descriptorResources.run(() =>
-        this.#loadDescriptors(signal),
+      return await this.#descriptorResources.run(
+        () => this.#loadDescriptors(signal),
+        signal,
       );
     } catch (cause: unknown) {
       throw discoveryFailure(cause, operation);
