@@ -269,6 +269,29 @@ const versionsRecordLayout = (bits: 32 | 64) =>
     entry_bytes: KERNEL_MODULE_VERSION_ENTRY_BYTES,
   }) as const;
 
+const RELATIVE_VERSION_HEADER_BYTES = 8;
+const RELATIVE_VERSIONS_END_BYTES = RELATIVE_VERSION_HEADER_BYTES + 1;
+
+const relativeVersionSpans = (
+  stored: Buffer,
+  reader: BinaryReader,
+): readonly { readonly start: number; readonly bytes: number }[] | null => {
+  const end = stored.length - RELATIVE_VERSIONS_END_BYTES;
+  if (end < 0 || stored.subarray(end).some((byte) => byte !== 0)) return null;
+  const spans: { start: number; bytes: number }[] = [];
+  let start = 0;
+  while (start < end) {
+    const bytes = reader.u32(start);
+    const name = start + RELATIVE_VERSION_HEADER_BYTES;
+    const next = start + bytes;
+    if (bytes % 4 !== 0 || next <= name || next > end) return null;
+    if (!stored.subarray(name, next).includes(0)) return null;
+    spans.push({ start, bytes });
+    start = next;
+  }
+  return spans;
+};
+
 const parseVersionsStored = async (
   stored: Buffer,
   location: { offset: number; bytes: number },
@@ -296,11 +319,39 @@ const parseVersionsStored = async (
     reason,
   });
   if (compressed) return finish("unsupported", "versions_section_compressed");
-  if (stored.length % entryBytes !== 0)
-    return finish("malformed", "versions_size_not_multiple");
+  const reader = new BinaryReader(stored, little, "elf");
+  if (stored.length % entryBytes !== 0) {
+    const spans = relativeVersionSpans(stored, reader);
+    if (spans === null)
+      return finish("malformed", "versions_size_not_multiple");
+    exceeds(examined.scanned + spans.length, maxEntries);
+    examined.scanned += spans.length;
+    examined.returned += spans.length;
+    return {
+      ...finish(
+        "present",
+        null,
+        spans.map(({ start, bytes }, index) => {
+          const name = start + RELATIVE_VERSION_HEADER_BYTES;
+          return {
+            index,
+            location: { offset: location.offset + start, bytes },
+            crc_hex: reader
+              .u32(start + 4)
+              .toString(16)
+              .padStart(8, "0"),
+            name: stored.toString("latin1", name, stored.indexOf(0, name)),
+            status: "observed",
+            reason: null,
+          };
+        }),
+      ),
+      layout: "u32_next_u32_crc_name",
+      entry_bytes: null,
+    };
+  }
   const nameBytes = bits === 64 ? 56 : 60;
   const crcBytes = bits === 64 ? 8 : 4;
-  const reader = new BinaryReader(stored, little, "elf");
   const count = stored.length / entryBytes;
   exceeds(examined.scanned + count, maxEntries);
   const entries: Versions["entries"] = [];

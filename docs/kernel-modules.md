@@ -71,13 +71,22 @@ For example, these single-entry `.modinfo` sections all report
 The first and last rows decode to the same key and value. Only the
 first has a terminator. The last three cases give `partial` coverage.
 
-`__versions` entries are `struct modversion_info`: a 64-byte record whose CRC
+`__versions` entries are usually `struct modversion_info`: a 64-byte record whose CRC
 is an `unsigned long` and whose name occupies the remaining bytes. ELF32
 stores a 32-bit CRC and a 60-byte name. ELF64 stores a 64-bit unsigned long
 and a 56-byte name. CRCs are zero-padded lowercase hex, 8 or 16 characters,
 not a JavaScript number. The layout is reported from the ELF class even when
 the section is absent. Names use the same byte-preserving Latin1 projection
-as `.modinfo` keys and values. `versions.status: "absent"` means no `__versions`
+as `.modinfo` keys and values.
+
+Ubuntu 6.8 kernels patch `struct modversion_info` to allow longer names. Each
+record holds a `u32` offset to the next record, a `u32` CRC and a NUL-padded
+name, and nine zero bytes end the table. These tables have the layout
+`u32_next_u32_crc_name`, `entry_bytes: null` and 8-character CRCs; each entry's
+`location.bytes` is its own size. The layout is used only when the section size
+is not a multiple of 64 and the records reach the end exactly.
+
+`versions.status: "absent"` means no `__versions`
 section was found when section names were complete.
 
 `extended_versions` decodes `CONFIG_EXTENDED_MODVERSIONS` metadata from
@@ -188,7 +197,8 @@ A `.modinfo` span with no trailing NUL is `unterminated_modinfo_entry` and
 earlier entries are kept. A string with no `=` is `modinfo_missing_separator`.
 An empty key is `modinfo_empty_key`. A `__versions` name with no NUL is
 `version_name_unterminated`. A `__versions` section whose size is not a
-multiple of 64 bytes is closed with `versions_size_not_multiple` and no
+multiple of 64 bytes, and that is not a complete `u32_next_u32_crc_name` table,
+is closed with `versions_size_not_multiple` and no
 entries. `SHT_NOBITS` or a declared range that leaves the file is
 `modinfo_section_not_file_backed`, `versions_section_not_file_backed`,
 `ksymtab_strings_section_not_file_backed`, `kcrctab_section_not_file_backed`,

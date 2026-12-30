@@ -142,6 +142,7 @@ export const KERNEL_MODULE_SIGNATURE_REASONS = [
 export const KERNEL_MODULE_VERSION_LAYOUTS = [
   "elf32_unsigned_long_name60",
   "elf64_unsigned_long_name56",
+  "u32_next_u32_crc_name",
 ] as const;
 
 const sectionStatus = z.enum([
