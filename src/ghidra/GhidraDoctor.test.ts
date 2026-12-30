@@ -37,6 +37,11 @@ import {
 import { parseConfig } from "../config/parseConfig.js";
 import { silentLogger } from "../logger.js";
 
+vi.mock(
+  import("../contracts/catalog/defaultCatalogIdentity.js"),
+  () => import("../contracts/catalog/defaultCatalogIdentity.fixture.js"),
+);
+
 let inspectionResources = createInspectionResources();
 afterEach(async () => {
   await inspectionResources.close();
