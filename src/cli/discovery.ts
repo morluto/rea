@@ -256,22 +256,18 @@ const presentDiscoveryAnswer = (
   stdoutIsTerminal: boolean,
 ): string => {
   if (result.kind === "rendered") return result.text;
-  if (result.kind === "text")
-    return result.exitCode !== 0 && controls.format === "jsonl"
-      ? renderCliDocument(jsonLinesErrorRecord(result.text), "jsonl", false)
-      : result.text;
-  let encoded: string;
-  if (result.kind === "markup") encoded = result.text;
-  else {
-    const value =
-      result.format === "jsonl" && result.exitCode !== 0
-        ? jsonLinesErrorRecord(result.value)
-        : result.value;
-    encoded =
-      result.format === "json" || result.format === "jsonl"
-        ? renderCliDocument(value, result.format, stdoutIsTerminal)
-        : formatCliOutput(value, result.format);
+  const format = result.kind === "document" ? result.format : controls.format;
+  if (result.exitCode !== 0 && format === "jsonl") {
+    const error = result.kind === "document" ? result.value : result.text;
+    return renderCliDocument(jsonLinesErrorRecord(error), "jsonl", false);
   }
+  if (result.kind === "text") return result.text;
+  const encoded =
+    result.kind === "markup"
+      ? result.text
+      : result.format === "json" || result.format === "jsonl"
+        ? renderCliDocument(result.value, result.format, stdoutIsTerminal)
+        : formatCliOutput(result.value, result.format);
   const text = encoded.endsWith("\n") ? encoded : `${encoded}\n`;
   if (!controls.validation.ok) return text;
   if (controls.tokenCount) return `${estimateTokenCount(text)}\n`;

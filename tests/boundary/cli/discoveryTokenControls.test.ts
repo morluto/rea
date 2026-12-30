@@ -21,6 +21,15 @@ it.each([
     exitCode: 1,
     stdout: `${estimateTokenCount(full.stdout)}\n`,
   });
+  const lines = await run("--format", "jsonl");
+  expect(lines.exitCode).toBe(1);
+  expect(JSON.parse(lines.stdout)).toMatchObject({
+    $rea: "jsonl/v1",
+    type: "error",
+    ok: false,
+    result: { code: expect.any(String), message: expect.any(String) },
+  });
+  expect(await run("--format", "jsonl", "--token-count")).toEqual(lines);
   const first = await run("--token-limit", "1");
   expect(first.exitCode).toBe(1);
   expect(first.stdout).toContain("[truncated: showing tokens 0–1 of ");

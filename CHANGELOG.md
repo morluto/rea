@@ -79,7 +79,7 @@
 
 - Report partial Debian package coverage when the first control paragraph lacks a package name, version, or architecture. [#25665](https://github.com/morluto/rea/pull/25665). Thanks @ShuaixinHuang.
 
-- Honor token counts, limits and offsets on completion, schema and misplaced `--update` errors. [#26775](https://github.com/morluto/rea/pull/26775)
+- Honor token counts, limits and offsets on completion, schema and misplaced `--update` errors. Keep JSON Lines errors readable with `--token-count`. [#26775](https://github.com/morluto/rea/pull/26775)
 
 - Look up result schemas with `rea <command> --schema --json`. The `outputSchemas` field identifies the command or its routed operations. Plain text, Markdown and help stay unchanged. [#26416](https://github.com/morluto/rea/pull/26416). Thanks @Lunarfang08.
 
