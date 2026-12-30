@@ -21,6 +21,7 @@ const RESOURCE_KEY_FIELDS = new Set([
   "NSImageName",
   "NSResourceName",
   "UIResourceName",
+  "UIDynamicCatalogName",
 ]);
 
 export const appleResourceKeyFields = (
