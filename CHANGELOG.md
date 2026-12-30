@@ -2,8 +2,6 @@
 
 ## Unreleased
 
-- Report an unavailable optional CDP method once in `inspect_web_page` limitations, even when a section reads that method more than once.
-
 - Report incomplete RAM and Joybus entry instructions when inspecting a Game Boy Advance multiboot ROM. [#26691](https://github.com/morluto/rea/pull/26691).
 
 - Keep the selected BEAM and V8 reader limits in file-size errors from the CLI and MCP. Only `max_file_bytes` controls whether the file fits.
@@ -74,6 +72,8 @@
 - Stop setting up service-worker rules for a detached browser frame when a command reply arrives late. Keep the replacement frame under the selected policy.
 
 - Share a single browser WebSocket when a second observation starts as the first connection opens. This avoids an extra connection to the same browser endpoint.
+
+- Report each unavailable optional browser method once in `inspect_web_page`, even if a section requests it more than once. [#26723](https://github.com/morluto/rea/pull/26723)
 
 - Keep both errors when a browser WebSocket fails to close and forced termination also throws, even if the first exception was `undefined`.
 
