@@ -22,7 +22,8 @@ rea inspect-api-contract ./openapi.yaml --contract-format openapi-yaml --detail 
 The default profile reads one local OpenAPI
 3.0, 3.1 or 3.2 JSON document; `openapi-yaml` reads the same declarations from
 an equivalent YAML document. Both inventory operations declared under `paths`,
-including those reached through same-document Path Item references. These facts
+including those reached through same-document Path Item references, and trace
+operation `requestBody` references to their same-document declarations. These facts
 describe declarations. AsyncAPI, callbacks/webhooks, schema graphs, contract
 diffs and traffic correlation are outside this version.
 
@@ -53,7 +54,10 @@ last-value-wins: YAML composition cannot express which declaration the author
 meant. `source_coverage.duplicate_json_members` records `last-value-wins` for
 JSON and `rejected` for YAML.
 
-The OpenAPI importer follows same-document Path Item JSON Pointers. Sibling documents,
+The OpenAPI importer follows same-document Path Item and operation
+`requestBody` JSON Pointers. A resolved request body row records the final
+target pointer, declared description, `required` flag and content media types;
+request schemas and examples stay outside the inventory. Sibling documents,
 remote references and declared servers are never opened, and examples are never evaluated. OpenAPI 3.2 `query` and
 `additionalOperations` follow the [Path Item contract](https://spec.openapis.org/oas/v3.2.1.html#path-item-object),
 including case-sensitive additional HTTP method spelling.
@@ -80,8 +84,9 @@ returns selected facts immediately, taking precedence over `detail`:
 empty arrays select nothing. `fields` chooses columns; identity, source pointer,
 state and unknown reason remain. The other collections are
 `path-item-references` (optional `reference_ids` and `states`; select
-`["unresolved","malformed"]` to skip resolved references) and `diagnostics`
-(optional `codes`), also with fields and offset/limit. The default page contains 64 rows.
+`["unresolved","malformed"]` to skip resolved references),
+`request-body-references` (optional `operation_ids` and `states`) and
+`diagnostics` (optional `codes`), also with fields and offset/limit. The default page contains 64 rows.
 
 Query a retained result with `inspect_analysis_view`. Set
 `source.kind` to `retained-evidence` and `source.evidence_id` to the summary's
@@ -152,7 +157,10 @@ path templates or runtime handlers. Declared IDs are not assumed unique.
 The artifact includes the verified byte length, SHA-256 and selected path.
 
 Malformed siblings retain usable declarations and diagnostics. Resolved Path Item
-references include the immediate target pointer. Each operation uses the endpoint
+references include the immediate target pointer. Request body references
+include the final declaration pointer after any alias chain; cycles, missing
+or invalid targets, invalid fragments and external references stay explicit
+as unresolved rows instead of being fetched. Each operation uses the endpoint
 path and the pointer of its actual declaration. Missing targets, cycles,
 conflicting fields and external references leave adjacent inline slots unknown.
 Missing and malformed paths are explicit, including the required OpenAPI 3.0

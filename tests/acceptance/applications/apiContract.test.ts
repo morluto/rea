@@ -410,10 +410,20 @@ cliTest(
           "/shared": { $ref: "#/components/pathItems/Shared" },
         },
         components: {
+          requestBodies: {
+            Payload: {
+              description: "Shared payload",
+              required: true,
+              content: { "application/json": {} },
+            },
+          },
           pathItems: {
             Shared: {
               get: { operationId: "readShared" },
-              post: { operationId: "createShared" },
+              post: {
+                operationId: "createShared",
+                requestBody: { $ref: "#/components/requestBodies/Payload" },
+              },
             },
           },
         },
@@ -441,6 +451,7 @@ cliTest(
     expect(report.summary).toMatchObject({
       declared: 3,
       unresolved_path_items: 0,
+      request_body_references: 1,
     });
     const referencePage = await inspectRetainedView(call, retained(parent), {
       kind: "api-contract",
@@ -462,6 +473,26 @@ cliTest(
         states: ["unresolved", "malformed"],
       }),
     ).toMatchObject({ items: [], coverage: { total: 0, exhausted: true } });
+    const requestBodyPage = await inspectRetainedView(call, retained(parent), {
+      kind: "api-contract",
+      collection: "request-body-references",
+      states: ["resolved"],
+    });
+    expect(requestBodyPage).toMatchObject({
+      items: [
+        {
+          path: "/shared",
+          method: "POST",
+          state: "resolved",
+          source_pointer: "/components/pathItems/Shared/post/requestBody/$ref",
+          target_pointer: "/components/requestBodies/Payload",
+          description: "Shared payload",
+          required: true,
+          content_types: ["application/json"],
+        },
+      ],
+      coverage: { total: 1, exhausted: true },
+    });
     const cliResult = await cli.run({
       arguments: ["inspect-api-contract", path, "--json"],
     });
@@ -518,6 +549,7 @@ cliTest(
       declared: 17,
       unknown: 3,
       unresolved_path_items: 2,
+      request_body_references: 0,
       diagnostics: 1,
     });
     const source = retained(parent);

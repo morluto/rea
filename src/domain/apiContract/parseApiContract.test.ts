@@ -59,12 +59,14 @@ it("reads a real published Petstore document without embedding its schemas", () 
     declared: 19,
     unknown: 0,
     unresolved_path_items: 0,
+    request_body_references: 0,
     diagnostics: 0,
   });
   expect(value.source_coverage).toMatchObject({
     status: "complete-within-scope",
     path_entries_examined: 13,
-    reference_resolution: "same-document-path-items",
+    reference_resolution:
+      "same-document-path-items-and-operation-request-bodies",
     schema_validation: "not-performed",
   });
   expect(
@@ -341,6 +343,26 @@ it("diagnoses both malformed shared methods even when inline rows take precedenc
   ]);
 });
 
+it("diagnoses a malformed shared requestBody even when the inline row wins", () => {
+  const value = report({
+    ...document({
+      "/alias": { $ref: "#/components/pathItems/Shared", get: {} },
+    }),
+    components: {
+      pathItems: { Shared: { get: { requestBody: null } } },
+    },
+  });
+  expect(value.operations.map(({ source_pointer }) => source_pointer)).toEqual([
+    "/paths/~1alias/get",
+  ]);
+  expect(value.diagnostics).toMatchObject([
+    {
+      code: "invalid-operation-request-body",
+      source_pointer: "/components/pathItems/Shared/get/requestBody",
+    },
+  ]);
+});
+
 it("charges storage once for one malformed declaration reached by many paths", () => {
   const key = "s".repeat(4000);
   const reference = `#/components/pathItems/${key}`;
@@ -375,6 +397,7 @@ it("keeps usable siblings, malformed slots and missing values distinct", () => {
     declared: 2,
     unknown: 2,
     unresolved_path_items: 1,
+    request_body_references: 0,
     diagnostics: 5,
   });
   expect(value.operations[0]?.declared_id).toBe("");
@@ -656,4 +679,144 @@ it("does not count a partially traversed Path Item as examined on cancellation",
   expect(reachedCompletion).toBe(true);
   expect(observedCompletedFirstPath).toBe(true);
   expect(observedMidPathCancellation).toBe(true);
+});
+
+it("resolves requestBody alias chains once per shared endpoint", () => {
+  const value = report({
+    ...document({
+      "/first": { $ref: "#/components/pathItems/Shared" },
+      "/second": { $ref: "#/components/pathItems/Shared" },
+      "/inline": {
+        post: {
+          operationId: "inline",
+          requestBody: { content: { "application/json": {} } },
+        },
+      },
+    }),
+    components: {
+      pathItems: {
+        Shared: {
+          post: {
+            operationId: "createShared",
+            requestBody: { $ref: "#/components/requestBodies/Alias" },
+          },
+        },
+      },
+      requestBodies: {
+        Alias: { $ref: "#/components/requestBodies/Payload" },
+        Payload: {
+          description: "Shared payload",
+          required: true,
+          content: { "application/json": {}, "text/plain": {} },
+        },
+      },
+    },
+  });
+  expect(value.request_body_references).toMatchObject([
+    {
+      path: "/first",
+      method: "POST",
+      source_pointer: "/components/pathItems/Shared/post/requestBody/$ref",
+      reference: "#/components/requestBodies/Alias",
+      credential_redacted: false,
+      state: "resolved",
+      target_pointer: "/components/requestBodies/Payload",
+      description: "Shared payload",
+      required: true,
+      content_types: ["application/json", "text/plain"],
+    },
+    { path: "/second", state: "resolved" },
+  ]);
+  expect(value.request_body_references?.map((row) => row.operation_id)).toEqual(
+    value.operations
+      .filter((row) => row.declared_id === "createShared")
+      .map((row) => row.operation_id),
+  );
+  expect(value.summary).toMatchObject({
+    declared: 3,
+    request_body_references: 2,
+    diagnostics: 0,
+  });
+  expect(value.source_coverage).toMatchObject({
+    status: "complete-within-scope",
+    reference_resolution:
+      "same-document-path-items-and-operation-request-bodies",
+  });
+});
+
+it("keeps unresolved and malformed requestBody references explicit", () => {
+  const operation = (requestBody: unknown) => ({ post: { requestBody } });
+  const value = report({
+    ...document({
+      "/escaped": operation({
+        $ref: "#/components/requestBodies/a~1b~0%20c",
+      }),
+      "/defaults": operation({ $ref: "#/components/requestBodies/Plain" }),
+      "/cycle": operation({ $ref: "#/components/requestBodies/Loop" }),
+      "/missing": operation({ $ref: "#/components/requestBodies/Absent" }),
+      "/external": operation({
+        $ref: "https://user:secret@example.com/body.json",
+      }),
+      "/fragment": operation({ $ref: "#/bad~2" }),
+      "/invalid": operation({ $ref: "#/components/requestBodies/NoContent" }),
+      "/malformed-ref": operation({ $ref: 42 }),
+      "/malformed-body": operation("not-an-object"),
+    }),
+    components: {
+      requestBodies: {
+        "a/b~ c": {
+          description: "Escaped",
+          content: { "application/json": {} },
+        },
+        Plain: {
+          content: { "text/plain": {}, "x-example/binary": {} },
+        },
+        Loop: { $ref: "#/components/requestBodies/Loop" },
+        NoContent: { description: "No content map" },
+      },
+    },
+  });
+  expect(
+    value.request_body_references?.map(({ path, state, reason }) => [
+      path,
+      state,
+      reason,
+    ]),
+  ).toEqual([
+    ["/escaped", "resolved", undefined],
+    ["/defaults", "resolved", undefined],
+    ["/cycle", "unresolved", "cyclic-reference"],
+    ["/missing", "unresolved", "missing-target"],
+    ["/external", "unresolved", "external-reference"],
+    ["/fragment", "unresolved", "invalid-fragment"],
+    ["/invalid", "unresolved", "invalid-target"],
+    ["/malformed-ref", "malformed", "invalid-target"],
+  ]);
+  expect(value.request_body_references?.[0]).toMatchObject({
+    target_pointer: "/components/requestBodies/a~1b~0 c",
+    description: "Escaped",
+    required: false,
+  });
+  expect(value.request_body_references?.[1]).not.toHaveProperty("description");
+  expect(value.request_body_references?.[1]).toMatchObject({
+    required: false,
+    content_types: ["text/plain", "x-example/binary"],
+  });
+  const external = value.request_body_references?.find(
+    (row) => row.path === "/external",
+  );
+  expect(external?.credential_redacted).toBe(true);
+  expect(external?.reference).not.toContain("secret");
+  expect(value.diagnostics).toMatchObject([
+    {
+      code: "invalid-operation-request-body",
+      source_pointer: "/paths/~1malformed-body/post/requestBody",
+    },
+  ]);
+  expect(value.summary).toMatchObject({
+    declared: 9,
+    request_body_references: 8,
+    diagnostics: 1,
+  });
+  expect(value.source_coverage.status).toBe("partial");
 });
