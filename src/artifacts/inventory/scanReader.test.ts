@@ -66,7 +66,7 @@ it.each(["entries", "declared bytes", "unknown bytes", "understated bytes"])(
         maximumEntries: scenario === "entries" ? 1 : 10,
         maximumBytes: 2,
       },
-      boundEntries,
+      { kind: "members", boundEntries },
     );
     expect(result.occurrences).toHaveLength(1);
     expect(boundEntries).toEqual(
@@ -144,17 +144,27 @@ it.for([
   ["name", "read", "size"],
   ["name", "size", "read"],
 ])(
-  "records the read failure once before existing member notes in case %#",
+  "binds the read failure without reordering member notes in case %#",
   async (notes) => {
     const failure = new ArtifactEntryContentUnavailable(
       "content unavailable",
       "read",
     );
     const reader = readerFailingWith(failure, notes);
-    const result = await scanReader(reader, [reader]);
+    const readFailures = new Map<ArtifactOccurrence, string>();
+    const result = await scanReader(
+      reader,
+      [reader],
+      undefined,
+      "fail",
+      undefined,
+      undefined,
+      { kind: "extraction", readFailures },
+    );
     expect(result.occurrences.map(({ limitations }) => limitations)).toEqual([
-      ["read", "name", "size"],
+      [...new Set([...notes, "read"])],
     ]);
+    expect(readFailures).toEqual(new Map([[result.occurrences[0]!, "read"]]));
   },
 );
 

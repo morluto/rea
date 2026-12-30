@@ -119,7 +119,7 @@ const extractArtifactInScope = async (
   if (input.expectedRootSha256 !== undefined)
     await assertArtifactSelectedSource(sourcePath, input.selectedPath);
   const probeFacts = await requireExtractableFormat(sourcePath, input, signal);
-  const { snapshot, transferredSource } =
+  const { snapshot, transferredSource, readFailures } =
     await scanArtifactInventoryForExtractionInScope(
       input.inputPath,
       {
@@ -148,7 +148,7 @@ const extractArtifactInScope = async (
       sourcePath,
       snapshot,
       signal,
-      activeSource,
+      { transferredSource: activeSource, readFailures },
     );
   } catch (cause: unknown) {
     if (activeSource !== undefined && cause instanceof ArtifactReaderFailure)
@@ -189,8 +189,12 @@ export const materializeArtifactInventoryInScope = async (
   sourcePath: string,
   snapshot: ArtifactInventorySnapshot,
   signal?: AbortSignal,
-  transferredSource?: ActiveArtifactInventorySource,
+  scan?: {
+    readonly transferredSource: ActiveArtifactInventorySource | undefined;
+    readonly readFailures: ReadonlyMap<ArtifactOccurrence, string>;
+  },
 ): Promise<ArtifactExtractionResult> => {
+  const transferredSource = scan?.transferredSource;
   abortIfNeeded(signal);
   // A directory source must never acquire its own output as a new member on
   // the verification traversal. Resolve the selected parent before any write.
@@ -293,7 +297,11 @@ export const materializeArtifactInventoryInScope = async (
       occurrence.artifact_id === null &&
       occurrence.hash_status === "unavailable"
     )
-      throw unavailableFileFailure(occurrence, available);
+      throw unavailableFileFailure(
+        occurrence,
+        available,
+        scan?.readFailures.get(occurrence),
+      );
     if (
       (occurrence.entry_kind !== "file" && occurrence.entry_kind !== "slice") ||
       occurrence.artifact_id === null ||
@@ -326,6 +334,7 @@ export const materializeArtifactInventoryInScope = async (
 const unavailableFileFailure = (
   { logical_path: path, limitations, unpacked }: ArtifactOccurrence,
   available: readonly ArtifactOccurrence[],
+  failure: string | undefined,
 ): ArtifactReaderFailure => {
   const detail = `Inventoried source bytes are unavailable for ${path}`;
   if (unpacked === true)
@@ -342,7 +351,11 @@ const unavailableFileFailure = (
   const detailControl = spelling.control("detail", "inspect_artifact");
   const reasons: string[] = [];
   let remaining = 512;
-  for (const text of limitations) {
+  const notes =
+    failure === undefined
+      ? limitations
+      : [failure, ...limitations.filter((note) => note !== failure)];
+  for (const text of notes) {
     if (remaining <= 0) break;
     const reason = ellipsisExcerpt(text, remaining);
     const sentence = /[.!?…]$/u.test(reason) ? reason : `${reason}.`;

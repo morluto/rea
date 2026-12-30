@@ -59,6 +59,7 @@ import type { HashResult } from "../ArtifactHash.js";
 import { createReader, inventoryCoverage } from "./reader.js";
 import {
   scanReader,
+  type ArtifactExtractionScan,
   type PendingIntegrityContradiction,
 } from "./scanReader.js";
 import type {
@@ -96,15 +97,18 @@ export const scanCanonicalArtifactInventoryForExtractionInScope = async (
   options: ArtifactInventoryOptions,
   probeFacts?: ArtifactEmbeddedFormatProbeFacts,
   selectedPath: string = path,
-) =>
-  scanCanonical(
+) => {
+  const readFailures = new Map<ArtifactOccurrence, string>();
+  const inventory = await scanCanonical(
     path,
     options,
     createReader,
-    "transfer-source",
+    { kind: "extraction", readFailures },
     probeFacts,
     selectedPath,
   );
+  return { ...inventory, readFailures };
+};
 
 export const scanCanonicalWithMemberAccessInScope = async <T>(
   path: string,
@@ -132,7 +136,7 @@ const scanCanonical = async <T = undefined>(
   path: string,
   options: ArtifactInventoryOptions,
   readerFactory: typeof createReader,
-  rootDisposition: "release" | "transfer-source",
+  purpose: "release" | ArtifactExtractionScan,
   probeFacts?: ArtifactEmbeddedFormatProbeFacts,
   selectedPath: string = path,
   consume?: (
@@ -196,6 +200,7 @@ const scanCanonical = async <T = undefined>(
       consume === undefined
         ? undefined
         : {
+            kind: "members" as const,
             consume,
             boundEntries: new Map<
               ArtifactOccurrence,
@@ -214,7 +219,7 @@ const scanCanonical = async <T = undefined>(
       options.integrity,
       options.asarHeaderAdmission,
       options.acquisitionLimits,
-      memberConsumer?.boundEntries,
+      purpose === "release" ? memberConsumer : purpose,
     );
     const snapshot = await buildInventorySnapshot(
       {
@@ -419,7 +424,7 @@ const scanCanonical = async <T = undefined>(
     readerAdmission,
     outcome,
     rootDisposition:
-      rootDisposition === "transfer-source" &&
+      purpose !== "release" &&
       outcome.kind === "completed" &&
       rootSource !== undefined &&
       (isZipPackageFormat(rootFormat) ||

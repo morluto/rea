@@ -87,10 +87,23 @@ const emptyScan = (): {
 
 type ScanEntries = ReturnType<typeof emptyScan>;
 
+export interface ArtifactExtractionScan {
+  readonly kind: "extraction";
+  readonly readFailures: Map<ArtifactOccurrence, string>;
+}
+
+type ScanBinding =
+  | ArtifactExtractionScan
+  | {
+      readonly kind: "members";
+      readonly boundEntries: Map<
+        ArtifactOccurrence,
+        ArtifactInventoryBoundEntry
+      >;
+    };
+
 interface ScanContext extends ScanEntries {
-  readonly boundEntries:
-    | Map<ArtifactOccurrence, ArtifactInventoryBoundEntry>
-    | undefined;
+  readonly binding: ScanBinding | undefined;
   readonly acquisitionLimits: ArtifactInventoryOptions["acquisitionLimits"];
   entriesExamined: number;
   bytesRead: number;
@@ -127,7 +140,7 @@ export const scanReader = async (
   integrity: ArtifactIntegrityPolicyName = "fail",
   asarHeaderAdmission?: AsarHeaderAdmission,
   acquisitionLimits?: ArtifactInventoryOptions["acquisitionLimits"],
-  boundEntries?: Map<ArtifactOccurrence, ArtifactInventoryBoundEntry>,
+  binding?: ScanBinding,
 ): Promise<
   ScanEntries & {
     readonly caseCollisionLimitation: string | undefined;
@@ -163,7 +176,7 @@ export const scanReader = async (
       "Artifact inventory maximumEntries must be a nonnegative safe integer",
     );
   const context: ScanContext = {
-    boundEntries,
+    binding,
     acquisitionLimits,
     entriesExamined: 0,
     bytesRead: 0,
@@ -397,10 +410,10 @@ const visitArtifactEntries = async (
             : { status: "unknown" as const, limitations: [limitation] };
         if (traversal !== undefined) context.traversal.record(traversal);
         occurrence.hash_status = "unavailable";
-        occurrence.limitations = [
-          limitation,
-          ...occurrence.limitations.filter((note) => note !== limitation),
-        ];
+        if (!occurrence.limitations.includes(limitation))
+          occurrence.limitations.push(limitation);
+        if (context.binding?.kind === "extraction")
+          context.binding.readFailures.set(occurrence, limitation);
       }
       if (digested === undefined) noteUnreadContainerSuffix(occurrence);
       else {
@@ -430,8 +443,14 @@ const visitArtifactEntries = async (
           );
       }
       context.occurrences.push(occurrence);
-      if (entry.kind === "file" || entry.kind === "slice")
-        context.boundEntries?.set(occurrence, { reader: frame.reader, entry });
+      if (
+        context.binding?.kind === "members" &&
+        (entry.kind === "file" || entry.kind === "slice")
+      )
+        context.binding.boundEntries.set(occurrence, {
+          reader: frame.reader,
+          entry,
+        });
       if (frame.reader === context.reader && context.tree !== undefined)
         recordTreeMember(context.tree, entry, entry.path, digested?.node);
       if (

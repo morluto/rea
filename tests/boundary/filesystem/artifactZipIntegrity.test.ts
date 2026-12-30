@@ -955,8 +955,8 @@ cliTest(
       expect.objectContaining({
         hash_status: "unavailable",
         limitations: [
-          expect.stringContaining("method 14"),
           expect.stringContaining(raw.toString("hex")),
+          expect.stringContaining("method 14"),
         ],
       }),
     );
