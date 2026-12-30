@@ -31,6 +31,24 @@ describe("release exposure credential markers", () => {
     expect(serialized).not.toContain("BEGIN PRIVATE KEY");
   });
 
+  it("keeps line numbers and repeated hits for CR-only text", () => {
+    const scan = scanCredentialMarkers(
+      [
+        "ordinary configuration",
+        `token ${AWS_KEY}`,
+        "middle",
+        `token ${AWS_KEY}`,
+        "github_pat_11AAAAAABBBBCCCCDDDDEE",
+      ].join("\r"),
+      "config.txt",
+    );
+    expect(scan.hits).toEqual([
+      { rule_id: "aws.access_key_id", path: "config.txt", line: 2 },
+      { rule_id: "aws.access_key_id", path: "config.txt", line: 4 },
+      { rule_id: "github.fine_grained_pat", path: "config.txt", line: 5 },
+    ]);
+  });
+
   it.each(["DSA PRIVATE KEY", "ENCRYPTED PRIVATE KEY"])(
     "reports a shipped %s without serializing the header or body",
     (label) => {

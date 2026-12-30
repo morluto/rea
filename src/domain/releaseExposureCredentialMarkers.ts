@@ -46,7 +46,7 @@ export const scanCredentialMarkers = (
 ): CredentialMarkerScan => {
   const hits: CredentialMarkerHit[] = [];
   let omittedHits = 0;
-  const lines = text.split("\n");
+  const lines = text.split(/\r\n|\r|\n/u);
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index] ?? "";
     for (const rule of MARKER_RULES) {
