@@ -7,6 +7,7 @@ import {
   parseJvmClassMetadata,
   readJvmClassDebugMetadataSteps,
 } from "./jvmClassFile.js";
+import { isLegalFieldDescriptor } from "./jvmDebugDescriptors.js";
 import type { JvmDebugMetadataOptions } from "./jvmDebugMetadata.js";
 import * as modifiedUtf8 from "./jvmModifiedUtf8.js";
 
@@ -367,6 +368,24 @@ it("returns precise bounded ranges of an opaque debug extension", () => {
   expect(
     inspect(bytes, { extensionOffset: 4 }).source_debug_extension.range,
   ).toEqual({ offset: 4, bytes_hex: "00fe", next_offset: null });
+});
+
+it("rejects legacy descriptors whose class name begins or ends with a slash", () => {
+  expect(isLegalFieldDescriptor("L/Example;", 48)).toBe(false);
+  expect(isLegalFieldDescriptor("LExample/;", 48)).toBe(false);
+  expect(isLegalFieldDescriptor("Lexample/Example;", 48)).toBe(true);
+  const bytes = jvmDebugClass({
+    majorVersion: 48,
+    locals: [{ slot: 0, descriptor: "L" }],
+  });
+  const descriptor = "Ljava/util/List;";
+  const at = bytes.indexOf(descriptor);
+  expect(at).toBeGreaterThan(0);
+  bytes.write("Ljava/util/Lis/;", at, "latin1");
+  expect(inspect(bytes).methods[0]).toMatchObject({
+    state: "malformed",
+    local_variable_table: { presence: "malformed" },
+  });
 });
 
 it("paginates matching method descriptors without conflating overloads", () => {
