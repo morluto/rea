@@ -747,6 +747,7 @@ test("admits explicit member counts without reading an invalid artifact.member_c
         ar: { header_count: 2 },
         dotnet_resources: { resource_count: 2 },
         dotnet_assembly: { resource_count: 2 },
+        regf_hive: { bin_count: 2 },
       }),
     ],
     environment,

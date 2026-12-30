@@ -61,6 +61,7 @@ import { PsxExeArtifactReader } from "./PsxExeArtifactReader.js";
 import { LuaBytecodeArtifactReader } from "./LuaBytecodeArtifactReader.js";
 import { RenpyArchiveArtifactReader } from "./RenpyArchiveArtifactReader.js";
 import { AnvilRegionArtifactReader } from "./AnvilRegionArtifactReader.js";
+import { RegfHiveArtifactReader } from "./RegfHiveArtifactReader.js";
 import { NdsRomArtifactReader } from "./NdsRomArtifactReader.js";
 import { Iso9660ArtifactReader } from "./Iso9660ArtifactReader.js";
 import { Image4ArtifactReader } from "./Image4ArtifactReader.js";
@@ -588,6 +589,18 @@ const NON_ZIP_FORMATS = {
         path,
         sourceOf(options),
         options.readerLimits?.expanded_bytes,
+      ),
+  }),
+  "regf-hive": container("regf-hive", {
+    ...EXTRACTABLE_ROLE_CONTAINER,
+    readerLimitation:
+      "Registry hive inventory reads the base block and walks each hive bin and the framing of its cells, listing each bin as a stored byte range. Key nodes, values, security descriptors and transaction logs are not decoded or replayed, and a dirty hive is reported as written without the logs that may hold newer data.",
+    createReader: (path, options) =>
+      new RegfHiveArtifactReader(
+        path,
+        sourceOf(options),
+        options.readerLimits?.expanded_bytes,
+        options.readerLimits?.regf_hive,
       ),
   }),
   "lua-bytecode": container("lua-bytecode", {

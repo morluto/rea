@@ -158,6 +158,10 @@ import {
   anvilChunkMetadataSchema,
   anvilRegionMetadataSchema,
 } from "./formatMetadata/anvilRegionMetadata.js";
+import {
+  regfHiveBinMetadataSchema,
+  regfHiveMetadataSchema,
+} from "./formatMetadata/regfHiveMetadata.js";
 import { ndsEntryMetadataSchema, ndsMetadataSchema } from "./ndsRom.js";
 
 import { jvmClassMetadataSchema } from "./formatMetadata/jvmClassMetadata.js";
@@ -280,6 +284,8 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   renpyArchiveMetadataSchema,
   anvilRegionMetadataSchema,
   anvilChunkMetadataSchema,
+  regfHiveMetadataSchema,
+  regfHiveBinMetadataSchema,
   ndsMetadataSchema,
   ndsEntryMetadataSchema,
   luaBytecodeMetadataSchema,
@@ -557,6 +563,10 @@ const declarationsByKind: {
     "Its table facts come from the region file's own bytes, which content comparison covers.",
   "anvil-chunk":
     "Coordinates and compression restate the entry's path, and its sector range is layout; the timestamp comes from the region file's table, which the file's content comparison covers.",
+  "regf-hive":
+    "Its base-block and framing facts come from the hive's own bytes, which content comparison covers.",
+  "regf-hive-bin":
+    "Its offset, size and cell counts restate the entry's path and layout, and come from the hive's own bytes, which content comparison covers.",
   nds: "Its header and table facts come from the ROM's own bytes, which content comparison covers.",
   "lua-bytecode":
     "Its header facts come from the chunk's own bytes, which content comparison covers.",

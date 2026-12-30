@@ -107,6 +107,7 @@ const TARGETS: TargetFixtures = {
   nds: { ...archive, format: "nds" },
   "renpy-archive": { ...archive, format: "renpy-archive" },
   "anvil-region": { ...archive, format: "anvil-region" },
+  "regf-hive": { ...archive, format: "regf-hive" },
   "lua-bytecode": { ...archive, format: "lua-bytecode" },
   "mega-drive-rom": { ...archive, format: "mega-drive-rom" },
   "n64-rom": { ...archive, format: "n64-rom" },

@@ -141,6 +141,14 @@ export type AndroidSuperImageReaderLimits = z.output<
   typeof androidSuperImageReaderLimitsSchema
 >;
 
+export const DEFAULT_REGF_HIVE_READER_LIMITS = {
+  bin_count: DEFAULT_ARTIFACT_MEMBER_COUNT,
+};
+export const regfHiveReaderLimitsSchema = z.strictObject({
+  bin_count: count,
+});
+export type RegfHiveReaderLimits = z.output<typeof regfHiveReaderLimitsSchema>;
+
 export const DEFAULT_MEDIA_ASSET_READER_LIMITS = {
   region_count: DEFAULT_ARTIFACT_MEMBER_COUNT,
 };
@@ -497,6 +505,14 @@ export const artifactReaderLimitsInputSchema = z.strictObject({
     .describe(
       `SWF admission; omitted fields use ${JSON.stringify(DEFAULT_SWF_READER_LIMITS)}. Movie bytes bound the source and normalized SWF individually. Tag count bounds movie and sprite traversal together and separately caps extracted scripts, binary-data count bounds DefineBinaryData rows, and symbol bytes bound aggregate SymbolClass tag contents and DoABC names.`,
     ),
+  regf_hive: z
+    .strictObject({
+      bin_count: regfHiveReaderLimitsSchema.shape.bin_count.exactOptional(),
+    })
+    .exactOptional()
+    .describe(
+      `Registry hive admission; omitted fields use ${JSON.stringify(DEFAULT_REGF_HIVE_READER_LIMITS)}. Bin count bounds the hive bins walked and listed.`,
+    ),
   media_asset: z
     .strictObject({
       region_count:
@@ -695,6 +711,7 @@ const readerLimitGroups = {
   android_sparse_image: androidSparseImageReaderLimitsSchema,
   android_super_image: androidSuperImageReaderLimitsSchema,
   media_asset: mediaAssetReaderLimitsSchema,
+  regf_hive: regfHiveReaderLimitsSchema,
   swf: swfReaderLimitsSchema,
   iso9660: iso9660ReaderLimitsSchema,
   ext4: filesystemImageReaderLimitsSchema,
@@ -727,6 +744,7 @@ export const artifactReaderLimitsSchema =
     android_sparse_image: androidSparseImageReaderLimitsSchema.exactOptional(),
     android_super_image: androidSuperImageReaderLimitsSchema.exactOptional(),
     media_asset: mediaAssetReaderLimitsSchema.exactOptional(),
+    regf_hive: regfHiveReaderLimitsSchema.exactOptional(),
     swf: swfReaderLimitsSchema.exactOptional(),
     android_dtbo: androidDtboReaderLimitsSchema.exactOptional(),
     ar: arReaderLimitsSchema.exactOptional(),
@@ -746,6 +764,7 @@ export const ARTIFACT_MEMBER_COUNT_PARAMETERS = [
   "artifact_limits.node_sea.asset_count",
   "artifact_limits.deno.vfs_entries",
   "artifact_limits.zip.member_count",
+  "artifact_limits.regf_hive.bin_count",
   "artifact_limits.ar.header_count",
   "artifact_limits.dotnet_resources.resource_count",
   "artifact_limits.dotnet_assembly.resource_count",
@@ -784,6 +803,7 @@ export const resolveArtifactReaderLimits = (
     ...DEFAULT_ANDROID_SUPER_IMAGE_READER_LIMITS,
     ...selected?.android_super_image,
   },
+  regf_hive: { bin_count: memberCount, ...selected?.regf_hive },
   media_asset: {
     ...DEFAULT_MEDIA_ASSET_READER_LIMITS,
     ...selected?.media_asset,
@@ -859,6 +879,8 @@ export const artifactMemberCountSelected = (
       return selected?.dotnet_assembly?.resource_count !== undefined;
     case "artifact_limits.zip.member_count":
       return selected?.zip?.member_count !== undefined;
+    case "artifact_limits.regf_hive.bin_count":
+      return selected?.regf_hive?.bin_count !== undefined;
   }
 };
 

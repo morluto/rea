@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Inventory the base block, hive bins and cell framing of a primary Windows registry hive with `inspect_artifact`. Dirty state, a checksum mismatch and incomplete coverage are reported as diagnostics with file offsets, and each hive bin can be extracted. Keys and values are not decoded. [#9424](https://github.com/morluto/rea/issues/9424).
+
 - Let a cancelled binary hardening inspection return while a previous file close finishes. [#26825](https://github.com/morluto/rea/pull/26825) Thanks @XiaoBinGan.
 
 - Let a cancelled source map request return while REA retries an earlier file close. [#26843](https://github.com/morluto/rea/pull/26843) Thanks @XiaoBinGan.
