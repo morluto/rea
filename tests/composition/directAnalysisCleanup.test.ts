@@ -1,3 +1,4 @@
+import { directAnalysisDependencies } from "../fixtures/directAnalysisDependencies.js";
 import { publishCliAnalysisEvidence } from "../../src/cli/analysisEvidenceDelivery.js";
 import { directAnalysisOutcome } from "../../src/cli/directAnalysisFailure.js";
 import { projectCliAnalysisResult } from "../../src/cli/projectCliAnalysisResult.js";
@@ -20,7 +21,6 @@ import {
 } from "../../src/application/DirectAnalysis.js";
 import type { DirectAnalysisDependencies } from "../../src/application/DirectAnalysisDependencies.js";
 import { executeArtifactPathInspection } from "../../src/application/artifacts/ArtifactPathInspection.js";
-import { parseConfig } from "../../src/config/parseConfig.js";
 import { analysisCliErrorEnvelopeSchema } from "../../src/contracts/errorSchemas.js";
 import { AnalysisError } from "../../src/domain/analysisErrorBase.js";
 import { AnalysisCleanupRelease } from "../../src/domain/analysisCleanupRelease.js";
@@ -85,16 +85,8 @@ const createPrimaryError = () =>
     capturedOutput: CAPTURED_OUTPUT,
   });
 
-const dependenciesFor = (
-  session: BinarySession,
-): DirectAnalysisDependencies => ({
-  readConfiguration: () => parseConfig({}),
-  createBinarySession: () => session,
-  createArtifactBinarySession: () => session,
-  createNativeDispatchBinarySession: () => session,
-  createNativeBinarySession: () => session,
-  createManagedBinarySession: () => session,
-});
+const dependenciesFor = (session: BinarySession): DirectAnalysisDependencies =>
+  directAnalysisDependencies(() => session);
 
 const factories = (
   options: {
@@ -167,6 +159,27 @@ it("rejects malformed one-shot operation inputs before creating a session", asyn
     await runProviderAnalysis(guarded, "/missing", "observe_native_calls", {
       breakpoints: [],
     }),
+    await runManagedProviderExecution(
+      guarded,
+      "/missing",
+      "inspect_managed_members",
+      undefined,
+      { type_names: ["Duplicate", "Duplicate"] },
+    ),
+    await runManagedProviderExecution(
+      guarded,
+      "/missing",
+      "inspect_managed_artifact",
+      undefined,
+      { detail: "summary" },
+    ),
+    await runManagedProviderExecution(
+      guarded,
+      "/missing",
+      "inspect_managed_native_boundaries",
+      undefined,
+      { type_names: ["Program"] },
+    ),
     await runProviderAnalysis(guarded, "/missing", "inspect_asset_catalog", {
       limit: -1,
     }),
@@ -182,18 +195,6 @@ it("rejects malformed one-shot operation inputs before creating a session", asyn
     address: "table_only",
     extra: true,
   });
-  const managed = await runManagedProviderExecution(
-    guarded,
-    "/missing",
-    "inspect_managed_members",
-    undefined,
-    { type_names: ["Duplicate", "Duplicate"] },
-  );
-  expect(managed.ok).toBe(false);
-  if (!managed.ok)
-    expect(projectAnalysisError(managed.error)).toMatchObject({
-      code: "invalid_request",
-    });
   expect(create).not.toHaveBeenCalled();
   if (xrefs.ok) throw new Error("Expected malformed arguments");
   expect(projectAnalysisError(xrefs.error)).toMatchObject({
@@ -260,14 +261,9 @@ it.each([false, true])(
     const unexpectedSession = () => {
       throw new Error("Artifact one-shot must select its static session");
     };
-    const dependencies: DirectAnalysisDependencies = {
-      readConfiguration: () => parseConfig({}),
+    const dependencies = directAnalysisDependencies(unexpectedSession, {
       createArtifactBinarySession: () => session,
-      createBinarySession: unexpectedSession,
-      createNativeDispatchBinarySession: unexpectedSession,
-      createNativeBinarySession: unexpectedSession,
-      createManagedBinarySession: unexpectedSession,
-    };
+    });
     try {
       const result = analysisCliErrorEnvelopeSchema.parse(
         await runProviderAnalysis(
@@ -587,14 +583,7 @@ it("preserves the caller path on an authenticated record refused by the ledger",
   const createSession = () => session;
   const result = analysisCliErrorEnvelopeSchema.parse(
     await runDirectAnalysis(
-      {
-        readConfiguration: () => parseConfig({}),
-        createBinarySession: createSession,
-        createArtifactBinarySession: createSession,
-        createNativeDispatchBinarySession: createSession,
-        createNativeBinarySession: createSession,
-        createManagedBinarySession: createSession,
-      },
+      directAnalysisDependencies(createSession),
       callerPath,
       "read_bytes",
       { address: "0x100", document: "fixture" },
@@ -798,6 +787,48 @@ describe("snapshot publication finalization", () => {
       }
     },
   );
+
+  it("retains completed Evidence without a snapshot when cancelled before publication", async () => {
+    const [path] = await createBinarySessionTargets();
+    const snapshotPath = join(dirname(path), "snapshot.json");
+    const controller = new AbortController();
+    const profile = createAnalysisProfile(createFixtureProviderIdentity(), {
+      fixture: true,
+    });
+    const { dependencies, session } = factories({ profile });
+    const verify = OwnedStagedOutput.prototype.assertReadyForPublication;
+    const staging = vi
+      .spyOn(OwnedStagedOutput.prototype, "assertReadyForPublication")
+      .mockImplementationOnce(async function (this: OwnedStagedOutput, path) {
+        await verify.call(this, path);
+        controller.abort({ during: "snapshot staging" });
+      });
+    try {
+      const result = analysisCliErrorEnvelopeSchema.parse(
+        await runDirectAnalysis(
+          dependencies,
+          path,
+          "read_bytes",
+          { address: "0x1000" },
+          { signal: controller.signal, snapshotPath },
+        ).then(projectCliAnalysisResult),
+      );
+      expect(result).toMatchObject({
+        code: "cancelled",
+        details: { partial_observation: { operation: "read_bytes" } },
+      });
+      expect(result).not.toHaveProperty(
+        "details.diagnostics.analysis_snapshot",
+      );
+      expect((await readdir(dirname(path))).toSorted()).toEqual([
+        "first.hop",
+        "second.hop",
+      ]);
+      expect(session.activeTarget()).toBeUndefined();
+    } finally {
+      staging.mockRestore();
+    }
+  });
 
   it("preserves a snapshot write failure over later cancellation without a publication receipt", async () => {
     const [path] = await createBinarySessionTargets();

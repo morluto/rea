@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { chromium } from "playwright-core";
+import { closePagesAfter, launchBrowser } from "./page-fixture.mjs";
+
+const browser = await launchBrowser();
 
 const origin = "https://rea.tools";
 
@@ -64,10 +66,7 @@ const progressAnimations = (page) =>
     );
 
 await test("canceled comparison clicks preserve the selected step, code and note", async (t) => {
-  const browser = await chromium.launch({
-    executablePath: process.env.REA_BROWSER_EXECUTABLE,
-  });
-  t.after(() => browser.close());
+  closePagesAfter(t, browser);
   const page = await openShowcase(browser, "/showcase/aegis/");
   await page.addScriptTag({
     path: fileURLToPath(new URL("public/assets/main.js", import.meta.url)),
@@ -96,10 +95,7 @@ await test("canceled comparison clicks preserve the selected step, code and note
 });
 
 await test("the language offer leaves the last link of each open menu reachable in landscape", async (t) => {
-  const browser = await chromium.launch({
-    executablePath: process.env.REA_BROWSER_EXECUTABLE,
-  });
-  t.after(() => browser.close());
+  closePagesAfter(t, browser);
   const page = await openShowcase(browser, "/", { locale: "de-DE" });
   await page.setViewportSize({ width: 568, height: 320 });
   const offer = page.locator(".language-suggestion");
@@ -143,10 +139,7 @@ const waitForRotation = (page, state) =>
   );
 
 await test("showcase arrow keys move visually left and right in each edition", async (t) => {
-  const browser = await chromium.launch({
-    executablePath: process.env.REA_BROWSER_EXECUTABLE,
-  });
-  t.after(() => browser.close());
+  closePagesAfter(t, browser);
   for (const [route, right, left] of [
     ["/", "aegis", "hero"],
     ["/ar/", "hero", "aegis"],
@@ -229,12 +222,8 @@ await test("showcase arrow keys move visually left and right in each edition", a
 });
 
 await test("showcase follows reduced motion changes after loading", async (t) => {
-  const browser = await chromium.launch({
-    executablePath: process.env.REA_BROWSER_EXECUTABLE,
-  });
-  t.after(() => browser.close());
+  closePagesAfter(t, browser);
   const page = await openShowcase(browser);
-  t.after(() => page.close());
   assert.deepEqual(await progressAnimations(page), []);
   await page.locator(".showcase-progress").scrollIntoViewIfNeeded();
   await setMotion(page, "no-preference");
@@ -307,12 +296,8 @@ await test("showcase follows reduced motion changes after loading", async (t) =>
 });
 
 await test("showcase rotation pauses while the page is hidden", async (t) => {
-  const browser = await chromium.launch({
-    executablePath: process.env.REA_BROWSER_EXECUTABLE,
-  });
-  t.after(() => browser.close());
+  closePagesAfter(t, browser);
   const page = await openShowcase(browser);
-  t.after(() => page.close());
   await page.locator(".showcase-progress").scrollIntoViewIfNeeded();
   await setMotion(page, "no-preference");
   await waitForRotation(page, "running");
@@ -359,12 +344,8 @@ await test("showcase rotation pauses while the page is hidden", async (t) => {
 });
 
 await test("showcase keeps the same rotation paused outside the viewport", async (t) => {
-  const browser = await chromium.launch({
-    executablePath: process.env.REA_BROWSER_EXECUTABLE,
-  });
-  t.after(() => browser.close());
+  closePagesAfter(t, browser);
   const page = await openShowcase(browser);
-  t.after(() => page.close());
   const showcase = page.locator("[data-showcase-tabs]");
   const progress = page.locator(".showcase-progress");
   const scrollAway = async () => {
@@ -430,12 +411,8 @@ await test("showcase keeps the same rotation paused outside the viewport", async
 });
 
 await test("hero video follows reduced motion changes after loading", async (t) => {
-  const browser = await chromium.launch({
-    executablePath: process.env.REA_BROWSER_EXECUTABLE,
-  });
-  t.after(() => browser.close());
+  closePagesAfter(t, browser);
   const page = await openShowcase(browser);
-  t.after(() => page.close());
   const video = page.locator(".home-art video");
   assert.equal(
     await video.evaluate((el) => getComputedStyle(el).display),
@@ -470,10 +447,7 @@ await test("hero video follows reduced motion changes after loading", async (t) 
 });
 
 await test("showcase progress grows from the reading edge in right-to-left editions", async (t) => {
-  const browser = await chromium.launch({
-    executablePath: process.env.REA_BROWSER_EXECUTABLE,
-  });
-  t.after(() => browser.close());
+  closePagesAfter(t, browser);
   for (const [route, direction] of [
     ["/", "ltr"],
     ["/ar/", "rtl"],
@@ -514,10 +488,7 @@ const thoughtTail = (page, pseudo) =>
     }, pseudo);
 
 await test("long translated headlines keep the announcement inside the narrow home grid", async (t) => {
-  const browser = await chromium.launch({
-    executablePath: process.env.REA_BROWSER_EXECUTABLE,
-  });
-  t.after(() => browser.close());
+  closePagesAfter(t, browser);
   const page = await openShowcase(browser, "/el/");
   await page.setViewportSize({ width: 320, height: 800 });
   const grid = await page.locator(".home-start-grid").boundingBox();
@@ -532,10 +503,7 @@ await test("long translated headlines keep the announcement inside the narrow ho
 });
 
 await test("reasoning tails point toward the illustration in narrow home pages", async (t) => {
-  const browser = await chromium.launch({
-    executablePath: process.env.REA_BROWSER_EXECUTABLE,
-  });
-  t.after(() => browser.close());
+  closePagesAfter(t, browser);
 
   for (const [route, side] of [
     ["/", "right"],
@@ -572,10 +540,7 @@ await test("reasoning tails point toward the illustration in narrow home pages",
 });
 
 await test("the mobile header keeps the keyboard focus outline inside its scroll area", async (t) => {
-  const browser = await chromium.launch({
-    executablePath: process.env.REA_BROWSER_EXECUTABLE,
-  });
-  t.after(() => browser.close());
+  closePagesAfter(t, browser);
   const page = await openShowcase(browser);
   await page.setViewportSize({ width: 320, height: 720 });
   await page.locator(".brand").focus();
@@ -595,10 +560,7 @@ await test("the mobile header keeps the keyboard focus outline inside its scroll
 });
 
 await test("reasoning captions align with the reading edge in narrow home pages", async (t) => {
-  const browser = await chromium.launch({
-    executablePath: process.env.REA_BROWSER_EXECUTABLE,
-  });
-  t.after(() => browser.close());
+  closePagesAfter(t, browser);
 
   for (const [route, align] of [
     ["/", "left"],
@@ -630,10 +592,7 @@ await test("reasoning captions align with the reading edge in narrow home pages"
 });
 
 await test("showcase and percent controls work when translation loading fails", async (t) => {
-  const browser = await chromium.launch({
-    executablePath: process.env.REA_BROWSER_EXECUTABLE,
-  });
-  t.after(() => browser.close());
+  closePagesAfter(t, browser);
   const page = await openShowcase(browser, "/", { translations: false });
   const dino = page.locator("#showcase-tab-dino");
   await dino.click();
@@ -650,10 +609,7 @@ await test("showcase and percent controls work when translation loading fails", 
 });
 
 await test("late translations preserve the current percent calculation", async (t) => {
-  const browser = await chromium.launch({
-    executablePath: process.env.REA_BROWSER_EXECUTABLE,
-  });
-  t.after(() => browser.close());
+  closePagesAfter(t, browser);
   const { promise, resolve } = Promise.withResolvers();
   try {
     const page = await openShowcase(browser, "/ar/", {
@@ -732,12 +688,8 @@ async function openAegis(
 }
 
 await test("aegis demo keeps working without translations and applies them when they load", async (t) => {
-  const browser = await chromium.launch({
-    executablePath: process.env.REA_BROWSER_EXECUTABLE,
-  });
-  t.after(() => browser.close());
+  closePagesAfter(t, browser);
   const page = await openAegis(browser, {}, false);
-  t.after(() => page.close());
   const clock = page.locator("input[type=range]");
   await page.waitForFunction(
     () => !document.querySelector("input[type=range]").disabled,
@@ -794,10 +746,7 @@ await test("aegis demo keeps working without translations and applies them when 
 });
 
 await test("RTL percent results keep the equation in reading order and restore localized prompts", async (t) => {
-  const browser = await chromium.launch({
-    executablePath: process.env.REA_BROWSER_EXECUTABLE,
-  });
-  t.after(() => browser.close());
+  closePagesAfter(t, browser);
   for (const route of ["/ar/", "/fa/"]) {
     await t.test(route, async (t) => {
       const page = await openShowcase(browser, route);
@@ -854,10 +803,7 @@ await test("RTL percent results keep the equation in reading order and restore l
 });
 
 await test("canceled percentage controls leave the pending calculation intact", async (t) => {
-  const browser = await chromium.launch({
-    executablePath: process.env.REA_BROWSER_EXECUTABLE,
-  });
-  t.after(() => browser.close());
+  closePagesAfter(t, browser);
   const page = await openShowcase(browser);
   const demo = page.locator("[data-percent-demo]");
   const equals = demo.locator('[data-percent-key="equals"]');
@@ -881,10 +827,7 @@ await test("canceled percentage controls leave the pending calculation intact", 
 });
 
 await test("finishing a keyboard calculation moves focus from disabled equals to reset", async (t) => {
-  const browser = await chromium.launch({
-    executablePath: process.env.REA_BROWSER_EXECUTABLE,
-  });
-  t.after(() => browser.close());
+  closePagesAfter(t, browser);
   const page = await openShowcase(browser);
   const key = (name) => page.locator(`[data-percent-key="${name}"]`);
   await key("percent").press("Enter");
@@ -919,10 +862,7 @@ await test("finishing a keyboard calculation moves focus from disabled equals to
 });
 
 await test("a queued showcase rotation cannot override the user's selected tab", async (t) => {
-  const browser = await chromium.launch({
-    executablePath: process.env.REA_BROWSER_EXECUTABLE,
-  });
-  t.after(() => browser.close());
+  closePagesAfter(t, browser);
   const page = await openShowcase(browser);
   await page.locator(".showcase-progress").scrollIntoViewIfNeeded();
   await setMotion(page, "no-preference");
@@ -940,10 +880,7 @@ await test("a queued showcase rotation cannot override the user's selected tab",
 });
 
 await test("home controls work with legacy media query listeners", async (t) => {
-  const browser = await chromium.launch({
-    executablePath: process.env.REA_BROWSER_EXECUTABLE,
-  });
-  t.after(() => browser.close());
+  closePagesAfter(t, browser);
   const page = await openShowcase(browser);
   await page.addInitScript(() => {
     const match = window.matchMedia.bind(window);
@@ -977,10 +914,7 @@ await test("home controls work with legacy media query listeners", async (t) => 
 });
 
 await test("showcase tabs stay manual without the Web Animations API", async (t) => {
-  const browser = await chromium.launch({
-    executablePath: process.env.REA_BROWSER_EXECUTABLE,
-  });
-  t.after(() => browser.close());
+  closePagesAfter(t, browser);
   const page = await openShowcase(browser);
   await page.addInitScript(() => {
     delete Element.prototype.animate;
@@ -997,10 +931,7 @@ await test("showcase tabs stay manual without the Web Animations API", async (t)
 });
 
 await test("Aegis reference checks keep keyboard focus and ignore repeated activation", async (t) => {
-  const browser = await chromium.launch({
-    executablePath: process.env.REA_BROWSER_EXECUTABLE,
-  });
-  t.after(() => browser.close());
+  closePagesAfter(t, browser);
   const page = await openAegis(browser);
   const check = page.locator("[data-aegis-check]");
   const result = page.locator("[data-aegis-check-result]");
@@ -1032,10 +963,7 @@ await test("Aegis reference checks keep keyboard focus and ignore repeated activ
 });
 
 await test("Aegis recalculates a restored clock on history navigation", async (t) => {
-  const browser = await chromium.launch({
-    executablePath: process.env.REA_BROWSER_EXECUTABLE,
-  });
-  t.after(() => browser.close());
+  closePagesAfter(t, browser);
   const page = await openAegis(browser);
   await page.route(origin + "/other", (route) =>
     route.fulfill({ contentType: "text/html", body: "<p>Other page</p>" }),
@@ -1057,10 +985,7 @@ await test("Aegis recalculates a restored clock on history navigation", async (t
 });
 
 await test("Aegis reconciles restoration before the first calculation finishes", async (t) => {
-  const browser = await chromium.launch({
-    executablePath: process.env.REA_BROWSER_EXECUTABLE,
-  });
-  t.after(() => browser.close());
+  closePagesAfter(t, browser);
   const page = await openAegis(
     browser,
     {},
@@ -1104,10 +1029,7 @@ await test("Aegis reconciles restoration before the first calculation finishes",
 });
 
 await test("direct links reveal showcase panels and stop rotation", async (t) => {
-  const browser = await chromium.launch({
-    executablePath: process.env.REA_BROWSER_EXECUTABLE,
-  });
-  t.after(() => browser.close());
+  closePagesAfter(t, browser);
   const page = await openShowcase(browser);
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.goto(origin + "/?direct#showcase-panel-dino");
@@ -1123,10 +1045,7 @@ await test("direct links reveal showcase panels and stop rotation", async (t) =>
 });
 
 await test("arrow navigation starts at the linked showcase tab", async (t) => {
-  const browser = await chromium.launch({
-    executablePath: process.env.REA_BROWSER_EXECUTABLE,
-  });
-  t.after(() => browser.close());
+  closePagesAfter(t, browser);
   const page = await openShowcase(browser);
   await page.goto(origin + "/?direct#showcase-tab-aegis");
   const tab = page.locator("#showcase-tab-aegis");
@@ -1137,10 +1056,7 @@ await test("arrow navigation starts at the linked showcase tab", async (t) => {
 });
 
 await test("a restored Aegis clock supersedes a pending slider update even when the displayed time matches", async (t) => {
-  const browser = await chromium.launch({
-    executablePath: process.env.REA_BROWSER_EXECUTABLE,
-  });
-  t.after(() => browser.close());
+  closePagesAfter(t, browser);
   const page = await openAegis(
     browser,
     {},
@@ -1176,10 +1092,7 @@ await test("a restored Aegis clock supersedes a pending slider update even when 
 });
 
 await test("a failed Aegis recalculation restores the slider and its spoken time", async (t) => {
-  const browser = await chromium.launch({
-    executablePath: process.env.REA_BROWSER_EXECUTABLE,
-  });
-  t.after(() => browser.close());
+  closePagesAfter(t, browser);
   const page = await openAegis(
     browser,
     {},
@@ -1207,10 +1120,7 @@ await test("a failed Aegis recalculation restores the slider and its spoken time
 });
 
 await test("canceled Aegis controls keep the clock and reference result unchanged", async (t) => {
-  const browser = await chromium.launch({
-    executablePath: process.env.REA_BROWSER_EXECUTABLE,
-  });
-  t.after(() => browser.close());
+  closePagesAfter(t, browser);
   const page = await openAegis(browser);
   const preset = page.locator('[data-aegis-time="60"]');
   const clock = page.getByRole("slider");
@@ -1253,3 +1163,5 @@ await test("canceled Aegis controls keep the clock and reference result unchange
   await seconds.filter({ hasText: "60" }).waitFor({ timeout: 3000 });
   assert.equal(await clock.inputValue(), "60");
 });
+
+await browser.close();

@@ -59,7 +59,12 @@ element is absent or holds other text. Missing fields are `null`. In
 the `.nuspec` and OPC relationships, XML end-of-line handling maps CRLF and
 lone CR to LF. When no `.nuspec` can be selected, `identity` is `null`.
 
-A missing package ID can occur after successful manifest selection.
+When REA reads the metadata, one limitation lists any [required fields](https://learn.microsoft.com/en-us/nuget/reference/nuspec#required-metadata-elements)
+with no readable value. These are `id`, `version`, `authors` and `description`.
+NuGet allows a symbol package to omit `authors`. When the manifest declares
+`<packageType name="SymbolsPackage" />` under `packageTypes` with the default
+type version (`0.0`), missing authors remain `null` without a warning.
+ZIP inventory coverage can still be complete even when the package ID is missing.
 For example, inspect a package whose only member is `Demo.nuspec`
 with `rea inspect-nuget-nupkg mixed.nupkg --detail complete --json`.
 
@@ -83,6 +88,18 @@ back to a package ID inferred from a filename.
 types. `value` is the element text. `repository` reports `type`, `url`, `commit`,
 and `branch` attributes when a repository element is present. Absent elements
 stay `null`.
+
+For a file license, REA compares `license.value` from the package root with
+the ZIP file inventory. It treats both slash styles alike, removes leading
+`./`, and accepts a leading slash on the declaration. NuGet's ZIP names may
+contain percent escapes, so REA decodes the inventoried path once for
+comparison. The report preserves the declared and inventoried paths.
+
+REA reports an empty declaration, no matching inventoried path, multiple
+matches, or a match that differs only in ASCII case. If it finds no match and
+a ZIP path cannot be decoded, it reports that uncertainty. The check only
+reads the inventory.
+
 Transport URL userinfo is excluded, with `url_credentials_redacted` marking
 that exclusion; a URL whose credential span cannot be located is `null` with
 that flag set. Other URL spelling and query values are preserved. OPC
@@ -126,7 +143,9 @@ in `limitations`. The prefix itself can stay the same.
 (backslashes as `/`, leading `./` removed), uncompressed and compressed sizes,
 an `encrypted` flag, and a `path`-derived `role` (`lib`, `ref`, `runtimes`,
 `native`, `analyzers`, `build`, `buildTransitive`, `buildMultiTargeting`,
-`content`, `contentFiles`, `tools`, `nuspec`, `opc`, or `unknown`). `opc` marks
+`buildCrossTargeting`, `content`, `contentFiles`, `tools`, `nuspec`, `opc`, or
+`unknown`). `buildCrossTargeting` is the deprecated folder name that NuGet still
+imports as multi-targeting build files, like `buildMultiTargeting`. `opc` marks
 OPC packaging parts: `[Content_Types].xml`, `.rels` relationship parts, and
 members under `_rels/` or `package/`, where `nuget pack` writes the core
 properties `.psmdcp`. The `nuspec` role marks a `.nuspec` at the package
@@ -168,6 +187,9 @@ and `content/Other.nuspec` with IDs `Root` and `Demo.Package`, respectively.
 - Change the second target to `/Root.nuspec` and the relationships select
   two different members. Both `nuspec` and `identity` become `null` even
   though only one manifest is at the root.
+- A lone target `/content/Other.nuspec/` names a directory. It cannot select
+  the file `content/Other.nuspec`, so REA reports the missing target and
+  uses `Root.nuspec`.
 
 ## Limits and failures
 

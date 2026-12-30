@@ -2,6 +2,7 @@ import type { ServerContext } from "@modelcontextprotocol/server";
 import type { z } from "zod";
 
 import type {
+  AvailabilityPolicy,
   CapabilityAvailabilityProbes,
   ProcessPrerequisites,
 } from "../application/CapabilityAvailability.js";
@@ -31,7 +32,6 @@ import type {
 import { ownedJsonObjectSchema, type JsonValue } from "../domain/jsonValue.js";
 import { createServerIdentity } from "../process/ServerIdentity.js";
 import { mcpClientMetadata } from "./mcpClientMetadata.js";
-import type { AvailabilityPolicy } from "../application/CapabilityInventory.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { CURRENT_ENTRYPOINT_PATH } from "../process/CurrentEntrypointPath.js";
 

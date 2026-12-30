@@ -871,229 +871,153 @@ it.each([
   },
 );
 
-it("reports exact offsets and extents for truncated Bun sections and trailers", async () => {
+const truncatedBun = () => {
   const payload = bunModuleGraphPayload({ modules: [{ name: "main.js" }] });
-
-  const shortSection = Buffer.from([1, 2]);
-  const shortMacho = machoBunSection(shortSection);
-  expect(await locate(shortMacho)).toMatchObject({
-    status: "present",
-    failure: {
-      reason: "truncated",
-      parseFailure: {
-        kind: "truncated",
-        format: "bun-standalone",
-        offset: shortMacho.length - shortSection.length,
-        field: "length-prefix",
-        extent: { availableBytes: 2, requiredBytes: 8 },
-      },
-    },
-  });
-
-  const oversizedLength = bunPrefixedPayload(payload);
-  oversizedLength.writeBigUInt64LE(BigInt(payload.length + 1));
-  const oversizedMacho = machoBunSection(oversizedLength);
-  expect(await locate(oversizedMacho)).toMatchObject({
-    status: "present",
-    failure: {
-      reason: "truncated",
-      parseFailure: {
-        kind: "truncated",
-        format: "bun-standalone",
-        offset: oversizedMacho.length - oversizedLength.length,
-        field: "mach-o-section",
-        extent: {
-          availableBytes: payload.length + 8,
-          requiredBytes: payload.length + 9,
-        },
-      },
-    },
-  });
-
-  const shortShortLength = Buffer.alloc(16);
-  shortShortLength.writeBigUInt64LE(12n);
-  const shortShortMacho = machoBunSection(shortShortLength);
-  expect(await locate(shortShortMacho)).toMatchObject({
-    status: "present",
-    failure: {
-      reason: "truncated",
-      parseFailure: {
-        kind: "truncated",
-        format: "bun-standalone",
-        offset: shortShortMacho.length - shortShortLength.length,
-        field: "mach-o-section",
-        extent: { availableBytes: 16, requiredBytes: 20 },
-      },
-    },
-  });
-
-  const unsafeLength = bunPrefixedPayload(payload);
-  unsafeLength.writeBigUInt64LE(BigInt(Number.MAX_SAFE_INTEGER) + 100n);
-  const unsafeMacho = machoBunSection(unsafeLength);
-  const unsafeResult = await locate(unsafeMacho);
-  expect(unsafeResult).toMatchObject({
-    status: "present",
-    failure: {
-      reason: "truncated",
-      parseFailure: {
-        kind: "truncated",
-        format: "bun-standalone",
-        offset: unsafeMacho.length - unsafeLength.length,
-        field: "mach-o-section",
-      },
-    },
-  });
-  if (unsafeResult.status === "present" && unsafeResult.failure) {
-    expect(unsafeResult.failure.parseFailure).not.toHaveProperty("extent");
-  }
-
-  const undersizedLength = bunPrefixedPayload(payload);
-  undersizedLength.writeBigUInt64LE(12n);
-  const undersizedMacho = machoBunSection(undersizedLength);
-  expect(await locate(undersizedMacho)).toMatchObject({
-    status: "present",
-    failure: {
-      reason: "truncated",
-      parseFailure: {
-        kind: "truncated",
-        format: "bun-standalone",
-        offset: undersizedMacho.length - undersizedLength.length + 8,
-        field: "trailer",
-        extent: {
-          availableBytes: 12,
-          requiredBytes: BUN_FIXTURE_GRAPH_SUFFIX_BYTES,
-        },
-      },
-    },
-  });
-
-  const elfSection = elfBunSection(bunPrefixedPayload(payload));
-  const elfBunOffset = 64 + "\0.shstrtab\0.bun\0".length;
-  const elfDeclared = elfSection.length - elfBunOffset + 1;
-  elfSection.writeBigUInt64LE(BigInt(elfDeclared), elfSection.length - 64 + 32);
-  expect(await locate(elfSection)).toMatchObject({
-    status: "present",
-    failure: {
-      reason: "truncated",
-      parseFailure: {
-        kind: "truncated",
-        format: "bun-standalone",
-        offset: elfBunOffset,
-        field: "elf-section",
-        extent: {
-          availableBytes: elfDeclared - 1,
-          requiredBytes: elfDeclared,
-        },
-      },
-    },
-  });
-
-  const elfPastEof = elfBunSection(bunPrefixedPayload(payload));
-  elfPastEof.writeBigUInt64LE(
-    BigInt(elfPastEof.length + 16),
-    elfPastEof.length - 64 + 24,
-  );
-  expect(await locate(elfPastEof)).toMatchObject({
-    status: "present",
-    failure: {
-      reason: "truncated",
-      parseFailure: {
-        kind: "truncated",
-        format: "bun-standalone",
-        offset: elfPastEof.length + 16,
-        field: "elf-section",
-        extent: {
-          availableBytes: 0,
-          requiredBytes: payload.length + 8,
-        },
-      },
-    },
-  });
-
-  const peInner = bunPrefixedPayload(payload);
-  const peSection = peBunSection(peInner);
-  expect(
-    await locate(peSection.subarray(0, peSection.length - 4)),
-  ).toMatchObject({
-    status: "present",
-    failure: {
-      reason: "truncated",
-      parseFailure: {
-        kind: "truncated",
-        format: "bun-standalone",
-        offset: peSection.length - 512,
-        field: "pe-section",
-        extent: {
-          availableBytes: 508,
-          requiredBytes: 512,
-        },
-      },
-    },
-  });
-
-  const shortWithTrailer = Buffer.concat([
+  const withLength = (
+    declared: bigint,
+    section = bunPrefixedPayload(payload),
+  ) => {
+    section.writeBigUInt64LE(declared);
+    return section;
+  };
+  const inMacho = (section: Buffer) => {
+    const bytes = machoBunSection(section);
+    return { bytes, start: bytes.length - section.length };
+  };
+  const elfWithField = (field: number, value: number) => {
+    const bytes = elfBunSection(bunPrefixedPayload(payload));
+    bytes.writeBigUInt64LE(BigInt(value), bytes.length - 64 + field);
+    return bytes;
+  };
+  const elfLength = elfBunSection(bunPrefixedPayload(payload)).length;
+  const elfStart = 64 + "\0.shstrtab\0.bun\0".length;
+  const elfDeclared = elfLength - elfStart + 1;
+  const pe = peBunSection(bunPrefixedPayload(payload));
+  const shortTrailer = Buffer.concat([
     Buffer.alloc(4, 0x61),
     BUN_FIXTURE_TRAILER,
   ]);
-  expect(await locate(shortWithTrailer)).toMatchObject({
-    status: "present",
-    failure: {
-      reason: "truncated",
-      parseFailure: {
-        kind: "truncated",
-        format: "bun-standalone",
-        offset: 0,
-        field: "trailer",
-        extent: {
-          availableBytes: shortWithTrailer.length,
-          requiredBytes: BUN_FIXTURE_GRAPH_SUFFIX_BYTES,
-        },
-      },
-    },
-  });
-
-  const cutTrailer = Buffer.concat([
-    Buffer.alloc(32, 0x61),
-    BUN_FIXTURE_TRAILER.subarray(0, 10),
-  ]);
-  expect(await locate(cutTrailer)).toMatchObject({
-    status: "present",
-    failure: {
-      reason: "truncated",
-      parseFailure: {
-        kind: "truncated",
-        format: "bun-standalone",
-        offset: 32,
-        field: "trailer",
-        extent: {
-          availableBytes: 10,
-          requiredBytes: BUN_FIXTURE_TRAILER.length,
-        },
-      },
-    },
-  });
-
   const appended = elfAppendedBunPayload(payload);
-  const offset = appended.length - BUN_FIXTURE_GRAPH_SUFFIX_BYTES;
-  const overstatedByteCount = BigInt(appended.length + 12);
+  const overstated = appended.length + 12;
   appended.writeBigUInt64LE(
-    overstatedByteCount - BigInt(BUN_FIXTURE_GRAPH_SUFFIX_BYTES),
-    offset,
+    BigInt(overstated - BUN_FIXTURE_GRAPH_SUFFIX_BYTES),
+    appended.length - BUN_FIXTURE_GRAPH_SUFFIX_BYTES,
   );
-  expect(await locate(appended)).toMatchObject({
-    status: "present",
-    failure: {
-      reason: "truncated",
-      parseFailure: {
-        kind: "truncated",
-        format: "bun-standalone",
-        offset: 0,
-        field: "trailer",
-        extent: {
-          availableBytes: appended.length,
-          requiredBytes: Number(overstatedByteCount),
+
+  const lengthPrefix = inMacho(Buffer.from([1, 2]));
+  const oversized = inMacho(withLength(BigInt(payload.length + 1)));
+  const shortSection = inMacho(withLength(12n, Buffer.alloc(16)));
+  const undersized = inMacho(withLength(12n));
+  return [
+    {
+      name: "a section shorter than its length prefix",
+      bytes: lengthPrefix.bytes,
+      field: "length-prefix",
+      offset: lengthPrefix.start,
+      extent: [2, 8],
+    },
+    {
+      name: "a length one byte past the Mach-O section",
+      bytes: oversized.bytes,
+      field: "mach-o-section",
+      offset: oversized.start,
+      extent: [payload.length + 8, payload.length + 9],
+    },
+    {
+      name: "a Mach-O section shorter than a small declared length",
+      bytes: shortSection.bytes,
+      field: "mach-o-section",
+      offset: shortSection.start,
+      extent: [16, 20],
+    },
+    {
+      name: "a length too small to hold the trailer",
+      bytes: undersized.bytes,
+      field: "trailer",
+      offset: undersized.start + 8,
+      extent: [12, BUN_FIXTURE_GRAPH_SUFFIX_BYTES],
+    },
+    {
+      name: "an ELF section one byte past the file",
+      bytes: elfWithField(32, elfDeclared),
+      field: "elf-section",
+      offset: elfStart,
+      extent: [elfDeclared - 1, elfDeclared],
+    },
+    {
+      name: "an ELF section that starts past the file",
+      bytes: elfWithField(24, elfLength + 16),
+      field: "elf-section",
+      offset: elfLength + 16,
+      extent: [0, payload.length + 8],
+    },
+    {
+      name: "a PE section cut by the end of the file",
+      bytes: pe.subarray(0, -4),
+      field: "pe-section",
+      offset: pe.length - 512,
+      extent: [508, 512],
+    },
+    {
+      name: "a trailer without room for the graph suffix",
+      bytes: shortTrailer,
+      field: "trailer",
+      offset: 0,
+      extent: [shortTrailer.length, BUN_FIXTURE_GRAPH_SUFFIX_BYTES],
+    },
+    {
+      name: "a trailer cut by the end of the file",
+      bytes: Buffer.concat([
+        Buffer.alloc(32, 0x61),
+        BUN_FIXTURE_TRAILER.subarray(0, 10),
+      ]),
+      field: "trailer",
+      offset: 32,
+      extent: [10, BUN_FIXTURE_TRAILER.length],
+    },
+    {
+      name: "a trailer that claims more bytes than the file",
+      bytes: appended,
+      field: "trailer",
+      offset: 0,
+      extent: [appended.length, overstated],
+    },
+  ] as const;
+};
+
+it.each(truncatedBun())(
+  "reports the offset and extent of $name",
+  async ({ bytes, field, offset, extent }) => {
+    const [availableBytes, requiredBytes] = extent;
+    expect(await locate(bytes)).toMatchObject({
+      status: "present",
+      failure: {
+        reason: "truncated",
+        parseFailure: {
+          kind: "truncated",
+          format: "bun-standalone",
+          field,
+          offset,
+          extent: { availableBytes, requiredBytes },
         },
       },
-    },
+    });
+  },
+);
+
+it("omits the extent of a Bun length that is not a safe integer", async () => {
+  const section = bunPrefixedPayload(
+    bunModuleGraphPayload({ modules: [{ name: "main.js" }] }),
+  );
+  section.writeBigUInt64LE(BigInt(Number.MAX_SAFE_INTEGER) + 100n);
+  const bytes = machoBunSection(section);
+  const result = await locate(bytes);
+  if (result.status !== "present" || result.failure === undefined)
+    throw new Error("Expected a truncated Bun section");
+  expect(result.failure.parseFailure).toMatchObject({
+    kind: "truncated",
+    field: "mach-o-section",
+    offset: bytes.length - section.length,
   });
+  expect(result.failure.parseFailure).not.toHaveProperty("extent");
 });

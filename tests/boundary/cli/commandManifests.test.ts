@@ -97,7 +97,7 @@ it("advertises the defaulted timings global as omittable", () => {
     source: { kind: "host" },
   };
   const advertised = [
-    commandSchemaDocument(command, CLI_CUSTOM_GLOBAL_OPTIONS).globals,
+    commandSchemaDocument(command, CLI_CUSTOM_GLOBAL_OPTIONS, "json").globals,
     llmsManifest([command], CLI_CUSTOM_GLOBAL_OPTIONS, false).globals,
     llmsManifest([command], CLI_CUSTOM_GLOBAL_OPTIONS, true).globals,
   ];

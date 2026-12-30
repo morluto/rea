@@ -1,6 +1,7 @@
 import type { Stats } from "node:fs";
 import { lstat, mkdir, realpath } from "node:fs/promises";
 import { dirname } from "node:path";
+import { permitsCacheDirectory } from "../filesystem/cacheWriteScope.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { execFileOutput } from "./ExecFileOutput.js";
 
@@ -79,6 +80,7 @@ export const trustedCacheDirectory = async (
   directory: string,
   uid: number,
 ): Promise<string | undefined> => {
+  if (!(await permitsCacheDirectory(directory))) return undefined;
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const named = await lstat(directory);
   if (!named.isDirectory() || !privatelyOwned(named, uid)) return undefined;

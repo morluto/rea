@@ -8,13 +8,17 @@ import {
 } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
-import { inspectLinuxApplication } from "./LinuxApplicationInventory.js";
+import {
+  inspectLinuxApplication,
+  type LinuxInventoryHost,
+} from "./LinuxApplicationInventory.js";
 import { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
 import { ArtifactFileCleanupFailure } from "../resources/ArtifactFileOperation.js";
 import { desktopOperationFailure } from "../application/desktop/DesktopCaptureRefusals.js";
+import { interceptFileCloses } from "../../tests/support/interceptFileCloses.js";
 
 const notesDesktopEntryPath = (dataDirectory: string): string =>
   join(dataDirectory, "applications/org.example.notes.desktop");
@@ -278,6 +282,23 @@ describe.skipIf(process.platform === "win32")(
       });
     });
 
+    it("refuses an invalid Hidden value during application ID lookup", async () => {
+      const { inspect, file } = await userOverride(
+        "[Desktop Entry]\nType=Application\nName=User notes\nExec=notes-app\nHidden=yes\n",
+      );
+      expect(await inspect()).toMatchObject({
+        ok: false,
+        error: {
+          reason: "desktop_entry_invalid",
+          detail: expect.stringContaining("line 5"),
+        },
+      });
+      expect(await inspect(file)).toMatchObject({
+        ok: true,
+        value: { inventory: { desktop_entry: { name: "User notes" } } },
+      });
+    });
+
     it.each([
       { before: "", extra: "this is not a key\n", invalidLine: 3 },
       { before: "[Other]\nName=Other\n", extra: "", invalidLine: 1 },
@@ -285,6 +306,7 @@ describe.skipIf(process.platform === "win32")(
       { header: "[Desktop Entry]\u00a0", invalidLine: 1 },
       { before: "", extra: "\u00a0Name=Injected\n", invalidLine: 3 },
       { before: "", extra: "\u00a0\n", invalidLine: 3 },
+      { trailing: "Terminal=yes\n", invalidLine: 6 },
       {
         before: "",
         extra: "",
@@ -458,7 +480,7 @@ describe.skipIf(process.platform === "win32")("inspectLinuxApplication", () => {
         "[Desktop Entry]",
         "Type=Application",
         "Name=Notes",
-        "Exec=flatpak run --branch=stable --command=notes org.example.Notes @@u %U @@",
+        "Exec=flatpak run --command=notes app/org.example.Notes/x86_64/stable @@u %U @@",
       ].join("\n"),
     );
 
@@ -853,6 +875,15 @@ describe.skipIf(process.platform === "win32")(
   },
 );
 
+const withoutPackageTools = (home: string): LinuxInventoryHost => ({
+  runQuery: async () => "missing",
+  apt: {
+    trusted: join(home, "trusted"),
+    trustedParts: join(home, "trusted.d"),
+    lists: join(home, "lists"),
+  },
+});
+
 const inventoryOf = async (
   desktopEntry: string,
   {
@@ -863,14 +894,18 @@ const inventoryOf = async (
     environment: Readonly<Record<string, string | undefined>>;
   },
 ) => {
-  const inspected = await inspectLinuxApplication({
-    desktopEntry,
-    executable: undefined,
-    arguments: [],
-    environment,
-    home,
-    callerDirectory: home,
-  });
+  const inspected = await inspectLinuxApplication(
+    {
+      desktopEntry,
+      executable: undefined,
+      arguments: [],
+      environment,
+      home,
+      callerDirectory: home,
+    },
+    undefined,
+    withoutPackageTools(home),
+  );
   if (!inspected.ok) throw new Error(inspected.error.reason);
   return inspected.value.inventory;
 };
@@ -1305,21 +1340,17 @@ it.skipIf(process.platform === "win32").each([
     const controller = new AbortController();
     const reason = new Error("cancelled during close");
     const denied = new Error("descriptor close denied");
-    const originalClose = OwnedFileHandle.prototype.close;
     let closes = 0;
     let retained: OwnedFileHandle | undefined;
-    const close = vi
-      .spyOn(OwnedFileHandle.prototype, "close")
-      .mockImplementation(function (this: OwnedFileHandle) {
-        closes += 1;
-        if (closes === closeAt || this === retained) {
-          // oxlint-disable-next-line typescript/no-this-alias -- Retain the exact failed descriptor owner for retry.
-          retained = this;
-          if (cancel) controller.abort(reason);
-          return Promise.reject(denied);
-        }
-        return originalClose.call(this);
-      });
+    const close = interceptFileCloses(({ owner, close }) => {
+      closes += 1;
+      if (closes === closeAt || owner === retained) {
+        retained = owner;
+        if (cancel) controller.abort(reason);
+        return Promise.reject(denied);
+      }
+      return close();
+    });
     try {
       const failure = await inspectLinuxApplication(
         {
@@ -1331,14 +1362,7 @@ it.skipIf(process.platform === "win32").each([
           callerDirectory: home,
         },
         controller.signal,
-        {
-          runQuery: async () => "missing",
-          apt: {
-            trusted: join(home, "trusted"),
-            trustedParts: join(home, "trusted.d"),
-            lists: join(home, "lists"),
-          },
-        },
+        withoutPackageTools(home),
       ).catch((cause: unknown) => cause);
       expect(retained).toBeDefined();
       if (!(failure instanceof ArtifactFileCleanupFailure))

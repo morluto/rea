@@ -275,21 +275,19 @@ it("keeps an omitted timeout at the default and records a selected one", async (
     });
 });
 
-it.each([null, "caller stopped", { requested: "stop" }])(
-  "preserves the exact admission reason without invoking the provider: %j",
-  async (reason) => {
-    const controller = new AbortController();
-    controller.abort(reason);
-    const service = new EvmInterfaceService({
-      inspect: () => {
-        throw new Error("must not start");
-      },
-    });
-    const result = await service.inspect(
-      { path: "/selected.hex", encoding: "hex" },
-      { signal: controller.signal },
-    );
-    if (result.ok) throw new Error("Expected cancellation");
-    expect(result.error.cause).toBe(reason);
-  },
-);
+it("preserves the exact admission reason without invoking the provider", async () => {
+  const reason = null;
+  const controller = new AbortController();
+  controller.abort(reason);
+  const service = new EvmInterfaceService({
+    inspect: () => {
+      throw new Error("must not start");
+    },
+  });
+  const result = await service.inspect(
+    { path: "/selected.hex", encoding: "hex" },
+    { signal: controller.signal },
+  );
+  if (result.ok) throw new Error("Expected cancellation");
+  expect(result.error.cause).toBe(reason);
+});

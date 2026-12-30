@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { availableParallelism } from "node:os";
-import { dirname, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 export const selectTypeScriptCompiler = (
@@ -54,10 +54,28 @@ const main = async () => {
     throw new Error(
       "Compiler identity is missing or stale. Run Turbo through scripts/run-turbo.mjs.",
     );
-  if (process.argv[2] === "--application-typecheck") {
+  const application = process.argv[2] === "--application-typecheck";
+  if (application || process.argv[2] === "--scripts-typecheck") {
     process.argv.splice(2, 1);
-    const limit = process.env.REA_WINDOWS_APPLICATION_TYPECHECK_GOMAXPROCS;
-    if (process.platform === "win32" && limit) process.env.GOMAXPROCS = limit;
+    if (process.platform === "win32") {
+      const limit = process.env.REA_WINDOWS_APPLICATION_TYPECHECK_GOMAXPROCS;
+      if (application && limit) process.env.GOMAXPROCS = limit;
+    }
+    const cache =
+      compiler.name === "tsrs"
+        ? process.env.REA_TSRS_TYPECHECK_CACHE
+        : process.platform === "win32"
+          ? process.env.REA_WINDOWS_TYPECHECK_CACHE
+          : undefined;
+    if (cache)
+      process.argv.push(
+        "--incremental",
+        "--tsBuildInfoFile",
+        join(
+          cache,
+          application ? "application.tsbuildinfo" : "scripts.tsbuildinfo",
+        ),
+      );
   }
   const args = process.argv.slice(2);
   const buildMode = /^(?:--build|-b)$/iu.test(args[0] ?? "");

@@ -52,6 +52,7 @@ export interface OciImageLayoutFixtureConfig {
   readonly history?: readonly {
     readonly created?: string;
     readonly created_by?: string;
+    readonly author?: string;
     readonly empty_layer?: boolean;
     readonly comment?: string;
   }[];

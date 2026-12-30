@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { CdpBrowserProvider } from "../../../src/browser/CdpBrowserProvider.js";
+import { browserObservationReadyPhase } from "../../../src/browser/CdpCaptureValues.js";
 import {
   inspectWebPageInputSchema,
   listBrowserTargetsInputSchema,
@@ -14,7 +15,7 @@ import {
   startFakeCdpBrowser,
   type FakeCdpBrowser,
 } from "../../fixtures/fakeCdpBrowser.js";
-import { createDeferred } from "../../fixtures/binarySession.js";
+import { createDeferred } from "../../fixtures/deferred.js";
 import { awaitAcknowledgement } from "../../fixtures/lifecycleAcknowledgement.js";
 import { trackBrowser, waitFor } from "./cdpBrowserProvider.support.js";
 
@@ -406,8 +407,8 @@ describe("CdpBrowserProvider: protocol failures and cancellation cleanup", () =>
       {
         signal: controller.signal,
         progress: {
-          report: async ({ phase, completed }) => {
-            if (phase === "browser_observation" && completed === 2)
+          report: async ({ phase }) => {
+            if (phase === browserObservationReadyPhase)
               setImmediate(started.resolve);
           },
         },

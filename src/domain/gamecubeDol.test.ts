@@ -37,21 +37,13 @@ const dol = (spec: DolSpec, fileLength: number): Uint8Array => {
   return bytes;
 };
 
-const dolWithBss = (bss: NonNullable<DolSpec["bss"]>): Uint8Array =>
-  dol(
-    {
-      text: [{ offset: 0x100, address: 0x8000_3100, size: 0x40 }],
-      bss,
-      entry: 0x8000_3100,
-    },
-    0x140,
-  );
+const text = { offset: 0x100, address: 0x8000_3100, size: 0x40 };
+const data = { offset: 0x140, address: 0x8000_4000, size: 0x40 };
 
-const refusal = (bytes: Uint8Array): string => {
-  const result = parseDolHeader(bytes);
-  if (result.ok) throw new Error("expected DOL refusal");
-  return result.error;
-};
+const parse = (spec: Partial<DolSpec>, fileLength = 0x200) =>
+  parseDolHeader(
+    dol({ text: [text], entry: text.address, ...spec }, fileLength),
+  );
 
 describe("DOL header parsing", () => {
   it("keeps slot identity while deriving gaps in address order", () => {
@@ -85,35 +77,6 @@ describe("DOL header parsing", () => {
       { address: 0x8000_4028, size: 8 },
     ]);
   });
-  it("accepts a minimal header with one text section", () => {
-    const bytes = dol(
-      {
-        text: [{ offset: 0x100, address: 0x8000_3100, size: 0x40 }],
-        entry: 0x8000_3100,
-        bss: { address: 0x8000_4000, size: 0 },
-      },
-      0x140,
-    );
-    expect(parseDolHeader(bytes)).toEqual({
-      ok: true,
-      value: {
-        sections: [
-          {
-            kind: "text",
-            index: 0,
-            fileOffset: 0x100,
-            address: 0x8000_3100,
-            size: 0x40,
-          },
-        ],
-        bss: { address: 0x8000_4000, size: 0 },
-        bssGaps: [],
-        bssOverlaps: [],
-        entryPoint: 0x8000_3100,
-      },
-    });
-  });
-
   it("returns a realistic layout with BSS overlapping a data section", () => {
     const bytes = dol(
       {
@@ -197,288 +160,169 @@ describe("DOL header parsing", () => {
   });
 });
 
-describe("DOL section bounds and alignment (rules 1 to 4)", () => {
-  it("refuses a file shorter than the 256-byte header (rule 1)", () => {
-    expect(refusal(new Uint8Array(0xff))).toBe(
-      "DOL header is truncated: needs 256 bytes; the file has 255",
-    );
-  });
-
-  it("refuses a section whose file data starts inside the header (rule 3)", () => {
-    const bytes = dol(
-      {
-        text: [{ offset: 0xe0, address: 0x8000_3100, size: 0x40 }],
-        entry: 0x8000_3100,
-      },
+describe("DOL header admission", () => {
+  it.each<[string, Partial<DolSpec>, number, string]>([
+    [
+      "file data inside the header",
+      { text: [{ ...text, offset: 0xe0 }] },
       0x200,
-    );
-    expect(refusal(bytes)).toBe(
       "text 0: file offset 0xe0 overlaps the 256-byte DOL header",
-    );
-  });
-
-  it("refuses a section whose file range passes the end of the file (rule 3)", () => {
-    const bytes = dol(
-      {
-        text: [{ offset: 0x100, address: 0x8000_3100, size: 0x40 }],
-        entry: 0x8000_3100,
-      },
+    ],
+    [
+      "file data past the end of the file",
+      {},
       0x13c,
-    );
-    expect(refusal(bytes)).toBe(
       "text 0: file range 0x100..0x140 exceeds the 316-byte file",
-    );
-  });
-
-  it("refuses a load address below the GameCube memory window (rule 3)", () => {
-    const bytes = dol(
-      {
-        text: [{ offset: 0x100, address: 0x7fff_ff00, size: 0x40 }],
-        entry: 0x7fff_ff00,
-      },
+    ],
+    [
+      "a load address below memory",
+      { text: [{ ...text, address: 0x7fff_ff00 }], entry: 0x7fff_ff00 },
       0x140,
-    );
-    expect(refusal(bytes)).toBe(
       "text 0: load address 0x7fffff00 is below 0x80000000",
-    );
-  });
-
-  it("refuses a load range that passes the exclusive memory end (rule 3)", () => {
-    const bytes = dol(
-      {
-        data: [{ offset: 0x100, address: 0x817f_ffe0, size: 0x40 }],
-        text: [{ offset: 0x140, address: 0x8000_3100, size: 0x40 }],
-        entry: 0x8000_3100,
-      },
+    ],
+    [
+      "a load range past the exclusive memory end",
+      { data: [{ ...data, address: 0x817f_ffe0 }] },
       0x180,
-    );
-    expect(refusal(bytes)).toBe(
       "data 0: load range 0x817fffe0..0x81800020 exceeds 0x81800000",
-    );
-  });
-
-  it("accepts a load range ending exactly at the exclusive memory end (rule 3)", () => {
-    const bytes = dol(
-      {
-        data: [{ offset: 0x140, address: 0x817f_ffc0, size: 0x40 }],
-        text: [{ offset: 0x100, address: 0x8000_3100, size: 0x40 }],
-        entry: 0x8000_3100,
-      },
-      0x180,
-    );
-    expect(parseDolHeader(bytes).ok).toBe(true);
-  });
-
-  it("refuses an unaligned text file offset (rule 4)", () => {
-    const bytes = dol(
-      {
-        text: [{ offset: 0x102, address: 0x8000_3100, size: 0x40 }],
-        entry: 0x8000_3100,
-      },
+    ],
+    [
+      "an unaligned text file offset",
+      { text: [{ ...text, offset: 0x102 }] },
       0x142,
-    );
-    expect(refusal(bytes)).toBe(
       "text 0: file offset 0x102 must be 4-byte aligned",
-    );
-  });
-
-  it("refuses an unaligned text load address (rule 4)", () => {
-    const bytes = dol(
-      {
-        text: [{ offset: 0x100, address: 0x8000_3102, size: 0x40 }],
-        entry: 0x8000_3104,
-      },
+    ],
+    [
+      "an unaligned text load address",
+      { text: [{ ...text, address: 0x8000_3102 }], entry: 0x8000_3104 },
       0x140,
-    );
-    expect(refusal(bytes)).toBe(
       "text 0: load address 0x80003102 must be 4-byte aligned",
-    );
-  });
-
-  it("refuses an unaligned text size (rule 4)", () => {
-    const bytes = dol(
-      {
-        text: [{ offset: 0x100, address: 0x8000_3100, size: 0x42 }],
-        entry: 0x8000_3100,
-      },
+    ],
+    [
+      "an unaligned text size",
+      { text: [{ ...text, size: 0x42 }] },
       0x142,
-    );
-    expect(refusal(bytes)).toBe("text 0: size 0x42 must be 4-byte aligned");
-  });
-
-  it("accepts an unaligned data load address (no alignment rule for data)", () => {
-    const bytes = dol(
+      "text 0: size 0x42 must be 4-byte aligned",
+    ],
+    [
+      "no used text section",
+      { text: [], data: [data], entry: data.address },
+      0x180,
+      "DOL has no used text section",
+    ],
+    [
+      "overlapping load addresses",
       {
-        text: [{ offset: 0x100, address: 0x8000_3100, size: 0x40 }],
-        data: [{ offset: 0x140, address: 0x8000_4003, size: 0x21 }],
-        entry: 0x8000_3100,
-      },
-      0x161,
-    );
-    expect(parseDolHeader(bytes).ok).toBe(true);
-  });
-});
-
-describe("DOL text presence and overlap (rules 5 and 6)", () => {
-  it("refuses a DOL with no used text section (rule 5)", () => {
-    const bytes = dol(
-      {
-        data: [{ offset: 0x100, address: 0x8000_4000, size: 0x40 }],
-        entry: 0x8000_4000,
-      },
-      0x140,
-    );
-    expect(refusal(bytes)).toBe("DOL has no used text section");
-  });
-
-  it("refuses two sections whose load addresses overlap (rule 6)", () => {
-    const bytes = dol(
-      {
-        text: [{ offset: 0x100, address: 0x8000_3100, size: 0x100 }],
+        text: [{ ...text, size: 0x100 }],
         data: [{ offset: 0x400, address: 0x8000_3180, size: 0x40 }],
-        entry: 0x8000_3100,
       },
       0x440,
-    );
-    expect(refusal(bytes)).toBe(
       "text 0 and data 0 overlap in load address range",
-    );
-  });
-
-  it("refuses two sections whose file ranges overlap (rule 6)", () => {
-    const bytes = dol(
+    ],
+    [
+      "overlapping file ranges",
       {
         text: [
-          { offset: 0x100, address: 0x8000_3100, size: 0x100 },
+          { ...text, size: 0x100 },
           { offset: 0x180, address: 0x8000_4000, size: 0x40 },
         ],
-        entry: 0x8000_3100,
       },
       0x200,
-    );
-    expect(refusal(bytes)).toBe("text 0 and text 1 overlap in file range");
-  });
-
-  it("accepts adjacent half-open ranges that only touch (rule 6)", () => {
-    const bytes = dol(
-      {
-        text: [
-          { offset: 0x100, address: 0x8000_3100, size: 0x40 },
-          { offset: 0x140, address: 0x8000_3140, size: 0x40 },
-        ],
-        entry: 0x8000_3100,
-      },
-      0x180,
-    );
-    expect(parseDolHeader(bytes).ok).toBe(true);
-  });
-});
-
-describe("DOL entry point and BSS (rules 7 and 8)", () => {
-  it("refuses an entry point outside every used text section (rule 7)", () => {
-    const bytes = dol(
-      {
-        text: [{ offset: 0x100, address: 0x8000_3100, size: 0x40 }],
-        entry: 0x8000_3140,
-      },
+      "text 0 and text 1 overlap in file range",
+    ],
+    [
+      "an entry point at the end of text",
+      { entry: 0x8000_3140 },
       0x140,
-    );
-    expect(refusal(bytes)).toBe(
       "entry point 0x80003140 is outside every used text section",
-    );
-  });
-
-  it("refuses an unaligned entry point (rule 7)", () => {
-    const bytes = dol(
-      {
-        text: [{ offset: 0x100, address: 0x8000_3100, size: 0x40 }],
-        entry: 0x8000_3102,
-      },
+    ],
+    [
+      "an unaligned entry point",
+      { entry: 0x8000_3102 },
       0x140,
-    );
-    expect(refusal(bytes)).toBe(
       "entry point 0x80003102 must be 4-byte aligned",
-    );
-  });
-
-  it("refuses an entry point inside a data section (rule 7)", () => {
-    const bytes = dol(
-      {
-        text: [{ offset: 0x100, address: 0x8000_3100, size: 0x40 }],
-        data: [{ offset: 0x140, address: 0x8000_4000, size: 0x40 }],
-        entry: 0x8000_4000,
-      },
+    ],
+    [
+      "an entry point inside data",
+      { data: [data], entry: data.address },
       0x180,
-    );
-    expect(refusal(bytes)).toBe(
       "entry point 0x80004000 is outside every used text section",
-    );
-  });
-
-  it("accepts zero-size BSS with an address outside the memory window (rule 8)", () => {
-    const bytes = dolWithBss({ address: 0x1234_5678, size: 0 });
-    const result = parseDolHeader(bytes);
-    if (!result.ok) throw new Error(result.error);
-    expect(result.value.bss.size).toBe(0);
-  });
-
-  it("refuses non-zero BSS below the memory window (rule 8)", () => {
-    const bytes = dolWithBss({ address: 0x7000_0000, size: 0x10 });
-    expect(refusal(bytes)).toBe(
+    ],
+    [
+      "BSS below memory",
+      { bss: { address: 0x7000_0000, size: 0x10 } },
+      0x140,
       "bss: load address 0x70000000 is below 0x80000000",
-    );
-  });
-
-  it("refuses non-zero BSS whose range passes the memory end (rule 8)", () => {
-    const bytes = dolWithBss({ address: 0x817f_fff0, size: 0x20 });
-    expect(refusal(bytes)).toBe(
+    ],
+    [
+      "BSS past the memory end",
+      { bss: { address: 0x817f_fff0, size: 0x20 } },
+      0x140,
       "bss: load range 0x817ffff0..0x81800010 exceeds 0x81800000",
-    );
-  });
-
-  it("refuses BSS whose address + size wraps past 32 bits (rule 8)", () => {
-    const bytes = dolWithBss({ address: 0xffff_fff0, size: 0x100 });
-    expect(refusal(bytes)).toBe(
+    ],
+    [
+      "BSS wrapping past 32 bits",
+      { bss: { address: 0xffff_fff0, size: 0x100 } },
+      0x140,
       "bss: load range 0xfffffff0..0x1000000f0 exceeds 0x81800000",
-    );
+    ],
+    [
+      "BSS overlapping text",
+      { bss: { address: 0x8000_3120, size: 0x10 } },
+      0x140,
+      "bss and text 0 overlap in load address range",
+    ],
+  ])("refuses %s", (_name, spec, fileLength, error) => {
+    expect(parse(spec, fileLength)).toEqual({ ok: false, error });
   });
 
-  it("refuses BSS overlapping a text section (rule 8)", () => {
-    const bytes = dolWithBss({ address: 0x8000_3120, size: 0x10 });
-    expect(refusal(bytes)).toBe("bss and text 0 overlap in load address range");
+  it("refuses a file shorter than the 256-byte header", () => {
+    expect(parseDolHeader(new Uint8Array(0xff))).toEqual({
+      ok: false,
+      error: "DOL header is truncated: needs 256 bytes; the file has 255",
+    });
   });
 
-  it("reports every data section that BSS overlaps, by slot index (rule 8)", () => {
-    const bytes = dol(
-      {
-        text: [{ offset: 0x100, address: 0x8000_3100, size: 0x40 }],
-        data: [
-          { offset: 0x140, address: 0x8000_4000, size: 0x40 },
-          { offset: 0x180, address: 0x8000_5000, size: 0x40 },
-          { offset: 0x1c0, address: 0x8000_6000, size: 0x40 },
-        ],
-        bss: { address: 0x8000_4020, size: 0x1100 },
-        entry: 0x8000_3100,
-      },
-      0x200,
-    );
-    const result = parseDolHeader(bytes);
-    if (!result.ok) throw new Error(result.error);
-    expect(result.value.bssOverlaps).toEqual([0, 1]);
-  });
-
-  it("reports no BSS overlaps when BSS sits in a gap between data sections (rule 8)", () => {
-    const bytes = dol(
-      {
-        text: [{ offset: 0x100, address: 0x8000_3100, size: 0x40 }],
-        data: [{ offset: 0x140, address: 0x8000_4000, size: 0x40 }],
-        bss: { address: 0x8000_4040, size: 0x100 },
-        entry: 0x8000_3100,
-      },
+  it.each<[string, Partial<DolSpec>, number]>([
+    [
+      "a load range ending at the exclusive memory end",
+      { data: [{ ...data, address: 0x817f_ffc0 }] },
       0x180,
-    );
-    const result = parseDolHeader(bytes);
-    if (!result.ok) throw new Error(result.error);
-    expect(result.value.bssOverlaps).toEqual([]);
+    ],
+    [
+      "unaligned data",
+      { data: [{ offset: 0x140, address: 0x8000_4003, size: 0x21 }] },
+      0x161,
+    ],
+    [
+      "sections that only touch",
+      { text: [text, { offset: 0x140, address: 0x8000_3140, size: 0x40 }] },
+      0x180,
+    ],
+  ])("accepts %s", (_name, spec, fileLength) => {
+    expect(parse(spec, fileLength).ok).toBe(true);
+  });
+
+  it.each([
+    [
+      "every data section that BSS overlaps",
+      { address: 0x8000_4020, size: 0x1100 },
+      [0, 1],
+    ],
+    ["no section around a gap", { address: 0x8000_4040, size: 0x100 }, []],
+    ["zero-size BSS outside memory", { address: 0x1234_5678, size: 0 }, []],
+  ])("reports BSS overlaps: %s", (_name, bss, bssOverlaps) => {
+    const spec = {
+      bss,
+      data: [
+        data,
+        { offset: 0x180, address: 0x8000_5000, size: 0x40 },
+        { offset: 0x1c0, address: 0x8000_6000, size: 0x40 },
+      ],
+    };
+    expect(parse(spec)).toMatchObject({
+      ok: true,
+      value: { bss, bssOverlaps },
+    });
   });
 });

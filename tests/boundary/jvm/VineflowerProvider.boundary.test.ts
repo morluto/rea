@@ -23,13 +23,13 @@ import {
   SafeOutputTree,
 } from "../../../src/resources/index.js";
 import * as regularFile from "../../../src/filesystem/RegularFile.js";
-import { OwnedFileHandle } from "../../../src/filesystem/OwnedFileHandle.js";
 import { writeOrderedZip } from "../../fixtures/artifactEntryOrder.js";
 import { waitFor } from "../../support/testWait.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { VineflowerProvider } from "../../../src/jvm/VineflowerProvider.js";
 import { jvmResultSchemas } from "../../../src/domain/jvm/jvmAnalysis.js";
 import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
+import { interceptFileCloses } from "../../support/interceptFileCloses.js";
 
 const require = createRequire(import.meta.url);
 const fixture = async (body = "") => {
@@ -975,14 +975,11 @@ it.each(["rollback", "commit-and-rollback"] as const)(
         if (this.outputRoot === f.output) published = () => this.published;
         return commit.call(this, signal);
       });
-    const close = OwnedFileHandle.prototype.close;
-    const closeSpy = vi
-      .spyOn(OwnedFileHandle.prototype, "close")
-      .mockImplementation(function (this: OwnedFileHandle) {
-        return phase === "commit-and-rollback" && published?.()
-          ? Promise.reject(new Error("published descriptor close failed"))
-          : close.call(this);
-      });
+    const closeSpy = interceptFileCloses(({ close }) => {
+      return phase === "commit-and-rollback" && published?.()
+        ? Promise.reject(new Error("published descriptor close failed"))
+        : close();
+    });
     const session = createTestBinarySession(() => {
       throw new Error("No native target expected");
     });

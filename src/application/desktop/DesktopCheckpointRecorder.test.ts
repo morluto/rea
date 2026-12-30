@@ -1,4 +1,4 @@
-import { chmod, mkdir, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, rename, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { expect, it, vi } from "vitest";
@@ -31,8 +31,27 @@ const applicationRecorder = async (scope: "app" | "document" = "app") => {
     store,
     walkHomeState,
   );
-  return { recorder, directory, file, store };
+  return { recorder, directory, file, store, root };
 };
+
+it("records a replaced state directory once without retaining file bytes", async () => {
+  const { recorder, directory, root } = await applicationRecorder();
+  await recorder.record("baseline", "baseline", 0);
+  await rename(directory, join(root, "previous-app"));
+  await mkdir(directory);
+  const replaced = await recorder.record("replaced", "request", 1);
+  expect(replaced.changes).toMatchObject([
+    {
+      path: directory,
+      kind: "modified",
+      in_state_directory: true,
+      before: { type: "directory", sha256: null },
+      after: { type: "directory", sha256: null },
+    },
+  ]);
+  expect(replaced.retained).toEqual([]);
+  expect((await recorder.record("stable", "request", 2)).changes).toEqual([]);
+});
 
 it.skipIf(process.platform === "win32")(
   "records baseline non-file paths without following symlinks",
@@ -69,7 +88,14 @@ it.skipIf(!unprivileged)(
 
     const [, hidden, visible, edited] = recorder.checkpoints;
     expect(hidden?.unconfirmed_changes).toBe(1);
-    expect(visible?.changes).toEqual([]);
+    expect(visible?.changes).toMatchObject([
+      {
+        path: directory,
+        kind: "modified",
+        before: { type: "directory", mode: 0o000 },
+        after: { type: "directory", mode: 0o755 },
+      },
+    ]);
     expect(edited?.changes).toMatchObject([
       {
         path: file,

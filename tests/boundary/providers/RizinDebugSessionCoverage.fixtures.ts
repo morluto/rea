@@ -212,7 +212,6 @@ export const createRizinCoverageHarness = (
     ) => ReturnType<ProviderProcessSupervisor["stop"]>;
   } = {},
 ) => {
-  let latestDirectory: string | undefined;
   const directories = new Set<string>();
   const managers: RizinDebugSessionManager[] = [];
   const ownedProcesses = new Set<ProviderProcessSupervisor>();
@@ -243,7 +242,6 @@ export const createRizinCoverageHarness = (
   ): Promise<string> => {
     const directory = await mkdtemp(join(tmpdir(), "rea-rizin-coverage-"));
     directories.add(directory);
-    latestDirectory = directory;
     const provider = join(directory, "fake-rizin.mjs");
     await writeFile(provider, `${shebang}\n${body}\n`);
     await chmod(provider, 0o700);
@@ -310,14 +308,10 @@ export const createRizinCoverageHarness = (
       await rm(directory, { recursive: true, force: true });
       directories.delete(directory);
     }
-    latestDirectory = undefined;
   };
-  const missingProviderPath = (): string =>
-    join(latestDirectory!, "does-not-exist");
   return {
     cleanup,
     makeProvider,
-    missingProviderPath,
     start,
     startInjected,
     createManager,

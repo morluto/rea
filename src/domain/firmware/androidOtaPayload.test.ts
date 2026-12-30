@@ -115,6 +115,32 @@ const reconstructPartition = (
     options,
   );
 
+const opened = (bytes: Buffer) => {
+  const result = parse(bytes);
+  if (!result.ok) throw result.error;
+  const parsed = result.value;
+  const blob = bytes.subarray(parsed.header.blobOffset);
+  return {
+    parsed,
+    reconstruct: (options?: { readonly verifyDeclaredHash?: boolean }) =>
+      reconstructPartition(
+        parsed.partitions[0]!,
+        parsed.blockSize,
+        (offset, length) => blob.subarray(offset, offset + length),
+        options,
+      ),
+  };
+};
+
+const overLimit = (maximum: number) => ({
+  ok: false,
+  error: { failure: { kind: "limit", limit: { maximum } } },
+});
+
+const malformedAt = (field: string) => ({
+  failure: { kind: "malformed", field },
+});
+
 it("does not count unchecked gap bytes when the blob is truncated", () => {
   const bytes = buildAndroidOtaPayload({
     blockSize: 4,
@@ -299,15 +325,9 @@ it("reconstructs REPLACE_ZSTD payloads", async () => {
       },
     ],
   });
-  const parsed = parse(bytes);
-  if (!parsed.ok) throw parsed.error;
-  expect(parsed.value.partitions[0]?.extractable).toBe(true);
-  const blob = bytes.subarray(parsed.value.header.blobOffset);
-  const reconstructed = await reconstructPartition(
-    parsed.value.partitions[0]!,
-    parsed.value.blockSize,
-    (offset, length) => blob.subarray(offset, offset + length),
-  );
+  const { parsed, reconstruct } = opened(bytes);
+  expect(parsed.partitions[0]?.extractable).toBe(true);
+  const reconstructed = await reconstruct();
   if (!reconstructed.ok) throw reconstructed.error;
   expect(
     Buffer.from(reconstructed.value.subarray(0, plain.length)).equals(plain),
@@ -329,18 +349,8 @@ it("rejects unread REPLACE_ZSTD bytes and accepts a second frame", async () => {
       },
     ],
   });
-  const trailingParsed = parse(trailing);
-  if (!trailingParsed.ok) throw trailingParsed.error;
-  const trailingBlob = trailing.subarray(
-    trailingParsed.value.header.blobOffset,
-  );
-  expect(
-    await reconstructPartition(
-      trailingParsed.value.partitions[0]!,
-      trailingParsed.value.blockSize,
-      (offset, length) => trailingBlob.subarray(offset, offset + length),
-    ),
-  ).toMatchObject({
+
+  expect(await opened(trailing).reconstruct()).toMatchObject({
     ok: false,
     error: {
       kind: "malformed",
@@ -365,29 +375,14 @@ it("rejects unread REPLACE_ZSTD bytes and accepts a second frame", async () => {
       },
     ],
   });
-  const parsed = parse(concatenated);
-  if (!parsed.ok) throw parsed.error;
-  const blob = concatenated.subarray(parsed.value.header.blobOffset);
-  const read = (offset: number, length: number) =>
-    blob.subarray(offset, offset + length);
-  const reconstructed = await reconstructPartition(
-    parsed.value.partitions[0]!,
-    parsed.value.blockSize,
-    read,
-    { verifyDeclaredHash: false },
-  );
+  const { reconstruct } = opened(concatenated);
+  const reconstructed = await reconstruct({ verifyDeclaredHash: false });
   if (!reconstructed.ok) throw reconstructed.error;
   expect([...reconstructed.value.subarray(0, 2)]).toEqual([0x61, 0x62]);
   expect(
     await runWithAnalysisOperationSnapshot(
       { revision: 1, overrides: { "zstd.max_frames": 1 } },
-      () =>
-        reconstructPartition(
-          parsed.value.partitions[0]!,
-          parsed.value.blockSize,
-          read,
-          { verifyDeclaredHash: false },
-        ),
+      () => reconstruct({ verifyDeclaredHash: false }),
     ),
   ).toMatchObject({
     ok: false,
@@ -419,15 +414,7 @@ it("keeps an invalid REPLACE_ZSTD allowance out of the malformed path", async ()
       },
     ],
   });
-  const parsed = parse(bytes);
-  if (!parsed.ok) throw parsed.error;
-  const blob = bytes.subarray(parsed.value.header.blobOffset);
-  const reconstruct = () =>
-    reconstructPartition(
-      parsed.value.partitions[0]!,
-      parsed.value.blockSize,
-      (offset, length) => blob.subarray(offset, offset + length),
-    );
+  const { reconstruct } = opened(bytes);
   const previous = process.env[ZSTD_MAX_FRAMES_ENVIRONMENT];
   process.env[ZSTD_MAX_FRAMES_ENVIRONMENT] = "0";
   try {
@@ -462,21 +449,8 @@ it("refuses REPLACE_ZSTD output past destination extents as a capacity limit", a
       },
     ],
   });
-  const parsed = parse(bytes);
-  if (!parsed.ok) throw parsed.error;
-  const blob = bytes.subarray(parsed.value.header.blobOffset);
-  expect(
-    await reconstructPartition(
-      parsed.value.partitions[0]!,
-      parsed.value.blockSize,
-      (offset, length) => blob.subarray(offset, offset + length),
-    ),
-  ).toMatchObject({
-    ok: false,
-    error: {
-      failure: { kind: "limit", limit: { maximum: 4096 } },
-    },
-  });
+  const { reconstruct } = opened(bytes);
+  expect(await reconstruct()).toMatchObject(overLimit(4096));
 });
 
 it("refuses a v1 header as an unsupported version", () => {
@@ -494,7 +468,7 @@ it("refuses a v1 header as an unsupported version", () => {
 it("refuses a bad magic, truncated header, and a truncated manifest", () => {
   expect(parse(Buffer.from("XXXX"))).toMatchObject({
     ok: false,
-    error: { kind: "malformed" },
+    error: malformedAt("magic"),
   });
   expect(parse(header({ length: 12 }))).toMatchObject({
     ok: false,
@@ -595,15 +569,7 @@ it("names the extraction ceiling, not unsupported operations, for a large REPLAC
     await reconstructPartition(partition!, blockSize, () => {
       throw new Error("a refused partition reads no operation data");
     }),
-  ).toMatchObject({
-    ok: false,
-    error: {
-      failure: {
-        kind: "limit",
-        limit: { maximum: ANDROID_OTA_MAX_EXTRACT_BYTES },
-      },
-    },
-  });
+  ).toMatchObject(overLimit(ANDROID_OTA_MAX_EXTRACT_BYTES));
 });
 
 it.each([
@@ -664,7 +630,7 @@ it("refuses operation data that overruns the payload blob", () => {
   });
   expect(parse(bytes)).toMatchObject({
     ok: false,
-    error: { kind: "malformed" },
+    error: malformedAt("data_length"),
   });
 });
 
@@ -675,7 +641,7 @@ it("refuses an explicit zero manifest block_size as malformed", () => {
   });
   expect(parse(bytes)).toMatchObject({
     ok: false,
-    error: { kind: "malformed" },
+    error: malformedAt("block_size"),
   });
 });
 
@@ -689,7 +655,18 @@ it("refuses a truncated protobuf field in the manifest", () => {
   ]);
   expect(parse(bytes)).toMatchObject({
     ok: false,
-    error: { kind: "malformed" },
+    error: malformedAt("manifest"),
+  });
+});
+
+it("names the signatures when a signature protobuf is malformed", () => {
+  const bytes = buildAndroidOtaPayload({
+    partitions: [],
+    metadataSignature: Buffer.of(0x0a),
+  });
+  expect(parse(bytes)).toMatchObject({
+    ok: false,
+    error: malformedAt("signatures"),
   });
 });
 
@@ -697,15 +674,9 @@ it("reports a manifest beyond EOF before applying the manifest allowance", () =>
   const manifestSize = ANDROID_OTA_MAX_MANIFEST_BYTES + 1;
   const bytes = header({ manifestSize: BigInt(manifestSize) });
   const end = ANDROID_OTA_HEADER_V2_BYTES + manifestSize;
-  expect(parseAndroidOtaHeader(bytes, end)).toMatchObject({
-    ok: false,
-    error: {
-      failure: {
-        kind: "limit",
-        limit: { maximum: ANDROID_OTA_MAX_MANIFEST_BYTES },
-      },
-    },
-  });
+  expect(parseAndroidOtaHeader(bytes, end)).toMatchObject(
+    overLimit(ANDROID_OTA_MAX_MANIFEST_BYTES),
+  );
   expect(parseAndroidOtaHeader(bytes, end - 1)).toMatchObject({
     ok: false,
     error: { kind: "truncated" },
@@ -730,15 +701,9 @@ it.each(["metadata", "payload"] as const)(
           }
         : { metadataSignature: empty, payloadSignature: signature }),
     });
-    expect(parse(bytes)).toMatchObject({
-      ok: false,
-      error: {
-        failure: {
-          kind: "limit",
-          limit: { maximum: ANDROID_OTA_MAX_SIGNATURE_BYTES },
-        },
-      },
-    });
+    expect(parse(bytes)).toMatchObject(
+      overLimit(ANDROID_OTA_MAX_SIGNATURE_BYTES),
+    );
     expect(parse(bytes.subarray(0, -1))).toMatchObject({
       ok: true,
       value: {
@@ -774,15 +739,7 @@ it("refuses manifest extents past the total extent budget as a capacity limit", 
     header({ manifestSize: BigInt(manifest.length) }),
     Buffer.from(manifest),
   ]);
-  expect(parse(bytes)).toMatchObject({
-    ok: false,
-    error: {
-      failure: {
-        kind: "limit",
-        limit: { maximum: ANDROID_OTA_MAX_EXTENTS_TOTAL },
-      },
-    },
-  });
+  expect(parse(bytes)).toMatchObject(overLimit(ANDROID_OTA_MAX_EXTENTS_TOTAL));
 });
 
 it("refuses group partition names past the manifest-wide budget as a capacity limit", () => {
@@ -809,15 +766,9 @@ it("refuses group partition names past the manifest-wide budget as a capacity li
     header({ manifestSize: BigInt(manifest.length) }),
     Buffer.from(manifest),
   ]);
-  expect(parse(bytes)).toMatchObject({
-    ok: false,
-    error: {
-      failure: {
-        kind: "limit",
-        limit: { maximum: ANDROID_OTA_MAX_GROUP_PARTITION_NAMES },
-      },
-    },
-  });
+  expect(parse(bytes)).toMatchObject(
+    overLimit(ANDROID_OTA_MAX_GROUP_PARTITION_NAMES),
+  );
 });
 
 it("reports a reconstructed hash mismatch without inventing a matching digest", async () => {
@@ -830,16 +781,8 @@ it("reports a reconstructed hash mismatch without inventing a matching digest", 
       },
     ],
   });
-  const parsed = parse(bytes);
-  if (!parsed.ok) throw parsed.error;
-  const blob = bytes.subarray(parsed.value.header.blobOffset);
-  expect(
-    await reconstructPartition(
-      parsed.value.partitions[0]!,
-      parsed.value.blockSize,
-      (offset, length) => blob.subarray(offset, offset + length),
-    ),
-  ).toMatchObject({
+  const { reconstruct } = opened(bytes);
+  expect(await reconstruct()).toMatchObject({
     ok: false,
     error: {
       _tag: "AndroidOtaPayloadIntegrityFailure",
@@ -882,68 +825,69 @@ it("charges repeated operations on one blob against the reconstruction budget", 
         throw new Error("an over-budget partition reads no operation data");
       },
     ),
-  ).toMatchObject({
-    ok: false,
-    error: {
-      failure: {
-        kind: "limit",
-        limit: { maximum: ANDROID_OTA_MAX_EXTRACT_BYTES },
-      },
-    },
-  });
+  ).toMatchObject(overLimit(ANDROID_OTA_MAX_EXTRACT_BYTES));
 });
 
-it("refuses destination extents outside the image and short operation data", async () => {
-  const blockSize = 4096;
-  const reconstruct = (
-    dstExtents: readonly { startBlock: number; numBlocks: number }[],
-    data: Buffer,
-  ) => {
-    const bytes = buildAndroidOtaPayload({
-      blockSize,
+it.each([
+  { start: 1, blocks: 1, bytes: 4096, field: "dst_extents" },
+  { start: 0, blocks: 2, bytes: 8192, field: "dst_extents" },
+  { start: 0, blocks: 1, bytes: 4, field: "data_length" },
+  { start: 0, blocks: 1, bytes: 4097, field: "data_length" },
+  { start: 0, blocks: 1, bytes: 4096, field: null },
+])(
+  "checks $bytes operation bytes against $blocks block(s) at block $start",
+  async ({ start, blocks, bytes, field }) => {
+    const { reconstruct } = opened(
+      buildAndroidOtaPayload({
+        blockSize: 4096,
+        partitions: [
+          {
+            name: "boot",
+            newSize: 4096,
+            operations: [
+              {
+                type: 0,
+                data: Buffer.alloc(bytes, 0x41),
+                dstExtents: [{ startBlock: start, numBlocks: blocks }],
+              },
+            ],
+          },
+        ],
+      }),
+    );
+    expect(await reconstruct({ verifyDeclaredHash: false })).toMatchObject(
+      field === null ? { ok: true } : { ok: false, error: malformedAt(field) },
+    );
+  },
+);
+
+it("writes operation data across its destination extents in order", async () => {
+  const [first, second] = [Buffer.alloc(4096, 0x41), Buffer.alloc(4096, 0x42)];
+  const { reconstruct } = opened(
+    buildAndroidOtaPayload({
+      blockSize: 4096,
       partitions: [
         {
           name: "boot",
-          newSize: blockSize,
-          operations: [{ type: 0, data, dstExtents }],
+          newSize: 8192,
+          omitNewHash: true,
+          operations: [
+            {
+              type: 0,
+              data: Buffer.concat([first, second]),
+              dstExtents: [
+                { startBlock: 1, numBlocks: 1 },
+                { startBlock: 0, numBlocks: 1 },
+              ],
+            },
+          ],
         },
       ],
-    });
-    const parsed = parse(bytes);
-    if (!parsed.ok) throw parsed.error;
-    const blob = bytes.subarray(parsed.value.header.blobOffset);
-    return reconstructPartition(
-      parsed.value.partitions[0]!,
-      blockSize,
-      (offset, length) => blob.subarray(offset, offset + length),
-      { verifyDeclaredHash: false },
-    );
-  };
-  const refused = {
-    ok: false,
-    error: { kind: "malformed" },
-  };
-  expect(
-    await reconstruct(
-      [{ startBlock: 1, numBlocks: 1 }],
-      Buffer.alloc(blockSize, 0x41),
-    ),
-  ).toMatchObject(refused);
-  expect(
-    await reconstruct(
-      [{ startBlock: 0, numBlocks: 2 }],
-      Buffer.alloc(blockSize * 2, 0x41),
-    ),
-  ).toMatchObject(refused);
-  expect(
-    await reconstruct([{ startBlock: 0, numBlocks: 1 }], Buffer.from("BOOT")),
-  ).toMatchObject(refused);
-  expect(
-    await reconstruct(
-      [{ startBlock: 0, numBlocks: 1 }],
-      Buffer.alloc(blockSize, 0x41),
-    ),
-  ).toMatchObject({ ok: true });
+    }),
+  );
+  const image = await reconstruct();
+  if (!image.ok) throw image.error;
+  expect(Buffer.concat([second, first]).equals(image.value)).toBe(true);
 });
 
 it("refuses reconstruction when destination extents leave blocks unwritten", async () => {
@@ -964,19 +908,10 @@ it("refuses reconstruction when destination extents leave blocks unwritten", asy
       },
     ],
   });
-  const parsed = parse(bytes);
-  if (!parsed.ok) throw parsed.error;
-  const blob = bytes.subarray(parsed.value.header.blobOffset);
-  expect(
-    await reconstructPartition(
-      parsed.value.partitions[0]!,
-      blockSize,
-      (offset, length) => blob.subarray(offset, offset + length),
-      { verifyDeclaredHash: false },
-    ),
-  ).toMatchObject({
+  const { reconstruct } = opened(bytes);
+  expect(await reconstruct({ verifyDeclaredHash: false })).toMatchObject({
     ok: false,
-    error: { kind: "malformed" },
+    error: malformedAt("dst_extents"),
   });
 });
 

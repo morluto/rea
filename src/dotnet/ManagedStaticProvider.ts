@@ -15,7 +15,7 @@ import {
 import { managedStaticCapabilities } from "./ManagedStaticProviderMetadata.js";
 import { MANAGED_STATIC_PROVIDER } from "../domain/investigationProviders.js";
 import {
-  MANAGED_TOOL_CONTRACTS,
+  isManagedToolName,
   managedMembersInputSchema,
   managedTargetInputSchema,
   type ManagedToolName,
@@ -83,7 +83,7 @@ class ManagedStaticClient implements AnalysisClient {
   ) {
     if (operation === "health")
       return ok(createAnalysisExecution(null, MANAGED_STATIC_PROVIDER));
-    if (!isManagedOperation(operation))
+    if (!isManagedToolName(operation))
       return err(
         new AnalysisCapabilityUnavailableError(
           MANAGED_STATIC_PROVIDER.id,
@@ -209,11 +209,6 @@ class ManagedStaticClient implements AnalysisClient {
 const isCleanupFailure = (cause: unknown): boolean =>
   cause instanceof RegularFileCleanupFailure ||
   (cause instanceof ArtifactReaderFailure && cause.cleanup !== undefined);
-
-const isManagedOperation = (
-  operation: AnalysisOperation,
-): operation is ManagedToolName =>
-  MANAGED_TOOL_CONTRACTS.some(({ name }) => name === operation);
 
 const inspectManagedOperation = (
   operation: ManagedToolName,

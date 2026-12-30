@@ -156,7 +156,7 @@ export class BinaryResourceFailure extends ParseFailureError<"limit"> {
     message: string,
     allowance: string = boundary,
     readonly unit?: "bytes" | "entries",
-    required?: number | bigint,
+    requirement?: number | bigint | { readonly lowerBound: number },
   ) {
     super({
       kind: "limit",
@@ -165,7 +165,11 @@ export class BinaryResourceFailure extends ParseFailureError<"limit"> {
       limit: {
         name: allowance,
         maximum: maximum_bytes,
-        ...(required === undefined ? {} : { required }),
+        ...(requirement === undefined
+          ? {}
+          : typeof requirement === "object"
+            ? { lowerBound: requirement.lowerBound }
+            : { required: requirement }),
       },
     });
     this.name = "BinaryResourceFailure";

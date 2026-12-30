@@ -1434,6 +1434,10 @@ export class PlaywrightScenarioStorage {
     }
   }
 
+  get loadingStopped(): boolean {
+    return this.#loadingStopped;
+  }
+
   close(stopLoading = false): Promise<PlaywrightScenarioStorageCleanup> {
     if (this.#cleanupCompleted)
       return Promise.resolve({ loadingStopped: this.#loadingStopped });

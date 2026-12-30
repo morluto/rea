@@ -27,6 +27,7 @@ import {
   isAborted,
   OwnerCancellation,
 } from "../domain/analysisErrorCore.js";
+import { QueuedProviderClose } from "../providers/QueuedProviderClose.js";
 import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
@@ -147,9 +148,7 @@ const publishedSymlinks = (result: unknown): boolean => {
 };
 
 export class FirmwareProvider implements FirmwareAnalysisPort {
-  #tail: Promise<void> = Promise.resolve();
-  #closed = false;
-  #closing: Promise<void> | undefined;
+  readonly #closeState = new QueuedProviderClose();
   readonly #files = new FirmwareFileAccess();
   readonly #pendingCleanup = new Map<string, PendingFirmwareCleanup>();
   constructor(
@@ -164,65 +163,46 @@ export class FirmwareProvider implements FirmwareAnalysisPort {
     request: FirmwareRequest,
     options?: ExecutionOptions,
   ): Promise<Outcome> {
-    if (this.#closed)
+    if (this.#closeState.requested)
       return err(cancelledBy(request.operation, OwnerCancellation.ownerClosed));
-    const predecessor = this.#tail;
-    let release = () => {};
-    this.#tail = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const waited = await waitForAbortable(predecessor, options?.signal);
-    if (waited instanceof AbortedWait) {
-      void predecessor.then(release);
-      return err(cancelledBy(request.operation, waited));
-    }
+    const signal = options?.signal;
+    const admission = this.#closeState.run<
+      FirmwareCleanupAttempt | AbortedWait
+    >(
+      async () =>
+        isAborted(signal)
+          ? new AbortedWait(signal.reason)
+          : this.#cleanup("retry"),
+      () => new AbortedWait(OwnerCancellation.ownerClosed),
+    );
+    const { releaseTurn } = this.#closeState.reserveTurn();
     try {
-      if (this.#closed)
+      const cleanup = await waitForAbortable(admission, signal);
+      if (cleanup instanceof AbortedWait)
+        return err(cancelledBy(request.operation, cleanup));
+      if (this.#closeState.requested)
         return err(
           cancelledBy(request.operation, OwnerCancellation.ownerClosed),
         );
-      const cleanup = await this.#retryCleanup();
       if (cleanup.executionBlocked && cleanup.failure !== undefined)
         return err(cleanup.failure);
       return await this.#execute(request, options);
     } finally {
-      release();
+      releaseTurn();
     }
   }
 
   close(): Promise<void> {
-    this.#closed = true;
-    return (this.#closing ??= this.#close().finally(() => {
-      this.#closing = undefined;
-    }));
+    return this.#closeState.close(
+      async () => (await this.#cleanup("close")).failure,
+    );
   }
 
-  async #close(): Promise<void> {
-    await this.#tail;
-    const failures: AnalysisError[] = [];
-    try {
-      await this.#files.close();
-    } catch (cause: unknown) {
-      failures.push(
-        classifyProviderFailure(
-          cause,
-          firmwareFailureDialect({
-            engine: "firmware",
-            operation: "close_firmware",
-          }),
-        ),
-      );
-    }
-    const workspace = await this.#retryWorkspaceCleanup();
-    if (workspace.failure !== undefined) failures.push(workspace.failure);
-    const failure = combineCleanupFailures(failures);
-    if (failure !== undefined) throw failure;
-  }
-
-  async #retryCleanup(): Promise<FirmwareCleanupAttempt> {
+  async #cleanup(mode: "retry" | "close"): Promise<FirmwareCleanupAttempt> {
     let fileFailure: AnalysisError | undefined;
     try {
-      await this.#files.retryCleanup();
+      if (mode === "close") await this.#files.close();
+      else await this.#files.retryCleanup();
     } catch (cause: unknown) {
       fileFailure = classifyProviderFailure(
         cause,

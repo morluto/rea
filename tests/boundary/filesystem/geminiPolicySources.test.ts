@@ -1,6 +1,6 @@
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { expect, it } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 
 import { readConfigurationFile } from "../../../src/application/ClientConfigurationFiles.js";
 import { readClientPolicyBlock } from "../../../src/application/GeminiClientSettings.js";
@@ -247,5 +247,60 @@ it("reads workspace policy only with valid trust rules or folder trust disabled"
   expect(await readClientPolicyBlock(inProject, user.value)).toMatchObject({
     ok: true,
     value: expect.stringContaining("mcp.excluded"),
+  });
+});
+
+it.each([
+  ...["/", "/."].flatMap((suffix) =>
+    [false, true].map((trusted) => ({
+      name: `the final rule for one normalized path (${suffix}, ${trusted})`,
+      trusted,
+      rules: (project: string) => [
+        [`${project}${suffix}`, trusted ? "DO_NOT_TRUST" : "TRUST_FOLDER"],
+        [project, trusted ? "TRUST_FOLDER" : "DO_NOT_TRUST"],
+      ],
+    })),
+  ),
+  ...["__proto__", "ordinary"].map((child) => ({
+    name: `the relative TRUST_PARENT rule ${child}`,
+    trusted: true,
+    rules: () => [[child, "TRUST_PARENT"]],
+  })),
+  {
+    name: "the more specific TRUST_PARENT key",
+    trusted: true,
+    rules: (project: string) => [
+      [project, "DO_NOT_TRUST"],
+      [join(project, "child"), "TRUST_PARENT"],
+    ],
+  },
+])("honors $name", async ({ trusted, rules }) => {
+  const { client, trustedFoldersPath } = await fixture();
+  const project = await createTestTempDirectory("rea-gemini-trust-");
+  const cwd = vi.spyOn(process, "cwd").mockReturnValue(project);
+  onTestFinished(() => cwd.mockRestore());
+  await mkdir(join(project, ".gemini"));
+  await writeFile(
+    join(project, ".gemini", "settings.json"),
+    JSON.stringify({ mcp: { excluded: ["rea"] } }),
+  );
+  await writeFile(
+    trustedFoldersPath,
+    JSON.stringify(Object.fromEntries(rules(project))),
+  );
+  expect(
+    await readClientPolicyBlock(
+      {
+        ...client,
+        geminiSettings: {
+          ...client.geminiSettings!,
+          workspaceDirectory: project,
+        },
+      },
+      undefined,
+    ),
+  ).toEqual({
+    ok: true,
+    value: trusted ? expect.stringContaining("mcp.excluded") : undefined,
   });
 });

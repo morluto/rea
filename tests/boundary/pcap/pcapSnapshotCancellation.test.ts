@@ -1,12 +1,13 @@
 import { createHash } from "node:crypto";
-import { open, stat, writeFile, type FileHandle } from "node:fs/promises";
+import { stat, writeFile, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, onTestFinished, test, vi } from "vitest";
+import { expect, onTestFinished, test } from "vitest";
 
 import { ProviderCleanupError } from "../../../src/domain/providerCleanupError.js";
-import { OwnedFileHandle } from "../../../src/filesystem/OwnedFileHandle.js";
 import { PcapSnapshot } from "../../../src/pcap/PcapSnapshot.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { interceptFileCloses } from "../../support/interceptFileCloses.js";
+import { interceptFileHandles } from "../../support/interceptFileHandles.js";
 
 const opaqueCleanupReason = () =>
   new ProviderCleanupError(
@@ -55,17 +56,15 @@ test("keeps a physical read failure primary when abort arrives with it", async (
   const snapshot = await PcapSnapshot.create();
   onTestFinished(() => snapshot.close());
   const controller = new AbortController();
-  const probe = await open(path, "r");
-  const prototype = Object.getPrototypeOf(probe) as {
-    read: FileHandle["read"];
-  };
-  await probe.close();
   const physicalFailure = new Error("injected source read failure");
-  const read = vi.spyOn(prototype, "read").mockImplementationOnce(async () => {
-    controller.abort("late caller cancellation");
-    throw physicalFailure;
-  });
-  onTestFinished(() => read.mockRestore());
+  interceptFileHandles(
+    "read",
+    async () => {
+      controller.abort("late caller cancellation");
+      throw physicalFailure;
+    },
+    { once: true },
+  );
 
   const error = await snapshot.capture(path, controller.signal).catch((e) => e);
   expect(error).toMatchObject({ _tag: "AnalysisInputError" });
@@ -78,14 +77,10 @@ test("maps cancellation observed after owned handle close exactly once", async (
   onTestFinished(() => snapshot.close());
   const controller = new AbortController();
   const reason = opaqueCleanupReason();
-  const close = OwnedFileHandle.prototype.close;
-  const closeSpy = vi
-    .spyOn(OwnedFileHandle.prototype, "close")
-    .mockImplementation(async function (this: OwnedFileHandle) {
-      await close.call(this);
-      if (!controller.signal.aborted) controller.abort(reason);
-    });
-  onTestFinished(() => closeSpy.mockRestore());
+  interceptFileCloses(async ({ close }) => {
+    await close();
+    if (!controller.signal.aborted) controller.abort(reason);
+  });
 
   const error = await snapshot.capture(path, controller.signal).catch((e) => e);
   expect(error).toMatchObject({ _tag: "AnalysisCancelledError" });
@@ -103,14 +98,10 @@ test("verify maps cancellation after final descriptor close exactly once", async
   await snapshot.capture(path);
   const controller = new AbortController();
   const reason = opaqueCleanupReason();
-  const close = OwnedFileHandle.prototype.close;
-  const closeSpy = vi
-    .spyOn(OwnedFileHandle.prototype, "close")
-    .mockImplementation(async function (this: OwnedFileHandle) {
-      await close.call(this);
-      if (!controller.signal.aborted) controller.abort(reason);
-    });
-  onTestFinished(() => closeSpy.mockRestore());
+  interceptFileCloses(async ({ close }) => {
+    await close();
+    if (!controller.signal.aborted) controller.abort(reason);
+  });
 
   const error = await snapshot
     .verify(identity, path, controller.signal)
@@ -134,14 +125,14 @@ test("close failure during final cancellation retains owner and resolves its mar
   const reason = opaqueCleanupReason();
   const closeFailure = new Error("injected final descriptor close failure");
   let retained: FileHandle | undefined;
-  const closeSpy = vi
-    .spyOn(OwnedFileHandle.prototype, "close")
-    .mockImplementationOnce(async function (this: OwnedFileHandle) {
-      retained = this.handle;
+  const closeSpy = interceptFileCloses(
+    async ({ owner }) => {
+      retained = owner.handle;
       controller.abort(reason);
       throw closeFailure;
-    });
-  onTestFinished(() => closeSpy.mockRestore());
+    },
+    { once: true },
+  );
 
   const error = await snapshot
     .verify(identity, path, controller.signal)
@@ -181,13 +172,13 @@ test("retains an open descriptor after failed close and releases it on retry", a
   await snapshot.capture(path);
   const closeFailure = new Error("injected descriptor close failure");
   let retained: FileHandle | undefined;
-  const closeSpy = vi
-    .spyOn(OwnedFileHandle.prototype, "close")
-    .mockImplementationOnce(async function (this: OwnedFileHandle) {
-      retained = this.handle;
+  const closeSpy = interceptFileCloses(
+    async ({ owner }) => {
+      retained = owner.handle;
       throw closeFailure;
-    });
-  onTestFinished(() => closeSpy.mockRestore());
+    },
+    { once: true },
+  );
 
   const error = await snapshot.verify(identity, path).catch((e) => e);
   expect(error).toBeInstanceOf(ProviderCleanupError);

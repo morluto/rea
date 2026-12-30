@@ -1,7 +1,7 @@
 import { validateJadxConfiguration } from "./JadxConfiguration.js";
 import { DarwinProcessOwnershipInspectionError } from "../process/DarwinProcessRunTokenReader.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
-import { expect, it, vi } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 import { inspectJadxJava, type JadxJavaProbeOptions } from "./JadxJavaProbe.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
 import { ProcessOwnershipInspectionCancelled } from "../process/ProcessInspectionCancellation.js";
@@ -67,21 +67,23 @@ it.each(["probe", "configuration"] as const)(
     const prepare = vi
       .spyOn(systemProcessOwnershipHost, "prepare")
       .mockResolvedValue(undefined);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
     const caller = new AbortController();
     let stopped: ProcessOwnershipInspectionCancelled | undefined;
     const options: JadxJavaProbeOptions = {
       resourceOwner: resources.owner,
       signal: caller.signal,
-      timeoutMs: 20,
       launcher: async (input) => {
         const signal = input.signal;
         if (signal === undefined)
           throw new Error("Expected owned deadline signal");
-        await new Promise<void>((resolve) => {
-          if (signal.aborted) resolve();
-          else
-            signal.addEventListener("abort", () => resolve(), { once: true });
-        });
+        await vi.advanceTimersByTimeAsync(9_999);
+        expect(signal.aborted).toBe(false);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(signal.aborted).toBe(true);
         stopped = new ProcessOwnershipInspectionCancelled(signal.reason);
         throw stopped;
       },
@@ -108,7 +110,7 @@ it.each(["probe", "configuration"] as const)(
           error: {
             code: "version_unresolved",
             kind: "java_probe",
-            diagnostics: { failure: "probe_terminated", deadline_ms: 20 },
+            diagnostics: { failure: "probe_terminated", deadline_ms: 10_000 },
             inspectionFailure: stopped,
           },
         });

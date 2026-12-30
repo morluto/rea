@@ -59,6 +59,7 @@ import {
   exists,
 } from "./desktopCapture.fixture.js";
 import { SQLITE_HEADER } from "../../domain/sqliteFormat.js";
+import { interceptFileCloses } from "../../../tests/support/interceptFileCloses.js";
 
 const freshBundlePath = async () =>
   join(await createTestTempDirectory("desktop-export-"), "bundle");
@@ -190,13 +191,13 @@ it("exports and drafts state from the same capture each cites", async () => {
   const replaceAfterClose = async () => {
     const nextCapture = join(folder, "next-capture.json");
     await writeFile(nextCapture, replacementJson);
-    const close = OwnedFileHandle.prototype.close;
-    return vi
-      .spyOn(OwnedFileHandle.prototype, "close")
-      .mockImplementationOnce(async function (this: OwnedFileHandle) {
-        await close.call(this);
+    return interceptFileCloses(
+      async ({ close }) => {
+        await close();
         await rename(nextCapture, capturePath);
-      });
+      },
+      { once: true },
+    );
   };
   const exportRead = await replaceAfterClose();
   const directory = join(folder, "bundle");
@@ -2663,15 +2664,12 @@ describe("exportDesktopApplication retained input finalization", () => {
           }
         },
       );
-      const close = OwnedFileHandle.prototype.close;
-      const closing = vi
-        .spyOn(OwnedFileHandle.prototype, "close")
-        .mockImplementation(function (this: OwnedFileHandle) {
-          if (reading && blocked.size === 0) blocked.add(this);
-          return blocked.has(this)
-            ? Promise.reject(new Error("retained seed close failed"))
-            : close.call(this);
-        });
+      const closing = interceptFileCloses(({ owner, close }) => {
+        if (reading && blocked.size === 0) blocked.add(owner);
+        return blocked.has(owner)
+          ? Promise.reject(new Error("retained seed close failed"))
+          : close();
+      });
       try {
         const { result, directory } = await exportCapture(capture());
         expect(blocked.size).toBe(1);
@@ -2717,20 +2715,17 @@ describe("exportDesktopApplication published close cancellation", () => {
           return commit.apply(this, args);
         },
       );
-      const close = OwnedFileHandle.prototype.close;
-      const closing = vi
-        .spyOn(OwnedFileHandle.prototype, "close")
-        .mockImplementation(async function (this: OwnedFileHandle) {
-          if (!isPublished()) return close.call(this);
-          publishedCloseAttempts += 1;
-          if (closeFails) {
-            controller.abort(reason);
-            throw closeFailure;
-          }
-          await close.call(this);
-          physicalCloses += 1;
+      const closing = interceptFileCloses(async ({ close }) => {
+        if (!isPublished()) return close();
+        publishedCloseAttempts += 1;
+        if (closeFails) {
           controller.abort(reason);
-        });
+          throw closeFailure;
+        }
+        await close();
+        physicalCloses += 1;
+        controller.abort(reason);
+      });
       try {
         const { result, directory } = await exportCapture(capture(), {
           signal: controller.signal,

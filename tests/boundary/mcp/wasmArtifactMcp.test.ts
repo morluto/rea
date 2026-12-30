@@ -1,4 +1,5 @@
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
+import { INSPECT_WASM_ARTIFACT_CONTRACT } from "../../../src/contracts/wasm/wasmToolContracts.js";
 import { withCanonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import {
   advertisedMcpToolSchemas,
@@ -8,6 +9,7 @@ import { afterAll, expect, it, onTestFinished, vi } from "vitest";
 
 import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { phaseGate } from "../../support/lifecycleHarness.js";
+import * as jsonSizing from "../../../src/domain/jsonStringByteLength.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { readFile, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -28,6 +30,7 @@ import {
 } from "../../fixtures/wasm/artifact.js";
 import { waitFor } from "../../support/testWait.js";
 import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
+import { cancelledViewScan } from "../../support/mcp/cancelledViewScan.js";
 
 const schemaValidation = createMcpSchemaValidation();
 afterAll(() => schemaValidation.clear());
@@ -244,7 +247,7 @@ it("records inline WASM evidence with compact inputs and canonical option checks
   );
   assertRecordedMcpEvidence(
     response,
-    "inspect_wasm_artifact",
+    INSPECT_WASM_ARTIFACT_CONTRACT,
     session,
     value,
     "observed",
@@ -603,6 +606,66 @@ it("reads an oversized completed WASM result through its reported retained refer
   await harness.client.ping();
 });
 
+it("stops sizing a retained WAT page on cancellation and preserves it for retry", async () => {
+  const limit = 240_000;
+  const prefix = "(module)\n;;";
+  const text = prefix + " ".repeat(limit - prefix.length - 1) + "😀\n";
+  const value = {
+    ...wasmArtifactFixture(),
+    wat: {
+      text,
+      sha256: createHash("sha256").update(text, "utf8").digest("hex"),
+      representation: "decoded-wat" as const,
+    },
+  };
+  const inspect = vi.fn(() =>
+    Promise.resolve(ok(wasmArtifactExecution(value))),
+  );
+  const harness = await createApplicationMcpHarness({
+    schemaValidator: schemaValidation,
+    serverOptions: {
+      wasmArtifact: new WasmArtifactService({
+        close: () => Promise.resolve(),
+        inspect,
+      }),
+    },
+  });
+  const { summary, retained } = await assertFirstSummaryDelivery(
+    harness,
+    value,
+    inspect,
+  );
+  const retry = await cancelledViewScan({
+    client: harness.client,
+    session: harness.session,
+    parent: retained,
+    total: limit / 2,
+    view: { kind: "wasm", facet: "wat", offset: 0, limit },
+    watch: (visit) => {
+      const measure = jsonSizing.jsonStringCharacterByteLength;
+      const sizing = vi
+        .spyOn(jsonSizing, "jsonStringCharacterByteLength")
+        .mockImplementation((body, offset) => {
+          if (body === text) visit();
+          return measure(body, offset);
+        });
+      return [() => sizing.mockRestore()];
+    },
+  });
+  expect(retry).toMatchObject({
+    evidence_links: [summary.parent_evidence_id],
+    normalized_result: {
+      item: { text: text.slice(0, limit - 1), unit: "utf16-code-units" },
+      coverage: {
+        total: text.length,
+        next_offset: limit - 1,
+        exhausted: false,
+      },
+    },
+  });
+  expect(inspect).toHaveBeenCalledOnce();
+});
+
 it("rejects inconsistent decoded-WAT digests in portable Evidence without a provider run", async () => {
   const value = wasmArtifactFixture();
   const harness = await createApplicationMcpHarness({
@@ -716,7 +779,7 @@ it("checks WASM semantic identity while preserving rebound display paths", async
   }
   await harness.client.ping();
 });
-it("rejects malformed paths, refuses WASM summary delivery before provider work when retention is unavailable, and keeps fixed-server complete delivery", async () => {
+it("rejects malformed WASM paths and delivers complete results from a server without retention", async () => {
   const value = wasmArtifactFixture();
   const inspect = vi.fn<WasmArtifactService["provider"]["inspect"]>(() =>
     Promise.resolve(ok(wasmArtifactExecution(value))),
@@ -742,21 +805,6 @@ it("rejects malformed paths, refuses WASM summary delivery before provider work 
       version: "1",
     }),
   );
-  const summaryInput = { path: value.artifact.path, detail: "summary" };
-  const summary = await client.callTool({
-    name: "inspect_wasm_artifact",
-    arguments: summaryInput,
-  });
-  expect(parseMcpToolError(summary)).toMatchObject({
-    error: {
-      code: "capability_unavailable",
-      message: expect.stringContaining("does not retain Evidence"),
-    },
-  });
-  expect(parseMcpToolError(summary).error.message).toContain(
-    "Select detail complete",
-  );
-  expect(inspect).not.toHaveBeenCalled();
   const malformed = await client.callTool({
     name: "inspect_wasm_artifact",
     arguments: {

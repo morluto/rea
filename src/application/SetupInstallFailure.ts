@@ -1,3 +1,4 @@
+import { PRODUCT_IDENTITY } from "../identity.js";
 import { HOPPER_PUBLISHER } from "../domain/hopperPublisher.js";
 import {
   describeHopperRequestFailure,
@@ -115,17 +116,28 @@ const packageOutputExcerpt = (
   return `${head} … ${tail}${suffix}`;
 };
 
+const missingProgramRemediation = ({
+  name,
+  installCommand,
+}: NonNullable<LinuxPackageInstallFailure["missingProgram"]>): string =>
+  installCommand === undefined
+    ? `Hopper was not installed because \`${name}\`, which installs system packages, was not found on PATH. Make it available, then run setup again. You can ask your agent to help.`
+    : `Hopper was not installed because \`${name}\`, which asks for your administrator password, is not on this computer. Install it with \`${installCommand}\`, then run setup again. You can ask your agent to help.`;
+
 const packageManagerRemediation = (
   failure: LinuxPackageInstallFailure | undefined,
+  invocation: string,
 ): string => {
   if (failure === undefined)
-    return "Allow the system package-manager operation or install the planned Hopper package and Linux runtime dependencies, then rerun rea setup.";
+    return `Allow the system package-manager operation or install the planned Hopper package and Linux runtime dependencies, then rerun ${invocation} setup.`;
+  if (failure.missingProgram !== undefined)
+    return missingProgramRemediation(failure.missingProgram);
   const status =
     failure.exitCode === null ? "no exit status" : `exit ${failure.exitCode}`;
   const excerpt = packageOutputExcerpt(failure);
   const observed =
     excerpt === "" ? "no output was captured." : `its output: ${excerpt}`;
-  return `The system package-manager command failed (${failure.command}; ${status}); ${observed} Resolve the reported problem, grant the authorization the command needs, or install the planned Hopper package and Linux runtime dependencies manually, then rerun rea setup.`;
+  return `The system package-manager command failed (${failure.command}; ${status}); ${observed} Resolve the reported problem, grant the authorization the command needs, or install the planned Hopper package and Linux runtime dependencies manually, then rerun ${invocation} setup.`;
 };
 
 export const setupInstallFailure = (
@@ -135,6 +147,7 @@ export const setupInstallFailure = (
     readonly platform?: NodeJS.Platform;
     readonly download?: HopperRequestFailure | undefined;
     readonly distribution?: LinuxDistribution | undefined;
+    readonly invocation?: string | undefined;
   } = {},
 ): SetupHopperInstallFailure => {
   const {
@@ -142,6 +155,7 @@ export const setupInstallFailure = (
     platform = "darwin",
     download,
     distribution,
+    invocation = PRODUCT_IDENTITY.cliBinary,
   } = context;
   const failed = (
     code: SetupFailureCode,
@@ -162,12 +176,12 @@ export const setupInstallFailure = (
         "unsupported_host",
         platform === "linux"
           ? unsupportedLinuxHopperSetupRemediation(distribution)
-          : "Use a supported host, then rerun rea setup.",
+          : `Use a supported host, then rerun ${invocation} setup.`,
       );
     case "incompatible_host_version":
       return failed(
         "incompatible_host_version",
-        "The current Hopper release requires a newer macOS version than this Mac runs, so REA did not install it. Update macOS to at least the version the installer detail names, or install a Hopper release that supports this macOS version yourself and set HOPPER_LAUNCHER_PATH to its launcher, then rerun rea setup.",
+        `The current Hopper release requires a newer macOS version than this Mac runs, so REA did not install it. Update macOS to at least the version the installer detail names, or install a Hopper release that supports this macOS version yourself and set HOPPER_LAUNCHER_PATH to its launcher, then rerun ${invocation} setup.`,
       );
     case "integrity":
       return failed(
@@ -182,27 +196,27 @@ export const setupInstallFailure = (
     case "authorization_or_package_manager":
       return failed(
         "authorization_or_package_manager_failed",
-        packageManagerRemediation(packageFailure),
+        packageManagerRemediation(packageFailure, invocation),
       );
     case "launcher_missing":
       return failed(
         "launcher_missing",
-        "The package operation completed but Hopper is not runnable. Run rea doctor and repair the reported launcher issue.",
+        `The package operation completed but Hopper is not runnable. Run ${invocation} doctor and repair the reported launcher issue.`,
       );
     case "runtime_dependencies":
       return failed(
         "runtime_dependency_unavailable",
-        "Hopper's required runtime could not be verified. Inspect rea doctor --provider hopper; on a supported system use rea setup --install-hopper to repair its dependencies.",
+        `Hopper's required runtime could not be verified. Inspect ${invocation} doctor --provider hopper; on a supported system use ${invocation} setup --install-hopper to repair its dependencies.`,
       );
     case "unsupported_hopper_build":
       return failed(
         "unsupported_hopper_build",
-        "The installed Hopper launcher does not match the authenticated vendor package. Check HOPPER_LAUNCHER_PATH and reinstall the official Hopper demo through rea setup.",
+        `The installed Hopper launcher does not match the authenticated vendor package. Check HOPPER_LAUNCHER_PATH and reinstall the official Hopper demo through ${invocation} setup.`,
       );
     case "cancelled":
       return failed(
         "setup_cancelled",
-        "Setup was cancelled. Run rea doctor to inspect the current state before retrying.",
+        `Setup was cancelled. Run ${invocation} doctor to inspect the current state before retrying.`,
       );
     case "destination_inspection":
       return failed(
@@ -222,12 +236,12 @@ export const setupInstallFailure = (
     case "destination_exists":
       return failed(
         "destination_exists",
-        "The Hopper installation destination already exists and was not replaced. Reuse the existing installation or move it aside, then rerun rea setup.",
+        `The Hopper installation destination already exists and was not replaced. Reuse the existing installation or move it aside, then rerun ${invocation} setup.`,
       );
     case "mount":
       return failed(
         "mount_failed",
-        "The verified Hopper disk image could not be mounted. Eject any stale Hopper image, check local disk access, then rerun rea setup.",
+        `The verified Hopper disk image could not be mounted. Eject any stale Hopper image, check local disk access, then rerun ${invocation} setup.`,
       );
     case "bundle":
       return failed(
@@ -239,7 +253,7 @@ export const setupInstallFailure = (
         "publisher_verification_failed",
         platform === "linux"
           ? `The Hopper package signature did not verify under the pinned primary PGP fingerprint ${HOPPER_LINUX_PRIMARY_FINGERPRINT}; the package manager was not run. Download the official package and retry setup.`
-          : `The mounted Hopper application is not signed by the publisher REA pins (${HOPPER_PUBLISHER.bundleIdentifier}, Apple team ${HOPPER_PUBLISHER.teamIdentifier}); nothing was copied or launched. Install Hopper yourself and set HOPPER_LAUNCHER_PATH to its launcher, then rerun rea setup.`,
+          : `The mounted Hopper application is not signed by the publisher REA pins (${HOPPER_PUBLISHER.bundleIdentifier}, Apple team ${HOPPER_PUBLISHER.teamIdentifier}); nothing was copied or launched. Install Hopper yourself and set HOPPER_LAUNCHER_PATH to its launcher, then rerun ${invocation} setup.`,
       );
     case "verification_unavailable":
       return failed(
@@ -254,7 +268,7 @@ export const setupInstallFailure = (
     case "copy":
       return failed(
         "copy_failed",
-        "The verified Hopper application could not be copied to the installation destination. Check destination permissions and free space, then rerun rea setup.",
+        `The verified Hopper application could not be copied to the installation destination. Check destination permissions and free space, then rerun ${invocation} setup.`,
       );
     default:
       return failed(

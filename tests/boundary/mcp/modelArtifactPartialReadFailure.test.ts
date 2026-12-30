@@ -1,6 +1,6 @@
-import { open, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, vi } from "vitest";
+import { expect } from "vitest";
 import { parseEvidence, type Evidence } from "../../../src/domain/evidence.js";
 import { ModelArtifactService } from "../../../src/application/model/ModelArtifactService.js";
 import { ModelArtifactProvider } from "../../../src/model/ModelArtifactProvider.js";
@@ -14,6 +14,7 @@ import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { ggufFixture, safetensorsFixture } from "../../fixtures/model/model.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { mcpTest } from "../../support/mcp/mcpFixture.js";
+import { interceptFileHandles } from "../../support/interceptFileHandles.js";
 
 const registerModelArtifact = (
   server: EvidenceMcpServer,
@@ -83,42 +84,20 @@ mcpTest.for([
         4 +
         4 +
         8;
-    const sample = await open(path, "r");
-    const prototype = Object.getPrototypeOf(sample) as {
-      read: (
-        buffer: Buffer,
-        offset: number,
-        length: number,
-        position: number,
-      ) => Promise<{ bytesRead: number }>;
-    };
-    await sample.close();
-    const originalRead = prototype.read;
     const denied = Object.assign(new Error("controlled MCP read failure"), {
       code: "EACCES",
     });
     let observedArrayChunk = false;
-    const readSpy = vi
-      .spyOn(prototype, "read")
-      .mockImplementation(async function (
-        this: unknown,
-        buffer: Buffer,
-        offset: number,
-        length: number,
-        position: number,
-      ) {
-        if (observedArrayChunk && position > arrayStart) throw denied;
-        const result = await originalRead.call(
-          this,
-          buffer,
-          offset,
-          length,
-          position,
-        );
+    const readSpy = interceptFileHandles(
+      "read",
+      async ({ args: [buffer, offset, length, position], run }) => {
+        if (observedArrayChunk && Number(position) > arrayStart) throw denied;
+        const result = await run(buffer, offset, length, position);
         if (position === arrayStart && result.bytesRead > 0)
           observedArrayChunk = true;
         return result;
-      });
+      },
+    );
     const provider = new ModelArtifactProvider();
     const server = new EvidenceMcpServer(
       { name: "model-partial-test", version: "1" },

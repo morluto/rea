@@ -65,43 +65,42 @@ it("coalesces pending label routing for an explicitly associated PR revision", a
   const workflowRun = (run: ReturnType<typeof trigger>) =>
     key("workflow_run", { workflow_run: run });
 
-  expect(workflowRun(trigger(101))).toBe(
-    `triage-labels-workflow_run-pr-7-${revision}`,
+  const associated = workflowRun(trigger(101));
+  expect(workflowRun(trigger(102))).toBe(associated);
+  expect(workflowRun({ ...trigger(106), conclusion: "failure" })).toBe(
+    associated,
   );
-  expect(workflowRun(trigger(101))).toBe(workflowRun(trigger(102)));
-  expect(workflowRun(trigger(101))).not.toBe(
+
+  const independentGroups = [
+    associated,
     workflowRun(trigger(103, [pull(8)])),
-  );
-  expect(
     workflowRun({
       ...trigger(104, [pull(7, otherRevision)]),
       head_sha: otherRevision,
     }),
-  ).toBe(`triage-labels-workflow_run-pr-7-${otherRevision}`);
-  expect(workflowRun({ ...trigger(105), conclusion: "cancelled" })).toBe(
-    "triage-labels-workflow_run-105",
-  );
-  expect(workflowRun({ ...trigger(106), conclusion: "failure" })).toBe(
-    workflowRun(trigger(101)),
-  );
+    workflowRun(trigger(107, [])),
+    key("schedule", {}),
+  ];
+  for (const number of [7, 8]) {
+    independentGroups.push(
+      key("issues", { issue: { number } }),
+      key("pull_request", { pull_request: { number } }),
+    );
+  }
+
   for (const run of [
-    trigger(107, []),
+    { ...trigger(105), conclusion: "cancelled" },
     trigger(108, [pull(7), pull(8)]),
     trigger(109, [pull(7, otherRevision)]),
     trigger(110, [pull(7, revision, 12)]),
     { ...trigger(111), event: "push" },
     { ...trigger(112), head_branch: "fix/other" },
     { ...trigger(113), head_repository: { id: 23 } },
+    { ...trigger(114, [pull(7, "")]), head_sha: "" },
   ]) {
-    expect(workflowRun(run)).toBe(
-      `triage-labels-workflow_run-${String(run.id)}`,
-    );
+    const group = workflowRun(run);
+    expect(group, `run ${run.id}`).toBe(workflowRun(trigger(run.id, [])));
+    independentGroups.push(group);
   }
-  expect(key("issues", { issue: { number: 12 } })).toBe(
-    "triage-labels-issues-12",
-  );
-  expect(key("pull_request", { pull_request: { number: 17 } })).toBe(
-    "triage-labels-pull_request-17",
-  );
-  expect(key("schedule", {})).toBe("triage-labels-schedule-");
+  expect(independentGroups).toEqual([...new Set(independentGroups)]);
 });

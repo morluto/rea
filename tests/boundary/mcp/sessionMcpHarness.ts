@@ -67,6 +67,7 @@ const apktoolAnalysis: RequestAnalysisPort<ApktoolRequest> = {
 
 export interface SessionMcpHarness {
   readonly mcp: Client;
+  readonly session: ReturnType<typeof createTestBinarySession>;
   readonly first: string;
   readonly second: string;
   readonly closed: string[];
@@ -128,6 +129,7 @@ export const createSessionMcpHarness = async (
   await mcp.connect(clientTransport);
   return {
     mcp,
+    session,
     first,
     second,
     closed,
