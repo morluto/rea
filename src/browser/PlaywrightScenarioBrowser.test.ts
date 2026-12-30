@@ -6,7 +6,7 @@ import { AnalysisCancelledError } from "../domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { afterEach, expect, it, vi } from "vitest";
 import { mkdir, writeFile, rm, access, symlink } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import {
   observeOutcome,
@@ -248,6 +248,11 @@ it("places Android profiles and Playwright artifacts under caller TMPDIR or Term
       PREFIX: prefixRoot,
     },
   });
+  expect(
+    basename(nonAndroid.profile).startsWith(
+      `rea-browser-scenario-${process.pid}-`,
+    ),
+  ).toBe(true);
   expect(nonAndroid.profile.startsWith(explicitTmp)).toBe(false);
   expect(nonAndroid.profile.startsWith(prefixTmp)).toBe(false);
   expect(nonAndroid.options?.artifactsDir).toBe(

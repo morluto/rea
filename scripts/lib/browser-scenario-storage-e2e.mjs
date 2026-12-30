@@ -5,7 +5,6 @@ import { setTimeout as delay } from "node:timers/promises";
 import { CdpConnection } from "../../dist/browser/CdpConnection.js";
 import { createBrowserScenarioProvider } from "../../dist/composition/browserScenario.js";
 import { browserScenarioSchema } from "../../dist/domain/browserScenario.js";
-import { scenarioProfiles } from "./browser-scenario-verifier.mjs";
 import { withVerifierCleanup } from "./verifier-cleanup.mjs";
 import { createBrowserFixtureHttpServer } from "./browser-fixture-http.mjs";
 
@@ -493,7 +492,6 @@ const verifyLaunchPopupStorage = async (
     },
     capture: { at_end: ["url"], events: ["console", "popups"] },
   });
-  const profilesBefore = await scenarioProfiles();
   const captured = (await runScenarioCli(written)).normalized_result;
   assert.equal(captured.completeness.status, "complete");
   assert.equal(
@@ -513,11 +511,6 @@ const verifyLaunchPopupStorage = async (
     { local: "local-1", session: "session-1", name: "rea-written-popup" },
   ]);
   assert.equal(captured.browser.cleanup, "terminated-owned-process");
-  assert.ok(
-    [...(await scenarioProfiles())].every((profile) =>
-      profilesBefore.has(profile),
-    ),
-  );
 };
 
 const verifyLaunchStorage = async (executable, origin, runScenarioCli) => {
@@ -525,14 +518,11 @@ const verifyLaunchStorage = async (executable, origin, runScenarioCli) => {
     { mode: "launch", executable_path: executable },
     origin,
   );
-  const profilesBefore = await scenarioProfiles();
   const result = await runScenarioCli(scenario);
   const capture = result.normalized_result;
   assert.ok(capture, "Launch-mode storage scenario returned no result");
   assertLaunchStorageStates(capture);
   assert.equal(capture.browser.cleanup, "terminated-owned-process");
-  const profilesAfter = await scenarioProfiles();
-  assert.ok([...profilesAfter].every((profile) => profilesBefore.has(profile)));
 
   const freshScenario = browserScenarioSchema.parse({
     ...scenario,

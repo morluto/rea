@@ -75,7 +75,7 @@ it("requires actual cancellation and confirmed cleanup before the environment ve
   );
 });
 
-it("keeps storage settings local when verifiers finish out of order", async () => {
+it("isolates inputs and releases temporary directories when storage verifier runs overlap", async () => {
   const root = await createTestTempDirectory("rea-storage-env-");
   const { stdout } = await execute(
     process.execPath,
@@ -84,6 +84,10 @@ it("keeps storage settings local when verifiers finish out of order", async () =
       "-e",
       String.raw`
       import assert from "node:assert/strict";
+      import { access } from "node:fs/promises";
+      const { runScenarioCli } = await import(new URL("./browser-scenario-verifier.mjs", process.argv[1]));
+      const roots = new Set();
+      const closed = new Set();
       const { verifyScenarioStorageFingerprints } = await import(process.argv[1]);
       const first = Promise.withResolvers();
       const second = Promise.withResolvers();
@@ -99,17 +103,37 @@ it("keeps storage settings local when verifiers finish out of order", async () =
               unchanged: process.env[key] === caller,
               supplied: name === key && typeof env?.[name] === "string" && env[name] !== caller,
             });
-            entered.resolve();
-            await resume;
-            throw stopped;
+            let root;
+            const createCommands = () => ({
+              async exec(command, args, { env: child }) {
+                assert.equal(child[name], env[name]);
+                assert.equal(child.TEMP, child.TMPDIR);
+                assert.equal(child.TMP, child.TMPDIR);
+                root = child.TMPDIR;
+                await access(root);
+                roots.add(root);
+                entered.resolve();
+                await resume;
+                throw stopped;
+              },
+              async close() {
+                await access(root);
+                closed.add(root);
+              },
+            });
+            return runScenarioCli(scenario, createCommands, env);
           }),
           (cause) => cause === stopped,
         );
       };
       const a = run(first, second.promise);
-      await first.promise;
+      await Promise.race([first.promise, a]);
       const b = run(second, a);
       await Promise.all([a, b]);
+      assert.equal(roots.size, 2);
+      assert.deepEqual(closed, roots);
+      assert.ok(!roots.has(process.env.TMPDIR));
+      for (const root of roots) await assert.rejects(access(root), { code: "ENOENT" });
       console.log(JSON.stringify({ observed, unchanged: process.env[key] === caller }));
     `,
       new URL(
@@ -134,4 +158,32 @@ it("keeps storage settings local when verifiers finish out of order", async () =
     ],
     unchanged: true,
   });
+});
+
+it("counts only direct scenario profiles created by the verifier process", async () => {
+  const root = await createTestTempDirectory("rea-profile-owner-");
+  const { stdout } = await execute(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      String.raw`
+      import { mkdtemp } from "node:fs/promises";
+      import { tmpdir } from "node:os";
+      import { basename, join } from "node:path";
+      const { localScenarioProfiles } = await import(process.argv[1]);
+      const prefix = join(tmpdir(), "rea-browser-scenario-" + process.pid);
+      const own = await mkdtemp(prefix + "-");
+      await mkdtemp(prefix + "0-");
+      const profiles = await localScenarioProfiles();
+      console.log(JSON.stringify({ count: profiles.size, found: profiles.has(basename(own)) }));
+    `,
+      new URL(
+        "../../../scripts/lib/browser-scenario-verifier.mjs",
+        import.meta.url,
+      ).href,
+    ],
+    { env: { ...process.env, TMPDIR: root, TEMP: root, TMP: root } },
+  );
+  expect(JSON.parse(stdout)).toEqual({ count: 1, found: true });
 });
