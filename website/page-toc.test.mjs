@@ -441,4 +441,32 @@ await test("contents track sections displaced by a disclosure without scrolling"
   await expectCurrent("second");
 });
 
+await test("contents and copied links encode percent signs in section IDs", async (t) => {
+  closePagesAfter(t, browser);
+  const page = await browser.newPage();
+  const sections = ["first", "second", "third"]
+    .map(
+      (id) =>
+        `<section class="article-section" id="${id}"><h2>${id}</h2></section>`,
+    )
+    .concat(
+      '<section class="article-section" id="literal%20id"><h2>Percent</h2></section>',
+    )
+    .join("");
+  await openPage(page, articlePage(sections));
+  await page.locator(".toc a").first().waitFor();
+  const link = page.locator(".toc a").last();
+  assert.equal(await link.getAttribute("href"), "#literal%2520id");
+  await link.click();
+  assert.equal(
+    await page.locator("section:target").getAttribute("id", { timeout: 2000 }),
+    "literal%20id",
+  );
+  await page.locator("#literal\\%20id .anchor-btn").click();
+  assert.equal(
+    await page.evaluate(() => new URL(window.location.href).hash),
+    "#literal%2520id",
+  );
+});
+
 await browser.close();

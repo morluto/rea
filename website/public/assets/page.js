@@ -240,7 +240,7 @@ function copySectionLink(url) {
 }
 
 function sectionFragment({ id }) {
-  return "#" + (id.includes(":~:") ? encodeURIComponent(id) : id);
+  return "#" + encodeURIComponent(id);
 }
 
 function initializePageEnhancements() {
