@@ -1926,83 +1926,71 @@ it("forwards cancellation during coordinated startup despite a stopped abort eve
   await expect(access(profile!)).rejects.toMatchObject({ code: "ENOENT" });
 });
 
-it("uses coordinated Chromium launch only when non-cookie storage seeds exist", async () => {
-  const createCoordinatedStub = (
-    failConnect = false,
-    failNewContext = false,
-  ) => {
-    const contextClose = vi.fn(async () => undefined);
-    const browserClose = vi.fn(async () => undefined);
-    const proxyClose = vi.fn(async () => undefined);
-    const processClose = vi.fn(async () => undefined);
-    const coordinator = {
-      enable: vi.fn(),
-      releaseTarget: vi.fn(),
-      releaseAll: vi.fn(),
-    };
-    const page = {} as Page;
-    const context = {
-      pages: () => [page],
-      newPage: async () => page,
-      close: contextClose,
-    } as unknown as BrowserContext;
-    const newContext = vi.fn(async () => {
-      if (failNewContext) throw new Error("newContext rejected");
-      return context;
-    });
-    const browser = {
-      contexts: () => [context],
-      newContext,
-      isConnected: () => true,
-      close: browserClose,
-      version: () => "158.0.0.0",
-    } as unknown as Browser;
-    const connectOverCDP = vi.fn(async () => {
-      if (failConnect) throw new Error("connectOverCDP rejected");
-      return browser;
-    });
-    const launchCoordinatedBrowser = vi.fn(
-      async (_input: { readonly profilePath: string }) => ({
-        chromeWsEndpoint: "ws://127.0.0.1:42424/devtools/browser/abc-123",
-        proxy: {
-          endpoint: "ws://127.0.0.1:51515/devtools/browser/proxy-1",
-          coordinator,
-          close: proxyClose,
-        },
-        closeProcess: processClose,
-        close: async () => {
-          await proxyClose();
-          await processClose();
-        },
-      }),
-    );
-    const launchPersistentContext = vi.fn(async () => {
-      throw new Error("Unexpected launchPersistentContext");
-    });
-    return {
-      contextClose,
-      browserClose,
-      proxyClose,
-      processClose,
-      coordinator,
-      newContext,
-      connectOverCDP,
-      launchCoordinatedBrowser,
-      launchPersistentContext,
-    };
+const coordinatedBrowserFixture = () => {
+  const contextClose = vi.fn(async () => undefined);
+  const browserClose = vi.fn(async () => undefined);
+  const proxyClose = vi.fn(async () => undefined);
+  const processClose = vi.fn(async () => undefined);
+  const coordinator = {
+    enable: vi.fn(),
+    releaseTarget: vi.fn(),
+    releaseAll: vi.fn(),
   };
+  const page = {} as Page;
+  const context = {
+    pages: () => [page],
+    newPage: async () => page,
+    close: contextClose,
+  } as unknown as BrowserContext;
+  const newContext = vi.fn(async () => context);
+  const browser = {
+    contexts: () => [context],
+    newContext,
+    isConnected: () => true,
+    close: browserClose,
+    version: () => "158.0.0.0",
+  };
+  const connectOverCDP = vi.fn(async () => browser);
+  const launchCoordinatedBrowser = vi.fn(
+    async (_input: { readonly profilePath: string }) => ({
+      chromeWsEndpoint: "ws://127.0.0.1:42424/devtools/browser/abc-123",
+      proxy: {
+        endpoint: "ws://127.0.0.1:51515/devtools/browser/proxy-1",
+        coordinator,
+        close: proxyClose,
+      },
+      closeProcess: processClose,
+      close: async () => {
+        await proxyClose();
+        await processClose();
+      },
+    }),
+  );
+  const launchPersistentContext = vi.fn(async () => {
+    throw new Error("Unexpected launchPersistentContext");
+  });
+  return {
+    contextClose,
+    browserClose,
+    proxyClose,
+    processClose,
+    coordinator,
+    newContext,
+    connectOverCDP,
+    launchCoordinatedBrowser,
+    options: {
+      launcher: { launchPersistentContext, connectOverCDP },
+      launchCoordinatedBrowser,
+    },
+  };
+};
 
-  const seededStub = createCoordinatedStub();
+it("uses coordinated Chromium launch only when non-cookie storage seeds exist", async () => {
+  const seededStub = coordinatedBrowserFixture();
   const openedSeeded = await openPlaywrightScenarioBrowser(
     seededScenario,
     {},
-    {
-      launcher: {
-        launchPersistentContext: seededStub.launchPersistentContext as never,
-        connectOverCDP: seededStub.connectOverCDP as never,
-      },
-      launchCoordinatedBrowser: seededStub.launchCoordinatedBrowser,
-    },
+    seededStub.options,
   );
   expect(seededStub.launchCoordinatedBrowser).toHaveBeenCalledOnce();
   expect(seededStub.connectOverCDP).toHaveBeenCalledWith(
@@ -2082,25 +2070,12 @@ it("uses coordinated Chromium launch only when non-cookie storage seeds exist", 
   expect(openedCookies.storageStartupCoordinator).toBeUndefined();
   await openedCookies.cleanup.close();
 
-  for (const [failConnect, failNewContext] of [
-    [true, false],
-    [false, true],
-  ] as const) {
-    const failedStub = createCoordinatedStub(failConnect, failNewContext);
+  for (const failure of ["connectOverCDP", "newContext"] as const) {
+    const failedStub = coordinatedBrowserFixture();
+    failedStub[failure].mockRejectedValueOnce(new Error(`${failure} rejected`));
     await expect(
-      openPlaywrightScenarioBrowser(
-        seededScenario,
-        {},
-        {
-          launcher: {
-            launchPersistentContext:
-              failedStub.launchPersistentContext as never,
-            connectOverCDP: failedStub.connectOverCDP as never,
-          },
-          launchCoordinatedBrowser: failedStub.launchCoordinatedBrowser,
-        },
-      ),
-    ).rejects.toThrow(/(?:connectOverCDP|newContext) rejected/);
+      openPlaywrightScenarioBrowser(seededScenario, {}, failedStub.options),
+    ).rejects.toThrow(`${failure} rejected`);
     expect(failedStub.proxyClose).toHaveBeenCalledOnce();
     expect(failedStub.processClose).toHaveBeenCalledOnce();
     const launchedProfile =
@@ -2116,74 +2091,33 @@ it("uses coordinated Chromium launch only when non-cookie storage seeds exist", 
 it.each(["context", "browser"] as const)(
   "terminates the coordinated Chromium process when the %s close never settles",
   async (stuckStep) => {
-    const attempts = { context: 0, browser: 0 };
-    const hangFirst = (step: "context" | "browser") => async () => {
-      attempts[step] += 1;
-      if (step === stuckStep && attempts[step] === 1)
-        await new Promise<void>(() => undefined);
-    };
-    const contextClose = vi.fn(hangFirst("context"));
-    const browserClose = vi.fn(hangFirst("browser"));
-    const proxyClose = vi.fn(async () => undefined);
-    const processClose = vi.fn(async () => undefined);
-    const page = {} as Page;
-    const context = {
-      pages: () => [page],
-      newPage: async () => page,
-      close: contextClose,
-    } as unknown as BrowserContext;
-    const browser = {
-      contexts: () => [context],
-      newContext: async () => context,
-      isConnected: () => true,
-      close: browserClose,
-      version: () => "158.0.0.0",
-    } as unknown as Browser;
+    const fixture = coordinatedBrowserFixture();
+    const stuck =
+      stuckStep === "context" ? fixture.contextClose : fixture.browserClose;
+    stuck.mockImplementationOnce(() => new Promise<never>(() => undefined));
     const opened = await openPlaywrightScenarioBrowser(
       seededScenario,
       {},
-      {
-        launcher: {
-          launchPersistentContext: async () => {
-            throw new Error("Unexpected launchPersistentContext");
-          },
-          connectOverCDP: async () => browser,
-        },
-        launchCoordinatedBrowser: async () => ({
-          chromeWsEndpoint: "ws://127.0.0.1:42424/devtools/browser/abc-123",
-          proxy: {
-            endpoint: "ws://127.0.0.1:51515/devtools/browser/proxy-1",
-            coordinator: {
-              enable: vi.fn(),
-              releaseTarget: vi.fn(),
-              releaseAll: vi.fn(),
-            },
-            close: proxyClose,
-          },
-          closeProcess: processClose,
-          close: async () => {
-            await proxyClose();
-            await processClose();
-          },
-        }),
-      },
+      fixture.options,
     );
+    if (opened.profilePath === undefined)
+      throw new Error("Expected a coordinated profile");
     vi.useFakeTimers();
     try {
-      const firstAttempt = opened.cleanup
-        .close()
-        .then(() => undefined)
-        .catch((cause: unknown) => cause);
+      const firstAttempt = observeOutcome(opened.cleanup.close());
       await vi.advanceTimersByTimeAsync(CDP_CLEANUP_GRACE_MS);
-      expect(processClose).toHaveBeenCalled();
-      expect(await firstAttempt).toMatchObject({ reason: "cleanup_failed" });
+      expect(fixture.processClose).toHaveBeenCalledOnce();
+      expect(await firstAttempt).toMatchObject({
+        ok: false,
+        cause: { reason: "cleanup_failed" },
+      });
       expect(opened.cleanup.cleanupResources).toContain("browser_transport");
-      await expect(access(opened.profilePath!)).resolves.toBeUndefined();
+      await expect(access(opened.profilePath)).resolves.toBeUndefined();
 
       await opened.cleanup.close();
       expect(opened.cleanup.cleanupResources).toEqual([]);
-      expect(attempts[stuckStep]).toBe(2);
-      await expect(access(opened.profilePath!)).rejects.toMatchObject({
+      expect(stuck).toHaveBeenCalledTimes(2);
+      await expect(access(opened.profilePath)).rejects.toMatchObject({
         code: "ENOENT",
       });
     } finally {
