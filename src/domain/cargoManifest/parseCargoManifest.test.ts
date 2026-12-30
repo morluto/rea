@@ -438,16 +438,39 @@ tool = "1"
   );
 });
 
+describe("Cargo resolver declarations", () => {
+  it.each([
+    ["[workspace]\nresolver = 3", null, "/workspace/resolver"],
+    ['[package]\nname = "demo"\nresolver = 3', null, "/package/resolver"],
+    ['[project]\nname = "demo"\nresolver = "9"', "9", "/project/resolver"],
+    ['[workspace]\nresolver = "9"', "9", "/workspace/resolver"],
+    [
+      '[package]\nname = "demo"\nresolver = "2"\n[workspace]\nresolver = "3"',
+      "3",
+      "/workspace/resolver",
+    ],
+  ])("reports partial coverage for %s", (toml, resolver, sourcePointer) => {
+    const manifest = read(toml);
+    expect(manifest.workspace.resolver).toBe(resolver);
+    expect(manifest.source_coverage.status).toBe("partial");
+    expect(manifest.diagnostics).toMatchObject([
+      { code: "invalid-manifest-form", source_pointer: sourcePointer },
+    ]);
+  });
+
+  it.each(["1", "2", "3"])("accepts resolver %s on its own", (resolver) => {
+    const manifest = read(`[workspace]\nresolver = "${resolver}"`);
+    expect(manifest.workspace.resolver).toBe(resolver);
+    expect(manifest.source_coverage.status).toBe("complete-within-scope");
+    expect(manifest.diagnostics).toEqual([]);
+  });
+});
+
 describe("parseCargoManifest retained-fact allowance", () => {
   it.each([
     ['[workspace]\nresolver = "3"', 2, "3"],
     ['[package]\nname = "demo"\nresolver = "2"', 10, "2"],
     ['[project]\nname = "demo"\nresolver = "1"', 10, "1"],
-    [
-      '[package]\nname = "demo"\nresolver = "2"\n[workspace]\nresolver = "3"',
-      10,
-      "3",
-    ],
     ['[package]\nname = "demo"', 8, null],
   ] as const)(
     "charges only the emitted resolver in %s",

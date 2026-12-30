@@ -484,12 +484,12 @@ export function* parseCargoManifestSteps(
 
   const members = stringArray(workspace?.members) ?? [];
   const excludes = stringArray(workspace?.exclude) ?? [];
+  const workspaceResolver = workspace?.resolver;
+  const packageResolver = packageTable?.resolver;
+  const declaredResolver =
+    workspaceResolver === undefined ? packageResolver : workspaceResolver;
   const resolver =
-    typeof workspace?.resolver === "string"
-      ? workspace.resolver
-      : typeof packageTable?.resolver === "string"
-        ? packageTable.resolver
-        : null;
+    typeof declaredResolver === "string" ? declaredResolver : null;
   const workspaceAdmitted = inventory.retainSource(members, excludes, resolver);
   if (!workspaceAdmitted.ok) return workspaceAdmitted;
   for (const [field, present] of [
@@ -504,6 +504,31 @@ export function* parseCargoManifestSteps(
       );
       if (!recorded.ok) return recorded;
     }
+  let usableResolvers = 0;
+  for (const [key, declared] of [
+    ["workspace", workspaceResolver],
+    [packageKey, packageResolver],
+  ] as const) {
+    if (declared === undefined) continue;
+    if (declared === "1" || declared === "2" || declared === "3") {
+      usableResolvers++;
+      continue;
+    }
+    const recorded = inventory.diagnostic(
+      "invalid-manifest-form",
+      `/${key}/resolver`,
+      `[${key}].resolver must be one of the strings "1", "2", or "3".`,
+    );
+    if (!recorded.ok) return recorded;
+  }
+  if (usableResolvers === 2) {
+    const recorded = inventory.diagnostic(
+      "invalid-manifest-form",
+      "/workspace/resolver",
+      `Cargo rejects a resolver declared in both [workspace] and [${packageKey}].`,
+    );
+    if (!recorded.ok) return recorded;
+  }
   const dependencyTables: DependencyTable[] = [];
   const collectTables = (
     container: Record<string, unknown>,
