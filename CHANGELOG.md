@@ -2,8 +2,6 @@
 
 ## Unreleased
 
-- Return promptly when an APK signature inspection is cancelled while waiting for an earlier file to finish cleanup. REA continues the earlier cleanup. [#1065](https://github.com/morluto/rea/issues/1065).
-
 - Report incomplete RAM and Joybus entry instructions when inspecting a Game Boy Advance multiboot ROM. [#26691](https://github.com/morluto/rea/pull/26691).
 
 - Keep the selected BEAM and V8 reader limits in file-size errors from the CLI and MCP. Only `max_file_bytes` controls whether the file fits.
@@ -68,6 +66,8 @@
 - Read positive zero-padded PAX record lengths in TAR and Debian packages, including archives written by OCaml tar. [#25657](https://github.com/morluto/rea/pull/25657). Thanks @2SinceJuly.
 
 - Recognize sparse TAR members marked by `SCHILY.realsize` or `SUN.holesdata` so archive and Debian package inspection avoid reporting their stored bytes as complete files. [#25613](https://github.com/morluto/rea/pull/25613). Thanks @ShuaixinHuang.
+
+- Cancel an APK signature inspection while a previous file is still closing. The earlier cleanup continues and the next inspection can retry. [#26720](https://github.com/morluto/rea/pull/26720)
 
 - Honor cancellation while Go binary and PE resource inspections wait for an earlier file handle to close. The existing cleanup continues.
 

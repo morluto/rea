@@ -7,7 +7,7 @@ import { ApkSignatureProvider } from "../../../src/apkSignature/ApkSignatureProv
 import { zipWith } from "../../fixtures/apkSignature/v1SignatureBlock.js";
 import {
   expectRetainedDescriptor,
-  withObservedOpens,
+  withDescriptorCloseFailure,
 } from "../../fixtures/descriptorCloseFailure.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { phaseGate } from "../../support/lifecycleHarness.js";
@@ -30,35 +30,25 @@ it("cancels APK signature inspection while a retained descriptor closes", async 
     );
   const retry = phaseGate<FileHandle>();
   const handles: FileHandle[] = [];
-  let denied = true;
+  const cleanup = { path, denied: true, handles };
   const openFile = vi.mocked(open);
-  openFile.mockImplementation(
-    withObservedOpens(real, {
-      opened: (selected, handle) => {
-        if (selected !== path) return;
-        handles.push(handle);
-        if (handles.length !== 1) return;
-        const closeHandle = handle.close.bind(handle);
-        handle.close = async () => {
-          if (denied) throw new Error("Descriptor close deliberately denied");
-          await retry.hold(handle);
-          await closeHandle();
-        };
-      },
-    }).open,
-  );
+  openFile.mockImplementation(withDescriptorCloseFailure(real, cleanup).open);
   const controller = new AbortController();
   const reason = new Error("cancel while waiting for the APK descriptor");
   try {
     const first = await provider.inspect({ path });
-    expectRetainedDescriptor(
-      first,
-      { path, denied, handles },
-      "inspect_apk_signature",
-    );
-    denied = false;
+    expectRetainedDescriptor(first, cleanup, "inspect_apk_signature");
+    const retained = handles[0];
+    if (first.ok || retained === undefined)
+      throw new Error("Expected retained descriptor");
+    cleanup.denied = false;
+    const close = retained.close.bind(retained);
+    retained.close = async () => {
+      await retry.hold(retained);
+      await close();
+    };
     const pending = provider.inspect({ path }, { signal: controller.signal });
-    expect(await retry.reached(pending, reason.message)).toBe(handles[0]);
+    expect(await retry.reached(pending, reason.message)).toBe(retained);
     controller.abort(reason);
     const result = await Promise.race([pending, nextTurn()]);
     if (result === undefined)
@@ -66,8 +56,17 @@ it("cancels APK signature inspection while a retained descriptor closes", async 
     if (result.ok) throw new Error("Expected cancellation");
     expect(result.error._tag).toBe("AnalysisCancelledError");
     expect(result.error.cause).toBe(reason);
+    expect(handles).toHaveLength(1);
+    expect(retained.fd).toBeGreaterThanOrEqual(0);
+    retry.release();
+    await expect(provider.inspect({ path })).resolves.toMatchObject({
+      ok: true,
+    });
+    expect(handles).toHaveLength(2);
+    expect(retained.fd).toBe(-1);
+    expect(first.error.cleanupResources).toEqual([]);
   } finally {
-    denied = false;
+    cleanup.denied = false;
     controller.abort(reason);
     retry.release();
     try {
