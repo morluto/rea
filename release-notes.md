@@ -6079,6 +6079,7 @@
 * **artifacts:** assert when readers must yield no entries ([#23426](https://github.com/morluto/rea/issues/23426)) ([95aa9df](https://github.com/morluto/rea/commit/95aa9df904e9bb65b169c4630fae454f0190f84c))
 * **artifacts:** cancel extraction views without extracting files ([#26605](https://github.com/morluto/rea/issues/26605)) ([68fb164](https://github.com/morluto/rea/commit/68fb164c5e11a00b5ce94259cb5ee5c9c0a4e3a9))
 * **artifacts:** check .NET bundle manifests in memory ([#25793](https://github.com/morluto/rea/issues/25793)) ([dbe2da1](https://github.com/morluto/rea/commit/dbe2da14798ebf7fbcff20cd958b291344ed64ac))
+* **artifacts:** check Android OTA payloads on the provider ([#26621](https://github.com/morluto/rea/issues/26621)) ([92f9b38](https://github.com/morluto/rea/commit/92f9b38442f110c62f33db34890aa3da894e95c4))
 * **artifacts:** check container framing on the readers ([#25663](https://github.com/morluto/rea/issues/25663)) ([202922a](https://github.com/morluto/rea/commit/202922a453a47d06fa7c0ff95671d10b7ada66c0))
 * **artifacts:** check embedded programs and packages on the provider ([#26617](https://github.com/morluto/rea/issues/26617)) ([fe0ba64](https://github.com/morluto/rea/commit/fe0ba649dc13cc4733352d3fe468cfd4348cc831))
 * **artifacts:** check extraction coverage on the extractor ([#25767](https://github.com/morluto/rea/issues/25767)) ([3c6d91d](https://github.com/morluto/rea/commit/3c6d91d26b0e70e020004f64da72ded7e533210a))
