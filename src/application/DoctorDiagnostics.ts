@@ -33,7 +33,7 @@ import {
   type DoctorProviderInspection,
 } from "../ports/DoctorProviderInspection.js";
 import type { HopperSetupSupport } from "./LinuxHopper.js";
-import { settleConcurrent } from "./settleConcurrent.js";
+import { settleDoctorChecks } from "./setup/settleDoctorChecks.js";
 
 export interface DoctorDiagnostics {
   readonly nativeConfiguration?: DoctorProviderProbeHost["nativeConfiguration"];
@@ -51,7 +51,7 @@ export const collectDoctorDiagnostics = async (
 ): Promise<DoctorDiagnostics> => {
   const checks: DoctorCheck[] = [nodeCheck(host)];
   const observation = observeHost(host);
-  const [machine, providers, targetCheck] = await settleConcurrent([
+  const [machine, providers, targetCheck] = await settleDoctorChecks([
     observation,
     collectProviderDiagnostics(host, clients, observation),
     optionalTargetCheck(target, host),
@@ -80,7 +80,7 @@ const collectProviderDiagnostics = async (
     "REA_ILSPY_CMD_PATH",
   );
   const [hopperOutcome, providerInspections, ilspyCheck] =
-    await settleConcurrent([
+    await settleDoctorChecks([
       (async () => {
         if (configuredHopperFailure !== undefined)
           return { hopperFailure: configuredHopperFailure };
@@ -95,7 +95,7 @@ const collectProviderDiagnostics = async (
             : undefined;
         if (hopperLinkerCheck?.ok === false)
           return { hopperPath, hopperLinkerCheck };
-        const [hopperVersionCheck, hopperDemoCheck] = await settleConcurrent([
+        const [hopperVersionCheck, hopperDemoCheck] = await settleDoctorChecks([
           optionalHopperVersionCheck(providerHost, hopperPath, configuration),
           optionalHopperDemoCheck(providerHost, hopperPath, configuration),
         ]);
