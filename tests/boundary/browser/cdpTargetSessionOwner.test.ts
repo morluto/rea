@@ -4,6 +4,7 @@ import type { Duplex } from "node:stream";
 
 import { WebSocket } from "ws";
 import { expect, it, onTestFinished, vi } from "vitest";
+import { createDeferred } from "../../fixtures/deferred.js";
 import { phaseArrival, phaseGate } from "../../support/lifecycleHarness.js";
 
 import { CdpTargetSessionOwner } from "../../../src/browser/CdpTargetSessionOwner.js";
@@ -51,6 +52,51 @@ it.each(["connect", "acquireBrowserSocket"] as const)(
     expect(browser.openedConnectionCount()).toBe(0);
   },
 );
+
+it("shares one socket when another discovery starts as the handshake returns", async () => {
+  const browser = await startFakeCdpBrowser();
+  const owner = new CdpTargetSessionOwner();
+  const url = browser.browserWebSocketUrl;
+  const discover = async () => {
+    const { connection } = await owner.acquireBrowserSocket(
+      url,
+      "list_browser_targets",
+      {},
+      { commandTimeoutMs: 5_000, handshakeTimeoutMs: 5_000 },
+    );
+    try {
+      const inventory = await connection.send("Target.getTargets");
+      owner.admitBrowserSocket(url, connection);
+      return inventory;
+    } finally {
+      await owner.releaseBrowserSocket(connection);
+    }
+  };
+  const connect = owner.connect.bind(owner);
+  const peer = createDeferred<Awaited<ReturnType<typeof discover>>>();
+  const dial = vi
+    .spyOn(owner, "connect")
+    .mockImplementationOnce(async (...args) => {
+      const connection = await connect(...args);
+      void discover().then(peer.resolve, peer.reject);
+      return connection;
+    });
+  onTestFinished(async () => {
+    dial.mockRestore();
+    await owner.close();
+    await browser.close();
+  });
+
+  const replies = await Promise.all([discover(), peer.promise]);
+  for (const reply of replies)
+    expect(reply.targetInfos).toContainEqual(
+      expect.objectContaining({ targetId: "allowed-page" }),
+    );
+  expect(browser.openedConnectionCount()).toBe(1);
+  expect(browser.activeConnectionCount()).toBe(1);
+  await owner.close();
+  await waitFor(() => expect(browser.activeConnectionCount()).toBe(0));
+});
 
 it("joins a late owned handshake and waits for its active operation", async () => {
   const lateUpgrade = phaseGate<string>();

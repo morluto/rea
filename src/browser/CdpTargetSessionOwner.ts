@@ -128,31 +128,14 @@ export class CdpTargetSessionOwner {
   ): Promise<{ readonly connection: CdpConnection; readonly reused: boolean }> {
     this.#assertOpen(operation);
     await this.retryPending();
-    const leased = await this.#leaseExistingBrowserSocket(
-      url,
-      operation,
-      options,
-      limits.commandTimeoutMs,
-    );
-    if (leased !== undefined) return leased;
-    return this.#joinPendingBrowserSocket(url, operation, options, limits);
-  }
-
-  async #leaseExistingBrowserSocket(
-    url: string,
-    operation: BrowserObservationOperation,
-    options: ExecutionOptions,
-    commandTimeoutMs: number,
-  ): Promise<
-    { readonly connection: CdpConnection; readonly reused: boolean } | undefined
-  > {
     while (true) {
       this.#assertOpen(operation);
       if (options.signal?.aborted === true)
         throw cancelledBy(operation, options.signal);
       const admitted = this.#browserSockets.get(url);
       const socket = admitted ?? this.#candidateBrowserSockets.get(url);
-      if (socket === undefined) return undefined;
+      if (socket === undefined)
+        return this.#joinPendingBrowserSocket(url, operation, options, limits);
       const record = this.#connections.get(socket);
       if (
         record !== undefined &&
@@ -171,7 +154,7 @@ export class CdpTargetSessionOwner {
         record.activeLeases += 1;
         record.operation = operation;
         return {
-          connection: socket.withOperation(operation, commandTimeoutMs),
+          connection: socket.withOperation(operation, limits.commandTimeoutMs),
           reused: admitted !== undefined,
         };
       }
