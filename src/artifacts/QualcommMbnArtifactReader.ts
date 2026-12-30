@@ -1,4 +1,7 @@
-import type { QualcommMbnMetadata } from "../domain/formatMetadata/firmwareMetadata.js";
+import {
+  qualcommMbnHeaderMetadataSchema,
+  type QualcommMbnMetadata,
+} from "../domain/formatMetadata/firmwareMetadata.js";
 import { boundedList } from "../domain/boundedList.js";
 import {
   QUALCOMM_MBN_INLINE_SEGMENT_HASH_LIMIT,
@@ -94,48 +97,44 @@ const regionEntry = ({
   adapterKey: `qualcomm-mbn:${name}`,
 });
 
-const rangeOf = (
-  range: QualcommMbnByteRange,
-): { offset: number; length: number } => ({
-  offset: range.offset,
-  length: range.length,
-});
-
 const headerMetadata = (
   header: QualcommMbnHeader,
   ranges: QualcommMbnRanges,
-): NonNullable<QualcommMbnMetadata["header"]> => ({
-  version: header.version,
-  header_bytes: header.headerBytes,
-  image_id: header.imageId,
-  image_source: header.imageSource,
-  image_source_name: header.imageSourceName,
-  image_destination: header.imageDestination,
-  image_size: header.imageSize,
-  code_size: header.codeSize,
-  signature_pointer: header.signaturePointer,
-  signature_size: header.signatureSize,
-  certificate_chain_pointer: header.certificateChainPointer,
-  certificate_chain_size: header.certificateChainSize,
-  metadata0_size: header.metadata0Size,
-  qti_signature_size: header.qtiSignatureSize,
-  metadata1_size: header.metadata1Size,
-  qti_certificate_chain_size: header.qtiCertificateChainSize,
-  ranges: {
-    header: rangeOf(ranges.header),
-    code: rangeOf(ranges.code),
-    signature: rangeOf(ranges.signature),
-    certificate_chain: rangeOf(ranges.certificateChain),
-    qti_signature:
-      ranges.qtiSignature === null ? null : rangeOf(ranges.qtiSignature),
-    qti_certificate_chain:
-      ranges.qtiCertificateChain === null
-        ? null
-        : rangeOf(ranges.qtiCertificateChain),
-    metadata0: ranges.metadata0 === null ? null : rangeOf(ranges.metadata0),
-    metadata1: ranges.metadata1 === null ? null : rangeOf(ranges.metadata1),
-  },
-});
+): NonNullable<QualcommMbnMetadata["header"]> =>
+  qualcommMbnHeaderMetadataSchema.parse({
+    version: header.version,
+    header_bytes: header.headerBytes,
+    image_id: header.imageId,
+    image_source: header.imageSource,
+    image_source_name: header.imageSourceName,
+    image_destination: header.imageDestination,
+    image_size: header.imageSize,
+    code_size: header.codeSize,
+    signature_pointer: header.signaturePointer,
+    signature_size: header.signatureSize,
+    certificate_chain_pointer: header.certificateChainPointer,
+    certificate_chain_size: header.certificateChainSize,
+    ...(header.commonMetadataSize === null
+      ? {}
+      : { common_metadata_size: header.commonMetadataSize }),
+    metadata0_size: header.metadata0Size,
+    qti_signature_size: header.qtiSignatureSize,
+    metadata1_size: header.metadata1Size,
+    qti_certificate_chain_size: header.qtiCertificateChainSize,
+    ranges: {
+      header: ranges.header,
+      code: ranges.code,
+      signature: ranges.signature,
+      certificate_chain: ranges.certificateChain,
+      qti_signature: ranges.qtiSignature,
+      qti_certificate_chain: ranges.qtiCertificateChain,
+      ...(ranges.commonMetadata === null
+        ? {}
+        : { common_metadata: ranges.commonMetadata }),
+      metadata0: ranges.metadata0,
+      metadata1: ranges.metadata1,
+    },
+  });
 
 const metadataOf = (
   inspection: QualcommMbnLegacyInspection | QualcommMbnElfInspection,

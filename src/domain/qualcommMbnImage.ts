@@ -19,7 +19,7 @@ import { readElfRawTableDeclarations } from "./elfRawTableDeclarations.js";
 import { err, ok, type Result } from "./result.js";
 import { CoverageAccumulator } from "./coverageAccumulator.js";
 
-const HEADER_BYTES = { 3: 40, 5: 40, 6: 48 } as const;
+const HEADER_BYTES = { 3: 40, 5: 40, 6: 48, 7: 40 } as const;
 export const QUALCOMM_MBN_MAX_HEADER_BYTES = HEADER_BYTES[6];
 const HASH_SEGMENT_TYPE = 2;
 const ELF_HEADER_SEGMENT_TYPE = 7;
@@ -27,7 +27,7 @@ const EXTENDED_PROGRAM_COUNT = 0xffff;
 const UINT32_MAX = 0xffff_ffff;
 const HASH_SIZES = [32, 48, 20] as const;
 
-type MbnVersion = 3 | 5 | 6;
+type MbnVersion = 3 | 5 | 6 | 7;
 type HeaderBytes = (typeof HEADER_BYTES)[MbnVersion];
 type HashSize = (typeof HASH_SIZES)[number];
 
@@ -36,30 +36,47 @@ export interface QualcommMbnByteRange {
   readonly length: number;
 }
 
-export interface QualcommMbnHeader {
-  readonly imageId: number;
-  readonly version: MbnVersion;
-  readonly imageSource: number | null;
-  readonly imageSourceName: null;
-  readonly imageDestination: number | null;
-  readonly imageSize: number;
+export type QualcommMbnHeader = {
   readonly codeSize: number;
-  readonly signaturePointer: number;
   readonly signatureSize: number;
-  readonly certificateChainPointer: number;
   readonly certificateChainSize: number;
   readonly metadata0Size: number | null;
   readonly qtiSignatureSize: number | null;
   readonly metadata1Size: number | null;
   readonly qtiCertificateChainSize: number | null;
-  readonly headerBytes: HeaderBytes;
-}
+} & (
+  | {
+      readonly version: 3 | 5 | 6;
+      readonly headerBytes: HeaderBytes;
+      readonly imageSource: number | null;
+      readonly imageSourceName: null;
+      readonly imageDestination: number | null;
+      readonly imageId: number;
+      readonly imageSize: number;
+      readonly signaturePointer: number;
+      readonly certificateChainPointer: number;
+      readonly commonMetadataSize: null;
+    }
+  | {
+      readonly version: 7;
+      readonly headerBytes: 40;
+      readonly imageSource: null;
+      readonly imageSourceName: null;
+      readonly imageDestination: null;
+      readonly imageId: null;
+      readonly imageSize: null;
+      readonly signaturePointer: null;
+      readonly certificateChainPointer: null;
+      readonly commonMetadataSize: number;
+    }
+);
 
 export interface QualcommMbnRanges {
   readonly header: QualcommMbnByteRange;
   readonly code: QualcommMbnByteRange;
   readonly signature: QualcommMbnByteRange;
   readonly certificateChain: QualcommMbnByteRange;
+  readonly commonMetadata: QualcommMbnByteRange | null;
   readonly metadata0: QualcommMbnByteRange | null;
   readonly metadata1: QualcommMbnByteRange | null;
   readonly qtiSignature: QualcommMbnByteRange | null;
@@ -188,7 +205,7 @@ const pointerOk = (
 ): boolean => pointer === at || (range.length === 0 && pointer === 0);
 
 const v3PointersPlausible = (
-  raw: QualcommMbnHeader,
+  raw: Exclude<QualcommMbnHeader, { version: 7 }>,
   ranges: QualcommMbnRanges,
 ): boolean => {
   const { code, signature, certificateChain, header } = ranges;
@@ -212,13 +229,36 @@ const v3PointersPlausible = (
 const readRawHeader = (
   bytes: Buffer,
   availableBytes: number,
+  layout: "legacy" | "elf",
 ): QualcommMbnHeader | { readonly truncatedVersion: MbnVersion } | null => {
   if (availableBytes < 8) return null;
   const version = readUint32At(bytes, 4, true);
-  if (version !== 3 && version !== 5 && version !== 6) return null;
+  if (version === 7 && layout !== "elf") return null;
+  if (version !== 3 && version !== 5 && version !== 6 && version !== 7)
+    return null;
   const headerBytes = HEADER_BYTES[version];
   if (availableBytes < headerBytes) return { truncatedVersion: version };
   const reader = new BinaryReader(bytes, true, "qualcomm-mbn");
+  if (version === 7)
+    return {
+      imageId: null,
+      version,
+      imageSource: null,
+      imageSourceName: null,
+      imageDestination: null,
+      imageSize: null,
+      codeSize: reader.u32(20),
+      signaturePointer: null,
+      signatureSize: reader.u32(32),
+      certificateChainPointer: null,
+      certificateChainSize: reader.u32(36),
+      commonMetadataSize: reader.u32(8),
+      metadata0Size: reader.u32(12),
+      metadata1Size: reader.u32(16),
+      qtiSignatureSize: reader.u32(24),
+      qtiCertificateChainSize: reader.u32(28),
+      headerBytes: HEADER_BYTES[version],
+    };
   return {
     imageId: reader.u32(0),
     version,
@@ -231,6 +271,7 @@ const readRawHeader = (
     signatureSize: reader.u32(28),
     certificateChainPointer: reader.u32(32),
     certificateChainSize: reader.u32(36),
+    commonMetadataSize: null,
     metadata0Size: version === 6 ? reader.u32(40) : null,
     metadata1Size: version === 6 ? reader.u32(44) : null,
     qtiSignatureSize: version !== 3 ? reader.u32(8) : null,
@@ -253,6 +294,7 @@ const fileRanges = (
     length === null ? null : next(length);
   return {
     header: next(raw.headerBytes),
+    commonMetadata: optional(raw.commonMetadataSize),
     metadata0: optional(raw.metadata0Size),
     metadata1: optional(raw.metadata1Size),
     code: next(raw.codeSize),
@@ -274,6 +316,7 @@ const checkedImageLength = (
   const length = imageEnd(ranges) - offset;
   const payload = length - headerBytes;
   if (payload > UINT32_MAX || sumSafe([offset, length]) === null) return null;
+  if (raw.version === 7) return length;
   if (raw.version === 3 && !v3PointersPlausible(raw, ranges)) return null;
   return raw.imageSize === payload ? length : null;
 };
@@ -291,7 +334,7 @@ const decodeMbnHeader = (bytes: Buffer, bounds: HeaderBounds): ParsedHeader => {
   const { layout, end } = bounds;
   const base = layout === "elf" ? bounds.base : 0;
   if (!Number.isSafeInteger(end) || base > end) return { kind: "rejected" };
-  const raw = readRawHeader(bytes, Math.min(bytes.length, end - base));
+  const raw = readRawHeader(bytes, Math.min(bytes.length, end - base), layout);
   if (raw !== null && "truncatedVersion" in raw)
     return { kind: "truncated-version", version: raw.truncatedVersion };
   if (raw === null || raw.codeSize === 0) return { kind: "rejected" };
@@ -300,6 +343,7 @@ const decodeMbnHeader = (bytes: Buffer, bounds: HeaderBounds): ParsedHeader => {
   if (imageLength === null) return { kind: "rejected" };
   const named = [
     ["image", { offset: base, length: imageLength }],
+    ["common metadata", ranges.commonMetadata],
     ["metadata 0", ranges.metadata0],
     ["metadata 1", ranges.metadata1],
     [layout === "elf" ? "hash table" : "code", ranges.code],
@@ -920,6 +964,7 @@ export type QualcommMbnRegionName =
   | "hash-table"
   | "signature"
   | "certificate-chain"
+  | "common-metadata"
   | "metadata0"
   | "metadata1"
   | "qti-signature"
@@ -945,6 +990,7 @@ export const qualcommMbnStoredRegions = (
     ["qti-certificate-chain", ranges.qtiCertificateChain],
     ["signature", ranges.signature],
     ["certificate-chain", ranges.certificateChain],
+    ["common-metadata", ranges.commonMetadata],
     ["metadata0", ranges.metadata0],
     ["metadata1", ranges.metadata1],
   ];

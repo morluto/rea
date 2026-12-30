@@ -153,3 +153,31 @@ export const mbnElfWithHashSegment = ({
     })),
   ]);
 };
+
+export const mbnV7HashSegment = (): Buffer => {
+  const header = Buffer.alloc(40);
+  header.writeUInt32LE(7, 4);
+  header.writeUInt32LE(24, 8);
+  header.writeUInt32LE(0, 12);
+  header.writeUInt32LE(224, 16);
+  header.writeUInt32LE(144, 20);
+  header.writeUInt32LE(0, 24);
+  header.writeUInt32LE(0, 28);
+  header.writeUInt32LE(104, 32);
+  header.writeUInt32LE(3360, 36);
+  return Buffer.concat([
+    header,
+    Buffer.alloc(24, 0xc0),
+    Buffer.alloc(224, 0x0e),
+    Buffer.alloc(144, 0x11),
+    Buffer.alloc(104, 0x5a),
+    Buffer.alloc(3360, 0xc3),
+  ]);
+};
+
+export const mbnElfWithV7HashSegment = (): Buffer =>
+  mbnElfImage([
+    { type: 0, flags: ELF_HEADER_SEGMENT_FLAGS, data: Buffer.alloc(0) },
+    { type: 0, flags: HASH_SEGMENT_FLAGS, data: mbnV7HashSegment() },
+    { type: 1, flags: 5, data: Buffer.alloc(64, 1) },
+  ]);
