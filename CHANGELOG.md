@@ -23,6 +23,8 @@
 
 - Leave out the `data` section when `--full-output --format md` is combined with a token window and `--filter-output` matches nothing. It used to print the text `undefined`.
 
+- Stop reporting an absent build config for 32-bit ARM `zImage` and EFI zboot kernels. `inspect_kernel_build_config` now reports that the kernel was not searched.
+
 - Recognize Maven POMs without a byte order mark when their XML declaration specifies the matching UTF-16LE or UTF-16BE encoding. [#26739](https://github.com/morluto/rea/pull/26739)
 
 - Keep macOS process helper files out of the application directory when you run `analyze` or `analyze-javascript-application` with your cache inside it.

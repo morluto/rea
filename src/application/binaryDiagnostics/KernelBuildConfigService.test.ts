@@ -8,6 +8,7 @@ import {
 import { ok } from "../../domain/result.js";
 import { AnalysisOutputError } from "../../domain/analysisErrorCore.js";
 import {
+  armZImageFixture,
   bzImageGzipFixture,
   bzImageXzFixture,
   kernelBuildConfigFixture,
@@ -194,6 +195,19 @@ it("rejects provider reports with inconsistent bounds, framing, or coverage", as
           end: end_marker.offset + 8,
         },
       ]),
+    },
+  });
+});
+
+it("accepts a compressed ARM zImage report whose codec is unknown", async () => {
+  const report = await reportOf(armZImageFixture());
+  expect(await serviceFor(report).inspect({ path })).toMatchObject({
+    ok: true,
+    value: {
+      normalized_result: {
+        payload: { codec: null, status: "unsupported" },
+        config: { status: "unsupported" },
+      },
     },
   });
 });

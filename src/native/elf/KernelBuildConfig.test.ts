@@ -11,11 +11,13 @@ import {
   type InspectKernelBuildConfigInput,
 } from "../../domain/native/kernelBuildConfig.js";
 import {
+  armZImageFixture,
   badCrcKernelConfigFixture,
   bzImageFixture,
   bzImageGzipFixture,
   bzImageTruncatedGzipFixture,
   bzImageXzFixture,
+  efiZbootFixture,
   embeddedKernelConfig,
   headerCrcGzipMember,
   kernelBuildConfigFixture,
@@ -481,6 +483,47 @@ it("names a whole-file codec stream without inflating it", async () => {
     next_probe: { operation: "external_decompression" },
   });
 });
+
+it.each([
+  ["little-endian ARM zImage", armZImageFixture(), null],
+  ["big-endian ARM zImage", armZImageFixture("016f2818"), null],
+  ["EFI zboot image", efiZbootFixture(), "gzip"],
+] as const)(
+  "does not report an absent config for a compressed kernel: %s",
+  async (_name, bytes, codec) => {
+    expect(await parse(bytes)).toMatchObject({
+      format: "file",
+      payload: {
+        container: "file",
+        codec,
+        status: "unsupported",
+        offset: 0,
+        bytes: bytes.length,
+      },
+      next_probe: { operation: "external_decompression" },
+      banner: { status: "unknown" },
+      config: { status: "unsupported", reason: "payload_codec_unsupported" },
+      coverage: { status: "unsupported", examined_bytes: 0 },
+    });
+  },
+);
+
+it.each([
+  ["an arm64 Image that starts with MZ", "4d5a40fa00000000", 64],
+  ["zimg without MZ", "000000007a696d67", 64],
+  ["a zboot header cut before its payload offset", "4d5a00007a696d67", 8],
+])(
+  "searches a file that only resembles zboot: %s",
+  async (_name, hex, size) => {
+    const header = Buffer.alloc(size);
+    Buffer.from(hex, "hex").copy(header);
+    const report = await parse(
+      size === 8 ? header : Buffer.concat([header, kernelBuildConfigFixture()]),
+    );
+    expect(report.payload.status).toBe("uncompressed");
+    expect(report.config.option_count).toBe(size === 8 ? 0 : 9);
+  },
+);
 
 it("fails closed when a config exceeds its entry or inflation budget", async () => {
   for (const [bytes, knob, maximum] of [

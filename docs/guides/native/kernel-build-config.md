@@ -174,6 +174,10 @@ file. A file that is itself a compressed stream, including a whole-file gzip
 such as `Image.gz`, is reported as `unsupported` with its codec and is not
 inflated. Only a gzip payload inside a bzImage is inflated.
 
+A 32-bit ARM `zImage` and an EFI zboot image (`vmlinuz.efi`) are also
+`unsupported`. `payload.codec` names the zboot stream. It is null for an ARM
+`zImage`, whose header does not locate the compressed kernel.
+
 ## Limits and failures
 
 The selected file is limited to 64 MiB by default (512 MiB maximum). An IKCFG
