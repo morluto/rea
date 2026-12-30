@@ -3,6 +3,7 @@ import { access, chmod, readFile, readdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { Readable } from "node:stream";
 import { expect, it, onTestFinished, vi } from "vitest";
+import { writeOutputText } from "../../support/writeOutputText.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import {
   observeOutcome,
@@ -56,10 +57,7 @@ it.skipIf(process.platform === "win32")(
       const output = join(root, fail ? "failed" : "success");
       const tree = await SafeOutputTree.create(output);
       try {
-        await tree.write("a/b/payload.txt", Readable.from([bytes]), {
-          bytes: bytes.length,
-          sha256: createHash("sha256").update(bytes).digest("hex"),
-        });
+        await writeOutputText(tree, "a/b/payload.txt", bytes);
         observation.synced.length = 0;
         observation.refuseSync = fail ? join(output, "a") : undefined;
         if (fail) {
@@ -111,10 +109,7 @@ it("keeps Windows output visible and sealed without opening directories", async 
   const tree = await SafeOutputTree.create(output, "win32");
   onTestFinished(() => tree.closeHandles());
   const bytes = Buffer.from("Windows output");
-  await tree.write("nested/payload.txt", Readable.from([bytes]), {
-    bytes: bytes.length,
-    sha256: createHash("sha256").update(bytes).digest("hex"),
-  });
+  await writeOutputText(tree, "nested/payload.txt", bytes);
   expect((await readFile(payload)).equals(bytes)).toBe(true);
   await tree.commit();
   expect(await tree.rollback()).toEqual({ status: "not-required" });
