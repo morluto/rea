@@ -24,7 +24,7 @@ import {
   readMachoHardening,
   readMachoHardeningFromHandle,
 } from "./MachoHardening.js";
-import { readPeHardening } from "./PeHardening.js";
+import { readPeHardening, readPeHardeningFromHandle } from "./PeHardening.js";
 
 const states = (rows: readonly BinaryHardeningRow[]) =>
   Object.fromEntries(rows.map((entry) => [entry.property, entry.state]));
@@ -2173,4 +2173,56 @@ it("rejects a missing first PT_INTERP byte even when the terminator is readable"
     reason: "integrity",
     integrityCheck: "read-coverage",
   });
+});
+
+it("rejects a short PE GuardFlags read instead of downgrading CFG to unknown", async () => {
+  const bytes = peHardeningImage();
+  const reads: Array<readonly [number, number]> = [];
+  const control = await readPeHardeningFromHandle(
+    {
+      size: bytes.length,
+      prefix: bytes.subarray(0, 64),
+      readRange: async (offset, length) => {
+        reads.push([offset, length]);
+        return bytes.subarray(offset, offset + length);
+      },
+    },
+    peArtifact(bytes),
+  );
+  const cfg = findRow(control.rows, "cfg_instrumented");
+  expect(cfg.state).toBe("enabled");
+  const guardOffset = cfg.location?.offset;
+  expect(guardOffset).toBeTypeOf("number");
+  const targetRead = reads.find(
+    ([offset, length]) =>
+      guardOffset !== undefined &&
+      offset <= guardOffset &&
+      offset + length > guardOffset,
+  );
+  expect(targetRead).toBeDefined();
+  let shortened = false;
+  await expect(
+    readPeHardeningFromHandle(
+      {
+        size: bytes.length,
+        prefix: bytes.subarray(0, 64),
+        readRange: async (offset, length) => {
+          if (
+            targetRead !== undefined &&
+            offset === targetRead[0] &&
+            length === targetRead[1]
+          ) {
+            shortened = true;
+            return bytes.subarray(offset, offset + length - 1);
+          }
+          return bytes.subarray(offset, offset + length);
+        },
+      },
+      peArtifact(bytes),
+    ),
+  ).rejects.toMatchObject({
+    reason: "integrity",
+    integrityCheck: "read-coverage",
+  });
+  expect(shortened).toBe(true);
 });

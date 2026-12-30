@@ -38,6 +38,7 @@ import {
 } from "./MachoAddressIndex.js";
 import { binaryMetadataArchitecture } from "../../domain/binaryMetadataArchitecture.js";
 import {
+  admittedByteSource,
   assertArtifactReadActive,
   type StableArtifactHandle,
 } from "../../resources/index.js";
@@ -220,8 +221,6 @@ const loadTable = async (
     };
   const blob = declaredBlob(source.size, first.dataOffset, first.dataSize);
   const bytes = await readDeclaredBlob(source, blob);
-  if (!blobPastSlice(source.size, blob) && bytes.length < blob.available)
-    pastFile += 1;
   const container = sliceFileOffset + blob.dataoff;
   return {
     record: {
@@ -501,7 +500,7 @@ export const parseMachoFunctionStartsFromHandle = async (
     handle,
     input.architecture,
   );
-  const source = selected.source;
+  const source = admittedByteSource("Mach-O function starts", selected.source);
   const startsCommands = new LinkeditCommandTally();
   const dataCommands = new LinkeditCommandTally();
   const image = await readMachoImageFromReader(
