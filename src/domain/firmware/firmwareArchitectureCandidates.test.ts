@@ -1562,4 +1562,19 @@ describe("scanFirmwareArchitectureCandidates bounded window and sampling invaria
     );
     expect(uimageFamilies(tiedArmFirst)).toEqual(["arm", "mips"]);
   });
+
+  it("states which CRC-verified uImage headers name an ih_arch it cannot map to a CPU family", async () => {
+    const unknownUImage = uImage(200, 0x80008000, 0x80008000);
+    const armUImage = uImage(2, 0x80008000, 0x80008000);
+    const report = await scanFixture(
+      "/tmp/uimage-unmapped-arch.bin",
+      "unmapped-arch",
+      Buffer.concat([unknownUImage, unknownUImage, armUImage]),
+    );
+    expect(report.uimage_headers.total).toBe(3);
+    expect(report.candidates.filter((c) => c.detector === "uimage-header")).toHaveLength(1);
+    expect(report.limitations).toContain(
+      "2 of 3 CRC-verified U-Boot uImage headers declare an ih_arch with no CPU family mapping.",
+    );
+  });
 });

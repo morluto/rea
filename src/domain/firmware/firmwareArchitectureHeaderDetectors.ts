@@ -192,6 +192,8 @@ export const scanUImageHeaders = async (
   const archMap = new Map<string, UImageArchAccumulator>();
   // not-an-allowance: total verified uImage headers found
   let total = 0;
+  // not-an-allowance: verified uImage headers whose ih_arch has no CPU family mapping
+  let unmappedCount = 0;
   await scanMagicOffsets({
     bytes,
     limit,
@@ -241,6 +243,8 @@ export const scanUImageHeaders = async (
           start: observation.file_offset,
           end: observation.header_end,
         });
+      } else {
+        unmappedCount += 1;
       }
     },
   });
@@ -263,6 +267,7 @@ export const scanUImageHeaders = async (
   return {
     report: { total, omitted: bounded.omitted, items: [...bounded.items] },
     archGroups,
+    unmappedCount,
   };
 };
 
