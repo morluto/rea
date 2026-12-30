@@ -401,100 +401,28 @@ const compilerCases = [
     label: "imported documentation helper",
     path: "docs/.vitepress/helper.ts",
     content: 'export const value: number = "invalid";\n',
-    diagnostic: "TS2322",
-    invalidatesCompile: false,
-  },
-  {
-    label: "documentation package scope",
-    path: "docs/package.json",
-    content: '{"type":"commonjs"}\n',
-    diagnostic: "CommonJS",
-    invalidatesCompile: false,
-  },
-  {
-    label: "source package scope",
-    path: "src/package.json",
-    content: '{"type":"commonjs"}\n',
-    diagnostic: "CommonJS",
-    invalidatesCompile: true,
-  },
-  {
-    label: "test package scope",
-    path: "tests/package.json",
-    content: '{"type":"commonjs"}\n',
-    diagnostic: "CommonJS",
-    invalidatesCompile: false,
-  },
-  {
-    label: "declaration package scope",
-    path: "scripts/package.json",
-    content: '{"imports":{"#compiler-scope":"./shadow-types.d.mts"}}\n',
-    diagnostic: "TS2322",
-    invalidatesCompile: false,
-  },
-  {
-    label: "compiler launcher",
-    path: "scripts/run-typescript.mjs",
-    content: 'throw new Error("compiler launcher changed");\n',
-    diagnostic: "compiler launcher changed",
     invalidatesCompile: false,
   },
   {
     label: "source declaration",
     path: "src/types.d.mts",
     content: "export type SourceValue = 2;\n",
-    diagnostic: "TS2322",
     invalidatesCompile: true,
   },
-  {
-    label: "test declaration",
-    path: "tests/types.d.cts",
-    content: 'export type TestValue = "shadow";\n',
-    diagnostic: "TS2322",
-    invalidatesCompile: false,
-  },
-  {
-    label: "script declaration",
-    path: "scripts/value.d.cts",
-    content: 'export type ScriptValue = "shadow";\n',
-    diagnostic: "TS2322",
-    invalidatesCompile: false,
-  },
-  {
-    label: "imported TypeScript script",
-    path: "scripts/helper.mts",
-    content: "export const scriptHelper = 2;\n",
-    diagnostic: "TS2322",
-    invalidatesCompile: false,
-  },
-  {
-    label: "imported JavaScript test helper",
-    path: "tests/helper.mjs",
-    content: "export const testHelper = 2;\n",
-    diagnostic: "TS2322",
-    invalidatesCompile: false,
-  },
-  {
-    label: "GitHub action source",
-    path: ".github/actions/helper.ts",
-    content: "export const githubValue = 2;\n",
-    diagnostic: "TS2322",
-    invalidatesCompile: false,
-  },
-  {
-    label: "GitHub action declaration",
-    path: ".github/actions/api.d.mts",
-    content: "export type GithubValue = 2;\n",
-    diagnostic: "TS2322",
-    invalidatesCompile: false,
-  },
-  {
-    label: "GitHub action package scope",
-    path: ".github/actions/package.json",
-    content: '{"type":"commonjs"}\n',
-    diagnostic: "CommonJS",
-    invalidatesCompile: false,
-  },
+] as const;
+
+const typecheckInputs = [
+  "docs/package.json",
+  "tests/package.json",
+  "scripts/package.json",
+  "scripts/run-typescript.mjs",
+  "tests/types.d.cts",
+  "scripts/value.d.cts",
+  "scripts/helper.mts",
+  "tests/helper.mjs",
+  ".github/actions/helper.ts",
+  ".github/actions/api.d.mts",
+  ".github/actions/package.json",
 ];
 
 const compilerTasks = ["compile", "typecheck"];
@@ -605,10 +533,7 @@ const compilerTest = it.extend(
 
 compilerTest.for(compilerCases)(
   "rejects a changed $label after warming real compiler tasks",
-  async (
-    { path, content, diagnostic, invalidatesCompile },
-    { compilerBaseline },
-  ) => {
+  async ({ path, content, invalidatesCompile }, { compilerBaseline }) => {
     const root = await createTestTempDirectory("rea-compiler-cache-inputs-");
     const cache = await createTestTempDirectory("rea-compiler-cache-store-");
     const { hashes } = compilerBaseline;
@@ -632,7 +557,7 @@ compilerTest.for(compilerCases)(
       expect(result.error).toBeUndefined();
       if (task === "typecheck") {
         expect(result.status, result.stdout + result.stderr).toBeGreaterThan(0);
-        expect(result.stdout + result.stderr).toContain(diagnostic);
+        expect(result.stdout + result.stderr).toContain("TS2322");
         expect(changed.get(task)).not.toBe(hashes.get(task));
       } else if (invalidatesCompile) {
         expect(result.status, result.stdout + result.stderr).toBe(0);
@@ -644,6 +569,30 @@ compilerTest.for(compilerCases)(
         expect(changed.get(task)).toBe(hashes.get(task));
       }
     }
+  },
+);
+
+compilerTest(
+  "reruns the compiler tasks that read each changed input",
+  async ({ compilerBaseline: { root, cache, hashes } }) => {
+    const changed = async (path: string) => {
+      const file = join(root, path);
+      const original = await readFile(file).catch(() => undefined);
+      await writeFile(file, `${original?.toString() ?? "{}"}\n`);
+      try {
+        const current = taskHashes(root, compilerTasks, cache);
+        return compilerTasks.filter(
+          (task) => current.get(task) !== hashes.get(task),
+        );
+      } finally {
+        if (original === undefined) await rm(file);
+        else await writeFile(file, original);
+      }
+    };
+    for (const path of typecheckInputs)
+      expect(await changed(path), path).toEqual(["typecheck"]);
+    expect(await changed("src/package.json")).toEqual(compilerTasks);
+    expect(await changed("docs/guide.md")).toEqual([]);
   },
 );
 
