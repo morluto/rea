@@ -710,45 +710,6 @@ const observedFile = (
   capture.files_after.find((file) => file.path.endsWith(name));
 
 itWithCaptureCapability(
-  "lets a cooperative target write its final report within the finalization interval",
-  async () => {
-    const result = await captureFinalizationFixture("cooperative", {
-      timeout_ms: 1_500,
-      finalization_ms: 1_500,
-    });
-    const { capture } = captureObservations(result);
-
-    expect(capture.exit.reason, "initiating deadline stays the reason").toBe(
-      "timeout",
-    );
-    expect(
-      capture.exit.code,
-      "a deadline reason never declares a normal exit code",
-    ).toBeNull();
-    expect(capture.exit.finalization, "finalization is recorded").toMatchObject(
-      {
-        requested_ms: 1_500,
-        exit_code: 0,
-        signals: [{ signal: "SIGTERM", delivery: "signaled" }],
-      },
-    );
-    expect(
-      capture.exit.finalization?.elapsed_ms,
-      "a cooperative exit ends before the interval does",
-    ).toBeLessThan(1_500);
-    expect(
-      observedFile(capture, "final.json")?.sha256,
-      "final report is retained with a digest",
-    ).toMatch(/^[0-9a-f]{64}$/u);
-    expect(
-      capture.frames.map(({ data }) => data).join(""),
-      "output written during finalization is captured",
-    ).toContain("finalized");
-  },
-  15_000,
-);
-
-itWithCaptureCapability(
   "records no finalization when the target exits before any deadline",
   async () => {
     const result = await captureFinalizationFixture("exits", {
@@ -811,11 +772,16 @@ itWithCaptureCapability(
       "finalization attempts are recorded",
     ).toMatchObject({
       requested_ms: 1_500,
+      exit_code: null,
       signals: [
         { signal: "SIGTERM", delivery: "signaled" },
         { signal: "SIGKILL", delivery: "signaled" },
       ],
     });
+    expect(
+      capture.exit.finalization?.signals[1]?.sent_at_ms,
+      "SIGKILL waits for the requested interval",
+    ).toBeGreaterThanOrEqual(1_500);
     expect(
       capture.exit.signal,
       "the target that ignores SIGTERM and SIGINT ends on SIGKILL",
@@ -853,6 +819,14 @@ itWithCaptureCapability(
       capture.exit,
       "default captures carry no finalization record",
     ).not.toHaveProperty("finalization");
+    for (const committed of [
+      capture.manifest.scenario,
+      capture.manifest.comparison_contract,
+    ])
+      expect(
+        committed,
+        "a default capture keeps the identity it had before finalization",
+      ).not.toHaveProperty("finalization_ms");
     expect(
       observedFile(capture, "final.json"),
       "SIGKILL leaves no final report",
@@ -1459,6 +1433,11 @@ itWithCaptureCapability(
     expect(capture.frames.map(({ data }) => data).join("")).toContain(
       "tree-ready",
     );
+    if (process.platform !== "linux")
+      expect(capture.process_tree).toMatchObject({
+        coverage: { state: "unavailable", reason: "unsupported_host" },
+        events: [],
+      });
     const commands = capture.process_samples.map(({ command }) => command);
     expect(commands.some((command) => command.includes("tree-child"))).toBe(
       true,

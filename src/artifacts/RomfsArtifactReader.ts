@@ -21,8 +21,7 @@ import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 import {
   ArtifactEntryContentUnavailable,
   ArtifactReaderFailure,
-  chargeArtifactExpansion,
-  createArtifactExpansionBudget,
+  ArtifactExpansionBudget,
   malformedArtifact,
   type ArtifactEntry,
 } from "../resources/index.js";
@@ -115,9 +114,10 @@ export class RomfsArtifactReader extends PositionalArtifactReader<
     if (!parsed.ok) throw mapRomfsFailure(parsed.error, signal);
 
     const image = parsed.value;
-    const declaredBytes = createArtifactExpansionBudget(
+    const declaredBytes = ArtifactExpansionBudget.forArtifact(
       Math.min(fileSize, image.metadata.full_size),
       this.#expandedBytes,
+      "capacity",
     );
     const measureRequiredBytes = () => expansionRequirement(image);
     this.#truncatedEntries.clear();
@@ -143,12 +143,7 @@ export class RomfsArtifactReader extends PositionalArtifactReader<
       const refusal =
         size === null
           ? undefined
-          : chargeArtifactExpansion(
-              declaredBytes,
-              size,
-              "capacity",
-              measureRequiredBytes,
-            );
+          : declaredBytes.charge(size, measureRequiredBytes);
       if (refusal !== undefined) {
         terminalFailure = refusal;
         limitations.push(refusal.message);

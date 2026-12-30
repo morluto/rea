@@ -169,14 +169,18 @@ export class ArtifactResourceScope {
     };
   }
 
-  async run<T>(operation: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+  async run<T>(
+    operation: () => Promise<T>,
+    signal?: AbortSignal,
+    cancel?: (reason: unknown) => never,
+  ): Promise<T> {
     while (true) {
       if (this.#closed)
         throw new ArtifactReaderFailure(
           "unavailable",
           "Artifact resource scope is closed",
         );
-      assertArtifactReadActive(signal);
+      assertArtifactReadActive(signal, cancel);
       const cleanup =
         this.#draining ??
         (this.#pending.size > 0 ? this.retryCleanup() : undefined);

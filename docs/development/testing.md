@@ -564,8 +564,11 @@ is greater, to report a failure. Consider a local source test tagged
   the child's own deadline.
 
 A wait started late can outlast the test. Use the project's `waitFor` helper
-instead of `vi.waitFor`. The `rea/project-wait-deadline` rule rejects
-`vi.waitFor` and explicit poll timeouts.
+instead of `vi.waitFor`. When waiting for an event with `once` from
+`node:events`, import `testWaitDeadline` from `tests/support/testWait.ts`
+and use `AbortSignal.timeout(testWaitDeadline())` if the wait needs a deadline. The
+`rea/project-wait-deadline` rule rejects `vi.waitFor`, explicit poll timeouts
+and fixed numeric abort deadlines on these event waits.
 
 Deadlines detect hangs. To test prompt cancellation, require it to finish
 before releasing the gate that would otherwise let the operation complete.

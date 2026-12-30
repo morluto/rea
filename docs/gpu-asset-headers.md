@@ -48,6 +48,11 @@ Detection reads the bytes, so the file name does not matter:
   by its `mimeType` (`images/<n>.png`). An embedded image therefore gets its
   own content hash. The image must fit within both `buffers[0].byteLength`
   and the BIN chunk. Alignment padding remains in the raw chunk region.
+  GLB 2 requires one JSON chunk first and permits one BIN chunk second.
+  A second JSON chunk or a BIN chunk in any other position makes coverage
+  `unknown`. The inventory reports the first misplaced chunk, lists readable
+  regions and keeps using the first JSON and first BIN for image lookup.
+  Extension chunks after the standard chunks are allowed.
   If `buffers[0]` declares a byte length and omits `uri`, GLB 2 permits up to
   three extra BIN bytes for alignment. A missing, short or excessively padded
   BIN chunk makes coverage `unknown` even for models without images.

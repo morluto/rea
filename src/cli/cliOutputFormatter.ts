@@ -202,7 +202,7 @@ export const prepareDelimitedOutput = (
     typeof metadata.command === "string" ? metadata.command : undefined;
   const invalid = (path: readonly string[], message: string) =>
     err(delimitedOutputInputError(path, message, operation));
-  if (!isPlainObjectArray(rows))
+  if (!isRecordArray(rows, "plain"))
     return invalid(
       ["--filter-output"],
       Array.isArray(rows)
@@ -297,28 +297,26 @@ const encodeDelimitedScalar = (
 const isSpreadsheetFormula = (value: string): boolean =>
   /^[\u0000-\u0020]*[=+\-@]/u.test(value) || /^[\t\r]/u.test(value);
 
-const isPlainObjectArray = (
+const isRecordArray = (
   value: unknown,
-): value is readonly Readonly<Record<string, unknown>>[] =>
-  Array.isArray(value) &&
-  value.every(
-    (row: unknown) =>
-      isRecord(row) &&
-      (Object.getPrototypeOf(row) === Object.prototype ||
-        Object.getPrototypeOf(row) === null),
-  );
+  kind: "plain" | "any",
+): value is Record<string, unknown>[] => {
+  if (!Array.isArray(value)) return false;
+  for (const row of value) {
+    if (!isRecord(row)) return false;
+    if (kind === "plain") {
+      const prototype: unknown = Object.getPrototypeOf(row);
+      if (prototype !== Object.prototype && prototype !== null) return false;
+    }
+  }
+  return true;
+};
 
 const isScalar = (value: unknown): boolean =>
   value === null || value === undefined || typeof value !== "object";
 
 const isFlatObject = (value: Record<string, unknown>): boolean =>
   Object.values(value).every(isScalar);
-
-const isObjectArray = (value: unknown): value is Record<string, unknown>[] =>
-  Array.isArray(value) &&
-  value.length > 0 &&
-  value.every((item) => isRecord(item)) &&
-  value.some((item) => Object.keys(item).length > 0);
 
 const escapeInlineSyntax = (
   match: string,
@@ -428,10 +426,22 @@ const markdownCell = (value: unknown): string =>
       ? ""
       : String(value);
 
+function* markdownFields(
+  value: Record<string, unknown>,
+): Generator<[string, unknown]> {
+  for (const name of Object.keys(value)) {
+    const child = value[name];
+    if (child !== undefined) yield [name, child];
+  }
+}
+
 const formatKeyValueTable = (value: Record<string, unknown>): string =>
   renderTable(
     ["Key", "Value"],
-    Object.entries(value).map(([key, child]) => [key, markdownCell(child)]),
+    Array.from(markdownFields(value), ([key, child]) => [
+      key,
+      markdownCell(child),
+    ]),
   );
 
 const formatObjectTable = (
@@ -440,9 +450,10 @@ const formatObjectTable = (
   const keys = new Set<string>();
   let fields = 0;
   for (const item of items) {
-    const names = Object.keys(item);
-    fields += names.length;
-    for (const name of names) keys.add(name);
+    for (const [name] of markdownFields(item)) {
+      fields++;
+      keys.add(name);
+    }
   }
   if (keys.size * items.length > MAX_TABLE_EXPANSION * fields)
     return renderTable(
@@ -450,7 +461,7 @@ const formatObjectTable = (
       items.map((item) => [stringifyJson(item)]),
     );
   const headers = [...keys];
-  if (headers.length === 0) return markdownCell(items);
+  if (headers.length === 0) return escapeMarkdownText(markdownCell(items));
   return renderTable(
     headers,
     items.map((item) =>
@@ -475,7 +486,7 @@ const formatMarkdown = (value: unknown): string => {
     let text: string;
     if (isScalar(current)) text = escapeMarkdownText(String(current));
     else if (Array.isArray(current))
-      text = isObjectArray(current)
+      text = isRecordArray(current, "any")
         ? formatObjectTable(current)
         : escapeMarkdownText(markdownCell(current));
     else {
@@ -484,7 +495,7 @@ const formatMarkdown = (value: unknown): string => {
         if (ancestors.has(object))
           throw new TypeError("Cannot render a circular Markdown section");
         ancestors.add(object);
-        frames.push({ object, entries: Object.entries(object).values() });
+        frames.push({ object, entries: markdownFields(object) });
         return;
       }
       text = formatKeyValueTable(object);

@@ -3511,6 +3511,9 @@ it.each([
       web_network: false,
     },
     "scripts/lib/browser-process-startup.mts",
+    "src/process/ProviderDeadline.ts",
+    "src/domain/deadline.ts",
+    "src/kernel/RetryableClose.ts",
     "scripts/lib/browser-runtime-fixture-lifecycle.mjs",
   ),
   [
@@ -4499,6 +4502,7 @@ it.each([
   "scripts/run-typescript.mjs",
   "scripts/run-typescript.d.mts",
   "scripts/run-turbo.mjs",
+  "src/filesystem/MsixPackageStorage.ts",
   "scripts/run-turbo.d.mts",
   "turbo.json",
   "tsconfig.json",

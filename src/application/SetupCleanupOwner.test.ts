@@ -416,12 +416,18 @@ it("retains earlier independent owner evidence alongside the latest retry cause"
   const owner = new SetupCleanupOwner([
     { close: async () => (++calls === 1 ? firstSource : secondSource) },
   ]);
-  await owner.close();
+  const first = await owner.close();
   const latest = await owner.close();
   expect(errorSources(latest).has(firstSource)).toBe(true);
   expect(errorSources(latest).has(secondSource)).toBe(true);
   await firstLease.release();
+  for (const report of [first, latest]) {
+    expect(report?.cleanupIncomplete).toBe(true);
+    expect(report?.cleanupResources).toEqual(["/second"]);
+  }
   await secondLease.release();
+  expect(first?.cleanupIncomplete).toBe(false);
+  expect(latest?.cleanupIncomplete).toBe(false);
   expect(await owner.close()).toBeUndefined();
 });
 

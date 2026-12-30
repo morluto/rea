@@ -551,6 +551,27 @@ it.each([
   },
 );
 
+const exportColumn = async (
+  report: unknown,
+  format: "csv" | "tsv",
+  table: string,
+  column: string,
+) => {
+  const output = await runFilteredCli(
+    report,
+    format,
+    `normalized_result.${table}`,
+    [column],
+  );
+  const [line, ...rows] = output.trimEnd().split(/\r?\n/u);
+  expect(line).toMatch(/^# rea-delimited-v1 /u);
+  return {
+    rows,
+    pagination: JSON.parse(line!.slice("# rea-delimited-v1 ".length))
+      .pagination,
+  };
+};
+
 it.each(["csv", "tsv"] as const)(
   "only exports the asset catalog record cursor for the paged %s table",
   async (format) => {
@@ -581,21 +602,135 @@ it.each(["csv", "tsv"] as const)(
       ["catalogs", "path", "Assets.car"],
       ["resource_key_matches", "key", "One"],
     ] as const) {
-      const output = await runFilteredCli(
+      const { rows, pagination } = await exportColumn(
         { operation: "inspect_asset_catalog", normalized_result: result },
         format,
-        `normalized_result.${table}`,
-        [column],
+        table,
+        column,
       );
-      const [line, ...rows] = output.trimEnd().split(/\r?\n/u);
       expect(rows).toEqual([column, value]);
-      expect(
-        JSON.parse(line!.slice("# rea-delimited-v1 ".length)).pagination,
-      ).toEqual(
+      expect(pagination).toEqual(
         table === "records"
           ? { offset: 1, limit: 1, next_offset: 2, truncated: true }
           : {},
       );
+    }
+  },
+);
+
+it.each(["csv", "tsv"] as const)(
+  "keeps the native trace node cursor off unpaged %s rows",
+  async (format) => {
+    const exportTable = async (
+      table: string,
+      column: string,
+      capped = false,
+    ) => {
+      return exportColumn(
+        {
+          operation: "trace_native_values",
+          normalized_result: {
+            nodes: [{ id: "n1" }],
+            edges: [{ source: "n1", target: "n2" }],
+            procedures: [{ address: "main" }],
+            unknowns: [{ procedure: "main", reason: "unresolved" }],
+            next_offset: 1,
+            page_truncated: true,
+            traversal: capped
+              ? { status: "truncated", reasons: ["max_nodes"] }
+              : { status: "complete" },
+            truncated: true,
+          },
+        },
+        format,
+        table,
+        column,
+      );
+    };
+    for (const [table, column] of [
+      ["procedures", "address"],
+      ["unknowns", "procedure"],
+    ] as const) {
+      expect(await exportTable(table, column)).toEqual({
+        rows: [column, "main"],
+        pagination: {},
+      });
+      expect((await exportTable(table, column, true)).pagination).toEqual({
+        truncated: true,
+      });
+    }
+    for (const [table, column] of [
+      ["nodes", "id"],
+      ["edges", "source"],
+    ] as const)
+      expect(await exportTable(table, column)).toEqual({
+        rows: [column, "n1"],
+        pagination: { next_offset: 1, truncated: true },
+      });
+  },
+);
+
+it.each(["csv", "tsv"] as const)(
+  "keeps native search cursors off scope-wide %s tables",
+  async (format) => {
+    for (const [operation, scopeTables] of [
+      [
+        "search_bytes",
+        ["skipped_uninitialized", "skipped_not_loaded", "skipped_overlays"],
+      ],
+      ["search_instructions", ["ranges", "skipped"]],
+    ] as const) {
+      const instruction = operation === "search_instructions";
+      for (const next_cursor of ["resume", null]) {
+        const page = {
+          next_cursor,
+          ...(instruction ? { truncated: next_cursor !== null } : {}),
+        };
+        const searched = {
+          ...Object.fromEntries(
+            scopeTables.map((key) => [
+              key,
+              [{ start: "0x10", segment: ".bss" }],
+            ]),
+          ),
+          ...(!instruction ? { blocks: [{ start: "0x20" }] } : {}),
+        };
+        const report = {
+          operation,
+          normalized_result: {
+            ...page,
+            searched,
+            matches: [{ address: "0x20" }],
+          },
+        };
+        expect(
+          await exportColumn(report, format, "matches", "address"),
+        ).toEqual({
+          rows: ["address", "0x20"],
+          pagination: page,
+        });
+        if (!instruction)
+          expect(
+            await exportColumn(report, format, "searched.blocks", "start"),
+          ).toEqual({
+            rows: ["start", "0x20"],
+            pagination: page,
+          });
+        for (const key of scopeTables) {
+          const range = key === "ranges";
+          expect(
+            await exportColumn(
+              report,
+              format,
+              `searched.${key}`,
+              range ? "start" : "segment",
+            ),
+          ).toEqual({
+            rows: range ? ["start", "0x10"] : ["segment", ".bss"],
+            pagination: {},
+          });
+        }
+      }
     }
   },
 );

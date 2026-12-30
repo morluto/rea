@@ -61,6 +61,8 @@ export const NUPKG_LIMITATIONS = {
   ambiguousRootNuspec:
     "Multiple root .nuspec members are present; identity was not decoded.",
   malformedNuspec: "The selected .nuspec is not well-formed XML.",
+  missingRequiredFields: (fields: readonly string[]): string =>
+    `The selected .nuspec lacks a readable value for required metadata field(s) ${fields.join(", ")}.`,
   ungroupedBesideGroups: (count: number): string =>
     `${String(count)} ungrouped <dependency> element(s) beside <group> elements were omitted: NuGet's restore-time NuspecReader reads only the groups when any group is present, and nuget pack refuses this mix.`,
 } as const;
@@ -330,6 +332,24 @@ const emptyNuspecMetadata = (): NuspecMetadata => ({
   dependency_groups: [],
 });
 
+const hasSymbolsPackageType = (metadata: Element): boolean => {
+  for (const types of iterateXmlChildElements(metadata, "packageTypes")) {
+    for (const type of iterateXmlChildElements(types, "packageType")) {
+      if (xmlTrimmedAttribute(type, "name")?.toLowerCase() !== "symbolspackage")
+        continue;
+      const version = type.getAttributeNS(null, "version");
+      if (version === null) return true;
+      const parts = version.split(".", 3);
+      if (
+        parts.length === 2 &&
+        parts.every((part) => /^[ \t\r\n]*[+-]?0+[ \t\r\n]*$/u.test(part))
+      )
+        return true;
+    }
+  }
+  return false;
+};
+
 const parseNuspecDocument = async (
   bytes: Uint8Array,
   limitations: string[],
@@ -361,16 +381,25 @@ const parseNuspecDocument = async (
     ? xmlTrimmedAttribute(licenseElement, "type")?.toLowerCase()
     : undefined;
   const repositoryElement = metadataElement("repository");
+  const identity = {
+    id: xmlTrimmedDirectText(metadataElement("id")),
+    version: xmlTrimmedDirectText(metadataElement("version")),
+    authors: indexedMetadataText(metadata, "authors"),
+    description: indexedMetadataText(metadata, "description"),
+    development_dependency: parseTrueFalseText(
+      xmlTrimmedDirectText(metadataElement("developmentDependency")),
+    ),
+  };
+  const required = ["id", "version", "authors", "description"] as const;
+  const missing = required.filter(
+    (field) =>
+      identity[field] === null &&
+      (field !== "authors" || !hasSymbolsPackageType(metadata)),
+  );
+  if (missing.length > 0)
+    limitations.push(NUPKG_LIMITATIONS.missingRequiredFields(missing));
   return {
-    identity: {
-      id: xmlTrimmedDirectText(metadataElement("id")),
-      version: xmlTrimmedDirectText(metadataElement("version")),
-      authors: indexedMetadataText(metadata, "authors"),
-      description: indexedMetadataText(metadata, "description"),
-      development_dependency: parseTrueFalseText(
-        xmlTrimmedDirectText(metadataElement("developmentDependency")),
-      ),
-    },
+    identity,
     license:
       licenseElement === undefined
         ? null
@@ -667,16 +696,6 @@ export const parseNugetNupkg = async (
     const decoded = await parseNuspecDocument(nuspecBytes, limitations, signal);
     const licenseIssue = licenseFileLimitation(decoded.license, contents);
     if (licenseIssue !== undefined) limitations.push(licenseIssue);
-    if (
-      decoded.identity !== null &&
-      decoded.identity.id === null &&
-      decoded.identity.version === null &&
-      decoded.identity.authors === null &&
-      decoded.identity.description === null
-    )
-      limitations.push(
-        "The selected .nuspec metadata did not include id, version, authors, or description.",
-      );
     return report(nuspec, decoded);
   } finally {
     subscription?.[Symbol.dispose]();

@@ -582,6 +582,11 @@ it("matches guidance search, section and continuation results across CLI and the
   });
   await client.connect(transport);
 
+  const { tools } = await client.listTools();
+  const search = tools.find(({ name }) => name === "search_guidance");
+  expect(search?.description).toMatch(/\bnext_cursor\b.*\bcursor\b/u);
+  expect(search?.inputSchema.properties).toHaveProperty("cursor");
+
   const query = "exact JavaScript module";
   const cliSearch = await run(["guidance", "--query", query]);
   expect(cliSearch.exitCode, cliSearch.stdout).toBe(0);

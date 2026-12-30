@@ -4,7 +4,7 @@ import { basename, dirname, isAbsolute, join, relative } from "node:path";
 import { isPathWithinRoot } from "../domain/localPath.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { errorMessage } from "../kernel/errorMessage.js";
-import { isMissingPathError } from "../filesystem/isMissingPathError.js";
+import { isMissingPathError } from "./isMissingPathError.js";
 
 export interface MsixPackageView {
   readonly packageFamilyName: string;

@@ -74,6 +74,7 @@ import {
   openCdpEndpoint,
   openCdpTargetSession,
   type CdpTargetSession,
+  type CdpTransportDisposition,
 } from "./CdpTargetSession.js";
 import { capturePage, type CapturedPage } from "./CdpPageCapture.js";
 import {
@@ -194,11 +195,8 @@ export class CdpBrowserProvider implements BrowserObservationPort {
           reuseBrowserSocket: true,
         },
       );
-      if (endpoint.connection !== undefined) {
-        if (endpoint.reusableBrowserSocket === true)
-          await this.#owner.releaseBrowserSocket(endpoint.connection);
-        else await this.#owner.finish(endpoint.connection);
-      }
+      if (endpoint.connection !== undefined)
+        await this.#owner.releaseBrowserSocket(endpoint.connection);
       const { discovery } = endpoint;
       const selected = selectTargets(
         discovery,
@@ -498,6 +496,17 @@ interface CdpTargetOperationSession<Input> {
   readonly progress?: NonNullable<ExecutionOptions["progress"]>;
 }
 
+type BrowserTargetCleanup =
+  | {
+      readonly kind: "release" | "evict";
+      readonly connection: CdpTargetSession["connection"];
+    }
+  | {
+      readonly kind: "attached";
+      readonly session: CdpTargetSession;
+      disposition: CdpTransportDisposition;
+    };
+
 const withTargetSession = async <
   Input extends Pick<
     InspectWebPageInput,
@@ -529,10 +538,10 @@ const withTargetSession = async <
     commandTimeoutMs,
     reuseBrowserSocket: true,
   });
-  let targetSession: CdpTargetSession | undefined;
-  let attachAttempted = false;
-  let childCleanupConfirmed = true;
-  let attachRejected = false;
+  let cleanup: BrowserTargetCleanup | undefined =
+    endpoint.connection === undefined
+      ? undefined
+      : { kind: "release", connection: endpoint.connection };
   const finalized = await runOwned<Output>(
     async () => {
       try {
@@ -549,8 +558,9 @@ const withTargetSession = async <
           )
             ? input
             : { ...input, allowed_origins: [...allowedOrigins] };
-        attachAttempted = endpoint.connection !== undefined;
-        targetSession = await openCdpTargetSession(
+        if (endpoint.connection !== undefined)
+          cleanup = { kind: "evict", connection: endpoint.connection };
+        const targetSession = await openCdpTargetSession(
           endpoint,
           target,
           operation,
@@ -560,10 +570,17 @@ const withTargetSession = async <
             owner,
           },
         );
+        const attached: BrowserTargetCleanup = {
+          kind: "attached",
+          session: targetSession,
+          disposition: endpoint.connection === undefined ? "finish" : "release",
+        };
+        cleanup = attached;
         return ok(
           await work({
             requireTransportClose: () => {
-              childCleanupConfirmed = false;
+              if (attached.disposition === "release")
+                attached.disposition = "evict";
             },
             connection: targetSession.connection,
             sessionId: targetSession.sessionId,
@@ -577,7 +594,8 @@ const withTargetSession = async <
           }),
         );
       } catch (cause: unknown) {
-        attachRejected = cause instanceof CdpCommandRejection;
+        if (cleanup?.kind === "evict" && cause instanceof CdpCommandRejection)
+          cleanup = { kind: "release", connection: cleanup.connection };
         return err(providerError(cause, operation));
       }
     },
@@ -590,25 +608,20 @@ const withTargetSession = async <
         : { partial: partialObservation }),
       close: async () => {
         try {
-          if (targetSession !== undefined)
-            await closeCdpTargetSession(
-              targetSession,
-              options.signal,
-              owner,
-              endpoint.reusableBrowserSocket === true,
-              childCleanupConfirmed,
-            );
-          if (
-            endpoint.connection !== undefined &&
-            endpoint.connection !== targetSession?.connection
-          ) {
-            if (endpoint.reusableBrowserSocket === true) {
-              if (attachAttempted && !attachRejected)
-                await owner.evictBrowserSocket(endpoint.connection);
-              else await owner.releaseBrowserSocket(endpoint.connection);
-            } else {
-              await owner.finish(endpoint.connection);
-            }
+          switch (cleanup?.kind) {
+            case undefined:
+              return;
+            case "attached":
+              return await closeCdpTargetSession(
+                cleanup.session,
+                options.signal,
+                owner,
+                cleanup.disposition,
+              );
+            case "release":
+              return await owner.releaseBrowserSocket(cleanup.connection);
+            case "evict":
+              return await owner.evictBrowserSocket(cleanup.connection);
           }
         } catch (cause: unknown) {
           const failure = cause instanceof AnalysisError ? cause : undefined;

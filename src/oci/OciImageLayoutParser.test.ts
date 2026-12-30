@@ -1,3 +1,8 @@
+import { expectCancellationDuringRetry } from "../../tests/fixtures/descriptorCloseFailure.js";
+import {
+  phaseGate,
+  type PhaseGate,
+} from "../../tests/support/lifecycleHarness.js";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
@@ -1637,14 +1642,18 @@ it.each([
   expect(await providerFailure(join(root, ...selection))).toMatchObject(error);
 });
 
-const failFirstReaderClose = () => {
+const failFirstReaderClose = (retry?: PhaseGate<DirectoryArtifactReader>) => {
   const nativeClose = DirectoryArtifactReader.prototype.close;
   const close = vi
     .spyOn(DirectoryArtifactReader.prototype, "close")
-    .mockImplementation(function (this: DirectoryArtifactReader) {
-      return nativeClose.call(this);
-    })
     .mockRejectedValueOnce(new Error("controlled close failure"));
+  if (retry)
+    close.mockImplementationOnce(async function (
+      this: DirectoryArtifactReader,
+    ) {
+      await retry.hold(this);
+      return nativeClose.call(this);
+    });
   onTestFinished(() => close.mockRestore());
   return close;
 };
@@ -1695,6 +1704,31 @@ it("keeps malformed index.json as the primary when its handle close fails", asyn
     partialObservation: OCI_LAYOUT_SNAPSHOT,
   });
   expect(JSON.stringify(primary)).toContain("is not valid JSON");
+});
+
+it("cancels an OCI inspection while the retained reader closes", async () => {
+  const { root } = await layoutFixture();
+  const input = inspectOciImageLayoutInputSchema.parse({ path: root });
+  const retry = phaseGate<DirectoryArtifactReader>();
+  const close = failFirstReaderClose(retry);
+  const provider = new OciImageLayoutProvider();
+  onTestFinished(() => provider.close());
+  const first = await provider.inspect(input);
+  expect(first).toMatchObject({
+    ok: false,
+    error: { cleanupIncomplete: true },
+  });
+  await expectCancellationDuringRetry(
+    retry,
+    (signal) => provider.inspect(input, { signal }),
+    (retained) => {
+      expect(close).toHaveBeenCalledTimes(2);
+      expect(retained).toBe(close.mock.contexts[0]);
+    },
+  );
+  const resumed = await provider.inspect(input);
+  expect(resumed.ok).toBe(true);
+  expect(close).toHaveBeenCalledTimes(3);
 });
 
 it("keeps the completed inventory when reader cleanup fails, then retries cleanup", async () => {

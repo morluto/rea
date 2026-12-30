@@ -41,6 +41,11 @@ import { RegularFileCleanupFailure } from "./filesystem/OwnedRegularFile.js";
 import { registeredEmptyRunner } from "../tests/support/desktopBuildDoctor.js";
 import { readDesktopBuildFacts } from "./desktop/DesktopBuildDoctorFacts.js";
 
+vi.mock(
+  import("./contracts/catalog/defaultCatalogIdentity.js"),
+  () => import("./contracts/catalog/defaultCatalogIdentity.fixture.js"),
+);
+
 const readyDisplay = {
   ok: true,
   strategy: "direct",

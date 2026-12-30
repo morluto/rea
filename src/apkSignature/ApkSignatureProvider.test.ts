@@ -1,5 +1,5 @@
 import { u16, u32, u64 } from "../../tests/fixtures/apkSignature/integers.js";
-import { createHash } from "node:crypto";
+import { createHash, X509Certificate } from "node:crypto";
 import { deflateRawSync } from "node:zlib";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -13,15 +13,21 @@ import {
   APK_SIGNATURE_V3_ID,
   LEAF_CERTIFICATE,
   LEAF_SHA256,
+  OID_ECDSA_SHA256,
+  OID_SHA256,
   OPENSSL_BLOCK_ISSUER_SERIAL,
   ROOT_CERTIFICATE,
   ROOT_SHA256,
+  oid,
+  organizationalUnits,
   signedDataBlock,
   signerInfo,
+  tlv,
   v2SchemeValue,
   zipEntryOffsets,
   v3SchemeValue,
   withSigningBlock,
+  withSubject,
   zipWith,
 } from "../../tests/fixtures/apkSignature/v1SignatureBlock.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
@@ -32,6 +38,15 @@ import { APK_SIGNATURE_BUDGETS } from "../domain/apkSignature/apkSignatureQuery.
 import { decodeV1SignerFromReader } from "./apkV1Signers.js";
 import { apkSignatureFailure } from "./apkSignatureFailures.js";
 import { apkSchemeValue } from "../../tests/fixtures/apkSignature/signingScheme.js";
+
+const LEAF_KEY_IDENTIFIED_SIGNER = tlv(
+  0x30,
+  tlv(0x02, Uint8Array.of(3)),
+  tlv(0x80, Buffer.from("eeee4ca425e9750d7ab95429abcc7c66a10869f8", "hex")),
+  tlv(0x30, oid(OID_SHA256)),
+  tlv(0x30, oid(OID_ECDSA_SHA256)),
+  tlv(0x04, Uint8Array.of(1, 2, 3)),
+);
 
 const zipOf = async (names: readonly string[]): Promise<Uint8Array> => {
   const writer = new ZipWriter(new Uint8ArrayWriter());
@@ -345,6 +360,80 @@ describe("ApkSignatureProvider v1 signers", () => {
     expect(oversized?.decode_error).toContain("over the 1048576-byte bound");
     expect(r.posture.v1_signers_match_block_signers).toBeNull();
   });
+
+  it.each(["issuer-and-serial", "subject-key-identifier"] as const)(
+    "keeps the certificate unknown when distinct ones match one %s",
+    async (identifiedBy) => {
+      const alternate = withSubject(
+        LEAF_CERTIFICATE,
+        organizationalUnits(1, "Another certificate"),
+      );
+      const original = new X509Certificate(LEAF_CERTIFICATE);
+      const changed = new X509Certificate(alternate);
+      expect([changed.issuer, changed.serialNumber]).toEqual([
+        original.issuer,
+        original.serialNumber,
+      ]);
+      const bySerial = identifiedBy === "issuer-and-serial";
+      const signer = bySerial
+        ? signerInfo({ names: LEAF_CERTIFICATE })
+        : LEAF_KEY_IDENTIFIED_SIGNER;
+      for (const [certificates, expected] of [
+        [[LEAF_CERTIFICATE, alternate], null],
+        [[alternate, LEAF_CERTIFICATE], null],
+        [[LEAF_CERTIFICATE, LEAF_CERTIFICATE, alternate], null],
+        [[LEAF_CERTIFICATE, LEAF_CERTIFICATE], LEAF_SHA256],
+        [[ROOT_CERTIFICATE, LEAF_CERTIFICATE], LEAF_SHA256],
+      ] as const) {
+        const zip = await zipWith([
+          { name: "META-INF/CERT.SF", data: "Signature-Version: 1.0" },
+          {
+            name: "META-INF/CERT.EC",
+            data: signedDataBlock({ certificates, signerInfos: [signer] }),
+          },
+        ]);
+        const result = await provider.inspect({
+          path: await write(
+            "v1-identity.apk",
+            withSigningBlock(zip, [
+              {
+                id: APK_SIGNATURE_V2_ID,
+                value: v2SchemeValue(LEAF_CERTIFICATE),
+              },
+            ]),
+          ),
+        });
+        if (!result.ok) throw result.error;
+        const { schemes, posture } = apkSignatureResultSchema.parse(
+          result.value.result,
+        );
+        const [found] = schemes.v1.signers;
+        expect(found?.decode_error).toBeNull();
+        expect(
+          found?.certificates.map(
+            ({ sha256_fingerprint }) => sha256_fingerprint,
+          ),
+        ).toEqual(
+          certificates.map((bytes) =>
+            createHash("sha256").update(bytes).digest("hex"),
+          ),
+        );
+        expect({
+          certificate: found?.certificate?.sha256_fingerprint ?? null,
+          identified: found?.signer_infos[0]?.certificate_sha256,
+          agreement: posture.v1_signers_match_block_signers,
+          noted: result.value.limitations.some((note) =>
+            note.includes("multiple distinct certificates match"),
+          ),
+        }).toEqual({
+          certificate: expected,
+          identified: expected,
+          agreement: bySerial && expected !== null ? true : null,
+          noted: expected === null,
+        });
+      }
+    },
+  );
 
   it("bounds inflation by the per-block limit, not by the declared size", async () => {
     const zip = Buffer.from(
