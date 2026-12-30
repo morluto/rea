@@ -17,6 +17,10 @@ import {
   platformsOf,
 } from "./appleBundleAnatomy.js";
 import {
+  appleBundlePlacementSchema,
+  projectAppleBundlePlacement,
+} from "./appleBundlePlacement.js";
+import {
   isSwiftRuntimeLibrary,
   nativeRuntimeBridgeBasis,
   nativeRuntimeConvention,
@@ -79,6 +83,12 @@ export const appleApplicationProjectionInputSchema = requirePresence(
         "Maximum bytes read from one property list or helper (default 256 MiB); a larger file stays unknown. Needs artifact_path",
       )
       .exactOptional(),
+    include_bundle_placement: z
+      .boolean()
+      .exactOptional()
+      .describe(
+        "Include static Apple bundle placement findings and per-rule coverage.",
+      ),
   }),
   [
     {
@@ -137,6 +147,7 @@ export const appleApplicationProjectionResultSchema = z.strictObject({
     }),
   ),
   bridge_candidate_coverage: bridgeCandidateCoverageSchema,
+  bundle_placement: appleBundlePlacementSchema.exactOptional(),
   coverage: projectionCoverageSchema,
   limitations: z.array(z.string()),
 });
@@ -150,6 +161,7 @@ type RootFormat = (typeof APPLE_ROOT_FORMATS)[number];
 
 export const projectAppleInventory = (
   source: ParsedInventorySet,
+  includeBundlePlacement = false,
 ): Result<AppleApplicationProjectionResult, AnalysisInputError> => {
   const { evidence, inventory } = source;
   const format = inventory.manifest.root_format;
@@ -163,10 +175,15 @@ export const projectAppleInventory = (
     );
   const { entries, fileComponents, unresolved } =
     projectedInventoryEntries(inventory);
-  const { roots, bundles } = projectAppleBundleAnatomy(entries, {
-    name: evidenceSubjectDisplay(evidence[0] ?? {})?.name ?? "",
-    format: rootFormat,
-  });
+  const anatomy = projectAppleBundleAnatomy(
+    entries,
+    {
+      name: evidenceSubjectDisplay(evidence[0] ?? {})?.name ?? "",
+      format: rootFormat,
+    },
+    includeBundlePlacement,
+  );
+  const { roots, bundles } = anatomy;
   const { all, unattributed } = attributeComponents(
     fileComponents,
     roots,
@@ -228,6 +245,14 @@ export const projectAppleInventory = (
     relationships: null,
     bridge_candidates: bridgeProjection.candidates,
     bridge_candidate_coverage: bridgeProjection.coverage,
+    ...(includeBundlePlacement
+      ? {
+          bundle_placement: projectAppleBundlePlacement(
+            anatomy,
+            hasCompleteInventoryCoverage(inventory, "container-entries"),
+          ),
+        }
+      : {}),
     coverage,
     limitations,
   };

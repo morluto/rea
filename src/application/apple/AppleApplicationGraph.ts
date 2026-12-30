@@ -41,9 +41,13 @@ export const projectAppleApplicationEvidence = async (
   );
   if (!resolved.ok) return resolved;
   const { source, input } = resolved.value;
-  const projected = projectAppleInventory(source);
+  const {
+    artifact_path: path,
+    max_declaration_bytes: maximumBytes,
+    include_bundle_placement: includePlacement,
+  } = input;
+  const projected = projectAppleInventory(source, includePlacement);
   if (!projected.ok) return projected;
-  const { artifact_path: path, max_declaration_bytes: maximumBytes } = input;
   let result = projected.value;
   if (path !== undefined) {
     const declarations = await readDeclarations(result, path, {
@@ -67,6 +71,9 @@ export const projectAppleApplicationEvidence = async (
         ...(maximumBytes === undefined
           ? {}
           : { max_declaration_bytes: maximumBytes }),
+        ...(includePlacement === undefined
+          ? {}
+          : { include_bundle_placement: includePlacement }),
       },
     ),
   );
