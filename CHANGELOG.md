@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Let a cancelled Android class mapping read return while a previous mapping file close is still being retried. Cleanup continues, and a later request reads the released file.
+
 - Let a cancelled binary hardening inspection return while a previous file close finishes. [#26825](https://github.com/morluto/rea/pull/26825) Thanks @XiaoBinGan.
 
 - Stop suggesting flags such as `--json` where `--format` needs a format name. [#26798](https://github.com/morluto/rea/pull/26798) Thanks @XiaoBinGan.
