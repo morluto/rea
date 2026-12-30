@@ -93,6 +93,8 @@
 
 - Show help without guessing a command when the command name is empty. [#26764](https://github.com/morluto/rea/pull/26764)
 
+- Press Tab to complete client names after `rea setup --client`, `rea setup --skill-client` or `rea doctor --client`. Bash also completes `--option=value` without repeating the option name. [#26069](https://github.com/morluto/rea/issues/26069) [#26788](https://github.com/morluto/rea/pull/26788) Thanks @XiaoBinGan.
+
 - CLI help shows the accepted choices for repeatable options such as `rea doctor --provider`. The same choices appear in shell completions.
 
 - Report the saved snapshot path when a batch is cancelled after publication.
