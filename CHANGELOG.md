@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Report the path field and its byte offset in the containing file when a Godot pack member name is malformed. [#26868](https://github.com/morluto/rea/pull/26868) Thanks @2SinceJuly.
+- Let a cancelled Ghidra language catalog read return while a previous descriptor close is retried. [#26871](https://github.com/morluto/rea/pull/26871) Thanks @XiaoBinGan.
 
 - Let a cancelled binary hardening inspection return while a previous file close finishes. [#26825](https://github.com/morluto/rea/pull/26825) Thanks @XiaoBinGan.
 
