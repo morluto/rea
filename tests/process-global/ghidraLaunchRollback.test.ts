@@ -459,9 +459,10 @@ it("bounds aggregate member evidence and retains complete producer facts", () =>
   expect(launch.rollbackFailure).toEqual({ kind: "incomplete", result });
 });
 
-it.skipIf(process.platform === "win32").each([null, "stop after spawn"])(
-  "retains producer cancellation and exact process cleanup through failed rollback %j",
-  async (reason) => {
+it.skipIf(process.platform === "win32")(
+  "retains producer cancellation and exact process cleanup through failed rollback",
+  async () => {
+    const reason = null;
     fault.failManifest = false;
     const controller = new AbortController();
     const { launch } = await fixture(

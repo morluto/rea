@@ -39,7 +39,7 @@ import { ConfigurationError } from "../domain/configurationErrors.js";
 import {
   type MsixPackageView,
   windowsAppDataRoots,
-} from "./MsixPackageStorage.js";
+} from "../filesystem/MsixPackageStorage.js";
 import { kiloProjectLocation } from "./McpRegistrationKiloLocations.js";
 import type {
   McpRegistrationLocationResult,
@@ -100,6 +100,7 @@ export interface SetupClient {
   >;
   readonly readOnlyFiles?: readonly string[];
   readonly claudeImportPaths?: readonly string[];
+  readonly dshToolLoading?: "eager" | "on-demand";
   readonly piSettings?: PiProjectSettings;
   readonly geminiSettings?: {
     readonly systemPath: string;

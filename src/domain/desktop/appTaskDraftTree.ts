@@ -24,6 +24,10 @@ const readableEntry = (view: JsonValue | null, pointer: string) => {
     : undefined;
 };
 
+export const completeJsonEntry = (view: JsonValue, list: string) =>
+  readableEntry(view, list)?.format === "json" &&
+  !zipArrayLeavesOut(view, list);
+
 export const checkEntryFormat = (
   view: JsonValue | null,
   check: DesktopTaskCheckInput,

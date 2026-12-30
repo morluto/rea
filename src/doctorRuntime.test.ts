@@ -1,3 +1,4 @@
+import { createDeferred } from "../tests/fixtures/deferred.js";
 import { createFakeJdk } from "../tests/fixtures/android/jadxJavaHome.js";
 import { mkdir, realpath, writeFile } from "node:fs/promises";
 import { basename, join, posix } from "node:path";
@@ -36,6 +37,9 @@ import { AnalysisCleanupLease } from "./resources/AnalysisCleanupLease.js";
 import { CURRENT_ENTRYPOINT_PATH } from "./process/CurrentEntrypointPath.js";
 import * as configurationFiles from "./application/ClientConfigurationFiles.js";
 import { RegularFileCleanupFailure } from "./filesystem/OwnedRegularFile.js";
+
+import { registeredEmptyRunner } from "../tests/support/desktopBuildDoctor.js";
+import { readDesktopBuildFacts } from "./desktop/DesktopBuildDoctorFacts.js";
 
 const readyDisplay = {
   ok: true,
@@ -234,19 +238,13 @@ test.each([true, false])(
   async (cancel) => {
     const controller = new AbortController();
     const reason = { request: "cancel doctor display check" };
-    let enter!: () => void;
-    const entered = new Promise<void>((resolve) => {
-      enter = resolve;
-    });
-    let release!: () => void;
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
+    const entered = createDeferred<void>();
+    const gate = createDeferred<void>();
     const selected = vi
       .spyOn(privateDisplay, "selectLinuxPrivateDisplayStrategy")
       .mockImplementation(async (options) => {
-        enter();
-        await waitForAbortable(gate, options.signal);
+        entered.resolve();
+        await waitForAbortable(gate.promise, options.signal);
         return readyDisplay;
       });
     const inspected = vi
@@ -293,7 +291,7 @@ test.each([true, false])(
         settled = true;
       });
     await withVerifierCleanup(async () => {
-      await awaitAcknowledgement(entered, pending, "display selection");
+      await awaitAcknowledgement(entered.promise, pending, "display selection");
       expect(selected.mock.calls).toHaveLength(1);
       if (cancel) {
         controller.abort(reason);
@@ -307,7 +305,7 @@ test.each([true, false])(
       } else {
         expect(settled).toBe(false);
         expect(inspected).not.toHaveBeenCalled();
-        release();
+        gate.resolve();
         const result = await pending;
         expect(result.error).toBeUndefined();
         expect(result.report?.checks).toContainEqual(
@@ -315,7 +313,7 @@ test.each([true, false])(
         );
       }
     }, [
-      release,
+      gate.resolve,
       async () => {
         await pending;
       },
@@ -331,20 +329,14 @@ test.each([true, false])(
 test("joins display finalization before preserving a late cancellation", async () => {
   const controller = new AbortController();
   const reason = { phase: "display finalization" };
-  let enter!: () => void;
-  const entered = new Promise<void>((resolve) => {
-    enter = resolve;
-  });
-  let release!: () => void;
-  const finalized = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+  const entered = createDeferred<void>();
+  const finalized = createDeferred<void>();
   const selected = vi
     .spyOn(privateDisplay, "selectLinuxPrivateDisplayStrategy")
     .mockImplementation(async () => {
       // Controlled selector finalization: cancellation must not detach this wait.
-      enter();
-      await finalized;
+      entered.resolve();
+      await finalized.promise;
       return readyDisplay;
     });
   const inspected = vi
@@ -363,18 +355,22 @@ test("joins display finalization before preserving a late cancellation", async (
       settled = true;
     });
   await withVerifierCleanup(async () => {
-    await awaitAcknowledgement(entered, pending, "display finalization");
+    await awaitAcknowledgement(
+      entered.promise,
+      pending,
+      "display finalization",
+    );
     controller.abort(reason);
     await Promise.resolve();
     expect(settled).toBe(false);
     expect(inspected).not.toHaveBeenCalled();
-    release();
+    finalized.resolve();
     const failure = await pending;
     expect(failure).toBeInstanceOf(AnalysisCancelledError);
     expect((failure as Error).cause).toBe(reason);
     expect(inspected).not.toHaveBeenCalled();
   }, [
-    release,
+    finalized.resolve,
     async () => {
       await pending;
     },
@@ -392,27 +388,18 @@ test("cancels Mastra Code's Git lookup and waits for the command to settle", asy
   if (process.platform === "win32") await writeFile(windowsGit, "");
   const controller = new AbortController();
   const reason = new Error("cancel client registration discovery");
-  let enter!: () => void;
-  const entered = new Promise<void>((resolve) => {
-    enter = resolve;
-  });
-  let stop!: () => void;
-  const stopping = new Promise<void>((resolve) => {
-    stop = resolve;
-  });
-  let release!: () => void;
-  const commandClosed = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+  const entered = createDeferred<void>();
+  const stopping = createDeferred<void>();
+  const commandClosed = createDeferred<void>();
   const git = vi
     .spyOn(commands, "execFileBytes")
     .mockImplementation(async (_command, _args, options) => {
       const signal = options?.signal;
-      enter();
-      await waitForAbortable(commandClosed, signal);
+      entered.resolve();
+      await waitForAbortable(commandClosed.promise, signal);
       if (signal?.aborted) {
-        stop();
-        await commandClosed;
+        stopping.resolve();
+        await commandClosed.promise;
         throw new commands.ExecFileOutputCancelledError(signal.reason);
       }
       return { stdout: Buffer.from(`${home}\n`), stderr: Buffer.alloc(0) };
@@ -431,20 +418,28 @@ test("cancels Mastra Code's Git lookup and waits for the command to settle", asy
       settled = true;
     });
   await withVerifierCleanup(async () => {
-    await awaitAcknowledgement(entered, pending, "Mastra Code Git query");
+    await awaitAcknowledgement(
+      entered.promise,
+      pending,
+      "Mastra Code Git query",
+    );
     controller.abort(reason);
     expect(git.mock.calls[0]?.[0]).toBe(
       process.platform === "win32" ? windowsGit : "git",
     );
     expect(git.mock.calls[0]?.[2]?.signal?.reason).toBe(reason);
-    await awaitAcknowledgement(stopping, pending, "Mastra Code Git shutdown");
+    await awaitAcknowledgement(
+      stopping.promise,
+      pending,
+      "Mastra Code Git shutdown",
+    );
     expect(settled).toBe(false);
-    release();
+    commandClosed.resolve();
     const cancellation = await pending;
     expect(cancellation).toBeInstanceOf(AnalysisCancelledError);
     expect(cancellation).toHaveProperty("cause", reason);
   }, [
-    release,
+    commandClosed.resolve,
     async () => {
       await pending;
     },
@@ -646,6 +641,27 @@ test.each([
       expect(
         await host.resolveProviderRequestBudget?.("auto", environment),
       ).toEqual(ok(expected));
+    } finally {
+      await host.close?.();
+    }
+  },
+);
+
+test.each([
+  ["ghidra", []],
+  ["ida", ["REA_IDA_MCP_CONFIG"]],
+  ["binary-ninja", ["REA_BINARY_NINJA_MCP_CONFIG"]],
+  ["auto", ["REA_BINARY_NINJA_MCP_CONFIG", "REA_IDA_MCP_CONFIG"]],
+] as const)(
+  "depends only on the registrations %s selects for its request budget",
+  async (provider, settings) => {
+    const host = createSystemDoctorHost({});
+    try {
+      const needed = host.resolveProviderRequestBudget?.budgetSettings?.(
+        provider,
+        { REA_IDA_MCP_CONFIG: "/selected/ida.json" },
+      );
+      expect([...(needed ?? ["missing"])].sort()).toEqual(settings);
     } finally {
       await host.close?.();
     }
@@ -990,6 +1006,32 @@ test("does not fill a registration's unresolvable expression from the terminal",
     await host.close?.();
   }
 });
+
+test.skipIf(process.platform === "win32")(
+  "accepts a registered empty runner in the scoped desktop doctor report",
+  async () => {
+    const { environment } = await registeredEmptyRunner();
+    const host = systemDoctorHost({
+      environment,
+      platform: "linux",
+      architecture: "x64",
+      desktopBuildFacts: readDesktopBuildFacts,
+    });
+    try {
+      const report = await runDoctor(undefined, host, {
+        providers: ["desktop_build"],
+        clients: ["claude_code"],
+      });
+      expect(
+        scopeChecksOf(report).find(
+          ({ name }) => name === "desktop_build-agent-env",
+        ),
+      ).toMatchObject({ ok: true });
+    } finally {
+      await host.close?.();
+    }
+  },
+);
 
 test("keeps a Qwen registration's variable expression out of the probe", async () => {
   const home = await createTestTempDirectory("rea-qwen-doctor-expression-");

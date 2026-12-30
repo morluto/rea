@@ -149,6 +149,7 @@ import java.io.Writer;
 import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.Base64;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -940,6 +941,14 @@ const JAVA_PROBE_DRIVER = String.raw`
         }
     }
 
+    private static void runReadAheadOrder() throws IOException {
+        List<List<Long>> lists = new ArrayList<>();
+        for (String line : readStdinLines())
+            lists.add(Pattern.compile(",").splitAsStream(line).filter(item -> !item.isEmpty())
+                .map(Long::valueOf).toList());
+        System.out.println(decompileAheadOrder(lists.get(0), lists.get(1), Long::longValue, lists.get(2)::contains));
+    }
+
     private static void runSpellingMatch() throws IOException {
         for (String line : readStdinLines()) {
             String[] fields = line.split("\\|", -1);
@@ -1052,6 +1061,7 @@ const JAVA_PROBE_DRIVER = String.raw`
             case "literal-batch" -> runLiteralBatch();
             case "literal-direct" -> runLiteralDirect();
             case "spelling-match" -> runSpellingMatch();
+            case "read-ahead-order" -> runReadAheadOrder();
             case "instruction-scalar-match" -> runInstructionScalarMatch();
             case "write-response" -> runWriteResponse();
             case "stream-inventory" -> runStreamInventory();
@@ -1140,6 +1150,16 @@ const buildBridgeProbeSource = (bridgeSource: string): string => {
       bridgeSource,
       "    private static JsonObject functionBody(Function function) {",
       "    private static String exclusiveEnd(",
+    ),
+    extractBridgeSlice(
+      bridgeSource,
+      "    private static final int DECOMPILE_AHEAD_LARGE_STARTS",
+      "    private static final long DECOMPILE_AHEAD_IDLE_MILLIS",
+    ),
+    extractBridgeSlice(
+      bridgeSource,
+      "    private static <T> List<T> decompileAheadOrder(",
+      "    private void decompileAhead(List<String> selectors)",
     ),
     requestFailureClass,
     JAVA_PROBE_DRIVER,

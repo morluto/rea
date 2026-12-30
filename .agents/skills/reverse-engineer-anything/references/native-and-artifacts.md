@@ -246,17 +246,24 @@ names the entry they belong to; ARM64 does not record it. Leaf functions have no
 absence. Compare provider addresses minus `image_base` with the RVAs. See
 [PE exception-directory function ranges](https://github.com/morluto/rea/blob/main/docs/guides/native/pe-unwind-ranges.md).
 
-## MFC classes and saved-file formats
+## C++ classes and MFC file formats
 
-Use `inspect_mfc_classes` for an explicit local PE image when the question is
-which C++ classes an MFC program has, or which code reads and writes its document
-files. The CLI equivalent is `inspect-mfc-classes PATH`. Start with
-`kind: "serializable"`, then analyze each `serialize` address with the selected
+Use `inspect_cpp_classes` for an explicit local PE image or ELF library when the question is
+which C++ classes a program has, how they inherit, or which class owns a virtual
+function. The CLI equivalent is `inspect-cpp-classes PATH`. Filter by `name`, or
+pass `function_address` with the provider address minus `image_base` (for ELF, minus
+the load base that the provider added). An inherited
+function is in the vftables of derived classes too: the owner is normally the
+matching class that is a base of the others. The last slot can be a function
+pointer that only follows the table.
+
+To find the code that reads and writes the document files of an MFC program, use
+`kind: "mfc-serializable"`, then analyze each `serialize` address with the selected
 deep-analysis provider after adding `image_base` to the RVA. A document class can
-also save data in `Serialize` without a schema number, so check classes whose
-`serialize_shared_by` is `0` too. Treat an `ambiguous` or `other-types` vftable
-link as candidates, not as the class's own functions. See
-[MFC classes](https://github.com/morluto/rea/blob/main/docs/guides/native/mfc-classes.md).
+also save data in `Serialize` without a schema number, so check classes of
+`kind: "mfc"` whose `serialize_shared_by` is `0` too. Treat an `ambiguous` or
+`other-types` vftable link as candidates, not as the class's own functions. See
+[C++ classes](https://github.com/morluto/rea/blob/main/docs/guides/native/cpp-classes.md).
 
 ## Mach-O function starts and data in code
 
@@ -1122,6 +1129,8 @@ analysis. PSP contents, stack, and device state remain unmodeled. See [DOS guide
 Use `inspect_byte_entropy` to triage high- and low-entropy ranges before extraction,
 `inspect_file_strings` (`rea inspect-file-strings PATH`) to list printable UTF-8
 and UTF-16 strings of any file with exact byte offsets,
+`read_file_bytes` (`rea read-file-bytes PATH --offset N --length N`) to read up to
+1,042,022 exact bytes of any file at a file offset,
 and `inspect_firmware_architecture_candidates` (`rea inspect-firmware-architecture-candidates PATH`)
 when a firmware blob's CPU family, endianness, or Cortex-M `base_address` is
 unknown: it checks CRC-verified uImage headers, embedded ELF `e_machine`

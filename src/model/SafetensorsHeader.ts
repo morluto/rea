@@ -3,8 +3,11 @@ import { BinaryReader } from "../domain/binaryContainer.js";
 import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
 import { parseJsonStringLiteral } from "../domain/jsonDuplicateMember.js";
 import { escapeJsonPointerToken } from "../domain/jsonPointer.js";
-import { setImmediate } from "node:timers/promises";
-import { assertArtifactReadActive } from "../resources/index.js";
+import {
+  compareUtf16Strings,
+  sortRowsSteps,
+} from "../domain/canonicalOrdering.js";
+import { yieldArtifactRead } from "../resources/index.js";
 import type {
   ModelMetadata,
   LocatedModelTensor,
@@ -240,6 +243,13 @@ const integersOf = (value: HeaderValue | undefined): bigint[] => {
   return value;
 };
 const SAFETENSORS_LENGTH_PREFIX_BYTES = 8;
+const SAFETENSORS_ROWS_PER_YIELD = 128;
+
+const safetensorsRowCheckpoint = (signal: AbortSignal | undefined) => {
+  if (signal === undefined) return undefined;
+  let examined = 0;
+  return () => ++examined % SAFETENSORS_ROWS_PER_YIELD === 0;
+};
 
 const notModelHeader = () =>
   unrecognizedInput(
@@ -247,20 +257,24 @@ const notModelHeader = () =>
     "File does not contain a GGUF or safetensors header",
   );
 
+const finishReadSteps = async <T>(
+  steps: Generator<void, T>,
+  signal: AbortSignal | undefined,
+): Promise<T> => {
+  let step = steps.next();
+  while (!step.done) {
+    await yieldArtifactRead(signal);
+    step = steps.next();
+  }
+  return step.value;
+};
+
 const readHeaderObject = async (
   text: string,
   budget: ModelReportBudget,
-  reader: ModelHeaderReader,
-) => {
-  const steps = new HeaderJson(text, budget).read();
-  let step = steps.next();
-  while (!step.done) {
-    await setImmediate();
-    assertArtifactReadActive(reader.signal);
-    step = steps.next();
-  }
-  return objectOf(step.value);
-};
+  signal: AbortSignal | undefined,
+) =>
+  objectOf(await finishReadSteps(new HeaderJson(text, budget).read(), signal));
 
 const declaredCountOf = (value: HeaderValue | undefined): string | null => {
   if (typeof value === "bigint") return value.toString();
@@ -278,9 +292,9 @@ type SafetensorsIndexProgress = {
 
 export const readSafetensorsIndex = async (
   reader: ModelHeaderReader,
+  budget: ModelReportBudget,
   progress: SafetensorsIndexProgress,
 ) => {
-  const budget = new ModelReportBudget();
   reader.guarantee(reader.size);
   budget.charge(2 * reader.size);
   const bytes = await reader.take(reader.size);
@@ -292,7 +306,8 @@ export const readSafetensorsIndex = async (
       rejectModel("Safetensors index is not valid UTF-8");
     throw cause;
   }
-  const root = await readHeaderObject(text, budget, reader);
+  const { signal } = reader;
+  const root = await readHeaderObject(text, budget, signal);
   if (!Object.hasOwn(root, "weight_map"))
     throw unrecognizedInput(MODEL_FORMAT, "JSON has no safetensors weight_map");
   const weights = objectOf(root.weight_map);
@@ -313,6 +328,7 @@ export const readSafetensorsIndex = async (
   ];
   progress.onMappingsStart(limitations);
   const { metadata } = progress;
+  const checkpoint = safetensorsRowCheckpoint(signal);
   const counts = new Map<string, number>();
   const add = (key: string, value: string | number, pointer: string | null) => {
     budget.charge(256 + 2 * key.length + 2 * (pointer?.length ?? 0));
@@ -330,6 +346,7 @@ export const readSafetensorsIndex = async (
     });
   };
   for (const name of Object.keys(weights)) {
+    if (checkpoint?.()) await yieldArtifactRead(signal);
     const shard = weights[name];
     if (!name.trim() || typeof shard !== "string" || !shard.trim())
       return rejectModel(
@@ -350,8 +367,10 @@ export const readSafetensorsIndex = async (
   const tensor_count = metadata.length;
   if (tensor_count === 0)
     rejectModel("weight_map must contain a tensor mapping");
-  for (const [shard, count] of counts)
+  for (const [shard, count] of counts) {
+    if (checkpoint?.()) await yieldArtifactRead(signal);
     add(`shard_counts.${shard}`, count, null);
+  }
   return {
     version: null,
     byte_order: null,
@@ -389,15 +408,19 @@ const safetensorsParameters = (
   return parameters;
 };
 
-const checkSafetensorsRanges = (
+function* checkSafetensorsRanges(
   tensors: readonly SafetensorsDeclaration[],
   dataBytes: number,
-) => {
-  const ordered = [...tensors].sort(
+  checkpoint: (() => boolean) | undefined,
+): Generator<void, void> {
+  const ordered = yield* sortRowsSteps(
+    [...tensors],
     (a, b) => a.data_offset - b.data_offset || a.byte_length - b.byte_length,
+    checkpoint,
   );
   let end = 0;
   for (const tensor of ordered) {
+    if (checkpoint?.()) yield;
     if (tensor.data_offset !== end)
       rejectModel(
         `Safetensors data ${tensor.data_offset < end ? "overlap" : "gap"} before ${tensor.name}: expected ${String(end)}, observed ${String(tensor.data_offset)}`,
@@ -408,7 +431,7 @@ const checkSafetensorsRanges = (
     rejectModel(
       `Safetensors unindexed trailing data: ${String(dataBytes - end)} bytes`,
     );
-};
+}
 
 type SafetensorsProgress = Pick<
   ModelArtifactPartial,
@@ -422,6 +445,7 @@ type SafetensorsProgress = Pick<
 
 export const readSafetensorsHeader = async (
   reader: ModelHeaderReader,
+  budget: ModelReportBudget,
   progress?: SafetensorsProgress,
 ): Promise<{
   version: null;
@@ -432,7 +456,6 @@ export const readSafetensorsHeader = async (
   tensors: LocatedModelTensor[];
   limitations: string[];
 }> => {
-  const budget = new ModelReportBudget();
   if (reader.size <= SAFETENSORS_LENGTH_PREFIX_BYTES) throw notModelHeader();
   const prefix = await reader.take(SAFETENSORS_LENGTH_PREFIX_BYTES);
   reader.excludeSafetensorsLengthPrefix();
@@ -451,15 +474,21 @@ export const readSafetensorsHeader = async (
       rejectModel("Safetensors header is not valid UTF-8");
     throw cause;
   }
-  const root = await readHeaderObject(text, budget, reader);
+  const { signal } = reader;
+  const root = await readHeaderObject(text, budget, signal);
+  const checkpoint = safetensorsRowCheckpoint(signal);
   const source = { source_offset: 8, source_length: size };
   const metadata = progress?.metadata ?? [];
   if (progress) {
     progress.byte_order = "little";
     progress.coverage.metadata = "partial";
   }
-  if (Object.hasOwn(root, "__metadata__") && root.__metadata__ !== null) {
-    for (const [key, value] of Object.entries(objectOf(root.__metadata__))) {
+  const hasMetadata = Object.hasOwn(root, "__metadata__");
+  if (hasMetadata && root.__metadata__ !== null) {
+    const entries = objectOf(root.__metadata__);
+    for (const key of Object.keys(entries)) {
+      if (checkpoint?.()) await yieldArtifactRead(signal);
+      const value = entries[key];
       if (typeof value !== "string")
         rejectModel("Safetensors __metadata__ values must be strings");
       metadata.push({
@@ -478,18 +507,23 @@ export const readSafetensorsHeader = async (
   const declarations: SafetensorsDeclaration[] = [];
   const unknownTypes = new Set<string>();
   const tensor_data_offset = 8 + size;
-  const names = Object.keys(root)
-    .filter((name) => name !== "__metadata__")
-    .sort();
+  const keys = Object.keys(root);
+  const tensorCount = keys.length - Number(hasMetadata);
   if (progress) {
     progress.tensor_declarations = declarations;
     progress.declared_metadata_count = metadata.length;
-    progress.declared_tensor_count = names.length;
+    progress.declared_tensor_count = tensorCount;
     progress.coverage.metadata = "complete";
     progress.coverage.tensors = "partial";
   }
-  budget.charge(names.length * 512);
+  budget.charge(tensorCount * 512);
+  const names = await finishReadSteps(
+    sortRowsSteps(keys, compareUtf16Strings, checkpoint),
+    signal,
+  );
   for (const name of names) {
+    if (name === "__metadata__") continue;
+    if (checkpoint?.()) await yieldArtifactRead(signal);
     const entry = objectOf(root[name]);
     if (
       !Object.hasOwn(entry, "dtype") ||
@@ -541,12 +575,23 @@ export const readSafetensorsHeader = async (
     if (bits === undefined) unknownTypes.add(type);
     declarations.at(-1)!.file_offset = tensor_data_offset + Number(rawStart);
   }
-  checkSafetensorsRanges(declarations, reader.size - tensor_data_offset);
-  const tensors: LocatedModelTensor[] = declarations.map((row) => ({
-    ...row,
-    file_offset: row.file_offset!,
-    storage_validation: unknownTypes.has(row.type) ? "unknown" : "consistent",
-  }));
+  await finishReadSteps(
+    checkSafetensorsRanges(
+      declarations,
+      reader.size - tensor_data_offset,
+      checkpoint,
+    ),
+    signal,
+  );
+  const tensors: LocatedModelTensor[] = [];
+  for (const row of declarations) {
+    if (checkpoint?.()) await yieldArtifactRead(signal);
+    tensors.push({
+      ...row,
+      file_offset: row.file_offset!,
+      storage_validation: unknownTypes.has(row.type) ? "unknown" : "consistent",
+    });
+  }
   return {
     version: null,
     byte_order: "little",

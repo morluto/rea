@@ -9,11 +9,12 @@ import {
 } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
+import { parseStaticTaskContext } from "./static-task-context.mjs";
 
 const output = ".cache/ci-build-cache";
 const plan = ".cache/ci-build-plan.json";
 
-function readTasks(source) {
+function readTasks(input) {
   const { tasks } = z
     .object({
       tasks: z
@@ -25,7 +26,7 @@ function readTasks(source) {
         )
         .min(1),
     })
-    .parse(JSON.parse(source));
+    .parse(input);
   const identities = new Set();
   for (const { taskId } of tasks) {
     if (identities.has(taskId))
@@ -116,16 +117,27 @@ async function snapshot(tasks) {
 }
 
 const [mode, input, ...extra] = process.argv.slice(2);
-if (extra.length || !input || !["key", "snapshot"].includes(mode))
-  throw new Error("Usage: portable-build-cache.mjs key|snapshot <plan.json>");
+if (extra.length || !input || !["key", "snapshot", "static"].includes(mode))
+  throw new Error(
+    "Usage: portable-build-cache.mjs key|snapshot <plan.json> or static <context.json>",
+  );
 let source;
 try {
   source = await readFile(input, "utf8");
 } finally {
-  if (mode === "snapshot") await rm(output, { recursive: true, force: true });
-  else await rm(plan, { force: true });
+  if (mode === "key") await rm(plan, { force: true });
+  else await rm(output, { recursive: true, force: true });
 }
-const tasks = readTasks(source);
+const data = JSON.parse(source);
+const tasks = readTasks(
+  mode === "static"
+    ? {
+        tasks: Object.entries(parseStaticTaskContext(data).taskHashes).map(
+          ([taskId, hash]) => ({ taskId, hash }),
+        ),
+      }
+    : data,
+);
 if (mode === "key") {
   const prefix = z
     .string()

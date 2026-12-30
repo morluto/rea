@@ -289,18 +289,20 @@ describe("depsManifest streaming bounds and syntax", () => {
     });
   });
 
-  it("credits the previous runtime target when checking its replacement", () => {
-    const json =
-      '{"runtimeTarget":{"name":"v1"},"runtimeTarget":{"name":"\\uD83D\\uDE00x"},"targets":{}}';
-    expect(parseDotnetDepsJson(json, 6)).toMatchObject({
-      ok: true,
-      value: { manifest: { runtime_target: "😀x" } },
-    });
-    expect(parseDotnetDepsJson(json, 5)).toMatchObject({
-      ok: false,
-      error: { kind: "limit" },
-    });
-  });
+  it.each(['{"name":"\\uD83D\\uDE00x"}', '"\\uD83D\\uDE00x"'])(
+    "credits the previous runtime target when replacing it with %s",
+    (replacement) => {
+      const json = `{"runtimeTarget":{"name":"v1"},"runtimeTarget":${replacement},"targets":{}}`;
+      expect(parseDotnetDepsJson(json, 6)).toMatchObject({
+        ok: true,
+        value: { manifest: { runtime_target: "😀x" } },
+      });
+      expect(parseDotnetDepsJson(json, 5)).toMatchObject({
+        ok: false,
+        error: { kind: "limit" },
+      });
+    },
+  );
 
   it("replaces duplicate target, library, section, and asset keys with final values", () => {
     const duplicateJson =

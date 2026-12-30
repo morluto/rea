@@ -309,19 +309,20 @@ describe("incremental module import boundaries", () => {
 
 describe("package-map module ownership", () => {
   it.each([
-    ["./dist/composition/worker.js"],
-    ["./dist/%63omposition/worker.js"],
-    ["./%64ist/composition/worker.js"],
-  ])("checks the package-map source owner for %s", async (target) => {
+    ["#worker", "#worker", "./dist/composition/worker.js"],
+    ["#worker", "#worker", "./dist/%63omposition/worker.js"],
+    ["#worker", "#worker", "./%64ist/composition/worker.js"],
+    ["#dist/composition/worker.js", "#dist/*", "./dist/*"],
+  ])("maps %s via %s to %s", async (specifier, key, target) => {
     const root = await createTestTempDirectory("rea-module-package-");
     await mkdir(join(root, "src/application"), { recursive: true });
     await writeFile(
       join(root, "package.json"),
-      JSON.stringify({ imports: { "#worker": target } }),
+      JSON.stringify({ imports: { [key]: target } }),
     );
     const file = "src/application/probe.ts";
-    await writeFile(join(root, file), 'import "#worker";\n');
-    expect(resolvePackageImport(root, file, "#worker")).toBe(
+    await writeFile(join(root, file), `import ${JSON.stringify(specifier)};\n`);
+    expect(resolvePackageImport(root, file, specifier)).toBe(
       join(root, "dist/composition/worker.js"),
     );
     const checked = spawnSync(process.execPath, [verifier, file], {
@@ -331,7 +332,7 @@ describe("package-map module ownership", () => {
     if (checked.error !== undefined) throw checked.error;
     expect(checked.status).toBe(1);
     expect(checked.stderr).toContain(
-      "application-composition: #worker resolves to src/composition/worker.ts",
+      `application-composition: ${specifier} resolves to src/composition/worker.ts`,
     );
   });
 
@@ -347,6 +348,10 @@ describe("package-map module ownership", () => {
     ],
     ["#worker", { "#worker": ["./dist/composition/worker.js"] }],
     ["#workers/worker", { "#workers/*": "./dist/composition/*.js" }],
+    [
+      "#dist/source/worker.js",
+      { "#dist/*": "./dist/*", "#dist/source/*": "./dist/composition/*" },
+    ],
   ])(
     "fails closed for unsupported package map %s",
     async (specifier, imports) => {

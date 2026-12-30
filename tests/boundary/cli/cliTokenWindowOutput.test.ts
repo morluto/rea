@@ -112,6 +112,16 @@ describe("successful CLI token windows", () => {
     },
   );
 
+  it.each([0, 2])(
+    "omits a non-advancing nextOffset for a zero limit at offset %i",
+    async (offset) => {
+      const page = await renderWindow("one two three four", offset, 0, true);
+      expect(page.handled).toBe(true);
+      expect(page.text).toContain(`showing tokens ${offset}–${offset} of`);
+      expect(page.text).not.toContain("nextOffset");
+    },
+  );
+
   it("retains full-output metadata while returning a truncated page", async () => {
     const page = await renderWindow(
       { value: "abcdefghij" },
@@ -224,6 +234,42 @@ describe("token windows and CLI presentation policy", () => {
       expect(text).not.toContain("\uFFFD");
       if (visible && !flags.includes("--token-count"))
         expect(text).toContain("showing tokens 0–2 of");
+    },
+  );
+
+  it.each([
+    { terminal: true, flags: [], summary: true },
+    { terminal: true, flags: ["--json"], summary: false },
+    { terminal: true, flags: ["--full-output"], summary: false },
+    { terminal: true, flags: ["--token-limit", "50"], summary: false },
+    { terminal: false, flags: [], summary: false },
+  ])(
+    "shows a command's summary only to a person ($terminal, $flags)",
+    async ({ terminal, flags, summary }) => {
+      const argv = ["fixture", ...flags];
+      const captured = captureResultOutput(argv, terminal);
+      const { output } = captured;
+      if (output === undefined) throw new Error("Missing output owner");
+      const cli = createCommandCli(output);
+      registerCliCommand(cli, "fixture", {
+        run: ({ presentInTerminal }) => {
+          presentInTerminal?.("Plain summary\n");
+          return new CliOutcome(
+            { healthy: false },
+            { kind: "completedReport" },
+          );
+        },
+      });
+      await cli.serve(argv, {
+        stdout: (chunk) => captured.destination.write(chunk),
+        exit: () => {},
+      });
+      const text = captured.text();
+      if (summary) expect(text).toBe("Plain summary\n");
+      else {
+        expect(text).toContain("healthy");
+        expect(text).not.toContain("Plain summary");
+      }
     },
   );
 

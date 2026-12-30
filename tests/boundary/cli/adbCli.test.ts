@@ -20,6 +20,7 @@ import {
   execFileOutputFailure,
 } from "../../../src/process/ExecFileOutput.js";
 import {
+  createCaseCli,
   expectConfigurationRefusal,
   serveCli as serve,
 } from "./cliServeHarness.js";
@@ -412,15 +413,42 @@ it("retains safe structured constraints for ADB selectors", async () => {
       maximum: 256,
     },
     {
+      argv: ["list-adb-directory", "S", "sdcard"],
+      path: "device-path",
+      expected: "regex",
+    },
+    {
+      argv: [
+        "pull-adb-file",
+        "S",
+        "--output-directory",
+        "pulled",
+        "sdcard/notes.txt",
+      ],
+      path: "device-path",
+      expected: "regex",
+    },
+    {
+      argv: ["push-adb-file", "S", "payload.bin", "data/payload.bin"],
+      path: "device-path",
+      expected: "regex",
+    },
+    {
+      argv: ["resolve-adb-packages", "S", "a".repeat(257)],
+      path: "query",
+      maximum: 256,
+    },
+    {
       argv: ["read-adb-setting", "S", "system", "bad key"],
       path: "key",
       expected: "regex",
     },
   ];
+  const serveCase = createCaseCli({
+    REA_ADB_PATH: "/path/that/does/not/exist",
+  });
   for (const { argv, path, expected, maximum } of cases) {
-    const result = await serve([...argv, "--json"], {
-      REA_ADB_PATH: "/path/that/does/not/exist",
-    });
+    const result = await serveCase([...argv, "--json"]);
     expect(result.exitCode, path).toBe(1);
     expect(JSON.parse(result.stdout), path).toMatchObject({
       code: "VALIDATION_ERROR",

@@ -20,7 +20,7 @@ import { observeToolCall } from "../../support/mcpToolCallObserver.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { ToolResultDelivery } from "../../../src/server/ToolResultDelivery.js";
 
-const connectTraceFixture = async (profile = "compact") => {
+const connectTraceFixture = async () => {
   const directory = await createTestTempDirectory("rea-unknown-publication-");
   const target = join(directory, "fixture.com");
   await writeFile(target, Buffer.from([0xb8, 0x00, 0x4c, 0xcd, 0x21]));
@@ -57,8 +57,7 @@ const connectTraceFixture = async (profile = "compact") => {
     serverOptions: {
       environment: {
         ...process.env,
-        REA_MCP_INPUT_SCHEMA_PROFILE: profile,
-        REA_MCP_OUTPUT_SCHEMA_PROFILE: profile,
+        REA_MCP_OUTPUT_SCHEMA_PROFILE: "compact",
       },
     },
   });
@@ -70,63 +69,60 @@ const connectTraceFixture = async (profile = "compact") => {
   return harness;
 };
 
-it.each(["compact"] as const)(
-  "reports the committed Unknown prefix and retained trace through MCP (%s)",
-  async (profile) => {
-    const { client, session } = await connectTraceFixture(profile);
-    const original = session.recordUnknown.bind(session);
-    let attempts = 0;
-    vi.spyOn(session, "recordUnknown").mockImplementation((input) => {
-      attempts += 1;
-      return attempts === 2
-        ? err(
-            new AnalysisResourceConstraintError(
-              "record_unknown",
-              "capacity",
-              "fixture limit",
-              null,
-            ),
-          )
-        : original(input);
-    });
-    const progress: string[] = [];
-    const reply = await client.callTool(
-      { name: "trace_feature", arguments: { query: "goal" } },
-      {
-        onprogress: (update) => {
-          if (update.message) progress.push(update.message);
-        },
+it("reports the committed Unknown prefix and retained trace through MCP", async () => {
+  const { client, session } = await connectTraceFixture();
+  const original = session.recordUnknown.bind(session);
+  let attempts = 0;
+  vi.spyOn(session, "recordUnknown").mockImplementation((input) => {
+    attempts += 1;
+    return attempts === 2
+      ? err(
+          new AnalysisResourceConstraintError(
+            "record_unknown",
+            "capacity",
+            "fixture limit",
+            null,
+          ),
+        )
+      : original(input);
+  });
+  const progress: string[] = [];
+  const reply = await client.callTool(
+    { name: "trace_feature", arguments: { query: "goal" } },
+    {
+      onprogress: (update) => {
+        if (update.message) progress.push(update.message);
       },
-    );
-    const projected = parseMcpToolError(reply).error;
-    expect(projected.code).toBe("resource_constraint");
-    expect(projected.details?.workflow_unknown_publication).toMatchObject({
-      evidence_retention: "retained",
-      total_questions: 3,
-      created_questions: 1,
-      existing_questions: 0,
-      next_question_index: 1,
-    });
-    expect(projected.remediation.action).toContain("get_evidence_bundle");
-    expect(progress.at(-1)).toContain("failed");
-    const retained = session.exportEvidenceBundle();
-    const trace = retained.records.find(
-      (record) => record.operation === "trace_feature",
-    );
-    expect(trace).toBeDefined();
-    expect(projected.details?.workflow_unknown_publication).toMatchObject({
-      evidence_id: trace?.evidence_id,
-    });
-    expect(trace?.normalized_result).toMatchObject({
-      references: expect.arrayContaining([
-        expect.objectContaining({ source_address: "0x20" }),
-        expect.objectContaining({ source_address: "0x30" }),
-        expect.objectContaining({ source_address: "0x40" }),
-      ]),
-    });
-    expect(session.listUnknowns()).toHaveLength(1);
-  },
-);
+    },
+  );
+  const projected = parseMcpToolError(reply).error;
+  expect(projected.code).toBe("resource_constraint");
+  expect(projected.details?.workflow_unknown_publication).toMatchObject({
+    evidence_retention: "retained",
+    total_questions: 3,
+    created_questions: 1,
+    existing_questions: 0,
+    next_question_index: 1,
+  });
+  expect(projected.remediation.action).toContain("get_evidence_bundle");
+  expect(progress.at(-1)).toContain("failed");
+  const retained = session.exportEvidenceBundle();
+  const trace = retained.records.find(
+    (record) => record.operation === "trace_feature",
+  );
+  expect(trace).toBeDefined();
+  expect(projected.details?.workflow_unknown_publication).toMatchObject({
+    evidence_id: trace?.evidence_id,
+  });
+  expect(trace?.normalized_result).toMatchObject({
+    references: expect.arrayContaining([
+      expect.objectContaining({ source_address: "0x20" }),
+      expect.objectContaining({ source_address: "0x30" }),
+      expect.objectContaining({ source_address: "0x40" }),
+    ]),
+  });
+  expect(session.listUnknowns()).toHaveLength(1);
+});
 
 it("stops publishing workflow Unknowns after SDK cancellation and retries the same trace", async () => {
   const { client, session } = await connectTraceFixture();

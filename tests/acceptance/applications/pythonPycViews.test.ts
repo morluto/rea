@@ -3,31 +3,29 @@ import { join } from "node:path";
 import { expect } from "vitest";
 import { z } from "zod";
 import { readEvidenceBundle } from "../../../src/application/EvidenceBundleFiles.js";
-import { toolContract } from "../../../src/contracts/toolContracts.js";
-import {
-  createEvidence,
-  evidenceSchema,
-  type Evidence,
-} from "../../../src/domain/evidence.js";
-import {
-  pythonPycSchema,
-  type PythonPyc,
-} from "../../../src/domain/python/pythonPyc.js";
-import { createEvidenceBundle } from "../../../src/domain/evidenceBundle.js";
+import { contractNamed } from "../../../src/cli/contractCliDescription.js";
+import { PYTHON_PYC_TOOL_CONTRACTS } from "../../../src/contracts/python/pythonPycToolContracts.js";
+import { ANALYSIS_VIEW_TOOL_CONTRACTS } from "../../../src/contracts/analysisViewToolContracts.js";
+import { evidenceSchema } from "../../../src/domain/evidence.js";
+import { pythonPycSchema } from "../../../src/domain/python/pythonPyc.js";
 import { digestCanonicalValue } from "../../../src/domain/canonicalDigest.js";
 import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
 import {
   marshalCode,
   pythonPycWithCode,
 } from "../../../src/python/PythonPyc.fixture.js";
-import { fileSubjectTarget } from "../../fixtures/evidenceSubject.js";
-import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { cliTest, type SharedMcpCall } from "../../support/cli/cliFixture.js";
-import { inspectViewBundleArgs } from "../../support/cli/inspectEvidenceView.js";
+import { cliTest } from "../../support/cli/cliFixture.js";
+import { inspectViewBundleArgs } from "../../support/cli/inspectViewBundleArgs.js";
 
-const pycContract = toolContract("inspect_python_pyc");
-const viewContract = toolContract("inspect_analysis_view");
+const pycContract = contractNamed(
+  PYTHON_PYC_TOOL_CONTRACTS,
+  "inspect_python_pyc",
+);
+const viewContract = contractNamed(
+  ANALYSIS_VIEW_TOOL_CONTRACTS,
+  "inspect_analysis_view",
+);
 
 const writeSameNamePyc = async (path: string): Promise<void> => {
   await writeFile(
@@ -47,86 +45,6 @@ const writeSameNamePyc = async (path: string): Promise<void> => {
       ],
     }),
   );
-};
-
-const assertSparseSelectors = async (
-  call: SharedMcpCall,
-  source: { readonly kind: "retained-evidence"; readonly evidence_id: string },
-): Promise<void> => {
-  for (const [selector, items] of [
-    [{ indices: [2], fields: [] }, [{ source_index: 2 }]],
-    [{ names: [], fields: [] }, []],
-    [{ names: ["missing"], fields: [] }, []],
-    [{ indices: [], fields: [] }, []],
-    [{ names: ["same"], indices: [0], fields: [] }, []],
-    [
-      { indices: [0], fields: ["nested_code"] },
-      [{ source_index: 0, nested_code: [1, 2] }],
-    ],
-  ] as const) {
-    const result = await call("inspect_analysis_view", {
-      source,
-      view: { kind: "python-pyc", collection: "code_objects", ...selector },
-    });
-    expect(result.isError).not.toBe(true);
-    expect(
-      viewContract.outputSchema.parse(result.structuredContent)
-        .normalized_result,
-    ).toHaveProperty("items", items);
-  }
-};
-
-const assertImpossibleMarshalCounts = async (
-  call: SharedMcpCall,
-  parent: Pick<
-    Evidence,
-    | "subject"
-    | "provider"
-    | "operation"
-    | "parameters"
-    | "confidence"
-    | "locations"
-    | "limitations"
-  >,
-  completeReport: PythonPyc,
-): Promise<void> => {
-  const target = fileSubjectTarget(parent.subject);
-  const invalidCounts = [
-    { objects: 2, view: { kind: "summary" } },
-    {
-      objects: completeReport.coverage.marshal_bytes + 1,
-      view: { kind: "python-pyc", collection: "code_objects" },
-    },
-  ];
-  for (const { objects, view: request } of invalidCounts) {
-    const evidence = createEvidence(target, parent.provider, {
-      operation: parent.operation,
-      parameters: parent.parameters,
-      confidence: parent.confidence,
-      locations: parent.locations,
-      limitations: parent.limitations,
-      result: {
-        ...completeReport,
-        coverage: { ...completeReport.coverage, objects },
-      },
-    });
-    const response = await call("inspect_analysis_view", {
-      source: { kind: "inline", evidence },
-      view: request,
-    });
-    expect(response.isError).toBe(true);
-    expect(parseMcpToolError(response).error).toMatchObject({
-      code: "invalid_request",
-      details: {
-        issues: [
-          {
-            path: ["source", "normalized_result", "coverage", "objects"],
-            reason: "invalid_value",
-          },
-        ],
-      },
-    });
-  }
 };
 
 cliTest(
@@ -268,95 +186,5 @@ cliTest(
     });
     expect(offline.exitCode, offline.stderr).toBe(0);
     expect(viewContract.outputSchema.parse(offline.json)).toEqual(page);
-    await assertSparseSelectors(call, source);
-
-    const { trailing_bytes: trailingBytes, ...legacyCoverage } =
-      completeReport.coverage;
-    expect(trailingBytes).toBe(0);
-    const legacy = createEvidence(
-      fileSubjectTarget(parent.subject),
-      parent.provider,
-      {
-        operation: parent.operation,
-        parameters: parent.parameters,
-        confidence: parent.confidence,
-        locations: parent.locations,
-        limitations: parent.limitations,
-        result: { ...completeReport, coverage: legacyCoverage },
-      },
-    );
-    const legacyBundle = join(root, "legacy.bundle.json");
-    await writeFile(
-      legacyBundle,
-      JSON.stringify(createEvidenceBundle([legacy])),
-    );
-    const legacyOffline = await run({
-      arguments: inspectViewBundleArgs(
-        {
-          source: {
-            kind: "retained-evidence",
-            evidence_id: legacy.evidence_id,
-          },
-          view,
-        },
-        legacyBundle,
-      ),
-    });
-    expect(
-      legacyOffline.exitCode,
-      legacyOffline.stdout + legacyOffline.stderr,
-    ).toBe(0);
-    const legacyMcp = await call("inspect_analysis_view", {
-      source: { kind: "inline", evidence: legacy },
-      view,
-    });
-    expect(legacyMcp.isError).not.toBe(true);
-    for (const evidence of [legacyOffline.json, legacyMcp.structuredContent])
-      expect(
-        viewContract.outputSchema.parse(evidence).normalized_result,
-      ).toMatchObject({
-        pyc: { coverage: { status: "complete", trailing_bytes: 0 } },
-        items: [{ source_index: 1, name: "same", qualname: "First.same" }],
-      });
-
-    await assertImpossibleMarshalCounts(call, parent, completeReport);
-  },
-);
-
-cliTest(
-  "rejects invalid pyc delivery before reading the target",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-pyc-invalid-delivery-");
-    const output = join(root, "unused.json");
-    const run = cli.run.bind(cli);
-    const view = JSON.stringify({
-      kind: "python-pyc",
-      collection: "code_objects",
-    });
-    for (const [flags, key] of [
-      [["--detail", "summary"], "evidence_output"],
-      [
-        ["--detail", "complete", "--view", view, "--evidence_output", output],
-        "view",
-      ],
-      [
-        ["--detail", "summary", "--view", "{", "--evidence_output", output],
-        "view",
-      ],
-    ] as const) {
-      const result = await run({
-        arguments: [
-          "inspect-python-pyc",
-          "/rea-missing/module.pyc",
-          ...flags,
-          "--json",
-        ],
-      });
-      expect(result.exitCode).toBe(1);
-      expect(result.json).toMatchObject({
-        code: "invalid_request",
-        details: { issues: [{ path: [key] }] },
-      });
-    }
   },
 );

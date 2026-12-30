@@ -134,7 +134,6 @@ export class CdpDocumentTracker {
 export interface CdpOpenedEndpoint {
   readonly discovery: CdpEndpointDiscovery;
   readonly connection: CdpConnection | undefined;
-  readonly reusableBrowserSocket?: boolean;
 }
 
 interface CdpEndpointOptions {
@@ -170,34 +169,30 @@ export const openCdpEndpoint = async (
     MAX_NODE_TIMER_DELAY_MS,
     discoveryTimeoutMs + 1_000,
   );
-  const discoveryLimits = {
-    commandTimeoutMs: discoveryGuardTimeoutMs,
-    handshakeTimeoutMs: discoveryGuardTimeoutMs,
-  };
   return await withCdpDiscoveryDeadline(
     operation,
     signal,
     async (deadlineSignal) => {
-      const acquired = reuseBrowserSocket
+      const connection = reuseBrowserSocket
         ? await owner.acquireBrowserSocket(
             endpoint.url,
             operation,
             { signal: deadlineSignal },
-            discoveryLimits,
+            discoveryGuardTimeoutMs,
           )
-        : {
-            connection: await owner.connect(
-              endpoint.url,
-              operation,
-              { signal: deadlineSignal },
-              "browser-endpoint",
-              discoveryLimits,
-            ),
-            reused: false,
-          };
+        : await owner.connect(
+            endpoint.url,
+            operation,
+            { signal: deadlineSignal },
+            "browser-endpoint",
+            {
+              commandTimeoutMs: discoveryGuardTimeoutMs,
+              handshakeTimeoutMs: discoveryGuardTimeoutMs,
+            },
+          );
       try {
         const discovery = await discoverCdpBrowserSocket(
-          acquired.connection,
+          connection,
           endpoint.url,
           operation,
           deadlineSignal,
@@ -205,29 +200,25 @@ export const openCdpEndpoint = async (
         const selectedTimeout =
           commandTimeoutMs ?? DEFAULT_CDP_COMMAND_TIMEOUT_MS;
         if (reuseBrowserSocket) {
-          owner.admitBrowserSocket(endpoint.url, acquired.connection);
+          owner.admitBrowserSocket(connection);
           return {
             discovery,
-            connection: acquired.connection.withOperation(
-              operation,
-              selectedTimeout,
-            ),
-            reusableBrowserSocket: true,
+            connection: connection.withOperation(operation, selectedTimeout),
           };
         }
-        acquired.connection.selectCommandTimeout(selectedTimeout);
+        connection.selectCommandTimeout(selectedTimeout);
         return {
           discovery,
-          connection: acquired.connection,
+          connection,
         };
       } catch (cause: unknown) {
         const releaseLeaseOnly =
           reuseBrowserSocket &&
           isAborted(deadlineSignal) &&
           cause instanceof AnalysisCancelledError &&
-          acquired.connection.isReusable();
+          connection.isReusable();
         return await failCdpOpenAfterCleanup(
-          acquired.connection,
+          connection,
           cause,
           operation,
           owner,
@@ -310,12 +301,14 @@ export const attachCdpTargetSession = async (
   }
 };
 
+export type CdpTransportDisposition = "finish" | "release" | "evict";
+
 export const failCdpOpenAfterCleanup = async (
   connection: CdpConnection,
   primary: unknown,
   operation: BrowserObservationOperation,
   owner: CdpTargetSessionOwner,
-  ownerDisposition: "finish" | "evict" | "release" = "finish",
+  ownerDisposition: CdpTransportDisposition = "finish",
 ): Promise<never> => {
   try {
     if (ownerDisposition === "release")
@@ -349,16 +342,15 @@ export const closeCdpTargetSession = async (
   targetSession: CdpTargetSession,
   signal: AbortSignal | undefined,
   owner: CdpTargetSessionOwner,
-  reuseBrowserSocket = false,
-  childCleanupConfirmed = true,
+  disposition: CdpTransportDisposition = "finish",
 ): Promise<void> => {
-  if (reuseBrowserSocket) {
+  if (disposition !== "finish") {
     await owner.releaseBrowserSocket(targetSession.connection, async () => {
       const pageDetached = await cleanupCdpTargetCommands(
         targetSession,
         signal,
       );
-      return pageDetached && childCleanupConfirmed;
+      return pageDetached && disposition === "release";
     });
     return;
   }

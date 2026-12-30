@@ -4,6 +4,14 @@ import { expect, it } from "vitest";
 import { removePackageSubdirectories } from "../../../scripts/lib/package-workspace-cleanup.mjs";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
+it("leaves one directory and loose files for fixture release", async () => {
+  const root = await createTestTempDirectory("rea-package-cleanup-");
+  await mkdir(join(root, "prefix"));
+  await writeFile(join(root, "report"), "complete");
+  await removePackageSubdirectories(root);
+  expect((await readdir(root)).sort()).toEqual(["prefix", "report"]);
+});
+
 it.skipIf(process.platform === "win32")(
   "finishes both package directory batches and leaves links and the root to the fixture",
   async () => {

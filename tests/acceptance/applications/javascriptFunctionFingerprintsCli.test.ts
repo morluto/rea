@@ -3,12 +3,19 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
 
-import { toolContract } from "../../../src/contracts/toolContracts.js";
+import { contractNamed } from "../../../src/cli/contractCliDescription.js";
+import { JAVASCRIPT_APPLICATION_CONTRACT } from "../../../src/contracts/javascript/javascriptApplicationContract.js";
+import { APPLICATION_TOOL_CONTRACTS } from "../../../src/contracts/applicationToolContracts.js";
 import { javascriptApplicationAnalysisResultSchema } from "../../../src/domain/javascript/javascriptApplicationAnalysis.js";
 import { javaScriptSemanticTraceResultSchema } from "../../../src/domain/javascript/javascriptSemanticTraceSchemas.js";
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
+
+const traceOutput = contractNamed(
+  APPLICATION_TOOL_CONTRACTS,
+  "trace_javascript_semantics",
+).outputSchema;
 
 cliTest(
   "function fingerprint seeds retain directive values and normalized duplicates through CLI and MCP",
@@ -34,9 +41,9 @@ cliTest(
       environment: { REA_LOG_LEVEL: "silent" },
     });
     expect(analyzed.exitCode, analyzed.stderr).toBe(0);
-    const evidence = toolContract(
-      "analyze_javascript_application",
-    ).outputSchema.parse(analyzed.json);
+    const evidence = JAVASCRIPT_APPLICATION_CONTRACT.outputSchema.parse(
+      analyzed.json,
+    );
     const { semantic_graph: graph } =
       javascriptApplicationAnalysisResultSchema.parse(
         evidence.normalized_result,
@@ -47,9 +54,9 @@ cliTest(
       format: "directory",
     });
     expect(response.isError).not.toBe(true);
-    const retained = toolContract(
-      "analyze_javascript_application",
-    ).outputSchema.parse(response.structuredContent);
+    const retained = JAVASCRIPT_APPLICATION_CONTRACT.outputSchema.parse(
+      response.structuredContent,
+    );
     expect(retained.evidence_id).toBe(evidence.evidence_id);
     const fingerprint = (name: string) => {
       const node = graph.nodes.find(
@@ -87,9 +94,7 @@ cliTest(
         query,
       });
       expect(traced.isError, JSON.stringify(traced)).not.toBe(true);
-      const traceEvidence = toolContract(
-        "trace_javascript_semantics",
-      ).outputSchema.parse(traced.structuredContent);
+      const traceEvidence = traceOutput.parse(traced.structuredContent);
       const trace = javaScriptSemanticTraceResultSchema.parse(
         traceEvidence.normalized_result,
       );
@@ -111,9 +116,7 @@ cliTest(
           environment: { REA_LOG_LEVEL: "silent" },
         });
         expect(cliTrace.exitCode, cliTrace.stderr).toBe(0);
-        const cliEvidence = toolContract(
-          "trace_javascript_semantics",
-        ).outputSchema.parse(cliTrace.json);
+        const cliEvidence = traceOutput.parse(cliTrace.json);
         expect(cliEvidence.evidence_id).toBe(traceEvidence.evidence_id);
       }
     }

@@ -4,7 +4,9 @@ import {
   parseLimitConstraint,
 } from "../../domain/parseFailureAnalysisError.js";
 import {
+  assertArtifactReadActive,
   closeArtifactScope,
+  yieldArtifactRead,
   type StableArtifactSnapshot,
   ArtifactResourceScope,
 } from "../../resources/index.js";
@@ -20,7 +22,7 @@ import {
 import { DEVICETREE_PROVIDER } from "../../domain/investigationProviders.js";
 import {
   DEVICETREE_FORMAT,
-  parseDevicetree,
+  parseDevicetreeSteps,
 } from "../../domain/firmware/devicetreeParser.js";
 import { projectOfflineArtifactFailure } from "../../providers/classifyProviderFailure.js";
 
@@ -40,11 +42,24 @@ export class DevicetreeProvider implements DevicetreePort {
   }
 
   inspect(input: InspectDevicetreeInput, options?: ExecutionOptions) {
+    const signal = options?.signal;
     return inspectScopedBufferedArtifact(
       this.#resources,
       input,
       options,
-      (bytes, artifact) => parseDevicetree(bytes, artifact, input).report,
+      async (bytes, artifact) => {
+        assertArtifactReadActive(signal);
+        const steps = parseDevicetreeSteps(bytes, artifact, input);
+        try {
+          for (;;) {
+            const step = steps.next();
+            if (signal !== undefined) await yieldArtifactRead(signal);
+            if (step.done) return step.value.report;
+          }
+        } finally {
+          steps.return(undefined as never);
+        }
+      },
       devicetreeFailure,
     );
   }

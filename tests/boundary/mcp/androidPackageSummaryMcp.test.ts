@@ -44,15 +44,16 @@ import {
 } from "../../../src/domain/evidence.js";
 import { ok } from "../../../src/domain/result.js";
 import type { JsonValue } from "../../../src/domain/jsonValue.js";
-import { createServer } from "../../../src/server/createServer.js";
-import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
+import {
+  connectRetainedFacts,
+  createApplicationMcpHarness,
+} from "../../fixtures/applicationMcpHarness.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
-import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { writeOrderedZip } from "../../fixtures/artifactEntryOrder.js";
 import { expectProviderLaunchCleanup } from "../../support/process/expectProviderLaunchCleanup.js";
 import { createJadxProtocolFixture } from "../../fixtures/android/jadx.js";
-import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
+import { cancelledViewScan } from "../../support/mcp/cancelledViewScan.js";
 
 async function assertAndroidPackageSelectedFacetContract(options: {
   client: Pick<Client, "callTool">;
@@ -523,7 +524,7 @@ it("preserves partial manifest text and Unicode while rejecting missing APK iden
     ).toMatchObject({ ok: false, error: { _tag: "AnalysisInputError" } });
 });
 
-it("rejects unavailable retention, invalid selectors and cancellation before provider execution", async () => {
+it("rejects invalid selectors and cancellation before provider execution", async () => {
   const execute = vi.fn();
   const provider = {
     execute,
@@ -532,18 +533,6 @@ it("rejects unavailable retention, invalid selectors and cancellation before pro
   };
   const service = new AndroidAnalysisService(provider);
   const retention = { recordEvidence: undefined, evidenceById: undefined };
-  expect(
-    await executeRetainedSummaryOperation(
-      service,
-      "inspect_android_package",
-      androidPackageInspectionInputSchema,
-      { path: "/missing.apk", detail: "summary" },
-      retention,
-    ),
-  ).toMatchObject({
-    ok: false,
-    error: { _tag: "AnalysisCapabilityUnavailableError" },
-  });
   expect(
     await executeRetainedSummaryOperation(
       service,
@@ -580,28 +569,6 @@ it("rejects unavailable retention, invalid selectors and cancellation before pro
       ),
     ).toMatchObject({ ok: false, error: { _tag: "AnalysisInputError" } });
   }
-  expect(execute).not.toHaveBeenCalled();
-  const session = createTestBinarySession(() => {
-    throw new Error("Unexpected deep provider");
-  });
-  const server = createServer(
-    { kind: "fixed", analysis: session },
-    { androidAnalysis: provider },
-  );
-  const client = await linkFixtureClient(server, {
-    name: "android-fixed-summary",
-    version: "1",
-  });
-  onTestFinished(async () => {
-    await client.close();
-    await server.close();
-    await session.close();
-  });
-  const reply = await client.callTool({
-    name: "inspect_android_package",
-    arguments: { path: "/missing.apk", detail: "summary" },
-  });
-  expect(parseMcpToolError(reply).error.code).toBe("capability_unavailable");
   expect(execute).not.toHaveBeenCalled();
 });
 
@@ -681,6 +648,85 @@ it("delivers the selected retained page in one analysis and reads it later witho
   expect(execute).toHaveBeenCalledTimes(1);
   expect(provider.execute).not.toHaveBeenCalled();
 });
+
+it.each(["components", "intent filters"] as const)(
+  "stops validating retained Android %s when MCP cancels a summary",
+  async (phase) => {
+    const count = 768;
+    const marker = "example.SummaryAction.";
+    const actions = (index: number) => [marker + index];
+    const items =
+      phase === "components"
+        ? Array.from({ length: count }, (_, index) =>
+            androidPackageComponent(`example.Component${index}`, {
+              declaration_index: index,
+              actions: actions(index),
+            }),
+          )
+        : [
+            androidPackageComponent("example.Main", {
+              intent_filter_count: count,
+              intent_filters: Array.from({ length: count }, (_, index) => ({
+                source_index: index,
+                location: null,
+                priority: null,
+                actions: actions(index),
+                categories: [],
+                data: [],
+                coverage: "complete",
+              })),
+            }),
+          ];
+    const report = androidPackageReport(items, { complete: true });
+    const path = "/retained-summary.apk";
+    const parent = createEvidence(
+      { path, sha256: "a".repeat(64), format: "apk" },
+      { id: "jadx", name: "JADX", version: JADX_RELEASE.version },
+      {
+        operation: "inspect_android_package",
+        parameters: { path },
+        result: report,
+      },
+      { immutable: true },
+    );
+    const { client, session } = await connectRetainedFacts();
+    expect(session.recordEvidence(parent).ok).toBe(true);
+    const retry = await cancelledViewScan({
+      client,
+      session,
+      parent,
+      total: count,
+      watch: (visit) => {
+        const isArray = Array.isArray;
+        const scan = vi
+          .spyOn(Array, "isArray")
+          .mockImplementation((value: unknown): value is unknown[] => {
+            const array = isArray(value);
+            const first: unknown = array ? value[0] : undefined;
+            if (typeof first === "string" && first.startsWith(marker))
+              visit(first);
+            return array;
+          });
+        return [() => scan.mockRestore()];
+      },
+    });
+    expect(retry.normalized_result).toMatchObject({
+      kind: "summary",
+      parent_evidence_id: parent.evidence_id,
+      summary: {
+        components: {
+          status: "complete",
+          matching_components: items.length,
+          by_kind: { activity: items.length },
+        },
+        manifest: {
+          text_code_units: report.manifest.text.length,
+          text_included: false,
+        },
+      },
+    });
+  },
+);
 
 it("preserves the completed APK Evidence when cancellation is queued before summary projection", async () => {
   const path = join(

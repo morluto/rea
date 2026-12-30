@@ -15,6 +15,7 @@ import {
   managedSwitchFixture,
   managedSwitchInstruction as switchBytes,
 } from "../../tests/fixtures/managedSwitchTargets.js";
+import { projectView } from "../../tests/fixtures/projectAnalysisView.js";
 
 const inspect = (il: Buffer, format: "tiny" | "fat" = "tiny") => {
   const bytes = managedSwitchFixture(il, format);
@@ -44,6 +45,32 @@ it.each(["tiny", "fat"] as const)(
     });
   },
 );
+
+it("pages a retained method body with its switch destinations", () => {
+  const report = inspect(loop());
+  expect(
+    projectView(
+      {
+        predicateType: "rea.analysis",
+        evidenceId: `ev_${"a".repeat(64)}`,
+        operation: "inspect_managed_members",
+        normalizedResult: report,
+        limitations: [],
+      },
+      { kind: "managed-members", collection: "methods", fields: ["body"] },
+    ),
+  ).toMatchObject({
+    page: {
+      rows: [
+        {
+          source_index: 0,
+          token: "0x06000001",
+          body: { anchors: report.methods[0]?.body.anchors },
+        },
+      ],
+    },
+  });
+});
 
 it("distinguishes an observed empty switch table from historical omission", () => {
   const il = Buffer.concat([

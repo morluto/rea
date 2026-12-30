@@ -66,6 +66,11 @@ manifests.
 
 `engine` reports the `Microsoft.VisualStudio.Code.Engine` property and
 `engines.vscode` range, with `disagreement` when both are present and differ.
+For the engine, extension dependencies, extension pack and extension kind,
+REA uses the first nonempty value of each XML property. If a later nonempty
+value differs, `limitations` names the conflicting property even when the
+first value agrees with `package.json`.
+
 `target_platform` is the vsixmanifest Identity `TargetPlatform`.
 `entry_points.main` and `entry_points.browser` report the lookup results
 under `extension/`. When `present` is true, find every row in `contents` with

@@ -42,7 +42,8 @@ personal Wireshark configuration is used; this is not an OS sandbox.
 ## Inspect only the needed facts
 
 The one-shot CLI command `rea inspect-pcap-capture` returns complete Evidence
-inline and has no `--detail` option.
+inline and has no `--detail` option. A failure over the agent result budget is
+saved and summarized instead; add `--no-retain` to print it whole.
 
 On MCP, call `inspect_pcap_capture` with `path`. Automatic delivery and recovery
 follow the

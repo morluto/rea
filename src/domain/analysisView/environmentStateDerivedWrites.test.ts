@@ -854,44 +854,35 @@ describe("slug spellings across updates", () => {
     },
   );
 
-  it.each(["PATCH", "PUT"] as const)(
-    "learns that an update's slug spells & as the word from a later %s that renames to one",
-    (method) => {
+  it.each([
+    ["PATCH", "later"],
+    ["PUT", "later"],
+    ["PATCH", "earlier"],
+    ["PUT", "earlier"],
+  ] as const)(
+    "learns that a slug spells & as the word when a %s renames to one %s than a name without it",
+    (method, position) => {
+      const names =
+        position === "later"
+          ? ([
+              "Quay Notes",
+              "quay-notes",
+              "Tide & Wind",
+              "tide-and-wind",
+            ] as const)
+          : ([
+              "Tide & Wind",
+              "tide-and-wind",
+              "Quay Notes",
+              "quay-notes",
+            ] as const);
       const rows = renameRows(
         method,
         [
           category(1, "Harbour Notes", "harbour-notes"),
           category(2, "Lamp Oil", "lamp-oil"),
         ],
-        [
-          category(1, "Quay Notes", "quay-notes"),
-          category(2, "Tide & Wind", "tide-and-wind"),
-        ],
-      );
-      expect(
-        planOf(rows, `${method.toLowerCase()}_categories_by_id`),
-      ).toMatchObject({
-        served: true,
-        rules: expect.arrayContaining([
-          { field: "slug", rule: "slug", from: "name", ampersand: "and" },
-        ]),
-      });
-    },
-  );
-
-  it.each(["PATCH", "PUT"] as const)(
-    "keeps a slug that spells & as the word when a later %s renames to a name without one",
-    (method) => {
-      const rows = renameRows(
-        method,
-        [
-          category(1, "Harbour Notes", "harbour-notes"),
-          category(2, "Lamp Oil", "lamp-oil"),
-        ],
-        [
-          category(1, "Tide & Wind", "tide-and-wind"),
-          category(2, "Quay Notes", "quay-notes"),
-        ],
+        [category(1, names[0], names[1]), category(2, names[2], names[3])],
       );
       expect(
         planOf(rows, `${method.toLowerCase()}_categories_by_id`),

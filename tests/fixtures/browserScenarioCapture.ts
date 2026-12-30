@@ -1,9 +1,7 @@
 import { emptyBrowserScenarioEvents } from "./browserScenarioEmptyEvents.mjs";
 import { jsonValueSchema } from "../../src/domain/jsonValue.js";
-import { analysisViewRequestSchema } from "../../src/domain/analysisView/analysisViewRequest.js";
 import { createHash } from "node:crypto";
 
-import { inspectAnalysisViewValidated } from "../../src/application/analysisView/AnalysisViewService.js";
 import { createBrowserScenarioEvidence } from "../../src/application/BrowserScenarioEvidence.js";
 import { sanitizeBrowserUrl } from "../../src/domain/browserObservation.js";
 import {
@@ -16,10 +14,6 @@ import {
 } from "../../src/domain/browserScenarioCapture.js";
 import { DEFAULT_BROWSER_SCENARIO_CAPTURE_LIMITS } from "../../src/domain/browserScenarioCaptureLimits.js";
 import type { Evidence } from "../../src/domain/evidence.js";
-import {
-  ALL_TEMPLATE_RULES,
-  type EnvironmentServeFixture,
-} from "./environmentServe.js";
 
 export interface ScenarioExchange {
   readonly method: string;
@@ -333,20 +327,6 @@ export const scenarioCaptureEvidence = (
     { source: jsonValueSchema.parse(capture), facts: capture },
     { id: "fixture", name: "fixture", version: "1" },
   );
-
-export const scenarioServeFixture = (
-  capture: Evidence = scenarioCaptureEvidence(),
-): EnvironmentServeFixture => {
-  const manifest = inspectAnalysisViewValidated({
-    source: { kind: "inline", evidence: capture },
-    view: analysisViewRequestSchema.parse({
-      kind: "environment-manifest",
-      template_rules: [...ALL_TEMPLATE_RULES],
-    }),
-  });
-  if (!manifest.ok) throw manifest.error;
-  return { manifest: manifest.value, capture };
-};
 
 export const scenarioHeaderOnlyCaptureEvidence = (): Evidence =>
   scenarioCaptureEvidence(

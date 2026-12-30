@@ -115,11 +115,21 @@ const packageOutputExcerpt = (
   return `${head} … ${tail}${suffix}`;
 };
 
+const missingProgramRemediation = ({
+  name,
+  installCommand,
+}: NonNullable<LinuxPackageInstallFailure["missingProgram"]>): string =>
+  installCommand === undefined
+    ? `Hopper was not installed because \`${name}\`, which installs system packages, was not found on PATH. Make it available, then run setup again. You can ask your agent to help.`
+    : `Hopper was not installed because \`${name}\`, which asks for your administrator password, is not on this computer. Install it with \`${installCommand}\`, then run setup again. You can ask your agent to help.`;
+
 const packageManagerRemediation = (
   failure: LinuxPackageInstallFailure | undefined,
 ): string => {
   if (failure === undefined)
     return "Allow the system package-manager operation or install the planned Hopper package and Linux runtime dependencies, then rerun rea setup.";
+  if (failure.missingProgram !== undefined)
+    return missingProgramRemediation(failure.missingProgram);
   const status =
     failure.exitCode === null ? "no exit status" : `exit ${failure.exitCode}`;
   const excerpt = packageOutputExcerpt(failure);

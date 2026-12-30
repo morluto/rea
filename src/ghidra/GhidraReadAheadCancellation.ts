@@ -25,6 +25,10 @@ export class GhidraReadAheadCancellation {
     this.#drop();
   }
 
+  admitted(readAhead: number, signal: AbortSignal | undefined): void {
+    if (readAhead > 1) this.takeOwnership(signal);
+  }
+
   owns(generation: number | undefined): boolean {
     return generation !== undefined && generation === this.#generation;
   }

@@ -12,6 +12,7 @@ import { parseEvidence } from "../../../domain/evidence.js";
 import { playwrightTraceFixture } from "../../../../tests/fixtures/playwrightTrace.js";
 import { OwnedFileHandle } from "../../../filesystem/OwnedFileHandle.js";
 import { ZipArtifactReader } from "../../../resources/index.js";
+import { interceptFileCloses } from "../../../../tests/support/interceptFileCloses.js";
 
 const retainedTrace = (observation: unknown) =>
   playwrightTraceSchema.parse(parseEvidence(observation).normalized_result);
@@ -94,13 +95,13 @@ it("keeps completed Evidence on cancellation during the outer descriptor close",
   const resources = new ArtifactResourceScope();
   const controller = new AbortController();
   const reason = { stage: "outer-descriptor-close" };
-  const realClose = OwnedFileHandle.prototype.close;
-  const closed = vi
-    .spyOn(OwnedFileHandle.prototype, "close")
-    .mockImplementationOnce(async function (this: OwnedFileHandle) {
-      await realClose.call(this);
+  const closed = interceptFileCloses(
+    async ({ close }) => {
+      await close();
       controller.abort(reason);
-    });
+    },
+    { once: true },
+  );
   try {
     const result = await new PlaywrightTraceService(
       new PlaywrightTraceDecoder(resources),

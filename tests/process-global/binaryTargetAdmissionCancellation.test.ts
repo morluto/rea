@@ -1,3 +1,4 @@
+import { createDeferred } from "../fixtures/deferred.js";
 import type { FileHandle } from "node:fs/promises";
 import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -321,45 +322,39 @@ it("settles SDK cancellation at the admission boundary and reuses the same MCP c
   });
   const session = createTestBinarySession(createClient);
   const harness = await createApplicationMcpHarness({ session });
-  let resume = () => {};
-  const resumed = new Promise<void>((resolve) => {
-    resume = resolve;
-  });
-  let reached = () => {};
-  const firstStat = new Promise<void>((resolve) => {
-    reached = resolve;
-  });
-  let finished = (_result: unknown) => {};
-  const completed = new Promise<unknown>((resolve) => {
-    finished = resolve;
-  });
-  let cancelled = () => {};
-  const serverCancelled = new Promise<void>((resolve) => {
-    cancelled = resolve;
-  });
+  const resumed = createDeferred<void>();
+  const firstStat = createDeferred<void>();
+  const completed = createDeferred<unknown>();
+  const serverCancelled = createDeferred<void>();
   const open = session.open.bind(session);
   vi.spyOn(session, "open").mockImplementation((input, options) => {
-    options?.signal?.addEventListener("abort", cancelled, { once: true });
+    options?.signal?.addEventListener(
+      "abort",
+      () => serverCancelled.resolve(),
+      {
+        once: true,
+      },
+    );
     return open(input, options).then(
       (result) => {
-        finished(result);
+        completed.resolve(result);
         return result;
       },
       (cause: unknown) => {
-        finished(cause);
+        completed.resolve(cause);
         throw cause;
       },
     );
   });
   onTestFinished(async () => {
-    resume();
+    resumed.resolve();
     vi.restoreAllMocks();
     await harness.close();
   });
   admission.afterStat = async (count) => {
     if (count === 1) {
-      reached();
-      await resumed;
+      firstStat.resolve();
+      await resumed.promise;
     }
   };
   const { client } = harness;
@@ -375,15 +370,15 @@ it("settles SDK cancellation at the admission boundary and reuses the same MCP c
       () => "completed",
       (cause: unknown) => cause,
     );
-  await firstStat;
+  await firstStat.promise;
   await client.ping();
   controller.abort(new Error("SDK target cancellation"));
   expect(await request).toMatchObject({
     message: expect.stringContaining("SDK target cancellation"),
   });
-  await serverCancelled;
-  resume();
-  const settled = await completed;
+  await serverCancelled.promise;
+  resumed.resolve();
+  const settled = await completed.promise;
   expect(settled).toMatchObject({
     ok: false,
     error: {

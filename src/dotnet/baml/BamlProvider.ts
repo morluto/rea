@@ -1,7 +1,9 @@
-import { inspectBufferedArtifact } from "../../providers/inspectBufferedArtifact.js";
+import { inspectScopedBufferedArtifact } from "../../providers/inspectBufferedArtifact.js";
 import { BAML_PROVIDER_IDENTITY } from "./BamlProviderIdentity.js";
 import {
   closeArtifactScope,
+  assertArtifactReadActive,
+  yieldArtifactRead,
   type StableArtifactSnapshot,
   ArtifactResourceScope,
 } from "../../resources/index.js";
@@ -13,7 +15,7 @@ import {
   type BamlReadBudget,
   type InspectBamlInput,
 } from "../../domain/managed/baml.js";
-import { decodeBaml } from "../../domain/managed/bamlDecoder.js";
+import { decodeBamlSteps } from "../../domain/managed/bamlDecoder.js";
 import {
   isParseLimit,
   parseLimitConstraint,
@@ -84,12 +86,24 @@ export class BamlProvider implements BamlPort {
   }
 
   inspect(input: InspectBamlInput, options?: ExecutionOptions) {
-    return inspectBufferedArtifact(
+    const signal = options?.signal;
+    return inspectScopedBufferedArtifact(
       this.#resources,
       input,
       options,
-      (selected) => selected.max_file_bytes,
-      decodeBaml,
+      async (bytes, artifact, selected) => {
+        assertArtifactReadActive(signal);
+        const steps = decodeBamlSteps(bytes, artifact, selected);
+        try {
+          for (;;) {
+            const next = steps.next();
+            if (signal !== undefined) await yieldArtifactRead(signal);
+            if (next.done) return next.value;
+          }
+        } finally {
+          steps.return(undefined as never);
+        }
+      },
       failureFor,
     );
   }

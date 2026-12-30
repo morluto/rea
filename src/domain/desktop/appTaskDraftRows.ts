@@ -295,14 +295,12 @@ export const rowSuggestions = (
     const currentKeys = new Set(table.key);
     const priorKeys = new Set(old.key);
     const seenBefore = priorColumnValues(old, priorPositions);
-    const countInserted = insertedRowCounter(
-      { suggestions, limit },
-      tableLocation,
-      old,
-      table,
-    );
+    const equals = table.rows.length;
+    const countChanged = old.rows.length !== equals;
+    const details = { suggestions, limit: countChanged ? limit - 1 : limit };
+    const countInsert = insertedRowCounter(details, tableLocation, old, table);
     for (const [id, row] of newRows.keyed) {
-      if (suggestions.length >= limit) return suggestions;
+      if (suggestions.length >= details.limit) break;
       const previous = oldRows.keyed.get(id);
       if (previous === undefined) {
         const where = rowWhere(
@@ -314,7 +312,7 @@ export const rowSuggestions = (
               priorKeys.has(column) &&
               seenBefore(column, value)),
         );
-        countInserted(where, currentKeys);
+        countInsert(where, currentKeys);
         continue;
       }
       const where = rowWhere(
@@ -328,17 +326,16 @@ export const rowSuggestions = (
       push("row_present", where, previous);
     }
     for (const [id, row] of oldRows.keyed) {
-      if (suggestions.length >= limit) return suggestions;
+      if (suggestions.length >= details.limit) break;
       if (!newRows.keyed.has(id))
         push(
           "row_absent",
           rowWhere(old, row, (column) => priorKeys.has(column)),
         );
     }
-    if (suggestions.length >= limit) return suggestions;
-    appendRowCounts({ suggestions, limit }, tableLocation, oldRows, newRows);
-    const equals = table.rows.length;
-    if (suggestions.length < limit && old.rows.length !== equals)
+    if (suggestions.length < details.limit)
+      appendRowCounts(details, tableLocation, oldRows, newRows);
+    if (countChanged)
       suggestions.push({ kind: "row_count", ...tableLocation, equals });
   }
   return suggestions;

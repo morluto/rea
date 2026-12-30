@@ -1,6 +1,6 @@
 import { stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, it, vi } from "vitest";
+import { expect, it } from "vitest";
 import { SigrokRecordingProvider } from "../../../src/signals/SigrokRecordingProvider.js";
 import { TsharkCaptureProvider } from "../../../src/captures/TsharkCaptureProvider.js";
 import { SignalRecordingService } from "../../../src/application/signals/SignalRecordingService.js";
@@ -15,6 +15,7 @@ import { ArtifactReaderFailure } from "../../../src/resources/ArtifactReader.js"
 import { ProviderCleanupError } from "../../../src/domain/providerCleanupError.js";
 import type { ExecutionOptions } from "../../../src/ports/AnalysisProvider.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { interceptFileCloses } from "../../support/interceptFileCloses.js";
 
 const fixture = async (
   kind: "signal" | "capture",
@@ -177,20 +178,17 @@ it.each(
     const identity = await stat(f.command);
     const reason = { request: "cancel during selected-tool descriptor close" };
     const caller = new AbortController();
-    const original = OwnedFileHandle.prototype.close;
     let owner: OwnedFileHandle | undefined;
     let denied = failsClose;
-    const close = vi
-      .spyOn(OwnedFileHandle.prototype, "close")
-      .mockImplementation(async function (this: OwnedFileHandle) {
-        const observed = await this.handle.stat();
-        if (observed.dev === identity.dev && observed.ino === identity.ino) {
-          owner = this;
-          caller.abort(reason);
-          if (denied) throw new Error("injected selected-tool close failure");
-        }
-        await original.call(this);
-      });
+    const close = interceptFileCloses(async ({ owner: file, close }) => {
+      const observed = await file.handle.stat();
+      if (observed.dev === identity.dev && observed.ino === identity.ino) {
+        owner = file;
+        caller.abort(reason);
+        if (denied) throw new Error("injected selected-tool close failure");
+      }
+      await close();
+    });
     try {
       const result = await f.requests[0]!({ signal: caller.signal });
       if (result.ok) throw new Error("Expected final-close cancellation");
@@ -213,7 +211,6 @@ it.each(
       denied = false;
       close.mockRestore();
       await f.provider.close();
-      if (owner !== undefined) await original.call(owner);
     }
   },
 );

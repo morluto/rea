@@ -5,7 +5,7 @@ import { ParseFailureError } from "../domain/parseFailure.js";
 import { expect, it, vi } from "vitest";
 
 import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
-import { fixtureArtifact } from "../../tests/fixtures/artifactEvidence.js";
+import { fixtureArtifact } from "../../tests/fixtures/artifactMetadata.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {

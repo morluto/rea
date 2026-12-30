@@ -718,11 +718,16 @@ export const ghidraMipsProfileParameters = (
   };
 };
 
-export const ghidraMipsProfileMismatchReason = (
+interface GhidraMipsProfileMismatch {
+  readonly rejection: "mips_lane_mismatch" | "mips_elf_metadata_mismatch";
+  readonly reason: string;
+}
+
+export const ghidraMipsProfileMismatch = (
   target: BinaryTarget,
   parameters: Readonly<Record<string, unknown>>,
   existingProject: boolean,
-): string | null => {
+): GhidraMipsProfileMismatch | null => {
   if (target.architecture !== "mips" || target.mips === undefined) return null;
   const expected = ghidraMipsProfileParameters(target);
   const pspLane = "psp-elf32-exec-eabi32-allegrex";
@@ -738,11 +743,19 @@ export const ghidraMipsProfileMismatchReason = (
       parameters.mips_abi_basis !== expectedBasis ||
       parameters.mips_fp_abi_basis !== expected.mips_fp_abi_basis)
   )
-    return "The committed MIPS analysis lane was resolved for a different target or by another REA version; reopen the target to resolve a new profile.";
+    return {
+      rejection: "mips_lane_mismatch",
+      reason:
+        "The committed MIPS analysis lane was resolved for a different target or by another REA version; reopen the target to resolve a new profile.",
+    };
   if (
     expected.mips_elf !== undefined &&
     !isDeepStrictEqual(parameters.mips_elf, expected.mips_elf)
   )
-    return "The committed MIPS ELF metadata does not match the current target; reopen the target to resolve a new profile.";
+    return {
+      rejection: "mips_elf_metadata_mismatch",
+      reason:
+        "The committed MIPS ELF metadata does not match the current target; reopen the target to resolve a new profile.",
+    };
   return null;
 };

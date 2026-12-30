@@ -1,3 +1,4 @@
+import { createDeferred } from "../../../fixtures/deferred.js";
 import { createHash } from "node:crypto";
 import { Dir } from "node:fs";
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -38,6 +39,8 @@ import { fakeKunaCalls, writeFakeKuna } from "./fakeKuna.js";
 import { inspectKunaInstallationOwned } from "./kunaResourceScope.js";
 import { withKunaProjectDeadline } from "./kunaProjectRequest.js";
 import { session } from "./kunaSessionFixture.js";
+import { restoredAfterTest } from "../../../support/restoredAfterTest.js";
+import { interceptFileCloses } from "../../../support/interceptFileCloses.js";
 
 const it = test.skipIf(process.platform === "win32");
 
@@ -122,30 +125,35 @@ const specSession = async ({ health = true } = {}) => {
   return { client, open, kuna, provider, specs };
 };
 
+const onSpecHash = (
+  beforeHash: (signal: AbortSignal | undefined) => void | Promise<void>,
+) => {
+  const original = StableFileHash.hashStableFile;
+  return restoredAfterTest(
+    vi
+      .spyOn(StableFileHash, "hashStableFile")
+      .mockImplementation(async (path, options) => {
+        if (path.endsWith(".sla")) await beforeHash(options.signal);
+        return original(path, options);
+      }),
+  );
+};
+
 const holdSpecHash = () => {
   const started = phaseArrival();
-  let release: () => void = () => undefined;
-  const released = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  const original = StableFileHash.hashStableFile;
-  const hash = vi
-    .spyOn(StableFileHash, "hashStableFile")
-    .mockImplementation(async (path, options) => {
-      if (!String(path).endsWith(".sla")) return original(path, options);
-      started.arrive();
-      const { signal } = options;
-      await new Promise<void>((resolve) => {
-        void released.then(resolve);
-        if (signal?.aborted === true) resolve();
-        signal?.addEventListener("abort", () => resolve(), { once: true });
-      });
-      return original(path, options);
+  const released = createDeferred<void>();
+  const hash = onSpecHash(async (signal) => {
+    started.arrive();
+    await new Promise<void>((resolve) => {
+      void released.promise.then(resolve);
+      if (signal?.aborted === true) resolve();
+      signal?.addEventListener("abort", () => resolve(), { once: true });
     });
+  });
   return {
     started,
     release: () => {
-      release();
+      released.resolve();
       hash.mockRestore();
     },
   };
@@ -389,46 +397,27 @@ it("uses one unknown fence for the profile and the export key", async () => {
 it("returns a typed cancellation when the spec scan is aborted", async () => {
   const { client } = await specSession();
   const controller = new AbortController();
-  const original = StableFileHash.hashStableFile;
-  const hash = vi
-    .spyOn(StableFileHash, "hashStableFile")
-    .mockImplementation(async (path, options) => {
-      if (String(path).endsWith(".sla")) controller.abort();
-      return original(path, options);
-    });
-  try {
-    const result = await client.execute(
-      "procedure_assembly",
-      { procedure: "main" },
-      { signal: controller.signal },
-    );
-    expect(result.ok).toBe(false);
-    if (result.ok) throw new Error("cancelled spec scan succeeded");
-    expect(result.error._tag).toBe("AnalysisCancelledError");
-  } finally {
-    hash.mockRestore();
-  }
+  onSpecHash(() => {
+    controller.abort();
+  });
+  const result = await client.execute(
+    "procedure_assembly",
+    { procedure: "main" },
+    { signal: controller.signal },
+  );
+  expect(result.ok).toBe(false);
+  if (result.ok) throw new Error("cancelled spec scan succeeded");
+  expect(result.error._tag).toBe("AnalysisCancelledError");
 });
 
 it("does not cancel the export when the standalone decompile scan is aborted", async () => {
   const { client, kuna } = await specSession();
-  let releaseScan: () => void = () => undefined;
-  const scanHeld = new Promise<void>((resolve) => {
-    releaseScan = resolve;
+  const scanHeld = createDeferred<void>();
+  const scanStarted = createDeferred<void>();
+  onSpecHash(async () => {
+    scanStarted.resolve();
+    await scanHeld.promise;
   });
-  let markStarted: () => void = () => undefined;
-  const scanStarted = new Promise<void>((resolve) => {
-    markStarted = resolve;
-  });
-  const original = StableFileHash.hashStableFile;
-  const hash = vi
-    .spyOn(StableFileHash, "hashStableFile")
-    .mockImplementation(async (path, options) => {
-      if (!String(path).endsWith(".sla")) return original(path, options);
-      markStarted();
-      await scanHeld;
-      return original(path, options);
-    });
   const caller = new AbortController();
   const run = client.execute(
     "procedure_pseudo_code",
@@ -436,9 +425,9 @@ it("does not cancel the export when the standalone decompile scan is aborted", a
     { signal: caller.signal },
   );
   try {
-    await awaitAcknowledgement(scanStarted, run, "decompile spec scan");
+    await awaitAcknowledgement(scanStarted.promise, run, "decompile spec scan");
     caller.abort();
-    releaseScan();
+    scanHeld.resolve();
     const result = await run;
     expect(result.ok).toBe(false);
     if (result.ok) throw new Error("aborted decompile succeeded");
@@ -463,41 +452,27 @@ it("does not cancel the export when the standalone decompile scan is aborted", a
     }
   } finally {
     caller.abort();
-    releaseScan();
+    scanHeld.resolve();
     await Promise.allSettled([run]);
-    hash.mockRestore();
   }
 });
 
-it("reports a spec close that fails after its wait is cancelled", async () => {
+it("closes the client only after a cancelled call's spec file closes", async () => {
   const { client } = await specSession();
-  let releaseClose: () => void = () => undefined;
-  const closeUnblocked = new Promise<void>((resolve) => {
-    releaseClose = resolve;
-  });
-  let markReached: () => void = () => undefined;
-  const closeReached = new Promise<void>((resolve) => {
-    markReached = resolve;
-  });
+  const closeUnblocked = createDeferred<void>();
+  const closeReached = createDeferred<void>();
   let watching = false;
-  const originalHash = StableFileHash.hashStableFile;
-  const hash = vi
-    .spyOn(StableFileHash, "hashStableFile")
-    .mockImplementation(async (path, options) => {
-      if (String(path).endsWith(".sla")) watching = true;
-      return originalHash(path, options);
-    });
-  const originalClose = OwnedFileHandle.prototype.close;
-  const close = vi
-    .spyOn(OwnedFileHandle.prototype, "close")
-    .mockImplementation(async function (this: OwnedFileHandle) {
-      if (!watching) return originalClose.call(this);
-      watching = false;
-      markReached();
-      await closeUnblocked;
-      await originalClose.call(this);
-      throw new Error("spec file close failed");
-    });
+  onSpecHash(() => {
+    watching = true;
+  });
+  interceptFileCloses(async ({ close }) => {
+    if (!watching) return close();
+    watching = false;
+    closeReached.resolve();
+    await closeUnblocked.promise;
+    await close();
+    throw new Error("spec file close failed");
+  });
   const caller = new AbortController();
   const run = client.execute(
     "procedure_pseudo_code",
@@ -506,7 +481,7 @@ it("reports a spec close that fails after its wait is cancelled", async () => {
   );
   let closing: ReturnType<typeof client.close> | undefined;
   try {
-    await awaitAcknowledgement(closeReached, run, "spec close");
+    await awaitAcknowledgement(closeReached.promise, run, "spec close");
     caller.abort();
     closing = client.close();
     let closeSettled = false;
@@ -520,18 +495,19 @@ it("reports a spec close that fails after its wait is cancelled", async () => {
     );
     await new Promise((resolve) => setImmediate(resolve));
     expect(closeSettled).toBe(false);
-    releaseClose();
+    closeUnblocked.resolve();
     expect((await closing).ok).toBe(true);
-    await run;
+    expect(await run).toMatchObject({
+      ok: false,
+      error: { _tag: "AnalysisCancelledError" },
+    });
   } finally {
     caller.abort();
-    releaseClose();
+    closeUnblocked.resolve();
     await Promise.allSettled([
       run,
       ...(closing === undefined ? [] : [closing]),
     ]);
-    hash.mockRestore();
-    close.mockRestore();
   }
 });
 
@@ -539,14 +515,9 @@ it("charges spec scan time against the child deadline", async () => {
   const { client, kuna } = await specSession();
   const budgetMs = 2_000;
   const scanMs = 300;
-  const original = StableFileHash.hashStableFile;
-  const hash = vi
-    .spyOn(StableFileHash, "hashStableFile")
-    .mockImplementation(async (path, options) => {
-      if (String(path).endsWith(".sla"))
-        await new Promise((resolve) => setTimeout(resolve, scanMs));
-      return original(path, options);
-    });
+  onSpecHash(async () => {
+    await new Promise((resolve) => setTimeout(resolve, scanMs));
+  });
   const granted: number[] = [];
   const originalRun = OwnedCommand.runOwnedCommand;
   const run = vi
@@ -569,7 +540,6 @@ it("charges spec scan time against the child deadline", async () => {
       (await fakeKunaCalls(kuna)).filter(({ argv }) => argv[0] === "strings"),
     ).toHaveLength(1);
   } finally {
-    hash.mockRestore();
     run.mockRestore();
   }
 });
@@ -658,32 +628,22 @@ it("keeps a spec-file close failure on the timeout that stopped the read", async
   const { client, kuna } = await specSession();
   const callsBefore = (await fakeKunaCalls(kuna)).length;
   let scanSignal: AbortSignal | undefined;
-  let releaseClose: () => void = () => undefined;
-  const closeReleased = new Promise<void>((resolve) => {
-    releaseClose = resolve;
+  const closeReleased = createDeferred<void>();
+  onSpecHash((signal) => {
+    scanSignal = signal;
   });
-  const originalHash = StableFileHash.hashStableFile;
-  const hash = vi
-    .spyOn(StableFileHash, "hashStableFile")
-    .mockImplementation(async (path, options) => {
-      if (String(path).endsWith(".sla")) scanSignal = options.signal;
-      return originalHash(path, options);
-    });
-  const originalClose = OwnedFileHandle.prototype.close;
   let failClose = true;
-  const close = vi
-    .spyOn(OwnedFileHandle.prototype, "close")
-    .mockImplementation(async function (this: OwnedFileHandle) {
-      const signal = scanSignal;
-      if (signal === undefined || !failClose) return originalClose.call(this);
-      failClose = false;
-      await new Promise<void>((resolve) => {
-        void closeReleased.then(resolve);
-        if (signal.aborted) resolve();
-        signal.addEventListener("abort", () => resolve(), { once: true });
-      });
-      throw new Error("spec file close failed");
+  const close = interceptFileCloses(async ({ close }) => {
+    const signal = scanSignal;
+    if (signal === undefined || !failClose) return close();
+    failClose = false;
+    await new Promise<void>((resolve) => {
+      void closeReleased.promise.then(resolve);
+      if (signal.aborted) resolve();
+      signal.addEventListener("abort", () => resolve(), { once: true });
     });
+    throw new Error("spec file close failed");
+  });
   let failure: { readonly cleanupIncomplete: boolean } | undefined;
   try {
     const refused = await runWithAnalysisOperationSnapshot(
@@ -700,8 +660,7 @@ it("keeps a spec-file close failure on the timeout that stopped the read", async
     });
     expect((await fakeKunaCalls(kuna)).length).toBe(callsBefore);
   } finally {
-    releaseClose();
-    hash.mockRestore();
+    closeReleased.resolve();
     close.mockRestore();
   }
   expect((await client.close()).ok).toBe(true);
@@ -720,42 +679,29 @@ it("keeps a shared export's spec-close lease after the starting client closes", 
   expect((await first.execute("health", {})).ok).toBe(true);
   expect((await second.execute("health", {})).ok).toBe(true);
   let hashingSpec = false;
-  let releaseClose: () => void = () => undefined;
-  const closeUnblocked = new Promise<void>((resolve) => {
-    releaseClose = resolve;
+  const closeUnblocked = createDeferred<void>();
+  const scanWaiting = createDeferred<void>();
+  onSpecHash(() => {
+    hashingSpec = true;
   });
-  let markReached: () => void = () => undefined;
-  const scanWaiting = new Promise<void>((resolve) => {
-    markReached = resolve;
+  interceptFileCloses(async ({ close }) => {
+    if (!hashingSpec) return close();
+    hashingSpec = false;
+    scanWaiting.resolve();
+    await closeUnblocked.promise;
+    await close();
+    throw new Error("spec file close failed");
   });
-  const originalHash = StableFileHash.hashStableFile;
-  const hash = vi
-    .spyOn(StableFileHash, "hashStableFile")
-    .mockImplementation(async (path, options) => {
-      if (String(path).endsWith(".sla")) hashingSpec = true;
-      return originalHash(path, options);
-    });
-  const originalClose = OwnedFileHandle.prototype.close;
-  const close = vi
-    .spyOn(OwnedFileHandle.prototype, "close")
-    .mockImplementation(async function (this: OwnedFileHandle) {
-      if (!hashingSpec) return originalClose.call(this);
-      hashingSpec = false;
-      markReached();
-      await closeUnblocked;
-      await originalClose.call(this);
-      throw new Error("spec file close failed");
-    });
   const firstRun = first.execute("procedure_assembly", { procedure: "main" });
   const secondRun = second.execute("procedure_assembly", { procedure: "main" });
   try {
     await awaitAcknowledgement(
-      scanWaiting,
+      scanWaiting.promise,
       Promise.all([firstRun, secondRun]),
       "shared export spec close",
     );
     expect(await first.close()).toEqual({ ok: true, value: null });
-    releaseClose();
+    closeUnblocked.resolve();
     const failed = await secondRun;
     expect(failed.ok).toBe(false);
     if (failed.ok) throw new Error("shared export hid the spec close");
@@ -766,10 +712,8 @@ it("keeps a shared export's spec-close lease after the starting client closes", 
     expect(failed.error.cleanupIncomplete).toBe(false);
     expect((await provider.closeOwnedResources()).ok).toBe(true);
   } finally {
-    releaseClose();
+    closeUnblocked.resolve();
     await Promise.allSettled([firstRun, secondRun]);
-    hash.mockRestore();
-    close.mockRestore();
   }
 });
 

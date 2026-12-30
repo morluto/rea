@@ -9,7 +9,6 @@ import {
   readdir,
   rename,
   stat,
-  type FileHandle,
   writeFile,
 } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -31,6 +30,7 @@ import {
   type SkillInstallFileOperations,
 } from "../../../src/application/SetupSkill.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { interceptFileHandles } from "../../support/interceptFileHandles.js";
 
 const testPlatform = process.platform;
 
@@ -238,27 +238,18 @@ it.each([
         if (edit === "") return publication;
         const restore = publication.restore.bind(publication);
         vi.spyOn(publication, "restore").mockImplementationOnce(async () => {
-          const probe = await filesystem.open(manifest);
-          const prototype = Object.getPrototypeOf(probe) as Pick<
-            FileHandle,
-            "read"
-          >;
-          await probe.close();
-          const native = prototype.read;
-          const read = vi
-            .spyOn(prototype, "read")
-            .mockImplementation(async function (this: FileHandle, ...args) {
-              const observed = await native.apply(this, args);
-              if (
-                !edited &&
-                Buffer.isBuffer(observed.buffer) &&
-                observed.buffer.subarray(0, observed.bytesRead).equals(bytes)
-              ) {
-                await appendFile(manifest, edit);
-                edited = true;
-              }
-              return observed;
-            });
+          const read = interceptFileHandles("read", async ({ args, run }) => {
+            const observed = await run(...args);
+            if (
+              !edited &&
+              Buffer.isBuffer(observed.buffer) &&
+              observed.buffer.subarray(0, observed.bytesRead).equals(bytes)
+            ) {
+              await appendFile(manifest, edit);
+              edited = true;
+            }
+            return observed;
+          });
           try {
             await restore();
           } finally {

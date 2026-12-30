@@ -23,10 +23,12 @@ import {
   zipListingRecord,
   isZipFileEntry,
   readBoundedZipMember,
+  yieldArtifactRead,
   zipMemberSize,
 } from "../resources/index.js";
 import {
   isXmlElement,
+  iterateXmlChildElements,
   parseTrueFalseText,
   isXmlElementDepthLimit,
   parseXmlDocument,
@@ -255,45 +257,65 @@ const opcManifestTargets = (
   return [...targets.values()];
 };
 
-const parseDependencies = (
+const parseDependencies = async (
   metadata: Element,
   namespace: string,
   limitations: string[],
-): NugetNupkg["dependency_groups"] => {
-  const containers = xmlChildrenNamed(metadata, "dependencies", namespace);
-  const groups = containers.flatMap((container) =>
-    xmlChildrenNamed(container, "group", namespace),
-  );
-  const ungrouped = containers.flatMap((container) =>
-    xmlChildrenNamed(container, "dependency", namespace),
-  );
-  const readDependency = (
-    element: Element,
-  ): NugetNupkg["dependency_groups"][number]["dependencies"][number] => ({
-    id: xmlTrimmedAttribute(element, "id"),
-    version: xmlTrimmedAttribute(element, "version"),
-    include: xmlTrimmedAttribute(element, "include"),
-    exclude: xmlTrimmedAttribute(element, "exclude"),
-  });
-  const fromGroup = (
-    element: Element,
-  ): NugetNupkg["dependency_groups"][number] => ({
-    target_framework: xmlTrimmedAttribute(element, "targetFramework"),
-    dependencies: xmlChildrenNamed(element, "dependency", namespace).map(
-      readDependency,
-    ),
-  });
-  if (groups.length > 0) {
-    if (ungrouped.length > 0)
-      limitations.push(
-        NUPKG_LIMITATIONS.ungroupedBesideGroups(ungrouped.length),
-      );
-    return groups.map(fromGroup);
+  signal: AbortSignal | undefined,
+): Promise<NugetNupkg["dependency_groups"]> => {
+  const groups: Element[] = [];
+  const ungrouped: Element[] = [];
+  let examined = 0;
+  const batchDue = () => signal !== undefined && ++examined % 128 === 0;
+  for (const container of iterateXmlChildElements(
+    metadata,
+    "dependencies",
+    namespace,
+  )) {
+    if (batchDue()) await yieldArtifactRead(signal);
+    for (const element of iterateXmlChildElements(
+      container,
+      undefined,
+      namespace,
+    )) {
+      if (batchDue()) await yieldArtifactRead(signal);
+      if (element.localName === "group") groups.push(element);
+      else if (element.localName === "dependency") ungrouped.push(element);
+    }
   }
-  if (ungrouped.length === 0) return [];
-  return [
-    { target_framework: null, dependencies: ungrouped.map(readDependency) },
-  ];
+  const readRows = async (
+    elements: Iterable<Element>,
+  ): Promise<NugetNupkg["dependency_groups"][number]["dependencies"]> => {
+    const dependencies: NugetNupkg["dependency_groups"][number]["dependencies"] =
+      [];
+    for (const element of elements) {
+      if (batchDue()) await yieldArtifactRead(signal);
+      dependencies.push({
+        id: xmlTrimmedAttribute(element, "id"),
+        version: xmlTrimmedAttribute(element, "version"),
+        include: xmlTrimmedAttribute(element, "include"),
+        exclude: xmlTrimmedAttribute(element, "exclude"),
+      });
+    }
+    return dependencies;
+  };
+  if (groups.length === 0)
+    return ungrouped.length === 0
+      ? []
+      : [{ target_framework: null, dependencies: await readRows(ungrouped) }];
+  if (ungrouped.length > 0)
+    limitations.push(NUPKG_LIMITATIONS.ungroupedBesideGroups(ungrouped.length));
+  const result: NugetNupkg["dependency_groups"] = [];
+  for (const group of groups) {
+    if (batchDue()) await yieldArtifactRead(signal);
+    result.push({
+      target_framework: xmlTrimmedAttribute(group, "targetFramework"),
+      dependencies: await readRows(
+        iterateXmlChildElements(group, "dependency", namespace),
+      ),
+    });
+  }
+  return result;
 };
 
 type NuspecMetadata = Pick<
@@ -308,10 +330,12 @@ const emptyNuspecMetadata = (): NuspecMetadata => ({
   dependency_groups: [],
 });
 
-const parseNuspecDocument = (
+const parseNuspecDocument = async (
   bytes: Uint8Array,
   limitations: string[],
-): NuspecMetadata => {
+  signal: AbortSignal | undefined,
+): Promise<NuspecMetadata> => {
+  assertArtifactReadActive(signal);
   const root = readPackageXmlRoot(bytes, limitations, {
     encoding:
       "The selected .nuspec is not valid UTF-8 or BOM-marked UTF-16 XML text.",
@@ -368,10 +392,11 @@ const parseNuspecDocument = (
             commit: xmlTrimmedAttribute(repositoryElement, "commit"),
             branch: xmlTrimmedAttribute(repositoryElement, "branch"),
           },
-    dependency_groups: parseDependencies(
+    dependency_groups: await parseDependencies(
       metadata,
       metadataNamespace,
       limitations,
+      signal,
     ),
   };
 };
@@ -639,7 +664,7 @@ export const parseNugetNupkg = async (
       bytes: nuspecBytes.length,
       source: selected.source,
     };
-    const decoded = parseNuspecDocument(nuspecBytes, limitations);
+    const decoded = await parseNuspecDocument(nuspecBytes, limitations, signal);
     const licenseIssue = licenseFileLimitation(decoded.license, contents);
     if (licenseIssue !== undefined) limitations.push(licenseIssue);
     if (

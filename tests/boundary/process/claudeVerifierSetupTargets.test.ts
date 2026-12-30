@@ -1,26 +1,89 @@
 import { spawnSync } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
+import { verifyClientSetup } from "../../../scripts/verify/clients/setup.mjs";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
+const refusal =
+  "Setup writes must stay within the selected configuration and skill directory";
+const profile = resolve("profile");
+const configPath = join(profile, "settings.json");
+const skillDirectory = join(profile, "skills", "reverse-engineer-anything");
+const sibling = join(`${skillDirectory}-sibling`, "AGENTS.md");
+
+const planSetup = async (...targets: string[]) => {
+  const flags: unknown[] = [];
+  const lab = await createTestTempDirectory("rea-setup-plan-");
+  const pending = verifyClientSetup({
+    client: "fixture",
+    commands: {
+      exec: async (_command: string, args: readonly string[]) => {
+        flags.push(args.at(-2));
+        if (args.includes("--yes")) throw new Error("stop before setup");
+        return {
+          stdout: JSON.stringify({
+            status: "planned",
+            plannedActions: targets.map((target) => ({ target })),
+          }),
+          stderr: "",
+        };
+      },
+    },
+    runtimeRoot: profile,
+    environment: {},
+    workspace: profile,
+    lab,
+    configPath,
+    original: "",
+    skillDirectory,
+    checkConfigured: () => {},
+  });
+  const message = await pending.then(
+    () => "completed",
+    (cause: unknown) => (cause as Error).message,
+  );
+  return { flags, message };
+};
+
+it.each([
+  ["a relative path", relative(process.cwd(), join(skillDirectory, "a.md"))],
+  ["a sibling", sibling],
+  ["parent traversal", `${skillDirectory}/../outside/AGENTS.md`],
+  ["the profile", profile],
+])("refuses a setup plan that writes %s", async (_name, target) => {
+  expect(await planSetup(configPath, skillDirectory, target)).toEqual({
+    flags: ["--dry-run"],
+    message: refusal,
+  });
+});
+
+it("applies a setup plan that stays within its config and skill", async () => {
+  const child = join(skillDirectory, "AGENTS.md");
+  expect(await planSetup(configPath, skillDirectory, child)).toEqual({
+    flags: ["--dry-run", "--yes"],
+    message: "stop before setup",
+  });
+});
+
+it.each([
+  ["config", configPath, skillDirectory],
+  ["skill", skillDirectory, configPath],
+])("requires the %s in the setup plan", async (_name, missing, present) => {
+  expect(await planSetup(present)).toEqual({
+    flags: ["--dry-run"],
+    message: `Missing planned setup destination: ${missing}`,
+  });
+});
+
 it.each(
-  (
-    [
-      ["claude", "relative path", false],
-      ["claude", "sibling", false],
-      ["claude", "parent traversal", false],
-      ["claude", "owned child", true],
-      ["opencode", "relative path", false],
-      ["opencode", "sibling", false],
-      ["opencode", "parent traversal", false],
-      ["opencode", "owned child", true],
-    ] as const
-  ).filter(([client]) => process.platform !== "win32" || client !== "opencode"),
+  ["claude", "opencode"].filter(
+    (client) => process.platform !== "win32" || client !== "opencode",
+  ),
 )(
-  "%s checks a %s setup-plan target before writing",
-  async (client, kind, allowed) => {
+  "%s refuses a setup plan outside its skill before writing",
+  async (client) => {
     const state = await createTestTempDirectory("rea-claude-plan-");
     const commands = join(state, "commands.mjs");
     const fixture = join(state, "fixture.mjs");
@@ -28,16 +91,14 @@ it.each(
     await writeFile(
       commands,
       `import { writeFile } from 'node:fs/promises';
-import { isAbsolute, join, relative } from 'node:path';
+import { join } from 'node:path';
 export async function createVerifierCommands(){return {
  async exec(command,args,options={}){
   if(command==='git')return {stdout:'',stderr:''};
   if(args[0]==='--version')return {stdout:'fake client',stderr:''};
   if(args.includes('setup') && args.includes('--dry-run')){
     const client=process.env.CLIENT; const profile=client==='claude'?options.env.CLAUDE_CONFIG_DIR:options.env.OPENCODE_CONFIG_DIR; const skill=client==='claude'?join(profile,'skills','reverse-engineer-anything'):join(options.env.USERPROFILE,'.agents','skills','reverse-engineer-anything');
-    const candidate=process.env.KIND==='relative path' ? relative(process.cwd(),join(skill,'AGENTS.md')) : process.env.KIND==='sibling' ? skill+'-sibling/AGENTS.md' : process.env.KIND==='parent traversal' ? skill+'/../outside/AGENTS.md' : skill+'/AGENTS.md';
-    if (process.env.KIND==='relative path' && (candidate==='' || isAbsolute(candidate))) throw Error('Fixture expected a relative target');
-    return {stdout:JSON.stringify({status:'planned',plannedActions:[{target:join(profile,client==='claude'?'.claude.json':'opencode.jsonc')},{target:skill},{target:candidate}]}),stderr:''};
+    return {stdout:JSON.stringify({status:'planned',plannedActions:[{target:join(profile,client==='claude'?'.claude.json':'opencode.jsonc')},{target:skill},{target:skill+'-sibling/AGENTS.md'}]}),stderr:''};
   }
   await writeFile(process.env.STATE+'/setup-advanced','yes'); throw Error('intentional stop before setup mutation');
  }, async close(){} };}`,
@@ -71,7 +132,6 @@ registerHooks({resolve(specifier,context,next){if(context.parentURL?.endsWith('/
         env: {
           ...process.env,
           STATE: state,
-          KIND: kind,
           CLIENT: client,
           TMPDIR: state,
           TMP: state,
@@ -80,13 +140,9 @@ registerHooks({resolve(specifier,context,next){if(context.parentURL?.endsWith('/
       },
     );
     expect(result.status).not.toBe(0);
-    const advanced = await readFile(join(state, "setup-advanced"), "utf8").then(
-      () => true,
-      () => false,
-    );
-    expect(advanced).toBe(allowed);
-    expect(result.stderr).toContain(
-      allowed ? "intentional stop before setup mutation" : "AssertionError",
-    );
+    await expect(
+      readFile(join(state, "setup-advanced"), "utf8"),
+    ).rejects.toMatchObject({ code: "ENOENT" });
+    expect(result.stderr).toContain(refusal);
   },
 );

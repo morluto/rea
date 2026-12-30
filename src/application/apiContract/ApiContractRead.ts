@@ -144,7 +144,9 @@ export const readApiContract = async (
 
 export const decodeApiContractSnapshot = async <Value>(
   signal: AbortSignal | undefined,
-  decode: () => Result<Value, AnalysisError>,
+  decode: () =>
+    | Result<Value, AnalysisError>
+    | Promise<Result<Value, AnalysisError>>,
 ): Promise<Result<Value, AnalysisError>> => {
   if (signal !== undefined && !signal.aborted) await dispatchQueuedInterrupts();
   return signal?.aborted ? err(cancelledBy(operation, signal)) : decode();
