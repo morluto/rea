@@ -931,6 +931,13 @@ it.each([
       bytes.writeUInt16LE(4, block + 16),
   },
   {
+    label: "a name offset inside a version 9 block header",
+    damage: (bytes: Buffer, block: number) => {
+      bytes.write(".exe\0", block + 20, "utf16le");
+      bytes.writeUInt16LE(20, block + 16);
+    },
+  },
+  {
     label: "a name offset past the block",
     damage: (bytes: Buffer, block: number) =>
       bytes.writeUInt16LE(0xfff0, block + 16),

@@ -573,12 +573,17 @@ const observationsOf = (
 };
 
 const FILE_ENTRY_EXTENSION_SIGNATURE = 0xbeef0004;
-const FILE_ENTRY_EXTENSION_MIN_VERSION = 3;
-const FILE_ENTRY_EXTENSION_MIN_BYTES = 20;
 const FILE_ENTRY_NAME_OFFSET = 12;
 const ITEM_SIZE_BYTES = 2;
 const EXTENSION_HEADER_BYTES = 8;
 const CONTROL_CHARACTER = /[\u0001-\u001f]/u;
+
+const fileEntryExtensionHeaderBytes = (version: number): number | null => {
+  if (version >= 9) return 46;
+  if (version === 8) return 42;
+  if (version === 7) return 38;
+  return version >= 3 ? 20 : null;
+};
 
 const fileEntryLongName = (item: BinaryReader): string | null => {
   const { bytes } = item;
@@ -590,14 +595,10 @@ const fileEntryLongName = (item: BinaryReader): string | null => {
     if (size < EXTENSION_HEADER_BYTES || !fits(bytes, offset, size))
       return null;
     if (item.u32(offset + 4) === FILE_ENTRY_EXTENSION_SIGNATURE) {
-      if (
-        item.u16(offset + 2) < FILE_ENTRY_EXTENSION_MIN_VERSION ||
-        size < FILE_ENTRY_EXTENSION_MIN_BYTES
-      )
-        return null;
+      const headerBytes = fileEntryExtensionHeaderBytes(item.u16(offset + 2));
+      if (headerBytes === null || size < headerBytes) return null;
       const nameOffset = item.u16(offset + 16);
-      if (nameOffset < FILE_ENTRY_EXTENSION_MIN_BYTES || nameOffset >= size)
-        return null;
+      if (nameOffset < headerBytes || nameOffset >= size) return null;
       const stored = bytes.subarray(offset + nameOffset, offset + size);
       if (utf16TerminatorOf(stored) <= 0) return null;
       const name = utf16Z(stored);
