@@ -33,6 +33,7 @@ export const BINARY_TARGET_FORMAT_KINDS = {
   wxapkg: "archive",
   jimage: "archive",
   tar: "archive",
+  gzip: "archive",
   ar: "archive",
   "dotnet-resources": "archive",
   dds: "archive",

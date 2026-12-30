@@ -19,6 +19,7 @@ import {
   resolveOccurrenceParents,
   rekeyOccurrences,
 } from "./ArtifactGraphConstruction.js";
+import { inventoryCoverage } from "./reader.js";
 import {
   ARTIFACT_CLASSIFICATION_PREFIX_BYTES,
   createArtifactClassificationProbe,
@@ -1147,5 +1148,119 @@ it.each(["", "node=labé "])("classifies auditd with node prefix %j", (node) => 
     format: "auditd-log",
     contentFormat: "auditd-log",
     contentArchitecture: null,
+  });
+});
+
+describe("extended artifact signature classification", () => {
+  it("classifies single-stream compression formats and rejects malformed GZIP headers", () => {
+    const gzipBytes = Buffer.from([
+      0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x03,
+    ]);
+    expect(classifyArtifactBytesAtPath("payload.gz", gzipBytes)).toEqual(
+      classification("container", "gzip"),
+    );
+
+    expect(
+      classifyArtifactBytesAtPath("short.bin", Buffer.from([0x1f, 0x8b])),
+    ).toEqual(classification("resource", "file"));
+    expect(
+      classifyArtifactBytesAtPath(
+        "wrong-cm.bin",
+        Buffer.from([0x1f, 0x8b, 0x07, 0x00, 0, 0, 0, 0, 0, 0]),
+      ),
+    ).toEqual(classification("resource", "file"));
+    expect(
+      classifyArtifactBytesAtPath(
+        "reserved-flg.bin",
+        Buffer.from([0x1f, 0x8b, 0x08, 0x20, 0, 0, 0, 0, 0, 0]),
+      ),
+    ).toEqual(classification("resource", "file"));
+
+    const bzipBytes = Buffer.from([0x42, 0x5a, 0x68, 0x39]);
+    expect(classifyArtifactBytesAtPath("payload.bz2", bzipBytes)).toEqual(
+      classification("container", "bzip2"),
+    );
+
+    const xzBytes = Buffer.from([0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00]);
+    expect(classifyArtifactBytesAtPath("payload.xz", xzBytes)).toEqual(
+      classification("container", "xz"),
+    );
+  });
+
+  it("classifies advanced multi-file archives without misclassifying native binaries as TAR", () => {
+    const sevenZipBytes = Buffer.from([0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c]);
+    expect(classifyArtifactBytesAtPath("archive.7z", sevenZipBytes)).toEqual(
+      classification("container", "7z"),
+    );
+
+    const elfWithUstar = Buffer.alloc(512);
+    minimalElfImage().copy(elfWithUstar, 0);
+    elfWithUstar.write("ustar", 257, "ascii");
+    expect(classifyArtifactBytesAtPath("native.elf", elfWithUstar)).toEqual(
+      classification("executable", "elf"),
+    );
+  });
+
+  it("classifies bytecode and web formats and requires complete headers", () => {
+    const wasmBytes = Buffer.from([
+      0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    ]);
+    expect(classifyArtifactBytesAtPath("module.wasm", wasmBytes)).toEqual(
+      classification("executable", "wasm"),
+    );
+
+    expect(
+      classifyArtifactBytesAtPath(
+        "truncated.wasm",
+        Buffer.from([0x00, 0x61, 0x73, 0x6d]),
+      ),
+    ).toEqual(classification("resource", "file"));
+    expect(
+      classifyArtifactBytesAtPath(
+        "v2.wasm",
+        Buffer.from([0x00, 0x61, 0x73, 0x6d, 0x02, 0x00, 0x00, 0x00]),
+      ),
+    ).toEqual(classification("resource", "file"));
+
+    const dexBytes = Buffer.from([
+      0x64, 0x65, 0x78, 0x0a, 0x30, 0x33, 0x35, 0x00,
+    ]);
+    expect(classifyArtifactBytesAtPath("classes.dex", dexBytes)).toEqual(
+      classification("executable", "dex"),
+    );
+  });
+
+  it("classifies database formats", () => {
+    const sqliteBytes = Buffer.concat([
+      Buffer.from("SQLite format 3\0"),
+      Buffer.alloc(84),
+    ]);
+    expect(classifyArtifactBytesAtPath("app.db", sqliteBytes)).toEqual(
+      classification("resource", "sqlite"),
+    );
+
+    const nonTerminatedSqliteText = Buffer.from(
+      "SQLite format 3: notes on database header layout",
+      "ascii",
+    );
+    expect(
+      classifyArtifactBytesAtPath("notes.txt", nonTerminatedSqliteText).format,
+    ).toBe("file");
+  });
+
+  it("reports unavailable child inventory coverage for unread archives", () => {
+    for (const format of ["7z", "tar", "bzip2", "xz"] as const) {
+      const res = inventoryCoverage(format, undefined, {
+        status: "complete",
+        limitations: [],
+      });
+      expect(res.coverage).toEqual({
+        scope: "container-entries",
+        status: "unknown",
+      });
+      expect(res.limitations).toContain(
+        `${format} child inventory reader is unavailable.`,
+      );
+    }
   });
 });

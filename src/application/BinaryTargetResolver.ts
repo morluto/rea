@@ -105,6 +105,7 @@ import {
 } from "../domain/artifactDocument.js";
 import { KubernetesAuditEventProbe } from "../domain/linux/kubernetesAuditEventProbe.js";
 import {
+  hasWasmV1Header,
   isTruncatedQualcommMbnSelection,
   recognizeArtifactFormat,
 } from "../domain/artifactFormatRecognition.js";
@@ -1172,17 +1173,7 @@ const detectArtifactFormat = async (
     throw cause;
   }
   throwIfTargetResolutionCancelled(signal);
-  if (
-    magic.length >= 8 &&
-    magic[0] === 0 &&
-    magic[1] === 0x61 &&
-    magic[2] === 0x73 &&
-    magic[3] === 0x6d &&
-    magic[4] === 1 &&
-    magic[5] === 0 &&
-    magic[6] === 0 &&
-    magic[7] === 0
-  )
+  if (hasWasmV1Header(magic))
     throw new BinaryTargetError(
       path,
       "WebAssembly v1 artifacts are not supported by the native opening route",

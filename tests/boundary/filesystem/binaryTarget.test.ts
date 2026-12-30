@@ -1138,6 +1138,15 @@ it("classifies stored and gzip-compressed tar archives as tar whatever their nam
       value: { kind: "archive", format: "tar" },
     });
   expect(await parseBinaryTarget(plainGzip)).toMatchObject({
+    ok: true,
+    value: { kind: "archive", format: "gzip" },
+  });
+  const badGzip = join(directory, "bad-gzip.bin");
+  await writeFile(
+    badGzip,
+    Buffer.from([0x1f, 0x8b, 0x07, 0x00, 0, 0, 0, 0, 0, 0]),
+  );
+  expect(await parseBinaryTarget(badGzip)).toMatchObject({
     ok: false,
     error: { reason: "unsupported binary format" },
   });
