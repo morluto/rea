@@ -1408,6 +1408,16 @@ it("uses the same checked-out test for selection and platform gates", async () =
         if (revision === head) lookups.push([...paths]);
         return repository.listFiles(revision, paths);
       },
+      fileSnapshot(revision) {
+        const snapshot = repository.fileSnapshot(revision);
+        return {
+          ...snapshot,
+          read(paths) {
+            if (paths.includes(test)) revisions.push(revision);
+            return snapshot.read(paths);
+          },
+        };
+      },
       readFiles(revision, paths) {
         if (paths.includes(test)) revisions.push(revision);
         return repository.readFiles(revision, paths);
@@ -4571,8 +4581,14 @@ it("reads blobs at the requested revision with tabs and newlines in their paths"
   const { directory } = await fixture();
   const path = "src/tab\ttwo\nlines.test.ts";
   const head = await change(directory, [path], "multiline path\n");
-  await change(directory, [path], "later revision\n");
   const repository = gitRepository(directory);
+  const snapshot = repository.fileSnapshot("HEAD");
+  expect(snapshot.files).toContain(path);
+  await change(directory, [path], "later revision\n");
+  expect(snapshot.read([path]).get(path)).toBe("multiline path\n");
+  expect(repository.fileSnapshot("HEAD").read([path]).get(path)).toBe(
+    "later revision\n",
+  );
   expect(repository.readFiles(head, [path, "README.md"])).toEqual(
     new Map([
       [path, "multiline path\n"],
@@ -4604,10 +4620,16 @@ it("keeps a non-UTF-8 Git name distinct from a literal replacement character", a
     "tree",
     "raw-tree",
   ]);
-  for (const revision of [tree, `${tree}^{tree}`])
-    expect(() =>
-      gitRepository(directory).readFiles(revision, ["\uFFFD.ts"]),
-    ).toThrow(`Git could not read ${revision}:\uFFFD.ts`);
+  const repository = gitRepository(directory);
+  for (const revision of [tree, `${tree}^{tree}`]) {
+    const message = `Git could not read ${revision}:\uFFFD.ts`;
+    expect(() => repository.readFiles(revision, ["\uFFFD.ts"])).toThrow(
+      message,
+    );
+    expect(() => repository.fileSnapshot(revision).read(["\uFFFD.ts"])).toThrow(
+      message,
+    );
+  }
 });
 
 it("outputs only changed, tracked JS and TS paths for fast PR typed lint", async () => {
