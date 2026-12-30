@@ -55,6 +55,8 @@
 
 - Accept either `0x` or `0X` for the `base_address` of firmware MMIO and vector-table inspection.
 
+- List both Windows PE and ELF files in the path help for `inspect-cpp-classes`. [#26907](https://github.com/morluto/rea/pull/26907) Thanks @Anurag-5ingh.
+
 - Accept literal filenames and other positional arguments after `--` in registered CLI commands. [#25985](https://github.com/morluto/rea/issues/25985).
 
 - Preserve control characters and Unicode line breaks in YAML messages for invalid CLI arguments. [#26845](https://github.com/morluto/rea/pull/26845) Thanks @2SinceJuly.
