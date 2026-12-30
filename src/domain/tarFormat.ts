@@ -206,6 +206,11 @@ const GZIP_TAR_PROBE_INPUT_BYTES = 2048;
 const GZIP_TAR_PROBE_OUTPUT_BYTES = 4 * 1024 * 1024;
 const MAX_GZIP_TAR_PROBE_BYTES = 12 + 0xffff + GZIP_TAR_PROBE_INPUT_BYTES;
 
+export const hasGzipHeader = (prefix: Uint8Array): boolean =>
+  prefix.length >= 10 &&
+  hasGzipMagic(prefix) &&
+  gzipHeaderLayout(gzipReader(prefix), 0) !== "invalid";
+
 export const gzipTarProbePrefixBytes = (prefix: Uint8Array): number => {
   if (prefix.length < 12 || !hasGzipMagic(prefix)) return 0;
   const layout = gzipHeaderLayout(gzipReader(prefix), 0);

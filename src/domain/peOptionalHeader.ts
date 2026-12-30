@@ -56,11 +56,13 @@ export interface PeOptionalHeaderIdentity {
 }
 
 export interface PeOptionalHeaderFixedFields extends PeOptionalHeaderIdentity {
+  readonly entryPointRva: number;
   readonly imageBase: bigint;
   readonly sectionAlignment: number;
   readonly fileAlignment: number;
   readonly sizeOfImage: number;
   readonly sizeOfHeaders: number;
+  readonly subsystem: number | null;
   readonly dllCharacteristics: number | null;
   readonly directoryOffset: number;
   readonly directoryCountOffset: number;
@@ -68,8 +70,9 @@ export interface PeOptionalHeaderFixedFields extends PeOptionalHeaderIdentity {
 
 export interface PeOptionalHeaderStructure extends Omit<
   PeOptionalHeaderFixedFields,
-  "dllCharacteristics"
+  "dllCharacteristics" | "subsystem"
 > {
+  readonly subsystem: number;
   readonly dllCharacteristics: number;
   readonly directoryCount: number;
   readonly declaredDirectoryCount: number;
@@ -134,11 +137,13 @@ const readFixedFields = (
     return truncatedHeader("truncated-fixed-fields");
   return ok({
     ...identity.value,
+    entryPointRva: reader.u32(16),
     imageBase: reader.word(bits === 64 ? 24 : 28, bits),
     sectionAlignment: reader.u32(32),
     fileAlignment: reader.u32(36),
     sizeOfImage: reader.u32(56),
     sizeOfHeaders: reader.u32(PE_SIZE_OF_HEADERS_OFFSET),
+    subsystem: reader.bytes.length >= 70 ? reader.u16(68) : null,
     dllCharacteristics: reader.bytes.length >= 72 ? reader.u16(70) : null,
     directoryOffset,
     directoryCountOffset: directoryOffset - 4,
@@ -211,11 +216,13 @@ export const readPeOptionalHeaderStructure = (
   const dataDirectories = Array.from({ length: directoryCount }, (_, index) =>
     readDirectory(reader, fixed.directoryOffset + index * 8),
   );
+  const subsystem = fixed.subsystem;
   const dllCharacteristics = fixed.dllCharacteristics;
-  if (dllCharacteristics === null)
+  if (subsystem === null || dllCharacteristics === null)
     return truncatedHeader("truncated-fixed-fields");
   return ok({
     ...fixed,
+    subsystem,
     dllCharacteristics,
     directoryCount,
     declaredDirectoryCount,

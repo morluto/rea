@@ -47,6 +47,7 @@ import { McubootArtifactReader } from "./McubootArtifactReader.js";
 import { WindowsPrefetchArtifactReader } from "./WindowsPrefetchArtifactReader.js";
 import type { GodotPckAdmission } from "./GodotPckLocation.js";
 import { GodotPckArtifactReader } from "./GodotPckArtifactReader.js";
+import { GzipArtifactReader } from "./GzipArtifactReader.js";
 import { QtResourceArtifactReader } from "./QtResourceArtifactReader.js";
 import type { QtResourceAdmission } from "./QtResourceLocation.js";
 import { HeaderOnlyArtifactReader } from "./HeaderOnlyArtifactReader.js";
@@ -535,6 +536,32 @@ const NON_ZIP_FORMATS = {
         options.readerLimits?.tar,
       ),
   }),
+  gzip: container("gzip", {
+    ...EXTRACTABLE_ROLE_CONTAINER,
+    readerLimitation:
+      "GZIP inventory exposes the decompressed payload of a standalone RFC 1952 gzip stream. Expansion is bounded by artifact_limits.expanded_bytes.",
+    createReader: (path, options) =>
+      new GzipArtifactReader(
+        path,
+        sourceOf(options),
+        options.readerLimits?.expanded_bytes,
+        options.selectedPath,
+      ),
+  }),
+  "7z": container("7z", {
+    roleContainer: true,
+    absentInventory: "unavailable",
+  }),
+  bzip2: container("bzip2", {
+    roleContainer: true,
+    absentInventory: "unavailable",
+  }),
+  xz: container("xz", {
+    roleContainer: true,
+    absentInventory: "unavailable",
+  }),
+  wasm: described("wasm", plain),
+  dex: described("dex", plain),
   "game-boy-rom": container("game-boy-rom", {
     ...EXTRACTABLE_ROLE_CONTAINER,
     readerLimitation:

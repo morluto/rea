@@ -103,6 +103,7 @@ import { hasWindowsMinidumpSignature } from "./native/windowsMinidumpFormat.js";
 import { hasNetTraceHeader } from "./netTrace/netTraceFormat.js";
 import { hasSqliteHeader } from "./sqliteFormat.js";
 import {
+  hasGzipHeader,
   hasTarMarkerInShortFile,
   hasTruncatedTarHeader,
   recognizeTarPrefix,
@@ -279,6 +280,7 @@ export const recognizeArchiveHeader = ({
 
 export const ARTIFACT_FORMAT_RECOGNIZERS = [
   recognizeArchiveHeader,
+  when("gzip", hasGzipHeader),
   whenClaimed("n64-rom", n64RomRecognition),
   whenClaimed("psx-exe", psxExeRecognition),
   ({ prefix, fileSize }) => {
@@ -600,6 +602,17 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
 ] as const satisfies readonly ArtifactFormatRecognizer<ArtifactFormatId>[];
 
 export type RecognizedArtifactFormat = ArtifactClaim["format"];
+
+export const hasWasmV1Header = (prefix: Uint8Array): boolean =>
+  prefix.length >= 8 &&
+  prefix[0] === 0x00 &&
+  prefix[1] === 0x61 &&
+  prefix[2] === 0x73 &&
+  prefix[3] === 0x6d &&
+  prefix[4] === 0x01 &&
+  prefix[5] === 0x00 &&
+  prefix[6] === 0x00 &&
+  prefix[7] === 0x00;
 
 export const isTruncatedQualcommMbnSelection = (
   selectedPath: string,

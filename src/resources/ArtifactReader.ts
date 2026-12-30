@@ -240,6 +240,7 @@ export interface ArtifactReader {
     | "wxapkg"
     | "jimage"
     | "tar"
+    | "gzip"
     | "ar"
     | "dotnet-resources"
     | "baml"

@@ -1,6 +1,14 @@
-import { mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  readFile,
+  rename,
+  stat,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
+import { gzipSync } from "node:zlib";
 
 import { TextReader, Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js";
 import { expect, it, vi } from "vitest";
@@ -16,6 +24,7 @@ import {
 } from "../../resources/index.js";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 import { asarHeaderBytes } from "../../../tests/fixtures/asarHeader.js";
+import { inventoryArtifact } from "../inventory/ArtifactInventory.js";
 import { extractArtifact } from "./ArtifactExtraction.js";
 import { interceptFileCloses } from "../../../tests/support/interceptFileCloses.js";
 
@@ -419,6 +428,68 @@ it("keeps the detection error primary and reports a failed detection close", asy
     close.mockRestore();
     await resourceScope.close().catch(() => undefined);
   }
+});
+
+it("extracts standalone gzip archives via extractArtifact", async () => {
+  const directory = await createTestTempDirectory("rea-extraction-gzip-");
+  const gzPath = join(directory, "challenge.bin.gz");
+  const payload = Buffer.from("STANDALONE_GZIP_EXTRACTED_CONTENT_12345");
+  await writeFile(gzPath, gzipSync(payload));
+
+  const resourceScope = closedAfterTest(new ArtifactResourceScope());
+  const result = await extractArtifact({
+    inputPath: gzPath,
+    inputFormat: "gzip",
+    outputRoot: join(directory, "out"),
+    environment: process.env,
+    integrityPolicy: "fail",
+    resourceScope,
+  });
+
+  expect(result.artifacts.length).toBe(1);
+  expect(result.artifacts[0]?.relative_path).toBe("challenge.bin");
+  expect(result.artifacts[0]?.bytes_written).toBe(payload.length);
+  expect(result.manifest.root_format).toBe("gzip");
+  expect(result.containment_verified).toBe(true);
+});
+
+it("preserves a symlink-selected GZIP filename for inventory classification and extraction when FNAME is absent", async () => {
+  const directory = await createTestTempDirectory(
+    "rea-extraction-gzip-symlink-",
+  );
+  const backingBlob = join(directory, "blob");
+  const selectedLink = join(directory, "app.js.gz");
+  const payload = Buffer.from("export const value = 1;\n");
+  await writeFile(backingBlob, gzipSync(payload));
+  await symlink(backingBlob, selectedLink);
+
+  const inventoryScope = closedAfterTest(new ArtifactResourceScope());
+  const inventory = await inventoryArtifact(selectedLink, {
+    environment: process.env,
+    resourceScope: inventoryScope,
+  });
+  const childOccurrence = inventory.occurrences.find(
+    (occ) => occ.parent_occurrence_id !== null,
+  );
+  expect(childOccurrence).toBeDefined();
+  expect(childOccurrence?.logical_path).toBe("app.js");
+  expect(childOccurrence?.artifact_kind).toBe("javascript");
+
+  const extractScope = closedAfterTest(new ArtifactResourceScope());
+  const extracted = await extractArtifact({
+    inputPath: selectedLink,
+    inputFormat: "gzip",
+    outputRoot: join(directory, "out"),
+    environment: process.env,
+    integrityPolicy: "fail",
+    resourceScope: extractScope,
+  });
+  expect(extracted.artifacts).toMatchObject([
+    { relative_path: "app.js", bytes_written: payload.length },
+  ]);
+  expect(
+    (await readFile(join(directory, "out", "app.js"))).equals(payload),
+  ).toBe(true);
 });
 
 it("materializes the classified ASAR instead of repeating the adapter format hint", async () => {
