@@ -177,10 +177,32 @@ name = "demo"`);
     },
   );
 
-  it("keeps the existing diagnostic for a malformed section", () => {
-    const report = read("dependencies = 42\n[workspace]");
+  it.each([
+    "lib",
+    "badges",
+    "lints",
+    "hints",
+    "bin",
+    "example",
+    "test",
+    "bench",
+  ])("reports a scalar %s instead of treating it as absent", (name) => {
+    const report = read(`${name} = 1\n[workspace.dependencies]\nserde = "1"`);
+    expect(report.diagnostics).toMatchObject([
+      { code: "invalid-manifest-form", source_pointer: `/${name}` },
+    ]);
+    expect(report.summary.workspace_dependencies).toBe(1);
+    expect(report.source_coverage.status).toBe("partial");
+  });
+
+  it("keeps the existing diagnostics for malformed inventoried tables", () => {
+    const report = read(
+      "dependencies = 42\ntarget = false\nfeatures = []\n[workspace]",
+    );
     expect(report.diagnostics).toMatchObject([
       { code: "invalid-dependency-table", source_pointer: "/dependencies" },
+      { code: "invalid-dependency-table", source_pointer: "/target" },
+      { code: "invalid-feature-table", source_pointer: "/features" },
     ]);
   });
 

@@ -41,11 +41,10 @@ const DEPENDENCY_TABLES = [
   "build_dependencies",
 ] as const;
 
+const INVENTORIED_TABLES = [...DEPENDENCY_TABLES, "target", "features"];
 const PACKAGE_TARGET_ARRAYS = ["bin", "example", "test", "bench"];
 const PACKAGE_ONLY_SECTIONS = [
-  ...DEPENDENCY_TABLES,
-  "target",
-  "features",
+  ...INVENTORIED_TABLES,
   "lib",
   "badges",
   "lints",
@@ -62,8 +61,12 @@ const virtualWorkspaceDiagnostic = (
   if (arrayTarget) {
     if (isRecord(value))
       return `[${name}] is a single table. Declare [[${name}]] in a package manifest instead.`;
-    if (!Array.isArray(value)) return undefined;
-  } else if (!isRecord(value)) return undefined;
+    if (!Array.isArray(value))
+      return `${name} must be an array of tables. Declare [[${name}]] in a package manifest.`;
+  } else if (!isRecord(value)) {
+    if (INVENTORIED_TABLES.includes(name)) return undefined;
+    return `${name} must be a table. Declare [${name}] in a package manifest.`;
+  }
   if (name === "lints")
     return "[lints] requires a root package. Use [workspace.lints] for shared lints or move [lints] to a package manifest.";
   const section = arrayTarget ? `[[${name}]]` : `[${name}]`;

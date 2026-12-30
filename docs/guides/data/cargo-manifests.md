@@ -32,6 +32,8 @@ REA also flags misplaced `[lib]`, `[badges]`, `[lints]`, `[hints]`,
 inventorying their contents. Multiple binaries share one diagnostic at
 `/bin`. A single table such as `[bin]` is also flagged. Declare the target
 as `[[bin]]` in a package manifest. Use `[workspace.lints]` for shared lints.
+Malformed values such as `lints = 1` or `bin = false` also produce
+`invalid-manifest-form` and make coverage `partial`.
 
 ## Declaration shape
 
