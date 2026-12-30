@@ -333,10 +333,11 @@ malformed input; encodings outside supported pixel-comparison coverage remain
 unsupported-target errors.
 
 The estimate counts both PNG inputs even when only a comment or timestamp
-differs. If dimensions, sample format, palette, transparency and each
-IDAT chunk match, REA validates the shared scanlines once without building
-RGBA frames. The two artifact digests stay separate. When dimensions differ,
-REA validates both sets of scanlines without building RGBA frames.
+differs. If dimensions, sample format, palette, transparency and compressed
+image data match, REA validates the shared scanlines once without building
+RGBA frames. IDAT chunk boundaries may differ. The two artifact digests
+stay separate. When dimensions differ, REA validates both sets of scanlines
+without building RGBA frames.
 When a palette has fewer entries than its bit depth allows, REA still
 reverses the row filters and checks each index against the palette,
 ignoring row padding.

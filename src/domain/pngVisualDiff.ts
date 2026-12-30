@@ -74,6 +74,7 @@ interface ParsedPng {
   readonly rowBytes: number;
   readonly indexed: IndexedPng | undefined;
   readonly compressed: readonly Buffer[];
+  readonly compressedBytes: number;
   readonly transparentColor: readonly number[] | undefined;
   readonly expectedRawBytes: bigint;
   readonly rgbaBytes: bigint;
@@ -81,10 +82,39 @@ interface ParsedPng {
 
 const PNG_INFLATE_CHUNK_BYTES = zlibConstants.Z_DEFAULT_CHUNK;
 
+const sameImageData = (before: ParsedPng, after: ParsedPng): boolean => {
+  if (before.compressedBytes !== after.compressedBytes) return false;
+  let rightIndex = 0;
+  let rightOffset = 0;
+  for (const left of before.compressed) {
+    let start = 0;
+    while (start < left.length) {
+      const right = after.compressed[rightIndex]!;
+      const size = Math.min(left.length - start, right.length - rightOffset);
+      if (
+        left.compare(
+          right,
+          rightOffset,
+          rightOffset + size,
+          start,
+          start + size,
+        ) !== 0
+      )
+        return false;
+      start += size;
+      rightOffset += size;
+      if (rightOffset === right.length) {
+        rightIndex++;
+        rightOffset = 0;
+      }
+    }
+  }
+  return true;
+};
+
 const samePixelInputs = (before: ParsedPng, after: ParsedPng): boolean =>
   before.channels === after.channels &&
-  before.compressed.length === after.compressed.length &&
-  before.compressed.every((chunk, i) => chunk.equals(after.compressed[i]!)) &&
+  sameImageData(before, after) &&
   isDeepStrictEqual(before.indexed, after.indexed) &&
   isDeepStrictEqual(before.transparentColor, after.transparentColor);
 
@@ -244,6 +274,7 @@ const parsePng = (
   let offset = 8;
   let header: PngIhdrFacts | undefined;
   const compressed: Buffer[] = [];
+  let compressedBytes = 0;
   let sawEnd = false;
   let palette: Buffer | undefined;
   let paletteAlpha: Buffer | undefined;
@@ -321,6 +352,7 @@ const parsePng = (
     } else if (type === "IDAT") {
       if (imageDataEnded) throw invalid("Nonconsecutive PNG image data");
       compressed.push(data);
+      compressedBytes += data.length;
     } else if (type === "IEND") {
       if (length !== 0 || nextOffset !== bytes.length)
         throw invalid("Invalid PNG end chunk");
@@ -369,6 +401,7 @@ const parsePng = (
     rowBytes,
     indexed,
     compressed,
+    compressedBytes,
     transparentColor,
     expectedRawBytes,
     rgbaBytes: pixels * 4n,
@@ -380,7 +413,7 @@ const readScanlines = (plan: ParsedPng): Buffer => {
   const compressed =
     plan.compressed.length === 1
       ? plan.compressed[0]!
-      : Buffer.concat(plan.compressed);
+      : Buffer.concat(plan.compressed, plan.compressedBytes);
   const raw = inflatePng(compressed, expected + 1, plan.field);
   if (raw.byteLength !== expected)
     throw new InvalidPngError(plan.field, "Unexpected PNG size");
@@ -499,12 +532,7 @@ const admitPngPair = (
     regionMetadataBytes;
   const estimate = (current: ParsedPng, retained: ParsedPng | undefined) => {
     const compressedBytes =
-      current.compressed.length === 1
-        ? 0n
-        : current.compressed.reduce(
-            (total, chunk) => total + BigInt(chunk.byteLength),
-            0n,
-          );
+      current.compressed.length === 1 ? 0n : BigInt(current.compressedBytes);
     const separateRgba =
       current.channels !== 4 || retained === undefined ? current.rgbaBytes : 0n;
     const paletteBytes =

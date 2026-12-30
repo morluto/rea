@@ -145,7 +145,7 @@ describe("PNG visual diff", () => {
     },
   );
 
-  it("validates split image data without expanding indexed frames when only the note differs", () => {
+  it("shares indexed scanlines across different notes and IDAT boundaries", () => {
     const width = 1024;
     const data = deflateSync(Buffer.alloc(1 + width));
     const frame = pngFromIdat(
@@ -157,17 +157,17 @@ describe("PNG visual diff", () => {
       8,
       Buffer.alloc(6),
     );
-    const annotated = (note: string, tail = data.subarray(2)) =>
+    const annotated = (note: string, ...parts: Buffer[]) =>
       createWebScreenshotArtifact(
         Buffer.concat([
           frame.subarray(0, -12),
-          pngChunk("IDAT", tail),
+          ...parts.map((part) => pngChunk("IDAT", part)),
           pngChunk("tEXt", Buffer.from("Comment\0" + note)),
           frame.subarray(-12),
         ]),
       );
-    const before = annotated("first");
-    const after = annotated("second");
+    const before = annotated("first", data.subarray(2));
+    const after = annotated("second", data.subarray(2));
     expect(before.sha256).not.toBe(after.sha256);
     const pixels = vi.spyOn(globalThis, "Uint32Array");
     onTestFinished(() => pixels.mockRestore());
@@ -183,8 +183,36 @@ describe("PNG visual diff", () => {
       region_diffs: [{ compared_pixels: 40, maximum_channel_delta: 0 }],
     });
     expect(result).not.toHaveProperty("diff_image");
+    const empty = Buffer.alloc(0);
+    const split = annotated(
+      "split",
+      empty,
+      data.subarray(2, 5),
+      empty,
+      data.subarray(5),
+      empty,
+    );
+    const single = createWebScreenshotArtifact(
+      pngFromIdat(width, 1, 3, data, undefined, 8, Buffer.alloc(6)),
+    );
+    expect(compareFixture({ before: single, after: split }).status).toBe(
+      "identical",
+    );
+    expect(compareFixture({ before: split, after: single }).status).toBe(
+      "identical",
+    );
     expect(pixels).not.toHaveBeenCalledWith(width);
 
+    const corrupt = Buffer.from(data.subarray(2));
+    corrupt[corrupt.length - 1] = corrupt[corrupt.length - 1]! ^ 1;
+    expect(() =>
+      compareFixture({ before: single, after: annotated("corrupt", corrupt) }),
+    ).toThrow(
+      expect.objectContaining({
+        field: "after",
+        message: "Invalid PNG image data",
+      }),
+    );
     const truncated = data.subarray(2, -1);
     const damaged = annotated("short", truncated);
     for (const [first, field] of [
