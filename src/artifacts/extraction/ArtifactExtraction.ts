@@ -99,7 +99,7 @@ export const extractArtifact = async (
     return input.readerLimits === undefined
       ? result
       : { ...result, effective_limits: input.readerLimits };
-  });
+  }, signal);
 
 const extractArtifactInScope = async (
   input: ArtifactExtractionInput,
