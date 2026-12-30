@@ -25,6 +25,7 @@ import {
 } from "../../domain/parseFailureAnalysisError.js";
 import {
   MAX_INSPECT_PE_FILE_BYTES,
+  PE_RESOURCE_ENTRY_BUDGET,
   peResourceEntryLimit,
 } from "../../domain/native/peResources.js";
 import { peResourceLimitBoundary } from "../../domain/pe/peResourceInventory.js";
@@ -90,48 +91,50 @@ export class AutoitAutohotkeyProvider {
       | undefined;
     try {
       return ok(
-        await this.#resources.run(async () =>
-          withStableArtifactHandle<AutoitAutohotkeyReport>(
-            input.path,
-            PE_FILE_CEILING_BYTES,
-            {
-              readBudget: maxFileBytesReadBudget(
-                input.max_file_bytes,
-                MAX_INSPECT_PE_FILE_BYTES,
-              ),
-              retainBytes: (size) => Math.min(size, HEADER_PREFIX_BYTES),
-              signal: options?.signal,
-              resourceScope: this.#resources,
-              onIdentity: (identity) => {
-                observed = identity;
+        await this.#resources.run(
+          async () =>
+            withStableArtifactHandle<AutoitAutohotkeyReport>(
+              input.path,
+              PE_FILE_CEILING_BYTES,
+              {
+                readBudget: maxFileBytesReadBudget(
+                  input.max_file_bytes,
+                  MAX_INSPECT_PE_FILE_BYTES,
+                ),
+                retainBytes: (size) => Math.min(size, HEADER_PREFIX_BYTES),
+                signal: options?.signal,
+                resourceScope: this.#resources,
+                onIdentity: (identity) => {
+                  observed = identity;
+                },
+                onVerifiedResult: (value) => {
+                  completed = value;
+                },
               },
-              onVerifiedResult: (value) => {
-                completed = value;
+              async (handle) => {
+                try {
+                  const report = await inspectSource(
+                    admittedByteSource("AutoIt and AutoHotkey", handle),
+                    {
+                      path: input.path,
+                      sha256: handle.sha256,
+                      bytes: handle.size,
+                    },
+                    input,
+                    options?.signal,
+                  );
+                  return autoitAutohotkeySchema.parse(report);
+                } catch (cause) {
+                  if (
+                    isParseLimit(cause, "pe") &&
+                    !Object.is(cause, options?.signal?.reason)
+                  )
+                    throw cause;
+                  throw artifactParseFailure(cause, options?.signal);
+                }
               },
-            },
-            async (handle) => {
-              try {
-                const report = await inspectSource(
-                  admittedByteSource("AutoIt and AutoHotkey", handle),
-                  {
-                    path: input.path,
-                    sha256: handle.sha256,
-                    bytes: handle.size,
-                  },
-                  input,
-                  options?.signal,
-                );
-                return autoitAutohotkeySchema.parse(report);
-              } catch (cause) {
-                if (
-                  isParseLimit(cause, "pe") &&
-                  !Object.is(cause, options?.signal?.reason)
-                )
-                  throw cause;
-                throw artifactParseFailure(cause, options?.signal);
-              }
-            },
-          ),
+            ),
+          options?.signal,
         ),
       );
     } catch (cause) {
@@ -322,15 +325,24 @@ const autoitAutohotkeyFailure = (
           origin === "owned-or-classified" &&
           isParseLimit(failure, "pe") &&
           peResourceLimitBoundary(failure.failure.limit) === "capacity"
-        )
+        ) {
+          const { lowerBound = 0, maximum } = failure.failure.limit;
+          const { maximum: ceiling, unit } = PE_RESOURCE_ENTRY_BUDGET;
           return parseLimitConstraint(OPERATION, "capacity", failure, {
-            reportedLimitContext: {
-              ...reportedLimitContext,
-              max_entries: failure.failure.limit.maximum,
-            },
+            reportedLimitContext,
             retryable: false,
-            limit: peResourceEntryLimit(failure.failure.limit.maximum),
+            ...(lowerBound > ceiling
+              ? {
+                  fixedAllowance: {
+                    name: "max_entries maximum",
+                    kind: "count",
+                    limit: ceiling,
+                    unit,
+                  },
+                }
+              : { limit: peResourceEntryLimit(maximum) }),
           });
+        }
         return undefined;
       },
     }),

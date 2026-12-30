@@ -3,6 +3,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { AnalysisResourceConstraintError } from "../../domain/analysisErrorCore.js";
+import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 import {
   AU3_CONTAINER_MAGIC,
   inspectAutoitAutohotkeyInputSchema,
@@ -241,6 +242,33 @@ describe("failures", () => {
     expect(error).toBeInstanceOf(AnalysisResourceConstraintError);
     expect(error.resource).toBe("capacity");
     expect(error.reportedLimits).toMatchObject({ max_entries: 1 });
+    expect(projectAnalysisError(error).details).toMatchObject({
+      reported_limits: { boundary: "max_entries", lower_bound: 4 },
+      limit: { parameter: "max_entries", effective_value: 1 },
+    });
+  });
+
+  it("reports the fixed entry ceiling for a directory beyond max_entries", async () => {
+    const { bytes, directoryOffsets } = peResourceFixture(
+      true,
+      [rcdata(1, Buffer.alloc(65_537 * 8))],
+      1024 * 1024,
+    );
+    const directory = directoryOffsets[0]!;
+    bytes.writeUInt16LE(2, directory + 12);
+    bytes.writeUInt16LE(65_535, directory + 14);
+    const result = await inspect(bytes, { max_entries: 16 });
+    if (result.ok) throw new Error("Expected a refusal");
+    const { details } = projectAnalysisError(result.error);
+    expect(details).not.toHaveProperty("limit");
+    expect(details).toMatchObject({
+      reported_limits: {
+        boundary: "max_entries",
+        maximum: 16,
+        lower_bound: 65_537,
+      },
+      refusal: { kind: "fixed_ceiling", limit: 65_536, unit: "count" },
+    });
   });
 });
 

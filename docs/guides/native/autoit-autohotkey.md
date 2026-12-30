@@ -98,4 +98,5 @@ complete record. Pass `detail: "complete"` to return it directly.
 resource directory, the overlay start and the script resources. The file may
 be larger. `max_entries` (default 16384) bounds the resource directory
 entries examined for each lookup; a tree that cannot be read completely fails
-rather than being reported as `no_markers`.
+rather than being reported as `no_markers`. A tree that needs more than 65,536
+entries reports `fixed_ceiling`, because no accepted `max_entries` admits it.

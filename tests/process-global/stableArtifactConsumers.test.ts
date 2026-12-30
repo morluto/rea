@@ -1457,8 +1457,8 @@ const stableArtifactProviders = [
       KernelBuildConfigProvider,
       inspectKernelBuildConfigInputSchema,
     ),
-    fileProvider(PeCertificatesProvider, inspectPeCertificatesInputSchema),
     fileProvider(AutoitAutohotkeyProvider, inspectAutoitAutohotkeyInputSchema),
+    fileProvider(PeCertificatesProvider, inspectPeCertificatesInputSchema),
     fileProvider(NugetNupkgProvider, inspectNugetNupkgInputSchema),
     fileProvider(PythonWheelProvider, inspectPythonWheelInputSchema),
     fileProvider(
