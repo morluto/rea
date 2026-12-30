@@ -138,7 +138,7 @@ export const resolveGhidraExtensions = async (
       }
       if (signal?.aborted) return err(cancelledBy("open_binary", signal));
       return ok(extensions);
-    })
+    }, signal)
     .catch((cause: unknown) =>
       err(
         classifyProviderFailure(

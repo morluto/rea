@@ -133,7 +133,7 @@ export const resolveGhidraAnalysisSeeds = async (
         sha256: sha256Hex(normalized),
         entries: tally,
       });
-    })
+    }, signal)
     .catch((cause: unknown) =>
       err(
         classifyProviderFailure(

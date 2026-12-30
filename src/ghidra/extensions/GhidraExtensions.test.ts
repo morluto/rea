@@ -1,4 +1,5 @@
 import { ArtifactResourceScope } from "../../resources/ArtifactResourceScope.js";
+import { scheduler } from "node:timers/promises";
 import { execFile } from "node:child_process";
 import { constants } from "node:fs";
 import { promisify } from "node:util";
@@ -7,6 +8,7 @@ import { open, readFile, readdir, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
+import { phaseGate } from "../../../tests/support/lifecycleHarness.js";
 import { parseEnvironment } from "../../config/environment.js";
 import { parseConfig } from "../../config/parseConfig.js";
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
@@ -508,4 +510,46 @@ describe("Ghidra extension recovery coverage", () => {
         ).toContain("reason");
     },
   );
+});
+
+it("cancels extension resolution while retained cleanup is blocked", async () => {
+  const blocked = new ArtifactResourceScope();
+  const cleanup = phaseGate();
+  blocked.retain({
+    kind: "lease",
+    resource: "blocked extension reader",
+    lease: { release: () => cleanup.hold() },
+  });
+  const controller = new AbortController();
+  const reason = new Error("Cancelled during extension cleanup");
+  const resolving = resolveGhidraExtensions(
+    config("/absent.jar"),
+    target,
+    "linux",
+    blocked,
+    controller.signal,
+  );
+  try {
+    await cleanup.reached(resolving, "retained extension cleanup");
+    controller.abort(reason);
+    const outcome = await Promise.race([
+      resolving,
+      scheduler.yield().then(() => "still waiting" as const),
+    ]);
+    if (outcome === "still waiting")
+      throw new Error("Extension resolution waited for retained cleanup");
+    expect(outcome.ok).toBe(false);
+    if (!outcome.ok) {
+      expect(outcome.error._tag).toBe("AnalysisCancelledError");
+      expect(projectAnalysisError(outcome.error)).toMatchObject({
+        code: "cancelled",
+      });
+    }
+  } finally {
+    controller.abort();
+    cleanup.release();
+    await resolving;
+    await blocked.retryCleanup();
+  }
+  expect(blocked.hasPending).toBe(false);
 });
