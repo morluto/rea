@@ -19,6 +19,13 @@ it.each(["\n", "\r\n"])(
   },
 );
 
+it("accepts blank lines between pointer fields that Git LFS reads", () => {
+  expect(parse(pointer.replace(version, `${version}\n`))).toEqual({
+    oid,
+    sizeBytes: "9223372036854775807",
+  });
+});
+
 it("counts the original bytes when checking the pointer limit", () => {
   const extended = (name: string) =>
     pointer.replace(version, `${version}ext-0-${name} ${oid}\n`);
