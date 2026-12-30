@@ -26,6 +26,7 @@ const parametersFor = (
   if (operation.startsWith("search_")) return { pattern: "a.b" };
   if (operation === "xrefs" || operation === "resolve_containing_procedure")
     return { address: "0x1000" };
+  if (operation === "read_bytes") return { address: "0x1000", length: 4 };
   if (operation.startsWith("list_")) return {};
   return { procedure: "main" };
 };

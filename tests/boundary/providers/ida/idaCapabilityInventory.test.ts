@@ -184,6 +184,42 @@ it.each([
   },
 );
 
+it("projects read_bytes IDA transport effects in the capability inventory", () => {
+  const entriesFor = (profile: "native" | "modern") =>
+    buildCapabilityInventory(
+      {
+        open: true,
+        kind: "executable",
+        capabilities: providerCapabilitySets(
+          idaCapabilities(IDA_COMPATIBILITY_PROFILES[profile], false),
+        ),
+      },
+      enabledPolicy,
+    );
+  expect(
+    entriesFor("modern").find((entry) => entry.name === "read_bytes"),
+  ).toMatchObject({
+    available: true,
+    effects: {
+      accessesNetwork: true,
+      launchesProcess: true,
+      writesFilesystem: true,
+    },
+    annotations: { open_world: true },
+  });
+  expect(
+    entriesFor("native").find((entry) => entry.name === "read_bytes"),
+  ).toMatchObject({
+    available: false,
+    effects: {
+      accessesNetwork: true,
+      launchesProcess: false,
+      writesFilesystem: false,
+    },
+    annotations: { open_world: true },
+  });
+});
+
 it("omits effects of IDA calls hidden behind unavailable workflow prerequisites", () => {
   const entries = buildCapabilityInventory(
     {

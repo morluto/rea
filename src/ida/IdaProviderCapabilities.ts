@@ -26,6 +26,8 @@ export const idaOperationUnavailableReason = (
     return "This operation is available for the modern headless profile only.";
   if (operation === "procedure_callers")
     return "IDA MCP profiles report code references without proving direct call edges.";
+  if (operation === "read_bytes" && profile.protocol === "native")
+    return "The native IDA MCP profile does not advertise survey_binary, so loaded segment membership cannot be established for read_bytes.";
   return undefined;
 };
 

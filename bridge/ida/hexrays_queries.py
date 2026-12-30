@@ -346,6 +346,25 @@ def survey_binary(detail_level):
     return {"statistics": {"total_segments": len(segments)}, "segments": segments}
 
 
+def get_bytes(regions):
+    import ida_bytes
+
+    rows = []
+    for region in regions:
+        ea = _address(region["addr"])
+        if ea is None:
+            rows.append({"addr": region["addr"], "data": ""})
+            continue
+        size = region["size"]
+        raw = ida_bytes.get_bytes(ea, size)
+        if raw is None:
+            raw = bytes(size)
+        rows.append(
+            {"addr": _hex(ea), "data": " ".join(f"{byte:#02x}" for byte in raw)}
+        )
+    return rows
+
+
 _REA_QUERIES = {
     "server_health": health,
     "list_funcs": list_funcs,
@@ -358,6 +377,7 @@ _REA_QUERIES = {
     "callgraph": callgraph,
     "xrefs_to": xrefs_to,
     "survey_binary": survey_binary,
+    "get_bytes": get_bytes,
 }
 
 
