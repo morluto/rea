@@ -2614,6 +2614,7 @@
 * **termux:** treat Android/Termux as a Linux-compatible host ([#18577](https://github.com/morluto/rea/issues/18577)) ([b79bcac](https://github.com/morluto/rea/commit/b79bcac8fb6a3c584fb2f949787c2610938c8c37))
 * **test:** explain missing merge bases in shallow checkouts ([#19691](https://github.com/morluto/rea/issues/19691)) ([a940bc3](https://github.com/morluto/rea/commit/a940bc3154f507956d98f143a4aa8d0193179503))
 * **test:** forward check:changed options to the test runner ([#22405](https://github.com/morluto/rea/issues/22405)) ([7c1dc40](https://github.com/morluto/rea/commit/7c1dc40dffba9252d02913c118e41376694a742b))
+* **test:** give shared CLI workers room to finish ([#26936](https://github.com/morluto/rea/issues/26936)) ([5de6566](https://github.com/morluto/rea/commit/5de65668d45cdba9260f9111ad2d55b3f27b7fc7))
 * **test:** keep Git diagnostics out of the changed-test revision ([#19980](https://github.com/morluto/rea/issues/19980)) ([2c83629](https://github.com/morluto/rea/commit/2c836290c984977cf5dc480a640e042e818a2e8e))
 * **test:** mark Ghidra cleanup failures in verifier reports ([#19507](https://github.com/morluto/rea/issues/19507)) ([101a66d](https://github.com/morluto/rea/commit/101a66d442af719fa30e92287f427380e21f98dd))
 * **test:** preserve unrelated conformance fixture files ([#19699](https://github.com/morluto/rea/issues/19699)) ([ad834ad](https://github.com/morluto/rea/commit/ad834adb1fbe94aebaa96dfcd89b3def62f41534))
