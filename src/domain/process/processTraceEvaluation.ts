@@ -444,13 +444,16 @@ const cardinalityFailure = (
     const [minimum, maximum] = processTraceCardinalityBounds(event.cardinality);
     const locations = trace.locationsById.get(event.id) ?? [];
     if (locations.length < minimum || locations.length > maximum)
-      return failure({
-        kind: "cardinality",
-        message: `${event.id} observed ${String(locations.length)} times; expected ${String(minimum)}..${String(maximum)}.`,
-        eventIds: [event.id],
-        locations,
-        rawTrace: trace.rawTrace,
-      });
+      return failure(
+        {
+          kind: "cardinality",
+          message: `${event.id} observed ${String(locations.length)} times; expected ${String(minimum)}..${String(maximum)}.`,
+          eventIds: [event.id],
+          locations,
+          rawTrace: trace.rawTrace,
+        },
+        locations.map((location) => ({ source: event.source, location })),
+      );
   }
   return null;
 };
