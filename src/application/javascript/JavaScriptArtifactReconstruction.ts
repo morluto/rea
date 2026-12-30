@@ -515,7 +515,7 @@ export const reconstructJavaScriptArtifact = async (
     return withCacheOutsideInput(directory, () =>
       reconstruct(selected, format),
     );
-  });
+  }, signal);
 };
 
 const OPERATION = "analyze_javascript_application";
