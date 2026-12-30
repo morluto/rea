@@ -1,6 +1,7 @@
 import { MAX_NODE_TIMER_DELAY_MS } from "../domain/analysisResourceLimits.js";
 import { createRequire } from "node:module";
 import { BrowserObservationError } from "../domain/browserObservationError.js";
+import { RetryableClose } from "../kernel/RetryableClose.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import {
   browserDeadlineRetry,
@@ -18,9 +19,14 @@ type ScenarioCommandDeadlinePhase =
   | Extract<CdpCommandDeadlinePhase, "handshake" | "command">
   | "launch";
 
+interface PendingScenarioCommand {
+  readonly operation: Promise<unknown>;
+  readonly release: RetryableClose;
+}
+
 const pendingScenarioCommands = new WeakMap<
   BrowserObservationError,
-  Promise<unknown>
+  PendingScenarioCommand
 >();
 
 export const scenarioCommandTimeoutMs = (
@@ -56,13 +62,13 @@ const scenarioCommandDeadlineRecovery = (
 
 export const scenarioCommandPending = (
   cause: unknown,
-): Promise<unknown> | undefined =>
+): PendingScenarioCommand | undefined =>
   cause instanceof BrowserObservationError
     ? pendingScenarioCommands.get(cause)
     : undefined;
 
 export const settleScenarioCommand = async (cause: unknown): Promise<void> => {
-  await scenarioCommandPending(cause)?.catch(() => undefined);
+  await scenarioCommandPending(cause)?.operation.catch(() => undefined);
 };
 
 const releasableCommandResult = (
@@ -77,18 +83,12 @@ export const releaseLateScenarioCommand = async (
 ): Promise<void> => {
   const pending = scenarioCommandPending(cause);
   if (pending === undefined) return;
-  let value: unknown;
-  try {
-    value = await pending;
-  } catch {
-    return;
-  }
-  if (!releasableCommandResult(value)) return;
-  if (typeof value.detach === "function") {
-    await value.detach();
-    return;
-  }
-  if (typeof value.close === "function") await value.close();
+  return pending.release.run(async () => {
+    const value = await pending.operation.catch(() => undefined);
+    if (!releasableCommandResult(value)) return;
+    if (typeof value.detach === "function") await value.detach();
+    else if (typeof value.close === "function") await value.close();
+  });
 };
 
 export const withScenarioCommandDeadline = async <T>(
@@ -142,7 +142,10 @@ export const withScenarioCommandDeadline = async <T>(
       timer = setTimeout(() => {
         const timeout = deadlineFailure();
         timedOutError = timeout;
-        pendingScenarioCommands.set(timeout, operation);
+        pendingScenarioCommands.set(timeout, {
+          operation,
+          release: new RetryableClose(),
+        });
         fail(timeout);
       }, timeoutMs);
       operation.then(
