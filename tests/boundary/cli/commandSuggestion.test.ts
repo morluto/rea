@@ -20,3 +20,10 @@ it.each([
   expect(suggestCommand(name.toUpperCase(), [name, longer])).toBe(name);
   expect(suggestCommand(name.toUpperCase(), [longer, name])).toBe(name);
 });
+
+it.each([" ", "\t", "\n", "  "])(
+  "does not suggest a command for whitespace-only input %j",
+  (input) => {
+    expect(suggestCommand(input, ["ui", "inspect"])).toBeUndefined();
+  },
+);
