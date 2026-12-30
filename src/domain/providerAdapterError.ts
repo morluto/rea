@@ -6,25 +6,28 @@ import {
 export interface ProviderAdapterErrorOptions extends AnalysisErrorOptions {
   readonly userMessage?: string;
   readonly remediationAction?: string;
+  readonly providerWide?: boolean;
 }
 
 export class ProviderAdapterError extends AnalysisError {
   readonly _tag = "ProviderAdapterError";
   override readonly userMessage: string | undefined;
   readonly remediationAction: string | undefined;
+  override readonly providerWide: boolean;
 
   constructor(
     readonly providerId: string,
     readonly operation: string,
     options: ProviderAdapterErrorOptions = {},
   ) {
-    super(`Provider ${providerId} adapter failed during ${operation}`, options);
+    const { providerWide = true, ...errorOptions } = options;
+    super(
+      `Provider ${providerId} adapter failed during ${operation}`,
+      errorOptions,
+    );
     this.userMessage = options.userMessage;
     this.remediationAction = options.remediationAction;
-  }
-
-  override get providerWide(): boolean {
-    return true;
+    this.providerWide = providerWide;
   }
 }
 
