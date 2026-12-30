@@ -121,7 +121,11 @@ describe("binary DFM forms", () => {
       { name: "Visible", value: { type: "boolean", value: true } },
       {
         name: "BorderIcons",
-        value: { type: "set", values: ["biSystemMenu", "biMinimize"] },
+        value: {
+          type: "set",
+          values: ["biSystemMenu", "biMinimize"],
+          terminated: true,
+        },
       },
       {
         name: "Ratio",
@@ -145,6 +149,7 @@ describe("binary DFM forms", () => {
     expect(decoded.objects[2]?.properties[0]?.value).toEqual({
       type: "collection",
       items: [0, 1],
+      terminated: true,
     });
     expect(decoded.collection_items[1]).toEqual({
       index: 1,
@@ -237,6 +242,113 @@ describe("binary DFM forms", () => {
       expect(shared.properties).toBe(0);
     },
   );
+
+  it.each([
+    {
+      stop: "the budget runs out",
+      properties: 3,
+      end: undefined,
+      report: { status: "stopped", stop_reason: "max_form_properties" },
+    },
+    {
+      stop: "the stream is cut",
+      properties: 1000,
+      end: "ccc",
+      report: { status: "malformed", stop_reason: null },
+    },
+  ])(
+    "keeps the elements a list or set decoded before $stop",
+    ({ properties, end, report }) => {
+      const decode = (value: { list: string[] } | { set: string[] }) => {
+        const stream = dfmStream({
+          className: "TForm1",
+          name: "Form1",
+          properties: [["Values", value]],
+        });
+        return decodeDfm(
+          end === undefined
+            ? stream
+            : stream.subarray(0, stream.indexOf(end) + 1),
+          0,
+          budget(1000, properties),
+        );
+      };
+      const text = (value: string) => ({
+        type: "string",
+        encoding: "ansi",
+        text: value,
+        hex: null,
+      });
+      const list = decode({ list: ["aaa", "bbb", "ccc"] });
+      expect(list).toMatchObject(report);
+      expect(list.objects[0]?.properties).toEqual([
+        {
+          name: "Values",
+          value: {
+            type: "list",
+            items: [text("aaa"), text("bbb")],
+            terminated: false,
+          },
+        },
+      ]);
+      const set = decode({ set: ["aaa", "bbb", "ccc"] });
+      expect(set).toMatchObject(report);
+      expect(set.objects[0]?.properties).toEqual([
+        {
+          name: "Values",
+          value: { type: "set", values: ["aaa", "bbb"], terminated: false },
+        },
+      ]);
+    },
+  );
+
+  it("keeps every unfinished value around the element that stopped", () => {
+    const stream = dfmStream({
+      className: "TGrid",
+      name: "Grid",
+      properties: [
+        [
+          "Columns",
+          {
+            collection: [
+              [["Options", { set: ["coEdit"] }]],
+              [["Styles", { list: [{ set: ["fsBold", "fsItalic"] }] }]],
+            ],
+          },
+        ],
+      ],
+    });
+    const decoded = decodeDfm(
+      stream.subarray(0, stream.indexOf("fsItalic") + 1),
+      0,
+      budget(),
+    );
+    expect(decoded.status).toBe("malformed");
+    expect(decoded.objects[0]?.properties).toEqual([
+      {
+        name: "Columns",
+        value: { type: "collection", items: [0, 1], terminated: false },
+      },
+    ]);
+    expect(decoded.collection_items.map((item) => item.properties)).toEqual([
+      [
+        {
+          name: "Options",
+          value: { type: "set", values: ["coEdit"], terminated: true },
+        },
+      ],
+      [
+        {
+          name: "Styles",
+          value: {
+            type: "list",
+            items: [{ type: "set", values: ["fsBold"], terminated: false }],
+            terminated: false,
+          },
+        },
+      ],
+    ]);
+  });
 
   it("keeps the smallest normal extended value", () => {
     const extended = Buffer.alloc(10);

@@ -111,8 +111,8 @@ that holds a form once, by name or ID, and a form names its entry by
 form reports its `resource_index`, `language`, file range and `status`:
 
 - `decoded`: the whole stream;
-- `malformed`: decoding failed at `error.offset`; the objects read before
-  are kept;
+- `malformed`: decoding failed at `error.offset`; the objects, properties
+  and list, set and collection elements read before are kept;
 - `stopped`: `max_form_objects` or `max_form_properties` ran out
   (`stop_reason`), or values nested deeper than 32 levels;
 - `not_decoded`: an earlier form spent the budget.
@@ -140,10 +140,13 @@ A scan or form the inspection had not reached reports `stop_reason`
 | `ident`      | `value`, such as `alClient` or a handler name                                   |
 | `boolean`    | `value`                                                                         |
 | `nil`        |                                                                                 |
-| `set`        | `values`                                                                        |
+| `set`        | `values` and `terminated`                                                       |
 | `binary`     | the file `offset` and `bytes` of the data, such as a picture                    |
-| `list`       | `items`, each a value of the types above                                        |
-| `collection` | `items`, indices into the form's `collection_items`                             |
+| `list`       | `items`, each a value of the types above, and `terminated`                      |
+| `collection` | `items`, indices into the form's `collection_items`, and `terminated`           |
+
+`terminated` is false when the form stopped or failed inside that value: its
+elements are those decoded before that point, and the rest are missing.
 
 ANSI strings record no code page, so an ANSI string outside ASCII has a null
 `text` and its bytes in `hex`.

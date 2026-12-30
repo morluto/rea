@@ -44,6 +44,12 @@ const INTEGER_VALUE_TYPES: ReadonlySet<number> = new Set([
 const uint = z.number().int().min(0).max(0xffffffff);
 const index = z.int().nonnegative();
 
+const terminated = z
+  .boolean()
+  .describe(
+    "Whether the closing terminator was read; false keeps the elements decoded before the form stopped",
+  );
+
 const scalarValueSchema = z.discriminatedUnion("type", [
   z.strictObject({
     type: z.literal("integer"),
@@ -72,7 +78,11 @@ const scalarValueSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("ident"), value: z.string() }),
   z.strictObject({ type: z.literal("boolean"), value: z.boolean() }),
   z.strictObject({ type: z.literal("nil") }),
-  z.strictObject({ type: z.literal("set"), values: z.array(z.string()) }),
+  z.strictObject({
+    type: z.literal("set"),
+    values: z.array(z.string()),
+    terminated,
+  }),
   z.strictObject({ type: z.literal("binary"), offset: uint, bytes: uint }),
 ]);
 export type DfmScalarValue = z.infer<typeof scalarValueSchema>;
@@ -82,10 +92,19 @@ const propertyValueSchema = z.discriminatedUnion("type", [
   z.strictObject({
     type: z.literal("list"),
     items: z.array(scalarValueSchema),
+    terminated,
   }),
-  z.strictObject({ type: z.literal("collection"), items: z.array(index) }),
+  z.strictObject({
+    type: z.literal("collection"),
+    items: z.array(index),
+    terminated,
+  }),
 ]);
 export type DfmPropertyValue = z.infer<typeof propertyValueSchema>;
+type DfmValueOf<Type extends DfmPropertyValue["type"]> = Extract<
+  DfmPropertyValue,
+  { type: Type }
+>;
 
 const propertySchema = z.strictObject({
   name: z.string(),
@@ -351,15 +370,6 @@ export const decodeDfm = (
         return { type: "boolean", value: true };
       case VA.nil:
         return { type: "nil" };
-      case VA.set: {
-        const values: string[] = [];
-        for (;;) {
-          const element = shortString("Set element");
-          if (element.length === 0) return { type: "set", values };
-          spendProperty();
-          values.push(element);
-        }
-      }
       case VA.binary: {
         const length = u32("Binary length");
         const offset = fileOffset + at;
@@ -369,6 +379,30 @@ export const decodeDfm = (
       default:
         throw new DfmMalformed(start, `Unknown value type ${String(type)}.`);
     }
+  };
+
+  const element = (
+    type: number,
+    start: number,
+    keep: (decoded: DfmScalarValue) => void,
+  ): void => {
+    if (type !== VA.set) {
+      keep(scalar(type, start));
+      return;
+    }
+    const set: DfmValueOf<"set"> = {
+      type: "set",
+      values: [],
+      terminated: false,
+    };
+    keep(set);
+    for (;;) {
+      const name = shortString("Set element");
+      if (name.length === 0) break;
+      spendProperty();
+      set.values.push(name);
+    }
+    set.terminated = true;
   };
 
   const properties = (
@@ -384,7 +418,9 @@ export const decodeDfm = (
       }
       spendProperty();
       const name = shortString("Property name");
-      target.push({ name, value: value(owner, name, depth) });
+      value(owner, name, depth, (decoded) => {
+        target.push({ name, value: decoded });
+      });
     }
   };
 
@@ -392,33 +428,49 @@ export const decodeDfm = (
     owner: DfmCollectionItem["owner"],
     property: string,
     depth: number,
-  ): DfmPropertyValue => {
+    keep: (decoded: DfmPropertyValue) => void,
+  ): void => {
     const start = at;
     const type = u8("Value type");
     if (type === VA.list) {
-      const listItems: DfmScalarValue[] = [];
+      const list: DfmValueOf<"list"> = {
+        type: "list",
+        items: [],
+        terminated: false,
+      };
+      keep(list);
       for (;;) {
         const itemAt = at;
         const itemType = u8("List item");
-        if (itemType === VA.null) return { type: "list", items: listItems };
+        if (itemType === VA.null) break;
         if (itemType === VA.list || itemType === VA.collection)
           throw new DfmMalformed(
             itemAt,
             "A list nested in a list is not supported.",
           );
         spendProperty();
-        listItems.push(scalar(itemType, itemAt));
+        element(itemType, itemAt, (item) => list.items.push(item));
       }
+      list.terminated = true;
+      return;
     }
-    if (type !== VA.collection) return scalar(type, start);
+    if (type !== VA.collection) {
+      element(type, start, keep);
+      return;
+    }
+    const collection: DfmValueOf<"collection"> = {
+      type: "collection",
+      items: [],
+      terminated: false,
+    };
+    keep(collection);
     if (depth >= DFM_MAX_VALUE_DEPTH) throw new DfmStop("nesting_depth");
-    const indices: number[] = [];
     for (;;) {
       need(1, "Collection");
       const next = bytes[at] ?? VA.null;
       if (next === VA.null) {
         at += 1;
-        return { type: "collection", items: indices };
+        break;
       }
       spendProperty();
       let order: number | null = null;
@@ -440,13 +492,14 @@ export const decodeDfm = (
         properties: [],
       };
       items.push(item);
-      indices.push(item.index);
+      collection.items.push(item.index);
       properties(
         { kind: "collection-item", index: item.index },
         item.properties,
         depth + 1,
       );
     }
+    collection.terminated = true;
   };
 
   const object = (parent: number | null): number => {
