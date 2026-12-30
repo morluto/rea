@@ -24,6 +24,7 @@ import {
   evaluateSemanticExpression,
   evaluateSemanticProvenance,
 } from "./javascriptSemanticValues.js";
+import { semanticValueForEvidence } from "./javascriptSemanticPrimitives.js";
 import { range } from "./javascriptStaticAnalysisHelpers.js";
 import {
   propertyName,
@@ -255,15 +256,17 @@ export const immutableSemanticBindings = (
       kind: binding.kind,
       mutable: binding.mutable,
       definitions: binding.definitions,
-      value: evaluateSemanticBinding(binding, state),
+      value: semanticValueForEvidence(evaluateSemanticBinding(binding, state)),
       ...(bindingHasMemberWrites(binding) &&
       binding.initializers.length === 1 &&
       binding.initializers[0]?.projection.length === 0
         ? {
-            initializerValue: evaluateSemanticExpression(
-              binding.initializers[0].node,
-              state,
-              binding.initializers[0].node,
+            initializerValue: semanticValueForEvidence(
+              evaluateSemanticExpression(
+                binding.initializers[0].node,
+                state,
+                binding.initializers[0].node,
+              ),
             ),
           }
         : {}),

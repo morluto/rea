@@ -68,6 +68,7 @@ import {
 import {
   isUnmodifiedGlobalReference,
   isUnmodifiedImportMetaUrl,
+  isUnmodifiedImportMetaProperty,
 } from "./javascriptSemanticGlobalReference.js";
 import {
   evaluateSemanticExpression,
@@ -141,12 +142,26 @@ export const inspectCall = (
         ? {}
         : { loaderAuthority: requireCall.loaderAuthority }),
     });
+  if (
+    !t.isNewExpression(node) &&
+    isUnmodifiedImportMetaProperty(node.callee, bindings, "resolve")
+  )
+    addReference(
+      context,
+      {
+        node,
+        kind: "import-meta-resolve",
+        operation: "resolve",
+        specifier: node.arguments.length === 1 ? first : undefined,
+      },
+      argumentNode(node.arguments[0]) ?? node,
+    );
   const chunkLoad = chunkLoadSpecifier(node, bindings, context);
   if (chunkLoad !== null)
     addReference(context, {
       node,
       kind: "dynamic-import",
-      specifier: chunkLoad.specifier,
+      ...chunkLoad,
     });
   for (const specifier of vitePreloadDependencySpecifiers(
     node,
@@ -478,7 +493,7 @@ const chunkLoadSpecifier = (
   node: JavaScriptCallLike,
   bindings: JavaScriptSemanticAnalysisState,
   context: FindingContext,
-): { readonly specifier: string | undefined } | null => {
+): Pick<ReferenceInput, "specifier" | "loader"> | null => {
   const loader = semanticFactoryLoaderMemberAt(
     node,
     bindings,
@@ -487,7 +502,10 @@ const chunkLoadSpecifier = (
   );
   if (loader === undefined) return null;
   if (loader === "unknown") return { specifier: undefined };
-  return { specifier: prefixedArgument("chunk:", node.arguments[0]) };
+  return {
+    specifier: prefixedArgument("chunk:", node.arguments[0]),
+    loader: "factory-loader",
+  };
 };
 
 const vitePreloadDependencySpecifiers = (

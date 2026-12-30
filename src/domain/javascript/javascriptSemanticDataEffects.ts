@@ -56,7 +56,7 @@ import {
 } from "./javascriptSemanticGlobalReference.js";
 import { range } from "./javascriptStaticAnalysisHelpers.js";
 import { semanticArrayIndex } from "./javascriptSemanticPropertyPaths.js";
-import { semanticPrimitiveSet } from "./javascriptSemanticPrimitives.js";
+import { semanticLiteralEvidence } from "./javascriptSemanticPrimitives.js";
 import type { JavaScriptSemanticValue } from "./javascriptSemanticValueTypes.js";
 import { hostRefusesJavaScriptRequest } from "./javascriptHostRequestRefusals.js";
 
@@ -256,7 +256,7 @@ const collectDefaults = (
     if (candidate === undefined) return;
     const literal = readExactJavaScriptLiteral(node.right);
     const value: JavaScriptSemanticValue = literal.found
-      ? semanticPrimitiveSet([literal.value], context.state.precision)
+      ? semanticLiteralEvidence(literal.value, context.state.precision)
       : { status: "unknown", reason: "Default is not an exact primitive." };
     recordSemanticValueLimit(context.state, value);
     output.push({

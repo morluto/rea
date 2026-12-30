@@ -641,11 +641,15 @@ const isDirectoryPath = (
 
 export const isImportMetaProperty = (
   node: t.Node | undefined,
-  property: "url" | "dirname" | "filename",
+  property: "url" | "dirname" | "filename" | "resolve",
 ): boolean => {
   if (node === undefined) return false;
   const expression = unwrapJavaScriptExpression(node).node;
-  if (!t.isMemberExpression(expression)) return false;
+  if (
+    !t.isMemberExpression(expression) &&
+    !t.isOptionalMemberExpression(expression)
+  )
+    return false;
   const object = unwrapJavaScriptExpression(expression.object).node;
   return (
     t.isMetaProperty(object) &&

@@ -31,7 +31,7 @@ import { traverseJavaScriptValueAst } from "./javascriptSemanticTraversal.js";
 import { range } from "./javascriptStaticAnalysisHelpers.js";
 import { semanticCallableResultKind } from "./javascriptSemanticCallableResults.js";
 import { assignedSemanticResultBindings } from "./javascriptSemanticDataEffectHelpers.js";
-import { semanticPrimitiveSet } from "./javascriptSemanticPrimitives.js";
+import { semanticLiteralEvidence } from "./javascriptSemanticPrimitives.js";
 import { isSemanticDirectEvalSite } from "./javascriptSemanticEffectRecord.js";
 
 export interface JavaScriptSemanticCallAnalysis {
@@ -256,7 +256,7 @@ const directLiteral = (
 } => {
   const literal = readExactJavaScriptLiteral(node);
   if (!literal.found) return {};
-  const parsed = semanticPrimitiveSet([literal.value], state.precision);
+  const parsed = semanticLiteralEvidence(literal.value, state.precision);
   if (parsed.status === "literal") return { literal: parsed.value };
   if (
     parsed.status === "unknown" &&

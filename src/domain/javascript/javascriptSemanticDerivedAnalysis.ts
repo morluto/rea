@@ -25,7 +25,7 @@ import {
   isIntrinsicGlobalReference,
   unwrapPureSemanticSequenceExpression,
 } from "./javascriptSemanticGlobalReference.js";
-import { semanticPrimitiveSet } from "./javascriptSemanticPrimitives.js";
+import { semanticLiteralEvidence } from "./javascriptSemanticPrimitives.js";
 import { JAVASCRIPT_ANALYSIS_RESOURCE_DEFAULTS } from "./javascriptAnalysisResourceControls.js";
 
 type DerivedSemanticAnalysis = Pick<
@@ -182,7 +182,7 @@ function* collectExpressionFlowsSteps(
         );
         const exact = readExactJavaScriptLiteral(expression);
         if (exact.found) {
-          const value = semanticPrimitiveSet([exact.value], state.precision);
+          const value = semanticLiteralEvidence(exact.value, state.precision);
           if (value.status === "literal" && literalReturns.length < budget)
             literalReturns.push({
               location: range(expression),
@@ -276,7 +276,7 @@ function* collectExpressionFlowsSteps(
       const operand = unwrapPureSemanticSequenceExpression(value, state);
       const exact = readExactJavaScriptLiteral(operand);
       const literal = exact.found
-        ? semanticPrimitiveSet([exact.value], state.precision)
+        ? semanticLiteralEvidence(exact.value, state.precision)
         : null;
       if (
         literal?.status === "unknown" &&

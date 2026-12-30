@@ -597,3 +597,32 @@ it.each(["main.cjs", "main.MJS"])(
     }
   },
 );
+
+it("removes URL userinfo from resolved and dynamic import.meta.resolve references", () => {
+  const { references } = analyzeJavaScriptStaticSource(
+    'import.meta.resolve("https://fixture:placeholder@cdn.example.test/plugin.mjs");' +
+      'import.meta.resolve("https://fixture:placeholder@cdn.example.test/" + name);',
+  );
+  expect(
+    references.map(({ specifier, expression }) => ({ specifier, expression })),
+  ).toEqual([
+    { specifier: "https://cdn.example.test/plugin.mjs", expression: null },
+    {
+      specifier: null,
+      expression: 'import.meta.resolve("https://cdn.example.test/" + name)',
+    },
+  ]);
+});
+
+it.each([
+  "configure(import.meta)",
+  "const meta = import.meta; configure(meta)",
+  "import.meta.resolve = custom",
+])("keeps only native resolver calls before %s", (change) => {
+  const { references } = analyzeJavaScriptStaticSource(
+    `import.meta.resolve("./before.mjs"); ${change}; import.meta.resolve("./after.mjs"); import.meta["resolve"]?.("./optional.mjs");`,
+  );
+  expect(references.map(({ specifier }) => specifier)).toEqual([
+    "./before.mjs",
+  ]);
+});
