@@ -88,6 +88,22 @@ export const godotReaderLimitsSchema = z.strictObject({
 });
 export type GodotReaderLimits = z.output<typeof godotReaderLimitsSchema>;
 
+export const DEFAULT_VPK_READER_LIMITS = {
+  tree_bytes: 64 * 1024 * 1024,
+  entry_count: DEFAULT_ARTIFACT_MEMBER_COUNT,
+  path_bytes: 64 * 1024 * 1024,
+  path_parts: 256,
+  path_nodes: 250_000,
+};
+export const vpkReaderLimitsSchema = z.strictObject({
+  tree_bytes: representedBytes,
+  entry_count: count,
+  path_bytes: bytes,
+  path_parts: count,
+  path_nodes: count,
+});
+export type VpkReaderLimits = z.output<typeof vpkReaderLimitsSchema>;
+
 export const DEFAULT_QT_RESOURCE_READER_LIMITS = {
   entry_count: 262_144,
   directory_bytes: 64 * 1024 * 1024,
@@ -436,6 +452,18 @@ export const artifactReaderLimitsInputSchema = z.strictObject({
     .describe(
       `Godot directory representation admission; omitted fields use ${JSON.stringify(DEFAULT_GODOT_READER_LIMITS)}. Applies before path allocation and again to retained metadata.`,
     ),
+  vpk: z
+    .strictObject({
+      tree_bytes: vpkReaderLimitsSchema.shape.tree_bytes.exactOptional(),
+      entry_count: vpkReaderLimitsSchema.shape.entry_count.exactOptional(),
+      path_bytes: vpkReaderLimitsSchema.shape.path_bytes.exactOptional(),
+      path_parts: vpkReaderLimitsSchema.shape.path_parts.exactOptional(),
+      path_nodes: vpkReaderLimitsSchema.shape.path_nodes.exactOptional(),
+    })
+    .exactOptional()
+    .describe(
+      `Valve VPK admission; omitted fields use ${JSON.stringify(DEFAULT_VPK_READER_LIMITS)}. Tree bytes bound the directory tree before it is read; the entry count bounds listed members; path bytes bound the full member paths, which repeat shared directory names, before they are built; path parts bound the depth of one path and path nodes the distinct files and directories in the path tree.`,
+    ),
   qt_rcc: z
     .strictObject({
       entry_count:
@@ -690,6 +718,7 @@ const readerLimitGroups = {
   dotnet_bundle: dotnetBundleReaderLimitsSchema,
   node_sea: nodeSeaReaderLimitsSchema,
   godot: godotReaderLimitsSchema,
+  vpk: vpkReaderLimitsSchema,
   qt_rcc: qtResourceReaderLimitsSchema,
   android_vbmeta: androidVbmetaReaderLimitsSchema,
   android_sparse_image: androidSparseImageReaderLimitsSchema,
@@ -723,6 +752,7 @@ export type ArtifactReaderLimits = z.output<
 
 export const artifactReaderLimitsSchema =
   resolvedArtifactReaderLimitsSchema.extend({
+    vpk: vpkReaderLimitsSchema.exactOptional(),
     android_vbmeta: androidVbmetaReaderLimitsSchema.exactOptional(),
     android_sparse_image: androidSparseImageReaderLimitsSchema.exactOptional(),
     android_super_image: androidSuperImageReaderLimitsSchema.exactOptional(),
@@ -744,6 +774,7 @@ export const ARTIFACT_MEMBER_COUNT_PARAMETERS = [
   "artifact_limits.bun.module_count",
   "artifact_limits.dotnet_bundle.entry_count",
   "artifact_limits.node_sea.asset_count",
+  "artifact_limits.vpk.entry_count",
   "artifact_limits.deno.vfs_entries",
   "artifact_limits.zip.member_count",
   "artifact_limits.ar.header_count",
@@ -771,6 +802,11 @@ export const resolveArtifactReaderLimits = (
     ...selected?.node_sea,
   },
   godot: { ...DEFAULT_GODOT_READER_LIMITS, ...selected?.godot },
+  vpk: {
+    ...DEFAULT_VPK_READER_LIMITS,
+    entry_count: memberCount,
+    ...selected?.vpk,
+  },
   qt_rcc: { ...DEFAULT_QT_RESOURCE_READER_LIMITS, ...selected?.qt_rcc },
   android_vbmeta: {
     ...DEFAULT_ANDROID_VBMETA_READER_LIMITS,
@@ -849,6 +885,8 @@ export const artifactMemberCountSelected = (
       return selected?.dotnet_bundle?.entry_count !== undefined;
     case "artifact_limits.node_sea.asset_count":
       return selected?.node_sea?.asset_count !== undefined;
+    case "artifact_limits.vpk.entry_count":
+      return selected?.vpk?.entry_count !== undefined;
     case "artifact_limits.deno.vfs_entries":
       return selected?.deno?.vfs_entries !== undefined;
     case "artifact_limits.ar.header_count":

@@ -113,6 +113,7 @@ const TARGETS: TargetFixtures = {
   "psx-exe": { ...archive, format: "psx-exe" },
   "qt-rcc": { ...archive, format: "qt-rcc" },
   "godot-pck": { ...archive, format: "godot-pck" },
+  vpk: { ...archive, format: "vpk" },
   unityfs: { ...archive, format: "unityfs" },
   wxapkg: { ...archive, format: "wxapkg" },
   jimage: { ...archive, format: "jimage" },

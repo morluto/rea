@@ -19,7 +19,7 @@ export interface ArtifactSegment {
 
 export const artifactSegmentSource = (
   format: string,
-  segments: AsyncIterable<ArtifactSegment>,
+  segments: AsyncIterable<ArtifactSegment> | Iterable<ArtifactSegment>,
   { handle, initial }: StableRegularFileDescriptor,
   member: ArtifactMemberLifecycle,
 ): Readable =>
