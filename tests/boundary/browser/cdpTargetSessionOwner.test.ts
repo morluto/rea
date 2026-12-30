@@ -185,44 +185,61 @@ it.each(["opening", "connected"] as const)(
   },
 );
 
-it("joins a late owned handshake and waits for its active operation", async () => {
-  const lateUpgrade = phaseGate<string>();
-  const browser = await startFakeCdpBrowser({ handshakeGate: lateUpgrade });
-  const owner = new CdpTargetSessionOwner();
-  const connecting = owner.connect(
-    browser.browserWebSocketUrl,
-    "inspect_web_page",
-    {},
-    "late-handshake",
-  );
-  onTestFinished(async () => {
-    lateUpgrade.release();
-    try {
-      const connection = await connecting;
-      await owner.finish(connection);
-    } finally {
-      await owner.close();
-      await browser.close();
+it.each(["before registration", "during upgrade"] as const)(
+  "waits for a late handshake and its active operation when shutdown starts %s",
+  async (stage) => {
+    const lateUpgrade = phaseGate<string>();
+    const browser = await startFakeCdpBrowser({ handshakeGate: lateUpgrade });
+    const owner = new CdpTargetSessionOwner();
+    const closes: Promise<void>[] = [];
+    if (stage === "before registration") {
+      const connect = CdpConnection.connect.bind(CdpConnection);
+      const dial = vi
+        .spyOn(CdpConnection, "connect")
+        .mockImplementationOnce((...args) => {
+          closes.push(owner.close());
+          return connect(...args);
+        });
+      onTestFinished(() => {
+        dial.mockRestore();
+      });
     }
-  });
+    const connecting = owner.connect(
+      browser.browserWebSocketUrl,
+      "inspect_web_page",
+      {},
+      "late-handshake",
+    );
+    onTestFinished(async () => {
+      lateUpgrade.release();
+      try {
+        const connection = await connecting;
+        await owner.finish(connection);
+      } finally {
+        await owner.close();
+        await browser.close();
+      }
+    });
 
-  await lateUpgrade.reached(connecting, "late WebSocket upgrade");
-  const closing = owner.close();
-  const response = connecting.then((connection) =>
-    connection.send("Target.getTargets"),
-  );
-  const first = Promise.race([closing, response]);
-  lateUpgrade.release();
-  await expect(first).resolves.toMatchObject({
-    targetInfos: expect.arrayContaining([
-      expect.objectContaining({ targetId: "allowed-page" }),
-    ]),
-  });
-  await owner.finish(await connecting);
-  await closing;
-  expect(browser.openedConnectionCount()).toBe(1);
-  await waitFor(() => expect(browser.activeConnectionCount()).toBe(0));
-});
+    await lateUpgrade.reached(connecting, "late WebSocket upgrade");
+    expect(closes).toHaveLength(stage === "before registration" ? 1 : 0);
+    closes.push(owner.close());
+    const response = connecting.then((connection) =>
+      connection.send("Target.getTargets"),
+    );
+    const first = Promise.race([...closes, response]);
+    lateUpgrade.release();
+    await expect(first).resolves.toMatchObject({
+      targetInfos: expect.arrayContaining([
+        expect.objectContaining({ targetId: "allowed-page" }),
+      ]),
+    });
+    await owner.finish(await connecting);
+    await Promise.all(closes);
+    expect(browser.openedConnectionCount()).toBe(1);
+    await waitFor(() => expect(browser.activeConnectionCount()).toBe(0));
+  },
+);
 
 it.each(["success", "failure"] as const)(
   "joins concurrent finishes through child cleanup %s",

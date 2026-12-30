@@ -122,14 +122,17 @@ interface PendingBrowserSocket {
   readonly done: Promise<PendingBrowserSocketOutcome | undefined>;
 }
 
+interface SessionShutdown {
+  readonly attempt: RetryableClose;
+  admissionsDrained?: () => void;
+}
+
 export class CdpTargetSessionOwner {
   readonly #connections = new Map<CdpConnection, OwnedConnection>();
   readonly #browserSockets = new Map<string, OwnedConnection>();
   readonly #pendingBrowserSockets = new Map<string, PendingBrowserSocket>();
-  #closing = false;
+  #shutdown: SessionShutdown | undefined;
   #admissions = 0;
-  readonly #closeAttempt = new RetryableClose();
-  readonly #admissionWaiters = new Set<() => void>();
 
   async acquireBrowserSocket(
     url: string,
@@ -255,7 +258,7 @@ export class CdpTargetSessionOwner {
       if (record !== undefined) {
         record.activeLeases = callers.length;
         if (
-          !this.#closing &&
+          this.#shutdown === undefined &&
           record.socket.kind === "dedicated" &&
           root.isReusable()
         ) {
@@ -290,7 +293,7 @@ export class CdpTargetSessionOwner {
     if (record?.socket.kind !== "candidate") return;
     const { url } = record.socket;
     if (
-      this.#closing ||
+      this.#shutdown !== undefined ||
       !root.isReusable() ||
       this.#browserSockets.get(url) !== record
     ) {
@@ -299,7 +302,7 @@ export class CdpTargetSessionOwner {
     }
     const onUnusable = (): void => {
       this.#evictRecord(record);
-      if (record.activeLeases === 0 && !this.#closing)
+      if (record.activeLeases === 0 && this.#shutdown === undefined)
         void this.#releaseTransportRecord(record).catch(() => undefined);
     };
     const offDisconnect = root.onDisconnect(onUnusable);
@@ -357,7 +360,7 @@ export class CdpTargetSessionOwner {
       record.failure !== undefined
     )
       return "close";
-    if (this.#closing || record.socket.kind === "evicted")
+    if (this.#shutdown !== undefined || record.socket.kind === "evicted")
       return record.activeLeases === 0 ? "close" : "evict";
     if (record.activeLeases > 0) return "keep";
     return record.socket.kind === "admitted" ? "keep" : "close";
@@ -424,10 +427,7 @@ export class CdpTargetSessionOwner {
       throw cause;
     } finally {
       this.#admissions -= 1;
-      if (this.#admissions === 0) {
-        for (const resolve of this.#admissionWaiters) resolve();
-        this.#admissionWaiters.clear();
-      }
+      if (this.#admissions === 0) this.#shutdown?.admissionsDrained?.();
     }
   }
 
@@ -477,8 +477,8 @@ export class CdpTargetSessionOwner {
   }
 
   async close(): Promise<void> {
-    this.#closing = true;
-    return this.#closeAttempt.run(() => this.#closeAll());
+    const shutdown = (this.#shutdown ??= { attempt: new RetryableClose() });
+    return shutdown.attempt.run(() => this.#closeAll(shutdown));
   }
 
   async retryPending(): Promise<void> {
@@ -503,7 +503,7 @@ export class CdpTargetSessionOwner {
   }
 
   #assertOpen(operation: BrowserObservationOperation): void {
-    if (!this.#closing) return;
+    if (this.#shutdown === undefined) return;
     throw new AnalysisCapabilityUnavailableError(
       "rea-cdp-browser",
       operation,
@@ -548,16 +548,17 @@ export class CdpTargetSessionOwner {
     }
   }
 
-  async #closeAll(): Promise<void> {
-    while (this.#admissions > 0)
-      await new Promise<void>((resolve) => this.#admissionWaiters.add(resolve));
-    while (true) {
-      const active = [...this.#connections.values()].filter(
-        ({ activity }) => activity.kind === "active",
-      );
-      if (active.length === 0) break;
-      await Promise.all(active.map(drainActivity));
+  async #closeAll(shutdown: SessionShutdown): Promise<void> {
+    if (this.#admissions > 0) {
+      await new Promise<void>((resolve) => {
+        shutdown.admissionsDrained = resolve;
+      });
+      delete shutdown.admissionsDrained;
     }
+    const active = [...this.#connections.values()].filter(
+      ({ activity }) => activity.kind === "active",
+    );
+    if (active.length > 0) await Promise.all(active.map(drainActivity));
     const failures: CdpTransportCleanupFailure[] = [];
     for (const record of this.#connections.values()) {
       try {
