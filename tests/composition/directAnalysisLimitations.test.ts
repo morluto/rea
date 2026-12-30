@@ -1,6 +1,6 @@
+import { directAnalysisDependencies } from "../fixtures/directAnalysisDependencies.js";
 import { projectCliAnalysisResult } from "../../src/cli/projectCliAnalysisResult.js";
 import { expect, it } from "vitest";
-import { parseConfig } from "../../src/config/parseConfig.js";
 import { runDirectAnalysis } from "../../src/application/DirectAnalysis.js";
 import { createAnalysisExecution } from "../../src/ports/AnalysisProvider.js";
 import { ok } from "../../src/domain/result.js";
@@ -32,14 +32,7 @@ it("retains provider coverage caveats in a composed CLI result and closes the se
       },
     }));
   const output = await runDirectAnalysis(
-    {
-      readConfiguration: () => parseConfig({}),
-      createBinarySession: createSession,
-      createManagedBinarySession: createSession,
-      createArtifactBinarySession: createSession,
-      createNativeDispatchBinarySession: createSession,
-      createNativeBinarySession: createSession,
-    },
+    directAnalysisDependencies(createSession),
     path,
     "binary_overview",
     {},

@@ -1,10 +1,10 @@
+import { directAnalysisDependencies } from "../../fixtures/directAnalysisDependencies.js";
 import { rm, writeFile } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { expect, it } from "vitest";
 
 import { INLINE_EVIDENCE_MCP_ENVIRONMENT } from "../../../scripts/lib/mcp-verification-environment.mjs";
-import type { DirectAnalysisDependencies } from "../../../src/application/DirectAnalysisDependencies.js";
 import { BinarySession } from "../../../src/application/binary/BinarySession.js";
 import {
   CLI_COMMAND_REGISTRATIONS,
@@ -15,7 +15,6 @@ import type { ContractCliDescription } from "../../../src/cli/contractCliDescrip
 import { registeredContractDescriptions } from "../../support/cli/commandCli.js";
 import { createArtifactBinarySession } from "../../../src/composition/artifactSession.js";
 import { bindDirectAnalysis } from "../../../src/composition/directAnalysis.js";
-import { parseConfig } from "../../../src/config/parseConfig.js";
 import { ARTIFACT_TOOL_CONTRACTS } from "../../../src/contracts/artifactToolContracts.js";
 import { ENHANCED_TOOL_CONTRACTS } from "../../../src/contracts/enhancedToolContracts.js";
 import { MANAGED_TOOL_CONTRACTS } from "../../../src/contracts/managed/managedToolContracts.js";
@@ -311,14 +310,7 @@ const session = () =>
     })),
   );
 
-const dependencies: DirectAnalysisDependencies = {
-  readConfiguration: () => parseConfig({}),
-  createBinarySession: session,
-  createNativeDispatchBinarySession: session,
-  createArtifactBinarySession: session,
-  createNativeBinarySession: session,
-  createManagedBinarySession: session,
-};
+const dependencies = directAnalysisDependencies(session);
 
 const registrations = await Promise.all(
   CLI_REGISTRATION_ORDER.map(async (id) => ({

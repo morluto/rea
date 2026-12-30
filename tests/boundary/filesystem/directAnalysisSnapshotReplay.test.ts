@@ -1,3 +1,4 @@
+import { directAnalysisDependencies } from "../../fixtures/directAnalysisDependencies.js";
 import { noProviderEffects } from "../../fixtures/analysisExecution.js";
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import { withVerifierCleanup } from "../../../scripts/lib/verifier-cleanup.mjs";
@@ -12,7 +13,6 @@ import { projectAnalysisError } from "../../../src/domain/analysisErrorProjectio
 import type { AnalysisError } from "../../../src/domain/analysisErrorBase.js";
 import { projectCliAnalysisResult } from "../../../src/cli/projectCliAnalysisResult.js";
 import { publishCliAnalysisEvidence } from "../../../src/cli/analysisEvidenceDelivery.js";
-import { parseConfig } from "../../../src/config/parseConfig.js";
 import { readFile, symlink, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 
@@ -363,15 +363,9 @@ const createSnapshotReplayFixture = async (
       return makeProvider({ starts, sources, queries, resolutions }, options);
     },
     dependencies(provider: AnalysisProvider): DirectAnalysisDependencies {
-      return {
-        readConfiguration: () => parseConfig({}),
-        createBinarySession: () => createTestBinarySession(provider),
-        createArtifactBinarySession: () => createTestBinarySession(provider),
-        createNativeDispatchBinarySession: () =>
-          createTestBinarySession(provider),
-        createNativeBinarySession: () => createTestBinarySession(provider),
-        createManagedBinarySession: () => createTestBinarySession(provider),
-      };
+      return directAnalysisDependencies(() =>
+        createTestBinarySession(provider),
+      );
     },
   };
 };
@@ -1722,14 +1716,7 @@ describe("workflow snapshot profile and cancellation binding", () => {
       return resolved;
     };
     const session = new BinarySession(router);
-    const dependencies: DirectAnalysisDependencies = {
-      readConfiguration: () => parseConfig({}),
-      createBinarySession: () => session,
-      createArtifactBinarySession: () => session,
-      createNativeDispatchBinarySession: () => session,
-      createNativeBinarySession: () => session,
-      createManagedBinarySession: () => session,
-    };
+    const dependencies = directAnalysisDependencies(() => session);
     const result = await runDirectAnalysis(
       dependencies,
       fixture.path,
