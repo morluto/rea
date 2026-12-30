@@ -65,6 +65,36 @@ describe("Game Boy ROM reader", () => {
     });
   });
 
+  it.each([
+    [0, "japan"],
+    [1, "overseas"],
+    [2, null],
+    [0xff, null],
+  ] as const)(
+    "reports the destination and coverage for Game Boy code %i",
+    async (destinationCode, destination) => {
+      const rom = gameBoyRom({ destinationCode });
+      const result = await readArtifactEntries(
+        new GameBoyRomArtifactReader(await write(rom, "game.gb")),
+      );
+      expect(result.metadata).toMatchObject({
+        destination_code: destinationCode,
+        destination,
+        header_checksum: { status: "match" },
+        global_checksum: { status: "match" },
+      });
+      expect(result.coverage).toEqual([
+        destination === null
+          ? {
+              status: "unknown",
+              limitations: [expect.stringContaining("Destination code")],
+            }
+          : { status: "complete", limitations: [] },
+      ]);
+      expect(result.contents.get("program.bin")?.equals(rom)).toBe(true);
+    },
+  );
+
   it("inventories a bad global checksum as unknown coverage", async () => {
     const rom = gameBoyRom({ badGlobalChecksum: true });
     const graph = await inventoryArtifact(await write(rom, "game.gbc"));
