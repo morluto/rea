@@ -1,4 +1,4 @@
-import { findBinding } from "../bindings.mjs";
+import { findBinding, mayImport } from "../bindings.mjs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { resolveImportSource } from "./import-source.mjs";
@@ -59,8 +59,11 @@ const isImported = (context, node, module, names) => {
       names.has(propertyName(node))
     );
   if (binding.node.type !== "ImportSpecifier") return false;
-  return names.has(binding.node.imported.name ?? binding.node.imported.value);
+  return names.has(importedName(binding.node));
 };
+
+const importedName = (specifier) =>
+  specifier.imported.name ?? specifier.imported.value;
 
 const evidenceCreator = new Set(["createEvidence"]);
 const genericJsonSchemas = new Set(["jsonValueSchema", "jsonObjectSchema"]);
@@ -79,6 +82,17 @@ export default {
     },
   },
   create(context) {
+    if (
+      !mayImport(context.sourceCode, (node) =>
+        node.specifiers.some(
+          (specifier) =>
+            specifier.type === "ImportNamespaceSpecifier" ||
+            (specifier.type === "ImportSpecifier" &&
+              genericJsonSchemas.has(importedName(specifier))),
+        ),
+      )
+    )
+      return {};
     return {
       CallExpression(node) {
         const observation = node.arguments[2];
