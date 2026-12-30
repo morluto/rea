@@ -170,6 +170,8 @@
 - Report unknown Bink 2 coverage when the largest declared frame exceeds the frame data after the offset table. Trailing bytes do not count toward that space. [#25731](https://github.com/morluto/rea/pull/25731) by [@ShuaixinHuang](https://github.com/ShuaixinHuang).
 
 - Report Anvil sector allocations that extend past the end of the file while retaining intact chunk payloads. [#24667](https://github.com/morluto/rea/pull/24667). Thanks @XiaoBinGan.
+- List JavaScript analysis limitations once in summaries and pages. Unknowns still identify gaps in graph coverage. [#26167](https://github.com/morluto/rea/pull/26167). Thanks @SlappeHaring.
+
 - Report unknown bFLT coverage for unrecognized revisions or flags used by the format. Preserve coverage when a revision 2 loader ignores stored flags.
 
 - Open MIPS32 debug files in `inspect-artifact` when `objcopy --only-keep-debug` removed the bytes of their ABI flags record. The flags stay unknown. [#25284](https://github.com/morluto/rea/pull/25284). Thanks @Plastic-time.
