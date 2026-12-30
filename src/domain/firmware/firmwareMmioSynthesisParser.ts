@@ -1,3 +1,4 @@
+import { jsonStringByteLength } from "../jsonStringByteLength.js";
 import { boundedList } from "../boundedList.js";
 import { CoverageAccumulator } from "../coverageAccumulator.js";
 import {
@@ -237,7 +238,7 @@ export const parseFirmwareMmioSynthesis = (
   const maxRepresentationBytes =
     options.maxRepresentationBytes ?? DEFAULT_MMIO_REPRESENTATION_BYTES;
   // not-an-allowance: running UTF-8 byte estimate bounded by max_representation_bytes
-  let representationBytes = 1024 + Buffer.byteLength(artifact.path, "utf8");
+  let representationBytes = 1024 + jsonStringByteLength(artifact.path);
   const chargeRepresentation = (delta: number): void => {
     const next = representationBytes + delta;
     if (next > maxRepresentationBytes) {
@@ -249,13 +250,13 @@ export const parseFirmwareMmioSynthesis = (
   try {
     const anomalies: string[] = [];
     for (const skippedMsg of svdSkipped) {
-      chargeRepresentation(Buffer.byteLength(skippedMsg, "utf8") + 8);
+      chargeRepresentation(jsonStringByteLength(skippedMsg) + 8);
       anomalies.push(skippedMsg);
     }
     const limitations: string[] = [];
     if ((baseAddress & BigInt(minAlign - 1)) !== 0n) {
       const alignMsg = `base_address ${formatHexAddress(baseAddress)} is not ${String(minAlign)}-byte instruction aligned for ${architecture}.`;
-      chargeRepresentation(Buffer.byteLength(alignMsg, "utf8") + 8);
+      chargeRepresentation(jsonStringByteLength(alignMsg) + 8);
       anomalies.push(alignMsg);
     }
 
@@ -314,7 +315,7 @@ export const parseFirmwareMmioSynthesis = (
               synthHex,
               svdHit.candidatePeripherals,
             );
-            chargeRepresentation(Buffer.byteLength(message, "utf8") + 8);
+            chargeRepresentation(jsonStringByteLength(message) + 8);
             anomalies.push(message);
           }
         } else if (resolved !== null) {
@@ -328,8 +329,8 @@ export const parseFirmwareMmioSynthesis = (
             cand.highMnemonic.length +
             cand.lowMnemonic.length +
             cand.pattern.length +
-            Buffer.byteLength(peripheralName ?? "", "utf8") +
-            Buffer.byteLength(registerName ?? "", "utf8"),
+            jsonStringByteLength(peripheralName ?? "") +
+            jsonStringByteLength(registerName ?? ""),
         );
 
         if (cand.accessKind === "load") loadCount += 1;

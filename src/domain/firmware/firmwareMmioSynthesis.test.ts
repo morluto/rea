@@ -691,6 +691,34 @@ describe("CMSIS-SVD peripherals", () => {
     });
   });
 
+  it("counts JSON escaping of ambiguous peripheral names against max_representation_bytes", () => {
+    const prefix = '"'.repeat(60_000);
+    const { peripherals: svdPeripherals } = svdMap(
+      `<device><peripherals>${["Z", "A"]
+        .map(
+          (suffix) =>
+            `<peripheral><name>${prefix}${suffix}</name><baseAddress>0x40013000</baseAddress><addressBlock><offset>0</offset><size>0x100</size><usage>registers</usage></addressBlock></peripheral>`,
+        )
+        .join("")}</peripherals></device>`,
+      { maxExpandedChars: 300_000 },
+    );
+    expect(
+      parse("riscv32", littleEndian(0x4001_37b7, 0x0007_a703), {
+        baseAddressHex: "0x08000000",
+        maxRepresentationBytes: 150_000,
+        svdPeripherals,
+      }),
+    ).toMatchObject({
+      ok: false,
+      error: {
+        failure: {
+          kind: "limit",
+          limit: { name: "max_representation_bytes" },
+        },
+      },
+    });
+  });
+
   it("reports one anomaly for 4096 accesses to one ambiguous address with long names", () => {
     const prefix = "SHARED_".repeat(57_000);
     const { peripherals: svdPeripherals } = svdMap(

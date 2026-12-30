@@ -288,6 +288,23 @@ describe("literal load decoding", () => {
     );
   });
 
+  it("charges JSON escaping of a long SVD peripheral name to max_representation_bytes", () => {
+    const name = '"'.repeat(60_000);
+    const refused = tryScan("arm-thumb", "0x08000000", unalignedThumb, {
+      maxRepresentationBytes: 200_000,
+      svdProfile: spans(device(blockPeripheral(name, 0x4001_1000, 0x10))),
+    });
+    expect(refused).toMatchObject(
+      limitFailure({
+        name: "max_representation_bytes",
+        maximum: 200_000,
+        required: expect.toSatisfy(
+          (required: number) => required > 2 * name.length,
+        ),
+      }),
+    );
+  });
+
   it("counts compact self-targeting A32 literal loads and reports exact required bytes on max_representation_bytes refusal", () => {
     const loads = Buffer.alloc(1024 * 4);
     for (let offset = 0; offset < loads.length; offset += 4)

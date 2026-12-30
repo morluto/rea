@@ -1,3 +1,4 @@
+import { jsonStringByteLength } from "../jsonStringByteLength.js";
 import { readUint32At } from "../binaryContainer.js";
 import type { AnalysisInputIssue } from "../analysisErrorCore.js";
 import { knownCoverage } from "../coverageAccumulator.js";
@@ -260,7 +261,7 @@ function* measureRepresentationBytesSteps(
     if (text === null) return 0;
     let bytes = nameBytes.get(text);
     if (bytes === undefined) {
-      bytes = Buffer.byteLength(text, "utf8");
+      bytes = jsonStringByteLength(text);
       nameBytes.set(text, bytes);
     }
     return bytes;
