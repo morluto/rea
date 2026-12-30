@@ -1,7 +1,10 @@
 import { rm } from "node:fs/promises";
 
 import { createCanonicalTemporaryDirectory } from "./canonical-temporary-directory.mjs";
-import { withVerifierCleanup } from "./verifier-cleanup.mjs";
+import {
+  closeVerifierResources,
+  withVerifierCleanup,
+} from "./verifier-cleanup.mjs";
 import { importVerifierSource } from "./verifier-source-loader.mjs";
 
 /**
@@ -131,18 +134,10 @@ export class VerifierFixture {
    * @param {Iterable<VerifierCleanupTask>} cleanups
    */
   async closeEarly(cleanups) {
-    /** @type {unknown[]} */
-    const failures = [];
-    for (const cleanup of cleanups) {
-      const once = this.releaseAfter(onceConfirmed(cleanup));
-      try {
-        await once();
-      } catch (cause) {
-        failures.push(cause);
-      }
-    }
-    if (failures.length > 0)
-      throw new AggregateError(failures, "Verifier cleanup failed");
+    const registered = Array.from(cleanups, (cleanup) =>
+      this.releaseAfter(onceConfirmed(cleanup)),
+    );
+    await closeVerifierResources(registered);
   }
 
   /**
