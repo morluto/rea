@@ -10,8 +10,9 @@ no Python installation, active binary target, Hopper, Ghidra, or IDA.
 rea inspect-python-pyc /absolute/path/to/module.pyc --json
 ```
 
-The CLI resolves relative paths against the caller's working directory. MCP
-requires an absolute filesystem path and preserves that exact selection:
+The CLI resolves relative paths against the caller's working directory; MCP requires
+an absolute filesystem path. See the shared [caller-selected paths](reference/mcp-contracts.md#caller-selected-paths) contract for
+the recorded selection:
 
 ```json
 {
@@ -43,11 +44,9 @@ machine where you inspect the file.
 
 ## Selected code objects
 
-With `detail` omitted, the CLI returns complete Evidence inline when it fits the
-[agent result budget](reference/limits-and-recovery.md#agent-result-budget).
-MCP uses the same budget when the session retains Evidence and offers
-`inspect_analysis_view` for paging. Other MCP sessions return complete Evidence
-subject to the transport limit.
+When `detail` is omitted, delivery follows the shared
+[agent result budget](reference/limits-and-recovery.md#agent-result-budget), including
+the CLI `--evidence_output` handoff and MCP paging through `inspect_analysis_view`.
 
 Above the budget, REA can return a summary with delivery facts. Follow
 `delivery.next` when present to page the complete report. If the summary is

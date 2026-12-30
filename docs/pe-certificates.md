@@ -10,9 +10,9 @@ executing it and does not require a Windows SDK, catalog file, or disassembler.
 rea inspect-pe-certificates /absolute/path/to/application.exe --json
 ```
 
-The CLI resolves relative paths against the caller's working directory. MCP
-and the advertised input schema require an absolute filesystem path and
-preserve that exact selection:
+The CLI resolves relative paths against the caller's working directory; MCP and
+the advertised input schema require an absolute filesystem path. See the shared
+[caller-selected paths](reference/mcp-contracts.md#caller-selected-paths) contract for the recorded selection:
 
 ```json
 {

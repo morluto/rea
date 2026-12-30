@@ -9,8 +9,9 @@ image and does not require a disassembler.
 rea inspect-dwarf-units /absolute/path/to/program --json
 ```
 
-The CLI resolves relative paths against the caller's working directory. MCP
-requires an absolute filesystem path:
+The CLI resolves relative paths against the caller's working directory; MCP requires an
+absolute filesystem path. See the shared [caller-selected paths](../../reference/mcp-contracts.md#caller-selected-paths)
+contract for the recorded selection:
 
 ```json
 {

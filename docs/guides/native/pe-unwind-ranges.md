@@ -11,7 +11,8 @@ rea inspect-pe-unwind-ranges /absolute/path/to/application.exe --kind chained --
 ```
 
 MCP accepts `{ "path": "/absolute/path/to/application.exe" }`. CLI paths may be
-relative to the current directory; MCP paths must be absolute.
+relative to the current directory; MCP paths must be absolute. See the shared
+[caller-selected paths](../../reference/mcp-contracts.md#caller-selected-paths) contract for the recorded selection.
 
 ## What it reports
 
