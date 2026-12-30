@@ -387,6 +387,34 @@ describe("parseCliArgv", () => {
     ).toEqual({ verbosity: 6 });
   });
 
+  it.each([
+    ["firmware.bin", "--", "\\"],
+    ["firmware.bin", "\\", "--yes"],
+    ["firmware.bin", "\\", "--column", "\\"],
+  ])(
+    "keeps literal or nonfinal backslashes out of continuation advice %#",
+    (...args) => {
+      const onePath = {
+        args: z.object({ path: z.string() }),
+        options: schemas.options,
+      };
+      expect(failure(args, onePath)).toEqual({
+        kind: "surplus",
+        message: 'Unexpected positional arguments: "\\\\".',
+      });
+    },
+  );
+
+  it("keeps a backslash as a declared path or variadic value", () => {
+    expect(
+      bound(["\\"], { args: z.object({ path: z.string() }) }).args,
+    ).toEqual({ path: "\\" });
+    expect(bound(["firmware.bin", "\\"]).args).toEqual({
+      path: "firmware.bin",
+      rest: ["\\"],
+    });
+  });
+
   it("explains a command that was split with a backslash", () => {
     const onePath = { args: z.object({ path: z.string() }) };
     const split = failure(["firmware.bin", "\\"], onePath);

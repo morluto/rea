@@ -162,7 +162,13 @@ export const runCliCommand = async (
     exit(options, status);
   };
   try {
-    const parsed = parseCliArgv(global.command.slice(1), entry.definition);
+    const parsed = parseCliArgv(
+      global.command.slice(1),
+      entry.definition,
+      global.commandIndices.at(-1) === global.arguments.length - 1
+        ? "command"
+        : "global",
+    );
     if (!parsed.ok) {
       report(cliArgumentFailure(cli.name, entry.name, parsed.error));
       return;
