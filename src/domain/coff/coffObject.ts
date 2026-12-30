@@ -119,9 +119,15 @@ const RELOCATIONS_ARM64: ReadonlyMap<number, string> = new Map(
 interface MachineFacts {
   readonly name: string;
   readonly relocations: ReadonlyMap<number, string>;
+  readonly symbolless?: ReadonlySet<number>;
 }
 
 const NO_RELOCATIONS: ReadonlyMap<number, string> = new Map();
+
+const SYMBOLLESS_IA64: ReadonlySet<number> = new Set([0x0, 0x1f]);
+const SYMBOLLESS_POWERPC: ReadonlySet<number> = new Set([0x0, 0x12]);
+const SYMBOLLESS_MIPS: ReadonlySet<number> = new Set([0x0, 0x25]);
+const SYMBOLLESS_SUPERH: ReadonlySet<number> = new Set([0x0, 0x18]);
 
 export const COFF_MACHINES: ReadonlyMap<number, MachineFacts> = new Map([
   [0x14c, { name: "i386", relocations: RELOCATIONS_I386 }],
@@ -132,12 +138,38 @@ export const COFF_MACHINES: ReadonlyMap<number, MachineFacts> = new Map([
   [0xaa64, { name: "arm64", relocations: RELOCATIONS_ARM64 }],
   [0xa641, { name: "arm64ec", relocations: RELOCATIONS_ARM64 }],
   [0xa64e, { name: "arm64x", relocations: RELOCATIONS_ARM64 }],
-  [0x200, { name: "ia64", relocations: NO_RELOCATIONS }],
-  [0x1f0, { name: "powerpc", relocations: NO_RELOCATIONS }],
-  [0x1f1, { name: "powerpcfp", relocations: NO_RELOCATIONS }],
-  [0x166, { name: "r4000", relocations: NO_RELOCATIONS }],
-  [0x1a2, { name: "sh3", relocations: NO_RELOCATIONS }],
-  [0x1a6, { name: "sh4", relocations: NO_RELOCATIONS }],
+  [
+    0x200,
+    { name: "ia64", relocations: NO_RELOCATIONS, symbolless: SYMBOLLESS_IA64 },
+  ],
+  [
+    0x1f0,
+    {
+      name: "powerpc",
+      relocations: NO_RELOCATIONS,
+      symbolless: SYMBOLLESS_POWERPC,
+    },
+  ],
+  [
+    0x1f1,
+    {
+      name: "powerpcfp",
+      relocations: NO_RELOCATIONS,
+      symbolless: SYMBOLLESS_POWERPC,
+    },
+  ],
+  [
+    0x166,
+    { name: "r4000", relocations: NO_RELOCATIONS, symbolless: SYMBOLLESS_MIPS },
+  ],
+  [
+    0x1a2,
+    { name: "sh3", relocations: NO_RELOCATIONS, symbolless: SYMBOLLESS_SUPERH },
+  ],
+  [
+    0x1a6,
+    { name: "sh4", relocations: NO_RELOCATIONS, symbolless: SYMBOLLESS_SUPERH },
+  ],
   [0x5032, { name: "riscv32", relocations: NO_RELOCATIONS }],
   [0x5064, { name: "riscv64", relocations: NO_RELOCATIONS }],
 ]);
@@ -262,7 +294,9 @@ export const coffRelocationIgnoresSymbol = (
 ): boolean => {
   const name = coffRelocationName(machine, type);
   return (
-    name?.endsWith("_PAIR") === true || name?.endsWith("_ABSOLUTE") === true
+    name?.endsWith("_PAIR") === true ||
+    name?.endsWith("_ABSOLUTE") === true ||
+    COFF_MACHINES.get(machine)?.symbolless?.has(type) === true
   );
 };
 

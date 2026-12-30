@@ -388,6 +388,39 @@ describe("COFF no-op relocations", () => {
   });
 });
 
+describe("COFF no-op relocations on machines without relocation names", () => {
+  const relocated = (machine: number, symbol: number, type: number) =>
+    coffFile({
+      machine,
+      sections: [
+        {
+          data: Buffer.alloc(8),
+          relocations: [{ address: 0, symbol, type }],
+        },
+      ],
+    });
+
+  it.each([
+    ["r4000 absolute", 0x166, 0, 0x0],
+    ["r4000 pair", 0x166, 500, 0x25],
+    ["powerpc pair", 0x1f0, 500, 0x12],
+    ["sh4 pair", 0x1a6, 500, 0x18],
+    ["ia64 addend", 0x200, 500, 0x1f],
+  ])("accepts %s without a symbol", async (_name, machine, symbol, type) => {
+    const value = await report(relocated(machine, symbol, type), {
+      view: "relocations",
+    });
+    expect(value.relocations).toMatchObject([{ symbol_index: symbol, type }]);
+  });
+
+  it.each([
+    ["r4000", 0x166, 0x2],
+    ["riscv64", 0x5064, 0x0],
+  ])("still refuses a symbol reference on %s", async (_name, machine, type) => {
+    expect(await refusal(relocated(machine, 500, type))).toBeInstanceOf(Error);
+  });
+});
+
 describe("completed reports", () => {
   it("keeps Evidence for a report carried by a late failure", async () => {
     const completed = await report(coffFile());
