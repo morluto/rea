@@ -232,6 +232,9 @@ const walkCells = async (
   return walk;
 };
 
+const readAllowanceSpent = (budgetBytes: number): string =>
+  `artifact_limits.expanded_bytes (${String(budgetBytes)} bytes) ran out; raise it on the next call to read further`;
+
 const examineTail = async (
   start: number,
   fileSize: number,
@@ -247,7 +250,7 @@ const examineTail = async (
       diagnostics.add(
         "trailing_bytes",
         start,
-        `${bytes} were not all examined because the read allowance ran out at offset ${String(cursor)}`,
+        `${bytes} were not all examined: ${readAllowanceSpent(source.budgetBytes)}. Reading stopped at offset ${String(cursor)}`,
       );
       return;
     }
@@ -384,7 +387,7 @@ export const parseRegfHive = async (
         diagnostics.add(
           "read_budget_exhausted",
           cursor,
-          `The read allowance ran out before the hive bin at offset ${String(cursor)}`,
+          `The hive bin at offset ${String(cursor)} was not read: ${readAllowanceSpent(source.budgetBytes)}`,
         );
       } else {
         traversal = "stopped";
@@ -440,7 +443,7 @@ export const parseRegfHive = async (
       diagnostics.add(
         "read_budget_exhausted",
         walk.stoppedAt ?? cursor,
-        `The read allowance ran out inside the hive bin at offset ${String(cursor)}`,
+        `The hive bin at offset ${String(cursor)} was not fully walked: ${readAllowanceSpent(source.budgetBytes)}`,
       );
     }
     regions.push({

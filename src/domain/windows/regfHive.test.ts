@@ -229,6 +229,21 @@ describe("registry hive bin and cell framing", () => {
     expect(layout.complete).toBe(false);
   });
 
+  it.each([
+    ["before a hive bin", { bins: [{}, {}] }, 8192],
+    ["inside a hive bin", { bins: [{}] }, 4096 + 64],
+    ["inside the zero tail", { trailing: 4096, trailingFill: 0 }, 8192],
+  ])(
+    "names the read limit and its value when it runs out %s",
+    async (_name, options, budgetBytes) => {
+      const layout = await parse(options, budgetBytes);
+      expect(layout.complete).toBe(false);
+      expect(layout.limitations.join(" ")).toContain(
+        `artifact_limits.expanded_bytes (${String(budgetBytes)} bytes) ran out; raise it`,
+      );
+    },
+  );
+
   it("reports no last written time for a zero FILETIME", async () => {
     const bytes = regfHiveFixture();
     bytes.writeBigUInt64LE(0n, 12);
