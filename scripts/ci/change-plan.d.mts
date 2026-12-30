@@ -18,6 +18,10 @@ export interface ChangePlanRepository {
   readonly isAncestor: (ancestor: string, head: string) => boolean;
   readonly changedFiles: (base: string, head: string) => readonly string[];
   readonly readFile: (revision: string, path: string) => string;
+  readonly fileSnapshot?: (revision: string) => {
+    readonly files: readonly string[];
+    readonly read: (paths: readonly string[]) => ReadonlyMap<string, string>;
+  };
   readonly listFiles: (
     revision: string,
     paths: readonly string[],
