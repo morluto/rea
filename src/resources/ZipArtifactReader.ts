@@ -743,6 +743,7 @@ export const zipListingRecord = (entry: Entry): ZipListingRecord => ({
     entry.rawFilename.length +
     entry.rawExtraField.length +
     entry.rawComment.length,
+  rawFilename: entry.rawFilename,
   offset: entry.offset,
   compressedSize: entry.compressedSize,
   uncompressedSize: entry.uncompressedSize,
@@ -771,6 +772,11 @@ export const zipMemberCoverage = (
       ? []
       : [
           `${String(account.unlocatedHeaders)} ZIP central directory record(s) point at no local file header; the bytes they claim were not accounted for.`,
+        ]),
+    ...(account.conflictingNames === 0
+      ? []
+      : [
+          `${String(account.conflictingNames)} ZIP member(s) have conflicting local and central file names; the listing uses the central directory names.`,
         ]),
     ...(account.unverifiedExtents === 0
       ? []
