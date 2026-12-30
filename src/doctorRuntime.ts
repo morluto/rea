@@ -79,7 +79,7 @@ import {
   inspectLinuxHopperPythonRuntime,
   linuxHopperPythonUnavailable,
 } from "./application/LinuxHopperPython.js";
-import { settleConcurrent } from "./application/settleConcurrent.js";
+import { settleDoctorChecks } from "./application/setup/settleDoctorChecks.js";
 
 interface SelectedRegistrationEnvironment {
   readonly environment: Readonly<Record<string, string | undefined>>;
@@ -660,7 +660,7 @@ export const createSystemDoctorHost = (
         inspectionEnvironment,
         platform,
       );
-      const inspections = await settleConcurrent([
+      const inspections = await settleDoctorChecks([
         ghidraUnresolved !== undefined
           ? Promise.resolve(ghidraUnresolved)
           : withProbeResourceScope(

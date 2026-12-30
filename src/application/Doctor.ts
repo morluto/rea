@@ -102,7 +102,7 @@ import type {
   OwnedProviderSetting,
 } from "../ports/DesktopBuildHost.js";
 import { errorMessage } from "../kernel/errorMessage.js";
-import { settleConcurrent } from "./settleConcurrent.js";
+import { settleDoctorChecks } from "./setup/settleDoctorChecks.js";
 import {
   bunxCachePackageReference,
   hexDigits,
@@ -454,7 +454,7 @@ const collectClientFacts = async (
   auditChecks: readonly DoctorCheck[],
   toolCount: number,
 ): Promise<Pick<DoctorFacts, "checks" | "providers" | "skillIdentity">> => {
-  const [diagnostics, skillIdentity] = await settleConcurrent([
+  const [diagnostics, skillIdentity] = await settleDoctorChecks([
     collectDoctorDiagnostics(undefined, host, clients),
     Promise.resolve(host.installedSkillIdentity?.(clients)),
   ]);
@@ -679,7 +679,7 @@ const collectDoctorIdentity = async (
     resolvedRegistrations,
     installedSkillIdentity,
     defaultCatalogIdentity,
-  ] = await settleConcurrent([
+  ] = await settleDoctorChecks([
     Promise.resolve(host.installationLaunchers?.()),
     Promise.resolve(
       host.clientRegistrations?.(

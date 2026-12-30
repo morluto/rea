@@ -1,9 +1,9 @@
-import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
-import { ProviderAdapterError } from "../domain/providerAdapterError.js";
-import { AnalysisError } from "../domain/analysisErrorBase.js";
-import { AnalysisCancelledError } from "../domain/analysisErrorCore.js";
+import { analysisErrorWithCleanupDependencies } from "../../domain/analysisErrorCleanup.js";
+import { ProviderAdapterError } from "../../domain/providerAdapterError.js";
+import { AnalysisError } from "../../domain/analysisErrorBase.js";
+import { AnalysisCancelledError } from "../../domain/analysisErrorCore.js";
 
-export const settleConcurrent = async <T extends readonly unknown[]>(tasks: {
+export const settleDoctorChecks = async <T extends readonly unknown[]>(tasks: {
   [K in keyof T]: Promise<T[K]>;
 }): Promise<T> => {
   const settled = await Promise.allSettled(tasks);
