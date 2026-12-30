@@ -6,6 +6,10 @@ import { expect, it } from "vitest";
 import { registerCliCommand } from "../../../src/cli/commandRegistry.js";
 import { createCliShell } from "../../../src/cli/cliShell.js";
 import { createCliCompletions } from "../../../src/cli/completions.js";
+import {
+  skillClientSchema,
+  supportedClientSchema,
+} from "../../../src/cli/clientNameInput.js";
 import type { CompletionShell } from "../../../src/cli/completionProtocol.js";
 import { writeCommandStub } from "../../fixtures/shellStub.js";
 import { workspaceCliTest } from "../../support/cli/workspaceCliFixture.js";
@@ -74,6 +78,47 @@ const completeBash = (
     _COMPLETE_BASH_LINE: `rea ${line}`,
     _COMPLETE_BASH_FRAGMENT: fragment,
   });
+
+it("completes normalized client names for setup and doctor", () => {
+  const cli = createCommandCli();
+  const options = z.object({
+    client: z.array(supportedClientSchema).default([]),
+    skillClient: z.array(skillClientSchema).default([]),
+  });
+  for (const name of ["setup", "doctor"])
+    registerCliCommand(cli, name, {
+      options,
+      run: () => {
+        throw new Error("Completion must not execute a command");
+      },
+    });
+  const completeClients = (words: string[]) => {
+    let text = "";
+    createCliCompletions(cli, { COMPLETE: "bash" }).complete(["--", ...words], {
+      stdout: (value) => {
+        text += value;
+      },
+    });
+    return text === "" ? [] : text.split("\v");
+  };
+  for (const command of ["setup", "doctor"]) {
+    expect(completeClients(["rea", command, "--client", "cur"])).toEqual([
+      "cursor",
+    ]);
+    expect(
+      completeClients(["rea", command, "--client", "codex", "--client", "cur"]),
+    ).toEqual(["cursor"]);
+    expect(completeClients(["rea", command, "--client=gem"])).toEqual([
+      "--client=gemini_cli",
+    ]);
+  }
+  expect(completeClients(["rea", "setup", "--skill-client", "sha"])).toEqual([
+    "shared",
+  ]);
+  expect(completeClients(["rea", "setup", "--skill-client=codeb"])).toEqual([
+    "--skill-client=codebuddy",
+  ]);
+});
 
 it("resolves enabled builtin scopes in the same tree as registered commands", () => {
   expect(complete(["rea", "mcp", "d"])).toEqual(["doctor"]);

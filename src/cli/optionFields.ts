@@ -43,10 +43,23 @@ export const declaredOptionType = (field: z.ZodType): z.ZodType => {
 export const optionEnumValues = (
   option: z.ZodType,
 ): readonly string[] | undefined => {
-  const type = option instanceof z.ZodArray ? option.element : option;
-  return type instanceof z.ZodEnum
-    ? type.options.map((value) => String(value))
-    : undefined;
+  if (option instanceof z.ZodPipe)
+    return optionEnumValues(option.def.out as unknown as z.ZodType);
+  if (option instanceof z.ZodArray)
+    return optionEnumValues(option.element as unknown as z.ZodType);
+  if (option instanceof z.ZodEnum)
+    return option.options.map((value) => String(value));
+  if (option instanceof z.ZodLiteral) return [String(option.value)];
+  if (option instanceof z.ZodUnion) {
+    const values: string[] = [];
+    for (const branch of option.options) {
+      const branchValues = optionEnumValues(branch as unknown as z.ZodType);
+      if (branchValues === undefined) return undefined;
+      values.push(...branchValues);
+    }
+    return values;
+  }
+  return undefined;
 };
 
 export const isCountOption = (field: z.ZodType): boolean =>
