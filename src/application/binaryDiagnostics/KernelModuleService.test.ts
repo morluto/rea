@@ -130,6 +130,74 @@ it("rejects a report whose entry count does not match the examined sections", as
   );
 });
 
+it("accepts variable-length version records only with their own layout", async () => {
+  const versions = {
+    status: "present",
+    layout: "u32_next_u32_crc_name",
+    entry_bytes: null,
+    location: { offset: 64, bytes: 25 },
+    sha256: digest,
+    entries: [
+      {
+        index: 0,
+        location: { offset: 64, bytes: 16 },
+        crc_hex: "12345678",
+        name: "printk",
+        status: "observed",
+        reason: null,
+      },
+    ],
+    reason: null,
+  } satisfies KernelModule["versions"];
+  const value: KernelModule = {
+    ...report,
+    versions,
+    coverage: { status: "complete", examined_entries: 1 },
+  };
+  expect(await inspect(value)).toMatchObject({ ok: true });
+  await expectInvalid(
+    { ...value, versions: { ...versions, entry_bytes: 64 } },
+    "fixed record size",
+  );
+  await expectInvalid(
+    {
+      ...value,
+      versions: { ...versions, layout: "elf64_unsigned_long_name56" },
+    },
+    "fixed layout without a record size",
+  );
+});
+
+it("accepts an omitted version name only for an oversized variable-length record", async () => {
+  const withRecord = (bytes: number, name: string | null): KernelModule => ({
+    ...report,
+    versions: {
+      status: "present",
+      layout: "u32_next_u32_crc_name",
+      entry_bytes: null,
+      location: { offset: 64, bytes: bytes + 9 },
+      sha256: digest,
+      entries: [
+        {
+          index: 0,
+          location: { offset: 64, bytes },
+          crc_hex: "12345678",
+          name,
+          status: "observed",
+          reason: null,
+          omitted: true,
+        },
+      ],
+      reason: null,
+    },
+    coverage: { status: "partial", examined_entries: 1 },
+    artifact: { ...report.artifact, bytes: 8192 },
+  });
+  expect(await inspect(withRecord(4108, null))).toMatchObject({ ok: true });
+  await expectInvalid(withRecord(16, null), "short record");
+  await expectInvalid(withRecord(4108, "printk"), "omitted name with text");
+});
+
 it.each([
   ["__ksymtab", "ksymtab_name_exceeds_limit"],
   [null, null],

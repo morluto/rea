@@ -269,6 +269,44 @@ const versionsRecordLayout = (bits: 32 | 64) =>
     entry_bytes: KERNEL_MODULE_VERSION_ENTRY_BYTES,
   }) as const;
 
+const RELATIVE_VERSION_HEADER_BYTES = 8;
+const RELATIVE_VERSIONS_END_BYTES = RELATIVE_VERSION_HEADER_BYTES + 1;
+const RELATIVE_VERSION_ALIGNMENT = 4;
+
+const relativeVersionSpans = async (
+  stored: Buffer,
+  reader: BinaryReader,
+  scanned: number,
+  maxEntries: number,
+  pause: () => Promise<void>,
+): Promise<
+  readonly { readonly start: number; readonly bytes: number }[] | null
+> => {
+  const latestEnd = stored.length - RELATIVE_VERSIONS_END_BYTES;
+  const end = latestEnd - (latestEnd % RELATIVE_VERSION_ALIGNMENT);
+  if (latestEnd < 0 || stored.subarray(end).some((byte) => byte !== 0))
+    return null;
+  const spans: { start: number; bytes: number }[] = [];
+  let start = 0;
+  let checkpoint = STRING_SCAN_CHECKPOINT_BYTES;
+  while (start < end) {
+    if (start >= checkpoint) {
+      await pause();
+      checkpoint = start + STRING_SCAN_CHECKPOINT_BYTES;
+    }
+    const bytes = reader.u32(start);
+    const name = start + RELATIVE_VERSION_HEADER_BYTES;
+    const next = start + bytes;
+    if (bytes % RELATIVE_VERSION_ALIGNMENT !== 0 || next <= name || next > end)
+      return null;
+    if (!stored.subarray(name, next).includes(0)) return null;
+    exceeds(scanned + spans.length + 1, maxEntries);
+    spans.push({ start, bytes });
+    start = next;
+  }
+  return spans;
+};
+
 const parseVersionsStored = async (
   stored: Buffer,
   location: { offset: number; bytes: number },
@@ -296,11 +334,47 @@ const parseVersionsStored = async (
     reason,
   });
   if (compressed) return finish("unsupported", "versions_section_compressed");
-  if (stored.length % entryBytes !== 0)
-    return finish("malformed", "versions_size_not_multiple");
+  const reader = new BinaryReader(stored, little, "elf");
+  if (stored.length % entryBytes !== 0) {
+    const spans = await relativeVersionSpans(
+      stored,
+      reader,
+      examined.scanned,
+      maxEntries,
+      pause,
+    );
+    if (spans === null)
+      return finish("malformed", "versions_size_not_multiple");
+    examined.scanned += spans.length;
+    examined.returned += spans.length;
+    return {
+      ...finish(
+        "present",
+        null,
+        spans.map(({ start, bytes }, index) => {
+          const name = start + RELATIVE_VERSION_HEADER_BYTES;
+          const nameEnd = stored.indexOf(0, name);
+          const omitted = nameEnd - name > MAX_KERNEL_MODULE_RAW_BYTES;
+          return {
+            index,
+            location: { offset: location.offset + start, bytes },
+            crc_hex: reader
+              .u32(start + 4)
+              .toString(16)
+              .padStart(8, "0"),
+            name: omitted ? null : stored.toString("latin1", name, nameEnd),
+            status: "observed",
+            reason: null,
+            ...(omitted ? { omitted } : {}),
+          };
+        }),
+      ),
+      layout: "u32_next_u32_crc_name",
+      entry_bytes: null,
+    };
+  }
   const nameBytes = bits === 64 ? 56 : 60;
   const crcBytes = bits === 64 ? 8 : 4;
-  const reader = new BinaryReader(stored, little, "elf");
   const count = stored.length / entryBytes;
   exceeds(examined.scanned + count, maxEntries);
   const entries: Versions["entries"] = [];
@@ -1374,6 +1448,13 @@ const finalizeKernelModule = (
     limitations.push("No .modinfo section was declared.");
   if (versions.status === "absent")
     limitations.push("No __versions section was declared.");
+  const omittedVersionNames = versions.entries.filter(
+    (entry) => entry.omitted === true,
+  ).length;
+  if (omittedVersionNames > 0)
+    limitations.push(
+      `${String(omittedVersionNames)} __versions name(s) exceed ${String(MAX_KERNEL_MODULE_RAW_BYTES)} bytes and were omitted while retaining CRC and source range; omission does not establish malformed syntax.`,
+    );
   limitations.push(signatureLimitation(signature));
   const initText = sized(
     fileLength,
@@ -1405,6 +1486,7 @@ const finalizeKernelModule = (
     sectionIncomplete(modinfo) ||
     modinfo.entries.some((entry) => entry.omitted_fields.length > 0) ||
     sectionIncomplete(versions) ||
+    omittedVersionNames > 0 ||
     sectionIncomplete(extendedVersions) ||
     extendedVersions.entries.some((entry) => entry.omitted) ||
     sectionIncomplete(ksymtabStrings) ||

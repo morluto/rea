@@ -70,6 +70,21 @@ export const extendedVersionSections = (
   ),
 });
 
+export const relativeModversions = (
+  entries: readonly { readonly crc: number; readonly name: string }[],
+  little: boolean,
+): Buffer => {
+  const word = (value: number): Buffer => crc32Array([value], little);
+  return Buffer.concat([
+    ...entries.map(({ crc, name }) => {
+      const field = Buffer.alloc((name.length + 4) & ~3);
+      field.write(name, "latin1");
+      return Buffer.concat([word(8 + field.length), word(crc), field]);
+    }),
+    Buffer.alloc(9),
+  ]);
+};
+
 export interface KernelModuleFixtureSection {
   readonly name: string;
   readonly type?: number;

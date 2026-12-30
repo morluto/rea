@@ -15,6 +15,7 @@ import {
   extendedVersionSections,
   kernelModuleFixture,
   modversionEntry,
+  relativeModversions,
   moduleSignatureTrailer,
 } from "./KernelModule.fixture.js";
 import { parseKernelModuleFromHandle } from "./KernelModuleParser.js";
@@ -222,6 +223,206 @@ it("closes __versions when the section size is not a multiple of 64", async () =
       (report.ksymtab?.sections.length ?? 0),
   );
 });
+
+const UBUNTU_MODULE_LAYOUT_VERSIONS =
+  "18000000658385fa6d6f64756c655f6c61796f7574000000000000000000000000";
+
+it("reads the length-prefixed __versions records of an Ubuntu 6.8 module", async () => {
+  const report = await parse(
+    kernelModuleFixture({
+      versions: Buffer.from(UBUNTU_MODULE_LAYOUT_VERSIONS, "hex"),
+    }),
+  );
+  expect(report.coverage.status).toBe("complete");
+  expect(report.versions).toMatchObject({
+    status: "present",
+    layout: "u32_next_u32_crc_name",
+    entry_bytes: null,
+    reason: null,
+    entries: [
+      {
+        index: 0,
+        crc_hex: "fa858365",
+        name: "module_layout",
+        location: { bytes: 24 },
+        status: "observed",
+        reason: null,
+      },
+    ],
+  });
+});
+
+it.each([
+  [64, true],
+  [64, false],
+  [32, true],
+  [32, false],
+] as const)(
+  "reads variable-length version names in ELF%s with little-endian %s",
+  async (bits, little) => {
+    const longName = "n".repeat(90);
+    const versions = relativeModversions(
+      [
+        { crc: 0x12345678, name: "printk" },
+        { crc: 0x90abcdef, name: longName },
+        { crc: 1, name: "abc" },
+      ],
+      little,
+    );
+    const report = await parse(kernelModuleFixture({ bits, little, versions }));
+    expect(
+      report.versions?.entries.map(({ crc_hex, name, location }) => [
+        crc_hex,
+        name,
+        location.offset - (report.versions?.location?.offset ?? 0),
+        location.bytes,
+      ]),
+    ).toEqual([
+      ["12345678", "printk", 0, 16],
+      ["90abcdef", longName, 16, 100],
+      ["00000001", "abc", 116, 12],
+    ]);
+  },
+);
+
+const UBUNTU_S390X_MODULE_LAYOUT_VERSIONS =
+  "00000018565f04126d6f64756c655f6c61796f757400000000000000000000000000";
+
+it("reads the two-byte aligned __versions table of an Ubuntu 6.8 s390x module", async () => {
+  const report = await parse(
+    kernelModuleFixture({
+      little: false,
+      versions: Buffer.from(
+        `${UBUNTU_S390X_MODULE_LAYOUT_VERSIONS}0000`,
+        "hex",
+      ),
+    }),
+  );
+  expect(report.coverage.status).toBe("complete");
+  expect(report.versions).toMatchObject({
+    status: "present",
+    layout: "u32_next_u32_crc_name",
+    entries: [{ crc_hex: "565f0412", name: "module_layout" }],
+  });
+});
+
+it.each([
+  [3, "present"],
+  [4, "malformed"],
+] as const)(
+  "reports variable-length __versions with %i alignment bytes as %s",
+  async (padding, status) => {
+    const versions = Buffer.concat([
+      relativeModversions([{ crc: 1, name: "printk" }], true),
+      Buffer.alloc(padding),
+    ]);
+    const report = await parse(kernelModuleFixture({ versions }));
+    expect(report.versions?.status).toBe(status);
+  },
+);
+
+it("counts variable-length version records against the entry budget", async () => {
+  const versions = relativeModversions(
+    ["a", "b", "c"].map((name) => ({ crc: 1, name })),
+    true,
+  );
+  const bytes = kernelModuleFixture({ versions });
+  const { coverage, versions: read } = await parse(bytes);
+  expect(read?.entries).toHaveLength(3);
+  await expect(
+    parse(bytes, { max_entries: coverage.examined_entries - 1 }),
+  ).rejects.toThrow(/budget/u);
+});
+
+it("stops at the entry budget before reading later variable-length records", async () => {
+  const versions = relativeModversions(
+    ["a", "b", "c", "d"].map((name) => ({ crc: 1, name })),
+    true,
+  );
+  versions.writeUInt32LE(13, 36);
+  const bytes = kernelModuleFixture({ modinfo: null, versions });
+  expect((await parse(bytes)).versions?.status).toBe("malformed");
+  await expect(parse(bytes, { max_entries: 2 })).rejects.toThrow(/budget/u);
+});
+
+it("omits variable-length version names over the inline text limit", async () => {
+  const fits = "a".repeat(4096);
+  const versions = relativeModversions(
+    [
+      { crc: 1, name: fits },
+      { crc: 2, name: `${fits}b` },
+    ],
+    true,
+  );
+  const report = await parse(kernelModuleFixture({ versions }));
+  expect(report.versions?.entries[0]).toMatchObject({ name: fits });
+  expect(report.versions?.entries[0]).not.toHaveProperty("omitted");
+  expect(report.versions?.entries[1]).toMatchObject({
+    crc_hex: "00000002",
+    name: null,
+    location: { bytes: 4108 },
+    status: "observed",
+    reason: null,
+    omitted: true,
+  });
+  expect(report.coverage.status).toBe("partial");
+  expect(report.limitations).toContainEqual(
+    expect.stringContaining("1 __versions name(s) exceed 4096 bytes"),
+  );
+});
+
+it("yields while scanning variable-length version records", async () => {
+  const versions = relativeModversions(
+    Array.from({ length: 20_000 }, () => ({ crc: 1, name: "abc" })),
+    true,
+  );
+  const unscanned = Buffer.from(versions);
+  unscanned[unscanned.length - 1] = 1;
+  const countPauses = async (table: Buffer) => {
+    const bytes = kernelModuleFixture({ versions: table });
+    let pauses = 0;
+    await parseKernelModuleFromHandle(
+      {
+        size: bytes.length,
+        prefix: bytes.subarray(0, 4096),
+        readRange: async (offset, length) =>
+          bytes.subarray(offset, offset + length),
+      },
+      { path: artifactPath, sha256: "ab".repeat(32), bytes: bytes.length },
+      inspectKernelModuleInputSchema.parse({
+        path: artifactPath,
+        max_entries: 65_536,
+      }),
+      undefined,
+      async () => {
+        pauses += 1;
+      },
+    );
+    return pauses;
+  };
+  expect(await countPauses(versions)).toBe((await countPauses(unscanned)) + 3);
+});
+
+it.each([
+  ["a next offset past the terminator", 0, 32],
+  ["an unaligned next offset", 0, 13],
+  ["a next offset inside its own header", 0, 4],
+  ["a nonzero terminator CRC", 16 + 4, 1],
+  ["a name without a NUL", 12, 0x41414141],
+] as const)(
+  "closes variable-length __versions with %s",
+  async (_name, offset, value) => {
+    const versions = relativeModversions([{ crc: 1, name: "printk" }], true);
+    versions.writeUInt32LE(value, offset);
+    const report = await parse(kernelModuleFixture({ versions }));
+    expect(report.versions).toMatchObject({
+      status: "malformed",
+      reason: "versions_size_not_multiple",
+      entries: [],
+    });
+    expect(report.coverage.status).toBe("partial");
+  },
+);
 
 it("observes a version name with nonzero padding and rejects a missing NUL", async () => {
   const padded = modversionEntry(0x12345678, "printk", 64, true);

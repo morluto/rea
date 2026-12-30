@@ -160,19 +160,34 @@ const modinfoConsistent = (
 const versionsConsistent = (
   versions: NonNullable<KernelModule["versions"]>,
 ): boolean => {
+  const variable = versions.layout === "u32_next_u32_crc_name";
   if (
     versions.layout === null ||
-    versions.entry_bytes !== KERNEL_MODULE_VERSION_ENTRY_BYTES
+    versions.entry_bytes !==
+      (variable ? null : KERNEL_MODULE_VERSION_ENTRY_BYTES) ||
+    (variable && versions.status !== "present")
   )
     return false;
   if (!entrySectionConsistent(versions)) return false;
   const width = versions.layout === "elf64_unsigned_long_name56" ? 16 : 8;
   return versions.entries.every((entry, index) => {
     if (entry.index !== index || entry.crc_hex.length !== width) return false;
-    if (entry.location.bytes !== KERNEL_MODULE_VERSION_ENTRY_BYTES)
+    if (!variable && entry.location.bytes !== KERNEL_MODULE_VERSION_ENTRY_BYTES)
       return false;
+    if (entry.omitted === true)
+      return (
+        variable &&
+        entry.status === "observed" &&
+        entry.reason === null &&
+        entry.name === null &&
+        entry.location.bytes > MAX_KERNEL_MODULE_RAW_BYTES
+      );
     if (entry.status === "observed")
-      return entry.reason === null && entry.name !== null;
+      return (
+        entry.reason === null &&
+        entry.name !== null &&
+        entry.name.length <= MAX_KERNEL_MODULE_RAW_BYTES
+      );
     return entry.reason !== null && entry.name === null;
   });
 };
