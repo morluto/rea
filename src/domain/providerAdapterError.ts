@@ -13,7 +13,7 @@ export class ProviderAdapterError extends AnalysisError {
   readonly _tag = "ProviderAdapterError";
   override readonly userMessage: string | undefined;
   readonly remediationAction: string | undefined;
-  override readonly providerWide: boolean;
+  readonly #providerWide: boolean;
 
   constructor(
     readonly providerId: string,
@@ -27,7 +27,11 @@ export class ProviderAdapterError extends AnalysisError {
     );
     this.userMessage = options.userMessage;
     this.remediationAction = options.remediationAction;
-    this.providerWide = providerWide;
+    this.#providerWide = providerWide;
+  }
+
+  override get providerWide(): boolean {
+    return this.#providerWide;
   }
 }
 
