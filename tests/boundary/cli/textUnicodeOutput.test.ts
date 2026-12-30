@@ -207,15 +207,21 @@ it("counts only the selected Markdown when an omitted field cannot be rendered",
 it.each(["bad\u0000key", "bad\ud800key"])(
   "validates only the keys emitted by Markdown for %j",
   async (key) => {
-    const value = { rows: [{ name: "kept", [key]: undefined }] };
+    const value = {
+      [key]: undefined,
+      rows: [{ name: "kept", [key]: undefined }],
+    };
     const expected = "## rows\n\n| name |\n|------|\n| kept |\n";
     const rendered = await writeCaptured("md", value);
     const counted = await writeCaptured("md", value, "--token-count");
     expect(rendered.output.error).toBeUndefined();
     expect(rendered.capturedText()).toBe(expected);
+    expect(counted.output.error).toBeUndefined();
     expect(Number(counted.capturedText())).toBe(estimateTokenCount(expected));
-    const present = await writeCaptured("md", { [key]: null });
-    expect(present.output.error).toMatchObject({ code: "invalid_request" });
+    for (const child of [null, false, 0, ""]) {
+      const present = await writeCaptured("md", { rows: [{ [key]: child }] });
+      expect(present.output.error).toMatchObject({ code: "invalid_request" });
+    }
   },
 );
 
