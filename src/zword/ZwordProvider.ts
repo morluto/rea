@@ -1,3 +1,5 @@
+import { ArtifactResourceScope } from "../resources/index.js";
+import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
 import { isAbsolute } from "node:path";
 import { accessSync, constants } from "node:fs";
@@ -18,6 +20,26 @@ import { ZWORD, ZWORD_OPERATIONS } from "./ZwordProviderMetadata.js";
 import { ZwordClient, runZword, zwordDialect } from "./ZwordClient.js";
 
 export class ZwordProvider implements AnalysisProviderCandidate {
+  readonly #resources = new ArtifactResourceScope();
+  hasPendingOwnedResources() {
+    return this.#resources.hasPending;
+  }
+  async closeOwnedResources() {
+    if (!this.#resources.hasPending) return ok(null);
+    try {
+      await this.#resources.retryCleanup();
+      return ok(null);
+    } catch (cause) {
+      return err(
+        new ProviderCleanupError(
+          "zword",
+          this.#resources.cleanupResources,
+          { reason: "Zword version probe cleanup failed." },
+          { cause },
+        ),
+      );
+    }
+  }
   constructor(private readonly command: string) {}
   identity() {
     return ZWORD;
@@ -115,7 +137,11 @@ export class ZwordProvider implements AnalysisProviderCandidate {
   ) {
     try {
       const build = (
-        await runZword(this.command, ["--version"], options?.signal)
+        await runZword(this.command, ["--version"], {
+          scope: options?.resourceScope ?? this.#resources.forCloseOwners(),
+          operation: "resolve_analysis_profile",
+          signal: options?.signal,
+        })
       ).trim();
       const match = /^zword (0\.2\.4)(?: |$)/u.exec(build);
       if (!match) throw new Error("Expected zword 0.2.4");

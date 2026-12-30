@@ -8,17 +8,20 @@ import {
   type ProviderFailureDialect,
 } from "../providers/classifyProviderFailure.js";
 import { waitForCommandTurn } from "../process/AbortablePromise.js";
-import {
-  execFileOutput,
-  execFileOutputFailure,
-  execFileFailureCapturedOutput,
-} from "../process/ExecFileOutput.js";
+import { randomUUID } from "node:crypto";
+import { runOwnedCommand } from "../process/OwnedCommand.js";
+import { capturedProviderOutput } from "../process/capturedProviderOutput.js";
+import { ArtifactResourceScope } from "../resources/index.js";
+import { retainOwnedCommandCleanup } from "../providers/OwnedCommandCleanup.js";
+import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
+import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 import type { AnalysisProfileCommitment } from "../domain/analysisProfile.js";
 import {
   AnalysisInputError,
   AnalysisTimeoutError,
-  measuredResourceConstraint,
+  AnalysisOutputError,
+  AnalysisCancelledError,
   AnalysisCapabilityUnavailableError,
   cancelledBy,
   OwnerCancellation,
@@ -33,6 +36,7 @@ import {
   type AnalysisClient,
   type AnalysisOperation,
   type ExecutionOptions,
+  type RetainedResourceScope,
 } from "../ports/AnalysisProvider.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import { ZWORD_OPERATIONS } from "./ZwordProviderMetadata.js";
@@ -41,9 +45,6 @@ const commandTimeout = 30000;
 const outputLimit = 8 * 1024 * 1024;
 const operationTimeout = 120000;
 
-const commandOutput = (failure: ReturnType<typeof execFileOutputFailure>) =>
-  failure ? { capturedOutput: execFileFailureCapturedOutput(failure) } : {};
-
 export function zwordDialect(
   operation: string,
   signal?: AbortSignal,
@@ -51,64 +52,91 @@ export function zwordDialect(
   return {
     providerId: "zword",
     operation,
-    recognise(cause, { limit: _ignoredLimit, ...details }) {
-      const failure = execFileOutputFailure(cause);
-      const output = commandOutput(failure);
-      if (signal?.aborted) return cancelledBy(operation, signal, output);
-      if (failure?.code === "ETIMEDOUT")
-        return new AnalysisTimeoutError(operation, commandTimeout, {
-          ...details,
-          cause,
-          ...output,
-          remediationAction:
-            "Retry with a smaller input or choose another provider.",
-        });
-      if (failure?.outputTruncated)
-        return measuredResourceConstraint(
-          operation,
-          "transport",
-          "Zword exceeded the output limit per stream.",
-          { max_bytes: outputLimit },
-          {
-            ...details,
-            cause,
-            ...output,
-            remediationAction: "Select a smaller input or another provider.",
-          },
-        );
-      return undefined;
-    },
-    unclassified(cause, details) {
-      const failure = execFileOutputFailure(cause);
-      return new ProviderAdapterError("zword", operation, {
+    command: () => ({
+      operation,
+      capturedOutput: capturedProviderOutput,
+      timeout: {
+        ms: commandTimeout,
+        remediationAction:
+          "Retry with a smaller input or choose another provider.",
+      },
+      outputLimit: {
+        reason: "Zword exceeded the output limit per stream.",
+        limits: { max_output_bytes: outputLimit },
+        recovery: {
+          retryable: false,
+          remediationAction: "Select a smaller input or another provider.",
+        },
+      },
+      dialect: (_exit, _details, unclassified) => unclassified(),
+    }),
+    recognise: () =>
+      signal?.aborted ? cancelledBy(operation, signal) : undefined,
+    unclassified: (cause, details) =>
+      new ProviderAdapterError("zword", operation, {
         ...details,
         cause,
-        ...commandOutput(failure),
         userMessage:
           operation === "resolve_analysis_profile"
             ? "Could not verify Zword 0.2.4. Check REA_ZWORD_COMMAND points to zword, not zword-mcp."
             : "Zword could not verify a complete result for this input. Check the file and Zword version, or reopen with another provider.",
-      });
-    },
+      }),
   };
 }
 
 export async function runZword(
   command: string,
   args: string[],
-  signal?: AbortSignal,
+  {
+    scope,
+    operation,
+    signal,
+  }: {
+    scope: RetainedResourceScope;
+    operation: string;
+    signal: AbortSignal | undefined;
+  },
 ) {
-  signal?.throwIfAborted();
-  const output = await execFileOutput(command, args, {
-    env: {},
-    timeout: commandTimeout,
-    maxBuffer: outputLimit,
-    stopSignal: "SIGTERM",
-    ...(signal ? { signal } : {}),
+  return scope.run(async () => {
+    try {
+      const output = await runOwnedCommand(
+        {
+          command,
+          arguments: args,
+          runId: "rea-zword-" + randomUUID(),
+          expectedCommand: null,
+          hostEnvironment: {},
+        },
+        { timeoutMs: commandTimeout, diagnosticBytes: outputLimit },
+        { signal },
+      );
+      if (output.stdout.invalidUtf8)
+        throw new AnalysisOutputError(
+          operation,
+          "Invalid Zword output encoding",
+          { capturedOutput: capturedProviderOutput(output) },
+        );
+      return output.stdout.text;
+    } catch (cause) {
+      let failure = classifyProviderFailure(
+        cause,
+        zwordDialect(operation, signal),
+      );
+      for (const cleanup of retainOwnedCommandCleanup(
+        cause,
+        scope,
+        "zword",
+        operation,
+      )) {
+        failure = analysisErrorWithCleanupDependencies(
+          failure,
+          cleanup,
+          operation,
+        );
+      }
+      throw failure;
+    }
   });
-  if (output.stdoutInvalidUtf8)
-    throw new Error("Invalid Zword output encoding");
-  return output.stdout;
 }
 
 const candidate = z.object({
@@ -131,6 +159,7 @@ type Procedure = { address: string; value: string };
 
 export class ZwordClient implements AnalysisClient {
   readonly #stop = new AbortController();
+  readonly #resources = new ArtifactResourceScope();
   #store?: string;
   #queue = Promise.resolve();
   #inventory?: { rows: Procedure[]; limitations: string[] };
@@ -143,29 +172,43 @@ export class ZwordClient implements AnalysisClient {
     this.#stop.abort(OwnerCancellation.ownerClosed);
     await this.#queue;
     try {
+      await this.#resources.close();
       if (this.#store) await rm(this.#store, { recursive: true, force: true });
       return ok(null);
     } catch (cause) {
       return err(
-        new ProviderAdapterError("zword", "close", {
-          cause,
-          userMessage: "Could not remove the private Zword store.",
-        }),
+        new ProviderCleanupError(
+          "zword",
+          [
+            ...this.#resources.cleanupResources,
+            ...(this.#store ? [this.#store] : []),
+          ],
+          { reason: "Could not finish Zword cleanup." },
+          { cause },
+        ),
       );
     }
   }
-  async #read(signal: AbortSignal, ...args: string[]) {
+  async #read(
+    operation: AnalysisOperation,
+    signal: AbortSignal,
+    ...args: string[]
+  ) {
     const store = (this.#store ??= await mkdtemp(join(tmpdir(), "rea-zword-")));
     const raw: unknown = JSON.parse(
-      await runZword(this.command, [...args, "--store", store], signal),
+      await runZword(this.command, [...args, "--store", store], {
+        scope: this.#resources.forCloseOwners(),
+        operation,
+        signal,
+      }),
     );
     z.object({ binary_id: z.literal(this.target.sha256) }).parse(raw);
     return raw;
   }
-  async #procedures(signal: AbortSignal) {
+  async #procedures(operation: AnalysisOperation, signal: AbortSignal) {
     if (this.#inventory) return this.#inventory;
     const id = this.target.sha256;
-    await this.#read(signal, "import", this.target.path);
+    await this.#read(operation, signal, "import", this.target.path);
     const sweep = z
       .object({
         sweep_id: z.string().regex(/^[a-f0-9]{64}$/u),
@@ -174,6 +217,7 @@ export class ZwordClient implements AnalysisClient {
       })
       .parse(
         await this.#read(
+          operation,
           signal,
           "sweep-prepare",
           id,
@@ -193,6 +237,7 @@ export class ZwordClient implements AnalysisClient {
         })
         .parse(
           await this.#read(
+            operation,
             signal,
             "sweep-page",
             id,
@@ -277,20 +322,28 @@ export class ZwordClient implements AnalysisClient {
         );
       return await this.#lookup(operation, parameters, signal);
     } catch (cause) {
-      if (deadline.aborted && signal.reason === deadline.reason) {
-        const failure = execFileOutputFailure(cause);
+      const failure = classifyProviderFailure(
+        cause,
+        zwordDialect(operation, signal),
+      );
+      if (
+        deadline.aborted &&
+        signal.reason === deadline.reason &&
+        failure instanceof AnalysisCancelledError
+      ) {
+        const timeout = new AnalysisTimeoutError(operation, operationTimeout, {
+          cause: failure,
+          capturedOutput: failure.capturedOutput,
+          remediationAction:
+            "Wait for earlier requests to finish or use a smaller input.",
+        });
         return err(
-          new AnalysisTimeoutError(operation, operationTimeout, {
-            cause,
-            ...commandOutput(failure),
-            remediationAction:
-              "Wait for earlier requests to finish or use a smaller input.",
-          }),
+          failure.cleanupIncomplete
+            ? analysisErrorWithCleanupDependencies(timeout, failure, operation)
+            : timeout,
         );
       }
-      return err(
-        classifyProviderFailure(cause, zwordDialect(operation, signal)),
-      );
+      return err(failure);
     } finally {
       release();
     }
@@ -302,7 +355,7 @@ export class ZwordClient implements AnalysisClient {
   ) {
     const context = { analysisProfile: this.profile };
     const provider = this.profile.provider;
-    const { rows, limitations } = await this.#procedures(signal);
+    const { rows, limitations } = await this.#procedures(operation, signal);
     if (operation === "list_procedures")
       return ok(
         createAnalysisExecution(rows, provider, {
@@ -338,6 +391,7 @@ export class ZwordClient implements AnalysisClient {
       );
     const result = decompiled.parse(
       await this.#read(
+        operation,
         signal,
         "decompile",
         this.target.sha256,

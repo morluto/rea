@@ -1,9 +1,11 @@
+import { failedInspectionDescriptor } from "../../tests/fixtures/processInspectionCleanup.js";
+import { ownedOutput } from "../../tests/support/reverseEngineeringCompositionFixtures.js";
 import { awaitAcknowledgement } from "../../tests/fixtures/lifecycleAcknowledgement.js";
 import { AnalysisInputError } from "../domain/analysisErrorCore.js";
 import { createDeferred } from "../../tests/fixtures/deferred.js";
 import { afterEach, expect, it, vi } from "vitest";
 import { existsSync } from "node:fs";
-import * as runner from "../process/ExecFileOutput.js";
+import * as runner from "../process/OwnedCommand.js";
 import { ZwordProvider } from "./ZwordProvider.js";
 
 const target = {
@@ -20,8 +22,8 @@ const binary_id = target.sha256;
 function mockEngine(change: Record<string, unknown> = {}) {
   const calls: string[] = [];
   let store = "";
-  vi.spyOn(runner, "execFileOutput").mockImplementation(
-    async (_command, args) => {
+  vi.spyOn(runner, "runOwnedCommand").mockImplementation(
+    async ({ arguments: args }) => {
       const op = args[0] ?? "";
       calls.push(op);
       if (args.includes("--store")) store = args.at(-1) ?? "";
@@ -61,7 +63,7 @@ function mockEngine(change: Record<string, unknown> = {}) {
       };
       const stdout =
         op === "--version" ? "zword 0.2.4" : JSON.stringify(output[op]);
-      return { stdout, stderr: "", stdoutBytes: stdout.length, stderrBytes: 0 };
+      return ownedOutput(stdout);
     },
   );
   return { calls, store: () => store };
@@ -164,7 +166,7 @@ it("cancels queued work without releasing the active command", async () => {
   const client = await open();
   const gate = createDeferred<never>();
   const started = createDeferred<void>();
-  vi.mocked(runner.execFileOutput).mockImplementationOnce(() => {
+  vi.mocked(runner.runOwnedCommand).mockImplementationOnce(() => {
     started.resolve();
     return gate.promise;
   });
@@ -205,12 +207,12 @@ it("retries discovery after output overflow without caching a failed inventory",
   mockEngine();
   const client = await open();
   try {
-    vi.mocked(runner.execFileOutput).mockRejectedValueOnce(
-      Object.assign(new Error("limit"), {
-        code: "ERR_CHILD_PROCESS_STDIO_MAXBUFFER",
-        stdout: "partial",
-        stderr: "",
-      }),
+    vi.mocked(runner.runOwnedCommand).mockRejectedValueOnce(
+      new runner.OwnedCommandFailure(
+        "output-limit",
+        "limit",
+        ownedOutput("partial", "", { diagnosticTruncated: true }),
+      ),
     );
     expect(await client.execute("list_procedures", {})).toMatchObject({
       ok: false,
@@ -226,12 +228,12 @@ it("retries discovery after output overflow without caching a failed inventory",
 });
 it("preserves version probe timeouts and diagnostics", async () => {
   mockEngine();
-  vi.mocked(runner.execFileOutput).mockRejectedValueOnce(
-    Object.assign(new Error("timeout"), {
-      code: "ETIMEDOUT",
-      stdout: "",
-      stderr: "busy",
-    }),
+  vi.mocked(runner.runOwnedCommand).mockRejectedValueOnce(
+    new runner.OwnedCommandFailure(
+      "timeout",
+      "timeout",
+      ownedOutput("", "busy"),
+    ),
   );
   expect(await provider.resolveAnalysisProfile(target)).toMatchObject({
     ok: false,
@@ -250,10 +252,52 @@ it("preserves typed failures from the command boundary", async () => {
   });
   const client = await open();
   try {
-    vi.mocked(runner.execFileOutput).mockRejectedValueOnce(failure);
+    vi.mocked(runner.runOwnedCommand).mockRejectedValueOnce(failure);
     const result = await client.execute("list_procedures", {});
     if (result.ok) throw new Error("Expected a failed import");
     expect(result.error).toBe(failure);
+  } finally {
+    await client.close();
+  }
+});
+
+it("retains failed probe cleanup until retry and accepts a later probe", async () => {
+  const local = new ZwordProvider(process.execPath);
+  const file = await failedInspectionDescriptor();
+  mockEngine();
+  vi.mocked(runner.runOwnedCommand).mockRejectedValueOnce(
+    new runner.OwnedCommandFailure("process", "probe failed", null, null, {
+      preparationFailure: file.failure,
+    }),
+  );
+  expect(await local.resolveAnalysisProfile(target)).toMatchObject({
+    ok: false,
+    error: { cleanupIncomplete: true },
+  });
+  expect(local.hasPendingOwnedResources()).toBe(true);
+  expect((await local.closeOwnedResources()).ok).toBe(false);
+  expect(local.hasPendingOwnedResources()).toBe(true);
+  file.allow();
+  expect((await local.closeOwnedResources()).ok).toBe(true);
+  expect(local.hasPendingOwnedResources()).toBe(false);
+  expect((await local.resolveAnalysisProfile(target)).ok).toBe(true);
+});
+
+it("keeps exit status and diagnostics on a failed import", async () => {
+  mockEngine();
+  const client = await open();
+  try {
+    vi.mocked(runner.runOwnedCommand).mockRejectedValueOnce(
+      new runner.OwnedCommandFailure(
+        "process",
+        "failed",
+        ownedOutput("", "invalid image", { exitCode: 7 }),
+      ),
+    );
+    expect(await client.execute("list_procedures", {})).toMatchObject({
+      ok: false,
+      error: { capturedOutput: { exit_code: 7, stderr: "invalid image" } },
+    });
   } finally {
     await client.close();
   }
