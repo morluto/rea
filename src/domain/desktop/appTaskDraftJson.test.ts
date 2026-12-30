@@ -1058,6 +1058,60 @@ it.each(["json", "zip"] as const)(
   },
 );
 
+it.each(["json", "zip"] as const)(
+  "requires a cleared %s object to exist and contain no keys",
+  (format) => {
+    const file = format === "zip" ? "Documents/state.zip" : FILE;
+    const wrap = (view: JsonValue) =>
+      format === "zip" ? jsonStateArchive(view) : view;
+    const shortcuts = Object.fromEntries(
+      Array.from({ length: 15 }, (_, i) => [`key${i}`, `Ctrl+${i}`]),
+    );
+    const { suggested } = draftFile(
+      file,
+      format,
+      wrap({ shortcuts }),
+      wrap({ shortcuts: {} }),
+    );
+    const accepts = (view: JsonValue) =>
+      passingChecks(file, wrap(view), suggested, format).every(Boolean);
+    expect(accepts({ shortcuts: {} })).toBe(true);
+    expect(accepts({ shortcuts: { other: "Alt+X" } })).toBe(false);
+    expect(accepts({ shortcuts: { key14: "Ctrl+14" } })).toBe(false);
+    expect(accepts({ shortcuts: [] })).toBe(false);
+    expect(accepts({})).toBe(false);
+    expect(suggested).toHaveLength(1);
+  },
+);
+
+it("addresses the cleared parent of a single key with escaped pointer tokens", () => {
+  const { suggested } = draftFile(
+    FILE,
+    "json",
+    { "a/b~": { "c/d": 1 } },
+    { "a/b~": {} },
+  );
+  expect(suggested).toEqual([expectedValueCheck("/a~1b~0", {})]);
+});
+
+it("retains individual removals for a partial edit and for the JSON root", () => {
+  const partial = draftFile(
+    FILE,
+    "json",
+    { shortcuts: { old: 1, kept: 2 } },
+    { shortcuts: { kept: 2 } },
+  );
+  expect(partial.suggested).toEqual([
+    { kind: "file_present", file: FILE },
+    { kind: "value_absent", file: FILE, pointer: "/shortcuts/old" },
+  ]);
+  const root = draftFile(FILE, "json", { old: 1 }, {});
+  expect(root.suggested).toEqual([
+    { kind: "file_present", file: FILE },
+    { kind: "value_absent", file: FILE, pointer: "/old" },
+  ]);
+});
+
 it("requires an empty root array after removing its only record", () => {
   const { suggested } = draftFile(FILE, "json", [{ id: "old" }], []);
   expect(suggested).toEqual([

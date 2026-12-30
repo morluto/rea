@@ -172,7 +172,47 @@ const namedArrays = (ends: Ends, list: string) => {
   };
 };
 
-export const jsonRemovals = (
+const clearedObject = (ends: Ends, parent: string) => {
+  if (parent === "") return false;
+  const end = locatePointer(ends.final, parent);
+  if (
+    end.byPosition.length ||
+    end.kind !== "value" ||
+    !isRecord(end.value) ||
+    Object.keys(end.value).length
+  )
+    return false;
+  const seed = locatePointer(ends.baseline, parent);
+  return (
+    seed.byPosition.length === 0 &&
+    seed.kind === "value" &&
+    isRecord(seed.value) &&
+    Object.keys(seed.value).length > 0
+  );
+};
+
+export const jsonRemovals: typeof arrayRemovals = (
+  file,
+  ends,
+  removed,
+  canCount,
+) => {
+  const arrays = arrayRemovals(file, ends, removed, canCount);
+  const cleared = new Map<string, boolean>();
+  const remaining: string[] = [];
+  for (const pointer of arrays.remaining) {
+    const parent = pointer.slice(0, pointer.lastIndexOf("/"));
+    if (!cleared.has(parent)) {
+      const empty = clearedObject(ends, parent) && canCount?.(parent) !== false;
+      cleared.set(parent, empty);
+      if (empty) arrays.checks.push(valueEqualsCheck(file, parent, {}));
+    }
+    if (!cleared.get(parent)) remaining.push(pointer);
+  }
+  return { checks: arrays.checks, remaining };
+};
+
+const arrayRemovals = (
   file: string,
   ends: Ends,
   removed: readonly string[],
