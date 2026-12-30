@@ -17,10 +17,11 @@
 
 - Accept literal filenames and other positional arguments after `--` in registered CLI commands. [#25985](https://github.com/morluto/rea/issues/25985).
 
+- Leave out the `data` field when a full-output TOON token window fits and `--filter-output` finds no value. A matched `null` stays visible. [#26750](https://github.com/morluto/rea/pull/26750)
+
 - Leave out the `data` section when `--full-output --format md` is combined with a token window and `--filter-output` matches nothing. It used to print the text `undefined`.
 
 - Recognize Maven POMs without a byte order mark when their XML declaration specifies the matching UTF-16LE or UTF-16BE encoding. [#26739](https://github.com/morluto/rea/pull/26739)
-- Leave out the `data` field when `--full-output` in the default TOON format is combined with a token window and `--filter-output` matches nothing. It used to print `data: null`.
 
 - Keep macOS process helper files out of the application directory when you run `analyze` or `analyze-javascript-application` with your cache inside it.
 

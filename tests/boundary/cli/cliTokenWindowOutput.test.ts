@@ -60,63 +60,51 @@ describe("successful CLI token windows", () => {
   );
 
   it.each([
-    ["--token-limit", "1000"],
-    ["--token-offset", "0"],
-  ])(
-    "omits a missing selection from a fitting full-output Markdown window (%s %s)",
-    async (...windowFlags) => {
-      const render = async (...flags: string[]) => {
-        const { output, text } = captureResultOutput([
-          "fixture",
-          "--format",
-          "md",
-          "--full-output",
-          "--filter-output",
-          "missing",
-          ...flags,
-        ]);
-        await output?.write(
-          { value: 1 },
-          { command: "fixture", duration: "0ms" },
-        );
-        return text();
-      };
-      const page = await render(...windowFlags);
-      expect(page).not.toContain("undefined");
-      expect(page).toContain("## meta");
-      expect(page).toBe(await render());
+    { format: "default output", flags: [], data: "data:", meta: "meta:" },
+    {
+      format: "TOON",
+      flags: ["--format", "toon"],
+      data: "data:",
+      meta: "meta:",
     },
-  );
-
-  it.each([
-    { format: "default output", flags: [] },
-    { format: "--format toon", flags: ["--format", "toon"] },
+    {
+      format: "Markdown",
+      flags: ["--format", "md"],
+      data: "## data",
+      meta: "## meta",
+    },
   ])(
-    "omits a missing selection from a fitting full-output TOON window ($format)",
-    async ({ flags: formatFlags }) => {
-      const render = async (...windowFlags: string[]) => {
+    "preserves absent and present selections in fitting full-output $format windows",
+    async ({ flags, data, meta }) => {
+      const render = async (field: string, ...windowFlags: string[]) => {
         const { output, text } = captureResultOutput([
           "fixture",
-          ...formatFlags,
+          ...flags,
           "--full-output",
           "--filter-output",
-          "missing",
+          field,
           ...windowFlags,
         ]);
-        await output?.write(
-          { value: 1 },
+        if (output === undefined) throw new Error("Missing output owner");
+        await output.write(
+          { value: 1, empty: null },
           { command: "fixture", duration: "0ms" },
         );
         return text();
       };
-      for (const windowFlags of [
-        ["--token-limit", "1000"],
-        ["--token-offset", "0"],
-      ]) {
-        const page = await render(...windowFlags);
-        expect(page).not.toContain("data:");
-        expect(page).toContain("meta:");
-        expect(page).toBe(await render());
+      for (const field of ["missing", "empty", "value"]) {
+        const whole = await render(field);
+        expect(whole).toContain(meta);
+        if (field === "missing") {
+          expect(whole).not.toContain(data);
+          expect(whole).not.toContain("undefined");
+        } else expect(whole).toContain(data);
+        for (const [flag, number] of [
+          ["--token-limit", "1000"],
+          ["--token-offset", "0"],
+        ] as const) {
+          expect(await render(field, flag, number)).toBe(whole);
+        }
       }
     },
   );
