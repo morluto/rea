@@ -1,4 +1,4 @@
-import type { TestSelectionPlan } from "./test-selection.d.mts";
+import type { TestSelectionPlan } from "./test-plan.d.mts";
 
 export interface ChangePlanRequest {
   readonly event: string | undefined;

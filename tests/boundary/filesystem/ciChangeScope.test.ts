@@ -28,7 +28,7 @@ import { SELECTION_TEST_FIXTURES } from "../../../scripts/ci/scopes.mjs";
 import {
   parseTestSelection,
   SELECTION_CAP,
-} from "../../../scripts/ci/test-selection.mjs";
+} from "../../../scripts/ci/test-plan.mjs";
 import {
   executeWorkflowFixture as execFileAsync,
   sparseCheckoutFiles,
@@ -1095,6 +1095,8 @@ it("keeps platform checks without packaging for fast CI routing edits", async ()
     "scripts/ci/change-plan.d.mts",
     "scripts/ci/test-selection.mjs",
     "scripts/ci/test-selection.d.mts",
+    "scripts/ci/test-plan.mjs",
+    "scripts/ci/test-plan.d.mts",
     "scripts/ci/test-owners.mjs",
     "scripts/ci/test-references.mjs",
     "scripts/ci/darwin-gate-candidates.mjs",

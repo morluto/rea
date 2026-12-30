@@ -18,7 +18,7 @@ import {
   parseStaticTaskContext,
   recordStaticTaskContext,
 } from "../../../scripts/ci/static-task-context.mjs";
-import { testShards } from "../../../scripts/ci/test-selection.mjs";
+import { testShards } from "../../../scripts/ci/test-plan.mjs";
 import { npmInvocation } from "../../../scripts/lib/npm-invocation.mjs";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 

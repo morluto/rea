@@ -8,11 +8,8 @@ import { expect, it } from "vitest";
 
 import { SELECTION_TEST_FIXTURES } from "../../scripts/ci/scopes.mjs";
 import { MODULE_TEST_OWNERS } from "../../scripts/ci/test-owners.mjs";
-import {
-  parseTestSelection,
-  planTestSelection,
-  testShards,
-} from "../../scripts/ci/test-selection.mjs";
+import { parseTestSelection, testShards } from "../../scripts/ci/test-plan.mjs";
+import { planTestSelection } from "../../scripts/ci/test-selection.mjs";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 
 const execute = promisify(execFile);
@@ -767,6 +764,8 @@ it.each([
     for (const shared of [
       "scripts/ci/plan.mjs",
       "scripts/ci/test-selection.mjs",
+      "scripts/ci/test-plan.mjs",
+      "scripts/ci/test-plan.d.mts",
       "scripts/ci/github-api.mjs",
       "scripts/ci/summary-text.mjs",
     ])

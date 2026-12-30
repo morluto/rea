@@ -14,11 +14,10 @@ import {
   WINDOWS_PACKAGE_TESTS,
 } from "./scopes.mjs";
 import { summaryTextLine } from "./summary-text.mjs";
+import { SELECTION_CAP, linuxX64TestShards } from "./test-plan.mjs";
 import {
-  SELECTION_CAP,
   additionalCheckoutTests,
   builtTestResourceRules,
-  linuxX64TestShards,
   providerCoverageTests,
   testCheckout,
   testResourceRules,

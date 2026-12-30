@@ -638,6 +638,7 @@ it("keeps coverage and selected test sources while retaining complete failure di
     "package-lock.json",
     "scripts/ci/coverage-files-reporter.mjs",
     "scripts/ci/coverage-merge-provider.mjs",
+    "scripts/ci/test-plan.mjs",
     "scripts/ci/test-report.mjs",
     "scripts/lib/cli-process-environment.mjs",
     "scripts/lib/test-projects.mjs",
