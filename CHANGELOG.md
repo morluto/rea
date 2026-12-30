@@ -8,6 +8,8 @@
 
 - Report unknown coverage for undocumented Game Boy destinations and keep the original destination byte. [#26828](https://github.com/morluto/rea/pull/26828) Thanks @2SinceJuly.
 
+- Let cancelled Solidity ABI and metadata requests return while a previous file close finishes.
+
 - Report incomplete RAM and Joybus entry instructions when inspecting a Game Boy Advance multiboot ROM. [#26691](https://github.com/morluto/rea/pull/26691).
 
 - Omit absent fields from Markdown tables while keeping empty strings, nulls and later values. [#26829](https://github.com/morluto/rea/pull/26829) Thanks @2SinceJuly.
