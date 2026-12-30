@@ -36,6 +36,8 @@
 
 - Check DX10 DDS payload sizes for packed AYUV, Y410 and Y416 and for single-level NV12, P010 and P016 textures and arrays. [#26198](https://github.com/morluto/rea/pull/26198) Thanks @ShuaixinHuang.
 
+- Let cancelled UEFI firmware inspections return while a previous file close finishes. [#26922](https://github.com/morluto/rea/pull/26922) Thanks @XiaoBinGan. [#26922](https://github.com/morluto/rea/pull/26922) Thanks @XiaoBinGan.
+
 - Keep DDS volume payloads visible without estimating their size when the DX10 array count is invalid. [#26872](https://github.com/morluto/rea/pull/26872) Thanks @2SinceJuly.
 
 - Report incomplete RAM and Joybus entry instructions when inspecting a Game Boy Advance multiboot ROM. [#26691](https://github.com/morluto/rea/pull/26691).
