@@ -174,6 +174,16 @@ export const parseGbaRom = (
   const reader = headerReader(header);
   const byte = (offset: number): number => reader.u8(offset);
 
+  const checkEntryInstruction = (
+    source: "cartridge" | "multiboot RAM" | "multiboot Joybus",
+    targetOffset: number | null,
+  ): void => {
+    if (targetOffset !== null && targetOffset + 4 > fileSize)
+      limitations.push(
+        `The ${source} entry branch targets offset ${hex(targetOffset, 2)}, but its 4-byte instruction is not fully present in the supplied ROM, which ends at offset ${hex(fileSize, 2)}.`,
+      );
+  };
+
   const entry = branchAt(reader, GBA_FIELD.entry);
   if (entry.target_offset === null)
     limitations.push(
@@ -181,10 +191,7 @@ export const parseGbaRom = (
         ? `The ARM branch ${hex(entry.instruction, 8)} at 0x00 points before the start of the ROM and has no target file offset.`
         : `The word at 0x00 is ${hex(entry.instruction, 8)}, not an ARM branch, so the entry point is unknown.`,
     );
-  else if (entry.target_offset + 4 > fileSize)
-    limitations.push(
-      `The cartridge entry branch targets offset ${hex(entry.target_offset, 2)}, but its 4-byte instruction is not fully present in the supplied ROM, which ends at offset ${hex(fileSize, 2)}.`,
-    );
+  else checkEntryInstruction("cartridge", entry.target_offset);
   const logo = logoMatches(header) ? "match" : "mismatch";
   if (logo === "mismatch")
     limitations.push(
@@ -238,6 +245,13 @@ export const parseGbaRom = (
     limitations.push(
       `The multiboot fields run to ${hex(GBA_MULTIBOOT_HEADER_END, 2)}; the file ends at offset ${hex(fileSize, 2)}, so the fields past it are unknown.`,
     );
+  if (multiboot !== null && fileSize >= GBA_MULTIBOOT_HEADER_END) {
+    checkEntryInstruction("multiboot RAM", multiboot.ram_entry.target_offset);
+    checkEntryInstruction(
+      "multiboot Joybus",
+      multiboot.joybus_entry?.target_offset ?? null,
+    );
+  }
 
   const [titleStart, titleEnd] = GBA_FIELD.title;
   const [gameStart, gameEnd] = GBA_FIELD.gameCode;

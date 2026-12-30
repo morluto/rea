@@ -216,6 +216,24 @@ describe("Game Boy Advance ROM reader", () => {
     },
   );
 
+  it("reports missing multiboot entry instruction bytes as unknown coverage", async () => {
+    const rom = gbaRom({ ramEntryWord: 0xea00_03ce });
+    const result = await readArtifactEntries(
+      new GbaRomArtifactReader(await write(rom, "short-multiboot.gba")),
+    );
+    expect(result.coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          expect.stringContaining(
+            "The multiboot RAM entry branch targets offset 0x1000, but its 4-byte instruction is not fully present",
+          ),
+        ],
+      },
+    ]);
+    expect(result.contents.get("program.bin")?.equals(rom)).toBe(true);
+  });
+
   it("classifies by content and extracts program.bin byte-identical", async () => {
     const rom = gbaRom({ badComplement: true });
     expect(classifyArtifactBytesAtPath("rom.bin", rom)).toEqual({
