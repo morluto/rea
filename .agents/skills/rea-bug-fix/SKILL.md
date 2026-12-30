@@ -10,6 +10,15 @@ redundant. Follow the checkout's `AGENTS.md`, the
 [tool design guide](../../../docs/development/tool-design.md) and the
 [testing guide](../../../docs/development/testing.md).
 
+## Pin down an intermittent failure first
+
+When a defect appears only on some runs, one passing run proves nothing. Loop
+one command that fails on the reported symptom and record its failure rate.
+Raise the rate with repetition, load or a narrower timing window, then remove
+inputs and steps one at a time while it still fails. Run the same loop on the
+base and fixed revisions, long enough that the base would have failed. If it
+never fails, report what you tried instead of guessing at a fix.
+
 ## Trace the defect to its owner
 
 Start from what the agent or user actually sees, then follow the call inward
