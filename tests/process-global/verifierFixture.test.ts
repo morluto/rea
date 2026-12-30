@@ -439,3 +439,28 @@ it("closes early resources now and keeps a failed one for release to retry", asy
   expect(closes).toBe(1);
   expect(fixture.released).toBe(true);
 });
+
+it.each(["client", "transport", "server"])(
+  "finishes every early cleanup once when %s starts fixture release",
+  async (trigger) => {
+    const order: string[] = [];
+    const fixture = new VerifierFixture({
+      path: "/fixture/closing",
+      close: async () => {
+        order.push("root");
+      },
+    });
+    let release: Promise<void> | undefined;
+    const names = ["client", "transport", "server"];
+    await fixture.closeEarly(
+      names.map((name) => () => {
+        order.push(name);
+        if (name === trigger) release = fixture.release();
+      }),
+    );
+    expect(release).toBeDefined();
+    await release;
+    expect(order).toEqual([...names, "root"]);
+    expect(fixture.released).toBe(true);
+  },
+);
