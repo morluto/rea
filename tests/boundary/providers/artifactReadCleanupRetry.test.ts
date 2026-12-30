@@ -2,7 +2,7 @@ import type { FileHandle } from "node:fs/promises";
 import { writeFile } from "node:fs/promises";
 
 import { join } from "node:path";
-import { setImmediate as nextTurn } from "node:timers/promises";
+import { expectCancellationDuringRetry } from "../../fixtures/descriptorCloseFailure.js";
 import { expect, it, vi } from "vitest";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { phaseGate, type PhaseGate } from "../../support/lifecycleHarness.js";
@@ -30,8 +30,6 @@ vi.mock("node:fs/promises", async (importOriginal) => {
       cleanupState.openAttempts += 1;
       const handle = await fs.open(...args);
       const close = handle.close.bind(handle);
-      // Establish the owner at admission and count its first close as well as
-      // retries; stream teardown must not supply an implicit extra attempt.
       cleanupState.firstHandle ??= handle;
       if (cleanupState.abortController !== undefined)
         setImmediate(() => {
@@ -109,6 +107,26 @@ import { createRustImage } from "../../fixtures/rust/image.js";
 import { inspectFirmwareArchitectureCandidatesInputSchema } from "../../../src/domain/firmware/firmwareArchitectureCandidates.js";
 import { FirmwareArchitectureCandidatesProvider } from "../../../src/firmware/architectureCandidates/FirmwareArchitectureCandidatesProvider.js";
 
+import { cubinFixture } from "../../fixtures/gpu/codeObjects.js";
+import { createIl2cppMetadataFixture } from "../../fixtures/il2cpp/metadata.js";
+import { ggufFixture } from "../../fixtures/model/model.js";
+import {
+  cmsMessage,
+  profilePlist,
+} from "../../fixtures/provisioningProfile.js";
+import { inspectFirmwareMmioInputSchema } from "../../../src/domain/firmware/firmwareMmio.js";
+import { FirmwareMmioProvider } from "../../../src/firmware/mmio/FirmwareMmioProvider.js";
+import { inspectFirmwareVectorTableInputSchema } from "../../../src/domain/firmware/firmwareVectorTable.js";
+import { FirmwareVectorTableProvider } from "../../../src/firmware/vectorTable/FirmwareVectorTableProvider.js";
+import { inspectGpuCodeObjectsInputSchema } from "../../../src/domain/gpu/gpuCodeObjects.js";
+import { GpuCodeObjectsProvider } from "../../../src/gpu/GpuCodeObjectsProvider.js";
+import { inspectIl2cppMetadataInputSchema } from "../../../src/domain/il2cpp/il2cppMetadata.js";
+import { Il2cppMetadataProvider } from "../../../src/il2cpp/Il2cppMetadataProvider.js";
+import { inspectModelArtifactInputSchema } from "../../../src/domain/model/modelArtifactQuery.js";
+import { ModelArtifactProvider } from "../../../src/model/ModelArtifactProvider.js";
+import { inspectProvisioningProfileInputSchema } from "../../../src/domain/apple/provisioningProfile.js";
+import { ProvisioningProfileProvider } from "../../../src/native/apple/ProvisioningProfileProvider.js";
+
 const bindInspection = <Input, Report>(
   provider: {
     inspect(input: Input, options?: ExecutionOptions): Promise<Report>;
@@ -127,6 +145,78 @@ const fileLimits = {
 };
 
 it.each([
+  {
+    name: "firmware MMIO",
+    filename: "firmware.bin",
+    bytes: () => Buffer.alloc(128),
+    create: (path: string) =>
+      bindInspection(
+        new FirmwareMmioProvider(),
+        inspectFirmwareMmioInputSchema.parse({
+          path,
+          architecture: "riscv32",
+          base_address: "0x08000000",
+        }),
+      ),
+  },
+  {
+    name: "firmware vector table",
+    filename: "vectors.bin",
+    bytes: () => Buffer.alloc(128),
+    create: (path: string) =>
+      bindInspection(
+        new FirmwareVectorTableProvider(),
+        inspectFirmwareVectorTableInputSchema.parse({
+          path,
+          architecture: "armv7-m",
+          base_address: "0x08000000",
+        }),
+      ),
+  },
+  {
+    name: "GPU code object",
+    filename: "input.cubin",
+    bytes: cubinFixture,
+    create: (path: string) =>
+      bindInspection(
+        new GpuCodeObjectsProvider(),
+        inspectGpuCodeObjectsInputSchema.parse({ path }),
+      ),
+  },
+  {
+    name: "IL2CPP metadata",
+    filename: "global-metadata.dat",
+    bytes: () => createIl2cppMetadataFixture().bytes,
+    create: (path: string) =>
+      bindInspection(
+        new Il2cppMetadataProvider(),
+        inspectIl2cppMetadataInputSchema.parse({ path }),
+      ),
+  },
+  {
+    name: "model artifact",
+    filename: "model.gguf",
+    bytes: () => ggufFixture().bytes,
+    create: (path: string) =>
+      bindInspection(
+        new ModelArtifactProvider(),
+        inspectModelArtifactInputSchema.parse({ path }),
+      ),
+  },
+  {
+    name: "provisioning profile",
+    filename: "Fixture.mobileprovision",
+    bytes: () => cmsMessage(profilePlist()),
+    create: (path: string) => {
+      const provider = new ProvisioningProfileProvider();
+      const input = inspectProvisioningProfileInputSchema.parse({ path });
+      return {
+        inspect: (options?: ExecutionOptions) =>
+          provider.inspect(input, undefined, options),
+        close: () => provider.close(),
+      };
+    },
+  },
   {
     name: "PE import",
     filename: "program.exe",
@@ -344,29 +434,14 @@ it.each([
 
       const gate = phaseGate();
       cleanupState.retryGate = gate;
-      const waiting = new AbortController();
-      const inspection = provider.inspect({ signal: waiting.signal });
-      try {
-        await gate.reached(inspection, "retained descriptor close retry");
-        const reason = new Error("Cancelled during descriptor cleanup");
-        waiting.abort(reason);
-        const outcome = await Promise.race([
-          inspection,
-          nextTurn("waiting for descriptor cleanup" as const),
-        ]);
-        if (typeof outcome === "string") throw new Error(outcome);
-        if (outcome.ok) throw new Error("Expected cancellation during cleanup");
-        expect(projectAnalysisError(outcome.error)).toMatchObject({
-          code: "cancelled",
-        });
-        expect(outcome.error.cause).toBe(reason);
-        expect(cleanupState.openAttempts).toBe(1);
-        expect(retainedHandle.fd).toBeGreaterThanOrEqual(0);
-      } finally {
-        waiting.abort();
-        gate.release();
-        await inspection;
-      }
+      await expectCancellationDuringRetry(
+        gate,
+        (signal) => provider.inspect({ signal }),
+        () => {
+          expect(cleanupState.openAttempts).toBe(1);
+          expect(retainedHandle.fd).toBeGreaterThanOrEqual(0);
+        },
+      );
 
       const retry = await provider.inspect();
       expect(retry.ok).toBe(true);

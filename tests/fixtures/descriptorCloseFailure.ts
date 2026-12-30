@@ -1,3 +1,6 @@
+import { setImmediate as nextTurn } from "node:timers/promises";
+import { projectAnalysisError } from "../../src/domain/analysisErrorProjection.js";
+import type { PhaseGate } from "../support/lifecycleHarness.js";
 import type { FileHandle } from "node:fs/promises";
 import { expect } from "vitest";
 import type { Result } from "../../src/domain/result.js";
@@ -73,3 +76,33 @@ export const withDescriptorCloseFailure = (
       };
     },
   });
+
+export const expectCancellationDuringRetry = async <T>(
+  gate: PhaseGate<T>,
+  inspect: (signal: AbortSignal) => Promise<Result<unknown, AnalysisError>>,
+  stillHeld: (retained: T) => void,
+) => {
+  const waiting = new AbortController();
+  const inspection = inspect(waiting.signal);
+  try {
+    const retained = await gate.reached(inspection, "retained cleanup retry");
+    const reason = new Error("Cancelled during cleanup retry");
+    waiting.abort(reason);
+    const outcome = await Promise.race([
+      inspection,
+      nextTurn("waiting for retained cleanup" as const),
+    ]);
+    if (typeof outcome === "string") throw new Error(outcome);
+    if (outcome.ok) throw new Error("Expected cancellation during cleanup");
+    expect(outcome.error._tag).toBe("AnalysisCancelledError");
+    expect(projectAnalysisError(outcome.error)).toMatchObject({
+      code: "cancelled",
+    });
+    expect(outcome.error.cause).toBe(reason);
+    stillHeld(retained);
+  } finally {
+    waiting.abort();
+    gate.release();
+    await inspection;
+  }
+};
