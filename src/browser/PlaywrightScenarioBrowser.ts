@@ -813,14 +813,14 @@ const openAttachedScenarioBrowser = async (
     const cleanup: PlaywrightScenarioBrowserCleanupOwner =
       new PlaywrightScenarioBrowserCleanupOwner({
         closeBrowser: async (disconnectAtBoundary) => {
-          let environmentFailure: unknown;
+          let environmentFailure: { readonly cause: unknown } | undefined;
           const ownedEnvironment = environmentOwner;
           if (ownedEnvironment !== undefined) {
             try {
               await ownedEnvironment.close();
               environmentOwner = undefined;
             } catch (cause: unknown) {
-              environmentFailure = cause;
+              environmentFailure = { cause };
               const browserConnected = browser.isConnected();
               if (ownedEnvironment.targetClosed || !browserConnected) {
                 environmentOwner = undefined;
@@ -836,7 +836,7 @@ const openAttachedScenarioBrowser = async (
           } catch (browserFailure: unknown) {
             if (environmentFailure !== undefined)
               throw new AggregateError(
-                [environmentFailure, browserFailure],
+                [environmentFailure.cause, browserFailure],
                 "Attached browser environment cleanup failed",
               );
             throw browserFailure;
