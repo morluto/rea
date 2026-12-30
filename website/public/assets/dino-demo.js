@@ -197,7 +197,10 @@ function initializeDinoDemo(demo) {
   start.addEventListener("click", (event) => {
     if (event.defaultPrevented) return;
     if (running) stop(() => t("Paused. Press Play to continue."));
-    else play();
+    else {
+      play();
+      canvas.focus({ preventScroll: true });
+    }
   });
   demo.querySelector("[data-dino-jump]").addEventListener("click", (event) => {
     if (event.defaultPrevented) return;
