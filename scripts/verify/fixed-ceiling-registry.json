@@ -46,6 +46,37 @@
       "reason": "An individual JSON scalar must materialize as one JavaScript string, bounded by node:buffer constants.MAX_STRING_LENGTH."
     }
   },
+  "src/application/binaryDiagnostics/RasterExportPublication.ts": {
+    "\"Raster export resource_outcomes\"": {
+      "class": "pending",
+      "issue": 14235,
+      "reason": "The expanded outcome table is retained in memory before publication; its fixed 4096-outcome guard is a resource policy, not a firmware-format restriction. A per-call control is not yet exposed."
+    },
+    "\"Raster export output_files\"": {
+      "class": "derived",
+      "reason": "At most two payloads (RAW and PNG) per admitted resource outcome, plus the manifest and canonical segment sidecar. The file-count ceiling follows the outcome ceiling."
+    }
+  },
+  "src/application/binaryDiagnostics/SelectedRasterSnapshotReader.ts": {
+    "\"Raster discovery selected range\"": {
+      "class": "pending",
+      "issue": 14235,
+      "reason": "The selected range is materialized as one bounded buffer for the raster scanner. The fixed 16 MiB working-input policy is independent of the caller-adjustable whole-file SHA-256 budget."
+    }
+  },
+  "src/application/binaryDiagnostics/StructuredRasterAnalysis.ts": {
+    "limit.name": {
+      "class": "forwarding",
+      "reason": "Relays the FGS parser and raster materializer's named representation limits for the selected byte buffer, dense logical span and retained mapping table; the caller-adjustable hash read budget is independent."
+    }
+  },
+  "src/application/binaryDiagnostics/StructuredRasterExportArtifacts.ts": {
+    "failure.limit.name": {
+      "class": "pending",
+      "issue": 14235,
+      "reason": "Forwards the renderer’s named logical-source, coverage, pixel and transient-working-buffer admission ceilings into export recovery; these resource policies have no public per-call renderer override."
+    }
+  },
   "src/application/environment/environmentState.ts": {
     "\"The served state intake allowance\"": {
       "class": "pending",

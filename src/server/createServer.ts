@@ -30,6 +30,11 @@ import { promptsForToolFamilies } from "../contracts/promptToolFamilyScope.js";
 import { retainedDebuggerDiagnostics } from "../process/ownedDebuggerCleanupError.js";
 import { snapshotEnvironment } from "../process/snapshotEnvironment.js";
 import { createByteEntropyService } from "../composition/binaryDiagnostics/byteEntropy.js";
+import {
+  createRawRasterDiscoveryService,
+  createStructuredRasterDiscoveryService,
+  createStructuredRasterExportService,
+} from "../composition/binaryDiagnostics/raster.js";
 import { createFileBytesService } from "../composition/binaryDiagnostics/fileBytes.js";
 import { createFileStringsService } from "../composition/binaryDiagnostics/fileStrings.js";
 import { FridaInstrumentationService } from "../application/frida/FridaInstrumentationService.js";
@@ -434,6 +439,11 @@ export const createServer = (
       registerServices({
         binaryLayout,
         byteEntropy: createByteEntropyService(artifactResources),
+        rawRaster: createRawRasterDiscoveryService(artifactResources),
+        structuredRaster:
+          createStructuredRasterDiscoveryService(artifactResources),
+        structuredRasterExport:
+          createStructuredRasterExportService(artifactResources),
         fileStrings: createFileStringsService(artifactResources),
         fileBytes: createFileBytesService(artifactResources),
         peResources,

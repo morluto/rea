@@ -225,6 +225,24 @@ const resourceConstraintRecoveryFrom = (
   };
 };
 
+export const parameterBudgetConstraint = (
+  operation: string,
+  resource: (typeof ANALYSIS_RESOURCE_KINDS)[number],
+  reason: string,
+  reportedLimits: Readonly<Record<string, JsonValue>>,
+  limit: AnalysisParameterLimit,
+): AnalysisResourceConstraintError =>
+  new AnalysisResourceConstraintError(
+    operation,
+    resource,
+    reason,
+    reportedLimits,
+    {
+      limit,
+      retryable: false,
+    },
+  );
+
 export const reattributedResourceConstraint = (
   operation: string,
   error: AnalysisResourceConstraintError,

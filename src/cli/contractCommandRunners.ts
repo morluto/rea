@@ -1,3 +1,4 @@
+import { markCommandPublicationCommitted } from "./commandCancellation.js";
 import { directAnalysisOutcome } from "./directAnalysisFailure.js";
 import {
   cliOutcomeFromResult,
@@ -38,6 +39,7 @@ import { cliProgressReporter } from "./cliProgress.js";
 import { projectCliInputFields } from "./projectCliAnalysisResult.js";
 
 export interface EvidenceInspectionService {
+  readonly successIsCommitted?: true;
   inspect(
     input: unknown,
     options: { readonly signal: AbortSignal },
@@ -115,7 +117,12 @@ const inspectPath = (
       operation,
       signal,
       others,
-    ).then(cliOutcomeFromResult);
+      service.successIsCommitted,
+    ).then((result) => {
+      if (result.ok && service.successIsCommitted === true)
+        markCommandPublicationCommitted(signal);
+      return cliOutcomeFromResult(result);
+    });
   return deliverCliAnalysisEvidence({
     callerInputPath: path,
     ...(others === undefined ? {} : { callerInputPaths: others }),

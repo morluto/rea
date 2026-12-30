@@ -48,6 +48,7 @@ export const finishCliEvidenceCommand = (
   operation: string,
   signal: AbortSignal,
   additionalPaths?: CallerInputPaths,
+  successIsCommitted?: true,
 ) =>
   finishAnalysisCommand(
     bindCliEvidenceCallerPath(callerPath, run, additionalPaths),
@@ -55,4 +56,6 @@ export const finishCliEvidenceCommand = (
     providerId,
     operation,
     signal,
+    undefined,
+    successIsCommitted === true ? { successIsCommitted } : undefined,
   );

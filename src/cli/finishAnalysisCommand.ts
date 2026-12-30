@@ -27,6 +27,7 @@ export const finishAnalysisCommand = async <
   fallbackResource?: string,
   options: {
     readonly failureProjection?: "initial" | "final";
+    readonly successIsCommitted?: true;
     readonly redactFailure?: (error: AnalysisError) => AnalysisError;
     readonly recoverCompletedObservation?: (
       observation: AnalysisPartialObservation,
@@ -45,6 +46,9 @@ export const finishAnalysisCommand = async <
     providerId,
     operation: canonicalOperation,
     signal,
+    ...(options.successIsCommitted === true
+      ? { successIsCommitted: true }
+      : {}),
     ...(fallbackResource === undefined ? {} : { fallbackResource }),
     partial: (value) => value,
     close: async () => {
