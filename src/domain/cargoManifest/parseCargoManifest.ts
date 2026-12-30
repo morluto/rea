@@ -451,6 +451,58 @@ class CargoInventory {
   }
 }
 
+const readResolver = (
+  inventory: CargoInventory,
+  workspaceValue: unknown,
+  packageKey: "package" | "project",
+  packageValue: unknown,
+): Result<string | null, AnalysisError> => {
+  const declarations = [
+    ["workspace", workspaceValue],
+    [packageKey, packageValue],
+  ] as const;
+  let selected:
+    | {
+        readonly section: (typeof declarations)[number][0];
+        readonly value: string;
+      }
+    | undefined;
+  for (const [section, value] of declarations) {
+    if (value === undefined) continue;
+    if (typeof value !== "string") {
+      const recorded = inventory.diagnostic(
+        section === "workspace"
+          ? "invalid-manifest-form"
+          : "invalid-package-table",
+        `/${section}/resolver`,
+        `[${section}].resolver is not a string.`,
+      );
+      if (!recorded.ok) return recorded;
+      continue;
+    }
+    if (selected !== undefined) {
+      const recorded = inventory.diagnostic(
+        "invalid-manifest-form",
+        "/workspace/resolver",
+        `Cargo rejects a resolver declared in both [workspace] and [${packageKey}].`,
+      );
+      return recorded.ok ? ok(selected.value) : recorded;
+    }
+    selected = { section, value };
+  }
+  if (selected === undefined) return ok(null);
+  const { section, value } = selected;
+  if (value !== "1" && value !== "2" && value !== "3") {
+    const recorded = inventory.diagnostic(
+      "invalid-manifest-form",
+      `/${section}/resolver`,
+      `[${section}].resolver must be one of "1", "2", or "3".`,
+    );
+    if (!recorded.ok) return recorded;
+  }
+  return ok(value);
+};
+
 const rootFailure = (path: string, message: string) =>
   err(
     new AnalysisTargetFailureError(CARGO_MANIFEST_OPERATION, path, {
@@ -499,25 +551,14 @@ export function* parseCargoManifestSteps(
 
   const members = stringArray(workspace?.members) ?? [];
   const excludes = stringArray(workspace?.exclude) ?? [];
-  let resolver: string | null = null;
-  for (const [section, value] of [
-    ["workspace", workspace?.resolver],
-    [packageKey, packageTable?.resolver],
-  ] as const) {
-    if (value === undefined) continue;
-    if (typeof value === "string") {
-      resolver ??= value;
-      continue;
-    }
-    const recorded = inventory.diagnostic(
-      section === "workspace"
-        ? "invalid-manifest-form"
-        : "invalid-package-table",
-      `/${section}/resolver`,
-      `[${section}].resolver is not a string.`,
-    );
-    if (!recorded.ok) return recorded;
-  }
+  const declaration = readResolver(
+    inventory,
+    workspace?.resolver,
+    packageKey,
+    packageTable?.resolver,
+  );
+  if (!declaration.ok) return declaration;
+  const resolver = declaration.value;
   const workspaceAdmitted = inventory.retainSource(members, excludes, resolver);
   if (!workspaceAdmitted.ok) return workspaceAdmitted;
   for (const [field, present] of [
