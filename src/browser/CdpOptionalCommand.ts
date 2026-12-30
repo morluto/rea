@@ -43,7 +43,8 @@ export const optionalCdpCommand = async <M extends CdpCommand>(
     }
     if (!(cause instanceof CdpCommandRejection) || cause.code !== -32_601)
       throw cause;
-    limitations.push(cdpOptionalCommandUnavailableLimitation(method));
+    const limitation = cdpOptionalCommandUnavailableLimitation(method);
+    if (!limitations.includes(limitation)) limitations.push(limitation);
     return err({ _tag: "CdpCommandUnavailable" });
   }
 };

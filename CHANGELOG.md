@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Report an unavailable optional CDP method once in `inspect_web_page` limitations, even when a section reads that method more than once.
+
 - Report incomplete RAM and Joybus entry instructions when inspecting a Game Boy Advance multiboot ROM. [#26691](https://github.com/morluto/rea/pull/26691).
 
 - Keep the selected BEAM and V8 reader limits in file-size errors from the CLI and MCP. Only `max_file_bytes` controls whether the file fits.
