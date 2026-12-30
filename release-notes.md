@@ -1171,6 +1171,7 @@
 * **cli:** say where to get a supported Node.js release ([5e1052f](https://github.com/morluto/rea/commit/5e1052f5095a163496489444bf4b9f71533000d1))
 * **cli:** select partial control evidence only from analysis failures ([#25130](https://github.com/morluto/rea/issues/25130)) ([c40098a](https://github.com/morluto/rea/commit/c40098abd3d62294c3303c43a2b3ccbf881a25ab))
 * **cli:** show accepted values for repeatable options in help ([#26630](https://github.com/morluto/rea/issues/26630)) ([4c45802](https://github.com/morluto/rea/commit/4c4580205c66778d6e424b72d0d4cb58e01ec72c))
+* **cli:** show client names in setup and doctor completions ([#26788](https://github.com/morluto/rea/issues/26788)) ([92ab767](https://github.com/morluto/rea/commit/92ab767d4f9729c582af2e440329ca9af0ad4f29))
 * **cli:** show full command help after terminal validation errors ([#19454](https://github.com/morluto/rea/issues/19454)) ([89f00f4](https://github.com/morluto/rea/commit/89f00f486043b7a997daefd60e24c8d80d84cab6))
 * **cli:** show union types in full LLM command manifests ([#23960](https://github.com/morluto/rea/issues/23960)) ([ba538e1](https://github.com/morluto/rea/commit/ba538e1c19e2d1d52b012fdf81b151fa710bf2bb))
 * **cli:** skip enum completions for flags already consumed as values ([#22748](https://github.com/morluto/rea/issues/22748)) ([99d1caa](https://github.com/morluto/rea/commit/99d1caae0a5b64376491352e39fa76bc9620de3b))
