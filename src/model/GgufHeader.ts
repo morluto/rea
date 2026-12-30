@@ -1,4 +1,6 @@
+import type { GgufPaddingRange } from "./GgufPadding.js";
 import { BinaryReader } from "../domain/binaryContainer.js";
+import { quotedExcerpt } from "../domain/excerpt.js";
 import { strictUtf8Decoder } from "../domain/strictUtf8.js";
 import { isUtf8 } from "node:buffer";
 import { setImmediate } from "node:timers/promises";
@@ -42,8 +44,15 @@ const STRING_LENGTH_BYTES = 8;
 const WIDTHS = [1, 1, 2, 2, 4, 4, 4, 1, STRING_LENGTH_BYTES, 12, 8, 8, 8];
 const MIN_METADATA_ROW_BYTES = STRING_LENGTH_BYTES + 4 + 1;
 const TENSOR_STORAGE_FIELDS_BYTES = 4 + 8;
+const SPECIFIED_TENSOR_NAME_BYTES = 64;
+const DIAGNOSTIC_TENSOR_NAME_UNITS = 64;
 const MIN_TENSOR_DESCRIPTOR_BYTES =
   STRING_LENGTH_BYTES + 4 + TENSOR_STORAGE_FIELDS_BYTES;
+
+const diagnosticTensorName = (index: number, name: string): string =>
+  name.length <= DIAGNOSTIC_TENSOR_NAME_UNITS
+    ? name
+    : `#${String(index)} (${quotedExcerpt(name, DIAGNOSTIC_TENSOR_NAME_UNITS)})`;
 
 interface GgufProgress {
   readonly metadata: ModelMetadata[];
@@ -61,8 +70,13 @@ interface GgufProgress {
 
 export class GgufHeader {
   #little = true;
-  readonly #budget = new ModelReportBudget();
-  constructor(readonly reader: ModelHeaderReader) {}
+  readonly #budget: ModelReportBudget;
+  constructor(
+    readonly reader: ModelHeaderReader,
+    budget: ModelReportBudget,
+  ) {
+    this.#budget = budget;
+  }
 
   async #unsigned(width: 4 | 8): Promise<bigint> {
     const offset =
@@ -286,6 +300,7 @@ export class GgufHeader {
     tensors: LocatedModelTensor[];
     limitations: string[];
     unindexed_bytes: number | null;
+    padding_ranges: GgufPaddingRange[];
   }> {
     const truncatedHeader = (): never => {
       throw truncatedInput(
@@ -414,10 +429,16 @@ export class GgufHeader {
         remainingDirectoryBytes +
           MIN_TENSOR_DESCRIPTOR_BYTES -
           STRING_LENGTH_BYTES,
-        64,
       );
-      if (names.has(name)) rejectModel(`Duplicate GGUF tensor name ${name}`);
+      if (names.has(name))
+        rejectModel(
+          `Duplicate GGUF tensor name ${diagnosticTensorName(index, name)}`,
+        );
       names.add(name);
+      if (Buffer.byteLength(name) > SPECIFIED_TENSOR_NAME_BYTES)
+        note(
+          `Some tensor names are longer than the ${String(SPECIFIED_TENSOR_NAME_BYTES)} bytes that the GGUF specification allows. stable-diffusion.cpp writes such names; programs that keep the default ggml name limit cannot load the file.`,
+        );
       const dimensions = Number(await this.#unsigned(4));
       if (dimensions > 4)
         rejectModel("GGUF tensor dimension count must be at most 4");
@@ -438,14 +459,16 @@ export class GgufHeader {
         rejectModel("Declared extent is outside the file");
       const offset = Number(rawOffset);
       if (offset % alignment !== 0)
-        rejectModel(`GGUF tensor ${name} offset is not aligned`);
+        rejectModel(
+          `GGUF tensor ${diagnosticTensorName(index, name)} offset is not aligned`,
+        );
       const type = ggmlType(id);
       let length: number | null = null;
       if (type !== undefined) {
         const [, rowElementMultiple, blockBytes, limitation] = type;
         if (BigInt(shape[0] ?? "1") % BigInt(rowElementMultiple) !== 0n)
           rejectModel(
-            `GGUF tensor ${name} first dimension must be a multiple of ${String(rowElementMultiple)} elements`,
+            `GGUF tensor ${diagnosticTensorName(index, name)} first dimension must be a multiple of ${String(rowElementMultiple)} elements`,
           );
         if (
           limitation !== undefined &&
@@ -458,7 +481,7 @@ export class GgufHeader {
             (parameters / BigInt(rowElementMultiple)) * BigInt(blockBytes);
           if (bytes > BigInt(Number.MAX_SAFE_INTEGER))
             rejectModel(
-              `GGUF tensor ${name} declared byte length exceeds the file`,
+              `GGUF tensor ${diagnosticTensorName(index, name)} declared byte length exceeds the file`,
             );
           length = Number(bytes);
         }
@@ -497,12 +520,16 @@ export class GgufHeader {
     );
     for (const tensor of tensors) {
       const offset = BigInt(tensor_data_offset) + BigInt(tensor.data_offset);
+      const field =
+        tensor.name.length <= DIAGNOSTIC_TENSOR_NAME_UNITS
+          ? `tensors.${tensor.name}.data_offset`
+          : `tensors[${String(tensor.index)}].data_offset`;
       this.reader.requireFileExtent(
         tensor_data_offset,
         BigInt(tensor.data_offset) + BigInt(tensor.byte_length ?? 0),
         {
           offset: tensor_data_offset,
-          field: `tensors.${tensor.name}.data_offset`,
+          field,
         },
       );
       tensor.file_offset = Number(offset);
@@ -516,6 +543,10 @@ export class GgufHeader {
     const intervals = [...completeTensors].sort(
       (a, b) => a.file_offset - b.file_offset,
     );
+    const padding_ranges: GgufPaddingRange[] =
+      tensor_data_offset === directoryEnd
+        ? []
+        : [{ start: directoryEnd, end: tensor_data_offset }];
     let end = tensor_data_offset;
     let unindexed = 0;
     let accounted = true;
@@ -523,7 +554,11 @@ export class GgufHeader {
       const gap = next - end;
       const padding =
         (alignment - ((end - tensor_data_offset) % alignment)) % alignment;
-      if (!accounted || gap <= 0 || gap === padding) return;
+      if (!accounted || gap <= 0) return;
+      if (gap === padding) {
+        padding_ranges.push({ start: end, end: next });
+        return;
+      }
       unindexed += gap;
       note(
         `${String(gap)} unindexed byte(s) ${where}, starting at offset ${String(end)}, were not decoded.`,
@@ -535,7 +570,9 @@ export class GgufHeader {
         row.file_offset < end &&
         row.byte_length !== 0
       )
-        rejectModel(`Overlapping tensor byte ranges at ${row.name}`);
+        rejectModel(
+          `Overlapping tensor byte ranges at ${diagnosticTensorName(row.index, row.name)}`,
+        );
       accountGap(
         row.file_offset,
         index === 0
@@ -555,6 +592,7 @@ export class GgufHeader {
       tensors: completeTensors,
       limitations: [...limitations],
       unindexed_bytes: accounted ? unindexed : null,
+      padding_ranges,
     };
   }
 }

@@ -1,4 +1,9 @@
 import {
+  PAGED_TEXTS,
+  readProjectedPages,
+} from "../../../tests/support/viewPages.js";
+import {
+  boundedViewLimitationsSteps,
   boundedViewMessages,
   completeWithinViewCoverage,
   pageViewCoverage,
@@ -14,7 +19,7 @@ import { byteEntropySchema } from "../native/byteEntropy.js";
 import * as jsApplicationAnalysis from "../javascript/javascriptApplicationAnalysis.js";
 import {
   javascriptFactsViewRequestSchema,
-  projectJavaScriptFacts,
+  projectJavaScriptFactSteps,
 } from "./javascriptFactsView.js";
 import { functionDossierSchema } from "../native/functionDossier.js";
 import { ghidraFunctionDossier } from "../ghidraValues.fixture.js";
@@ -43,7 +48,6 @@ import {
   inspectAnalysisViewInputSchema,
   type AnalysisViewRequest,
 } from "./analysisViewRequest.js";
-import { ANALYSIS_VIEW_PAGE_BYTES } from "./analysisViewErrors.js";
 import { projectAnalysisView } from "./analysisView.js";
 import { AnalysisInputError } from "../analysisErrorCore.js";
 import { RETAINED_VIEW_OPERATIONS } from "./retainedViewOperations.js";
@@ -342,6 +346,7 @@ it("requires each retained view operation's declared parent Evidence predicate",
     "inspect_native_instruction",
     "trace_feature",
     "batch_decompile",
+    "capture_native_ui_scenario",
     "read_bytes",
   ]);
   const requiredPredicate = (operation: string) => {
@@ -644,6 +649,21 @@ it("projects layout summary, facet, item, and stable pages", () => {
   if (!indexed.ok) throw indexed.error;
   expect(indexed.value.view_digest).not.toBe(data.value.view_digest);
   expect(indexed.value.view_digest).not.toBe(parent.evidenceId.slice(3));
+  expect(
+    projectAnalysisView(parent, layoutItem("sections", { index: 3 })),
+  ).toMatchObject({
+    ok: false,
+    error: {
+      issues: [
+        {
+          path: ["view", "selector", "index"],
+          reason: "out_of_range",
+          minimum: 0,
+          maximum: 2,
+        },
+      ],
+    },
+  });
   const page = projectAnalysisView(parent, {
     kind: "page",
     collection: "sections",
@@ -1478,12 +1498,8 @@ it.each([63, 64, 65, 10_000])(
       }),
     });
     const duplicatedParent = { ...parent, limitations: messages };
-    const notice = (
-      omitted: number,
-      field: "limitations" | "unknowns",
-      evidenceId: string,
-    ) =>
-      `${String(omitted)} additional ${field} omitted from this view; consult source parent Evidence ${evidenceId} for the complete list (the caller-supplied record, or its retaining session).`;
+    const notice = (omitted: number, evidenceId: string) =>
+      `${String(omitted)} additional limitations omitted from this view; consult source parent Evidence ${evidenceId} for the complete list (the caller-supplied record, or its retaining session).`;
     for (const view of [
       { kind: "summary" },
       { kind: "page", collection: "modules", offset: 0, limit: 1 },
@@ -1497,29 +1513,16 @@ it.each([63, 64, 65, 10_000])(
         expect(result.value.summary.limitation_count).toBe(count);
       if (count <= 65) {
         expect(result.value.limitations).toEqual(messages);
-        expect(result.value.unknowns).toEqual(
-          [...messages, "semantic_graph.coverage.status is unknown"].sort(),
-        );
       } else {
         const limitations = result.value.limitations;
-        const unknowns = result.value.unknowns;
         expect(limitations.length).toBeGreaterThan(65);
         expect(limitations.at(-1)).toBe(
-          notice(
-            count - limitations.length + 1,
-            "limitations",
-            parent.evidenceId,
-          ),
-        );
-        expect(unknowns.length).toBeGreaterThan(65);
-        expect(unknowns.at(-1)).toBe(
-          notice(
-            count + 1 - unknowns.length + 1,
-            "unknowns",
-            parent.evidenceId,
-          ),
+          notice(count - limitations.length + 1, parent.evidenceId),
         );
       }
+      expect(result.value.unknowns).toEqual([
+        "semantic_graph.coverage.status is unknown",
+      ]);
     }
     const layout = layoutParent();
     const layoutWithMessages = {
@@ -1542,7 +1545,6 @@ it.each([63, 64, 65, 10_000])(
         expect(result.value.limitations.at(-1)).toBe(
           notice(
             count - result.value.limitations.length + 1,
-            "limitations",
             layout.evidenceId,
           ),
         );
@@ -1615,10 +1617,12 @@ it.each(["partial", "unknown"] as const)(
         });
       expect(result.value.unknowns).toEqual([
         "1 application graph unknowns remain in the parent Evidence.",
-        ...messages.slice(0, 65),
         `graph.coverage.status is ${status}`,
         "semantic_graph.coverage.status is unknown",
-        `1 additional unknowns omitted from this view; consult source parent Evidence ${parent.evidenceId} for the complete list (the caller-supplied record, or its retaining session).`,
+      ]);
+      expect(result.value.limitations).toEqual([
+        ...messages.slice(0, 65),
+        `1 additional limitations omitted from this view; consult source parent Evidence ${parent.evidenceId} for the complete list (the caller-supplied record, or its retaining session).`,
       ]);
     }
   },
@@ -1736,6 +1740,32 @@ it("prioritizes required messages before sorting the retained view", () => {
   );
   expect(projected.slice(0, -1)).toEqual(["b", required]);
   expect(projected.at(-1)).toContain("2 additional unknowns omitted");
+});
+
+it("keeps bounded limitation order and priorities across checkpoints", () => {
+  const evidenceId = `ev_${"a".repeat(64)}`;
+  const required = ["Inspect the original record."];
+  const messages = Array.from(
+    { length: 900 },
+    (_, index) => `${index % 2 === 0 ? "🦊" : "Ｚ"} ${index} ${"a".repeat(20)}`,
+  ).reverse();
+  const steps = boundedViewLimitationsSteps(
+    { evidenceId, limitations: messages.slice(0, 300) },
+    messages.slice(250),
+    required,
+  );
+  let checkpoints = 0;
+  let step = steps.next();
+  while (!step.done) {
+    checkpoints++;
+    step = steps.next();
+  }
+  expect(checkpoints).toBeGreaterThan(1);
+  expect(step.value).toEqual(
+    boundedViewMessages(messages, evidenceId, "limitations", required),
+  );
+  expect(step.value).toContain(required[0]);
+  expect(step.value.at(-1)).toContain("additional limitations omitted");
 });
 
 it("preserves selected native facet unavailability instead of an exhausted empty page", () => {
@@ -2021,6 +2051,10 @@ const multiModuleJavaScriptAnalysis = () => {
     },
   };
 };
+
+const projectJavaScriptFacts = (
+  ...args: Parameters<typeof projectJavaScriptFactSteps>
+) => completeSteps(projectJavaScriptFactSteps(...args));
 
 it("preserves exact parity and WeakMap reuse for indexed JavaScript module and fact views", () => {
   const { analysis, ids } = multiModuleJavaScriptAnalysis();
@@ -2793,44 +2827,22 @@ it("caches sealed inspect_byte_entropy and analyze_function parents across repea
   }
 });
 
-it("continues byte-bounded binary layout pages without losing symbol names", () => {
+it("keeps every binary layout symbol across byte-bounded pages", () => {
   const layout = analysisViewLayoutFixture();
   const template = layout.symbols[0]!;
-  const symbols = Array.from({ length: 16 }, (_, index) => {
-    const name = String(index) + ":" + "x".repeat(45_000);
-    return {
-      ...template,
-      name: {
-        ...template.name,
-        display: name,
-        bytes_base64: Buffer.from(name).toString("base64"),
-      },
-    };
-  });
-  const parent = {
-    ...layoutParent(),
-    normalizedResult: { ...layout, symbols },
-  };
-  const read = (offset: number) => {
-    const result = projectAnalysisView(parent, {
-      kind: "page",
-      collection: "symbols",
-      offset,
-      limit: symbols.length,
-    });
-    if (!result.ok) throw result.error;
-    if (result.value.kind !== "page") throw new Error("Expected a layout page");
-    expect(Buffer.byteLength(JSON.stringify(result.value))).toBeLessThanOrEqual(
-      ANALYSIS_VIEW_PAGE_BYTES,
-    );
-    expect(result.value.coverage.total).toBe(symbols.length);
-    return result.value;
-  };
-  const first = read(0);
-  const next = first.coverage.next_offset;
-  if (next === null) throw new Error("Expected a second layout page");
-  expect(next).toBe(first.items.length);
-  const second = read(next);
-  expect(second.coverage.next_offset).toBeNull();
-  expect([...first.items, ...second.items]).toEqual(symbols);
+  const symbols = PAGED_TEXTS.map((display) => ({
+    ...template,
+    name: {
+      ...template.name,
+      display,
+      bytes_base64: Buffer.from(display).toString("base64"),
+    },
+  }));
+  expect(
+    readProjectedPages(
+      { ...layoutParent(), normalizedResult: { ...layout, symbols } },
+      { kind: "page", collection: "symbols" },
+      "items",
+    ),
+  ).toEqual(symbols);
 });

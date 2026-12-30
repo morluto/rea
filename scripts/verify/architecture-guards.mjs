@@ -1,9 +1,9 @@
+import { readdirSync, readFileSync } from "node:fs";
 import { readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { unmarkedAdapterTestPairs } from "./adapter-test-pair-guard.mjs";
 import { recordPredicateCounts } from "./record-predicate-guard.mjs";
-import { mapWithConcurrency } from "./bounded-file-reads.mjs";
 import {
   compareCountedBaseline,
   recordLoweredBaseline,
@@ -44,35 +44,58 @@ import { findTypedScriptSiblingDeclarations } from "./typed-script-declarations-
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 
-const sourceTextByPath = new Map();
-const readSourceText = async (path) => {
-  const cached = sourceTextByPath.get(path);
-  if (cached !== undefined) return cached;
-  const source = await readFile(path, "utf8");
-  sourceTextByPath.set(path, source);
-  return source;
+const sourceFiles = new Map();
+const readSourceFile = (path) => {
+  const cached = sourceFiles.get(path);
+  if (cached) return cached;
+  const file = {
+    path: relative(root, path).split(sep).join("/"),
+    content: readFileSync(path, "utf8"),
+  };
+  sourceFiles.set(path, file);
+  return file;
 };
 
 const isTestSource = (name) => /\.(?:test|spec|fixture)\.ts$/u.test(name);
-const isTypeScriptSource = (name) =>
-  name.endsWith(".ts") && !isTestSource(name);
 
-const listFiles = async (dir, acceptsName) => {
-  const output = [];
-  for (const entry of await readdir(dir, { withFileTypes: true })) {
-    const path = join(dir, entry.name);
-    if (entry.isDirectory())
-      output.push(...(await listFiles(path, acceptsName)));
-    else if (acceptsName(entry.name)) output.push(path);
-  }
-  return output;
+const inventory = (
+  directory,
+  vocabularyExtensions,
+  { collectTypeScript = false } = {},
+) => {
+  const sources = [];
+  const tests = [];
+  const vocabulary = [];
+  const visit = (dir, inDependencies) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        const dependency = inDependencies || entry.name === "node_modules";
+        if (collectTypeScript || !dependency) visit(path, dependency);
+        continue;
+      }
+      if (collectTypeScript && entry.name.endsWith(".ts")) {
+        const group = isTestSource(entry.name) ? tests : sources;
+        group.push(path);
+      }
+      if (
+        !inDependencies &&
+        vocabularyExtensions.some((ext) => entry.name.endsWith(ext))
+      )
+        vocabulary.push(path);
+    }
+  };
+  visit(join(root, directory), false);
+  return { sources, tests, vocabulary };
 };
 
-const sources = await listFiles(join(root, "src"), isTypeScriptSource);
-const files = await mapWithConcurrency(sources, async (path) => {
-  const source = await readSourceText(path);
+const srcTree = inventory("src", [".ts", ".mts", ".py"], {
+  collectTypeScript: true,
+});
+const files = srcTree.sources.map((name) => {
+  const { path, content: source } = readSourceFile(name);
   return {
-    path: relative(root, path).split(sep).join("/"),
+    path,
     content: blankComments(source),
     recordPredicates: recordPredicateCounts(source),
     source,
@@ -95,7 +118,7 @@ check(
     ({ content }) =>
       content.includes("true") && /complete|exhaustive/iu.test(content),
   ),
-  /\b(?:complete|exhaustive|\w+Complete|\w+Exhaustive|\w+_complete|\w+_exhaustive)\w*\s*(?:\?\?\s*true\b|(?::\s*boolean\s*)?=\s*true\s*[,)])/u,
+  /\b(?:complete|exhaustive|\w+(?:Complete|Exhaustive|_complete|_exhaustive))\w*\s*(?:\?\?\s*true\b|(?::\s*boolean\s*)?=\s*true\s*[,)])/u,
 );
 
 check(
@@ -741,17 +764,14 @@ const checkAmbientHostRead = (property, parameter) =>
 checkAmbientHostRead("platform", "platform");
 checkAmbientHostRead("arch", "architecture");
 
-const testFiles = await mapWithConcurrency(
-  [
-    ...(await listFiles(join(root, "src"), isTestSource)),
-    ...(await listFiles(join(root, "tests"), isTypeScriptSource)),
-    ...(await listFiles(join(root, "tests"), isTestSource)),
-  ],
-  async (path) => ({
-    path: relative(root, path).split(sep).join("/"),
-    content: await readSourceText(path),
-  }),
-);
+const testTree = inventory("tests", [".ts", ".mjs", ".py"], {
+  collectTypeScript: true,
+});
+const testFiles = [
+  ...srcTree.tests,
+  ...testTree.sources,
+  ...testTree.tests,
+].map(readSourceFile);
 checkCounted(
   "test redefines process.platform or process.arch (inject the platform: pass it as a parameter or host option, or mock src/platform/HostPlatform)",
   "test-host-platform-stub",
@@ -784,19 +804,19 @@ checkCounted(
   [],
 );
 
-const verifierScripts = await mapWithConcurrency(
-  (await readdir(join(root, "scripts"), { recursive: true }))
-    .map((path) => path.split(sep).join("/"))
-    .filter(
-      (path) =>
-        /^(?:verify-[^/]+|verify\/.+)\.mjs$/u.test(path) &&
-        path !== "verify/architecture-guards.mjs",
-    ),
-  async (path) => ({
-    path: `scripts/${path}`,
-    content: blankComments(await readSourceText(join(root, "scripts", path))),
-  }),
-);
+const verifierScripts = (
+  await readdir(join(root, "scripts"), { recursive: true })
+)
+  .map((path) => path.split(sep).join("/"))
+  .filter(
+    (path) =>
+      /^(?:verify-[^/]+|verify\/.+)\.mjs$/u.test(path) &&
+      path !== "verify/architecture-guards.mjs",
+  )
+  .map((name) => {
+    const { path, content } = readSourceFile(join(root, "scripts", name));
+    return { path, content: blankComments(content) };
+  });
 const verifierRootSubjectsUnderTest = new Map([
   [
     "scripts/verify-windows-native.mjs",
@@ -860,38 +880,16 @@ if (siblingDeclarationFiles.length > 0)
     `typed script in tsconfig.scripts.json has a sibling declaration file (inline JSDoc types in the .mjs source instead):\n${siblingDeclarationFiles.map((file) => `  ${file}`).join("\n")}`,
   );
 
-const listVocabularyFiles = async (dir, extensions) => {
-  const output = [];
-  for (const entry of await readdir(dir, { withFileTypes: true })) {
-    const path = join(dir, entry.name);
-    if (entry.name === "node_modules") continue;
-    if (entry.isDirectory())
-      output.push(...(await listVocabularyFiles(path, extensions)));
-    else if (extensions.some((extension) => entry.name.endsWith(extension)))
-      output.push(path);
-  }
-  return output;
-};
 const vocabularyGuardPath =
   "scripts/verify/retired-target-failure-vocabulary.mjs";
 const vocabularyGuardTestPath =
   "tests/evaluation/retiredTargetFailureVocabulary.test.ts";
-const vocabularyFiles = await mapWithConcurrency(
-  [
-    ...(await listVocabularyFiles(join(root, "src"), [".ts", ".mts", ".py"])),
-    ...(await listVocabularyFiles(join(root, "tests"), [".ts", ".mjs", ".py"])),
-    ...(await listVocabularyFiles(join(root, "scripts"), [
-      ".mjs",
-      ".ts",
-      ".py",
-    ])),
-    ...(await listVocabularyFiles(join(root, "bridge"), [".py"])),
-  ],
-  async (path) => ({
-    path: relative(root, path).split(sep).join("/"),
-    content: await readSourceText(path),
-  }),
-);
+const vocabularyFiles = [
+  ...srcTree.vocabulary,
+  ...testTree.vocabulary,
+  ...inventory("scripts", [".mjs", ".ts", ".py"]).vocabulary,
+  ...inventory("bridge", [".py"]).vocabulary,
+].map(readSourceFile);
 const retiredVocabulary = vocabularyFiles.filter(
   ({ path, content }) =>
     path !== vocabularyGuardPath &&

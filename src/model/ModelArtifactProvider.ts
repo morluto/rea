@@ -1,5 +1,6 @@
 import {
   artifactReaderTargetFailure,
+  assertArtifactReadActive,
   readerIntegrityFailure,
   ArtifactResourceScope,
   ArtifactReaderFailure,
@@ -32,6 +33,11 @@ import {
 } from "../domain/analysisErrorCore.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { err, ok, type Result } from "../domain/result.js";
+import {
+  couldBeGitLfsPointer,
+  parseGitLfsPointer,
+} from "../domain/gitLfsPointer.js";
+import { unsupportedInput } from "../domain/parseFailure.js";
 import { ModelHeaderReader } from "./ModelHeaderReader.js";
 import {
   readPickleFile,
@@ -39,26 +45,24 @@ import {
   type PickleArtifact,
 } from "./PytorchArtifactReader.js";
 import { readFileHandleRange } from "../filesystem/readFileHandleRange.js";
-import {
-  MODEL_PICKLE_BUDGETS,
-  modelPickleBudgetLimit,
-} from "../domain/model/modelArtifactQuery.js";
-import {
-  isParseLimit,
-  parseLimitConstraint,
-  parseFailureAnalysisError,
-} from "../domain/parseFailureAnalysisError.js";
+import { modelArtifactBudgets } from "../domain/model/modelArtifactQuery.js";
+import { parseFailureAnalysisError } from "../domain/parseFailureAnalysisError.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
+import { GgufPaddingCheck } from "./GgufPadding.js";
 import { GgufHeader } from "./GgufHeader.js";
-import { readSafetensorsHeader } from "./SafetensorsHeader.js";
+import {
+  readSafetensorsHeader,
+  readSafetensorsIndex,
+} from "./SafetensorsHeader.js";
 import {
   classifyModelPrefix,
   MODEL_FORMAT,
   modelCapacityFailure,
+  modelBudgetConstraint,
   modelCapacityConstraint,
-  MODEL_REPORT_BYTES,
+  ModelReportBudget,
 } from "./ModelFormat.js";
-import { jsonValueByteLength } from "../domain/jsonValueByteLength.js";
+import type { JsonValue } from "../domain/jsonValue.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import {
   isSelectedRegularFileError,
@@ -69,17 +73,13 @@ import { hostDescriptorPressure } from "../process/hostDescriptorPressure.js";
 
 const OPERATION = "inspect_model_artifact";
 
-const pickleBudgetConstraint = (cause: unknown) => {
-  if (!isParseLimit(cause, MODEL_FORMAT)) return undefined;
-  const { name, maximum } = cause.failure.limit;
-  if (name !== "max_pickle_opcodes" && name !== "max_pickle_memo_entries")
-    return undefined;
-  return parseLimitConstraint(OPERATION, "capacity", cause, {
-    legacyMaximumKey: name,
-    retryable: false,
-    limit: modelPickleBudgetLimit(name, maximum),
-  });
-};
+interface ModelInspection {
+  readonly input: ModelArtifactInput;
+  readonly budgets: ReturnType<typeof modelArtifactBudgets>;
+  readonly reportBudget: ModelReportBudget;
+  readonly signal: AbortSignal | undefined;
+}
+
 export class ModelArtifactProvider implements ModelArtifactPort {
   readonly identity = MODEL_ARTIFACT_PROVIDER_IDENTITY;
   readonly #resources = new ArtifactResourceScope();
@@ -115,6 +115,8 @@ export class ModelArtifactProvider implements ModelArtifactPort {
         ),
       );
     this.#busy = true;
+    const budgets = modelArtifactBudgets(input);
+    const reportBudget = new ModelReportBudget(budgets.max_report_bytes);
     let partialProgress: ModelArtifactPartial | undefined;
     try {
       return ok(
@@ -124,9 +126,13 @@ export class ModelArtifactProvider implements ModelArtifactPort {
             this.#resources,
             options?.signal,
             (source) =>
-              this.#read(source, input, options?.signal, (progress) => {
-                partialProgress = progress;
-              }),
+              this.#read(
+                source,
+                { input, budgets, reportBudget, signal: options?.signal },
+                (progress) => {
+                  partialProgress = progress;
+                },
+              ),
           ),
         ),
       );
@@ -135,7 +141,7 @@ export class ModelArtifactProvider implements ModelArtifactPort {
       const { cause: primary, origin } = artifactFilePrimaryFacts(cause);
       const capacityError =
         modelCapacityConstraint(OPERATION, primary) ??
-        pickleBudgetConstraint(primary);
+        modelBudgetConstraint(OPERATION, primary);
       const formatError = parseFailureAnalysisError(
         OPERATION,
         input.path,
@@ -184,18 +190,6 @@ export class ModelArtifactProvider implements ModelArtifactPort {
           primary.code,
           { cause: primary },
         );
-      else if (
-        origin === "owned-or-classified" &&
-        primary instanceof ArtifactReaderFailure &&
-        primary.reason === "limit"
-      )
-        error = new AnalysisResourceConstraintError(
-          OPERATION,
-          "memory",
-          primary.message,
-          {},
-          { cause: primary },
-        );
       else if (selectedFile !== undefined) error = selectedFile;
       else
         error =
@@ -231,7 +225,9 @@ export class ModelArtifactProvider implements ModelArtifactPort {
           partialProgress.declared_tensor_count !== null ||
           partialProgress.metadata.length > 0 ||
           partialProgress.tensor_declarations.length > 0 ||
-          partialProgress.tensors.length > 0)
+          partialProgress.tensors.length > 0) &&
+        (partialProgress.format !== "safetensors" ||
+          reportBudget.fits(partialProgress as JsonValue))
       ) {
         const parsed = modelArtifactPartialSchema.safeParse(partialProgress);
         if (parsed.success)
@@ -247,10 +243,10 @@ export class ModelArtifactProvider implements ModelArtifactPort {
 
   async #read(
     source: StableRegularFileDescriptor,
-    input: ModelArtifactInput,
-    signal: AbortSignal | undefined,
+    inspection: ModelInspection,
     retainProgress: (progress: ModelArtifactPartial) => void,
   ): Promise<ModelArtifact> {
+    const { input, reportBudget, signal } = inspection;
     const file = source.handle;
     const initial = await file.stat({ bigint: true });
     if (initial.size > BigInt(Number.MAX_SAFE_INTEGER))
@@ -261,6 +257,17 @@ export class ModelArtifactProvider implements ModelArtifactPort {
     const size = Number(initial.size);
     const peek = await readFileHandleRange(file, 0, Math.min(9, size));
     const container = classifyModelPrefix(peek, size);
+    if (container === "safetensors" && couldBeGitLfsPointer(peek, size)) {
+      const bytes = await readFileHandleRange(file, 0, size, () =>
+        assertArtifactReadActive(signal),
+      );
+      const pointer = parseGitLfsPointer(bytes, size);
+      if (pointer !== undefined)
+        throw unsupportedInput(
+          MODEL_FORMAT,
+          `Git LFS pointer for ${pointer.oid} (${pointer.sizeBytes} bytes). Materialize the model file and retry.`,
+        );
+    }
     const {
       header_length,
       tensors_complete,
@@ -272,9 +279,8 @@ export class ModelArtifactProvider implements ModelArtifactPort {
             ...(await this.#readPickle(
               source,
               container,
-              input,
+              inspection,
               size,
-              signal,
               retainProgress,
             )),
             unindexed_bytes: 0,
@@ -283,9 +289,8 @@ export class ModelArtifactProvider implements ModelArtifactPort {
             ...(await this.#readHeader(
               file,
               container,
-              input,
+              inspection,
               size,
-              signal,
               retainProgress,
             )),
             tensors_complete: true,
@@ -358,6 +363,7 @@ export class ModelArtifactProvider implements ModelArtifactPort {
           "exact-offset",
           "Model tensor totals exceed exact host offset precision",
         );
+    const index = parsed.format === "safetensors-index";
     const report = {
       artifact: {
         path: input.path,
@@ -370,8 +376,8 @@ export class ModelArtifactProvider implements ModelArtifactPort {
       ...parsed,
       totals: {
         confidence: "derived" as const,
-        parameter_count: parameters.toString(),
-        tensor_bytes: bytes === null ? null : Number(bytes),
+        parameter_count: index ? null : parameters.toString(),
+        tensor_bytes: index || bytes === null ? null : Number(bytes),
         by_type: [...groups.values()].map((group) => ({
           ...group,
           bytes: group.bytes === null ? null : Number(group.bytes),
@@ -385,46 +391,51 @@ export class ModelArtifactProvider implements ModelArtifactPort {
           ? ("complete" as const)
           : ("partial" as const),
         storage_sizes:
+          !index &&
           tensors_complete &&
           parsed.tensors.every((row) => row.storage_validation === "consistent")
             ? ("complete" as const)
             : ("partial" as const),
         tensor_ranges:
+          !index &&
           tensors_complete &&
           unindexed_bytes === 0 &&
           parsed.tensors.every((row) => row.byte_length !== null)
             ? ("complete" as const)
             : ("partial" as const),
       },
-      limitations: [
-        "Facts are file declarations; model behavior, weight values and compatibility with an inference runtime were not verified.",
-        parsed.format === "pytorch-zip"
-          ? "Header SHA-256 commits only to the uncompressed data.pkl record; file size is a separate observation. Different weights may share these declarations."
-          : "Header SHA-256 commits only to the recorded prefix; file size is a separate observation. Different weights may share these declarations.",
-        ...(input.hash === "header"
-          ? ["Full-file SHA-256 is unknown because tensor data was not read."]
-          : [
-              "Full-file SHA-256 required streaming the entire file, including tensor data, without interpreting it.",
-            ]),
-        ...(parsed.metadata.some((row) => !row.preview_complete)
-          ? [
-              "Metadata arrays retain at most eight elements per array; remaining values are omitted, with exact declared counts and source byte ranges.",
-            ]
-          : []),
-        ...parsed.limitations,
-      ],
+      limitations: index
+        ? parsed.limitations
+        : [
+            "Facts are file declarations; model behavior, weight values and compatibility with an inference runtime were not verified.",
+            parsed.format === "pytorch-zip"
+              ? "Header SHA-256 commits only to the uncompressed data.pkl record; file size is a separate observation. Different weights may share these declarations."
+              : "Header SHA-256 commits only to the recorded prefix; file size is a separate observation. Different weights may share these declarations.",
+            ...(input.hash === "header"
+              ? [
+                  "Full-file SHA-256 is unknown because tensor data was not read.",
+                ]
+              : [
+                  "Full-file SHA-256 required streaming the entire file, including tensor data, without interpreting it.",
+                ]),
+            ...(parsed.metadata.some((row) => !row.preview_complete)
+              ? [
+                  "Metadata arrays retain at most eight elements per array; remaining values are omitted, with exact declared counts and source byte ranges.",
+                ]
+              : []),
+            ...parsed.limitations,
+          ],
     };
-    if (jsonValueByteLength(report, MODEL_REPORT_BYTES) > MODEL_REPORT_BYTES)
-      throw modelCapacityFailure("report-bytes", "Model report exceeds 32 MiB");
+    if (!reportBudget.fits(report))
+      throw reportBudget.exceeded("The model report is larger than");
     return modelArtifactSchema.parse(report);
   }
 
   async #readPickle(
     source: StableRegularFileDescriptor,
     container: "pickle" | "zip",
-    input: ModelArtifactInput,
+    { input, budgets, reportBudget, signal }: ModelInspection,
     size: number,
-    signal: AbortSignal | undefined,
     retainProgress: (progress: ModelArtifactPartial) => void,
   ) {
     const retain = (facts: PickleArtifact) => {
@@ -460,26 +471,34 @@ export class ModelArtifactProvider implements ModelArtifactPort {
         ],
       });
     };
-    const budgets = {
-      max_pickle_opcodes:
-        input.max_pickle_opcodes ??
-        MODEL_PICKLE_BUDGETS.max_pickle_opcodes.default_value,
-      max_pickle_memo_entries:
-        input.max_pickle_memo_entries ??
-        MODEL_PICKLE_BUDGETS.max_pickle_memo_entries.default_value,
-    };
     const full = input.hash === "full";
     return container === "pickle"
-      ? readPickleFile(source.handle, size, full, budgets, signal, retain)
-      : readPytorchZip(input.path, source, size, full, budgets, signal, retain);
+      ? readPickleFile(
+          source.handle,
+          size,
+          full,
+          budgets,
+          reportBudget,
+          signal,
+          retain,
+        )
+      : readPytorchZip(
+          input.path,
+          source,
+          size,
+          full,
+          budgets,
+          reportBudget,
+          signal,
+          retain,
+        );
   }
 
   async #readHeader(
     file: FileHandle,
-    container: "gguf" | "safetensors",
-    input: ModelArtifactInput,
+    container: "gguf" | "safetensors" | "safetensors-index",
+    { input, reportBudget, signal }: ModelInspection,
     size: number,
-    signal: AbortSignal | undefined,
     retainProgress: (progress: ModelArtifactPartial) => void,
   ) {
     const reader = new ModelHeaderReader(file, size, signal);
@@ -514,9 +533,9 @@ export class ModelArtifactProvider implements ModelArtifactPort {
       ],
     };
     retainProgress(partial);
-    const parsed =
+    const { padding_ranges, ...parsed } =
       format === "gguf"
-        ? await new GgufHeader(reader).read({
+        ? await new GgufHeader(reader, reportBudget).read({
             metadata: partial.metadata,
             tensorDeclarations: partial.tensor_declarations,
             onHeader: (info) => {
@@ -536,13 +555,23 @@ export class ModelArtifactProvider implements ModelArtifactPort {
             onLimitation: (message) => partial.limitations.push(message),
           })
         : {
-            ...(await readSafetensorsHeader(reader)),
+            ...(format === "safetensors-index"
+              ? await readSafetensorsIndex(reader, reportBudget, {
+                  metadata: partial.metadata,
+                  onMappingsStart: (limitations) => {
+                    partial.coverage.metadata = "partial";
+                    partial.limitations.push(...limitations);
+                  },
+                })
+              : await readSafetensorsHeader(reader, reportBudget, partial)),
             unindexed_bytes: 0,
+            padding_ranges: [],
           };
     partial.version = parsed.version;
     partial.byte_order = parsed.byte_order;
     partial.alignment = parsed.alignment;
     partial.metadata = parsed.metadata;
+    if ("shard_index" in parsed) partial.shard_index = parsed.shard_index;
     partial.declared_metadata_count = parsed.metadata.length;
     partial.declared_tensor_count = parsed.tensors.length;
     partial.tensor_declarations = [];
@@ -555,12 +584,22 @@ export class ModelArtifactProvider implements ModelArtifactPort {
       metadata: "complete",
       tensors: "complete",
     };
-    const header_length = reader.position;
+    const padding = new GgufPaddingCheck(padding_ranges);
+    const hashes = await reader
+      .finish(input.hash === "full", padding)
+      .finally(() => {
+        partial.limitations.push(...padding.limitations);
+      });
     return {
       ...parsed,
       format,
-      header_length,
-      ...(await reader.finish(input.hash === "full")),
+      header_length: reader.position,
+      ...hashes,
+      unindexed_bytes:
+        parsed.unindexed_bytes === null
+          ? null
+          : parsed.unindexed_bytes + padding.nonzeroBytes,
+      limitations: [...parsed.limitations, ...padding.limitations],
     };
   }
 }

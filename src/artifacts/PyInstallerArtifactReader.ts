@@ -413,13 +413,20 @@ export class PyInstallerArtifactReader implements ArtifactReader {
     this.#admission = undefined;
     this.#metadata = cookieMetadata(cookie, toc, encrypted);
     let opaqueImages = 0;
-    for (const image of images.values())
-      if (image.archive.kind === "opaque") opaqueImages++;
+    let gappedImages = 0;
+    for (const { archive } of images.values())
+      if (archive.kind === "opaque") opaqueImages++;
+      else if (archive.gaps.bytes > 0) gappedImages++;
     const limitations = [
       ...(opaqueImages === 0
         ? []
         : [
             `${String(opaqueImages)} PYZ archives remain opaque; module traversal is unknown. See opaque PYZ occurrences for source magic and per-archive limitations.`,
+          ]),
+      ...(gappedImages === 0
+        ? []
+        : [
+            `${String(gappedImages)} PYZ archive(s) hold bytes that the table of contents does not account for; modules it does not list may exist there. See the PYZ occurrences for byte counts and offsets.`,
           ]),
       ...(gaps.firstOffset === null
         ? []

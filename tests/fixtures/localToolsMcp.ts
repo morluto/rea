@@ -1,4 +1,3 @@
-import { lazyCanonicalToolDefinition } from "./canonicalOutputSchema.js";
 import {
   Client,
   type CallToolRequestOptions,
@@ -12,6 +11,7 @@ import { closeVerifierResources } from "../../scripts/lib/verifier-cleanup.mjs";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, expect, onTestFinished } from "vitest";
 import { createMcpSchemaValidation } from "./mcpSchemaValidation.js";
+import { actionsCompileCache } from "../support/actionsCompileCache.js";
 import { createSharedMcpSession } from "../support/mcp/sharedMcpSession.js";
 import {
   applyCompleteEvidenceByDefault,
@@ -28,13 +28,17 @@ import {
 
 export const localToolsMcpEnvironment = (
   environment: Readonly<Record<string, string>> = {},
-): Record<string, string> => ({
-  PATH: process.env.PATH ?? "/usr/bin:/bin",
-  REA_LOG_LEVEL: "silent",
-  HOPPER_LAUNCHER_PATH: "/rea-unconfigured-deep-provider/hopper",
-  GHIDRA_INSTALL_DIR: process.execPath,
-  ...environment,
-});
+): Record<string, string> => {
+  const cache = actionsCompileCache(process.env, environment);
+  return {
+    PATH: process.env.PATH ?? "/usr/bin:/bin",
+    REA_LOG_LEVEL: "silent",
+    HOPPER_LAUNCHER_PATH: "/rea-unconfigured-deep-provider/hopper",
+    GHIDRA_INSTALL_DIR: process.execPath,
+    ...(cache === undefined ? {} : { NODE_COMPILE_CACHE: cache }),
+    ...environment,
+  };
+};
 
 export async function connectLocalToolsMcp(
   environment: Readonly<Record<string, string>> = {},
@@ -75,10 +79,18 @@ export async function connectLocalToolsMcp(
     ]);
     if (ownedHome !== undefined) await removeTestWorkspace(ownedHome.root);
   });
-  await client.connect(transport);
-  const tools = (await client.listTools()).tools;
+  const [discovery, schemas] = await Promise.allSettled([
+    client.connect(transport).then(() => client.listTools()),
+    import("./canonicalOutputSchema.js"),
+  ]);
+  if (discovery.status === "rejected") throw discovery.reason;
+  if (schemas.status === "rejected") throw schemas.reason;
+  const { lazyCanonicalToolDefinition } = schemas.value;
   const definitions = new Map(
-    tools.map((tool) => [tool.name, lazyCanonicalToolDefinition(tool)]),
+    discovery.value.tools.map((tool) => [
+      tool.name,
+      lazyCanonicalToolDefinition(tool),
+    ]),
   );
   const call = async (
     name: string,

@@ -5,11 +5,7 @@ import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
-import {
-  AnalysisInputError,
-  cancelledBy,
-  carriedReason,
-} from "../../domain/analysisErrorCore.js";
+import { AnalysisInputError } from "../../domain/analysisErrorCore.js";
 import type { DesktopTask } from "../../domain/desktop/appTask.js";
 import type { TaskCheckOutcome } from "../../domain/desktop/appTaskChecks.js";
 import {
@@ -28,14 +24,14 @@ import { ProviderAdapterError } from "../../domain/providerAdapterError.js";
 import { err, ok, type Result } from "../../domain/result.js";
 import { safeParseUtf8Json } from "../../domain/safeJson.js";
 import {
-  guestFileAnswerCeiling,
-  guestFileAnswerWorkingBytes,
   readComputerScreenshotBytes,
   type AgentEnvComputer,
 } from "../../desktop/AgentEnvComputer.js";
 import { AGENTENV_PROVIDER } from "../../desktop/AgentEnvProviderIdentity.js";
 import type { HostFileReader } from "../../ports/HostFileReader.js";
 import { errorMessage } from "../../kernel/errorMessage.js";
+
+import { bundleTaskReader } from "./DesktopBundleTaskReader.js";
 
 const CHECK = "check_build_task";
 
@@ -50,8 +46,6 @@ export type Graded = {
   readonly read_cut: boolean;
 };
 
-const bundleFileBytes = () =>
-  guestFileAnswerWorkingBytes(guestFileAnswerCeiling());
 const stepsSchema = z.array(
   z.looseObject({ type: z.string(), env_id: z.string().optional() }),
 );
@@ -64,17 +58,9 @@ export const bundleTaskDifference = async (
 ): Promise<string | undefined> => {
   const stepsPath = `tasks/${task.name}.json`;
   const verifierPath = `artifacts/${taskVerifierArtifact(task)}/verify.py`;
-  const [steps, verifier] = await Promise.all(
-    [stepsPath, verifierPath].map((path) =>
-      readHostFile(
-        join(bundle, path),
-        bundleFileBytes(),
-        signal,
-        false,
-        (reason) => cancelledBy(CHECK, carriedReason(reason)),
-      ),
-    ),
-  );
+  const read = bundleTaskReader(readHostFile, signal, CHECK);
+  const steps = await read(join(bundle, stepsPath));
+  const verifier = await read(join(bundle, verifierPath));
   if (!Buffer.isBuffer(steps) || !Buffer.isBuffer(verifier))
     return `the bundle at ${bundle} has no readable ${Buffer.isBuffer(steps) ? verifierPath : stepsPath}.`;
   const parsed = safeParseUtf8Json(steps);

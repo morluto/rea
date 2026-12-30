@@ -16,6 +16,8 @@ createRuleTester().run("no-raw-file-handle-close", rule, {
     'import type { FileHandle } from "node:fs/promises"; class C { h!: FileHandle; d() { return function (this: { h: { close(): void } }) { this.h.close(); }; } }',
   ],
   invalid: [
+    'function release(fd: number) { finish(fd); } import { "closeSync" as finish } from "fs";',
+    'function release(h: handles.FileHandle) { h.close(); } import type * as handles from "fs/promises";',
     'import type { FileHandle } from "node:fs/promises"; class C { constructor(private h: FileHandle) {} d() { this.h.close(); } }',
     'import type { FileHandle } from "node:fs/promises"; class C { static h: FileHandle; h = { close() {} }; static d() { this.h.close(); } }',
     'import type { FileHandle } from "node:fs/promises"; class C { static h: FileHandle; static { this.h.close(); } }',

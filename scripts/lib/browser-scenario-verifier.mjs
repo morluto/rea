@@ -130,7 +130,7 @@ export function browserScenario(browser, origin) {
   return browserScenarioSchema.parse(browserScenarioInput(browser, origin));
 }
 
-export async function runScenarioCli(scenario, commands) {
+export async function runScenarioCli(scenario, commands, env = process.env) {
   const { stdout } = await commands.exec(
     process.execPath,
     [
@@ -143,7 +143,7 @@ export async function runScenarioCli(scenario, commands) {
     ],
     {
       cwd: process.cwd(),
-      env: process.env,
+      env,
       maxBuffer: 64 * 1_024 * 1_024,
     },
   );

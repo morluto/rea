@@ -26,10 +26,7 @@ const DYLIB_USE_MARKER = 0x1a741800;
 
 const canUseDylibFlags = (command: number, nameOffset: number): boolean =>
   nameOffset === MACHO_DYLIB_USE_NAME_OFFSET &&
-  (command === LC.LOAD_DYLIB ||
-    command === LC.LOAD_WEAK_DYLIB ||
-    command === LC.REEXPORT_DYLIB ||
-    command === LC.LOAD_UPWARD_DYLIB);
+  (command === LC.LOAD_DYLIB || command === LC.LOAD_WEAK_DYLIB);
 
 export const machoDylibFieldsSize = (
   command: number,

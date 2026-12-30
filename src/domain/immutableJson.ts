@@ -3,10 +3,14 @@ import { isProxy } from "node:util/types";
 import type { JsonValue } from "./jsonValue.js";
 
 const immutableSnapshots = new WeakSet<object>();
-interface SnapshotEntry {
-  readonly value: unknown;
-  readonly exiting: boolean;
-}
+type SnapshotEntry =
+  | { readonly value: unknown; readonly exiting: false }
+  | {
+      readonly value: object;
+      readonly exiting: true;
+      readonly keys: string[];
+      remaining: number;
+    };
 
 export const isImmutableJsonSnapshot = (value: unknown): value is JsonValue =>
   value === null ||
@@ -64,15 +68,17 @@ export const immutableJsonSnapshotMember = (
   return member;
 };
 
-export const canBorrowParsedJsonSnapshot = <Parsed>(
+export function* canBorrowParsedJsonSnapshotSteps(
   source: unknown,
-  parsed: Parsed,
-): source is Parsed => {
+  parsed: unknown,
+  propertiesPerStep = 4096,
+): Generator<void, boolean> {
   if (!isImmutableJsonSnapshot(source)) return false;
   if (Object.is(source, parsed)) return true;
   const pending: unknown[] = [source, parsed];
   const compared = new Map<object, object>();
   const targets = new Set<object>();
+  let examined = 0;
   while (pending.length > 0) {
     const right = pending.pop();
     const left = pending.pop();
@@ -102,6 +108,10 @@ export const canBorrowParsedJsonSnapshot = <Parsed>(
     const keys = Reflect.ownKeys(left);
     if (keys.length !== Reflect.ownKeys(right).length) return false;
     for (const key of keys) {
+      if (examined++ === propertiesPerStep) {
+        examined = 1;
+        yield;
+      }
       if (typeof key !== "string") return false;
       const a = Object.getOwnPropertyDescriptor(left, key);
       const b = Object.getOwnPropertyDescriptor(right, key);
@@ -121,7 +131,14 @@ export const canBorrowParsedJsonSnapshot = <Parsed>(
     }
   }
   return true;
-};
+}
+
+export const canBorrowParsedJsonSnapshot = <Parsed>(
+  source: unknown,
+  parsed: Parsed,
+): source is Parsed =>
+  canBorrowParsedJsonSnapshotSteps(source, parsed, Infinity).next().value ===
+  true;
 
 const visitSnapshotEntry = (
   entry: SnapshotEntry,
@@ -129,12 +146,26 @@ const visitSnapshotEntry = (
   ancestors: Set<object>,
   visited: Set<object>,
 ): object | undefined => {
-  const item = entry.value;
-  if (entry.exiting && typeof item === "object" && item !== null) {
+  if (entry.exiting) {
+    if (entry.remaining > 0) {
+      const key = entry.keys[--entry.remaining]!;
+      const descriptor = Object.getOwnPropertyDescriptor(entry.value, key);
+      if (descriptor === undefined || !Object.hasOwn(descriptor, "value"))
+        throw new TypeError(
+          "Immutable JSON snapshots cannot contain accessors",
+        );
+      pending.push(entry);
+      const child: unknown = descriptor.value;
+      if (!isImmutableJsonSnapshot(child))
+        pending.push({ value: child, exiting: false });
+      return undefined;
+    }
+    const item = entry.value;
     ancestors.delete(item);
     visited.add(item);
     return item;
   }
+  const item = entry.value;
   if (isImmutableJsonSnapshot(item)) return undefined;
   if (typeof item !== "object" || item === null)
     throw new TypeError("Immutable JSON snapshots require JSON values");
@@ -144,8 +175,8 @@ const visitSnapshotEntry = (
     );
   if (visited.has(item)) return undefined;
   ancestors.add(item);
-  pending.push({ value: item, exiting: true });
-  pushSnapshotChildren(item, pending);
+  const keys = snapshotKeys(item);
+  pending.push({ value: item, exiting: true, keys, remaining: keys.length });
   return item;
 };
 
@@ -275,7 +306,7 @@ export function* freezeOwnedJsonSnapshotSteps<T extends JsonValue>(
   }
 }
 
-const pushSnapshotChildren = (item: object, pending: SnapshotEntry[]): void => {
+const snapshotKeys = (item: object): string[] => {
   if (isProxy(item))
     throw new TypeError("Immutable JSON snapshots cannot contain proxies");
   const prototype: unknown = Object.getPrototypeOf(item);
@@ -285,17 +316,10 @@ const pushSnapshotChildren = (item: object, pending: SnapshotEntry[]): void => {
     prototype !== null
   )
     throw new TypeError("Immutable JSON snapshots require ordinary objects");
-  if (Array.isArray(item))
-    for (let index = 0; index < item.length; index += 1)
-      if (!Object.hasOwn(item, index))
-        throw new TypeError(
-          "Immutable JSON snapshots cannot contain sparse arrays",
-        );
-  for (const key of Object.getOwnPropertyNames(item)) {
-    const descriptor = Object.getOwnPropertyDescriptor(item, key);
-    if (descriptor === undefined || !Object.hasOwn(descriptor, "value"))
-      throw new TypeError("Immutable JSON snapshots cannot contain accessors");
-    const child: unknown = descriptor.value;
-    pending.push({ value: child, exiting: false });
-  }
+  const keys = Object.getOwnPropertyNames(item);
+  if (Array.isArray(item) && keys[item.length] !== "length")
+    throw new TypeError(
+      "Immutable JSON snapshots cannot contain sparse arrays",
+    );
+  return keys;
 };

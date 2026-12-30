@@ -7,7 +7,8 @@ const pools = {
   unsigned: [0],
   doubles: [NaN],
   strings: [""],
-  names: [null, "pos", null, "read", "items"],
+  names: [null, "pos", null, "read", "items", null],
+  runtimeNames: new Map([[5, "run"]]),
   indexedNames: new Set([2]),
   qualifiedNames: new Set<number>(),
 };
@@ -91,4 +92,44 @@ it("does not reuse an index from a completed array write at the next field assig
       0xd3, 0x66, 2, 0x48,
     ]),
   ).toEqual({ status: "unsupported", offset: 12 });
+});
+
+const beforeUse = call.slice(0, -3);
+it.each([
+  [0x46, 0x48, "return (receiver10).read(local3);"],
+  [0x4f, 0x47, "(receiver10).read(local3);"],
+] as const)(
+  "passes the saved value to a method after updating the property %#",
+  (op, end, statement) => {
+    expect(infer([...beforeUse, op, 3, 1, end])).toEqual({
+      status: "inferred",
+      source: [
+        "var receiver10 = (this).read();",
+        "var target10 = AVM2.findproperty(1);",
+        "var saved10 = pos;",
+        "var local3 = int(saved10);",
+        "(target10).pos = int(int(saved10) + 1);",
+        statement,
+      ].join("\n"),
+    });
+  },
+);
+it.each([
+  [0x46, 3, 0, 0x48],
+  [0x46, 3, 2, 0x48],
+  [0x46, 2, 1, 0x48],
+  [0x4f, 2, 1, 0x47],
+  [0x46, 5, 1, 0x48],
+])("requires one argument and a static method name %#", (...bytes) => {
+  expect(infer([...beforeUse, ...bytes])).toMatchObject({
+    status: "unsupported",
+  });
+});
+it("checks the call operands and the source allowance", () => {
+  expect(infer([...beforeUse, 0x46, 3, 0x80])).toMatchObject({
+    status: "malformed",
+  });
+  expect(infer([...beforeUse, 0x46, 3, 1, 0x48], "xs", 126)).toMatchObject({
+    status: "limited",
+  });
 });

@@ -20,9 +20,9 @@ import { clusterArtifactEvidenceCommand } from "../application/artifacts/Artifac
 import { SESSION_TOOL_CONTRACTS } from "../contracts/sessionToolContracts.js";
 import { contractNamed } from "./contractCliDescription.js";
 import { registerContractCommand } from "./contractCommand.js";
-import { publishCliAnalysisEvidence } from "./analysisEvidenceDelivery.js";
+import { publishCliEvidenceOutcome } from "./analysisEvidenceDelivery.js";
 import { err, ok } from "../domain/result.js";
-import { logCliResult } from "../cliLogging.js";
+import { logCliResult, cliOutcomeFromResult } from "../cliLogging.js";
 import type { Logger } from "pino";
 import { CLI_COMMANDS } from "../contracts/cliCommandNames.js";
 import { localPathStringSchema } from "../domain/localPath.js";
@@ -33,14 +33,24 @@ export const registerEvidenceCommands = (
 ): void => {
   registerCliCommand(cli, CLI_COMMANDS.evidenceImport, {
     description:
-      "Validate a standalone Evidence bundle and count records and Unknown revisions; does not retain them in an MCP session",
+      "Validate an Evidence bundle or analysis snapshot and count records and Unknown revisions. This CLI command does not retain them in an MCP session.",
     args: z.object({
-      path: localPathStringSchema.describe("Evidence bundle JSON path"),
+      path: localPathStringSchema.describe(
+        "Evidence bundle or snapshot JSON path",
+      ),
     }),
-    run: ({ args }) =>
+    options: z.object({
+      snapshot: z
+        .boolean()
+        .default(false)
+        .describe(
+          "Read historical Evidence from a validated analysis snapshot",
+        ),
+    }),
+    run: ({ args, options }) =>
       withCommandCancellation((signal) =>
         logCliResult(logger, "evidence-import", "Analysis failed", () =>
-          importEvidenceBundleCommand(args.path, signal),
+          importEvidenceBundleCommand(args.path, options.snapshot, signal),
         ),
       ),
   });
@@ -132,7 +142,7 @@ export const registerEvidenceCommands = (
         operation,
         signal,
       );
-      return publishCliAnalysisEvidence(clustered, {
+      return publishCliEvidenceOutcome(cliOutcomeFromResult(clustered), {
         operation,
         signal,
         detail: delivery?.detail,

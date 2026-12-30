@@ -50,6 +50,7 @@ import {
 } from "../domain/relationshipCoverage.js";
 
 export const UPCOMING_DECOMPILES_WINDOW = 32;
+export const UPCOMING_DECOMPILES_NAMED = 256;
 
 export interface ExecutionOptions {
   readonly includeExportBodyMetadata?: true;
@@ -411,7 +412,8 @@ export type ProviderTargetSupport =
         | "target_format_unsupported"
         | "architecture_unsupported"
         | "target_role_unsupported"
-        | "managed_target_unsupported";
+        | "managed_target_unsupported"
+        | "function_bounds_unsupported";
       readonly reason: string;
       readonly diagnostics: Readonly<Record<string, JsonValue>>;
     };
@@ -422,6 +424,7 @@ export interface AnalysisProviderReadinessSnapshot {
 }
 
 export interface AnalysisProviderCandidate extends AnalysisProvider {
+  readonly acceptsFunctionBounds?: true;
   resolveAnalysisProfile(
     target: BinaryTarget,
     options?: AnalysisProfileResolutionOptions,

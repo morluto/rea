@@ -26,7 +26,6 @@ import {
   unrecognizedTarget,
 } from "../../../domain/analysisErrorCore.js";
 import { analysisErrorWithCancellation } from "../../../domain/analysisErrorCancellation.js";
-import { fixedAllowanceOptions } from "../../../domain/fixedAllowanceRemediation.js";
 import { err, ok } from "../../../domain/result.js";
 import {
   playwrightTraceLimitRecovery,
@@ -96,7 +95,6 @@ const readStreams = async (
       profileKnown: false,
       ...(signal === undefined ? {} : { signal }),
     });
-    inventory.streams.push(stream);
     appendToMapList(profiles, member.path, stream);
   }
   for (const { entry, member } of selected.filter((row) =>
@@ -108,17 +106,15 @@ const readStreams = async (
       paired.length === 1 &&
       paired[0]?.version === 10 &&
       paired[0].state === "supported";
-    inventory.streams.push(
-      await readTraceStream({
-        inventory,
-        reader,
-        entry,
-        member,
-        budget,
-        profileKnown: known,
-        ...(signal === undefined ? {} : { signal }),
-      }),
-    );
+    await readTraceStream({
+      inventory,
+      reader,
+      entry,
+      member,
+      budget,
+      profileKnown: known,
+      ...(signal === undefined ? {} : { signal }),
+    });
   }
 };
 
@@ -218,14 +214,11 @@ class TraceArchiveRead {
       this.settings,
     );
     this.memberCount = memberCount;
-    const reader = new ZipArtifactReader(
-      this.path,
-      "zip",
-      this.limits.metadata_bytes,
-      source,
-      undefined,
-      memberCount.value,
-    );
+    const reader = new ZipArtifactReader(this.path, "zip", {
+      maximumMetadataReadBytes: this.limits.metadata_bytes,
+      admitted: source,
+      memberCount: memberCount.value,
+    });
     let outcome:
       | { kind: "completed"; value: PlaywrightTrace }
       | { kind: "failed"; cause: unknown };

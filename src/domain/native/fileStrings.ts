@@ -3,7 +3,7 @@ import type { ParameterBudget } from "../parameterBudget.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
 import { isPrintableAsciiOrTab } from "../printableAscii.js";
 
-const offsetSchema = z
+export const fileOffsetSchema = z
   .number()
   .int()
   .nonnegative()
@@ -47,15 +47,15 @@ export const inspectFileStringsInputSchema = z.strictObject({
     .describe(
       "Encodings to scan. utf-16le and utf-16be are each scanned at both byte alignments.",
     ),
-  offset: offsetSchema.default(0),
-  length: offsetSchema.optional(),
+  offset: fileOffsetSchema.default(0),
+  length: fileOffsetSchema.optional(),
 });
 
 const fileStringSchema = z.strictObject({
-  offset: offsetSchema,
-  byte_length: offsetSchema,
+  offset: fileOffsetSchema,
+  byte_length: fileOffsetSchema,
   encoding: encodingSchema,
-  length: offsetSchema.describe("Characters in the whole string"),
+  length: fileOffsetSchema.describe("Characters in the whole string"),
   value: z.string(),
   value_truncated: z
     .literal(true)
@@ -75,10 +75,13 @@ export type FileString = z.infer<typeof fileStringSchema>;
 export const fileStringsSchema = z.strictObject({
   artifact: z.strictObject({
     path: z.string(),
-    bytes: offsetSchema,
+    bytes: fileOffsetSchema,
     sha256: z.string().regex(/^[a-f0-9]{64}$/),
   }),
-  window: z.strictObject({ offset: offsetSchema, length: offsetSchema }),
+  window: z.strictObject({
+    offset: fileOffsetSchema,
+    length: fileOffsetSchema,
+  }),
   min_length: z
     .number()
     .int()
@@ -105,9 +108,6 @@ const printableCodePoint = (codePoint: number): boolean =>
     codePoint !== 0xfffe &&
     codePoint !== 0xffff &&
     codePoint <= 0x10ffff);
-
-const printableUtf16Unit = (unit: number): boolean =>
-  unit < 0x100 && printableCodePoint(unit);
 
 interface Run {
   start: number;
@@ -332,29 +332,48 @@ export const createFileStringScanner = (options: {
       undefined,
     ];
     const littleEndian = encoding === "utf-16le";
+    const canBePrintable = (
+      first: number | undefined,
+      second: number | undefined,
+    ) => {
+      const high = littleEndian ? second : first;
+      const low = littleEndian ? first : second;
+      return (
+        (high === undefined || high === 0) &&
+        (low === undefined || printableCodePoint(low))
+      );
+    };
+    let splitStart = false;
     lanes.push({
       push(byte, offset) {
         const starts = offset % 2 === 0 ? 0 : 1;
         const completes = starts === 0 ? 1 : 0;
         const first = pending[completes];
         pending[starts] = byte;
-        if (first === undefined) return;
+        if (first === undefined) {
+          splitStart = canBePrintable(undefined, byte);
+          return;
+        }
         pending[completes] = undefined;
-        const unit = littleEndian ? first | (byte << 8) : (first << 8) | byte;
-        const start = offset - 1;
-        if (printableUtf16Unit(unit)) {
-          const cut =
-            start === windowStart + 1 && windowStart % 2 !== completes;
-          append((runs[completes] ??= begin(start, cut)), unit, 2);
+        if (canBePrintable(first, byte)) {
+          const start = offset - 1;
+          const cut = splitStart && start === windowStart + 1;
+          append(
+            (runs[completes] ??= begin(start, cut)),
+            littleEndian ? first : byte,
+            2,
+          );
         } else runs[completes] = close(runs[completes], encoding);
       },
       end() {
         for (const parity of [0, 1] as const) {
           const run = runs[parity];
+          const first = pending[parity];
           const split =
-            pending[parity] !== undefined &&
+            first !== undefined &&
             run !== undefined &&
-            run.start + run.bytes === windowEnd - 1;
+            run.start + run.bytes === windowEnd - 1 &&
+            canBePrintable(first, undefined);
           pending[parity] = undefined;
           runs[parity] = close(run, encoding, split);
           if (overflow !== undefined) break;

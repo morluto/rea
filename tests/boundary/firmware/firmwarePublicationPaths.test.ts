@@ -1,3 +1,4 @@
+import { createDeferred } from "../../fixtures/deferred.js";
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import { createHash } from "node:crypto";
 import { getEventListeners } from "node:events";
@@ -13,7 +14,6 @@ import {
 import { join } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import { expect, it, vi } from "vitest";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import type { AnySchema } from "ajv";
 import { FIRMWARE_TOOL_CONTRACTS } from "../../../src/contracts/firmware/firmwareToolContracts.js";
@@ -37,8 +37,8 @@ import {
   SafeOutputTree,
 } from "../../../src/resources/index.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { phaseGate } from "../../support/lifecycleHarness.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const validateAdvertisedFirmwareOutput = async (
   result: Awaited<ReturnType<typeof publishFirmwareExtraction>>,
@@ -52,20 +52,16 @@ const validateAdvertisedFirmwareOutput = async (
     name: "schema",
     version: "1",
   });
-  const client = new Client(
-    { name: "schema-client", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
   server.registerTool(
     contract.name,
     { outputSchema: toolOutputSchemaWithMetadata(contract) },
     () => ({ content: [] }),
   );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
+  const client = await linkFixtureClient(server, {
+    name: "schema-client",
+    version: "1",
+  });
   try {
-    await server.connect(serverTransport);
-    await client.connect(clientTransport);
     const schema = (await client.listTools()).tools.find(
       (tool) => tool.name === contract.name,
     )?.outputSchema;
@@ -490,14 +486,11 @@ it("retains incomplete cleanup leases from every concurrent publication worker",
   }, [join(staging, "item-1.bin")]);
   const files = new FirmwareFileAccess();
   let started = 0;
-  let releaseBarrier: (() => void) | undefined;
-  const barrier = new Promise<void>((resolve) => {
-    releaseBarrier = resolve;
-  });
+  const barrier = createDeferred<void>();
   vi.spyOn(files, "publish").mockImplementation(async (entry) => {
     started += 1;
-    if (started >= 3) releaseBarrier?.();
-    await barrier;
+    if (started >= 3) barrier.resolve();
+    await barrier.promise;
     if (entry.relativePath === "item-0.bin") {
       const err = new ProviderCleanupError(
         "unblob",

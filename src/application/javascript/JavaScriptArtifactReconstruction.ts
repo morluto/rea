@@ -1,10 +1,14 @@
 import { javaScriptSemanticPrecisionControls } from "./JavaScriptSemanticPrecisionControls.js";
 import type { JavaScriptMemberMutationAllowance } from "../../domain/javascript/javascriptSemanticWorkAllowance.js";
 import { discoverJavaScriptPreloadPaths } from "./JavaScriptPreloadDiscovery.js";
-import { artifactNameForClassification } from "../../domain/artifactNameSelection.js";
+import {
+  selectsAsarArchive,
+  asarUnpackedPath,
+} from "../../domain/artifactNameSelection.js";
 import type { AnalysisSettingValues } from "../../domain/analysisSettings.js";
 import { currentAnalysisRefusalSpelling } from "../../domain/analysisRefusalSpelling.js";
 import { selectedAnalysisSetting } from "../../domain/analysisSettingDefinitions.js";
+import { withCacheOutsideInput } from "../../filesystem/cacheWriteScope.js";
 import { absoluteCallerPath } from "../../filesystem/callerPath.js";
 import {
   DEFAULT_ASAR_HEADER_ADMISSION,
@@ -82,6 +86,12 @@ export interface JavaScriptArtifactReconstructionResult extends Readonly<
   readonly limitations: readonly string[];
 }
 
+interface SelectedInput {
+  readonly selectedPath: string;
+  readonly path: string;
+  readonly metadata: Stats;
+}
+
 export const reconstructJavaScriptArtifact = async (
   input: AnalyzeJavaScriptApplicationInput,
   scope: ArtifactResourceScope,
@@ -91,8 +101,11 @@ export const reconstructJavaScriptArtifact = async (
   asarHeaderAdmission: AsarHeaderAdmission = DEFAULT_ASAR_HEADER_ADMISSION,
   overrides?: Readonly<Partial<AnalysisSettingValues>>,
   memberMutationAllowance?: JavaScriptMemberMutationAllowance,
-): Promise<JavaScriptArtifactReconstructionResult> =>
-  scope.run(async () => {
+): Promise<JavaScriptArtifactReconstructionResult> => {
+  const reconstruct = async (
+    { selectedPath, path }: SelectedInput,
+    format: "asar" | "directory",
+  ): Promise<JavaScriptArtifactReconstructionResult> => {
     const reportPhase = async (
       phase: string,
       message: string,
@@ -105,10 +118,6 @@ export const reconstructJavaScriptArtifact = async (
       });
       await checkpointJavaScriptAnalysis(signal);
     };
-    assertReconstructionActive(signal);
-    const selectedPath = absoluteCallerPath(input.input_path);
-    const { path, metadata } = await resolveSelectedInput(selectedPath);
-    const format = resolveFormat(path, metadata, input, selectedPath);
     const snapshot = await scanCanonicalArtifactInventoryInScope(
       path,
       {
@@ -388,6 +397,9 @@ export const reconstructJavaScriptArtifact = async (
                           ? "Script parsing recovered from errors"
                           : null)),
                 facts: javascript?.routes ?? null,
+                route_enumeration_partial:
+                  javascript?.analysis_coverage.examination.refused_phase ===
+                  "member-mutations",
               })),
             ...files.unavailable_relevant_files
               .filter((file) => file.kind === "javascript")
@@ -483,21 +495,46 @@ export const reconstructJavaScriptArtifact = async (
     if (reconstructionOutcome.kind === "failed")
       throw reconstructionOutcome.cause;
     return reconstructionOutcome.result;
+  };
+  return scope.run(async () => {
+    assertReconstructionActive(signal);
+    const selected = await resolveSelectedInput(
+      absoluteCallerPath(input.input_path),
+      signal,
+    );
+    const format = resolveFormat(
+      selected.path,
+      selected.metadata,
+      input,
+      selected.selectedPath,
+    );
+    const directory =
+      format === "asar"
+        ? asarUnpackedPath(selected.selectedPath)
+        : selected.path;
+    return withCacheOutsideInput(directory, () =>
+      reconstruct(selected, format),
+    );
   });
+};
 
 const OPERATION = "analyze_javascript_application";
 
 const resolveSelectedInput = async (
   inputPath: string,
-): Promise<{ readonly path: string; readonly metadata: Stats }> => {
+  signal: AbortSignal | undefined,
+): Promise<SelectedInput> => {
   try {
     const metadata = await stat(inputPath);
+    assertReconstructionActive(signal);
     const path = await realpath(inputPath);
+    assertReconstructionActive(signal);
     await access(
       path,
       metadata.isDirectory() ? constants.R_OK | constants.X_OK : constants.R_OK,
     );
-    return { path, metadata };
+    assertReconstructionActive(signal);
+    return { selectedPath: inputPath, path, metadata };
   } catch (cause: unknown) {
     const code =
       cause instanceof Error && "code" in cause ? String(cause.code) : "";
@@ -578,10 +615,7 @@ const resolveFormat = (
 ): "asar" | "directory" => {
   const observed = metadata.isDirectory()
     ? "directory"
-    : metadata.isFile() &&
-        artifactNameForClassification(selectedPath, path)
-          .toLowerCase()
-          .endsWith(".asar")
+    : metadata.isFile() && selectsAsarArchive(selectedPath, path)
       ? "asar"
       : undefined;
   if (observed === undefined)

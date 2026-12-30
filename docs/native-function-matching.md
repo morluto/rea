@@ -26,7 +26,10 @@ Unique exact names with observed symbol origin are paired first. Inventory rows
 or optional `list_names` Evidence identify dynamic/default names to exclude.
 Unknown or conflicting origin does not establish name correspondence; complete
 independent body bytes remain eligible. Exact names establish name correspondence,
-not unchanged code or original-source identity. Ghidra publishes its symbol facts;
+not unchanged code or original-source identity. Ghidra publishes its symbol facts.
+Its loaders name the entry point of an ELF, PE or Mach-O file `entry` and mark that
+symbol `imported`. When the file's own symbol and export tables hold no such name,
+the symbol also has `loader_role: "entry-point"` and does not pair functions.
 Hopper, IDA and older imported dossiers retain unknown origin when no such facts
 were observed. Display spelling alone, including `EntryPoint` or `FUN_` prefixes,
 does not establish whether a name was generated.

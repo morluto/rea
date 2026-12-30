@@ -194,7 +194,9 @@ const expectElectronProbe = (
 };
 
 it("keeps a possible defineProperty write unknown when alias selections are exhausted", () => {
-  const analysis = analyzeJavaScriptStaticSource(loopAliasedPropertyWalk(true));
+  const analysis = analyzeJavaScriptStaticSource(
+    `exports.host=module;${loopAliasedPropertyWalk(true)}`,
+  );
   expect(analysis.electron.browser_windows).toHaveLength(0);
   expect(analysis.references).toEqual([
     expect.objectContaining({ kind: "require", specifier: null }),
@@ -204,6 +206,10 @@ it("keeps a possible defineProperty write unknown when alias selections are exha
       semantic_resource_limits: expect.arrayContaining(["alias-selections"]),
     },
   });
+});
+
+it("keeps electron facts for the same write when nothing can reach the module object", () => {
+  expectElectronProbe(loopAliasedPropertyWalk(true));
 });
 
 it("keeps electron facts for the same path walk without defineProperty", () => {

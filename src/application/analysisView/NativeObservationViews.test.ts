@@ -447,41 +447,31 @@ it("retains failed graph nodes and rejects broken message references", async () 
   ).toBe(false);
 });
 
-it("keeps graph row identity stable when source object key insertion order changes", async () => {
+it("keeps graph depths in canonical order across pages and reversed insertion order", async () => {
   const report = graph();
-  report.graph.beta = [report.graph["2"]![0]!];
-  const first = parent("get_call_graph", report);
-  const reversed = parent("get_call_graph", {
-    ...report,
-    graph: Object.fromEntries(Object.entries(report.graph).reverse()),
-  });
-  expect(Object.keys(report.graph)).not.toEqual(
-    Object.keys(Object.fromEntries(Object.entries(report.graph).reverse())),
-  );
-  expect(first.evidence_id).toBe(reversed.evidence_id);
-  expect(await project(first, observationPage(0, 64))).toEqual(
+  const node = report.graph["2"]![0]!;
+  const levels = {
+    ...report.graph,
+    beta: [node],
+    "9007199254740993": [node],
+    "9007199254740992": [node],
+    "1": [node],
+    "0": [node],
+  };
+  const reordered = Object.fromEntries(Object.entries(levels).reverse());
+  expect(Object.keys(levels)).not.toEqual(Object.keys(reordered));
+  const source = parent("get_call_graph", { ...report, graph: levels });
+  const reversed = parent("get_call_graph", { ...report, graph: reordered });
+  expect(source.evidence_id).toBe(reversed.evidence_id);
+  expect(await project(source, observationPage(0, 64))).toEqual(
     await project(reversed, observationPage(0, 64)),
   );
-});
-
-it("orders canonical numeric graph depths before nonnumeric keys across pages", async () => {
-  const node = graph().graph["2"]![0]!;
-  const source = parent("get_call_graph", {
-    graph: {
-      beta: [node],
-      "01": [node],
-      "9007199254740993": [node],
-      "9007199254740992": [node],
-      "10": [node],
-      "2": [node],
-      "1": [node],
-      "0": [node],
-    },
-    limitations: [],
-  });
   const pages = [];
   for (const offset of [0, 4]) {
-    const { value } = await project(source, observationPage(offset, 4));
+    const request = observationPage(offset, 4);
+    const page = await project(source, request);
+    expect(await project(reversed, request)).toEqual(page);
+    const { value } = page;
     if (
       value.kind !== "native-observation" ||
       value.parent_operation !== "get_call_graph"

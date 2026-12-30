@@ -686,13 +686,42 @@ describe("Android super image metadata", () => {
     });
   });
 
-  it("keeps a geometry-block byte outside the checksummed struct", async () => {
+  it("counts nonzero bytes separately in the reserved area and geometry padding", async () => {
     const bytes = androidSuperFixture("raw");
-    const padding = 4096 + 52;
-    bytes[padding] = bytes[padding]! ^ 1;
+    bytes[4095] = 1;
+    bytes[4096 + 52] = 2;
+    bytes[8191] = 3;
     expect(await read(bytes)).toMatchObject({
       ok: true,
-      value: { metadata: { geometry_offset: 4096 } },
+      value: {
+        coverage: "unknown",
+        metadata: { geometry_offset: 4096 },
+        limitations: [
+          "1 nonzero byte(s) in the Android super reserved area, the first at offset 4095, were not interpreted.",
+          "2 nonzero byte(s) in the Android super geometry padding, the first at offset 4148, were not interpreted.",
+        ],
+      },
+    });
+  });
+
+  it("checks backup geometry padding only when the backup is selected", async () => {
+    const bytes = androidSuperFixture("raw");
+    bytes[8192 + 52] = 1;
+    expect(await read(bytes)).toMatchObject({
+      ok: true,
+      value: { coverage: "complete", limitations: [] },
+    });
+
+    bytes.fill(0, 4096, 4100);
+    expect(await read(bytes)).toMatchObject({
+      ok: true,
+      value: {
+        coverage: "unknown",
+        metadata: { geometry_offset: 8192 },
+        limitations: expect.arrayContaining([
+          "1 nonzero byte(s) in the Android super geometry padding, the first at offset 8244, were not interpreted.",
+        ]),
+      },
     });
   });
 

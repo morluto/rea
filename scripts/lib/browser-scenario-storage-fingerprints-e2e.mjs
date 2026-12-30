@@ -133,17 +133,16 @@ export async function verifyScenarioStorageFingerprints(
   origin,
   runScenarioCli,
 ) {
-  const previousSecret = process.env[secretVariable];
+  const env = { ...process.env, [secretVariable]: secret };
   const profilesBefore = await scenarioProfiles();
-  process.env[secretVariable] = secret;
   const transport = browserVerifierMcpTransport(
     fileURLToPath(new URL("../rea.mjs", import.meta.url)),
-    process.env,
+    env,
   );
   const client = browserVerifierMcpClient("browser-storage-fingerprints-e2e");
   return withVerifierCleanup(async () => {
     const cli = await verifyValues(
-      (value) => runScenarioCli(scenarioFor(executable, origin, value)),
+      (value) => runScenarioCli(scenarioFor(executable, origin, value), env),
       (before, after) =>
         artifactCliEvidence("compare-web-captures", JSON.stringify(before), [
           JSON.stringify(after),
@@ -213,10 +212,6 @@ export async function verifyScenarioStorageFingerprints(
       versionless_captures_unknown: true,
     };
   }, [
-    () => {
-      if (previousSecret === undefined) delete process.env[secretVariable];
-      else process.env[secretVariable] = previousSecret;
-    },
     () => client.close(),
     () => transport.close(),
     async () =>

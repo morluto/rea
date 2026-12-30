@@ -153,6 +153,13 @@ only whether those bytes equal `0xff`. Non-erased trailing bytes
 (such as an MCUboot swap status trailer) set `trailing_erased_only: false` and
 leave coverage `unknown`.
 
+Bytes from offset 32 up to `ih_hdr_size` are header padding. `imgtool
+--pad-header` fills them with the erased value, `0xff` by default. Without that
+option, `imgtool` requires zeros there. Padding that is entirely `0x00` or
+`0xff` is not reported. Anything else, including a fill from another
+`--erased-val`, adds a limitation with the offset of the first byte that breaks
+the fill and leaves coverage `unknown`.
+
 For an unencrypted, uncompressed image, extract `payload.bin` and pass it to
 `open_binary` with `format: "raw-binary"` and the target CPU architecture.
 Because `payload.bin` begins after the `ih_hdr_size`-byte MCUboot header, pass
@@ -167,5 +174,5 @@ flag and version decoding, protected and unprotected TLV parsing (`sha256`,
 `sha384`, `sha512`, `keyhash` + signature pairing, `dependency`, `sec-cnt`,
 `enc-kw` key-byte omission, and 128-record inline bounding), `fail` versus
 `record-and-continue` digest mismatches, encrypted payload extraction refusal,
-`0xff` padding versus non-erased swap trailers, and truncated or malformed
+header padding fills, `0xff` padding versus non-erased swap trailers, and truncated or malformed
 headers and TLV blocks. Tests use synthetic images.

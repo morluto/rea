@@ -11,6 +11,7 @@ import {
   ZIP_EOCD_BYTES,
   ZIP64_END,
   ZIP64_LOCATOR,
+  zip64EndRecordBytes,
 } from "../zipEndOfCentralDirectory.js";
 
 const SIGNATURE_BYTES = 4;
@@ -94,8 +95,8 @@ const zip64EndStep = (header: BinaryReader, at: Position): Step => {
   const record =
     at.available < ZIP64_END.sizePrefixBytes
       ? ZIP64_END.fixedBytes
-      : ZIP64_END.sizePrefixBytes +
-        Number(header.word(ZIP64_END.sizeOffset, 64));
+      : zip64EndRecordBytes(header, 0);
+  if (record === undefined) return { shortfall: undefined };
   const required = record + ZIP64_LOCATOR.bytes + ZIP_EOCD_BYTES;
   return at.available < required && Number.isSafeInteger(required)
     ? cut("ZIP64 end of central directory", "directory", at, required)
@@ -250,8 +251,9 @@ const recordStep = async (
       : { shortfall: undefined };
   const header = new BinaryReader(Buffer.from(bytes), true, "zip");
   const signature = header.u32(0);
-  if (signature === END_SIGNATURE && directory) return endStep(header, at);
-  if (signature === ZIP64_END.signature && directory)
+  const endRecord = directory || at.offset === 0;
+  if (signature === END_SIGNATURE && endRecord) return endStep(header, at);
+  if (signature === ZIP64_END.signature && endRecord)
     return zip64EndStep(header, at);
   if (signature === CENTRAL_SIGNATURE && at.offset > 0)
     return centralStep(header, at);
@@ -265,7 +267,7 @@ export const zipEntryShortfall = async (
   read: PositionalRead,
   scan: ZipEntryScan,
 ): Promise<ZipEntryShortfall | undefined> => {
-  if (!Number.isSafeInteger(fileSize) || fileSize < ZIP_LOCAL_HEADER_BYTES)
+  if (!Number.isSafeInteger(fileSize) || fileSize < ZIP_EOCD_BYTES)
     return undefined;
   let offset = 0;
   let directory = false;

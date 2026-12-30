@@ -487,9 +487,12 @@ export const readFatSliceDeclarations = (
   return { status: "parsed", slices };
 };
 
-export const findOverlappingFatSlices = (
-  declarations: readonly FatSliceDeclaration[],
-): readonly [FatSliceDeclaration, FatSliceDeclaration] | null => {
+export const findOverlappingFatSlices = <
+  T extends { readonly offset: number; readonly size: number } =
+    FatSliceDeclaration,
+>(
+  declarations: readonly T[],
+): readonly [T, T] | null => {
   const ranges = [...declarations].sort((a, b) => a.offset - b.offset);
   for (let index = 1; index < ranges.length; index++) {
     const previous = ranges[index - 1];
@@ -561,13 +564,15 @@ export const validateFatSlice = (
 ): string | null => {
   const rangeIssue = inspectFatSliceRange(declaration, containerSize, tableEnd);
   if (rangeIssue !== null) return rangeIssue.detail;
+  if (declaration.reserved !== null && declaration.reserved !== 0)
+    return `FAT64 architecture ${declaration.index} has a nonzero reserved field`;
   return embedded === undefined
     ? null
     : validateFatSliceIdentity(declaration, embedded);
 };
 
 export const inspectFatSliceBounds = (
-  declaration: FatSliceDeclaration,
+  declaration: Pick<FatSliceDeclaration, "index" | "offset" | "size">,
   containerSize: number,
   tableEnd: number,
 ): FatSliceRangeFailure | null => {

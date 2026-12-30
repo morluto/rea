@@ -87,11 +87,13 @@ walked. The primary, Joliet, and other supplementary hierarchies are separate
 and may list different files or extents, so a file present only in a tree that
 was not walked is not reported. REA does not establish that two trees list the
 same files. The inventory's coverage is therefore `complete` only when the
-primary tree is the image's only tree and the image ends exactly at the
-declared volume space. Bytes after the declared volume space are not exposed
-as entries; they are named in a limitation with their count and starting
-offset, and coverage is `unknown`. A declared volume larger than the image
-also reports `unknown` coverage with a limitation naming both sizes.
+primary tree is the image's only tree, the image ends exactly at the declared
+volume space, and the system area holds only zeros. Bytes after the declared
+volume space are not exposed as entries; they are named in a limitation with
+their count and starting offset, and coverage is `unknown`. See
+[System area](#system-area) for the bytes before the first descriptor. A
+declared volume larger than the image also reports `unknown` coverage with a
+limitation naming both sizes.
 Otherwise coverage is `unknown`, with a
 limitation naming each tree that was not walked: the primary tree when Joliet
 names are used, a further Joliet descriptor, or a supplementary descriptor
@@ -144,6 +146,21 @@ An interleaved file (non-zero file unit size or gap) is listed with
 contiguous file unit. Opening a file rechecks the image's identity before
 serving or refusing its contents. Use `occurrence_ids` to extract selected
 readable files from an image with interleaved files.
+
+## System area
+
+The first 16 sectors (byte offsets 0 through 32767) come before the volume
+descriptors. ECMA-119 reserves them for system use and does not specify their
+content. Images that also boot from a USB drive keep an MBR, GPT, or Apple
+partition map there, sometimes with boot code. Directory entries do not
+normally name these bytes.
+
+REA checks these bytes and does not interpret them. If any are nonzero, a
+limitation gives their count and first offset, and coverage is `unknown`. The
+files in the directory tree are still listed and can be extracted. For
+example, an image with an MBR in its first sector and an otherwise zero system
+area reports a first offset below 512. Read the first 32,768 bytes of the
+image to see what they hold.
 
 ## Bounded work
 
@@ -198,7 +215,7 @@ require a continuation area and names outside UTF-8 are omitted.
 Rock Ridge symlinks, permissions, and directory relocation (`CL`, `PL`, and
 `RE` entries), UDF bridge structures, El Torito boot catalogs and
 boot images, path tables, and extended attribute records are not decoded.
-Hybrid MBR or GPT data in the system area is not interpreted.
+Data in the [system area](#system-area) is reported but not interpreted.
 
 ECMA-119 limits the primary directory hierarchy to eight levels, including the
 root. [ECMA-119, §7.8.2.2](https://ecma-international.org/wp-content/uploads/ECMA-119_6th_edition_december_2025.pdf#page=22)

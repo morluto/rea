@@ -3,6 +3,8 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+
 import { classifyArtifactBytesAtPath } from "../../tests/fixtures/artifactClassification.js";
 import { readArtifactEntries } from "../../tests/fixtures/artifactEntries.js";
 import {
@@ -112,25 +114,20 @@ describe("Game Boy ROM reader", () => {
 
   it("charges both members against artifact_limits.expanded_bytes", async () => {
     const rom = gameBoyRom();
-    const reader = new GameBoyRomArtifactReader(
-      await write(rom, "game.gb"),
-      undefined,
-      16,
+    const reader = closedAfterTest(
+      new GameBoyRomArtifactReader(await write(rom, "game.gb"), undefined, 16),
     );
-    try {
-      await expect(async () => {
-        for await (const entry of reader.entries()) void entry;
-      }).rejects.toMatchObject({
-        reason: "limit",
-        readerLimit: {
-          parameter: "artifact_limits.expanded_bytes",
-          effective_value: 16,
-          required_value: 0x50 + rom.length,
-        },
-      });
-    } finally {
-      await reader.close();
-    }
+    await expect(async () => {
+      for await (const entry of reader.entries()) void entry;
+    }).rejects.toMatchObject({
+      reason: "limit",
+      boundary: "capacity",
+      readerLimit: {
+        parameter: "artifact_limits.expanded_bytes",
+        effective_value: 16,
+        required_value: 0x50 + rom.length,
+      },
+    });
   });
 });
 
@@ -191,6 +188,49 @@ describe("Game Boy Advance ROM reader", () => {
     expect(
       result.contents.get("header.bin")?.equals(rom.subarray(0, 0xc0)),
     ).toBe(true);
+    expect(result.contents.get("program.bin")?.equals(rom)).toBe(true);
+  });
+
+  it.each([0x1000, 0x1002])(
+    "reports missing cartridge entry instruction bytes in a %i-byte ROM",
+    async (length) => {
+      const rom = gbaRom({ length, entryWord: 0xea00_03fe });
+      const result = await readArtifactEntries(
+        new GbaRomArtifactReader(await write(rom, "short-entry.gba")),
+      );
+      expect(result.metadata).toMatchObject({
+        kind: "gba-rom",
+        entry: { instruction: 0xea00_03fe, target_offset: 0x1000 },
+      });
+      expect(result.coverage).toEqual([
+        {
+          status: "unknown",
+          limitations: [
+            expect.stringContaining(
+              "The cartridge entry branch targets offset 0x1000, but its 4-byte instruction is not fully present",
+            ),
+          ],
+        },
+      ]);
+      expect(result.contents.get("program.bin")?.equals(rom)).toBe(true);
+    },
+  );
+
+  it("reports missing multiboot entry instruction bytes as unknown coverage", async () => {
+    const rom = gbaRom({ ramEntryWord: 0xea00_03ce });
+    const result = await readArtifactEntries(
+      new GbaRomArtifactReader(await write(rom, "short-multiboot.gba")),
+    );
+    expect(result.coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          expect.stringContaining(
+            "The multiboot RAM entry branch targets offset 0x1000, but its 4-byte instruction is not fully present",
+          ),
+        ],
+      },
+    ]);
     expect(result.contents.get("program.bin")?.equals(rom)).toBe(true);
   });
 

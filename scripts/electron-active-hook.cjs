@@ -1294,6 +1294,7 @@ try {
   boundaries.patchShell(electron.shell);
   boundaries.patchSessionManager(electron.session, electron.app);
   boundaries.patchApplicationEffects(electron.app);
+  boundaries.patchMediaAccess(electron.systemPreferences);
   boundaries.patchNativeAddonLoading();
   boundaries.patchChildProcess();
   const processEmit = process.emit;

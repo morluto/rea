@@ -13,6 +13,23 @@ export const androidNativeDeclarationSchema = z.strictObject({
   dex_entry_index: count,
   class_index: count,
   method_index: count,
+  declared_as: z.literal("jna-interface").exactOptional(),
+});
+
+export const androidJnaRegistrationSchema = z.strictObject({
+  class_names: z.array(z.string().min(1)),
+  other_class_sources: z.array(z.string().min(1)),
+  mapping: z.enum(["direct", "interface"]),
+  call_site: z.strictObject({
+    class_name: z.string().min(1),
+    method_name: z.string().min(1),
+    descriptor: dexDescriptorSchema,
+    dex_entry: z.string().min(1),
+    code_unit_offset: count,
+  }),
+  library_names: z.array(z.string()),
+  other_name_sources: z.array(z.string().min(1)),
+  custom_options: z.boolean(),
 });
 
 export const androidManifestSplitsSchema = z.discriminatedUnion("status", [
@@ -27,6 +44,7 @@ export const androidManifestSplitsSchema = z.discriminatedUnion("status", [
 export const androidNativeDeclarationsSchema = z.strictObject({
   scope: z.literal("apk-root-dex-declarations"),
   methods: z.array(androidNativeDeclarationSchema),
+  jna_registrations: z.array(androidJnaRegistrationSchema),
   coverage: z.strictObject({
     status: coverageStatusSchema,
     dex_entries: count,

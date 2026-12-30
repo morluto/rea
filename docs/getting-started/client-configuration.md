@@ -8,80 +8,36 @@ acceptance is verified only where explicitly recorded.
 
 ## Launchers and PATH
 
-A client launched from a desktop app, IDE or service can inherit a different
-`PATH` from your terminal. An absolute path to `rea-agents` does not resolve its
-interpreter: the npm launcher's `#!/usr/bin/env node` still searches `PATH` for
-Node. Running that command successfully in a terminal does not establish that
-the client can launch it.
+A desktop app, IDE or service can have a different `PATH` from your terminal.
+Even an absolute path to `rea-agents` can depend on `PATH` to find Node.js.
 
-For JavaScript installations, setup registers the selected runtime
-executable and REA script by absolute path. On POSIX, it prefers executable
-`node` or `bun` and REA aliases on setup's `PATH` only when they resolve to the
-same selected files. Setup skips paths that pass through fnm multishell
-directories or `XDG_RUNTIME_DIR`, including through another symlink.
-This preserves durable manager aliases across
-version updates. When no eligible alias exists, setup uses the selected
-installation paths. This also applies when setup
-runs through a package runner. If the registered copy stops working, follow the
-[steps to repair a stale registration](installation.md#repair-a-stale-package-runner-registration).
+Setup records the selected runtime and REA script by absolute path. On POSIX
+it can use stable aliases that resolve to those same files. With a supported
+Aube v2 shim, setup saves a wrapper that follows Aube upgrades and supplies the
+Node.js and shell helper paths the client needs.
 
-For a supported Aube v2 package shim, setup saves a wrapper around the shim so
-the registration can follow the manager's REA installation across upgrades.
-The wrapper supplies shell helpers by absolute path and binds a verified
-Node path for the shim's fallback. Setup prefers a Node alias that works
-independently of the shim's sibling interpreter, then falls back to the
-installed Node executable. The wrapper uses an executable sibling Node when
-the shim selects it and uses the saved Node for bare or hardcoded interpreter
-commands. This works without Node on the client's `PATH` and when an upgrade
-switches between the two supported shim formats.
+If a client can't start REA, check its startup error and run
+`rea doctor --client <client-id> --json`. Read the registration state and
+`command_identity` together.
 
-Setup forwards supported, explicitly selected REA settings into client
-configuration, but does not copy unrelated ambient environment values. To refresh an older registration, preview
-`rea setup --client <client-id> --skill=false --dry-run`, then run the same command
-without `--dry-run` and approve the displayed changes. Setup preserves unrelated
-settings, backs up changed configuration and leaves an aligned registration
-unchanged. Restart the client after applying the update.
+- **Missing.** Preview a new registration with
+  `rea setup --client <client-id> --skill=false --dry-run`.
+- **Owned and stale.** Preview with the same command, approve the new launcher,
+  and restart the client. For a deleted npm cache entry, follow the
+  [package-runner repair](installation.md#repair-a-stale-package-runner-registration).
+- **Unknown or foreign.** Setup leaves the entry in place. Back up the
+  configuration and verify the launcher before following doctor's repair steps.
 
-If doctor reports a saved session path that still resolves, run setup to
-refresh that registration before the session directory is removed.
+After reviewing a dry run, rerun without `--dry-run` to apply. Setup forwards
+supported REA settings and preserves unrelated client configuration. For a
+saved session path that still resolves, refresh before the session directory is
+removed.
 
-If a runtime manager removes the registered executable, run
-`rea doctor --client <client-id> --json` before editing the configuration.
-Check `command_identity` separately from the registration's readiness `state`:
-
-- **`missing` state:** there is no registration to refresh. For example,
-  `rea doctor --client claude_code --json` can report an empty `command` and
-  `command_identity: "unknown"` when the user configuration has no REA entry.
-  Preview the addition with `rea setup --client claude_code --skill=false --dry-run`.
-- **`owned` and `stale`:** the launcher may point to another REA installation
-  or runtime. Even if Node or Bun is gone, REA can recognize the saved script
-  as the declared CLI of an installed `rea-agents` package. Preview the scoped
-  setup plan above, approve the new launcher and restart the client. For a
-  removed npm cache entry, see
-  [package-runner recovery](installation.md#repair-a-stale-package-runner-registration).
-- **Existing entry with `unknown` or `foreign` ownership:** setup leaves it alone. Back up
-  the configuration and verify the launcher before following doctor's recovery
-  instructions. A script argument alone does not identify an arbitrary missing
-  executable as Node.
-
-An invalid timeout or client policy can leave ownership established. Setup
-uses the recorded observation for its default client selection, then inspects
-the selected configuration again before planning writes.
-
-A retained command does not prove the client selects it. Doctor also checks
-that client's native transport selectors; a higher-priority remote selector can
-leave the command owned while alignment remains unknown. Metadata that is not a
-native connection selector is preserved rather than interpreted as a transport.
-
-`rea mcp doctor --json` tests the production MCP adapter using the runtime
-executable and environment of the terminal running doctor. It does not launch
-the client's configured command or reproduce the client's environment. If doctor
-passes but the client disconnects, inspect the client's startup error and registered
-launcher; see [verification scope](../development/client-verification.md#launch-environment-verification).
-
-`rea doctor` has the same limit for provider checks, and reports a provider setting
-the registration's file does not carry as a
-[non-blocking unknown](installation.md#check-readiness-for-your-task).
+`rea mcp doctor --json` launches REA from the terminal. To check a client that
+still disconnects after this passes, inspect its configured command and
+[launch environment](../development/client-verification.md#launch-environment-verification).
+If doctor fails while reading the tool list and you lowered
+`REA_MCP_TOOLS_LIST_PAGE_BYTES`, remove that override and rerun the check.
 
 ## Setting launch variables in PowerShell
 
@@ -170,6 +126,20 @@ unfamiliar prefix. The unavailable fork reported in
 
 ## Clients with tool limits
 
+Run `rea mcp doctor --json` to see how much space the tool list takes. You
+can also ask your agent to run it and compare two tool selections. It checks
+the current terminal settings and leaves your saved registration alone.
+
+- Compare `catalog.tools_list_json_bytes` across runs. The total counts
+  UTF-8 bytes in the JSON list after the SDK combines pages. Your app can
+  format tools differently. The number does not predict a model's token count.
+- `catalog.largest_tool` names the largest entry. The largest input and
+  output schemas can belong to different tools. An omitted schema adds zero
+  bytes. The remaining bytes include names, descriptions and JSON formatting.
+- With [on-demand loading](#hotcold-catalogs), the number covers the initial
+  list. `catalog.complete` means the list had no continuation cursor. Check
+  `healthy` separately. If discovery fails, `catalog` is null.
+
 REA offers many tools by default (the
 [generated catalog](../reference/mcp-contracts.md#generated-catalog) has the
 count). Some apps limit how many tools a model can see at once:
@@ -195,11 +165,18 @@ Cursor, run the following command or ask your agent to run it for you.
 npx rea-agents@latest setup --client cursor --tool-pack web
 ```
 
-Replace `cursor` with your app's setup ID. Choose `android`, `web`, `dotnet`
-or `firmware` for the task at hand. Use `--tool-pack choose` for a guided
-choice in a terminal. Interactive setup offers this choice automatically
-when you select only Cline clients and have no explicit family or catalog
-setting. Press Enter to keep your settings. A new setup starts with all tools.
+Replace `cursor` with your app's setup ID. For a Windows, Mac or Linux
+program file, use `--tool-pack native`. It reads file details and text strings
+and can run objdump, Rizin or GDB if you have them; Rizin and GDB commands can
+run code and change files. It leaves out deep analysis with tools such as
+Ghidra, so keep all tools if you want pseudocode or cross-references. To look
+inside an archive or installer, use `--tool-pack files`.
+To reopen a saved Evidence bundle and read selected pages of results,
+use `--tool-pack evidence`. You can also choose `android`, `web`, `dotnet`
+or `firmware`.
+
+Setup does not ask about this on its own. A new setup starts with all tools.
+Use `--tool-pack choose` for a guided choice in a terminal.
 
 Review the change, save any work you need from your session and restart your
 app. To switch back, rerun the command with `--tool-pack all`. Each choice
@@ -208,71 +185,36 @@ replaces the previous set. For a mix of tasks, use
 instead. If your app refreshes its tool list during a task, you can also use
 a [hot/cold catalog](#hotcold-catalogs).
 
+To look through large saved results during a .NET investigation, you can
+add just the tool for reading them a page at a time. For Cursor, run
+
+```sh
+npx rea-agents@latest setup --client cursor --tool-families managed,session,views
+```
+
+You can also ask your agent to run it. Review the changes and restart Cursor.
+For a different set of tools, add `views` to the list you want to keep.
+
 <a id="hotcold-catalogs"></a>
 
 ## Hot/cold catalogs
 
-For a client that can call newly listed tools during an active task, set
-`REA_MCP_TOOL_CATALOG_PROFILE=hot-cold` in REA's server environment and restart
-the connection. REA then advertises a small initial catalog and loads other
-named tools through `discover_tools`. Setup can record the explicit choice:
+Use this mode if your client can refresh its tool list during a task. Setup can
+save `REA_MCP_TOOL_CATALOG_PROFILE=hot-cold` in the registration.
 
 ```bash
 rea setup --client codex --tool-catalog-profile hot-cold --dry-run
 rea setup --client codex --tool-catalog-profile hot-cold
 ```
 
-The plan shows `REA_MCP_TOOL_CATALOG_PROFILE=hot-cold` before approval. This
-selects server catalog loading; enable and verify the client's catalog refresh
-separately. Setup preserves its existing feature flags and tool approval lists.
-To advertise all tools in the selected families upfront, use
-`--tool-catalog-profile full`, then reconnect. Omitting the option preserves
-the saved profile and keeps `full` for a new registration.
+Review the plan and reconnect after applying it. REA lists a small initial
+catalog. If an in-scope tool is still unloaded, the tool call returns the
+`discover_tools` arguments to load it. You can load several tools in one call.
+Refresh the client's tool list if needed, then retry the original call. See the
+[discovery contract](../reference/mcp-contracts.md#hotcold-catalog-discovery).
 
-If setup reports `VALIDATION_ERROR` for `toolCatalogProfile` even though the
-last value is valid, check whether a wrapper supplied an earlier value.
-For example, this dry run fails before producing a plan.
-
-```sh
-rea setup --client codex --no-skill --dry-run --json \
-  --tool-catalog-profile=auto --tool-catalog-profile hot-cold
-```
-
-Remove `--tool-catalog-profile=auto` from the wrapper. Setup accepts only
-`full` and `hot-cold` for this option. When every occurrence is valid,
-the last one determines the profile. Check `REA_MCP_TOOL_CATALOG_PROFILE`
-in the planned action before applying it.
-
-Changing the profile leaves the family selection in place. For example, if you
-previously selected `--tool-families session`, switching to `full` still exposes
-only session tools. Use `--tool-pack all` to restore all current families.
-Omit both family options to preserve your selection.
-
-Setup does not infer refresh from a client name or enable experimental client
-features. The verified Codex trial below covers one version with an explicit
-flag; FastMCP was tested with explicit refresh calls. Neither establishes
-automatic refresh for every installed version or other client. Keep `full`
-until refresh is established for the selected client and configuration.
-See the [discovery contract](../reference/mcp-contracts.md#hotcold-catalog-discovery) for
-pagination, identity and family-scope semantics. An exact call to an in-scope
-tool that is still unloaded returns the `discover_tools` arguments needed to
-load it. After discovery, refresh the catalog if your client caches the tool
-list, then retry the original call.
-
-Analysis tools, including `inspect_analysis_view`, load on demand. For example,
-load `inspect_api_contract` and supply its `view` to answer an initial OpenAPI
-or GraphQL question directly. When later questions need retained facts, load
-`inspect_analysis_view` and use the complete `parent_evidence_id`; source files
-need not be reopened. If both tools are needed from the start, request both
-names in one `discover_tools` batch to avoid another catalog refresh. The same
-pattern applies to selected Playwright trace and endpoint-comparison results.
-This defers unused schema delivery and client validator preparation; it does
-not reduce parsing work, alter Evidence or shorten requested facts. Clients
-without catalog refresh should keep the default `full` profile.
-
-Codex CLI 0.165.0 requires its experimental `mcp_tool_list_changed` feature for
-this workflow. Merge these entries into the existing `~/.codex/config.toml`
-without replacing other feature or REA settings:
+Codex CLI 0.165.0 requires the experimental `mcp_tool_list_changed` feature.
+Merge these entries into your existing `~/.codex/config.toml`.
 
 ```toml
 [features]
@@ -282,29 +224,26 @@ mcp_tool_list_changed = true
 REA_MCP_TOOL_CATALOG_PROFILE = "hot-cold"
 ```
 
-The server setting alone does not enable client refresh. If a successful
-discovery call is followed by a missing tool, check the client's refresh feature
-and tool allow/deny lists. Clients without refresh should use the default
-`REA_MCP_TOOL_CATALOG_PROFILE=full`; reconnect after changing it. The
-[FastMCP HTTP trial](#fastmcp-and-unsloth-sse-catalog-limits) below covers
-explicit refreshes; other clients' automatic refresh remains unverified.
+If discovery succeeds but the tool is still missing, check the client's refresh
+support and tool allow or deny lists. Use `--tool-catalog-profile full` and
+reconnect if the client cannot refresh. New registrations use `full` by
+default. Either profile keeps the current tool families. Use `--tool-pack all` to restore every family.
+
+Setup accepts `full` and `hot-cold`. If a wrapper passes the option more than
+once, remove any invalid value. When all values are valid, the last one wins.
 
 ## FastMCP and Unsloth SSE catalog limits
 
-REA pages oversized `tools/list` responses. If a client reports that an SSE event
-exceeds its size limit, check that it follows `nextCursor` until the server stops
-returning one. Use the default `REA_MCP_OUTPUT_SCHEMA_PROFILE=off` if the client
-can work without advertised output schemas. Clients that require them can use
-`compact`. See [output schemas](../reference/mcp-contracts.md#output-schemas).
-Use [hot/cold catalogs](#hotcold-catalogs) only with clients that refresh tools.
+If an SSE event exceeds the client's size limit, check that the client follows
+`nextCursor` through every `tools/list` page. Keep
+`REA_MCP_OUTPUT_SCHEMA_PROFILE=off` when the client can work without output
+schemas. If it needs them, use `compact`. See
+[output schemas](../reference/mcp-contracts.md#output-schemas).
 
-In a trial on `3e0599a94`, the default 1 MiB SSE limit in FastMCP 4.1.6 /
-Python MCP 2.3.0 rejected that build's 4,108,975-byte full catalog. Compact
-output schemas reduced it to 611,305 bytes and a `binary_session` call succeeded.
-With hot/cold and compact schemas, the first response was 33,903 bytes and the
-client refreshed through 34 loaded tools. The trial did not exercise Unsloth
-[#9093](https://github.com/morluto/rea/issues/9093). Catalog pagination and schema
-settings leave analysis-result delivery to each tool's detail and paging controls.
+FastMCP 4.1.6 hit its 1 MiB SSE limit in the trial under
+[#9093](https://github.com/morluto/rea/issues/9093). Compact schemas let the call
+succeed, and the trial verified hot/cold loading with explicit refresh calls.
+Unsloth behavior remains unverified.
 
 ## Fiddler Everywhere alongside REA
 
@@ -346,6 +285,16 @@ Git root down to the working directory, each directory contributes
 and a closer directory wins over the root. A project `rea` server replaces the
 user entry in `mcp-config.json`. Outside a Git repository, only the working
 directory is read.
+
+In a bare Copilot project map, a valid `rea` server stays visible alongside
+metadata or an invalid sibling. REA updates its own entry in place. When the file
+has an explicit `mcpServers` table, REA reads project servers from that table.
+If the file also has a top-level `rea` server, `mcp add` consolidates the two
+locations only when REA can verify ownership of the entries it would change.
+Otherwise, review the launchers and keep the one you want before retrying.
+An entry without a command or URL leaves valid lower-priority servers visible.
+Project uninstall removes only REA-owned registrations. It retains a
+declaration when ownership cannot be verified.
 
 For GitHub Copilot CLI 1.0.95, `gpt-4.1` model metadata blocked ordinary
 chat with REA's former full input-schema profile before sending a model request
@@ -1065,7 +1014,9 @@ registration policy.
 Ownership depends on launcher evidence, including for a hand-written `rea`
 entry. A launcher of another installed `rea-agents` package or runtime remains
 owned with a stale state, so setup can migrate it to the selected installation;
-setup backs the settings file up before replacing the entry. Foreign or
+setup backs the settings file up before replacing the entry. When the other
+package is a complete copy of the same build and uses the same runtime, doctor
+reports the entry as aligned, because it starts the same server. Foreign or
 unresolved launchers remain unchanged. For a missing launcher, follow the
 recovery guidance under [Launchers and PATH](#launchers-and-path). For a
 foreign entry, verify the launcher, then rename or remove the entry and rerun
@@ -1456,11 +1407,20 @@ and restart Harness.
 ### If a new chat hits its token limit after adding REA
 
 If your [DSH MCP client supports on-demand tool loading](https://github.com/deepseek-ai/deepseek-harness/blob/bb6cdc38265d7e445b9ae6e18ff025cc918a9b87/packages/mcp/mcp-client/README.md#model-experience),
-set `toolLoading: on-demand` under `config` for `id: rea-mcp` in the patch
-above, at the same indentation as `toolCallTimeoutMs`. Keep REA's `full`
-catalog. DSH uses short tool summaries and loads the definitions when an
-agent needs them. Fully restart DSH, start a new chat, and ask your agent
-to use one REA tool.
+run the following command and review the setup plan.
+
+```sh
+rea setup --client dsh --dsh-tool-loading on-demand --no-skill
+```
+
+Setup sets `toolLoading: on-demand` in the `rea-mcp` entry and selects REA's
+`full` catalog for DSH. DSH lists short summaries, loads complete definitions
+when needed and reuses them in the same conversation. Fully restart DSH,
+start a new chat and ask your agent to use an REA tool twice.
+
+Setup keeps any tool family filter. Add `--tool-pack all` to restore every
+family. To load definitions up front again, use `--dsh-tool-loading eager`.
+Omit the option to keep the saved loading mode.
 
 If your DSH version does not support that option, run
 `npx rea-agents@latest setup --client dsh --tool-families session --no-skill`
@@ -1577,6 +1537,25 @@ and [function-calling guidance](https://github.com/ggml-org/llama.cpp/blob/maste
 The [verification record](../development/client-verification.md#llamacpp) distinguishes connection
 checks from model behavior and lists the tested versions.
 
+## Hosted OpenAI-compatible models
+
+If your agent runs locally but uses a hosted model, enter the service's base
+URL, model ID and API key in the agent's model settings, not in REA's provider
+settings. Keep REA's [local stdio registration](installation.md#mcp-registry)
+unchanged. The agent may send prompts and tool results to the hosted service,
+so use a sample you can share.
+
+A successful `tools/list` means the client can discover tools. The model must
+also support the client's tool-calling protocol and have room in its context
+window for the [selected tool schemas](#client-tool-limits) and results.
+
+For a first check, ask the agent to run `analyze_javascript_application`
+([shown by some clients](#client-tool-names-and-discovery) as
+`rea_analyze_javascript_application`) with `input_path` set to the absolute
+path of a small JavaScript project you own. Check the client's tool history
+for a real call and inspect the returned Evidence for coverage and unknowns.
+A proposed call printed in chat is not a tool result.
+
 ## Other client settings
 
 For OpenCode, setup writes the V1 `mcp.rea` entry, which OpenCode V1 and V2
@@ -1631,6 +1610,8 @@ Grok Build loads `[mcp_servers.rea]` from `$GROK_HOME/config.toml`, or from
 table, `[mcp_servers.rea.env]`, and a root `disabled_mcp_servers` entry that
 names `rea`. It raises `startup_timeout_sec` to 30 seconds when it is missing or
 shorter, keeps a longer one, and leaves every other name in that list.
+Running `rea mcp add --agent grok-build` refreshes the launcher and preserves
+the disabled list. To re-enable a paused server, run `rea setup --client grok_build`.
 [Grok supports longer startup timeouts](https://docs.x.ai/build/features/mcp-servers)
 for cold package-runner launches. The shared skill installed under `~/.agents/skills` is already
 on Grok Build's skill path.
@@ -1643,11 +1624,11 @@ computer. It does not import `mcp.json` from the data directory, and it does
 not attach a stdio server running on this machine. Setup does not call the
 account connector API, does not write a registration file, and does not report
 the data directory as aligned. Ask the Grok Bot chat to add a custom MCP
-server named `rea` that runs on the Bot's computer. Replace `VERSION` with the
-REA package version you want that server to run.
+server named `rea` that runs on the Bot's computer. To keep that server on one
+release, replace `latest` with its version.
 
 ```bash
-npx -y rea-agents@VERSION mcp
+npx -y rea-agents@latest mcp
 ```
 
 Do not put credentials in that command or its arguments. `rea doctor --client grok_bot`
@@ -1655,34 +1636,15 @@ reports this manual step. `rea uninstall` does not remove the account connector.
 
 ## Skill selection and maintenance
 
-With no client selected, the interactive skill choice targets the shared
-`~/.agents/skills` copy. Selecting a client targets its personal destination
-when supported. Use `rea setup --skill-client shared --skill` for the shared
-copy, or `--skill-client claude_code --skill` for that client's copy. Setup
-resolves the final selection before deciding which files need installation.
-Doctor retains each selected stale or missing path and names the matching
-repair command; a current copy elsewhere does not establish freshness.
+Use `rea setup --skill-client shared --skill` for the shared skill under
+`~/.agents/skills`, or `--skill-client claude_code --skill` for a client-specific
+copy. See [skill destinations](installation.md#skill-destinations) for scope
+and verification.
 
-Unresolved profile or directory selections remain diagnostics and never become
-write targets. Update maintenance considers only known enabled, owned REA
-registrations and owned skills. If identity or a selected skill root is
-unresolved, it reports maintenance as unavailable with the known scope and
-remaining diagnostics. An empty writable scope alone does not prove current.
-
-When configuration publication fails, setup retains the affected path, operation
-and available filesystem code in the client result. Owner/group and mode
-preservation failures identify that operation rather than implying that the
-configuration bytes or parent directory are unwritable. Setup preserves the
-original and reports its recovery backup; review local ownership and group
-membership before retrying.
-
-For an installed POSIX CLI, setup prefers an executable absolute `rea` alias
-from its selected `PATH` when filesystem identity proves that it names the
-running REA entrypoint. This keeps package-manager aliases intact instead of
-persisting an internal versioned script path. Unresolved aliases and wrappers
-that are different files do not establish that proof; setup retains its selected
-entrypoint. A manager-specific upgrade remains subject to that manager's alias
-policy.
+Doctor reports each selected copy that is missing or stale and gives a repair
+command for that location. If setup can't write a file, check the reported
+path, operation and recovery backup. Correct any path or permission problem
+before retrying. Unresolved profiles stay out of the write plan.
 
 ## Persisted provider settings
 
@@ -1713,6 +1675,16 @@ Setting a value to its current value leaves the original bytes untouched
 and creates no backup. A change to an existing file preserves its original
 bytes, including any BOM, in `rea.json.rea.backup` and writes UTF-8 JSON
 without a BOM.
+
+You can repeat `--set` to save several settings in one command. If two
+assignments give the same setting different values, REA rejects the entire
+edit and leaves the file and its backup untouched. Keep one value per
+setting and retry. Repeating an identical assignment is allowed.
+
+If a manual merge leaves two declarations of the same setting, reads still
+use the last value. A `--set` or `--unset` that would rewrite the file stops
+before changing the file or its backup. Keep one declaration for each
+setting in `rea.json` and retry the edit.
 
 If doctor reports malformed or unreadable configuration,
 repair the named file or restore the verified backup. MCP startup reports the

@@ -1,12 +1,12 @@
 import { withCanonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import {
   copyFile,
-  cp,
   mkdir,
   readFile,
   symlink,
   writeFile,
 } from "node:fs/promises";
+import { cpSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { expect } from "vitest";
 import { z } from "zod";
@@ -24,14 +24,14 @@ async function prepareController(controller: string) {
     "scripts/verify-release-artifact.mjs",
     join(controller, "scripts/verify-release-artifact.mjs"),
   );
-  await cp("scripts/lib", join(controller, "scripts/lib"), {
+  cpSync("scripts/lib", join(controller, "scripts/lib"), {
     recursive: true,
   });
   await mkdir(join(controller, "bridge"), { recursive: true });
-  await cp("bridge/process", join(controller, "bridge/process"), {
+  cpSync("bridge/process", join(controller, "bridge/process"), {
     recursive: true,
   });
-  await cp("src", join(controller, "src"), {
+  cpSync("src", join(controller, "src"), {
     recursive: true,
     filter: (source) => !/\.(?:test|spec)\.[cm]?[jt]sx?$/u.test(source),
   });
@@ -137,7 +137,7 @@ if (process.argv[2] === "mcp") {
     expect(missing.exitCode).toBe(1);
     expect(missing.stderr).toContain("ERR_MODULE_NOT_FOUND");
     expect(missing.stderr).toMatch(
-      /dist[/\\]contracts[/\\]catalog[/\\]catalogIdentity\.js/u,
+      /dist[/\\]config[/\\]mcpTargetEnvironment\.js/u,
     );
     await symlink(
       resolve("dist"),
@@ -152,6 +152,7 @@ if (process.argv[2] === "mcp") {
       version,
       source: tarball,
       mcpTools: snapshot.tools.tools.length,
+      canonicalMcpTools: snapshot.tools.tools.length,
     });
     if (process.platform !== "win32")
       expect(result.verifier_run.process_lineage).toMatchObject({

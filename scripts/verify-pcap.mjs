@@ -4,7 +4,6 @@ import { readdir } from "node:fs/promises";
 import { resolve } from "node:path";
 import { promisify } from "node:util";
 import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { toolContract } from "../dist/contracts/toolContracts.js";
 import { ArtifactResourceScope } from "../dist/resources/ArtifactResourceScope.js";
 import { requireMcpOutput } from "./lib/mcp-verifier-results.mjs";
@@ -14,6 +13,7 @@ import {
   withVerifierFixture,
 } from "./lib/verifier-fixture.mjs";
 import { completeEvidenceClient } from "./lib/complete-evidence.mjs";
+import { createOwnedMcpStdioTransport } from "./lib/owned-mcp-stdio.mjs";
 
 const args = process.argv.slice(2);
 if (args.includes("--help") || args.includes("-h")) {
@@ -44,24 +44,24 @@ const execute = promisify(execFile);
 const client = completeEvidenceClient(
   new Client({ name: "pcap-real-verifier", version: "1" }),
 );
-const transport = new StdioClientTransport({
-  command: process.execPath,
-  args: [entrypoint, "mcp"],
-  env: environment,
-  stderr: "pipe",
-});
-transport.stderr?.resume();
-fixture.releaseAfter(() => client.close());
-fixture.releaseAfter(() => transport.close());
-fixture.releaseAfter(() => resources.close());
-fixture.releaseAfter(async () =>
-  assert.deepEqual(
-    await readdir(root),
-    [],
-    `Owned capture resources remain under ${root}`,
-  ),
-);
 await withVerifierFixture(fixture, async () => {
+  const transport = await createOwnedMcpStdioTransport({
+    command: process.execPath,
+    arguments: [entrypoint, "mcp"],
+    hostEnvironment: environment,
+    expectedCommand: null,
+    sweepTokenOwnedProcesses: true,
+  });
+  fixture.releaseAfter(() => client.close());
+  fixture.releaseAfter(() => transport.close());
+  fixture.releaseAfter(() => resources.close());
+  fixture.releaseAfter(async () =>
+    assert.deepEqual(
+      await readdir(root),
+      [],
+      `Owned capture resources remain under ${root}`,
+    ),
+  );
   await client.connect(transport);
   const readiness = await run("inspect_pcap_client", {});
   assert(readiness.client.tshark_version && readiness.client.capinfos_version);

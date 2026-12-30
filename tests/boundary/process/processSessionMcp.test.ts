@@ -3,7 +3,6 @@ import { fileURLToPath } from "node:url";
 import { access, chmod, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { afterEach, expect, it } from "vitest";
 import { z } from "zod";
@@ -17,8 +16,8 @@ import { createServer } from "../../../src/server/createServer.js";
 import { silentLogger } from "../../../src/logger.js";
 import { itWithCaptureCapability } from "./processCaptureCapability.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { processCaptureResult } from "../../support/process/processCaptureResult.js";
+import { connectFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const processFixture = fileURLToPath(
   new URL("../../fixtures/processFidelity.mjs", import.meta.url),
@@ -39,15 +38,12 @@ it("rejects oversized initial and resize terminal buffers through MCP before lau
     { kind: "session", session },
     { logger: silentLogger },
   );
-  const client = new Client(
+  const client = await connectFixtureClient(
+    server,
     { name: "terminal-admission", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
+    resources,
   );
-  resources.push(client, server, session);
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
+  resources.push(session);
   for (const input of [
     { terminal: { columns: 1_000, rows: 1, scrollback: 1_000 } },
     { events: [{ type: "resize", at_ms: 10, columns: 1_000, rows: 1 }] },
@@ -88,15 +84,12 @@ itWithCaptureCapability(
       { kind: "session", session },
       { logger: silentLogger },
     );
-    const client = new Client(
+    const client = await connectFixtureClient(
+      server,
       { name: "process-plan", version: "1" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
+      resources,
     );
-    resources.push(client, server, session);
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
-    await server.connect(serverTransport);
-    await client.connect(clientTransport);
+    resources.push(session);
 
     const result = await client.callTool({
       name: "capture_process_scenario",
@@ -137,18 +130,15 @@ itWithCaptureCapability(
       { kind: "session", session },
       { logger: silentLogger },
     );
-    const client = new Client(
+    const client = await connectFixtureClient(
+      server,
       {
         name: "process-normalized-budget",
         version: "1",
       },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
+      resources,
     );
-    resources.push(client, server, session);
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
-    await server.connect(serverTransport);
-    await client.connect(clientTransport);
+    resources.push(session);
 
     const capture = async (replacement: string) => {
       const result = await client.callTool({
@@ -239,15 +229,11 @@ itWithCaptureCapability(
         logger: silentLogger,
       },
     );
-    const mcp = new Client(
+    const mcp = await connectFixtureClient(
+      server,
       { name: "process-unknown", version: "1.0.0" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
+      resources,
     );
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
-    resources.push(mcp, server);
-    await server.connect(serverTransport);
-    await mcp.connect(clientTransport);
 
     const captured = await mcp.callTool({
       name: "capture_process_scenario",
@@ -326,15 +312,12 @@ itWithCaptureCapability(
         },
       },
     );
-    const client = new Client(
+    const client = await connectFixtureClient(
+      server,
       { name: "process-mcp-env", version: "1" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
+      resources,
     );
-    resources.push(client, server, session);
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
-    await server.connect(serverTransport);
-    await client.connect(clientTransport);
+    resources.push(session);
 
     const result = await client.callTool({
       name: "capture_process_scenario",

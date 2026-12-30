@@ -74,6 +74,7 @@ const UNSIGNED_BITS = new Map([
   ["u4", 32],
   ["u8", 64],
 ]);
+const METHOD_SCAN_BATCH_SIZE = 128;
 const ROW_BYTES = 128;
 const PARAMETER_SLOT_BYTES = 16;
 const PARAMETER_OBJECT_BYTES = 64;
@@ -149,14 +150,14 @@ const pushedConstants = (
   return pushed.reverse();
 };
 
-const recover = (
+function* recoverSteps(
   bytes: Buffer,
   artifact: ManagedFeatureInventory["artifact"],
   input: Pick<
     InventoryManagedFeaturesInput,
     "max_entries" | "max_text_bytes" | "max_metadata_representation_bytes"
   >,
-): ManagedFeatureInventory => {
+): Generator<void, ManagedFeatureInventory> {
   const pe = readManagedPeLayout(bytes);
   if (pe.cli === null)
     throw unsupportedInput(
@@ -456,10 +457,11 @@ const recover = (
       });
     }
   };
-  const scanMethod = (
+  let scannedItems = 0;
+  function* scanMethod(
     definition: ReturnType<typeof readMethodDefinitionRow>,
     method: string,
-  ): boolean => {
+  ): Generator<void, boolean> {
     const { instructions, scanned } = methodInstructions(
       bytes,
       pe,
@@ -473,6 +475,7 @@ const recover = (
       index,
       { opcode, reference, offset },
     ] of instructions.entries()) {
+      if (++scannedItems % METHOD_SCAN_BATCH_SIZE === 0) yield;
       if (reference === null) continue;
       if (opcode === "ldstr" && reference.table === USER_STRING_TABLE) {
         const value = guidOf(reference);
@@ -495,15 +498,16 @@ const recover = (
       }
     }
     return scanned;
-  };
+  }
 
   const methodRows = layout.table(METHOD_DEF_TABLE)?.rowCount ?? 0;
   let undecoded = 0;
   for (let row = 1; row <= methodRows; row += 1) {
+    if (++scannedItems % METHOD_SCAN_BATCH_SIZE === 0) yield;
     const definition = readMethodDefinitionRow(bytes, layout, row);
-    budget.withTransientScope(() => {
+    yield* budget.withTransientScopeSteps(function* () {
       try {
-        if (!scanMethod(definition, methodName(row, definition)))
+        if (!(yield* scanMethod(definition, methodName(row, definition))))
           undecoded += 1;
       } catch (cause: unknown) {
         const malformed =
@@ -547,13 +551,13 @@ const recover = (
     },
     limitations,
   };
-};
+}
 
-export const inventoryManagedFeatures = (
-  ...args: Parameters<typeof recover>
-): ManagedFeatureInventory => {
+export function* inventoryManagedFeaturesSteps(
+  ...args: Parameters<typeof recoverSteps>
+): Generator<void, ManagedFeatureInventory> {
   try {
-    return recover(...args);
+    return yield* recoverSteps(...args);
   } catch (cause: unknown) {
     return throwManagedReaderParseFailure(
       MANAGED_FEATURE_INVENTORY_FORMAT,
@@ -561,4 +565,4 @@ export const inventoryManagedFeatures = (
       args[2],
     );
   }
-};
+}

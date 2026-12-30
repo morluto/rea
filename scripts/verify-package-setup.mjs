@@ -11,7 +11,7 @@ import {
 import { dirname, isAbsolute, join } from "node:path";
 import { parse as parseToml } from "smol-toml";
 
-import { TOOL_CONTRACTS } from "../dist/contracts/toolContracts.js";
+import { assertPackagedSkillAligned } from "./lib/packaged-skill.mjs";
 import {
   pathExists,
   runSettledConcurrent,
@@ -412,20 +412,6 @@ const assertSkill = async ({ skillPath, siblingSkillPath, root }) => {
     throw new Error("packaged skill installation modified a sibling skill");
 };
 
-const assertAlignedDoctor = (alignedDoctorExecution) => {
-  const alignedDoctor = JSON.parse(alignedDoctorExecution.stdout);
-  if (
-    alignedDoctorExecution.status !== (alignedDoctor.healthy ? 0 : 1) ||
-    alignedDoctor.identity?.skill?.state !== "aligned" ||
-    alignedDoctor.identity?.skill?.installed_tool_count !==
-      TOOL_CONTRACTS.length ||
-    alignedDoctor.checks?.some(({ name }) => name === "skill:identity")
-  )
-    throw new Error(
-      "packaged doctor did not report the upgraded skill aligned",
-    );
-};
-
 const verifyConfigReadback = async ({
   cli,
   claudeConfig,
@@ -601,6 +587,7 @@ export async function verifyPackageSetup({
   commands,
   cli,
   packageRunnerCli,
+  expectedToolCount,
   environment,
   home,
   npxLog,
@@ -652,16 +639,23 @@ export async function verifyPackageSetup({
     unchangedPaths,
   };
   await verifyInteractiveSetup(terminalOptions);
-  await verifyRedirectedStdoutSetup(terminalOptions);
-  await verifySetupPlan({
-    ...cliOptions,
-    claudeConfig,
-    cursorConfig,
-    codexTarget,
-    opencodeConfig,
-    opencodeOriginal: OPENCODE_ORIGINAL,
-    supportedSetupHost,
-  });
+  await runSettledConcurrent(
+    [
+      () => verifyRedirectedStdoutSetup(terminalOptions),
+      () =>
+        verifySetupPlan({
+          ...cliOptions,
+          claudeConfig,
+          cursorConfig,
+          codexTarget,
+          opencodeConfig,
+          opencodeOriginal: OPENCODE_ORIGINAL,
+          supportedSetupHost,
+        }),
+    ],
+    2,
+    (verify) => verify(),
+  );
   const doctorExecution = await verifySetupApply({
     ...cliOptions,
     home,
@@ -683,7 +677,7 @@ export async function verifyPackageSetup({
       claudeOriginal,
       cursorOriginal,
     });
-    assertAlignedDoctor(doctorExecution);
+    assertPackagedSkillAligned(doctorExecution, expectedToolCount);
     await verifySetupFailureRecovery({
       ...cliOptions,
       claudeConfig,

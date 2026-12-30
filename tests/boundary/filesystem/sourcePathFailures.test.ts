@@ -45,7 +45,9 @@ it.skipIf(process.platform === "win32")(
       category: "invalid_input",
       message: expect.stringContaining("symbolic-link"),
     });
-    expect(await captureProcessScenarioFile(path)).toMatchObject({
+    const capture = await captureProcessScenarioFile(path);
+    if (capture.ok) throw new Error("Expected a capture path refusal");
+    expect(projectAnalysisError(capture.error)).toMatchObject({
       code: "invalid_request",
       category: "invalid_input",
       message: expect.stringContaining("ELOOP"),

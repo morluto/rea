@@ -44,11 +44,13 @@ import {
 import {
   msixPackagesDirectory,
   packagePrivateLauncherBlocker,
-} from "./MsixPackageStorage.js";
+} from "../filesystem/MsixPackageStorage.js";
 import {
   installedReaPackageEvidence,
   nixRegistrationLauncher,
   removedReaInstallation,
+  startsSameReaBuild,
+  type RemovedReaInstallation,
 } from "./InstalledReaPackage.js";
 
 type PackageRunner = "npx" | "bunx";
@@ -79,6 +81,17 @@ export const invokingPackageRunner = (
   )?.startsWith("bun/") === true
     ? "bunx"
     : "npx";
+};
+
+export const cliInvocation = (
+  environment: Readonly<NodeJS.ProcessEnv>,
+  platform: NodeJS.Platform,
+  packageSpecifier: string = PRODUCT_IDENTITY.packageName,
+): string => {
+  const runner = invokingPackageRunner(environment, platform);
+  return runner === undefined
+    ? PRODUCT_IDENTITY.cliBinary
+    : `${runner} ${packageSpecifier}`;
 };
 
 export const withoutPackageRunnerIdentity = (
@@ -393,6 +406,20 @@ const entrypointOwnership = (
   return evidence === "unknown" ? { identity: "unknown" } : { identity };
 };
 
+const runtimeScriptOwnership = (
+  script: string,
+  currentCommandPath: string,
+): EntrypointOwnership => {
+  const ownership = entrypointOwnership(
+    entrypointIdentity(script, currentCommandPath),
+    script,
+  );
+  return ownership.installation === "other" &&
+    startsSameReaBuild(script, currentCommandPath)
+    ? { ...ownership, installation: "same_build" }
+    : ownership;
+};
+
 const otherRuntimeScriptOwnership = (
   script: string,
   currentCommandPath: string,
@@ -554,6 +581,19 @@ const transientLauncherRoots = (
   });
 };
 
+const WINDOWS_SESSION_PATH =
+  /(?:^|[\\/])fnm_multishells[\\/]\d+_\d+(?:_\d{10})?(?:[\\/]|$)/iu;
+
+const persistentWindowsPath = (path: string): string | undefined => {
+  if (!WINDOWS_SESSION_PATH.test(path)) return path;
+  try {
+    const target = realpathSync.native(path);
+    return WINDOWS_SESSION_PATH.test(target) ? undefined : target;
+  } catch {
+    return undefined;
+  }
+};
+
 const transientLauncherPath = (
   path: string,
   roots: readonly string[],
@@ -571,7 +611,6 @@ export const transientClientLauncherPaths = (
   environment: Readonly<NodeJS.ProcessEnv>,
   platform: NodeJS.Platform,
 ): readonly string[] => {
-  if (platform === "win32") return [];
   const shim = registeredAubeShim(command);
   const paths =
     shim !== undefined
@@ -579,6 +618,8 @@ export const transientClientLauncherPaths = (
       : command.length === 3 && command[2] === "mcp"
         ? command.slice(0, 2)
         : [];
+  if (platform === "win32")
+    return paths.filter((path) => WINDOWS_SESSION_PATH.test(path));
   if (paths.length === 0) return [];
   const roots = transientLauncherRoots(environment);
   return paths.filter((path) => usesTransientLauncherPath(path, roots));
@@ -589,7 +630,7 @@ const registrationEntrypointPath = (
   environment: Readonly<NodeJS.ProcessEnv>,
   platform: NodeJS.Platform,
 ): string | undefined => {
-  if (platform === "win32") return entrypoint;
+  if (platform === "win32") return persistentWindowsPath(entrypoint);
   const alias = sameFileExecutableAlias(
     entrypoint,
     PRODUCT_IDENTITY.cliBinary,
@@ -617,7 +658,7 @@ export const registrationRuntimePath = (
   excludedPath?: string,
 ): string | undefined =>
   platform === "win32"
-    ? executable
+    ? persistentWindowsPath(executable)
     : sameFileExecutableAlias(
         executable,
         runtime,
@@ -699,8 +740,8 @@ export interface ClientRegistrationCommandFacts {
     | "package_runner"
     | "unknown";
   readonly entrypoint: string | undefined;
-  readonly installation?: "current" | "other";
-  readonly removedInstallation?: "npx" | "nix";
+  readonly installation?: "current" | "same_build" | "other";
+  readonly removedInstallation?: RemovedReaInstallation;
   readonly independentFallback?: boolean;
   readonly package:
     | {
@@ -859,10 +900,7 @@ const inspectDirectRegistrationCommand = (
           : "runtime_script",
       ...(selectedEntrypoint === undefined || !currentPathAvailable
         ? { identity: "unknown" }
-        : entrypointOwnership(
-            entrypointIdentity(selectedEntrypoint, currentCommandPath),
-            selectedEntrypoint,
-          )),
+        : runtimeScriptOwnership(selectedEntrypoint, currentCommandPath)),
       entrypoint: selectedEntrypoint,
       package: undefined,
     };

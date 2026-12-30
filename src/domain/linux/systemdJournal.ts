@@ -556,13 +556,53 @@ class JournalScanner {
       return;
     }
     const nextOffset = align8(this.#lastObjectEnd);
-    if (nextOffset + JOURNAL_OBJECT_HEADER_BYTES > this.#fileBytes) {
-      this.#phase = "closed";
-      return;
-    }
     this.#skipRemaining = nextOffset - offset - JOURNAL_OBJECT_HEADER_BYTES;
     this.#offset = nextOffset;
     this.#phase = this.#skipRemaining > 0 ? "skipping" : "objects";
+  }
+
+  #recordObjectChainLimitations(header: JournalHeaderFacts): void {
+    const tailUnreached =
+      this.#tailObjectOffset !== null &&
+      this.#tailObjectOffset <= BigInt(Number.MAX_SAFE_INTEGER) &&
+      !this.#tailReached &&
+      Number(this.#tailObjectOffset) >= this.#lastObjectEnd;
+
+    if (
+      (this.#phase === "objects" || this.#phase === "skipping") &&
+      (tailUnreached || header.n_objects > this.#objectCount)
+    )
+      this.#limitations.push(
+        `the object chain ends before the next ${String(JOURNAL_OBJECT_HEADER_BYTES)}-byte object header at byte offset ${String(this.#offset)}: ${String(this.#objectHeaderFilled)} of ${String(JOURNAL_OBJECT_HEADER_BYTES)} bytes are present`,
+      );
+    if (this.#objectCount !== header.n_objects)
+      this.#limitations.push(
+        `the header declares ${String(header.n_objects)} object(s) but the object chain yielded ${String(this.#objectCount)} readable object header(s)`,
+      );
+    if (this.#truncatedCount > 0)
+      this.#limitations.push(
+        "the object chain ends at an object whose declared size does not fit the file; its payload is not covered",
+      );
+    if (this.#undersizedObjectCount > 0)
+      this.#limitations.push(
+        `${String(this.#undersizedObjectCount)} object(s) declare a size below the 16-byte object header, which is a self-contradictory declaration rather than a file cut short; no bytes of theirs are covered`,
+      );
+    if (this.#overflowedObjectCount > 0)
+      this.#limitations.push(
+        `${String(this.#overflowedObjectCount)} object(s) declare a size above 2^53-1 and are reported with that ceiling and \`size_overflowed: true\``,
+      );
+    if (this.#arenaEnd !== null && this.#arenaEnd > this.#fileBytes)
+      this.#limitations.push(
+        `the header declares an arena ending at ${String(this.#arenaEnd)}, past the ${String(this.#fileBytes)}-byte file; ${String(this.#arenaEnd - this.#fileBytes)} declared arena byte(s) are absent`,
+      );
+    if (this.#outsideArenaCount > 0)
+      this.#limitations.push(
+        `${String(this.#outsideArenaCount)} object(s) declare an extent past the end of the arena the header declares; the object chain stops there`,
+      );
+    if (tailUnreached)
+      this.#limitations.push(
+        `the header declares a tail object at ${String(this.#tailObjectOffset)} that the walked chain never reached; the object area is not complete`,
+      );
   }
 
   finish(): Result<JournalInventory, RegionDecodeFailure> {
@@ -592,42 +632,8 @@ class JournalScanner {
         extent: { availableBytes, requiredBytes },
       });
     }
-    const tailUnreached =
-      !this.#emptyChainDeclared &&
-      this.#tailObjectOffset !== null &&
-      this.#tailObjectOffset <= BigInt(Number.MAX_SAFE_INTEGER) &&
-      !this.#tailReached &&
-      Number(this.#tailObjectOffset) >= this.#lastObjectEnd;
-
     if (header.header_size > 0) {
-      if (this.#objectCount !== header.n_objects)
-        this.#limitations.push(
-          `the header declares ${String(header.n_objects)} object(s) but the object chain yielded ${String(this.#objectCount)} readable object header(s)`,
-        );
-      if (this.#truncatedCount > 0)
-        this.#limitations.push(
-          "the object chain ends at an object whose declared size does not fit the file; its payload is not covered",
-        );
-      if (this.#undersizedObjectCount > 0)
-        this.#limitations.push(
-          `${String(this.#undersizedObjectCount)} object(s) declare a size below the 16-byte object header, which is a self-contradictory declaration rather than a file cut short; no bytes of theirs are covered`,
-        );
-      if (this.#overflowedObjectCount > 0)
-        this.#limitations.push(
-          `${String(this.#overflowedObjectCount)} object(s) declare a size above 2^53-1 and are reported with that ceiling and \`size_overflowed: true\``,
-        );
-      if (this.#arenaEnd !== null && this.#arenaEnd > this.#fileBytes)
-        this.#limitations.push(
-          `the header declares an arena ending at ${String(this.#arenaEnd)}, past the ${String(this.#fileBytes)}-byte file; ${String(this.#arenaEnd - this.#fileBytes)} declared arena byte(s) are absent`,
-        );
-      if (this.#outsideArenaCount > 0)
-        this.#limitations.push(
-          `${String(this.#outsideArenaCount)} object(s) declare an extent past the end of the arena the header declares; the object chain stops there`,
-        );
-      if (tailUnreached)
-        this.#limitations.push(
-          `the header declares a tail object at ${String(this.#tailObjectOffset)} that the walked chain never reached; the object area is not complete`,
-        );
+      this.#recordObjectChainLimitations(header);
       if (this.#unknownTypeCount > 0)
         this.#limitations.push(
           `${String(this.#unknownTypeCount)} object header(s) declare a type outside the known range`,

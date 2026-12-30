@@ -201,28 +201,27 @@ export const callOpenAfterTypeArguments = (tokens, start) => {
 
 const whitespace = /\s+/uy;
 const isWhitespace = (char) =>
-  char === " " || char === "\n" || char === "\t" || /\s/u.test(char);
+  char === " " ||
+  char === "\n" ||
+  char === "\t" ||
+  ((char < " " || char > "~") && /\s/u.test(char));
 
-const wordPatterns = [
-  ["id", identifier],
-  ["number", number],
-  ["punct", punctuator],
-];
+const matchingToken = (source, at, pattern, kind) => {
+  pattern.lastIndex = at;
+  if (pattern.test(source))
+    return { kind, text: source.slice(at, pattern.lastIndex), start: at };
+};
 
 const wordToken = (source, at) => {
   const char = source[at];
   if (singlePunctuation.includes(char))
     return { kind: "punct", text: char, start: at };
-  for (const [tokenKind, pattern] of wordPatterns) {
-    pattern.lastIndex = at;
-    if (pattern.test(source))
-      return {
-        kind: tokenKind,
-        text: source.slice(at, pattern.lastIndex),
-        start: at,
-      };
-  }
-  return undefined;
+  return (
+    (char === "." || (char >= "0" && char <= "9")
+      ? matchingToken(source, at, number, "number")
+      : matchingToken(source, at, identifier, "id")) ??
+    matchingToken(source, at, punctuator, "punct")
+  );
 };
 
 const controlHead = (tokens) => {
@@ -390,15 +389,21 @@ const scan = (source, keepTokens) => {
     functionParameters: undefined,
     functionReturn: undefined,
   };
+  const end = keepTokens
+    ? source.length
+    : Math.max(source.lastIndexOf("//"), source.lastIndexOf("/*")) + 1;
   let at = 0;
-  while (at < source.length) {
+  while (at < end) {
     const char = source[at];
     const start = at;
     const comment = commentEnd(source, at);
     if (isWhitespace(char)) {
-      whitespace.lastIndex = at;
-      whitespace.test(source);
-      at = whitespace.lastIndex;
+      at += 1;
+      if (at < end && isWhitespace(source[at])) {
+        whitespace.lastIndex = at;
+        whitespace.test(source);
+        at = whitespace.lastIndex;
+      }
     } else if (comment !== undefined) {
       at = comment;
       comments.push({ text: source.slice(start, at), end: at });

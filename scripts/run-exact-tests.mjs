@@ -1,5 +1,7 @@
-import { lstat, realpath, stat } from "node:fs/promises";
-import { parse, relative, resolve, sep } from "node:path";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { lstat, readFile, realpath, stat } from "node:fs/promises";
+import { join, parse, relative, resolve, sep } from "node:path";
+import { zstdDecompressSync } from "node:zlib";
 
 import { createVitest, parseCLI } from "vitest/node";
 
@@ -9,10 +11,14 @@ import {
 } from "./lib/test-projects.mjs";
 
 const args = process.argv.slice(2);
-const ciSelected = args[0] === "ci-selected";
+const ciWindowsCurated = args[0] === "ci-windows-curated";
+const ciSelected = args[0] === "ci-selected" || ciWindowsCurated;
 const ciFastBuilt = args[0] === "ci-fast-built";
 const ciWindowsGated = args[0] === "ci-windows-gated";
 const ciInventory = ciFastBuilt || ciWindowsGated;
+const useFastTestData = process.env.REA_CI_FAST_TEST_DATA === "1";
+delete process.env.REA_CI_FAST_TEST_DATA;
+const builtProjectNames = new Set(BUILT_TEST_PROJECTS.map(({ name }) => name));
 if (ciSelected || ciInventory) args[0] = "run";
 const { filter, options } = parseCLI(["vitest", ...args]);
 if (
@@ -24,11 +30,17 @@ if (ciFastBuilt && filter.length > 0)
   throw new Error("Fast built test groups use the configured test inventory");
 if (ciWindowsGated && filter.length > 0)
   throw new Error("Windows-gated test groups use the tracked test inventory");
-const requested = ciWindowsGated
+let requested = ciWindowsGated
   ? (await import("./ci/darwin-gated-tests.mjs")).windowsX64GatedTests(
       process.cwd(),
     )
   : filter;
+if (ciWindowsCurated && process.env.CI_CURATED_WINDOWS_SELECTION) {
+  const { parseTestSelection } = await import("./ci/test-plan.mjs");
+  const plan = parseTestSelection(process.env.CI_CURATED_WINDOWS_SELECTION);
+  if (plan.mode === "selected" && plan.shards === 1)
+    requested = [...new Set([...filter, ...plan.files])];
+}
 const vitest = await createVitest({ ...options, watch: false });
 const signalExitCodes = { SIGINT: 130, SIGTERM: 143 };
 let shutdownSignal;
@@ -47,13 +59,11 @@ try {
   if (shutdownSignal === undefined) await vitest.standalone();
   if (shutdownSignal === undefined) {
     const discovered = new Map();
-    for (const specification of await vitest.globTestSpecifications()) {
+    for (const specification of await testInventory()) {
       const path = resolve(specification.moduleId);
       if (
         ciFastBuilt &&
-        (!BUILT_TEST_PROJECTS.some(
-          ({ name }) => name === specification.project.name,
-        ) ||
+        (!builtProjectNames.has(specification.project.name) ||
           LINUX_X64_BUILT_TEST_FILES.includes(relative(process.cwd(), path)))
       )
         continue;
@@ -132,16 +142,16 @@ try {
         specifications,
       );
     }
-    if (ciFastBuilt && shutdownSignal === undefined) {
-      const acceptance = specifications.find(
-        ({ project }) => project.name === "acceptance",
-      )?.project;
-      if (acceptance) {
-        const { completeDetailCommands } =
-          await import("./lib/complete-evidence.mjs");
-        acceptance.provide("cliDetailCommands", await completeDetailCommands());
-      }
-    }
+    if (
+      (ciFastBuilt || (ciSelected && !vitest.config.coverage.enabled)) &&
+      shutdownSignal === undefined &&
+      specifications.some(
+        ({ project, moduleId }) =>
+          project.name === "acceptance" &&
+          (ciFastBuilt || moduleId.endsWith("Cli.test.ts")),
+      )
+    )
+      await provideBuiltTestData(specifications);
     if (shutdownSignal === undefined)
       await vitest.runTestSpecifications(specifications);
   }
@@ -150,6 +160,59 @@ try {
 }
 if (shutdownSignal !== undefined)
   process.exitCode = signalExitCodes[shutdownSignal];
+
+async function provideBuiltTestData(specifications) {
+  const projects = new Set(
+    specifications
+      .map(({ project }) => project)
+      .filter(({ name }) => builtProjectNames.has(name)),
+  );
+  if (!ciFastBuilt || vitest.config.coverage.enabled || !useFastTestData) {
+    const { completeDetailCommands } =
+      await import("./lib/complete-evidence.mjs");
+    const commands = await completeDetailCommands();
+    for (const project of projects)
+      project.provide("cliDetailCommands", commands);
+    return;
+  }
+  const { cliDetailCommands, schemas } = JSON.parse(
+    zstdDecompressSync(
+      await readFile(".cache/ci-fast-test-data.json.zst"),
+    ).toString(),
+  );
+  if (shutdownSignal !== undefined) return;
+  const directory = join(
+    vitest.getProjectByName("acceptance").tmpDir,
+    "canonical-schemas",
+  );
+  mkdirSync(directory, { recursive: true });
+  const files = [];
+  for (const { name, ...projection } of schemas) {
+    const file = join(directory, files.length + ".json");
+    writeFileSync(file, JSON.stringify(projection));
+    files.push([name, file]);
+  }
+  for (const project of projects) {
+    project.provide("cliDetailCommands", cliDetailCommands);
+    project.provide("canonicalSchemaFiles", files);
+  }
+}
+
+async function testInventory() {
+  if (ciFastBuilt) return vitest.globTestSpecifications();
+
+  const specifications = [];
+  for (const path of requested) {
+    const absolute = resolve(path);
+    const matches = vitest.getModuleSpecifications(
+      absolute.split(sep).join("/"),
+    );
+    if (matches.length !== 1 || resolve(matches[0].moduleId) !== absolute)
+      return vitest.globTestSpecifications();
+    specifications.push(matches[0]);
+  }
+  return specifications;
+}
 
 async function hasMismatchedSymlinkComponent(selected, candidate) {
   const selectedAbsolute = resolve(selected);

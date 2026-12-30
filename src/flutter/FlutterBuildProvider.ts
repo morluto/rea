@@ -1,3 +1,4 @@
+import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
 import { isMissingPathError } from "../filesystem/isMissingPathError.js";
 import type { z } from "zod";
 import { FLUTTER_PROVIDER_IDENTITY } from "./FlutterProviderIdentity.js";
@@ -8,6 +9,7 @@ import {
   AnalysisCleanupLease,
   AnalysisCleanupLeaseGroup,
   ArtifactReaderFailure,
+  zipPackageConstraint,
   type ArtifactEntry,
   ZipArtifactReader,
 } from "../resources/index.js";
@@ -59,7 +61,6 @@ import {
 } from "../domain/analysisErrorCore.js";
 import { isAbortWithReason } from "../process/SignalAbort.js";
 import { compareUnicodeCodePoints } from "../domain/unicodeCodePointOrder.js";
-import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
 import {
   AnalysisError,
   type AnalysisPartialObservation,
@@ -84,10 +85,7 @@ import { privateWorkspaceFailure } from "../process/privateWorkspaceFailure.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import type { AnalysisSettingsReader } from "../domain/analysisSettings.js";
 import type { ArtifactMemberCount } from "../domain/artifactReaderLimits.js";
-import {
-  operationZipMemberCount,
-  zipMemberCountConstraint,
-} from "../config/artifactMemberCount.js";
+import { operationZipMemberCount } from "../config/artifactMemberCount.js";
 
 const IDENTIFIER_PATTERN = /^[A-Za-z_$][A-Za-z0-9_$]*$/u;
 
@@ -216,34 +214,16 @@ const readerLimitFailure = (
   limits: FlutterApkLimits,
   memberCount: ArtifactMemberCount,
 ): AnalysisError => {
-  if (cause.fixedAllowance !== undefined)
-    return new AnalysisResourceConstraintError(
-      operation,
-      cause.boundary === "file-size" ? "file-size" : "memory",
-      cause.message,
-      null,
-      { cause, retryable: false, fixedAllowance: cause.fixedAllowance },
-    );
-  const count = zipMemberCountConstraint(operation, cause, memberCount);
-  if (count !== undefined) return count;
-  if (cause.readerLimit !== undefined) {
-    const { effective_value: limit, required_value: required } =
-      cause.readerLimit;
-    return new AnalysisResourceConstraintError(
-      operation,
-      "memory",
-      `The APK's declared member sizes${required === undefined ? "" : ` (${String(required)} bytes)`} exceed its ${String(limit)}-byte expansion allowance.`,
-      { max_expanded_bytes: limit },
-      {
-        cause,
-        ...fixedAllowanceOptions(
-          "The Flutter APK expansion allowance (derived from the APK size)",
-          "parser",
-          { limit, unit: cause.readerLimit.unit },
-        ),
-      },
-    );
-  }
+  const refusal = zipPackageConstraint(
+    operation,
+    cause,
+    memberCount,
+    fixedAllowanceOptions(
+      "The Flutter APK expansion allowance (derived from the APK size)",
+      "parser",
+    ).fixedAllowance,
+  );
+  if (refusal !== undefined) return refusal;
   return new AnalysisResourceConstraintError(
     operation,
     "memory",
@@ -304,7 +284,10 @@ const mapPackageFailure = (
     ? cause
     : mapInputFailure(operation, path, cause, limits, memberCount);
 
+const FLUTTER_LIBRARY = /^(?:\.\/)*lib\/([^/]+)\/(libapp|libflutter)\.so$/u;
+
 interface FlutterLibrary {
+  readonly memberPath: string;
   readonly entry: ArtifactEntry;
   readonly abi: string;
   readonly kind: "libapp" | "libflutter";
@@ -324,14 +307,19 @@ const collectFlutterLibraries = async (
   try {
     for await (const entry of reader.entries(signal)) {
       if (entry.kind !== "file") continue;
-      const match = /^lib\/([^/]+)\/(libapp|libflutter)\.so$/u.exec(entry.path);
+      const memberPath = entry.sourcePath ?? entry.path;
+      const match =
+        FLUTTER_LIBRARY.exec(memberPath) ??
+        (entry.sourcePath === undefined
+          ? null
+          : FLUTTER_LIBRARY.exec(entry.path));
       if (match === null) continue;
       if (paths.has(entry.path))
         throw new AnalysisInputError(operation, undefined, [
           {
             path: ["path"],
             reason: "invalid_format",
-            message: `The selected APK has duplicate Flutter library members: ${path}: ${entry.path}`,
+            message: `The selected APK has duplicate Flutter library members: ${path}: ${memberPath}`,
           },
         ]);
       paths.add(entry.path);
@@ -345,7 +333,7 @@ const collectFlutterLibraries = async (
           `Flutter library inventory names more than ${String(limits.abi_count)} ABIs`,
           { max_flutter_abis: limits.abi_count, observed_abis: abis.size },
         );
-      const pathBytes = Buffer.byteLength(entry.path);
+      const pathBytes = Buffer.byteLength(memberPath);
       if (pathBytes > limits.library_path_bytes)
         throw apkLimitRefusal(
           operation,
@@ -360,6 +348,7 @@ const collectFlutterLibraries = async (
         );
       libraries.push({
         entry,
+        memberPath,
         abi: match[1]!,
         kind: match[2] === "libapp" ? "libapp" : "libflutter",
       });
@@ -554,14 +543,10 @@ export class FlutterBuildProvider {
   ): ZipArtifactReader {
     return this.ownResource(
       snapshot.root,
-      new ZipArtifactReader(
-        snapshot.path,
-        "apk",
-        limits.metadata_read_bytes,
-        undefined,
-        undefined,
-        memberCount.value,
-      ),
+      new ZipArtifactReader(snapshot.path, "apk", {
+        maximumMetadataReadBytes: limits.metadata_read_bytes,
+        memberCount: memberCount.value,
+      }),
     );
   }
 
@@ -852,7 +837,7 @@ export class FlutterBuildProvider {
     memberCount: ArtifactMemberCount,
   ): Promise<Result<AnalysisExecution, AnalysisError>> {
     const operation = "identify_flutter_build";
-    for (const { entry } of flutterEntries) {
+    for (const { entry, memberPath } of flutterEntries) {
       if (
         entry.declaredSize !== null &&
         entry.declaredSize > limits.library_bytes
@@ -863,10 +848,10 @@ export class FlutterBuildProvider {
             "library_bytes",
             limits,
             "file-size",
-            `${entry.path} exceeds the library read budget`,
+            `${memberPath} exceeds the library read budget`,
             {
               max_library_bytes: limits.library_bytes,
-              entry_path: entry.path,
+              entry_path: memberPath,
               declared_bytes: entry.declaredSize,
             },
           ),
@@ -894,7 +879,7 @@ export class FlutterBuildProvider {
     const facts = new Map<string, LibraryFacts>();
     let extractedTotal = 0;
     let libraryIndex = 0;
-    for (const { entry, abi, kind } of flutterEntries) {
+    for (const { entry, memberPath, abi, kind } of flutterEntries) {
       const stream = openEntrySafely(
         reader,
         entry,
@@ -941,10 +926,10 @@ export class FlutterBuildProvider {
               "library_bytes",
               limits,
               "file-size",
-              `${entry.path} exceeds the ${String(limits.library_bytes)}-byte read budget while streaming`,
+              `${memberPath} exceeds the ${String(limits.library_bytes)}-byte read budget while streaming`,
               {
                 max_library_bytes: limits.library_bytes,
-                entry_path: entry.path,
+                entry_path: memberPath,
               },
             ),
           );
@@ -981,7 +966,7 @@ export class FlutterBuildProvider {
               "Snapshot hash candidates exceed the retained evidence budget",
               {
                 max_snapshot_hash_candidates: limits.snapshot_hash_candidates,
-                entry_path: entry.path,
+                entry_path: memberPath,
               },
             ),
           );
@@ -1171,7 +1156,7 @@ export class FlutterBuildProvider {
           "library_bytes",
           limits,
           "file-size",
-          `lib/${selected.abi}/libapp.so declares ${String(declared)} bytes, exceeding the ${String(limits.library_bytes)}-byte read budget`,
+          `${selected.memberPath} declares ${String(declared)} bytes, exceeding the ${String(limits.library_bytes)}-byte read budget`,
           { max_library_bytes: limits.library_bytes },
         ),
       );
@@ -1204,7 +1189,7 @@ export class FlutterBuildProvider {
               "library_bytes",
               limits,
               "file-size",
-              `lib/${selected.abi}/libapp.so exceeds the ${String(limits.library_bytes)}-byte read budget while streaming`,
+              `${selected.memberPath} exceeds the ${String(limits.library_bytes)}-byte read budget while streaming`,
               { max_library_bytes: limits.library_bytes },
             ),
           );

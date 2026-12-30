@@ -74,6 +74,42 @@ it("leaves an MD5 structure written after a shorter payload to the MD5 report", 
   expect(regionOf(snapshot)).toMatchObject(REGION);
 });
 
+it("reports nonzero bytes between the two UF2 metadata positions", async () => {
+  const blocks = uf2Image(RP2040_FAMILY, 0x1000_0000, APP).slice(0, 2);
+  const block = lastBlock([...TAIL], UF2_FLAGS.md5);
+  block.fill(0x5a, 120, 144);
+  block.fill(0x5a, 484, 508);
+  block[144] = 1;
+  block[483] = 2;
+  const snapshot = await inventory([...blocks, block]);
+
+  expect(snapshot.coverage.status).toBe("unknown");
+  expect(snapshot.limitations).toContain(
+    "2 nonzero byte(s) in the data area of 1 UF2 block(s), the first at offset 1168, follow the declared payload and were not examined.",
+  );
+  expect(regionOf(snapshot)).toMatchObject(REGION);
+});
+
+it("leaves the last 24 bytes of the data area available for UF2 metadata", async () => {
+  const blocks = uf2Image(RP2040_FAMILY, 0x1000_0000, APP).slice(0, 2);
+  const block = lastBlock([...TAIL], UF2_FLAGS.md5);
+  block.fill(0x5a, 484, 508);
+  const snapshot = await inventory([...blocks, block]);
+
+  expect(snapshot.coverage.status).toBe("complete");
+  expect(regionOf(snapshot)).toMatchObject(REGION);
+});
+
+it("does not count extension tags between the payload and the final metadata", async () => {
+  const blocks = uf2Image(RP2040_FAMILY, 0x1000_0000, APP).slice(0, 2);
+  const block = lastBlock([...TAIL], UF2_FLAGS.md5 | UF2_FLAGS.extensionTags);
+  block[144] = 1;
+  const snapshot = await inventory([...blocks, block]);
+
+  expect(snapshot.coverage.status).toBe("complete");
+  expect(regionOf(snapshot)).toMatchObject(REGION);
+});
+
 it("leaves a file-container name after its payload to the file-container report", async () => {
   const content = Buffer.from("hello");
   const snapshot = await inventory([
@@ -116,6 +152,21 @@ it("reports nonzero bytes after the payload of a not-main-flash block", async ()
       "1 UF2 block(s) are flagged not main flash (flag 0x1); their 4 payload bytes are in no region.",
       "2 nonzero byte(s) in the data area of 1 UF2 block(s), the first at offset 1572, follow the declared payload and were not examined.",
     ]),
+  );
+  expect(regionOf(snapshot)).toMatchObject(REGION);
+});
+
+it("reports undefined UF2 flag bits as unknown coverage", async () => {
+  const blocks = uf2Image(RP2040_FAMILY, 0x1000_0000, APP);
+  const last = blocks.at(-1);
+  if (last === undefined) throw new Error("Expected a UF2 block");
+  const view = new DataView(last.buffer, last.byteOffset);
+  view.setUint32(8, (view.getUint32(8, true) | 0x2) >>> 0, true);
+  const snapshot = await inventory(blocks);
+
+  expect(snapshot.coverage.status).toBe("unknown");
+  expect(snapshot.limitations).toContain(
+    "1 UF2 block(s) set undefined UF2 flag bits (0x2); the first is block 2 at byte offset 1024 with flags 0x2002. Those bits are not interpreted.",
   );
   expect(regionOf(snapshot)).toMatchObject(REGION);
 });

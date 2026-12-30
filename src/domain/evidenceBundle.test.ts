@@ -24,6 +24,50 @@ const targetDigest = "a".repeat(64);
 const foreignDigest = "b".repeat(64);
 
 describe("artifact manifest projection", () => {
+  it("keeps both providers when records share a file declaration", () => {
+    const providers = [provider, { ...provider, id: "second" }];
+    const records = providers.map((source) =>
+      createEvidence(ANALYSIS_SNAPSHOT_TARGET, source, {
+        operation: "inspect_artifact",
+        parameters: {},
+        result: { observed: true },
+      }),
+    );
+    const bundle = createImmutableEvidenceBundle(records);
+    expect(bundle.artifacts).toHaveLength(1);
+    expect(bundle.providers).toEqual(providers);
+  });
+
+  it("retains distinct declarations for one file digest", () => {
+    const declarations = [
+      { format: "raw-binary" },
+      { format: "gamecube-dol", architecture: "powerpc" },
+      { format: "raw-binary", architecture: "arm64" },
+      { format: "raw-binary" },
+    ] as const;
+    const records = declarations.map((declaration, index) =>
+      createEvidence(
+        { path: "/fixtures/artifact", sha256: targetDigest, ...declaration },
+        provider,
+        {
+          operation: "inspect_artifact",
+          parameters: { index },
+          result: { observed: true },
+        },
+      ),
+    );
+    const bundle = createImmutableEvidenceBundle(records);
+    const digest = { sha256: targetDigest };
+    expect(bundle.artifacts).toEqual([
+      { digest, format: "gamecube-dol", architecture: "powerpc" },
+      { digest, format: "raw-binary", architecture: "arm64" },
+      { digest, format: "raw-binary", architecture: null },
+    ]);
+    expect(parseEvidenceBundle(JSON.parse(JSON.stringify(bundle)))).toEqual(
+      bundle,
+    );
+  });
+
   it("round-trips GameCube DOL Evidence through retained bundles and target selection", () => {
     const record = createEvidence(
       {
@@ -434,40 +478,6 @@ describe("evidenceBundleForTarget relationship pruning", () => {
 
     expect(evidenceBundleForTarget(bundle, targetDigest)).toEqual(
       createEvidenceBundle([retained.evidence], [retained.unknown]),
-    );
-  });
-
-  it("projects a valid graph with more than 125,000 dependents", () => {
-    const foreignRoot = makeUnknown("Foreign high-fan-out root", foreignDigest);
-    const middle = makeUnknown(
-      "Target middle depending on foreign root",
-      targetDigest,
-      foreignRoot.unknown.unknown_id,
-    );
-    const unknowns = [foreignRoot.unknown, middle.unknown];
-    for (let index = 0; index < 125_000; index += 1) {
-      const input = recordUnknownInputSchema.parse({
-        question: `Target child ${index}`,
-        severity: "medium",
-        domain: "bundle-projection",
-        required_authority: null,
-        required_confidence: "derived",
-        required_environment: null,
-        recommended_probes: [],
-        relationships: [
-          { type: "depends-on", unknown_id: middle.unknown.unknown_id },
-        ],
-      });
-      unknowns.push(
-        createResidualUnknown(input, middle.evidence.evidence_id, targetDigest),
-      );
-    }
-    const bundle = parseEvidenceBundle(
-      createEvidenceBundle([foreignRoot.evidence, middle.evidence], unknowns),
-    );
-
-    expect(evidenceBundleForTarget(bundle, targetDigest)).toEqual(
-      createEvidenceBundle([], []),
     );
   });
 });

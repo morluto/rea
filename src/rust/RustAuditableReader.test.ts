@@ -233,6 +233,8 @@ it("reports the absolute end of a short dependency read", async () => {
       kind: "truncated",
       format: "rust-auditable",
       offset: sectionOffset + bytes.length - 1,
+      field: "section",
+      extent: { availableBytes: bytes.length - 1, requiredBytes: bytes.length },
     },
   });
 });
@@ -524,4 +526,27 @@ it("admits dependency expansion before allocating normalized or reverse edges", 
       }),
     }),
   );
+});
+
+it("measures a short PE padding read independently of the compressed prefix", async () => {
+  const compressed = deflateSync(Buffer.from('{"packages":[]}'));
+  const size = 512;
+  const padding = size - compressed.length;
+  await expect(
+    readAuditableSectionFromReader(
+      ".dep-v0",
+      { offset: sectionOffset, size },
+      async (at) =>
+        at === sectionOffset ? compressed : Buffer.alloc(padding - 1),
+      async () => {},
+      { compressedBytes: compressed.length, peFileAlignment: size },
+    ),
+  ).rejects.toMatchObject({
+    failure: {
+      kind: "truncated",
+      field: "section",
+      offset: sectionOffset + size - 1,
+      extent: { availableBytes: padding - 1, requiredBytes: padding },
+    },
+  });
 });

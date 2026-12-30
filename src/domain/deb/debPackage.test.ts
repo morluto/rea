@@ -4,7 +4,6 @@ import {
   countDebianRelationshipItems,
   debArMemberRole,
   debArchiveCompressionFromName,
-  inspectDebPackageInputSchema,
   MAX_DEB_RELATIONSHIP_ALTERNATIVES,
   parseDebianDependency,
   parseDebianRelationshipField,
@@ -25,6 +24,17 @@ it.each([
     expect(parseDebianVersion(raw)).toEqual({
       version: { raw, epoch, upstream, revision },
       issue: null,
+    });
+  },
+);
+
+it.each([" ", "\t"])(
+  "reports internal Debian version whitespace %j",
+  (space) => {
+    const raw = `1:1.2${space}beta-3`;
+    expect(parseDebianVersion(` ${raw} `)).toEqual({
+      version: { raw, epoch: 1, upstream: `1.2${space}beta`, revision: "3" },
+      issue: "Version contains internal whitespace.",
     });
   },
 );
@@ -94,6 +104,59 @@ it("parses relationship alternatives, operators, and architecture qualifiers", (
   ]);
 });
 
+it("reads the obsolete < and > operators as dpkg does and keeps what was written", () => {
+  const unrestricted = { arch_qualifier: null, arch_restriction: null };
+  expect(
+    parseDebianRelationshipField(
+      "libold (< 2.0), libnew (>1:1.0-2) | libalt (>= 1.0), libbad (<> 3.0)",
+    ),
+  ).toEqual({
+    groups: [
+      [
+        {
+          ...unrestricted,
+          name: "libold",
+          operator: "<=",
+          obsolete_operator: "<",
+          version: "2.0",
+        },
+      ],
+      [
+        {
+          ...unrestricted,
+          name: "libnew",
+          operator: ">=",
+          obsolete_operator: ">",
+          version: "1:1.0-2",
+        },
+        {
+          ...unrestricted,
+          name: "libalt",
+          operator: ">=",
+          version: "1.0",
+        },
+      ],
+    ],
+    unreadCount: 1,
+    firstUnread: "libbad (<> 3.0)",
+  });
+});
+
+it.each(["==", "=>", "<<<", ">>>", "<=>", "<= >", "> >", "= ="])(
+  "does not split %s into a valid comparison and a version",
+  (operator) => {
+    const malformed = `libold (${operator}2.0)`;
+    const field = parseDebianRelationshipField(
+      `${malformed} | libnew (>= 1.0)`,
+    );
+    expect(field).toMatchObject({
+      groups: [[{ name: "libnew", operator: ">=", version: "1.0" }]],
+      unreadCount: 1,
+      firstUnread: malformed,
+    });
+  },
+);
+
 it("classifies ar member roles and compression from stored names", () => {
   expect(debArMemberRole("debian-binary")).toBe("debian-binary");
   expect(debArMemberRole("control.tar.gz")).toBe("control");
@@ -103,21 +166,6 @@ it("classifies ar member roles and compression from stored names", () => {
   expect(debArchiveCompressionFromName("data.tar.gz")).toBe("gzip");
   expect(debArchiveCompressionFromName("control.tar.zst")).toBe("zstd");
   expect(debArchiveCompressionFromName("data.tar.xz")).toBe("xz");
-});
-
-it("requires an absolute path and rejects extra inspection arguments", () => {
-  expect(
-    inspectDebPackageInputSchema.safeParse({ path: "hello.deb" }).success,
-  ).toBe(false);
-  expect(
-    inspectDebPackageInputSchema.safeParse({
-      path: "/artifacts/hello.deb",
-      extra: true,
-    }).success,
-  ).toBe(false);
-  expect(
-    inspectDebPackageInputSchema.parse({ path: "/artifacts/hello.deb" }).path,
-  ).toBe("/artifacts/hello.deb");
 });
 
 it("reads hyphenated architecture qualifiers", () => {

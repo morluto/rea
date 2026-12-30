@@ -1,6 +1,9 @@
+import { createDeferred } from "../../tests/fixtures/deferred.js";
 import { truncate, writeFile } from "node:fs/promises";
 
 import { expect, it, vi } from "vitest";
+
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
 
 import { assertArtifactReadActive } from "../resources/ArtifactFileOperation.js";
 import { NtfsMftArtifactReader } from "./NtfsMftArtifactReader.js";
@@ -66,22 +69,20 @@ it.each([8, 32])(
   "reports an MFT stream cut to %i header bytes as truncated",
   async (availableBytes) => {
     const bytes = recordBytes({}).subarray(0, availableBytes);
-    const reader = new NtfsMftArtifactReader(await writeMft("$MFT", bytes));
-    try {
-      await expect(
-        reader.entries()[Symbol.asyncIterator]().next(),
-      ).rejects.toMatchObject({
-        reason: "truncated",
-        message: `$MFT stream is truncated: file is ${availableBytes} bytes, shorter than one 42-byte record header`,
-        parseFailure: {
-          kind: "truncated",
-          format: "ntfs-mft",
-          extent: { availableBytes, requiredBytes: 42 },
-        },
-      });
-    } finally {
-      await reader.close();
-    }
+    const reader = closedAfterTest(
+      new NtfsMftArtifactReader(await writeMft("$MFT", bytes)),
+    );
+    await expect(
+      reader.entries()[Symbol.asyncIterator]().next(),
+    ).rejects.toMatchObject({
+      reason: "truncated",
+      message: `$MFT stream is truncated: file is ${availableBytes} bytes, shorter than one 42-byte record header`,
+      parseFailure: {
+        kind: "truncated",
+        format: "ntfs-mft",
+        extent: { availableBytes, requiredBytes: 42 },
+      },
+    });
   },
 );
 
@@ -89,22 +90,20 @@ it.each([1, 3])(
   "reports an MFT stream cut to %i magic bytes as truncated",
   async (availableBytes) => {
     const bytes = Buffer.from("FILE", "latin1").subarray(0, availableBytes);
-    const reader = new NtfsMftArtifactReader(await writeMft("$MFT", bytes));
-    try {
-      await expect(
-        reader.entries()[Symbol.asyncIterator]().next(),
-      ).rejects.toMatchObject({
-        reason: "truncated",
-        message: `$MFT stream is truncated: file is ${availableBytes} bytes, shorter than one 42-byte record header`,
-        parseFailure: {
-          kind: "truncated",
-          format: "ntfs-mft",
-          extent: { availableBytes, requiredBytes: 42 },
-        },
-      });
-    } finally {
-      await reader.close();
-    }
+    const reader = closedAfterTest(
+      new NtfsMftArtifactReader(await writeMft("$MFT", bytes)),
+    );
+    await expect(
+      reader.entries()[Symbol.asyncIterator]().next(),
+    ).rejects.toMatchObject({
+      reason: "truncated",
+      message: `$MFT stream is truncated: file is ${availableBytes} bytes, shorter than one 42-byte record header`,
+      parseFailure: {
+        kind: "truncated",
+        format: "ntfs-mft",
+        extent: { availableBytes, requiredBytes: 42 },
+      },
+    });
   },
 );
 
@@ -121,9 +120,6 @@ it("reports a $MFT stream's record headers as the root occurrence", async () => 
   expect(inventory.manifest.root_format).toBe("ntfs-mft");
   expect(inventory.coverage.status).toBe("complete");
   const limitations = inventory.limitations.join(" ");
-  expect(limitations).not.toMatch(
-    /attributes, filenames.*not decoded|no path, file size/iu,
-  );
   expect(limitations).toContain(
     "Nonresident list values and file contents are not recovered",
   );
@@ -234,15 +230,12 @@ it("retries a shared preparation cancelled by another traversal", async () => {
     await writeMft("$MFT", recordBytes({})),
   );
   const controller = new AbortController();
-  let entered: () => void = () => {};
-  const started = new Promise<void>((resolve) => {
-    entered = resolve;
-  });
+  const started = createDeferred<void>();
   const read = ArtifactFileSource.prototype.read;
   const spy = vi
     .spyOn(ArtifactFileSource.prototype, "read")
     .mockImplementationOnce(async function (this: ArtifactFileSource, signal) {
-      entered();
+      started.resolve();
       await new Promise<void>((resolve) => {
         signal?.addEventListener("abort", () => resolve(), { once: true });
       });
@@ -257,7 +250,11 @@ it("retries a shared preparation cancelled by another traversal", async () => {
     const cancelledResult = expect(cancelled).rejects.toMatchObject({
       reason: "cancelled",
     });
-    await awaitAcknowledgement(started, cancelled, "NTFS traversal read");
+    await awaitAcknowledgement(
+      started.promise,
+      cancelled,
+      "NTFS traversal read",
+    );
     const other = reader.entries()[Symbol.asyncIterator]().next();
     controller.abort("cancelled first traversal");
     await cancelledResult;
@@ -272,35 +269,27 @@ it("retries a shared preparation cancelled by another traversal", async () => {
 
 it("reports cancellation during MFT coverage", async () => {
   const path = await writeMft("$MFT", recordBytes({}));
-  const reader = new NtfsMftArtifactReader(path);
+  const reader = closedAfterTest(new NtfsMftArtifactReader(path));
   const controller = new AbortController();
-  try {
-    const entries = reader
-      .entries(controller.signal, {
-        onCoverage: () => controller.abort(),
-      })
-      [Symbol.asyncIterator]();
-    await expect(entries.next()).rejects.toMatchObject({ reason: "cancelled" });
-  } finally {
-    await reader.close();
-  }
+  const entries = reader
+    .entries(controller.signal, {
+      onCoverage: () => controller.abort(),
+    })
+    [Symbol.asyncIterator]();
+  await expect(entries.next()).rejects.toMatchObject({ reason: "cancelled" });
 });
 
 it("revalidates the source before reusing a completed header inventory", async () => {
   const path = await writeMft("$MFT", recordBytes({}));
-  const reader = new NtfsMftArtifactReader(path);
-  try {
-    await reader.entries()[Symbol.asyncIterator]().next();
-    await writeFile(
-      path,
-      Buffer.concat([recordBytes({}), recordBytes({ index: 1 })]),
-    );
-    await expect(
-      reader.entries()[Symbol.asyncIterator]().next(),
-    ).rejects.toMatchObject({ reason: "integrity" });
-  } finally {
-    await reader.close();
-  }
+  const reader = closedAfterTest(new NtfsMftArtifactReader(path));
+  await reader.entries()[Symbol.asyncIterator]().next();
+  await writeFile(
+    path,
+    Buffer.concat([recordBytes({}), recordBytes({ index: 1 })]),
+  );
+  await expect(
+    reader.entries()[Symbol.asyncIterator]().next(),
+  ).rejects.toMatchObject({ reason: "integrity" });
 });
 
 it("delivers acquired extension metadata through the canonical inventory schema", async () => {

@@ -214,6 +214,30 @@ it("derives Tracker version-1 MAC and timestamp facts", async () => {
   expect(report.coverage.status).toBe("complete");
 });
 
+it("does not present a random UUID node as a MAC address", async () => {
+  const uuid = (firstNodeByte: number) =>
+    uuidV1Bytes(
+      TRACKER_UUID_TIMESTAMP,
+      1,
+      Buffer.from([firstNodeByte, 0x22, 0x33, 0x44, 0x55, 0x66]),
+    );
+  const report = await parse(
+    windowsShortcutBytes({
+      extraData: [{ kind: "tracker", droid: [uuid(0x9a), uuid(0x9b)] }],
+    }),
+  );
+  const tracker = report.extra_data.blocks.find(
+    (block) => block.decoded.kind === "tracker",
+  );
+  if (tracker?.decoded.kind !== "tracker")
+    throw new Error("Expected a TrackerDataBlock");
+  const [unicast, random] = tracker.decoded.droid_uuid_v1;
+  expect(unicast?.mac).toBe("9a:22:33:44:55:66");
+  expect(random).toEqual({ ...unicast, mac: null });
+  expect(tracker.decoded.droid[1]).toMatch(/9b2233445566/iu);
+  expect(windowsShortcutSchema.safeParse(report).success).toBe(true);
+});
+
 it("does not derive Tracker facts from non-RFC 4122 variant GUIDs", async () => {
   const ncsVariant = uuidV1Bytes(TRACKER_UUID_TIMESTAMP, 2, TRACKER_MAC);
   ncsVariant[8] = 0x00;
@@ -311,87 +335,74 @@ it.each([
   },
 );
 
-it("retains an independent network match when the local target is unreadable", async () => {
+it.each([
+  {
+    name: "retains an independent network match when the local target is unreadable",
+    shortcut: {
+      linkInfo: {
+        localBasePath: "C:\\Apps",
+        netName: "\\\\server\\share",
+        unicode: true,
+        networkUnicode: true,
+      },
+      iconLocation: "\\\\server\\share",
+    },
+    unreadable: "local",
+    differs: false,
+  },
+  {
+    name: "does not match an ANSI fallback when the preferred Unicode target is unreadable",
+    shortcut: {
+      linkInfo: { localBasePath: "C:\\Apps\\same.exe", unicode: true },
+      iconLocation: "C:\\Apps\\same.exe",
+    },
+    unreadable: "local",
+    differs: null,
+  },
+  {
+    name: "does not match an ANSI network fallback when its Unicode target is unreadable",
+    shortcut: {
+      linkInfo: {
+        netName: "\\\\server\\share",
+        unicode: true,
+        networkUnicode: true,
+      },
+      iconLocation: "\\\\server\\share",
+    },
+    unreadable: "network",
+    differs: null,
+  },
+  {
+    name: "retains a known target match alongside an unreadable network target",
+    shortcut: {
+      linkInfo: {
+        netName: "\\\\server\\other",
+        unicode: true,
+        networkUnicode: true,
+      },
+      relativePath: "C:\\Apps\\same.exe",
+      iconLocation: "C:\\Apps\\same.exe",
+    },
+    unreadable: "network",
+    differs: false,
+  },
+])("$name", async ({ shortcut, unreadable, differs }) => {
   const bytes = windowsShortcutBytes({
     idList: null,
-    linkInfo: {
-      localBasePath: "C:\\Apps",
-      netName: "\\\\server\\share",
-      unicode: true,
-      networkUnicode: true,
-    },
-    iconLocation: "\\\\server\\share",
     extraData: [],
+    ...shortcut,
   });
-  bytes.writeUInt32LE(4, 76 + 28);
+  bytes.writeUInt32LE(
+    4,
+    unreadable === "local" ? 76 + 28 : 76 + bytes.readUInt32LE(76 + 20) + 20,
+  );
   const report = await parse(bytes);
   expect(report.coverage.status).toBe("partial");
   expect(
     report.observations.find(
       ({ kind }) => kind === "icon_location_differs_from_target",
     ),
-  ).toMatchObject({ value: false });
-});
-
-it("does not match an ANSI fallback when the preferred Unicode target is unreadable", async () => {
-  const bytes = windowsShortcutBytes({
-    idList: null,
-    linkInfo: { localBasePath: "C:\\Apps\\same.exe", unicode: true },
-    iconLocation: "C:\\Apps\\same.exe",
-    extraData: [],
-  });
-  bytes.writeUInt32LE(4, 76 + 28);
-  const report = await parse(bytes);
-  expect(report.coverage.status).toBe("partial");
-  expect(
-    report.observations.find(
-      ({ kind }) => kind === "icon_location_differs_from_target",
-    ),
-  ).toMatchObject({ value: null });
-});
-
-it("does not match an ANSI network fallback when its Unicode target is unreadable", async () => {
-  const bytes = windowsShortcutBytes({
-    idList: null,
-    linkInfo: {
-      netName: "\\\\server\\share",
-      unicode: true,
-      networkUnicode: true,
-    },
-    iconLocation: "\\\\server\\share",
-    extraData: [],
-  });
-  const network = 76 + bytes.readUInt32LE(76 + 20);
-  bytes.writeUInt32LE(4, network + 20);
-  const report = await parse(bytes);
-  expect(report.coverage.status).toBe("partial");
-  expect(
-    report.observations.find(
-      ({ kind }) => kind === "icon_location_differs_from_target",
-    ),
-  ).toMatchObject({ value: null });
-});
-
-it("retains a known target match alongside an unreadable network target", async () => {
-  const bytes = windowsShortcutBytes({
-    idList: null,
-    linkInfo: {
-      netName: "\\\\server\\other",
-      unicode: true,
-      networkUnicode: true,
-    },
-    relativePath: "C:\\Apps\\same.exe",
-    iconLocation: "C:\\Apps\\same.exe",
-    extraData: [],
-  });
-  const network = 76 + bytes.readUInt32LE(76 + 20);
-  bytes.writeUInt32LE(4, network + 20);
-  const report = await parse(bytes);
-  expect(
-    report.observations.find(
-      ({ kind }) => kind === "icon_location_differs_from_target",
-    ),
-  ).toMatchObject({ value: false });
+  ).toMatchObject({ value: differs });
 });
 
 it("keeps a valid Unicode local target when only its ANSI offset is malformed", async () => {
@@ -523,24 +534,8 @@ it("rejects a HeaderSize other than 0x4C", async () => {
   });
 });
 
-it.each([20, 40, 75])(
+it.each([1, 3, 4, 19, 20, 40, 75])(
   "reports a ShellLinkHeader cut short at %i bytes as truncated",
-  async (length) => {
-    const bytes = windowsShortcutBytes({ extraData: [] }).subarray(0, length);
-    await expect(parse(bytes)).rejects.toMatchObject({
-      failure: {
-        kind: "truncated",
-        format: "windows-shortcut",
-        offset: 0,
-        field: "header",
-        extent: { availableBytes: length, requiredBytes: 76 },
-      },
-    });
-  },
-);
-
-it.each(Array.from({ length: 19 }, (_, index) => index + 1))(
-  "reports a file cut to %i bytes inside the HeaderSize and CLSID signature as truncated",
   async (length) => {
     const bytes = windowsShortcutBytes({ extraData: [] }).subarray(0, length);
     await expect(parse(bytes)).rejects.toMatchObject({
@@ -1874,57 +1869,31 @@ it.each([
   expect(await extensionForRelativePath(path)).toBe(expected);
 });
 
-it("reads a device prefix spelled with forward slashes", async () => {
-  const report = await parse(
-    windowsShortcutBytes({
-      linkInfo: null,
-      relativePath: "//?/C:/%DIR%/app.exe ",
-      idList: null,
-      iconLocation: "",
-    }),
-  );
-  const found = report.observations.find(
-    ({ kind }) => kind === "target_extension",
-  );
-  expect(found?.kind === "target_extension" ? found.extension : undefined).toBe(
+it.each([
+  [
+    "a device prefix spelled with forward slashes",
+    "//?/C:/%DIR%/app.exe ",
     ".exe ",
-  );
-});
-
-it("keeps a URL's variable name as written", async () => {
+  ],
+  ["a URL's variable name", "https://example.test/%DIR%/app.exe ", ".exe "],
+  [
+    "the longest name the format can record",
+    `C:\\Tools\\${".".repeat(65_000)}x`,
+    ".x",
+  ],
+])("reads the extension of %s", async (_, relativePath, extension) => {
   const report = await parse(
     windowsShortcutBytes({
       linkInfo: null,
-      relativePath: "https://example.test/%DIR%/app.exe ",
-      idList: null,
-      iconLocation: "",
-    }),
-  );
-  const found = report.observations.find(
-    ({ kind }) => kind === "target_extension",
-  );
-  expect(found?.kind === "target_extension" ? found.extension : undefined).toBe(
-    ".exe ",
-  );
-});
-
-it("trims the longest name the format can record", async () => {
-  const padding = `${".".repeat(65_000)}x`;
-  const report = await parse(
-    windowsShortcutBytes({
-      linkInfo: null,
-      relativePath: `C:\\Tools\\${padding}`,
+      relativePath,
       idList: null,
       iconLocation: "",
     }),
     { max_string_bytes: 1_000_000 },
   );
-  const found = report.observations.find(
-    ({ kind }) => kind === "target_extension",
-  );
-  expect(found?.kind === "target_extension" ? found.extension : undefined).toBe(
-    ".x",
-  );
+  expect(
+    report.observations.find(({ kind }) => kind === "target_extension"),
+  ).toMatchObject({ extension });
 });
 
 it.each(

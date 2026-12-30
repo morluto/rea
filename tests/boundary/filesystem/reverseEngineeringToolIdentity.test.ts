@@ -1,3 +1,4 @@
+import { createDeferred } from "../../fixtures/deferred.js";
 import { createHash } from "node:crypto";
 import {
   access,
@@ -12,6 +13,8 @@ import {
 import { delimiter, dirname, join, relative } from "node:path";
 
 import { expect, expectTypeOf, it, vi } from "vitest";
+
+import { closedAfterTest } from "../../support/closedAfterTest.js";
 
 import {
   digestFile,
@@ -39,7 +42,6 @@ import {
 } from "../../support/rizinToolIdentity.js";
 import { providerSnapshot } from "../../support/reverseEngineeringCompositionFixtures.js";
 import { TestReverseEngineeringService } from "../../support/reverseEngineeringService.js";
-import { createReverseEngineeringCommandPort } from "../../../src/composition/reverseEngineering.js";
 
 const within = async <Value>(
   operation: Promise<Value>,
@@ -61,15 +63,53 @@ const within = async <Value>(
   }
 };
 
-const gate = () => {
-  let open: (() => void) | undefined;
-  const opened = new Promise<void>((resolve) => {
-    open = resolve;
-  });
-  return { opened, open: () => open?.() };
-};
-
 const posix = it.skipIf(process.platform === "win32");
+
+type Processes = Extract<
+  ConstructorParameters<typeof TestReverseEngineeringService>[0],
+  { readonly run: unknown } | { readonly runOwned: unknown }
+>;
+
+const selecting = (executable: string, processes: Processes) =>
+  new TestReverseEngineeringService({
+    lookup: lookupExecutable,
+    environment: { REA_RIZIN_COMMAND: executable },
+    ...processes,
+  });
+
+const searching = (executable: string, processes: Processes) =>
+  new TestReverseEngineeringService({
+    lookup: lookupExecutable,
+    environment: { REA_RIZIN_COMMAND: "rizin", PATH: dirname(executable) },
+    ...processes,
+  });
+
+const unlaunchable = (code: string) =>
+  vi.fn(
+    async (
+      _command: string,
+      _args: readonly string[],
+      _options?: FakeCommandOptions,
+    ): Promise<never> => {
+      throw Object.assign(new Error(`spawn ${code}`), { code });
+    },
+  );
+
+const ownedProbe = (probe: () => ReturnType<typeof providerSnapshot>) =>
+  vi.fn(async (request: { readonly arguments: readonly string[] }) =>
+    request.arguments[0] === "-v" ? probe() : providerSnapshot(),
+  );
+
+const runningProbe = () => {
+  let stopped = false;
+  const owner = {
+    stop: async () =>
+      stopped
+        ? { status: "stopped" as const }
+        : { status: "incomplete" as const, reason: "probe still running" },
+  } as unknown as ProviderProcessSupervisor;
+  return { owner, letStop: () => (stopped = true) };
+};
 
 const sha256Of = async (file: string): Promise<string> =>
   createHash("sha256")
@@ -82,11 +122,7 @@ posix(
     const { executable, path, digest } = await rizinExecutableFixture();
     const banner = "rizin 0.9.1 @ darwin-arm-64, package: 0.9.1_2 (Homebrew)";
     const run = versionProbeRunner(() => `${banner}\ncommit: abc`);
-    const service = new TestReverseEngineeringService({
-      run,
-      lookup: lookupExecutable,
-      environment: { REA_RIZIN_COMMAND: "rizin", PATH: dirname(executable) },
-    });
+    const service = searching(executable, { run });
     for (const command of ["iI", "iS"]) {
       const result = await service.executeRizinCommand({
         path,
@@ -227,12 +263,9 @@ posix.each([
   "runs the command for -v output %j and records what it identified",
   async (stdout, banner, provider, identity, limitation) => {
     const { executable, path } = await rizinExecutableFixture();
-    const run = versionProbeRunner(() => stdout);
-    const service = new TestReverseEngineeringService({
-      run,
-      lookup: lookupExecutable,
-      environment: { REA_RIZIN_COMMAND: executable },
-    });
+    const stderr = "probe warning\n";
+    const run = versionProbeRunner(() => ({ stdout, stderr }));
+    const service = selecting(executable, { run });
     const result = await service.executeRizinCommand({ path, command: "iI" });
     if (!result.ok) throw result.error;
     expect(result.value.provider).toEqual(provider);
@@ -240,6 +273,16 @@ posix.each([
       provider_version_banner: banner,
       provider_identity: identity,
     });
+    expect(result.value.parameters.provider_version_probe).toEqual(
+      identity === "banner"
+        ? undefined
+        : expect.objectContaining({
+            exit_code: 0,
+            stdout,
+            stderr,
+            output_truncated: false,
+          }),
+    );
     expect(result.value.limitations).toEqual(
       expect.arrayContaining([expect.stringContaining(limitation)]),
     );
@@ -253,27 +296,15 @@ posix(
   "keeps a failed probe's exit and output and still runs the command",
   async () => {
     const { executable, path } = await rizinExecutableFixture();
-    const run = vi.fn(
-      async (
-        _command: string,
-        args: readonly string[],
-        _options?: FakeCommandOptions,
-      ) => {
-        if (args[0] === "-v")
-          throw Object.assign(new Error("probe exited"), {
-            code: 2,
-            signal: null,
-            stdout: "usage: tool [options]\n",
-            stderr: "unknown option -v\n",
-          });
-        return { stdout: "command output", stderr: "" };
-      },
-    );
-    const service = new TestReverseEngineeringService({
-      run,
-      lookup: lookupExecutable,
-      environment: { REA_RIZIN_COMMAND: executable },
+    const run = versionProbeRunner(() => {
+      throw Object.assign(new Error("probe exited"), {
+        code: 2,
+        signal: null,
+        stdout: "usage: tool [options]\n",
+        stderr: "unknown option -v\n",
+      });
     });
+    const service = selecting(executable, { run });
     for (const command of ["iI", "iS"]) {
       const result = await service.executeRizinCommand({ path, command });
       if (!result.ok) throw result.error;
@@ -309,9 +340,9 @@ posix(
   "runs each caller's probe under its own deadline and cancellation",
   async () => {
     const { executable, path } = await rizinExecutableFixture();
-    const firstStarted = gate();
-    const secondStarted = gate();
-    const release = gate();
+    const firstStarted = createDeferred<void>();
+    const secondStarted = createDeferred<void>();
+    const release = createDeferred<void>();
     const run = vi.fn(
       async (
         _command: string,
@@ -319,7 +350,7 @@ posix(
         options?: FakeCommandOptions,
       ) => {
         if (args[0] !== "-v") return { stdout: "command output", stderr: "" };
-        (versionProbeCount(run) === 1 ? firstStarted : secondStarted).open();
+        (versionProbeCount(run) === 1 ? firstStarted : secondStarted).resolve();
         const signal = options?.signal;
         const aborted = new Promise<"aborted">((resolve) => {
           if (signal?.aborted === true) resolve("aborted");
@@ -327,16 +358,12 @@ posix(
             once: true,
           });
         });
-        if ((await Promise.race([release.opened, aborted])) === "aborted")
+        if ((await Promise.race([release.promise, aborted])) === "aborted")
           throw Object.assign(new Error("aborted"), { code: "ABORT_ERR" });
         return { stdout: "rizin 0.9.1 @ linux-x86-64", stderr: "" };
       },
     );
-    const service = new TestReverseEngineeringService({
-      run,
-      lookup: lookupExecutable,
-      environment: { REA_RIZIN_COMMAND: executable },
-    });
+    const service = selecting(executable, { run });
     const leaving = new AbortController();
     const pending: Promise<unknown>[] = [];
     try {
@@ -345,20 +372,20 @@ posix(
         { signal: leaving.signal },
       );
       pending.push(first);
-      await awaitAcknowledgement(firstStarted.opened, first, "first probe");
+      await awaitAcknowledgement(firstStarted.promise, first, "first probe");
       const second = service.executeRizinCommand({
         path,
         command: "iS",
         command_timeout_ms: 5_678,
       });
       pending.push(second);
-      await awaitAcknowledgement(secondStarted.opened, second, "second probe");
+      await awaitAcknowledgement(secondStarted.promise, second, "second probe");
       leaving.abort("first caller left");
       const left = await within(first, "cancelled first call");
       if (left.ok) throw new Error("Expected the first caller to be cancelled");
       expect(left.error._tag).toBe("AnalysisCancelledError");
       expect(left.error.cause).toBe("first caller left");
-      release.open();
+      release.resolve();
       const answered = await within(second, "second call");
       if (!answered.ok) throw answered.error;
       expect(answered.value.provider.version).toBe("0.9.1");
@@ -368,7 +395,7 @@ posix(
       ]);
       expect(probeCalls[0]?.[2]?.signal).not.toBe(probeCalls[1]?.[2]?.signal);
     } finally {
-      release.open();
+      release.resolve();
       leaving.abort("test cleanup");
       await Promise.allSettled(pending);
       await service.close();
@@ -527,8 +554,8 @@ posix.each(["cancellation", "deadline"] as const)(
   "stops a stalled executable lookup on its %s without running anything",
   async (interruption) => {
     const { executable, path } = await rizinExecutableFixture();
-    const lookupStarted = gate();
-    const release = gate();
+    const lookupStarted = createDeferred<void>();
+    const release = createDeferred<void>();
     let stalled: Promise<unknown> | undefined;
     const run = versionProbeRunner(() => "rizin 0.9.1 @ linux-x86-64");
     const service = new TestReverseEngineeringService({
@@ -538,8 +565,8 @@ posix.each(["cancellation", "deadline"] as const)(
           ...bounds,
           stat: (target) => {
             if (target !== executable) return stat(target);
-            lookupStarted.open();
-            const check = release.opened.then(() => stat(target));
+            lookupStarted.resolve();
+            const check = release.promise.then(() => stat(target));
             stalled = check;
             return check;
           },
@@ -559,7 +586,7 @@ posix.each(["cancellation", "deadline"] as const)(
       );
       pending.push(call);
       await awaitAcknowledgement(
-        lookupStarted.opened,
+        lookupStarted.promise,
         call,
         "executable lookup",
       );
@@ -583,7 +610,7 @@ posix.each(["cancellation", "deadline"] as const)(
       expect(run).not.toHaveBeenCalled();
       await within(service.close(), "service close");
     } finally {
-      release.open();
+      release.resolve();
       caller.abort("test cleanup");
       await Promise.allSettled([...pending, stalled]);
       await new Promise((resolve) => setImmediate(resolve));
@@ -616,44 +643,40 @@ posix.each([
     );
     const path = join(directory, "sample.bin");
     await writeFile(path, "sample");
-    const service = new TestReverseEngineeringService({
-      environment: {
-        REA_RIZIN_COMMAND: "rizin",
-        PATH: [broken, working].join(delimiter),
-      },
+    const service = closedAfterTest(
+      new TestReverseEngineeringService({
+        environment: {
+          REA_RIZIN_COMMAND: "rizin",
+          PATH: [broken, working].join(delimiter),
+        },
+      }),
+    );
+    const result = await service.executeRizinCommand({
+      path,
+      command: "iI",
     });
-    try {
-      const result = await service.executeRizinCommand({
-        path,
-        command: "iI",
-      });
-      if (!result.ok) throw result.error;
-      expect(result.value.normalized_result).toMatchObject({
-        stdout: "working rizin\n",
-      });
-      expect(result.value.provider.version).toBeNull();
-      expect(result.value.parameters).toMatchObject({
-        provider_executable: "rizin",
-        provider_identity: "assumed",
-        executable_lookup_candidate: join(broken, "rizin"),
-        executable_lookup_code: code,
-        executable_lookup_candidate_sha256: await sha256Of(
-          join(broken, "rizin"),
-        ),
-      });
-      expect(result.value.parameters).not.toHaveProperty(
-        "provider_executable_path",
-      );
-      expect(
-        result.value.limitations.some(
-          (limitation) =>
-            limitation.includes(join(broken, "rizin")) &&
-            limitation.includes(code),
-        ),
-      ).toBe(true);
-    } finally {
-      await service.close();
-    }
+    if (!result.ok) throw result.error;
+    expect(result.value.normalized_result).toMatchObject({
+      stdout: "working rizin\n",
+    });
+    expect(result.value.provider.version).toBeNull();
+    expect(result.value.parameters).toMatchObject({
+      provider_executable: "rizin",
+      provider_identity: "assumed",
+      executable_lookup_candidate: join(broken, "rizin"),
+      executable_lookup_code: code,
+      executable_lookup_candidate_sha256: await sha256Of(join(broken, "rizin")),
+    });
+    expect(result.value.parameters).not.toHaveProperty(
+      "provider_executable_path",
+    );
+    expect(
+      result.value.limitations.some(
+        (limitation) =>
+          limitation.includes(join(broken, "rizin")) &&
+          limitation.includes(code),
+      ),
+    ).toBe(true);
   },
 );
 
@@ -710,20 +733,8 @@ posix.each([
   async (_case, reason, deny) => {
     const { executable, path } = await rizinExecutableFixture();
     await deny(executable);
-    const run = vi.fn(
-      async (
-        _command: string,
-        _args: readonly string[],
-        _options?: FakeCommandOptions,
-      ): Promise<never> => {
-        throw Object.assign(new Error("spawn EACCES"), { code: "EACCES" });
-      },
-    );
-    const service = new TestReverseEngineeringService({
-      run,
-      lookup: lookupExecutable,
-      environment: { REA_RIZIN_COMMAND: "rizin", PATH: dirname(executable) },
-    });
+    const run = unlaunchable("EACCES");
+    const service = searching(executable, { run });
     const result = await service.executeRizinCommand({ path, command: "iI" });
     if (result.ok) throw new Error("Expected the launch to fail");
     expect(run.mock.calls.map(([command]) => command)).toEqual(["rizin"]);
@@ -742,22 +753,10 @@ posix.each(["ESTALE", "ENODEV"] as const)(
   "runs the command by name when the file the lookup found does not start with %s, where native searches differ",
   async (code) => {
     const { executable, path } = await rizinExecutableFixture();
-    const run = vi.fn(
-      async (
-        _command: string,
-        args: readonly string[],
-        _options?: FakeCommandOptions,
-      ) => {
-        if (args[0] === "-v")
-          throw Object.assign(new Error(`spawn ${code}`), { code });
-        return { stdout: "host-selected output", stderr: "" };
-      },
-    );
-    const service = new TestReverseEngineeringService({
-      run,
-      lookup: lookupExecutable,
-      environment: { REA_RIZIN_COMMAND: "rizin", PATH: dirname(executable) },
+    const run = versionProbeRunner(() => {
+      throw Object.assign(new Error(`spawn ${code}`), { code });
     });
+    const service = searching(executable, { run });
     const result = await service.executeRizinCommand({ path, command: "iI" });
     if (!result.ok) throw result.error;
     expect(run.mock.calls.map(([command]) => command)).toEqual([
@@ -778,20 +777,8 @@ posix(
   "keeps the file the lookup found as a candidate when the command by name cannot launch either",
   async () => {
     const { executable, path } = await rizinExecutableFixture();
-    const run = vi.fn(
-      async (
-        _command: string,
-        _args: readonly string[],
-        _options?: FakeCommandOptions,
-      ): Promise<never> => {
-        throw Object.assign(new Error("spawn ENOENT"), { code: "ENOENT" });
-      },
-    );
-    const service = new TestReverseEngineeringService({
-      run,
-      lookup: lookupExecutable,
-      environment: { REA_RIZIN_COMMAND: "rizin", PATH: dirname(executable) },
-    });
+    const run = unlaunchable("ENOENT");
+    const service = searching(executable, { run });
     const result = await service.executeRizinCommand({ path, command: "iI" });
     if (result.ok) throw new Error("Expected the launch to fail");
     expect(run.mock.calls.map(([command]) => command)).toEqual([
@@ -814,15 +801,7 @@ posix.each(["ENOENT", "EACCES"] as const)(
   "keeps the resolved path and digest of a relative selection that does not start with %s",
   async (code) => {
     const { executable, path } = await rizinExecutableFixture();
-    const run = vi.fn(
-      async (
-        _command: string,
-        _args: readonly string[],
-        _options?: FakeCommandOptions,
-      ): Promise<never> => {
-        throw Object.assign(new Error(`spawn ${code}`), { code });
-      },
-    );
+    const run = unlaunchable(code);
     const service = new TestReverseEngineeringService({
       run,
       lookup: (command, _directory, searchPath, bounds) =>
@@ -858,15 +837,7 @@ posix.each([
   async (_description, refusal) => {
     const { executable, path } = await rizinExecutableFixture();
     if (refusal === "mode") await chmod(executable, 0o644);
-    const run = vi.fn(
-      async (
-        _command: string,
-        _args: readonly string[],
-        _options?: FakeCommandOptions,
-      ): Promise<never> => {
-        throw Object.assign(new Error("spawn EACCES"), { code: "EACCES" });
-      },
-    );
+    const run = unlaunchable("EACCES");
     const service = new TestReverseEngineeringService({
       run,
       lookup: (command, _directory, searchPath, bounds) =>
@@ -917,11 +888,7 @@ posix(
         throw Object.assign(new Error("aborted"), { code: "ABORT_ERR" });
       },
     );
-    const service = new TestReverseEngineeringService({
-      run,
-      lookup: lookupExecutable,
-      environment: { REA_RIZIN_COMMAND: executable },
-    });
+    const service = selecting(executable, { run });
     const result = await service.executeRizinCommand(
       { path, command: "iI" },
       { signal: caller.signal },
@@ -944,35 +911,21 @@ posix(
   "retains a probe whose cleanup is incomplete until its owner stops",
   async () => {
     const { executable, path } = await rizinExecutableFixture();
-    let stopped = false;
-    const owner = {
-      stop: async () =>
-        stopped
-          ? { status: "stopped" as const }
-          : { status: "incomplete" as const, reason: "probe still running" },
-    } as unknown as ProviderProcessSupervisor;
-    const runOwned = vi.fn(
-      async (request: { readonly arguments: readonly string[] }) => {
-        if (request.arguments[0] === "-v")
-          throw new OwnedCommandFailure(
-            "process",
-            "probe cleanup failed",
-            providerSnapshot({
-              stdout: { text: "", bytes: 0, observedBytes: 0 },
-            }),
-            "probe still running",
-            undefined,
-            ["pid:9"],
-            owner,
-          );
-        return providerSnapshot();
-      },
-    );
-    const service = new TestReverseEngineeringService({
-      runOwned,
-      lookup: lookupExecutable,
-      environment: { REA_RIZIN_COMMAND: executable },
+    const { owner, letStop } = runningProbe();
+    const runOwned = ownedProbe(() => {
+      throw new OwnedCommandFailure(
+        "process",
+        "probe cleanup failed",
+        providerSnapshot({
+          stdout: { text: "", bytes: 0, observedBytes: 0 },
+        }),
+        "probe still running",
+        undefined,
+        ["pid:9"],
+        owner,
+      );
     });
+    const service = selecting(executable, { runOwned });
     const failed = await service.executeRizinCommand({ path, command: "iI" });
     expect(failed).toMatchObject({
       ok: false,
@@ -987,7 +940,7 @@ posix(
     expect(blocked.ok).toBe(false);
     expect(runOwned).toHaveBeenCalledOnce();
 
-    stopped = true;
+    letStop();
     expect(await service.retryCleanup()).toEqual({ ok: true, value: null });
     expect(failed.ok ? undefined : failed.error.cleanupIncomplete).toBe(false);
   },
@@ -1034,11 +987,7 @@ posix(
     const runOwned = vi.fn(async () => {
       throw failure;
     });
-    const service = new TestReverseEngineeringService({
-      runOwned,
-      lookup: lookupExecutable,
-      environment: { REA_RIZIN_COMMAND: executable },
-    });
+    const service = selecting(executable, { runOwned });
     const failed = await service.executeRizinCommand({ path, command: "iI" });
     if (failed.ok) throw new Error("Expected preparation failure");
     expect(primaryAnalysisError(failed.error)).toMatchObject({
@@ -1126,11 +1075,7 @@ posix(
         capturedOutput: COMPILER_OUTPUT,
       });
     });
-    const service = new TestReverseEngineeringService({
-      runOwned,
-      lookup: lookupExecutable,
-      environment: { REA_RIZIN_COMMAND: executable },
-    });
+    const service = selecting(executable, { runOwned });
     expect(
       await service.executeRizinCommand({ path, command: "iI" }),
     ).toMatchObject({
@@ -1147,37 +1092,23 @@ posix(
   "keeps a probe's timeout as the failure when its cleanup is also incomplete",
   async () => {
     const { executable, path } = await rizinExecutableFixture();
-    let stopped = false;
-    const owner = {
-      stop: async () =>
-        stopped
-          ? { status: "stopped" as const }
-          : { status: "incomplete" as const, reason: "probe still running" },
-    } as unknown as ProviderProcessSupervisor;
-    const runOwned = vi.fn(
-      async (request: { readonly arguments: readonly string[] }) => {
-        if (request.arguments[0] === "-v")
-          throw new OwnedCommandFailure(
-            "timeout",
-            "Command deadline elapsed.",
-            providerSnapshot({
-              stdout: { text: "", bytes: 0, observedBytes: 0 },
-              exitCode: null,
-              signal: "SIGTERM",
-            }),
-            "probe still running",
-            undefined,
-            ["pid:9"],
-            owner,
-          );
-        return providerSnapshot();
-      },
-    );
-    const service = new TestReverseEngineeringService({
-      runOwned,
-      lookup: lookupExecutable,
-      environment: { REA_RIZIN_COMMAND: executable },
+    const { owner, letStop } = runningProbe();
+    const runOwned = ownedProbe(() => {
+      throw new OwnedCommandFailure(
+        "timeout",
+        "Command deadline elapsed.",
+        providerSnapshot({
+          stdout: { text: "", bytes: 0, observedBytes: 0 },
+          exitCode: null,
+          signal: "SIGTERM",
+        }),
+        "probe still running",
+        undefined,
+        ["pid:9"],
+        owner,
+      );
     });
+    const service = selecting(executable, { runOwned });
     const failed = await service.executeRizinCommand({ path, command: "iI" });
     expect(failed).toMatchObject({
       ok: false,
@@ -1190,7 +1121,7 @@ posix(
     expect(failed.ok ? undefined : failed.error.cleanupIncomplete).toBe(true);
     expect(runOwned).toHaveBeenCalledOnce();
 
-    stopped = true;
+    letStop();
     expect(await service.retryCleanup()).toEqual({ ok: true, value: null });
     expect(failed.ok ? undefined : failed.error.cleanupIncomplete).toBe(false);
   },
@@ -1200,39 +1131,26 @@ posix(
   "reports no exit status in a probe's captured output when that output was not fully collected",
   async () => {
     const { executable, path } = await rizinExecutableFixture();
-    let stopped = false;
-    const owner = {
-      stop: async () =>
-        stopped
-          ? { status: "stopped" as const }
-          : { status: "incomplete" as const, reason: "probe still running" },
-    } as unknown as ProviderProcessSupervisor;
-    const runOwned = vi.fn(
-      async (request: { readonly arguments: readonly string[] }) => {
-        if (request.arguments[0] !== "-v") return providerSnapshot();
-        throw new OwnedCommandFailure(
-          "process",
-          "probe output and cleanup failed",
-          providerSnapshot({
-            stdout: { text: "", bytes: 0, observedBytes: 0 },
-          }),
-          "probe still running",
-          { collectionFailure: true },
-          ["pid:9"],
-          owner,
-        );
-      },
-    );
-    const service = new TestReverseEngineeringService({
-      runOwned,
-      lookup: lookupExecutable,
-      environment: { REA_RIZIN_COMMAND: executable },
+    const { owner, letStop } = runningProbe();
+    const runOwned = ownedProbe(() => {
+      throw new OwnedCommandFailure(
+        "process",
+        "probe output and cleanup failed",
+        providerSnapshot({
+          stdout: { text: "", bytes: 0, observedBytes: 0 },
+        }),
+        "probe still running",
+        { collectionFailure: true },
+        ["pid:9"],
+        owner,
+      );
     });
+    const service = selecting(executable, { runOwned });
     const result = await service.executeRizinCommand({ path, command: "iI" });
     if (result.ok) throw new Error("Expected the probe's cleanup to end it");
     expect(result.error._tag).toBe("AnalysisOutputError");
     expect(result.error.capturedOutput).toMatchObject({ exit_code: null });
-    stopped = true;
+    letStop();
     expect(await service.retryCleanup()).toEqual({ ok: true, value: null });
   },
 );
@@ -1241,8 +1159,8 @@ posix.each(["deadline", "cancellation"] as const)(
   "ends the call without running anything when hashing the executable meets its %s, keeping the path found",
   async (interruption) => {
     const { executable, path } = await rizinExecutableFixture();
-    const digestStarted = gate();
-    const release = gate();
+    const digestStarted = createDeferred<void>();
+    const release = createDeferred<void>();
     let stalled: Promise<unknown> | undefined;
     const run = versionProbeRunner(() => "rizin 0.9.1 @ linux-x86-64");
     const service = new TestReverseEngineeringService({
@@ -1251,8 +1169,8 @@ posix.each(["deadline", "cancellation"] as const)(
       environment: { REA_RIZIN_COMMAND: "rizin", PATH: dirname(executable) },
       stat: (target) => {
         if (target !== executable) return stat(target);
-        digestStarted.open();
-        const check = release.opened.then(() => stat(target));
+        digestStarted.resolve();
+        const check = release.promise.then(() => stat(target));
         stalled = check;
         return check;
       },
@@ -1270,7 +1188,7 @@ posix.each(["deadline", "cancellation"] as const)(
       );
       pending.push(call);
       await awaitAcknowledgement(
-        digestStarted.opened,
+        digestStarted.promise,
         call,
         "executable digest",
       );
@@ -1293,7 +1211,7 @@ posix.each(["deadline", "cancellation"] as const)(
       });
       expect(run).not.toHaveBeenCalled();
     } finally {
-      release.open();
+      release.resolve();
       caller.abort("test cleanup");
       await Promise.allSettled([...pending, stalled]);
       await new Promise((resolve) => setImmediate(resolve));
@@ -1347,11 +1265,7 @@ posix.each([
     const { executable, path } = await rizinExecutableFixture();
     const prefix = "rizin 0.9.1 @ linux-x86-64 ";
     const run = versionProbeRunner(() => prefix + filler.repeat(5_000));
-    const service = new TestReverseEngineeringService({
-      run,
-      lookup: lookupExecutable,
-      environment: { REA_RIZIN_COMMAND: executable },
-    });
+    const service = selecting(executable, { run });
     const result = await service.executeRizinCommand({ path, command: "iI" });
     if (!result.ok) throw result.error;
     expect(result.value.provider.version).toBeNull();
@@ -1368,25 +1282,12 @@ posix(
   "probes within the call's output allowance and identifies nothing from output that allowance cut",
   async () => {
     const { executable, path } = await rizinExecutableFixture();
-    const run = vi.fn(
-      async (
-        _command: string,
-        args: readonly string[],
-        _options?: FakeCommandOptions,
-      ) =>
-        args[0] === "-v"
-          ? {
-              stdout: "rizin 0.9.1 @ linux-x86-64",
-              stderr: "",
-              outputTruncated: true,
-            }
-          : { stdout: "command output", stderr: "" },
-    );
-    const service = new TestReverseEngineeringService({
-      run,
-      lookup: lookupExecutable,
-      environment: { REA_RIZIN_COMMAND: executable },
-    });
+    const run = versionProbeRunner(() => ({
+      stdout: "rizin 0.9.1 @ linux-x86-64",
+      stderr: "",
+      outputTruncated: true,
+    }));
+    const service = selecting(executable, { run });
     const result = await service.executeRizinCommand({
       path,
       command: "iI",
@@ -1414,11 +1315,7 @@ posix.each([
     const { executable, path } = await rizinExecutableFixture();
     const line = `${padding}rizin 0.9.1 @ linux-x86-64  `;
     const run = versionProbeRunner(() => `${line}\n`);
-    const service = new TestReverseEngineeringService({
-      run,
-      lookup: lookupExecutable,
-      environment: { REA_RIZIN_COMMAND: executable },
-    });
+    const service = selecting(executable, { run });
     const result = await service.executeRizinCommand({ path, command: "iI" });
     if (!result.ok) throw result.error;
     expect(result.value.provider.version).toBe(truncated ? null : "0.9.1");
@@ -1435,27 +1332,15 @@ posix(
   async () => {
     const { executable, path } = await rizinExecutableFixture();
     const astral = "\u{1F600}";
-    const run = vi.fn(
-      async (
-        _command: string,
-        args: readonly string[],
-        _options?: FakeCommandOptions,
-      ) => {
-        if (args[0] === "-v")
-          throw Object.assign(new Error("probe exited"), {
-            code: 2,
-            signal: null,
-            stdout: astral.repeat(1_000),
-            stderr: `a${astral.repeat(1_000)}`,
-          });
-        return { stdout: "command output", stderr: "" };
-      },
-    );
-    const service = new TestReverseEngineeringService({
-      run,
-      lookup: lookupExecutable,
-      environment: { REA_RIZIN_COMMAND: executable },
+    const run = versionProbeRunner(() => {
+      throw Object.assign(new Error("probe exited"), {
+        code: 2,
+        signal: null,
+        stdout: astral.repeat(1_000),
+        stderr: `a${astral.repeat(1_000)}`,
+      });
     });
+    const service = selecting(executable, { run });
     const result = await service.executeRizinCommand({ path, command: "iI" });
     if (!result.ok) throw result.error;
     expect(result.value.parameters.provider_version_probe).toMatchObject({
@@ -1465,30 +1350,20 @@ posix(
     });
   },
 );
-posix(
-  "leaves the version unknown when the banner is not valid UTF-8",
-  async () => {
+posix.each([
+  ["stdout", "rizin 0.9.\ufffd @ linux-x86-64", true],
+  ["stderr", "rizin 0.9.1 @ linux-x86-64", false],
+] as const)(
+  "leaves the version unknown when only its %s is not valid UTF-8",
+  async (_case, stdout, stdoutInvalidUtf8) => {
     const { executable, path } = await rizinExecutableFixture();
-    const run = vi.fn(
-      async (
-        _command: string,
-        args: readonly string[],
-        _options?: FakeCommandOptions,
-      ) =>
-        args[0] === "-v"
-          ? {
-              stdout: "rizin 0.9.� @ linux-x86-64",
-              stderr: "warning �",
-              stdoutInvalidUtf8: true,
-              stderrInvalidUtf8: true,
-            }
-          : { stdout: "command output", stderr: "" },
-    );
-    const service = new TestReverseEngineeringService({
-      run,
-      lookup: lookupExecutable,
-      environment: { REA_RIZIN_COMMAND: executable },
-    });
+    const run = versionProbeRunner(() => ({
+      stdout,
+      stderr: "warning �",
+      stdoutInvalidUtf8,
+      stderrInvalidUtf8: !stdoutInvalidUtf8,
+    }));
+    const service = selecting(executable, { run });
     const result = await service.executeRizinCommand({ path, command: "iI" });
     if (!result.ok) throw result.error;
     expect(result.value.provider).toEqual({
@@ -1501,8 +1376,10 @@ posix(
     );
     expect(result.value.parameters.provider_version_probe).toMatchObject({
       exit_code: 0,
-      stdout_invalid_utf8: true,
-      stderr_invalid_utf8: true,
+      stdout,
+      stderr: "warning \ufffd",
+      stdout_invalid_utf8: stdoutInvalidUtf8,
+      stderr_invalid_utf8: !stdoutInvalidUtf8,
     });
     expect(result.value.limitations).toEqual(
       expect.arrayContaining([
@@ -1511,45 +1388,6 @@ posix(
     );
     expect(result.value.normalized_result).toMatchObject({
       stdout: "command output",
-    });
-  },
-);
-
-posix(
-  "leaves the version unknown when only the probe's stderr is not valid UTF-8",
-  async () => {
-    const { executable, path } = await rizinExecutableFixture();
-    const run = vi.fn(
-      async (
-        _command: string,
-        args: readonly string[],
-        _options?: FakeCommandOptions,
-      ) =>
-        args[0] === "-v"
-          ? {
-              stdout: "rizin 0.9.1 @ linux-x86-64",
-              stderr: "warning \ufffd",
-              stderrInvalidUtf8: true,
-            }
-          : { stdout: "command output", stderr: "" },
-    );
-    const service = new TestReverseEngineeringService({
-      run,
-      lookup: lookupExecutable,
-      environment: { REA_RIZIN_COMMAND: executable },
-    });
-    const result = await service.executeRizinCommand({ path, command: "iI" });
-    if (!result.ok) throw result.error;
-    expect(result.value.provider.version).toBeNull();
-    expect(result.value.parameters).not.toHaveProperty(
-      "provider_version_banner",
-    );
-    expect(result.value.parameters.provider_version_probe).toMatchObject({
-      exit_code: 0,
-      stdout: "rizin 0.9.1 @ linux-x86-64",
-      stderr: "warning \ufffd",
-      stdout_invalid_utf8: false,
-      stderr_invalid_utf8: true,
     });
   },
 );
@@ -1565,23 +1403,16 @@ posix(
         observedBytes: 26,
       },
     };
-    const runOwned = vi.fn(
-      async (request: { readonly arguments: readonly string[] }) => {
-        if (request.arguments[0] !== "-v") return providerSnapshot();
-        throw new OwnedCommandFailure(
-          "process",
-          "Provider output collection failed.",
-          providerSnapshot(bannerOutput),
-          null,
-          { collectionFailure: true },
-        );
-      },
-    );
-    const service = new TestReverseEngineeringService({
-      runOwned,
-      lookup: lookupExecutable,
-      environment: { REA_RIZIN_COMMAND: executable },
+    const runOwned = ownedProbe(() => {
+      throw new OwnedCommandFailure(
+        "process",
+        "Provider output collection failed.",
+        providerSnapshot(bannerOutput),
+        null,
+        { collectionFailure: true },
+      );
     });
+    const service = selecting(executable, { runOwned });
     const first = await service.executeRizinCommand({ path, command: "iI" });
     if (!first.ok) throw first.error;
     expect(first.value.provider.version).toBeNull();
@@ -1613,23 +1444,16 @@ posix.each([
         ...(invalid.stderr ? { invalidUtf8: true as const } : {}),
       },
     };
-    const runOwned = vi.fn(
-      async (request: { readonly arguments: readonly string[] }) => {
-        if (request.arguments[0] !== "-v") return providerSnapshot();
-        if (outcome === "timed-out")
-          throw new OwnedCommandFailure(
-            "timeout",
-            "Command deadline elapsed.",
-            providerSnapshot({ ...output, exitCode: null, signal: "SIGTERM" }),
-          );
-        return providerSnapshot({ ...output, exitCode: 2 });
-      },
-    );
-    const service = new TestReverseEngineeringService({
-      runOwned,
-      lookup: lookupExecutable,
-      environment: { REA_RIZIN_COMMAND: executable },
+    const runOwned = ownedProbe(() => {
+      if (outcome === "timed-out")
+        throw new OwnedCommandFailure(
+          "timeout",
+          "Command deadline elapsed.",
+          providerSnapshot({ ...output, exitCode: null, signal: "SIGTERM" }),
+        );
+      return providerSnapshot({ ...output, exitCode: 2 });
     });
+    const service = selecting(executable, { runOwned });
     const result = await service.executeRizinCommand({ path, command: "iI" });
     if (!result.ok) throw result.error;
     expect(result.value.provider.version).toBeNull();
@@ -1648,13 +1472,7 @@ posix.each(["cancelled", "cleanup-incomplete"] as const)(
   async (outcome) => {
     const { executable, path } = await rizinExecutableFixture();
     const caller = new AbortController();
-    let stopped = false;
-    const owner = {
-      stop: async () =>
-        stopped
-          ? { status: "stopped" as const }
-          : { status: "incomplete" as const, reason: "probe still running" },
-    } as unknown as ProviderProcessSupervisor;
+    const { owner, letStop } = runningProbe();
     const snapshot = providerSnapshot({
       exitCode: null,
       signal: "SIGTERM",
@@ -1671,35 +1489,28 @@ posix.each(["cancelled", "cleanup-incomplete"] as const)(
         invalidUtf8: true,
       },
     });
-    const runOwned = vi.fn(
-      async (request: { readonly arguments: readonly string[] }) => {
-        if (request.arguments[0] !== "-v") return providerSnapshot();
-        if (outcome === "cancelled") {
-          caller.abort("stop the probe");
-          throw new OwnedCommandFailure(
-            "cancelled",
-            "Command cancelled.",
-            snapshot,
-            null,
-            { cancellation: { reason: "stop the probe" } },
-          );
-        }
+    const runOwned = ownedProbe(() => {
+      if (outcome === "cancelled") {
+        caller.abort("stop the probe");
         throw new OwnedCommandFailure(
-          "process",
-          "probe cleanup failed",
+          "cancelled",
+          "Command cancelled.",
           snapshot,
-          "probe still running",
-          undefined,
-          ["pid:9"],
-          owner,
+          null,
+          { cancellation: { reason: "stop the probe" } },
         );
-      },
-    );
-    const service = new TestReverseEngineeringService({
-      runOwned,
-      lookup: lookupExecutable,
-      environment: { REA_RIZIN_COMMAND: executable },
+      }
+      throw new OwnedCommandFailure(
+        "process",
+        "probe cleanup failed",
+        snapshot,
+        "probe still running",
+        undefined,
+        ["pid:9"],
+        owner,
+      );
     });
+    const service = selecting(executable, { runOwned });
     const result = await service.executeRizinCommand(
       { path, command: "iI" },
       { signal: caller.signal },
@@ -1714,7 +1525,7 @@ posix.each(["cancelled", "cleanup-incomplete"] as const)(
       stdout_invalid_utf8: true,
       stderr_invalid_utf8: true,
     });
-    stopped = true;
+    letStop();
     expect(await service.retryCleanup()).toEqual({ ok: true, value: null });
   },
 );
@@ -1730,11 +1541,7 @@ posix(
     const run = versionProbeRunner(
       () => banners[versionProbeCount(run) - 1] ?? "unexpected probe",
     );
-    const service = new TestReverseEngineeringService({
-      run,
-      lookup: lookupExecutable,
-      environment: { REA_RIZIN_COMMAND: executable },
-    });
+    const service = selecting(executable, { run });
     const versions: (string | null)[] = [];
     const digests: unknown[] = [];
     for (const command of ["iI", "iS"]) {
@@ -1745,80 +1552,5 @@ posix(
     }
     expect(versions).toEqual(["0.9.1", "0.8.1"]);
     expect(digests).toEqual([await digest(), await digest()]);
-  },
-);
-
-posix.each([
-  [
-    "an empty first line",
-    "\nrizin 0.9.1 @ linux-x86-64\n",
-    "warning: the banner moved to the second line\n",
-    "",
-  ],
-  [
-    "a Usage: banner",
-    "Usage: rizin [-ACdfLMnNqStuvwzX]\n -v  show version information\n",
-    "",
-    "Usage: rizin [-ACdfLMnNqStuvwzX]",
-  ],
-] as const)(
-  "keeps the probe's diagnostics beside %s that identifies no tool",
-  async (_case, stdout, stderr, banner) => {
-    const { executable, path } = await rizinExecutableFixture();
-    const run = vi.fn(
-      async (
-        _command: string,
-        args: readonly string[],
-        _options?: FakeCommandOptions,
-      ) =>
-        args[0] === "-v"
-          ? { stdout, stderr }
-          : { stdout: "command output", stderr: "" },
-    );
-    const service = new TestReverseEngineeringService({
-      run,
-      lookup: lookupExecutable,
-      environment: { REA_RIZIN_COMMAND: executable },
-    });
-    const result = await service.executeRizinCommand({ path, command: "iI" });
-    if (!result.ok) throw result.error;
-    expect(result.value.provider.version).toBeNull();
-    expect(result.value.parameters).toMatchObject({
-      provider_identity: "assumed",
-      provider_version_banner: banner,
-      provider_version_probe: {
-        exit_code: 0,
-        stdout,
-        stderr,
-        output_truncated: false,
-      },
-    });
-  },
-);
-
-posix(
-  "reports no version from a banner cut inside its version token",
-  async () => {
-    const { executable, path } = await rizinExecutableFixture();
-    const line = `rizin ${"1".repeat(3_000)} @ linux-x86-64`;
-    const run = versionProbeRunner(() => line);
-    const service = new TestReverseEngineeringService({
-      run,
-      lookup: lookupExecutable,
-      environment: { REA_RIZIN_COMMAND: executable },
-    });
-    const result = await service.executeRizinCommand({ path, command: "iI" });
-    if (!result.ok) throw result.error;
-    expect(result.value.provider).toEqual({
-      id: "rizin",
-      name: "Rizin",
-      version: null,
-    });
-    expect(result.value.parameters).toMatchObject({
-      provider_version_banner: line.slice(0, 2_048),
-      provider_version_banner_truncated: true,
-      provider_identity: "assumed",
-      provider_version_probe: { exit_code: 0, output_truncated: true },
-    });
   },
 );

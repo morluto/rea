@@ -178,6 +178,47 @@ it("skips discovery when package scope cannot change a .js loader", async () => 
   );
   expect(acquire).not.toHaveBeenCalled();
 });
+it("stops indexing package manifests before acquiring the worker", async () => {
+  const application = fixture();
+  const controller = new AbortController();
+  const reason = new Error("cancel during package manifest indexing");
+  const inspected = new Set<string>();
+  let elapsed = 0;
+  const now = performance.now.bind(performance);
+  const clock = vi
+    .spyOn(performance, "now")
+    .mockImplementation(() => now() + elapsed);
+  const manifests = Array.from({ length: 1_024 }, (_, index) => {
+    const manifest = file(`package-${String(index)}/package.json`, "{}");
+    return {
+      ...manifest,
+      get path() {
+        if (inspected.size === 0) {
+          setImmediate(() => controller.abort(reason));
+          elapsed = 16;
+        }
+        inspected.add(manifest.path);
+        return manifest.path;
+      },
+    };
+  });
+  try {
+    await expect(
+      discoverJavaScriptPreloadPaths(
+        { ...application, files: [...manifests, ...application.files] },
+        limits,
+        new ArtifactResourceScope(),
+        acquire,
+        controller.signal,
+      ),
+    ).rejects.toMatchObject({ cause: reason });
+    expect(inspected.size).toBe(1);
+    expect(acquire).not.toHaveBeenCalled();
+  } finally {
+    clock.mockRestore();
+  }
+});
+
 it("checks queued cancellation on a matching package before acquiring the worker", async () => {
   const controller = new AbortController();
   const reason = new Error("cancel after the module package matches");

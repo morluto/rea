@@ -1697,6 +1697,44 @@ it.each([
 );
 
 it.each([
+  [
+    "assignment replacement after acquisition",
+    "let used,none,selected;({items:[used],none=(box.items=REPLACEMENT),next:{mode:selected}}=box);",
+    "resolved",
+  ],
+  [
+    "assignment replacement before acquisition",
+    "let used,none,selected;({none=(box.items=REPLACEMENT),items:[used],next:{mode:selected}}=box);",
+    "candidate",
+  ],
+  [
+    "deeper replacement after acquisition",
+    "const {inner:{items:[used],none=(box.inner.items=REPLACEMENT)},next:{mode:selected}}=box;",
+    "resolved",
+  ],
+  [
+    "deeper replacement before acquisition",
+    "const {inner:{none=(box.inner.items=REPLACEMENT),items:[used]},next:{mode:selected}}=box;",
+    "candidate",
+  ],
+] as const)(
+  "reads a custom iterator receiver when its pattern acquires it for %s",
+  (_name, statement, resolution) => {
+    const graph = graphForJavaScript(`
+    const box={items:[0],inner:{items:[0]},next:{mode:"before"}};
+    ${statement.replace(
+      "REPLACEMENT",
+      "{child:box.next,[Symbol.iterator](){delete this.child.mode;return [0].values();}}",
+    )}
+  `);
+    const selected = findBinding(graph, "selected");
+    expect(findDestructuringEdge(graph, selected)).toMatchObject({
+      resolution,
+    });
+  },
+);
+
+it.each([
   ["two native arms", "flag ? [0,box.next] : [0]", "resolved"],
   [
     "a possible custom arm",

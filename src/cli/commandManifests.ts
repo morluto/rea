@@ -23,8 +23,13 @@
  */
 import { z } from "zod";
 
+import {
+  advertisedOutputJsonSchema,
+  type OutputSchemaContract,
+} from "../contracts/toolSchemaMetadata.js";
 import type { RecordedCliRootCommand } from "../recordedCliCommandRegistrations.js";
-import type { ParsedCliOutputArguments } from "./cliOutput.js";
+import type { CliOutputFormat, ParsedCliOutputArguments } from "./cliOutput.js";
+import { encodeMarkdownTableCell } from "./cliOutputFormatter.js";
 import type { CliCommandEntry } from "./commandRegistry.js";
 import { optionFlagName } from "./optionFields.js";
 
@@ -32,6 +37,7 @@ const MANIFEST_VERSION = "incur.v1";
 
 type JsonSchema = Record<string, unknown> & {
   readonly type?: unknown;
+  readonly anyOf?: readonly JsonSchema[];
   readonly properties?: Readonly<Record<string, JsonSchema>>;
   readonly required?: readonly string[];
   readonly default?: unknown;
@@ -52,13 +58,31 @@ export const commandInputJsonSchema = (schema: z.ZodType): JsonSchema => {
 };
 
 const tableType = (property: JsonSchema | undefined): string => {
-  const type = property?.type;
-  if (typeof type !== "string") return "unknown";
-  return type === "integer" ? "number" : type;
+  const types = new Set<string>();
+  const collect = ({ type, anyOf }: JsonSchema): boolean => {
+    if (type === undefined)
+      return anyOf !== undefined && anyOf.length > 0 && anyOf.every(collect);
+    const names: readonly unknown[] = Array.isArray(type) ? type : [type];
+    for (const name of names) {
+      if (typeof name !== "string") return false;
+      types.add(name === "integer" ? "number" : name);
+    }
+    return names.length > 0;
+  };
+  return property !== undefined && collect(property)
+    ? [...types].join(" or ")
+    : "unknown";
 };
 
 const shape = (schema: z.ZodObject): Readonly<Record<string, z.ZodType>> =>
   schema.shape as Readonly<Record<string, z.ZodType>>;
+
+const tableDefault = (value: unknown): string =>
+  typeof value === "string" && value !== ""
+    ? value
+    : (JSON.stringify(value)
+        ?.replaceAll("|", "\\u007c")
+        .replaceAll("`", "\\u0060") ?? "");
 
 export const llmsIndexCommand = ({
   name,
@@ -105,7 +129,7 @@ const commandBody = (cli: string, { name, definition }: CliCommandEntry) => {
     const required = new Set(json.required ?? []);
     const rows = Object.entries(shape(definition.args)).map(
       ([key, field]) =>
-        `| \`${key}\` | \`${tableType(json.properties?.[key])}\` | ${required.has(key) ? "yes" : "no"} | ${field.description ?? ""} |`,
+        `| \`${key}\` | \`${tableType(json.properties?.[key])}\` | ${required.has(key) ? "yes" : "no"} | ${encodeMarkdownTableCell(field.description ?? "")} |`,
     );
     sections.push(
       `## Arguments\n\n| Name | Type | Required | Description |\n|------|------|----------|-------------|\n${rows.join("\n")}`,
@@ -113,14 +137,17 @@ const commandBody = (cli: string, { name, definition }: CliCommandEntry) => {
   }
   if (definition.options !== undefined) {
     const json = commandInputJsonSchema(definition.options);
+    const required = new Set(json.required ?? []);
     const rows = Object.entries(shape(definition.options)).map(
       ([key, field]) => {
         const property = json.properties?.[key];
         const fallback =
-          property?.default === undefined ? "" : String(property.default);
-        const text = field.description ?? "";
-        const description =
-          property?.deprecated === true ? `**Deprecated.** ${text}` : text;
+          property?.default === undefined ? "" : tableDefault(property.default);
+        let description = encodeMarkdownTableCell(field.description ?? "");
+        if (required.has(key))
+          description = `**Required.** ${description}`.trimEnd();
+        if (property?.deprecated === true)
+          description = `**Deprecated.** ${description}`;
         return `| \`--${optionFlagName(key)}\` | \`${tableType(property)}\` | ${fallback === "" ? "" : `\`${fallback}\``} | ${description} |`;
       },
     );
@@ -199,10 +226,57 @@ export const llmsContent = (
   return llmsManifest(entries, globals, false);
 };
 
+const hasOutputSchema = (contract: {
+  readonly name: string;
+  readonly outputSchema?: z.ZodType | undefined;
+}): contract is OutputSchemaContract => contract.outputSchema !== undefined;
+
+const commandOutputContracts = ({
+  source,
+}: CliCommandEntry): readonly OutputSchemaContract[] => {
+  if (source.kind === "document" && source.result === "local") return [];
+  const candidates =
+    source.kind === "contract"
+      ? [
+          source.description.contract,
+          ...(source.choices ?? []).map(({ contract }) => contract),
+        ]
+      : source.kind === "routed"
+        ? source.descriptions.map(({ contract }) => contract)
+        : source.kind === "document"
+          ? [source.description.contract]
+          : (source.outputContracts ?? []);
+  const contracts = new Map<string, OutputSchemaContract>();
+  for (const contract of candidates) {
+    if (hasOutputSchema(contract) && !contracts.has(contract.name))
+      contracts.set(contract.name, contract);
+  }
+  return [...contracts.values()];
+};
+
+const commandOutputSchemas = (
+  entry: CliCommandEntry,
+): Readonly<Record<string, Record<string, unknown>>> | undefined => {
+  const contracts = commandOutputContracts(entry);
+  if (contracts.length === 0) return undefined;
+  return Object.fromEntries(
+    contracts.map((contract) => [
+      contracts.length === 1 ? entry.name : contract.name,
+      advertisedOutputJsonSchema(contract),
+    ]),
+  );
+};
+
 export const commandSchemaDocument = (
-  { definition }: CliCommandEntry,
+  entry: CliCommandEntry,
   globals: z.ZodObject,
-) => ({
-  ...commandInputSchemas(definition),
-  globals: commandInputJsonSchema(globals),
-});
+  format: CliOutputFormat,
+) => {
+  const outputSchemas =
+    format === "json" ? commandOutputSchemas(entry) : undefined;
+  return {
+    ...commandInputSchemas(entry.definition),
+    globals: commandInputJsonSchema(globals),
+    ...(outputSchemas === undefined ? {} : { outputSchemas }),
+  };
+};

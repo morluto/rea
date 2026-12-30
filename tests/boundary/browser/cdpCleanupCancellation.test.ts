@@ -69,9 +69,7 @@ it.each([
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const operation = provider.observeSession(
     observeWebSessionInputSchema.parse({
-      cdp_endpoint: browser.endpoint,
-      allowed_origins: [browser.allowedOrigin],
-      target_id: "allowed-page",
+      ...browser.approvedPage,
       observation_ms: 1_000,
     }),
     {
@@ -119,9 +117,7 @@ it("releases cleanup when cancellation arrives after capture completes", async (
   const controller = new AbortController();
   const pending = provider.observeSession(
     observeWebSessionInputSchema.parse({
-      cdp_endpoint: browser.endpoint,
-      allowed_origins: [browser.allowedOrigin],
-      target_id: "allowed-page",
+      ...browser.approvedPage,
       observation_ms: 1,
     }),
     { signal: controller.signal },
@@ -154,9 +150,7 @@ it("retains the page inspection when bundle cleanup is cancelled", async () => {
 
   const result = await provider.analyzeBundle(
     analyzeWebBundleInputSchema.parse({
-      cdp_endpoint: browser.endpoint,
-      allowed_origins: [browser.allowedOrigin],
-      target_id: "allowed-page",
+      ...browser.approvedPage,
       fetch_source_maps: false,
       observation_ms: 0,
     }),

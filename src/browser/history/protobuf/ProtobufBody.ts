@@ -23,6 +23,7 @@ export const PROTOBUF_FRAMING = {
   "application/grpc-web-text+proto": "grpc-web-text",
   "application/x-protobuf": "raw",
   "application/protobuf": "raw",
+  "application/proto": "raw",
   "application/vnd.google.protobuf": "raw",
 } as const;
 

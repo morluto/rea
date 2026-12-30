@@ -8,8 +8,11 @@ import {
   type TestCli,
 } from "../../support/cli/cliFixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { inspectViewBundleArgs } from "../../support/cli/inspectEvidenceView.js";
-import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
+import { inspectViewBundleArgs } from "../../support/cli/inspectViewBundleArgs.js";
+import {
+  connectLocalToolsMcp,
+  lazyLocalToolsMcp,
+} from "../../fixtures/localToolsMcp.js";
 import {
   expectAdapterErrorParity,
   parseMcpToolError,
@@ -27,6 +30,8 @@ import {
   parseEvidenceBundle,
 } from "../../../src/domain/evidenceBundle.js";
 import { nativeFunctionMatchingSchema } from "../../../src/domain/native/functionMatching.js";
+
+const sharedMcp = lazyLocalToolsMcp();
 
 const reference = (evidence_id: string) => ({
   kind: "retained-evidence",
@@ -290,14 +295,12 @@ const verifyPortableCli = async (
   });
 };
 
-cliTest.for([{ profile: "compact" }] as const)(
-  "shared public CLI/MCP matching retains sources, pages exact facts, and feeds selected dossier pairs directly to compare_functions ($profile)",
-  async ({ profile }, { cli }) => {
+cliTest(
+  "shared public CLI/MCP matching retains sources, pages exact facts, and feeds selected dossier pairs directly to compare_functions",
+  async ({ cli }) => {
     const fixture = await createMatchingFixture();
     const { left, right, leftDetails, rightDetails, importedPath } = fixture;
-    const { call } = await connectLocalToolsMcp({
-      REA_MCP_INPUT_SCHEMA_PROFILE: profile,
-    });
+    const { call } = await connectLocalToolsMcp({});
     const imported = await call("import_evidence_bundle", {
       path: importedPath,
     });
@@ -429,7 +432,7 @@ cliTest(
   async () => {
     const fixture = await createMatchingFixture();
     const { left, right, leftDetails, root, importedPath } = fixture;
-    const { call } = await connectLocalToolsMcp();
+    const { call } = await sharedMcp();
     const importedSources = await call("import_evidence_bundle", {
       path: importedPath,
     });
@@ -548,7 +551,7 @@ cliTest(
       bundlePath,
       JSON.stringify(createEvidenceBundle([left, right])),
     );
-    const { call } = await connectLocalToolsMcp();
+    const { call } = await sharedMcp();
     for (const field of [
       "left",
       "right",
@@ -676,7 +679,7 @@ cliTest(
       bundlePath,
       JSON.stringify(createEvidenceBundle([left, right, ...reads])),
     );
-    const { call } = await connectLocalToolsMcp();
+    const { call } = await sharedMcp();
     const imported = await call("import_evidence_bundle", { path: bundlePath });
     expect(imported.isError, JSON.stringify(imported)).not.toBe(true);
     const input = {
@@ -874,9 +877,9 @@ cliTest(
   },
 );
 
-cliTest.for([{ profile: "compact" }] as const)(
-  "ties byte qualifications to selected observations through paged and offline MCP ($profile)",
-  async ({ profile }) => {
+cliTest(
+  "ties byte qualifications to selected observations through paged and offline MCP",
+  async () => {
     const left = nativeMatchingInventory("1", [
       { address: "0x10", value: "left" },
     ]);
@@ -903,8 +906,7 @@ cliTest.for([{ profile: "compact" }] as const)(
     const unused = read("1", "0x99", "Unused source limitation");
     const other = read("2", "0x20", "Right source limitation");
     const { call } = await connectLocalToolsMcp({
-      REA_MCP_INPUT_SCHEMA_PROFILE: profile,
-      REA_MCP_OUTPUT_SCHEMA_PROFILE: profile,
+      REA_MCP_OUTPUT_SCHEMA_PROFILE: "compact",
     });
     const execute = async (
       firstRead: typeof first,
@@ -991,8 +993,7 @@ cliTest.for([{ profile: "compact" }] as const)(
     const exported = await call("export_evidence_bundle", { path });
     expect(exported.isError, JSON.stringify(exported)).not.toBe(true);
     const offline = await connectLocalToolsMcp({
-      REA_MCP_INPUT_SCHEMA_PROFILE: profile,
-      REA_MCP_OUTPUT_SCHEMA_PROFILE: profile,
+      REA_MCP_OUTPUT_SCHEMA_PROFILE: "compact",
     });
     const imported = await offline.call("import_evidence_bundle", { path });
     expect(imported.isError, JSON.stringify(imported)).not.toBe(true);
@@ -1037,7 +1038,7 @@ cliTest(
       path,
       JSON.stringify(createEvidenceBundle([left, right, info, ...reads])),
     );
-    const { call } = await connectLocalToolsMcp();
+    const { call } = await sharedMcp();
     const imported = await call("import_evidence_bundle", { path });
     expect(imported.isError, JSON.stringify(imported)).not.toBe(true);
     const result = await call("match_native_functions", {
@@ -1133,7 +1134,7 @@ cliTest(
         limitations: ["x".repeat(1_100_000)],
       },
     );
-    const { call } = await connectLocalToolsMcp();
+    const { call } = await sharedMcp();
     const match = await call("match_native_functions", {
       left,
       right,

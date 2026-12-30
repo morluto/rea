@@ -9,7 +9,7 @@ assert.ok(
   input && typeof input.prefix === "string" && typeof input.marker === "string",
 );
 const phase = input.phase ?? "cleanup";
-assert.ok(["staging", "cleanup"].includes(phase));
+assert.ok(["staging", "publication", "cleanup"].includes(phase));
 if (input.signal !== undefined) {
   assert.ok(["SIGINT", "SIGTERM"].includes(input.signal));
   assert.ok(["event", "os"].includes(input.delivery));
@@ -81,7 +81,12 @@ fs.link = async (...arguments_) => {
       code: input.hardlink_failure,
     });
   }
-  return publish(...arguments_);
+  const linked = await publish(...arguments_);
+  if (phase === "publication" && !signalled && owned(arguments_[0])) {
+    signalled = true;
+    await deliverAndObserve();
+  }
+  return linked;
 };
 
 const remove = fs.rmdir;

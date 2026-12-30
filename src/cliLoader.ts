@@ -1,4 +1,6 @@
 import {
+  VALUED_OUTPUT_FLAGS,
+  isCliOutputSwitch,
   parseCliGlobalArguments,
   type CliGlobalArguments,
 } from "./cliBuiltinArguments.js";
@@ -10,17 +12,9 @@ import {
   CLI_COMMAND_REGISTRATIONS,
   type CliCommandRegistrationId,
 } from "./cli/cliCommandRegistrations.js";
+import { PRODUCT_IDENTITY } from "./identity.js";
 import type { CliResultOutput } from "./cli/cliResultOutput.js";
 import type { CliCompletionInput, CliInstance } from "./cli/types.js";
-
-const COMMAND_OUTPUT_FLAGS: ReadonlySet<string> = new Set([
-  "--json",
-  "--full-output",
-  "--token-count",
-  "--timings",
-  "--no-timings",
-  "--no-retain",
-]);
 
 const COMMAND_DISCOVERY_FLAGS: ReadonlySet<string> = new Set([
   "--help",
@@ -44,19 +38,15 @@ const selectCliRegistrations = (
   let needsIndex = false;
   if ("kind" in request) {
     if (request.kind !== "words") return [];
-    if (request.before.length === 0) return "root";
     name = parseCliGlobalArguments(request.before).command[0];
+    if (name === undefined || VALUED_OUTPUT_FLAGS.has(name)) return "root";
   } else {
     const { command, flags } = request;
     if (flags.has("--mcp") && command.length > 0) return [];
     if (command.length === 0 && flags.size === 1 && flags.has("--version"))
       return [];
     for (const flag of flags)
-      if (
-        !COMMAND_OUTPUT_FLAGS.has(flag) &&
-        !COMMAND_DISCOVERY_FLAGS.has(flag) &&
-        !flag.startsWith("--timings=")
-      )
+      if (!isCliOutputSwitch(flag) && !COMMAND_DISCOVERY_FLAGS.has(flag))
         return undefined;
     name = command[0];
     needsIndex = flags.has("--llms") || flags.has("--llms-full");
@@ -65,7 +55,9 @@ const selectCliRegistrations = (
   if (name === "mcp" || name === "completions")
     return needsIndex ? undefined : [];
   if (!Object.hasOwn(recorded, name))
-    return "kind" in request || needsIndex || name.startsWith("-")
+    return "kind" in request ||
+      (needsIndex && name === PRODUCT_IDENTITY.cliBinary) ||
+      name.startsWith("-")
       ? undefined
       : "root";
   const id = recorded[name]!;

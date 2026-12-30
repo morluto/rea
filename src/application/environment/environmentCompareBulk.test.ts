@@ -32,11 +32,17 @@ const RECORDED: readonly TimedCaptureRow[] = [
   ["GET", "/api/books", [FIRST_BOOK]],
 ];
 
-const compareRecordedProbe = async (
+const bulk = environmentStateServeFixture(timedCaptureEvidence(RECORDED));
+const withoutBodies = {
+  request_body: false,
+  response_body: true,
+  header_values: false,
+};
+const compareRecordedProbe = (
   fixture: EnvironmentStateServeFixture,
   probe: CompareProbeInput,
 ) =>
-  await compareEnvironment({
+  compareEnvironment({
     source: environmentServeSource(fixture),
     captureValue: fixture.capture,
     probes: [probe],
@@ -47,10 +53,7 @@ describe("browser probe request-body admission", () => {
   it.each([200, undefined])(
     "refuses a browser bulk delete without selected request bodies (response status %s)",
     async (status) => {
-      const fixture = environmentStateServeFixture(
-        timedCaptureEvidence(RECORDED),
-      );
-      const report = await compareRecordedProbe(fixture, {
+      const report = await compareRecordedProbe(bulk, {
         label: "bulk-delete-without-body",
         value: scenarioCaptureEvidence(
           scenarioCaptureFixture(
@@ -63,27 +66,29 @@ describe("browser probe request-body admission", () => {
                 body: '[{"id":1}]',
               },
             ],
-            {
-              request_body: false,
-              response_body: true,
-              header_values: false,
-            },
+            withoutBodies,
           ),
         ),
       });
-      expect(report.ok).toBe(false);
-      if (report.ok) return;
-      expect(JSON.stringify(report.error)).toContain(
-        "capture.network.request_body",
-      );
+      expect(report).toMatchObject({
+        ok: false,
+        error: {
+          _tag: "AnalysisInputError",
+          issues: [
+            {
+              path: ["probe", 0],
+              message: expect.stringMatching(
+                /^bulk-delete-without-body: .*capture\.network\.request_body/u,
+              ),
+            },
+          ],
+        },
+      });
     },
   );
 
   it("compares a browser bulk delete when request bodies were selected", async () => {
-    const fixture = environmentStateServeFixture(
-      timedCaptureEvidence(RECORDED),
-    );
-    const report = await compareRecordedProbe(fixture, {
+    const report = await compareRecordedProbe(bulk, {
       label: "bulk-delete-with-body",
       value: scenarioCaptureEvidence(
         scenarioCaptureFixture([
@@ -119,11 +124,7 @@ describe("browser probe request-body admission", () => {
       value: scenarioCaptureEvidence(
         scenarioCaptureFixture(
           [{ method: "DELETE", url: "/api/books/2", status: 204 }],
-          {
-            request_body: false,
-            response_body: true,
-            header_values: false,
-          },
+          withoutBodies,
         ),
       ),
     });
@@ -134,10 +135,7 @@ describe("browser probe request-body admission", () => {
 
 describe("environment comparison of bulk writes", () => {
   it("sends a probe's bulk delete body to the served tool, which answers it from the state", async () => {
-    const fixture = environmentStateServeFixture(
-      timedCaptureEvidence(RECORDED),
-    );
-    const report = await compareRecordedProbe(fixture, {
+    const report = await compareRecordedProbe(bulk, {
       label: "bulk-delete",
       value: timedCaptureEvidence([
         ["GET", "/api/books/1", FIRST_BOOK],

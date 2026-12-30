@@ -1,6 +1,10 @@
 name: Cache npm package downloads
 description: Restore npm's download cache. Trusted default-branch jobs that opt in may save it.
 inputs:
+  reports-only:
+    description: Isolate npm downloads for the portable report install.
+    required: false
+    default: "false"
   save:
     description: Save the shared download cache when this event is allowed to write it.
     required: false
@@ -21,6 +25,7 @@ runs:
     - id: context
       shell: bash
       env:
+        REPORTS_ONLY: ${{ inputs.reports-only }}
         DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         LOCKFILES_HASH: ${{ hashFiles('package-lock.json', 'npm-shrinkwrap.json', '.npmrc') }}
       run: |
@@ -30,7 +35,11 @@ runs:
         if [[ -n "${DEFAULT_BRANCH}" && "${GITHUB_REF}" == "refs/heads/${DEFAULT_BRANCH}" && ( "${GITHUB_EVENT_NAME}" == "push" || "${GITHUB_EVENT_NAME}" == "schedule" || "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ) ]]; then
           can_save=true
         fi
-        cache_prefix="npm-download-${RUNNER_OS}-${runtime_arch}-"
+        cache_prefix="npm-download-"
+        if [[ "${REPORTS_ONLY:-}" == "true" ]]; then
+          cache_prefix+="reports-"
+        fi
+        cache_prefix+="${RUNNER_OS}-${runtime_arch}-"
         restore_key="$cache_prefix"
         if [[ "$RUNNER_OS" == "macOS" && "$runtime_arch" == "arm64" ]]; then
           restore_key=""

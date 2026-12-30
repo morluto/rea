@@ -5,10 +5,10 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { resolveJadxConfigurationInputs } from "../../../dist/android/JadxConfiguration.js";
 import { HOST_PLATFORM } from "../../../dist/platform/HostPlatform.js";
 import { validateVerifierJadxConfiguration } from "../../lib/jadx-configuration-inspection.mjs";
+import { createOwnedMcpStdioTransport } from "../../lib/owned-mcp-stdio.mjs";
 import { withVerifierCleanup } from "../../lib/verifier-cleanup.mjs";
 import {
   createWindowsOwnedCommand,
@@ -103,17 +103,16 @@ async function verifyMcp(
   observer,
 ) {
   const baseline = await runtimeRoots();
-  const transport = new StdioClientTransport({
+  const transport = await createOwnedMcpStdioTransport({
     command: process.execPath,
-    args: [entrypoint, "mcp"],
+    arguments: [entrypoint, "mcp"],
     cwd: repository,
-    env: environment,
-    stderr: "pipe",
+    hostEnvironment: environment,
+    expectedCommand: null,
+    sweepTokenOwnedProcesses: true,
+    gracefulInputCloseMs: 180000,
   });
-  let stderr = "";
-  transport.stderr?.on("data", (chunk) => {
-    stderr = (stderr + chunk.toString()).slice(-65536);
-  });
+  const stderr = () => transport.diagnostics()?.stderr ?? "";
   const client = completeEvidenceClient(
     new Client({
       name: `rea-windows-android-${mode}`,
@@ -122,7 +121,8 @@ async function verifyMcp(
   );
   return withVerifierCleanup(async () => {
     await client.connect(transport);
-    assert.ok(transport.pid !== null);
+    const pid = transport.pid;
+    assert.ok(pid !== null);
     const controller = new AbortController();
     const pending = client
       .callTool(
@@ -136,7 +136,7 @@ async function verifyMcp(
         (response) => ({ response }),
         (error) => ({ error }),
       );
-    const resources = await observer.acquire(transport.pid);
+    const resources = await observer.acquire(pid);
     if (mode === "cancel") controller.abort();
     else await client.close();
     const outcome = await deadline(pending, 15000);
@@ -148,16 +148,16 @@ async function verifyMcp(
         return remaining.every((root) => baseline.includes(root));
       },
       15000,
-      "Owned Android workspace remained after cleanup",
+      () => "Owned Android workspace remained after cleanup",
     );
     if (mode === "cancel") {
       await waitFor(
-        () => stderr.includes('"status":"error"'),
+        () => stderr().includes('"status":"error"'),
         15000,
-        `Server did not finish the cancelled request: ${stderr}`,
+        () => `Server did not finish the cancelled request: ${stderr()}`,
       );
       assert.ok(
-        !stderr.includes('"status":"ok"'),
+        !stderr().includes('"status":"ok"'),
         "Cancelled operation was logged successful",
       );
       await client.ping();
@@ -230,7 +230,7 @@ async function verifyCliOwnerExit(
       await waitFor(
         async () => !(await runtimeRoots()).includes(ownedName),
         5000,
-        "Android workspace remained after abrupt owner exit",
+        () => "Android workspace remained after abrupt owner exit",
       );
     } catch (cause) {
       if (
@@ -326,7 +326,7 @@ function startJavaObserver(WindowsOwnedProcess) {
   });
 }
 
-async function withJavaObserver(verify) {
+export async function withJavaObserver(verify) {
   const WindowsOwnedProcess = await loadWindowsOwnedProcessClass();
   const started = performance.now();
   const observer = startJavaObserver(WindowsOwnedProcess);
@@ -340,17 +340,29 @@ async function withJavaObserver(verify) {
     stderr = (stderr + chunk.toString()).slice(-65536);
   });
   let result;
+  let reported = false;
   const exited = supervision.finished.then(
-    (status) => (result = status),
-    (cause) => (result = { cause }),
+    (value) => (result = { ok: true, value }),
+    (error) => (result = { ok: false, error }),
   );
+  const observerStatus = () => {
+    if (result?.ok === false && !reported) {
+      reported = true;
+      throw result.error;
+    }
+    return result?.value;
+  };
+  const waitForExit = async () => {
+    await deadline(exited, 20000);
+    return observerStatus();
+  };
   const readLine = async (phase) => {
     await waitFor(
       () => stdout.includes("\n") || result !== undefined,
       50_000 - (performance.now() - started),
-      `Java process observer timed out during ${phase}`,
+      () => `Java process observer timed out during ${phase}`,
     );
-    if (result?.cause !== undefined) throw result.cause;
+    observerStatus();
     const end = stdout.indexOf("\n");
     assert.ok(
       end >= 0,
@@ -372,8 +384,7 @@ async function withJavaObserver(verify) {
       },
       async verifyExit() {
         observer.stdin.end("verify\n");
-        const status = await deadline(exited, 20000);
-        if (status.cause !== undefined) throw status.cause;
+        const status = await waitForExit();
         assert.equal(status.code, 0, stderr);
         assert.equal(JSON.parse(stdout.trim()).exited, true);
       },
@@ -381,7 +392,7 @@ async function withJavaObserver(verify) {
   }, [
     async () => {
       supervision.requestCleanup();
-      await deadline(exited, 20000);
+      await waitForExit();
       for (const timing of stderr.match(/java-observer: [a-z-]+ [0-9]+ms/g) ??
         []) {
         console.log(timing);
@@ -402,7 +413,7 @@ async function waitFor(predicate, milliseconds, message) {
     if (await predicate()) return;
     await delay(50);
   }
-  throw new Error(message);
+  throw new Error(message());
 }
 
 async function deadline(promise, milliseconds) {

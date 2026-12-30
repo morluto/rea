@@ -1,43 +1,32 @@
-import { describe, expect, it } from "vitest";
-
+import { expect, it } from "vitest";
 import {
-  DEFAULT_MCP_TOOLS_LIST_PAGE_BUDGET,
-  MCP_TOOLS_LIST_PAGE_BUDGET_SETTING,
-  parseMcpToolsListPageBudget,
-} from "./mcpToolsListPageBudget.js";
+  expectResultError,
+  expectResultValue,
+} from "../../tests/support/expectResultValue.js";
+import { parseMcpToolsListPageBudget } from "./mcpToolsListPageBudget.js";
 
-describe("REA_MCP_TOOLS_LIST_PAGE_BYTES", () => {
-  it("uses the default when the setting is unset", () => {
-    const parsed = parseMcpToolsListPageBudget(undefined);
-    if (!parsed.ok) throw parsed.error;
-    expect(parsed.value).toEqual(DEFAULT_MCP_TOOLS_LIST_PAGE_BUDGET);
+const setting = "REA_MCP_TOOLS_LIST_PAGE_BYTES";
+
+it.each([
+  [undefined, 917_504, "default"],
+  ["1048576", 1_048_576, "setting"],
+] as const)("resolves tools/list page bytes for %j", (input, bytes, source) => {
+  expect(expectResultValue(parseMcpToolsListPageBudget(input))).toEqual({
+    setting,
+    bytes,
+    source,
+    defaultBytes: 917_504,
+    floorBytes: 1,
+    maximumBytes: 1_048_576,
   });
-
-  it("accepts a positive decimal override inside the FastMCP event cap", () => {
-    const parsed = parseMcpToolsListPageBudget("1048576");
-    if (!parsed.ok) throw parsed.error;
-    expect(parsed.value).toMatchObject({
-      setting: MCP_TOOLS_LIST_PAGE_BUDGET_SETTING,
-      bytes: 1_048_576,
-      source: "setting",
-      defaultBytes: DEFAULT_MCP_TOOLS_LIST_PAGE_BUDGET.bytes,
-    });
-  });
-
-  it.each(["0", "-1", "1.5", "1048577", " 917504", "abc"])(
-    "refuses %s instead of ignoring it",
-    (value) => {
-      const parsed = parseMcpToolsListPageBudget(value);
-      expect(parsed.ok).toBe(false);
-      if (parsed.ok) return;
-      expect(parsed.error.settings).toEqual([
-        {
-          setting: MCP_TOOLS_LIST_PAGE_BUDGET_SETTING,
-          constraint: expect.stringContaining(
-            MCP_TOOLS_LIST_PAGE_BUDGET_SETTING,
-          ),
-        },
-      ]);
-    },
-  );
 });
+
+it.each(["0", "-1", "1.5", "1048577", " 917504", "abc"])(
+  "refuses %s instead of ignoring it",
+  (value) => {
+    const error = expectResultError(parseMcpToolsListPageBudget(value));
+    expect(error.settings).toEqual([
+      { setting, constraint: expect.stringContaining(setting) },
+    ]);
+  },
+);

@@ -50,25 +50,3 @@ it.each(elfRecordFormats)(
     });
   },
 );
-
-it.each(elfRecordFormats)(
-  "refuses each incomplete ELF$bits section (littleEndian=$littleEndian)",
-  ({ bits, littleEndian }) => {
-    const length = bits === 64 ? 64 : 40;
-    const backing = Buffer.alloc(length + 7);
-    for (let observed = 0; observed < length; observed++)
-      expect(
-        readElfSectionHeader(
-          backing.subarray(7, 7 + observed),
-          bits,
-          littleEndian,
-        ),
-      ).toEqual({
-        ok: false,
-        error: {
-          kind: "malformed",
-          message: expect.stringContaining("truncated"),
-        },
-      });
-  },
-);

@@ -1,7 +1,14 @@
+import { startFakeCdpBrowser } from "../../tests/fixtures/fakeCdpBrowser.js";
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+import { createDeferred } from "../../tests/fixtures/deferred.js";
+import { browserScenarioCaptureSchema } from "../domain/browserScenarioCapture.js";
 import { primaryAnalysisError } from "../domain/analysisErrorBase.js";
 import { AnalysisCancelledError } from "../domain/analysisErrorCore.js";
 import { awaitAcknowledgement } from "../../tests/fixtures/lifecycleAcknowledgement.js";
-import { phaseGate } from "../../tests/support/lifecycleHarness.js";
+import {
+  phaseGate,
+  settledCause,
+} from "../../tests/support/lifecycleHarness.js";
 import {
   AnalysisCleanupLeaseGroup,
   AnalysisCleanupLease,
@@ -12,6 +19,8 @@ import { PlaywrightBrowserScenarioProvider } from "./PlaywrightBrowserScenarioPr
 import { EventEmitter } from "node:events";
 
 import { beforeEach, expect, it, vi, type Mock } from "vitest";
+import type { BrowserObservationOperation } from "../domain/browserObservationErrors.js";
+import type { CdpTargetSessionOwner } from "./CdpTargetSessionOwner.js";
 import type { PlaywrightScenarioStorage } from "./PlaywrightScenarioStorage.js";
 import type { Page } from "playwright-core";
 
@@ -33,7 +42,6 @@ const mocks = vi.hoisted(() => ({
   onPopupDiscovered: undefined as ((page: Page) => void) | undefined,
   policySend: vi.fn(),
   policyTransportClose: vi.fn(),
-  policyBeginCleanupGrace: vi.fn(),
   policyEvent: undefined as
     | ((event: { method: string; params: unknown; sessionId?: string }) => void)
     | undefined,
@@ -42,26 +50,27 @@ const mocks = vi.hoisted(() => ({
 vi.mock("./CdpTargetSession.js", () => ({
   openCdpEndpoint: async (
     _endpoint: unknown,
-    operation: Parameters<
-      import("./CdpTargetSessionOwner.js").CdpTargetSessionOwner["register"]
-    >[1],
-    {
-      owner,
-    }: { owner: import("./CdpTargetSessionOwner.js").CdpTargetSessionOwner },
+    operation: BrowserObservationOperation,
+    { owner }: { owner: CdpTargetSessionOwner },
   ) => {
     const { fakeCdpEvents } =
       await import("../../tests/fixtures/fakeCdpEvents.js");
     const events = fakeCdpEvents();
     mocks.policyEvent = events.emit;
-    const connection = {
-      send: mocks.policySend,
-      onEvent: events.onEvent,
-      onProtocolFailure: () => () => undefined,
-      onDisconnect: () => () => undefined,
-      close: mocks.policyTransportClose,
-      beginCleanupGrace: mocks.policyBeginCleanupGrace,
-    } as unknown as import("./CdpConnection.js").CdpConnection;
-    owner.register(connection, operation, "target");
+    const browser = closedAfterTest(await startFakeCdpBrowser());
+    const connection = await owner.connect(
+      browser.browserWebSocketUrl,
+      operation,
+      {},
+      "target",
+    );
+    vi.spyOn(connection, "send").mockImplementation(mocks.policySend);
+    vi.spyOn(connection, "onEvent").mockImplementation(events.onEvent);
+    const close = connection.close.bind(connection);
+    vi.spyOn(connection, "close").mockImplementation(async () => {
+      await mocks.policyTransportClose();
+      await close();
+    });
     return {
       discovery: { targets: [{ id: "target" }] },
       connection,
@@ -152,14 +161,6 @@ const scenario = browserScenarioSchema.parse({
     ],
   },
 });
-
-const deferred = () => {
-  let resolve: () => void = () => undefined;
-  const promise = new Promise<void>((complete) => {
-    resolve = complete;
-  });
-  return { promise, resolve };
-};
 
 const connectedScenarioInput = (
   serviceWorkers: "block" | "allow",
@@ -307,7 +308,7 @@ const prepareHeldPolicyRestoration = async () => {
   const context = await prepareAttachedCleanup("block");
   const restoration = phaseGate();
   const { promise: transportClosed, resolve: signalTransportClosed } =
-    deferred();
+    createDeferred<void>();
   mocks.policyTransportClose.mockImplementation(async () => {
     signalTransportClosed();
   });
@@ -581,8 +582,9 @@ it("does not repeat a stop confirmed by storage during a late retry", async () =
     {},
     { signal: cancellation.signal },
   );
-  const { promise: held, resolve: finishRestoration } = deferred();
-  const { promise: started, resolve: restorationStarted } = deferred();
+  const { promise: held, resolve: finishRestoration } = createDeferred<void>();
+  const { promise: started, resolve: restorationStarted } =
+    createDeferred<void>();
   mocks.policySend.mockImplementation(async (method: string) => {
     if (method === "Runtime.evaluate") {
       restorationStarted();
@@ -1071,16 +1073,8 @@ it.each(["detach notice", "missing-session rejection"])(
           method: "Target.detachedFromTarget",
           params: { sessionId: "child-session" },
         });
-        const pending = new Promise((resolve) =>
-          setImmediate(() => resolve("still pending")),
-        );
-        await expect(Promise.race([closing, pending])).resolves.toBe(
-          "disconnected-external",
-        );
-      } else {
-        child.release();
-        await expect(closing).resolves.toBe("disconnected-external");
-      }
+      } else child.release();
+      await expect(closing).resolves.toBe("disconnected-external");
       const removals = mocks.policySend.mock.calls
         .filter(
           ([method]) => method === "Page.removeScriptToEvaluateOnNewDocument",
@@ -1403,22 +1397,33 @@ it("retries the same cleanup lease for a browser that opens after cancellation",
   );
   try {
     await opening.reached(result, "browser opening");
-    const cancelled = expect(result).rejects.toMatchObject({
-      _tag: "AnalysisCancelledError",
-    });
-    controller.abort();
-    await cancelled;
+    const reason = new Error("cancel while opening");
+    controller.abort(reason);
+    const cancelled = await settledCause(result);
+    expect(cancelled).toMatchObject({ _tag: "AnalysisCancelledError" });
+    if (!(cancelled instanceof Error)) throw new Error("Expected cancellation");
+    expect(cancelled.cause).toBe(reason);
     expect(retained).toHaveLength(1);
-    const lease = retained[0]!;
+    const [lease] = retained;
+    if (lease === undefined) throw new Error("Missing opening lease");
     opening.release(lateOpened);
 
     const firstClose = lease.release();
     await closing.reached(firstClose, "late transport cleanup");
     expect(removeProfile).not.toHaveBeenCalled();
+    expect(lease.cleanupResources).toEqual([
+      "browser_transport",
+      "browser_profile",
+    ]);
     closing.reject(failure);
     await expect(firstClose).rejects.toBe(failure);
     expect(removeProfile).not.toHaveBeenCalled();
+    expect(lease.cleanupResources).toEqual([
+      "browser_transport",
+      "browser_profile",
+    ]);
     await expect(lease.release()).resolves.toBeUndefined();
+    expect(lease.cleanupResources).toEqual([]);
     expect(closeBrowser).toHaveBeenCalledTimes(2);
     expect(removeProfile).toHaveBeenCalledOnce();
     expect(page.goto).not.toHaveBeenCalled();
@@ -1655,7 +1660,8 @@ it("expires the response at the cleanup deadline while retaining the same releas
 });
 
 it("retains late opening failure cleanup after cancellation until the exact profile lease recovers", async () => {
-  const { promise: profileAttempt, resolve: profileStarted } = deferred();
+  const { promise: profileAttempt, resolve: profileStarted } =
+    createDeferred<void>();
   let denied = true;
   const lease = new AnalysisCleanupLease(async () => {
     profileStarted();
@@ -2094,6 +2100,28 @@ it.each(
           },
         },
       });
+      if (!cleanupFails) {
+        expect(projectAnalysisError(result.error)).toMatchObject({
+          code: "cancelled",
+          category: "cancelled",
+          details: {
+            partial_observation: { kind: "browser-scenario-observation" },
+          },
+        });
+        const partial = result.error.partialObservation;
+        const capture = browserScenarioCaptureSchema.parse(
+          partial !== undefined &&
+            "kind" in partial &&
+            partial.kind === "browser-scenario-observation"
+            ? partial.capture
+            : undefined,
+        );
+        expect(capture.completeness.status).toBe("incomplete");
+        expect(capture.steps.map(({ step_id }) => step_id)).toEqual([
+          "scenario_start",
+          ...input.actions.map(({ step_id }) => step_id),
+        ]);
+      }
       expect(waitForTimeout).toHaveBeenCalledOnce();
       expect(content).toHaveBeenCalledOnce();
       expect(cleanup.close).toHaveBeenCalledOnce();

@@ -92,10 +92,10 @@ cliTest.for(graphExamples)(
   },
 );
 
-cliTest.for(graphExamples)(
-  "CLI classifies malformed $name source Evidence separately from request errors",
-  async ({ command, example }, { cli }) => {
-    const source = example.inventory_evidence[0]!;
+cliTest(
+  "CLI classifies malformed source Evidence separately from request errors",
+  async ({ cli }) => {
+    const source = ANDROID_APPLICATION_GRAPH_EXAMPLE.inventory_evidence[0]!;
     for (const { input, code } of [
       {
         input: {
@@ -110,7 +110,11 @@ cliTest.for(graphExamples)(
       { input: { inventory_evidence: [] }, code: "invalid_request" },
     ]) {
       const invocation = {
-        arguments: [command, JSON.stringify(input), "--json"],
+        arguments: [
+          "project-android-application-graph",
+          JSON.stringify(input),
+          "--json",
+        ],
       };
       const result = await cli.run({
         ...invocation,

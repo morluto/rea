@@ -107,8 +107,16 @@ export class WindowedFileInspection<
     options?: ExecutionOptions,
   ): Promise<Result<Evidence, AnalysisError>> {
     try {
-      return await this.#resources.run(() => this.#inspect(rawInput, options));
+      return await this.#resources.run(
+        () => this.#inspect(rawInput, options),
+        options?.signal,
+      );
     } catch (cause: unknown) {
+      if (
+        cause instanceof ArtifactReaderFailure &&
+        cause.reason === "cancelled"
+      )
+        return err(artifactFileCancellationError(this.spec.operation, cause));
       const failure = new AnalysisOutputError(
         this.spec.operation,
         `A retained ${this.spec.descriptorLabel} file descriptor could not be released before inspection.`,
@@ -231,13 +239,13 @@ export class WindowedFileInspection<
           if (input.offset > size)
             throw invalid(
               "offset",
-              "Selected byte window starts beyond the end of the file.",
+              `Selected byte window starts beyond the end of the file: the file is ${String(size)} bytes and offset ${String(input.offset)} is past it.`,
             );
           const length = input.length ?? size - input.offset;
           if (length > size - input.offset)
             throw invalid(
               "length",
-              "Selected byte window extends beyond the end of the file.",
+              `Selected byte window extends beyond the end of the file: the file is ${String(size)} bytes and ${String(size - input.offset)} bytes are available from offset ${String(input.offset)}.`,
             );
           const scan = spec.begin(input, {
             offset: input.offset,

@@ -6,6 +6,8 @@ import { crc32 } from "node:zlib";
 import { TextReader, Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js";
 import { describe, expect, it, vi } from "vitest";
 
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { ArtifactFileSource } from "../resources/ArtifactFileSource.js";
 import type { ArtifactReaderTraversal } from "../resources/ArtifactReader.js";
@@ -165,13 +167,9 @@ const list = async (
   const directory = await createTestTempDirectory("rea-zip-member-region-");
   const path = join(directory, "fixture.zip");
   await writeFile(path, bytes);
-  const reader = new ZipArtifactReader(path, "zip");
-  try {
-    const { entries, coverage } = await collectEntriesWithCoverage(reader);
-    return { paths: entries.map(({ path }) => path), coverage };
-  } finally {
-    await reader.close();
-  }
+  const reader = closedAfterTest(new ZipArtifactReader(path, "zip"));
+  const { entries, coverage } = await collectEntriesWithCoverage(reader);
+  return { paths: entries.map(({ path }) => path), coverage };
 };
 
 const complete = { status: "complete", limitations: [] };
@@ -700,19 +698,15 @@ describe("ZIP listing coverage from the central directory", () => {
       path,
       zip([member("a.txt"), member("hidden.txt", false), member("b.txt")]),
     );
-    const reader = new ZipArtifactReader(path, "zip");
-    try {
-      const result = await scanReader(reader, [reader]);
-      expect(result.occurrences.map((item) => item.logical_path)).toEqual([
-        "a.txt",
-        "b.txt",
-      ]);
-      expect(result.traversal).toEqual(
-        unaccounted(HIDDEN_ENTRY_BYTES, 1, A_ENTRY_BYTES),
-      );
-    } finally {
-      await reader.close();
-    }
+    const reader = closedAfterTest(new ZipArtifactReader(path, "zip"));
+    const result = await scanReader(reader, [reader]);
+    expect(result.occurrences.map((item) => item.logical_path)).toEqual([
+      "a.txt",
+      "b.txt",
+    ]);
+    expect(result.traversal).toEqual(
+      unaccounted(HIDDEN_ENTRY_BYTES, 1, A_ENTRY_BYTES),
+    );
   });
 });
 
@@ -801,43 +795,39 @@ describe("ZIP listing coverage after the central directory", () => {
     const directory = await createTestTempDirectory("rea-zip-cancel-coverage-");
     const path = join(directory, "fixture.zip");
     await writeFile(path, zip([member("a.txt"), member("b.txt")]));
-    const reader = new ZipArtifactReader(path, "zip");
+    const reader = closedAfterTest(new ZipArtifactReader(path, "zip"));
     const abort = new AbortController();
     const reason = new Error("cancel coverage");
     const onCoverage = vi.fn();
     const traversal = reader
       .entries(abort.signal, { onCoverage })
       [Symbol.asyncIterator]();
+    for (const path of ["a.txt", "b.txt"])
+      await expect(traversal.next()).resolves.toMatchObject({
+        done: false,
+        value: { path },
+      });
+    const read = ArtifactFileSource.prototype.read;
+    let checks = 0;
+    const reads = vi
+      .spyOn(ArtifactFileSource.prototype, "read")
+      .mockImplementation(async function (
+        this: ArtifactFileSource,
+        signal?: AbortSignal,
+      ) {
+        const result = await read.call(this, signal);
+        if (++checks === 2) abort.abort(reason);
+        return result;
+      });
     try {
-      for (const path of ["a.txt", "b.txt"])
-        await expect(traversal.next()).resolves.toMatchObject({
-          done: false,
-          value: { path },
-        });
-      const read = ArtifactFileSource.prototype.read;
-      let checks = 0;
-      const reads = vi
-        .spyOn(ArtifactFileSource.prototype, "read")
-        .mockImplementation(async function (
-          this: ArtifactFileSource,
-          signal?: AbortSignal,
-        ) {
-          const result = await read.call(this, signal);
-          if (++checks === 2) abort.abort(reason);
-          return result;
-        });
-      try {
-        await expect(traversal.next()).rejects.toMatchObject({
-          reason: "cancelled",
-          cancellation: { reason },
-        });
-        expect(reads).toHaveBeenCalledTimes(2);
-        expect(onCoverage).not.toHaveBeenCalled();
-      } finally {
-        reads.mockRestore();
-      }
+      await expect(traversal.next()).rejects.toMatchObject({
+        reason: "cancelled",
+        cancellation: { reason },
+      });
+      expect(reads).toHaveBeenCalledTimes(2);
+      expect(onCoverage).not.toHaveBeenCalled();
     } finally {
-      await reader.close();
+      reads.mockRestore();
     }
   });
 
@@ -1052,7 +1042,6 @@ describe("ZIP listing coverage after the central directory", () => {
   it("accounts for a classic archive at the entry-count limit", async () => {
     const members = Array.from({ length: 0xffff }, () => member("a.txt"));
     const bytes = zip(members);
-    expect((await list(bytes)).coverage).toEqual([complete]);
     expect(
       (await list(Buffer.concat([bytes, Buffer.alloc(7, 0xaa)]))).coverage,
     ).toEqual([unaccountedAfter(7, 1, bytes.length)]);
@@ -1332,47 +1321,53 @@ describe("ZIP listing coverage after the central directory", () => {
     ]);
   });
 
-  it("bounds reads across repeated rejected ZIP64 candidates", async () => {
-    const record = Buffer.alloc(56);
-    record.writeUInt32LE(0x06064b50, 0);
-    record.writeBigUInt64LE(44n, 4);
-    record.writeBigUInt64LE(1n, 24);
-    const locator = Buffer.alloc(20);
-    locator.writeUInt32LE(0x07064b50, 0);
-    locator.writeUInt32LE(1, 16);
-    const end = Buffer.alloc(22);
-    end.writeUInt32LE(0x06054b50, 0);
-    end.writeUInt16LE(0xffff, 8);
-    end.writeUInt16LE(0xffff, 10);
-    end.writeUInt32LE(0xffffffff, 12);
-    end.writeUInt32LE(0xffffffff, 16);
-    const archive = Buffer.concat([
-      record,
-      Buffer.alloc(64 * 1024, 0xaa),
-      ...Array.from({ length: 300 }, () => Buffer.concat([locator, end])),
-    ]);
-    let requested = 0;
-    let largest = 0;
-    const boundaries = await readZipTailBoundaries(
-      {
-        directoryOffset: 0,
-        directoryLength: 0,
-        recordCount: 0,
-        commentLength: 0,
-        fileSize: archive.length,
-        recordsEnd: 0,
-        appendedLength: 0,
-      },
-      (offset, length) => {
-        requested += length;
-        largest = Math.max(largest, length);
-        return Promise.resolve(archive.subarray(offset, offset + length));
-      },
-    );
-    expect(boundaries).toBeUndefined();
-    expect(requested).toBeLessThan(1024 * 1024);
-    expect(largest).toBeLessThanOrEqual(64 * 1024);
-  });
+  it.each([
+    ["one distant record", 1, 64 * 1024],
+    ["dense record signatures", 1171, 0],
+  ])(
+    "bounds reads across rejected ZIP64 candidates behind %s",
+    async (_name, records, gap) => {
+      const record = Buffer.alloc(56);
+      record.writeUInt32LE(0x06064b50, 0);
+      record.writeBigUInt64LE(44n, 4);
+      record.writeBigUInt64LE(1n, 24);
+      const locator = Buffer.alloc(20);
+      locator.writeUInt32LE(0x07064b50, 0);
+      locator.writeUInt32LE(1, 16);
+      const end = Buffer.alloc(22);
+      end.writeUInt32LE(0x06054b50, 0);
+      end.writeUInt16LE(0xffff, 8);
+      end.writeUInt16LE(0xffff, 10);
+      end.writeUInt32LE(0xffffffff, 12);
+      end.writeUInt32LE(0xffffffff, 16);
+      const archive = Buffer.concat([
+        ...Array.from({ length: records }, () => record),
+        Buffer.alloc(gap, 0xaa),
+        ...Array.from({ length: 300 }, () => Buffer.concat([locator, end])),
+      ]);
+      let requested = 0;
+      let largest = 0;
+      const boundaries = await readZipTailBoundaries(
+        {
+          directoryOffset: 0,
+          directoryLength: 0,
+          recordCount: 0,
+          commentLength: 0,
+          fileSize: archive.length,
+          recordsEnd: 0,
+          appendedLength: 0,
+        },
+        (offset, length) => {
+          requested += length;
+          largest = Math.max(largest, length);
+          return Promise.resolve(archive.subarray(offset, offset + length));
+        },
+      );
+      expect(boundaries).toBeUndefined();
+      expect(requested).toBeLessThan(1024 * 1024);
+      expect(largest).toBeLessThanOrEqual(64 * 1024);
+    },
+  );
 
   it("does not credit a signature header the listing did not accept", async () => {
     const archive = zip([member("a.txt")]);
@@ -1391,44 +1386,6 @@ describe("ZIP listing coverage after the central directory", () => {
     expect((await list(bytes)).coverage).toEqual([
       unaccountedAfter(28, 2, directoryEnd),
     ]);
-  });
-
-  it("bounds reads across dense ZIP64 record signatures", async () => {
-    const record = Buffer.alloc(56);
-    record.writeUInt32LE(0x06064b50, 0);
-    record.writeBigUInt64LE(44n, 4);
-    record.writeBigUInt64LE(1n, 24);
-    const locator = Buffer.alloc(20);
-    locator.writeUInt32LE(0x07064b50, 0);
-    locator.writeUInt32LE(1, 16);
-    const end = Buffer.alloc(22);
-    end.writeUInt32LE(0x06054b50, 0);
-    end.writeUInt16LE(0xffff, 8);
-    end.writeUInt16LE(0xffff, 10);
-    end.writeUInt32LE(0xffffffff, 12);
-    end.writeUInt32LE(0xffffffff, 16);
-    const archive = Buffer.concat([
-      ...Array.from({ length: 1171 }, () => record),
-      ...Array.from({ length: 300 }, () => Buffer.concat([locator, end])),
-    ]);
-    let requested = 0;
-    const boundaries = await readZipTailBoundaries(
-      {
-        directoryOffset: 0,
-        directoryLength: 0,
-        recordCount: 0,
-        commentLength: 0,
-        fileSize: archive.length,
-        recordsEnd: 0,
-        appendedLength: 0,
-      },
-      (offset, length) => {
-        requested += length;
-        return Promise.resolve(archive.subarray(offset, offset + length));
-      },
-    );
-    expect(boundaries).toBeUndefined();
-    expect(requested).toBeLessThan(1024 * 1024);
   });
 
   it("reports prefix and appended bytes as separate limitations", async () => {

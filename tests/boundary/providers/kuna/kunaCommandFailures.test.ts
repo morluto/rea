@@ -69,27 +69,23 @@ it("parses a graph larger than any fixed output buffer as it streams", async () 
     graphPadding: padding,
   });
   const client = open();
-  try {
-    const result = await client.execute("procedure_callees", {
-      procedure: "main",
-    });
-    expect(result).toMatchObject({
-      ok: true,
-      value: {
-        result: ["0x1040"],
-        rawResult: {
-          references: { kind: "kuna-call-graph", functions: 4, edges: 3 },
-        },
+  const result = await client.execute("procedure_callees", {
+    procedure: "main",
+  });
+  expect(result).toMatchObject({
+    ok: true,
+    value: {
+      result: ["0x1040"],
+      rawResult: {
+        references: { kind: "kuna-call-graph", functions: 4, edges: 3 },
       },
-    });
-    if (!result.ok) return;
-    expect(
-      (result.value.rawResult as { references: { bytes: number } }).references
-        .bytes,
-    ).toBeGreaterThan(padding);
-  } finally {
-    expect(await client.close()).toEqual({ ok: true, value: null });
-  }
+    },
+  });
+  if (!result.ok) return;
+  expect(
+    (result.value.rawResult as { references: { bytes: number } }).references
+      .bytes,
+  ).toBeGreaterThan(padding);
 });
 
 it("reports graph diagnostics beyond REA's buffer once per session instead of rebuilding it", async () => {
@@ -97,61 +93,52 @@ it("reports graph diagnostics beyond REA's buffer once per session instead of re
     graph: "noisy",
   });
   const client = open();
-  try {
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      const result = await client.execute("procedure_callers", {
-        procedure: "0x1000",
-      });
-      if (result.ok) throw new Error("the overflowing graph was admitted");
-      expect(result.error).toMatchObject({
-        _tag: "AnalysisResourceConstraintError",
-        resource: "memory",
-      });
-      expect(projectAnalysisError(result.error).retryable).toBe(false);
-    }
-    expect(
-      (await fakeKunaCalls(kuna)).filter(
-        ({ argv }) => argv[0] === "decompile-graph",
-      ),
-    ).toHaveLength(1);
-  } finally {
-    expect(await client.close()).toEqual({ ok: true, value: null });
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const result = await client.execute("procedure_callers", {
+      procedure: "0x1000",
+    });
+    if (result.ok) throw new Error("the overflowing graph was admitted");
+    expect(result.error).toMatchObject({
+      _tag: "AnalysisResourceConstraintError",
+      resource: "memory",
+    });
+    expect(projectAnalysisError(result.error).retryable).toBe(false);
   }
+  expect(
+    (await fakeKunaCalls(kuna)).filter(
+      ({ argv }) => argv[0] === "decompile-graph",
+    ),
+  ).toHaveLength(1);
 });
 
 it("says why Kuna cannot answer instead of a generic unavailable message", async () => {
   const { open } = await session("rea-kuna-unavailable-reasons-");
   const client = open();
-  try {
-    const cases = [
-      {
-        operation: "procedure_assembly",
-        parameters: { procedure: "0x2000" },
-        message:
-          /no code at 0x2000.*import slots and data entries.*no listing/i,
-      },
-      {
-        operation: "procedure_callers",
-        parameters: { procedure: "0x1004" },
-        message: /no function node at 0x1004.*relationships are unknown/i,
-      },
-      {
-        operation: "list_segments",
-        parameters: {},
-        message: /operation needs another provider/i,
-      },
-    ] as const;
-    for (const { operation, parameters, message } of cases) {
-      const result = await client.execute(operation, parameters);
-      if (result.ok) throw new Error(`${operation} unexpectedly succeeded`);
-      expect(projectAnalysisError(result.error)).toMatchObject({
-        code: "capability_unavailable",
-        message: expect.stringMatching(message),
-        retryable: false,
-      });
-    }
-  } finally {
-    expect(await client.close()).toEqual({ ok: true, value: null });
+  const cases = [
+    {
+      operation: "procedure_assembly",
+      parameters: { procedure: "0x2000" },
+      message: /no code at 0x2000.*import slots and data entries.*no listing/i,
+    },
+    {
+      operation: "procedure_callers",
+      parameters: { procedure: "0x1004" },
+      message: /no function node at 0x1004.*relationships are unknown/i,
+    },
+    {
+      operation: "list_segments",
+      parameters: {},
+      message: /operation needs another provider/i,
+    },
+  ] as const;
+  for (const { operation, parameters, message } of cases) {
+    const result = await client.execute(operation, parameters);
+    if (result.ok) throw new Error(`${operation} unexpectedly succeeded`);
+    expect(projectAnalysisError(result.error)).toMatchObject({
+      code: "capability_unavailable",
+      message: expect.stringMatching(message),
+      retryable: false,
+    });
   }
 });
 

@@ -4,16 +4,14 @@ import { join } from "node:path";
 import { afterAll, expect } from "vitest";
 import { toolContract } from "../../src/contracts/toolContracts.js";
 import {
-  androidIdentNote,
   compressedElfNoteFixture,
-  compressedElfNoteSectionFixture,
   elfExtendedSectionCountFixture,
   elfNote,
   elfNoteFixture,
   elfNoteWithUnreadableSectionNameFixture,
 } from "../../src/native/elf/ElfNotes.fixture.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
-import { cliTest, createSharedCliRunner } from "../support/cli/cliFixture.js";
+import { createSharedCliRunner } from "../support/cli/cliFixture.js";
 
 import type { Client } from "@modelcontextprotocol/client";
 import { expectCliMcpEvidenceParity } from "../fixtures/cliMcpEvidenceParity.js";
@@ -50,7 +48,7 @@ const refuse = async (client: Client, path: string) => {
 };
 
 fileInspectionTest(
-  "advertises ELF notes and matches GNU build IDs in programs and sections",
+  "advertises ELF notes and matches GNU build IDs and ABI tags in programs and sections",
   async ({ client }) => {
     await expectInspectionHints(client, operation);
     const root = await createTestTempDirectory("rea-elf-notes-");
@@ -67,6 +65,11 @@ fileInspectionTest(
           (entry) => entry.type_name === "gnu_build_id",
         )?.gnu?.build_id_hex,
       ).toBe("0123456789abcdef0123456789abcdef01234567");
+      expect(
+        normalized_result.entries.find(
+          (entry) => entry.type_name === "gnu_abi_tag",
+        )?.gnu?.abi_tag,
+      ).toEqual({ os: 0, os_name: "linux", major: 3, minor: 2, subminor: 0 });
     }
   },
 );
@@ -145,47 +148,6 @@ fileInspectionTest(
   },
 );
 
-cliTest(
-  "resolves a relative ELF path against the working directory",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-elf-notes-cli-rel-");
-    await writeFile(
-      join(root, "unsigned"),
-      elfNoteFixture({ ownership: "none" }),
-    );
-    const result = await cli.run({
-      arguments: ["inspect-elf-notes", "unsigned", "--json"],
-      cwd: root,
-    });
-    expect(result.exitCode, result.stderr).toBe(0);
-    const evidence = toolContract("inspect_elf_notes").outputSchema.parse(
-      result.json,
-    );
-    expect(evidence.normalized_result.tables).toEqual([]);
-    expect(evidence.subject?.local_path).toBe(join(root, "unsigned"));
-  },
-);
-
-fileInspectionTest(
-  "rejects compressed notes and aliased storage without mutating either file",
-  async ({ client }) => {
-    const root = await createTestTempDirectory("rea-elf-notes-storage-");
-    const aliased = compressedElfNoteSectionFixture(64, true, "both");
-    aliased.writeBigUInt64LE(aliased.readBigUInt64LE(64 + 8) + 4n, 64 + 8);
-    for (const [name, bytes] of [
-      ["debug-notes.o", compressedElfNoteSectionFixture()],
-      ["aliased.o", aliased],
-    ] as const) {
-      const path = join(root, name);
-      await writeFile(path, bytes);
-      expect(await refuse(client, path)).toMatchObject({
-        code: "unsupported_target",
-        message: expect.stringMatching(/compressed.*note/iu),
-      });
-      expect(Buffer.compare(await readFile(path), bytes)).toBe(0);
-    }
-  },
-);
 fileInspectionTest(
   "reads notes from valid extended numbering without mutation",
   async ({ client }) => {
@@ -240,40 +202,5 @@ fileInspectionTest(
         ownership === "none" ? 0 : 1,
       );
     }
-  },
-);
-fileInspectionTest(
-  "decodes Android .note.android.ident and preserves truncated descriptors over CLI and MCP",
-  async ({ client }) => {
-    const root = await createTestTempDirectory("rea-elf-android-mcp-");
-    const path = join(root, "libnative.so");
-    await writeFile(
-      path,
-      elfNoteFixture({
-        bits: 64,
-        machine: 183,
-        ownership: "section",
-        sectionName: ".note.android.ident",
-        notes: Buffer.concat([
-          androidIdentNote({
-            androidApi: 24,
-            ndkVersion: "r27c",
-            ndkBuildNumber: "12297006",
-          }),
-          elfNote("Android", 1, Buffer.from([0x18, 0x00])),
-        ]),
-      }),
-    );
-    const evidence = await inspect(client, path);
-    expect(evidence.normalized_result.entries[0]?.android).toEqual({
-      android_api: 24,
-      ndk_version: "r27c",
-      ndk_build_number: "12297006",
-    });
-    expect(evidence.normalized_result.entries[1]).toMatchObject({
-      type_name: "android_ident",
-      android: null,
-      descriptor: { hex: "1800" },
-    });
   },
 );

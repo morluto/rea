@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
+import { z } from "zod";
+
+import { issueFacts } from "../../tests/support/issueFacts.js";
 
 import type { JsonValue } from "../domain/jsonValue.js";
-import { jsonValueSchema } from "../domain/jsonValue.js";
 import { functionDossierSchema } from "../domain/native/functionDossier.js";
 import {
   compactReference,
@@ -9,6 +11,7 @@ import {
   compactCallTargets,
 } from "../domain/native/nativeInstruction.fixture.js";
 import {
+  parseGhidraFunctionInput,
   parseGhidraFunctionResult,
   type GhidraFunctionOperation,
 } from "./GhidraFunctionValues.js";
@@ -16,7 +19,6 @@ import {
   ghidraFunctionClassification,
   ghidraFunctionDossier,
   ghidraFunctionIdentity,
-  ghidraNativeApiBoundary,
   ghidraReferenceEdge,
 } from "../domain/ghidraValues.fixture.js";
 
@@ -42,6 +44,24 @@ const parseFunctionValueFixture = (
   return parsed.ok ? { ok: true as const, value: parsed.value.value } : parsed;
 };
 
+const refusalFacts = (
+  parsed: ReturnType<typeof parseGhidraFunctionResult>,
+): string[] => {
+  if (parsed.ok) throw new Error("Expected a refusal");
+  if (!(parsed.error.cause instanceof z.ZodError)) throw parsed.error;
+  return issueFacts(parsed.error.cause);
+};
+const refusedAt = (
+  operation: GhidraFunctionOperation,
+  value: JsonValue,
+): string[] =>
+  refusalFacts(
+    parseGhidraFunctionResult(
+      operation,
+      observationOperations.has(operation) ? { value, limitations: [] } : value,
+    ),
+  );
+
 it("names the failing fields when a function reply or its envelope misses its contract", () => {
   const dossier = ghidraFunctionDossier() as Record<string, JsonValue>;
   const envelope = parseGhidraFunctionResult("analyze_function", {
@@ -65,51 +85,7 @@ it("names the failing fields when a function reply or its envelope misses its co
   });
 });
 
-describe("Ghidra unresolved call locations", () => {
-  it("rejects a noncanonical unresolved call site rather than retaining unverifiable location evidence", () => {
-    expect(
-      parseGhidraFunctionResult("analyze_function", {
-        value: {
-          ...functionDossierSchema.parse(ghidraFunctionDossier()),
-          unresolved_calls: [
-            { address: "not-an-address", reason: "No call destination." },
-          ],
-        },
-        limitations: [],
-        relationship_coverage: {
-          status: "partial",
-          limitations: ["An unresolved call remains."],
-          limited_directions: ["callees"],
-        },
-      }),
-    ).toMatchObject({ ok: false, error: { _tag: "AnalysisOutputError" } });
-  });
-});
-
 describe("Ghidra function-analysis result values", () => {
-  it.each(["snapshot", null, 1])(
-    "rejects invalid result-specific cache policy %j",
-    (cachePolicy) => {
-      expect(
-        parseGhidraFunctionResult("analyze_function", {
-          value: ghidraFunctionDossier(),
-          limitations: [],
-          cache_policy: cachePolicy,
-        }).ok,
-      ).toBe(false);
-    },
-  );
-
-  it("rejects result-specific cache policy outside the dossier operation", () => {
-    expect(
-      parseGhidraFunctionResult("procedure_pseudo_code", {
-        value: "void main() {}",
-        limitations: [],
-        cache_policy: "live",
-      }).ok,
-    ).toBe(false);
-  });
-
   it("preserves unresolved Swift jump omissions", () => {
     const dossier = {
       ...functionDossierSchema.parse(ghidraFunctionDossier()),
@@ -218,40 +194,6 @@ describe("Ghidra function-analysis result values", () => {
 });
 
 describe("Ghidra relationship metadata validation", () => {
-  it.each([
-    { status: "partial", limitations: [] },
-    { status: "partial", limitations: ["Missing directions."] },
-    { status: "unknown", reason: "" },
-    { status: "unknown", reason: "Missing directions." },
-    { status: "complete", limitations: ["Truncated."] },
-    { status: "partial", limitations: ["Truncated."], limited_directions: [] },
-    {
-      status: "partial",
-      limitations: ["Truncated."],
-      limited_directions: ["callers", "callers"],
-    },
-    { status: "unknown", reason: "Missing.", limited_directions: ["incoming"] },
-    { status: "complete", limited_directions: ["callers"] },
-  ])("rejects malformed relationship coverage %j", (coverage) => {
-    expect(
-      parseGhidraFunctionResult("analyze_function", {
-        value: ghidraFunctionDossier(),
-        limitations: [],
-        relationship_coverage: coverage,
-      }),
-    ).toMatchObject({ ok: false, error: { _tag: "AnalysisOutputError" } });
-  });
-
-  it("rejects relationship metadata on unrelated function operations", () => {
-    expect(
-      parseGhidraFunctionResult("procedure_assembly", {
-        value: "ret",
-        limitations: [],
-        relationship_coverage: { status: "complete" },
-      }),
-    ).toMatchObject({ ok: false, error: { _tag: "AnalysisOutputError" } });
-  });
-
   it("preserves file-offset resolution in Evidence locations and rejects inexact offsets", () => {
     const selection = {
       file_offset: 0x210,
@@ -297,6 +239,7 @@ describe("Ghidra relationship metadata validation", () => {
       },
     ],
     ["procedure_pseudo_code", "void f() {}"],
+    ["procedure_pseudo_code", null],
     [
       "procedure_references",
       {
@@ -323,169 +266,6 @@ describe("Ghidra relationship metadata validation", () => {
       });
     },
   );
-  it("requires the pseudocode envelope when the producer observed no source", () => {
-    expect(
-      parseGhidraFunctionResult("procedure_pseudo_code", {
-        value: null,
-        limitations: ["The producer did not supply pseudocode."],
-      }),
-    ).toMatchObject({
-      ok: true,
-      value: {
-        value: null,
-        limitations: ["The producer did not supply pseudocode."],
-      },
-    });
-    expect(parseGhidraFunctionResult("procedure_pseudo_code", null).ok).toBe(
-      false,
-    );
-  });
-});
-
-describe("Ghidra reference and value-flow completeness", () => {
-  it.each(["procedure", "source_procedure", "target_procedure"] as const)(
-    "requires producer symbol metadata on %s identities",
-    (location) => {
-      const observation = (identity: JsonValue) => ({
-        procedure:
-          location === "procedure" ? identity : ghidraFunctionIdentity(),
-        direction: "outgoing",
-        references: [
-          {
-            ...ghidraReferenceEdge(),
-            ...(location === "procedure" ? {} : { [location]: identity }),
-          },
-        ],
-        reference_kinds_available: true,
-        unresolved_calls: [],
-      });
-      const identity = ghidraFunctionIdentity();
-      expect(
-        parseFunctionValueFixture("procedure_references", observation(identity))
-          .ok,
-      ).toBe(true);
-      expect(
-        parseFunctionValueFixture(
-          "procedure_references",
-          observation({ ...identity, symbol: null }),
-        ).ok,
-      ).toBe(true);
-      const { symbol: omitted, ...withoutSymbol } = identity;
-      expect(omitted).toBeDefined();
-      for (const invalid of [
-        withoutSymbol,
-        { ...identity, symbol: { primary: "yes" } },
-        { ...identity, unexpected: true },
-      ]) {
-        expect(
-          parseFunctionValueFixture(
-            "procedure_references",
-            observation(invalid),
-          ),
-        ).toMatchObject({ ok: false, error: { _tag: "AnalysisOutputError" } });
-      }
-    },
-  );
-  it.each(["reference_kinds_available", "unresolved_calls"])(
-    "rejects omitted %s instead of inventing complete reference observations",
-    (field) => {
-      const output = {
-        procedure: ghidraFunctionIdentity(),
-        direction: "outgoing",
-        references: [ghidraReferenceEdge()],
-        reference_kinds_available: true,
-        unresolved_calls: [],
-      };
-      const incomplete = Object.fromEntries(
-        Object.entries(output).filter(([key]) => key !== field),
-      );
-      expect(
-        parseFunctionValueFixture("procedure_references", output),
-      ).toMatchObject({ ok: true });
-      expect(
-        parseFunctionValueFixture("procedure_references", incomplete),
-      ).toMatchObject({ ok: false, error: { _tag: "AnalysisOutputError" } });
-    },
-  );
-
-  it.each(["block_membership", "parameters", "parameter_uses"])(
-    "rejects a value-flow result missing %s",
-    (field) => {
-      const dossier = ghidraFunctionDossier();
-      if (
-        typeof dossier !== "object" ||
-        dossier === null ||
-        Array.isArray(dossier)
-      )
-        throw new TypeError("Ghidra dossier fixture is invalid");
-      const flow = dossier.native_value_flow;
-      if (typeof flow !== "object" || flow === null || Array.isArray(flow))
-        throw new TypeError("Ghidra p-code fixture is invalid");
-      if (!Array.isArray(flow.operations))
-        throw new TypeError("Ghidra operation fixture is invalid");
-      const incompleteFlow =
-        field === "block_membership"
-          ? {
-              ...flow,
-              operations: flow.operations.map((operation, index) =>
-                index !== 0 ||
-                typeof operation !== "object" ||
-                operation === null ||
-                Array.isArray(operation)
-                  ? operation
-                  : Object.fromEntries(
-                      Object.entries(operation).filter(
-                        ([key]) => key !== field,
-                      ),
-                    ),
-              ),
-            }
-          : Object.fromEntries(
-              Object.entries(flow).filter(([key]) => key !== field),
-            );
-
-      expect(
-        parseFunctionValueFixture(
-          "analyze_function",
-          jsonValueSchema.parse({
-            ...dossier,
-            native_value_flow: incompleteFlow,
-          }),
-        ),
-      ).toMatchObject({ ok: false, error: { _tag: "AnalysisOutputError" } });
-    },
-  );
-
-  it("rejects p-code relationships that refer to omitted operation IDs", () => {
-    const dossier = ghidraFunctionDossier();
-    if (
-      typeof dossier !== "object" ||
-      dossier === null ||
-      Array.isArray(dossier)
-    )
-      throw new TypeError("Ghidra dossier fixture is invalid");
-    const flow = dossier.native_value_flow;
-    if (typeof flow !== "object" || flow === null || Array.isArray(flow))
-      throw new TypeError("Ghidra p-code fixture is invalid");
-    expect(
-      parseFunctionValueFixture("analyze_function", {
-        ...dossier,
-        native_value_flow: {
-          ...flow,
-          def_use: [
-            {
-              definition: "0x401000#missing",
-              use: "0x401000#0",
-              input_index: 0,
-            },
-          ],
-        },
-      }),
-    ).toMatchObject({
-      ok: false,
-      error: { _tag: "AnalysisOutputError" },
-    });
-  });
 });
 
 describe("Ghidra Swift String literals", () => {
@@ -571,12 +351,6 @@ describe("Ghidra compact reference provenance", () => {
       if (!parsed.ok) throw parsed.error;
       expect(parsed.value).toEqual(expected);
     }
-    expect(
-      parseFunctionValueFixture("inspect_native_instruction", {
-        ...instruction,
-        incoming_references: [{ ...reference, primary: "false" }],
-      }),
-    ).toMatchObject({ ok: false, error: { _tag: "AnalysisOutputError" } });
   });
 
   const operations = [
@@ -617,31 +391,6 @@ describe("Ghidra compact reference provenance", () => {
         const parsed = parseFunctionValueFixture(operation, expected);
         if (!parsed.ok) throw parsed.error;
         expect(parsed.value).toEqual(expected);
-      }
-    },
-  );
-
-  it.each(operations)(
-    "rejects malformed present provenance in %s",
-    (operation, output) => {
-      for (const [field, value] of [
-        ["source_address", 1],
-        ["data", "true"],
-        ["read", 1],
-        ["write", 0],
-        ["primary", "false"],
-        ["provenance", ""],
-        ["source", false],
-      ] as const) {
-        expect(
-          parseFunctionValueFixture(
-            operation,
-            output([{ ...compactReference(), [field]: value }]),
-          ),
-        ).toMatchObject({
-          ok: false,
-          error: { _tag: "AnalysisOutputError" },
-        });
       }
     },
   );
@@ -688,58 +437,6 @@ describe("Ghidra native instruction flow classification evidence", () => {
         });
       }
     }
-  });
-
-  it.each([
-    {
-      label: "empty source string",
-      entry: { source: "", value: "RETURN" },
-    },
-    {
-      label: "empty value string",
-      entry: { source: "ghidra", value: "" },
-    },
-    {
-      label: "numeric value instead of string",
-      entry: { source: "ghidra", value: 123 },
-    },
-    {
-      label: "unexpected extra properties",
-      entry: { source: "ghidra", value: "RETURN", unexpected: true },
-    },
-  ])(
-    "rejects malformed classification_evidence entry ($label)",
-    ({ entry }) => {
-      const wire = {
-        ...compactInstruction(),
-        flow: {
-          ...compactInstruction().flow,
-          classification_evidence: [entry],
-        },
-      };
-      expect(
-        parseFunctionValueFixture("inspect_native_instruction", wire),
-      ).toMatchObject({
-        ok: false,
-        error: { _tag: "AnalysisOutputError" },
-      });
-    },
-  );
-
-  it("rejects non-array classification_evidence", () => {
-    const wire = {
-      ...compactInstruction(),
-      flow: {
-        ...compactInstruction().flow,
-        classification_evidence: "invalid",
-      },
-    };
-    expect(
-      parseFunctionValueFixture("inspect_native_instruction", wire),
-    ).toMatchObject({
-      ok: false,
-      error: { _tag: "AnalysisOutputError" },
-    });
   });
 });
 
@@ -794,61 +491,6 @@ describe("Ghidra jump-table mapping contract", () => {
       ],
     });
   });
-
-  it("rejects omitted default observations instead of repairing obsolete bridge output", () => {
-    const dossier = functionDossierSchema.parse(ghidraFunctionDossier());
-    const boundary = dossier.native_api;
-    if (boundary?.available !== true)
-      throw new TypeError("Ghidra native API fixture is unavailable");
-    const table = boundary.jump_tables[0];
-    const mapping = table?.mappings[0];
-    if (table === undefined || mapping === undefined)
-      throw new TypeError("Ghidra jump-table fixture is unavailable");
-    const { default_targets: omittedDefaults, ...withoutDefaults } = table;
-    expect(omittedDefaults).toHaveLength(1);
-    const parsed = parseFunctionValueFixture("analyze_function", {
-      ...dossier,
-      native_api: {
-        ...boundary,
-        jump_tables: [
-          { ...withoutDefaults, mappings: [{ ...mapping, case_value: null }] },
-        ],
-      },
-    });
-    expect(parsed).toMatchObject({
-      ok: false,
-      error: { _tag: "AnalysisOutputError" },
-    });
-  });
-
-  it("rejects non-canonical default destinations and defaults without evidence", () => {
-    const dossier = functionDossierSchema.parse(ghidraFunctionDossier());
-    const boundary = dossier.native_api;
-    if (boundary?.available !== true)
-      throw new TypeError("Ghidra native API fixture is unavailable");
-    const table = boundary.jump_tables[0];
-    const mapping = table?.mappings[0];
-    if (table === undefined || mapping === undefined)
-      throw new TypeError("Ghidra jump-table fixture is unavailable");
-    for (const destination of [
-      {
-        target_address: "0X401020",
-        confidence: "high",
-        evidence: mapping.evidence,
-      },
-      { target_address: "0x401020", confidence: "high", evidence: [] },
-    ]) {
-      expect(
-        parseFunctionValueFixture("analyze_function", {
-          ...dossier,
-          native_api: {
-            ...boundary,
-            jump_tables: [{ ...table, default_targets: [destination] }],
-          },
-        }),
-      ).toMatchObject({ ok: false, error: { _tag: "AnalysisOutputError" } });
-    }
-  });
 });
 
 describe("Ghidra parameter-list facts", () => {
@@ -878,24 +520,6 @@ describe("Ghidra parameter-list facts", () => {
     },
   );
 
-  it.each([
-    { basis: "declared", variadic: false },
-    { basis: "signature" },
-    { basis: "signature", variadic: "false" },
-    { basis: "signature", variadic: false, complete: true },
-  ])("rejects malformed bridge parameter-list facts %j", (list) => {
-    const { dossier, boundary: api } = boundary();
-    expect(
-      parseFunctionValueFixture(
-        "analyze_function",
-        jsonValueSchema.parse({
-          ...dossier,
-          native_api: { ...api, parameter_list: list },
-        }),
-      ),
-    ).toMatchObject({ ok: false, error: { _tag: "AnalysisOutputError" } });
-  });
-
   it("requires the facts from the bridge while older retained dossiers stay readable", () => {
     const { dossier, boundary: api } = boundary();
     const { parameter_list: omitted, ...older } = api;
@@ -908,212 +532,15 @@ describe("Ghidra parameter-list facts", () => {
   });
 });
 
-describe("Ghidra function-analysis malformed results", () => {
-  it.each(malformedOutputs())(
-    "rejects malformed %s output",
-    (_name, operation, value) => {
-      expect(parseFunctionValueFixture(operation, value)).toMatchObject({
-        ok: false,
-        error: { _tag: "AnalysisOutputError" },
-      });
-    },
-  );
-});
-
-const malformedSwiftStringLiterals = (
-  dossier: Record<string, JsonValue>,
-): Array<[string, GhidraFunctionOperation, JsonValue]> =>
-  (
-    [
-      ["non-canonical Swift literal address", "large", "402240"],
-      ["small Swift literal with storage", "small", "0x402270"],
-      ["large Swift literal without storage", "large", null],
-    ] as const
-  ).map(([name, representation, address]) => [
-    name,
-    "analyze_function",
-    {
-      ...dossier,
-      swift_string_literal_omissions: [],
-      swift_string_literals: [
-        {
-          source_address: "0x401004",
-          value: "The power setting could not be changed.",
-          representation,
-          address,
-          registers: ["x0", "x1"],
-          words: ["0xd000000000000027", "0x8000000000402220"],
-        },
-      ],
-    },
-  ]);
-
-const malformedOutputs = (): Array<
-  [string, GhidraFunctionOperation, JsonValue]
-> => {
-  const dossier = ghidraFunctionDossier();
-  if (typeof dossier !== "object" || dossier === null || Array.isArray(dossier))
-    throw new TypeError("Ghidra dossier fixture is invalid");
-  const edge = ghidraReferenceEdge();
-  const nativeApi = ghidraNativeApiBoundary();
-  const jumpTable = nativeApi.jump_tables[0];
-  const mapping = jumpTable?.mappings[0];
-  if (jumpTable === undefined || mapping === undefined)
-    throw new TypeError("Ghidra native API fixture is invalid");
-  return [
-    ["non-canonical address", "procedure_callers", ["401000"]],
-    [
-      "Swift literals without their omission record",
-      "analyze_function",
-      { ...dossier, swift_string_literals: [] },
-    ],
-    [
-      "missing classification",
-      "procedure_info",
-      {
-        name: "main",
-        entrypoint: "0x401000",
-        basicblock_count: 1,
-        length: 1,
-        signature: null,
-        locals: [],
-        body: {
-          available: true,
-          provenance: "ghidra-function-body-address-set",
-          ranges: [{ start: "0x401000", end: "0x401000" }],
-          total_bytes: 1,
-          span_bytes: 1,
-          non_contiguous: false,
-          contains_entry: true,
-        },
-      },
-    ],
-    [
-      "unavailable Ghidra reference kind",
-      "procedure_references",
-      {
-        procedure: ghidraFunctionIdentity(),
-        direction: "outgoing",
-        references: [
-          { ...edge, kind: { available: false, reason: "unknown" } },
-        ],
-        reference_kinds_available: true,
-        unresolved_calls: [],
-      },
-    ],
-    [
-      "missing native API boundary",
-      "analyze_function",
-      Object.fromEntries(
-        Object.entries(dossier).filter(([key]) => key !== "native_api"),
-      ),
-    ],
-    ...malformedSwiftStringLiterals(dossier),
-    [
-      "non-canonical Swift literal omission address",
-      "analyze_function",
-      {
-        ...dossier,
-        swift_string_literals: [],
-        swift_string_literal_omissions: [
-          {
-            source_address: "0x401004",
-            representation: "large",
-            address: "402240",
-            byte_length: 39,
-            reason: "capacity",
-            registers: ["x0", "x1"],
-            words: ["0xd000000000000027", "0x8000000000402220"],
-          },
-        ],
-      },
-    ],
-    [
-      "non-canonical native API target",
-      "analyze_function",
-      {
-        ...dossier,
-        native_api: {
-          ...nativeApi,
-          jump_tables: [
-            {
-              ...jumpTable,
-              mappings: [
-                {
-                  ...mapping,
-                  target_address: "401020",
-                },
-              ],
-            },
-          ],
-        },
-      },
-    ],
-    [
-      "Hopper local provenance",
-      "analyze_function",
-      {
-        ...dossier,
-        procedure: {
-          ...ghidraFunctionIdentity(),
-          signature: null,
-          locals: [
-            {
-              description: "opaque",
-              provenance: "hopper-public-python-api",
-            },
-          ],
-        },
-      },
-    ],
-    [
-      "inconsistent dossier bound",
-      "analyze_function",
-      {
-        ...dossier,
-        instruction_scan: { scanned: -1, truncated: false },
-      },
-    ],
-    [
-      "missing uncertainty limitations",
-      "analyze_function",
-      {
-        ...dossier,
-        limitations: [],
-      },
-    ],
-    [
-      "missing required uncertainty limitation code",
-      "analyze_function",
-      {
-        ...dossier,
-        limitation_codes: ["unresolved_computed_or_indirect_flows"],
-      },
-    ],
-    [
-      "omitted limitation_codes field",
-      "analyze_function",
-      Object.fromEntries(
-        Object.entries(dossier).filter(([key]) => key !== "limitation_codes"),
-      ),
-    ],
-    [
-      "unrecognized limitation code",
-      "analyze_function",
-      {
-        ...dossier,
-        limitation_codes: [
-          "unresolved_computed_or_indirect_flows",
-          "provider_specific_representations",
-          "unknown_code",
-        ],
-      },
-    ],
-  ];
-};
-
-describe("complete Ghidra function body range evidence", () => {
-  const body = () => ({
+const procedureInfo = (): Record<string, JsonValue> => ({
+  name: "fixture_main",
+  entrypoint: "0x401000",
+  basicblock_count: 2,
+  length: 5,
+  signature: null,
+  locals: [],
+  classification: ghidraFunctionClassification(),
+  body: {
     available: true,
     provenance: "ghidra-function-body-address-set",
     ranges: [
@@ -1124,232 +551,458 @@ describe("complete Ghidra function body range evidence", () => {
     span_bytes: 18,
     non_contiguous: true,
     contains_entry: true,
+  },
+});
+const referenceEdge = () => ({
+  ...ghidraReferenceEdge(),
+  target_procedure: ghidraFunctionIdentity(),
+});
+const SWIFT = {
+  source_address: "0x401004",
+  representation: "large",
+  address: "0x402240",
+  registers: ["x0", "x1"],
+  words: ["0xd000000000000027", "0x8000000000402220"],
+};
+const FULL_VALUES: Partial<
+  Record<GhidraFunctionOperation, () => Record<string, JsonValue>>
+> = {
+  analyze_function: () => ({
+    ...(ghidraFunctionDossier() as Record<string, JsonValue>),
+    callers: [ghidraFunctionIdentity()],
+    callees: [ghidraFunctionIdentity()],
+    incoming_references: [referenceEdge()],
+    outgoing_references: [referenceEdge()],
+    unresolved_calls: [{ address: "0x401004", reason: "No destination." }],
+    comments: [{ address: "0x401000", kind: "comment", text: "observed" }],
+    basic_blocks: [
+      { start: "0x401000", end: "0x401006", successors: ["0x401000"] },
+    ],
+    referenced_names: [
+      { address: "0x402000", source_address: "0x401000", value: "observed" },
+    ],
+    swift_string_literals: [
+      { ...SWIFT, value: "The power setting could not be changed." },
+    ],
+    swift_string_literal_omissions: [
+      { ...SWIFT, byte_length: 39, reason: "capacity" },
+    ],
+  }),
+  procedure_info: procedureInfo,
+  procedure_references: () => ({
+    procedure: ghidraFunctionIdentity(),
+    direction: "incoming",
+    references: [{ ...referenceEdge(), target_address: "0x401005" }],
+    reference_kinds_available: true,
+    unresolved_calls: [],
+    range: { start: "0x401000", end: "0x401005" },
+  }),
+  inspect_native_instruction: () => ({
+    ...compactInstruction([compactReference()]),
+    flow: {
+      ...compactInstruction().flow,
+      classification_evidence: [{ source: "ghidra", value: "RETURN" }],
+    },
+    incoming_references: [compactReference()],
+    decoder_context: [{ register: "TMode", value: "1", source: "ghidra" }],
+  }),
+  resolve_native_call_targets: () => compactCallTargets([compactReference()]),
+};
+
+const edited = (
+  value: Record<string, JsonValue>,
+  path: string,
+  replacement: JsonValue | undefined,
+): Record<string, JsonValue> => {
+  const copy = structuredClone(value);
+  const keys = path.split(".");
+  const field = keys.pop()!;
+  const owner = keys.reduce<object>((object, key) => {
+    const next: unknown = Reflect.get(object, key);
+    if (typeof next !== "object" || next === null)
+      throw new Error(`Missing ${path} in the fixture`);
+    return next;
+  }, copy);
+  if (!Reflect.has(owner, field))
+    throw new Error(`Missing ${path} in the fixture`);
+  if (replacement === undefined) Reflect.deleteProperty(owner, field);
+  else Reflect.set(owner, field, replacement);
+  return copy;
+};
+
+it.each(Object.entries(FULL_VALUES))(
+  "keeps every fact of a full %s value",
+  (operation, full) => {
+    expect(
+      parseFunctionValueFixture(operation as GhidraFunctionOperation, full()),
+    ).toEqual({ ok: true, value: full() });
+  },
+);
+
+const IDENTITIES = [
+  "callers.0",
+  "callees.0",
+  "incoming_references.0.source_procedure",
+  "incoming_references.0.target_procedure",
+  "outgoing_references.0.source_procedure",
+  "outgoing_references.0.target_procedure",
+];
+const DOSSIER_ADDRESSES = [
+  "unresolved_calls.0.address",
+  "comments.0.address",
+  "basic_blocks.0.start",
+  "basic_blocks.0.successors.0",
+  "referenced_names.0.source_address",
+  "referenced_strings.0.source_address",
+  "swift_string_literals.0.address",
+  "swift_string_literal_omissions.0.address",
+  "native_api.jump_tables.0.dispatch_address",
+  "native_api.jump_tables.0.data_sources.0.address",
+  "native_api.jump_tables.0.mappings.0.target_address",
+  "native_api.jump_tables.0.default_targets.0.target_address",
+];
+const REFERENCE_FACTS = {
+  source_address: 1,
+  data: "true",
+  read: 1,
+  write: 0,
+  primary: "false",
+  provenance: "",
+  source: false,
+};
+const LIST = "native_api.parameter_list";
+const EVIDENCE = "flow.classification_evidence.0";
+const CONTEXT = "decoder_context.0";
+
+const REFUSALS: readonly (readonly [
+  GhidraFunctionOperation,
+  string,
+  JsonValue | undefined,
+  string?,
+])[] = [
+  ...DOSSIER_ADDRESSES.map(
+    (path) => ["analyze_function", path, "401000"] as const,
+  ),
+  ...["address", "inputs.0.location", "output.location"].map(
+    (path) =>
+      [
+        "analyze_function",
+        `native_value_flow.operations.0.${path}`,
+        "register:0",
+      ] as const,
+  ),
+  ...IDENTITIES.flatMap(
+    (path) =>
+      [
+        ["analyze_function", `${path}.address`, "401000"],
+        ["analyze_function", `${path}.body.provenance`, "foreign-provider"],
+        ["analyze_function", `${path}.body.contains_entry`, false, path],
+        ["analyze_function", `${path}.classification.provenance`, "foreign"],
+        ["analyze_function", `${path}.body`, undefined],
+      ] as const,
+  ),
+  ["analyze_function", "incoming_references.0.kind.provenance", "hopper"],
+  ["analyze_function", "outgoing_references.0.kind.provenance", "hopper"],
+  [
+    "analyze_function",
+    "native_value_flow.operations.0.block_membership",
+    undefined,
+  ],
+  ["analyze_function", "native_value_flow.parameters", undefined],
+  ["analyze_function", "native_value_flow.parameter_uses", undefined],
+  [
+    "analyze_function",
+    "native_value_flow.def_use",
+    [{ definition: "0x401000#missing", use: "0x401000#0", input_index: 0 }],
+    "native_value_flow",
+  ],
+  ["analyze_function", "native_api", undefined],
+  ["analyze_function", "native_api.jump_tables.0.default_targets", undefined],
+  [
+    "analyze_function",
+    "native_api.jump_tables.0.default_targets.0.evidence",
+    [],
+  ],
+  ["analyze_function", `${LIST}.basis`, "declared"],
+  ["analyze_function", `${LIST}.variadic`, undefined],
+  ["analyze_function", `${LIST}.variadic`, "false"],
+  [
+    "analyze_function",
+    LIST,
+    { basis: "signature", variadic: false, complete: true },
+    `${LIST}.complete`,
+  ],
+  ["analyze_function", "swift_string_literal_omissions", undefined],
+  [
+    "analyze_function",
+    "swift_string_literals.0.representation",
+    "small",
+    "swift_string_literals.0.address",
+  ],
+  ["analyze_function", "swift_string_literals.0.address", null],
+  [
+    "analyze_function",
+    "procedure.locals",
+    [{ description: "opaque", provenance: "hopper-public-python-api" }],
+    "procedure.locals.0.provenance",
+  ],
+  ["analyze_function", "limitations", [], "#uncertainty-declared"],
+  [
+    "analyze_function",
+    "limitation_codes",
+    ["unresolved_computed_or_indirect_flows"],
+    "#uncertainty-declared",
+  ],
+  ["analyze_function", "limitation_codes", undefined],
+  ["analyze_function", "limitation_codes.1", "unknown_code"],
+  ["procedure_info", "classification", undefined],
+  ["procedure_info", "body", undefined],
+  ["procedure_info", "length", 18, "#body-matches-entry-and-length"],
+  ["procedure_info", "body.provenance", "unreviewed"],
+  ["procedure_info", "body.total_bytes", 18, "body#totals-match-ranges"],
+  ["procedure_info", "body.span_bytes", 5, "body#totals-match-ranges"],
+  ["procedure_info", "body.non_contiguous", false, "body#totals-match-ranges"],
+  [
+    "procedure_info",
+    "body.contains_entry",
+    false,
+    "#body-matches-entry-and-length",
+  ],
+  [
+    "procedure_info",
+    "body.ranges.1.start",
+    "0x401002",
+    "body#ranges-ordered-disjoint-maximal",
+  ],
+  ["procedure_info", "body.ranges.0.end", "0x400fff", "body"],
+  ...["source_procedure", "target_procedure"].flatMap(
+    (field) =>
+      [
+        ["procedure_references", `references.0.${field}.symbol`, undefined],
+        ["procedure_references", `references.0.${field}.symbol.primary`, "yes"],
+      ] as const,
+  ),
+  ["procedure_references", "procedure.symbol", undefined, "procedure"],
+  ["procedure_references", "procedure.symbol.primary", "yes", "procedure"],
+  ["procedure_references", "procedure.classification", null, "procedure"],
+  ["procedure_references", "references.0.kind.available", false],
+  ["procedure_references", "reference_kinds_available", undefined],
+  ["procedure_references", "unresolved_calls", undefined],
+  ["procedure_references", "range.end", "0x401004", "range"],
+  [
+    "procedure_references",
+    "range",
+    { start: "ram:0x401000", end: "ram:0x401005" },
+  ],
+  ["procedure_references", "direction", "outgoing", "range"],
+  ...Object.entries(REFERENCE_FACTS).flatMap(
+    ([field, value]) =>
+      [
+        ["inspect_native_instruction", `references.0.${field}`, value],
+        [
+          "resolve_native_call_targets",
+          `targets.0.references.0.${field}`,
+          value,
+        ],
+      ] as const,
+  ),
+  ["inspect_native_instruction", "incoming_references.0.primary", "false"],
+  ["inspect_native_instruction", `${EVIDENCE}.source`, ""],
+  ["inspect_native_instruction", `${EVIDENCE}.value`, ""],
+  ["inspect_native_instruction", `${EVIDENCE}.value`, 123],
+  [
+    "inspect_native_instruction",
+    EVIDENCE,
+    { source: "a", value: "b", extra: 1 },
+    `${EVIDENCE}.extra`,
+  ],
+  ["inspect_native_instruction", "flow.classification_evidence", "invalid"],
+  ["inspect_native_instruction", `${CONTEXT}.register`, ""],
+  ["inspect_native_instruction", `${CONTEXT}.source`, ""],
+  ["inspect_native_instruction", `${CONTEXT}.value`, ""],
+  ["inspect_native_instruction", `${CONTEXT}.value`, 1],
+  [
+    "inspect_native_instruction",
+    CONTEXT,
+    { register: "ISA_MODE", value: "1", source: "ghidra", extra: true },
+    `${CONTEXT}.extra`,
+  ],
+  ["inspect_native_instruction", "decoder_context", "invalid"],
+  [
+    "resolve_native_call_targets",
+    "targets.0.references.0",
+    {
+      ...compactReference(),
+      mmio: {
+        region_kind: "cortex_m_peripheral",
+        attribution_basis: "address_map_convention",
+        architectural_block: null,
+      },
+    },
+    "targets.0.references.0.mmio",
+  ],
+];
+
+it.each(
+  REFUSALS.map(([operation, path, value, fact = path]) => ({
+    operation,
+    path,
+    value,
+    fact,
+  })),
+)(
+  "refuses $operation with $path set to $value",
+  ({ operation, path, value, fact }) => {
+    expect(
+      refusedAt(operation, edited(FULL_VALUES[operation]!(), path, value))[0],
+    ).toBe(fact);
+  },
+);
+
+it("refuses a noncanonical caller address", () => {
+  expect(refusedAt("procedure_callers", ["401000"])).toEqual(["0"]);
+});
+
+it("refuses fields a dossier or a referenced identity does not define", () => {
+  const dossier = FULL_VALUES.analyze_function!();
+  const references = FULL_VALUES.procedure_references!();
+  const scan = { scanned: 1, truncated: false };
+  expect(
+    refusedAt("analyze_function", { ...dossier, instruction_scan: scan }),
+  ).toEqual(["instruction_scan"]);
+  expect(
+    refusedAt(
+      "procedure_references",
+      edited(references, "references.0.source_procedure", {
+        ...ghidraFunctionIdentity(),
+        unexpected: true,
+      }),
+    ),
+  ).toEqual(["references.0.source_procedure.unexpected"]);
+});
+
+it.each<[string, JsonValue | undefined]>([
+  ["omitted", undefined],
+  ["empty", []],
+  ["uninitialized", [{ register: "TMode", value: null, source: "ghidra" }]],
+])("keeps %s decoder context as Ghidra reported it", (_state, context) => {
+  const instruction = edited(
+    FULL_VALUES.inspect_native_instruction!(),
+    "decoder_context",
+    context,
+  );
+  expect(
+    parseFunctionValueFixture("inspect_native_instruction", instruction),
+  ).toEqual({ ok: true, value: instruction });
+});
+
+it.each<[GhidraFunctionOperation, string]>([
+  ["analyze_function", "native_value_flow.operations.0.inputs.0.location"],
+  ["analyze_function", "native_value_flow.operations.0.output.location"],
+  ["procedure_references", "procedure.symbol"],
+  ["procedure_references", "references.0.source_procedure.symbol"],
+  ["procedure_references", "references.0.target_procedure.symbol"],
+])("admits a %s reply whose %s is unknown", (operation, path) => {
+  const value = edited(FULL_VALUES[operation]!(), path, null);
+  expect(parseFunctionValueFixture(operation, value)).toEqual({
+    ok: true,
+    value,
   });
-  const info = () => ({
-    name: "fixture_main",
-    entrypoint: "0x401000",
-    basicblock_count: 2,
-    length: 5,
-    signature: null,
-    locals: [],
-    classification: ghidraFunctionClassification(),
-    body: body(),
-  });
-  it("preserves inclusive disjoint ranges and distinguishes owned bytes from enclosing span", () => {
-    expect(parseFunctionValueFixture("procedure_info", info())).toMatchObject({
-      ok: true,
-      value: { body: body(), length: 5 },
-    });
-  });
-  it("rejects omitted body evidence instead of accepting a length as complete coverage", () => {
-    const { body: omitted, ...withoutBody } = info();
-    expect(omitted.total_bytes).toBe(5);
-    expect(parseFunctionValueFixture("procedure_info", withoutBody).ok).toBe(
-      false,
-    );
-  });
-  it("requires local entry coverage but permits an observed empty external body", () => {
-    const empty = {
-      ...body(),
+});
+
+it("requires a local function to contain its entry but not an external one", () => {
+  const empty = {
+    ...procedureInfo(),
+    length: 0,
+    body: {
+      available: true,
+      provenance: "ghidra-function-body-address-set",
       ranges: [],
       total_bytes: 0,
       span_bytes: 0,
       non_contiguous: false,
       contains_entry: false,
-    };
-    expect(
-      parseFunctionValueFixture("procedure_info", {
-        ...info(),
-        body: empty,
-        length: 0,
-      }).ok,
-    ).toBe(false);
-    expect(
-      parseFunctionValueFixture("procedure_info", {
-        ...info(),
-        classification: { ...ghidraFunctionClassification(), external: true },
-        body: empty,
-        length: 0,
-      }).ok,
-    ).toBe(true);
-  });
-  it("rejects a missing body on nested dossier identities", () => {
-    const dossier = functionDossierSchema.parse(ghidraFunctionDossier());
-    const { body: omitted, ...identity } = ghidraFunctionIdentity();
-    expect(omitted.total_bytes).toBe(6);
-    expect(
-      parseFunctionValueFixture("analyze_function", {
-        ...dossier,
-        callers: [identity],
-      }).ok,
-    ).toBe(false);
-  });
-  it("requires body length and Ghidra-specific body provenance", () => {
-    expect(
-      parseFunctionValueFixture("procedure_info", { ...info(), length: 18 }).ok,
-    ).toBe(false);
-    expect(
-      parseFunctionValueFixture("procedure_info", {
-        ...info(),
-        body: { ...body(), provenance: "unreviewed" },
-      }).ok,
-    ).toBe(false);
-  });
-  it.each([
-    { total_bytes: 18 },
-    { span_bytes: 5 },
-    { non_contiguous: false },
-    { contains_entry: false },
-    {
-      ranges: [
-        { start: "0x401000", end: "0x401002" },
-        { start: "0x401002", end: "0x401004" },
-      ],
     },
-    { ranges: [{ start: "0x401002", end: "0x401000" }] },
-  ])("rejects contradictory complete body facts %j", (change) => {
-    expect(
-      parseFunctionValueFixture("procedure_info", {
-        ...info(),
-        body: { ...body(), ...change },
-      }).ok,
-    ).toBe(false);
-  });
+  };
+  expect(refusedAt("procedure_info", empty)).toEqual([
+    "#body-matches-entry-and-length",
+  ]);
+  expect(
+    parseFunctionValueFixture(
+      "procedure_info",
+      edited(empty, "classification.external", true),
+    ).ok,
+  ).toBe(true);
 });
 
-describe("Ghidra native instruction decoder context for ARM TMode and MIPS ISA_MODE", () => {
-  it.each([
-    {
-      arch: "ARM:LE:32:v7",
-      register: "TMode",
-      value: "1",
-      description: "Thumb execution mode",
-    },
-    {
-      arch: "ARM:LE:32:v7",
-      register: "TMode",
-      value: "0",
-      description: "ARM 32-bit execution mode",
-    },
-    {
-      arch: "MIPS:LE:32:default",
-      register: "ISA_MODE",
-      value: "1",
-      description: "MIPS16 mode",
-    },
-    {
-      arch: "MIPS:LE:32:default",
-      register: "ISA_MODE",
-      value: "0",
-      description: "Standard MIPS32 mode",
-    },
-  ])(
-    "preserves $description ($register=$value) across boundary",
-    ({ arch, register, value }) => {
-      const instruction = {
-        ...compactInstruction(),
-        architecture: arch,
-        decoder_context: [
-          {
-            register,
-            value,
-            source: "ghidra-program-context",
-          },
-        ],
-      };
-      const parsed = parseFunctionValueFixture(
-        "inspect_native_instruction",
-        instruction,
-      );
-      expect(parsed.ok).toBe(true);
-      if (!parsed.ok) return;
-      expect(parsed.value).toMatchObject({
-        architecture: arch,
-        decoder_context: [
-          { register, value, source: "ghidra-program-context" },
-        ],
-      });
-    },
-  );
+const PARTIAL = { status: "partial", limitations: ["Truncated."] };
 
-  it("admits null value for uninitialized processor context register", () => {
-    const instruction = {
-      ...compactInstruction(),
-      architecture: "ARM:LE:32:v7",
-      decoder_context: [
-        {
-          register: "TMode",
-          value: null,
-          source: "ghidra-program-context",
-        },
-      ],
-    };
-    const parsed = parseFunctionValueFixture(
-      "inspect_native_instruction",
-      instruction,
-    );
-    expect(parsed.ok).toBe(true);
-    if (!parsed.ok) return;
-    expect(parsed.value).toMatchObject({
-      decoder_context: [{ register: "TMode", value: null }],
-    });
+it.each<[Record<string, JsonValue>, string]>([
+  [{ cache_policy: "snapshot" }, "cache_policy"],
+  [{ cache_policy: null }, "cache_policy"],
+  ...[
+    { limitations: ["Truncated."], fact: "limitations" },
+    { limited_directions: ["callers"], fact: "limited_directions" },
+    { ...PARTIAL, fact: "limited_directions" },
+    {
+      ...PARTIAL,
+      limitations: [],
+      limited_directions: ["callers"],
+      fact: "limitations",
+    },
+    { ...PARTIAL, limited_directions: [], fact: "limited_directions" },
+    {
+      ...PARTIAL,
+      limited_directions: ["callers", "callers"],
+      fact: "limited_directions",
+    },
+    { status: "unknown", reason: "Missing.", fact: "limited_directions" },
+    {
+      status: "unknown",
+      reason: "Missing.",
+      limited_directions: ["incoming"],
+      fact: "limited_directions",
+    },
+  ].map(({ fact, ...coverage }): [Record<string, JsonValue>, string] => [
+    { relationship_coverage: { status: "complete", ...coverage } },
+    `relationship_coverage.${fact}`,
+  ]),
+])("refuses a dossier envelope with %j", (extra, path) => {
+  const envelope = { value: ghidraFunctionDossier(), limitations: [] };
+  expect(parseGhidraFunctionResult("analyze_function", envelope).ok).toBe(true);
+  expect(
+    refusalFacts(
+      parseGhidraFunctionResult("analyze_function", { ...envelope, ...extra }),
+    ),
+  ).toEqual([path]);
+});
+
+it.each<[GhidraFunctionOperation, JsonValue]>([
+  ["procedure_pseudo_code", { cache_policy: "live" }],
+  ["procedure_assembly", { relationship_coverage: { status: "complete" } }],
+])("refuses %s metadata another operation owns: %j", (operation, extra) => {
+  const envelope = { value: "RET", limitations: [] };
+  expect(parseGhidraFunctionResult(operation, envelope).ok).toBe(true);
+  expect(
+    parseGhidraFunctionResult(operation, { ...envelope, ...(extra as object) }),
+  ).toMatchObject({ ok: false, error: { _tag: "AnalysisOutputError" } });
+});
+
+it.each([
+  [{ direction: "incoming", size: 64 }, undefined],
+  [{ direction: "outgoing", size: 64 }, ["size"]],
+  [{ size: 64 }, ["size"]],
+  [{ direction: "incoming", size: 0 }, ["size"]],
+])("admits a selected reference range only when incoming: %j", (input, at) => {
+  const parsed = parseGhidraFunctionInput("procedure_references", {
+    procedure: "0x2000",
+    ...input,
   });
-
-  it("rejects malformed decoder context entries", () => {
-    const emptyRegister = {
-      ...compactInstruction(),
-      decoder_context: [{ register: "", value: "1", source: "ghidra" }],
-    };
-    expect(
-      parseFunctionValueFixture("inspect_native_instruction", emptyRegister).ok,
-    ).toBe(false);
-
-    const emptySource = {
-      ...compactInstruction(),
-      decoder_context: [{ register: "TMode", value: "1", source: "" }],
-    };
-    expect(
-      parseFunctionValueFixture("inspect_native_instruction", emptySource).ok,
-    ).toBe(false);
-
-    for (const invalidEntry of [
-      { register: "ISA_MODE", value: "", source: "ghidra" },
-      { register: "ISA_MODE", value: 1, source: "ghidra" },
-      { register: "ISA_MODE", value: "1", source: "ghidra", extra: true },
-    ]) {
-      expect(
-        parseFunctionValueFixture("inspect_native_instruction", {
-          ...compactInstruction(),
-          decoder_context: [invalidEntry],
-        }),
-      ).toMatchObject({ ok: false, error: { _tag: "AnalysisOutputError" } });
-    }
-
-    expect(
-      parseFunctionValueFixture("inspect_native_instruction", {
-        ...compactInstruction(),
-        decoder_context: "invalid",
-      }),
-    ).toMatchObject({ ok: false, error: { _tag: "AnalysisOutputError" } });
-  });
-
-  it("handles omitted and empty decoder_context arrays", () => {
-    const omitted = parseFunctionValueFixture(
-      "inspect_native_instruction",
-      compactInstruction(),
-    );
-    expect(omitted.ok).toBe(true);
-    if (omitted.ok) expect(omitted.value).not.toHaveProperty("decoder_context");
-
-    const empty = parseFunctionValueFixture("inspect_native_instruction", {
-      ...compactInstruction(),
-      decoder_context: [],
-    });
-    expect(empty).toMatchObject({
-      ok: true,
-      value: { decoder_context: [] },
-    });
-  });
+  expect(
+    parsed.ok
+      ? undefined
+      : parsed.error.issues.map(({ path }) => path.join(".")),
+  ).toEqual(at);
 });
 
 describe("Ghidra dossier nested boundary composition", () => {
@@ -1394,167 +1047,6 @@ describe("Ghidra dossier nested boundary composition", () => {
       });
     },
   );
-
-  it.each(identityLocations)(
-    "rejects noncanonical address and foreign body/classification provenance on a nested %s identity",
-    (location) => {
-      const identity = ghidraFunctionIdentity();
-      for (const change of [
-        { address: "401000" },
-        { body: { ...identity.body, provenance: "foreign-provider" } },
-        { body: { ...identity.body, contains_entry: false } },
-        {
-          classification: {
-            ...identity.classification,
-            provenance: "foreign-provider",
-          },
-        },
-      ])
-        expect(
-          parseFunctionValueFixture(
-            "analyze_function",
-            withIdentity(location, { ...identity, ...change }),
-          ),
-        ).toMatchObject({ ok: false, error: { _tag: "AnalysisOutputError" } });
-    },
-  );
-
-  it.each(["incoming_references", "outgoing_references"] as const)(
-    "requires Ghidra reference-manager provenance inside %s",
-    (collection) => {
-      const edge = ghidraReferenceEdge();
-      expect(
-        parseFunctionValueFixture("analyze_function", {
-          ...functionDossierSchema.parse(ghidraFunctionDossier()),
-          [collection]: [
-            {
-              ...edge,
-              kind: { ...edge.kind, provenance: "hopper-public-python-api" },
-            },
-          ],
-        }),
-      ).toMatchObject({ ok: false, error: { _tag: "AnalysisOutputError" } });
-    },
-  );
-
-  it.each([
-    {
-      name: "comment address",
-      fixture: (address: string) => ({
-        comments: [{ address, kind: "comment", text: "observed comment" }],
-      }),
-    },
-    {
-      name: "basic-block start",
-      fixture: (address: string) => ({
-        basic_blocks: [{ start: address, end: "0x401006", successors: [] }],
-      }),
-    },
-    {
-      name: "basic-block successor",
-      fixture: (address: string) => ({
-        basic_blocks: [
-          { start: "0x401000", end: "0x401006", successors: [address] },
-        ],
-      }),
-    },
-    {
-      name: "referenced name source",
-      fixture: (address: string) => ({
-        referenced_names: [
-          { address: "0x402000", source_address: address, value: "observed" },
-        ],
-      }),
-    },
-    {
-      name: "referenced string source",
-      fixture: (address: string) => ({
-        referenced_strings: [
-          { address: "0x402000", source_address: address, value: "observed" },
-        ],
-      }),
-    },
-  ])("requires a canonical $name", ({ fixture }) => {
-    const dossier = functionDossierSchema.parse(ghidraFunctionDossier());
-    expect(
-      parseFunctionValueFixture("analyze_function", {
-        ...dossier,
-        ...fixture("0x401000"),
-      }).ok,
-    ).toBe(true);
-    expect(
-      parseFunctionValueFixture("analyze_function", {
-        ...dossier,
-        ...fixture("401000"),
-      }),
-    ).toMatchObject({ ok: false, error: { _tag: "AnalysisOutputError" } });
-  });
-});
-
-describe("Ghidra native facet coordinate admission", () => {
-  it.each(["dispatch", "data source"] as const)(
-    "requires canonical jump-table %s coordinates",
-    (location) => {
-      const dossier = functionDossierSchema.parse(ghidraFunctionDossier());
-      const boundary = dossier.native_api;
-      if (boundary?.available !== true)
-        throw new Error("Missing native API fixture");
-      const table = boundary.jump_tables[0];
-      const source = table?.data_sources[0];
-      if (table === undefined || source === undefined)
-        throw new Error("Missing jump-table fixture");
-      expect(parseFunctionValueFixture("analyze_function", dossier).ok).toBe(
-        true,
-      );
-      expect(
-        parseFunctionValueFixture("analyze_function", {
-          ...dossier,
-          native_api: {
-            ...boundary,
-            jump_tables: [
-              {
-                ...table,
-                ...(location === "dispatch"
-                  ? { dispatch_address: "401010" }
-                  : { data_sources: [{ ...source, address: "403000" }] }),
-              },
-            ],
-          },
-        }),
-      ).toMatchObject({ ok: false, error: { _tag: "AnalysisOutputError" } });
-    },
-  );
-
-  it.each(["operation", "input", "output"] as const)(
-    "requires canonical p-code %s coordinates without inventing null locations",
-    (location) => {
-      const dossier = functionDossierSchema.parse(ghidraFunctionDossier());
-      const flow = dossier.native_value_flow;
-      if (flow?.available !== true) throw new Error("Missing p-code fixture");
-      const operation = flow.operations[0];
-      const input = operation?.inputs[0];
-      const output = operation?.output;
-      if (operation === undefined || input === undefined || output == null)
-        throw new Error("Missing p-code operation fixture");
-      for (const address of ["register:0x0", null, "register:0"] as const) {
-        if (location === "operation" && address === null) continue;
-        const changed = {
-          ...operation,
-          ...(location === "operation"
-            ? { address }
-            : location === "input"
-              ? { inputs: [{ ...input, location: address }] }
-              : { output: { ...output, location: address } }),
-        };
-        expect(
-          parseFunctionValueFixture("analyze_function", {
-            ...dossier,
-            native_value_flow: { ...flow, operations: [changed] },
-          }).ok,
-        ).toBe(address !== "register:0");
-      }
-    },
-  );
 });
 
 it("accepts an address outside every function as an incoming-reference target, without function facts", () => {
@@ -1575,12 +1067,6 @@ it("accepts an address outside every function as an incoming-reference target, w
   expect(
     parseFunctionValueFixture("procedure_references", observation(target)),
   ).toMatchObject({ ok: true, value: { procedure: target } });
-  expect(
-    parseFunctionValueFixture(
-      "procedure_references",
-      observation({ ...ghidraFunctionIdentity(), classification: null }),
-    ),
-  ).toMatchObject({ ok: false, error: { _tag: "AnalysisOutputError" } });
 });
 
 describe("Ghidra instruction reference MMIO attribution", () => {
@@ -1664,19 +1150,6 @@ describe("Ghidra instruction reference MMIO attribution", () => {
       withRaw("ARM:LE:32:Cortex", "0x40021000") as JsonValue,
     );
     expect(parsed.references[0]?.mmio).toEqual(expected);
-  });
-
-  it("rejects mmio on call-target references", () => {
-    const withMmio = compactCallTargets([{ ...peripheral, mmio: expected }]);
-    expect(
-      parseFunctionValueFixture("resolve_native_call_targets", withMmio),
-    ).toMatchObject({ ok: false, error: { _tag: "AnalysisOutputError" } });
-    expect(
-      parseFunctionValueFixture(
-        "resolve_native_call_targets",
-        compactCallTargets([peripheral]),
-      ),
-    ).toMatchObject({ ok: true });
   });
 
   it("keeps unavailable incoming references unavailable", () => {
