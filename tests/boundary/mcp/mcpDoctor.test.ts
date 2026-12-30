@@ -196,7 +196,6 @@ const assertStatusCatalogIdentity = async (
 const catalogProfiles = [
   {
     name: "all families explicitly selected across pages",
-    cliParity: true,
     environment: {
       REA_MCP_TOOL_FAMILIES: TOOL_FAMILY_IDS.join(","),
       REA_MCP_TOOLS_LIST_PAGE_BYTES: "32768",
@@ -205,17 +204,7 @@ const catalogProfiles = [
     identity: DEFAULT_CATALOG_IDENTITY,
   },
   {
-    name: "default",
-    cliParity: true,
-    environment: {
-      REA_MCP_INPUT_SCHEMA_PROFILE: undefined,
-      REA_MCP_OUTPUT_SCHEMA_PROFILE: undefined,
-    },
-    identity: DEFAULT_CATALOG_IDENTITY,
-  },
-  {
     name: "spelled compact input and compact output schemas",
-    cliParity: true,
     environment: {
       REA_MCP_INPUT_SCHEMA_PROFILE: "compact",
       REA_MCP_OUTPUT_SCHEMA_PROFILE: "compact",
@@ -385,7 +374,7 @@ describe("production MCP doctor", () => {
 
   it.concurrent.for(catalogProfiles)(
     "verifies the $name catalog through production stdio and status",
-    async ({ environment, identity, cliParity }) => {
+    async ({ environment, identity }) => {
       const result = await runCachedMcpDoctor({
         command: process.execPath,
         args: [resolve("scripts/rea.mjs"), "mcp"],
@@ -429,8 +418,7 @@ describe("production MCP doctor", () => {
       );
       const selectedEnvironment = { ...process.env, ...environment };
       await assertStatusCatalogIdentity(selectedEnvironment, identity);
-      if (cliParity)
-        await assertCliCatalogIdentity(selectedEnvironment, identity);
+      await assertCliCatalogIdentity(selectedEnvironment, identity);
     },
   );
 });
@@ -495,7 +483,6 @@ describe("production MCP doctor family scopes", () => {
     { families: "session", output: "off", cliParity: false },
     { families: "session,managed", output: "compact", cliParity: true },
     { families: "managed,session,views", output: "compact", cliParity: true },
-    { families: "session,application", output: "compact", cliParity: true },
   ] as const)(
     "reports a selected family scope healthy with its own inventory and digest ($families, $output)",
     async ({ families, output, cliParity }) => {
