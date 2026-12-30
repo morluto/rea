@@ -249,16 +249,18 @@ const GZIP_MEMBER_TRAILER_BYTES = 8;
 
 export const hasGzipTarPrefix = (prefix: Uint8Array): boolean => {
   try {
-    const first = gzipHeaderBytes(prefix);
-    if (first === undefined) return false;
-    const window = prefix.subarray(0, first + GZIP_TAR_PROBE_INPUT_BYTES);
+    const window = prefix.subarray(0, MAX_GZIP_TAR_PROBE_BYTES);
     const inflated: Buffer[] = [];
     let produced = 0;
     let offset = 0;
-    while (produced < TAR_BLOCK_BYTES) {
+    let remainingInput = GZIP_TAR_PROBE_INPUT_BYTES;
+    while (produced < TAR_BLOCK_BYTES && remainingInput > 0) {
       const header = gzipHeaderBytes(window.subarray(offset));
       if (header === undefined) break;
-      const data = window.subarray(offset + header);
+      // Optional framing can appear on any member, even when the first tar
+      // block is split. Charge only compressed payload against the input cap.
+      const payload = offset + header;
+      const data = window.subarray(payload, payload + remainingInput);
       const { buffer, engine } = inflateRawSync(data, {
         finishFlush: zlibConstants.Z_SYNC_FLUSH,
         info: true,
@@ -267,7 +269,8 @@ export const hasGzipTarPrefix = (prefix: Uint8Array): boolean => {
       inflated.push(buffer);
       produced += buffer.length;
       if (engine.bytesWritten >= data.length) break;
-      offset += header + engine.bytesWritten + GZIP_MEMBER_TRAILER_BYTES;
+      remainingInput -= engine.bytesWritten;
+      offset = payload + engine.bytesWritten + GZIP_MEMBER_TRAILER_BYTES;
     }
     return hasTarHeader(Buffer.concat(inflated, produced));
   } catch {
