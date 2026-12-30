@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createHash } from "node:crypto";
+import RESERVATION_ORACLE from "../../../tests/fixtures/devicetree-reservations/oracle.json" with { type: "json" };
 import { completeSteps } from "../../../tests/support/completeSteps.js";
 import { readDevicetreeSummary } from "../analysisView/devicetreeSummarySource.js";
 import {
@@ -33,6 +34,34 @@ const parse = (b: Buffer, limits = {}) =>
 const parseTreeWithChildren = (children: FixtureNode[]) =>
   parse(devicetreeFixture({ name: "", children }));
 describe("flattened devicetree", () => {
+  it.each(RESERVATION_ORACLE.cases)(
+    "reads the 64-bit reservations libfdt wrote for v$version",
+    ({ version, table_hex, reservations }) => {
+      const source = devicetreeFixture(undefined, version);
+      const start = source.readUInt32BE(16);
+      const end = source.readUInt32BE(8);
+      const table = Buffer.from(table_hex, "hex");
+      const bytes = Buffer.concat([
+        source.subarray(0, start),
+        table,
+        source.subarray(end),
+      ]);
+      for (const field of [4, 8, 12])
+        bytes.writeUInt32BE(
+          source.readUInt32BE(field) + table.length - (end - start),
+          field,
+        );
+      const report = parse(bytes);
+      expect(report.header.version).toBe(version);
+      expect(report.coverage.status).toBe("complete");
+      expect(report.reservations).toEqual(
+        reservations.map((row, index) => ({
+          offset: start + index * 16,
+          ...row,
+        })),
+      );
+    },
+  );
   it.each([16, 17])(
     "decodes v%s with derived facts and unresolved references",
     (version) => {

@@ -38,7 +38,7 @@ tar -xf dtc-1.8.1.tar.xz -C /tmp
 make -C /tmp/dtc-1.8.1 libfdt/libfdt.a NO_PYTHON=1 NO_YAML=1
 python3 tests/fixtures/devicetree-reservations/produce.py \
   --libfdt-root /tmp/dtc-1.8.1 --check
-npm run test:focused -- tests/acceptance/devicetreeReservationOracle.test.ts
+npm run test:focused -- src/domain/firmware/devicetreeParser.test.ts
 ```
 
 The producer was run on Linux x86-64 with GCC 14.2.0. `--keep-generated DIR`
