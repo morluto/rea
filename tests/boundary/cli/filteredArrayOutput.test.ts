@@ -152,6 +152,17 @@ it("keeps YAML path spellings and distinct keys in readers with implicit scalar 
   }
 });
 
+it("quotes a standalone equals sign in YAML keys and scalar values", async () => {
+  const value = { query: "=", paths: { "=": "a=b" }, rows: ["="] };
+  const selected = await runFilteredCli(value, "yaml", "query");
+  expect(selected).toBe('"="\n');
+  const output = await runFilteredCli(value, "yaml");
+  expect(output).toContain('query: "="');
+  expect(output).toContain('"=": a=b');
+  expect(output).toContain('- "="');
+  expect(parseAllDocuments(output).map((doc) => doc.toJSON())).toEqual([value]);
+});
+
 it("keeps Unicode line breaks distinct from spaces in YAML keys and paths", async () => {
   const value = {
     paths: {

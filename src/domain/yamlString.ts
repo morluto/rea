@@ -24,6 +24,7 @@ export const preserveYamlString =
       const block = type === "BLOCK_LITERAL" || type === "BLOCK_FOLDED";
       if (
         value.includes("\t") ||
+        value === "=" ||
         ((block || value.endsWith("\n")) && /^[ \n]*$/u.test(value))
       )
         return JSON.stringify(value);
