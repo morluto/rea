@@ -74,7 +74,15 @@ await mkdir(runtime);
 const entrypoint = fileURLToPath(new URL("./rea.mjs", import.meta.url));
 const env = {
   ...(windows
-    ? { ...process.env, TMP: runtime, TEMP: runtime }
+    ? {
+        ...Object.fromEntries(
+          Object.entries(process.env).filter(
+            ([name]) => !/^(?:REA|GHIDRA)_/iu.test(name),
+          ),
+        ),
+        TMP: runtime,
+        TEMP: runtime,
+      }
     : { PATH: process.env.PATH ?? "/usr/bin:/bin" }),
   TMPDIR: runtime,
   REA_LOG_LEVEL: "silent",
