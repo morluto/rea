@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import {
   chmod,
   copyFile,
@@ -52,6 +53,7 @@ import {
 import { yaraImplementationOf } from "../../../src/yara/YaraProviderIdentity.js";
 import { expectProviderLaunchCleanup } from "../../support/process/expectProviderLaunchCleanup.js";
 import { interceptFileCloses } from "../../support/interceptFileCloses.js";
+import { phaseGate } from "../../support/lifecycleHarness.js";
 
 const it = test.skipIf(process.platform === "win32");
 
@@ -1094,6 +1096,61 @@ describe("inspect_yara_matches with a yara stand-in", () => {
     await expect(service.close()).resolves.toBeUndefined();
     expect(closeAttempts).toBe(2);
     expect(error.cleanupIncomplete).toBe(false);
+  });
+
+  it("cancels a scan waiting for a retained target snapshot handle close", async () => {
+    const { command, sample, rule } = await fixture("match");
+    const cleanupRetry = phaseGate<FileHandle>();
+    let closeAttempts = 0;
+    const service = snapshotService(command, "match", {
+      openSnapshotFile: async (path) => {
+        const handle = await open(path, "wx", 0o600);
+        if (!path.endsWith("target.bin")) return handle;
+        return withClose(handle, async (target) => {
+          closeAttempts += 1;
+          if (closeAttempts === 1)
+            throw new Error("injected target handle close failure");
+          await cleanupRetry.hold(target);
+          return target.close();
+        });
+      },
+    });
+    try {
+      const error = await refusal(
+        service.inspect({ path: sample, rule_paths: [rule] }),
+      );
+      expect(error.cleanupIncomplete).toBe(true);
+      const controller = new AbortController();
+      const reason = new Error("Cancelled during target snapshot cleanup");
+      const inspection = service.inspect(
+        { path: sample, rule_paths: [rule] },
+        { signal: controller.signal },
+      );
+      try {
+        const retained = await cleanupRetry.reached(
+          inspection,
+          "retained snapshot cleanup",
+        );
+        expect(retained.fd).toBeGreaterThanOrEqual(0);
+        controller.abort(reason);
+        const outcome = await Promise.race([
+          inspection,
+          nextTurn("waiting for retained snapshot cleanup" as const),
+        ]);
+        if (typeof outcome === "string") throw new Error(outcome);
+        expect(outcome.ok).toBe(false);
+        if (outcome.ok) return;
+        expect(outcome.error._tag).toBe("AnalysisCancelledError");
+        expect(projectAnalysisError(outcome.error).code).toBe("cancelled");
+      } finally {
+        controller.abort();
+        cleanupRetry.release();
+        await Promise.allSettled([inspection]);
+      }
+    } finally {
+      cleanupRetry.release();
+      await service.close();
+    }
   });
 
   it("retains completed target file identity when cancelled during target snapshot handle close", async () => {

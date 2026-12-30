@@ -808,7 +808,7 @@ export class YaraMatchesProvider implements YaraMatchesPort {
             partialObservation: outcome.value,
           });
         return ok(outcome.value);
-      });
+      }, signal);
     } catch (cause: unknown) {
       const failure = this.#failure(
         cause,
