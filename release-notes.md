@@ -6807,6 +6807,7 @@
 * parse adb numeric declarations directly ([#25443](https://github.com/morluto/rea/issues/25443)) ([7bc78cd](https://github.com/morluto/rea/commit/7bc78cd54ccd9c15785a900d57a1002f1659c9e0))
 * **parsers:** check VSIX and UnityFS package rules ([#25392](https://github.com/morluto/rea/issues/25392)) ([3a3cd19](https://github.com/morluto/rea/commit/3a3cd19052133232cd591e4de0169d5a52126c9e))
 * **pcap:** assert the applicable capture prerequisite on each host ([#19952](https://github.com/morluto/rea/issues/19952)) ([b1ecf92](https://github.com/morluto/rea/commit/b1ecf9201d4725a0c53cc5e878675c5a43f8e4b3))
+* **pcap:** check damaged version output in the provider suite ([#26624](https://github.com/morluto/rea/issues/26624)) ([00593af](https://github.com/morluto/rea/commit/00593af2a4775958634810ec6d7546b6f5a9b0b3))
 * **pcap:** document distinct CLI and MCP pcap coverage ([#19913](https://github.com/morluto/rea/issues/19913)) ([58c8700](https://github.com/morluto/rea/commit/58c8700740b9bcd46fa49e7aac772fd74ca5aba7))
 * **pcap:** model host admission in cancellation fixtures ([#20056](https://github.com/morluto/rea/issues/20056)) ([c8a6a7b](https://github.com/morluto/rea/commit/c8a6a7b7e6f3692212ab5406203245bf00c8a189))
 * **pcap:** share provider calls and fix a masked field row ([#26420](https://github.com/morluto/rea/issues/26420)) ([b023c4b](https://github.com/morluto/rea/commit/b023c4b54b6997deeb72ca1e90222e01051014c4))
