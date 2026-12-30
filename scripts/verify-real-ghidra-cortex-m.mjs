@@ -95,6 +95,9 @@ const env = {
   ...(process.env.GHIDRA_HEADLESS_MAXMEM === undefined
     ? {}
     : { GHIDRA_HEADLESS_MAXMEM: process.env.GHIDRA_HEADLESS_MAXMEM }),
+  ...(process.env.GHIDRA_MAXMEM === undefined
+    ? {}
+    : { GHIDRA_MAXMEM: process.env.GHIDRA_MAXMEM }),
 };
 const transport = new StdioClientTransport({
   command: process.execPath,
