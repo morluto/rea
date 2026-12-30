@@ -1,5 +1,4 @@
 import { registerContractDocumentCommand } from "./contractDocumentCommand.js";
-import { cliOutcomeFromResult } from "../cliLogging.js";
 import { compareWasmInterfaces } from "../application/wasm/WasmInterfaceComparisonService.js";
 import { retainAnalysisResultSources } from "../application/investigation/recordEvidenceSources.js";
 import { wasmArtifactModule } from "../composition/wasm.js";
@@ -23,28 +22,27 @@ export const registerWasmCommands = (
     logger,
     COMPARE_WASM_INTERFACES_CONTRACT,
     {
+      result: "contract",
       description:
         "Compare core WASM interfaces from two exact inspection Evidence records",
       document:
         "Inline JSON or input file containing left/right Evidence or retained references and required scope",
       cliOptions: { evidenceBundle: evidenceBundleOption },
     },
-    (document, { signal, operation, frame, cliOptions }) =>
-      runEvidenceInputCommand(
-        document,
-        { operation, signal, frame, cliOptions },
-        async (lookup) => {
-          const result = retainAnalysisResultSources(
-            operation,
-            undefined,
-            await compareWasmInterfaces(document, { signal }, lookup),
-            { sourceOwner: "caller" },
-          );
-          return result.ok
-            ? { ok: true, value: result.value.evidence }
-            : result;
-        },
-      ).then(cliOutcomeFromResult),
+    (document, context) =>
+      runEvidenceInputCommand(document, context, async (lookup) => {
+        const result = retainAnalysisResultSources(
+          context.operation,
+          undefined,
+          await compareWasmInterfaces(
+            document,
+            { signal: context.signal },
+            lookup,
+          ),
+          { sourceOwner: "caller" },
+        );
+        return result.ok ? { ok: true, value: result.value.evidence } : result;
+      }),
   );
   const service = wasmArtifactModule.create(environment);
   registerContractCommand(

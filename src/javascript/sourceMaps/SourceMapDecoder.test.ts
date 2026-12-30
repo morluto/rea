@@ -24,7 +24,7 @@ import {
   webSourceLocationFixture,
 } from "../../../tests/fixtures/webSourceLocation.js";
 import { releaseOwnedCleanup } from "../../../tests/support/cleanupRelease.js";
-import { createDeferred } from "../../../tests/fixtures/binarySession.js";
+import { phaseGate } from "../../../tests/support/lifecycleHarness.js";
 
 const fixture = webSourceLocationFixture();
 const input = {
@@ -47,8 +47,7 @@ it("preserves the exact caller reason before source-map admission", async () => 
 });
 
 it("cancels queued source-map work while the active request keeps its runtime", async () => {
-  const entered = createDeferred<void>();
-  const release = createDeferred<void>();
+  const runtime = phaseGate();
   const roots: string[] = [];
   const decoder = new SourceMapDecoder({
     async createRuntime() {
@@ -56,10 +55,7 @@ it("cancels queued source-map work while the active request keeps its runtime", 
         prefix: "rea-source-map-queued-test-",
       });
       roots.push(root.path);
-      if (roots.length === 1) {
-        entered.resolve();
-        await release.promise;
-      }
+      if (roots.length === 1) await runtime.hold();
       return root;
     },
     launcher: (options) =>
@@ -70,7 +66,7 @@ it("cancels queued source-map work while the active request keeps its runtime", 
   });
   const active = decoder.trace(input);
   try {
-    await entered.promise;
+    await runtime.reached(active, "first runtime acquired");
     const controller = new AbortController();
     const reason = { caller: "cancel the waiting source-map request" };
     const queued = decoder.trace(input, { signal: controller.signal });
@@ -81,7 +77,6 @@ it("cancels queued source-map work while the active request keeps its runtime", 
       queued,
       nextTurn("still queued" as const),
     ]);
-    expect(result).not.toBe("still queued");
     if (result === "still queued" || result.ok)
       throw new Error("Expected cancellation before decoder admission");
     expect(result.error).toBeInstanceOf(AnalysisCancelledError);
@@ -90,7 +85,7 @@ it("cancels queued source-map work while the active request keeps its runtime", 
     expect(roots).toHaveLength(1);
     await expect(access(roots[0]!)).resolves.toBeUndefined();
 
-    release.resolve();
+    runtime.release();
     const exited = {
       ok: false,
       error: { _tag: "ProviderAdapterError", diagnostics: { exit_code: 7 } },
@@ -101,7 +96,7 @@ it("cancels queued source-map work while the active request keeps its runtime", 
     for (const path of roots)
       await expect(access(path)).rejects.toMatchObject({ code: "ENOENT" });
   } finally {
-    release.resolve();
+    runtime.release();
     await decoder.close();
   }
 });
@@ -470,16 +465,22 @@ it("does not claim an opaque caller reason's Darwin cleanup owner", async () => 
   expect(ownerClosed).toBe(false);
 });
 
-it("reports details.limit for pre-spawn map_bytes, output_bytes, codec stdout output_bytes, and codec reply limits", async () => {
+const outputLimit = {
+  control_kind: "parameter",
+  parameter: "source_map_limits.output_bytes",
+  unit: "bytes",
+  minimum: 1,
+  maximum: 536_870_887,
+  default_value: 33_554_432,
+  applies_at: "next_call",
+};
+
+it("reports required bytes only for a measured map refusal before launch", async () => {
   const decoder = new SourceMapDecoder();
   try {
-    const mapBytesRefusal = await decoder.trace({
-      ...input,
-      limits: { map_bytes: 16 },
-    });
-    if (mapBytesRefusal.ok) throw new Error("expected map_bytes refusal");
-    const mapProjected = projectAnalysisError(mapBytesRefusal.error);
-    expect(mapProjected.details?.limit).toEqual({
+    const map = await decoder.trace({ ...input, limits: { map_bytes: 16 } });
+    if (map.ok) throw new Error("expected map_bytes refusal");
+    expect(projectAnalysisError(map.error).details?.limit).toEqual({
       control_kind: "parameter",
       parameter: "source_map_limits.map_bytes",
       effective_value: 16,
@@ -491,79 +492,56 @@ it("reports details.limit for pre-spawn map_bytes, output_bytes, codec stdout ou
       required_value: Buffer.byteLength(input.text),
     });
 
-    const outputBytesRefusal = await decoder.trace({
+    const output = await decoder.trace({
       ...input,
       limits: { output_bytes: 16 },
     });
-    if (outputBytesRefusal.ok) throw new Error("expected output_bytes refusal");
-    const outputProjected = projectAnalysisError(outputBytesRefusal.error);
-    expect(outputProjected.details?.limit).toEqual({
-      control_kind: "parameter",
-      parameter: "source_map_limits.output_bytes",
+    if (output.ok) throw new Error("expected output_bytes refusal");
+    expect(projectAnalysisError(output.error).details?.limit).toStrictEqual({
+      ...outputLimit,
       effective_value: 16,
-      unit: "bytes",
-      minimum: 1,
-      maximum: 536_870_887,
-      default_value: 33_554_432,
-      applies_at: "next_call",
     });
-    expect(outputProjected.details?.limit).not.toHaveProperty("required_value");
   } finally {
     await decoder.close();
   }
+});
 
-  const stdoutDecoder = new SourceMapDecoder({
-    prepareOwnership: async () => {},
-    launcher: (options) =>
-      spawnOwnedProviderProcess({
-        ...options,
-        arguments: ["-e", 'process.stdout.write("x".repeat(4096))'],
-      }),
-  });
-  try {
-    const stdoutRefusal = await stdoutDecoder.trace({
-      ...input,
-      limits: { output_bytes: 1024 },
+it.each([
+  {
+    stream: "stdout",
+    script: 'process.stdout.write("x".repeat(4096))',
+    limits: { output_bytes: 1024 },
+    expected: { ...outputLimit, effective_value: 1024 },
+  },
+  {
+    stream: "stderr",
+    script:
+      'process.stderr.write("x".repeat(1024 * 1024 + 64)); setInterval(() => {}, 1000);',
+    limits: {},
+    expected: undefined,
+  },
+])(
+  "attributes codec $stream overflow to the applicable budget",
+  async ({ script, limits, expected }) => {
+    const decoder = new SourceMapDecoder({
+      prepareOwnership: async () => {},
+      launcher: (options) =>
+        spawnOwnedProviderProcess({ ...options, arguments: ["-e", script] }),
     });
-    if (stdoutRefusal.ok)
-      throw new Error("expected stdout output_bytes refusal");
-    expect(stdoutRefusal.error._tag).toBe("AnalysisOutputError");
-    expect(projectAnalysisError(stdoutRefusal.error).details?.limit).toEqual({
-      control_kind: "parameter",
-      parameter: "source_map_limits.output_bytes",
-      effective_value: 1024,
-      unit: "bytes",
-      minimum: 1,
-      maximum: 536_870_887,
-      default_value: 33_554_432,
-      applies_at: "next_call",
-    });
-  } finally {
-    await stdoutDecoder.close();
-  }
+    try {
+      const result = await decoder.trace({ ...input, limits });
+      if (result.ok) throw new Error("expected stream allowance refusal");
+      expect(result.error._tag).toBe("AnalysisOutputError");
+      expect(projectAnalysisError(result.error).details?.limit).toStrictEqual(
+        expected,
+      );
+    } finally {
+      await decoder.close();
+    }
+  },
+);
 
-  const stderrDecoder = new SourceMapDecoder({
-    prepareOwnership: async () => {},
-    launcher: (options) =>
-      spawnOwnedProviderProcess({
-        ...options,
-        arguments: [
-          "-e",
-          'process.stderr.write("x".repeat(1024 * 1024 + 64)); setInterval(() => {}, 1000);',
-        ],
-      }),
-  });
-  try {
-    const stderrRefusal = await stderrDecoder.trace(input);
-    if (stderrRefusal.ok) throw new Error("expected stderr allowance refusal");
-    expect(stderrRefusal.error._tag).toBe("AnalysisOutputError");
-    expect(
-      projectAnalysisError(stderrRefusal.error).details?.limit,
-    ).toBeUndefined();
-  } finally {
-    await stderrDecoder.close();
-  }
-
+it("projects structured codec limits and accepts legacy refusals", () => {
   const parsedReply = parseSourceMapReply(
     JSON.stringify({
       state: "failure",
@@ -600,49 +578,30 @@ it("reports details.limit for pre-spawn map_bytes, output_bytes, codec stdout ou
   expect(
     projectAnalysisError(legacyLimitReply.error).details?.limit,
   ).toBeUndefined();
+});
 
-  for (const invalidReply of [
-    {
+it.each([
+  ["limit", "fetch_bytes", 1024],
+  ["limit", "codec_heap_mib", 192],
+  ["limit", "decoded_records", 0],
+  ["limit", "output_bytes", 536_870_888],
+  ["malformed", "decoded_records", 4],
+] as const)("rejects a %s reply claiming %s = %i", (reason, field, maximum) => {
+  const rejected = parseSourceMapReply(
+    JSON.stringify({
       state: "failure",
-      reason: "limit",
-      message: "non-codec field",
-      limit: { field: "fetch_bytes", maximum: 1024 },
-    },
-    {
-      state: "failure",
-      reason: "limit",
-      message: "non-codec heap field",
-      limit: { field: "codec_heap_mib", maximum: 192 },
-    },
-    {
-      state: "failure",
-      reason: "limit",
-      message: "below range",
-      limit: { field: "decoded_records", maximum: 0 },
-    },
-    {
-      state: "failure",
-      reason: "limit",
-      message: "above range",
-      limit: { field: "output_bytes", maximum: 536_870_888 },
-    },
-    {
-      state: "failure",
-      reason: "malformed",
-      message: "limit on malformed reply",
-      limit: { field: "decoded_records", maximum: 4 },
-    },
-  ]) {
-    const rejected = parseSourceMapReply(
-      JSON.stringify(invalidReply),
-      input.path,
-      null,
-    );
-    if (rejected.ok) throw new Error("expected malformed codec reply error");
-    expect(rejected.error._tag).toBe("AnalysisOutputError");
-    expect(projectAnalysisError(rejected.error).code).toBe("unreadable_output");
-    expect(projectAnalysisError(rejected.error).details?.limit).toBeUndefined();
-  }
+      reason,
+      message: "invalid codec limit",
+      limit: { field, maximum },
+    }),
+    input.path,
+    null,
+  );
+  if (rejected.ok) throw new Error("expected malformed codec reply error");
+  expect(rejected.error._tag).toBe("AnalysisOutputError");
+  const projected = projectAnalysisError(rejected.error);
+  expect(projected.code).toBe("unreadable_output");
+  expect(projected.details?.limit).toBeUndefined();
 });
 
 const sessionReply = () => {

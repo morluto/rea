@@ -7,8 +7,10 @@ import {
 } from "../domain/evidence.js";
 import {
   BYTE_ENTROPY_PROVIDER,
+  FILE_BYTES_PROVIDER,
   FILE_STRINGS_PROVIDER,
 } from "../domain/investigationProviders.js";
+import { MAX_FILE_BYTES_WINDOW } from "../domain/native/fileBytes.js";
 import { ok } from "../domain/result.js";
 import {
   BINARY_DIAGNOSTICS_TOOL_CONTRACTS,
@@ -89,7 +91,7 @@ export const registerBinaryDiagnosticsCommands = (
     logger,
     contract("inspect_delphi_map"),
     callerPathHelp(
-      "Inspect recorded symbols, source lines, or detailed segments in a local Delphi MAP",
+      "Inspect recorded symbols, source lines, or segment tables in a local Delphi MAP",
       "Local UTF-8 MAP file",
     ),
     inspectWithService(
@@ -192,7 +194,7 @@ export const registerBinaryDiagnosticsCommands = (
     logger,
     contract("inspect_pe_unwind_ranges"),
     callerPathHelp(
-      "Inspect x64 PE exception-directory function ranges without executing the image",
+      "Inspect x64 or ARM64 PE exception-directory function ranges without executing the image",
       "Local PE32+ image",
     ),
     inspectWithService(
@@ -201,6 +203,22 @@ export const registerBinaryDiagnosticsCommands = (
           await import("../composition/binaryDiagnostics/peUnwindRanges.js")
         ).createPeUnwindRangesService(),
       "rea-pe-unwind-ranges",
+    ),
+  );
+  registerContractCommand(
+    cli,
+    logger,
+    contract("inspect_cpp_classes"),
+    callerPathHelp(
+      "List the C++ classes, base classes and virtual functions in a Windows or ELF program",
+      "Local x86, x64 or ARM64 PE image",
+    ),
+    inspectWithService(
+      async () =>
+        (
+          await import("../composition/binaryDiagnostics/cppClasses.js")
+        ).createCppClassesService(),
+      "rea-cpp-classes",
     ),
   );
   registerContractCommand(
@@ -265,6 +283,22 @@ export const registerBinaryDiagnosticsCommands = (
           await import("../composition/binaryDiagnostics/provisioningProfile.js")
         ).createProvisioningProfileService(),
       "rea-provisioning-profile",
+    ),
+  );
+  registerContractCommand(
+    cli,
+    logger,
+    contract("inspect_privacy_manifests"),
+    callerPathHelp(
+      "Check an app's privacy manifests and compare them with the APIs its code imports",
+      "Local .app directory, IPA, or ZIP that holds an app",
+    ),
+    inspectWithService(
+      async () =>
+        (
+          await import("../composition/binaryDiagnostics/privacyManifest.js")
+        ).createPrivacyManifestService(),
+      "rea-privacy-manifest",
     ),
   );
   registerContractCommand(
@@ -403,6 +437,34 @@ export const registerBinaryDiagnosticsCommands = (
           await import("../composition/binaryDiagnostics/fileStrings.js")
         ).createFileStringsService(),
       FILE_STRINGS_PROVIDER.id,
+    ),
+  );
+  registerContractCommand(
+    cli,
+    logger,
+    contract("read_file_bytes"),
+    {
+      description:
+        "Read one window of bytes at a file offset of any local file without executing it",
+      ...singleCallerPath,
+      fields: {
+        path: { description: "Local file" },
+        offset: { description: "Window start as a decimal file byte offset" },
+        length: {
+          description: `Window length in bytes, from 1 to ${String(MAX_FILE_BYTES_WINDOW)}`,
+        },
+        expected_sha256: {
+          description:
+            "SHA-256 of the whole file from an earlier result; fails if the file changed",
+        },
+      },
+    },
+    inspectWithService(
+      async () =>
+        (
+          await import("../composition/binaryDiagnostics/fileBytes.js")
+        ).createFileBytesService(),
+      FILE_BYTES_PROVIDER.id,
     ),
   );
   registerContractCommand(

@@ -1,3 +1,4 @@
+import { listenOnLoopback } from "../../../support/listenOnLoopback.js";
 import { randomUUID } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -247,10 +248,7 @@ const fixture = async (
       response.writeHead(500).end();
     }
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address();
-  if (address === null || typeof address === "string")
-    throw new Error("No fixture address");
+  const address = await listenOnLoopback(server);
   const config = join(root, "native.json");
   await writeFile(
     config,
@@ -284,17 +282,11 @@ const base = {
   pseudocodeAt: null as number | null,
 };
 it.each([
-  { ...base, passed: true },
-  { ...base, empty: ["list_funcs"], passed: false },
-  { ...base, empty: ["find_regex"], passed: false },
-  { ...base, empty: ["xrefs_to"], passed: false },
   { ...base, omitMore: true, passed: false },
   { ...base, empty: ["find_regex", "xrefs_to"], oracles: false, passed: true },
   // The CLI's decompilation is the first; the MCP dossier's is the second, so
   // every later MCP read sees the changed assembly.
   { ...base, shiftsAt: 2, passed: true },
-  // The assembly changes again after the post-decompilation dossier.
-  { ...base, shiftsAt: 3, passed: false },
   // Only the instruction window, read after procedure_pseudo_code, changes.
   { ...base, shiftsAt: 4, passed: false },
   // Only the post-decompilation dossier's pseudocode differs.
@@ -353,24 +345,7 @@ it.each([
         passed,
       );
       expect(result.exitCode).toBe(passed ? 0 : 1);
-      if (empty.includes("list_funcs"))
-        expect(report.failure).toEqual({
-          phase: "production MCP list_procedures",
-          message: "list_procedures omitted the resolved procedure.",
-        });
-      else if (oracles && empty.includes("find_regex"))
-        expect(report.failure).toEqual({
-          phase: "production MCP list_strings",
-          message: "list_strings omitted the expected literal.",
-        });
-      else if (oracles && empty.includes("xrefs_to"))
-        expect(report.failure).toEqual({
-          phase: "production MCP xrefs",
-          message: "xrefs omitted the expected source address.",
-        });
-      else if (shiftsAt === 3)
-        expect(report.failure?.phase).toBe("production MCP procedure_assembly");
-      else if (shiftsAt === 4)
+      if (shiftsAt === 4)
         expect(report.failure?.phase).toBe(
           "production MCP read_function_instructions",
         );

@@ -3,11 +3,20 @@ import {
   INVALID_BUILD_SCREENSHOTS,
   VALID_BUILD_SCREENSHOT,
 } from "../../../tests/fixtures/buildScreenshotData.js";
+import { expectResultError } from "../../../tests/support/expectResultValue.js";
 import { ProviderCleanupError } from "../../domain/providerCleanupError.js";
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 import { judgeScreenTask } from "./DesktopBuildWitnessBundle.js";
 
-it("preserves earlier judge outcomes when a later check fails cleanup", async () => {
+const screenshot = (data: string) => ({
+  callTool: async () => ({
+    isError: false,
+    content: [{ type: "image", data }],
+    structured: null,
+  }),
+});
+
+it.concurrent("preserves earlier judge outcomes when a later check fails cleanup", async () => {
   const failure = new ProviderCleanupError(
     "agentenv",
     ["child"],
@@ -15,13 +24,7 @@ it("preserves earlier judge outcomes when a later check fails cleanup", async ()
     { operation: "check_build_task" },
   );
   const result = await judgeScreenTask(
-    {
-      callTool: async () => ({
-        isError: false,
-        content: [{ type: "image", data: VALID_BUILD_SCREENSHOT.data }],
-        structured: null,
-      }),
-    },
+    screenshot(VALID_BUILD_SCREENSHOT.data),
     {
       path: "/bundle",
       judge: async (_verifier, check, screen) => {
@@ -40,10 +43,8 @@ it("preserves earlier judge outcomes when a later check fails cleanup", async ()
     },
     new AbortController().signal,
   );
-  expect(result.ok).toBe(false);
-  if (result.ok) throw new Error("Expected cleanup failure");
-  expect(result.error).toBe(failure);
-  expect(projectAnalysisError(result.error)).toMatchObject({
+  expect(expectResultError(result)).toBe(failure);
+  expect(projectAnalysisError(failure)).toMatchObject({
     details: {
       diagnostics: {
         completed_judge_checks: [
@@ -54,18 +55,12 @@ it("preserves earlier judge outcomes when a later check fails cleanup", async ()
   });
 });
 
-it.each(INVALID_BUILD_SCREENSHOTS)(
+it.concurrent.each(INVALID_BUILD_SCREENSHOTS)(
   "refuses an invalid screen judge image ($name) before invoking the judge",
   async ({ data }) => {
     let judged = false;
     const result = await judgeScreenTask(
-      {
-        callTool: async () => ({
-          isError: false,
-          content: [{ type: "image", data }],
-          structured: null,
-        }),
-      },
+      screenshot(data),
       {
         path: "/bundle",
         judge: async (_verifier, check) => {

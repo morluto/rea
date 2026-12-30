@@ -30,13 +30,15 @@ import {
   ghidraMipsAnalysisThreads,
   ghidraMipsProfileParameters,
   ghidraMipsLanguageOverride,
-  isGhidraMipsGnuFloatTarget,
 } from "./GhidraMipsProfile.js";
 import {
   ghidraRiscvLanguageOverride,
   ghidraRiscvProfileParameters,
 } from "./GhidraRiscvProfile.js";
-import { ghidraXtensaProfileParameters } from "./GhidraXtensaProfile.js";
+import {
+  ghidraXtensaLanguageUnsupportedReason,
+  ghidraXtensaProfileParameters,
+} from "./GhidraXtensaProfile.js";
 import {
   ghidraPowerPcLanguage,
   ghidraPowerPcProfileParameters,
@@ -84,7 +86,6 @@ export const ghidraPinnedLanguage = (
   ghidraRiscvLanguageOverride(target) ??
   ghidraPowerPcLanguage(target);
 
-/** Keep the verified compiler when the GNU FP lane's caller sets only its language. */
 export const ghidraEffectiveImportLanguage = (
   target: BinaryTarget,
   configured: GhidraLanguageOverride | undefined,
@@ -93,7 +94,7 @@ export const ghidraEffectiveImportLanguage = (
   configured !== undefined &&
   configured.compilerSpecId === undefined &&
   pinned?.languageId === configured.languageId &&
-  isGhidraMipsGnuFloatTarget(target)
+  target.architecture === "mips"
     ? pinned
     : (configured ?? pinned);
 
@@ -273,6 +274,19 @@ export const resolveGhidraAnalysisProfile = async (
   const dosCom = target.format === "dos-com";
   const dos = dosMz || dosCom;
   const pinnedLanguage = ghidraPinnedLanguage(target);
+  const xtensaLanguageReason = ghidraXtensaLanguageUnsupportedReason(
+    target,
+    languageOverride?.languageId,
+  );
+  if (xtensaLanguageReason !== null && languageOverride !== undefined)
+    return err(
+      languageOverrideConflict(languageOverride, xtensaLanguageReason, {
+        languageId: "Xtensa:LE:32:default",
+        ...(languageOverride.compilerSpecId === undefined
+          ? {}
+          : { compilerSpecId: languageOverride.compilerSpecId }),
+      }),
+    );
   const callerMaySelectLegacyMipsLanguage =
     target.architecture === "mips" && isLegacyMipsAdmission(target);
   if (

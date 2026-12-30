@@ -24,6 +24,7 @@ import {
   aggregateUninstallStatus,
   item,
   type ManagedPathStats,
+  type UninstallAction,
   type UninstallFileSystem,
   type UninstallItem,
 } from "./UninstallShared.js";
@@ -213,17 +214,19 @@ export const removeManagedSkills = async (
       removeManagedSkill(path, `${client} (${path})`, fileSystem, writeBlocker),
     ),
   );
-  const status = aggregateUninstallStatus(results);
-  return item(
-    "skill",
+  const outcomes = results.map(({ name, status, detail }): UninstallAction => ({
     status,
-    results
-      .map(
-        ({ name, status: resultStatus, detail }) =>
-          `${name}: ${resultStatus} (${detail})`,
-      )
-      .join(" "),
-  );
+    detail: `${name}: ${status} (${detail})`,
+  }));
+  const actions = outcomes.filter(({ status }) => status !== "skipped");
+  return {
+    ...item(
+      "skill",
+      aggregateUninstallStatus(outcomes),
+      outcomes.map(({ detail }) => detail).join(" "),
+    ),
+    ...(actions.length > 1 ? { actions } : {}),
+  };
 };
 
 export const inspectManagedSkill = async (

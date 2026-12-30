@@ -12,6 +12,10 @@ import { LABVIEW_PROVIDER_IDENTITY } from "../labview/LabviewProviderIdentity.js
 import { APK_SIGNATURE_PROVIDER_IDENTITY } from "../apkSignature/ApkSignatureRelease.js";
 import { APKTOOL_PROVIDER_IDENTITY } from "../apktool/ApktoolProviderIdentity.js";
 import {
+  BINARY_NINJA_OPERATIONS,
+  BINARY_NINJA_PROVIDER_IDENTITY,
+} from "../binaryNinja/BinaryNinjaProviderCapabilities.js";
+import {
   HAR_CAPTURE_PROVIDER_IDENTITY,
   MITMPROXY_CAPTURE_PROVIDER_IDENTITY,
   QLOG_CAPTURE_PROVIDER_IDENTITY,
@@ -29,10 +33,12 @@ import {
   ANDROID_APPLICATION_PROVIDER,
   APPLE_APPLICATION_PROVIDER,
   APPLE_IPS_PROVIDER,
+  PRIVACY_MANIFEST_PROVIDER,
   PROVISIONING_PROFILE_PROVIDER,
   ARTIFACT_GRAPH_PROVIDER,
   BINARY_HARDENING_PROVIDER,
   BYTE_ENTROPY_PROVIDER,
+  FILE_BYTES_PROVIDER,
   FILE_STRINGS_PROVIDER,
   DEVICETREE_PROVIDER,
   DELPHI_MAP_PROVIDER,
@@ -58,6 +64,7 @@ import {
   PE_IMPORTS_PROVIDER,
   PE_LOAD_CONFIG_PROVIDER,
   PE_UNWIND_RANGES_PROVIDER,
+  CPP_CLASSES_PROVIDER,
   PE_OVERLAY_PROVIDER,
   PE_RESOURCES_PROVIDER,
   UNIFFI_LIBRARY_PROVIDER,
@@ -80,6 +87,7 @@ import {
 import { ELECTRON_FUSE_PROVIDER_IDENTITY } from "../electron/ElectronFuseProviderIdentity.js";
 import { ERLANG_BEAM_PROVIDER_IDENTITY } from "../erlang/ErlangBeamProviderIdentity.js";
 import { V8_CODE_CACHE_PROVIDER_IDENTITY } from "../v8/V8CodeCacheProviderIdentity.js";
+import { JVM_DEBUG_METADATA_PROVIDER } from "../domain/java/jvmDebugMetadataReport.js";
 import { MAVEN_GRADLE_METADATA_PROVIDER_IDENTITY } from "../java/MavenGradleMetadataProviderIdentity.js";
 import { EVMOLE_PROVIDER_IDENTITY } from "../evm/EvmoleProviderIdentity.js";
 import {
@@ -196,6 +204,11 @@ export const CAPABILITY_DECLARATIONS = {
       }),
     ],
   },
+  binaryNinja: {
+    providers: [
+      providerBinding(BINARY_NINJA_PROVIDER_IDENTITY, BINARY_NINJA_OPERATIONS),
+    ],
+  },
   appleApplicationGraph: singleOperation(
     APPLE_APPLICATION_PROVIDER,
     "project_apple_application_graph",
@@ -204,6 +217,10 @@ export const CAPABILITY_DECLARATIONS = {
   provisioningProfile: singleOperation(
     PROVISIONING_PROFILE_PROVIDER,
     "inspect_provisioning_profile",
+  ),
+  privacyManifest: singleOperation(
+    PRIVACY_MANIFEST_PROVIDER,
+    "inspect_privacy_manifests",
   ),
   applicationWorkflows: {
     providers: [
@@ -249,6 +266,7 @@ export const CAPABILITY_DECLARATIONS = {
   },
   byteEntropy: singleOperation(BYTE_ENTROPY_PROVIDER, "inspect_byte_entropy"),
   fileStrings: singleOperation(FILE_STRINGS_PROVIDER, "inspect_file_strings"),
+  fileBytes: singleOperation(FILE_BYTES_PROVIDER, "read_file_bytes"),
   cutter: {
     providers: [
       providerBinding(CUTTER_PROVIDER_IDENTITY, {
@@ -534,6 +552,7 @@ export const CAPABILITY_DECLARATIONS = {
     PE_LOAD_CONFIG_PROVIDER,
     "inspect_pe_load_config",
   ),
+  cppClasses: singleOperation(CPP_CLASSES_PROVIDER, "inspect_cpp_classes"),
   peUnwindRanges: singleOperation(
     PE_UNWIND_RANGES_PROVIDER,
     "inspect_pe_unwind_ranges",
@@ -652,6 +671,13 @@ export const CAPABILITY_DECLARATIONS = {
     providers: [
       providerBinding(MAVEN_GRADLE_METADATA_PROVIDER_IDENTITY, {
         group: "MAVEN_GRADLE_METADATA_TOOL_CONTRACTS",
+      }),
+    ],
+  },
+  jvmDebugMetadata: {
+    providers: [
+      providerBinding(JVM_DEBUG_METADATA_PROVIDER, {
+        group: "JVM_DEBUG_METADATA_TOOL_CONTRACTS",
       }),
     ],
   },

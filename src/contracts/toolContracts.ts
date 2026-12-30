@@ -30,6 +30,7 @@ import { OCI_IMAGE_LAYOUT_TOOL_CONTRACTS } from "./oci/ociImageLayoutToolContrac
 import { YARA_TOOL_CONTRACTS } from "./yara/yaraToolContracts.js";
 import { ERLANG_BEAM_TOOL_CONTRACTS } from "./erlang/beamToolContracts.js";
 import { V8_CODE_CACHE_TOOL_CONTRACTS } from "./v8/v8CodeCacheToolContracts.js";
+import { JVM_DEBUG_METADATA_TOOL_CONTRACTS } from "./java/jvmDebugMetadataToolContracts.js";
 import { MAVEN_GRADLE_METADATA_TOOL_CONTRACTS } from "./java/mavenGradleMetadataToolContracts.js";
 import { SQLITE_TOOL_CONTRACTS } from "./sqlite/sqliteToolContracts.js";
 import { ANALYSIS_VIEW_TOOL_CONTRACTS } from "./analysisViewToolContracts.js";
@@ -98,6 +99,7 @@ const CATALOG_CONTRACT_GROUPS = {
   ERLANG_BEAM_TOOL_CONTRACTS,
   V8_CODE_CACHE_TOOL_CONTRACTS,
   MAVEN_GRADLE_METADATA_TOOL_CONTRACTS,
+  JVM_DEBUG_METADATA_TOOL_CONTRACTS,
   WASM_TOOL_CONTRACTS,
   APK_SIGNATURE_TOOL_CONTRACTS,
   SQLITE_TOOL_CONTRACTS,

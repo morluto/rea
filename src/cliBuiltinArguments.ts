@@ -13,11 +13,10 @@ const spacedOutputValue = (
   next: string | undefined,
 ): string | undefined => (VALUED_OUTPUT_FLAGS.has(flag) ? next : undefined);
 
-export const OUTPUT_SWITCHES: ReadonlySet<string> = new Set([
+const OUTPUT_SWITCHES: ReadonlySet<string> = new Set([
   "--json",
   "--full-output",
   "--token-count",
-  "--timings",
   "--no-retain",
 ]);
 
@@ -45,6 +44,9 @@ const cliTimingFlagValue = (token: string): boolean | undefined =>
       : token.startsWith("--timings=")
         ? token.slice("--timings=".length) === "true"
         : undefined;
+
+export const isCliOutputSwitch = (token: string): boolean =>
+  OUTPUT_SWITCHES.has(token) || cliTimingFlagValue(token) !== undefined;
 
 export interface CliGlobalArguments {
   readonly arguments: readonly string[];
@@ -139,9 +141,8 @@ const normalizeCliArguments = (
     else {
       if (argument === "--update") updates.add(normalized.length);
       else if (
-        !OUTPUT_SWITCHES.has(argument) &&
-        !VALUED_OUTPUT_FLAGS.has(argument) &&
-        cliTimingFlagValue(argument) === undefined
+        !isCliOutputSwitch(argument) &&
+        !VALUED_OUTPUT_FLAGS.has(argument)
       )
         rootUpdate = false;
       normalized.push(argument);
@@ -225,7 +226,8 @@ type McpAddArgumentError =
   | { readonly kind: "unexpected_argument"; readonly token: string };
 
 export const readMcpAddArguments = (
-  command: CliGlobalArguments["command"],
+  { command, commandIndices }: CliGlobalArguments,
+  start: number,
 ): {
   readonly agents: readonly string[];
   readonly commandText: string | undefined;
@@ -237,24 +239,31 @@ export const readMcpAddArguments = (
   let global = true;
   let missing: McpAddArgumentError | undefined;
   let unexpected: McpAddArgumentError | undefined;
-  for (let index = 0; index < command.length; index += 1) {
+  for (let index = start; index < command.length; index += 1) {
     const token = command[index]!;
     const flag = token.split("=", 1)[0]!;
     if (flag === "--agent" || flag === "--command" || flag === "-c") {
       const equals = token.indexOf("=");
-      const value = equals < 0 ? command[++index] : token.slice(equals + 1);
+      const value =
+        equals >= 0
+          ? token.slice(equals + 1)
+          : commandIndices[index + 1] === commandIndices[index]! + 1
+            ? command[++index]
+            : undefined;
       if (
         value === undefined ||
         value === "" ||
         (equals < 0 && value.startsWith("-"))
-      )
+      ) {
         missing ??= {
           kind: "missing_value",
           flag,
           field: flag === "--agent" ? "agent" : "command",
         };
-      if (flag === "--agent" && value) agents.push(value);
-      if (flag === "--command" || flag === "-c") commandText = value;
+        continue;
+      }
+      if (flag === "--agent") agents.push(value);
+      else commandText = value;
     } else if (token === "--no-global") global = false;
     else unexpected ??= { kind: "unexpected_argument", token };
   }
@@ -287,14 +296,13 @@ export const classifyMcpAddDiscovery = (
   return undefined;
 };
 
-export const isProjectScopedAmpRegistration = ({
-  command,
-  flags,
-}: CliGlobalArguments): boolean => {
+export const isProjectScopedAmpRegistration = (
+  parsed: CliGlobalArguments,
+): boolean => {
+  const { command, flags } = parsed;
   if (command[0] !== "mcp" || command[1] !== "add") return false;
   if (classifyMcpAddDiscovery(flags) !== undefined) return false;
-  const rest = command.slice(2);
-  const { agents, global, validation } = readMcpAddArguments(rest);
+  const { agents, global, validation } = readMcpAddArguments(parsed, 2);
   return (
     validation.ok && !global && (agents.length === 0 || agents.includes("amp"))
   );

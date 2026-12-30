@@ -204,16 +204,25 @@ const processSampleIdentifiers = (
 export const createProcessIdentifierLookup = (
   samples: readonly ProcessSample[],
   rootPid: () => number,
+  eventPids: readonly number[] = [],
 ): (() => readonly number[]) => {
   let count = -1;
+  let eventCount = -1;
   let root = -1;
   let identifiers: readonly number[] = [];
   return () => {
     const currentRoot = rootPid();
-    if (currentRoot !== root || count !== samples.length) {
+    if (
+      currentRoot !== root ||
+      count !== samples.length ||
+      eventCount !== eventPids.length
+    ) {
       root = currentRoot;
       count = samples.length;
-      identifiers = processSampleIdentifiers(samples, root);
+      eventCount = eventPids.length;
+      identifiers = [
+        ...new Set([...processSampleIdentifiers(samples, root), ...eventPids]),
+      ];
     }
     return identifiers;
   };
@@ -265,7 +274,7 @@ const createProcessTextRules = (
   };
 };
 
-const createProcessTextNormalizer = (
+export const createProcessTextNormalizer = (
   scenario: ProcessScenario,
   temporaryRoot: string | undefined,
   pid: ProcessIdentifierSource,
@@ -402,16 +411,16 @@ export const normalizeProcessSamples = (
   samples: readonly ProcessSample[],
   scenario: ProcessScenario,
   rootPid: number,
+  eventPids: readonly number[] = [],
 ): readonly ProcessSample[] => {
   const identifiers = processSampleIdentifiers(samples, rootPid);
   const mapping = new Map(
     identifiers.map((identifier, index) => [identifier, index + 1]),
   );
-  const normalizeText = createProcessTextNormalizer(
-    scenario,
-    undefined,
-    identifiers,
-  );
+  const normalizeText = createProcessTextNormalizer(scenario, undefined, [
+    ...identifiers,
+    ...eventPids,
+  ]);
   const normalizeCommand = (command: string): string =>
     normalizeText(command).trim();
   return samples.map((sample) => ({

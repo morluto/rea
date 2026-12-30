@@ -45,6 +45,30 @@ it.each([
   },
 );
 
+it("leaves the qlog report unpublished when its owned MCP transport cannot be created", async () => {
+  const root = await createTestTempDirectory("rea-qlog-verifier-");
+  const controlPath = resolve(root, "control.qlog");
+  const lossPath = resolve(root, "loss.qlog");
+  const reportPath = resolve(root, "report.json");
+  await expect(
+    execute(
+      process.execPath,
+      [
+        "--import",
+        resolve("tests/fixtures/ownedTransportFailurePreload.mjs"),
+        "scripts/verify-qlog-captures.mjs",
+        controlPath,
+        lossPath,
+        reportPath,
+      ],
+      { timeout: 30_000 },
+    ),
+  ).rejects.toMatchObject({
+    stderr: expect.stringContaining("could not create the MCP transport"),
+  });
+  expect(await readdir(root)).toEqual([]);
+});
+
 it("retries an unconfirmed recorded-crash transport close before removing its root", async () => {
   const order: string[] = [];
   const fixture = new VerifierFixture({

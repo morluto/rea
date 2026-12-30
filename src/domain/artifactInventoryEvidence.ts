@@ -264,19 +264,27 @@ export function* parseArtifactInventoryEvidenceSteps(
 export const parseArtifactInspectionInventoryResult = (
   input: unknown,
   subject: Evidence["subject"] | undefined,
-): ParsedArtifactInspectionInventory => {
+): ParsedArtifactInspectionInventory =>
+  finishInventorySteps(
+    parseArtifactInspectionInventoryResultSteps(input, subject),
+  );
+
+export function* parseArtifactInspectionInventoryResultSteps(
+  input: unknown,
+  subject: Evidence["subject"] | undefined,
+): Generator<void, ParsedArtifactInspectionInventory> {
   const checkpoint = inventoryCheckpoint();
-  const parsed = finishInventorySteps(
-    parseInspectionInventoryPayload(input, subject, checkpoint),
+  const parsed = yield* parseInspectionInventoryPayload(
+    input,
+    subject,
+    checkpoint,
   );
   return {
     inspection: parsed.inspection,
-    inventory: finishInventorySteps(
-      assembleInventoryResults(parsed.pages, checkpoint),
-    ),
+    inventory: yield* assembleInventoryResults(parsed.pages, checkpoint),
     evidenceIds: parsed.evidenceIds,
   };
-};
+}
 
 function* parseInspectionInventoryPayload(
   input: unknown,
@@ -369,16 +377,14 @@ const validateInspectionSubject = (
     );
 };
 
-export const parseArtifactInventoryResult = (
+export function* parseArtifactInventoryResultSteps(
   input: unknown,
   subject: Evidence["subject"] | undefined,
-): InventorySet => {
+): Generator<void, InventorySet> {
   const checkpoint = inventoryCheckpoint();
-  const page = finishInventorySteps(
-    parseInventoryPage(input, subject, checkpoint),
-  );
-  return finishInventorySteps(assembleInventoryResults([page], checkpoint));
-};
+  const page = yield* parseInventoryPage(input, subject, checkpoint);
+  return yield* assembleInventoryResults([page], checkpoint);
+}
 
 function* parseInventoryPage(
   input: unknown,
@@ -621,22 +627,23 @@ const inventoryHeaderCheck = (first: ArtifactInventoryResult) => {
   };
 };
 
-function* assembleInventoryResults(
+interface MergedInventoryPages {
+  readonly nodes: ReadonlyMap<string, ArtifactNode>;
+  readonly occurrences: ReadonlyMap<string, ArtifactOccurrence>;
+  readonly edges: ReadonlyMap<string, ArtifactInventoryResult["edges"][number]>;
+}
+
+function* mergeInventoryPages(
+  first: ArtifactInventoryResult,
   pages: readonly ArtifactInventoryResult[],
   checkpoint: InventoryCheckpoint,
-): Generator<void, InventorySet> {
-  const first = pages[0];
-  if (first === undefined)
-    throw new ArtifactInventoryValidationError(
-      "Artifact inventory requires Evidence pages",
-    );
-  const checkHeader =
-    pages.length > 1 ? inventoryHeaderCheck(first) : undefined;
+): Generator<void, MergedInventoryPages> {
+  const checkHeader = inventoryHeaderCheck(first);
   const nodes = new Map<string, ArtifactNode>();
   const occurrences = new Map<string, ArtifactOccurrence>();
   const edges = new Map<string, ArtifactInventoryResult["edges"][number]>();
   for (const page of pages) {
-    if (page !== first) checkHeader?.(page);
+    if (page !== first) checkHeader(page);
     for (const node of page.nodes) {
       if (checkpoint()) yield;
       mergeExact(nodes, node.artifact_id, node, "node");
@@ -655,16 +662,36 @@ function* assembleInventoryResults(
       mergeExact(edges, edge.edge_id, edge, "edge");
     }
   }
-  const inventory = yield* orderedInventory(
-    first,
-    pages,
-    {
-      nodes,
-      occurrences,
-      edges,
-    },
-    checkpoint,
-  );
+  return { nodes, occurrences, edges };
+}
+
+function* indexRowsById<Key extends string, Row extends Record<Key, string>>(
+  rows: readonly Row[],
+  key: Key,
+  checkpoint: InventoryCheckpoint,
+): Generator<void, ReadonlyMap<string, Row>> {
+  const index = new Map<string, Row>();
+  for (const row of rows) {
+    if (checkpoint()) yield;
+    index.set(row[key], row);
+  }
+  return index;
+}
+
+function* assembleInventoryResults(
+  pages: readonly ArtifactInventoryResult[],
+  checkpoint: InventoryCheckpoint,
+): Generator<void, InventorySet> {
+  const first = pages[0];
+  if (first === undefined)
+    throw new ArtifactInventoryValidationError(
+      "Artifact inventory requires Evidence pages",
+    );
+  const merged =
+    pages.length === 1
+      ? undefined
+      : yield* mergeInventoryPages(first, pages, checkpoint);
+  const inventory = yield* orderedInventory(first, pages, merged, checkpoint);
   if (
     inventory.nodes.length > inventory.manifest.node_count ||
     inventory.occurrences.length > inventory.manifest.occurrence_count ||
@@ -673,6 +700,10 @@ function* assembleInventoryResults(
     throw new ArtifactInventoryValidationError(
       "Artifact inventory members exceed their manifest counts",
     );
+  if (!inventory.complete && inventory.edges.length === 0) return inventory;
+  const occurrences =
+    merged?.occurrences ??
+    (yield* indexRowsById(inventory.occurrences, "occurrence_id", checkpoint));
   for (const edge of inventory.edges) {
     if (checkpoint()) yield;
     const occurrence = occurrences.get(edge.occurrence_id);
@@ -686,31 +717,34 @@ function* assembleInventoryResults(
         "Artifact edge ID does not match its identity",
       );
   }
-  if (inventory.complete)
+  if (inventory.complete) {
+    const nodes =
+      merged?.nodes ??
+      (yield* indexRowsById(inventory.nodes, "artifact_id", checkpoint));
     yield* validateCompleteInventory(inventory, nodes, occurrences, checkpoint);
+  }
   return inventory;
 }
 
 function* orderedInventory(
   first: ArtifactInventoryResult,
   pages: readonly ArtifactInventoryResult[],
-  values: {
-    readonly nodes: ReadonlyMap<string, ArtifactNode>;
-    readonly occurrences: ReadonlyMap<string, ArtifactOccurrence>;
-    readonly edges: ReadonlyMap<
-      string,
-      ArtifactInventoryResult["edges"][number]
-    >;
-  },
+  merged: MergedInventoryPages | undefined,
   checkpoint: InventoryCheckpoint,
 ): Generator<void, InventorySet> {
-  const nodes = sortByStringKey([...values.nodes.values()], "artifact_id");
+  const nodes = sortByStringKey(
+    [...(merged?.nodes.values() ?? first.nodes)],
+    "artifact_id",
+  );
   const occurrences = yield* orderOccurrences(
     first.manifest.root_artifact_id,
-    [...values.occurrences.values()],
+    [...(merged?.occurrences.values() ?? first.occurrences)],
     checkpoint,
   );
-  const edges = sortByStringKey([...values.edges.values()], "edge_id");
+  const edges = sortByStringKey(
+    [...(merged?.edges.values() ?? first.edges)],
+    "edge_id",
+  );
   const limitations = uniqueSorted(pages.flatMap((page) => page.limitations));
   return {
     manifest: first.manifest,

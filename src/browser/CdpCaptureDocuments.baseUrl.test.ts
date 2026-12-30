@@ -31,6 +31,35 @@ it("splits link relations only on HTML ASCII whitespace", () => {
   ]);
 });
 
+it("reports each recognized relation once per link whatever its case or repetition", () => {
+  const link = (href: string, rel: string) => ({
+    name: "LINK",
+    parent: 0,
+    attributes: [
+      ["href", href],
+      ["rel", rel],
+    ] as const,
+  });
+  const result = captureSnapshot(
+    domSnapshot([
+      link(
+        "/agent",
+        `${"mcp ".repeat(150_000)}model-context model-context AI-PLUGIN`,
+      ),
+      link("/other-agent", "MCP service-desc service-desc mcp unrelated"),
+    ]),
+  );
+  expect(
+    result.agentHints.map(({ declaration, url }) => ({ declaration, url })),
+  ).toEqual([
+    { declaration: "mcp", url: `${origin}/agent` },
+    { declaration: "model-context", url: `${origin}/agent` },
+    { declaration: "ai-plugin", url: `${origin}/agent` },
+    { declaration: "mcp", url: `${origin}/other-agent` },
+    { declaration: "service-desc", url: `${origin}/other-agent` },
+  ]);
+});
+
 it("resolves HTML destinations before applying the allowed-origin policy", () => {
   const assets = `${origin}/screens/assets/`;
   const foreign = "https://cdn.example.test/assets/";

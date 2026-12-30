@@ -46,6 +46,7 @@ const ALPHABET = [
 
 const samples = [
   "",
+  "abc",
   ...ALPHABET,
   ...ALPHABET.flatMap((left) => ALPHABET.map((right) => left + right)),
   ...ALPHABET.map((last) => `x/${last}`),
@@ -54,9 +55,17 @@ const bmpSamples = samples.filter(
   (value) => !/[\u{10000}-\u{10FFFF}]/u.test(value),
 );
 
-const EXACT_SOURCES = new Set(["^\\/", "^\\d+$", "^[A-Za-z0-9._-]+$"]);
+const EXACT_SOURCES = new Set([
+  "^[^^]+$",
+  "^[^^a]+$",
+  "^\\/",
+  "^\\d+$",
+  "^[A-Za-z0-9._-]+$",
+]);
 
 const SOURCES = [
+  ["^[^^]+$", "abc"],
+  ["^[^^a]+$", "Z"],
   ["^\\/", "/tmp"],
   ["^\\d+$", "0727"],
   ["^[A-Za-z0-9._-]+$", "module-name_1.js"],
@@ -123,14 +132,11 @@ describe("portable pattern projection", () => {
       const differences = samples.filter(
         (value) => original.test(value) !== projected.test(value),
       );
-      if (projection.kind === "exact")
-        expect(differences.map((value) => JSON.stringify(value))).toEqual([]);
-      else
-        expect(
-          differences
-            .filter((value) => original.test(value))
-            .map((value) => JSON.stringify(value)),
-        ).toEqual([]);
+      const violations =
+        projection.kind === "exact"
+          ? differences
+          : differences.filter((value) => original.test(value));
+      expect(violations.map((value) => JSON.stringify(value))).toEqual([]);
     },
   );
 
@@ -165,21 +171,11 @@ describe("portable pattern projection", () => {
     for (const flags of ["", "u"])
       expect(new RegExp(projected.pattern, flags).test(large)).toBe(true);
   });
-
-  it.each(["^[^^]+$", "^[^^a]+$"])(
-    "preserves the literal leading caret in %s",
-    (pattern) => {
-      const projected = projectPortablePattern(pattern);
-      expect(projected.kind).toBe("exact");
-      if (projected.kind === "unexpressible")
-        throw new Error("Expected exact projection");
-      const original = new RegExp(pattern, "u");
-      const advertised = new RegExp(projected.pattern, "u");
-      for (const input of ["abc", "^", "a", "Z"])
-        expect(advertised.test(input)).toBe(original.test(input));
-    },
-  );
 });
+
+const lookAround = "^(?!con$)[a-z]+$";
+const draft07 = new Ajv({ strict: false });
+const draft2020 = new Ajv2020({ strict: false });
 
 const PRESENTERS = [
   [
@@ -212,8 +208,8 @@ describe("advertised pattern presentation", () => {
         ),
       };
       const schema = present(source);
-      const original = new Ajv({ strict: false }).compile(source);
-      const validate = new Ajv({ strict: false }).compile(schema);
+      const original = draft07.compile(source);
+      const validate = draft07.compile(schema);
       for (const name of Object.keys(widened)) {
         expect(schema).not.toHaveProperty(["properties", name, "pattern"]);
         expect(original({ [name]: "éè" }), name).toBe(true);
@@ -225,7 +221,6 @@ describe("advertised pattern presentation", () => {
     },
   );
 
-  const lookAround = "^(?!con$)[a-z]+$";
   const property = (schema: Record<string, unknown>) => ({
     type: "object",
     properties: { name: schema },
@@ -325,8 +320,6 @@ describe("advertised pattern presentation", () => {
 });
 
 describe("advertised pattern presentation through pointers", () => {
-  const lookAround = "^(?!con$)[a-z]+$";
-
   it.each(PRESENTERS)(
     "keeps %s pointers valid into locations presentation may remove",
     (_kind, present) => {
@@ -351,7 +344,7 @@ describe("advertised pattern presentation through pointers", () => {
           alternative: { $ref: "#/$defs/gate/else" },
         },
       };
-      const validate = new Ajv2020({ strict: false }).compile(present(schema));
+      const validate = draft2020.compile(present(schema));
       expect(
         validate({
           choice: "ok",
@@ -376,7 +369,7 @@ describe("advertised pattern presentation through pointers", () => {
           second: { $ref: "#/$defs/items/not" },
         },
       };
-      const validate = new Ajv2020({ strict: false }).compile(present(schema));
+      const validate = draft2020.compile(present(schema));
       expect(validate({ first: "con", second: "con" })).toBe(true);
     },
   );
@@ -388,7 +381,7 @@ it.each(PRESENTERS)(
     const schema = {
       $defs: {
         guard: {
-          if: { pattern: "^(?!con$)[a-z]+$" },
+          if: { pattern: lookAround },
           then: { type: "string" },
           unevaluatedProperties: { type: "string" },
           unevaluatedItems: { type: "string" },
@@ -400,7 +393,7 @@ it.each(PRESENTERS)(
         items: { $ref: "#/$defs/guard/unevaluatedItems" },
       },
     };
-    const validate = new Ajv2020({ strict: false }).compile(present(schema));
+    const validate = draft2020.compile(present(schema));
     expect(validate({ props: "a", items: "b" })).toBe(true);
   },
 );
@@ -420,10 +413,10 @@ it.each(PRESENTERS)(
           properties: { kept: { type: "string" } },
         },
         b: { $ref: "#/properties/a/properties/kept" },
-        name: { type: "string", pattern: "^(?!con$)[a-z]+$" },
+        name: { type: "string", pattern: lookAround },
       },
     };
-    const validate = new Ajv({ strict: false }).compile(present(schema));
+    const validate = draft07.compile(present(schema));
     expect(validate({ a: {}, b: "x", name: "con" })).toBe(true);
   },
 );
@@ -445,17 +438,15 @@ it.each(PRESENTERS)(
           const: { type: "string" },
         },
         c: { $ref: "#/properties/b/const" },
-        name: { type: "string", pattern: "^(?!con$)[a-z]+$" },
+        name: { type: "string", pattern: lookAround },
       },
     };
-    const validate = new Ajv({ strict: false }).compile(present(schema));
+    const validate = draft07.compile(present(schema));
     expect(validate({ a: {}, b: "x", c: "y", name: "con" })).toBe(true);
   },
 );
 
 describe("advertised pattern presentation through collapsing unions", () => {
-  const lookAround = "^(?!con$)[a-z]+$";
-
   it.each(PRESENTERS)(
     "keeps %s pointers valid into a boolean anyOf that collapses",
     (_kind, present) => {
@@ -471,7 +462,7 @@ describe("advertised pattern presentation through collapsing unions", () => {
         type: "object",
         properties: { flag: { $ref: "#/$defs/flags/anyOf/0" } },
       };
-      const validate = new Ajv2020({ strict: false }).compile(present(schema));
+      const validate = draft2020.compile(present(schema));
       expect(validate({ flag: true })).toBe(true);
     },
   );
@@ -495,7 +486,7 @@ describe("advertised pattern presentation through collapsing unions", () => {
           name: { type: "string", pattern: lookAround },
         },
       };
-      const validate = new Ajv2020({ strict: false }).compile(present(schema));
+      const validate = draft2020.compile(present(schema));
       expect(validate({ item: true, name: "con" })).toBe(true);
     },
   );
@@ -516,7 +507,7 @@ describe("advertised pattern presentation through collapsing unions", () => {
         type: "object",
         properties: { flag: { $ref: "#/$defs/flags/anyOf/0" } },
       };
-      const validate = new Ajv2020({ strict: false }).compile(present(schema));
+      const validate = draft2020.compile(present(schema));
       expect(validate({ flag: true })).toBe(true);
     },
   );

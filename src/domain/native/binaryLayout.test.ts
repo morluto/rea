@@ -7,6 +7,7 @@ import {
   safeParseOwnedBinaryLayout,
   type BinaryLayout,
 } from "./binaryLayout.js";
+import { refusedAt } from "../../../tests/support/issueFacts.js";
 import { freezeJsonSnapshot } from "../immutableJson.js";
 
 const report = () => ({
@@ -181,27 +182,41 @@ it.each([
   ).toBe(admitted);
 });
 
-it.each([
-  "file-backed-outside",
-  "false-no-file-backing",
-  "header-outside",
-  "wrong-index",
-  "noncanonical-base64",
-  "wrong-machine",
-  "outside-elf64",
-])("rejects a malformed source representation: %s", (problem) => {
-  const value = report();
-  const section = value.sections[0];
-  if (section === undefined) throw new Error("section missing");
-  if (problem === "file-backed-outside") section.file_backing = "file";
-  if (problem === "false-no-file-backing") section.type = "SHT_PROGBITS";
-  if (problem === "header-outside") section.header_location.offset = "0x80";
-  if (problem === "wrong-index") section.index = 1;
-  if (problem === "wrong-machine") value.architecture.machine = "EM_RISCV";
-  if (problem === "outside-elf64")
-    value.entry_point.reported_value = "0x10000000000000000";
-  if (problem === "noncanonical-base64") section.name.bytes_base64 = "AR==";
-  expect(binaryLayoutSchema.safeParse(value).success).toBe(false);
+it.each<[string, (value: BinaryLayout) => void]>([
+  [
+    "sections.0.file_backing",
+    ({ sections }) => (sections[0]!.file_backing = "file"),
+  ],
+  [
+    "sections.0.file_backing",
+    ({ sections }) =>
+      Object.assign(sections[0]!, {
+        type: "SHT_PROGBITS",
+        offset: "0x0",
+        size: "0x0",
+      }),
+  ],
+  [
+    "sections.0.header_location",
+    ({ sections }) => (sections[0]!.header_location.offset = "0x80"),
+  ],
+  ["sections.0.index", ({ sections }) => (sections[0]!.index = 1)],
+  [
+    "sections.0.name.bytes_base64",
+    ({ sections }) => (sections[0]!.name.bytes_base64 = "AR=="),
+  ],
+  [
+    "architecture.machine",
+    ({ architecture }) => Object.assign(architecture, { machine: "EM_RISCV" }),
+  ],
+  [
+    "entry_point.reported_value",
+    ({ entry_point }) => (entry_point.reported_value = "0x10000000000000000"),
+  ],
+])("rejects a malformed %s", (field, change) => {
+  const value = binaryLayoutSchema.parse(report());
+  change(value);
+  expect(refusedAt(binaryLayoutSchema, value)).toEqual([field]);
 });
 
 it.each([

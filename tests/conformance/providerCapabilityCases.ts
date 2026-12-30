@@ -16,7 +16,7 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
     cases: ["tests/boundary/mcp/mobileApplicationGraphMcp.test.ts"],
   },
   apkSignature: {
-    cases: ["tests/acceptance/apkSignatureLimitsCliMcp.test.ts"],
+    cases: ["tests/acceptance/apkSignatureV1Cli.test.ts"],
   },
   apktool: { cases: ["tests/boundary/cli/apktoolCli.test.ts"] },
   appleApplicationGraph: {
@@ -24,15 +24,16 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
   },
   appleIps: { cases: ["tests/acceptance/appleIpsArmJoinCli.test.ts"] },
   applicationWorkflows: {
-    cases: [
-      "tests/acceptance/applications/applicationVersionMatchingCli.test.ts",
-    ],
+    cases: ["tests/acceptance/applications/applicationWorkflowCli.test.ts"],
   },
   artifactGraph: {
     cases: ["tests/acceptance/artifactAdmittedIdentityMcp.test.ts"],
   },
   binaryHardening: { cases: ["tests/acceptance/binaryHardeningCli.test.ts"] },
   binaryLayout: { cases: ["tests/boundary/mcp/binaryDiagnosticsMcp.test.ts"] },
+  binaryNinja: {
+    cases: ["tests/acceptance/providers/binaryNinjaVerifier.test.ts"],
+  },
   browserObservation: {
     cases: ["tests/acceptance/browser/observationDurationCli.test.ts"],
   },
@@ -84,6 +85,7 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
   solidityMetadata: {
     cases: ["tests/boundary/mcp/solidityMetadataMcpCli.test.ts"],
   },
+  fileBytes: { cases: ["tests/boundary/mcp/fileBytesMcp.test.ts"] },
   fileStrings: { cases: ["tests/boundary/mcp/fileStringsMcp.test.ts"] },
   firmwareAnalysis: { cases: ["tests/boundary/mcp/firmwareMcp.test.ts"] },
   firmwareArchitectureCandidates: {
@@ -134,6 +136,9 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
       "tests/boundary/mcp/jvmMcp.test.ts",
     ],
   },
+  jvmDebugMetadata: {
+    cases: ["tests/acceptance/jvmDebugMetadataCli.test.ts"],
+  },
   kernelBuildConfig: {
     cases: ["tests/acceptance/kernelBuildConfigCli.test.ts"],
   },
@@ -149,9 +154,7 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
   },
   modelArtifact: { cases: ["tests/acceptance/modelArtifactCli.test.ts"] },
   nativeExports: {
-    cases: [
-      "tests/acceptance/applications/nativeExportsDynamicSegment.test.ts",
-    ],
+    cases: ["tests/acceptance/applications/nativeExportsViews.test.ts"],
   },
   nativeInitializers: {
     cases: ["tests/acceptance/nativeInitializersCli.test.ts"],
@@ -170,6 +173,7 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
   peCertificates: { cases: ["tests/acceptance/peCertificatesCli.test.ts"] },
   peImports: { cases: ["tests/acceptance/peImportsCli.test.ts"] },
   peLoadConfig: { cases: ["tests/acceptance/peLoadConfigCli.test.ts"] },
+  cppClasses: { cases: ["tests/acceptance/cppClassesCli.test.ts"] },
   peUnwindRanges: { cases: ["tests/acceptance/peUnwindRangesCli.test.ts"] },
   machoFunctionStarts: {
     cases: ["tests/acceptance/machoFunctionStartsCli.test.ts"],
@@ -180,6 +184,9 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
   vsixPackage: { cases: ["tests/acceptance/vsixPackageCli.test.ts"] },
   ociImageLayout: { cases: ["tests/acceptance/ociImageLayoutCli.test.ts"] },
   pythonPyc: { cases: ["tests/acceptance/pythonPycCli.test.ts"] },
+  privacyManifest: {
+    cases: ["tests/acceptance/privacyManifestCli.test.ts"],
+  },
   provisioningProfile: {
     cases: ["tests/acceptance/provisioningProfileCli.test.ts"],
   },

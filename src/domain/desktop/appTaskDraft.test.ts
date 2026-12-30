@@ -4,8 +4,10 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import type { JsonValue } from "../jsonValue.js";
+import { evaluateTaskChecks } from "./appTaskChecks.js";
 import { draftTaskFiles, type TaskDraftFile } from "./appTaskDraft.js";
 import {
+  draftFile,
   draftOf,
   expectedValueCheck,
   passing as passingChecks,
@@ -113,6 +115,38 @@ it("omits checks for a lock left out of a selected folder but retains an explici
 });
 
 describe("draftTaskFiles", () => {
+  it.each([
+    ["text", text("milk", "bread"), text("milk")],
+    ["json", { theme: "dark", wrap: true }, { theme: "dark" }],
+    ["keyfile", { groups: { ui: { wrap: "1" } } }, { groups: { ui: {} } }],
+  ] as const)(
+    "keeps the %s document when only its contents were removed",
+    (format, before, after) => {
+      const file = "Documents/list";
+      const { suggested } = draftFile(file, format, before, after);
+      expect(passingChecks(file, before, suggested, format)).toContain(false);
+      expect(passingChecks(file, after, suggested, format)).not.toContain(
+        false,
+      );
+      const missing = evaluateTaskChecks(
+        suggested.map((check, index) => ({ ...check, id: String(index) })),
+        new Map(),
+      );
+      expect(missing.some(({ passed }) => !passed)).toBe(true);
+    },
+  );
+
+  it("retains the file check within a full page of removals", () => {
+    const file = "Documents/settings.json";
+    const before = Object.fromEntries(
+      Array.from({ length: 11 }, (_, index) => [String(index), true]),
+    );
+    const { suggested } = draftFile(file, "json", before, {});
+    expect(suggested).toHaveLength(10);
+    expect(suggested).toContainEqual({ kind: "file_present", file });
+    expect(passingChecks(file, before, suggested, "json")).toContain(false);
+  });
+
   it("suggests the lines a document gained and lost, and leaves the app's state without views", () => {
     const [state, document] = draft({
       "Documents/todo.txt": path(
@@ -983,7 +1017,8 @@ describe("draftTaskFiles for elements without text beside a text edit", () => {
         edited: ["Hello there"],
         imageCheck: {
           kind: "value_absent",
-          pointer: `${paragraph}/children/[name=draw:frame]`,
+          pointer:
+            "/entries/[name=content.xml][format=xml]/view/root/children/[name=text:p][@n=a]/children/[name=draw:frame]",
         },
         textOnly: ["Hello there", image],
       },
@@ -1423,7 +1458,7 @@ describe("draftTaskFiles archives added to whole", () => {
     expect(checks).toContainEqual(
       expectedValueCheck(
         file,
-        "/entries/[name=a.json]/view/element/label",
+        "/entries/[name=a.json][format=json]/view/element/label",
         "keep",
       ),
     );
@@ -1461,12 +1496,12 @@ describe("draftTaskFiles archives added to whole", () => {
       ),
       expectedValueCheck(
         "Documents/a.zip",
-        "/entries/[name=a.json]/view/added/x",
+        "/entries/[name=a.json][format=json]/view/added/x",
         1,
       ),
       expectedValueCheck(
         "Documents/a.zip",
-        "/entries/[name=new.json]/view/y/0",
+        "/entries/[name=new.json][format=json]/view/y/0",
         2,
       ),
     ]);
@@ -1492,12 +1527,12 @@ describe("draftTaskFiles archives added to whole", () => {
     expect(file?.suggested).toEqual([
       expectedValueCheck(
         "Documents/a.zip",
-        "/entries/[name=a.json]/view/items",
+        "/entries/[name=a.json][format=json]/view/items",
         [],
       ),
       expectedValueCheck(
         "Documents/a.zip",
-        "/entries/[name=a.json]/view/meta",
+        "/entries/[name=a.json][format=json]/view/meta",
         {},
       ),
     ]);
@@ -1571,7 +1606,8 @@ describe("draftTaskFiles archive elements by identity", () => {
       {
         kind: "value_absent",
         file: "Documents/plate.zip",
-        pointer: `${objects}/[name=Object][@name=Hole]`,
+        pointer:
+          "/entries/[name=Document.xml][format=xml]/view/root/children/[name=Object][@name=Hole]",
       },
     ]);
   });
@@ -1695,7 +1731,7 @@ describe("draftTaskFiles archive entries without a view, and type changes", () =
     expect(file?.suggested).toEqual([
       expectedValueCheck(
         "Documents/a.zip",
-        "/entries/[name=null.json]/view",
+        "/entries/[name=null.json][format=json]/view",
         null,
       ),
     ]);
@@ -1727,7 +1763,7 @@ describe("draftTaskFiles archive entries without a view, and type changes", () =
     expect(file?.suggested).toEqual([
       expectedValueCheck(
         "Documents/a.zip",
-        "/entries/[name=a.json]/view/items/[name=x]/name",
+        "/entries/[name=a.json][format=json]/view/items/[name=x]/name",
         "x",
       ),
     ]);
@@ -1800,7 +1836,8 @@ describe("draftTaskFiles archives", () => {
       {
         kind: "value_absent",
         file: "Documents/plate.FCStd",
-        pointer: `${objects}/[name=Object][@name=Sketch]`,
+        pointer:
+          "/entries/[name=Document.xml][format=xml]/view/root/children/[name=Objects]/children/[name=Object][@name=Sketch]",
       },
       expectedValueCheck(
         "Documents/plate.FCStd",

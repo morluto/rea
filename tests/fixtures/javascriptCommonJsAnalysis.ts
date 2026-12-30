@@ -1,4 +1,5 @@
 import { analyzeParsedJavaScriptSemantics } from "../../src/domain/javascript/javascriptSemanticAnalysis.js";
+import type { JavaScriptSemanticPrecisionInput } from "../../src/domain/javascript/javascriptSemanticPrecision.js";
 import { analyzeParsedJavaScriptStaticSource } from "./javascriptStaticAnalysis.js";
 import { parseJavaScriptSource } from "../../src/domain/javascript/javascriptSourceParser.js";
 
@@ -8,8 +9,15 @@ const parseCommonJsFixture = (source: string) => {
   return parsed;
 };
 
-export const analyzeCommonJsStaticFixture = (source: string) =>
-  analyzeParsedJavaScriptStaticSource(source, parseCommonJsFixture(source));
+export const analyzeCommonJsStaticFixture = (
+  source: string,
+  precision?: JavaScriptSemanticPrecisionInput,
+) =>
+  analyzeParsedJavaScriptStaticSource(
+    source,
+    parseCommonJsFixture(source),
+    precision,
+  );
 
 export const analyzeCommonJsSemanticFixture = (source: string) =>
   analyzeParsedJavaScriptSemantics(parseCommonJsFixture(source));

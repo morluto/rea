@@ -5,7 +5,7 @@ import {
   carriedReason,
 } from "../domain/analysisErrorCore.js";
 import { reportedSystemCode } from "../kernel/reportedSystemCode.js";
-import { HOST_PLATFORM } from "../platform/HostPlatform.js";
+import { isDirectoryPathForm } from "../domain/artifactPathSyntax.js";
 import {
   link,
   lstat,
@@ -17,7 +17,7 @@ import {
   type FileHandle,
 } from "node:fs/promises";
 import type { Stats } from "node:fs";
-import { basename, dirname, resolve } from "node:path";
+import { basename, dirname, resolve, sep } from "node:path";
 
 import {
   EvidenceFileError,
@@ -56,6 +56,13 @@ export type TextFileOverwrite =
 
 type TextWriteResult<Failure = EvidenceFileError | AnalysisCancelledError> =
   Result<{ readonly path: string; readonly bytes: number }, Failure>;
+
+export const checkTextFilePath = (
+  path: string,
+): Result<void, EvidenceFileError> =>
+  isDirectoryPathForm(path.replaceAll(sep, "/"))
+    ? err(new EvidenceFileError("write", "not-file", { path }))
+    : ok(undefined);
 
 export const writeTextFile = async (
   encoded: string,
@@ -135,10 +142,8 @@ const writeTextPartsOwned = async (
   const requestedPath = absoluteCallerPath(path);
   try {
     assertWriteActive(cancellation);
-    if (HOST_PLATFORM.platform !== "win32" && requestedPath.endsWith("/"))
-      return err(
-        new EvidenceFileError("write", "not-file", { path: requestedPath }),
-      );
+    const checked = checkTextFilePath(path);
+    if (!checked.ok) return checked;
     const selectedParent = dirname(requestedPath);
     if (!(await stat(selectedParent)).isDirectory())
       return err(

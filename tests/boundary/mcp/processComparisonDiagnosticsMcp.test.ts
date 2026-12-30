@@ -1,14 +1,19 @@
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
+import { cancelledToolCall } from "../../support/mcp/cancelledToolCall.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { expect, it, onTestFinished } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
+import * as comparisonSemantics from "../../../src/domain/comparisonSemantics.js";
 
 import { compareProcessCaptureFiles } from "../../support/cli/processComparisonCli.js";
 import { PROCESS_PROVIDER } from "../../../src/domain/process/processEvidenceProvider.js";
 import { EMPTY_PROCESS_CAPTURE_EXAMPLE } from "../../../src/domain/process/processCaptureExample.js";
-import { FINALIZED_PROCESS_CAPTURE_EXAMPLE } from "../../../src/domain/process/processCapture.fixture.js";
+import {
+  FINALIZED_PROCESS_CAPTURE_EXAMPLE,
+  processTraceCaptureFixture,
+} from "../../../src/domain/process/processCapture.fixture.js";
 import {
   capture,
   partialSpecification,
@@ -109,6 +114,175 @@ const compareViaCli = async (
     specification === undefined ? undefined : tracePath,
   );
 };
+
+it("preserves observed differences but leaves first divergence unknown with lost process events", async () => {
+  const saved = (side: "left" | "right") => {
+    const base = capture({
+      frames: [{ ...terminal, data: side }],
+      process_samples: [],
+      event_journal: [{ collection: "frames", index: 0 }],
+    });
+    const lost = side === "left";
+    return captureEvidence(
+      side,
+      {},
+      PROCESS_PROVIDER,
+      parseProcessCapture({
+        ...base,
+        process_tree: {
+          coverage: {
+            state: "observed",
+            source: "linux_perf_task_events",
+            completeness: lost ? "partial" : "complete",
+            observed_kinds: ["spawn", "exec", "exit"],
+            parent_history: {
+              scope: "endpoints_only",
+              unresolved_endpoints: false,
+            },
+            start_ms: 0,
+            end_ms: base.settlement.elapsed_ms,
+            lost_records: lost ? 1 : 0,
+            omitted_records: 0,
+            gaps: lost ? ["records_lost"] : [],
+          },
+          events: [],
+        },
+      }),
+    );
+  };
+  const left = saved("left");
+  const right = saved("right");
+  const cli = parseEvidence(await compareViaCli(left, right));
+  const client = await connect();
+  const response = await client.callTool({
+    name: "compare_process_captures",
+    arguments: { left, right },
+  });
+  expect(response.isError).not.toBe(true);
+  expect(parseEvidence(response.structuredContent)).toEqual(cli);
+  expect(cli.evidence_links).toEqual([left.evidence_id, right.evidence_id]);
+  const expected = {
+    status: "changed",
+    terminal: "changed",
+    process_events: "unknown",
+    first_divergence: { status: "unknown" },
+  };
+  expect(cli.normalized_result).toMatchObject(expected);
+  const result = parseProcessCapture(left.normalized_result);
+  const withTrace = await client.callTool({
+    name: "compare_process_captures",
+    arguments: {
+      left,
+      right,
+      trace_spec: {
+        events: [
+          {
+            id: "exit",
+            source: "lifecycle",
+            exact: { event: "exit", ...result.exit },
+          },
+          {
+            id: "settled",
+            source: "lifecycle",
+            exact: { event: "settlement", ...result.settlement },
+          },
+        ],
+        language: {
+          kind: "finite_traces",
+          variants: [{ id: "lifecycle", trace: ["exit", "settled"] }],
+        },
+      },
+    },
+  });
+  expect(withTrace.isError).not.toBe(true);
+  expect(
+    parseEvidence(withTrace.structuredContent).normalized_result,
+  ).toMatchObject({
+    ...expected,
+    trace: { verdict: "equivalent" },
+  });
+});
+
+it("stops scanning the terminal prefix after SDK cancellation", async () => {
+  const frameCount = 520;
+  const frameMarker = "comparison fixture frame ";
+  const makeEvidence = (side: "left" | "right") =>
+    captureEvidence(
+      side,
+      {},
+      PROCESS_PROVIDER,
+      capture({
+        frames: Array.from({ length: frameCount }, (_, sequence) => ({
+          sequence,
+          at_ms: Math.floor(sequence / 16),
+          data:
+            side === "right" && sequence === frameCount - 1
+              ? "different final frame"
+              : frameMarker + sequence,
+        })),
+        process_samples: [],
+        event_journal: Array.from({ length: frameCount }, (_, index) => ({
+          collection: "frames" as const,
+          index,
+        })),
+      }),
+    );
+  const leftCapture = makeEvidence("left");
+  const rightCapture = makeEvidence("right");
+  const session = createTestBinarySession(() => {
+    throw new Error("Process comparison must not launch a provider");
+  });
+  expect(session.recordEvidence(leftCapture).ok).toBe(true);
+  expect(session.recordEvidence(rightCapture).ok).toBe(true);
+  const client = await connect(session);
+  const request = {
+    name: "compare_process_captures",
+    arguments: {
+      left: { kind: "retained-evidence", evidence_id: leftCapture.evidence_id },
+      right: {
+        kind: "retained-evidence",
+        evidence_id: rightCapture.evidence_id,
+      },
+    },
+  };
+  const cancelled = cancelledToolCall(client, request);
+  const compareValue = comparisonSemantics.sameJsonValue;
+  let compared = 0;
+  const comparisons = vi
+    .spyOn(comparisonSemantics, "sameJsonValue")
+    .mockImplementation((left, right) => {
+      if (
+        typeof left === "object" &&
+        left !== null &&
+        "kind" in left &&
+        left.kind === "raw" &&
+        "data" in left &&
+        typeof left.data === "string" &&
+        left.data.startsWith(frameMarker)
+      ) {
+        compared++;
+        if (compared === 1) cancelled.cancelNextTurn();
+      }
+      return compareValue(left, right);
+    });
+  onTestFinished(() => comparisons.mockRestore());
+  await cancelled.run();
+  comparisons.mockRestore();
+  expect(compared).toBeLessThan(frameCount);
+  expect(cancelled.replies).toEqual([]);
+  expect(session.recordsForAnalysis()).toEqual([leftCapture, rightCapture]);
+  expect(session.listUnknowns({})).toEqual([]);
+
+  await expect(client.ping()).resolves.toEqual({});
+  const retry = await client.callTool(request);
+  expect(retry.isError).not.toBe(true);
+  expect(parseEvidence(retry.structuredContent)).toMatchObject({
+    evidence_links: [leftCapture.evidence_id, rightCapture.evidence_id],
+    normalized_result: {
+      first_divergence: { status: "found", dimension: "terminal", index: 519 },
+    },
+  });
+});
 
 it.each([
   { missingWorker: "left", omittedRendered: "left" },
@@ -625,6 +799,112 @@ it("names the side and constraint when Evidence is not a usable capture", async 
       },
     );
   }
+});
+
+it("rejects a saved journal that reports a child exit before its spawn", async () => {
+  const client = await connect();
+  const { capture: base } = processTraceCaptureFixture();
+  const [before, rootExit, settled, after] = base.event_journal;
+  const events = [
+    {
+      kind: "spawn",
+      sequence: 0,
+      at_ms: 10,
+      process: 2,
+      basis: "reported",
+      creator: 1,
+    },
+    {
+      kind: "exit",
+      sequence: 1,
+      at_ms: 20,
+      process: 2,
+      basis: "reported",
+      parent: 1,
+    },
+  ] as const;
+  const orderedJournal = [
+    before,
+    { collection: "process_tree_events", index: 0 },
+    rootExit,
+    settled,
+    { collection: "process_tree_events", index: 1 },
+    after,
+  ].map((entry, capture_order) => ({ ...entry, capture_order }));
+  const evidence = (event_journal: typeof orderedJournal) =>
+    createEvidence(unknownTarget("not-observed"), PROCESS_PROVIDER, {
+      predicateType: "rea.process-capture",
+      operation: "capture_process_scenario",
+      parameters: {},
+      result: {
+        ...base,
+        event_journal,
+        process_tree: {
+          coverage: {
+            state: "observed",
+            source: "linux_perf_task_events",
+            completeness: "complete",
+            observed_kinds: ["spawn", "exec", "exit"],
+            parent_history: {
+              scope: "endpoints_only",
+              unresolved_endpoints: false,
+            },
+            start_ms: 0,
+            end_ms: 50,
+            lost_records: 0,
+            omitted_records: 0,
+            gaps: [],
+          },
+          events,
+        },
+      },
+    });
+  const ordered = evidence(orderedJournal);
+  const trace_spec = {
+    events: events.map((exact) => ({
+      id: exact.kind,
+      source: "process_events",
+      exact,
+      cardinality: { kind: "required" },
+    })),
+    language: {
+      kind: "finite_traces",
+      variants: [{ id: "child", trace: ["spawn", "exit"] }],
+    },
+  };
+  const call = (right: ReturnType<typeof evidence>) =>
+    client.callTool({
+      name: "compare_process_captures",
+      arguments: { left: ordered, right, trace_spec },
+    });
+  const control = await call(ordered);
+  expect(control.isError).not.toBe(true);
+  expect(
+    parseEvidence(control.structuredContent).normalized_result,
+  ).toMatchObject({
+    trace: { verdict: "equivalent" },
+  });
+  const reversed = evidence(
+    orderedJournal.map((entry) =>
+      entry.collection === "process_tree_events"
+        ? { ...entry, index: 1 - entry.index }
+        : entry,
+    ),
+  );
+  const issuePath = ["normalized_result", "event_journal", "1", "index"];
+  const rejected = await call(reversed);
+  expect(rejected.isError).toBe(true);
+  expect(parseMcpToolError(rejected).error).toMatchObject({
+    code: "evidence_integrity_mismatch",
+    details: { side: "right", issue_path: issuePath },
+  });
+  expect(await compareViaCli(ordered, reversed)).toMatchObject({
+    code: "invalid_request",
+    category: "invalid_input",
+    details: {
+      issues: [{ path: ["right"], observed: { issue_path: issuePath } }],
+    },
+  });
 });
 
 it("keeps structural capture issues alongside semantic ones through MCP and the CLI", async () => {

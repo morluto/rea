@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import {
   analysisViewCaptureEvidence,
@@ -11,6 +11,7 @@ import {
 } from "../../../tests/fixtures/environmentServe.js";
 import {
   servedFrom,
+  serveInputs,
   type Served,
 } from "../../../tests/fixtures/environmentStateServing.js";
 import {
@@ -50,8 +51,6 @@ import { seededUuid } from "../../domain/environment/environmentStateWriteValues
 import type { JsonValue } from "../../domain/jsonValue.js";
 import type { ReplayArguments } from "./environmentReplay.js";
 import { servedCatalog } from "./environmentState.js";
-import { EnvironmentStateStore } from "./environmentStateStore.js";
-import { environmentToolAnswer } from "./environmentToolAnswer.js";
 import {
   environmentToolArguments,
   environmentToolDefinitions,
@@ -119,38 +118,22 @@ describe("confirmed write response bodies", () => {
   ])(
     "preserves $name when serving a confirmed document write",
     ({ content, shape, bodyRecorded, status = 200 }) => {
-      const entries: Record<string, JsonValue>[] = [
+      const url = "http://app.example/api/settings";
+      const json = (value: JsonValue) => ({
+        mimeType: "application/json",
+        text: JSON.stringify(value),
+      });
+      const readSettings = (theme: string) => ({
+        request: { method: "GET", url },
+        response: { status: 200, content: json({ theme, lang: "en" }) },
+      });
+      const entries = [
+        readSettings("light"),
         {
-          request: { method: "GET", url: "http://app.example/api/settings" },
-          response: {
-            status: 200,
-            content: {
-              mimeType: "application/json",
-              text: '{"theme":"light","lang":"en"}',
-            },
-          },
-        },
-        {
-          request: {
-            method: "PATCH",
-            url: "http://app.example/api/settings",
-            postData: {
-              mimeType: "application/json",
-              text: '{"theme":"dark"}',
-            },
-          },
+          request: { method: "PATCH", url, postData: json({ theme: "dark" }) },
           response: { status, content },
         },
-        {
-          request: { method: "GET", url: "http://app.example/api/settings" },
-          response: {
-            status: 200,
-            content: {
-              mimeType: "application/json",
-              text: '{"theme":"dark","lang":"en"}',
-            },
-          },
-        },
+        readSettings("dark"),
       ];
       const capture = analysisViewCaptureEvidence(
         environmentManifestCaptureFixture(
@@ -161,59 +144,51 @@ describe("confirmed write response bodies", () => {
           })),
         ),
       );
-      const { source, state } = environmentStateServeInputs(
-        environmentStateServeFixture(capture),
+      const settings = serveInputs(
+        environmentStateServeInputs(environmentStateServeFixture(capture)),
       );
-      const store = new EnvironmentStateStore(state);
-      expect(store.state.writes.get("patch_settings")).toMatchObject({
+      expect(settings.state.writes.get("patch_settings")).toMatchObject({
         effect: "document",
         served: true,
         response: { ordinal: 1, shape, pointer: null },
         checked_record_ordinals: [2],
       });
-      const respond = environmentToolAnswer(source, store);
-      const patch = source.manifest.tools.find(
-        (tool) => tool.name === "patch_settings",
-      );
-      const get = source.manifest.tools.find(
-        (tool) => tool.name === "get_settings",
-      );
-      if (patch === undefined || get === undefined)
-        throw new Error("Expected settings tools");
-      const write = respond(patch, { body: { theme: "blue" } });
-      if (!write.ok) throw write.error;
-      expect(write.value).toMatchObject({
+      expect(
+        settings.answer("patch_settings", { body: { theme: "blue" } }),
+      ).toMatchObject({
         status,
         body: null,
         replay: {
           record_ordinal: 1,
-          evidence_id: source.evidenceId,
+          evidence_id: settings.source.evidenceId,
           body_recorded: bodyRecorded,
         },
         state: { source: "state", view: "document-write" },
       });
-      const read = respond(get, {});
-      if (!read.ok) throw read.error;
-      expect(read.value.body).toEqual({ theme: "blue", lang: "en" });
+      expect(settings.answer("get_settings").body).toEqual({
+        theme: "blue",
+        lang: "en",
+      });
     },
   );
 });
 
 it("refuses an unrepresentable generated clock without changing the held state", () => {
-  const books = servedFrom();
-  const pending = books.store.pendingWrite();
-  const pendingWrite = books.store.pendingWrite.bind(books.store);
-  vi.spyOn(books.store, "pendingWrite").mockImplementation(() => ({
-    ...pendingWrite(),
-    clockMs: Date.parse("0000-01-01T00:00:00+01:00"),
-  }));
-  const before = books.snapshot();
-  const refusal = books.refusal("post_books", CREATE_NEW_BOOK);
-  expect(JSON.stringify(refusal)).toContain(
-    "outside its recorded four-digit year format",
-  );
-  expect(books.snapshot()).toBe(before);
-  expect(books.store.pendingWrite().count).toBe(pending.count);
+  const { source, state } = servedFrom();
+  for (const writeClock of [
+    "0000-01-01T00:00:00+01:00",
+    "9999-12-31T23:59:59Z",
+  ]) {
+    const books = serveInputs({ source, state: { ...state, writeClock } });
+    const pending = books.store.pendingWrite();
+    const before = books.snapshot();
+    const refusal = books.refusal("post_books", CREATE_NEW_BOOK);
+    expect(refusal.message).toContain(
+      "outside its recorded four-digit year format",
+    );
+    expect(books.snapshot()).toBe(before);
+    expect(books.store.pendingWrite()).toEqual(pending);
+  }
 });
 
 describe("served creates", () => {
@@ -235,15 +210,12 @@ describe("served creates", () => {
       ["GET", `/api/items/${created.id}`, created],
       ["GET", "/api/items", [existing, created]],
     ]);
-    const plan = books.store.state.writes.get("post_items");
+    const plan = books.state.writes.get("post_items");
     if (plan?.served !== true)
       throw new Error("Expected post_items to be served");
-    const rule = plan.rules.find((candidate) => candidate.rule === "unique");
-    expect(rule).toMatchObject({ field: "ref", rule: "unique" });
-    if (rule?.rule !== "unique") throw new Error("Expected a unique ref rule");
-    const candidates = Array.from({ length: 65 }, (_, attempt) =>
+    const candidates = Array.from({ length: 64 }, (_, attempt) =>
       seededUuid(
-        `${books.state.evidenceId}:${plan.tool}:${rule.field}:1:${String(attempt)}`,
+        `${books.state.evidenceId}:post_items:ref:1:${String(attempt)}`,
         created.ref,
       ),
     );
@@ -256,21 +228,27 @@ describe("served creates", () => {
       view_fields: [],
       record_ordinals: [],
     }));
-    const loaded = {
-      ...snapshot,
-      rea_state: {
-        ...snapshot.rea_state,
-        entities: [...snapshot.rea_state.entities, ...collisions],
-      },
+    const load = (held: typeof collisions) => {
+      const replaced = books.store.replace({
+        rea_state: {
+          ...snapshot.rea_state,
+          entities: [...snapshot.rea_state.entities, ...held],
+        },
+      });
+      if (!replaced.ok) throw replaced.error;
     };
-    const replaced = books.store.replace(loaded);
-    if (!replaced.ok) throw new Error(JSON.stringify(replaced.error));
+    const args = { body: { name: "Created" } };
+    load(collisions.slice(0, -1));
+    expect(books.answer(plan.tool, args).body).toMatchObject({
+      ref: candidates.at(-1),
+    });
+    load(collisions);
     const before = books.snapshot();
     const pending = books.store.pendingWrite();
 
-    const refusal = books.refusal(plan.tool, { body: { name: "Created" } });
+    const refusal = books.refusal(plan.tool, args);
 
-    expect(JSON.stringify(refusal)).toContain(
+    expect(refusal.message).toContain(
       "Could not generate a unique value for ref after 64 attempts",
     );
     expect(books.snapshot()).toBe(before);
@@ -359,7 +337,9 @@ describe("served updates and deletes", () => {
     });
     expectReloadsUnchanged(books);
   });
+});
 
+describe("write receipts", () => {
   it("withholds a delete when a numeric receipt could be the count", () => {
     const books = servedFrom([
       ...BOOK_INIT_ROWS,
@@ -473,8 +453,10 @@ describe("served updates and deletes", () => {
       });
     },
   );
+});
 
-  it("removes a deleted book; a later read answers the recorded 404 as a missing entity", () => {
+describe("missing books", () => {
+  it("removes a deleted book and a later read answers the recorded 404 as a missing entity", () => {
     const books = servedFrom();
     expect(books.answer("delete_books_by_id", { id: "2" })).toMatchObject({
       status: 204,
@@ -591,9 +573,7 @@ describe("items a served write made and removed", () => {
   it("finds an item a served create made and a served delete removed missing, though a variant line recorded it", () => {
     const created = book(3, "Third Book", bookClock(4));
     const books = servedFrom([
-      ["GET", "/api/books", [FIRST_BOOK, SECOND_BOOK]],
-      ["GET", "/api/books/1", FIRST_BOOK],
-      ["GET", "/api/books/2", SECOND_BOOK],
+      ...BOOK_INIT_ROWS,
       ["GET", "/api/books/1?expand=shelf", expandedBook(FIRST_BOOK)],
       ["POST", "/api/books", created, 201, { name: "Third Book" }],
       ["GET", "/api/books/3", created],
@@ -796,17 +776,15 @@ describe("values the application assigns", () => {
     expect(books.snapshot()).toBe(before);
   });
 
-  it("refuses a handle of another JSON type than the code it is stored as", () => {
+  it("rejects non-string handles before storing a valid code and rebuilding its link", () => {
     const books = servedFrom(HANDLE_ROWS);
+    const before = books.snapshot();
     for (const handle of [{ not: "a string" }, null])
       expect(
         books.refusal("post_books", { body: { name: "Fifth Book", handle } })
           .message,
       ).toContain("Member handle must be a JSON string");
-  });
-
-  it("stores a sent handle as the code and rebuilds the link around it", () => {
-    const books = servedFrom(HANDLE_ROWS);
+    expect(books.snapshot()).toBe(before);
     expect(
       books.answer("post_books", {
         body: { name: "Fifth Book", handle: "fifth-handle" },
@@ -832,7 +810,7 @@ describe("clock spellings per view", () => {
 });
 
 describe("refusals", () => {
-  it("refuses a body the capture does not support and leaves the state unchanged", () => {
+  it("refuses unsupported bodies without changing state or consuming generated values", () => {
     const books = servedFrom();
     const before = books.snapshot();
     const refused: [string, ReplayArguments, string][] = [
@@ -867,6 +845,7 @@ describe("refusals", () => {
       });
       expect(books.snapshot()).toBe(before);
     }
+    expect(books.answer("post_books", CREATE_NEW_BOOK).body).toEqual(NEW_BOOK);
   });
 
   it("accepts a member the application stored differently only with the value the capture sent", () => {
@@ -932,18 +911,6 @@ describe("refusals", () => {
     expect(books.snapshot()).toBe(before);
     books.answer("patch_books_by_id", { id: "1", body: { tags: ["y"] } });
     expect(entityOf(books, "1")?.fields).toMatchObject({ tags: ["y"] });
-  });
-
-  it("generates the same values after a refused call as without it", () => {
-    const refusedFirst = servedFrom();
-    refusedFirst.refusal("post_books", { body: {} });
-    refusedFirst.refusal("patch_books_by_id", {
-      id: "1",
-      body: { title: "New" },
-    });
-    expect(refusedFirst.answer("post_books", CREATE_NEW_BOOK).body).toEqual(
-      servedFrom().answer("post_books", CREATE_NEW_BOOK).body,
-    );
   });
 });
 
@@ -1414,23 +1381,7 @@ describe("collections a create chooses", () => {
     ],
   ];
 
-  it("creates in the collection the call spells verbatim, as item calls choose their entity", () => {
-    const books = servedFrom(ROWS);
-    const tool = books.source.manifest.tools.find(
-      (candidate) => candidate.method === "POST",
-    )!;
-    expect(books.state.writes.get(tool.name)).toMatchObject({ served: true });
-    const [org] = environmentToolArguments(tool).path.values();
-    books.answer(tool.name, { [org!]: "acme1", body: { name: "Zeta" } });
-    expect(
-      books.store
-        .snapshot()
-        .rea_state.entities.find((entity) => entity.fields["name"] === "Zeta")
-        ?.collection,
-    ).toBe("/api/orgs/acme1/books");
-  });
-
-  it("refuses an empty parent segment before storing an unreadable collection", () => {
+  it("refuses an empty parent and creates in the collection spelled verbatim", () => {
     const books = servedFrom(ROWS);
     const tool = books.source.manifest.tools.find(
       (candidate) => candidate.method === "POST",
@@ -1447,6 +1398,21 @@ describe("collections a create chooses", () => {
     expect(
       books.store.knownCollectionsOf("/api/orgs/{org}/books"),
     ).not.toContain("/api/orgs//books");
+    expect(
+      books.answer(tool.name, { [org!]: "acme1", body: { name: "Zeta" } }),
+    ).toMatchObject({
+      state: {
+        source: "state",
+        view: "create",
+        collection: "/api/orgs/acme1/books",
+      },
+    });
+    expect(
+      books.store
+        .snapshot()
+        .rea_state.entities.find((entity) => entity.fields["name"] === "Zeta")
+        ?.collection,
+    ).toBe("/api/orgs/acme1/books");
   });
 });
 
@@ -1698,22 +1664,33 @@ describe("paged lines", () => {
       state: { source: "state", membership: "all", listed: 3 },
     });
   });
+});
 
-  it("does not list an entity a confirmed create adds on an empty ?page=2&per_page=1 page", () => {
+describe("empty pages after creation", () => {
+  const createOnEmptyPage = (query: string) => {
     const alpha = { id: 1, name: "Alpha", org: "1" };
     const beta = { id: 2, name: "Beta", org: "2" };
     const books = servedFrom([
       ["GET", "/api/orgs/1/books", [alpha]],
       ["GET", "/api/orgs/1/books/1", alpha],
-      ["GET", "/api/orgs/2/books?page=2&per_page=1", []],
+      ["GET", `/api/orgs/2/books?${query}`, []],
       ["POST", "/api/orgs/2/books", beta, 201, { name: "Beta" }],
       ["GET", "/api/orgs/2/books/2", beta],
     ]);
-    const created = books.answer("post_orgs_books_by_id", {
-      id: "2",
+    expect(
+      books.answer("post_orgs_books_by_id", {
+        id: "2",
+        body: { name: "Gamma" },
+      }),
+    ).toMatchObject({
       body: { name: "Gamma" },
-    }).body as Book;
-    expect(created).toMatchObject({ name: "Gamma" });
+      state: { source: "state", view: "create" },
+    });
+    return books;
+  };
+
+  it("does not list an entity a confirmed create adds on an empty ?page=2&per_page=1 page", () => {
+    const books = createOnEmptyPage("page=2&per_page=1");
     expect(books.answer("get_orgs_books_by_id", { id: "2" })).toMatchObject({
       body: [],
       state: { source: "recording", reason: "unrecorded-request" },
@@ -1733,20 +1710,7 @@ describe("paged lines", () => {
   it.each(["offset", "start", "_start", "skip"])(
     "does not list an entity a confirmed create adds on an empty ?%s=1 page",
     (name) => {
-      const alpha = { id: 1, name: "Alpha", org: "1" };
-      const beta = { id: 2, name: "Beta", org: "2" };
-      const books = servedFrom([
-        ["GET", "/api/orgs/1/books", [alpha]],
-        ["GET", "/api/orgs/1/books/1", alpha],
-        ["GET", `/api/orgs/2/books?${name}=1`, []],
-        ["POST", "/api/orgs/2/books", beta, 201, { name: "Beta" }],
-        ["GET", "/api/orgs/2/books/2", beta],
-      ]);
-      const created = books.answer("post_orgs_books_by_id", {
-        id: "2",
-        body: { name: "Gamma" },
-      }).body as Book;
-      expect(created).toMatchObject({ name: "Gamma" });
+      const books = createOnEmptyPage(`${name}=1`);
       expect(books.answer("get_orgs_books_by_id", { id: "2" })).toMatchObject({
         body: [],
         state: { source: "state", membership: "recorded", listed: 0 },
@@ -1763,19 +1727,7 @@ describe("paged lines", () => {
   it.each(["limit", "take", "itemsPerPage", "count"])(
     "replays an empty %s=0 page after a create fills the collection",
     (name) => {
-      const alpha = { id: 1, name: "Alpha", org: "1" };
-      const beta = { id: 2, name: "Beta", org: "2" };
-      const books = servedFrom([
-        ["GET", "/api/orgs/1/books", [alpha]],
-        ["GET", "/api/orgs/1/books/1", alpha],
-        ["GET", `/api/orgs/2/books?${name}=0`, []],
-        ["POST", "/api/orgs/2/books", beta, 201, { name: "Beta" }],
-        ["GET", "/api/orgs/2/books/2", beta],
-      ]);
-      books.answer("post_orgs_books_by_id", {
-        id: "2",
-        body: { name: "Gamma" },
-      });
+      const books = createOnEmptyPage(`${name}=0`);
       expect(
         books.answer("get_orgs_books_by_id", { id: "2", [name]: "0" }),
       ).toMatchObject({
@@ -1788,7 +1740,9 @@ describe("paged lines", () => {
       });
     },
   );
+});
 
+describe("range bounds", () => {
   it("keeps a range's bound beside a zero size its recording shows unbounded", () => {
     const books = servedFrom([
       ["GET", "/api/books?limit=0&_start=0&_end=2", [FIRST_BOOK, SECOND_BOOK]],
@@ -2088,37 +2042,27 @@ const tokenCard = (id: number, token: string, at: string) => ({
   token,
   edit: { at, by: "rea" },
 });
+const firstCard = tokenCard(
+  1,
+  "chYl65ZvCJ9U6yNk-YyqK",
+  "2026-10-01T09:00:00.000Z",
+);
+const secondCard = tokenCard(
+  2,
+  "Qx81mP0aZkT3vB7n-Lw2e",
+  "2026-10-01T10:00:00.000Z",
+);
+const thirdCard = tokenCard(
+  3,
+  "cdMLcknG-Lcu6oWL-3ZgA",
+  "2026-10-17T18:00:03.030Z",
+);
 const CARD_ROWS: readonly TimedCaptureRow[] = [
-  [
-    "GET",
-    "/api/cards",
-    [
-      tokenCard(1, "chYl65ZvCJ9U6yNk-YyqK", "2026-10-01T09:00:00.000Z"),
-      tokenCard(2, "Qx81mP0aZkT3vB7n-Lw2e", "2026-10-01T10:00:00.000Z"),
-    ],
-  ],
-  [
-    "GET",
-    "/api/cards/1",
-    tokenCard(1, "chYl65ZvCJ9U6yNk-YyqK", "2026-10-01T09:00:00.000Z"),
-  ],
-  [
-    "GET",
-    "/api/cards/2",
-    tokenCard(2, "Qx81mP0aZkT3vB7n-Lw2e", "2026-10-01T10:00:00.000Z"),
-  ],
-  [
-    "POST",
-    "/api/cards",
-    tokenCard(3, "cdMLcknG-Lcu6oWL-3ZgA", `${bookClock(3).slice(0, -1)}.030Z`),
-    201,
-    { name: "Card 3" },
-  ],
-  [
-    "GET",
-    "/api/cards/3",
-    tokenCard(3, "cdMLcknG-Lcu6oWL-3ZgA", `${bookClock(3).slice(0, -1)}.030Z`),
-  ],
+  ["GET", "/api/cards", [firstCard, secondCard]],
+  ["GET", "/api/cards/1", firstCard],
+  ["GET", "/api/cards/2", secondCard],
+  ["POST", "/api/cards", thirdCard, 201, { name: "Card 3" }],
+  ["GET", "/api/cards/3", thirdCard],
 ];
 
 const note = (id: number, title: string, excerpt: string) => ({
@@ -2193,16 +2137,10 @@ describe("served values an application stamps", () => {
     expect(created.token).toMatch(
       /^[A-Za-z0-9]{8}-[A-Za-z0-9]{7}-[A-Za-z0-9]{4}$/u,
     );
-    expect([
-      "chYl65ZvCJ9U6yNk-YyqK",
-      "Qx81mP0aZkT3vB7n-Lw2e",
-      "cdMLcknG-Lcu6oWL-3ZgA",
-    ]).not.toContain(created.token);
-    expect(created.edit.by).toBe("rea");
-    expect(created.edit.at).not.toBe(`${bookClock(3).slice(0, -1)}.030Z`);
-    expect(created.edit.at).toMatch(
-      /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u,
+    expect([firstCard.token, secondCard.token, thirdCard.token]).not.toContain(
+      created.token,
     );
+    expect(created.edit).toEqual({ by: "rea", at: "2026-10-17T18:00:06.000Z" });
   });
 
   it("derives a value only on an entity holding what it was derived from, with the recorded query and the held clock", () => {
@@ -2316,29 +2254,23 @@ describe("array fields a view lists sorted", () => {
 
 describe("served document patches answered with the patch", () => {
   const document = (theme: string) => ({ theme, lang: "en" });
-  const settings = () =>
-    servedFrom([
+  it("refuses unsupported patches without disturbing the next valid patch or read", () => {
+    const served = servedFrom([
       ["GET", "/api/settings", document("light")],
       ["PATCH", "/api/settings", { theme: "dark" }, 200, { theme: "dark" }],
       ["GET", "/api/settings", document("dark")],
     ]);
-
-  it("serves the recorded patch and its read", () => {
-    const served = settings();
+    const before = served.snapshot();
+    for (const args of [{ body: { theme: "blue" } }, { body: {} }, {}]) {
+      expect(served.call("patch_settings", args).ok, JSON.stringify(args)).toBe(
+        false,
+      );
+      expect(served.snapshot()).toBe(before);
+      expect(served.answer("get_settings").body).toEqual(document("light"));
+    }
     expect(
       served.answer("patch_settings", { body: { theme: "dark" } }).body,
     ).toEqual({ theme: "dark" });
     expect(served.answer("get_settings").body).toEqual(document("dark"));
   });
-
-  it.each([{ body: { theme: "blue" } }, { body: {} }, {}])(
-    "refuses %j without changing the stored document",
-    (args) => {
-      const served = settings();
-      const before = served.snapshot();
-      expect(served.call("patch_settings", args).ok).toBe(false);
-      expect(served.snapshot()).toBe(before);
-      expect(served.answer("get_settings").body).toEqual(document("light"));
-    },
-  );
 });

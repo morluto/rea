@@ -1,5 +1,6 @@
 import { expect, it, vi } from "vitest";
 
+import { createDeferred } from "../../tests/fixtures/deferred.js";
 import { OwnerCancellation } from "../domain/analysisErrorCore.js";
 import { err, ok, type Result } from "../domain/result.js";
 import type { AbortedWait } from "../process/AbortablePromise.js";
@@ -33,16 +34,6 @@ const boundedStartEntries = (limit: number) => {
       );
     return undefined;
   };
-};
-
-const deferred = <T>() => {
-  let resolve!: (value: T) => void;
-  let reject!: (cause: unknown) => void;
-  const promise = new Promise<T>((okResolve, failReject) => {
-    resolve = okResolve;
-    reject = failReject;
-  });
-  return { promise, resolve, reject };
 };
 
 const createCoordinator = (
@@ -88,8 +79,8 @@ it("rejects pre-aborted callers without consulting close, memo, or runStartup", 
 });
 
 it("maps a late handshake after final-waiter cancellation to cancelWait while keeping startupSucceeded", async () => {
-  const lateHandshake = deferred<Result<string, TestFailure>>();
-  const lateAborted = deferred<void>();
+  const lateHandshake = createDeferred<Result<string, TestFailure>>();
+  const lateAborted = createDeferred<void>();
   const coordinator = createCoordinator({
     runStartup: (signal) => {
       signal.addEventListener("abort", () => lateAborted.resolve(), {
@@ -113,12 +104,11 @@ it("maps a late handshake after final-waiter cancellation to cancelWait while ke
 
 it("clears the abandoned startup slot before a retry waiter wakes up so retry launches immediately without re-entering", async () => {
   const attempts = [
-    deferred<Result<string, TestFailure>>(),
-    deferred<Result<string, TestFailure>>(),
+    createDeferred<Result<string, TestFailure>>(),
+    createDeferred<Result<string, TestFailure>>(),
   ];
-  const firstAborted = deferred<void>();
+  const firstAborted = createDeferred<void>();
   let launches = 0;
-  const blocksRestartCalls: TestFailure[] = [];
   const observations: {
     readonly failure: TestFailure;
     readonly observation: StartupFailureObservation;
@@ -136,10 +126,6 @@ it("clears the abandoned startup slot before a retry waiter wakes up so retry la
           once: true,
         });
       return deferredAttempt.promise;
-    },
-    blocksRestart: (failure) => {
-      blocksRestartCalls.push(failure);
-      return failure.kind === "failed" && failure.blocked;
     },
     onStartupFailure: (failure, observation) => {
       observations.push({ failure, observation });
@@ -163,7 +149,6 @@ it("clears the abandoned startup slot before a retry waiter wakes up so retry la
   await expect(firstWait).resolves.toEqual(err(cleanFailure));
 
   expect(launches).toBe(2);
-  expect(blocksRestartCalls).toEqual([cleanFailure, cleanFailure]);
   expect(observations).toEqual([
     { failure: cleanFailure, observation: { isCurrent: true, cleared: true } },
   ]);
@@ -175,8 +160,8 @@ it("clears the abandoned startup slot before a retry waiter wakes up so retry la
 
 it("supports retaining or clearing restart-blocking failures according to retainBlockedAttempt", async () => {
   for (const retainBlockedAttempt of [true, false]) {
-    const attempt = deferred<Result<string, TestFailure>>();
-    const firstAborted = deferred<void>();
+    const attempt = createDeferred<Result<string, TestFailure>>();
+    const firstAborted = createDeferred<void>();
     let launches = 0;
     const observations: StartupFailureObservation[] = [];
 
@@ -224,7 +209,7 @@ it("supports retaining or clearing restart-blocking failures according to retain
 it("evaluates beforeNewStartup only when idle and skips it while an attempt is active", async () => {
   let memoized: TestFailure | undefined = { kind: "memoized" };
   let launches = 0;
-  const startup = deferred<Result<string, TestFailure>>();
+  const startup = createDeferred<Result<string, TestFailure>>();
 
   const coordinator = createCoordinator({
     runStartup: () => {
@@ -278,9 +263,9 @@ it("maps a rejected close through onCloseRejected and propagates it raw when omi
 });
 
 it("shares one close through startup settlement and cleanup while a waiting caller cancels", async () => {
-  const startup = deferred<Result<string, TestFailure>>();
-  const cleaning = deferred<void>();
-  const stopped = deferred<void>();
+  const startup = createDeferred<Result<string, TestFailure>>();
+  const cleaning = createDeferred<void>();
+  const stopped = createDeferred<void>();
   const signals: AbortSignal[] = [];
   const coordinator = createCoordinator({
     runStartup: (signal) => {
@@ -328,7 +313,7 @@ it("shares one close through startup settlement and cleanup while a waiting call
 });
 
 it("runs cleanup after startup rejects and waits for it before relaunching", async () => {
-  const startup = deferred<Result<string, TestFailure>>();
+  const startup = createDeferred<Result<string, TestFailure>>();
   const failure = new TypeError("startup exploded");
   const rejections: unknown[] = [];
   const cleanup = vi.fn(() => Promise.resolve());
@@ -356,9 +341,9 @@ it("runs cleanup after startup rejects and waits for it before relaunching", asy
 it.each(["fulfilled", "rejected"] as const)(
   "keeps a forced close current after the interrupted close %s",
   async (outcome) => {
-    const entered = deferred<void>();
-    const normal = deferred<void>();
-    const forced = deferred<void>();
+    const entered = createDeferred<void>();
+    const normal = createDeferred<void>();
+    const forced = createDeferred<void>();
     const interrupted = new Error("interrupted");
     const escalate = vi.fn(() => {
       if (outcome === "rejected") normal.reject(interrupted);

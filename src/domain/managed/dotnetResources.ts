@@ -140,18 +140,22 @@ class HeaderCursor {
 
   #need(size: number, field: string): void {
     const end = this.offset + size;
-    if (end > this.bytes.length)
-      throw truncatedInput(
-        FORMAT,
-        end > this.fileSize
-          ? `${field} extends past the end of the resource set`
-          : `${field} extends past the bytes read`,
-        {
-          offset: this.offset,
-          field,
-          extent: { availableBytes: this.bytes.length, requiredBytes: end },
+    if (end <= this.bytes.length) return;
+    const pastEnd = end > this.fileSize;
+    throw truncatedInput(
+      FORMAT,
+      pastEnd
+        ? `${field} extends past the end of the resource set`
+        : `${field} extends past the bytes read`,
+      {
+        offset: this.offset,
+        field,
+        extent: {
+          availableBytes: pastEnd ? this.fileSize : this.bytes.length,
+          requiredBytes: end,
         },
-      );
+      },
+    );
   }
 
   i32(field: string): number {

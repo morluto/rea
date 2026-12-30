@@ -12,7 +12,7 @@ import {
   mayGateTestToDarwin,
   mayGateTestToWindows,
 } from "./darwin-gate-candidates.mjs";
-import { parseTestSelection, SELECTION_CAP } from "./test-selection.mjs";
+import { parseTestSelection, SELECTION_CAP } from "./test-plan.mjs";
 
 // Tests gated to macOS never run on the Linux lanes, so the macOS lane runs
 // every one of them. A gate is a Vitest `skipIf`/`runIf` condition, or a

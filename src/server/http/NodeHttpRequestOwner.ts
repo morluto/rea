@@ -65,27 +65,27 @@ export class NodeHttpRequestOwner {
         }
       });
     }
-    let reserved = true;
-    let dispatched = false;
+    let admission: "pending" | HttpAdmissionLifetime | "released" = "pending";
     let inputDone = false;
     let responseDone = false;
-    let holdResponse = true;
     let pendingCleanups = 0;
     let cleanupFailed = false;
     const release = (): void => {
-      if (!reserved) return;
-      reserved = false;
+      if (admission === "released") return;
+      admission = "released";
       this.#dispatches.refund(1);
       request.off("end", inputEnded);
       request.off("close", inputEnded);
       response.off("close", inputEnded);
     };
     const releaseIfReady = (): void => {
+      if (!inputDone) return;
       if (
-        dispatched &&
-        inputDone &&
-        (!holdResponse ||
-          (responseDone && pendingCleanups === 0 && !cleanupFailed))
+        admission === "dispatch" ||
+        (admission === "response" &&
+          responseDone &&
+          pendingCleanups === 0 &&
+          !cleanupFailed)
       )
         release();
     };
@@ -109,8 +109,8 @@ export class NodeHttpRequestOwner {
             });
           },
           onDispatchSettled: ({ hasUnreadBody, admissionLifetime }) => {
-            dispatched = true;
-            holdResponse = admissionLifetime === "response";
+            if (admission !== "pending") return;
+            admission = admissionLifetime;
             if (!hasUnreadBody || request.destroyed || response.destroyed) {
               inputEnded();
               return;

@@ -23,6 +23,7 @@ export type EvtxArchiveArtifact = z.output<typeof evtxArchiveArtifactSchema>;
 const recordIdSchema = z.string().regex(/^(0|[1-9][0-9]{0,19})$/u);
 
 const decimalTextSchema = z.string();
+const checksumStatusSchema = z.enum(["matched", "mismatched", "not-checked"]);
 
 export const evtxEventSchema = z.strictObject({
   event_id: prefixedDigestSchema("evtx_event"),
@@ -98,6 +99,7 @@ export const evtxDiagnosticSchema = z.strictObject({
     "next-record-id-mismatch",
     "invalid-chunk",
     "chunk-checksum-mismatch",
+    "record-data-checksum-mismatch",
     "first-record-id-mismatch",
     "last-record-id-mismatch",
     "chunk-count-mismatch",
@@ -129,7 +131,8 @@ export const evtxArchiveSchema = z.strictObject({
       first_timestamp_ms: z.int().nullable(),
       last_timestamp_ms: z.int().nullable(),
       events: z.int().nonnegative(),
-      checksum: z.enum(["matched", "mismatched", "not-checked"]),
+      checksum: checksumStatusSchema,
+      record_data_checksum: checksumStatusSchema.optional(),
     }),
   ),
   events: z.array(evtxEventSchema),

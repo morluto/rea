@@ -26,16 +26,9 @@ import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 const validation = createMcpSchemaValidation();
 afterAll(() => validation.clear());
 
-it.each(
-  ["compact"].flatMap((profile) =>
-    ["large-source", "large-primary", "invalid-source"].map((mode) => ({
-      profile,
-      mode,
-    })),
-  ),
-)(
-  "keeps sibling context with $mode ($profile schema)",
-  async ({ mode, profile }) => {
+it.each(["large-source", "large-primary", "invalid-source"])(
+  "keeps sibling context with %s",
+  async (mode) => {
     const id = { id: "fixture", name: "Fixture", version: "1" };
     const original = createEvidence(
       unknownTarget("not-observed"),
@@ -104,7 +97,7 @@ it.each(
           environment: {
             ...process.env,
             REA_MCP_TOOL_FAMILIES: "session",
-            REA_MCP_OUTPUT_SCHEMA_PROFILE: profile,
+            REA_MCP_OUTPUT_SCHEMA_PROFILE: "compact",
           },
         },
       ),

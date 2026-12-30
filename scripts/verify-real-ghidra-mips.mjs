@@ -227,12 +227,27 @@ const reports = [];
 let primaryFailure;
 try {
   if (!psp) {
-    for (const { byteOrder, recordlessAbi } of ["little", "big"].flatMap(
-      (byteOrder) =>
-        ["unspecified", "o32"].map((recordlessAbi) => ({
-          byteOrder,
-          recordlessAbi,
-        })),
+    for (const { byteOrder, recordlessAbi, isa, isaLane, earlierIsa } of [
+      "little",
+      "big",
+    ].flatMap((byteOrder) =>
+      [
+        { recordlessAbi: "unspecified", isa: "mips32", isaLane: "arch32" },
+        { recordlessAbi: "o32", isa: "mips32", isaLane: "arch32" },
+        { recordlessAbi: "o32", isa: "mips32r2", isaLane: "arch32r2" },
+        {
+          recordlessAbi: "o32",
+          isa: "mips2",
+          isaLane: "arch2",
+          earlierIsa: "MIPS-II",
+        },
+        {
+          recordlessAbi: "o32",
+          isa: "mips1",
+          isaLane: "arch1",
+          earlierIsa: "MIPS-I",
+        },
+      ].map((variant) => ({ ...variant, byteOrder })),
     )) {
       const declared = recordlessAbi === "o32";
       const fixture = await buildMipsFixture(
@@ -241,13 +256,14 @@ try {
         "hard",
         {
           recordlessAbi,
+          isa,
         },
         exec,
       );
       const legacy = await inspectLegacyMipsReadelf(
         fixture.path,
         byteOrder,
-        recordlessAbi,
+        fixture.flags,
         exec,
       );
       const resolved = await parseBinaryTarget(fixture.path);
@@ -262,7 +278,7 @@ try {
       assert.equal(resolved.value.sha256, fixture.sha256);
       const snapshotPath = join(
         workspace,
-        `${byteOrder}-${recordlessAbi}.snapshot.json`,
+        `${byteOrder}-${recordlessAbi}-${isa}.snapshot.json`,
       );
       const { client, transport, readStderr } = createGhidraVerifierMcpSession(
         entrypoint,
@@ -341,7 +357,7 @@ try {
         assert.equal(
           parameters.mips_support_lane,
           declared
-            ? "elf32-exec-o32-arch32-standard"
+            ? `elf32-exec-o32-${isaLane}-standard`
             : "elf32-exec-arch32-legacy-pinned",
         );
         assert.equal(
@@ -361,16 +377,31 @@ try {
           limitations.some((item) =>
             item.includes(
               declared
-                ? "does not verify floating-point"
+                ? "says how the program passes floating-point values"
                 : "Floating-point ABI semantics are unverified",
             ),
           ),
           "Floating-point uncertainty missing from retained Evidence",
         );
+        for (const name of ["MIPS-I", "MIPS-II"])
+          assert.equal(
+            limitations.some((item) =>
+              item.includes(`declares the ${name} ISA`),
+            ),
+            name === earlierIsa,
+            `Evidence is wrong about the ${name} ISA`,
+          );
+        assert.equal(
+          limitations.some((item) =>
+            item.includes("loads take effect one instruction late"),
+          ),
+          earlierIsa === "MIPS-I",
+          "Evidence must name the MIPS-I load delay for MIPS-I programs only",
+        );
         await assertReplay(call, fixture.path, snapshotPath, procedures);
       } catch (cause) {
         throw new Error(
-          `MIPS32 recordless ${recordlessAbi} ${byteOrder} verification failed; MCP stderr: ${readStderr()}`,
+          `${isa} recordless ${recordlessAbi} ${byteOrder} verification failed; MCP stderr: ${readStderr()}`,
           { cause },
         );
       } finally {

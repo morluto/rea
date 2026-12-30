@@ -10,6 +10,7 @@ import {
   EF_MIPS_ABI_ON32,
   EF_MIPS_ARCH,
   EF_MIPS_ARCH_1,
+  EF_MIPS_ARCH_2,
   EF_MIPS_ARCH_32,
   EF_MIPS_ARCH_32R2,
 } from "../mipsElfFlags.js";
@@ -244,24 +245,27 @@ export const scanUImageHeaders = async (
     },
   });
   const bounded = collector.toList();
-  const archGroups: UImageArchGroup[] = [...archMap.values()].map((acc) => {
-    const locs = acc.locations.toList();
-    return {
-      ih_arch_name: acc.ih_arch_name,
-      mapped: acc.mapped,
-      first: acc.first,
-      count: acc.count,
-      sample_locations: [...locs.items],
-      omitted_locations: locs.omitted,
-    };
-  });
+  const archGroups: UImageArchGroup[] = [...archMap.values()]
+    .map((acc) => {
+      const locs = acc.locations.toList();
+      return {
+        ih_arch_name: acc.ih_arch_name,
+        mapped: acc.mapped,
+        first: acc.first,
+        count: acc.count,
+        sample_locations: [...locs.items],
+        omitted_locations: locs.omitted,
+      };
+    })
+    .sort(
+      (a, b) => b.count - a.count || a.first.file_offset - b.first.file_offset,
+    );
   return {
     report: { total, omitted: bounded.omitted, items: [...bounded.items] },
     archGroups,
   };
 };
 
-const EF_MIPS_ARCH_2 = 0x10000000;
 const EF_MIPS_ARCH_3 = 0x20000000;
 const EF_MIPS_ARCH_4 = 0x30000000;
 const EF_MIPS_ARCH_5 = 0x40000000;

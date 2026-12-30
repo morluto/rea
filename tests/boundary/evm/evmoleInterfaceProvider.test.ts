@@ -1,3 +1,4 @@
+import { spawnNodeScript } from "../../support/process/spawnNodeScript.js";
 import { answeringLimiterProbes } from "../../support/evm/answeringLimiterProbes.js";
 import { EVMOLE_VERSION } from "../../../src/evm/EvmoleProviderIdentity.js";
 import { emptyEvmoleReplyJson } from "../../fixtures/evm/interface.js";
@@ -10,6 +11,10 @@ import { z } from "zod";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { evmInterfaceSchema } from "../../../src/domain/evm/evmInterface.js";
 import { EvmoleInterfaceProvider } from "../../../src/evm/EvmoleInterfaceProvider.js";
+import {
+  MAX_EVM_WORKER_REQUEST_BYTES,
+  evmWorkerRequestSchema,
+} from "../../../src/evm/EvmInterfaceWorkerContract.js";
 import { spawnOwnedProviderProcess } from "../../../src/process/ProviderProcess.js";
 import { linuxResourceFailureFixture } from "../../fixtures/resourceFailureFixture.js";
 import { cleanupOwnedProcessGroup } from "../../../src/process/ProcessOwnership.js";
@@ -17,6 +22,7 @@ import { waitForProviderProcessReady } from "../../fixtures/providerProcess.js";
 import { processHasStopped } from "../../support/process/observePosixProcess.js";
 import { PrivateRuntimeRoot } from "../../../src/process/PrivateRuntimeRoot.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
+import { SOLC_JSON_LIMITS } from "../../../src/domain/evm/solcCompilerJson.js";
 import { EvmInterfaceService } from "../../../src/application/evm/EvmInterfaceService.js";
 import {
   createTestWorkspace,
@@ -24,20 +30,13 @@ import {
 } from "../../support/workspace/workspaceFixture.js";
 
 const unsupportedHost = process.platform !== "linux" || process.arch !== "x64";
-const requestSchema = z.strictObject({
-  snapshot_path: z.string(),
-  reply_path: z.string(),
-  failure_marker_path: z.string(),
-  encoding: z.enum(["raw", "hex"]),
-  producer_limits: z.object({
-    input_bytes: z.number(),
-    output_bytes: z.number(),
-    diagnostic_bytes: z.number(),
-    address_space_bytes: z.number(),
-    file_bytes: z.number(),
-    cpu_seconds: z.number(),
-  }),
-});
+const workerRequest = async (spawn: {
+  readonly arguments: readonly string[];
+}) =>
+  evmWorkerRequestSchema.parse(
+    JSON.parse(await readFile(spawn.arguments.at(-1) ?? "", "utf8")),
+  );
+
 const fixture = async () => {
   const workspace = await createTestWorkspace("rea-evm-interface-boundary-");
   onTestFinished(() => removeTestWorkspace(workspace.root));
@@ -113,14 +112,10 @@ it.runIf(!unsupportedHost).each(["missing", "wrong"])(
             join(ownedPath, "resource.failure"),
             Buffer.from([0xc6]),
           );
-        return spawnOwnedProviderProcess({
-          ...spawn,
-          command: process.execPath,
-          arguments: [
-            "-e",
-            'process.stdout.write("launcher failure", () => { process.exitCode = 76; });',
-          ],
-        });
+        return spawnNodeScript(
+          spawn,
+          'process.stdout.write("launcher failure", () => { process.exitCode = 76; });',
+        );
       }),
     );
     const result = await provider.inspect({ path, encoding: "hex" });
@@ -151,11 +146,10 @@ it.runIf(!unsupportedHost)(
       answeringLimiterProbes(async (spawn) => {
         launches += 1;
         ownedPath = spawn.cwd ?? "";
-        const launched = await spawnOwnedProviderProcess({
-          ...spawn,
-          command: process.execPath,
-          arguments: ["-e", 'process.stdout.write("x".repeat(1048577))'],
-        });
+        const launched = await spawnNodeScript(
+          spawn,
+          'process.stdout.write("x".repeat(1048577))',
+        );
         const cleanupOwned =
           launched.cleanup ??
           (() => cleanupOwnedProcessGroup(launched.ownership));
@@ -229,21 +223,16 @@ it.runIf(!unsupportedHost).each(["completed", "malformed-reply"] as const)(
       answeringLimiterProbes(async (spawn) => {
         launches += 1;
         ownedRoot = spawn.cwd ?? "";
-        const requestPath = spawn.arguments.at(-1);
-        if (requestPath === undefined) throw new Error("Request missing");
-        const request = requestSchema.parse(
-          JSON.parse(await readFile(requestPath, "utf8")),
-        );
+        const request = await workerRequest(spawn);
         if (scenario === "malformed-reply")
           await writeFile(request.reply_path, "malformed worker reply");
         else {
           await writeFile(request.reply_path, emptyEvmoleReplyJson());
         }
-        const launched = await spawnOwnedProviderProcess({
-          ...spawn,
-          command: process.execPath,
-          arguments: ["-e", 'process.stderr.write("worker completed")'],
-        });
+        const launched = await spawnNodeScript(
+          spawn,
+          'process.stderr.write("worker completed")',
+        );
         const cleanup =
           launched.cleanup ??
           (() => cleanupOwnedProcessGroup(launched.ownership));
@@ -332,20 +321,12 @@ it.runIf(!unsupportedHost).each([1048576, 1048577])(
       {},
       answeringLimiterProbes(async (spawn) => {
         ownedPath = spawn.cwd ?? "";
-        const requestPath = spawn.arguments.at(-1);
-        if (requestPath === undefined) throw new Error("Request missing");
-        const request = requestSchema.parse(
-          JSON.parse(await readFile(requestPath, "utf8")),
-        );
+        const request = await workerRequest(spawn);
         await writeFile(request.reply_path, emptyEvmoleReplyJson());
-        return spawnOwnedProviderProcess({
-          ...spawn,
-          command: process.execPath,
-          arguments: [
-            "-e",
-            `process.stderr.write("x".repeat(${String(size)}))`,
-          ],
-        });
+        return spawnNodeScript(
+          spawn,
+          `process.stderr.write("x".repeat(${String(size)}))`,
+        );
       }),
     );
     const result = await provider.inspect({ path, encoding: "hex" });
@@ -397,11 +378,7 @@ it
         expect(spawn.hostEnvironment?.NODE_OPTIONS).toBeUndefined();
         expect(spawn.arguments).toContain("--as=3221225472:");
         expect(spawn.arguments).toContain("--disable-wasm-trap-handler");
-        const requestPath = spawn.arguments.at(-1);
-        if (requestPath === undefined) throw new Error("request missing");
-        const request = requestSchema.parse(
-          JSON.parse(await readFile(requestPath, "utf8")),
-        );
+        const request = await workerRequest(spawn);
         expect(request.encoding).toBe("hex");
         expect(await readFile(request.snapshot_path, "utf8")).toBe(
           "0x60006000f3\n",
@@ -471,11 +448,10 @@ it
                 ),
           );
         }
-        return spawnOwnedProviderProcess({
-          ...spawn,
-          command: process.execPath,
-          arguments: ["-e", 'process.stderr.write("upstream warning")'],
-        });
+        return spawnNodeScript(
+          spawn,
+          'process.stderr.write("upstream warning")',
+        );
       }),
     );
     const result = await provider.inspect({ path, encoding: "hex" });
@@ -552,11 +528,7 @@ it.runIf(!unsupportedHost)(
       {},
       answeringLimiterProbes(async (spawn) => {
         ownedRoot = spawn.cwd ?? "";
-        const requestPath = spawn.arguments.at(-1);
-        if (requestPath === undefined) throw new Error("request missing");
-        const request = requestSchema.parse(
-          JSON.parse(await readFile(requestPath, "utf8")),
-        );
+        const request = await workerRequest(spawn);
         const bytes = Buffer.from("60006000f3", "hex");
         await writeFile(
           request.reply_path,
@@ -571,11 +543,10 @@ it.runIf(!unsupportedHost)(
             raw,
           }),
         );
-        return spawnOwnedProviderProcess({
-          ...spawn,
-          command: process.execPath,
-          arguments: ["-e", 'process.stderr.write("upstream warning")'],
-        });
+        return spawnNodeScript(
+          spawn,
+          'process.stderr.write("upstream warning")',
+        );
       }),
     );
     onTestFinished(() => provider.close());
@@ -620,18 +591,14 @@ it.runIf(!unsupportedHost).each(["cancelled", "output-limit", "process"])(
       {},
       answeringLimiterProbes(async (spawn) => {
         ownedRoot = spawn.cwd ?? "";
-        const launched = await spawnOwnedProviderProcess({
-          ...spawn,
-          command: process.execPath,
-          arguments: [
-            "-e",
-            scenario === "cancelled"
-              ? 'process.stdout.write("ready\\n");setInterval(()=>undefined,1000)'
-              : scenario === "output-limit"
-                ? 'process.stdout.write("x".repeat(1048577))'
-                : 'process.stderr.write("worker failed");process.exit(7)',
-          ],
-        });
+        const launched = await spawnNodeScript(
+          spawn,
+          scenario === "cancelled"
+            ? 'process.stdout.write("ready\\n");setInterval(()=>undefined,1000)'
+            : scenario === "output-limit"
+              ? 'process.stdout.write("x".repeat(1048577))'
+              : 'process.stderr.write("worker failed");process.exit(7)',
+        );
         pid = launched.process.pid;
         if (scenario === "cancelled") {
           await waitForProviderProcessReady(launched.process);
@@ -782,11 +749,7 @@ it.runIf(!unsupportedHost)(
     const provider = new EvmoleInterfaceProvider(
       {},
       answeringLimiterProbes(async (spawn) => {
-        const requestPath = spawn.arguments.at(-1);
-        if (requestPath === undefined) throw new Error("request missing");
-        const request = requestSchema.parse(
-          JSON.parse(await readFile(requestPath, "utf8")),
-        );
+        const request = await workerRequest(spawn);
         await writeFile(
           request.reply_path,
           JSON.stringify({
@@ -795,11 +758,7 @@ it.runIf(!unsupportedHost)(
             message: "Odd selected hex.",
           }),
         );
-        return spawnOwnedProviderProcess({
-          ...spawn,
-          command: process.execPath,
-          arguments: ["-e", "process.exit(0)"],
-        });
+        return spawnNodeScript(spawn, "process.exit(0)");
       }),
       () =>
         Promise.resolve({
@@ -842,17 +801,12 @@ it
     const provider = new EvmoleInterfaceProvider(
       {},
       answeringLimiterProbes(async (spawn) => {
-        const requestPath = spawn.arguments.at(-1);
-        if (requestPath === undefined) throw new Error("request missing");
-        const request = requestSchema.parse(
-          JSON.parse(await readFile(requestPath, "utf8")),
-        );
+        const request = await workerRequest(spawn);
         await writeFile(request.reply_path, emptyEvmoleReplyJson());
-        return spawnOwnedProviderProcess({
-          ...spawn,
-          command: process.execPath,
-          arguments: ["-e", 'process.stderr.write("upstream warning")'],
-        });
+        return spawnNodeScript(
+          spawn,
+          'process.stderr.write("upstream warning")',
+        );
       }),
       async () => {
         const root = await PrivateRuntimeRoot.create({
@@ -986,6 +940,246 @@ it.runIf(!unsupportedHost).each(["directory", "missing-interpreter"])(
     if (ownedRoot !== undefined)
       await expect(access(ownedRoot)).rejects.toMatchObject({ code: "ENOENT" });
     expect(await readFile(path, "utf8")).toBe("0x60006000f3\n");
+  },
+);
+
+it
+  .runIf(!unsupportedHost)
+  .each([
+    "valid",
+    "valid-diagnostic",
+    "outside-diagnostic",
+    "mismatched-diagnostic",
+    "missing",
+    "wrong",
+    "invalid-omission",
+    "rows-and-omission",
+  ])(
+  "binds compiler failures and omission evidence to their carrier: %s",
+  async (scenario) => {
+    const { path } = await fixture();
+    await writeFile(path, '{"errors":[{}]}');
+    const provider = new EvmoleInterfaceProvider(
+      {},
+      answeringLimiterProbes(async (spawn) => {
+        const request = await workerRequest(spawn);
+        const snapshot = await readFile(request.snapshot_path);
+        const start =
+          scenario === "outside-diagnostic"
+            ? snapshot.length + 1
+            : scenario === "mismatched-diagnostic"
+              ? snapshot.toString().indexOf('":[') + 1
+              : snapshot.toString().indexOf("{}");
+        const digest = createHash("sha256").update(snapshot).digest("hex");
+        await writeFile(
+          request.reply_path,
+          JSON.stringify({
+            ok: false,
+            reason:
+              scenario === "rows-and-omission" ? "output-limit" : "selection",
+            message: "Selected contract is absent",
+            ...(scenario === "missing"
+              ? {}
+              : {
+                  carrier_sha256:
+                    scenario === "wrong" ? "a".repeat(64) : digest,
+                }),
+            ...(["invalid-omission", "rows-and-omission"].includes(scenario)
+              ? { compiler_diagnostics_omitted: "reply-budget" }
+              : {}),
+            ...([
+              "valid-diagnostic",
+              "outside-diagnostic",
+              "mismatched-diagnostic",
+            ].includes(scenario)
+              ? {
+                  compiler_diagnostics: [
+                    {
+                      raw_json: "{}",
+                      json_pointer: "/errors/0",
+                      severity: null,
+                      source_range: {
+                        start,
+                        end: start + 2,
+                        unit: "utf16-code-unit",
+                      },
+                    },
+                  ],
+                }
+              : {}),
+            ...(scenario === "rows-and-omission"
+              ? { compiler_diagnostics: [] }
+              : {}),
+          }),
+        );
+        return spawnNodeScript(spawn, "");
+      }),
+    );
+    const result = await provider.inspect({
+      path,
+      encoding: "solc-json",
+      compiler_selection: {
+        source_unit: "a.sol",
+        contract_name: "C",
+        bytecode_kind: "creation",
+      },
+    });
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error("Expected compiler failure");
+    expect(result.error._tag).toBe(
+      scenario.startsWith("valid")
+        ? "AnalysisInputError"
+        : "AnalysisOutputError",
+    );
+    if (scenario.startsWith("valid")) {
+      const projected = projectAnalysisError(result.error);
+      expect(projected.recovery).toBeUndefined();
+      expect(projected.remediation.action).toContain(
+        "exact source-unit and contract keys",
+      );
+    }
+  },
+);
+
+it.runIf(!unsupportedHost)(
+  "refuses compiler identities above the selected input budget before worker effects",
+  async () => {
+    const { path } = await fixture();
+    let spawned = false;
+    const provider = new EvmoleInterfaceProvider({}, async () => {
+      spawned = true;
+      throw new Error("Worker must not start for an oversized selection");
+    });
+    const result = await provider.inspect({
+      path,
+      encoding: "solc-json",
+      compiler_selection: {
+        source_unit: "a".repeat(64),
+        contract_name: "C",
+        bytecode_kind: "creation",
+      },
+      producer_limits: { input_bytes: 32 },
+    });
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error("Expected identity budget refusal");
+    expect(result.error._tag).toBe("AnalysisInputError");
+    expect(result.error).toMatchObject({
+      issues: [
+        {
+          path: ["encoding"],
+          reason: "out_of_range",
+          maximum: 32,
+          observed: 65,
+        },
+      ],
+    });
+    expect(projectAnalysisError(result.error).remediation.action).toContain(
+      "producer_limits.input_bytes",
+    );
+    expect(spawned).toBe(false);
+  },
+);
+
+it.runIf(!unsupportedHost)(
+  "writes an admitted large compiler selection within the worker request ceiling",
+  async () => {
+    const { path } = await fixture();
+    const sourceUnit = "\u0001".repeat(70 * 1024);
+    let requestBytes = 0;
+    const provider = new EvmoleInterfaceProvider(
+      {},
+      answeringLimiterProbes(async (spawn) => {
+        const requestPath = spawn.arguments.at(-1) ?? "";
+        requestBytes = (await readFile(requestPath)).byteLength;
+        return spawnNodeScript(spawn, "");
+      }),
+    );
+    await provider.inspect({
+      path,
+      encoding: "solc-json",
+      compiler_selection: {
+        source_unit: sourceUnit,
+        contract_name: "C",
+        bytecode_kind: "creation",
+      },
+    });
+    expect(requestBytes).toBeGreaterThan(64 * 1024);
+    expect(requestBytes).toBeLessThanOrEqual(MAX_EVM_WORKER_REQUEST_BYTES);
+  },
+);
+
+it.runIf(!unsupportedHost).each([
+  {
+    name: "default limit",
+    encoding: "solc-json",
+    inputLimit: undefined,
+    carrierBytes: SOLC_JSON_LIMITS.inputBytes + 1,
+    fixed: true,
+  },
+  {
+    name: "raised limit",
+    encoding: "solc-json",
+    inputLimit: SOLC_JSON_LIMITS.inputBytes * 4,
+    carrierBytes: SOLC_JSON_LIMITS.inputBytes + 1,
+    fixed: true,
+  },
+  {
+    name: "smaller limit with an oversized compiler carrier",
+    encoding: "solc-json",
+    inputLimit: 128,
+    carrierBytes: SOLC_JSON_LIMITS.inputBytes + 1,
+    fixed: true,
+  },
+  {
+    name: "smaller limit with a carrier within the compiler ceiling",
+    encoding: "solc-json",
+    inputLimit: 128,
+    carrierBytes: SOLC_JSON_LIMITS.inputBytes,
+    fixed: false,
+  },
+  {
+    name: "raw carrier",
+    encoding: "raw",
+    inputLimit: undefined,
+    carrierBytes: SOLC_JSON_LIMITS.inputBytes + 1,
+    fixed: false,
+  },
+] as const)(
+  "reports the effective input limit for $name before starting a worker",
+  async ({ encoding, inputLimit, carrierBytes, fixed }) => {
+    const { path } = await fixture();
+    await writeFile(path, " ".repeat(carrierBytes));
+    let spawned = false;
+    const provider = new EvmoleInterfaceProvider({}, async () => {
+      spawned = true;
+      throw new Error("Worker must not start for an oversized carrier");
+    });
+    const result = await provider.inspect({
+      path,
+      encoding,
+      ...(encoding === "solc-json"
+        ? {
+            compiler_selection: {
+              source_unit: "a.sol",
+              contract_name: "C",
+              bytecode_kind: "creation",
+            },
+          }
+        : {}),
+      ...(inputLimit === undefined
+        ? {}
+        : { producer_limits: { input_bytes: inputLimit } }),
+    });
+    if (result.ok) throw new Error("Expected a carrier size refusal");
+    const projected = projectAnalysisError(result.error);
+    expect(projected).toMatchObject({
+      category: "resource_constraint",
+      retryable: false,
+    });
+    expect(projected.remediation.action).toContain(
+      fixed ? "no runtime override" : "Increase producer_limits.input_bytes",
+    );
+    expect(spawned).toBe(false);
   },
 );
 

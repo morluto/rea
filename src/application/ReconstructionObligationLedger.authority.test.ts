@@ -19,7 +19,7 @@ import type { ReviewedReconstructionObligation } from "../domain/reconstructionO
 describe("selected reconstruction fixture outcomes", () => {
   it.each(reconstructionProofApplicabilityCases())(
     "$name",
-    ({ input, status, codes }) => {
+    ({ input, status, reason, codes }) => {
       const ledger = build(input);
       expect(ledger.status).toBe(status);
       expect(ledger.obligations[0]?.status).toBe(
@@ -28,6 +28,12 @@ describe("selected reconstruction fixture outcomes", () => {
       expect(
         ledger.obligations[0]?.diagnostics.map(({ code }) => code).sort(),
       ).toEqual([...codes].sort());
+      if (reason !== null)
+        expect(
+          ledger.obligations[0]?.diagnostics.some(({ detail }) =>
+            detail.includes(reason),
+          ),
+        ).toBe(true);
       for (const fixture of input.manifest.bindings[0]!.fixtures)
         for (const evidenceId of fixture.evidence_ids)
           expect(ledger.evidence_links).toContain(evidenceId);

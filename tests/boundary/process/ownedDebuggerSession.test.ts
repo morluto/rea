@@ -1,3 +1,4 @@
+import { createDeferred } from "../../fixtures/deferred.js";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
@@ -85,11 +86,11 @@ const fakeDebugger = (
   return { session, lifecycle, stop, closeAll };
 };
 const pendingDetach = () => {
-  let settle!: (result: OwnedDebuggerDetachResult) => void;
-  const pending = new Promise<OwnedDebuggerDetachResult>((resolve) => {
-    settle = resolve;
-  });
-  return { detachInferior: vi.fn(() => pending), settle };
+  const pending = createDeferred<OwnedDebuggerDetachResult>();
+  return {
+    detachInferior: vi.fn(() => pending.promise),
+    settle: pending.resolve,
+  };
 };
 const noInferior = { state: "none_observed" };
 const lostTransport = {
@@ -881,19 +882,16 @@ it("does not remove a replacement session installed under the same key while sto
   const original = closableSession("shared-key");
   const replacement = closableSession("shared-key");
   const sessions = new Map([["shared-key", original]]);
-  let finishStop!: (result: OwnedDebuggerStopResult) => void;
-  const stopping = new Promise<OwnedDebuggerStopResult>((resolve) => {
-    finishStop = resolve;
-  });
+  const stopping = createDeferred<OwnedDebuggerStopResult>();
 
   const closing = closeOwnedDebuggerSessions(
     sessions,
-    async () => stopping,
+    async () => stopping.promise,
     "GDB",
   );
   await Promise.resolve();
   sessions.set("shared-key", replacement);
-  finishStop({ status: "stopped", inferior: { state: "none_observed" } });
+  stopping.resolve({ status: "stopped", inferior: { state: "none_observed" } });
   await closing;
 
   expect(sessions.get("shared-key")).toBe(replacement);

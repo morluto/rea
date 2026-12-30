@@ -16,11 +16,6 @@ interface Table {
   limit: number;
 }
 
-const destination = (input: AbcCursor) => {
-  const delta = input.signed24();
-  return input.offset + delta;
-};
-
 const selectorRegister = (input: AbcCursor) => {
   const op = input.byte();
   if (op === 0x62) return input.uint();
@@ -37,12 +32,12 @@ const caseValue = (op: number, input: AbcCursor, pools: AbcPools) => {
 
 const readArm = (input: AbcCursor, pools: AbcPools) => {
   const op = input.byte();
-  if (op === 0x10) return { offset: destination(input), value: undefined };
+  if (op === 0x10) return { offset: input.branchTarget(), value: undefined };
   const value = caseValue(op, input, pools);
   if (value === undefined) return;
   const register = selectorRegister(input);
   if (register === undefined || input.byte() !== 0x19) return;
-  return { offset: destination(input), value, register };
+  return { offset: input.branchTarget(), value, register };
 };
 
 export class ComparisonSwitch {

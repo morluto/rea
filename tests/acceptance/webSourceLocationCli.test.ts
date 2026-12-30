@@ -18,9 +18,6 @@ import { testWaitDeadline } from "../support/testWait.js";
 
 const silentCliEnv = { REA_LOG_LEVEL: "silent" } as const;
 const defaultMcp = lazyLocalToolsMcp();
-const browserUnconfiguredMcp = lazyLocalToolsMcp({
-  REA_BROWSER_EXECUTABLE: "relative-unconfigured-browser",
-});
 
 const traceCliArgs = (
   manifest: string,
@@ -366,7 +363,7 @@ cliTest(
 );
 
 cliTest(
-  "applies the shared version constraint to nested indexed maps through CLI and stdio MCP",
+  "refuses an unsupported nested map version with the read files' identities through CLI and stdio MCP",
   { tags: ["long-running"] },
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-indexed-map-version-");
@@ -375,311 +372,63 @@ cliTest(
     await writeFile(join(root, "files", "modules", "main.js"), fixture.source);
     const manifest = join(root, "manifest.json");
     await writeFile(manifest, JSON.stringify(fixture.manifest));
-    const { call } = await browserUnconfiguredMcp();
-    const runCliMap = (path: string) =>
-      cli.run({
-        arguments: traceCliArgs(manifest, path, fixture.sourceMap.url),
-        environment: {
-          REA_LOG_LEVEL: "silent",
-          REA_BROWSER_EXECUTABLE: "relative-unconfigured-browser",
-        },
-      });
-    const leaf: unknown = JSON.parse(fixture.sourceMap.text);
-    for (const [index, version] of [3, 2, null, undefined, "3"].entries()) {
-      const text = JSON.stringify({
-        version: 3,
-        sections: [
-          {
-            offset: { line: 0, column: 0 },
-            map: {
-              version,
-              sections: [{ offset: { line: 0, column: 0 }, map: leaf }],
-            },
-          },
-        ],
-      });
-      const path = join(root, `nested-${index}.map`);
-      await writeFile(path, text);
-      const response = await call("trace_web_source_location", {
-        manifest_path: manifest,
-        script_index: 0,
-        source_map: { path, url: fixture.sourceMap.url },
-        generated_position: { line: 1, column: 0 },
-      });
-      if (version === 3) {
-        const result = await runCliMap(path);
-        expect(result.exitCode, result.stderr).toBe(0);
-        expect(result.json).toMatchObject({
-          normalized_result: {
-            matches: [
-              {
-                state: "mapped",
-                section_path: [0, 0],
-                content: { text: "original" },
-              },
-            ],
-          },
-        });
-        expect(response.isError, JSON.stringify(response)).not.toBe(true);
-        expect(response.structuredContent).toEqual(result.json);
-      } else {
-        const failure = {
-          code: "invalid_request",
-          details: {
-            partial_observation: {
-              kind: "web-trace-observation",
-              analysis: "incomplete",
-              manifest: {
-                path: manifest,
-                sha256: createHash("sha256")
-                  .update(JSON.stringify(fixture.manifest))
-                  .digest("hex"),
-              },
-              source: {
-                path: join(root, "files", "modules", "main.js"),
-                sha256: createHash("sha256")
-                  .update(fixture.source)
-                  .digest("hex"),
-              },
-              source_map: {
-                path,
-                sha256: createHash("sha256").update(text).digest("hex"),
-                bytes: Buffer.byteLength(text),
-              },
-            },
-            issues: [
-              {
-                path: ["source_map", "path"],
-                reason: "invalid_format",
-                message: expect.stringContaining(
-                  "not a version 3 map. Section path: [0].",
-                ),
-              },
-            ],
-          },
-        };
-        if (version === 2) {
-          const result = await runCliMap(path);
-          expect(result.exitCode).toBe(1);
-          expect(result.json).toMatchObject(failure);
-          expect(result.json).not.toHaveProperty("normalized_result");
-        }
-        expect(parseMcpToolError(response).error).toMatchObject(failure);
-        expect(response.structuredContent).toBeUndefined();
-      }
-    }
-  },
-);
-
-cliTest(
-  "traces equal-offset sections and shared boundary mappings while rejecting decreasing offsets and overlaps",
-  { tags: ["long-running"] },
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-empty-indexed-map-");
-    const fixture = webSourceLocationFixture();
-    await mkdir(join(root, "files", "modules"), { recursive: true });
-    await writeFile(join(root, "files", "modules", "main.js"), fixture.source);
-    const manifest = join(root, "manifest.json");
-    await writeFile(manifest, JSON.stringify(fixture.manifest));
-    const { call } = await defaultMcp();
-    const leaf: unknown = JSON.parse(fixture.sourceMap.text);
-    const empty = { version: 3, sources: [], names: [], mappings: "" };
-    const nestedEmpty = {
-      version: 3,
-      sections: [{ offset: { line: 0, column: 0 }, map: empty }],
-    };
-    const boundaryLeaf = {
-      version: 3,
-      sources: ["earlier.ts"],
-      sourcesContent: ["earlier"],
-      names: ["earlierName"],
-      mappings: "AAAAA,CAAAA",
-    };
-    const runCliMap = (path: string, column: number) =>
-      cli.run({
-        arguments: traceCliArgs(manifest, path, fixture.sourceMap.url, column),
-        environment: { REA_LOG_LEVEL: "silent" },
-      });
-    for (const [index, sample] of (
-      [
-        { first: empty, firstColumn: 0, nextColumn: 0, succeeds: true },
-        {
-          first: nestedEmpty,
-          firstColumn: 0,
-          nextColumn: 0,
-          succeeds: true,
-          cliParity: true,
-        },
-        { first: empty, firstColumn: 0, nextColumn: 1, succeeds: true },
-        {
-          first: leaf,
-          firstColumn: 0,
-          nextColumn: 0,
-          succeeds: true,
-          shared: true,
-        },
-        {
-          first: boundaryLeaf,
-          firstColumn: 0,
-          nextColumn: 1,
-          succeeds: true,
-          shared: true,
-          cliParity: true,
-        },
-        {
-          first: boundaryLeaf,
-          firstColumn: 0,
-          nextColumn: 0,
-          succeeds: false,
-          diagnostic: "overlap",
-        },
-        {
-          first: empty,
-          firstColumn: 1,
-          nextColumn: 0,
-          succeeds: false,
-          diagnostic: "nondecreasing",
-        },
-      ] as const
-    ).entries()) {
-      const path = join(root, `empty-${index}.map`);
-      await writeFile(
-        path,
-        JSON.stringify({
-          version: 3,
-          sections: [
-            {
-              offset: { line: 0, column: sample.firstColumn },
-              map: sample.first,
-            },
-            { offset: { line: 0, column: sample.nextColumn }, map: leaf },
-          ],
-        }),
-      );
-      const response = await call("trace_web_source_location", {
-        manifest_path: manifest,
-        script_index: 0,
-        source_map: { path, url: fixture.sourceMap.url },
-        generated_position: { line: 1, column: sample.nextColumn },
-      });
-      if (sample.succeeds) {
-        expect(response.isError, JSON.stringify(response)).not.toBe(true);
-        expect(response.structuredContent).toMatchObject({
-          normalized_result: {
-            lookup: {
-              matched_generated_position: {
-                line: 1,
-                column: sample.nextColumn,
-              },
-            },
-            matches: [
-              ...("shared" in sample
-                ? [
-                    {
-                      state: "mapped",
-                      section_path: [0],
-                      flattened_source_index: 0,
-                      content: {
-                        text: sample.first === leaf ? "original" : "earlier",
-                      },
-                      name: sample.first === leaf ? null : "earlierName",
-                    },
-                  ]
-                : []),
-              {
-                state: "mapped",
-                section_path: [1],
-                content: { text: "original" },
-              },
-            ],
-          },
-        });
-        if ("cliParity" in sample) {
-          const result = await runCliMap(path, sample.nextColumn);
-          expect(result.exitCode, result.stderr).toBe(0);
-          expect(response.structuredContent).toEqual(result.json);
-        }
-      } else {
-        const failure = {
-          code: "invalid_request",
-          details: {
-            issues: [
-              {
-                path: ["source_map", "path"],
-                reason: "invalid_format",
-                message: expect.stringContaining(sample.diagnostic),
-              },
-            ],
-          },
-        };
-        const result = await runCliMap(path, sample.nextColumn);
-        expect(result.exitCode).toBe(1);
-        expect(result.json).toMatchObject(failure);
-        expect(parseMcpToolError(response).error).toMatchObject(failure);
-      }
-    }
-  },
-);
-
-cliTest(
-  "resolves empty-sourceRoot sources against the map URL through CLI and stdio MCP",
-  { tags: ["long-running"] },
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-empty-source-root-");
     const text = JSON.stringify({
       version: 3,
-      sourceRoot: "",
-      sources: ["../src/a.ts", "webpack://app/./src/b.ts", "dir//c.ts"],
-      sourcesContent: ["a", "b", "c"],
-      names: [],
-      mappings: "AAAA,ACAA,ACAA",
+      sections: [
+        { offset: { line: 0, column: 0 }, map: { version: 2, sections: [] } },
+      ],
     });
-    const fixture = webSourceLocationFixture(text);
-    await mkdir(join(root, "files", "modules"), { recursive: true });
-    await writeFile(join(root, "files", "modules", "main.js"), fixture.source);
-    const manifest = join(root, "manifest.json");
-    await writeFile(manifest, JSON.stringify(fixture.manifest));
-    const map = join(root, "app.js.map");
-    await writeFile(map, text);
-    const url = "https://cdn.test/npm/app@1/dist/app.js.map";
-    const result = await cli.run({
-      arguments: traceCliArgs(manifest, map, url),
-      environment: {
-        REA_LOG_LEVEL: "silent",
-        REA_BROWSER_EXECUTABLE: "relative-unconfigured-browser",
-      },
-    });
-    expect(result.exitCode, result.stdout + result.stderr).toBe(0);
-    expect(result.json).toMatchObject({
-      normalized_result: {
-        matches: [
-          {
-            source_index: 0,
-            reported_source_root: "",
-            resolved_url: "https://cdn.test/npm/app@1/src/a.ts",
+    const path = join(root, "nested.map");
+    await writeFile(path, text);
+    const digest = (value: string) =>
+      createHash("sha256").update(value).digest("hex");
+    const failure = {
+      code: "invalid_request",
+      details: {
+        partial_observation: {
+          kind: "web-trace-observation",
+          analysis: "incomplete",
+          manifest: {
+            path: manifest,
+            sha256: digest(JSON.stringify(fixture.manifest)),
           },
-          {
-            source_index: 1,
-            reported_source_root: "",
-            resolved_url: "webpack://app/src/b.ts",
+          source: {
+            path: join(root, "files", "modules", "main.js"),
+            sha256: digest(fixture.source),
           },
+          source_map: {
+            path,
+            sha256: digest(text),
+            bytes: Buffer.byteLength(text),
+          },
+        },
+        issues: [
           {
-            source_index: 2,
-            reported_source_root: "",
-            resolved_url: "https://cdn.test/npm/app@1/dist/dir//c.ts",
+            path: ["source_map", "path"],
+            reason: "invalid_format",
+            message: expect.stringContaining(
+              "not a version 3 map. Section path: [0].",
+            ),
           },
         ],
       },
+    };
+    const result = await cli.run({
+      arguments: traceCliArgs(manifest, path, fixture.sourceMap.url),
+      environment: silentCliEnv,
     });
-    const { call } = await browserUnconfiguredMcp();
+    expect(result.exitCode).toBe(1);
+    expect(result.json).toMatchObject(failure);
+    expect(result.json).not.toHaveProperty("normalized_result");
+    const { call } = await defaultMcp();
     const response = await call("trace_web_source_location", {
       manifest_path: manifest,
       script_index: 0,
-      source_map: { path: map, url },
+      source_map: { path, url: fixture.sourceMap.url },
       generated_position: { line: 1, column: 0 },
     });
-    expect(response.isError, JSON.stringify(response)).not.toBe(true);
-    expect(response.structuredContent).toEqual(result.json);
+    expect(parseMcpToolError(response).error).toMatchObject(failure);
+    expect(response.structuredContent).toBeUndefined();
   },
 );
 

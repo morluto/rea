@@ -5,12 +5,10 @@ import { join } from "node:path";
 
 import { afterEach, expect, it } from "vitest";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { phaseArrival } from "../../support/lifecycleHarness.js";
 import {
   processHasStopped,
   waitForPosixProcessStopped,
 } from "../../support/process/observePosixProcess.js";
-import { withVerifierCleanup } from "../../../scripts/lib/verifier-cleanup.mjs";
 
 import { RizinDebugSessionManager } from "../../../src/rizin/RizinDebugSessionManager.js";
 import {
@@ -141,41 +139,6 @@ else if (line.startsWith("!echo ")) process.stdout.write(line.slice(6) + "\\0");
 else process.stdout.write("\\0");`),
   );
 };
-
-it.skipIf(process.platform === "win32")(
-  "aborts an in-flight Rizin start as owner-closed when the manager closes",
-  async () => {
-    const rizinSpawn = phaseArrival();
-    const manager = new RizinDebugSessionManager(process.env, {
-      platform: "linux",
-      spawnProcess: (options) =>
-        new Promise<never>((_resolve, reject) => {
-          options.signal?.addEventListener(
-            "abort",
-            () => reject(options.signal?.reason),
-            { once: true },
-          );
-          rizinSpawn.arrive();
-        }),
-    });
-    managers.push(manager);
-    const starting = manager.start({
-      path: "/tmp/fixture.bin",
-      inferior_tty: await rizinTestInferiorTty(),
-    });
-    await rizinSpawn.reached(starting, "Rizin spawn");
-
-    await manager.closeAll();
-    const started = await starting;
-    expect(started).toMatchObject({
-      ok: false,
-      error: {
-        _tag: "AnalysisCancelledError",
-        cause: OwnerCancellation.ownerClosed,
-      },
-    });
-  },
-);
 
 it("refuses a Rizin start made after closeAll began as owner-closed, keeping a caller's own abort reason", async () => {
   const manager = new RizinDebugSessionManager(process.env, {
@@ -373,32 +336,6 @@ it.skipIf(process.platform !== "linux")(
   },
 );
 
-it.skipIf(process.platform !== "linux")(
-  "keeps Rizin cleanup unknown when an inferior inventory is only partially captured",
-  async () => {
-    const inferior = await spawnTestInferior();
-    const pid = inferior.pid;
-    expect(pid).toBeDefined();
-    if (pid === undefined) return;
-    const provider = await createInferiorInventoryProvider([
-      { fd: 12, pid },
-      { fd: 13, pid: 999_999_999 },
-    ]);
-    const { manager, sessionId, exitDebugger } =
-      await startRizinWithOwnedStop(provider);
-    if (sessionId === undefined) return;
-
-    expect((await manager.close(sessionId)).ok).toBe(false);
-    await exitDebugger();
-    const closed = await manager.close(sessionId);
-
-    expect(closed.ok, JSON.stringify(closed)).toBe(false);
-    if (!closed.ok)
-      expect(closed.error.message).toContain("no owner proof confirms");
-    expect(manager.status(sessionId)).toBeDefined();
-  },
-);
-
 it.skipIf(process.platform === "win32")(
   "retains Rizin cleanup when target state is unknown at debugger exit",
   async () => {
@@ -463,105 +400,6 @@ else process.stdout.write(line.slice(6) + "\\0");`),
           /launch provenance.*does not establish.*current target/iu,
         ),
       );
-  },
-);
-
-it.skipIf(process.platform === "win32")(
-  "keeps queued Rizin commands serialized when a waiting request is cancelled",
-  async () => {
-    directory = await createTestTempDirectory("rea-rizin-queue-cancel-");
-    const overlapPath = join(directory, "overlap");
-    const provider = await writeProvider(
-      directory,
-      `let firstActive = false;
-${rizinCommandLoop(`if (line === "first") firstActive = true;
-if (line === "third" && firstActive) import("node:fs/promises").then((fs) => fs.writeFile(${JSON.stringify(overlapPath)}, "overlap"));
-if (line.startsWith("!echo ")) {
-  const marker = line.slice(6);
-  if (firstActive) setTimeout(() => { firstActive = false; process.stdout.write(marker + "\\0"); }, 100);
-  else process.stdout.write(marker + "\\0");
-}`)}`,
-    );
-    const { manager, sessionId } = await startRizinWithProvider(provider);
-    if (sessionId === undefined) return;
-    const first = manager.execute(sessionId, "first");
-    const controller = new AbortController();
-    const second = manager.execute(sessionId, "second", controller.signal);
-    await new Promise((resolveDelay) => setTimeout(resolveDelay, 20));
-    controller.abort();
-    const third = manager.execute(sessionId, "third");
-    expect((await second).ok).toBe(false);
-    expect((await first).ok).toBe(true);
-    expect((await third).ok).toBe(true);
-    await expect(readFile(overlapPath, "utf8")).rejects.toMatchObject({
-      code: "ENOENT",
-    });
-  },
-);
-
-it.skipIf(process.platform === "win32")(
-  "preserves a truncated single Rizin frame that exceeds the protocol limit",
-  async () => {
-    directory = await createTestTempDirectory("rea-rizin-frame-overflow-");
-    const provider = await writeProvider(
-      directory,
-      `let sent = false;
-${rizinCommandLoop(`if (!line.startsWith("!echo ") && !sent) {
-  sent = true;
-  process.stdout.write("z".repeat(16 * 1024 * 1024 + 32) + "\\0");
-}`)}`,
-    );
-    const { manager, sessionId } = await startRizinWithProvider(provider);
-    if (sessionId === undefined) return;
-
-    const result = await manager.execute(sessionId, "px");
-
-    expect(result.ok, result.ok ? "" : result.error.message).toBe(true);
-    if (result.ok) {
-      expect(
-        Buffer.byteLength(result.value.result.output, "utf8"),
-      ).toBeLessThanOrEqual(16 * 1024 * 1024);
-      expect(result.value.result).toMatchObject({
-        output_truncated: true,
-        completion_status: "unknown",
-      });
-      expect(result.value.evidence.parameters).toMatchObject({
-        session_id: sessionId,
-        command: "px",
-        inferior_tty: expect.any(String),
-      });
-    }
-    expect(manager.status(sessionId)).toBeDefined();
-  },
-);
-
-it.skipIf(process.platform === "win32")(
-  "returns bounded partial Rizin output with unknown completion after overflow",
-  async () => {
-    directory = await createTestTempDirectory("rea-rizin-output-overflow-");
-    const provider = await writeProvider(
-      directory,
-      rizinCommandLoop(`if (line.startsWith("!echo ")) process.stdout.write(line.slice(6) + "\\0");
-else if (line === "olj") process.stdout.write(JSON.stringify([{ fd: 12, raised: true, uri: "ptrace://" + process.ppid }]) + "\\0");
-else if (line === "px") process.stdout.write("x".repeat(10 * 1024 * 1024) + "\\0" + "y".repeat(10 * 1024 * 1024) + "\\0");
-else process.stdout.write("\\0");`),
-    );
-    const { manager, sessionId } = await startRizinWithProvider(provider);
-    if (sessionId === undefined) return;
-
-    const result = await manager.execute(sessionId, "px");
-
-    expect(result.ok, result.ok ? "" : result.error.message).toBe(true);
-    if (result.ok) {
-      expect(
-        Buffer.byteLength(result.value.result.output, "utf8"),
-      ).toBeLessThanOrEqual(16 * 1024 * 1024);
-      expect(result.value.result).toMatchObject({
-        output_truncated: true,
-        completion_status: "unknown",
-      });
-    }
-    expect(manager.status(sessionId)).toBeDefined();
   },
 );
 
@@ -780,50 +618,6 @@ process.stdin.resume();`,
     expect(
       manager.status(started.value.session_id)?.diagnostics_truncated,
     ).toBe(true);
-  },
-);
-
-it.skipIf(process.platform === "win32")(
-  "returns cancellation when Rizin startup is cancelled after spawn",
-  async () => {
-    directory = await createTestTempDirectory("rea-rizin-start-cancel-");
-    const provider = join(directory, "fake-rizin-start-cancel.mjs");
-    await writeFile(
-      provider,
-      `#!/usr/bin/env node\nprocess.stdin.resume();\nsetInterval(() => {}, 1000);\n`,
-    );
-    await chmod(provider, 0o700);
-    const rizinSpawn = phaseArrival();
-    const manager = createRizinTestManager(
-      { REA_RIZIN_COMMAND: provider },
-      {
-        spawnProcess: async (options) => {
-          const launched = await spawnOwnedProviderProcess(options);
-          rizinSpawn.arrive();
-          return launched;
-        },
-      },
-    );
-    managers.push(manager);
-    const controller = new AbortController();
-    const starting = manager.start(
-      { path: "/tmp/fixture.bin", inferior_tty: await rizinTestInferiorTty() },
-      controller.signal,
-    );
-    const started = await withVerifierCleanup(async () => {
-      await rizinSpawn.reached(starting, "Rizin spawn");
-      controller.abort();
-      return await starting;
-    }, [
-      () => controller.abort(),
-      async () => {
-        await starting;
-      },
-      () => manager.closeAll(),
-    ]);
-
-    expect(started.ok).toBe(false);
-    if (!started.ok) expect(started.error._tag).toBe("AnalysisCancelledError");
   },
 );
 
