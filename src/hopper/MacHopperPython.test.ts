@@ -1,8 +1,10 @@
 import { mkdir, symlink, truncate, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { describe, expect, it } from "vitest";
 
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
+import { phaseGate } from "../../tests/support/lifecycleHarness.js";
 import { AnalysisCancelledError } from "../domain/analysisErrorCore.js";
 import type { execFileOutput } from "../process/ExecFileOutput.js";
 import { ArtifactResourceScope } from "../resources/ArtifactResourceScope.js";
@@ -677,6 +679,62 @@ describe("macOS Hopper Python host", () => {
     const failure: unknown = await imageOn(host, path).catch((cause) => cause);
     expect(failure).toBeInstanceOf(AnalysisCancelledError);
     expect(failure).toMatchObject({ operation: "doctor", cause: "stop" });
+  });
+
+  it("cancels an image read queued behind retained cleanup", async () => {
+    const path = join(await createTestTempDirectory("rea-hopper-py-"), "image");
+    await writeFile(path, thin(ARM64, 6));
+    const scope = new ArtifactResourceScope();
+    const retry = phaseGate();
+    let attempts = 0;
+    scope.forCloseOwners().retain(
+      {
+        close: async () => {
+          attempts += 1;
+          if (attempts === 1) throw new Error("fixture cleanup refusal");
+          await retry.hold();
+        },
+      },
+      path,
+    );
+    await expect(scope.retryCleanup()).rejects.toThrow(
+      "Artifact cleanup remains incomplete",
+    );
+    const controller = new AbortController();
+    const reason = { caller: "cancel queued Hopper image read" };
+    const host = createMacHopperPythonHost({
+      run: () => Promise.reject(new Error("not run")),
+      environment: {},
+      architecture: "arm64",
+      resourceScope: scope.forCloseOwners(),
+      signal: controller.signal,
+    });
+    const reading = host
+      .image(path, { label: "fixture", loadable: [ARM64], undetermined: [] })
+      .then(
+        (value) => ({ ok: true as const, value }),
+        (cause: unknown) => ({ ok: false as const, cause }),
+      );
+    try {
+      await retry.reached(reading, "retained Hopper image cleanup");
+      controller.abort(reason);
+      const outcome = await Promise.race([
+        reading,
+        nextTurn("waiting for retained cleanup" as const),
+      ]);
+      if (typeof outcome === "string") throw new Error(outcome);
+      if (outcome.ok) throw new Error("Expected cancellation during cleanup");
+      expect(outcome.cause).toBeInstanceOf(AnalysisCancelledError);
+      expect(outcome.cause).toMatchObject({
+        operation: "doctor",
+        cause: reason,
+        diagnostics: { hopper_python: { image: path } },
+      });
+    } finally {
+      retry.release();
+      await reading;
+      await scope.close();
+    }
   });
 
   it("keeps a candidate read open in the probe scope until it settles", async () => {

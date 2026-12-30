@@ -363,35 +363,43 @@ export const createMacHopperPythonHost = (options: {
     path: string,
     relevant: readonly number[],
   ): Promise<ImageStructure> =>
-    options.resourceScope.run(async () => {
-      try {
-        return await withOwnedRegularFile(
-          path,
-          {
-            ...(signal === undefined ? {} : { signal }),
-            retainFailedClose: (owner) =>
-              options.resourceScope.retain(owner, path),
-          },
-          ({ handle, initial }) =>
-            readSlices(read, handle, initial.size, relevant),
-        );
-      } catch (cause: unknown) {
-        const cancellation = regularFileCancellation(cause);
-        if (cancellation !== undefined)
-          throw cancelledBy("doctor", carriedReason(cancellation.reason), {
-            ...(cause instanceof RegularFileCleanupFailure
-              ? {
-                  cleanup: {
-                    reason: errorMessage(cause.cleanupCause),
-                    resources: [path],
-                  },
-                }
-              : {}),
-            diagnostics: { hopper_python: { image: path } },
-          });
-        throw cause;
-      }
-    });
+    options.resourceScope.run(
+      async () => {
+        try {
+          return await withOwnedRegularFile(
+            path,
+            {
+              ...(signal === undefined ? {} : { signal }),
+              retainFailedClose: (owner) =>
+                options.resourceScope.retain(owner, path),
+            },
+            ({ handle, initial }) =>
+              readSlices(read, handle, initial.size, relevant),
+          );
+        } catch (cause: unknown) {
+          const cancellation = regularFileCancellation(cause);
+          if (cancellation !== undefined)
+            throw cancelledBy("doctor", carriedReason(cancellation.reason), {
+              ...(cause instanceof RegularFileCleanupFailure
+                ? {
+                    cleanup: {
+                      reason: errorMessage(cause.cleanupCause),
+                      resources: [path],
+                    },
+                  }
+                : {}),
+              diagnostics: { hopper_python: { image: path } },
+            });
+          throw cause;
+        }
+      },
+      signal,
+      (reason) => {
+        throw cancelledBy("doctor", carriedReason(reason), {
+          diagnostics: { hopper_python: { image: path } },
+        });
+      },
+    );
 
   const settles = (cause: unknown): boolean =>
     cause instanceof AnalysisCancelledError ||
