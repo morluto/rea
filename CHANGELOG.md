@@ -10,6 +10,8 @@
 
 - Let a cancelled source map request return while REA retries an earlier file close. [#26843](https://github.com/morluto/rea/pull/26843) Thanks @XiaoBinGan.
 
+- Reject trailing text and noncanonical encodings on guidance cursors, section locators and MCP tool list cursors. [#26891](https://github.com/morluto/rea/pull/26891) Thanks @2SinceJuly.
+
 - Stop suggesting flags such as `--json` where `--format` needs a format name. [#26798](https://github.com/morluto/rea/pull/26798) Thanks @XiaoBinGan.
 
 - Report the declared source of a Cargo workspace dependency and count inheritance only at the package level. [#26861](https://github.com/morluto/rea/pull/26861) Thanks @2SinceJuly.
