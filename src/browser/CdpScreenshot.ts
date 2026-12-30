@@ -337,24 +337,17 @@ const hashDocumentFile = async (
     }
     if (regularFileCancellation(cause) !== undefined || cancelled())
       return missing("cancelled", closeFailed);
-    if (hasCause(cause, NonRegularFileReadError))
+    const primary =
+      cause instanceof RegularFileCleanupFailure &&
+      cause.outcome.kind === "failed"
+        ? cause.outcome.cause
+        : cause;
+    if (primary instanceof NonRegularFileReadError)
       return missing("not_regular_file", closeFailed);
-    if (hasCause(cause, RegularFileChangedError))
+    if (primary instanceof RegularFileChangedError)
       return missing("changed", closeFailed);
     return missing("unreadable", closeFailed);
   }
-};
-
-const hasCause = (
-  error: unknown,
-  type: abstract new (...args: never[]) => unknown,
-): boolean => {
-  for (let current = error, depth = 0; depth < 8; depth += 1) {
-    if (current instanceof type) return true;
-    if (!(current instanceof Error)) return false;
-    current = current.cause;
-  }
-  return false;
 };
 
 const readScreenshotViewport = async (context: ScreenshotContext) => {
