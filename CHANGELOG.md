@@ -2,8 +2,6 @@
 
 ## Unreleased
 
-- Let a cancelled Android JNI library scan return while a previous library close finishes.
-
 - Let a cancelled binary hardening inspection return while a previous file close finishes. [#26825](https://github.com/morluto/rea/pull/26825) Thanks @XiaoBinGan.
 
 - Stop suggesting flags such as `--json` where `--format` needs a format name. [#26798](https://github.com/morluto/rea/pull/26798) Thanks @XiaoBinGan.
@@ -52,6 +50,8 @@
 - Shorten session tool descriptions so agents can load the same tools with less context. The arguments, defaults and available actions stay the same.
 
 - Shorten the `detail` guidance shared by MCP tools. The `files` and `native` packs use less space in `tools/list` and keep the same tools, defaults and recovery options.
+
+- Let cancelled Android library scans return while an earlier ZIP reader closes. [#26854](https://github.com/morluto/rea/pull/26854) Thanks @XiaoBinGan.
 
 - Keep the setup command you used, including `npx` or `bunx`, when suggesting how to retry a failed Hopper installation. [#26753](https://github.com/morluto/rea/pull/26753)
 
