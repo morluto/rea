@@ -759,13 +759,17 @@ class NativeMacOSClient implements AnalysisClient {
       executablePaths,
     );
     if (entitlementsFailure !== null) return err(entitlementsFailure);
+    const requirementsUnsigned = isNonzeroUnsignedObservation(
+      requirements.value,
+      binding.snapshotPath,
+      executablePaths,
+    );
     const parsed = parseCodeSignature(
       display.value.stderr,
       unsigned,
       executablePaths,
+      requirementsUnsigned ? null : requirements.value.stdout,
     );
-    const requirementText =
-      /designated\s*=>\s*(.+)$/mu.exec(requirements.value.stdout)?.[1] ?? null;
     const entitlementValue = parseEntitlements(entitlements.value.stdout);
     const captures = [display.value, requirements.value, entitlements.value];
     const limitations = [
@@ -779,20 +783,13 @@ class NativeMacOSClient implements AnalysisClient {
     );
     if (architectures.length > 1 || unknownSlices)
       limitations.push(
-        `Partial signature coverage: signature identity, hashes, designated requirement, entitlements and runtime state describe the requested ${selectedArchitecture} architecture; other slices' metadata is not returned.`,
+        `Partial signature coverage: signature identity, hashes, CodeDirectory, requirements, entitlements and runtime state describe the requested ${selectedArchitecture} architecture; other slices' metadata is not returned.`,
       );
     if (unknownSlices)
       limitations.push(
         "Some Mach-O slice identities cannot be mapped to a known codesign selector; their signature states are unknown.",
       );
-    if (
-      !unsigned &&
-      isNonzeroUnsignedObservation(
-        requirements.value,
-        binding.snapshotPath,
-        executablePaths,
-      )
-    )
+    if (!unsigned && requirementsUnsigned)
       limitations.push(
         "The designated requirement for the requested architecture is unavailable because codesign reported it unsigned.",
       );
@@ -819,7 +816,6 @@ class NativeMacOSClient implements AnalysisClient {
         ...(bundleProvenance === undefined
           ? {}
           : { bundle_provenance: bundleProvenance }),
-        designated_requirement: requirementText,
         entitlements: entitlementValue.value,
         carplay: entitlementValue.carplay,
         slices: {
