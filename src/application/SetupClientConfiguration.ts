@@ -251,6 +251,8 @@ const configureClientDocument = async (
         ? ""
         : "{}"),
     format,
+    "refuse",
+    client.claudeProject,
   );
   if (!document.ok) return { status: "failed", reason: "readback" };
   const writeDocument = clientConfigurationForWrite(
@@ -531,7 +533,12 @@ const persistClientConfiguration = async ({
     try {
       const text = await readRegularFileText(publication.path);
       await publication.assertCurrent(text);
-      const readback = parseClientConfiguration(text, format);
+      const readback = parseClientConfiguration(
+        text,
+        format,
+        "refuse",
+        client.claudeProject,
+      );
       if (
         !readback.ok ||
         !registrationCurrent(readback.value, desired) ||
@@ -627,7 +634,12 @@ const readClientRefresh = async (
   const document =
     original === undefined
       ? undefined
-      : parseClientConfiguration(original, client.format);
+      : parseClientConfiguration(
+          original,
+          client.format,
+          "refuse",
+          client.claudeProject,
+        );
   if (document?.ok === false)
     return err({
       kind: "malformed",
@@ -1008,7 +1020,12 @@ const inspectClientDocument = async (
     };
   }
   try {
-    const document = parseClientConfiguration(original, client.format);
+    const document = parseClientConfiguration(
+      original,
+      client.format,
+      "refuse",
+      client.claudeProject,
+    );
     if (!document.ok)
       return {
         status: "invalid",

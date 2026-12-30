@@ -1,3 +1,4 @@
+import { claudeCodeLocalClients } from "./ClaudeCodeProjectDirectory.js";
 import {
   item,
   type UninstallFileSystem,
@@ -483,6 +484,7 @@ export const systemUninstallHost = (
   platform: NodeJS.Platform = HOST_PLATFORM.platform,
   systemPaths: ClientSystemPaths = {},
   projectDirectory?: string,
+  claudeProjectDirectory?: string,
 ): UninstallHost => {
   const home =
     selectedHome ?? homeDirectoryFromEnvironment(environment, platform);
@@ -631,6 +633,13 @@ export const systemUninstallHost = (
         resources,
       );
       redirection = appDataRedirection(supported);
+      if (claudeProjectDirectory !== undefined)
+        return claudeCodeLocalClients(
+          supported,
+          claudeProjectDirectory,
+          resources,
+          platform,
+        );
       if (projectDirectory !== undefined) {
         const directory =
           await resolveProjectUninstallDirectory(projectDirectory);
@@ -895,7 +904,11 @@ export const systemUninstallHost = (
         return result;
       }),
     inspectSkill: async () => {
-      if (projectDirectory !== undefined) return undefined;
+      if (
+        projectDirectory !== undefined ||
+        claudeProjectDirectory !== undefined
+      )
+        return undefined;
       const selection = selectSkillDestinations();
       if (!selection.ok) return selection.error;
       const owned: string[] = [];
@@ -923,7 +936,10 @@ export const systemUninstallHost = (
       skills: ownedSkillPaths,
     }),
     removeSkill: async () => {
-      if (projectDirectory !== undefined)
+      if (
+        projectDirectory !== undefined ||
+        claudeProjectDirectory !== undefined
+      )
         return item(
           "skill",
           "skipped",
@@ -935,7 +951,7 @@ export const systemUninstallHost = (
         : selection.error;
     },
     purgeData: () =>
-      projectDirectory === undefined
+      projectDirectory === undefined && claudeProjectDirectory === undefined
         ? purgeSelectedData(home, environment, platform, fileSystem)
         : Promise.resolve([]),
     close: async () => {
@@ -1043,7 +1059,12 @@ const readClientConfiguration = async (
     configurationFailure,
   });
   if (typeof original !== "string") return original;
-  const parsed = parseClientConfiguration(original, format, "preserve");
+  const parsed = parseClientConfiguration(
+    original,
+    format,
+    "preserve",
+    client.claudeProject,
+  );
   if (parsed.ok)
     return {
       kind: "configuration",
@@ -1572,6 +1593,7 @@ const removeClient = async (
         text,
         client.documentFormat ?? client.format,
         "preserve",
+        client.claudeProject,
       );
       if (parsed.ok) {
         const readback = parsed.value;
@@ -1588,7 +1610,9 @@ const removeClient = async (
           return item(
             client.name,
             "removed",
-            `Removed registration from ${client.configPath}.`,
+            client.claudeProject === undefined
+              ? `Removed registration from ${client.configPath}.`
+              : `Removed the Claude Code registration for ${client.claudeProject.directory} from ${client.configPath}.`,
           );
       }
     } catch (cause: unknown) {

@@ -75,6 +75,13 @@ const registerSetupCommand = (
     description: "Configure agent integrations and optional analysis providers",
     outputPolicy: "agent-only",
     options: z.object({
+      scope: z
+        .enum(["user", "local"])
+        .default("user")
+        .describe("Claude Code registration scope"),
+      project: localPathStringSchema
+        .optional()
+        .describe("Directory for Claude Code local scope"),
       yes: z
         .boolean()
         .default(false)
@@ -181,6 +188,9 @@ const registerDoctorCommand = (
   registerCliCommand(cli, CLI_COMMANDS.doctor, {
     description: "Check whether REA is ready",
     options: z.object({
+      project: localPathStringSchema
+        .optional()
+        .describe("Claude Code project directory to diagnose"),
       target: localPathStringSchema
         .optional()
         .describe("Optional app path to check"),
@@ -217,6 +227,8 @@ const registerDoctorCommand = (
                 signal,
                 HOST_PLATFORM,
                 savedDefaults,
+                "all",
+                options.project,
               ),
               doctorScope(options),
             );
@@ -245,10 +257,14 @@ const registerMaintenanceCommands = (
   registerCliCommand(cli, CLI_COMMANDS.uninstall, {
     description: "Remove REA-owned agent configuration and skill files",
     options: z.object({
+      scope: z
+        .enum(["user", "local"])
+        .default("user")
+        .describe("Use local to remove one private Claude Code registration"),
       project: localPathStringSchema
         .optional()
         .describe(
-          "Remove owned registrations from supported project configuration files in this directory only",
+          "Select the directory for project uninstall or for the private Claude Code registration with --scope local",
         ),
       purgeData: z
         .boolean()
@@ -265,7 +281,10 @@ const registerMaintenanceCommands = (
         logger,
         "uninstall",
         async () => {
-          if (options.project !== undefined && options.purgeData)
+          if (
+            (options.project !== undefined || options.scope === "local") &&
+            options.purgeData
+          )
             throw new ConfigurationError(
               "--project cannot be combined with --purge-data.",
             );
@@ -279,7 +298,10 @@ const registerMaintenanceCommands = (
               environment,
               HOST_PLATFORM.platform,
               undefined,
-              options.project,
+              options.scope === "local" ? undefined : options.project,
+              options.scope === "local"
+                ? (options.project ?? process.cwd())
+                : undefined,
             ),
             !options.yes &&
               presentInTerminal !== undefined &&
@@ -337,6 +359,8 @@ const registerMaintenanceCommands = (
 };
 
 interface SetupCommandOptions {
+  readonly scope: "user" | "local";
+  readonly project?: string | undefined;
   readonly yes: boolean;
   readonly installHopper: boolean;
   readonly desktopBuild: boolean;
@@ -364,6 +388,26 @@ const runSetupCommand = async (
   savedDefaults: ReadonlySet<string> | undefined,
 ) => {
   const { options } = input;
+  const local = options.scope === "local";
+  if (
+    local &&
+    (options.client.length !== 1 ||
+      options.client[0] !== "claude_code" ||
+      options.allDetected ||
+      options.skillClient.length > 0 ||
+      options.skill === true ||
+      options.installHopper ||
+      options.desktopBuild ||
+      options.installAgentenv)
+  )
+    throw new ConfigurationError(
+      "Local scope requires only --client claude_code. Personal skills and provider installation require user scope.",
+    );
+  if (!local && options.project !== undefined)
+    throw new ConfigurationError("Setup --project requires --scope local.");
+  const claudeProjectDirectory = local
+    ? (options.project ?? process.cwd())
+    : undefined;
   const interactive = setupIsInteractive(
     options,
     input.structuredOutput,
@@ -402,9 +446,11 @@ const runSetupCommand = async (
         HOST_PLATFORM,
         savedDefaults,
         "user",
+        claudeProjectDirectory,
       ),
       environment,
       savedDefaults,
+      claudeProjectDirectory,
     ),
     interactive
       ? (actions, context) =>
@@ -456,14 +502,16 @@ const setupRunOptions = (
     agentIntegrationSelected ||
     options.skill !== undefined ||
     options.installHopper;
-  const installSkill = options.skill ?? agentIntegrationSelected;
+  const installSkill =
+    options.scope !== "local" && (options.skill ?? agentIntegrationSelected);
   return {
     approved: options.yes && !options.dryRun,
     installHopper: options.installHopper,
     structured: input.structuredOutput || options.dryRun,
     dryRun: options.dryRun,
     allDetectedClients: options.allDetected,
-    proposeHopper: interactive || options.installHopper,
+    proposeHopper:
+      options.scope !== "local" && (interactive || options.installHopper),
     ...(desktopBuild
       ? { desktopBuild: true, installAgentenv: options.installAgentenv }
       : {}),

@@ -1,5 +1,16 @@
 import { HOST_PLATFORM } from "../../../src/platform/HostPlatform.js";
-import { chmod, mkdir, readFile, symlink, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  readFile,
+  realpath,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
+import {
+  claudeCodeProjectDirectory,
+  claudeCodeProjectKey,
+} from "../../../src/application/ClaudeCodeProjectDirectory.js";
 import { dirname, join, relative, resolve } from "node:path";
 import { parse as parseToml } from "smol-toml";
 
@@ -23,11 +34,98 @@ import { err } from "../../../src/domain/result.js";
 import { PRODUCT_IDENTITY } from "../../../src/identity.js";
 import { CURRENT_ENTRYPOINT_PATH } from "../../../src/process/CurrentEntrypointPath.js";
 import { supportedClientRegistrationProfile } from "../../fixtures/clientRegistrationProfile.js";
+import { ownedPackageRegistration } from "../../fixtures/ownedPackageRegistration.js";
 
 beforeEach(clearClientLocationEnvironment);
 afterEach(() => {
   vi.unstubAllEnvs();
 });
+
+it("uses the original checkout for a linked Claude Code worktree with spaces in its Git path", async () => {
+  const root = await createTestTempDirectory("rea-claude-worktree-key-");
+  const original = join(root, "original");
+  const linked = join(root, "linked");
+  const metadata = join(original, ".git", "worktrees", "linked worktree");
+  await Promise.all([
+    mkdir(metadata, { recursive: true }),
+    mkdir(join(linked, "src"), { recursive: true }),
+  ]);
+  await writeFile(join(linked, ".git"), `gitdir: ${metadata}\r\n`);
+  await writeFile(join(metadata, "commondir"), "../..\r\n");
+  expect(await claudeCodeProjectDirectory(join(linked, "src"))).toBe(
+    await realpath(original),
+  );
+});
+
+it("reports a malformed private Claude server table with the resolved project and unknown active scope", async () => {
+  const home = await createTestTempDirectory("rea-claude-invalid-project-");
+  const directory = claudeCodeProjectKey(
+    await realpath(home),
+    HOST_PLATFORM.platform,
+  );
+  const configPath = join(home, ".claude.json");
+  const original = JSON.stringify({
+    mcpServers: { rea: { command: "user", args: ["mcp"] } },
+    projects: { [directory]: { mcpServers: null } },
+  });
+  await writeFile(configPath, original);
+  const statuses = await readClientRegistrationStatuses(home, undefined, {
+    platform: HOST_PLATFORM.platform,
+    claudeProjectDirectory: home,
+    selectedClientIds: ["claude_code"],
+    systemPaths: { claudeCodeManagedDirectory: join(home, "managed") },
+  });
+  const status = statuses.find(({ client }) => client === "claude_code");
+  expect(status).toMatchObject({
+    state: "invalid",
+    project_directory: directory,
+    remediation: expect.stringContaining("Claude Code local mcpServers"),
+  });
+  expect(status?.scope).toBeUndefined();
+  expect(await readFile(configPath, "utf8")).toBe(original);
+});
+
+it.each([
+  { scope: "local", disabled: true, guidance: "/mcp" },
+  { scope: "local", disabled: false, guidance: "--scope local" },
+  { scope: "user", disabled: true, guidance: "/mcp" },
+])(
+  "reports recovery for a stale Claude Code $scope registration with REA disabled=$disabled",
+  async ({ scope, disabled, guidance }) => {
+    const home = await createTestTempDirectory("rea-claude-project-recovery-");
+    const directory = claudeCodeProjectKey(
+      await realpath(home),
+      HOST_PLATFORM.platform,
+    );
+    const configPath = join(home, ".claude.json");
+    const mcpServers = { rea: ownedPackageRegistration };
+    const original = JSON.stringify({
+      ...(scope === "user" ? { mcpServers } : {}),
+      projects: {
+        [directory]: {
+          disabledMcpServers: disabled ? ["rea", "peer"] : ["peer"],
+          ...(scope === "local" ? { mcpServers } : {}),
+        },
+      },
+    });
+    await writeFile(configPath, original);
+    const statuses = await readClientRegistrationStatuses(home, undefined, {
+      platform: HOST_PLATFORM.platform,
+      claudeProjectDirectory: home,
+      selectedClientIds: ["claude_code"],
+      systemPaths: { claudeCodeManagedDirectory: join(home, "managed") },
+    });
+    const status = statuses.find(({ client }) => client === "claude_code");
+    expect(status).toMatchObject({
+      state: "stale",
+      scope,
+      project_directory: directory,
+      remediation: expect.stringContaining(guidance),
+    });
+    if (disabled) expect(status?.remediation).not.toContain("rea setup");
+    expect(await readFile(configPath, "utf8")).toBe(original);
+  },
+);
 
 describe("client registration status", () => {
   it("scopes each missing registration repair to its own client", async () => {
