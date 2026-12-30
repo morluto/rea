@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Report the offset field and its byte offset in the containing file when a Godot pack member offset is malformed.
+- Report the field and byte position in the containing file for malformed Godot pack member offsets and file bases. [#26899](https://github.com/morluto/rea/pull/26899) Thanks @XiaoBinGan.
 
 - Report the path field and its byte offset in the containing file when a Godot pack member name is malformed. [#26868](https://github.com/morluto/rea/pull/26868) Thanks @2SinceJuly.
 

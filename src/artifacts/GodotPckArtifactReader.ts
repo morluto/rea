@@ -209,13 +209,9 @@ export class GodotPckArtifactReader extends PositionalArtifactReader<GodotPckMet
         "unavailable",
         `Godot PCK patch removal entry is unsupported: ${sourcePath}`,
       );
-    const start = toSafeOffset(
-      offset,
-      header.file_base,
-      header.pack_end,
-      sourcePath,
-      offsetSite,
-    );
+    const start = toSafeOffset(offset, header.file_base, header.pack_end);
+    if (start === undefined)
+      throw formatFailure(`${sourcePath} offset exceeds the pack`, offsetSite);
     if (start < header.pack_start)
       throw formatFailure(
         `member starts before the pack: ${sourcePath}`,
@@ -354,7 +350,7 @@ const readGodotPckHeader = async (
   const directory =
     directoryOffset === undefined
       ? godotPckHeaderEnd(start, version)
-      : toSafeOffset(directoryOffset, start, end, "directory");
+      : start + Number(directoryOffset);
   if (!godotPckDataStartsAfterHeader(start, version, directory))
     throw formatFailure("directory overlaps the pack header");
   const fileBase =
@@ -364,8 +360,12 @@ const readGodotPckHeader = async (
           fixedReader.word(24, 64),
           version >= 3 || (flags & PACK_REL_FILEBASE) !== 0 ? start : 0,
           end,
-          "file base",
         );
+  if (fileBase === undefined)
+    throw formatFailure("file base offset exceeds the pack", {
+      field: "file_base",
+      offset: start + 24,
+    });
   const count = new BinaryReader(
     await readArtifactFileBytes("godot-pck", handle, directory, 4, end, signal),
     true,
@@ -539,11 +539,8 @@ const toSafeOffset = (
   offset: bigint,
   base: number,
   end: number,
-  subject: string,
-  site?: { readonly field: string; readonly offset: number },
-): number => {
-  if (base > end || offset > BigInt(end - base))
-    throw formatFailure(`${subject} offset exceeds the pack`, site);
+): number | undefined => {
+  if (base > end || offset > BigInt(end - base)) return undefined;
   return base + Number(offset);
 };
 const formatFailure = malformedArtifactFor("godot-pck", "Godot PCK");
