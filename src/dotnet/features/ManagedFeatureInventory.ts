@@ -53,6 +53,7 @@ import {
   readMethodDefinitionName,
   readMethodDefinitionRow,
 } from "../ManagedMethodDefinitionRows.js";
+import { createManagedConstantReader } from "../ManagedConstants.js";
 import { parseFields } from "../ManagedMemberRows.js";
 import { typeNameLookup } from "../ManagedTypeNames.js";
 
@@ -240,6 +241,7 @@ function* recoverSteps(
     signatureTypeName,
     displayTypeName,
     declarationTypeName: () => null,
+    constant: createManagedConstantReader(bytes, layout, issues),
     selected: enumTokens,
   });
   appendManagedParseIssues(issues, fields.issues);

@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-export const managedFieldConstantSchema = z.object({
+export const managedConstantSchema = z.object({
   state: z.enum(["decoded", "unavailable"]),
   element_type: z
     .enum([
@@ -40,4 +40,4 @@ export const managedFieldConstantSchema = z.object({
   limitation: z.string().nullable(),
 });
 
-export type ManagedFieldConstant = z.infer<typeof managedFieldConstantSchema>;
+export type ManagedConstant = z.infer<typeof managedConstantSchema>;

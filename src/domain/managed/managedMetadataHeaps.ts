@@ -412,6 +412,26 @@ export const metadataTokenFact = (raw: number): MetadataTokenFact => {
   return { raw, table, row, token: metadataToken(table, row) };
 };
 
+const metadataReaders = new WeakMap<Buffer, BinaryReader>();
+
+export const managedMetadataReader = (bytes: Buffer): BinaryReader => {
+  let reader = metadataReaders.get(bytes);
+  if (reader === undefined) {
+    reader = new BinaryReader(bytes, true, "managed");
+    metadataReaders.set(bytes, reader);
+  }
+  return reader;
+};
+
+export const metadataIndexAt = (
+  bytes: Buffer,
+  offset: number,
+  size: 2 | 4,
+): number => {
+  const reader = managedMetadataReader(bytes);
+  return size === 2 ? reader.u16(offset) : reader.u32(offset);
+};
+
 export const metadataRowCursor = (
   bytes: Buffer,
   layout: ManagedMetadataLayout,

@@ -1,5 +1,6 @@
 import { BinaryReader } from "../binaryContainer.js";
 import { managedDecodeBudget } from "./managedDecodeBudget.js";
+import { metadataIndexAt } from "./managedMetadataHeaps.js";
 import type {
   ManagedMetadataLayout,
   MetadataTableLayout,
@@ -9,11 +10,15 @@ import {
   ManagedReaderFailure,
 } from "./managedReaderFailure.js";
 
-type MemberTable = 4 | 6;
+type MemberTable = 4 | 6 | 8;
 type ListRowLookup = (definitionRow: number) => number;
+interface MemberListIndex {
+  readonly positions: Uint32Array;
+  readonly lookup: ListRowLookup;
+}
 const lookups = new WeakMap<
   ManagedMetadataLayout,
-  Map<MemberTable, ListRowLookup | ManagedReaderFailure>
+  Map<MemberTable, MemberListIndex | ManagedReaderFailure>
 >();
 
 export const memberListTable = (
@@ -44,13 +49,13 @@ export const validatedMemberListStart = (
     : null;
 };
 
-export const memberListRowLookup = (
+const memberListIndex = (
   bytes: Buffer,
   layout: ManagedMetadataLayout,
   table: MemberTable,
-): ListRowLookup => {
+): MemberListIndex | undefined => {
   const pointers = layout.table(table - 1);
-  if (pointers === undefined || pointers.rowCount === 0) return (row) => row;
+  if (pointers === undefined || pointers.rowCount === 0) return undefined;
   let byTable = lookups.get(layout);
   const cached = byTable?.get(table);
   if (cached instanceof ManagedReaderFailure) throw cached;
@@ -99,12 +104,46 @@ export const memberListRowLookup = (
         );
       return position;
     };
-    byTable.set(table, lookup);
-    return lookup;
+    const index = { positions, lookup };
+    byTable.set(table, index);
+    return index;
   } catch (cause: unknown) {
     // Invalid metadata must not rebuild and charge the same retained index for
     // every attribute/member that asks for its owner.
     if (cause instanceof ManagedReaderFailure) byTable.set(table, cause);
     throw cause;
   }
+};
+
+export const memberListRowLookup = (
+  bytes: Buffer,
+  layout: ManagedMetadataLayout,
+  table: MemberTable,
+): ListRowLookup =>
+  memberListIndex(bytes, layout, table)?.lookup ?? ((row) => row);
+
+export const memberListListsDefinition = (
+  bytes: Buffer,
+  layout: ManagedMetadataLayout,
+  table: MemberTable,
+  definitionRow: number,
+): boolean => {
+  const index = memberListIndex(bytes, layout, table);
+  return index === undefined || (index.positions[definitionRow] ?? 0) !== 0;
+};
+
+export const memberListDefinitionRow = (
+  bytes: Buffer,
+  layout: ManagedMetadataLayout,
+  table: MemberTable,
+  position: number,
+): number => {
+  const pointers = layout.table(table - 1);
+  if (pointers === undefined || pointers.rowCount === 0) return position;
+  memberListIndex(bytes, layout, table);
+  return metadataIndexAt(
+    bytes,
+    pointers.offset + (position - 1) * pointers.rowSize,
+    layout.tableIndexSize(table),
+  );
 };

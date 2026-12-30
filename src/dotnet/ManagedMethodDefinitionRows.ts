@@ -1,5 +1,9 @@
-import type { ManagedMetadataLayout } from "../domain/managed/managedMetadataLayout.js";
 import {
+  metadataRowOffset,
+  type ManagedMetadataLayout,
+} from "../domain/managed/managedMetadataLayout.js";
+import {
+  metadataIndexAt,
   metadataRowCursor,
   metadataToken,
   readRequiredMetadataName,
@@ -48,6 +52,22 @@ export const readMethodDefinitionRow = (
       pinvokeFlag: (flags & 0x2000) !== 0,
       internalCall: (implFlags & 0x1000) !== 0,
     },
+  };
+};
+
+export const readMethodParamList = (
+  bytes: Buffer,
+  layout: ManagedMetadataLayout,
+  row: number,
+): { readonly raw: number; readonly offset: number } => {
+  const offset =
+    metadataRowOffset(layout, 6, row) +
+    8 +
+    layout.stringIndexSize +
+    layout.blobIndexSize;
+  return {
+    raw: metadataIndexAt(bytes, offset, layout.tableIndexSize(8)),
+    offset,
   };
 };
 
