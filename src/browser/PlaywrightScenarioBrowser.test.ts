@@ -1959,7 +1959,6 @@ const coordinatedBrowserFixture = () => {
         coordinator,
         close: proxyClose,
       },
-      closeProcess: processClose,
       close: async () => {
         await proxyClose();
         await processClose();
@@ -2143,12 +2142,9 @@ const checkLateCoordinatedLaunch = async (registered: boolean) => {
         order.push("proxy.close");
       }),
     },
-    closeProcess: vi.fn(async () => {
-      order.push("process.close");
-    }),
     close: vi.fn(async () => {
       await lateStub.proxy.close();
-      await lateStub.closeProcess();
+      order.push("process.close");
       await closeGate.hold();
     }),
   };
@@ -2370,7 +2366,6 @@ it("bounds coordinated newContext and newPage calls by command_timeout_ms and cl
               coordinator,
               close: proxyClose,
             },
-            closeProcess: processClose,
             close: async () => {
               await proxyClose();
               await processClose();

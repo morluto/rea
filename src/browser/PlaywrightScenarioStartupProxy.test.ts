@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ProcessOwnershipEvidenceOwner } from "../process/ProcessOwnershipEvidence.js";
 import {
+  createCoordinatedClose,
   createPlaywrightScenarioStartupProxy,
   parseDevToolsActivePort,
   terminateCoordinatedChromiumProcess,
@@ -498,6 +499,31 @@ describe("createPlaywrightScenarioStartupProxy", () => {
     proxy.coordinator.releaseAll();
     await expectCommands(upstream, 22, 21);
   });
+});
+
+it("shares coordinated shutdown and retries only the failed steps in order", async () => {
+  const proxy = vi.fn(async () => undefined).mockRejectedValueOnce(undefined);
+  const failure = new Error("process still running");
+  const processClose = vi
+    .fn(async () => undefined)
+    .mockRejectedValueOnce(failure);
+  const close = createCoordinatedClose("stop failed", proxy, processClose);
+
+  const first = close();
+  expect(close()).toBe(first);
+  await expect(first).rejects.toMatchObject({
+    message: "stop failed",
+    errors: [undefined, failure],
+  });
+  expect(proxy).toHaveBeenCalledBefore(processClose);
+
+  proxy.mockRejectedValueOnce(undefined);
+  await expect(close()).rejects.toBeUndefined();
+  expect(processClose).toHaveBeenCalledTimes(2);
+  await close();
+  await close();
+  expect(proxy).toHaveBeenCalledTimes(3);
+  expect(processClose).toHaveBeenCalledTimes(2);
 });
 
 describe("terminateCoordinatedChromiumProcess", () => {
