@@ -6973,6 +6973,7 @@
 * **setup:** check TOML and NUL configuration on the file functions ([#25572](https://github.com/morluto/rea/issues/25572)) ([1b74fa8](https://github.com/morluto/rea/commit/1b74fa83bce552fc8cd194bffbac63b4174852ca))
 * **setup:** keep client lifecycles in their direct suites ([#26593](https://github.com/morluto/rea/issues/26593)) ([7c4c527](https://github.com/morluto/rea/commit/7c4c527ac94226be05061a4b979036a547f9112c))
 * **setup:** keep Hermes home selection in its direct suite ([#26595](https://github.com/morluto/rea/issues/26595)) ([dc41725](https://github.com/morluto/rea/commit/dc41725a55ca7f15b968ced19f069913f879db00))
+* **setup:** keep Pi file rules in their direct suite ([#26599](https://github.com/morluto/rea/issues/26599)) ([33d2e2f](https://github.com/morluto/rea/commit/33d2e2f9e3a1479376e1e0869db2bb1931fdac6a))
 * **setup:** repeat an approved setup in the Linux verifier ([ebd659d](https://github.com/morluto/rea/commit/ebd659d5f3c54bb9652ccbf5a1a93b6165f8be11))
 * **setup:** reuse the project config writer for Pi ([#18494](https://github.com/morluto/rea/issues/18494)) ([c320a3b](https://github.com/morluto/rea/commit/c320a3b06ca88072490a49854562206707f5e17f))
 * **setup:** run the command returned for an unselected agent ([83e619e](https://github.com/morluto/rea/commit/83e619ef6b312bb06d7696648211ee9823de6b65))
