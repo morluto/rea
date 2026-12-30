@@ -4261,6 +4261,7 @@
 * **tests:** avoid repeated loader analysis across transports ([#20154](https://github.com/morluto/rea/issues/20154)) ([1fc13eb](https://github.com/morluto/rea/commit/1fc13ebbcdaf0a9890a92b24501bdd83f82068b7))
 * **tests:** bound installer truncation checks by available CPUs ([#24101](https://github.com/morluto/rea/issues/24101)) ([8d3071a](https://github.com/morluto/rea/commit/8d3071a45a42cf0d11487eb4693f73fdc2975d90))
 * **tests:** build bundle view arguments without loading result schemas ([#26619](https://github.com/morluto/rea/issues/26619)) ([d9e03c1](https://github.com/morluto/rea/commit/d9e03c1c86a778287538b0b2d30cc1c9411dbb6e))
+* **tests:** cancel process fixtures at their recorded milestones ([#26623](https://github.com/morluto/rea/issues/26623)) ([2762641](https://github.com/morluto/rea/commit/2762641015b052cd8a952a540e4d144904861524))
 * **tests:** cap fresh CLI registrar launches at available parallelism ([#24098](https://github.com/morluto/rea/issues/24098)) ([1b3a468](https://github.com/morluto/rea/commit/1b3a468f91f3e33a8ed099eed085aba12b66801c))
 * **tests:** check both warm compiler cache hits in one Turbo run ([#26509](https://github.com/morluto/rea/issues/26509)) ([61ddcea](https://github.com/morluto/rea/commit/61ddcea6783ba86740378dd2d0146e8ca9f5541b))
 * **tests:** copy small workflow fixtures synchronously ([#26566](https://github.com/morluto/rea/issues/26566)) ([a15750a](https://github.com/morluto/rea/commit/a15750a71038106999780af92fc8cef5ae03db2f))
