@@ -1,14 +1,14 @@
-import { knownCoverage } from "../coverageAccumulator.js";
+import { knownCoverage, CoverageAccumulator } from "../coverageAccumulator.js";
 import { appendToMapList, groupByNonNullKey } from "../appendToMapList.js";
 import { ARTIFACT_INTEGRITY_CHECKS } from "../artifactOperationError.js";
 import { coverageStatusSchema } from "../coverage.js";
-import { CoverageAccumulator } from "../coverageAccumulator.js";
 import { excludedValues } from "../schemaConstraints.js";
 import { z } from "zod";
 import {
   androidJnaClasses,
   androidJnaClassOf,
   androidJnaLibraryFile,
+  androidJnaUnresolvedClassUnknowns,
   type AndroidJnaClass,
 } from "./androidJnaBindings.js";
 import {
@@ -281,6 +281,7 @@ const jnaBinding = ({
   libraries,
   inventoryStatus,
   candidates,
+  unresolvedClassUnknowns,
 }: {
   readonly declarationId: string;
   readonly abi: string;
@@ -288,8 +289,9 @@ const jnaBinding = ({
   readonly libraries: readonly AndroidJniReport["libraries"][number][];
   readonly inventoryStatus: AndroidJniReport["library_inventory"]["status"];
   readonly candidates: readonly AndroidJniReport["candidates"][number][];
+  readonly unresolvedClassUnknowns: readonly string[];
 }): AndroidJniReport["bindings"][number] => {
-  const files = jna.library_names.map(androidJnaLibraryFile);
+  const files = [...new Set(jna.library_names.map(androidJnaLibraryFile))];
   const selected = libraries.filter(
     ({ path }) =>
       files.length === 0 ||
@@ -307,6 +309,10 @@ const jnaBinding = ({
     ...jna.other_name_sources.map(
       (source) => `The library name can also come from: ${source}.`,
     ),
+    ...unresolvedClassUnknowns,
+    ...(!jna.registrationObserved && unresolvedClassUnknowns.length === 0
+      ? ["No JNA load call for this interface was found."]
+      : []),
     ...absent.map(
       (file) =>
         `${file} is not among the examined ${abi} libraries. It can be a system library or part of another APK.`,
@@ -383,6 +389,14 @@ export const projectAndroidJniBindings = (input: {
     return retained <= ANDROID_JNI_REPORT_BYTES;
   };
   const jnaClasses = androidJnaClasses(input.inventory.jna_registrations);
+  const unresolvedDirectUnknowns = androidJnaUnresolvedClassUnknowns(
+    input.inventory.jna_registrations,
+    "direct",
+  );
+  const unresolvedInterfaceUnknowns = androidJnaUnresolvedClassUnknowns(
+    input.inventory.jna_registrations,
+    "interface",
+  );
   const jnaMethods = new Map<string, AndroidJnaClass>();
   const jnaBySymbol = new Map<string, string[]>();
   for (const method of declarations) {
@@ -616,6 +630,10 @@ export const projectAndroidJniBindings = (input: {
                 JSON.stringify([method.declaration_id, library.library_id]),
               ) ?? [],
           ),
+          unresolvedClassUnknowns:
+            jna.mapping === "direct"
+              ? unresolvedDirectUnknowns
+              : unresolvedInterfaceUnknowns,
         });
         if (!charge(binding)) return err({ kind: "capacity" });
         bindings.push(binding);
@@ -637,6 +655,7 @@ export const projectAndroidJniBindings = (input: {
         else if (candidate.class_attribution === "unknown-native-inventory")
           unknown = true;
       }
+      const hasUnresolvedDirectJna = unresolvedDirectUnknowns.length > 0;
       const binding: AndroidJniReport["bindings"][number] = {
         declaration_id: method.declaration_id,
         abi,
@@ -647,7 +666,7 @@ export const projectAndroidJniBindings = (input: {
               ? "unknown"
               : physical.size === 1
                 ? "matched"
-                : incomplete
+                : incomplete || hasUnresolvedDirectJna
                   ? "unknown"
                   : "unmatched",
         coverage: (() => {
@@ -655,6 +674,10 @@ export const projectAndroidJniBindings = (input: {
           if (incomplete)
             acc.recordOmission("JNI binding inputs are incomplete");
           if (unknown) acc.recordOmission("JNI binding resolution is unknown");
+          if (hasUnresolvedDirectJna)
+            acc.recordOmission(
+              "JNA direct registration class target is unresolved",
+            );
           return acc.finalizeKnown();
         })(),
         candidate_ids: selected.map((candidate) => candidate.candidate_id),
@@ -669,6 +692,7 @@ export const projectAndroidJniBindings = (input: {
                 "The full native declaration inventory is incomplete; table class attribution is unknown.",
               ]
             : []),
+          ...unresolvedDirectUnknowns,
           ...(names.get(method.declaration_id) === null
             ? [
                 "JNI name escaping failed; no VM export lookup name is asserted. RegisterNatives candidates remain applicable.",
