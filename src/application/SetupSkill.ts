@@ -38,6 +38,8 @@ export const MANAGED_SKILL_FILES = [
   "references/javascript-applications.md",
   "references/android-applications.md",
   "references/runtime-observation.md",
+  "references/recorded-captures.md",
+  "references/format-inspectors.md",
   "references/evidence-workflows.md",
   "references/environments.md",
   "references/desktop-build.md",
