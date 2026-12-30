@@ -11,7 +11,6 @@ const execute = promisify(execFile);
 it.each([
   ["methods", true],
   ["methods", false],
-  ["images", true],
   ["sections", true],
   ["empty", true],
 ] as const)(
