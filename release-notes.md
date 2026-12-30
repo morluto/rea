@@ -621,6 +621,7 @@
 * **browser:** decode inline data: source maps in bundle analysis ([#23275](https://github.com/morluto/rea/issues/23275)) ([131a894](https://github.com/morluto/rea/commit/131a8943d4e7e20b12b27f82e3d8ccc80535bbcc))
 * **browser:** detach cancelled waiters from a shared CDP socket upgrade ([#19753](https://github.com/morluto/rea/issues/19753)) ([67425b9](https://github.com/morluto/rea/commit/67425b9d3d03f77b4e9efe46890d49f932416ec0))
 * **browser:** detach targets without disabling unused domains ([#19798](https://github.com/morluto/rea/issues/19798)) ([e712bc3](https://github.com/morluto/rea/commit/e712bc369edcae278a15b71842d60895ae490cd0))
+* **browser:** discard queued popup commands when their connection closes ([#26746](https://github.com/morluto/rea/issues/26746)) ([b67eeb2](https://github.com/morluto/rea/commit/b67eeb2b9e487a62cfd01b8594c1b49460bf8f25))
 * **browser:** disclose unobserved out-of-process frame coverage ([#18556](https://github.com/morluto/rea/issues/18556)) ([78765fc](https://github.com/morluto/rea/commit/78765fc7d15e28bf86da9cdd22d7493a80403bd3))
 * **browser:** end saved response waits promptly on caller cancellation ([#19742](https://github.com/morluto/rea/issues/19742)) ([e425858](https://github.com/morluto/rea/commit/e4258586baeef90485efe1eef52ae1fc9b67759a))
 * **browser:** enforce the startup deadline during port reads ([#26686](https://github.com/morluto/rea/issues/26686)) ([d1fa8fa](https://github.com/morluto/rea/commit/d1fa8fa386f02ea9a39c37e477c6e1e6c8d8452d))
