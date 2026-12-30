@@ -190,6 +190,7 @@ export const ddsLayout = (
     dx10 === null
       ? (caps2 & DDSCAPS2_VOLUME) !== 0
       : dx10.resource_dimension === D3D10_RESOURCE_DIMENSION_TEXTURE3D;
+  const invalidVolumeArray = volume && dx10 !== null && dx10.array_size !== 1;
   const depth = volume ? Math.max(1, u32(24)) : 1;
   const declaredMips = Math.max(1, u32(28));
   const mips = declaredMips <= MAX_LEVELS ? declaredMips : undefined;
@@ -212,7 +213,7 @@ export const ddsLayout = (
     !pitchDeclared ||
     u32(20) === ddsRowBytes(width, unit);
   const expected =
-    mips === undefined || !rowsUnpadded
+    invalidVolumeArray || mips === undefined || !rowsUnpadded
       ? null
       : ddsExpectedBytes(width, height, depth, mips, layers, unit);
   const payloadOffset = hasDx10 ? 148 : 128;
@@ -235,13 +236,21 @@ export const ddsLayout = (
     limitations.push(
       `DDS numeric FourCC ${String(u32(84))} can name a D3DFORMAT or DXGI_FORMAT. The payload size was not derived.`,
     );
-  if (expected === null && (!ambiguousFourCc || mips === undefined))
+  if (invalidVolumeArray)
     limitations.push(
-      mips === undefined
-        ? `The DDS header declares ${String(declaredMips)} mip levels, more than ${String(MAX_LEVELS)}; the payload size was not derived.`
-        : !rowsUnpadded
-          ? "The DDS rows are padded to a declared pitch; the payload size was not derived."
-          : "The DDS payload size was not derived for this pixel format; payload bytes are listed but not checked against the declared dimensions.",
+      `DDS 3D textures require arraySize 1. The DX10 header declares ${String(dx10.array_size)}; the payload size was not derived.`,
+    );
+  if (mips === undefined)
+    limitations.push(
+      `The DDS header declares ${String(declaredMips)} mip levels, more than ${String(MAX_LEVELS)}; the payload size was not derived.`,
+    );
+  else if (!rowsUnpadded)
+    limitations.push(
+      "The DDS rows are padded to a declared pitch; the payload size was not derived.",
+    );
+  else if (expected === null && !invalidVolumeArray && !ambiguousFourCc)
+    limitations.push(
+      "The DDS payload size was not derived for this pixel format; payload bytes are listed but not checked against the declared dimensions.",
     );
   return {
     metadata: {
@@ -276,7 +285,8 @@ export const ddsLayout = (
             },
           ],
     limitations,
-    regionsExamined: ambiguousFourCc ? "unknown" : "complete",
+    regionsExamined:
+      invalidVolumeArray || ambiguousFourCc ? "unknown" : "complete",
   };
 };
 
@@ -303,6 +313,24 @@ const indexOf = (value: unknown): number | undefined =>
     : undefined;
 const isDataUri = (value: unknown): boolean =>
   typeof value === "string" && /^data:/iu.test(value);
+
+const imageViewRange = (
+  view: Readonly<Record<string, unknown>>,
+  limit: number | undefined,
+) => {
+  const start =
+    view["byteOffset"] === undefined ? 0 : indexOf(view["byteOffset"]);
+  const length = indexOf(view["byteLength"]);
+  if (
+    limit === undefined ||
+    start === undefined ||
+    length === undefined ||
+    length === 0 ||
+    length > limit - start
+  )
+    return undefined;
+  return { start, length };
+};
 
 const readGlbJsonChunk = async (
   read: AssetRead,
@@ -405,6 +433,18 @@ export const glbLayout = async (
       `GLB chunks end at ${String(at)}, not at the declared length ${String(declaredLength)}`,
       at,
     );
+  if (version === 2) {
+    const misplaced = chunks.find(
+      ({ type }, index) =>
+        (type === "JSON" && index !== 0) || (type === "BIN" && index !== 1),
+    );
+    if (misplaced !== undefined) {
+      regionsExamined = "unknown";
+      limitations.push(
+        `GLB 2 allows one initial JSON chunk and an optional BIN chunk in second position. The ${misplaced.type} chunk with data at offset ${String(misplaced.offset)} is out of place.`,
+      );
+    }
+  }
   if (jsonStatus !== "parsed") regionsExamined = "unknown";
   const counts: Record<string, number> = {};
   for (const [key, value] of Object.entries(json))
@@ -418,15 +458,18 @@ export const glbLayout = async (
   }
   const images = boundedList(arrayOf(json["images"]), MAX_GLB_IMAGES);
   if (images.omitted > 0) regionsExamined = "unknown";
+  let invalidUriViews = 0;
   let conflictingImages = 0;
   let unresolvedImages = 0;
   let externalImages = 0;
   const buffers = arrayOf(json["buffers"]);
   const firstBuffer = asRecord(buffers[0]);
-  const bufferLength = indexOf(firstBuffer?.["byteLength"]);
+  const bufferLength =
+    firstBuffer?.["uri"] === undefined
+      ? indexOf(firstBuffer?.["byteLength"])
+      : undefined;
   if (
     version === 2 &&
-    firstBuffer?.["uri"] === undefined &&
     bufferLength !== undefined &&
     (bin === undefined
       ? at === declaredLength
@@ -477,22 +520,17 @@ export const glbLayout = async (
       bufferIndex === undefined ? undefined : asRecord(buffers[bufferIndex]);
     if (buffer !== undefined && typeof buffer["uri"] === "string") {
       if (!isDataUri(buffer["uri"])) externalImages++;
+      if (imageViewRange(view, indexOf(buffer["byteLength"])) === undefined)
+        invalidUriViews++;
       return;
     }
-    const start =
-      view["byteOffset"] === undefined ? 0 : indexOf(view["byteOffset"]);
-    const length = indexOf(view["byteLength"]);
-    if (
-      bin === undefined ||
-      bufferIndex !== 0 ||
-      embeddedByteLimit === undefined ||
-      start === undefined ||
-      length === undefined ||
-      length > embeddedByteLimit - start
-    ) {
+    const range =
+      bufferIndex === 0 ? imageViewRange(view, embeddedByteLimit) : undefined;
+    if (bin === undefined || range === undefined) {
       unresolvedImages++;
       return;
     }
+    const { start, length } = range;
     const mime = imageRecord["mimeType"];
     const extension =
       typeof mime === "string"
@@ -506,6 +544,12 @@ export const glbLayout = async (
       length,
     });
   });
+  if (invalidUriViews > 0) {
+    regionsExamined = "unknown";
+    limitations.push(
+      `${String(invalidUriViews)} GLB image(s) lack a valid nonempty range within their declared URI-backed buffer.`,
+    );
+  }
   if (conflictingImages > 0) {
     regionsExamined = "unknown";
     limitations.push(

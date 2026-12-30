@@ -50,6 +50,7 @@ import {
 } from "../domain/relationshipCoverage.js";
 
 export const UPCOMING_DECOMPILES_WINDOW = 32;
+export const UPCOMING_DECOMPILES_NAMED = 256;
 
 export interface ExecutionOptions {
   readonly includeExportBodyMetadata?: true;

@@ -10,41 +10,15 @@ import { applicationFeatureTraceResultSchema } from "../../src/domain/javascript
 
 export const buildFeatureTraceReport = (
   payloads: readonly string[],
-  options: {
-    readonly includeHandoffs?: boolean;
-    readonly sortNodesByDigest?: boolean;
-  } = {},
+  options: { readonly includeHandoffs?: boolean } = {},
 ) => {
   const appEv = JAVASCRIPT_APPLICATION_EVIDENCE_EXAMPLE;
   const appAnalysis = javascriptApplicationAnalysisResultSchema.parse(
     appEv.normalized_result,
   );
   const templateObs = appAnalysis.graph.nodes[0]!.observations[0]!;
-  const digests = Array.from({ length: payloads.length }, (_, index) => {
-    const sha256 = String((index % 9) + 1).repeat(63) + String(index % 10);
-    const probe = createJavaScriptApplicationNode({
-      kind: "javascript-asset",
-      identity: {
-        strategy: "content-digest",
-        stability: "global-exact",
-        sha256,
-      },
-      observations: [
-        {
-          label: "probe",
-          properties: {},
-          evidence: templateObs.evidence,
-        },
-      ],
-    });
-    return { sha256, node_id: probe.node_id };
-  });
-  if (options.sortNodesByDigest)
-    digests.sort((left, right) =>
-      left.node_id < right.node_id ? -1 : left.node_id > right.node_id ? 1 : 0,
-    );
   const nodes = payloads.map((payload, index) => {
-    const sha256 = digests[index]!.sha256;
+    const sha256 = String((index % 9) + 1).repeat(63) + String(index % 10);
     const path = `src/node-${String(index)}.js`;
     return createJavaScriptApplicationNode({
       kind: "javascript-asset",

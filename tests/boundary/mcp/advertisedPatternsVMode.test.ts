@@ -1,7 +1,7 @@
+import { providerlessMcp } from "../../support/mcp/providerlessMcp.js";
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/client/validators/ajv";
-import { expect, it, onTestFinished } from "vitest";
+import { expect, it } from "vitest";
 
-import { createServer } from "../../../src/server/createServer.js";
 import { advertisedSchemaPatterns } from "../../../src/contracts/advertisedDialect.js";
 import { schemaSubschemas } from "../../../src/contracts/jsonSchemaKeywords.js";
 import { projectPortablePattern } from "../../../src/contracts/portablePattern.js";
@@ -12,9 +12,7 @@ import {
   INVALID_CANONICAL_BASE64_PAD_BITS_PATTERN,
 } from "../../../src/domain/stringPatterns.js";
 import { isRecord } from "../../../src/kernel/isRecord.js";
-import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { canonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
-import { connectFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const advertised = (pattern: RegExp): string => {
   const projection = projectPortablePattern(pattern.source);
@@ -70,20 +68,7 @@ it("collects canonical base64 leaves from schema positions, not instance data", 
 });
 
 const listAdvertisedTools = async () => {
-  const session = createTestBinarySession(() => {
-    throw new Error("No deep provider may start for a schema projection");
-  });
-  const server = createServer({ kind: "session", session }, {});
-  const resources: Array<{ close(): Promise<void> }> = [];
-  onTestFinished(async () => {
-    for (const resource of resources) await resource.close();
-    await session.close();
-  });
-  const client = await connectFixtureClient(
-    server,
-    { name: "advertised-patterns", version: "1" },
-    resources,
-  );
+  const { client } = await providerlessMcp({});
   return (await client.listTools()).tools;
 };
 

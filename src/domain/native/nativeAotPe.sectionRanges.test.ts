@@ -9,25 +9,40 @@ import {
   nativeAotPeVirtualSectionFixture,
 } from "../../../tests/fixtures/nativeaotPe.js";
 
-it.each(["before-data", "after-data"] as const)(
-  "rejects ambiguous NativeAOT virtual ownership with the conflicting section %s",
-  (position) => {
-    const bytes = nativeAotPeVirtualSectionFixture(0x2000, 0x400, position);
-    const before = Buffer.from(bytes);
-    const result = parseNativeAotPe(
-      bytes,
-      nativeAotPeDigest(bytes),
-      NATIVE_AOT_MAX_REPORT_BYTES,
+const inspect = (bytes: Buffer) =>
+  parseNativeAotPe(
+    bytes,
+    nativeAotPeDigest(bytes),
+    NATIVE_AOT_MAX_REPORT_BYTES,
+  );
+
+const expectRefused = (bytes: Buffer, code: string) => {
+  const before = Buffer.from(bytes);
+  const result = inspect(bytes);
+  expect(result.summary).toMatchObject({
+    status: "not_applicable",
+    method_tables: 0,
+    reason: { code },
+    coverage: { basis: "unsupported-layout" },
+  });
+  expect(
+    result.readTypeDetail("0x140002280", NATIVE_AOT_MAX_REPORT_BYTES),
+  ).toBeUndefined();
+  expect(Buffer.compare(bytes, before)).toBe(0);
+};
+
+it.each([
+  { rva: 0x2000, size: 0x400, position: "before-data" },
+  { rva: 0x2000, size: 0x400, position: "after-data" },
+  { rva: 0x200, size: 0x80, position: "after-data" },
+  { rva: 0x2380, size: 0x20, position: "after-data" },
+] as const)(
+  "rejects a virtual interval overlapping a mapped region ($rva/$size $position)",
+  ({ rva, size, position }) => {
+    expectRefused(
+      nativeAotPeVirtualSectionFixture(rva, size, position),
+      "virtual_section_overlap",
     );
-    expect(result.summary).toMatchObject({
-      status: "not_applicable",
-      method_tables: 0,
-      coverage: { basis: "unsupported-layout" },
-    });
-    expect(
-      result.readTypeDetail("0x140002280", NATIVE_AOT_MAX_REPORT_BYTES),
-    ).toBeUndefined();
-    expect(Buffer.compare(bytes, before)).toBe(0);
   },
 );
 
@@ -36,36 +51,7 @@ it.each([0x100, 0xb00, 0x4000])(
   (headers) => {
     const bytes = nativeAotPeFixture();
     bytes.writeUInt32LE(headers, 0x98 + 60);
-    const result = parseNativeAotPe(
-      bytes,
-      nativeAotPeDigest(bytes),
-      NATIVE_AOT_MAX_REPORT_BYTES,
-    );
-    expect(result.summary).toMatchObject({
-      status: "not_applicable",
-      method_tables: 0,
-      coverage: { basis: "unsupported-layout" },
-    });
-  },
-);
-
-it.each([
-  { rva: 0x200, size: 0x80 },
-  { rva: 0x2380, size: 0x20 },
-])(
-  "rejects a virtual interval overlapping a mapped region ($rva/$size)",
-  ({ rva, size }) => {
-    const bytes = nativeAotPeVirtualSectionFixture(rva, size);
-    const result = parseNativeAotPe(
-      bytes,
-      nativeAotPeDigest(bytes),
-      NATIVE_AOT_MAX_REPORT_BYTES,
-    );
-    expect(result.summary).toMatchObject({
-      status: "not_applicable",
-      reason: { code: "virtual_section_overlap" },
-      coverage: { basis: "unsupported-layout" },
-    });
+    expectRefused(bytes, "headers_do_not_fit");
   },
 );
 
@@ -78,11 +64,7 @@ it.each([
   "retains empty or adjacent virtual intervals ($rva/$size)",
   ({ rva, size }) => {
     const bytes = nativeAotPeVirtualSectionFixture(rva, size, "before-data");
-    const result = parseNativeAotPe(
-      bytes,
-      nativeAotPeDigest(bytes),
-      NATIVE_AOT_MAX_REPORT_BYTES,
-    );
+    const result = inspect(bytes);
     expect(result.summary).toMatchObject({
       status: "complete",
       method_tables: 3,
@@ -101,11 +83,7 @@ it("preserves source section order while admitting a unique unsorted mapping", (
   original.copy(bytes, table, 40, 80);
   original.copy(bytes, table + 40, 0, 40);
   const before = Buffer.from(bytes);
-  const result = parseNativeAotPe(
-    bytes,
-    nativeAotPeDigest(bytes),
-    NATIVE_AOT_MAX_REPORT_BYTES,
-  );
+  const result = inspect(bytes);
   expect(result.summary).toMatchObject({
     status: "complete",
     method_tables: 3,
@@ -116,11 +94,7 @@ it("preserves source section order while admitting a unique unsorted mapping", (
 it("does not confuse raw alignment padding with virtual section ownership", () => {
   const bytes = nativeAotPeVirtualSectionFixture(0x1200, 0x80);
   bytes.writeUInt32LE(0x300, 0x98 + 0xf0 + 16);
-  const result = parseNativeAotPe(
-    bytes,
-    nativeAotPeDigest(bytes),
-    NATIVE_AOT_MAX_REPORT_BYTES,
-  );
+  const result = inspect(bytes);
   expect(result.summary).toMatchObject({
     status: "complete",
     method_tables: 3,
@@ -131,16 +105,7 @@ it("rejects a PE header that reuses DOS header fields", () => {
   const bytes = nativeAotPeFixture();
   bytes.copy(bytes, 4, 0x80, 0x98 + 0xf0 + 80);
   bytes.writeUInt32LE(4, 0x3c);
-  const result = parseNativeAotPe(
-    bytes,
-    nativeAotPeDigest(bytes),
-    NATIVE_AOT_MAX_REPORT_BYTES,
-  );
-  expect(result.summary).toMatchObject({
-    status: "not_applicable",
-    reason: { code: "pe_header_overlaps_dos" },
-    coverage: { basis: "unsupported-layout" },
-  });
+  expectRefused(bytes, "pe_header_overlaps_dos");
 });
 
 it.each([
@@ -151,19 +116,8 @@ it.each([
   ({ base, admitted }) => {
     const bytes = nativeAotPeFixture();
     bytes.writeBigUInt64LE(base, 0x98 + 24);
-    const result = parseNativeAotPe(
-      bytes,
-      nativeAotPeDigest(bytes),
-      NATIVE_AOT_MAX_REPORT_BYTES,
-    );
-    if (admitted) {
-      expect(result.summary.coverage.basis).toBe("no-rtr-header");
-    } else {
-      expect(result.summary).toMatchObject({
-        status: "not_applicable",
-        reason: { code: "address_domain" },
-        coverage: { basis: "unsupported-layout" },
-      });
-    }
+    if (admitted)
+      expect(inspect(bytes).summary.coverage.basis).toBe("no-rtr-header");
+    else expectRefused(bytes, "address_domain");
   },
 );

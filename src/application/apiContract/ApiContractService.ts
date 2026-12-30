@@ -24,7 +24,7 @@ import {
   decodeApiContractSnapshot,
   readApiContract,
 } from "./ApiContractRead.js";
-import { decodeOpenApiYaml } from "./OpenApiYamlDocument.js";
+import { decodeOpenApiYamlSteps } from "./OpenApiYamlDocument.js";
 import { completeApiContractSteps } from "./ApiContractTraversal.js";
 import { completeProviderEvidence } from "../ProviderOperationExecution.js";
 
@@ -91,11 +91,14 @@ const importDocument = async (
     input.format === "openapi-yaml" ? new WeakSet<object>() : undefined;
   const document = await decodeApiContractSnapshot(signal, () =>
     input.format === "openapi-yaml"
-      ? decodeOpenApiYaml(
-          bytes,
-          input.path,
-          input.max_alias_expansions,
-          aliasedCollections,
+      ? completeApiContractSteps(
+          decodeOpenApiYamlSteps(
+            bytes,
+            input.path,
+            input.max_alias_expansions,
+            aliasedCollections,
+          ),
+          signal,
         )
       : decodeJsonDocument(bytes, input.path),
   );

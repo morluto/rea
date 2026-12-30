@@ -71,11 +71,25 @@ The source pointer stays `/project`. If both tables appear, `[package]` takes
 precedence. Edition 2024 and later reject the alias. When the edition is
 inherited or unreadable, a diagnostic marks support for the alias as unknown.
 
-A package setting that is present but is neither a string nor a
+`workspace.resolver` reports the first string declared in `[workspace]` or
+the selected package table, in that order. For example, `resolver = 2`
+in `[workspace]` produces an `invalid-manifest-form` diagnostic at
+`/workspace/resolver` and leaves coverage partial. Use `resolver = "2"`
+to declare the string. A non-string package resolver produces
+`invalid-package-table` at its own source pointer.
+
+A package setting such as `edition` that is present but is neither a string nor a
 `workspace = true` inheritance is reported as an `invalid-package-table`
 diagnostic and kept as absent, so a malformed `edition` never silently becomes a
 pre-2024 default: edition-dependent interpretation such as `default_features`
 stays unknown while that diagnostic is present.
+
+The [package workspace field](https://doc.rust-lang.org/cargo/reference/manifest.html#the-workspace-field)
+points to a workspace root, for example `workspace = ".."` in `[package]`.
+REA reports `invalid-package-table` at that field if it is not a string or
+the same manifest also declares `[workspace]`. Coverage becomes partial.
+`is_workspace_root` still records whether the table exists. REA never opens
+the referenced workspace.
 
 For [edition 2024 or later](https://doc.rust-lang.org/edition-guide/rust-2024/cargo-table-key-names.html),
 Cargo rejects `dev_dependencies` and `build_dependencies`, including in

@@ -108,10 +108,11 @@ export const definedCliEnvironment = (
 
 export const createSharedCliRunner = (
   registerCleanup: (cleanup: () => Promise<void>) => void,
+  overrides?: NodeJS.ProcessEnv,
 ) => {
   const session = createCliCommandSession();
   registerCleanup(() => session.close());
-  const environment = definedCliEnvironment(cliProcessEnvironment(undefined));
+  const environment = definedCliEnvironment(cliProcessEnvironment(overrides));
   return (arguments_: readonly string[]) =>
     session.run({ arguments: arguments_, cwd: process.cwd(), environment });
 };

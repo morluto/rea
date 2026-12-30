@@ -1,4 +1,4 @@
-import { readGoFixture } from "../../fixtures/go/image.js";
+import { readGoFixture } from "../../fixtures/go/readImage.js";
 import { deflateSync } from "node:zlib";
 import { expect, it } from "vitest";
 import { machoImageWithUnknownCommand } from "../../../src/artifacts/apple/MachoImage.fixture.js";

@@ -109,6 +109,12 @@ is present). The [OCI config](https://github.com/opencontainers/image-spec/blob/
 can name a different author for each build step. A step without an author
 omits `history[].author`, even when the image has an `author`.
 
+The image config must declare its own `os` and `architecture`. If either
+is absent, null or blank, REA reports `malformed_blob_json` for the
+config digest and marks coverage partial. Readable config and layer facts
+remain available. An index entry's platform does not fill in missing config
+fields.
+
 Signatures, SBOMs and other files attached to an image are stored as
 manifests too, so they also appear in `images`, usually with an empty config
 and no `architecture`. Such a manifest or index can declare two more fields.

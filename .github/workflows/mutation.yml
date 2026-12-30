@@ -34,6 +34,38 @@ jobs:
             config: stryker.semantics.config.mjs
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/docs/
+            !/website/
+            /website/README.md
+            /website/public/assets/licenses/
+            !/CHANGELOG.md
+            !/assets/rea-plugin.png
+            !/scripts/*website*.py
+            !/scripts/*/
+            /scripts/lib/
+            !/scripts/verify-*.mjs
+            /scripts/verify-real-cutter.mjs
+            /scripts/ci/portable-build-cache.mjs
+            /scripts/ci/static-task-context.mjs
+            /scripts/verify/mutation-target-tsconfig.mjs
+            /scripts/verify/managed/
+            /scripts/fixtures/managed/
+            !/src/**/*.test.ts
+            /src/process/ExecFileOutput.test.ts
+            !/tests/conformance/
+            !/tests/fixtures/*/
+            !/tests/**/*.test.ts
+            /tests/composition/**/*.test.ts
+            /tests/boundary/*/[Cc]utter*.test.ts
+            /tests/boundary/*/[Gg]db*.test.ts
+            /tests/boundary/*/[Rr]izin*.test.ts
+            /tests/boundary/*/reverseEngineering*.test.ts
+            /tests/boundary/*/*SnapshotReplay*.test.ts
+            /tests/boundary/process/ownedDebuggerSession.test.ts
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           package-manager-cache: false

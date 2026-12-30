@@ -5,7 +5,7 @@ import { expect } from "vitest";
 import { contractNamed } from "../../src/cli/contractCliDescription.js";
 import { ANALYSIS_VIEW_TOOL_CONTRACTS } from "../../src/contracts/analysisViewToolContracts.js";
 import { PYTHON_WHEEL_TOOL_CONTRACTS } from "../../src/contracts/python/pythonWheelToolContracts.js";
-import { toolContract } from "../../src/contracts/toolContracts.js";
+import { SESSION_TOOL_CONTRACTS } from "../../src/contracts/sessionToolContracts.js";
 import { pythonWheelSummaryViewResultSchema } from "../../src/domain/analysisView/summarySchemas/pythonWheelSummarySchema.js";
 import { parseEvidenceBundle } from "../../src/domain/evidenceBundle.js";
 import { pythonWheelSchema } from "../../src/domain/python/wheel.js";
@@ -161,9 +161,10 @@ cliTest(
     const retained = await call("get_evidence_bundle", { detail: "complete" });
     expect(retained.isError, JSON.stringify(retained)).not.toBe(true);
     const bundle = parseEvidenceBundle(
-      toolContract("get_evidence_bundle").outputSchema.parse(
-        retained.structuredContent,
-      ).result,
+      contractNamed(
+        SESSION_TOOL_CONTRACTS,
+        "get_evidence_bundle",
+      ).outputSchema.parse(retained.structuredContent).result,
     );
     expect(
       bundle.records.find(

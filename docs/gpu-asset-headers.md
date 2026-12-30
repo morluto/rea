@@ -40,6 +40,9 @@ Detection reads the bytes, so the file name does not matter:
   numbers 116 and 117. Numbers 36 and 110–115 can refer to a Direct3D 9 or
   DXGI format, so the exact size stays null and coverage is `unknown`.
   The raw FourCC and stored bytes remain available.
+  A DX10 volume texture must declare `arraySize` 1. For any other value,
+  the reader keeps the header and payload, leaves `expected_payload_bytes`
+  null and reports `unknown` coverage.
 - **GLB**: version, declared length and the chunk table. The `asset.version`
   and `asset.generator` fields come from the JSON chunk, along with the
   length of every top-level array (`counts`, for example `meshes` or
@@ -48,6 +51,11 @@ Detection reads the bytes, so the file name does not matter:
   by its `mimeType` (`images/<n>.png`). An embedded image therefore gets its
   own content hash. The image must fit within both `buffers[0].byteLength`
   and the BIN chunk. Alignment padding remains in the raw chunk region.
+  GLB 2 requires one JSON chunk first and permits one BIN chunk second.
+  A second JSON chunk or a BIN chunk in any other position makes coverage
+  `unknown`. The inventory reports the first misplaced chunk, lists readable
+  regions and keeps using the first JSON and first BIN for image lookup.
+  Extension chunks after the standard chunks are allowed.
   If `buffers[0]` declares a byte length and omits `uri`, GLB 2 permits up to
   three extra BIN bytes for alignment. A missing, short or excessively padded
   BIN chunk makes coverage `unknown` even for models without images.
@@ -55,13 +63,16 @@ Detection reads the bytes, so the file name does not matter:
   When an image declares both `uri` and `bufferView`, its source is ambiguous.
   Coverage becomes `unknown`. The reader skips that image without counting it
   as external and preserves the indices of other images.
-  `external_images` counts images stored outside the GLB, either named by a
-  non-`data:` URI or held in a buffer with a non-`data:` URI. These are not
-  regions of the file and do not make coverage unknown. An image whose `uri`
-  is a `data:` URI, or whose `bufferView` names a buffer with one, is inline in
-  the JSON chunk; it is not counted as external or listed as a region, and
-  coverage stays unchanged. An image whose `bufferView` resolves to neither the
-  BIN chunk nor a URI-backed buffer is not listed, and coverage is `unknown`.
+  `external_images` counts references to non-`data:` URIs, including images
+  that name a buffer with an external URI. A `data:` URI stays inline in the
+  JSON chunk. Neither kind of URI creates a separate region in the file.
+  An image view must have a positive length and fit within its buffer's
+  declared byte length, even when the buffer has a URI. An invalid range
+  makes coverage `unknown` and leaves the external reference count intact.
+  REA checks the declaration without opening the URI or decoding inline data.
+  Coverage is also `unknown` for a missing buffer or a buffer
+  with a non-string `uri`, such as `null`. Only a buffer that omits `uri` can
+  supply embedded image bytes from the BIN chunk.
 - **KTX 1.1**: endianness, the GL type and format fields, dimensions, array
   elements, faces, mip levels and key/value byte count. Regions are the
   key/value data and one region per mip level. The level region holds the

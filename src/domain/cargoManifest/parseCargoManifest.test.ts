@@ -201,6 +201,117 @@ helper = { version = "1", optional = true }
     },
   );
 
+  it("only inherits a dependency at the package level", () => {
+    const value = readDemo(`
+[workspace.dependencies]
+serde = { workspace = true, version = "1" }
+missing = { workspace = true }
+[dependencies]
+serde = { workspace = true }
+`);
+    const byPointer = keyedByPointer(value);
+    expect(byPointer.get("/workspace/dependencies/serde")).toMatchObject({
+      source: "registry",
+      requirement: "1",
+    });
+    expect(byPointer.get("/dependencies/serde")).toMatchObject({
+      source: "workspace",
+    });
+    expect(value.summary.inherited_dependencies).toBe(1);
+    expect(value.diagnostics).toMatchObject([
+      {
+        code: "invalid-dependency-declaration",
+        source_pointer: "/workspace/dependencies/missing",
+      },
+    ]);
+    expect(value.source_coverage.status).toBe("partial");
+  });
+
+  it.each(["true", "false", '"true"', "1"])(
+    "keeps workspace sources and their diagnostics independent of workspace = %s",
+    (marker) => {
+      const value = readDemo(`
+[workspace.dependencies]
+local = { workspace = ${marker}, path = "local" }
+remote = { workspace = ${marker}, git = "https://example.test/remote", branch = "stable" }
+broken = { workspace = ${marker}, version = "2", rev = "head" }
+[target.'cfg(unix)'.build-dependencies]
+remote.workspace = true
+`);
+      const byPointer = keyedByPointer(value);
+      expect(byPointer.get("/workspace/dependencies/local")).toMatchObject({
+        source: "path",
+        source_detail: "local",
+      });
+      expect(byPointer.get("/workspace/dependencies/remote")).toMatchObject({
+        source: "git",
+        source_detail: "https://example.test/remote branch=stable",
+      });
+      expect(
+        byPointer.get("/target/cfg(unix)/build-dependencies/remote"),
+      ).toMatchObject({
+        source: "workspace",
+        declared_by: "package",
+        target: "cfg(unix)",
+      });
+      expect(value.summary).toMatchObject({
+        workspace_dependencies: 3,
+        inherited_dependencies: 1,
+        path_dependencies: 1,
+        git_dependencies: 1,
+      });
+      expect(value.diagnostics).toMatchObject([
+        {
+          code: "invalid-dependency-declaration",
+          source_pointer: "/workspace/dependencies/broken",
+          message: expect.stringContaining("rev without git"),
+        },
+      ]);
+    },
+  );
+  it("diagnoses an optional workspace dependency but lets a member opt in", () => {
+    const value = readDemo(`
+[workspace.dependencies]
+serde = { version = "1", optional = true }
+regex = { version = "1", optional = false }
+[dependencies]
+serde = { workspace = true, optional = true }
+`);
+    expect(value.diagnostics).toMatchObject([
+      {
+        code: "invalid-dependency-declaration",
+        source_pointer: "/workspace/dependencies/serde",
+        message: expect.stringContaining(
+          "optional = true in [workspace.dependencies]",
+        ),
+      },
+    ]);
+    const byPointer = keyedByPointer(value);
+    for (const pointer of [
+      "/dependencies/serde",
+      "/workspace/dependencies/serde",
+    ])
+      expect(byPointer.get(pointer)).toMatchObject({ optional: true });
+    expect(value.source_coverage.status).toBe("partial");
+  });
+
+  it("keeps a path dependency whose version is malformed", () => {
+    const value = readDemo(`
+[dependencies]
+adapter = { path = "../adapter", version = 2 }
+`);
+    expect(value.dependencies).toMatchObject([
+      { source: "path", source_detail: "../adapter", requirement: null },
+    ]);
+    expect(value.diagnostics).toMatchObject([
+      {
+        source_pointer: "/dependencies/adapter",
+        message: expect.stringContaining("version is not a string"),
+      },
+    ]);
+    expect(value.source_coverage.status).toBe("partial");
+  });
+
   it("does not apply the development rule to a shadowed legacy table", () => {
     const value = readDemo(`edition = "2021"
 [dev_dependencies]
@@ -284,6 +395,73 @@ helper = { path = "../helper", version = "1.2" }
   });
 });
 
+describe("Cargo resolver value types", () => {
+  it.each([
+    [
+      "[workspace]\nresolver = 2",
+      "/workspace/resolver",
+      "invalid-manifest-form",
+    ],
+    [
+      '[package]\nname = "demo"\nresolver.workspace = true',
+      "/package/resolver",
+      "invalid-package-table",
+    ],
+    [
+      '[project]\nname = "demo"\nresolver = false',
+      "/project/resolver",
+      "invalid-package-table",
+    ],
+  ])(
+    "marks coverage partial for a malformed resolver in %s",
+    (toml, pointer, code) => {
+      const value = read(toml);
+      expect(value.workspace.resolver).toBeNull();
+      expect(value.diagnostics).toMatchObject([
+        { source_pointer: pointer, code },
+      ]);
+      expect(value.source_coverage.status).toBe("partial");
+    },
+  );
+
+  it("keeps a valid package resolver when the workspace resolver is malformed", () => {
+    const value = readDemo(`resolver = "2"
+[workspace]
+resolver = 3`);
+    expect(value.workspace.resolver).toBe("2");
+    expect(value.diagnostics).toMatchObject([
+      { source_pointer: "/workspace/resolver" },
+    ]);
+    expect(value.summary.diagnostics).toBe(1);
+  });
+
+  it.each(["package", "project"])(
+    "continues checking [%s] after a workspace resolver is selected",
+    (section) => {
+      const value = read(
+        `[workspace]\nresolver = "3"\n[${section}]\nname = "demo"\nresolver = 2`,
+      );
+      expect(value.workspace.resolver).toBe("3");
+      expect(value.source_coverage.status).toBe("partial");
+      expect(value.diagnostics).toMatchObject([
+        {
+          code: "invalid-package-table",
+          source_pointer: `/${section}/resolver`,
+        },
+      ]);
+    },
+  );
+  it("keeps both malformed resolver locations while retaining no string", () => {
+    const value = readDemo(`resolver = false\n[workspace]\nresolver = [2]`);
+    expect(value.workspace.resolver).toBeNull();
+    expect(value.source_coverage.status).toBe("partial");
+    expect(value.diagnostics).toMatchObject([
+      { source_pointer: "/workspace/resolver", code: "invalid-manifest-form" },
+      { source_pointer: "/package/resolver", code: "invalid-package-table" },
+    ]);
+  });
+});
+
 describe("parseCargoManifest field validation", () => {
   it("reads the singular workspace.exclude field", () => {
     const value = read(`
@@ -361,16 +539,38 @@ rust-version.workspace = true
     });
   });
 
-  it("reads the pre-2024 dev_dependencies spelling", () => {
-    const value = readDemo(`
+  it.each([
+    { edition: "2021", rejected: [] },
+    {
+      edition: "2024",
+      rejected: ["/dev_dependencies", "/target/cfg(unix)/build_dependencies"],
+    },
+  ])(
+    "reads legacy dependency table names in edition $edition and rejects them where Cargo does",
+    ({ edition, rejected }) => {
+      const value = readDemo(`edition = "${edition}"
 [dev_dependencies]
-criterion = "0.5"
+scope = "1"
+[build-dependencies]
+helper = "1"
+[target.'cfg(unix)'.build_dependencies]
+tool = "1"
 `);
-    expect(value.dependencies[0]).toMatchObject({
-      name: "criterion",
-      source_pointer: "/dev_dependencies/criterion",
-    });
-  });
+      expect([...keyedByPointer(value).keys()]).toEqual([
+        "/dev_dependencies/scope",
+        "/build-dependencies/helper",
+        "/target/cfg(unix)/build_dependencies/tool",
+      ]);
+      expect(
+        value.diagnostics.map(({ code, source_pointer }) => [
+          code,
+          source_pointer,
+        ]),
+      ).toEqual(
+        rejected.map((pointer) => ["invalid-dependency-table", pointer]),
+      );
+    },
+  );
 });
 
 describe("parseCargoManifest retained-fact allowance", () => {
@@ -707,6 +907,26 @@ inherited = { workspace = true, ${selector} = "v1" }
     },
   );
 
+  it("diagnoses conflicting Git pins and keeps every selector", () => {
+    const value = readDemo(`
+[dependencies]
+runner = { git = "https://example.test/runner", tag = "v2", rev = "abc" }
+other = { git = "https://example.test/other", branch = "next" }
+`);
+    expect(value.dependencies).toMatchObject([
+      { source_detail: "https://example.test/runner rev=abc tag=v2" },
+      { source_detail: "https://example.test/other branch=next" },
+    ]);
+    expect(value.diagnostics).toMatchObject([
+      {
+        source_pointer: "/dependencies/runner",
+        message: expect.stringContaining(
+          "conflicting Git selectors (rev, tag)",
+        ),
+      },
+    ]);
+  });
+
   it("accepts both registry keys beside workspace = true, as Cargo does", () => {
     const value = readDemo(`
 [dependencies]
@@ -765,14 +985,16 @@ invalid_modern = { version = "1", default-features = "no" }
     expect(byName.get("both")?.default_features).toBe(true);
     expect(byName.get("invalid")?.default_features).toBeNull();
     expect(byName.get("invalid_modern")?.default_features).toBeNull();
-    expect(value.diagnostics).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          source_pointer: "/dependencies/invalid",
-          message: expect.stringContaining("default_features is not a boolean"),
-        }),
-      ]),
-    );
+    expect(value.diagnostics).toMatchObject([
+      {
+        source_pointer: "/dependencies/invalid",
+        message: expect.stringContaining("default_features is not a boolean"),
+      },
+      {
+        source_pointer: "/dependencies/invalid_modern",
+        message: expect.stringContaining("default-features is not a boolean"),
+      },
+    ]);
   });
 
   it("reports the unsupported legacy spelling in edition 2024", () => {
@@ -831,6 +1053,49 @@ legacy = { version = "1", default_features = false }
     );
     expect(value.dependencies[0]?.default_features).toBeNull();
     expect(value.source_coverage.status).toBe("partial");
+  });
+});
+
+describe("Cargo package workspace membership", () => {
+  it.each(["package", "project"])(
+    "reports conflicting workspace roots at the selected [%s] declaration",
+    (section) => {
+      const value = read(`[${section}]
+name = "demo"
+workspace = ".."
+[workspace]
+members = ["lib"]
+[dependencies]
+helper = "1"
+`);
+      expect(value.diagnostics).toMatchObject([
+        {
+          code: "invalid-package-table",
+          source_pointer: `/${section}/workspace`,
+          message: expect.stringContaining("[workspace]"),
+        },
+      ]);
+      expect(value.source_coverage.status).toBe("partial");
+      expect(value.workspace.members).toEqual(["lib"]);
+      expect(value.packages[0]?.is_workspace_root).toBe(true);
+      expect(value.dependencies[0]?.name).toBe("helper");
+    },
+  );
+
+  it("rejects a boolean workspace path without losing inherited settings", () => {
+    const value = readDemo("workspace = true\nversion.workspace = true");
+    expect(value.diagnostics).toMatchObject([
+      { code: "invalid-package-table", source_pointer: "/package/workspace" },
+    ]);
+    expect(value.source_coverage.status).toBe("partial");
+    expect(value.packages[0]?.version).toBe("inherited");
+  });
+
+  it("accepts a member pointing to a workspace outside the inspected file", () => {
+    const value = readDemo('workspace = "../root"\nversion.workspace = true');
+    expect(value.diagnostics).toEqual([]);
+    expect(value.packages[0]?.is_workspace_root).toBe(false);
+    expect(value.source_coverage.status).toBe("complete-within-scope");
   });
 });
 

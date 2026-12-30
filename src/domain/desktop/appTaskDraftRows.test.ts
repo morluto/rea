@@ -676,6 +676,25 @@ it("distinguishes full keyless row counts from projected matches", () => {
   ]);
 });
 
+it.each([{ primary_key: [] }, { primary_key: ["id"] }])(
+  "checks table cardinality after a bulk deletion with primary key $primary_key",
+  ({ primary_key }) => {
+    const notes = (rows: JsonValue[][]) =>
+      database({ notes: { ...table(""), primary_key, rows } });
+    const rows = Array.from({ length: 11 }, (_, id) => [id, "note"]);
+    const after = notes(rows.slice(0, 1));
+    const checks = draft(notes(rows), after)?.suggested ?? [];
+    const passes = (view: JsonValue) =>
+      passing(FILE, view, checks, "sqlite").every(Boolean);
+    expect(passes(after)).toBe(true);
+    expect.soft(passes(database({}))).toBe(false);
+    expect.soft(passes(notes([]))).toBe(false);
+    expect.soft(passes(notes([rows[0]!, rows[10]!]))).toBe(false);
+    expect(passes(notes([rows[1]!]))).toBe(false);
+    expect(checks).toHaveLength(10);
+  },
+);
+
 it.each(["insert", "delete"] as const)(
   "stops matching rows once a bulk %s fills the draft",
   (operation) => {
@@ -704,13 +723,20 @@ it.each(["insert", "delete"] as const)(
     const after = notes(deleting ? rows.slice(0, 1) : rows);
     const checks = draft(before, after)?.suggested ?? [];
     expect(checks).toHaveLength(10);
-    expect(checks[0]?.kind).toBe(deleting ? "file_present" : "row_present");
-    expect(checks.at(-1)).toEqual({
+    expect(checks.at(-2)).toEqual({
       kind: deleting ? "row_absent" : "row_present",
       file: FILE,
       table: "notes",
-      where: { id: 9 },
+      where: { id: deleting ? 9 : 8 },
     });
+    expect(checks.at(-1)).toEqual({
+      kind: "row_count",
+      file: FILE,
+      table: "notes",
+      equals: deleting ? 1 : rows.length,
+    });
+    const replay = notes(deleting ? [] : rows.slice(0, -1));
+    expect(passing(FILE, replay, checks, "sqlite")).toContain(false);
     expect(reads).toBeLessThan(rows.length);
     expect(passing(FILE, after, checks, "sqlite").every(Boolean)).toBe(true);
     expect(passing(FILE, before, checks, "sqlite").every(Boolean)).toBe(false);

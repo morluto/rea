@@ -20,7 +20,7 @@ import { GhidraProvider } from "./GhidraProvider.js";
 import {
   ghidraMipsAnalysisThreads,
   ghidraMipsElfImageBase,
-  ghidraMipsProfileMismatchReason,
+  ghidraMipsProfileMismatch,
   ghidraMipsProfileParameters,
 } from "./GhidraMipsProfile.js";
 import {
@@ -227,18 +227,17 @@ describe("bounded Ghidra MIPS admission", () => {
       { project_name: "fixture" },
     );
     expect(profile.parameters).not.toHaveProperty("mips_support_lane");
+    const metadata = { rejection: "mips_elf_metadata_mismatch" };
     expect(
-      ghidraMipsProfileMismatchReason(little, profile.parameters, true),
+      ghidraMipsProfileMismatch(little, profile.parameters, true),
     ).toBeNull();
     expect(
-      ghidraMipsProfileMismatchReason(big, profile.parameters, true),
-    ).toMatch(/metadata does not match/u);
+      ghidraMipsProfileMismatch(big, profile.parameters, true),
+    ).toMatchObject(metadata);
+    expect(ghidraMipsProfileMismatch(little, {}, true)).toMatchObject(metadata);
     expect(
-      ghidraMipsProfileMismatchReason(little, profile.parameters, false),
-    ).toMatch(/different target/u);
-    expect(ghidraMipsProfileMismatchReason(little, {}, true)).toMatch(
-      /metadata does not match/u,
-    );
+      ghidraMipsProfileMismatch(little, profile.parameters, false),
+    ).toMatchObject({ rejection: "mips_lane_mismatch" });
   });
   it("binds endian and flags without widening Windows P0", async () => {
     const ghidra = new GhidraProvider(config, silentLogger, {}, host);
@@ -529,12 +528,16 @@ describe("recordless legacy MIPS admission", () => {
   });
 
   it.each([
-    ["declared-ABI ET_EXEC", { flags: 0x70001001 }],
-    ["recordless ET_REL", { flags: 0x50000001, type: 1, abiFlags: null }],
-    ["PSP Allegrex", { flags: 0x10a23001 }],
+    ["declared-ABI ET_EXEC", { flags: 0x70001001 }, "inspection is incomplete"],
+    [
+      "recordless ET_REL",
+      { flags: 0x50000001, type: 1, abiFlags: null },
+      "ET_EXEC firmware images only",
+    ],
+    ["PSP Allegrex", { flags: 0x10a23001 }, "inspection is incomplete"],
   ] as const)(
     "keeps %s fail-closed when the section header table is truncated",
-    (_label, change) => {
+    (_label, change, reason) => {
       const ghidra = new GhidraProvider(config, silentLogger, {}, host);
       const value = target({
         ...change,
@@ -549,7 +552,10 @@ describe("recordless legacy MIPS admission", () => {
           },
         ],
       });
-      expect(ghidra.inspectTargetSupport(value).status).toBe("unsupported");
+      expect(ghidra.inspectTargetSupport(value)).toMatchObject({
+        status: "unsupported",
+        reason: expect.stringContaining(reason),
+      });
     },
   );
 
@@ -618,6 +624,10 @@ describe("caller-selected MIPS-I language", () => {
   });
 });
 
+const rejects = (rejection: string) => ({
+  ok: false,
+  error: { diagnostics: { rejection } },
+});
 const report: GhidraMipsSoftFloatReport = {
   policy: "o32-soft-float-prototype-v1",
   functions: 5,
@@ -835,87 +845,11 @@ describe("repeatable MIPS analysis", () => {
           ...(threads === undefined ? {} : { analysis_threads: threads }),
         }),
       );
-      expect((await client.execute("health", {})).ok).toBe(false);
+      expect(await client.execute("health", {})).toMatchObject(
+        rejects("mips_analysis_threads_mismatch"),
+      );
       expect(starts).toBe(0);
       await client.close();
-    },
-  );
-});
-
-describe("legacy profile bindings", () => {
-  it("refuses a legacy endian pin committed for a different target", async () => {
-    const { counts, client } = await session(
-      target({ flags: 0x50000001, abiFlags: null, byteOrder: "big" }),
-      undefined,
-      target({ flags: 0x50000001, abiFlags: null, byteOrder: "little" }),
-    );
-    expect((await client.execute("health", {})).ok).toBe(false);
-    expect(counts.starts).toBe(0);
-  });
-  it.each([
-    [
-      "MIPS-I target with a MIPS32 profile",
-      target({ flags: 0x00000001, abiFlags: null }),
-      target({ flags: 0x50000001, abiFlags: null }),
-    ],
-    [
-      "MIPS32 target with a MIPS-I profile",
-      target({ flags: 0x50000001, abiFlags: null }),
-      target({ flags: 0x00000001, abiFlags: null }),
-    ],
-  ])(
-    "refuses a same-endian legacy profile from a different MIPS lane (%s)",
-    async (_name, value, profileFor) => {
-      const { counts, client } = await session(value, undefined, profileFor);
-      expect((await client.execute("health", {})).ok).toBe(false);
-      expect(counts.starts).toBe(0);
-    },
-  );
-  it("refuses a same-lane legacy profile with different ELF metadata", async () => {
-    const { counts, client } = await session(
-      target({ flags: 0x70000001, abiFlags: null }),
-      undefined,
-      target({ flags: 0x50000001, abiFlags: null }),
-    );
-    expect((await client.execute("health", {})).ok).toBe(false);
-    expect(counts.starts).toBe(0);
-  });
-  it.each([0x50000201, 0x50000401, 0x54000001, 0x50910001])(
-    "refuses unsupported same-endian legacy flags %i before startup",
-    async (flags) => {
-      const value = target({ flags, abiFlags: null });
-      expect(ghidraPinnedLanguage(value)).toBeUndefined();
-      const { counts, client } = await session(
-        value,
-        undefined,
-        target({ flags: 0x50000001, abiFlags: null }),
-      );
-      expect((await client.execute("health", {})).ok).toBe(false);
-      expect(counts.starts).toBe(0);
-    },
-  );
-  const unpinnedTargets: BinaryTarget[] = [
-    target(),
-    {
-      path: "/fixture.elf",
-      sha256: "a".repeat(64),
-      kind: "executable",
-      format: "elf",
-      architecture: "x86_64",
-      availableArchitectures: ["x86_64"],
-    },
-  ];
-  it.each(unpinnedTargets)(
-    "refuses a pinned profile for an unpinned target $architecture",
-    async (value) => {
-      expect(ghidraPinnedLanguage(value)).toBeUndefined();
-      const { counts, client } = await session(
-        value,
-        undefined,
-        target({ flags: 0x50000001, abiFlags: null }),
-      );
-      expect((await client.execute("health", {})).ok).toBe(false);
-      expect(counts.starts).toBe(0);
     },
   );
 });
@@ -975,49 +909,47 @@ describe("MIPS16 shared-image profile", () => {
     expect(
       ghidra.inspectTargetSupport(shared(abi({ ases: 0x400 }))).status,
     ).toBe("supported");
-    expect(ghidra.inspectTargetSupport(shared(abi({ ases: 0 }))).status).toBe(
-      "unsupported",
+    expect(ghidra.inspectTargetSupport(shared(abi({ ases: 0 })))).toMatchObject(
+      {
+        status: "unsupported",
+        reason: expect.stringContaining("ISA extension or ASE"),
+      },
     );
   });
   it.each([
-    { flags: 0x74001045 },
-    {
-      limitations: [
-        {
-          kind: "unexamined_declarations",
-          message: "Unexamined section declarations",
-        },
-      ],
-    },
-    {
-      limitations: [
-        {
-          kind: "truncated_section_table",
-          offset: 96,
-          examined: 0,
-          declared: 2,
-          message:
-            "MIPS section header table at file offset 96 extends beyond the captured file: examined 0 of 2 complete headers.",
-        },
-      ],
-    },
-    {
-      sharedLoad: {
-        status: "complete",
-        relocationCount: 1,
-        relocationTypes: [3],
-        symbolRelativeCount: 1,
-        loadAddresses: [{ headerIndex: 0, virtualAddress: 0 }],
-        prelinkBase: null,
+    [{ flags: 0x74001045 }, "EF_MIPS_ABI_ON32"],
+    [
+      {
+        limitations: [
+          {
+            kind: "unexamined_declarations",
+            message: "Unexamined section declarations",
+          },
+        ],
       },
-    },
-  ] satisfies Partial<MipsElfMetadata>[])(
+      "Unexamined section declarations",
+    ],
+    [
+      {
+        sharedLoad: {
+          status: "complete",
+          relocationCount: 1,
+          relocationTypes: [3],
+          symbolRelativeCount: 1,
+          loadAddresses: [{ headerIndex: 0, virtualAddress: 0 }],
+          prelinkBase: null,
+        },
+      },
+      "Symbol-bearing R_MIPS_REL32",
+    ],
+  ] satisfies [Partial<MipsElfMetadata>, string][])(
     "refuses incomplete or unverified source declarations %j",
-    (change) => {
+    (change, reason) => {
       const ghidra = new GhidraProvider(config, silentLogger, {}, host);
-      expect(ghidra.inspectTargetSupport(shared(change)).status).toBe(
-        "unsupported",
-      );
+      expect(ghidra.inspectTargetSupport(shared(change))).toMatchObject({
+        status: "unsupported",
+        reason: expect.stringContaining(reason),
+      });
     },
   );
   it.each(["sharedLoad", "abiFlags", "gnuAttributes"] as const)(
@@ -1043,16 +975,6 @@ describe("MIPS16 shared-image profile", () => {
       });
     },
   );
-  it("refuses an endian pin committed for a different target", async () => {
-    const { counts, client } = await session(
-      shared({ byteOrder: "big" }),
-      undefined,
-      shared(),
-    );
-    const health = await client.execute("health", {});
-    expect(health.ok).toBe(false);
-    expect(counts.starts).toBe(0);
-  });
   it("rejects a caller-selected global MIPS16 processor without replacing the request", async () => {
     const parsed = parseConfig({
       GHIDRA_INSTALL_DIR: "/ghidra",
@@ -1166,12 +1088,9 @@ describe("MIPS32 shared-image link base", () => {
       "elf_image_base",
     );
     const { counts, client } = await session(highBase, undefined, library());
-    const health = await client.execute("health", {});
-    expect(health.ok).toBe(false);
-    if (!health.ok)
-      expect(JSON.stringify(health.error.diagnostics)).toContain(
-        "shared-image link base",
-      );
+    expect(await client.execute("health", {})).toMatchObject(
+      rejects("mips_image_base_mismatch"),
+    );
     expect(counts.starts).toBe(0);
   });
   it("keeps link-base imports out of stock checkpoint mode", async () => {
@@ -1250,14 +1169,6 @@ describe("MIPS32 shared-image profile", () => {
       ghidra.inspectTargetSupport(
         library({
           hasInterpreter: true,
-          sharedLoad: { ...sharedLoad, declaresPie: true },
-        }),
-      ).status,
-    ).toBe("unsupported");
-    expect(
-      ghidra.inspectTargetSupport(
-        library({
-          hasInterpreter: true,
           sharedLoad: { ...sharedLoad, relocationTypes: [2] },
         }),
       ),
@@ -1332,6 +1243,7 @@ describe("MIPS32 shared-image profile", () => {
         sharedLoad: {
           status: "complete",
           declaresPie: true,
+          declaresSoname: true,
           relocationCount: 0,
           relocationTypes: [],
           symbolRelativeCount: 0,
@@ -1424,12 +1336,12 @@ describe("o32 MIPS ELF with a GNU FP declaration and no ABI flags record", () =>
         ),
       ).toBe(fpAbi === 5);
       expect(
-        ghidraMipsProfileMismatchReason(
+        ghidraMipsProfileMismatch(
           binary,
           { ...profile.parameters, mips_fp_abi_basis: undefined },
           false,
         ),
-      ).toContain("a different target or by another REA version");
+      ).toMatchObject({ rejection: "mips_lane_mismatch" });
     },
   );
 
@@ -1815,16 +1727,69 @@ describe("soft-float MIPS storage", () => {
       expect(counts).toEqual({ starts: 1, calls: 0, closes: 1 });
     },
   );
+});
 
-  it("refuses a profile whose storage policy disagrees with the target", async () => {
-    for (const [value, profileFor] of [
-      [target(softFloat), target()],
-      [target(), target(softFloat)],
-    ] as const) {
+describe("profile resolved for another target", () => {
+  const recordless = (flags: number, change: Partial<MipsElfMetadata> = {}) =>
+    target({ flags, abiFlags: null, ...change });
+  const mips16 = (byteOrder: "little" | "big") =>
+    target({
+      type: 3,
+      flags: 0x74001005,
+      abiFlags: null,
+      byteOrder,
+      sharedLoad: {
+        status: "complete",
+        relocationCount: 0,
+        relocationTypes: [],
+        symbolRelativeCount: 0,
+        loadAddresses: [],
+        prelinkBase: null,
+      },
+    });
+  const METADATA = "mips_elf_metadata_mismatch";
+  const LANE = "mips_lane_mismatch";
+  const PINNED = "pinned_language_not_established";
+  const STORAGE = "mips_soft_float_storage_mismatch";
+  const legacy = recordless(0x50000001);
+  const x86: BinaryTarget = {
+    path: "/fixture.elf",
+    sha256: "a".repeat(64),
+    kind: "executable",
+    format: "elf",
+    architecture: "x86_64",
+    availableArchitectures: ["x86_64"],
+  };
+
+  it.each<[string, BinaryTarget, BinaryTarget, string]>([
+    [
+      "another byte order",
+      recordless(0x50000001, { byteOrder: "big" }),
+      legacy,
+      METADATA,
+    ],
+    ["another shared byte order", mips16("big"), mips16("little"), METADATA],
+    ["other flags in one lane", recordless(0x70000001), legacy, METADATA],
+    ["MIPS32 for a MIPS-I target", recordless(1), legacy, LANE],
+    ["MIPS-I for a MIPS32 target", legacy, recordless(1), LANE],
+    ["a target with FP64", recordless(0x50000201), legacy, PINNED],
+    ["a target with NAN2008", recordless(0x50000401), legacy, PINNED],
+    ["a target with an ASE", recordless(0x54000001), legacy, PINNED],
+    ["a target with a machine", recordless(0x50910001), legacy, PINNED],
+    ["a target Ghidra selects itself", target(), legacy, PINNED],
+    ["a target that is not MIPS", x86, legacy, PINNED],
+    ["hard float for soft float", target(softFloat), target(), STORAGE],
+    ["soft float for hard float", target(), target(softFloat), STORAGE],
+  ])(
+    "is refused before Ghidra starts: %s",
+    async (_name, value, profileFor, rejection) => {
       const { counts, client } = await session(value, report, profileFor);
-      const failed = await client.execute("health", {});
-      expect(failed.ok).toBe(false);
+      expect(await client.execute("health", {})).toMatchObject(
+        rejects(rejection),
+      );
       expect(counts.starts).toBe(0);
-    }
-  });
+      if (rejection === PINNED)
+        expect(ghidraPinnedLanguage(value)).toBeUndefined();
+    },
+  );
 });

@@ -137,7 +137,7 @@ if (process.argv[2] === "mcp") {
     expect(missing.exitCode).toBe(1);
     expect(missing.stderr).toContain("ERR_MODULE_NOT_FOUND");
     expect(missing.stderr).toMatch(
-      /dist[/\\]contracts[/\\]catalog[/\\]catalogIdentity\.js/u,
+      /dist[/\\]config[/\\]mcpTargetEnvironment\.js/u,
     );
     await symlink(
       resolve("dist"),
@@ -152,6 +152,7 @@ if (process.argv[2] === "mcp") {
       version,
       source: tarball,
       mcpTools: snapshot.tools.tools.length,
+      canonicalMcpTools: snapshot.tools.tools.length,
     });
     if (process.platform !== "win32")
       expect(result.verifier_run.process_lineage).toMatchObject({

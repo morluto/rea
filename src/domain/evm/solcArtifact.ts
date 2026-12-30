@@ -165,6 +165,7 @@ export const solcCompilerDiagnosticsSchema = z
     (values) => orderedDisjoint(values.map((value) => value.source_range)),
     {
       message: "Diagnostic source ranges overlap or contradict pointer order",
+      params: { constraint: "diagnostics-ordered-disjoint" },
     },
   )
   .nullable();
@@ -211,6 +212,7 @@ export const solcArtifactSchema = z
       context.addIssue({
         code: "custom",
         message: "Compiler object ranges must contain at least an object token",
+        params: { constraint: "range-holds-an-object" },
       });
     if (
       value.object !== null &&
@@ -232,6 +234,7 @@ export const solcArtifactSchema = z
       context.addIssue({
         code: "custom",
         message: "Bytecode range is outside selected contract",
+        params: { constraint: "bytecode-inside-contract" },
       });
     for (const facet of ["link_references", "immutable_references"] as const) {
       const references = value[facet];
@@ -276,6 +279,7 @@ export const solcArtifactSchema = z
       context.addIssue({
         code: "custom",
         message: "Object range is outside selected bytecode",
+        params: { constraint: "object-inside-bytecode" },
       });
     if (
       value.metadata.source_range !== null &&
@@ -286,6 +290,7 @@ export const solcArtifactSchema = z
       context.addIssue({
         code: "custom",
         message: "Metadata range is outside selected contract",
+        params: { constraint: "metadata-inside-contract" },
       });
     if (
       value.metadata.source_range !== null &&
@@ -309,6 +314,7 @@ export const solcArtifactSchema = z
       context.addIssue({
         code: "custom",
         message: "Bytecode object and reference source ranges overlap",
+        params: { constraint: "object-and-references-disjoint" },
       });
     const firstDiagnostic = value.diagnostics?.at(0)?.source_range;
     const lastDiagnostic = value.diagnostics?.at(-1)?.source_range;
@@ -323,6 +329,7 @@ export const solcArtifactSchema = z
           path: ["diagnostics"],
           message:
             "Compiler diagnostics region overlaps or straddles selected contract",
+          params: { constraint: "diagnostics-outside-contract" },
         });
       else if (value.contract_range.start >= diagnosticsSpan.end) {
         const wrappers =
@@ -335,6 +342,7 @@ export const solcArtifactSchema = z
             path: ["diagnostics"],
             message:
               "Compiler diagnostics region leaves no room for the JSON wrappers between it and the selected contract",
+            params: { constraint: "diagnostics-leave-wrapper-room" },
           });
       } else if (
         firstDiagnostic.start - value.contract_range.end <
@@ -345,12 +353,17 @@ export const solcArtifactSchema = z
           path: ["diagnostics"],
           message:
             "Compiler diagnostics region leaves no room for the JSON wrappers between the selected contract and it",
+          params: { constraint: "diagnostics-leave-wrapper-room" },
         });
     }
   })
   .superRefine((value, context) => {
-    const issue = (message: string) =>
-      context.addIssue({ code: "custom", message });
+    const issue = (message: string, constraint?: string) =>
+      context.addIssue({
+        code: "custom",
+        message,
+        ...(constraint === undefined ? {} : { params: { constraint } }),
+      });
     const escape = (segment: string) =>
       segment.replaceAll("~", "~0").replaceAll("/", "~1");
     const key = solcBytecodeProperty(value.selection.bytecode_kind);
@@ -374,7 +387,10 @@ export const solcArtifactSchema = z
       );
     const hasPlaceholders = value.placeholders.length > 0;
     if ((value.status === "unlinked") !== hasPlaceholders)
-      issue("Placeholder presence differs from compiler object status");
+      issue(
+        "Placeholder presence differs from compiler object status",
+        "placeholders-match-status",
+      );
     const metadata = value.metadata;
     const metadataAbsent = metadata.parse_status === "absent";
     if (metadata.source_kind !== "non-string") {
@@ -388,6 +404,7 @@ export const solcArtifactSchema = z
           code: "custom",
           path: ["metadata"],
           message: "Compiler metadata facts must match the retained source.",
+          params: { constraint: "facts-match-source" },
         });
     } else {
       const parsed = metadata.raw === null ? null : strictTree(metadata.raw);
@@ -415,6 +432,7 @@ export const solcArtifactSchema = z
         path: ["metadata"],
         message:
           "Compiler metadata status requires retained source and consistent parsed fact availability.",
+        params: { constraint: "status-matches-availability" },
       });
     if (metadata.raw !== null && metadata.source_range !== null) {
       const length = spanLength(metadata.source_range);
@@ -423,12 +441,19 @@ export const solcArtifactSchema = z
           ? length < JSON.stringify(metadata.raw).length
           : length !== metadata.raw.length
       )
-        issue("Metadata range cannot contain the retained source token");
+        issue(
+          "Metadata range cannot contain the retained source token",
+          "metadata-fits-range",
+        );
     }
   })
   .superRefine((value, context) => {
-    const issue = (message: string) =>
-      context.addIssue({ code: "custom", message });
+    const issue = (message: string, constraint?: string) =>
+      context.addIssue({
+        code: "custom",
+        message,
+        ...(constraint === undefined ? {} : { params: { constraint } }),
+      });
     if (value.object !== null) {
       const examined = inspectSolcBytecodeObject(value.object);
       if (!examined.ok) {
@@ -457,7 +482,10 @@ export const solcArtifactSchema = z
           );
         })
       )
-        issue("Placeholder span differs from compiler object");
+        issue(
+          "Placeholder span differs from compiler object",
+          "placeholders-match-object",
+        );
     }
   });
 export type SolcArtifact = z.infer<typeof solcArtifactSchema>;

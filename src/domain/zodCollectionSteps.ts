@@ -57,12 +57,21 @@ export const checkValueAtPath = <Value>(
   return undefined;
 };
 
+export const createCollectionCheckpoint = (): (() => boolean) => {
+  let visited = 0;
+  return () => {
+    const count = visited++;
+    return count > 0 && count % ELEMENTS_PER_STEP === 0;
+  };
+};
+
 export function* checkRowsSteps(
   schema: z.ZodArray<z.ZodType>,
   value: unknown,
   path: IssuePath,
   issues: Issues,
   checkRow?: CheckRow,
+  checkpoint = createCollectionCheckpoint(),
 ): Generator<void, number> {
   if (!Array.isArray(value)) {
     checkValueAtPath(schema, value, path, issues);
@@ -70,7 +79,7 @@ export function* checkRowsSteps(
   }
   let index = 0;
   for (const row of value) {
-    if (index > 0 && index % ELEMENTS_PER_STEP === 0) yield;
+    if (checkpoint()) yield;
     const rowPath = [...path, index++];
     if (checkRow === undefined)
       checkValueAtPath(schema.element, row, rowPath, issues);

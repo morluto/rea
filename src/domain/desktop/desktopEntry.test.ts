@@ -288,12 +288,14 @@ describe("expandDesktopExec", () => {
     });
   });
 
-  it("refuses an unlisted code", () => {
-    expect(expandDesktopExec(["editor", "--name=%q"], context, [])).toEqual({
-      ok: false,
-      error: { code: "%q" },
-    });
-  });
+  it.each(["%q", "%1", "%-", "%"])(
+    "refuses an invalid field code %j",
+    (field) => {
+      expect(
+        expandDesktopExec(["editor", `--name=${field}`], context, []),
+      ).toEqual({ ok: false, error: { code: field } });
+    },
+  );
 });
 
 describe("unwrapDesktopCommand", () => {

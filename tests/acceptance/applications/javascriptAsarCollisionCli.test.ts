@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { writeFile } from "node:fs/promises";
+import { mkdir, readdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
 
@@ -77,5 +77,38 @@ cliTest(
     });
     expect(result.stdout).toContain("café.js");
     expect(result.stdout).toContain("unknown");
+  },
+);
+
+cliTest.runIf(process.platform === "darwin")(
+  "keeps process helper files out of the selected archive's unpacked directory",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-asar-home-");
+    const archive = join(root, "target");
+    const selected = join(root, "app.asar");
+    const home = `${selected}.unpacked`;
+    const script = Buffer.from("console.log(1);");
+    const files = { "main.js": { size: script.length, unpacked: true } };
+    await writeFile(archive, asarHeaderBytes(JSON.stringify({ files })));
+    await symlink(archive, selected);
+    await mkdir(home);
+    await writeFile(join(home, "main.js"), script);
+    const result = await cli.run({
+      arguments: ["analyze-javascript-application", selected, "--json"],
+      freshProcess: true,
+      environment: {
+        HOME: home,
+        USERPROFILE: home,
+        REA_DARWIN_MODULE_CACHE_PATH: undefined,
+        REA_DARWIN_SWIFTC_PATH: undefined,
+      },
+    });
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(result.json).toMatchObject({
+      normalized_result: {
+        statistics: { parsed_javascript_files: 1, parse_failures: 0 },
+      },
+    });
+    expect(await readdir(home)).toEqual(["main.js"]);
   },
 );

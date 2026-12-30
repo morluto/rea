@@ -215,6 +215,9 @@ codesign can select, `slices.checked` the ones whose own signing state was
 read, and `slices.unsigned` those reported unsigned. Any other slice in
 `architectures` that is not in `checked`, and any slice behind
 `unmapped: true`, has an unknown signing state.
+A slice that some codesign releases do not know by name, such as `arm64e.x1`, is
+requested by CPU type and subtype instead, so `provenance` shows
+`-a 16777228,12`.
 
 ## Background jobs, services and helpers
 
@@ -379,6 +382,10 @@ including repeats, stop at 65536 per slice. A larger table is unsupported
 instead of caching one string per offset.
 Nothing is executed and no Apple tool is required, so the tool also works off
 macOS.
+
+Each Mach-O slice can declare its own install name with `LC_ID_DYLIB`.
+If a slice repeats that command, the trace marks the candidate as
+`malformed`, even when the two names agree.
 
 Resolution follows dyld:
 

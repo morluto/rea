@@ -80,6 +80,70 @@ static void lineage(const char *self, const char *image) {
   close(ready[1]);
 }
 
+static void observe_parent(const char *stage, pid_t expected) {
+  for (int attempt = 0; attempt < 5000; attempt++) {
+    pid_t parent = getppid();
+    if (parent == expected) {
+      fact(stage, getpid(), parent, 0);
+      return;
+    }
+    pause_ms(1);
+  }
+  _exit(101);
+}
+
+static void adoptions(const char *mode) {
+  pid_t root = getpid();
+  int ready[2];
+  int through_middle = strcmp(mode, "direct") != 0;
+  int stay = strcmp(mode, "stay") == 0;
+  if (prctl(PR_SET_CHILD_SUBREAPER, 1L) || pipe(ready)) _exit(102);
+  fact("root", root, getppid(), 0);
+  pid_t middle = fork();
+  if (middle < 0) _exit(103);
+  if (middle == 0) {
+    middle = getpid();
+    if (through_middle && prctl(PR_SET_CHILD_SUBREAPER, 1L)) _exit(104);
+    fact("middle", middle, getppid(), 0);
+    pid_t worker = fork();
+    if (worker < 0) _exit(105);
+    char byte;
+    if (worker == 0) {
+      worker = getpid();
+      fact("worker", worker, getppid(), 0);
+      pid_t leaf = fork();
+      if (leaf < 0) _exit(106);
+      if (leaf == 0) {
+        close(ready[0]);
+        observe_parent("born", worker);
+        if (write(ready[1], "b", 1) != 1) _exit(107);
+        observe_parent("adopted", through_middle ? middle : root);
+        if (write(ready[1], "a", 1) != 1) _exit(108);
+        observe_parent("final", stay ? middle : root);
+        _exit(0);
+      }
+      close(ready[1]);
+      _exit(read(ready[0], &byte, 1) == 1 && byte == 'b' ? 0 : 109);
+    }
+    close(ready[1]);
+    if (reap(worker) || read(ready[0], &byte, 1) != 1 || byte != 'a') _exit(110);
+    _exit(stay ? reap(-1) : 0);
+  }
+  close(ready[0]);
+  close(ready[1]);
+  if (reap(middle) || (!stay && reap(-1))) _exit(111);
+}
+
+static int interact(void) {
+  char line[32];
+  if (write(1, "tree-marker\r\n", 13) != 13) return 67;
+  ssize_t size = read(0, line, sizeof line);
+  int file = open("observed/result.txt", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+  if (file < 0 || size <= 0 || write(file, line, size) != size) return 68;
+  close(file);
+  return 0;
+}
+
 int main(int count, char **arguments) {
   if (count == 8 && strcmp(arguments[1], "grandchild") == 0) {
     oracle_path = arguments[7];
@@ -88,6 +152,10 @@ int main(int count, char **arguments) {
   if (count != 4) return 64;
   const char *mode = arguments[1];
   oracle_path = arguments[2];
+  if (strcmp(mode, "direct") == 0 || strcmp(mode, "via") == 0 || strcmp(mode, "stay") == 0) {
+    adoptions(mode);
+    return interact();
+  }
   if (strcmp(mode, "empty") != 0) {
     pid_t first = fork();
     if (first == 0) _exit(7);
@@ -125,11 +193,5 @@ int main(int count, char **arguments) {
     if (extra == 0) _exit(0);
     fact("extra", extra, getpid(), reap(extra));
   }
-  char line[32];
-  if (write(1, "tree-marker\r\n", 13) != 13) return 67;
-  ssize_t size = read(0, line, sizeof line);
-  int file = open("observed/result.txt", O_WRONLY | O_CREAT | O_TRUNC, 0644);
-  if (file < 0 || size <= 0 || write(file, line, size) != size) return 68;
-  close(file);
-  return 0;
+  return interact();
 }

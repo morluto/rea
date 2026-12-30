@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { completeSteps } from "../../../tests/support/completeSteps.js";
 import {
   baml,
   bamlDocument,
@@ -14,7 +15,7 @@ import {
   type BamlDocument,
   type BamlLimits,
 } from "./baml.js";
-import { decodeBaml } from "./bamlDecoder.js";
+import { decodeBamlSteps } from "./bamlDecoder.js";
 
 const LIMITS = {
   max_records: BAML_READ_BUDGETS.max_records.default_value,
@@ -23,7 +24,7 @@ const LIMITS = {
 };
 const ARTIFACT = { path: "/x/view.baml", sha256: "0".repeat(64), bytes: 0 };
 const decode = (bytes: Buffer, limits: Partial<BamlLimits> = {}) =>
-  decodeBaml(bytes, ARTIFACT, { ...LIMITS, ...limits });
+  completeSteps(decodeBamlSteps(bytes, ARTIFACT, { ...LIMITS, ...limits }));
 const failure = (bytes: Buffer, limits: Partial<BamlLimits> = {}) => {
   try {
     decode(bytes, limits);

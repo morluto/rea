@@ -723,7 +723,10 @@ The aggregate `truncated` flag summarizes these observations. Comparisons retain
 results for unaffected dimensions. If the hash budget omits a file's digest,
 different retained digests for another path still mark the filesystem dimension
 `changed`. Incomplete captures leave the first divergence across all dimensions
-unknown.
+unknown. If either capture has observed process-tree coverage, locating the first
+divergence requires comparable event coverage from both captures. Observed
+changes in other dimensions remain visible when that coverage is missing or
+incomplete.
 Trace assertions use coverage for the sources they select, so an assertion
 about complete raw terminal output need not fail because rendered snapshots
 were omitted. A trace difference applies to the dimensions identified by its

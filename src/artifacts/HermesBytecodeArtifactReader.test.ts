@@ -3,10 +3,8 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 import { zipArchive } from "../domain/desktop/zipArchive.fixture.js";
 import { HERMES_BYTECODE_MAGIC } from "../domain/javascript/hermesBytecode.js";
-import {
-  inventoryArtifact,
-  withArtifactResourceScope,
-} from "../../tests/fixtures/artifactInventory.js";
+import { inventoryArtifact } from "../../tests/fixtures/artifactInventory.js";
+import { withArtifactResourceScope } from "../../tests/fixtures/artifactResourceScope.js";
 import {
   createTestTempDirectory,
   createTestTempFile,

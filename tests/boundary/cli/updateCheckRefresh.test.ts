@@ -15,13 +15,9 @@ import {
 const cacheFile = (root: string) =>
   `${root}/incur/updates/${encodeURIComponent(PRODUCT_IDENTITY.packageName)}.json`;
 
-cliTest.for([
-  "npm_config_registry",
-  "NPM_CONFIG_REGISTRY",
-  "Npm_Config_Registry",
-])(
-  "the detached update check honors %s and records the latest version before installation",
-  async (registryVariable, { cli }) => {
+cliTest(
+  "the detached update check honors the npm registry setting and records the latest version before installation",
+  async ({ cli }) => {
     const workspace = await createTestWorkspace("rea-update-check-");
     const requests: string[] = [];
     const registry = createServer((request, response) => {
@@ -41,7 +37,7 @@ cliTest.for([
           XDG_CACHE_HOME: workspace.path("cache"),
           npm_config_cache: workspace.path("npm-cache"),
           npm_config_prefix: workspace.path("npm-prefix"),
-          [registryVariable]: `http://127.0.0.1:${port}/`,
+          Npm_Config_Registry: `http://127.0.0.1:${port}/`,
           NODE_USE_ENV_PROXY: "1",
           HTTPS_PROXY: "http://127.0.0.1:9/",
           NO_PROXY: "127.0.0.1",

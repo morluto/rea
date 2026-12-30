@@ -67,7 +67,9 @@ header before identifying the codec.
   even when another packet follows it on the same page. The reader also
   reports the OpusTags vendor when the
   comment packet is complete and the vendor string fits the fixed 4096-byte
-  root-fact bound. Regions are each examined page and, after a finished
+  root-fact bound. Longer vendor strings still receive a UTF-8 check across
+  page boundaries, with their bytes available in the page regions.
+  Regions are each examined page and, after a finished
   comment packet, `audio.bin` for the remaining bytes. OpusTags continuation
   pages must carry the continued-packet flag and the next sequence number in
   the Opus stream. A break preserves the pages already examined, reports
@@ -110,8 +112,10 @@ header before identifying the codec.
   coverage is unknown. More than 256 audio tracks refuses as malformed, as in
   both demuxers. Coverage is unknown if the frame count, width, height,
   frame-rate numerator or denominator is zero, or if the largest frame
-  exceeds the declared file size. The reader retains the header values
-  and any frame regions it can locate.
+  exceeds the declared file size. When the frame-offset table fits within
+  that size, the largest frame must also fit in the declared bytes after
+  the table. Trailing bytes outside the declared file do not count. The
+  reader retains the header values and any frame regions it can locate.
 - **Vulkan pipeline cache**: VersionOne `headerSize`, `headerVersion`,
   `vendorID`, `deviceID` and `pipelineCacheUUID`. A cache that ends at the
   32-byte header lists only `header.bin`. In that case `opaque_bytes` is 0,
