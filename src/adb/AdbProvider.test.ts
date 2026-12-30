@@ -2008,6 +2008,177 @@ it("inspects display and window focus with a bare physical density", async () =>
   );
 });
 
+const numericIssue = (
+  command: string,
+  field: string,
+  reason: string,
+  raw_line: string,
+) => ({ command, field, reason, raw_line });
+const malformedSizes = Array.from({ length: 6 }, (_, index) =>
+  numericIssue(
+    "wm size",
+    "override_size",
+    "invalid_format",
+    ` \tOverride size: malformed-${String(index)}  \t`,
+  ),
+);
+const malformedDensities = Array.from({ length: 6 }, (_, index) =>
+  numericIssue(
+    "wm density",
+    "override_density",
+    "nonpositive",
+    ` \tOverride density: 0${" ".repeat(index + 1)}\t`,
+  ),
+);
+const PHYSICAL_SIZE = "Physical size: 1080x2340\n";
+
+it.each([
+  { density: "420\n", physical: 420, total: 0, coverage: "complete" },
+  { density: "\n", physical: null, total: 0, coverage: "partial" },
+  {
+    size: malformedSizes,
+    density: `420\n${malformedDensities.map(({ raw_line }) => raw_line).join("\n")}\n`,
+    physical: 420,
+    issues: [...malformedSizes, ...malformedDensities.slice(0, 4)],
+    total: 12,
+    coverage: "partial",
+  },
+])(
+  "reports $coverage display coverage with $total malformed numbers and density $physical",
+  async ({ size = [], density, physical, issues = [], total, coverage }) => {
+    const { binary } = await writeAdbStub(
+      shellStub({
+        "wm:size": `${PHYSICAL_SIZE}${size.map(({ raw_line }) => `${raw_line}\n`).join("")}`,
+        "wm:density": density,
+      }),
+    );
+    expect(
+      await evidenceResult(providerOver(binary), {
+        operation: "inspect_adb_display",
+        input: { serial: "emulator-5554" },
+      }),
+    ).toMatchObject({
+      physical_size: { width: 1080, height: 2340 },
+      override_size: null,
+      physical_density: physical,
+      override_density: null,
+      numeric_issues: { sample: issues, total },
+      coverage,
+    });
+  },
+);
+
+it("keeps the other display facts when no physical size is reported", async () => {
+  const { binary } = await writeAdbStub(
+    shellStub({
+      "wm:size": "Override size: 7x9\n",
+      "wm:density": "Physical density: 320\nOverride density: 480\n",
+    }),
+  );
+  expect(
+    await refusedBy(providerOver(binary), {
+      operation: "inspect_adb_display",
+      input: { serial: "emulator-5554" },
+    }),
+  ).toMatchObject({
+    code: "unreadable_output",
+    details: {
+      partial_observation: {
+        reason: "physical_size_absent",
+        result: {
+          physical_size: null,
+          override_size: { width: 7, height: 9 },
+          physical_density: 320,
+          override_density: 480,
+          numeric_issues: { sample: [], total: 0 },
+          coverage: "partial",
+        },
+      },
+    },
+  });
+});
+
+it("marks package details partial and samples ten of its malformed user ids", async () => {
+  const issues = Array.from({ length: 12 }, (_, index) =>
+    numericIssue(
+      "dumpsys package",
+      "user_id",
+      "invalid_format",
+      `  userId=bad-${String(index)}`,
+    ),
+  );
+  const { binary } = await writeAdbStub(
+    shellStub({
+      "dumpsys:package": `Package [com.example]:\n  pkg=Package{abcdef com.example}\n  versionCode=9007199254740993 minSdk=26\n  userId=0\n${issues.map(({ raw_line }) => raw_line).join("\n")}\n`,
+    }),
+  );
+  expect(
+    await evidenceResult(providerOver(binary), {
+      operation: "inspect_adb_package",
+      input: { serial: "emulator-5554", package: "com.example" },
+    }),
+  ).toMatchObject({
+    user_id: 0,
+    version_code: "9007199254740993",
+    requested_permissions_count: 0,
+    numeric_issues: { sample: issues.slice(0, 10), total: 12 },
+    coverage: "partial",
+  });
+});
+
+const unrecognizedRows = Array.from(
+  { length: 11 },
+  (_, index) => `unrecognized row ${String(index + 1)}`,
+);
+
+it.each([
+  [
+    "packages",
+    {
+      operation: "list_adb_packages",
+      input: { serial: "emulator-5554", scope: "all" },
+    },
+    "pm:list",
+    "package:/data/app/base.apk=com.example.app",
+  ],
+  [
+    "matches",
+    {
+      operation: "resolve_adb_packages",
+      input: { serial: "emulator-5554", query: "example" },
+    },
+    "pm:list",
+    "package:/data/app/base.apk=com.example.app",
+  ],
+  [
+    "processes",
+    { operation: "list_adb_processes", input: { serial: "emulator-5554" } },
+    "ps",
+    "USER PID PPID VSZ RSS WCHAN ADDR S NAME\nshell 46 1 1 3 wait 0 S adjacent",
+  ],
+  [
+    "features",
+    { operation: "list_adb_features", input: { serial: "emulator-5554" } },
+    "pm:list",
+    "feature:glEsVersion=0x30002",
+  ],
+] as const)(
+  "reports unrecognized rows beside the parsed %s",
+  async (rows, request, command, parsed) => {
+    const { binary } = await writeAdbStub(
+      shellStub({ [command]: `${parsed}\n${unrecognizedRows.join("\n")}\n` }),
+    );
+    const listed = await providerOver(binary).execute(request);
+    if (!listed.ok) throw listed.error;
+    expect(listed.value.result).toMatchObject({
+      [rows]: [expect.anything()],
+      unparsed_lines: unrecognizedRows.slice(0, 10),
+      coverage: "partial",
+    });
+    expect(listed.value.limitations.join("\n")).toMatch(/\b10 of 11\b/u);
+  },
+);
+
 it("reads Android 16 focus declarations from displays when windows omits them", async () => {
   const { binary } = await writeAdbStub(
     shellStub({
