@@ -738,4 +738,56 @@ describe("CMSIS-SVD peripherals", () => {
       "Synthesized address 0x30000000 matches 4000 CMSIS-SVD peripherals (S0, S1, S10, S100, S1000, S1001, S1002, S1003, and 3992 more); peripheral_name and register_name remain null.",
     );
   });
+
+  it("parses CMSIS-SVD 0X hex prefixes and leading plus signs in peripheral maps", () => {
+    const parsed = svdMap(`<device><peripherals>
+      <peripheral>
+        <name>GPIOD</name>
+        <baseAddress>0X40020C00</baseAddress>
+        <addressBlock>
+          <offset>+0X0</offset>
+          <size>+0X400</size>
+          <usage>registers</usage>
+        </addressBlock>
+        <registers>
+          <register>
+            <name>ODR</name>
+            <addressOffset>+0X14</addressOffset>
+          </register>
+        </registers>
+      </peripheral>
+      <peripheral derivedFrom="GPIOD">
+        <name>GPIOE</name>
+        <baseAddress>+0x40021000</baseAddress>
+      </peripheral>
+      <peripheral>
+        <name>TIM2</name>
+        <baseAddress>+1073741824</baseAddress>
+        <addressBlock>
+          <offset>+0</offset>
+          <size>+1024</size>
+          <usage>registers</usage>
+        </addressBlock>
+      </peripheral>
+    </peripherals></device>`);
+    expect(parsed.skipped).toEqual([]);
+    expect(matchSvdAddress(parsed.peripherals, 0x4002_0c14n)).toMatchObject({
+      ambiguous: false,
+      peripheralName: "GPIOD",
+      registerOffset: 0x14n,
+      registerName: "ODR",
+    });
+    expect(matchSvdAddress(parsed.peripherals, 0x4002_1014n)).toMatchObject({
+      ambiguous: false,
+      peripheralName: "GPIOE",
+      registerOffset: 0x14n,
+      registerName: "ODR",
+    });
+    expect(matchSvdAddress(parsed.peripherals, 0x4000_0004n)).toMatchObject({
+      ambiguous: false,
+      peripheralName: "TIM2",
+      registerOffset: 0x4n,
+      registerName: null,
+    });
+  });
 });

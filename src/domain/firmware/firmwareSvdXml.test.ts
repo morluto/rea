@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { svdDimNames } from "./firmwareSvdXml.js";
+import {
+  parseSvdUnsigned32,
+  parseSvdUnsignedBigInt,
+  svdDimNames,
+} from "./firmwareSvdXml.js";
 
 describe("svdDimNames", () => {
   it.each([
@@ -17,6 +21,30 @@ describe("svdDimNames", () => {
       expect(indexes.map((i) => names.lengthAt(i))).toEqual(
         expected.map((name) => name.length),
       );
+    },
+  );
+});
+
+describe("parseSvdUnsignedBigInt and parseSvdUnsigned32", () => {
+  it.each([
+    ["0x40020C00", 0x4002_0c00n, 0x4002_0c00],
+    ["0X40020C00", 0x4002_0c00n, 0x4002_0c00],
+    ["+0x40020C00", 0x4002_0c00n, 0x4002_0c00],
+    ["+0X40020C00", 0x4002_0c00n, 0x4002_0c00],
+    [" +0004096 ", 4096n, 4096],
+    ["0X0000000000000000000010", 0x10n, 0x10],
+    ["0xffffffff", 0xffff_ffffn, 0xffff_ffff],
+    ["0X100000000", 0x1_0000_0000n, null],
+  ] as const)("parses %s", (raw, expectedBigInt, expectedU32) => {
+    expect(parseSvdUnsignedBigInt(raw)).toBe(expectedBigInt);
+    expect(parseSvdUnsigned32(raw)).toBe(expectedU32);
+  });
+
+  it.each(["", "+", "-1", "-0x1", "0x", "0X", "+0X", "0x1g", "++1"] as const)(
+    "rejects malformed input %s",
+    (raw) => {
+      expect(parseSvdUnsignedBigInt(raw)).toBeNull();
+      expect(parseSvdUnsigned32(raw)).toBeNull();
     },
   );
 });
