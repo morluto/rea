@@ -38,6 +38,13 @@ await test("guide search retries, reuses its index and opens the matching headin
   await status.filter({ hasText: "Guide search unavailable" }).waitFor();
   await input.fill("no-such-guide");
   await status.filter({ hasText: "No matching guides" }).waitFor();
+  await input.fill("Ghidra");
+  await links.first().waitFor();
+  await input.press("Tab");
+  const target = origin + "/get-started/#ghidra";
+  assert.equal(await page.locator(":focus").getAttribute("href"), target);
+  await page.keyboard.press("Enter");
+  await page.waitForURL(target);
   await input.fill("AGENT  ");
   const session = await page.context().newCDPSession(page);
   await session.send("Input.imeSetComposition", {
