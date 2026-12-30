@@ -127,6 +127,37 @@ it("reads name components, metadata, tags, entry points and a fully verified REC
   expect(report.limitations).not.toContain(WHEEL_LIMITATIONS.tagMismatch);
 });
 
+it("keeps every entry point and reports repeated names within a group", async () => {
+  const path = `${DIST_INFO}/entry_points.txt`;
+  const report = await parse(
+    await pythonWheelFixture({
+      members: {
+        [path]: [
+          "[console_scripts]",
+          "demo = first:main",
+          "demo=second:main",
+          "Demo = third:main",
+          "[demo.plugins]",
+          "demo = plugin:main",
+          "[console_scripts]",
+          "demo = first:main",
+        ].join("\n"),
+      },
+    }),
+  );
+  expect(report.entry_points).toEqual([
+    { group: "console_scripts", name: "demo", value: "first:main" },
+    { group: "console_scripts", name: "demo", value: "second:main" },
+    { group: "console_scripts", name: "Demo", value: "third:main" },
+    { group: "demo.plugins", name: "demo", value: "plugin:main" },
+    { group: "console_scripts", name: "demo", value: "first:main" },
+  ]);
+  expect(stateOf(report, path)).toBe("verified");
+  expect(report.limitations.filter((note) => note.includes(path))).toEqual([
+    WHEEL_LIMITATIONS.duplicateEntryPoints(path, { count: 2, firstIndex: 1 }),
+  ]);
+});
+
 it("verifies deflated members against RECORD with each supported algorithm", async () => {
   const body = new TextEncoder().encode("x = 1\n".repeat(4096));
   const report = await parse(

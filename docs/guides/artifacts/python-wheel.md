@@ -140,8 +140,12 @@ For example, `007a` matches `7a` but differs from `7A`. The original values
 remain in `filename.build` and `wheel.build`.
 
 `entry_points` lists each `name = value` line of `entry_points.txt` with its
-`[group]`. Values are the declared object references as text; nothing is
-resolved or imported.
+`[group]` in file order. If a name repeats within the same group, a limitation
+counts declarations after the first for each repeated name and points to the
+first repeat in `entry_points` (zero-based). Names are
+[case-sensitive](https://packaging.python.org/en/latest/specifications/entry-points/#file-format).
+REA keeps every declared object reference without choosing a target or
+importing the package.
 
 `contents` lists file ZIP members with the stored ZIP `name`, a logical `path`
 (backslashes as `/`, leading `./` removed), uncompressed and compressed sizes,

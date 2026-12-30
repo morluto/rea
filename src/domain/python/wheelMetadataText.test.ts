@@ -92,26 +92,39 @@ it("reads entry point groups as declared text", () => {
         "orphan = before.any:group",
         "[console_scripts]",
         "demo = demo.cli:main",
+        "Demo = demo.cli:other",
         "spaced name=demo.cli:other [extra]",
         "no equals sign",
         "[]",
         "ignored = after.empty:group",
         "[ demo.plugins ]",
+        "demo = demo.plugins:main",
         "empty =",
       ].join("\n"),
     ),
   ).toEqual({
     entries: [
       { group: "console_scripts", name: "demo", value: "demo.cli:main" },
+      { group: "console_scripts", name: "Demo", value: "demo.cli:other" },
       {
         group: "console_scripts",
         name: "spaced name",
         value: "demo.cli:other [extra]",
       },
+      { group: "demo.plugins", name: "demo", value: "demo.plugins:main" },
       { group: "demo.plugins", name: "empty", value: "" },
     ],
+    duplicates: undefined,
     unparsedLines: 4,
   });
+});
+
+it("indexes repeats among parsed entries and counts them across groups", () => {
+  const result = parsePythonWheelEntryPoints(
+    "[a]\nx = a:one\ninvalid\n[b]\ny = b:other\nx = b:one\nx = b:two\n[a]\nx = a:one\n",
+  );
+  expect(result.unparsedLines).toBe(1);
+  expect(result.duplicates).toEqual({ count: 2, firstIndex: 3 });
 });
 
 const readRecord = (text: string) => {

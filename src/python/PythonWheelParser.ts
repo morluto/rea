@@ -30,6 +30,7 @@ import {
   pythonWheelRecordSteps,
   pythonWheelHeaderValue,
   pythonWheelHeaderValues,
+  type PythonWheelEntryPointDuplicates,
   type PythonWheelRecordRow,
 } from "../domain/python/wheelMetadataText.js";
 import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
@@ -86,6 +87,11 @@ export const WHEEL_LIMITATIONS = {
     `${JSON.stringify(path)} lacks a nonempty value for required field(s) ${names.join(", ")}.`,
   unparsedLines: (path: string, count: number): string =>
     `${String(count)} line(s) of ${JSON.stringify(path)} are not in the expected form and were omitted.`,
+  duplicateEntryPoints: (
+    path: string,
+    { count, firstIndex }: PythonWheelEntryPointDuplicates,
+  ): string =>
+    `${String(count)} declaration(s) in ${JSON.stringify(path)} repeat an entry point name within the same group. The first repeat is at entry_points[${String(firstIndex)}]. REA keeps every parsed declaration without choosing a target.`,
   malformedRecordRows: (count: number): string =>
     `${String(count)} RECORD row(s) do not have a path, an empty or algorithm=digest hash, and a size; they were omitted.`,
   duplicateRecordRows: (count: number): string =>
@@ -655,11 +661,16 @@ export const parsePythonWheel = async (
     let entryPoints: PythonWheel["entry_points"] = [];
     const entryPointsText = await readText("entry_points.txt", false);
     if (entryPointsText?.text !== undefined) {
-      const { entries: declared, unparsedLines } = parsePythonWheelEntryPoints(
-        entryPointsText.text,
-      );
-      noteUnparsed(entryPointsText.path, unparsedLines);
-      entryPoints = declared;
+      const parsed = parsePythonWheelEntryPoints(entryPointsText.text);
+      noteUnparsed(entryPointsText.path, parsed.unparsedLines);
+      if (parsed.duplicates !== undefined)
+        limitations.push(
+          WHEEL_LIMITATIONS.duplicateEntryPoints(
+            entryPointsText.path,
+            parsed.duplicates,
+          ),
+        );
+      entryPoints = parsed.entries;
     }
 
     const signatureMembers =

@@ -79,6 +79,11 @@ export interface PythonWheelEntryPoint {
   readonly value: string;
 }
 
+export interface PythonWheelEntryPointDuplicates {
+  count: number;
+  readonly firstIndex: number;
+}
+
 /**
  * Read `entry_points.txt`: `[group]` sections holding `name = value` lines.
  * `#` and `;` start a comment line. The value is the declared object
@@ -86,8 +91,14 @@ export interface PythonWheelEntryPoint {
  */
 export const parsePythonWheelEntryPoints = (
   text: string,
-): { entries: PythonWheelEntryPoint[]; unparsedLines: number } => {
+): {
+  entries: PythonWheelEntryPoint[];
+  unparsedLines: number;
+  duplicates: PythonWheelEntryPointDuplicates | undefined;
+} => {
   const entries: PythonWheelEntryPoint[] = [];
+  const namesByGroup = new Map<string, Set<string>>();
+  let duplicates: PythonWheelEntryPointDuplicates | undefined;
   let unparsedLines = 0;
   let group: string | undefined;
   for (const raw of text.split(/\r\n|\r|\n/u)) {
@@ -105,9 +116,15 @@ export const parsePythonWheelEntryPoints = (
       unparsedLines += 1;
       continue;
     }
+    const names = namesByGroup.get(group);
+    if (names === undefined) namesByGroup.set(group, new Set([name]));
+    else if (names.has(name)) {
+      duplicates ??= { count: 0, firstIndex: entries.length };
+      duplicates.count += 1;
+    } else names.add(name);
     entries.push({ group, name, value: line.slice(equals + 1).trim() });
   }
-  return { entries, unparsedLines };
+  return { entries, unparsedLines, duplicates };
 };
 
 export interface PythonWheelRecordRow {
