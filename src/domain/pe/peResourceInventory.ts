@@ -340,7 +340,7 @@ const parsePeResourceInventory = async (
     }
     resource.payload.sha256 = digest;
   }
-  const iconGroups = await readIconGroups(
+  const { groups: iconGroups, padding: iconPadding } = await readIconGroups(
     readBytes,
     resources,
     account,
@@ -383,6 +383,11 @@ const parsePeResourceInventory = async (
       "Static PE32/PE32+ type/name/language resource inventory; payloads other than RT_GROUP_ICON remain opaque.",
       "Icon candidates are resource-table relationships. Language fallback, image decoding and actual shell/window loading are not observed.",
       "Exact shared byte ranges are retained; non-identical overlapping resource structures or payloads are rejected.",
+      ...(iconPadding.length === 0
+        ? []
+        : [
+            `${String(iconPadding.length)} RT_GROUP_ICON resource(s) end in zero bytes that align them to 4 bytes (first at file offset ${String(iconPadding[0]?.offset)}); no image entry covers these bytes.`,
+          ]),
     ],
   };
 };
@@ -458,8 +463,9 @@ const readIconGroups = async (
   resources: PeResources["resources"],
   account: (value: unknown) => void,
   ensureCapacity: (projectedBytes: number) => void,
-): Promise<PeResources["icon_groups"]> => {
+): Promise<{ groups: PeResources["icon_groups"]; padding: Range[] }> => {
   const groups: PeResources["icon_groups"] = [];
+  const padding: Range[] = [];
   let imagesById: ReturnType<typeof indexIconImages> | undefined;
   for (const group of resources) {
     if (group.type.kind !== "id" || group.type.id !== 14) continue;
@@ -476,9 +482,18 @@ const readIconGroups = async (
       peFailure("Malformed RT_GROUP_ICON header.");
     const count = header.u16(4);
     const entriesBytes = count * entryBytes;
-    if (size !== headerBytes + entriesBytes)
+    const paddingBytes = size - headerBytes - entriesBytes;
+    const alignmentBytes = -(headerBytes + entriesBytes) & 3;
+    if (paddingBytes !== 0 && paddingBytes !== alignmentBytes)
       peFailure("RT_GROUP_ICON length does not match its image count.");
     const entriesOffset = offset + headerBytes;
+    if (paddingBytes > 0) {
+      const paddingOffset = entriesOffset + entriesBytes;
+      const trailing = await readBytes(paddingOffset, paddingBytes);
+      if (trailing.some((byte) => byte !== 0))
+        peFailure("RT_GROUP_ICON has nonzero bytes after its last image.");
+      padding.push({ offset: paddingOffset, bytes: paddingBytes });
+    }
     const reader = new BinaryReader(
       await readBytes(entriesOffset, entriesBytes),
       true,
@@ -518,5 +533,5 @@ const readIconGroups = async (
     account({ resource_index: group.index, images: [] });
     groups.push({ resource_index: group.index, images });
   }
-  return groups;
+  return { groups, padding };
 };
