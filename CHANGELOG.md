@@ -37,7 +37,7 @@
 
 - Keep the setup command you used, including `npx` or `bunx`, when suggesting how to retry a failed Hopper installation. [#26753](https://github.com/morluto/rea/pull/26753)
 
-- Keep an explicit `--skill=false` in the follow-up command printed by `rea doctor`, so repeating the details checks the same scope.
+- Keep the checks you asked for when repeating `rea doctor --skill=false`, with or without a target path. [#26803](https://github.com/morluto/rea/pull/26803) Thanks @XiaoBinGan.
 
 - Have `rea doctor` explain when this computer cannot run REA and show how to repeat the requested checks on another computer. [#26704](https://github.com/morluto/rea/pull/26704)
 

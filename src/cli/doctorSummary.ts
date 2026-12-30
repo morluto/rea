@@ -172,17 +172,11 @@ export const doctorSummary = (
 ): string => {
   const { scope, availableProviders, identity } = report;
   const auditWide = scope.mode === "audit-wide";
-  const scopeArguments = doctorScopeArguments(scope);
   const doctorCommand = [
     `${invocation} doctor`,
-    ...scopeArguments.map((argument) =>
+    ...doctorScopeArguments(scope).map((argument) =>
       doctorShellArgument(argument, tools.platform),
     ),
-    ...(scope.mode === "explicit" &&
-    scopeArguments.length === 0 &&
-    scope.skill_clients === undefined
-      ? ["--skill=false"]
-      : []),
   ].join(" ");
   const detailsCommand = `${doctorCommand} --json`;
   const agents = agentAccess(report);
