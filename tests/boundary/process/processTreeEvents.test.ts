@@ -29,6 +29,7 @@ import {
 import { ProcessCaptureResourceScope } from "../../../src/process/capture/ProcessCaptureLifecycle.js";
 import { captureProcessScenario } from "../../../src/process/capture/ProcessHarness.js";
 import type { StartProcessObserver } from "../../../src/process/capture/ProcessTreeCapture.js";
+import { CAPTURE_CAPABILITY } from "./processCaptureCapability.js";
 import { waitFor } from "../../support/testWait.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
@@ -44,6 +45,9 @@ await probe.observer?.close();
 await rm(join(tmpdir(), `rea-observer-probe-${String(process.pid)}.sock`), {
   force: true,
 });
+const sampledIt = it.runIf(
+  process.platform === "linux" && CAPTURE_CAPABILITY.available,
+);
 const observedIt = it.skipIf(probe.state !== "listening");
 
 type Mode = "tree" | "extra" | "empty" | "burst" | "hold";
@@ -120,10 +124,11 @@ const cli = async (...args: readonly string[]): Promise<Evidence> => {
   return parseEvidence(JSON.parse(stdout));
 };
 
-const treeOf = (evidence: Evidence) => {
-  const tree = parseProcessCapture(evidence.normalized_result).process_tree;
+const captureWithTree = (evidence: Evidence) => {
+  const capture = parseProcessCapture(evidence.normalized_result);
+  const tree = capture.process_tree;
   if (tree === undefined) throw new Error("Expected process-tree events");
-  return tree;
+  return { capture, tree };
 };
 
 const comparisonOf = (evidence: Evidence) =>
@@ -136,7 +141,54 @@ const alive = async (pid: number | undefined): Promise<boolean> => {
   return stat !== undefined && !/\) [ZX] /u.test(stat);
 };
 
-observedIt.each(["cli", "mcp"] as const)(
+const expectLineage = (
+  { coverage, events }: ReturnType<typeof captureWithTree>["tree"],
+  recorded: readonly Fact[],
+) => {
+  const facts = new Map(recorded.map((fact) => [fact.name, fact]));
+  expect(coverage).toMatchObject({
+    state: "observed",
+    completeness: "complete",
+    lost_records: 0,
+  });
+  const instance = (name: string): number => {
+    const spawned = events.find(
+      (event) => event.kind === "spawn" && event.pid === facts.get(name)?.pid,
+    );
+    if (spawned === undefined) throw new Error(`${name} was not observed`);
+    return spawned.process;
+  };
+  const [first, second, worker, grandchild] = [
+    "first",
+    "second",
+    "worker",
+    "grandchild-first",
+  ].map(instance);
+  expect(events[0]).toMatchObject({ kind: "spawn", process: first });
+  expect(events.filter(({ kind }) => kind === "spawn")).toMatchObject([
+    { process: first, creator: 1 },
+    { process: second, creator: 1 },
+    { process: worker, creator: 1 },
+    { process: grandchild, creator: worker },
+  ]);
+  expect(facts.get("grandchild-first")?.parent).toBe(facts.get("worker")?.pid);
+  expect(facts.get("grandchild-adopted")?.parent).not.toBe(
+    facts.get("worker")?.pid,
+  );
+  expect(events.filter(({ process }) => process === grandchild)).toMatchObject([
+    { kind: "spawn" },
+    { kind: "exec", image: "second-image" },
+    { kind: "exec", image: "second-image" },
+    {
+      kind: "exit",
+      parent: "external",
+      parent_endpoint_difference: { basis: "derived", creator: worker },
+    },
+  ]);
+  expect(events.filter(({ kind }) => kind === "exit")).toHaveLength(4);
+};
+
+sampledIt.each(["cli", "mcp"] as const)(
   "matches the fixture's own account of its process tree through %s",
   { timeout: 90_000 },
   async (adapter) => {
@@ -156,55 +208,20 @@ observedIt.each(["cli", "mcp"] as const)(
     };
 
     const evidence = await capture("tree", false);
-    const facts = new Map(
-      (await fixture.facts()).map((fact) => [fact.name, fact]),
-    );
-    const { coverage, events } = treeOf(evidence);
-    expect(coverage).toMatchObject({
-      state: "observed",
-      completeness: "complete",
-      lost_records: 0,
-    });
-    const instance = (name: string): number => {
-      const spawned = events.find(
-        (event) => event.kind === "spawn" && event.pid === facts.get(name)?.pid,
+    const recorded = await fixture.facts();
+    expect(recorded.filter(({ name }) => name === "root")).toHaveLength(1);
+    const { capture: live, tree: observed } = captureWithTree(evidence);
+    if (probe.state === "listening") {
+      expectLineage(observed, recorded);
+    } else {
+      expect(["observer_missing", "observation_denied"]).toContain(
+        probe.reason,
       );
-      if (spawned === undefined) throw new Error(`${name} was not observed`);
-      return spawned.process;
-    };
-    const [first, second, worker, grandchild] = [
-      "first",
-      "second",
-      "worker",
-      "grandchild-first",
-    ].map(instance);
-    expect(events[0]).toMatchObject({ kind: "spawn", process: first });
-    expect(events.filter(({ kind }) => kind === "spawn")).toMatchObject([
-      { process: first, creator: 1 },
-      { process: second, creator: 1 },
-      { process: worker, creator: 1 },
-      { process: grandchild, creator: worker },
-    ]);
-    expect(facts.get("grandchild-first")?.parent).toBe(
-      facts.get("worker")?.pid,
-    );
-    expect(facts.get("grandchild-adopted")?.parent).not.toBe(
-      facts.get("worker")?.pid,
-    );
-    expect(
-      events.filter(({ process }) => process === grandchild),
-    ).toMatchObject([
-      { kind: "spawn" },
-      { kind: "exec", image: "second-image" },
-      { kind: "exec", image: "second-image" },
-      {
-        kind: "exit",
-        parent: "external",
-        parent_endpoint_difference: { basis: "derived", creator: worker },
-      },
-    ]);
-    expect(events.filter(({ kind }) => kind === "exit")).toHaveLength(4);
-    const live = parseProcessCapture(evidence.normalized_result);
+      expect(observed).toMatchObject({
+        coverage: { state: "unavailable", reason: probe.reason },
+        events: [],
+      });
+    }
     expect(live.frames.map(({ data }) => data).join("")).toContain(
       "tree-marker",
     );
@@ -223,10 +240,14 @@ observedIt.each(["cli", "mcp"] as const)(
     const repeated = await capture("tree");
     const extra = await capture("extra");
     const empty = await capture("empty");
+    const normalizedTree = JSON.stringify(captureWithTree(tree).tree);
     for (const { pid } of normalizedFacts)
-      expect(JSON.stringify(treeOf(tree))).not.toContain(String(pid));
-    expect(treeOf(empty)).toMatchObject({
-      coverage: { completeness: "complete" },
+      expect(normalizedTree).not.toContain(String(pid));
+    expect(captureWithTree(empty).tree).toMatchObject({
+      coverage:
+        probe.state === "listening"
+          ? { completeness: "complete" }
+          : { state: "unavailable", reason: probe.reason },
       events: [],
     });
     const paths = {
@@ -256,16 +277,25 @@ observedIt.each(["cli", "mcp"] as const)(
         saved[left].evidence_id,
         saved[right].evidence_id,
       ]);
-      expect(comparisonOf(fromCli)).toMatchObject({
-        process_events: verdict,
+      const comparison = comparisonOf(fromCli);
+      expect(comparison).toMatchObject({
         terminal: "unchanged",
         interaction: "unchanged",
         exit: "unchanged",
         filesystem: "unchanged",
-        ...(verdict === "unchanged"
-          ? {}
-          : { first_divergence: { dimension: "process_events" } }),
       });
+      if (probe.state === "listening") {
+        expect(comparison.process_events).toBe(verdict);
+        if (verdict !== "unchanged")
+          expect(comparison.first_divergence).toMatchObject({
+            dimension: "process_events",
+          });
+      } else {
+        expect(comparison).not.toHaveProperty("process_events");
+        expect(comparison.first_divergence).not.toMatchObject({
+          dimension: "process_events",
+        });
+      }
       if (adapter === "mcp")
         expect(
           (
@@ -355,7 +385,7 @@ observedIt(
   },
 );
 
-observedIt(
+sampledIt(
   "keeps the sampled capture when no observer is available",
   { timeout: 30_000 },
   async () => {
@@ -368,7 +398,9 @@ observedIt(
       }),
     });
     if (!result.ok) throw result.error;
-    expect(await fixture.started()).toBe(true);
+    expect(
+      (await fixture.facts()).filter(({ name }) => name === "root"),
+    ).toHaveLength(1);
     expect(result.value.process_tree).toEqual({
       coverage: {
         state: "unavailable",
