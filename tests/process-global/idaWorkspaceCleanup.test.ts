@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { access, readFile, writeFile, type FileHandle } from "node:fs/promises";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { phaseGate } from "../support/lifecycleHarness.js";
@@ -406,6 +407,52 @@ it("keeps shared IDA startup owned when the caller leaves during source finaliza
   const closed = await client.close();
   if (!closed.ok) throw closed.error;
   expect(observed(target.path).handle.fd).toBe(-1);
+});
+
+it("cancels a waiting IDA input copy while retained descriptor cleanup retries", async () => {
+  const { workspace, target } = await fixture();
+  const cleanupFailure = new Error("source close refused");
+  control.denied.set(target.path, cleanupFailure);
+  const first = await failed(workspace.copyInput());
+  if (!(first instanceof ArtifactReaderFailure)) throw first;
+  expect(first.cleanup?.resources).toContain(target.path);
+  const source = observed(target.path);
+  expect(source.handle.fd).toBeGreaterThanOrEqual(0);
+  control.denied.delete(target.path);
+  const retry = phaseGate();
+  const close = source.handle.close;
+  source.handle.close = async () => {
+    await retry.hold();
+    await close.call(source.handle);
+  };
+  const controller = new AbortController();
+  const reason = new Error("Cancelled during IDA retained cleanup retry");
+  const pending = workspace
+    .copyInput(controller.signal)
+    .catch((cause: unknown) => cause);
+  try {
+    await retry.reached(pending, "retained cleanup retry");
+    controller.abort(reason);
+    const outcome = await Promise.race([
+      pending,
+      nextTurn("waiting for retained cleanup" as const),
+    ]);
+    if (typeof outcome === "string") throw new Error(outcome);
+    expect(outcome).toBeInstanceOf(ArtifactReaderFailure);
+    expect(outcome).toMatchObject({
+      reason: "cancelled",
+      cause: reason,
+      cancellation: { reason },
+    });
+    expect(workspace.inputSha256).toBe(target.sha256);
+    expect(source.handle.fd).toBeGreaterThanOrEqual(0);
+  } finally {
+    controller.abort();
+    retry.release();
+    await pending;
+    await workspace.remove();
+    expect(source.handle.fd).toBe(-1);
+  }
 });
 
 it("joins an admitted copy before removing its root and refuses new copy admission", async () => {

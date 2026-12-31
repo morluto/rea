@@ -128,7 +128,7 @@ export class IdaWorkspace {
           );
         },
       );
-    });
+    }, signal);
   }
 
   async #copyBytes(
