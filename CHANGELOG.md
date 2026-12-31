@@ -6,6 +6,8 @@
 
 - Read Safari HAR exports that contain a negative time, such as a `send` of `-0.41`.
 
+- Read Charles HAR exports that report a cookie expiry as the date from its `Set-Cookie` header.
+
 - Let a cancelled JVM member page read return while a previous file close is retried. [#26916](https://github.com/morluto/rea/pull/26916) Thanks @XiaoBinGan.
 
 - Let cancelled ELF note, dependency, unwind, build-config and kernel-module inspections return while a previous file close finishes. [#26897](https://github.com/morluto/rea/pull/26897) Thanks @XiaoBinGan.

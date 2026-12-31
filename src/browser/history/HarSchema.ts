@@ -40,6 +40,7 @@ interface HarProducerProfile {
   readonly nullPostDataText?: true;
   readonly emptyCookieExpiry?: true;
   readonly nullStrings?: true;
+  readonly cookieHeaderDates?: true;
   readonly nullPageTimings?: true;
   readonly firefoxOmissions?: true;
   readonly negativeTimings?: true;
@@ -69,6 +70,9 @@ const OBSERVED_CHARLES_VERSIONS = [
 const OBSERVED_PROXYMAN_VERSIONS = ["2.5.3", "4.14.0", "6.7.0"];
 
 const OBSERVED_REQABLE_VERSIONS = ["2.8.2", "2.33.12", "3.0.38", "3.2.23"];
+
+const COOKIE_DATE =
+  /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]{0,6}, \d{2}([- ])(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\1(?:\d{2}|\d{4}) \d{2}:\d{2}:\d{2} (?:GMT|UTC|[+-]0000)$/u;
 
 const HAR_PRODUCER_PROFILES: readonly HarProducerProfile[] = [
   {
@@ -138,6 +142,7 @@ const HAR_PRODUCER_PROFILES: readonly HarProducerProfile[] = [
     name: "Charles Proxy",
     version,
     nullStrings: true,
+    cookieHeaderDates: true,
   })),
   ...OBSERVED_PROXYMAN_VERSIONS.map((version): HarProducerProfile => ({
     name: "Proxyman",
@@ -180,6 +185,7 @@ interface HarProducerAdaptations {
   readonly unmeasuredTimings: HarEntryAdaptation | null;
   readonly emptyCookieExpiry: HarEntryAdaptation | null;
   readonly nullStrings?: HarEntryAdaptation;
+  readonly cookieHeaderDates?: HarEntryAdaptation;
   readonly nullPageTimings?: { readonly producer: string };
   readonly firefoxOmissions?: HarEntryAdaptation;
   readonly negativeTimings?: HarEntryAdaptation;
@@ -475,6 +481,26 @@ const omitEmptyCookieExpiry = (candidate: Record<string, unknown>): boolean => {
   return adapted;
 };
 
+const omitCookieHeaderDates = ({
+  response,
+}: Record<string, unknown>): boolean => {
+  if (!captureObject(response) || !Array.isArray(response.cookies))
+    return false;
+  let adapted = false;
+  for (const cookie of response.cookies as readonly unknown[]) {
+    if (
+      !captureObject(cookie) ||
+      typeof cookie.expires !== "string" ||
+      !COOKIE_DATE.test(cookie.expires) ||
+      Number.isNaN(Date.parse(cookie.expires))
+    )
+      continue;
+    delete cookie.expires;
+    adapted = true;
+  }
+  return adapted;
+};
+
 const replaceNullStrings = (
   owner: unknown,
   fields: readonly string[],
@@ -538,6 +564,7 @@ const allowObservedProducerRepresentations = (
   const nullPageTimings =
     profile.nullPageTimings === true && omitNullPageTimings(log.pages);
   const nullStringEntries: number[] = [];
+  const cookieHeaderDateEntries: number[] = [];
   const firefoxOmissionEntries: number[] = [];
   const negativeTimingEntries: number[] = [];
   const signedTimingEntries: number[] = [];
@@ -562,6 +589,8 @@ const allowObservedProducerRepresentations = (
       emptyExpiryEntries.push(ordinal);
     if (profile.nullStrings && adaptNullStrings(candidate))
       nullStringEntries.push(ordinal);
+    if (profile.cookieHeaderDates && omitCookieHeaderDates(candidate))
+      cookieHeaderDateEntries.push(ordinal);
     if (profile.firefoxOmissions && adaptFirefoxOmissions(candidate))
       firefoxOmissionEntries.push(ordinal);
     if (profile.negativeTimings && adaptNegativeTimings(candidate))
@@ -598,6 +627,11 @@ const allowObservedProducerRepresentations = (
     ...(nullStringEntries.length === 0
       ? {}
       : { nullStrings: { producer, entries: nullStringEntries } }),
+    ...(cookieHeaderDateEntries.length === 0
+      ? {}
+      : {
+          cookieHeaderDates: { producer, entries: cookieHeaderDateEntries },
+        }),
     ...(firefoxOmissionEntries.length === 0
       ? {}
       : { firefoxOmissions: { producer, entries: firefoxOmissionEntries } }),

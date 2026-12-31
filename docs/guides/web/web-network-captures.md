@@ -234,6 +234,13 @@ changes apply only to the validation copy, and the record's `limitations` say
 which values can be unknown. Other missing or malformed fields remain validation
 failures.
 
+Charles exports copy a response cookie's `expires` from its `Set-Cookie` header.
+The value is then an HTTP date, such as `Thu, 01-Jan-1970 00:00:01 GMT`, where
+HAR requires an ISO 8601 date. REA accepts these dates from the observed Charles
+versions 4.0 to 5.2.1. The recorded text stays as it is, the change applies only
+to the validation copy, and the record has a limitation. Other text in `expires`
+and other producers' HTTP dates stay validation failures.
+
 Exports from Proxyman 2.5.3, 4.14.0 and 6.7.0 report `-1` for `timings.send`,
 `timings.wait` and `timings.receive`, and can report `serverIPAddress` as `""`.
 HAR allows `-1` only for the optional timings. REA accepts both from these

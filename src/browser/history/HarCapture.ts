@@ -48,6 +48,7 @@ export const decodeHarCapture = (
   const nullStringAdaptation = adaptations.nullStrings;
   const nullStringEntries = new Set(nullStringAdaptation?.entries);
   const {
+    cookieHeaderDates,
     firefoxOmissions,
     negativeTimings,
     signedTimings,
@@ -55,6 +56,7 @@ export const decodeHarCapture = (
     reqableOmissions,
     failedRequests,
   } = adaptations;
+  const cookieHeaderDateEntries = new Set(cookieHeaderDates?.entries);
   const firefoxOmissionEntries = new Set(firefoxOmissions?.entries);
   const negativeTimingEntries = new Set(negativeTimings?.entries);
   const signedTimingEntries = new Set(signedTimings?.entries);
@@ -120,6 +122,12 @@ export const decodeHarCapture = (
         ...(nullStringAdaptation !== undefined && nullStringEntries.has(ordinal)
           ? [
               `This capture declares ${nullStringAdaptation.producer} and reports null where HAR requires text, in one or more of request.postData.mimeType, response.statusText, response.redirectURL, response.content.mimeType or a response cookie's domain or comment. The nulls are retained; only the validation copy uses an empty string for required fields and omits the optional cookie fields. A null value is unknown, not empty. Producer declarations are not authenticated.`,
+            ]
+          : []),
+        ...(cookieHeaderDates !== undefined &&
+        cookieHeaderDateEntries.has(ordinal)
+          ? [
+              `This capture declares ${cookieHeaderDates.producer} and reports a response cookie's expires as an HTTP date, such as "Thu, 01-Jan-1970 00:00:01 GMT", where HAR requires an ISO 8601 date. The recorded text is retained; only the validation copy omits the optional field. Producer declarations are not authenticated.`,
             ]
           : []),
         ...(firefoxOmissions !== undefined &&
