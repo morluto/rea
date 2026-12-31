@@ -1,4 +1,5 @@
 import { getEventListeners } from "node:events";
+import { crc32 } from "node:zlib";
 import { join } from "node:path";
 import { buffer } from "node:stream/consumers";
 
@@ -326,6 +327,33 @@ it("inventories the volume table and reassembled volumes", async () => {
   expect(kernelRanges.reduce((sum, range) => sum + range.length, 0)).toBe(
     UBI_FIXTURE_KERNEL.length,
   );
+});
+
+it("reports unknown inventory coverage for reserved volume table padding", async () => {
+  const records: UbiFixtureVolumeRecord[] = [
+    { id: 0, name: "rootfs", type: "dynamic", reservedPebs: 1 },
+  ];
+  const slots = ubiVolumeTableSlots();
+  const table = ubiVolumeTable(records, slots);
+  table[146] = 0x41;
+  table.writeUInt32BE(~crc32(table.subarray(0, 168)) >>> 0, 168);
+  const snapshot = await scanCanonicalArtifactInventory(
+    await writeCarrier(
+      "reserved-padding.ubi",
+      ubiImage([
+        ...ubiLayoutPebs(records, {}, [table, Buffer.from(table)]),
+        { kind: "leb", volId: 0, lnum: 0, data: ubiLebData(0x30), sqnum: 2n },
+      ]),
+    ),
+  );
+  expect(snapshot.coverage.status).toBe("unknown");
+  expect(snapshot.limitations).toContain(
+    "Volume table record 0 has 1 nonzero byte(s) in its reserved padding, the first at record offset 146; those bytes are not interpreted.",
+  );
+  expect(
+    snapshot.occurrences.find((row) => row.logical_path === "volumes/rootfs")
+      ?.format_metadata,
+  ).toMatchObject({ kind: "ubi-volume", name: "rootfs", extractable: true });
 });
 
 it("refuses a volume with a missing LEB while serving the others", async () => {

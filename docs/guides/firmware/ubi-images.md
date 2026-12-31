@@ -86,7 +86,10 @@ the image if another check would exceed the budget.
 The layout volume (`vol_id` 0x7FFFEFFF) stores two copies of the volume
 table in LEB 0 and LEB 1. Each record's CRC is checked, the update marker must be 0 or 1, and empty
 records must be all zero. A record's `data_pad` must equal `leb_size % alignment`, as
-Linux `vtbl.c` checks. The first valid copy is used; `volume_table_source_leb` names
+Linux `vtbl.c` checks. Nonzero bytes in a record's reserved padding (offsets
+145..167) are retained but not interpreted, and make inventory coverage
+unknown with the first record, count and record offset named. The first valid
+copy is used; `volume_table_source_leb` names
 it. When both copies are valid but differ, or only one copy is valid, the
 inventory names that limitation. With no valid copy the image is refused.
 

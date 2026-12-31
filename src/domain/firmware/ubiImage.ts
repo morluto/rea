@@ -725,8 +725,18 @@ export interface UbiVolumeRecord {
   readonly autoresize: boolean;
 }
 
+interface UbiVolumeTableReservedBytes {
+  readonly record: number;
+  readonly count: number;
+  readonly firstOffset: number;
+}
+
 type VolumeTableCopy =
-  | { readonly valid: true; readonly records: readonly UbiVolumeRecord[] }
+  | {
+      readonly valid: true;
+      readonly records: readonly UbiVolumeRecord[];
+      readonly reservedBytes: UbiVolumeTableReservedBytes | null;
+    }
   | { readonly valid: false; readonly reason: string };
 
 const decodeVolumeFlags = (
@@ -762,6 +772,11 @@ const parseVolumeTableCopy = (
 ): VolumeTableCopy => {
   const records: UbiVolumeRecord[] = [];
   const namedIds = new Map<string, number>();
+  let reservedBytes: {
+    record: number;
+    count: number;
+    firstOffset: number;
+  } | null = null;
   const empty = new Uint8Array(VTBL_CRC_BYTES);
   const emptyCrc = ubiCrc(empty);
   for (let id = 0; id < geometry.volumeTableSlots; id += 1) {
@@ -815,6 +830,15 @@ const parseVolumeTableCopy = (
       };
     namedIds.set(nameKey, id);
 
+    const reserved = record.subarray(145, VTBL_CRC_BYTES);
+    for (let offset = 0; offset < reserved.length; offset += 1) {
+      if (reserved[offset] === 0) continue;
+      if (reservedBytes === null) {
+        reservedBytes = { record: id, count: 1, firstOffset: 145 + offset };
+      } else {
+        reservedBytes.count += 1;
+      }
+    }
     records.push({
       id,
       reservedPebs,
@@ -826,7 +850,7 @@ const parseVolumeTableCopy = (
       ...decodeVolumeFlags(record[144]),
     });
   }
-  return { valid: true, records };
+  return { valid: true, records, reservedBytes };
 };
 
 const ubiVolumeTableBytes = (geometry: UbiGeometry): number =>
@@ -838,6 +862,7 @@ export interface UbiVolumeTable {
   readonly copiesValid: number;
   readonly copiesAgree: boolean | null;
   readonly sourceLnum: 0 | 1;
+  readonly reservedBytes: UbiVolumeTableReservedBytes | null;
   readonly limitations: readonly string[];
 }
 
@@ -887,11 +912,17 @@ const parseUbiVolumeTable = (
     copiesValid,
     copiesAgree,
     sourceLnum: chosen === parsed[0] ? 0 : 1,
+    reservedBytes: chosen.reservedBytes,
     limitations: [
       ...(copiesValid < 2 ? [UBI_IMAGE_LIMITATIONS.volumeTableSingleCopy] : []),
       ...(copiesAgree === false
         ? [UBI_IMAGE_LIMITATIONS.volumeTableDisagreement]
         : []),
+      ...(chosen.reservedBytes === null
+        ? []
+        : [
+            `Volume table record ${String(chosen.reservedBytes.record)} has ${String(chosen.reservedBytes.count)} nonzero byte(s) in its reserved padding, the first at record offset ${String(chosen.reservedBytes.firstOffset)}; those bytes are not interpreted.`,
+          ]),
     ],
   });
 };
@@ -1229,7 +1260,11 @@ const assembleUbiImage = (
       `${String(trailingData.count)} physical eraseblock(s) hold unexpected bytes after a static payload or in data_pad padding, first at offset ${String(trailingData.firstOffset)}. Those bytes are outside the extracted volumes.`,
     );
   const coverage = new CoverageAccumulator().recordComplete();
-  if (volumeTable.copiesAgree === false || unaccounted.length > 0)
+  if (
+    volumeTable.copiesAgree === false ||
+    unaccounted.length > 0 ||
+    volumeTable.reservedBytes !== null
+  )
     coverage.merge("unknown");
   const { min, max } = counterRange(pebs);
   return {

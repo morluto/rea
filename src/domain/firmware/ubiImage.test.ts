@@ -3055,3 +3055,43 @@ it("keeps an intact 16 MiB-PEB fallback in a 64 MiB image when an orphan VID dec
     },
   });
 });
+
+it("reports nonzero bytes in a selected volume table record's reserved padding", async () => {
+  const slots = ubiVolumeTableSlots();
+  const clean = ubiVolumeTable(RECORDS, slots);
+  const padded = Buffer.from(clean);
+  padded[144 + 2] = 0x41;
+  padded[167] = 0x42;
+  padded.writeUInt32BE(~crc32(padded.subarray(0, 168)) >>> 0, 168);
+  const parsed = await image(
+    ubiImage([
+      ...ubiLayoutPebs(RECORDS, {}, [padded, Buffer.from(padded)]),
+      leb(ubiLebData(0x30)),
+    ]),
+  );
+  expect(parsed.coverage).toBe("unknown");
+  expect(parsed.volumeTable.reservedBytes).toEqual({
+    record: 0,
+    count: 2,
+    firstOffset: 146,
+  });
+  expect(parsed.limitations).toEqual([
+    "Volume table record 0 has 2 nonzero byte(s) in its reserved padding, the first at record offset 146; those bytes are not interpreted.",
+  ]);
+  expect(parsed.volumes[0]).toMatchObject({
+    name: "rootfs",
+    flags: 0,
+    extractRefusal: null,
+    dataBytes: 1920,
+  });
+  expect(
+    (
+      await image(
+        ubiImage([
+          ...ubiLayoutPebs(RECORDS, {}, [clean, clean]),
+          leb(ubiLebData(0x30)),
+        ]),
+      )
+    ).coverage,
+  ).toBe("complete");
+});
