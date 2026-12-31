@@ -420,6 +420,11 @@ it("uses the Maven project identity and declared text encoding", () => {
       Buffer.from('<m:project xmlns:m="http://maven.apache.org/POM/4.1.0"/>'),
     ),
   ).toMatchObject(recognizedFormat("maven-pom"));
+  expect(
+    recognize(
+      Buffer.from('<project xmlns="https://maven.apache.org/POM/4.0.0"/>'),
+    ),
+  ).toMatchObject(recognizedFormat("maven-pom"));
 });
 
 it("checks the depth of the final value and the complete JSON number", () => {
@@ -460,6 +465,7 @@ it.each([
   "<project/>",
   "<project><nested><modelVersion>4.0.0</modelVersion></nested></project>",
   '<project xmlns="urn:other"><artifactId>a</artifactId></project>',
+  '<project xmlns="https://maven.example/POM/4.0.0"><artifactId>a</artifactId></project>',
   "<project><artifactId>x</artifactId>",
   "<!DOCTYPE project><project><artifactId>x</artifactId></project>",
   '{"info":{"openapi":"3.1.0"}}',

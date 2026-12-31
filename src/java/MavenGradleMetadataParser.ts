@@ -1,7 +1,7 @@
 import {
-  MAVEN_POM_NAMESPACE_PREFIX,
   MavenProjectIdentity,
   decodeMavenGradleText,
+  mavenPomNamespaceVersion,
 } from "../domain/java/mavenPomIdentity.js";
 import { nonBlankString as gradleText } from "../domain/nonBlankString.js";
 import { MavenGradleUnresolvedCollector } from "./MavenGradleUnresolvedCollector.js";
@@ -101,10 +101,8 @@ const childText = (element: Element, local: string): string | null => {
 };
 
 const mavenModelVersion = (root: Element): string | null => {
-  const namespace = root.namespaceURI ?? "";
-  if (!namespace.startsWith(MAVEN_POM_NAMESPACE_PREFIX))
-    return childText(root, "modelVersion");
-  const namespaceVersion = namespace.slice(MAVEN_POM_NAMESPACE_PREFIX.length);
+  const namespaceVersion = mavenPomNamespaceVersion(root.namespaceURI ?? "");
+  if (namespaceVersion === null) return childText(root, "modelVersion");
   if (!MAVEN_POM_MODEL_VERSIONS.includes(namespaceVersion))
     throw unsupportedMetadata(
       "Maven POM uses a model namespace this reader does not support; it reads the 4.0.0 and 4.1.0 POM models.",

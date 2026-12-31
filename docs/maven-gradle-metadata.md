@@ -23,11 +23,13 @@ requires an absolute filesystem path and preserves that exact selection:
 
 REA classifies files by their content. A Maven `<project>` uses a Maven POM
 namespace or legacy unqualified elements. REA reads the 4.0.0 and
-[4.1.0](https://maven.apache.org/whatsnewinmaven4.html) POM models. A project
-in another `http://maven.apache.org/POM/` model namespace is
-`unsupported_target`, and so is a project in a Maven POM namespace whose
-`modelVersion` names another model. A legacy unqualified project that declares
-another `modelVersion` is read with the 4.0.0 model rules. REA reads structural
+[4.1.0](https://maven.apache.org/whatsnewinmaven4.html) POM models. It also
+reads `https://maven.apache.org/POM/4.0.0`, which Leiningen and some Maven
+projects write. A project in another `http://` or `https://`
+`maven.apache.org/POM/` model namespace is `unsupported_target`, and so is a
+project in a Maven POM namespace whose `modelVersion` names another model. A
+legacy unqualified project that declares another `modelVersion` is read with
+the 4.0.0 model rules. REA reads structural
 declarations in the project's namespace. REA reads POMs in UTF-8 and
 UTF-16 with a byte order mark. Without a byte order mark, UTF-16 requires
 an XML declaration of `UTF-16LE` or `UTF-16BE` that matches the bytes.

@@ -875,15 +875,20 @@ it("refuses a document type declaration", () => {
 it.each([
   "<module><artifactId>demo</artifactId></module>",
   '<project xmlns:ext="urn:example"><ext:artifactId>demo</ext:artifactId></project>',
+  '<project xmlns="https://maven.apache.org/POM/4.1.0"><artifactId>demo</artifactId></project>',
 ])("refuses XML that is not a Maven project: %s", (source) => {
   expectFailure(source, "unsupported");
 });
 
-it.each(["4.0.0", "4.1.0"])(
-  "reads a POM in the Maven %s model namespace",
-  (model) => {
+it.each([
+  ["4.0.0", "http://maven.apache.org/POM/4.0.0"],
+  ["4.1.0", "http://maven.apache.org/POM/4.1.0"],
+  ["4.0.0", "https://maven.apache.org/POM/4.0.0"],
+])(
+  "reads a POM in the Maven %s model namespace when it is spelled %s",
+  (model, namespace) => {
     const report = parse(`<?xml version="1.0" encoding="UTF-8"?>
-<project xmlns="http://maven.apache.org/POM/${model}">
+<project xmlns="${namespace}">
   <modelVersion>${model}</modelVersion>
   <groupId>g</groupId><artifactId>a</artifactId><version>1</version>
   <dependencies><dependency><groupId>x</groupId><artifactId>y</artifactId><version>2</version></dependency></dependencies>
@@ -953,10 +958,14 @@ it("refuses a Maven POM model namespace that this reader does not cover", () => 
   );
 });
 
-it.each(["4.0.0", "4.1.0"])(
-  "refuses a POM in the Maven %s model namespace that declares another modelVersion",
+it.each([
+  "http://maven.apache.org/POM/4.0.0",
+  "http://maven.apache.org/POM/4.1.0",
+  "https://maven.apache.org/POM/4.0.0",
+])(
+  "refuses a POM in the Maven model namespace %s that declares another modelVersion",
   (namespace) => {
-    const source = `<project xmlns="http://maven.apache.org/POM/${namespace}">
+    const source = `<project xmlns="${namespace}">
   <modelVersion>4.2.0</modelVersion>
   <artifactId>demo</artifactId>
 </project>`;
