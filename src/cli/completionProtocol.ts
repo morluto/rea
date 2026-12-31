@@ -133,11 +133,15 @@ const zshCompletionScript = (name: string): string => {
   const id = identifier(name);
   return `#compdef ${name}
 _incur_complete_${id}() {
+    local -a completion_words=("\${words[@]}")
+    if [[ -n $SUFFIX ]]; then
+        completion_words[CURRENT]=$PREFIX
+    fi
     local completions=("\${(@f)$(
         export _COMPLETE_INDEX=$(( CURRENT - 1 ))
         export COMPLETE="zsh"
         export _COMPLETE_ZSH_FILE_FALLBACK=1
-        "${name}" -- "\${words[@]}" 2>/dev/null
+        "${name}" -- "\${completion_words[@]}" 2>/dev/null
     )}")
     if [[ \${completions[1]-} == '${FILE_FALLBACK_MARKER}' ]]; then
         _files
