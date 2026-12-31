@@ -1,7 +1,10 @@
 import { isIntrinsicGlobalReference } from "./javascriptSemanticGlobalReference.js";
 import { intrinsicPrototypeMemberMayHaveChanged } from "./javascriptSemanticEffectLog.js";
 import * as t from "@babel/types";
-import { runtimeFunctionParameters } from "./javascriptAstValues.js";
+import {
+  runtimeFunctionParameters,
+  semanticStaticPropertyName,
+} from "./javascriptAstValues.js";
 import {
   javascriptBootstrapAt,
   runsAtBootstrapStartup,
@@ -11,6 +14,7 @@ import {
 import { webpackLoaderMemberWrites } from "./javascriptBundledRequireOrigin.js";
 import {
   identifierBindingId,
+  resolveSemanticBindingState,
   type JavaScriptSemanticAnalysisState,
   type JavaScriptBindingIndex,
 } from "./javascriptSemanticState.js";
@@ -47,7 +51,7 @@ import { sha256Hex } from "../../kernel/sha256Hex.js";
 
 const retainRegistration = (
   accumulator: AnalysisAccumulator,
-  call: t.CallExpression,
+  node: t.Node,
   modules: JavaScriptBundlerModule[],
   facts: Omit<JavaScriptBundlerRegistration, "modules" | "location">,
 ): void => {
@@ -56,7 +60,7 @@ const retainRegistration = (
     modules: modules.sort((left, right) =>
       compareUnicodeCodePoints(left.module_key, right.module_key),
     ),
-    location: range(call),
+    location: range(node),
   };
   addFindingOnce(
     accumulator,
@@ -65,18 +69,11 @@ const retainRegistration = (
   );
 };
 
-export const inspectBundlerRegistration = (
-  source: string,
-  call: t.CallExpression,
-  accumulator: AnalysisAccumulator,
+const chunkModuleTableEntries = (
+  table: t.Node | null | undefined,
   bindings: JavaScriptSemanticAnalysisState,
-): void => {
-  const runtime = chunkRuntime(call);
-  const entry = call.arguments[0];
-  if (runtime === undefined || !t.isArrayExpression(entry)) return;
-  const chunkIds = entry.elements[0];
-  const table = entry.elements[1];
-  const tableEntries = moduleTableEntries(table, (expression) => {
+): readonly ModuleTableEntry[] | undefined =>
+  moduleTableEntries(table, (expression) => {
     const member = expression.callee;
     return (
       t.isMemberExpression(member) &&
@@ -96,17 +93,30 @@ export const inspectBundlerRegistration = (
       )
     );
   });
-  if (!t.isArrayExpression(chunkIds) || tableEntries === undefined) return;
-  const runtimeValue = runtimeMetadata(
-    entry.elements[2],
-    bindings,
+
+interface BundlerChunk {
+  readonly node: t.Node;
+  readonly bundler: "webpack" | "rspack";
+  readonly runtime: string;
+  readonly chunkIds: t.ArrayExpression;
+  readonly tableEntries: readonly ModuleTableEntry[];
+  readonly runtimeValue: RuntimeMetadata;
+}
+
+const retainBundlerChunk = (
+  source: string,
+  chunk: BundlerChunk,
+  accumulator: AnalysisAccumulator,
+  bindings: JavaScriptSemanticAnalysisState,
+): void => {
+  const { runtime, runtimeValue } = chunk;
+  const recovered = recoverBundlerModules(
+    source,
+    chunk.tableEntries,
     accumulator,
+    { runtime, bindings },
   );
-  const recovered = recoverBundlerModules(source, tableEntries, accumulator, {
-    runtime,
-    bindings,
-  });
-  const chunkKeys = staticArrayValues(chunkIds);
+  const chunkKeys = staticArrayValues(chunk.chunkIds);
   accumulator.unknownFindings += chunkKeys.unknown;
   accumulator.unknownFindings +=
     runtimeValue.unknownEntryModuleKeys +
@@ -116,10 +126,8 @@ export const inspectBundlerRegistration = (
     ...runtimeValue.asyncChunkKeys,
     ...recovered.asyncChunkKeys,
   ]);
-  retainRegistration(accumulator, call, recovered.modules, {
-    bundler: runtime.toLowerCase().includes("rspack")
-      ? ("rspack" as const)
-      : ("webpack" as const),
+  retainRegistration(accumulator, chunk.node, recovered.modules, {
+    bundler: chunk.bundler,
     runtime,
     chunk_keys: chunkKeys.values,
     unknown_chunk_keys: chunkKeys.unknown,
@@ -131,6 +139,144 @@ export const inspectBundlerRegistration = (
     unknown_async_chunk_keys:
       runtimeValue.unknownAsyncChunkKeys + recovered.unknownAsyncChunkKeys,
   });
+};
+
+export const inspectBundlerRegistration = (
+  source: string,
+  call: t.CallExpression,
+  accumulator: AnalysisAccumulator,
+  bindings: JavaScriptSemanticAnalysisState,
+): void => {
+  const runtime = chunkRuntime(call);
+  const entry = call.arguments[0];
+  if (runtime === undefined || !t.isArrayExpression(entry)) return;
+  const chunkIds = entry.elements[0];
+  const tableEntries = chunkModuleTableEntries(entry.elements[1], bindings);
+  if (!t.isArrayExpression(chunkIds) || tableEntries === undefined) return;
+  retainBundlerChunk(
+    source,
+    {
+      node: call,
+      bundler: runtime.toLowerCase().includes("rspack") ? "rspack" : "webpack",
+      runtime,
+      chunkIds,
+      tableEntries,
+      runtimeValue: runtimeMetadata(entry.elements[2], bindings, accumulator),
+    },
+    accumulator,
+    bindings,
+  );
+};
+
+const COMMONJS_CHUNK_RUNTIME = "webpack-commonjs-chunk";
+
+interface CommonJsChunkObject {
+  readonly object: t.Identifier;
+  readonly fields: Map<string, t.Node>;
+  installed: boolean;
+}
+
+export const inspectCommonJsChunk = (
+  source: string,
+  scope: t.Program | t.BlockStatement,
+  accumulator: AnalysisAccumulator,
+  bindings: JavaScriptSemanticAnalysisState,
+): void => {
+  for (const { object, fields, installed } of commonJsChunkObjects(scope)) {
+    const chunkIds = fields.get("ids");
+    const table = fields.get("modules");
+    if (!t.isArrayExpression(chunkIds) || table === undefined) continue;
+    const free =
+      object.name === "exports" &&
+      resolveSemanticBindingState(bindings, object, "exports") === undefined;
+    if (!free && !installed) continue;
+    const tableEntries = chunkModuleTableEntries(table, bindings);
+    if (
+      tableEntries === undefined ||
+      tableEntries.some(({ factory }) => factory === undefined)
+    )
+      continue;
+    const runtimeValue = runtimeMetadata(
+      fields.get("runtime"),
+      bindings,
+      accumulator,
+    );
+    retainBundlerChunk(
+      source,
+      {
+        node: table,
+        bundler: "webpack",
+        runtime: COMMONJS_CHUNK_RUNTIME,
+        chunkIds,
+        tableEntries,
+        runtimeValue: installed
+          ? {
+              ...runtimeValue,
+              unknownEntryModuleKeys: runtimeValue.unknownEntryModuleKeys + 1,
+            }
+          : runtimeValue,
+      },
+      accumulator,
+      bindings,
+    );
+  }
+};
+
+const commonJsChunkObjects = (
+  scope: t.Program | t.BlockStatement,
+): Iterable<CommonJsChunkObject> => {
+  const chunks = new Map<string, CommonJsChunkObject>();
+  const chunkFor = (object: t.Identifier): CommonJsChunkObject => {
+    const known = chunks.get(object.name);
+    if (known !== undefined) return known;
+    const chunk = {
+      object,
+      fields: new Map<string, t.Node>(),
+      installed: false,
+    };
+    chunks.set(object.name, chunk);
+    return chunk;
+  };
+  for (const statement of scope.body) {
+    if (t.isVariableDeclaration(statement))
+      for (const { id, init } of statement.declarations) {
+        if (!t.isIdentifier(id) || !t.isObjectExpression(init)) continue;
+        for (const property of init.properties)
+          if (t.isObjectProperty(property))
+            chunkFor(id).fields.set(
+              semanticStaticPropertyName(property.key, property.computed),
+              property.value,
+            );
+      }
+    if (!t.isExpressionStatement(statement)) continue;
+    const expressions = t.isSequenceExpression(statement.expression)
+      ? statement.expression.expressions
+      : [statement.expression];
+    for (const expression of expressions) {
+      if (
+        t.isAssignmentExpression(expression, { operator: "=" }) &&
+        t.isMemberExpression(expression.left) &&
+        t.isIdentifier(expression.left.object)
+      ) {
+        const { object, property, computed } = expression.left;
+        chunkFor(object).fields.set(
+          semanticStaticPropertyName(property, computed),
+          expression.right,
+        );
+      } else if (
+        t.isCallExpression(expression) &&
+        t.isMemberExpression(expression.callee) &&
+        semanticStaticPropertyName(
+          expression.callee.property,
+          expression.callee.computed,
+        ) === "C" &&
+        expression.arguments.length === 1 &&
+        t.isIdentifier(expression.arguments[0])
+      )
+        chunkFor(expression.arguments[0]).installed = true;
+    }
+  }
+  return chunks.values();
 };
 
 export const inspectBundlerBootstrap = (

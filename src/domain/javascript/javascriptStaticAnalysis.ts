@@ -64,6 +64,7 @@ import {
 import {
   finishBundlerExports,
   inspectBundlerRegistration,
+  inspectCommonJsChunk,
   inspectBundlerBootstrap,
   inspectEsbuildWrapper,
 } from "./javascriptStaticAnalysisBundler.js";
@@ -490,6 +491,8 @@ const inspectNode = (
 ): void => {
   const { source, accumulator } = findings;
   inspectElectronStaticNode(node, findings);
+  if (t.isProgram(node) || t.isBlockStatement(node))
+    inspectCommonJsChunk(source, node, accumulator, bindings);
   if (t.isCallExpression(node)) {
     inspectBundlerBootstrap(source, node, accumulator, bindings);
     inspectBundlerRegistration(source, node, accumulator, bindings);

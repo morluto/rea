@@ -540,7 +540,8 @@ Selected bounded text is then parsed as inert data to recover:
   files loaded through proven BrowserWindow instances;
 - local HTML script entrypoints;
 - Webpack and Rspack chunk registrations and module factories represented as
-  AST literals, including webpack 4 `webpackJsonp` chunks and chunk module
+  AST literals, including webpack 4 `webpackJsonp` chunks, the CommonJS chunk
+  files (`exports.ids` and `exports.modules`) of Node targets, and chunk module
   tables written as sparse arrays (an element's index, plus any
   `Array(n).concat` offset, is its module id), plus esbuild `__commonJS` module
   tables; standalone bootstrap tables are recovered only in object form, and
