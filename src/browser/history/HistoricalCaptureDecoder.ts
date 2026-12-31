@@ -140,8 +140,9 @@ export class HistoricalCaptureDecoder {
       selectedWebNetworkCaptureBudgets(input),
       async () => {
         try {
-          return await this.#resources.run(() =>
-            this.inspectAdmitted(input, options),
+          return await this.#resources.run(
+            () => this.inspectAdmitted(input, options),
+            options?.signal,
           );
         } catch (cause: unknown) {
           const error = historicalCaptureFailure(
