@@ -321,7 +321,7 @@ cliTest(
     const args = compare(left, right);
     const json = await cli.run({ arguments: [...args, "--json"] });
     expect(json.exitCode, json.stderr).toBe(0);
-    const evidence = parseEvidence(json.json);
+    const evidence = expectCliEvidence(json.json);
     const comparison = artifactComparisonResultSchema.parse(
       evidence.normalized_result,
     );
