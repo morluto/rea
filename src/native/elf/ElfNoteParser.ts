@@ -356,6 +356,9 @@ const AUXV_TYPE_NAMES: Readonly<Record<number, string>> = {
   45: "AT_L2_CACHEGEOMETRY",
   46: "AT_L3_CACHESIZE",
   47: "AT_L3_CACHEGEOMETRY",
+  48: "AT_ADI_BLKSZ",
+  49: "AT_ADI_NBITS",
+  50: "AT_ADI_UEONADI",
   51: "AT_MINSIGSTKSZ",
 };
 
