@@ -87,7 +87,7 @@ export const WHEEL_LIMITATIONS = {
   unparsedLines: (path: string, count: number): string =>
     `${String(count)} line(s) of ${JSON.stringify(path)} are not in the expected form and were omitted.`,
   malformedRecordRows: (count: number): string =>
-    `${String(count)} RECORD row(s) do not have a path, an empty or algorithm=digest hash, and a size; they were omitted.`,
+    `${String(count)} RECORD row(s) are malformed and were omitted; expected CSV with a path, an empty or algorithm=digest hash, and a size field.`,
   duplicateRecordRows: (count: number): string =>
     `${String(count)} RECORD row(s) repeat an earlier row's path; each member was compared with the first row for its path.`,
   rowsWithoutMemberOmitted: (omitted: number, kept: number): string =>

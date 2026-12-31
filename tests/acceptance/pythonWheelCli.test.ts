@@ -280,6 +280,47 @@ cliTest(
   },
 );
 
+cliTest(
+  "omits an unfinished final RECORD row without losing earlier quoted rows",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-wheel-record-csv-");
+    const path = join(root, PYTHON_WHEEL_FIXTURE_NAME);
+    const dataPath = "demo_pkg/data, notes.txt";
+    const data = new TextEncoder().encode("notes");
+    const recordPath = `${DIST_INFO}/RECORD`;
+    const prefix = `"${dataPath}",${pythonWheelRecordHash(data)},5\r\n`;
+    for (const closingQuote of ['"', ""]) {
+      await writeFile(
+        path,
+        await pythonWheelFixture({
+          members: { [dataPath]: data },
+          record: `${prefix}${recordPath},,"${closingQuote}`,
+        }),
+      );
+      const output = await cli.run({
+        arguments: ["inspect-python-wheel", path, "--json"],
+      });
+      expect(output.exitCode, output.stderr).toBe(0);
+      const report = completeWheelEvidenceSchema.parse(
+        output.json,
+      ).normalized_result;
+      expect(report.record?.rows).toBe(closingQuote ? 2 : 1);
+      expect(report.contents).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ path: dataPath, record: "verified" }),
+          expect.objectContaining({
+            path: recordPath,
+            record: closingQuote ? "no-hash" : "not-listed",
+          }),
+        ]),
+      );
+      expect(
+        report.limitations.some((line) => line.includes("RECORD row(s)")),
+      ).toBe(closingQuote === "");
+    }
+  },
+);
+
 cliTest("refuses a non-ZIP file through the public CLI", async ({ cli }) => {
   const root = await createTestTempDirectory("rea-wheel-cli-invalid-");
   const path = join(root, PYTHON_WHEEL_FIXTURE_NAME);
