@@ -132,17 +132,11 @@ describe("roleFacts", () => {
 });
 
 describe("titleMatcher with many titles and changes", () => {
-  it("avoids scanning every window title for each unrelated save", () => {
-    const titles = Array.from(
-      { length: 64 },
-      (_, i) => `~/Photos/Photo (${i}).jpg - Viewer`,
-    );
-    const named = titleMatcher("/home/ada", titles, []);
-    const paths = Array.from({ length: titles.length }, (_, i) => [
-      `/home/ada/build/${i}.js`,
-      `/home/ada/Photos/Photo (${i + titles.length}).jpg`,
-      `/home/ada/Archive/Photo (${i}).jpg`,
-    ]).flat();
+  const expectBoundedMisses = (
+    named: (path: string) => boolean,
+    paths: readonly string[],
+    titleCount: number,
+  ) => {
     const includes = vi.spyOn(String.prototype, "includes");
     let found: boolean;
     let scans: number;
@@ -154,8 +148,50 @@ describe("titleMatcher with many titles and changes", () => {
     }
 
     expect(found).toBe(false);
-    expect(scans).toBeLessThan((paths.length * titles.length) / 2);
+    expect(scans).toBeLessThan((paths.length * titleCount) / 2);
+  };
+
+  it("avoids scanning every window title for each unrelated save", () => {
+    const titles = Array.from(
+      { length: 64 },
+      (_, i) => `~/Photos/Photo (${i}).jpg - Viewer`,
+    );
+    const named = titleMatcher("/home/ada", titles, []);
+    const paths = Array.from({ length: titles.length }, (_, i) => [
+      `/home/ada/build/${i}.js`,
+      `/home/ada/Photos/Photo (${i + titles.length}).jpg`,
+      `/home/ada/Archive/Photo (${i}).jpg`,
+    ]).flat();
+    expectBoundedMisses(named, paths, titles.length);
     expect(named("/home/ada/Photos/Photo (63).jpg")).toBe(true);
+  });
+
+  it("narrows repeated filenames by their folders without losing bare names", () => {
+    const titles = [
+      ...Array.from(
+        { length: 64 },
+        (_, i) => `~/project/pkg-${i}/index.ts - Editor`,
+      ),
+      "/opt/pkg-0/index.ts - Editor",
+      "index.ts/subdir vs ~/one/README.md",
+      "~/two/README.md vs README.md",
+      "~/one/x - Editor",
+      "x - Editor",
+    ];
+    const named = titleMatcher("/home/ada", titles, [
+      { path: "/home/ada/project", physical: "/home/ada/work" },
+    ]);
+    const paths = Array.from(
+      { length: 128 },
+      (_, i) => `/home/ada/build/pkg-${i}/index.ts`,
+    );
+    expectBoundedMisses(named, paths, titles.length);
+    expect(named("/home/ada/work/pkg-63/index.ts")).toBe(true);
+    expect(named("/home/ada/work/pkg-64/index.ts")).toBe(false);
+    expect(named("/opt/pkg-0/index.ts")).toBe(true);
+    expect(named("/other/README.md")).toBe(true);
+    expect(named("/home/ada/.cache/README.md")).toBe(false);
+    expect(named("/other/x")).toBe(false);
   });
 
   it("keeps exact path and filename boundaries across a long title history", () => {

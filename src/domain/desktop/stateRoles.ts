@@ -170,14 +170,23 @@ const MIN_INDEXED_TITLES = 32;
 const MIN_INDEXED_PATHS = 32;
 const MAX_INDEXED_PARTS = 16_384;
 
-type TitleIndex = ReadonlyMap<string, string | null>;
+interface TitleIndex {
+  readonly parts: ReadonlyMap<string, string | null>;
+  readonly bareTitles: ReadonlyMap<string, string>;
+}
 
-const uniqueTitleByPart = (
-  titles: readonly string[],
-): TitleIndex | undefined => {
+const indexTitles = (titles: readonly string[]): TitleIndex | undefined => {
   const parts = new Map<string, string | null>();
+  const bareTitles = new Map<string, string>();
   for (const title of titles) {
-    for (const [part] of title.matchAll(FILENAME_RUNS)) {
+    for (const match of title.matchAll(FILENAME_RUNS)) {
+      const part = match[0];
+      if (
+        part.length >= 3 &&
+        title[match.index - 1] !== "/" &&
+        title[match.index + part.length] !== "/"
+      )
+        bareTitles.set(part, title);
       const previous = parts.get(part);
       parts.set(
         part,
@@ -186,7 +195,7 @@ const uniqueTitleByPart = (
       if (parts.size > MAX_INDEXED_PARTS) return undefined;
     }
   }
-  return parts;
+  return { parts, bareTitles };
 };
 
 const NEVER_NAMED = [".cache", ".config/dconf"];
@@ -211,9 +220,20 @@ const spelledIn = (title: string, spelling: string): boolean => {
   return false;
 };
 
-const singleCandidate = (name: string, parts: TitleIndex) => {
-  if (SIMPLE_FILENAME.test(name)) return parts.get(name);
-  for (const part of name.match(FILENAME_RUNS) ?? []) {
+const singleCandidate = (
+  name: string,
+  path: string,
+  { parts, bareTitles }: TitleIndex,
+) => {
+  let spelling = name;
+  if (SIMPLE_FILENAME.test(name)) {
+    const title = parts.get(name);
+    if (title !== null) return title;
+    const bare = bareTitles.get(name);
+    if (bare !== undefined) return bare;
+    spelling = path;
+  }
+  for (const part of spelling.match(FILENAME_RUNS) ?? []) {
     const title = parts.get(part);
     if (title !== null) return title;
   }
@@ -224,12 +244,13 @@ const namedInTitles = (
   path: string,
   home: string,
   titles: readonly string[],
-  parts: TitleIndex | undefined,
+  index: TitleIndex | undefined,
 ): boolean => {
   const relative = relativeHomePath(path, home);
   if (relative !== null && isWithinAny(relative, NEVER_NAMED)) return false;
   const name = path.slice(path.lastIndexOf("/") + 1);
-  const only = parts === undefined ? null : singleCandidate(name, parts);
+  const only =
+    index === undefined ? null : singleCandidate(name, relative ?? path, index);
   if (only === undefined) return false;
   const matches = (title: string) =>
     title.includes(name) &&
@@ -257,21 +278,21 @@ export const titleMatcher = (
   if (observedTitles.length === 0) return () => false;
   const titles = [...new Set(observedTitles)];
   let lookups = 0;
-  let parts: TitleIndex | undefined;
+  let index: TitleIndex | undefined;
   const aliases = groupByNonNullKey(selections, ({ path, physical }) =>
     path === physical ? null : physical,
   );
   return (path: string): boolean => {
     lookups += 1;
     if (lookups === MIN_INDEXED_PATHS && titles.length >= MIN_INDEXED_TITLES)
-      parts = uniqueTitleByPart(titles);
-    if (namedInTitles(path, home, titles, parts)) return true;
+      index = indexTitles(titles);
+    if (namedInTitles(path, home, titles, index)) return true;
     if (aliases.size === 0) return false;
     return [path, ...slashPrefixes(path)].some((prefix) =>
       aliases
         .get(prefix)
         ?.some((selection) =>
-          namedInTitles(selectedSpelling(path, selection), home, titles, parts),
+          namedInTitles(selectedSpelling(path, selection), home, titles, index),
         ),
     );
   };
