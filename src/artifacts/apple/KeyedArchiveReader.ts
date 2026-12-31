@@ -211,7 +211,7 @@ export const inspectBundleKeyedArchive = (input: BundleKeyedArchiveInput) => {
       input,
       (reader) => readSelectedKeyedArchive(input, reader, selected),
     );
-  });
+  }, input.signal);
 };
 
 export const inspectStandaloneKeyedArchive = (input: {
@@ -289,7 +289,7 @@ export const inspectStandaloneKeyedArchive = (input: {
       archivePath: selected.path === "." ? selectedBasename : selected.path,
       artifactPath: input.selectedPath,
     });
-  });
+  }, input.signal);
 
 const assertStandaloneArchiveSelection = async (
   path: string,
