@@ -10,6 +10,7 @@ import {
   presentAdvertisedOutputSchema,
 } from "./compactOutputSchema.js";
 import { COMPACT_OUTPUT_SCHEMA_BUDGET_BYTES } from "./mcpSchemaPresentation.js";
+import { presentOutputJsonSchema } from "./outputSchemaPresentation.js";
 import { advertisedOutputJsonSchema } from "./toolSchemaMetadata.js";
 import { toolContract } from "./toolContracts.js";
 
@@ -281,5 +282,428 @@ describe("compact object-union output schemas", () => {
     expect(schema.type).toBe("object");
     expect(Array.isArray(schema.oneOf)).toBe(true);
     expect(schema.$id).toBeUndefined();
+  });
+
+  it("preserves target resource scope when reducing properties referencing newly discovered embedded resources", () => {
+    const canonical = {
+      $id: "https://example.test/root.json",
+      type: "object",
+      $defs: {
+        Wanted: { type: "string", enum: ["root"] },
+        Child: {
+          $id: "dir/child.json",
+          default: {
+            inner: {
+              $id: "inner.json",
+              $defs: {
+                Alias: { $ref: "#/$defs/Wanted" },
+                Wanted: { type: "number", minimum: 1 },
+              },
+            },
+          },
+        },
+      },
+      properties: {
+        x: { $ref: "dir/inner.json#/$defs/Alias" },
+        helper: { $ref: "dir/child.json#/default/inner" },
+      },
+      required: ["x"],
+    };
+    const { schema, presentation } = compactAdvertisedOutputSchema(
+      canonical,
+      4096,
+    );
+    expect(presentation).toBe("reduced");
+    expect(schema).toHaveProperty("properties.x", {
+      type: "number",
+      minimum: 1,
+    });
+    const validate = ajv.compile(schema);
+    expect(validate({ x: 42, helper: {} })).toBe(true);
+    expect(validate({ x: "root", helper: {} })).toBe(false);
+  });
+
+  it("preserves target resource scope when reducing composition members from embedded resources", () => {
+    const canonical = {
+      $id: "https://example.test/root.json",
+      type: "object",
+      $defs: {
+        Wanted: { type: "string", enum: ["root"] },
+        Child: {
+          $id: "dir/child.json",
+          default: {
+            inner: {
+              $id: "inner.json",
+              $defs: {
+                Branch: {
+                  type: "object",
+                  properties: {
+                    x: { $ref: "#/$defs/Wanted" },
+                  },
+                  required: ["x"],
+                },
+                Wanted: { type: "number", minimum: 1 },
+              },
+            },
+          },
+        },
+      },
+      anyOf: [
+        { $ref: "dir/inner.json#/$defs/Branch" },
+        {
+          type: "object",
+          properties: {
+            helper: { $ref: "dir/child.json#/default/inner" },
+          },
+          required: ["helper"],
+        },
+      ],
+    };
+    const { schema, presentation } = compactAdvertisedOutputSchema(
+      canonical,
+      4096,
+    );
+    expect(presentation).toBe("reduced");
+    expect(schema).toHaveProperty(["anyOf", 0, "properties", "x"], {
+      type: "number",
+      minimum: 1,
+    });
+    const validate = ajv.compile(schema);
+    expect(validate({ x: 7 })).toBe(true);
+    expect(validate({ x: "root" })).toBe(false);
+  });
+
+  it("preserves relative resource resolution when following references across relative embedded scopes", () => {
+    const canonical = {
+      type: "object",
+      $defs: {
+        Sub: {
+          $id: "sub.json",
+          $defs: {
+            alias: { $ref: "sub.json#/$defs/leaf" },
+            leaf: { type: "string", minLength: 1 },
+          },
+        },
+      },
+      properties: {
+        x: { $ref: "sub.json#/$defs/alias" },
+        helper: { $ref: "#/default/opaque" },
+      },
+      default: {
+        opaque: { type: "string" },
+      },
+      required: ["x"],
+    };
+    const { schema, presentation } = compactAdvertisedOutputSchema(
+      canonical,
+      4096,
+    );
+    expect(presentation).toBe("reduced");
+    expect(schema).toHaveProperty("properties.x", {
+      type: "string",
+      minLength: 1,
+    });
+    const validate = ajv.compile(schema);
+    expect(validate({ x: "ok", helper: "a" })).toBe(true);
+    expect(validate({ x: 123, helper: "a" })).toBe(false);
+  });
+
+  it("keeps root-relative references distinct from document-relative embedded resources when root has no $id", () => {
+    const canonical = {
+      type: "object",
+      $defs: {
+        Child: {
+          $id: "child.json",
+          type: "string",
+        },
+      },
+      properties: {
+        x: { $ref: "/__root__/child.json" },
+        helper: { $ref: "#/default/opaque" },
+      },
+      default: {
+        opaque: { type: "string" },
+      },
+    };
+    const { schema, presentation } = compactAdvertisedOutputSchema(
+      canonical,
+      4096,
+    );
+    expect(presentation).toBe("reduced");
+    expect(schema).toHaveProperty("properties.x", {});
+    const validate = ajv.compile(schema);
+    expect(validate({ x: 123, helper: "a" })).toBe(true);
+  });
+
+  it("keeps query-only references distinct from directory-relative query resources when root has no $id", () => {
+    const canonical = {
+      type: "object",
+      $defs: {
+        Child: {
+          $id: "./?version=1",
+          type: "string",
+        },
+        SameDocQuery: {
+          $id: "?version=2",
+          type: "string",
+        },
+      },
+      properties: {
+        x: { $ref: "?version=1" },
+        y: { $ref: "?version=2" },
+        helper: { $ref: "#/default/opaque" },
+      },
+      default: {
+        opaque: { type: "string" },
+      },
+    };
+    const { schema, presentation } = compactAdvertisedOutputSchema(
+      canonical,
+      4096,
+    );
+    expect(presentation).toBe("reduced");
+    expect(schema).toHaveProperty("properties.x", {});
+    expect(schema).toHaveProperty("properties.y", { type: "string" });
+    const validate = ajv.compile(schema);
+    expect(validate({ x: 123, y: "ok", helper: "a" })).toBe(true);
+    expect(validate({ x: 123, y: 123, helper: "a" })).toBe(false);
+  });
+
+  it("leaves relative references that escape and re-enter the symbolic document directory unresolved", () => {
+    for (const ref of [
+      "../__root__/child.json",
+      "sub/../../__root__/child.json",
+      "%2e%2e/__root__/child.json",
+    ]) {
+      const canonical = {
+        type: "object",
+        $defs: {
+          Child: {
+            $id: "child.json",
+            type: "string",
+          },
+        },
+        properties: {
+          x: { $ref: ref },
+          helper: { $ref: "#/default/opaque" },
+        },
+        default: {
+          opaque: { type: "string" },
+        },
+      };
+      const { schema, presentation } = compactAdvertisedOutputSchema(
+        canonical,
+        4096,
+      );
+      expect(presentation).toBe("reduced");
+      expect(schema).toHaveProperty("properties.x", {});
+      const validate = ajv.compile(schema);
+      expect(validate({ x: 123, helper: "a" })).toBe(true);
+    }
+  });
+
+  it("isolates relative child identities inside an embedded resource whose external relative $id is unknown", () => {
+    const canonical = {
+      type: "object",
+      properties: {
+        parent: {
+          $id: "../parent.json",
+          $defs: {
+            Child: {
+              $id: "child.json",
+              default: { type: "string", pattern: "(?=a)a" },
+            },
+          },
+          $ref: "child.json#/default",
+        },
+        fromRoot: { $ref: "child.json#/default" },
+      },
+    };
+    const { schema, presentation } = compactAdvertisedOutputSchema(
+      canonical,
+      4096,
+    );
+    expect(presentation).toBe("reduced");
+    expect(schema).toHaveProperty("properties.parent", {
+      type: "string",
+      pattern: "(?=a)a",
+    });
+    expect(schema).toHaveProperty("properties.fromRoot", {});
+    const presented = presentOutputJsonSchema({
+      type: "object",
+      properties: {
+        parent: canonical.properties.parent,
+      },
+    });
+    const parent = (
+      presented.properties as Record<string, Record<string, unknown>>
+    ).parent!;
+    expect(parent.$ref).toBeUndefined();
+    expect(parent.description).toEqual(expect.stringContaining("reduced form"));
+  });
+
+  it("matches owner-side references to embedded parent-traversal and scheme-relative $ids without colliding with document-dir resources", () => {
+    for (const id of ["../child.json", "//example.test/dir/child.json"]) {
+      const canonical = {
+        type: "object",
+        $defs: {
+          Child: {
+            $id: id,
+            default: { type: "string", pattern: "(?=a)a" },
+          },
+          LocalChild: {
+            $id: "child.json",
+            default: { type: "number" },
+          },
+        },
+        properties: {
+          fromOwner: { $ref: `${id}#/default` },
+          fromLocal: { $ref: "child.json#/default" },
+        },
+      };
+      const presented = presentOutputJsonSchema(canonical);
+      const props = presented.properties as Record<
+        string,
+        Record<string, unknown>
+      >;
+      expect(props.fromOwner!.$ref).toBeUndefined();
+      expect(props.fromOwner!.description).toEqual(
+        expect.stringContaining("reduced form"),
+      );
+      expect(props.fromLocal).toEqual({ $ref: "child.json#/default" });
+    }
+  });
+
+  it("marks duplicate escaping relative $ids ambiguous and rejects sentinel or scheme-prefixed collisions", () => {
+    const single = {
+      type: "object",
+      $defs: {
+        First: {
+          $id: "../dup.json",
+          type: "string",
+        },
+        Sibling: {
+          $id: "sub/other.json",
+          $ref: "../../dup.json",
+        },
+      },
+      properties: {
+        x: { $ref: "../dup.json" },
+        fromSibling: { $ref: "sub/other.json" },
+        helper: { $ref: "#/default/opaque" },
+      },
+      default: {
+        opaque: { type: "string" },
+      },
+    };
+    const { schema: singleSchema, presentation: singlePresentation } =
+      compactAdvertisedOutputSchema(single, 4096);
+    expect(singlePresentation).toBe("reduced");
+    expect(singleSchema).toHaveProperty("properties.x", { type: "string" });
+    expect(singleSchema).toHaveProperty("properties.fromSibling", {
+      type: "string",
+    });
+
+    const duplicate = {
+      type: "object",
+      $defs: {
+        First: {
+          $id: "../dup.json",
+          type: "string",
+        },
+        Second: {
+          $id: "sub/../../dup.json",
+          type: "number",
+        },
+      },
+      properties: {
+        x: { $ref: "../dup.json" },
+        helper: { $ref: "#/default/opaque" },
+      },
+      default: {
+        opaque: { type: "string" },
+      },
+    };
+    const { schema: dupSchema, presentation: dupPresentation } =
+      compactAdvertisedOutputSchema(duplicate, 4096);
+    expect(dupPresentation).toBe("reduced");
+    expect(dupSchema).toHaveProperty("properties.x", {});
+
+    for (const ref of ["../__up__/child.json", "https:child.json"]) {
+      const canonical = {
+        type: "object",
+        $defs: {
+          Child: {
+            $id: "child.json",
+            type: "string",
+          },
+        },
+        properties: {
+          x: { $ref: ref },
+          helper: { $ref: "#/default/opaque" },
+        },
+        default: {
+          opaque: { type: "string" },
+        },
+      };
+      const { schema, presentation } = compactAdvertisedOutputSchema(
+        canonical,
+        4096,
+      );
+      expect(presentation).toBe("reduced");
+      expect(schema).toHaveProperty("properties.x", {});
+    }
+  });
+
+  it("preserves explicit ports in scheme-relative identities when root has no absolute $id", () => {
+    for (const embeddedId of [
+      "//example.test:443/child.json",
+      "//example.test:80/child.json",
+    ]) {
+      const canonical = {
+        type: "object",
+        $defs: {
+          Child: {
+            $id: embeddedId,
+            type: "string",
+          },
+        },
+        properties: {
+          wrongPort: { $ref: "//example.test/child.json" },
+          exactPort: { $ref: embeddedId },
+          helper: { $ref: "#/default/opaque" },
+        },
+        default: {
+          opaque: { type: "string" },
+        },
+      };
+      const { schema, presentation } = compactAdvertisedOutputSchema(
+        canonical,
+        4096,
+      );
+      expect(presentation).toBe("reduced");
+      expect(schema).toHaveProperty("properties.wrongPort", {});
+      expect(schema).toHaveProperty("properties.exactPort", { type: "string" });
+    }
+  });
+
+  it("resolves relative embedded resources when root declares an empty-fragment $id '#'", () => {
+    const presented = presentOutputJsonSchema({
+      $id: "#",
+      type: "object",
+      $defs: {
+        Child: {
+          $id: "child.json",
+          default: { type: "string", pattern: "(?=a)a" },
+        },
+      },
+      properties: {
+        x: { $ref: "child.json#/default" },
+      },
+    });
+    const x = (presented.properties as Record<string, Record<string, unknown>>)
+      .x!;
+    expect(x.$ref).toBeUndefined();
+    expect(x.description).toEqual(expect.stringContaining("reduced form"));
   });
 });

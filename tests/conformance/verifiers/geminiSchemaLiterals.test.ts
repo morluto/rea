@@ -102,3 +102,129 @@ it("reports a boolean enum value when the enum also contains an empty string", (
     reason: "boolean",
   });
 });
+
+it("reports root-relative diagnostic paths when traversing references into newly discovered embedded resources", () => {
+  const schema = {
+    $id: "https://example.test/root.json",
+    type: "object",
+    $defs: {
+      Child: {
+        $id: "dir/child.json",
+        default: {
+          inner: {
+            $id: "inner.json",
+            $defs: {
+              Branch: {
+                properties: {
+                  value: { const: false },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    properties: {
+      x: { $ref: "dir/inner.json#/$defs/Branch/properties/value" },
+      helper: { $ref: "dir/child.json#/default/inner" },
+    },
+  };
+  expect(geminiUnsupportedLiteral(schema)).toEqual({
+    path: "$.$defs.Child.default.inner.$defs.Branch.properties.value.const",
+    keyword: "const",
+    reason: "boolean",
+  });
+});
+
+it("checks local fragment references inside embedded resources whose external relative $id is unknown", () => {
+  for (const id of ["../child.json", "//example.test/child.json"]) {
+    expect(
+      geminiUnsupportedLiteral({
+        $defs: {
+          child: {
+            $id: id,
+            $ref: "#/default",
+            default: { enum: ["named", ""] },
+          },
+        },
+      }),
+    ).toEqual({
+      path: "$.$defs.child.default.enum",
+      keyword: "enum",
+      reason: "empty-string",
+    });
+  }
+});
+
+it("checks constraints reached through relative embedded resources when root declares an empty $id", () => {
+  for (const rootId of ["", "#"]) {
+    expect(
+      geminiUnsupportedLiteral({
+        $id: rootId,
+        $defs: {
+          Child: {
+            $id: "child.json",
+            default: { enum: ["named", ""] },
+          },
+        },
+        $ref: "child.json#/default",
+      }),
+    ).toEqual({
+      path: "$.$defs.Child.default.enum",
+      keyword: "enum",
+      reason: "empty-string",
+    });
+  }
+});
+
+it("checks constraints in relative child resources beneath an embedded resource with an unknown relative $id", () => {
+  for (const parentId of ["../parent.json", "//example.test/dir/parent.json"]) {
+    expect(
+      geminiUnsupportedLiteral({
+        $defs: {
+          parent: {
+            $id: parentId,
+            $defs: {
+              Child: {
+                $id: "child.json",
+                default: { enum: ["named", ""] },
+              },
+            },
+            $ref: "child.json#/default",
+          },
+        },
+      }),
+    ).toEqual({
+      path: "$.$defs.parent.$defs.Child.default.enum",
+      keyword: "enum",
+      reason: "empty-string",
+    });
+  }
+});
+
+it("checks constraints reached by owner-side references to embedded parent-traversal and scheme-relative resources", () => {
+  for (const [id, ref] of [
+    ["../child.json", "../child.json#/default"],
+    ["//example.test/child.json", "//example.test/child.json#/default"],
+    ["//EXAMPLE.test/child.json", "//example.test/child.json#/default"],
+    ["//EXAMPLE.test:443/child.json", "//example.test:443/child.json#/default"],
+  ]) {
+    expect(
+      geminiUnsupportedLiteral({
+        $defs: {
+          child: {
+            $id: id,
+            default: { enum: ["named", ""] },
+          },
+        },
+        properties: {
+          x: { $ref: ref },
+        },
+      }),
+    ).toEqual({
+      path: "$.$defs.child.default.enum",
+      keyword: "enum",
+      reason: "empty-string",
+    });
+  }
+});

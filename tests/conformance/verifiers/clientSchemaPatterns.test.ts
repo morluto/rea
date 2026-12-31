@@ -105,3 +105,109 @@ it("keeps pattern encounter order while visiting a shared schema object only onc
     }),
   ).toEqual(["^first", "nested$", "^second"]);
 });
+
+it("traverses references into newly discovered embedded resources using their resolved target scope", () => {
+  const schema = {
+    $id: "https://example.test/root.json",
+    type: "object",
+    $defs: {
+      Child: {
+        $id: "dir/child.json",
+        default: {
+          inner: {
+            $id: "inner.json",
+            $defs: {
+              Branch: {
+                properties: {
+                  value: { type: "string", pattern: "^ok$" },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    properties: {
+      x: { $ref: "dir/inner.json#/$defs/Branch/properties/value" },
+      helper: { $ref: "dir/child.json#/default/inner" },
+    },
+  };
+  expect(assertClientSchemaPatterns(schema)).toEqual(["^ok$"]);
+});
+
+it("keeps local fragment references working when an embedded resource has an unresolvable relative $id", () => {
+  for (const id of ["../child.json", "//example.test/child.json"]) {
+    expect(() =>
+      assertClientSchemaPatterns({
+        $defs: {
+          child: {
+            $id: id,
+            $ref: "#/default",
+            default: { pattern: "[" },
+          },
+        },
+      }),
+    ).toThrow(SyntaxError);
+  }
+});
+
+it("resolves relative embedded resources when root declares an empty $id", () => {
+  for (const rootId of ["", "#"]) {
+    expect(() =>
+      assertClientSchemaPatterns({
+        $id: rootId,
+        $defs: {
+          Child: {
+            $id: "child.json",
+            default: { pattern: "[" },
+          },
+        },
+        $ref: "child.json#/default",
+      }),
+    ).toThrow(SyntaxError);
+  }
+});
+
+it("resolves relative child resources inside an embedded resource whose own relative $id is unknown", () => {
+  for (const parentId of ["../parent.json", "//example.test/dir/parent.json"]) {
+    expect(() =>
+      assertClientSchemaPatterns({
+        $defs: {
+          parent: {
+            $id: parentId,
+            $defs: {
+              Child: {
+                $id: "child.json",
+                default: { pattern: "[" },
+              },
+            },
+            $ref: "child.json#/default",
+          },
+        },
+      }),
+    ).toThrow(SyntaxError);
+  }
+});
+
+it("resolves owner-side references to embedded parent-traversal and scheme-relative resources", () => {
+  for (const [id, ref] of [
+    ["../child.json", "../child.json#/default"],
+    ["//example.test/child.json", "//example.test/child.json#/default"],
+    ["//EXAMPLE.test/child.json", "//example.test/child.json#/default"],
+    ["//EXAMPLE.test:443/child.json", "//example.test:443/child.json#/default"],
+  ]) {
+    expect(() =>
+      assertClientSchemaPatterns({
+        $defs: {
+          child: {
+            $id: id,
+            default: { pattern: "[" },
+          },
+        },
+        properties: {
+          x: { $ref: ref },
+        },
+      }),
+    ).toThrow(SyntaxError);
+  }
+});
