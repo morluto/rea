@@ -224,6 +224,50 @@ describe("PNG visual diff", () => {
       );
   });
 
+  it("compares recompressed palette scanlines without expanding either frame", () => {
+    const width = 512;
+    const height = 256;
+    const rows = Buffer.alloc((width + 1) * height);
+    const palette = Buffer.alloc(768);
+    palette[3] = 200;
+    const frame = (level: number) =>
+      createWebScreenshotArtifact(
+        pngFromIdat(
+          width,
+          height,
+          3,
+          deflateSync(rows, { level }),
+          undefined,
+          8,
+          palette,
+        ),
+      );
+    const before = frame(1);
+    const after = frame(9);
+    expect(before.sha256).not.toBe(after.sha256);
+    const pixels = vi.spyOn(globalThis, "Uint32Array");
+    onTestFinished(() => pixels.mockRestore());
+    expect(
+      compareFixture({
+        before,
+        after,
+        include_diff_image: true,
+        regions: [{ x: 1, y: 0, width: 10, height: 1 }],
+      }),
+    ).toMatchObject({
+      status: "identical",
+      compared_pixels: width * height,
+      region_diffs: [{ compared_pixels: 10, maximum_channel_delta: 0 }],
+    });
+    expect(pixels).not.toHaveBeenCalledWith(width * height);
+
+    rows[rows.length - 1] = 1;
+    expect(compareFixture({ before, after: frame(9) })).toMatchObject({
+      changed_pixels: 1,
+      maximum_channel_delta: 200,
+    });
+  });
+
   it("distinguishes palette, transparency and sample depth with identical IDAT bytes", () => {
     const data = deflateSync(Buffer.of(0, 0x40));
     const palette = Buffer.of(20, 0, 0, 90, 0, 0);
@@ -335,20 +379,25 @@ describe("PNG visual diff", () => {
   ])(
     "rejects $message at $depth bits even for identical PNGs or mismatched dimensions",
     ({ rows, entries, depth, message }) => {
-      const image = createWebScreenshotArtifact(
-        pngFromIdat(
-          2,
-          2,
-          3,
-          deflateSync(rows),
-          undefined,
-          depth,
-          Buffer.alloc(entries * 3),
-        ),
-      );
-      expect(() =>
-        compareFixture({ before: image, after: { ...image } }),
-      ).toThrow(expect.objectContaining({ field: "before", message }));
+      const frame = (data: Buffer) =>
+        createWebScreenshotArtifact(
+          pngFromIdat(
+            2,
+            2,
+            3,
+            data,
+            undefined,
+            depth,
+            Buffer.alloc(entries * 3),
+          ),
+        );
+      const image = frame(deflateSync(rows));
+      const recompressed = frame(deflateSync(rows, { level: 0 }));
+      const corrupt = frame(Buffer.of(0));
+      for (const after of [{ ...image }, recompressed, corrupt])
+        expect(() => compareFixture({ before: image, after })).toThrow(
+          expect.objectContaining({ field: "before", message }),
+        );
       const smaller = artifact(1, 1, [0, 0, 0, 255]);
       expect(() => compareFixture({ before: image, after: smaller })).toThrow(
         expect.objectContaining({ field: "before", message }),

@@ -112,9 +112,8 @@ const sameImageData = (before: ParsedPng, after: ParsedPng): boolean => {
   return true;
 };
 
-const samePixelInputs = (before: ParsedPng, after: ParsedPng): boolean =>
+const samePixelFormat = (before: ParsedPng, after: ParsedPng): boolean =>
   before.channels === after.channels &&
-  sameImageData(before, after) &&
   isDeepStrictEqual(before.indexed, after.indexed) &&
   isDeepStrictEqual(before.transparentColor, after.transparentColor);
 
@@ -155,7 +154,7 @@ export const comparePngScreenshots = ({
     max_regions,
     include_diff_image,
   };
-  admitPngPair(
+  const canRetainScanlines = admitPngPair(
     beforePlan,
     afterPlan,
     max_working_memory_bytes,
@@ -175,14 +174,6 @@ export const comparePngScreenshots = ({
     after: dimensions(afterPlan),
     channel_threshold: input.channel_threshold,
   };
-  if (samePng || (sameSize && samePixelInputs(beforePlan, afterPlan))) {
-    validatePngPixels(beforePlan);
-    return {
-      ...context,
-      ...identicalScreenshotRegions(beforePlan, input.regions),
-      limitations: limitations(),
-    };
-  }
   if (!sameSize) {
     validatePngPixels(beforePlan);
     validatePngPixels(afterPlan);
@@ -199,8 +190,15 @@ export const comparePngScreenshots = ({
       limitations: limitations(),
     };
   }
-  const before = decodePng(beforePlan, "retained");
-  const after = decodePng(afterPlan, "temporary");
+  const pair = decodePngPair(beforePlan, afterPlan, canRetainScanlines);
+  if (pair === undefined) {
+    return {
+      ...context,
+      ...identicalScreenshotRegions(beforePlan, input.regions),
+      limitations: limitations(),
+    };
+  }
+  const { before, after } = pair;
   const grid = new ChangedRegionGrid(
     before.width,
     before.height,
@@ -423,8 +421,8 @@ const readScanlines = (plan: ParsedPng): Buffer => {
 const readSamples = (
   plan: ParsedPng,
   lifetime: "retained" | "temporary",
+  raw = readScanlines(plan),
 ): Buffer => {
-  const raw = readScanlines(plan);
   const samples =
     plan.channels === 4 && lifetime === "retained"
       ? Buffer.alloc(Number(plan.rgbaBytes))
@@ -472,12 +470,14 @@ const inspectPaletteSamples = (
   return { oneColour };
 };
 
+const partialPalette = ({ indexed }: ParsedPng) =>
+  indexed !== undefined && indexed.palette.length / 3 < 2 ** indexed.bitDepth
+    ? indexed
+    : undefined;
+
 const validatePngPixels = (plan: ParsedPng): void => {
-  const { indexed } = plan;
-  if (
-    indexed !== undefined &&
-    indexed.palette.length / 3 < 2 ** indexed.bitDepth
-  ) {
+  const indexed = partialPalette(plan);
+  if (indexed !== undefined) {
     inspectPaletteSamples(readSamples(plan, "temporary"), plan, indexed);
     return;
   }
@@ -487,8 +487,9 @@ const validatePngPixels = (plan: ParsedPng): void => {
 const decodePng = (
   plan: ParsedPng,
   lifetime: "retained" | "temporary",
+  raw?: Buffer,
 ): DecodedPng => {
-  const samples = readSamples(plan, lifetime);
+  const samples = readSamples(plan, lifetime, raw);
   return {
     width: plan.width,
     height: plan.height,
@@ -496,6 +497,34 @@ const decodePng = (
       plan.indexed === undefined
         ? expandRgba(samples, plan.channels, plan.transparentColor)
         : expandPalette(samples, plan, plan.indexed),
+  };
+};
+
+const decodePngPair = (
+  before: ParsedPng,
+  after: ParsedPng,
+  canRetainScanlines: boolean,
+) => {
+  const sameFormat = samePixelFormat(before, after);
+  if (before === after || (sameFormat && sameImageData(before, after))) {
+    validatePngPixels(before);
+    return undefined;
+  }
+  let first: Buffer | undefined;
+  let second: Buffer | undefined;
+  if (
+    sameFormat &&
+    canRetainScanlines &&
+    partialPalette(before) === undefined
+  ) {
+    first = readScanlines(before);
+    unfilter(first, undefined, before);
+    second = readScanlines(after);
+    if (first.equals(second)) return undefined;
+  }
+  return {
+    before: decodePng(before, "retained", first),
+    after: decodePng(after, "temporary", second),
   };
 };
 
@@ -526,7 +555,7 @@ const admitPngPair = (
     CompareWebScreenshotsInput,
     "region_cell_pixels" | "max_regions" | "include_diff_image"
   >,
-): void => {
+): boolean => {
   const inputBytes =
     BigInt(before.bytes.byteLength + after.bytes.byteLength) +
     regionMetadataBytes;
@@ -560,9 +589,10 @@ const admitPngPair = (
         (outputs.include_diff_image
           ? 8n * BigInt(diffImageRawBytes(before.width, before.height)) + 65536n
           : 0n);
+  const secondDecode = estimate(after, before);
   const estimateBytes = [
     estimate(before, undefined),
-    estimate(after, before),
+    secondDecode,
     outputBytes === 0n
       ? 0n
       : inputBytes +
@@ -579,6 +609,10 @@ const admitPngPair = (
       after,
       regionMetadataBytes,
     );
+  return (
+    secondDecode - before.rgbaBytes + before.expectedRawBytes <=
+    BigInt(maximumBytes)
+  );
 };
 
 const inflateBufferAllowance = (expectedRawBytes: bigint): bigint => {
