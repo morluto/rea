@@ -710,8 +710,13 @@ export class GhidraHeadlessLauncher implements GhidraLauncher {
         command: command.command,
         arguments: command.arguments,
         runId: session.runId,
-        expectedCommand: platform !== "win32" ? command.command : null,
-        windowsVerbatimArguments: platform === "win32",
+        ...(platform === "win32"
+          ? { expectedCommand: null, windowsVerbatimArguments: true }
+          : {
+              expectedCommand: command.command,
+              windowsVerbatimArguments: false,
+              stdin: "pipe" as const,
+            }),
         platform,
         env: command.environment,
         hostEnvironment: {},
@@ -1084,8 +1089,8 @@ const validateExistingProjectOptions = (
 export const ghidraHeadlessArguments = (
   options: GhidraHeadlessArgumentOptions,
 ): readonly string[] => {
-  const scriptPath =
-    (options.platform ?? HOST_PLATFORM.platform) === "win32" ? win32 : posix;
+  const windows = (options.platform ?? HOST_PLATFORM.platform) === "win32";
+  const scriptPath = windows ? win32 : posix;
   const bridgeDirectory = scriptPath.dirname(options.bridgeScriptPath);
   const override = options.languageOverride;
   const rawBinary = options.rawBinary;
@@ -1301,6 +1306,12 @@ export const ghidraHeadlessArguments = (
     options.scriptLogPath,
     "-scriptPath",
     bridgeDirectory,
+    ...(windows
+      ? []
+      : [
+          "-preScript",
+          scriptPath.join(bridgeDirectory, GHIDRA_BRIDGE_SOURCES.ownerWatch),
+        ]),
     ...(options.dosCom !== undefined
       ? [
           "-preScript",
@@ -1381,7 +1392,7 @@ export const ghidraHeadlessArguments = (
         ]),
     ...(existing !== undefined ||
     options.packedProgramPath !== undefined ||
-    (options.platform ?? HOST_PLATFORM.platform) === "win32"
+    windows
       ? []
       : [
           "-postScript",

@@ -121,6 +121,12 @@ const registerSetupCommand = (
         .describe(
           "Comma-separated tool families. Add views to page through saved results. Omit both options to keep the saved selection or start with every tool.",
         ),
+      dshToolLoading: z
+        .enum(["eager", "on-demand"])
+        .optional()
+        .describe(
+          "With --client dsh, load definitions up front (eager) or reuse them as needed (on-demand). On-demand selects the full server catalog. Restart DSH after changing this setting.",
+        ),
       toolCatalogProfile: mcpToolCatalogProfileSchema
         .optional()
         .describe(
@@ -339,6 +345,7 @@ interface SetupCommandOptions {
   readonly skillClient: readonly string[];
   readonly toolFamilies?: string | undefined;
   readonly toolPack?: McpToolPackId | "choose" | undefined;
+  readonly dshToolLoading?: SetupOptions["dshToolLoading"];
   readonly toolCatalogProfile?: McpToolCatalogProfile | undefined;
   readonly allDetected: boolean;
   readonly skill?: boolean | undefined;
@@ -362,6 +369,15 @@ const runSetupCommand = async (
     input.structuredOutput,
     input.stdoutIsTerminal,
   );
+  if (options.dshToolLoading !== undefined && !options.client.includes("dsh"))
+    throw new ConfigurationError("--dsh-tool-loading requires --client dsh.");
+  if (
+    options.dshToolLoading === "on-demand" &&
+    options.toolCatalogProfile === "hot-cold"
+  )
+    throw new ConfigurationError(
+      "Use --tool-catalog-profile full with --dsh-tool-loading on-demand.",
+    );
   if (options.toolPack !== undefined && options.toolFamilies !== undefined)
     throw new ConfigurationError(
       "Choose either --tool-pack or --tool-families.",
@@ -458,6 +474,9 @@ const setupRunOptions = (
     ...(options.toolFamilies === undefined
       ? {}
       : { toolFamilies: options.toolFamilies }),
+    ...(options.dshToolLoading === undefined
+      ? {}
+      : { dshToolLoading: options.dshToolLoading }),
     ...(options.toolCatalogProfile === undefined
       ? {}
       : { toolCatalogProfile: options.toolCatalogProfile }),

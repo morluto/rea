@@ -300,17 +300,19 @@ const runSetupWorkflow = async (
   progress.clientStates = clientStates;
   const hopperRefusal = hopperInstallRefusal(discovery);
   if (hopperRefusal !== undefined) return fail(hopperRefusal);
-  const clientSelectionAllowed =
-    options.clientIds === undefined &&
-    options.readinessScope?.clients === undefined &&
-    options.allDetectedClients !== true &&
-    options.installHopper !== true &&
-    options.skillClientIds === undefined &&
-    options.installSkill === undefined;
-  const interactiveSelection =
-    confirm !== undefined && !options.structured && clientSelectionAllowed;
   const requestedClientIds =
     options.clientIds ?? options.readinessScope?.clients;
+  const canChooseAgents =
+    requestedClientIds === undefined &&
+    options.allDetectedClients !== true &&
+    !options.installHopper &&
+    options.desktopBuild !== true;
+  const interactiveSelection =
+    canChooseAgents &&
+    confirm !== undefined &&
+    !options.structured &&
+    options.skillClientIds === undefined &&
+    options.installSkill !== true;
   let selectedClientIds = [
     ...new Set(
       options.allDetectedClients
@@ -344,7 +346,7 @@ const runSetupWorkflow = async (
       ...elevatedSetupContext(host),
       clientStates,
       selectedClientIds: discovery.pickerClientIds,
-      clientSelectionAllowed,
+      clientSelectionAllowed: true,
     });
     assertSetupActive(options.signal);
     if (isSetupDecisionCancelled(decision))
@@ -382,19 +384,14 @@ const runSetupWorkflow = async (
       ({ id, kind }) => kind === "install_skill" && selectedActionIds.has(id),
     );
     skillSelected =
-      options.installSkill === true ||
-      (skillActionSelected && selectedClientIds.length === 0) ||
-      (options.installSkill !== false && selectedClientIds.length > 0);
+      offerSkillAction && (skillActionSelected || selectedClientIds.length > 0);
     selectedSkillClientIds = selectedClientIds;
   }
   const needsAgentChoice =
     (confirm === undefined || options.structured) &&
-    requestedClientIds === undefined &&
-    options.allDetectedClients !== true &&
+    canChooseAgents &&
     selectedClientIds.length === 0 &&
-    !skillSelected &&
-    !options.installHopper &&
-    options.desktopBuild !== true;
+    !skillSelected;
   if (needsAgentChoice) {
     selectedClientIds = [
       ...(await plannableClientIds(host, discovery, providerEnvironment)),
@@ -423,6 +420,7 @@ const runSetupWorkflow = async (
   );
   if (desktop.blocker !== undefined) return fail(desktop.blocker);
   const planned = await planSetupActions({
+    dshToolLoading: options.dshToolLoading,
     discovery: planDiscovery,
     host,
     providerEnvironment,
@@ -644,7 +642,7 @@ const runSetupWorkflow = async (
     hopperFailure?.remediation ??
       desktop.readinessRemediation(doctor.healthy) ??
       finalSetupRemediation(
-        host.platform,
+        host,
         appliedActions.includes("installed_hopper"),
         doctor.healthy,
         hopperPath === undefined &&
@@ -808,17 +806,18 @@ const combineRemediation = (
 };
 
 const finalSetupRemediation = (
-  platform: NodeJS.Platform,
+  { platform, cliInvocation }: Pick<SetupHost, "platform" | "cliInvocation">,
   installedHopper: boolean,
   healthy: boolean,
   offerHopperInstall: boolean,
 ): string | undefined => {
+  const doctor = `${cliInvocation} doctor`;
   if (platform === "darwin" && installedHopper)
-    return "Open Hopper, choose its demo mode or activate a license, then rerun rea doctor --json.";
+    return `Open Hopper and choose its demo mode or activate your license. Then run ${doctor}.`;
   if (healthy) return undefined;
   return offerHopperInstall
-    ? "Hopper is optional for non-Hopper providers. Rerun with --yes --install-hopper for deep native analysis."
-    : "Run rea doctor and apply each reported remediation.";
+    ? `Hopper is optional. To install it, repeat your ${cliInvocation} setup command with --yes --install-hopper.`
+    : `Run ${doctor} and follow the steps it shows. You can ask your agent to help.`;
 };
 
 const isSetupDecisionCancelled = (

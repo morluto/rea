@@ -4070,15 +4070,13 @@ describe("ReleaseExposureReader bounded listing and cleanup", () => {
 
   it("stops reading a large parent directory at the sibling allowance", async () => {
     const root = await createTestTempDirectory("rea-release-exposure-listing-");
-    await Promise.all(
-      Array.from({ length: 4100 }, (_, index) =>
-        writeFile(join(root, `f${String(index)}.dat`), ""),
-      ),
-    );
+    for (let index = 0; index < 4100; index += 1) {
+      await writeFile(join(root, `f${String(index)}.dat`), "");
+    }
     await writeFile(join(root, "app"), "selected");
     directoryReads.count = 0;
     const scanned = await inspect(join(root, "app"));
-    expect(directoryReads.count).toBeLessThanOrEqual(4097);
+    expect(directoryReads.count).toBe(4097);
     expect(scanned.debug_companions.skipped).toBe(1);
   });
 

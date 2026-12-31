@@ -1,3 +1,4 @@
+import { refusedAt } from "../../tests/support/issueFacts.js";
 import {
   uint32LE as u32,
   int32LE as i32,
@@ -261,6 +262,25 @@ it("rejects truncated marshal without partial success", () => {
   expect(() => parse(pythonPycFixture("py311").subarray(0, 20))).toThrow(
     ParseFailureError,
   );
+});
+
+it("reads coverage saved without trailing bytes and refuses impossible object counts", () => {
+  const report = parse(pythonPycFixture("py311"));
+  const { trailing_bytes: trailingBytes, ...saved } = report.coverage;
+  expect(trailingBytes).toBe(0);
+  expect(
+    pythonPycSchema.parse({ ...report, coverage: saved }).coverage,
+  ).toEqual(report.coverage);
+  for (const objects of [
+    report.code_objects.length - 1,
+    report.coverage.marshal_bytes + 1,
+  ])
+    expect(
+      refusedAt(pythonPycSchema, {
+        ...report,
+        coverage: { ...report.coverage, objects },
+      }),
+    ).toEqual(["coverage.objects"]);
 });
 
 it("requires partial pyc coverage exactly when trailing bytes remain", () => {

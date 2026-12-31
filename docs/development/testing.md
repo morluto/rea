@@ -494,10 +494,12 @@ optional inputs do not meet, and REA does not claim strict-mode support.
 
 ### Worker and subprocess limits
 
-The reused CLI boundary workers cap V8 old space at 512 MiB, with or without
-coverage. Ordinary CI also exhausted the former 384 MiB budget after earlier
-files loaded the shared source/contract graph, while later command registration
-and schema/help rendering still needed transient allocation space. This is a
+The reused CLI boundary workers cap V8 old space at 1024 MiB, with or without
+coverage. Loading the shared source/contract graph takes about 350 MiB. In one
+worker that ran all 281 files, the heap settled at 600 to 800 MiB and peaked at
+903 MiB. JavaScript analysis started inside a worker may only use that worker's
+free heap, so the former 512 MiB cap made such cases fail or crash depending on
+which files ran before them. This is a
 measured capacity control, not a suite-wide speedup claim. The worker count
 remains bounded, and spawned REA processes retain their own heap settings.
 Coverage enablement still controls instrumentation, test deadlines and coverage
@@ -564,8 +566,11 @@ is greater, to report a failure. Consider a local source test tagged
   the child's own deadline.
 
 A wait started late can outlast the test. Use the project's `waitFor` helper
-instead of `vi.waitFor`. The `rea/project-wait-deadline` rule rejects
-`vi.waitFor` and explicit poll timeouts.
+instead of `vi.waitFor`. When waiting for an event with `once` from
+`node:events`, import `testWaitDeadline` from `tests/support/testWait.ts`
+and use `AbortSignal.timeout(testWaitDeadline())` if the wait needs a deadline. The
+`rea/project-wait-deadline` rule rejects `vi.waitFor`, explicit poll timeouts
+and fixed numeric abort deadlines on these event waits.
 
 Deadlines detect hangs. To test prompt cancellation, require it to finish
 before releasing the gate that would otherwise let the operation complete.
@@ -1947,8 +1952,8 @@ Fast PRs can also focus on one of these groups along with tests,
   routing, selection and Nix workflow checks.
 - The change planner (`scripts/ci/change-plan.mjs` and its declaration) runs
   routing, selection and required-job tests. Changes to the entry point
-  (`plan.mjs`) or the selector (`test-selection.mjs`) still run the complete
-  fast suite.
+  (`plan.mjs`), the selector (`test-selection.mjs`) or the plan reader and
+  shard rules (`test-plan.mjs` and its declaration) run the complete fast suite.
 - The portable test report and history lookup cover report generation,
   timing history and shard sequencing.
 - The static check reporter and duplicate report path helper cover diagnostics,

@@ -1,6 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import { createDoctorHostFixture } from "../application/Doctor.fixture.js";
+import {
+  createDoctorHostFixture,
+  ubuntu2404Distribution,
+} from "../application/Doctor.fixture.js";
 import {
   runDoctor,
   type DoctorHost,
@@ -10,6 +13,11 @@ import type { ClientRegistrationStatus } from "../application/ClientRegistration
 import type { DoctorProviderInspection } from "../ports/DoctorProviderInspection.js";
 import { toolSetupRemediation } from "../domain/toolSetupRemediation.js";
 import { doctorSummary } from "./doctorSummary.js";
+
+vi.mock(
+  import("../contracts/catalog/defaultCatalogIdentity.js"),
+  () => import("../contracts/catalog/defaultCatalogIdentity.fixture.js"),
+);
 
 const codex: ClientRegistrationStatus = {
   client: "codex",
@@ -41,13 +49,15 @@ const ghidra = (configured: boolean): DoctorProviderInspection => ({
 const summary = async (
   overrides: Partial<DoctorHost>,
   scope?: DoctorScope,
+  target?: string,
 ): Promise<string> =>
   doctorSummary(
     await runDoctor(
-      undefined,
+      target,
       createDoctorHostFixture({
         platform: "linux",
         executable: async () => false,
+        linuxDistribution: ubuntu2404Distribution,
         ...overrides,
       }),
       scope,
@@ -142,6 +152,92 @@ describe("doctor summary for a person", () => {
     expect(text).not.toContain("Optional:");
     expect(text).toContain("Next: ask your agent to fix this");
   });
+
+  it("reports an unsupported host instead of calling this computer ready", async () => {
+    const text = await summary({
+      platform: "freebsd",
+      executable: async () => false,
+      clientRegistrations: async () => [codex],
+    });
+
+    expect(text).not.toContain("REA runs on this computer.");
+    expect(text).toContain("This computer isn't supported.");
+    expect(text).toContain("run `npx rea-agents doctor`.");
+    expect(text).not.toContain("package family");
+    expect(text).not.toContain("P0");
+    expect(text).not.toContain("Agents that can use REA");
+    expect(text).not.toContain("Optional:");
+    expect(text).not.toContain("ask your agent something");
+    expect(text).toContain("Next: follow the steps above.");
+    expect(text).toContain("You can ask your agent to help.");
+  });
+
+  it("preserves the requested provider in the check on another computer", async () => {
+    const text = await summary(
+      { platform: "freebsd" },
+      { providers: ["hopper"] },
+    );
+    expect(text).toContain("This computer isn't supported.");
+    expect(text).not.toContain("REA runs on this computer.");
+    expect(text).toContain("run `npx rea-agents doctor --provider hopper`.");
+    expect(text).toContain("`npx rea-agents doctor --provider hopper --json`");
+  });
+
+  it("distinguishes an unknown system version from an unsupported computer", async () => {
+    const text = await summary({
+      platform: "darwin",
+      macosVersion: async () => undefined,
+      clientRegistrations: async () => [codex],
+    });
+    expect(text).toContain(
+      "REA couldn't check whether this computer is supported.",
+    );
+    expect(text).not.toContain("This computer isn't supported.");
+    expect(text).not.toContain("REA runs on this computer.");
+    expect(text).not.toContain("sw_vers");
+    expect(text).toContain("Next: ask your agent to fix this");
+  });
+
+  it("keeps host failures outside a guide-only check", async () => {
+    const text = await summary({ platform: "freebsd" }, { skill: true });
+    expect(text).not.toContain("This computer isn't supported.");
+    expect(text).not.toContain("REA runs on this computer.");
+    expect(text).toContain("Everything you asked about is ready.");
+  });
+});
+
+describe("repeating doctor checks", () => {
+  it("keeps an explicit skill exclusion in the command for the details", async () => {
+    const text = await summary({}, { skill: false });
+
+    expect(text).toContain(
+      "All details: `npx rea-agents doctor --skill=false --json`",
+    );
+  });
+
+  it.each([
+    [undefined, ""],
+    [{ skill: false }, "--skill=false "],
+  ] as const)(
+    "keeps the scope with a target and selection %j",
+    async (scope, selection) => {
+      const text = await summary(
+        {
+          inspectTarget: async (path) => ({
+            name: "target",
+            ok: true,
+            classification: "healthy",
+            detail: path,
+          }),
+        },
+        scope,
+        "/fixture/My App",
+      );
+      expect(text).toContain(
+        `All details: \`npx rea-agents doctor ${selection}'--target=/fixture/My App' --json\``,
+      );
+    },
+  );
 
   it("keeps the requested checks in the command for the details", async () => {
     const text = await summary(

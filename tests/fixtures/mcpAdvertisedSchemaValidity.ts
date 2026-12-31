@@ -26,6 +26,7 @@ export function advertisedSchemaErrors(
     strict: false,
     validateFormats: false,
     addUsedSchema: false,
+    validateSchema: false,
     inlineRefs: false,
     code: { optimize: false },
   });

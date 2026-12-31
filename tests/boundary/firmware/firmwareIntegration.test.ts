@@ -2,6 +2,9 @@ import { fileIdentity } from "../../fixtures/evidenceSubject.js";
 import { STDIO_DEFAULT_MAX_BUFFER_SIZE } from "@modelcontextprotocol/server";
 import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { setImmediate as nextTurn } from "node:timers/promises";
+import { phaseGate } from "../../support/lifecycleHarness.js";
+import { AnalysisCancelledError } from "../../../src/domain/analysisErrorCore.js";
 import { expect, it as test } from "vitest";
 import { expectProviderLaunchCleanup } from "../../support/process/expectProviderLaunchCleanup.js";
 import { failNextOutputTreeSetup } from "../../support/outputTreeSetupFailure.js";
@@ -175,7 +178,8 @@ it("extracts a selected interval with verified file identity and parent-byte lin
 it("retains a setup-failed publication tree for provider cleanup retry", async () => {
   const fixture = await firmwareFixture();
   let retained: AnalysisError | undefined;
-  const setup = failNextOutputTreeSetup();
+  const gate = phaseGate();
+  const setup = failNextOutputTreeSetup(() => gate.hold());
   try {
     const result = await fixture.service.execute("extract_firmware", {
       path: fixture.path,
@@ -196,7 +200,28 @@ it("retains a setup-failed publication tree for provider cleanup retry", async (
       "injected post-acquisition setup failure",
     );
     await expect(access(fixture.output)).resolves.toBeUndefined();
+    const controller = new AbortController();
+    const pending = fixture.service.execute(
+      "inspect_firmware_regions",
+      { path: fixture.path },
+      { signal: controller.signal },
+    );
+    await gate.reached(pending, "retained output rollback");
+    const reason = new Error("Cancelled during output rollback");
+    controller.abort(reason);
+    const outcome = await Promise.race([
+      pending,
+      nextTurn("waiting for rollback" as const),
+    ]);
+    if (typeof outcome === "string") throw new Error(outcome);
+    if (outcome.ok) throw new Error("Expected cancelled request");
+    expect(outcome.error).toBeInstanceOf(AnalysisCancelledError);
+    expect(outcome.error.cause).toBe(reason);
+    expect(retained.cleanupIncomplete).toBe(true);
+    expect(setup.cleanupAttempts()).toBe(2);
+    await access(fixture.output);
   } finally {
+    gate.release();
     setup.restore();
   }
   await fixture.close();

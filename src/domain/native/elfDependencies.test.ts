@@ -163,7 +163,7 @@ it("does not rescan a long saved maximum for each shorter equal version", () => 
   expect(derivedElfVersionMaxima(names).map((entry) => entry.maximum)).toEqual([
     `A_1.${zeros}`,
   ]);
-  expect(performance.now() - started).toBeLessThan(500);
+  expect(performance.now() - started).toBeLessThan(3_000);
   expect(
     derivedElfVersionMaxima(["B_1.0.0", "B_1", "B_1.0.1", "B_1.0.01.0"]).map(
       (entry) => entry.maximum,

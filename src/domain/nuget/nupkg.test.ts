@@ -46,6 +46,13 @@ it("derives NuGet folder roles from ZIP names", () => {
   expect(nugetNupkgEntryRole("buildMultiTargeting/Demo.props")).toBe(
     "buildMultiTargeting",
   );
+  expect(
+    nugetNupkgEntryRole("buildCrossTargeting/NuGet.Build.Tasks.Pack.targets"),
+  ).toBe("buildCrossTargeting");
+  expect(nugetNupkgEntryRole("buildCrossTargeting.targets")).toBe("unknown");
+  expect(nugetNupkgEntryRole("tools/buildCrossTargeting/Demo.targets")).toBe(
+    "tools",
+  );
   expect(nugetNupkgEntryRole("content/readme.txt")).toBe("content");
   expect(nugetNupkgEntryRole("contentFiles/any/net8.0/data.json")).toBe(
     "contentFiles",

@@ -1,4 +1,4 @@
-import type { BigIntStats, Stats, StatOptions } from "node:fs";
+import type { BigIntStats, Mode, Stats, StatOptions } from "node:fs";
 import { open, type FileHandle } from "node:fs/promises";
 import { onTestFinished, vi } from "vitest";
 
@@ -13,6 +13,7 @@ interface HandleCalls {
     result: { bytesRead: number; buffer: Buffer };
   };
   stat: { args: [options?: StatOptions]; result: Stats | BigIntStats };
+  chmod: { args: [mode: Mode]; result: void };
 }
 
 type HandlePrototype = {

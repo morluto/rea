@@ -17,7 +17,7 @@ import {
   type ClientConfigurationFileError,
 } from "./ClientConfigurationFiles.js";
 import { err, ok, type Result } from "../domain/result.js";
-import type { ConfigurationError } from "../domain/configurationErrors.js";
+import { ConfigurationError } from "../domain/configurationErrors.js";
 import {
   effectiveClientServer,
   clientServerListedDisabled,
@@ -72,7 +72,7 @@ import {
   isEnoentError,
   resolveClientConfigTransactionPath,
 } from "./ClientConfigPath.js";
-import { packageReadTargetChanged } from "./MsixPackageStorage.js";
+import { packageReadTargetChanged } from "../filesystem/MsixPackageStorage.js";
 import { RegularFileCleanupFailure } from "../filesystem/OwnedRegularFile.js";
 import {
   readRegularFileText,
@@ -1416,6 +1416,19 @@ const clientConfigurationDesired = async (
       declared: clientDeadlines(client),
       inputs: validated.value.timeoutInputs,
     });
+    if (!desired.ok) return desired;
+    if (client.dshToolLoading !== undefined)
+      desired.value.toolLoading = client.dshToolLoading;
+    if (
+      desired.value.toolLoading === "on-demand" &&
+      validated.value.runtimeEnvironment.REA_MCP_TOOL_CATALOG_PROFILE ===
+        "hot-cold"
+    )
+      return err(
+        new ConfigurationError(
+          "DSH on-demand loading requires --tool-catalog-profile full. To use hot-cold, select --dsh-tool-loading eager.",
+        ),
+      );
     return desired;
   }
   const validated = await clientRegistrationEnvironmentDetailsWithBudget(

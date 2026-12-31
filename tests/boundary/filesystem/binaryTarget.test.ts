@@ -69,7 +69,11 @@ import {
   FIT_EMBEDDED,
   FIT_EXTERNAL,
 } from "../../../src/artifacts/fit/FitImage.fixture.js";
-import { devicetreeFixture } from "../../../src/domain/firmware/devicetree.fixture.js";
+import {
+  devicetreeFixture,
+  dtString,
+} from "../../../src/domain/firmware/devicetree.fixture.js";
+import { buildIso9660Image } from "../../../src/domain/iso9660/iso9660.fixture.js";
 import {
   gzipTarFixture,
   withGzipExtraField,
@@ -1025,12 +1029,21 @@ it("classifies a FIT by its /images node and a plain DTB as a devicetree artifac
   const itb = join(directory, "boot.itb");
   const extensionless = join(directory, "boot");
   const dtb = join(directory, "board.dtb");
+  const late = join(directory, "late-images");
   await Promise.all([
+    writeFile(
+      late,
+      devicetreeFixture({
+        name: "",
+        properties: { description: dtString("a".repeat(5000)) },
+        children: [{ name: "images" }],
+      }),
+    ),
     writeFile(itb, FIT_EMBEDDED),
     writeFile(extensionless, FIT_EXTERNAL),
     writeFile(dtb, devicetreeFixture()),
   ]);
-  for (const path of [itb, extensionless])
+  for (const path of [itb, extensionless, late])
     expect(await parseBinaryTarget(path)).toMatchObject({
       ok: true,
       value: { kind: "archive", format: "fit" },
@@ -1038,6 +1051,23 @@ it("classifies a FIT by its /images node and a plain DTB as a devicetree artifac
   expect(await parseBinaryTarget(dtb)).toMatchObject({
     ok: true,
     value: { kind: "artifact", format: "devicetree" },
+  });
+});
+
+it("opens an ISO 9660 image named like a Hopper database as an archive", async () => {
+  const path = join(
+    await createTestTempDirectory("rea-iso-target-"),
+    "installer.hop",
+  );
+  await writeFile(
+    path,
+    buildIso9660Image({
+      files: [{ path: "README.TXT", bytes: Buffer.from("readme") }],
+    }).bytes,
+  );
+  expect(await parseBinaryTarget(path)).toMatchObject({
+    ok: true,
+    value: { kind: "archive", format: "iso9660" },
   });
 });
 
@@ -1080,9 +1110,18 @@ it("classifies stored and gzip-compressed tar archives as tar whatever their nam
   const stored = join(directory, "release.tar");
   const gzip = join(directory, "package.unitypackage");
   const extra = join(directory, "package-with-extra");
+  const split = join(directory, "split-package");
+  const archive = tarFixture(RELEASE_TAR_MEMBERS);
   const plainGzip = join(directory, "notes.gz");
   await Promise.all([
-    writeFile(stored, tarFixture(RELEASE_TAR_MEMBERS)),
+    writeFile(stored, archive),
+    writeFile(
+      split,
+      Buffer.concat([
+        gzipSync(archive.subarray(0, 511)),
+        withGzipExtraField(gzipSync(archive.subarray(511)), 65_531),
+      ]),
+    ),
     writeFile(gzip, gzipTarFixture(RELEASE_TAR_MEMBERS)),
     writeFile(
       extra,
@@ -1093,7 +1132,7 @@ it("classifies stored and gzip-compressed tar archives as tar whatever their nam
       withGzipExtraField(gzipSync(Buffer.alloc(4096, 0x41)), 9000),
     ),
   ]);
-  for (const path of [stored, gzip, extra])
+  for (const path of [stored, gzip, extra, split])
     expect(await parseBinaryTarget(path)).toMatchObject({
       ok: true,
       value: { kind: "archive", format: "tar" },

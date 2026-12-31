@@ -162,14 +162,24 @@ const host = (
   environment: NodeJS.ProcessEnv,
   nextRequest: () => SessionRequest | undefined = () => undefined,
   platform: NodeJS.Platform = "linux",
-) => ({
-  platform,
-  environment,
-  callerDirectory: environment.HOME ?? "/",
-  desktop: createDesktopCaptureProvider(),
-  nextRequest,
-  report: async () => {},
-});
+) => {
+  const desktop = createDesktopCaptureProvider();
+  return {
+    platform,
+    environment,
+    callerDirectory: environment.HOME ?? "/",
+    desktop: {
+      ...desktop,
+      runSession: (plan: Parameters<typeof desktop.runSession>[0]) =>
+        desktop.runSession({
+          ...plan,
+          pollIntervalMs: plan.pollIntervalMs / 10,
+        }),
+    },
+    nextRequest,
+    report: async () => {},
+  };
+};
 
 const captureRefusal = async (
   ...args: Parameters<typeof captureDesktopApplication>
@@ -504,7 +514,7 @@ it.skipIf(process.platform !== "linux")(
       [
         "#!/bin/sh",
         `printf '%s\\n' "$$" > "${pidFile}"`,
-        "/bin/sleep 2",
+        "/bin/sleep 1",
         '[ "${INHERITED-unset}" = unset ] && [ "$SELECTED" = yes ] || exit 91',
         `touch "${completed}"`,
       ].join("\n"),
@@ -607,7 +617,7 @@ describe.skipIf(process.platform !== "linux")(
         join(bin, "fakeapp"),
         [
           "#!/bin/sh",
-          "sleep 1",
+          "sleep 0.5",
           'printf "count=2\\n" > "$HOME/.config/fakeapp/state.ini"',
           "exit 3",
         ].join("\n"),
@@ -807,7 +817,7 @@ describe.skipIf(process.platform !== "linux")(
       const { root, home, environment } = await fixture();
       await installProcessFamily(root, environment.PATH);
       const statePath = join(home, ".config/fakeapp/state.ini");
-      let writtenAt: number | undefined;
+      let polls = 0;
       const nextRequest = (): SessionRequest | undefined => {
         failIfChildrenNotReady(root);
         if (readFileSyncSafe(statePath) !== "count=1\n") return undefined;
@@ -816,10 +826,8 @@ describe.skipIf(process.platform !== "linux")(
           !fileExists(join(root, "setsid-ready"))
         )
           return undefined;
-        writtenAt ??= performance.now();
-        return performance.now() - writtenAt > 1500
-          ? { kind: "stop" }
-          : undefined;
+        polls += 1;
+        return polls > 3 ? { kind: "stop" } : undefined;
       };
 
       const outcome = await captureDesktopApplication(

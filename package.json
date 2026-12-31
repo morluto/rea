@@ -64,6 +64,7 @@
     "bridge/ghidra/ReaGhidraBundleActivator.java",
     "bridge/ghidra/ReaGhidraExtensions.java",
     "bridge/ghidra/ReaGhidraLoaderEntry.java",
+    "bridge/ghidra/ReaGhidraOwnerWatch.java",
     "bridge/ghidra/ReaGhidraPrepareCom.java",
     "bridge/ghidra/ReaGhidraApplySeeds.java",
     "bridge/ghidra/ReaGhidraAnalysisOptions.java",

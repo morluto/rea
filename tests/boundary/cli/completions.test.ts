@@ -6,7 +6,11 @@ import { expect, it } from "vitest";
 import { registerCliCommand } from "../../../src/cli/commandRegistry.js";
 import { createCliShell } from "../../../src/cli/cliShell.js";
 import { createCliCompletions } from "../../../src/cli/completions.js";
-import type { CompletionShell } from "../../../src/cli/completionProtocol.js";
+import { formatCommandHelp } from "../../../src/cli/help.js";
+import {
+  completeWords,
+  type CompletionShell,
+} from "../../../src/cli/completionProtocol.js";
 import { writeCommandStub } from "../../fixtures/shellStub.js";
 import { workspaceCliTest } from "../../support/cli/workspaceCliFixture.js";
 import { serveInProcessCli } from "../../support/cli/serveInProcessCli.js";
@@ -74,6 +78,31 @@ const completeBash = (
     _COMPLETE_BASH_LINE: `rea ${line}`,
     _COMPLETE_BASH_FRAGMENT: fragment,
   });
+
+it("suggests finite input choices without offering transformed output", () => {
+  const options = z.object({
+    mode: z.union([z.literal(["one", "two"]), z.enum(["two", "three"])]),
+    source: z
+      .enum(["upper", "lower"])
+      .transform(() => "result" as const)
+      .pipe(z.literal("result")),
+    mapped: z.transform(() => "internal" as const).pipe(z.literal("internal")),
+    free: z.union([z.literal("default"), z.string()]),
+  });
+  const commands = new Map([["choose", { options }]]);
+  const choices = (flag: string) =>
+    completeWords(commands, ["choose", flag, ""], 2, {
+      schema: z.object({}),
+    }).map(({ value }) => value);
+  expect(choices("--mode")).toEqual(["one", "two", "three"]);
+  expect(choices("--source")).toEqual(["upper", "lower"]);
+  expect(choices("--free")).toEqual([]);
+  expect(choices("--mapped")).toEqual([]);
+  const help = formatCommandHelp("choose", { options });
+  expect(help).toContain("--mode <one|two|three>");
+  expect(help).toContain("--source <upper|lower>");
+  expect(help).not.toContain("result");
+});
 
 it("resolves enabled builtin scopes in the same tree as registered commands", () => {
   expect(complete(["rea", "mcp", "d"])).toEqual(["doctor"]);
@@ -225,6 +254,16 @@ it.each(["--help", "-h", "--timings", "--format=json", "--format", "--"])(
   },
 );
 
+it("only offers format names for a pending --format value", () => {
+  const formats = (value: string) =>
+    complete(["rea", "mcp", "doctor", "--format", value]);
+  expect(formats("--j")).toEqual([]);
+  expect(formats("-")).toEqual([]);
+  expect(formats("--format=j")).toEqual([]);
+  expect(formats("")).toEqual(["toon", "json", "yaml", "md", "jsonl"]);
+  expect(formats("j")).toEqual(["json", "jsonl"]);
+});
+
 it("does not offer output formats after --format was consumed as text", () => {
   expect(completeInstructions("--procedure", "--format", "j")).toEqual([]);
   expect(completeInstructions("--format", "j")).toEqual(["json", "jsonl"]);
@@ -336,6 +375,31 @@ it("signals native Nushell fallback after the end-of-options marker", () => {
     ),
   ).toEqual([{ value: "--format=json" }, { value: "--format=jsonl" }]);
 });
+
+it.each([
+  ["mcp doctor --hel", "", ["mcp", "doctor", "--hel"], "--help"],
+  ["mcp doctor --format=y", "y", ["mcp", "doctor", "--format=yZZ"], "yaml"],
+  [
+    "mcp doctor --format=y",
+    "--format=y",
+    ["mcp", "doctor", "--format=yZZ"],
+    "--format=yaml",
+  ],
+  ["mcp d", "d", ["mcp", "dZZ"], "doctor"],
+  ["mcp doctor --hel", "--hel", ["mcp", "doctor", "--helZZ"], "--help"],
+  ["mcp doctor --format y", "y", ["mcp", "doctor", "--format", "yZZ"], "yaml"],
+  [
+    "mcp doctor --format=y",
+    "y",
+    ["mcp", "doctor", "--format", "=", "yZZ"],
+    "yaml",
+  ],
+])(
+  "completes only the Bash text through the cursor in %s",
+  (line, fragment, words, expected) => {
+    expect(completeBash(line, fragment, words)).toBe(expected);
+  },
+);
 
 it("preserves command scope and the replacement fragment in Bash inline words", () => {
   expect(
@@ -470,7 +534,7 @@ it.each([
   },
 );
 
-it("keeps text beyond the cursor in a spaced Bash filter value", () => {
+it("does not suggest flags inside a spaced Bash filter value", () => {
   const line = "providers --filter-output --he";
   expect(
     completeBash(line, "--he", ["providers", "--filter-output", "--hello"]),
@@ -486,6 +550,9 @@ it("keeps text beyond the cursor in a spaced Bash filter value", () => {
 });
 
 it("offers Bash enum values when the cursor is just after the equals sign", () => {
+  expect(
+    completeBash("providers --format=", "", ["providers", "--format=y"]),
+  ).toBe("toon\vjson\vyaml\vmd\vjsonl\vcsv\vtsv");
   expect(
     completeBash("providers --format=", "", [
       "providers",
@@ -787,6 +854,12 @@ COMP_WORDS=(rea instructions --format = j)
 COMP_CWORD=4
 _incur_complete_rea rea j = || exit
 printf 'separate-equals=%s\\n' "\${COMPREPLY[*]}"
+COMP_LINE='rea mcp dZZ'
+COMP_POINT=9
+COMP_WORDS=(rea mcp dZZ)
+COMP_CWORD=2
+_incur_complete_rea rea d mcp || exit
+printf 'cursor=%s\\n' "\${COMPREPLY[*]}"
 COMP_LINE='rea mcp doctor --'
 COMP_POINT=\${#COMP_LINE}
 COMP_WORDS=(rea mcp doctor --)
@@ -814,6 +887,7 @@ printf 'doctor=%s\\n' "\${COMPREPLY[*]}"
       "empty-inline=toon json yaml md jsonl csv tsv\n",
     );
     expect(result.stdout).toContain("separate-equals=\n");
+    expect(result.stdout).toContain("cursor=doctor\n");
     expect(result.stdout).toContain(
       "doctor=--format --json --full-output --help --timings\n",
     );

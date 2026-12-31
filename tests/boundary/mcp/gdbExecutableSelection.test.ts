@@ -189,12 +189,15 @@ process.stdin.on("data", chunk => {
     fs.appendFileSync(${JSON.stringify(requests)}, JSON.stringify(command) + "\\n");
     if (command === ${JSON.stringify(load)}) {
       if (${JSON.stringify(mode)} === "wait") {
-        const watcher = fs.watch(${JSON.stringify(root)}, () => {
+        const pending = setInterval(() => {
           if (!fs.existsSync(${JSON.stringify(release)})) return;
-          watcher.close();
-          process.stdout.write(token + "^done\\n");
-          fs.writeFileSync(${JSON.stringify(lateAck)}, "started");
-        });
+          clearInterval(pending);
+          process.stdout.write(token + "^done\\n", (error) => {
+            if (error) throw error;
+            fs.writeFileSync(${JSON.stringify(lateAck)}, "started");
+          });
+        }, 10);
+        pending.unref();
       }
       fs.writeFileSync(${JSON.stringify(arrived)}, "started");
       if (${JSON.stringify(mode)} !== "wait")

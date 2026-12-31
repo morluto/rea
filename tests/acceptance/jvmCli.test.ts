@@ -1,44 +1,15 @@
-import { createMcpSchemaValidation } from "../fixtures/mcpSchemaValidation.js";
-import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
-import { expect, onTestFinished } from "vitest";
+import { join } from "node:path";
+import { expect } from "vitest";
 
 import { expandToolAvailability } from "../../src/contracts/toolOutputSchemaPrimitives.js";
 import { contractNamed } from "../../src/cli/contractCliDescription.js";
 import { SESSION_TOOL_CONTRACTS } from "../../src/contracts/sessionToolContracts.js";
 
+import { connectLocalToolsMcp } from "../fixtures/localToolsMcp.js";
 import { parseMcpToolError } from "../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest } from "../support/cli/cliFixture.js";
-
-const connect = async (command: string) => {
-  const client = new Client(
-    { name: "jvm-public-failures", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const transport = new StdioClientTransport({
-    command: process.execPath,
-    args: [resolve("scripts/rea.mjs"), "mcp"],
-    env: {
-      PATH: process.env.PATH ?? "",
-      REA_LOG_LEVEL: "silent",
-      REA_VINEFLOWER_COMMAND: command,
-    },
-    stderr: "pipe",
-  });
-  transport.stderr?.on("data", () => undefined);
-  onTestFinished(async () => {
-    try {
-      await client.close();
-    } finally {
-      await transport.close();
-    }
-  });
-  await client.connect(transport);
-  return client;
-};
 
 cliTest(
   "reports the caller-selected missing JVM decompiler through CLI and stdio MCP without installing a provider",
@@ -56,7 +27,9 @@ cliTest(
       category: "unsupported_provider",
     });
     expect(JSON.stringify(response.json)).toContain(command);
-    const client = await connect(command);
+    const { client } = await connectLocalToolsMcp({
+      REA_VINEFLOWER_COMMAND: command,
+    });
     const status = await client.callTool({
       name: "binary_session",
       arguments: {},
@@ -148,7 +121,9 @@ cliTest(
     expect(response.exitCode).toBe(1);
     expect(response.json).toMatchObject({ code: "invalid_request" });
     expect(JSON.stringify(response.json)).toMatch(/exist|absent|overwrite/u);
-    const client = await connect(command);
+    const { client } = await connectLocalToolsMcp({
+      REA_VINEFLOWER_COMMAND: command,
+    });
     const result = await client.callTool({
       name: "decompile_jvm_artifact",
       arguments: { path, output_directory: output, classpath: [] },

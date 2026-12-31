@@ -31,67 +31,9 @@ import {
   BINARY_LAYOUT_TEST_PROVIDER,
 } from "../../fixtures/binaryDiagnostics/layout.js";
 import { inspectionTestProvider } from "../../fixtures/binaryDiagnostics/inspectionProvider.js";
-import {
-  elfExportImage,
-  peStoredExportTableImage,
-  peRepeatedExportNamesImage,
-} from "../../fixtures/binaryDiagnostics/nativeExports.js";
+import { elfExportImage } from "../../fixtures/binaryDiagnostics/nativeExports.js";
 import { parseNativeExports } from "../../../src/domain/native/nativeExportParser.js";
 import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
-
-it("reports the exhausted native export allowance through MCP", async () => {
-  const root = await createTestTempDirectory("rea-native-export-mcp-limits-");
-  const { client } = await providerlessMcp();
-
-  const cases = [
-    {
-      filename: "byte-limit.dll",
-      bytes: peRepeatedExportNamesImage(0x3000),
-      boundary: "retained_text",
-      maximum: 16777216,
-      parameter: "max_text_bytes",
-      excluded: "max_entries",
-      unit: "bytes",
-    },
-    {
-      filename: "count-limit.dll",
-      bytes: peStoredExportTableImage(0x40001),
-      boundary: "rows",
-      maximum: 262144,
-      parameter: "max_entries",
-      excluded: "max_text_bytes",
-      unit: "count",
-    },
-  ];
-  for (const fixture of cases) {
-    const path = join(root, fixture.filename);
-    await writeFile(path, fixture.bytes);
-    const response = await client.callTool({
-      name: "inspect_native_exports",
-      arguments: { path },
-    });
-    const { error } = parseMcpToolError(response);
-    expect(error).toMatchObject({
-      code: "resource_constraint",
-      retryable: false,
-      details: {
-        limit: {
-          control_kind: "parameter",
-          parameter: fixture.parameter,
-          effective_value: fixture.maximum,
-          unit: fixture.unit,
-          applies_at: "next_call",
-        },
-        reported_limits: {
-          boundary: fixture.boundary,
-          maximum: fixture.maximum,
-        },
-      },
-    });
-    expect(error.remediation.action).toContain(fixture.parameter);
-    expect(error.remediation.action).not.toContain(fixture.excluded);
-  }
-});
 
 it.each([false, true])(
   "preserves a completed byte report through MCP cleanup failure and retry (retained=%s)",

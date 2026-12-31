@@ -1,6 +1,7 @@
-import { mkdir, symlink, writeFile } from "node:fs/promises";
+import { mkdir, rename, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
+import { createPackageWithOptions } from "@electron/asar";
 import { describe, expect } from "vitest";
 
 import { thinMach } from "../../../src/domain/binaryTarget.fixture.js";
@@ -110,6 +111,43 @@ cliTest(
     expect(result.exitCode).toBe(0);
     expect(result.json).toMatchObject({
       operation: "analyze_javascript_application",
+    });
+  },
+);
+
+cliTest.for([
+  { archive: "app.asar", selected: "app.asar" },
+  ...(process.platform === "win32"
+    ? []
+    : [
+        { archive: "target", selected: "selected.AsAr" },
+        { archive: "target.asar", selected: "selected" },
+      ]),
+])(
+  "analyzes unpacked sources selected as $selected from $archive",
+  async ({ archive, selected }, { cli }) => {
+    const root = await createTestTempDirectory("rea-analyze-asar-");
+    const source = join(root, "source");
+    await mkdir(source);
+    await writeFile(join(source, "main.js"), "module.exports = 42;");
+    const target = join(root, archive);
+    const path = join(root, selected);
+    await createPackageWithOptions(source, target, { unpack: "*.js" });
+    if (path !== target) {
+      await symlink(target, path);
+      await rename(`${target}.unpacked`, `${path}.unpacked`);
+    }
+    const result = await cli.run({
+      arguments: ["analyze", selected, "--detail", "complete", "--json"],
+      cwd: root,
+      environment,
+    });
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(result.json).toMatchObject({
+      operation: "analyze_javascript_application",
+      normalized_result: {
+        statistics: { parsed_javascript_files: 1, parse_failures: 0 },
+      },
     });
   },
 );

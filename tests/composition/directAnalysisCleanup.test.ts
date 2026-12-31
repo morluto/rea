@@ -1,3 +1,4 @@
+import { directAnalysisDependencies } from "../fixtures/directAnalysisDependencies.js";
 import { publishCliAnalysisEvidence } from "../../src/cli/analysisEvidenceDelivery.js";
 import { directAnalysisOutcome } from "../../src/cli/directAnalysisFailure.js";
 import { projectCliAnalysisResult } from "../../src/cli/projectCliAnalysisResult.js";
@@ -20,7 +21,6 @@ import {
 } from "../../src/application/DirectAnalysis.js";
 import type { DirectAnalysisDependencies } from "../../src/application/DirectAnalysisDependencies.js";
 import { executeArtifactPathInspection } from "../../src/application/artifacts/ArtifactPathInspection.js";
-import { parseConfig } from "../../src/config/parseConfig.js";
 import { analysisCliErrorEnvelopeSchema } from "../../src/contracts/errorSchemas.js";
 import { AnalysisError } from "../../src/domain/analysisErrorBase.js";
 import { AnalysisCleanupRelease } from "../../src/domain/analysisCleanupRelease.js";
@@ -85,16 +85,8 @@ const createPrimaryError = () =>
     capturedOutput: CAPTURED_OUTPUT,
   });
 
-const dependenciesFor = (
-  session: BinarySession,
-): DirectAnalysisDependencies => ({
-  readConfiguration: () => parseConfig({}),
-  createBinarySession: () => session,
-  createArtifactBinarySession: () => session,
-  createNativeDispatchBinarySession: () => session,
-  createNativeBinarySession: () => session,
-  createManagedBinarySession: () => session,
-});
+const dependenciesFor = (session: BinarySession): DirectAnalysisDependencies =>
+  directAnalysisDependencies(() => session);
 
 const factories = (
   options: {
@@ -269,14 +261,9 @@ it.each([false, true])(
     const unexpectedSession = () => {
       throw new Error("Artifact one-shot must select its static session");
     };
-    const dependencies: DirectAnalysisDependencies = {
-      readConfiguration: () => parseConfig({}),
+    const dependencies = directAnalysisDependencies(unexpectedSession, {
       createArtifactBinarySession: () => session,
-      createBinarySession: unexpectedSession,
-      createNativeDispatchBinarySession: unexpectedSession,
-      createNativeBinarySession: unexpectedSession,
-      createManagedBinarySession: unexpectedSession,
-    };
+    });
     try {
       const result = analysisCliErrorEnvelopeSchema.parse(
         await runProviderAnalysis(
@@ -596,14 +583,7 @@ it("preserves the caller path on an authenticated record refused by the ledger",
   const createSession = () => session;
   const result = analysisCliErrorEnvelopeSchema.parse(
     await runDirectAnalysis(
-      {
-        readConfiguration: () => parseConfig({}),
-        createBinarySession: createSession,
-        createArtifactBinarySession: createSession,
-        createNativeDispatchBinarySession: createSession,
-        createNativeBinarySession: createSession,
-        createManagedBinarySession: createSession,
-      },
+      directAnalysisDependencies(createSession),
       callerPath,
       "read_bytes",
       { address: "0x100", document: "fixture" },

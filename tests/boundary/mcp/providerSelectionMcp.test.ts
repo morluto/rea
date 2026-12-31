@@ -1211,6 +1211,74 @@ const structured = (result: CallToolResult): Record<string, unknown> =>
     : z.record(z.string(), z.unknown()).parse(result.structuredContent);
 
 it.each(["off", "compact"])(
+  "reuses only matching binary_session inventories with output schemas %s",
+  async (profile) => {
+    const target = await createStubHopperProject("rea-session-metadata-");
+    const session = composeBinarySession(
+      new AnalysisProviderRegistry([candidate("alpha", [])]),
+    );
+    const { client } = await createApplicationMcpHarness({
+      session,
+      serverOptions: {
+        environment: { REA_MCP_OUTPUT_SCHEMA_PROFILE: profile },
+      },
+    });
+    await succeed(client, "open_binary", { path: target });
+    const lookup = (args: Record<string, unknown>, digest: string) =>
+      client.callTool({
+        name: "binary_session",
+        arguments: args,
+        _meta: { "rea.tools/known-metadata": digest },
+      });
+    const initial = (await sessionStatusOf(client, {})).raw.result;
+    const { capabilities, tool_availability } = initial;
+    const digest = digestCanonicalValue({ capabilities, tool_availability });
+    const refresh = { refresh_candidates: true };
+    const hit = await lookup(refresh, digest);
+    const refreshed = (await sessionStatusOf(client, refresh)).raw;
+    expect(initial.analysis_provider_candidates_observed).toBe(
+      "target_selection",
+    );
+    expect(refreshed.result.analysis_provider_candidates_observed).toBe(
+      "status_request",
+    );
+    if (profile === "compact") {
+      expect(hit.structuredContent).toEqual(refreshed);
+      return;
+    }
+    const { session_metadata_ref, ...live } = jsonObjectSchema.parse(
+      structured(hit).result,
+    );
+    expect(session_metadata_ref).toBe(digest);
+    expect(live).not.toHaveProperty("capabilities");
+    expect(live).not.toHaveProperty("tool_availability");
+    expect({ ...live, capabilities, tool_availability }).toEqual(
+      refreshed.result,
+    );
+    expect(hit.content[0]).toEqual({
+      type: "text",
+      text: JSON.stringify(hit.structuredContent),
+    });
+    const complete = { detail: "complete" };
+    const full = (await sessionStatusOf(client, complete)).raw;
+    expect((await lookup(complete, digest)).structuredContent).toEqual(full);
+    const fullDigest = digestCanonicalValue({
+      capabilities,
+      tool_availability: full.result.tool_availability,
+    });
+    expect(
+      (await lookup(complete, fullDigest)).structuredContent,
+    ).toMatchObject({
+      result: { detail: "complete", session_metadata_ref: fullDigest },
+    });
+    await succeed(client, "close_binary");
+    expect((await lookup({}, digest)).structuredContent).toEqual(
+      (await sessionStatusOf(client, {})).raw,
+    );
+  },
+);
+
+it.each(["off", "compact"])(
   "references only acknowledged metadata and retains complete Evidence with output schemas %s",
   async (profile) => {
     const target = await createStubHopperProject("rea-known-metadata-");

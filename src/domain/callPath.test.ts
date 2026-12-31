@@ -451,38 +451,36 @@ describe("call path topology and capacity", () => {
 });
 
 describe("directional call relationship coverage", () => {
-  it.each([
-    {
-      directions: ["callers"] as ["callers"],
-      status: "not_found",
-      exhaustive: true,
-    },
-    {
-      directions: ["callees"] as ["callees"],
-      status: "unknown",
-      exhaustive: false,
-    },
-    {
-      directions: ["callers", "callees"] as ["callers", "callees"],
-      status: "unknown",
-      exhaustive: false,
-    },
+  const limitation = "The inventory omitted a reference.";
+  type Limited = Extract<RelationshipCoverage, { status: "unknown" }>;
+
+  it.each<[Limited["limited_directions"], "not_found" | "unknown"]>([
+    [["callers"], "not_found"],
+    [["callees"], "unknown"],
+    [["callers", "callees"], "unknown"],
   ])(
-    "uses $directions coverage for the forward search",
-    ({ directions, status, exhaustive }) => {
-      const limitation = "The inventory omitted a reference.";
-      const relationshipCoverage: RelationshipCoverage = {
-        status: "partial",
-        limitations: [limitation],
+    "searches forward with limited %j coverage as %s",
+    (directions, status) => {
+      const limits = {
         limited_directions: directions,
-        discovery: { callees: { status: "complete" } },
+        discovery: { callees: { status: "complete" as const } },
       };
-      const result = run([
-        observe("0x1000", ["0x2000"], "rea-workflow", { relationshipCoverage }),
-        observe("0x2000", [], "rea-workflow", { relationshipCoverage }),
-      ]);
-      expect(result).toMatchObject({ status, search_scope: { exhaustive } });
-      expect(result.limitations).toContain(limitation);
+      for (const relationshipCoverage of [
+        { status: "partial" as const, limitations: [limitation], ...limits },
+        { status: "unknown" as const, reason: limitation, ...limits },
+      ]) {
+        const result = run([
+          observe("0x1000", ["0x2000"], "rea-workflow", {
+            relationshipCoverage,
+          }),
+          observe("0x2000", [], "rea-workflow", { relationshipCoverage }),
+        ]);
+        expect(result, relationshipCoverage.status).toMatchObject({
+          status,
+          search_scope: { exhaustive: status === "not_found" },
+        });
+        expect(result.limitations).toContain(limitation);
+      }
     },
   );
 });
@@ -672,70 +670,6 @@ describe("explicit call relationship coverage", () => {
       explored: { nodes: 2, edges: 1, depth_reached: 1 },
     });
     expect(result.limitations).toEqual([reason]);
-  });
-
-  it("establishes not_found when only caller coverage is unknown", () => {
-    const reason =
-      "Callers: Upstream xrefs do not establish direct caller relationships.";
-    const result = run([
-      observe("0x1000", ["0x2000"], "rea-workflow", {
-        relationshipCoverage: {
-          status: "unknown",
-          reason,
-          limited_directions: ["callers"],
-          discovery: { callees: { status: "complete" } },
-        },
-      }),
-      observe("0x2000", [], "rea-workflow", {
-        relationshipCoverage: {
-          status: "unknown",
-          reason,
-          limited_directions: ["callers"],
-          discovery: { callees: { status: "complete" } },
-        },
-      }),
-    ]);
-    expect(result).toMatchObject({
-      status: "not_found",
-      search_scope: { exhaustive: true },
-    });
-    expect(result.limitations).toContain(reason);
-  });
-
-  it("stays unknown when callee coverage is unknown", () => {
-    const reason =
-      "Callees: Upstream callees capped results at 500; additional callees remain unknown.";
-    const result = run([
-      observe("0x1000", ["0x2000"], "rea-workflow", {
-        relationshipCoverage: unknownCoverage(reason, ["callees"]),
-      }),
-      observe("0x2000", [], "rea-workflow", {
-        relationshipCoverage: unknownCoverage(reason, ["callees"]),
-      }),
-    ]);
-    expect(result).toMatchObject({
-      status: "unknown",
-      search_scope: { exhaustive: false },
-    });
-    expect(result.limitations).toContain(reason);
-  });
-
-  it("stays unknown when both caller and callee coverage are unknown", () => {
-    const reason =
-      "Callers: Upstream xrefs do not establish direct caller relationships. Callees: Upstream callees are not observed.";
-    const result = run([
-      observe("0x1000", ["0x2000"], "rea-workflow", {
-        relationshipCoverage: unknownCoverage(reason, ["callers", "callees"]),
-      }),
-      observe("0x2000", [], "rea-workflow", {
-        relationshipCoverage: unknownCoverage(reason, ["callers", "callees"]),
-      }),
-    ]);
-    expect(result).toMatchObject({
-      status: "unknown",
-      search_scope: { exhaustive: false },
-    });
-    expect(result.limitations).toContain(reason);
   });
 
   it("ignores incomplete relationship coverage outside the reachable search closure", () => {

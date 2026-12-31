@@ -1,19 +1,12 @@
-import { withCanonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { withVerifierCleanup } from "../../../scripts/lib/verifier-cleanup.mjs";
-import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
-import { resolve } from "node:path";
 import { createServer } from "node:http";
 import { once } from "node:events";
-import { afterAll, expect } from "vitest";
+import { expect } from "vitest";
 
+import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { workspaceCliTest as test } from "../../support/cli/workspaceCliFixture.js";
 import type { TestWorkspace } from "../../support/workspace/workspaceFixture.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
-
-const schemaValidation = createMcpSchemaValidation();
-afterAll(() => schemaValidation.clear());
 
 const isolatedEnvironment = (workspace: TestWorkspace) => ({
   PATH: process.env.PATH ?? "",
@@ -64,41 +57,15 @@ test("retains the selected endpoint when a direct JEB connection fails", async (
         reason: expect.stringContaining("not found"),
       },
     });
-    const transport = new StdioClientTransport({
-      command: process.execPath,
-      args: [resolve("scripts/rea.mjs"), "mcp"],
-      cwd: workspace.root,
-      env: {
-        ...isolatedEnvironment(workspace),
-        REA_JEB_MCP_TIMEOUT_MS: "3000",
-        REA_JEB_MCP_URL: endpoint,
-      },
-      stderr: "pipe",
+    const { call } = await connectLocalToolsMcp({
+      REA_JEB_MCP_TIMEOUT_MS: "3000",
+      REA_JEB_MCP_URL: endpoint,
     });
-    const client = new Client(
-      {
-        name: "jeb-endpoint-acceptance",
-        version: "1",
-      },
-      { jsonSchemaValidator: schemaValidation },
-    );
-    await withVerifierCleanup(async () => {
-      await client.connect(transport);
-      const definition = (await client.listTools()).tools.find(
-        ({ name }) => name === "inspect_jeb_client",
-      );
-      if (definition === undefined) throw new Error("Missing JEB tool");
-      const refusal = parseMcpToolError(
-        await client.callTool(
-          { name: "inspect_jeb_client", arguments: {} },
-          { toolDefinition: withCanonicalOutputSchema(definition) },
-        ),
-      );
-      expect(refusal.error).toMatchObject({
-        code: "capability_unavailable",
-        details: { diagnostics: { endpoint } },
-      });
-    }, [() => client.close(), () => transport.close()]);
+    const refusal = parseMcpToolError(await call("inspect_jeb_client", {}));
+    expect(refusal.error).toMatchObject({
+      code: "capability_unavailable",
+      details: { diagnostics: { endpoint } },
+    });
   }, [
     async () => {
       server.closeAllConnections();
@@ -139,42 +106,15 @@ test("keeps compiled CLI discovery usable while JEB rejects its malformed timeou
   });
 });
 
-test("starts production stdio MCP and retains peer requests around a JEB configuration refusal", async ({
-  workspace,
-}) => {
-  const transport = new StdioClientTransport({
-    command: process.execPath,
-    args: [resolve("scripts/rea.mjs"), "mcp"],
-    cwd: workspace.root,
-    env: isolatedEnvironment(workspace),
-    stderr: "pipe",
+test("starts production stdio MCP and retains peer requests around a JEB configuration refusal", async () => {
+  const { client, call } = await connectLocalToolsMcp({
+    REA_JEB_MCP_TIMEOUT_MS: "1.5",
   });
-  const client = new Client(
-    { name: "jeb-isolation-acceptance", version: "1" },
-    { jsonSchemaValidator: schemaValidation },
-  );
-  let stderr = "";
-  transport.stderr?.on("data", (chunk: Buffer) => {
-    stderr += chunk.toString("utf8");
+  await client.ping();
+  const refusal = parseMcpToolError(await call("inspect_jeb_client", {}));
+  expect(refusal.error).toMatchObject({
+    code: "configuration_invalid",
+    details: { settings: [{ setting: "REA_JEB_MCP_TIMEOUT_MS" }] },
   });
-  await withVerifierCleanup(async () => {
-    await client.connect(transport);
-    await client.ping();
-    const definition = (await client.listTools()).tools.find(
-      ({ name }) => name === "inspect_jeb_client",
-    );
-    if (definition === undefined)
-      throw new Error(`Production MCP omitted inspect_jeb_client: ${stderr}`);
-    const refusal = parseMcpToolError(
-      await client.callTool(
-        { name: "inspect_jeb_client", arguments: {} },
-        { toolDefinition: withCanonicalOutputSchema(definition) },
-      ),
-    );
-    expect(refusal.error).toMatchObject({
-      code: "configuration_invalid",
-      details: { settings: [{ setting: "REA_JEB_MCP_TIMEOUT_MS" }] },
-    });
-    await client.ping();
-  }, [() => client.close(), () => transport.close()]);
+  await client.ping();
 });
