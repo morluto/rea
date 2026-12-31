@@ -64,6 +64,29 @@ it.each([
   },
 );
 
+it.each([
+  { code: 26, minimum: 3 },
+  { code: 70, minimum: 8 },
+  { code: 94, minimum: 19 },
+])(
+  "rejects a zero-length placement tag $code at SWF $minimum",
+  ({ code, minimum }) => {
+    const data = swfMovie([swfTag(code, Buffer.alloc(0))]);
+    data[3] = minimum;
+    expect(decode(data)).toMatchObject({
+      ok: false,
+      error: { kind: "malformed" },
+    });
+  },
+);
+
+it("keeps a one-byte placement without clip actions valid", () => {
+  expect(decode(movie([0]))).toMatchObject({
+    ok: true,
+    value: { scripts: [] },
+  });
+});
+
 it.each(["FWS", "CWS"])(
   "extracts separate load and key handlers from a sprite placement in %s",
   (signature) => {

@@ -77,6 +77,7 @@ export const readClipActions = (
 ): "ok" | "malformed" | "limited" => {
   if (version < minimumPlacementVersion[code]) return "malformed";
   const flags = reader.bytes[0];
+  if (flags === undefined) return "malformed";
   if (!flags || !(flags & 0x80)) return "ok";
   if (version < 5) return "malformed";
   try {
