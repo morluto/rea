@@ -173,10 +173,18 @@ export const validateMachoLoadCommandFraming = async (
         ? window.subarray(relative, relative + MACHO_LOAD_COMMAND_HEADER_BYTES)
         : new Uint8Array(0),
     );
-    if (!frame.ok) return frame;
+    if (!frame.ok) return err(frame.error.message);
   }
   return commands.finish();
 };
+
+type MachoLoadCommandFailure = {
+  readonly offset: number;
+  readonly message: string;
+} & (
+  | { readonly kind: "truncated"; readonly extent: TruncatedExtent }
+  | { readonly kind: "malformed" }
+);
 
 export class MachoLoadCommandCursor {
   #index = 0;
@@ -200,14 +208,23 @@ export class MachoLoadCommandCursor {
       readonly command: number;
       readonly size: number;
     },
-    string
+    MachoLoadCommandFailure
   > {
     const { commandBytes, littleEndian, wide } = this.table;
-    if (
-      this.#offset + MACHO_LOAD_COMMAND_HEADER_BYTES > commandBytes ||
-      bytes.byteLength < MACHO_LOAD_COMMAND_HEADER_BYTES
-    )
-      return err(`load command ${this.#index} starts beyond sizeofcmds`);
+    const availableBytes = Math.min(
+      commandBytes - this.#offset,
+      bytes.byteLength,
+    );
+    if (availableBytes < MACHO_LOAD_COMMAND_HEADER_BYTES)
+      return err({
+        kind: "truncated",
+        offset: this.#offset,
+        message: `load command ${this.#index} starts beyond sizeofcmds`,
+        extent: {
+          availableBytes,
+          requiredBytes: MACHO_LOAD_COMMAND_HEADER_BYTES,
+        },
+      });
     const reader = machoWordReader(bytes, littleEndian);
     const size = reader.u32(4);
     if (
@@ -215,9 +232,11 @@ export class MachoLoadCommandCursor {
       size % machoLoadCommandAlignment(wide) !== 0 ||
       size > commandBytes - this.#offset
     )
-      return err(
-        `load command ${this.#index} at offset ${this.#offset} has invalid cmdsize ${size}`,
-      );
+      return err({
+        kind: "malformed",
+        offset: this.#offset,
+        message: `load command ${this.#index} at offset ${this.#offset} has invalid cmdsize ${size}`,
+      });
     const frame = {
       index: this.#index,
       offset: this.#offset,
@@ -336,7 +355,7 @@ export const readMachoDyldInfoCommand = (
 ) =>
   decodeMachoWordFields(DYLD_INFO_WORD_FIELDS, body.subarray(8), littleEndian);
 
-type MachoSymtabDeclaration = Readonly<
+export type MachoSymtabDeclaration = Readonly<
   Record<(typeof SYMTAB_WORD_FIELDS)[number], number>
 >;
 

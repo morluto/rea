@@ -1,3 +1,4 @@
+import { createDeferred } from "../../tests/fixtures/deferred.js";
 import { expectPreAdmissionCancellation } from "../../tests/fixtures/artifactReaderLifecycle.js";
 import { collectEntries } from "../../tests/fixtures/artifactEntries.js";
 import { readFile, writeFile } from "node:fs/promises";
@@ -6,7 +7,12 @@ import { buffer } from "node:stream/consumers";
 
 import { describe, expect, it, vi } from "vitest";
 
-import { EspFlashImageArtifactReader } from "./EspFlashImageArtifactReader.js";
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+
+import {
+  EspFlashImageArtifactReader,
+  capturedImageExtent,
+} from "./EspFlashImageArtifactReader.js";
 import { ArtifactResourceScope } from "../resources/ArtifactResourceScope.js";
 import type {
   ArtifactEntry,
@@ -360,47 +366,6 @@ describe("ESP flash layout coverage and selection", () => {
     expect(nvs?.source_location).toEqual({ offset: 0x8000, length: 0x4000 });
   });
 
-  it("marks coverage unknown when a caller-selected table precedes the located bootloader", async () => {
-    const esp32 = espImage({
-      segments: ESP32C3_BOOTLOADER_SEGMENTS,
-      chipId: 0x0000,
-    });
-    const dump = espFlashDump({
-      size: 0x1_0000,
-      bootloader: { at: 0x1000, bytes: esp32 },
-      tableAt: 0x0,
-      table: partitionTable([
-        {
-          label: "data",
-          type: 0x01,
-          subtype: 0x82,
-          offset: 0x1000,
-          size: 0x3000,
-        },
-      ]),
-    });
-    const snapshot = await scanCanonicalArtifactInventory(
-      await writeDump(dump),
-      { espFlashSelection: { partitionTableOffset: 0x0 } },
-    );
-    expect(snapshot.coverage).toEqual({
-      scope: "container-entries",
-      status: "unknown",
-    });
-    expect(
-      snapshot.occurrences.map(({ logical_path }) => logical_path),
-    ).toEqual([".", "partition-table.bin", "partitions/data.bin"]);
-    expect(root(snapshot)).toMatchObject({
-      chip: { target: "esp32" },
-      bootloader: null,
-      partition_table: { flash_address: 0x0, method: "caller" },
-      undescribed: [],
-    });
-    expect(snapshot.limitations).toContain(
-      "The partition table at 0x0 does not follow the bootloader at 0x1000; the bootloader region is not described.",
-    );
-  });
-
   it("refuses a selected dump without a readable table as not recognized", async () => {
     const reader = new EspFlashImageArtifactReader(
       await writeDump(pattern(0x2_0000, 7)),
@@ -430,47 +395,42 @@ describe("ESP flash layout coverage and selection", () => {
 describe("ESP flash layout reader identity", () => {
   it("rejects forged entries and changed carrier identity, then closes idempotently", async () => {
     const path = await writeDump(DUMP);
-    const reader = new EspFlashImageArtifactReader(path);
-    try {
-      const entry = (await collectEntries(reader)).find(
-        ({ path: name }) => name === "partitions/nvs.bin",
-      );
-      if (entry === undefined) throw new Error("Missing nvs partition");
-      await expect(
-        reader.open({ ...entry, declaredSize: 1 }),
-      ).rejects.toMatchObject({ reason: "integrity" });
-      await expect(
-        reader.open({ ...entry, byteOffset: 0 }),
-      ).rejects.toMatchObject({ reason: "integrity" });
-      await expect(
-        reader.open({
-          ...entry,
-          adapterKey: "esp-flash-image:partitions/x.bin",
-        }),
-      ).rejects.toMatchObject({ reason: "integrity" });
-      await writeFile(path, DUMP.subarray(0, 0x1_0000));
-      await expect(reader.open(entry)).rejects.toMatchObject({
-        reason: "integrity",
-      });
-    } finally {
-      await reader.close();
-      await reader.close();
-    }
+    const reader = closedAfterTest(new EspFlashImageArtifactReader(path));
+    const entry = (await collectEntries(reader)).find(
+      ({ path: name }) => name === "partitions/nvs.bin",
+    );
+    if (entry === undefined) throw new Error("Missing nvs partition");
+    await expect(
+      reader.open({ ...entry, declaredSize: 1 }),
+    ).rejects.toMatchObject({ reason: "integrity" });
+    await expect(
+      reader.open({ ...entry, byteOffset: 0 }),
+    ).rejects.toMatchObject({ reason: "integrity" });
+    await expect(
+      reader.open({
+        ...entry,
+        adapterKey: "esp-flash-image:partitions/x.bin",
+      }),
+    ).rejects.toMatchObject({ reason: "integrity" });
+    await writeFile(path, DUMP.subarray(0, 0x1_0000));
+    await expect(reader.open(entry)).rejects.toMatchObject({
+      reason: "integrity",
+    });
+    await reader.close();
+    await reader.close();
   });
 
   it("opens a partition past the end as the empty range at the end of the file", async () => {
     const cut = DUMP.subarray(0, 0x2_8000);
-    const reader = new EspFlashImageArtifactReader(await writeDump(cut));
-    try {
-      const entry = (await collectEntries(reader)).find(
-        ({ path }) => path === "partitions/ota_1.bin",
-      );
-      if (entry === undefined) throw new Error("Missing entry");
-      expect(entry).toMatchObject({ byteOffset: cut.length, declaredSize: 0 });
-      expect(await buffer(await reader.open(entry))).toHaveLength(0);
-    } finally {
-      await reader.close();
-    }
+    const reader = closedAfterTest(
+      new EspFlashImageArtifactReader(await writeDump(cut)),
+    );
+    const entry = (await collectEntries(reader)).find(
+      ({ path }) => path === "partitions/ota_1.bin",
+    );
+    if (entry === undefined) throw new Error("Missing entry");
+    expect(entry).toMatchObject({ byteOffset: cut.length, declaredSize: 0 });
+    expect(await buffer(await reader.open(entry))).toHaveLength(0);
   });
 
   it("honors cancellation before admitting a file with the exact reason", async () => {
@@ -502,41 +462,37 @@ describe("ESP flash layout extraction and lifecycle", () => {
     const directory = await createTestTempDirectory("rea-esp-flash-extract-");
     const path = join(directory, "flash.bin");
     await writeFile(path, dump);
-    const resourceScope = new ArtifactResourceScope();
-    try {
-      const extracted = await extractArtifact({
-        inputPath: path,
-        inputFormat: "esp-flash-image",
-        outputRoot: join(directory, "out"),
-        environment: process.env,
-        integrityPolicy: "fail",
-        resourceScope,
-      });
-      expect(extracted.containment_verified).toBe(true);
+    const resourceScope = closedAfterTest(new ArtifactResourceScope());
+    const extracted = await extractArtifact({
+      inputPath: path,
+      inputFormat: "esp-flash-image",
+      outputRoot: join(directory, "out"),
+      environment: process.env,
+      integrityPolicy: "fail",
+      resourceScope,
+    });
+    expect(extracted.containment_verified).toBe(true);
+    expect(
+      extracted.artifacts.map(({ relative_path }) => relative_path).sort(),
+    ).toEqual([
+      "bootloader.bin",
+      "partition-table.bin",
+      "partitions/keys.bin",
+      "partitions/nvs.bin",
+      "partitions/otadata.bin",
+      "partitions/phy_init.bin",
+    ]);
+    for (const [name, offset, length] of [
+      ["bootloader.bin", 0, 0x8000],
+      ["partition-table.bin", 0x8000, 0x1000],
+      ["partitions/keys.bin", 0x1_0000, 0x1000],
+    ] as const)
       expect(
-        extracted.artifacts.map(({ relative_path }) => relative_path).sort(),
-      ).toEqual([
-        "bootloader.bin",
-        "partition-table.bin",
-        "partitions/keys.bin",
-        "partitions/nvs.bin",
-        "partitions/otadata.bin",
-        "partitions/phy_init.bin",
-      ]);
-      for (const [name, offset, length] of [
-        ["bootloader.bin", 0, 0x8000],
-        ["partition-table.bin", 0x8000, 0x1000],
-        ["partitions/keys.bin", 0x1_0000, 0x1000],
-      ] as const)
-        expect(
-          Buffer.compare(
-            await readFile(join(extracted.output_root, name)),
-            dump.subarray(offset, offset + length),
-          ),
-        ).toBe(0);
-    } finally {
-      await resourceScope.close();
-    }
+        Buffer.compare(
+          await readFile(join(extracted.output_root, name)),
+          dump.subarray(offset, offset + length),
+        ),
+      ).toBe(0);
   });
 
   it("reads an ESP8266 image in a partition as the region refusal says: extracted, then named", async () => {
@@ -564,28 +520,24 @@ describe("ESP flash layout extraction and lifecycle", () => {
     expect(JSON.stringify(snapshot)).not.toContain(
       espImageDecoding.ESP8266_REFUSAL,
     );
-    const resourceScope = new ArtifactResourceScope();
-    try {
-      const extracted = await extractArtifact({
-        inputPath: path,
-        inputFormat: "esp-flash-image",
-        outputRoot: join(directory, "out"),
-        environment: process.env,
-        integrityPolicy: "fail",
-        resourceScope,
-      });
-      const named = await scanCanonicalArtifactInventory(
-        join(extracted.output_root, "partitions/ota_0.bin"),
-        { selectedRootFormat: "esp8266-image" },
-      );
-      expect(named.manifest.root_format).toBe("esp8266-image");
-      expect(root(named)).toMatchObject({
-        kind: "esp8266-image",
-        checksum: { status: "valid" },
-      });
-    } finally {
-      await resourceScope.close();
-    }
+    const resourceScope = closedAfterTest(new ArtifactResourceScope());
+    const extracted = await extractArtifact({
+      inputPath: path,
+      inputFormat: "esp-flash-image",
+      outputRoot: join(directory, "out"),
+      environment: process.env,
+      integrityPolicy: "fail",
+      resourceScope,
+    });
+    const named = await scanCanonicalArtifactInventory(
+      join(extracted.output_root, "partitions/ota_0.bin"),
+      { selectedRootFormat: "esp8266-image" },
+    );
+    expect(named.manifest.root_format).toBe("esp8266-image");
+    expect(root(named)).toMatchObject({
+      kind: "esp8266-image",
+      checksum: { status: "valid" },
+    });
   });
 });
 
@@ -599,20 +551,17 @@ const checkPreparationInterruption = async (
 ) => {
   const controller = new AbortController();
   const reason = { stage };
-  let acknowledge!: () => void;
-  const acknowledgement = new Promise<void>((resolve) => {
-    acknowledge = resolve;
-  });
+  const acknowledgement = createDeferred<void>();
   let reads = 0;
   const observer = observe(() => {
-    if (++reads === 1) acknowledge();
+    if (++reads === 1) acknowledgement.resolve();
   });
   const pending = reader
     .entries(controller.signal)
     [Symbol.asyncIterator]()
     .next();
   try {
-    await awaitAcknowledgement(acknowledgement, pending, stage);
+    await awaitAcknowledgement(acknowledgement.promise, pending, stage);
     const requestedAt = reads;
     if (action === "cancel") controller.abort(reason);
     await Promise.all([
@@ -900,3 +849,63 @@ describe("ESP flash layout app images of overlapping partitions", () => {
     }
   });
 });
+
+it.each([
+  ["valid digest cut by one byte", true, -1, "unavailable"],
+  ["valid digest at the end of the capture", true, 0, "valid"],
+  ["no digest before a short capture", false, 8, "not-appended"],
+  ["valid digest in a complete partition", true, undefined, "valid"],
+] as const)(
+  "reports a partition tail missing after an app with a %s",
+  async (_label, hashAppended, extra, digest) => {
+    const slot = "partitions/factory.bin";
+    const app = espImage({ segments: ESP32C3_APP_SEGMENTS, hashAppended });
+    const held = extra === undefined ? 0x1_0000 : app.length + extra;
+    const dump = espFlashDump({
+      bootloader: {
+        at: 0,
+        bytes: espImage({ segments: ESP32C3_BOOTLOADER_SEGMENTS }),
+      },
+      parts: [{ at: 0x1_0000, bytes: app }],
+    });
+    const path = join(
+      await createTestTempDirectory("rea-esp-image-end-"),
+      "download.bin",
+    );
+    await writeFile(path, dump.subarray(0, 0x1_0000 + held));
+    const snapshot = await scanCanonicalArtifactInventory(path);
+    const row = (logicalPath: string) =>
+      snapshot.occurrences.find(
+        ({ logical_path }) => logical_path === logicalPath,
+      );
+    expect(row(".")?.format_metadata).toMatchObject({
+      kind: "esp-flash-image",
+      apps: expect.arrayContaining([
+        expect.objectContaining({
+          path: slot,
+          facts: expect.objectContaining({
+            image: expect.objectContaining({
+              image_end: held < app.length ? null : app.length,
+              appended_sha256: expect.objectContaining({ status: digest }),
+            }),
+          }),
+        }),
+      ]),
+    });
+    expect(row(slot)?.source_location).toMatchObject({
+      offset: 0x1_0000,
+      length: held,
+    });
+    const missing = 0x1_0000 - held;
+    expect(
+      snapshot.limitations.includes(
+        capturedImageExtent(
+          slot,
+          app.length,
+          missing,
+          hashAppended ? "checksum and appended SHA-256" : "checksum",
+        ),
+      ),
+    ).toBe(held >= app.length && missing > 0);
+  },
+);

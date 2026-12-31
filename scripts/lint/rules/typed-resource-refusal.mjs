@@ -1,7 +1,3 @@
-import { countedFindings, readBaseline } from "./counted-findings.mjs";
-
-const counts = readBaseline("./typed-resource-refusal-baseline.json");
-
 const TYPED_KEYS = new Set([
   "fixedAllowance",
   "hostCapacity",
@@ -26,7 +22,7 @@ const isTyped = (options) => {
   );
 };
 
-export const createRule = (baseline) => ({
+export default {
   meta: {
     type: "problem",
     docs: {
@@ -37,12 +33,9 @@ export const createRule = (baseline) => ({
     messages: {
       untyped:
         "Type this resource constraint: pass fixedAllowanceOptions(...) for a fixed ceiling, hostCapacity for a launch-derived capacity, an AnalysisSettingLimit `limit` for an adjustable budget, an authored remediationAction, or measuredExhaustion: true for an observed exhaustion or occupied admission.",
-      stale:
-        "typed-resource-refusal-baseline.json allows {{allowed}} untyped resource constraints in this file but {{actual}} remain; lower the entry to {{actual}}.",
     },
   },
   create(context) {
-    const findings = countedFindings(context, baseline, "untyped");
     return {
       NewExpression(node) {
         if (
@@ -50,11 +43,9 @@ export const createRule = (baseline) => ({
           node.callee.name !== "AnalysisResourceConstraintError"
         )
           return;
-        if (!isTyped(node.arguments[4])) findings.add(node);
+        if (!isTyped(node.arguments[4]))
+          context.report({ node, messageId: "untyped" });
       },
-      "Program:exit": findings.report,
     };
   },
-});
-
-export default createRule(counts);
+};

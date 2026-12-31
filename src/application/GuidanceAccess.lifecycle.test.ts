@@ -1,4 +1,6 @@
 import { expect, it, vi } from "vitest";
+
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
 import {
   controlledCleanup,
   phaseGate,
@@ -28,23 +30,19 @@ const foreignCleanup = () =>
 it("keeps an earlier cleanup failure opaque when guidance is cancelled before admission", async () => {
   const reason = foreignCleanup();
   const reader = vi.fn(async () => "");
-  const resources = new ArtifactResourceScope();
-  try {
-    const result = await searchGuidanceWithReader(
-      { query: "needle" },
-      reader,
-      resources,
-      AbortSignal.abort(reason),
-    );
-    expect(reader).not.toHaveBeenCalled();
-    if (result.ok) throw new Error("Expected cancellation");
-    expect(result.error._tag).toBe("AnalysisCancelledError");
-    expect(result.error.cause).toBe(reason);
-    expect(result.error.cleanupIncomplete).toBe(false);
-    expect(resources.hasPending).toBe(false);
-  } finally {
-    await resources.close();
-  }
+  const resources = closedAfterTest(new ArtifactResourceScope());
+  const result = await searchGuidanceWithReader(
+    { query: "needle" },
+    reader,
+    resources,
+    AbortSignal.abort(reason),
+  );
+  expect(reader).not.toHaveBeenCalled();
+  if (result.ok) throw new Error("Expected cancellation");
+  expect(result.error._tag).toBe("AnalysisCancelledError");
+  expect(result.error.cause).toBe(reason);
+  expect(result.error.cleanupIncomplete).toBe(false);
+  expect(resources.hasPending).toBe(false);
 });
 
 const content = (path: string) =>

@@ -3,7 +3,7 @@ import { parseEvidence } from "../domain/evidence.js";
 import { fstatSync } from "node:fs";
 import type { FileHandle } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi, onTestFinished } from "vitest";
 
 import {
   AnalysisAccessDeniedError,
@@ -25,65 +25,40 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 const actualFs =
   await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
 
-const openedHandles: FileHandle[] = [];
-const originalCloses = new Map<FileHandle, () => Promise<void>>();
-
-const passthroughOpen = (path: unknown, ...rest: unknown[]) =>
-  (actualFs.open as (...args: unknown[]) => Promise<FileHandle>)(path, ...rest);
-
-beforeEach(() => {
-  mockOpen.mockImplementation(passthroughOpen);
+afterEach(() => {
+  mockOpen.mockReset();
 });
 
-const armFaults = (
-  target: string,
-  faults: {
-    readonly readFailure?: unknown;
-    readonly closeFailure: unknown;
-    readonly onClose?: () => void;
-  },
-) => {
-  mockOpen.mockImplementation(
-    async (path: unknown, ...rest: unknown[]): Promise<FileHandle> => {
-      const handle = await passthroughOpen(path, ...rest);
-      if (String(path) === target) {
-        originalCloses.set(handle, handle.close.bind(handle));
-        if (faults.readFailure !== undefined) {
-          const readFailure = faults.readFailure;
-          handle.read = (async () => {
-            throw readFailure;
-          }) as unknown as FileHandle["read"];
-        }
-        const closeFailure = faults.closeFailure;
-        handle.close = (async () => {
-          faults.onClose?.();
-          throw closeFailure;
-        }) as unknown as FileHandle["close"];
-        openedHandles.push(handle);
-      }
-      return handle;
-    },
-  );
+const writeElfImage = async () => {
+  const root = await createTestTempDirectory("rea-fuse-close-");
+  const path = join(root, "app.elf");
+  await actualFs.writeFile(path, elfFuseImage([1, 1]).bytes);
+  return path;
 };
 
-afterEach(async () => {
-  mockOpen.mockReset();
-  for (const handle of openedHandles) {
-    try {
-      await originalCloses.get(handle)?.();
-    } catch {
-      // The handle is already closed or the faulted close left it unusable.
-    }
-  }
-  openedHandles.length = 0;
-  originalCloses.clear();
-});
-
-const writeElfImage = async (root: string, name: string): Promise<string> => {
-  const path = join(root, name);
-  const image = elfFuseImage([1, 1]);
-  await actualFs.writeFile(path, image.bytes);
-  return path;
+const faultedImage = async (readFailure?: Error, onClose?: () => void) => {
+  const path = await writeElfImage();
+  const closeFailure = Object.assign(
+    new Error("close rejected; descriptor still live"),
+    { code: "EACCES" },
+  );
+  const handles: FileHandle[] = [];
+  mockOpen.mockImplementation(
+    async (...args: Parameters<typeof actualFs.open>) => {
+      const file = await actualFs.open(...args);
+      if (args[0] !== path) return file;
+      handles.push(file);
+      const release = file.close.bind(file);
+      onTestFinished(release);
+      if (readFailure) vi.spyOn(file, "read").mockRejectedValue(readFailure);
+      file.close = async () => {
+        onClose?.();
+        throw closeFailure;
+      };
+      return file;
+    },
+  );
+  return { path, closeFailure, handles };
 };
 
 const findRegularFileCleanupFailure = (
@@ -106,78 +81,41 @@ const findRegularFileCleanupFailure = (
 
 describe("electron fuse final-close failures", () => {
   it("keeps the primary read error when the final close rejects", async () => {
-    const root = await createTestTempDirectory("rea-fuse-close-fault-");
-    const path = await writeElfImage(root, "app.elf");
     const readFailure = Object.assign(new Error("physical read failure"), {
       code: "EIO",
     });
-    const closeFailure = Object.assign(
-      new Error("close rejected; descriptor still live"),
-      { code: "EACCES" },
-    );
-    armFaults(path, { readFailure, closeFailure });
-
+    const { path, closeFailure, handles } = await faultedImage(readFailure);
     const caught = await readElectronFuseImage(path).catch(
       (error: unknown) => error,
     );
 
-    expect(caught).toBeInstanceOf(ArtifactFileCleanupFailure);
     if (!(caught instanceof ArtifactFileCleanupFailure)) throw caught;
     expect(caught.cleanupLease.released).toBe(false);
     const failure = caught.fileCleanupFailure;
-    expect(failure).toBeInstanceOf(RegularFileCleanupFailure);
     if (!(failure instanceof RegularFileCleanupFailure))
       throw new Error("Expected a RegularFileCleanupFailure");
-    expect(failure.outcome.kind).toBe("failed");
     if (failure.outcome.kind !== "failed")
       throw new Error("Expected the read outcome to be retained");
     expect(failure.outcome.cause).toBe(readFailure);
     expect(failure.cleanupCause).toBe(closeFailure);
-    expect(failure.owner.handle).toBe(openedHandles[0]);
-    expect(() => fstatSync(openedHandles[0]?.fd ?? -1)).not.toThrow();
-  });
-
-  it("reports incomplete cleanup instead of a read permission failure when only the close fails", async () => {
-    const root = await createTestTempDirectory("rea-fuse-cleanup-report-");
-    const path = await writeElfImage(root, "app.elf");
-    const closeFailure = Object.assign(
-      new Error("close rejected; descriptor still live"),
-      { code: "EACCES" },
-    );
-    armFaults(path, { closeFailure });
-
-    const result = await new ElectronFuseProvider().inspect({ path });
-
-    if (result.ok) throw new Error("Expected an error result");
-    expect(result.error).not.toBeInstanceOf(AnalysisAccessDeniedError);
-    expect(result.error.cleanupIncomplete).toBe(true);
-    expect(result.error.cleanupResources).toContain(path);
+    expect(failure.owner.handle).toBe(handles[0]);
+    expect(() => fstatSync(handles[0]?.fd ?? -1)).not.toThrow();
   });
 
   it("reads normally when the final close succeeds", async () => {
-    const root = await createTestTempDirectory("rea-fuse-close-ok-");
-    const path = await writeElfImage(root, "app.elf");
-
-    const image = await readElectronFuseImage(path);
+    mockOpen.mockImplementation(actualFs.open);
+    const image = await readElectronFuseImage(await writeElfImage());
 
     expect(image.format).toBe("elf");
     expect(image.slices).toHaveLength(1);
   });
 
   it("keeps incomplete cleanup and the descriptor owner when cancellation races the faulted close", async () => {
-    const root = await createTestTempDirectory("rea-fuse-cancel-close-");
-    const path = await writeElfImage(root, "app.elf");
     const controller = new AbortController();
     const abortReason = new Error("test abort during final close");
-    const closeFailure = Object.assign(
-      new Error("close rejected; descriptor still live"),
-      { code: "EACCES" },
+    const { path, handles } = await faultedImage(undefined, () =>
+      controller.abort(abortReason),
     );
-    armFaults(path, {
-      closeFailure,
-      onClose: () => controller.abort(abortReason),
-    });
-
     const result = await new ElectronFuseProvider().inspect(
       { path },
       { signal: controller.signal },
@@ -193,26 +131,19 @@ describe("electron fuse final-close failures", () => {
     expect(result.error.cleanupIncomplete).toBe(true);
     expect(result.error.cleanupResources).toContain(path);
     const cleanupFailure = findRegularFileCleanupFailure(result.error);
-    expect(cleanupFailure?.owner.handle).toBe(openedHandles[0]);
-    expect(() => fstatSync(openedHandles[0]?.fd ?? -1)).not.toThrow();
+    expect(cleanupFailure?.owner.handle).toBe(handles[0]);
+    expect(() => fstatSync(handles[0]?.fd ?? -1)).not.toThrow();
   });
 
   it("retains the completed fuse evidence as a partial observation when only the close fails", async () => {
-    const root = await createTestTempDirectory("rea-fuse-partial-evidence-");
-    const path = await writeElfImage(root, "app.elf");
-    const closeFailure = Object.assign(
-      new Error("close rejected; descriptor still live"),
-      { code: "EACCES" },
-    );
-    armFaults(path, { closeFailure });
-
+    const { path } = await faultedImage();
     const result = await new ElectronFuseProvider().inspect({ path });
 
     if (result.ok) throw new Error("Expected an error result");
     expect(result.error.cleanupIncomplete).toBe(true);
-    const partial = result.error.partialObservation;
-    expect(partial).toBeDefined();
-    expect(parseEvidence(partial)).toMatchObject({
+    expect(result.error).not.toBeInstanceOf(AnalysisAccessDeniedError);
+    expect(result.error.cleanupResources).toContain(path);
+    expect(parseEvidence(result.error.partialObservation)).toMatchObject({
       provider: { id: "electron-fuses" },
       subject: { local_path: path },
       normalized_result: {
@@ -225,8 +156,6 @@ describe("electron fuse final-close failures", () => {
 
 describe("electron fuse read failure precedence", () => {
   it("preserves an earlier read failure when cancellation arrives during failed close", async () => {
-    const root = await createTestTempDirectory("rea-fuse-read-cancel-close-");
-    const path = await writeElfImage(root, "app.elf");
     const controller = new AbortController();
     const readFailure = Object.assign(
       new Error("primary read failed before cancellation"),
@@ -234,15 +163,10 @@ describe("electron fuse read failure precedence", () => {
         code: "EIO",
       },
     );
-    const closeFailure = Object.assign(new Error("final close failed"), {
-      code: "EACCES",
-    });
-    armFaults(path, {
+    const { path, closeFailure, handles } = await faultedImage(
       readFailure,
-      closeFailure,
-      onClose: () => controller.abort(new Error("late close cancellation")),
-    });
-
+      () => controller.abort(new Error("late close cancellation")),
+    );
     const result = await new ElectronFuseProvider().inspect(
       { path },
       { signal: controller.signal },
@@ -260,7 +184,7 @@ describe("electron fuse read failure precedence", () => {
     const retained = findRegularFileCleanupFailure(result.error);
     expect(retained?.outcome).toEqual({ kind: "failed", cause: readFailure });
     expect(retained?.cleanupCause).toBe(closeFailure);
-    expect(retained?.owner.handle).toBe(openedHandles[0]);
-    expect(() => fstatSync(openedHandles[0]?.fd ?? -1)).not.toThrow();
+    expect(retained?.owner.handle).toBe(handles[0]);
+    expect(() => fstatSync(handles[0]?.fd ?? -1)).not.toThrow();
   });
 });

@@ -12,12 +12,12 @@ import {
 } from "../xmlDocument.js";
 import {
   createSvdExpansionCharge,
+  parseSvdInteger,
   readSvdDeviceElement,
   svdDimNames,
 } from "./firmwareSvdXml.js";
 import {
   formatHexAddress,
-  stripSvdLeadingZeros,
   type FirmwareLiteralPoolArchitecture,
   type FirmwareMmioRegionKind,
 } from "./firmwareMmio.js";
@@ -110,21 +110,8 @@ const CLASSIFICATION_CACHE_CAPACITY = 65_536;
 const SVD_COOPERATIVE_STEP = 16_384;
 
 const parseUnsigned32 = (raw: string): number | null => {
-  const normalized = raw.trim();
-  let parsed = Number.NaN;
-  if (/^0x[0-9a-fA-F]+$/u.test(normalized)) {
-    const sig = stripSvdLeadingZeros(normalized.slice(2));
-    if (sig.length > 8) return null;
-    parsed = Number.parseInt(sig, 16);
-  } else if (/^[0-9]+$/u.test(normalized)) {
-    const sig = stripSvdLeadingZeros(normalized);
-    if (sig.length > 10) return null;
-    parsed = Number.parseInt(sig, 10);
-  }
-  if (!Number.isSafeInteger(parsed) || parsed < 0 || parsed > 0xffff_ffff) {
-    return null;
-  }
-  return parsed;
+  const parsed = parseSvdInteger(raw, 0xffff_ffffn);
+  return parsed === null ? null : Number(parsed);
 };
 
 const extractAddressBlockDescriptors = (
@@ -2025,22 +2012,6 @@ export function* parseSvdPeripheralSpansSteps(
     segments,
   });
 }
-
-export const parseSvdPeripheralSpans = (
-  svdXml: string,
-  maxSvdNodes: number = SVD_PARAMETER_BUDGETS.max_svd_xml_nodes.default_value,
-  maxExpandedChars: number = SVD_PARAMETER_BUDGETS.max_svd_expanded_chars
-    .default_value,
-): Result<SvdPeripheralProfile, SvdPeripheralParseError> => {
-  const steps = parseSvdPeripheralSpansSteps(
-    svdXml,
-    maxSvdNodes,
-    maxExpandedChars,
-  );
-  let next = steps.next();
-  while (!next.done) next = steps.next();
-  return next.value;
-};
 
 const CORTEX_M_EXACT_REGISTERS: ReadonlyMap<number, string> = new Map([
   [0xe000_ed08, "SCB.VTOR"],

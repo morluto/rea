@@ -22,8 +22,11 @@ import { phaseGate } from "../../support/lifecycleHarness.js";
 import { waitFor } from "../../support/testWait.js";
 import type { BinarySession } from "../../../src/application/binary/BinarySession.js";
 import { ToolResultDelivery } from "../../../src/server/ToolResultDelivery.js";
-import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
-import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
+import {
+  parseCancelledMcpDelivery,
+  parseMcpToolError,
+} from "../../fixtures/mcpToolError.js";
+import { fixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const SESSION_ID = "00000000-0000-4000-8000-000000000001";
 
@@ -265,15 +268,7 @@ describe.each([RIZIN, GDB, CUTTER])(
       const server = debuggerTools.serve(operations, session, (evidence) =>
         session.recordEvidence(evidence),
       );
-      const client = await linkFixtureClient(server, {
-        name: "debugger-lifecycle",
-        version: "1",
-      });
-      onTestFinished(async () => {
-        await client.close();
-        await server.close();
-        await session.close();
-      });
+      const client = await fixtureClient(server, session);
       return { client, session };
     };
 
@@ -360,13 +355,10 @@ describe.each([RIZIN, GDB, CUTTER])(
       const delivery = partial.mock.results[0];
       if (delivery?.type !== "return")
         throw new Error("Missing server cancellation result");
-      expect(parseMcpToolError(await delivery.value)).toMatchObject({
-        error: {
-          code: "cancelled",
-          details: {
-            partial_observation: { evidence_id: completed.evidence_id },
-          },
-        },
+      expect(
+        parseCancelledMcpDelivery(await delivery.value).details,
+      ).toMatchObject({
+        partial_observation: { evidence_id: completed.evidence_id },
       });
       expect(session.evidenceById(completed.evidence_id)).toEqual(completed);
       expect(session.activeTarget()).toBeUndefined();

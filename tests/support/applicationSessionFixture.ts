@@ -14,6 +14,9 @@ import { createDirectAnalysis } from "../../src/composition/directAnalysis.js";
 import type { AnalysisError } from "../../src/domain/analysisErrorBase.js";
 import { type Evidence, parseEvidence } from "../../src/domain/evidence.js";
 import type { Result } from "../../src/domain/result.js";
+import { projectAppleApplicationEvidence } from "../../src/application/apple/AppleApplicationGraph.js";
+import type { EvidenceLookup } from "../../src/application/EvidenceInputResolver.js";
+import { ArtifactResourceScope } from "../../src/resources/index.js";
 import type { InventoryProjectionEvidenceResult } from "../../src/application/InventoryProjectionEvidence.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 
@@ -25,6 +28,14 @@ export const requireSuccessfulProjection = (
   if (!result.ok) throw result.error;
   return result.value.evidence;
 };
+
+export const projectAppleApplication = (
+  input: unknown,
+  lookup?: EvidenceLookup,
+): Promise<Result<InventoryProjectionEvidenceResult, AnalysisError>> =>
+  projectAppleApplicationEvidence(input, lookup, {
+    resources: new ArtifactResourceScope(),
+  });
 
 export const writeApplicationZip = async (
   prefix: string,
@@ -50,9 +61,10 @@ export const writeApplicationZip = async (
 
 export const inventoryApplicationPackage = async (
   path: string,
+  operation: "inventory_artifact" | "inspect_artifact" = "inventory_artifact",
 ): Promise<Evidence> =>
   parseEvidence(
-    await runProviderAnalysis(path, "inventory_artifact", {}).then(
+    await runProviderAnalysis(path, operation, {}).then(
       projectCliAnalysisResult,
     ),
   );

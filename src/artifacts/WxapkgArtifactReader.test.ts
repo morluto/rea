@@ -3,6 +3,8 @@ import { buffer, text } from "node:stream/consumers";
 
 import { describe, expect, it } from "vitest";
 
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+
 import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
 import {
   buildWxapkg,
@@ -29,12 +31,10 @@ const withReader = async <T>(
   bytes: Buffer,
   use: (reader: WxapkgArtifactReader) => Promise<T>,
 ): Promise<T> => {
-  const reader = new WxapkgArtifactReader(await writePackage(bytes));
-  try {
-    return await use(reader);
-  } finally {
-    await reader.close();
-  }
+  const reader = closedAfterTest(
+    new WxapkgArtifactReader(await writePackage(bytes)),
+  );
+  return await use(reader);
 };
 
 const members: readonly WxapkgMember[] = [
@@ -657,23 +657,19 @@ it("reports an encrypted package cut before the last V1MMWX byte as truncated", 
     ok: true,
     value: { kind: "archive", format: "wxapkg" },
   });
-  const reader = new WxapkgArtifactReader(path);
-  try {
-    await expect(list(reader)).rejects.toMatchObject({
-      reason: "truncated",
-      parseFailure: {
-        kind: "truncated",
-        format: "wxapkg",
-        detail:
-          "wxapkg is truncated: V1MMWX magic is cut short: 5 bytes available, 6 required",
-        offset: 0,
-        field: "magic",
-        extent: { availableBytes: 5, requiredBytes: 6 },
-      },
-    });
-  } finally {
-    await reader.close();
-  }
+  const reader = closedAfterTest(new WxapkgArtifactReader(path));
+  await expect(list(reader)).rejects.toMatchObject({
+    reason: "truncated",
+    parseFailure: {
+      kind: "truncated",
+      format: "wxapkg",
+      detail:
+        "wxapkg is truncated: V1MMWX magic is cut short: 5 bytes available, 6 required",
+      offset: 0,
+      field: "magic",
+      extent: { availableBytes: 5, requiredBytes: 6 },
+    },
+  });
 });
 
 it("keeps shorter and different V1MMWX prefixes unrecognized", () => {

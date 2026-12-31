@@ -36,7 +36,11 @@ export class BeamService extends ArtifactProviderService<BeamPort> {
         validateReport: inspection.reportAtPath(validReport),
         buildEvidence: (value, identity, parameters) =>
           observedFileEvidence(value, identity, OPERATION, parameters, [
-            artifactRangeLocation(value.form.location),
+            artifactRangeLocation(
+              value.decompressed === undefined
+                ? value.form.location
+                : { offset: 0, bytes: value.artifact.bytes },
+            ),
           ]),
       },
       rawInput,
@@ -49,9 +53,11 @@ const validReport = (
   report: ErlangBeam,
   { max_chunks, max_atoms, max_file_bytes }: InspectErlangBeamInput,
 ): boolean => {
-  const inside = insideArtifact(report.artifact.bytes);
+  const moduleBytes = report.decompressed?.bytes ?? report.artifact.bytes;
+  const inside = insideArtifact(moduleBytes);
   if (
     report.artifact.bytes > max_file_bytes ||
+    moduleBytes > max_file_bytes ||
     report.coverage.examined_chunks > max_chunks ||
     report.chunks.length > max_chunks ||
     report.coverage.atoms > max_atoms ||

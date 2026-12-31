@@ -1,6 +1,7 @@
+import { createDeferred } from "../../tests/fixtures/deferred.js";
+import { listenOnLoopback } from "../../tests/support/listenOnLoopback.js";
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
-import { once } from "node:events";
 
 import { expect, it, vi } from "vitest";
 
@@ -749,31 +750,22 @@ it.each([
 ])(
   "retains original cancellation after $trigger (rejects: $rejects)",
   async ({ trigger, rejects }) => {
-    let started!: () => void;
-    const reading = new Promise<void>((resolve) => {
-      started = resolve;
-    });
-    let cancelled!: () => void;
-    const cancelling = new Promise<void>((resolve) => {
-      cancelled = resolve;
-    });
-    let finish!: () => void;
-    const held = new Promise<void>((resolve) => {
-      finish = resolve;
-    });
+    const reading = createDeferred<void>();
+    const cancelling = createDeferred<void>();
+    const held = createDeferred<void>();
     let calls = 0;
     const cleanupFailure = new Error("response cancellation failed");
     const body = new ReadableStream<Uint8Array>(
       {
         pull(controller) {
-          started();
+          reading.resolve();
           if (trigger === "response-limit")
             controller.enqueue(new Uint8Array(2));
         },
         async cancel() {
           calls += 1;
-          cancelled();
-          await held;
+          cancelling.resolve();
+          await held.promise;
           if (rejects) throw cleanupFailure;
         },
       },
@@ -801,9 +793,9 @@ it.each([
       },
     );
     try {
-      await reading;
+      await reading.promise;
       if (trigger === "caller-abort") controller.abort(reason);
-      await cancelling;
+      await cancelling.promise;
       if (trigger === "response-limit") controller.abort(reason);
       const result = await pending;
       if (result.ok) throw new Error("Expected caller cancellation");
@@ -818,7 +810,7 @@ it.each([
       expect(result.error.hasCleanupOwner).toBe(true);
       expect(result.error.cleanupRetry).toBeUndefined();
       expect(result.error.cleanup?.reason).toContain("pending");
-      finish();
+      held.resolve();
       await expect
         .poll(() =>
           rejects
@@ -856,7 +848,7 @@ it.each([
       );
       expect(calls).toBe(1);
     } finally {
-      finish();
+      held.resolve();
       controller.abort(reason);
       await pending;
     }
@@ -944,60 +936,51 @@ it("keeps same-URL response cleanup owners independent across mixed outcomes", a
   }
 });
 
-it.each([null, false])(
-  "preserves a falsy caller reason and releases a native HTTP body: %s",
-  async (reason) => {
-    const server = createServer((_request, response) => {
-      response.writeHead(200, { "content-type": "application/json" });
-      response.write('{"version":3,');
-    });
-    server.listen(0, "127.0.0.1");
-    await once(server, "listening");
-    const address = server.address();
-    if (address === null || typeof address === "string")
-      throw new Error("Expected TCP address");
-    const url = `http://127.0.0.1:${address.port}/map`;
-    const controller = new AbortController();
-    let delivered!: () => void;
-    const responseReceived = new Promise<void>((resolve) => {
-      delivered = resolve;
-    });
-    try {
-      const pending = fetchWebSourceMaps(
-        [{ ...request, declaredUrl: url, fetchUrl: url }],
-        {
-          ...input,
-          allowed_origins: [new URL(url).origin],
-          source_map_fetch_timeout_ms: 10_000,
+it("preserves a falsy caller reason and releases a native HTTP body", async () => {
+  const reason = null;
+  const server = createServer((_request, response) => {
+    response.writeHead(200, { "content-type": "application/json" });
+    response.write('{"version":3,');
+  });
+  const address = await listenOnLoopback(server);
+  const url = `http://127.0.0.1:${address.port}/map`;
+  const controller = new AbortController();
+  const responseReceived = createDeferred<void>();
+  try {
+    const pending = fetchWebSourceMaps(
+      [{ ...request, declaredUrl: url, fetchUrl: url }],
+      {
+        ...input,
+        allowed_origins: [new URL(url).origin],
+        source_map_fetch_timeout_ms: 10_000,
+      },
+      controller.signal,
+      {
+        fetch: async (...args) => {
+          const response = await fetch(...args);
+          responseReceived.resolve();
+          return response;
         },
-        controller.signal,
-        {
-          fetch: async (...args) => {
-            const response = await fetch(...args);
-            delivered();
-            return response;
-          },
-        },
-      );
-      await responseReceived;
-      await new Promise<void>((resolve) => setImmediate(resolve));
-      controller.abort(reason);
-      const result = await pending;
-      if (result.ok) throw new Error("Expected caller cancellation");
-      expect(result.error).toMatchObject({
-        _tag: "AnalysisCancelledError",
-        cause: reason,
-      });
-      await expect.poll(() => result.error.cleanupIncomplete).toBe(false);
-      expect(result.error.cleanupResources).toEqual([]);
-    } finally {
-      server.closeAllConnections();
-      await new Promise<void>((resolve, reject) =>
-        server.close((error) => (error ? reject(error) : resolve())),
-      );
-    }
-  },
-);
+      },
+    );
+    await responseReceived.promise;
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    controller.abort(reason);
+    const result = await pending;
+    if (result.ok) throw new Error("Expected caller cancellation");
+    expect(result.error).toMatchObject({
+      _tag: "AnalysisCancelledError",
+      cause: reason,
+    });
+    await expect.poll(() => result.error.cleanupIncomplete).toBe(false);
+    expect(result.error.cleanupResources).toEqual([]);
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((resolve, reject) =>
+      server.close((error) => (error ? reject(error) : resolve())),
+    );
+  }
+});
 
 it("does not mistake an independent body AbortError for a falsy caller cancellation", async () => {
   const controller = new AbortController();
@@ -1037,12 +1020,7 @@ it("keeps actual stalled HTTP headers and body deadlines local to their maps", a
         .writeHead(200, { "content-type": "application/json" })
         .write('{"version":3,');
   });
-  const listening = once(server, "listening");
-  server.listen(0, "127.0.0.1");
-  await listening;
-  const address = server.address();
-  if (address === null || typeof address === "string")
-    throw new Error("Expected TCP address");
+  const address = await listenOnLoopback(server);
   const origin = `http://127.0.0.1:${address.port}`;
   const deadline = 13_700;
   const controller = new AbortController();

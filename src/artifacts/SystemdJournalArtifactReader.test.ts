@@ -2,6 +2,8 @@ import { truncate } from "node:fs/promises";
 
 import { expect, it, vi } from "vitest";
 
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+
 import { SystemdJournalArtifactReader } from "./SystemdJournalArtifactReader.js";
 import { ArtifactFileSource } from "../resources/ArtifactFileSource.js";
 import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
@@ -159,19 +161,15 @@ it("does not walk objects when the declared header size cannot anchor them", asy
     "header-size.journal",
     journalBytes({ headerSize: 276, objects: [{ type: 1, size: 64 }] }),
   );
-  const reader = new SystemdJournalArtifactReader(path);
-  try {
-    await expect(
-      reader.entries()[Symbol.asyncIterator]().next(),
-    ).resolves.toMatchObject({ done: true });
-    expect(reader.formatMetadata()).toMatchObject({
-      kind: "systemd-journal",
-      object_count: 0,
-      header: { header_size: 276 },
-    });
-  } finally {
-    await reader.close();
-  }
+  const reader = closedAfterTest(new SystemdJournalArtifactReader(path));
+  await expect(
+    reader.entries()[Symbol.asyncIterator]().next(),
+  ).resolves.toMatchObject({ done: true });
+  expect(reader.formatMetadata()).toMatchObject({
+    kind: "systemd-journal",
+    object_count: 0,
+    header: { header_size: 276 },
+  });
 });
 
 it("recognizes a damaged journal through normal inventory", async () => {
@@ -252,17 +250,13 @@ it("refuses to describe objects under incompatible flags it does not know", asyn
       objects: [{ type: 1, size: 64 }],
     }),
   );
-  const reader = new SystemdJournalArtifactReader(path);
-  try {
-    await expect(
-      reader.entries()[Symbol.asyncIterator]().next(),
-    ).rejects.toMatchObject({
-      reason: "unsupported",
-      cause: { failure: { kind: "unsupported" } },
-    });
-  } finally {
-    await reader.close();
-  }
+  const reader = closedAfterTest(new SystemdJournalArtifactReader(path));
+  await expect(
+    reader.entries()[Symbol.asyncIterator]().next(),
+  ).rejects.toMatchObject({
+    reason: "unsupported",
+    cause: { failure: { kind: "unsupported" } },
+  });
 });
 
 it("reads the compact tail-array fields as 32-bit values", async () => {
@@ -310,26 +304,18 @@ it("does not claim compressed payloads were skipped when no object is compressed
 
 it("refuses a file that does not begin with the journal signature", async () => {
   const path = await writeJournal("not-journal", Buffer.alloc(512, 0x20));
-  const reader = new SystemdJournalArtifactReader(path);
-  try {
-    await expect(
-      reader.entries()[Symbol.asyncIterator]().next(),
-    ).rejects.toMatchObject({ reason: "malformed" });
-  } finally {
-    await reader.close();
-  }
+  const reader = closedAfterTest(new SystemdJournalArtifactReader(path));
+  await expect(
+    reader.entries()[Symbol.asyncIterator]().next(),
+  ).rejects.toMatchObject({ reason: "malformed" });
 });
 
 it("refuses a file shorter than the fixed header", async () => {
   const path = await writeJournal("short", Buffer.alloc(64));
-  const reader = new SystemdJournalArtifactReader(path);
-  try {
-    await expect(
-      reader.entries()[Symbol.asyncIterator]().next(),
-    ).rejects.toMatchObject({ reason: "malformed" });
-  } finally {
-    await reader.close();
-  }
+  const reader = closedAfterTest(new SystemdJournalArtifactReader(path));
+  await expect(
+    reader.entries()[Symbol.asyncIterator]().next(),
+  ).rejects.toMatchObject({ reason: "malformed" });
 });
 
 it("reports a short signed journal as truncated rather than malformed", async () => {
@@ -341,23 +327,19 @@ it("reports a short signed journal as truncated rather than malformed", async ()
         Buffer.alloc(available - 8),
       ]),
     );
-    const reader = new SystemdJournalArtifactReader(path);
-    try {
-      await expect(
-        reader.entries()[Symbol.asyncIterator]().next(),
-      ).rejects.toMatchObject({
-        reason: "truncated",
-        parseFailure: {
-          kind: "truncated",
-          format: "systemd-journal",
-          offset: 0,
-          field: "header",
-          extent: { availableBytes: available, requiredBytes: 208 },
-        },
-      });
-    } finally {
-      await reader.close();
-    }
+    const reader = closedAfterTest(new SystemdJournalArtifactReader(path));
+    await expect(
+      reader.entries()[Symbol.asyncIterator]().next(),
+    ).rejects.toMatchObject({
+      reason: "truncated",
+      parseFailure: {
+        kind: "truncated",
+        format: "systemd-journal",
+        offset: 0,
+        field: "header",
+        extent: { availableBytes: available, requiredBytes: 208 },
+      },
+    });
   }
 });
 
@@ -386,22 +368,20 @@ it("starts the object-header window at a selected index", async () => {
     "windowed.journal",
     journalBytes({ objects }),
   );
-  const reader = new SystemdJournalArtifactReader(path, undefined, {
-    objectHeaderStart: 32,
-  });
-  try {
-    await expect(
-      reader.entries()[Symbol.asyncIterator]().next(),
-    ).resolves.toMatchObject({ done: true });
-    const metadata = reader.formatMetadata();
-    if (metadata?.kind !== "systemd-journal")
-      throw new Error("Expected systemd-journal metadata");
-    expect(metadata.object_count).toBe(40);
-    expect(metadata.object_headers).toHaveLength(8);
-    expect(metadata.object_headers[0]?.offset).toBe(HEADER_BYTES + 32 * 32);
-  } finally {
-    await reader.close();
-  }
+  const reader = closedAfterTest(
+    new SystemdJournalArtifactReader(path, undefined, {
+      objectHeaderStart: 32,
+    }),
+  );
+  await expect(
+    reader.entries()[Symbol.asyncIterator]().next(),
+  ).resolves.toMatchObject({ done: true });
+  const metadata = reader.formatMetadata();
+  if (metadata?.kind !== "systemd-journal")
+    throw new Error("Expected systemd-journal metadata");
+  expect(metadata.object_count).toBe(40);
+  expect(metadata.object_headers).toHaveLength(8);
+  expect(metadata.object_headers[0]?.offset).toBe(HEADER_BYTES + 32 * 32);
 });
 
 it("keeps the observed state of a header that cannot anchor its objects", async () => {

@@ -6,7 +6,11 @@ import { expect, it } from "vitest";
 import { registerCliCommand } from "../../../src/cli/commandRegistry.js";
 import { createCliShell } from "../../../src/cli/cliShell.js";
 import { createCliCompletions } from "../../../src/cli/completions.js";
-import type { CompletionShell } from "../../../src/cli/completionProtocol.js";
+import { formatCommandHelp } from "../../../src/cli/help.js";
+import {
+  completeWords,
+  type CompletionShell,
+} from "../../../src/cli/completionProtocol.js";
 import { writeCommandStub } from "../../fixtures/shellStub.js";
 import { workspaceCliTest } from "../../support/cli/workspaceCliFixture.js";
 import { serveInProcessCli } from "../../support/cli/serveInProcessCli.js";
@@ -75,6 +79,31 @@ const completeBash = (
     _COMPLETE_BASH_FRAGMENT: fragment,
   });
 
+it("suggests finite input choices without offering transformed output", () => {
+  const options = z.object({
+    mode: z.union([z.literal(["one", "two"]), z.enum(["two", "three"])]),
+    source: z
+      .enum(["upper", "lower"])
+      .transform(() => "result" as const)
+      .pipe(z.literal("result")),
+    mapped: z.transform(() => "internal" as const).pipe(z.literal("internal")),
+    free: z.union([z.literal("default"), z.string()]),
+  });
+  const commands = new Map([["choose", { options }]]);
+  const choices = (flag: string) =>
+    completeWords(commands, ["choose", flag, ""], 2, {
+      schema: z.object({}),
+    }).map(({ value }) => value);
+  expect(choices("--mode")).toEqual(["one", "two", "three"]);
+  expect(choices("--source")).toEqual(["upper", "lower"]);
+  expect(choices("--free")).toEqual([]);
+  expect(choices("--mapped")).toEqual([]);
+  const help = formatCommandHelp("choose", { options });
+  expect(help).toContain("--mode <one|two|three>");
+  expect(help).toContain("--source <upper|lower>");
+  expect(help).not.toContain("result");
+});
+
 it("resolves enabled builtin scopes in the same tree as registered commands", () => {
   expect(complete(["rea", "mcp", "d"])).toEqual(["doctor"]);
   expect(complete(["rea", "mcp"], 2)).toEqual(["add", "doctor"]);
@@ -103,6 +132,39 @@ it("offers only document formats for mcp add", () => {
   expect(complete([...add, "--fi"])).toEqual(["--filter-output"]);
   expect(completeInstructions("--col")).toEqual(["--columns"]);
   expect(completeInstructions("--format=c")).toEqual(["--format=csv"]);
+});
+
+it.for([
+  { args: ["--llms"] },
+  { args: ["--llms-full"] },
+  { args: ["--version"] },
+  { args: ["--schema"] },
+  { args: ["instructions", "--schema"] },
+  { args: ["mcp", "add", "--llms-full"] },
+  { args: ["mcp", "add", "--help"] },
+  { args: ["mcp", "add", "-h"] },
+  { args: ["mcp", "add", "--schema", "--help"] },
+  { args: ["mcp", "add", "--version"] },
+])("completes only document formats for $args", ({ args }) => {
+  const before = ["rea", ...args];
+  const formats = ["toon", "json", "yaml", "md", "jsonl"];
+  expect(complete([...before, "--format", ""])).toEqual(formats);
+  expect(complete([...before, "--format="])).toEqual(
+    formats.map((format) => `--format=${format}`),
+  );
+  expect(complete([...before, "--col"])).toEqual([]);
+});
+
+it("distinguishes discovery flags from values and registration reports", () => {
+  expect(completeInstructions("--procedure", "--schema", "--col")).toEqual([
+    "--columns",
+  ]);
+  expect(
+    completeInstructions("--filter-output", "--llms", "--format=c"),
+  ).toEqual(["--format=csv"]);
+  expect(complete(["rea", "mcp", "add", "--schema", "--format=jsonl"])).toEqual(
+    [],
+  );
 });
 
 it("uses canonical global flag metadata and retains command options and enum hints", () => {
@@ -192,6 +254,16 @@ it.each(["--help", "-h", "--timings", "--format=json", "--format", "--"])(
   },
 );
 
+it("only offers format names for a pending --format value", () => {
+  const formats = (value: string) =>
+    complete(["rea", "mcp", "doctor", "--format", value]);
+  expect(formats("--j")).toEqual([]);
+  expect(formats("-")).toEqual([]);
+  expect(formats("--format=j")).toEqual([]);
+  expect(formats("")).toEqual(["toon", "json", "yaml", "md", "jsonl"]);
+  expect(formats("j")).toEqual(["json", "jsonl"]);
+});
+
 it("does not offer output formats after --format was consumed as text", () => {
   expect(completeInstructions("--procedure", "--format", "j")).toEqual([]);
   expect(completeInstructions("--format", "j")).toEqual(["json", "jsonl"]);
@@ -220,22 +292,27 @@ it("still removes actual global options before resolving the pending flag", () =
   ).toEqual(["raw-binary"]);
 });
 
-it("signals Zsh filename fallback to hooks that request it after a terminator", () => {
-  const words = ["rea", "instructions", "--", "--nonexistent"];
-  const transport = { _COMPLETE_ZSH_FILE_FALLBACK: "1" };
-  expect(completionOutput("zsh", words)).toBe("");
-  expect(completionOutput("zsh", words, 3, transport)).toBe(
-    ":rea-file-fallback",
-  );
-  expect(
-    completionOutput(
-      "zsh",
-      ["rea", "instructions", "--procedure", "--", "--format=j"],
-      4,
-      transport,
-    ),
-  ).toBe("--format=json\n--format=jsonl");
-});
+it.for(["zsh", "fish"] as const)(
+  "signals %s filename fallback only after a terminator",
+  (shell) => {
+    const words = ["rea", "instructions", "--", "--nonexistent"];
+    const transport = {
+      [`_COMPLETE_${shell.toUpperCase()}_FILE_FALLBACK`]: "1",
+    };
+    expect(completionOutput(shell, words)).toBe("");
+    expect(completionOutput(shell, words, 3, transport)).toBe(
+      ":rea-file-fallback",
+    );
+    expect(
+      completionOutput(
+        shell,
+        ["rea", "instructions", "--procedure", "--", "--format=j"],
+        4,
+        transport,
+      ),
+    ).toBe("--format=json\n--format=jsonl");
+  },
+);
 
 it("completes whole-word inline values with their option spelling", () => {
   expect(
@@ -298,6 +375,31 @@ it("signals native Nushell fallback after the end-of-options marker", () => {
     ),
   ).toEqual([{ value: "--format=json" }, { value: "--format=jsonl" }]);
 });
+
+it.each([
+  ["mcp doctor --hel", "", ["mcp", "doctor", "--hel"], "--help"],
+  ["mcp doctor --format=y", "y", ["mcp", "doctor", "--format=yZZ"], "yaml"],
+  [
+    "mcp doctor --format=y",
+    "--format=y",
+    ["mcp", "doctor", "--format=yZZ"],
+    "--format=yaml",
+  ],
+  ["mcp d", "d", ["mcp", "dZZ"], "doctor"],
+  ["mcp doctor --hel", "--hel", ["mcp", "doctor", "--helZZ"], "--help"],
+  ["mcp doctor --format y", "y", ["mcp", "doctor", "--format", "yZZ"], "yaml"],
+  [
+    "mcp doctor --format=y",
+    "y",
+    ["mcp", "doctor", "--format", "=", "yZZ"],
+    "yaml",
+  ],
+])(
+  "completes only the Bash text through the cursor in %s",
+  (line, fragment, words, expected) => {
+    expect(completeBash(line, fragment, words)).toBe(expected);
+  },
+);
 
 it("preserves command scope and the replacement fragment in Bash inline words", () => {
   expect(
@@ -372,6 +474,26 @@ it("preserves command scope and the replacement fragment in Bash inline words", 
 
 it.each([
   [
+    'instructions --provider="desk',
+    "desk",
+    ["instructions", "--provider", "=", '"desk'],
+    "desktop_build",
+  ],
+  ["providers --format 'y", "y", ["providers", "--format", "'y"], "yaml"],
+  [
+    'providers --format="',
+    "",
+    ["providers", "--format", "=", '"'],
+    "toon\vjson\vyaml\vmd\vjsonl\vcsv\vtsv",
+  ],
+  [
+    'instructions --procedure "--format=y',
+    "--format=y",
+    ["instructions", "--procedure", '"--format=y'],
+    "",
+  ],
+  ['providers --format=j"s', "s", ["providers", "--format", "=", 'j"s'], ""],
+  [
     "providers --filter-output foo=--format=j",
     "j",
     ["providers", "--filter-output", "foo", "=", "--format", "=", "j"],
@@ -412,7 +534,7 @@ it.each([
   },
 );
 
-it("keeps text beyond the cursor in a spaced Bash filter value", () => {
+it("does not suggest flags inside a spaced Bash filter value", () => {
   const line = "providers --filter-output --he";
   expect(
     completeBash(line, "--he", ["providers", "--filter-output", "--hello"]),
@@ -428,6 +550,9 @@ it("keeps text beyond the cursor in a spaced Bash filter value", () => {
 });
 
 it("offers Bash enum values when the cursor is just after the equals sign", () => {
+  expect(
+    completeBash("providers --format=", "", ["providers", "--format=y"]),
+  ).toBe("toon\vjson\vyaml\vmd\vjsonl\vcsv\vtsv");
   expect(
     completeBash("providers --format=", "", [
       "providers",
@@ -496,6 +621,27 @@ workspaceCliTest(
       });
     }
 
+    const missing = await run(["completions", "--schema", "--json"]);
+    expect(missing.exitCode, missing.stderr).toBe(1);
+    const failure = {
+      code: "PARSE_ERROR",
+      message: expect.stringContaining("rea completions --help"),
+    };
+    expect(JSON.parse(missing.stdout)).toMatchObject(failure);
+    const prefixed = await run([
+      "rea",
+      "completions",
+      "--schema",
+      "--json",
+      "--full-output",
+    ]);
+    expect(prefixed.exitCode, prefixed.stderr).toBe(1);
+    expect(JSON.parse(prefixed.stdout)).toMatchObject({
+      ok: false,
+      error: failure,
+      meta: { command: "rea completions" },
+    });
+
     const extraShell = await run(["completions", "bash", "fish", "--json"]);
     expect(extraShell.exitCode).toBe(1);
     expect(extraShell.stderr).toBe("");
@@ -529,7 +675,11 @@ workspaceCliTest(
       REA_TEST_NODE: process.execPath,
       REA_TEST_DISPATCHER: resolve("scripts/rea.mjs"),
     };
-    for (const arguments_ of [["completions", "--help"], ["completions"]]) {
+    for (const arguments_ of [
+      ["completions", "--help"],
+      ["completions"],
+      ["completions", "--schema", "--help"],
+    ]) {
       const help = await processes.run(
         process.execPath,
         [resolve("scripts/rea.mjs"), ...arguments_],
@@ -704,6 +854,12 @@ COMP_WORDS=(rea instructions --format = j)
 COMP_CWORD=4
 _incur_complete_rea rea j = || exit
 printf 'separate-equals=%s\\n' "\${COMPREPLY[*]}"
+COMP_LINE='rea mcp dZZ'
+COMP_POINT=9
+COMP_WORDS=(rea mcp dZZ)
+COMP_CWORD=2
+_incur_complete_rea rea d mcp || exit
+printf 'cursor=%s\\n' "\${COMPREPLY[*]}"
 COMP_LINE='rea mcp doctor --'
 COMP_POINT=\${#COMP_LINE}
 COMP_WORDS=(rea mcp doctor --)
@@ -731,6 +887,7 @@ printf 'doctor=%s\\n' "\${COMPREPLY[*]}"
       "empty-inline=toon json yaml md jsonl csv tsv\n",
     );
     expect(result.stdout).toContain("separate-equals=\n");
+    expect(result.stdout).toContain("cursor=doctor\n");
     expect(result.stdout).toContain(
       "doctor=--format --json --full-output --help --timings\n",
     );
@@ -753,6 +910,10 @@ workspaceCliTest.skipIf(process.platform === "win32")(
       "sample file.txt",
       "yaml-backup",
       "inspect-byte-entropy-draft",
+      "--nonexistent-file.txt",
+      "--nonexistent second.txt",
+      "--nonexistent-dir/example",
+      "--help",
     ])
       await workspace.write(path, "fixture");
     const result = await processes.run(
@@ -767,6 +928,10 @@ end
 rea completions fish | source; or exit 1
 printf 'path=%s\n' (complete -C 'rea inspect-byte-entropy sam')
 printf 'format=%s\n' (complete -C 'rea inspect-byte-entropy --format y')
+printf 'unmatched=%s\n' (complete -C 'rea inspect-byte-entropy --nonexistent')
+printf 'value=%s\n' (complete -C 'rea instructions --procedure -- --nonexistent')
+printf 'terminated=%s\n' (complete -C 'rea inspect-byte-entropy -- --nonexistent')
+printf 'empty=%s\n' (complete -C 'rea inspect-byte-entropy -- ' | string match -- '--help')
 complete -C 'rea inspect-byte-ent'
 `,
       ],
@@ -785,6 +950,12 @@ complete -C 'rea inspect-byte-ent'
     expect(result.stderr).toBe("");
     expect(result.stdout).toContain("path=sample file.txt\n");
     expect(result.stdout).toContain("format=yaml\n");
+    expect(result.stdout).toContain("unmatched=\n");
+    expect(result.stdout).toContain("value=\n");
+    expect(result.stdout).toContain("terminated=--nonexistent-file.txt\n");
+    expect(result.stdout).toContain("terminated=--nonexistent second.txt\n");
+    expect(result.stdout).toContain("terminated=--nonexistent-dir/\n");
+    expect(result.stdout).toContain("empty=--help\n");
     expect(result.stdout).toContain("inspect-byte-entropy\t");
     expect(result.stdout).not.toContain("yaml-backup");
     expect(result.stdout).not.toContain("inspect-byte-entropy-draft");

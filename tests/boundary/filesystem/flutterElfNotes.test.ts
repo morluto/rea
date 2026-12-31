@@ -1,5 +1,7 @@
 import { open } from "node:fs/promises";
 import { expect, it, vi } from "vitest";
+
+import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { readElfBuildIds } from "../../../src/flutter/ElfBuildId.js";
 import {
   elfNote,
@@ -76,26 +78,22 @@ it.each(
       [{ type: 7, offset: compressed.length, size: note.length }],
     );
     const path = await writeEngine("rea-flutter-compressed-notes-", bytes);
-    const file = await open(path, "r");
+    const file = closedAfterTest(await open(path, "r"));
     const read = vi.spyOn(file, "read");
-    try {
-      expect(await readElfBuildIds(file, bytes.length, undefined)).toEqual({
-        candidates: ["0123456789abcdef"],
-        failures: [{ reason: "Compressed ELF note sections are unsupported" }],
-      });
-      const storedOffset =
-        bits === 64
-          ? Number(compressed.readBigUInt64LE(noteSection + 24))
-          : compressed.readUInt32LE(noteSection + 16);
-      expect(read).not.toHaveBeenCalledWith(
-        expect.anything(),
-        expect.anything(),
-        expect.anything(),
-        storedOffset,
-      );
-    } finally {
-      await file.close();
-    }
+    expect(await readElfBuildIds(file, bytes.length, undefined)).toEqual({
+      candidates: ["0123456789abcdef"],
+      failures: [{ reason: "Compressed ELF note sections are unsupported" }],
+    });
+    const storedOffset =
+      bits === 64
+        ? Number(compressed.readBigUInt64LE(noteSection + 24))
+        : compressed.readUInt32LE(noteSection + 16);
+    expect(read).not.toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      expect.anything(),
+      storedOffset,
+    );
   },
 );
 
@@ -126,17 +124,13 @@ it.each(
     writeAlignment(header + (bits === 64 ? 48 : 28), program);
     writeAlignment(noteSection + (bits === 64 ? 48 : 32), section);
     const path = await writeEngine("rea-flutter-alignment-", image);
-    const file = await open(path, "r");
+    const file = closedAfterTest(await open(path, "r"));
     const read = vi.spyOn(file, "read");
-    try {
-      expect(await readElfBuildIds(file, image.length, undefined)).toEqual({
-        candidates: ids,
-        failures: [],
-      });
-      expect(read.mock.calls.length).toBe(reads);
-    } finally {
-      await file.close();
-    }
+    expect(await readElfBuildIds(file, image.length, undefined)).toEqual({
+      candidates: ids,
+      failures: [],
+    });
+    expect(read.mock.calls.length).toBe(reads);
   },
 );
 
@@ -161,18 +155,14 @@ it.each([
       })),
     );
     const path = await writeEngine("rea-flutter-notes-", image);
-    const file = await open(path, "r");
+    const file = closedAfterTest(await open(path, "r"));
     const read = vi.spyOn(file, "read");
-    try {
-      const result = await readElfBuildIds(file, image.length, undefined);
-      expect(result.candidates).toEqual(["0123456789abcdef"]);
-      expect(result.failures).toContainEqual({
-        reason: expect.stringContaining("note-range"),
-      });
-      expect(read.mock.calls.length).toBeLessThanOrEqual(1027);
-    } finally {
-      await file.close();
-    }
+    const result = await readElfBuildIds(file, image.length, undefined);
+    expect(result.candidates).toEqual(["0123456789abcdef"]);
+    expect(result.failures).toContainEqual({
+      reason: expect.stringContaining("note-range"),
+    });
+    expect(read.mock.calls.length).toBeLessThanOrEqual(1027);
   },
 );
 
@@ -188,15 +178,11 @@ it("deduplicates shared program/section notes and skips empty ranges before char
     ranges,
   );
   const path = await writeEngine("rea-flutter-notes-", image);
-  const file = await open(path, "r");
+  const file = closedAfterTest(await open(path, "r"));
   const read = vi.spyOn(file, "read");
-  try {
-    expect(await readElfBuildIds(file, image.length, undefined)).toEqual({
-      candidates: ["0123456789abcdef"],
-      failures: [],
-    });
-    expect(read.mock.calls.length).toBe(4);
-  } finally {
-    await file.close();
-  }
+  expect(await readElfBuildIds(file, image.length, undefined)).toEqual({
+    candidates: ["0123456789abcdef"],
+    failures: [],
+  });
+  expect(read.mock.calls.length).toBe(4);
 });

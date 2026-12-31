@@ -1,4 +1,4 @@
-import { cliFailureOutcome, cliOutcomeFromProjection } from "../cliLogging.js";
+import { cliFailureOutcome, cliOutcomeFromResult } from "../cliLogging.js";
 import { registerContractDocumentCommand } from "./contractDocumentCommand.js";
 import { z } from "zod";
 import type { Logger } from "pino";
@@ -26,6 +26,7 @@ export const registerNativeFunctionMatchingCommands = (
     logger,
     contractNamed(SESSION_TOOL_CONTRACTS, "match_native_functions"),
     {
+      result: "contract",
       description:
         "Match two observed native function inventories without executing targets",
       document:
@@ -79,7 +80,7 @@ export const registerNativeFunctionMatchingCommands = (
         delivery.operation,
         signal,
       );
-      return publishCliEvidenceOutcome(cliOutcomeFromProjection(complete), {
+      return publishCliEvidenceOutcome(cliOutcomeFromResult(complete), {
         ...delivery,
         sourceEvidence: sources,
       });

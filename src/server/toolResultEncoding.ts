@@ -3,6 +3,7 @@ import { constants as bufferConstants } from "node:buffer";
 import type { JsonValue } from "../domain/jsonValue.js";
 import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
 import { isImmutableJsonSnapshot } from "../domain/immutableJson.js";
+import { jsonValueByteLengthSteps } from "../domain/jsonValueByteLength.js";
 import {
   bufferedJsonParts,
   jsonByteLength,
@@ -70,20 +71,48 @@ export type ToolResultEncoding =
       readonly constraint: "receive-buffer" | "string-length";
     };
 
-export const measureMcpResultWithinBudget = (
-  value: unknown,
-  budgetBytes: number,
-):
+type McpResultBudgetMeasurement =
   | { readonly ok: true; readonly bytes: number }
   | {
       readonly ok: false;
       readonly bytesAtLeast: number;
       readonly constraint: "receive-buffer";
-    } => {
-  const bytes = jsonByteLength(value, budgetBytes);
-  return bytes > budgetBytes
+    };
+
+const resultBudgetMeasurement = (
+  bytes: number,
+  budgetBytes: number,
+): McpResultBudgetMeasurement =>
+  bytes > budgetBytes
     ? { ok: false, bytesAtLeast: bytes, constraint: "receive-buffer" }
     : { ok: true, bytes };
+
+export const measureMcpResultWithinBudget = (
+  value: unknown,
+  budgetBytes: number,
+): McpResultBudgetMeasurement =>
+  resultBudgetMeasurement(jsonByteLength(value, budgetBytes), budgetBytes);
+
+export const measureMcpResultWithinBudgetCooperatively = async (
+  value: unknown,
+  budgetBytes: number,
+  signal?: AbortSignal,
+): Promise<McpResultBudgetMeasurement> => {
+  if (signal === undefined)
+    return measureMcpResultWithinBudget(value, budgetBytes);
+  signal.throwIfAborted();
+  const steps = jsonValueByteLengthSteps(value, budgetBytes);
+  try {
+    let step = steps.next();
+    while (!step.done) {
+      await dispatchQueuedInterrupts();
+      signal.throwIfAborted();
+      step = steps.next();
+    }
+    return resultBudgetMeasurement(step.value, budgetBytes);
+  } finally {
+    steps.return(0);
+  }
 };
 
 const escapableJsonCharacters = ['"', "\\"] as const;
@@ -182,6 +211,42 @@ export const encodeToolResult = (
   return step.value;
 };
 
+export const encodeToolResultCooperatively = async (
+  value: JsonValue,
+  budgetBytes: number,
+  {
+    representations,
+    targetContent,
+    signal,
+  }: {
+    readonly representations: ToolResultRepresentations;
+    readonly targetContent: boolean;
+    readonly signal: AbortSignal | undefined;
+  },
+): Promise<ToolResultEncoding | undefined> => {
+  if (signal === undefined)
+    return encodeToolResult(value, budgetBytes, representations, targetContent);
+  if (signal.aborted) return undefined;
+
+  const steps = encodeToolResultSteps(
+    value,
+    budgetBytes,
+    representations,
+    targetContent,
+  );
+  try {
+    while (true) {
+      const step = steps.next();
+      if (step.done && !step.value.ok) return step.value;
+      await dispatchQueuedInterrupts();
+      if (signal.aborted) return undefined;
+      if (step.done) return step.value;
+    }
+  } finally {
+    steps.return(undefined as never);
+  }
+};
+
 export const encodeSuccessToolResult = async (
   value: JsonValue,
   budgetBytes: number,
@@ -196,37 +261,38 @@ export const encodeSuccessToolResult = async (
       "structured-and-text",
       targetContent,
     );
-
-  const steps = encodeToolResultSteps(
-    value,
-    budgetBytes,
-    "structured-and-text",
+  const encoded = await encodeToolResultCooperatively(value, budgetBytes, {
+    representations: "structured-and-text",
     targetContent,
-  );
-  try {
-    while (true) {
-      const step = steps.next();
-      if (step.done) return step.value;
-      await dispatchQueuedInterrupts();
-      signal.throwIfAborted();
-    }
-  } finally {
-    steps.return(undefined as never);
-  }
+    signal,
+  });
+  if (encoded === undefined) throw signal.reason;
+  return encoded;
 };
 
-export const errorTextWireBytes = (
+export const errorTextWireBytes = async (
   value: JsonValue,
   budgetBytes: number,
-): number => {
+  signal?: AbortSignal,
+): Promise<number | undefined> => {
+  if (signal !== undefined) {
+    await dispatchQueuedInterrupts();
+    if (signal.aborted) return undefined;
+  }
   let bytes = ERROR_RESULT_ENVELOPE_BYTES;
   let codeUnits = bytes;
+  let nextCheckpoint = bytes + ENCODING_CHECKPOINT_BYTES;
   for (const part of bufferedJsonParts(jsonParts(value))) {
     const measured = measureSerializedJsonPart(part);
     bytes += measured.escapedBytes;
     codeUnits += measured.escapedCodeUnits;
     if (bytes > budgetBytes || codeUnits > MCP_RESULT_STRING_LIMIT)
       return bytes;
+    if (signal !== undefined && bytes >= nextCheckpoint) {
+      await dispatchQueuedInterrupts();
+      if (signal.aborted) return undefined;
+      nextCheckpoint = bytes + ENCODING_CHECKPOINT_BYTES;
+    }
   }
   return bytes;
 };

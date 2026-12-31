@@ -12,12 +12,14 @@ import {
   validateBytePattern,
 } from "../domain/native/bytePattern.js";
 
+export const NATIVE_SEARCH_PAGING =
+  "Repeat the same query and scope with normalized_result.next_cursor as cursor until null.";
+
 export const HOPPER_MEMORY_TOOL_DEFINITIONS = [
   {
     name: "search_bytes",
     effects: evidenceEffects,
-    description:
-      "Find masked byte signatures in initialized analyzed memory. Hex byte pairs and ?? wildcards are supported; an optional equal-length hex mask selects bits. Bounds are inclusive. Without bounds, unloaded blocks and loaded overlays are skipped and listed separately; select an overlay address space with start or end to search it. Matches are ordered by provider address and may span adjacent eligible initialized blocks; gaps and excluded blocks end a contiguous range. A match’s segment and file offset describe its starting address. Coverage describes this page; reuse the same query with next_cursor to continue. Uninitialized blocks are listed separately. Ghidra only; Hopper is unavailable.",
+    description: `Find masked byte signatures in initialized analyzed memory. Hex byte pairs and ?? wildcards are supported; an optional equal-length hex mask selects bits. Bounds are inclusive. Without bounds, unloaded blocks and loaded overlays are skipped and listed separately; select an overlay address space with start or end to search it. Matches are ordered by provider address and may span adjacent eligible initialized blocks; gaps and excluded blocks end a contiguous range. A match’s segment and file offset describe its starting address. Coverage describes this page. ${NATIVE_SEARCH_PAGING} Uninitialized blocks are listed separately. Ghidra only; Hopper is unavailable.`,
     inputSchema: z
       .strictObject({
         ...bytePatternFields,
@@ -32,7 +34,7 @@ export const HOPPER_MEMORY_TOOL_DEFINITIONS = [
   {
     name: "read_bytes",
     effects: evidenceEffects,
-    description: `Read analyzed bytes from one provider-normalized virtual address. Ghidra reads initialized memory, which can include loader fixups; these bytes can differ from the original file. The hexadecimal payload reports the exact returned length; incomplete reads remain explicit and unsupported provider APIs return typed capability unavailability. ${READ_BYTES_CONTINUATION} Omitted detail returns complete Evidence inline when it fits the agent result budget. Above it, a retaining MCP session that offers inspect_analysis_view returns the retained summary when it fits and can be retained; if the summary exceeds the budget or cannot be retained, the call returns resource_constraint with details.reported_limits.agent_budget.next to page the retained record. For larger CLI results, delivery includes a summary when it fits. Follow delivery.next to page saved Evidence or delivery.rerun when no copy was saved. Other MCP sessions return complete Evidence within the transport limit. detail complete requests full inline Evidence within that limit. detail summary retains complete Evidence and returns address, byte counts, digest, and a bounded hex preview.`,
+    description: `Read analyzed bytes from one provider-normalized virtual address. Ghidra and Kuna apply loader fixups, so bytes can differ from the original file; uninitialized memory is never returned as zeros. The hexadecimal payload reports the exact returned length; incomplete reads remain explicit and unsupported provider APIs return typed capability unavailability. ${READ_BYTES_CONTINUATION} For larger CLI results, delivery includes a summary when it fits. Follow delivery.next to page saved Evidence or delivery.rerun when no copy was saved. detail summary retains complete Evidence and returns address, byte counts, digest, and a bounded hex preview.`,
     inputSchema: z.object({
       address,
       length: z

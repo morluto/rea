@@ -6,6 +6,8 @@ import { buffer } from "node:stream/consumers";
 
 import { expect, it } from "vitest";
 
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+
 import { McubootArtifactReader } from "./McubootArtifactReader.js";
 import { extractArtifact } from "./extraction/ArtifactExtraction.js";
 import { ArtifactResourceScope } from "../resources/ArtifactResourceScope.js";
@@ -122,23 +124,19 @@ it("inventories and extracts a signed MCUboot image with protected and unprotect
   });
 
   const outDir = await createTestTempDirectory("rea-mcuboot-out-");
-  const resourceScope = new ArtifactResourceScope();
-  try {
-    const extracted = await extractArtifact({
-      inputPath: path,
-      inputFormat: "mcuboot",
-      outputRoot: join(outDir, "out"),
-      environment: process.env,
-      integrityPolicy: "fail",
-      resourceScope,
-    });
-    const extractedPayload = await readFile(
-      join(extracted.output_root, "payload.bin"),
-    );
-    expect(extractedPayload.equals(payload)).toBe(true);
-  } finally {
-    await resourceScope.close();
-  }
+  const resourceScope = closedAfterTest(new ArtifactResourceScope());
+  const extracted = await extractArtifact({
+    inputPath: path,
+    inputFormat: "mcuboot",
+    outputRoot: join(outDir, "out"),
+    environment: process.env,
+    integrityPolicy: "fail",
+    resourceScope,
+  });
+  const extractedPayload = await readFile(
+    join(extracted.output_root, "payload.bin"),
+  );
+  expect(extractedPayload.equals(payload)).toBe(true);
 });
 
 it.each([
@@ -208,38 +206,31 @@ it("enforces SHA-256 integrity under fail and records mismatch under record-and-
     await strictReader.close();
   }
 
-  const lenientReader = new McubootArtifactReader(
-    path,
-    undefined,
-    "record-and-continue",
+  const lenientReader = closedAfterTest(
+    new McubootArtifactReader(path, undefined, "record-and-continue"),
   );
-  try {
-    const { entries, coverage } =
-      await collectEntriesWithCoverage(lenientReader);
-    expect(entries.map((entry) => entry.path)).toEqual([
-      "payload.bin",
-      "tlv.bin",
-    ]);
-    expect(coverage).toEqual([
-      {
-        status: "unknown",
-        limitations: [
-          expect.stringContaining(
-            "MCUboot unprotected sha256 TLV does not match header + payload + protected TLVs",
-          ),
-        ],
-      },
-    ]);
-    expect(lenientReader.formatMetadata()?.digests).toEqual([
-      expect.objectContaining({
-        area: "unprotected",
-        algorithm: "sha256",
-        status: "invalid",
-      }),
-    ]);
-  } finally {
-    await lenientReader.close();
-  }
+  const { entries, coverage } = await collectEntriesWithCoverage(lenientReader);
+  expect(entries.map((entry) => entry.path)).toEqual([
+    "payload.bin",
+    "tlv.bin",
+  ]);
+  expect(coverage).toEqual([
+    {
+      status: "unknown",
+      limitations: [
+        expect.stringContaining(
+          "MCUboot unprotected sha256 TLV does not match header + payload + protected TLVs",
+        ),
+      ],
+    },
+  ]);
+  expect(lenientReader.formatMetadata()?.digests).toEqual([
+    expect.objectContaining({
+      area: "unprotected",
+      algorithm: "sha256",
+      status: "invalid",
+    }),
+  ]);
 });
 
 it("marks encrypted MCUboot payloads unavailable without leaking wrapped key bytes", async () => {
@@ -287,21 +278,17 @@ it("marks encrypted MCUboot payloads unavailable without leaking wrapped key byt
   }
 
   const outDir = await createTestTempDirectory("rea-mcuboot-enc-out-");
-  const resourceScope = new ArtifactResourceScope();
-  try {
-    await expect(
-      extractArtifact({
-        inputPath: path,
-        inputFormat: "mcuboot",
-        outputRoot: join(outDir, "out"),
-        environment: process.env,
-        integrityPolicy: "fail",
-        resourceScope,
-      }),
-    ).rejects.toThrow(/encrypted/iu);
-  } finally {
-    await resourceScope.close();
-  }
+  const resourceScope = closedAfterTest(new ArtifactResourceScope());
+  await expect(
+    extractArtifact({
+      inputPath: path,
+      inputFormat: "mcuboot",
+      outputRoot: join(outDir, "out"),
+      environment: process.env,
+      integrityPolicy: "fail",
+      resourceScope,
+    }),
+  ).rejects.toThrow(/encrypted/iu);
 });
 
 it("lists a pure Ed25519 signature once and keeps its sig-pure flag as a TLV record", async () => {
@@ -378,37 +365,33 @@ it("distinguishes 0xff flash padding from non-erased swap-trailer bytes and boun
     unprotectedTlvs: manyTlvs,
     trailingBytes: swapTrailer,
   });
-  const swapReader = new McubootArtifactReader(
-    await writeMcuboot("swap.bin", swapImage),
+  const swapReader = closedAfterTest(
+    new McubootArtifactReader(await writeMcuboot("swap.bin", swapImage)),
   );
-  try {
-    const { coverage } = await collectEntriesWithCoverage(swapReader);
-    const imageEnd = swapImage.length - swapTrailer.length;
-    const firstNonErased = imageEnd + padding.length;
-    expect(coverage).toMatchObject([
-      {
-        status: "unknown",
-        limitations: expect.arrayContaining([
-          expect.stringContaining(
-            `${String(swapTrailer.length)} trailing byte(s) starting at offset ${String(imageEnd)}`,
-          ),
-          expect.stringContaining(
-            `first non-erased byte at file offset ${String(firstNonErased)}`,
-          ),
-        ]),
-      },
-    ]);
-    expect(swapReader.formatMetadata()).toMatchObject({
-      trailing_bytes: swapTrailer.length,
-      trailing_erased_only: false,
-      omitted_tlv_records: 7,
-    });
-    expect(swapReader.formatMetadata()?.tlv_records).toHaveLength(
-      MCUBOOT_INLINE_TLV_LIMIT,
-    );
-  } finally {
-    await swapReader.close();
-  }
+  const { coverage } = await collectEntriesWithCoverage(swapReader);
+  const imageEnd = swapImage.length - swapTrailer.length;
+  const firstNonErased = imageEnd + padding.length;
+  expect(coverage).toMatchObject([
+    {
+      status: "unknown",
+      limitations: expect.arrayContaining([
+        expect.stringContaining(
+          `${String(swapTrailer.length)} trailing byte(s) starting at offset ${String(imageEnd)}`,
+        ),
+        expect.stringContaining(
+          `first non-erased byte at file offset ${String(firstNonErased)}`,
+        ),
+      ]),
+    },
+  ]);
+  expect(swapReader.formatMetadata()).toMatchObject({
+    trailing_bytes: swapTrailer.length,
+    trailing_erased_only: false,
+    omitted_tlv_records: 7,
+  });
+  expect(swapReader.formatMetadata()?.tlv_records).toHaveLength(
+    MCUBOOT_INLINE_TLV_LIMIT,
+  );
 });
 
 it.each<readonly [string, number, (padding: Buffer) => void, number | null]>([
@@ -438,28 +421,21 @@ it.each<readonly [string, number, (padding: Buffer) => void, number | null]>([
   async (_name, headerSize, mutate, firstOffset) => {
     const image = buildMcubootImage({ headerSize, includeSha256: false });
     mutate(image.subarray(32));
-    const reader = new McubootArtifactReader(
-      await writeMcuboot("padding.bin", image),
+    const reader = closedAfterTest(
+      new McubootArtifactReader(await writeMcuboot("padding.bin", image)),
     );
-    try {
-      const { entries, coverage } = await collectEntriesWithCoverage(reader);
-      expect(entries.map(({ path }) => path)).toEqual([
-        "payload.bin",
-        "tlv.bin",
-      ]);
-      expect(coverage).toEqual([
-        firstOffset === null
-          ? { status: "complete", limitations: [] }
-          : {
-              status: "unknown",
-              limitations: [
-                `The 32 byte(s) between the MCUboot image_header and the payload are neither all 0x00 nor all 0xff, with the first byte that breaks the fill at file offset ${String(firstOffset)}. These bytes are not exposed as entries.`,
-              ],
-            },
-      ]);
-    } finally {
-      await reader.close();
-    }
+    const { entries, coverage } = await collectEntriesWithCoverage(reader);
+    expect(entries.map(({ path }) => path)).toEqual(["payload.bin", "tlv.bin"]);
+    expect(coverage).toEqual([
+      firstOffset === null
+        ? { status: "complete", limitations: [] }
+        : {
+            status: "unknown",
+            limitations: [
+              `The 32 byte(s) between the MCUboot image_header and the payload are neither all 0x00 nor all 0xff, with the first byte that breaks the fill at file offset ${String(firstOffset)}. These bytes are not exposed as entries.`,
+            ],
+          },
+    ]);
   },
 );
 
@@ -468,23 +444,19 @@ it("fails a file cut inside the unprotected TLV info header", async () => {
     buildMcubootImage({ omitUnprotectedTlv: true }),
     Buffer.from([0x07, 0x69]),
   ]);
-  const reader = new McubootArtifactReader(
-    await writeMcuboot("short-tlv-info.bin", cut),
+  const reader = closedAfterTest(
+    new McubootArtifactReader(await writeMcuboot("short-tlv-info.bin", cut)),
   );
-  try {
-    await expect(collectEntriesWithCoverage(reader)).rejects.toMatchObject({
-      reason: "truncated",
-      parseFailure: {
-        kind: "truncated",
-        format: "mcuboot",
-        field: "image_tlv_info",
-        offset: cut.length - 2,
-        extent: { availableBytes: cut.length, requiredBytes: cut.length + 2 },
-      },
-    });
-  } finally {
-    await reader.close();
-  }
+  await expect(collectEntriesWithCoverage(reader)).rejects.toMatchObject({
+    reason: "truncated",
+    parseFailure: {
+      kind: "truncated",
+      format: "mcuboot",
+      field: "image_tlv_info",
+      offset: cut.length - 2,
+      extent: { availableBytes: cut.length, requiredBytes: cut.length + 2 },
+    },
+  });
 });
 
 it("fails truncated payloads, truncated TLV areas, and inconsistent protected TLV sizes", async () => {
@@ -573,30 +545,28 @@ it("fails truncated payloads, truncated TLV areas, and inconsistent protected TL
     await r5Strict.close();
   }
 
-  const r5Lenient = new McubootArtifactReader(
-    await writeMcuboot("bad-384-lenient.bin", badSha384),
-    undefined,
-    "record-and-continue",
+  const r5Lenient = closedAfterTest(
+    new McubootArtifactReader(
+      await writeMcuboot("bad-384-lenient.bin", badSha384),
+      undefined,
+      "record-and-continue",
+    ),
   );
-  try {
-    await collectEntriesWithCoverage(r5Lenient);
-    const { summaryRootMetadata } =
-      await import("../domain/analysisView/espFlashImageSummary.js");
-    const meta = r5Lenient.formatMetadata()!;
-    expect(meta.signatures).toHaveLength(16);
-    const compact = summaryRootMetadata(meta);
-    expect(compact).toMatchObject({
-      kind: "mcuboot-summary",
-      digest_count: 1,
-      invalid_digest_count: 1,
-      signature_count: 16,
-      omitted_signatures: 8,
-    });
-    if (compact.kind === "mcuboot-summary") {
-      expect(compact.signatures_sample).toHaveLength(8);
-    }
-  } finally {
-    await r5Lenient.close();
+  await collectEntriesWithCoverage(r5Lenient);
+  const { summaryRootMetadata } =
+    await import("../domain/analysisView/espFlashImageSummary.js");
+  const meta = r5Lenient.formatMetadata()!;
+  expect(meta.signatures).toHaveLength(16);
+  const compact = summaryRootMetadata(meta);
+  expect(compact).toMatchObject({
+    kind: "mcuboot-summary",
+    digest_count: 1,
+    invalid_digest_count: 1,
+    signature_count: 16,
+    omitted_signatures: 8,
+  });
+  if (compact.kind === "mcuboot-summary") {
+    expect(compact.signatures_sample).toHaveLength(8);
   }
 });
 

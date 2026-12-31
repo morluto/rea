@@ -1,3 +1,4 @@
+import { completeSteps } from "../../../tests/support/completeSteps.js";
 import { expect, it } from "vitest";
 import { ParseFailureError } from "../parseFailure.js";
 import { peExportImage } from "../../../tests/fixtures/binaryDiagnostics/nativeExports.js";
@@ -6,11 +7,18 @@ import {
   x86Return32,
 } from "../../../tests/fixtures/uniffiLibrary.js";
 import {
-  decodeUniffiLibrary,
-  readUniffiLibrary,
+  decodeUniffiLibrarySteps,
+  readUniffiLibrarySteps,
   type UniffiByteRead,
   type UniffiExport,
 } from "./uniffiLibraryDecoder.js";
+
+const decodeUniffiLibrary = (
+  ...args: Parameters<typeof decodeUniffiLibrarySteps>
+) => completeSteps(decodeUniffiLibrarySteps(...args));
+const readUniffiLibrary = (
+  ...args: Parameters<typeof readUniffiLibrarySteps>
+) => completeSteps(readUniffiLibrarySteps(...args));
 
 const library = (
   rows: readonly { readonly name: string; readonly bytes?: Buffer }[],
@@ -587,7 +595,7 @@ it("matches long underscore-heavy names in time linear in their length", () => {
   const started = performance.now();
   const decoded = decodeUniffiLibrary(exports, read, "amd64", 64 << 20);
   expect(decoded.namespaces[0]?.unclassified_symbols).toHaveLength(1_000);
-  expect(performance.now() - started).toBeLessThan(10_000);
+  expect(performance.now() - started).toBeLessThan(4_000);
 });
 
 it("reads constants from a 32-bit x86 library", () => {

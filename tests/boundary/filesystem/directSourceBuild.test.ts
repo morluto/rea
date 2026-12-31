@@ -156,13 +156,11 @@ describe("non-Turborepo direct source build", () => {
 
     const buildDirect = packageJson.scripts["build:direct"];
     const buildDirectRun = packageJson.scripts["build:direct:run"];
-    expect(buildDirect).toBeDefined();
+    expect(buildDirect).toBe(
+      "node scripts/run-exclusive.mjs --check-deps artifacts node --run build:direct:run",
+    );
     expect(buildDirectRun).toBeDefined();
-    expect(buildDirect).not.toMatch(/\bturbo\b|run-turbo\.mjs/u);
     expect(buildDirectRun).not.toMatch(/\bturbo\b|run-turbo\.mjs/u);
-    expect(buildDirect).toContain("scripts/check-dependency-install.mjs");
-    expect(buildDirect).toContain("scripts/run-exclusive.mjs artifacts");
-    expect(buildDirect).toContain("npm run build:direct:run");
 
     const chain: string[] = [];
     const visit = (task: string) => {
@@ -173,8 +171,13 @@ describe("non-Turborepo direct source build", () => {
     visit("artifacts:skills");
     expect(chain).toEqual(["metadata:check", "compile", "artifacts:skills"]);
     expect(buildDirectRun).toBe(
-      chain.map((task) => `npm run ${task}`).join(" && "),
+      chain.map((task) => `node --run ${task}`).join(" && "),
     );
+    for (const task of ["build:direct:run", ...chain]) {
+      expect(packageJson.scripts[task]).toBeTruthy();
+      expect(packageJson.scripts[`pre${task}`]).toBeUndefined();
+      expect(packageJson.scripts[`post${task}`]).toBeUndefined();
+    }
   });
 
   processTest(
@@ -355,7 +358,8 @@ const createDirectBuildFixture = async ({
     `import { mkdir, writeFile } from "node:fs/promises";
 await mkdir("dist/contracts/catalog", { recursive: true });
 await writeFile("dist/main.js", "export const ok = true;\\n");
-await writeFile("dist/contracts/catalog/catalogIdentity.js", "export const DEFAULT_CATALOG_IDENTITY = { counts: { mcp_tools: 3 } };\\n");
+await writeFile("dist/contracts/catalog/defaultCatalogIdentity.js", "export const loadDefaultCatalogIdentity = async () => ({ counts: { mcp_tools: 3 } });\\n");
+await writeFile("dist/contracts/toolContracts.js", "export const TOOL_CONTRACTS = Array(3);\\n");
 await writeFile("dist/identity.js", ${JSON.stringify(`export const PRODUCT_IDENTITY = ${JSON.stringify({ packageSpecifier: `${packageJson.name}@latest`, registrationPackageSpecifier: `${packageJson.name}@${packageJson.version}` })};\n`)});
 `,
   );

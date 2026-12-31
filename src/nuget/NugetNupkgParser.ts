@@ -23,10 +23,12 @@ import {
   zipListingRecord,
   isZipFileEntry,
   readBoundedZipMember,
+  yieldArtifactRead,
   zipMemberSize,
 } from "../resources/index.js";
 import {
   isXmlElement,
+  iterateXmlChildElements,
   parseTrueFalseText,
   isXmlElementDepthLimit,
   parseXmlDocument,
@@ -38,6 +40,7 @@ import {
 } from "../domain/xmlDocument.js";
 import { decodeXmlPlistText } from "../domain/propertyListXmlText.js";
 import { zipLogicalPath } from "../domain/zipLogicalPath.js";
+import { percentDecodeUrlPath } from "../domain/artifactPathSyntax.js";
 import {
   hasZipSignature,
   zipPackageTruncation,
@@ -58,6 +61,8 @@ export const NUPKG_LIMITATIONS = {
   ambiguousRootNuspec:
     "Multiple root .nuspec members are present; identity was not decoded.",
   malformedNuspec: "The selected .nuspec is not well-formed XML.",
+  missingRequiredFields: (fields: readonly string[]): string =>
+    `The selected .nuspec lacks a readable value for required metadata field(s) ${fields.join(", ")}.`,
   ungroupedBesideGroups: (count: number): string =>
     `${String(count)} ungrouped <dependency> element(s) beside <group> elements were omitted: NuGet's restore-time NuspecReader reads only the groups when any group is present, and nuget pack refuses this mix.`,
 } as const;
@@ -134,7 +139,8 @@ const readMemberBytes = async (
 
 const resolvePackageTarget = (target: string): string | undefined => {
   const segments: string[] = [];
-  for (const segment of target.replaceAll("\\", "/").split("/")) {
+  const parts = target.replaceAll("\\", "/").split("/");
+  for (const segment of parts) {
     if (segment === "" || segment === ".") continue;
     if (segment === "..") {
       if (segments.pop() === undefined) return undefined;
@@ -142,7 +148,10 @@ const resolvePackageTarget = (target: string): string | undefined => {
     }
     segments.push(segment);
   }
-  return segments.length === 0 ? undefined : segments.join("/");
+  if (segments.length === 0) return undefined;
+  const last = parts.at(-1);
+  if (last === "" || last === "." || last === "..") segments.push("");
+  return segments.join("/");
 };
 
 interface OpcManifestTarget {
@@ -250,45 +259,65 @@ const opcManifestTargets = (
   return [...targets.values()];
 };
 
-const parseDependencies = (
+const parseDependencies = async (
   metadata: Element,
   namespace: string,
   limitations: string[],
-): NugetNupkg["dependency_groups"] => {
-  const containers = xmlChildrenNamed(metadata, "dependencies", namespace);
-  const groups = containers.flatMap((container) =>
-    xmlChildrenNamed(container, "group", namespace),
-  );
-  const ungrouped = containers.flatMap((container) =>
-    xmlChildrenNamed(container, "dependency", namespace),
-  );
-  const readDependency = (
-    element: Element,
-  ): NugetNupkg["dependency_groups"][number]["dependencies"][number] => ({
-    id: xmlTrimmedAttribute(element, "id"),
-    version: xmlTrimmedAttribute(element, "version"),
-    include: xmlTrimmedAttribute(element, "include"),
-    exclude: xmlTrimmedAttribute(element, "exclude"),
-  });
-  const fromGroup = (
-    element: Element,
-  ): NugetNupkg["dependency_groups"][number] => ({
-    target_framework: xmlTrimmedAttribute(element, "targetFramework"),
-    dependencies: xmlChildrenNamed(element, "dependency", namespace).map(
-      readDependency,
-    ),
-  });
-  if (groups.length > 0) {
-    if (ungrouped.length > 0)
-      limitations.push(
-        NUPKG_LIMITATIONS.ungroupedBesideGroups(ungrouped.length),
-      );
-    return groups.map(fromGroup);
+  signal: AbortSignal | undefined,
+): Promise<NugetNupkg["dependency_groups"]> => {
+  const groups: Element[] = [];
+  const ungrouped: Element[] = [];
+  let examined = 0;
+  const batchDue = () => signal !== undefined && ++examined % 128 === 0;
+  for (const container of iterateXmlChildElements(
+    metadata,
+    "dependencies",
+    namespace,
+  )) {
+    if (batchDue()) await yieldArtifactRead(signal);
+    for (const element of iterateXmlChildElements(
+      container,
+      undefined,
+      namespace,
+    )) {
+      if (batchDue()) await yieldArtifactRead(signal);
+      if (element.localName === "group") groups.push(element);
+      else if (element.localName === "dependency") ungrouped.push(element);
+    }
   }
-  if (ungrouped.length === 0) return [];
-  return [
-    { target_framework: null, dependencies: ungrouped.map(readDependency) },
-  ];
+  const readRows = async (
+    elements: Iterable<Element>,
+  ): Promise<NugetNupkg["dependency_groups"][number]["dependencies"]> => {
+    const dependencies: NugetNupkg["dependency_groups"][number]["dependencies"] =
+      [];
+    for (const element of elements) {
+      if (batchDue()) await yieldArtifactRead(signal);
+      dependencies.push({
+        id: xmlTrimmedAttribute(element, "id"),
+        version: xmlTrimmedAttribute(element, "version"),
+        include: xmlTrimmedAttribute(element, "include"),
+        exclude: xmlTrimmedAttribute(element, "exclude"),
+      });
+    }
+    return dependencies;
+  };
+  if (groups.length === 0)
+    return ungrouped.length === 0
+      ? []
+      : [{ target_framework: null, dependencies: await readRows(ungrouped) }];
+  if (ungrouped.length > 0)
+    limitations.push(NUPKG_LIMITATIONS.ungroupedBesideGroups(ungrouped.length));
+  const result: NugetNupkg["dependency_groups"] = [];
+  for (const group of groups) {
+    if (batchDue()) await yieldArtifactRead(signal);
+    result.push({
+      target_framework: xmlTrimmedAttribute(group, "targetFramework"),
+      dependencies: await readRows(
+        iterateXmlChildElements(group, "dependency", namespace),
+      ),
+    });
+  }
+  return result;
 };
 
 type NuspecMetadata = Pick<
@@ -303,10 +332,30 @@ const emptyNuspecMetadata = (): NuspecMetadata => ({
   dependency_groups: [],
 });
 
-const parseNuspecDocument = (
+const hasSymbolsPackageType = (metadata: Element): boolean => {
+  for (const types of iterateXmlChildElements(metadata, "packageTypes")) {
+    for (const type of iterateXmlChildElements(types, "packageType")) {
+      if (xmlTrimmedAttribute(type, "name")?.toLowerCase() !== "symbolspackage")
+        continue;
+      const version = type.getAttributeNS(null, "version");
+      if (version === null) return true;
+      const parts = version.split(".", 3);
+      if (
+        parts.length === 2 &&
+        parts.every((part) => /^[ \t\r\n]*[+-]?0+[ \t\r\n]*$/u.test(part))
+      )
+        return true;
+    }
+  }
+  return false;
+};
+
+const parseNuspecDocument = async (
   bytes: Uint8Array,
   limitations: string[],
-): NuspecMetadata => {
+  signal: AbortSignal | undefined,
+): Promise<NuspecMetadata> => {
+  assertArtifactReadActive(signal);
   const root = readPackageXmlRoot(bytes, limitations, {
     encoding:
       "The selected .nuspec is not valid UTF-8 or BOM-marked UTF-16 XML text.",
@@ -332,16 +381,25 @@ const parseNuspecDocument = (
     ? xmlTrimmedAttribute(licenseElement, "type")?.toLowerCase()
     : undefined;
   const repositoryElement = metadataElement("repository");
+  const identity = {
+    id: xmlTrimmedDirectText(metadataElement("id")),
+    version: xmlTrimmedDirectText(metadataElement("version")),
+    authors: indexedMetadataText(metadata, "authors"),
+    description: indexedMetadataText(metadata, "description"),
+    development_dependency: parseTrueFalseText(
+      xmlTrimmedDirectText(metadataElement("developmentDependency")),
+    ),
+  };
+  const required = ["id", "version", "authors", "description"] as const;
+  const missing = required.filter(
+    (field) =>
+      identity[field] === null &&
+      (field !== "authors" || !hasSymbolsPackageType(metadata)),
+  );
+  if (missing.length > 0)
+    limitations.push(NUPKG_LIMITATIONS.missingRequiredFields(missing));
   return {
-    identity: {
-      id: xmlTrimmedDirectText(metadataElement("id")),
-      version: xmlTrimmedDirectText(metadataElement("version")),
-      authors: indexedMetadataText(metadata, "authors"),
-      description: indexedMetadataText(metadata, "description"),
-      development_dependency: parseTrueFalseText(
-        xmlTrimmedDirectText(metadataElement("developmentDependency")),
-      ),
-    },
+    identity,
     license:
       licenseElement === undefined
         ? null
@@ -363,16 +421,48 @@ const parseNuspecDocument = (
             commit: xmlTrimmedAttribute(repositoryElement, "commit"),
             branch: xmlTrimmedAttribute(repositoryElement, "branch"),
           },
-    dependency_groups: parseDependencies(
+    dependency_groups: await parseDependencies(
       metadata,
       metadataNamespace,
       limitations,
+      signal,
     ),
   };
 };
 
 const opcPartNameKey = (name: string): string =>
   name.replace(/[A-Z]/gu, (letter) => letter.toLowerCase());
+
+const licenseFileLimitation = (
+  license: NuspecMetadata["license"],
+  contents: NugetNupkg["contents"],
+): string | undefined => {
+  if (license?.type !== "file") return undefined;
+  if (license.value === null) return "The declared license file path is empty.";
+  const path = zipLogicalPath(license.value).replace(/^\/+/u, "");
+  const key = opcPartNameKey(path);
+  let match: string | undefined;
+  let undecodablePath = false;
+  for (const member of contents) {
+    const lookupPath = percentDecodeUrlPath(member.path);
+    if (lookupPath === null) {
+      undecodablePath = true;
+      continue;
+    }
+    if (lookupPath.length !== path.length || opcPartNameKey(lookupPath) !== key)
+      continue;
+    if (match !== undefined)
+      return "The declared license file has multiple matching ZIP members after path normalization and ASCII case folding.";
+    match = lookupPath;
+  }
+  if (match === undefined)
+    return undecodablePath
+      ? "The declared license file could not be matched because one or more ZIP file paths could not be percent-decoded."
+      : "The declared license file has no matching path in the ZIP file inventory.";
+  if (match !== path)
+    return "The declared license file path differs from the inventoried path only by ASCII case.";
+  return undefined;
+};
 
 const findNuspec = (
   files: readonly { readonly entry: FileEntry; readonly name: string }[],
@@ -603,17 +693,9 @@ export const parseNugetNupkg = async (
       bytes: nuspecBytes.length,
       source: selected.source,
     };
-    const decoded = parseNuspecDocument(nuspecBytes, limitations);
-    if (
-      decoded.identity !== null &&
-      decoded.identity.id === null &&
-      decoded.identity.version === null &&
-      decoded.identity.authors === null &&
-      decoded.identity.description === null
-    )
-      limitations.push(
-        "The selected .nuspec metadata did not include id, version, authors, or description.",
-      );
+    const decoded = await parseNuspecDocument(nuspecBytes, limitations, signal);
+    const licenseIssue = licenseFileLimitation(decoded.license, contents);
+    if (licenseIssue !== undefined) limitations.push(licenseIssue);
     return report(nuspec, decoded);
   } finally {
     subscription?.[Symbol.dispose]();

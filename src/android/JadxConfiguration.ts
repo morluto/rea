@@ -5,11 +5,12 @@ import {
   DEFAULT_JADX_OPERATION_TIMEOUT_MS,
   MAX_NODE_TIMER_DELAY_MS,
 } from "../domain/analysisResourceLimits.js";
+import { JADX_OPERATION_TIMEOUT_REMEDIATION } from "./JadxOperationTimeout.js";
 import {
-  jadxOperationTimeoutGuidance,
-  JADX_OPERATION_TIMEOUT_REMEDIATION,
-} from "./JadxOperationTimeout.js";
-import { inspectJadxJava, type JadxJavaProbeOptions } from "./JadxJavaProbe.js";
+  inspectJadxJava,
+  jadxProbeCancellation,
+  type JadxJavaProbeOptions,
+} from "./JadxJavaProbe.js";
 import {
   JadxInterruption,
   throwIfJadxInterrupted,
@@ -23,12 +24,11 @@ import {
   type PathSearchCandidate,
 } from "../process/executableSearch.js";
 import { inspectWindowsNativeReadiness } from "../process/WindowsAuthority.js";
+import { isLinuxCompatiblePlatform } from "../process/LinuxCompatibleHost.js";
 import { systemWindowsNativeAuthority } from "../windows/WindowsNativeLoader.js";
 import { providerStartupTimeoutSchema } from "../config/providerStartupTimeout.js";
 import {
-  AnalysisTimeoutError,
   AnalysisCapabilityUnavailableError,
-  cancelledBy,
   carriedReason,
 } from "../domain/analysisErrorCore.js";
 import type { AndroidOperation } from "../domain/android/androidAnalysis.js";
@@ -192,10 +192,7 @@ export const inspectJadxAvailability = async (
     };
   } catch (cause) {
     if (cause instanceof JadxInterruption)
-      throw cancelledBy(
-        options.operation ?? "inspect_jadx_configuration",
-        carriedReason(cause.reason),
-      );
+      throw jadxProbeCancellation(carriedReason(cause.reason), options);
     if (cause instanceof JadxConfigurationFailure)
       return {
         status: "unavailable",
@@ -260,7 +257,7 @@ const readJadxConfigurationInputs = async (
   signal?: AbortSignal,
 ): Promise<JadxConfiguration> => {
   throwIfJadxInterrupted(signal);
-  requireSupportedHost(host);
+  requireSupportedHost(host, environment);
   const jar = await resolveJar(environment);
   const java = await resolveJava(environment, host.platform, signal);
   await requireJavaHomeExecutable(environment.JAVA_HOME, java);
@@ -331,12 +328,10 @@ const requireEngineArchive = async (
         options.signal,
         async ({ handle, initial }) => {
           try {
-            const reader = new ZipArtifactReader(
-              jar,
-              "zip",
-              JAR_METADATA_READ_MAX_BYTES,
-              { handle, initial },
-            );
+            const reader = new ZipArtifactReader(jar, "zip", {
+              maximumMetadataReadBytes: JAR_METADATA_READ_MAX_BYTES,
+              admitted: { handle, initial },
+            });
             const missing = new Set([
               "com/atxx/jhmcp/JadxSession.class",
               "com/atxx/jhmcp/SessionHolder.class",
@@ -391,13 +386,15 @@ const requireEngineArchive = async (
           ? archiveAnalysisFailure(jar, physical.outcome.cause, options)
           : physical.completionCancellation === undefined
             ? undefined
-            : archiveCancellation(
-                physical.completionCancellation.reason,
+            : jadxProbeCancellation(
+                carriedReason(physical.completionCancellation.reason),
                 options,
                 {
-                  archive_observation: {
-                    jar_path: jar,
-                    required_classes: true,
+                  diagnostics: {
+                    archive_observation: {
+                      jar_path: jar,
+                      required_classes: true,
+                    },
                   },
                 },
               );
@@ -405,13 +402,22 @@ const requireEngineArchive = async (
       throw analysisErrorWithCleanupDependencies(primary, cleanup, operation);
     }
     if (cause instanceof ArtifactFileCancelled) {
-      throw archiveCancellation(cause.fileCancellation.reason, options, {
-        archive_observation: { jar_path: jar, required_classes: true },
-      });
+      throw jadxProbeCancellation(
+        carriedReason(cause.fileCancellation.reason),
+        options,
+        {
+          diagnostics: {
+            archive_observation: { jar_path: jar, required_classes: true },
+          },
+        },
+      );
     }
     if (cause instanceof ArtifactReaderFailure) {
       if (cause.reason === "cancelled")
-        throw archiveCancellation(cause.cancellation?.reason, options);
+        throw jadxProbeCancellation(
+          carriedReason(cause.cancellation?.reason),
+          options,
+        );
       throw analysisClientFailureForOperation(cause, "jadx", operation);
     }
     if (
@@ -446,7 +452,10 @@ const archiveAnalysisFailure = (
 ): AnalysisError => {
   if (cause instanceof AnalysisError) return cause;
   if (cause instanceof ArtifactReaderFailure && cause.reason === "cancelled")
-    return archiveCancellation(cause.cancellation?.reason, options);
+    return jadxProbeCancellation(
+      carriedReason(cause.cancellation?.reason),
+      options,
+    );
   return projectConfigurationFailure(
     options.operation ?? "inspect_jadx_configuration",
     cause instanceof JadxConfigurationFailure
@@ -455,25 +464,13 @@ const archiveAnalysisFailure = (
   );
 };
 
-const archiveCancellation = (
-  reason: unknown,
-  options: JadxJavaProbeOptions,
-  diagnostics?: Readonly<Record<string, JsonValue>>,
-) => {
-  const operation = options.operation ?? "inspect_jadx_configuration";
-  return options.operationDeadline?.signal.aborted === true &&
-    reason === options.operationDeadline.signal.reason
-    ? new AnalysisTimeoutError(operation, options.operationDeadline.timeoutMs, {
-        cause: reason,
-        diagnostics,
-        ...jadxOperationTimeoutGuidance(options.operationDeadline.timeoutMs),
-      })
-    : cancelledBy(operation, carriedReason(reason), { diagnostics });
-};
-
-const requireSupportedHost = (host: HostPlatform): void => {
+const requireSupportedHost = (
+  host: HostPlatform,
+  environment: Readonly<Record<string, string | undefined>>,
+): void => {
   const { platform, architecture } = host;
-  if (platform === "linux" || platform === "darwin") return;
+  if (isLinuxCompatiblePlatform(platform, environment) || platform === "darwin")
+    return;
   if (platform === "win32" && architecture === "x64") {
     const loaded = systemWindowsNativeAuthority(host);
     if (loaded.available) {
@@ -519,7 +516,7 @@ const requireSupportedHost = (host: HostPlatform): void => {
   }
   throw configurationFailure(
     "unsupported_host",
-    `Android JADX subprocess ownership is unsupported on ${platform}/${architecture}; use Linux, macOS, or Windows x64 with its bundled native controls.`,
+    `Android JADX subprocess ownership is unsupported on ${platform}/${architecture}; use Linux (including Termux on Android), macOS, or Windows x64 with its bundled native controls.`,
     { platform: platform },
     "unsupported_host",
   );

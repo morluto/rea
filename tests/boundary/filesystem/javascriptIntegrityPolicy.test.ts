@@ -9,6 +9,8 @@ import { join } from "node:path";
 import { createPackage, createPackageWithOptions } from "@electron/asar";
 import { expect, it } from "vitest";
 
+import { closedAfterTest } from "../../support/closedAfterTest.js";
+
 import {
   analyzeJavaScriptApplication,
   readJavaScriptArtifactFiles,
@@ -180,15 +182,13 @@ it("rejects a nested ASAR introduced after inventory as artifact drift", async (
   );
   const snapshot = await scanCanonicalArtifactInventory(root, {});
   await createPackage(nestedSource, join(root, "new.asar"));
-  const reader = createJavaScriptArtifactReader(root, "directory");
-  try {
-    await expect(
-      readJavaScriptArtifactFiles(reader, snapshot),
-    ).rejects.toMatchObject({
-      reason: "integrity",
-      integrityCheck: "inventory-node",
-    });
-  } finally {
-    await reader.close();
-  }
+  const reader = closedAfterTest(
+    createJavaScriptArtifactReader(root, "directory"),
+  );
+  await expect(
+    readJavaScriptArtifactFiles(reader, snapshot),
+  ).rejects.toMatchObject({
+    reason: "integrity",
+    integrityCheck: "inventory-node",
+  });
 });

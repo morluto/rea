@@ -40,6 +40,7 @@ import { err, ok, type Result } from "../domain/result.js";
 import { AbortedWait, waitForAbortable } from "../process/AbortablePromise.js";
 import { createLogger } from "../logger.js";
 import { TEMPLATE_RULES } from "../domain/analysisView/environmentManifestRules.js";
+import { webNetworkProjectionBytesSchema } from "../domain/analysisView/webNetworkProjectionBudget.js";
 import { inspectWebNetworkCaptureInputSchema } from "../domain/webNetworkCapture.js";
 import { withCommandCancellation } from "./commandCancellation.js";
 import { finishCliEvidenceCommand } from "./cliEvidenceCallerPath.js";
@@ -306,6 +307,7 @@ interface BuildArguments {
   readonly packageTarball?: string | undefined;
   readonly dryRun: boolean;
   readonly captureTimeoutMs?: number | undefined;
+  readonly maxProjectionBytes?: number | undefined;
 }
 
 const conflictingRules = () =>
@@ -352,11 +354,7 @@ const inspectBuildHar = async (
     "inspect_web_network_capture",
     signal,
   );
-  if (!inspected.ok)
-    return err({
-      error: WORKFLOW_FAILURE,
-      ...inspected.error,
-    });
+  if (!inspected.ok) return inspected;
   return environmentExportEvidenceFile(
     "evidence",
     capturePath,
@@ -447,6 +445,7 @@ const buildEnvironmentCommand = async (
       input.packageTarball === undefined
         ? undefined
         : absoluteCallerPath(input.packageTarball),
+    maxProjectionBytes: input.maxProjectionBytes,
     dryRun: input.dryRun,
     progress,
     signal,
@@ -503,6 +502,7 @@ const registerBuildCommand = (
         captureTimeoutMs: cliDecimalField(
           inspectWebNetworkCaptureInputSchema.shape.capture_timeout_ms,
         ),
+        maxProjectionBytes: cliDecimalField(webNetworkProjectionBytesSchema),
       }),
       run: ({ args, options }) =>
         withCommandCancellation((signal) =>
@@ -521,6 +521,7 @@ const registerBuildCommand = (
                   packageTarball: options.packageTarball,
                   dryRun: options.dryRun,
                   captureTimeoutMs: options.captureTimeoutMs,
+                  maxProjectionBytes: options.maxProjectionBytes,
                 },
                 environment,
                 logger,
@@ -537,6 +538,7 @@ const registerBuildCommand = (
             name: "--name",
             template_rules: "--template-rule",
             package_tarball: "--package-tarball",
+            max_projection_bytes: "--max-projection-bytes",
             dry_run: "--dry-run",
           },
         },

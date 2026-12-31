@@ -7,6 +7,8 @@ import { createHash } from "node:crypto";
 import { open } from "node:fs/promises";
 import { expect, it } from "vitest";
 
+import { closedAfterTest } from "../../../tests/support/closedAfterTest.js";
+
 import { readPyzArchive } from "./PyzArchive.js";
 import { observePyInstallerCookie, readCArchiveToc } from "./CArchiveLayout.js";
 import { createTestTempFile } from "../../../tests/fixtures/temporaryDirectory.js";
@@ -91,17 +93,13 @@ it.each([
       "image.pyz",
       header,
     );
-    const handle = await open(path, "r+");
-    try {
-      const size = 12 + 16 * 1024 * 1024 + 1;
-      await handle.truncate(size);
-      expect(await readPyzArchive(handle, 0, size)).toMatchObject({
-        ok: false,
-        error: { reason, message: expect.stringMatching(message) },
-      });
-    } finally {
-      await handle.close();
-    }
+    const handle = closedAfterTest(await open(path, "r+"));
+    const size = 12 + 16 * 1024 * 1024 + 1;
+    await handle.truncate(size);
+    expect(await readPyzArchive(handle, 0, size)).toMatchObject({
+      ok: false,
+      error: { reason, message: expect.stringMatching(message) },
+    });
   },
 );
 
@@ -317,25 +315,21 @@ it("reports read-coverage integrity instead of truncation when a CArchive shrink
     "app",
     bytes,
   );
-  const handle = await open(path, "r+");
-  try {
-    const observed = await observePyInstallerCookie(
-      artifactFileByteSource(handle, bytes.length),
-    );
-    expect(observed).toMatchObject({ state: "located" });
-    if (observed.state !== "located")
-      throw new Error("Expected a located CArchive cookie");
-    const { cookie } = observed;
-    await handle.truncate(cookie.archiveStart + cookie.tocOffset + 4);
-    await expect(
-      readCArchiveToc(handle, cookie, undefined, bytes.length),
-    ).rejects.toMatchObject({
-      reason: "integrity",
-      integrityCheck: "read-coverage",
-    });
-  } finally {
-    await handle.close();
-  }
+  const handle = closedAfterTest(await open(path, "r+"));
+  const observed = await observePyInstallerCookie(
+    artifactFileByteSource(handle, bytes.length),
+  );
+  expect(observed).toMatchObject({ state: "located" });
+  if (observed.state !== "located")
+    throw new Error("Expected a located CArchive cookie");
+  const { cookie } = observed;
+  await handle.truncate(cookie.archiveStart + cookie.tocOffset + 4);
+  await expect(
+    readCArchiveToc(handle, cookie, undefined, bytes.length),
+  ).rejects.toMatchObject({
+    reason: "integrity",
+    integrityCheck: "read-coverage",
+  });
 });
 
 it.each([
@@ -353,17 +347,13 @@ it.each([
       "image.pyz",
       image,
     );
-    const handle = await open(path, "r+");
-    try {
-      await handle.truncate(shrunkBytes);
-      await expect(
-        readPyzArchive(handle, 0, image.length, undefined, image.length),
-      ).rejects.toMatchObject({
-        reason: "integrity",
-        integrityCheck: "read-coverage",
-      });
-    } finally {
-      await handle.close();
-    }
+    const handle = closedAfterTest(await open(path, "r+"));
+    await handle.truncate(shrunkBytes);
+    await expect(
+      readPyzArchive(handle, 0, image.length, undefined, image.length),
+    ).rejects.toMatchObject({
+      reason: "integrity",
+      integrityCheck: "read-coverage",
+    });
   },
 );

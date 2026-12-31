@@ -270,3 +270,216 @@ it("keeps the trace and says why literals were not followed", async () => {
     "Code that uses matched text through Objective-C string literals is not listed, because the literals could not be read: operation is not declared by this provider",
   ]);
 });
+
+const INTERIOR = "0x2000";
+
+const interiorTrace = async (options: {
+  readonly value: string;
+  readonly encoding?: string;
+  readonly query?: string;
+  readonly caseSensitive?: boolean;
+  readonly targets?: readonly number[];
+  readonly refusal?: AnalysisError;
+  readonly storedBytes?: Buffer;
+  readonly otherEncoding?: string;
+}) => {
+  const { value, encoding = "US-ASCII", refusal, storedBytes } = options;
+  const requested: unknown[] = [];
+  const identity = {
+    address: INTERIOR,
+    name: "text",
+    symbol: null,
+    classification: null,
+    body: { available: false, reason: "not a function" },
+  };
+  const analysis: AnalysisOperationPort = {
+    execute: async (operation, parameters) => {
+      const answer = (result: JsonValue) =>
+        ok(createAnalysisExecution(result, provider));
+      if (operation === "search_strings")
+        return answer(
+          [INTERIOR, "0x3000"].map((address) => ({
+            address,
+            value,
+            string: {
+              encoding:
+                address === INTERIOR
+                  ? encoding
+                  : (options.otherEncoding ?? encoding),
+              termination: "present_or_not_required",
+              byte_length: storedBytes?.length ?? 200,
+            },
+          })),
+        );
+      if (operation === "resolve_containing_procedure")
+        return answer({
+          query_address: String(parameters.address),
+          found: false,
+          procedure: null,
+          reason: "not_in_procedure",
+        });
+      if (operation === "read_bytes" && storedBytes !== undefined) {
+        expect(parameters.length).toBe(storedBytes.length);
+        return answer({
+          address: String(parameters.address),
+          requested_bytes: storedBytes.length,
+          returned_bytes: storedBytes.length,
+          bytes_hex: storedBytes.toString("hex"),
+          complete: true,
+        });
+      }
+      if (operation !== "procedure_references") return answer([]);
+      requested.push(parameters);
+      if (refusal !== undefined) return err(refusal);
+      const selected = parameters.procedure === INTERIOR;
+      return answer({
+        procedure: identity,
+        direction: "incoming",
+        reference_kinds_available: false,
+        unresolved_calls: [],
+        references: (selected ? (options.targets ?? []) : [])
+          .filter((offset) => offset < Number(parameters.size))
+          .map((offset) => ({
+            source_address: `0x${(0x600 + offset).toString(16)}`,
+            target_address: `0x${(Number(INTERIOR) + offset).toString(16)}`,
+            source_procedure: null,
+            target_procedure: null,
+            kind: { available: false, reason: "not reported" },
+          })),
+      });
+    },
+  };
+  const traced = await traceLiteralFeature(analysis, {
+    query: options.query ?? "refused",
+    case_sensitive: options.caseSensitive ?? true,
+  });
+  if (!traced.ok) return { requested, error: traced.error };
+  const trace = literalFeatureTraceSchema.parse(traced.value);
+  return {
+    requested,
+    offsets: trace.references.map(({ target_address, via }) => {
+      expect(target_address).toBe(INTERIOR);
+      return via?.kind === "string_interior" ? via.byte_offset : null;
+    }),
+    residual: trace.residual_unknowns,
+  };
+};
+
+it.each([
+  { name: "ASCII", value: "was refused", targets: [0, 4, 5], offsets: [4] },
+  {
+    name: "a different letter case",
+    value: "was REFUSED",
+    caseSensitive: false,
+    targets: [4, 5],
+    offsets: [4],
+  },
+  {
+    name: "UTF-8 text",
+    encoding: "UTF-8",
+    value: "é refused",
+    targets: [1, 2, 3, 4],
+    offsets: [2, 3],
+  },
+  {
+    name: "UTF-16 text",
+    encoding: "UTF-16LE",
+    value: "was refused",
+    targets: [7, 8, 10],
+    offsets: [8],
+  },
+  {
+    name: "UTF-16 text with a surrogate pair",
+    encoding: "UTF-16LE",
+    value: "🙂 refused",
+    targets: [2, 4, 6, 8],
+    offsets: [4, 6],
+  },
+  {
+    name: "UTF-32 text",
+    encoding: "UTF-32LE",
+    value: "was refused",
+    targets: [15, 16, 20],
+    offsets: [16],
+  },
+  {
+    name: "Windows-1251 text with an observed terminator",
+    encoding: "windows-1251",
+    value: "он refused",
+    storedBytes: Buffer.concat([
+      Buffer.from([0xee, 0xed]),
+      Buffer.from(" refused\0", "ascii"),
+    ]),
+    targets: [3, 4, 10],
+    offsets: [3],
+  },
+  {
+    name: "Shift_JIS text with a multibyte character",
+    encoding: "Shift_JIS",
+    value: "　 refused",
+    storedBytes: Buffer.concat([
+      Buffer.from([0x81, 0x40]),
+      Buffer.from(" refused\0", "ascii"),
+    ]),
+    targets: [1, 2, 3, 4],
+    offsets: [2, 3],
+  },
+])(
+  "lists code that uses the end of a matched string in $name",
+  async ({ offsets, ...options }) => {
+    const traced = await interiorTrace(options);
+    expect(traced).toMatchObject({ offsets, residual: [] });
+    expect(traced.requested).toHaveLength(2);
+  },
+);
+
+it("excludes the terminator from the bytes it asks about", async () => {
+  const { requested } = await interiorTrace({ value: "refused" });
+  expect(requested[0]).toEqual({
+    procedure: INTERIOR,
+    direction: "incoming",
+    size: 7,
+  });
+});
+
+it("keeps tracing other strings when recorded bytes disagree with a match", async () => {
+  const traced = await interiorTrace({
+    value: "was refused",
+    encoding: "windows-1251",
+    otherEncoding: "US-ASCII",
+    storedBytes: Buffer.from("now refused\0", "ascii"),
+  });
+  expect(traced.residual).toEqual([
+    "Some references into the middle of matched text could not be inspected: matched string bytes disagree with the decoded text",
+  ]);
+  expect(traced.requested).toEqual([
+    { procedure: "0x3000", direction: "incoming", size: 11 },
+  ]);
+});
+
+it("says once that a provider cannot look inside matched text", async () => {
+  const traced = await interiorTrace({
+    value: "was refused",
+    refusal: new AnalysisCapabilityUnavailableError(
+      "fixture",
+      "procedure_references",
+      "no byte ranges",
+    ),
+  });
+  expect(traced).toMatchObject({
+    offsets: [],
+    residual: [
+      "Code that points into the middle of matched text is not listed: no byte ranges",
+    ],
+  });
+  expect(traced.requested).toHaveLength(1);
+});
+
+it("does not hide a failed lookup inside matched text", async () => {
+  const cancelled = new AnalysisCancelledError("procedure_references");
+  const traced = await interiorTrace({
+    value: "was refused",
+    refusal: cancelled,
+  });
+  expect(traced.error).toBe(cancelled);
+});

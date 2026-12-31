@@ -1,15 +1,17 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { articlePage, openPage } from "./page-fixture.mjs";
-import { chromium } from "playwright-core";
+import {
+  articlePage,
+  openPage,
+  closePagesAfter,
+  launchBrowser,
+} from "./page-fixture.mjs";
+
+const browser = await launchBrowser();
 
 await test("contents ignore mixed-case aria-hidden headings and text", async (t) => {
-  const browser = await chromium.launch({
-    executablePath: process.env.REA_BROWSER_EXECUTABLE,
-  });
-  t.after(() => browser.close());
+  closePagesAfter(t, browser);
   const page = await browser.newPage();
-  t.after(() => page.close());
   const sections =
     ["first", "second", "third"]
       .map(
@@ -41,3 +43,5 @@ await test("contents ignore mixed-case aria-hidden headings and text", async (t)
     "Readable",
   );
 });
+
+await browser.close();

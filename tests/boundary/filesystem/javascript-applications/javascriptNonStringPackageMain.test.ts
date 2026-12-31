@@ -3,6 +3,8 @@ import { join } from "node:path";
 
 import { expect, it } from "vitest";
 
+import { closedAfterTest } from "../../../support/closedAfterTest.js";
+
 import { analyzeArtifactFiles } from "../../../fixtures/javascriptArtifactAnalysis.js";
 import { immutableArtifactGraph } from "../../../fixtures/javascriptArtifactGraph.js";
 import { resolveArtifactPathByContext } from "../../../../src/application/javascript/JavaScriptArtifactPathResolution.js";
@@ -39,31 +41,29 @@ it.each(
         expect.objectContaining({ code: "MODULE_NOT_FOUND" }),
       );
     const snapshot = await scanCanonicalArtifactInventory(root, {});
-    const reader = createJavaScriptArtifactReader(root, "directory");
-    try {
-      const files = await readJavaScriptArtifactFiles(reader, snapshot);
-      const { analysis } = await analyzeArtifactFiles(files);
-      expect(
-        analysis.packages.find(({ path }) => path === "b/package.json"),
-      ).toMatchObject({ main_status: "invalid", main_entrypoint: "" });
-      const graph = await immutableArtifactGraph(snapshot, files, analysis);
-      const roles = graph.nodes.filter(
-        ({ kind }) => kind === "electron-renderer",
-      );
-      expect(roles).toHaveLength(1);
-      expect(roles[0]?.observations).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({
-            properties: expect.objectContaining({
-              resolution_status: "resolved",
-              resolved_path: index ? "b/index.html" : "a/index.html",
-            }),
+    const reader = closedAfterTest(
+      createJavaScriptArtifactReader(root, "directory"),
+    );
+    const files = await readJavaScriptArtifactFiles(reader, snapshot);
+    const { analysis } = await analyzeArtifactFiles(files);
+    expect(
+      analysis.packages.find(({ path }) => path === "b/package.json"),
+    ).toMatchObject({ main_status: "invalid", main_entrypoint: "" });
+    const graph = await immutableArtifactGraph(snapshot, files, analysis);
+    const roles = graph.nodes.filter(
+      ({ kind }) => kind === "electron-renderer",
+    );
+    expect(roles).toHaveLength(1);
+    expect(roles[0]?.observations).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          properties: expect.objectContaining({
+            resolution_status: "resolved",
+            resolved_path: index ? "b/index.html" : "a/index.html",
           }),
-        ]),
-      );
-    } finally {
-      await reader.close();
-    }
+        }),
+      ]),
+    );
   },
 );
 
@@ -100,43 +100,41 @@ it.each(
         expect.objectContaining({ code: "ERR_INVALID_PACKAGE_CONFIG" }),
       );
     const snapshot = await scanCanonicalArtifactInventory(root, {});
-    const reader = createJavaScriptArtifactReader(root, "directory");
-    try {
-      const files = await readJavaScriptArtifactFiles(reader, snapshot);
-      const { analysis } = await analyzeArtifactFiles(files);
-      expect(
-        analysis.packages.find(({ path }) => path === "b/package.json"),
-      ).toMatchObject({
-        status: valid ? "included" : "invalid",
-        main_entrypoint: valid ? "" : null,
-      });
-      expect(
-        resolveArtifactPathByContext({
-          sourcePath: "a/main.cjs",
-          declaredPath: "../b",
-          context: "module-specifier",
-          moduleKind: "require",
-          files: new Map(files.files.map((file) => [file.path, file])),
-          jsonDocuments: analysis.jsonDocuments,
-        }),
-      ).toMatchObject({
-        resolution_status: valid ? "resolved" : "unavailable",
-        resolved_path: valid ? "b/index.js" : null,
-      });
-      const graph = await immutableArtifactGraph(snapshot, files, analysis);
-      const role = graph.nodes.find(({ kind }) => kind === "electron-renderer");
-      expect(role?.observations).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({
-            properties: expect.objectContaining({
-              resolution_status: valid ? "resolved" : "unavailable",
-              resolved_path: valid ? "a/index.html" : null,
-            }),
+    const reader = closedAfterTest(
+      createJavaScriptArtifactReader(root, "directory"),
+    );
+    const files = await readJavaScriptArtifactFiles(reader, snapshot);
+    const { analysis } = await analyzeArtifactFiles(files);
+    expect(
+      analysis.packages.find(({ path }) => path === "b/package.json"),
+    ).toMatchObject({
+      status: valid ? "included" : "invalid",
+      main_entrypoint: valid ? "" : null,
+    });
+    expect(
+      resolveArtifactPathByContext({
+        sourcePath: "a/main.cjs",
+        declaredPath: "../b",
+        context: "module-specifier",
+        moduleKind: "require",
+        files: new Map(files.files.map((file) => [file.path, file])),
+        jsonDocuments: analysis.jsonDocuments,
+      }),
+    ).toMatchObject({
+      resolution_status: valid ? "resolved" : "unavailable",
+      resolved_path: valid ? "b/index.js" : null,
+    });
+    const graph = await immutableArtifactGraph(snapshot, files, analysis);
+    const role = graph.nodes.find(({ kind }) => kind === "electron-renderer");
+    expect(role?.observations).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          properties: expect.objectContaining({
+            resolution_status: valid ? "resolved" : "unavailable",
+            resolved_path: valid ? "a/index.html" : null,
           }),
-        ]),
-      );
-    } finally {
-      await reader.close();
-    }
+        }),
+      ]),
+    );
   },
 );

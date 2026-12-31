@@ -769,7 +769,7 @@ it("reads text nested past Python's recursion limit as JSON only when all of it 
 });
 
 it("refuses JSON and key files over 4 MiB as REA does, telling JSON apart from text without parsing it", async () => {
-  const objects = `[{}${",{}".repeat(1_400_000)}]`;
+  const objects = `[{}${`,${" ".repeat(9)}{}`.repeat(355_000)}]`;
   const files = [
     ["objects.json", objects],
     ["objects", `${objects.slice(0, -1)}}`],

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { runDerivedOperation } from "./runDerivedOperation.js";
+import { err, ok } from "../domain/result.js";
 import { EvidenceIntegrityError } from "../domain/evidenceErrors.js";
 import { FUNCTION_COMPARISON_EXAMPLE } from "../contracts/functionComparisonExample.js";
 import { EvidenceLedger } from "../application/investigation/EvidenceLedger.js";
@@ -43,7 +44,7 @@ describe("derived MCP operation boundary", () => {
         },
       },
       "compare",
-      () => completed,
+      () => ok(completed),
       (value) => value,
     );
     expect(result).toMatchObject({
@@ -72,46 +73,28 @@ describe("derived MCP operation boundary", () => {
 });
 
 describe("derived MCP operation progress and cancellation", () => {
-  it("cancels before computation and never evaluates the operation", async () => {
-    const controller = new AbortController();
-    const reason = Object.freeze({ requested: "pre-compute-stop" });
-    controller.abort(reason);
-    let computed = false;
-    const result = await runDerivedOperation(
-      context(controller),
-      "compare",
-      () => {
-        computed = true;
-        return "impossible";
-      },
-    );
-
-    expect(result).toMatchObject({
-      ok: false,
-      error: { _tag: "AnalysisCancelledError" },
-    });
-    expect(result.ok ? undefined : result.error.cause).toBe(reason);
-    expect(computed).toBe(false);
-  });
-
-  it("preserves the request's abort reason when cancellation wins after computation", async () => {
-    const controller = new AbortController();
-    const reason = Object.freeze({ requested: "post-compute-stop" });
-    const result = await runDerivedOperation(
-      context(controller),
-      "compare",
-      () => {
-        controller.abort(reason);
-        return "must-not-publish";
-      },
-    );
-
-    expect(result).toMatchObject({
-      ok: false,
-      error: { _tag: "AnalysisCancelledError" },
-    });
-    expect(result.ok ? undefined : result.error.cause).toBe(reason);
-  });
+  it.each(["before", "after"] as const)(
+    "preserves the abort reason %s computation",
+    async (stage) => {
+      const controller = new AbortController();
+      const reason = Object.freeze({ requested: stage });
+      if (stage === "before") controller.abort(reason);
+      let computed = false;
+      const result = await runDerivedOperation(
+        context(controller),
+        "compare",
+        () => {
+          computed = true;
+          controller.abort(reason);
+          return ok("must-not-publish");
+        },
+      );
+      expect(computed).toBe(stage === "after");
+      if (result.ok) throw new Error("Expected cancellation");
+      expect(result.error._tag).toBe("AnalysisCancelledError");
+      expect(result.error.cause).toBe(reason);
+    },
+  );
 
   it("emits monotonic progress with one terminal state", async () => {
     const controller = new AbortController();
@@ -121,7 +104,7 @@ describe("derived MCP operation progress and cancellation", () => {
     const result = await runDerivedOperation(
       context(controller, notifications),
       "compare",
-      () => "complete",
+      () => ok("complete"),
     );
 
     expect(result).toEqual({ ok: true, value: "complete" });
@@ -158,17 +141,24 @@ describe("derived MCP operation progress and cancellation", () => {
     },
   );
 
-  it("preserves a tagged integrity failure instead of replacing it with invalid input", async () => {
-    const failure = new EvidenceIntegrityError(
-      "Source Evidence does not match its digest",
-    );
-    const result = await runDerivedOperation(
-      context(new AbortController()),
-      "compare_artifacts",
-      () => {
-        throw failure;
-      },
-    );
-    expect(result).toEqual({ ok: false, error: failure });
-  });
+  it.each(["throws", "rejects", "returns", "resolves"] as const)(
+    "preserves the tagged integrity failure when the computation %s",
+    async (outcome) => {
+      const failure = new EvidenceIntegrityError(
+        "Source Evidence does not match its digest",
+      );
+      const result = await runDerivedOperation(
+        context(new AbortController()),
+        "compare_artifacts",
+        () => {
+          if (outcome === "throws") throw failure;
+          if (outcome === "rejects") return Promise.reject(failure);
+          if (outcome === "returns") return err(failure);
+          return Promise.resolve(err(failure));
+        },
+      );
+      if (result.ok) throw new Error("Expected an integrity failure");
+      expect(result.error).toBe(failure);
+    },
+  );
 });

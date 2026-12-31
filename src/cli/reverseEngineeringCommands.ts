@@ -19,7 +19,6 @@ import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { OBJDUMP_ARTIFACT_OPERATIONS } from "../domain/reverseEngineering.js";
 import {
   cliFailureOutcome,
-  cliOutcomeFromProjection,
   cliOutcomeFromResult,
   logCliOutcome,
 } from "../cliLogging.js";
@@ -27,7 +26,9 @@ import { registerCliCommand } from "./commandRegistry.js";
 import type { CliInstance } from "./types.js";
 import { withCommandCancellation } from "./commandCancellation.js";
 import { CLI_COMMANDS } from "../contracts/cliCommandNames.js";
+import { GDB_TOOL_CONTRACTS } from "../contracts/gdbToolContracts.js";
 import { REVERSE_ENGINEERING_TOOL_CONTRACTS } from "../contracts/reverseEngineeringToolContracts.js";
+import { RIZIN_DEBUG_TOOL_CONTRACTS } from "../contracts/rizinDebugToolContracts.js";
 import { contractNamed } from "./contractCliDescription.js";
 import {
   registerContractCommand,
@@ -328,6 +329,10 @@ export const registerReverseEngineeringCommands = (
     },
     {
       operations: [{ name: "gdb_console", flags: {} }],
+      source: {
+        kind: "host",
+        outputContracts: [contractNamed(GDB_TOOL_CONTRACTS, "gdb_console")],
+      },
     },
   );
   registerCliCommand(
@@ -402,12 +407,18 @@ export const registerReverseEngineeringCommands = (
               "rizin",
               "rizin_debug_command",
               signal,
-            ).then(cliOutcomeFromProjection);
+            ).then(cliOutcomeFromResult);
           }),
         ),
     },
     {
       operations: [{ name: "rizin_debug_command", flags: {} }],
+      source: {
+        kind: "host",
+        outputContracts: [
+          contractNamed(RIZIN_DEBUG_TOOL_CONTRACTS, "rizin_debug_command"),
+        ],
+      },
     },
   );
 };

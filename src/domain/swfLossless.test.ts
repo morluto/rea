@@ -157,7 +157,6 @@ it.each([20, 36])(
 it.each([
   [20, Buffer.alloc(6), "malformed"],
   [36, payload(opaque, 0), "malformed"],
-  [20, payload(alpha), "malformed"],
   [36, payload(Buffer.of(127, 128, 0, 0), 1, 1), "malformed"],
   [36, payload(Buffer.of(0, 0, 0, 1), 1, 1), "malformed"],
   [36, payload(alpha.subarray(1)), "malformed"],
@@ -356,3 +355,123 @@ it.each([
     expect(entry.bytes.equals(raw)).toBe(true);
   },
 );
+
+const packed = (values: readonly number[]) => {
+  const bytes = Buffer.alloc(values.length * 2);
+  values.forEach((value, at) => bytes.writeUInt16BE(value, at * 2));
+  return bytes;
+};
+
+it("expands big-endian RGB555 rows, ignoring the padding word", () => {
+  const bytes = packed([
+    0x7c00, 0x03e0, 0x001f, 0xffff, 0x7fff, 0x0401, 0x7bde, 0x8000,
+  ]);
+  const entry = images([swfTag(20, payload(bytes, 3, 2, 4))])[0]!;
+  expect(entry.metadata).toMatchObject({
+    bitmap_format: 4,
+    width: 3,
+    height: 2,
+    conversion: "png",
+  });
+  const expected = Buffer.of(
+    0,
+    255,
+    0,
+    0,
+    0,
+    255,
+    0,
+    0,
+    0,
+    255,
+    0,
+    255,
+    255,
+    255,
+    8,
+    0,
+    8,
+    247,
+    247,
+    247,
+  );
+  expect(pngRows(entry.bytes, 2).equals(expected)).toBe(true);
+});
+
+it.each([
+  {
+    name: "RGB",
+    format: 5,
+    clear: Buffer.of(0, 10, 20, 30, 0, 0, 0, 0),
+    set: Buffer.of(255, 10, 20, 30, 1, 0, 0, 0),
+    row: [0, 10, 20, 30, 0, 0, 0],
+  },
+  {
+    name: "RGB555",
+    format: 4,
+    clear: packed([0x7c00, 0x0001]),
+    set: packed([0xfc00, 0x8001]),
+    row: [0, 255, 0, 0, 0, 0, 8],
+  },
+])(
+  "writes the same $name pixels whether or not reserved bits are set",
+  ({ format, clear, set, row }) => {
+    const [plain, filled] = images(
+      [clear, set].map((raw) => swfTag(20, payload(raw, 2, 1, format))),
+    );
+    expect(pngRows(plain!.bytes, 2).equals(Buffer.from(row))).toBe(true);
+    expect(filled!.metadata.conversion).toBe("png");
+    expect(filled!.bytes.equals(plain!.bytes)).toBe(true);
+  },
+);
+
+it("rounds every five-bit level to the nearest eight-bit sample", () => {
+  const pixels = Array.from({ length: 32 }, (_, i) => i * 0x421);
+  const tag = swfTag(20, payload(packed(pixels), 32, 1, 4));
+  const gray = Buffer.from([
+    0,
+    ...Array.from({ length: 96 }, (_, i) =>
+      Math.round((Math.floor(i / 3) * 255) / 31),
+    ),
+  ]);
+  expect(pngRows(images([tag])[0]!.bytes, 2).equals(gray)).toBe(true);
+});
+
+it.each([
+  [packed([0, 0, 0]), 3],
+  [packed([1, 2, 3, 4]), 2],
+] as const)(
+  "preserves a packed bitmap with an incorrect row size %#",
+  (pixels, width) => {
+    const raw = payload(pixels, width, 1, 4);
+    const entry = images([swfTag(20, raw)])[0]!;
+    expect(entry.metadata).toMatchObject({
+      bitmap_format: 4,
+      conversion: "malformed",
+      image_format: null,
+    });
+    expect(entry.bytes.equals(raw)).toBe(true);
+  },
+);
+
+it("checks the padded input and expanded row size before writing RGB pixels", () => {
+  const raw = payload(packed([1, 2, 3, 0]), 3, 1, 4);
+  const tag = swfTag(20, raw);
+  for (const [effective, required] of [
+    [7, 8],
+    [17, 18],
+  ] as const) {
+    const entry = images([tag], effective)[0]!;
+    expect(entry.metadata).toMatchObject({
+      conversion: "limited",
+      conversion_limits: [
+        {
+          parameter: "artifact_limits.expanded_bytes",
+          effective,
+          required_at_least: required,
+        },
+      ],
+    });
+    expect(entry.bytes.equals(raw)).toBe(true);
+  }
+});

@@ -26,6 +26,8 @@ import {
 import { readFileHandleRange } from "../filesystem/readFileHandleRange.js";
 import { ArtifactReaderFailure, abortIfNeeded } from "../resources/index.js";
 import { locateGodotPck, type GodotPckLocation } from "./GodotPckLocation.js";
+import type { QtResourceCollection } from "../domain/qtResourceFormat.js";
+import { locateEmbeddedQtResources } from "./QtResourceLocation.js";
 import { artifactFileByteSource } from "./ArtifactFileRange.js";
 import {
   locateNodeSea,
@@ -50,6 +52,8 @@ export interface ArtifactEmbeddedFormatProbeFacts {
   readonly bunStandalone?: BunStandaloneProbe;
   readonly denoStandalone?: DenoStandaloneProbe;
   readonly godotPck?: GodotPckLocation | null;
+  readonly qtResources?: readonly QtResourceCollection[];
+  readonly qtResourceRecognitionFailure?: ArtifactReaderFailure;
   readonly nodeSea?: NodeSeaLocation | null;
   readonly nodeSeaRecognitionFailure?: ArtifactReaderFailure;
   readonly dotnetBundleHeaderOffset?: number | null;
@@ -62,7 +66,7 @@ export class EmbeddedPackageProbes {
   constructor(
     private readonly bytes: ByteSource,
     protected readonly signal?: AbortSignal,
-    private readonly limits: ArtifactReaderLimits = resolveArtifactReaderLimits(),
+    protected readonly limits: ArtifactReaderLimits = resolveArtifactReaderLimits(),
   ) {
     abortIfNeeded(signal);
     this.facts = { readerLimits: limits };
@@ -160,7 +164,11 @@ export class EmbeddedPackageProbes {
   }
 
   recognitionLimitations(): string[] {
-    const { bunStandalone, nodeSeaRecognitionFailure } = this.facts;
+    const {
+      bunStandalone,
+      nodeSeaRecognitionFailure,
+      qtResourceRecognitionFailure,
+    } = this.facts;
     return [
       ...(bunStandalone?.status === "limited"
         ? [
@@ -171,6 +179,11 @@ export class EmbeddedPackageProbes {
         ? []
         : [
             `Node SEA recognition remains unknown: ${nodeSeaRecognitionFailure.message}`,
+          ]),
+      ...(qtResourceRecognitionFailure === undefined
+        ? []
+        : [
+            `Qt resource recognition remains unknown: ${qtResourceRecognitionFailure.message}`,
           ]),
     ];
   }
@@ -207,6 +220,8 @@ export class ArtifactEmbeddedFormatProbes extends EmbeddedPackageProbes {
     if (previous !== undefined && !reusable) {
       const {
         bunStandalone: _bun,
+        qtResources: _qt,
+        qtResourceRecognitionFailure: _qtLimit,
         nodeSea: _sea,
         nodeSeaRecognitionFailure: _seaLimit,
         ...facts
@@ -232,6 +247,36 @@ export class ArtifactEmbeddedFormatProbes extends EmbeddedPackageProbes {
     return location;
   }
 
+  async qtResources(): Promise<readonly QtResourceCollection[]> {
+    abortIfNeeded(this.signal);
+    if (this.facts.qtResources !== undefined) return this.facts.qtResources;
+    try {
+      const qtResources = await locateEmbeddedQtResources(
+        artifactFileByteSource(
+          this.source.handle,
+          this.source.initial.size,
+          this.signal,
+        ),
+        this.limits.qt_rcc,
+        this.signal,
+      );
+      this.facts = { ...this.facts, qtResources };
+      return qtResources;
+    } catch (cause: unknown) {
+      if (
+        !(cause instanceof ArtifactReaderFailure) ||
+        cause.readerLimit === undefined
+      )
+        throw cause;
+      abortIfNeeded(this.signal);
+      this.facts = {
+        ...this.facts,
+        qtResources: [],
+        qtResourceRecognitionFailure: cause,
+      };
+      return [];
+    }
+  }
   async managedImage(): Promise<ManagedImageLocationResult> {
     abortIfNeeded(this.signal);
     if (this.facts.managedImage !== undefined) return this.facts.managedImage;

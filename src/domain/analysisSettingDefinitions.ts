@@ -229,6 +229,7 @@ export const ANALYSIS_SETTINGS = {
       "rea-playwright-trace",
       "web-network-capture",
       "jadx",
+      "rea-jvm-debug-metadata",
     ],
     operations: [
       "inspect_artifact",
@@ -239,6 +240,7 @@ export const ANALYSIS_SETTINGS = {
       "inspect_playwright_trace",
       "inspect_web_network_capture",
       "inspect_android_jni_bindings",
+      "inspect_jvm_debug_metadata",
     ],
   },
   "asar.max_listing_bytes": {
@@ -397,7 +399,7 @@ export const ANALYSIS_SETTINGS = {
     defaultValue: DEFAULT_REGEX_MATCHING_DEADLINE_MS,
     maximum: MAX_NODE_TIMER_DELAY_MS,
     provider: "regex",
-    relatedProviders: ["ida", "hopper", "kuna"],
+    relatedProviders: ["ida", "hopper", "kuna", "binary-ninja"],
     operations: ["search_strings", "search_procedures"],
   },
   "regex.worker_heap_request_mib": {
@@ -409,7 +411,7 @@ export const ANALYSIS_SETTINGS = {
     unit: "MiB",
     appliesAt: "next_worker",
     provider: "regex",
-    relatedProviders: ["ida", "hopper", "kuna"],
+    relatedProviders: ["ida", "hopper", "kuna", "binary-ninja"],
     operations: ["search_strings", "search_procedures"],
   },
   "capture.decoder_old_generation_mib": {

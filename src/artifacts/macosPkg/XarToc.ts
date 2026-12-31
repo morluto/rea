@@ -428,20 +428,28 @@ export const xarRecordCarriesData = (
 export const heapRangeRefusal = (
   file: XarTocFile,
   heapLength: number,
+  heapOffset: number,
 ): MacosPkgParseError | undefined => {
   const data = file.data;
   if (data === null) return undefined;
-  if (
-    !Number.isSafeInteger(data.offset) ||
-    !Number.isSafeInteger(data.length) ||
-    data.offset < 0 ||
-    data.length < 0 ||
-    data.offset + data.length > heapLength
-  )
+  if (data.offset + data.length > heapLength) {
+    const offset = heapOffset + data.offset;
     return truncatedInput(
       MACOS_PKG_FORMAT,
       `XAR file ${file.path} heap range ${String(data.offset)}+${String(data.length)} exceeds the ${String(heapLength)}-byte heap`,
-      { field: "data" },
+      {
+        field: "data",
+        ...(Number.isSafeInteger(offset) ? { offset } : {}),
+        ...(data.length > 0
+          ? {
+              extent: {
+                availableBytes: Math.max(0, heapLength - data.offset),
+                requiredBytes: data.length,
+              },
+            }
+          : {}),
+      },
     );
+  }
   return undefined;
 };

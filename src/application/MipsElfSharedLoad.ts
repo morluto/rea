@@ -67,8 +67,9 @@ export const readMipsElfSharedLoad = async (
   }
   if (dynamic === undefined)
     return err("MIPS shared image has no PT_DYNAMIC table");
-  if (dynamic.size === 0 || dynamic.size % 8 !== 0)
-    return err("invalid MIPS ELF32 dynamic table size");
+  const dynamicTableBytes = dynamic.size - (dynamic.size % 8);
+  if (dynamicTableBytes === 0)
+    return err("MIPS PT_DYNAMIC range holds no complete entry");
   if (dynamic.offset > fileSize - dynamic.size)
     return err("MIPS PT_DYNAMIC range extends beyond the file");
   const loadAddresses = loads.map((load) => ({
@@ -142,12 +143,12 @@ export const readMipsElfSharedLoad = async (
   let declaresAndroidRelocations = false;
   for (
     let offset = 0;
-    offset < dynamic.size && !terminated;
+    offset < dynamicTableBytes && !terminated;
     offset += chunkBytes
   ) {
     const chunk = await read(
       dynamic.offset + offset,
-      Math.min(chunkBytes, dynamic.size - offset),
+      Math.min(chunkBytes, dynamicTableBytes - offset),
       "dynamic table",
     );
     if (!chunk.ok) return chunk;

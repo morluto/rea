@@ -11,16 +11,22 @@ type DelphiMapHeader =
       readonly kind:
         | "by_name"
         | "by_value"
-        | "structure"
+        | "segments"
+        | "segment_summary"
         | "resource-end"
         | "malformed-lines";
     }
-  | { readonly kind: "lines"; readonly position: DelphiMapSource };
+  | { readonly kind: "lines"; readonly position: DelphiMapSource }
+  | { readonly kind: "entry-point"; readonly address: string | null };
 
 const SOURCE_PREFIX = "Line numbers for";
 const SOURCE_SECTION = /\)[ \t]+segment[ \t]+/gu;
-const NON_LOOKUP_HEADER =
-  /^(?:Start[ \t]+Length[ \t]+Name[ \t]+Class|Detailed map of segments|Program entry point at[ \t]+[0-9a-f]+:[0-9a-f]+)$/iu;
+const SEGMENT_SUMMARY_HEADER = /^Start[ \t]+Length[ \t]+Name[ \t]+Class$/iu;
+const ENTRY_POINT_PREFIX = /^Program entry point at(?:[ \t]+|$)/iu;
+const COORDINATE = /^[0-9a-f]+:[0-9a-f]+$/iu;
+
+export const isDelphiMapCoordinate = (value: string): boolean =>
+  COORDINATE.test(value);
 
 export const delphiMapLines = (text: string) =>
   text.matchAll(/[^\r\n]*(?:\r\n|\r|\n|$)/gu);
@@ -55,7 +61,16 @@ export const parseDelphiMapHeader = (
   if (/^Address[ \t]+Publics by Name$/u.test(line)) return { kind: "by_name" };
   if (/^Address[ \t]+Publics by Value$/u.test(line))
     return { kind: "by_value" };
-  if (NON_LOOKUP_HEADER.test(line)) return { kind: "structure" };
+  if (/^Detailed map of segments$/iu.test(line)) return { kind: "segments" };
+  if (SEGMENT_SUMMARY_HEADER.test(line)) return { kind: "segment_summary" };
+  const entryPrefix = ENTRY_POINT_PREFIX.exec(line)?.[0];
+  if (entryPrefix !== undefined) {
+    const address = line.slice(entryPrefix.length);
+    return {
+      kind: "entry-point",
+      address: isDelphiMapCoordinate(address) ? address : null,
+    };
+  }
   if (line === "Bound resource files") return { kind: "resource-end" };
   if (/^Line numbers for(?:[ \t]|$)/u.test(line)) {
     const position = readSourcePosition(line);
@@ -80,7 +95,8 @@ export const hasDelphiMapHeader = (prefix: Uint8Array, fileSize: number) => {
     if (
       header !== undefined &&
       header.kind !== "resource-end" &&
-      header.kind !== "malformed-lines"
+      header.kind !== "malformed-lines" &&
+      !(header.kind === "entry-point" && header.address === null)
     )
       return true;
   }

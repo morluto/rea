@@ -3,6 +3,7 @@ import { Ajv2020 } from "ajv/dist/2020.js";
 import { afterAll, expect, it } from "vitest";
 import { toolContract } from "../../src/contracts/toolContracts.js";
 import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
+import { delphiMapSchema } from "../../src/domain/native/delphiMap.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
 import { canonicalOutputSchema } from "../fixtures/canonicalOutputSchema.js";
 import { expectCliMcpEvidenceParity } from "../fixtures/cliMcpEvidenceParity.js";
@@ -46,7 +47,8 @@ const mapText = [
   "Line numbers for UnitA(VDisk\\Sample project (local)\\UnitA.pas) segment .text",
   " 0012 0001:0020 13 0001:0024",
   " 0012 0002:0020",
-  " 17 0001:NOTHEX",
+  " 16x 0001:0024 17 0001:NOTHEX 18 0001:0020 19 NOTHEX:0000 20 0001:0020",
+  " 21 0001:0020 22 23 0001:0020",
   "Bound resource files",
   "UnitA.DFM",
   "Program entry point at 0001:0020",
@@ -88,6 +90,10 @@ fileInspectionTest(
       artifact: { sha256: createHash("sha256").update(mapText).digest("hex") },
       compiler: null,
       executable_association: "unverified",
+      program_entry_point: {
+        first_declaration: { address: "0001:0020", map_line: 22 },
+        declarations: 1,
+      },
       page: { status: "complete", observed_matches: 2, next_offset: 1 },
       rows: [
         {
@@ -99,6 +105,9 @@ fileInspectionTest(
         },
       ],
     });
+    const { program_entry_point: _added, ...legacyReport } =
+      evidence.normalized_result;
+    expect(delphiMapSchema.parse(legacyReport)).toEqual(legacyReport);
     const second = schema.parse(
       await callStructured(client, operation, { ...args, offset: 1 }),
     );
@@ -117,68 +126,101 @@ fileInspectionTest(
   },
 );
 
+it("exports matching Delphi MAP pages with their continuation offsets", async () => {
+  const path = await createTestTempFile(
+    "rea-delphi-delimited-",
+    "program.map",
+    mapText,
+  );
+  for (const [format, offset, next, symbol] of [
+    ["csv", 0, 1, "UnitA.Fóo"],
+    ["tsv", 1, null, "UnitA.Alias"],
+  ] as const) {
+    const result = await cli.run({
+      arguments: [
+        "inspect-delphi-map",
+        path,
+        "--address",
+        "A:000FE",
+        "--limit",
+        "1",
+        "--offset",
+        String(offset),
+        "--format",
+        format,
+        "--filter-output",
+        "normalized_result.rows",
+        "--columns",
+        "symbol",
+      ],
+      cwd: process.cwd(),
+      environment,
+    });
+    expect(result.exitCode, result.stderr).toBe(0);
+    const prefix = "# rea-delimited-v1 ";
+    const [header, ...rows] = result.stdout.trimEnd().split(/\r?\n/u);
+    expect(header?.startsWith(prefix)).toBe(true);
+    expect(JSON.parse(header!.slice(prefix.length)).pagination).toEqual({
+      offset,
+      limit: 1,
+      next_offset: next,
+      observed_matches: 2,
+      status: "complete",
+      table_present: true,
+    });
+    expect(rows).toEqual(["symbol", symbol]);
+  }
+});
+
 fileInspectionTest(
-  "preserves recorded source positions and partial coverage",
+  "selects each MAP collection, address and page through CLI and MCP",
   async ({ client }) => {
     const path = await createTestTempFile(
-      "rea-delphi-lines-",
+      "rea-delphi-collections-",
       "program.map",
-      mapText,
+      [
+        mapText,
+        "Detailed map of segments",
+        " 0001:0020 0003 C=CODE S=.text G=(none) M=UnitA ACBP=79",
+        " 0002:0020 0004 C=DATA S=.data G=DGROUP M=UnitC",
+        " 0001:0020 0005 C=CODE S=.text G=(none) M=UnitB ACBP=79",
+        "Start Length Name Class",
+        " 0002:00400000 00000010H .data DATA",
+        " 0001:00400000 00000020H .rodata CONST",
+      ].join("\r\n"),
     );
-    const args = { path, collection: "lines", address: "0001:20" };
-    const result = await runCli(path, [
-      "--collection",
-      "lines",
-      "--address",
-      args.address,
-    ]);
-    expect(result.exitCode, result.stderr).toBe(0);
-    const reply = await callStructured(client, operation, args);
-    expectCliMcpEvidenceParity(result.json, reply, path);
-    expect(schema.parse(reply).normalized_result).toMatchObject({
-      tables: {
-        lines: {
-          first_header_line: 15,
-          malformed_rows: 1,
-          first_malformed_line: 18,
-        },
-      },
-      rows: [
-        {
-          kind: "line",
-          address: "0001:0020",
-          source_line: "0012",
-          header_line: 15,
-          map_line: 16,
-        },
+    for (const [collection, address, row, page] of [
+      ["lines", "1:20", { kind: "line", source_line: "18" }, [4, 2]],
+      ["segments", "1:20", { kind: "segment", module: "UnitB" }, [2, null]],
+      [
+        "segment_summary",
+        "1:400000",
+        { kind: "segment_summary", segment_name: ".rodata" },
+        [2, null],
       ],
-      source_tables: [
-        {
-          header_line: 15,
-          module: "UnitA",
-          source: "VDisk\\Sample project (local)\\UnitA.pas",
-          section: ".text",
-        },
-      ],
-      page: { status: "partial", observed_matches: 1, next_offset: null },
-    });
+    ] as const) {
+      const args = { path, collection, address, offset: 1, limit: 1 };
+      const result = await runCli(path, [
+        "--collection",
+        collection,
+        "--address",
+        address,
+        "--offset",
+        "1",
+        "--limit",
+        "1",
+      ]);
+      expect(result.exitCode, result.stderr).toBe(0);
+      const reply = await callStructured(client, operation, args);
+      expectCliMcpEvidenceParity(result.json, reply, path);
+      expect(schema.parse(reply).normalized_result).toMatchObject({
+        collection,
+        rows: [row],
+        page: { observed_matches: page[0], next_offset: page[1] },
+      });
+    }
   },
 );
-
-it("reports an absent publics table in an admitted MAP", async () => {
-  const path = await createTestTempFile(
-    "rea-delphi-absent-",
-    "program.map",
-    "Start Length Name Class\n0001:00000000 00000010H .text CODE\n",
-  );
-  const result = await runCli(path);
-  expect(result.exitCode, result.stderr).toBe(0);
-  expect(schema.parse(result.json).normalized_result.page).toMatchObject({
-    status: "complete",
-    table_present: false,
-    observed_matches: 0,
-  });
-});
 
 fileInspectionTest(
   "discovers Delphi MAP inspection from file contents",

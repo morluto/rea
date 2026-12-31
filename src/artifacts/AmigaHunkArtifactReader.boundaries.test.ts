@@ -1,9 +1,11 @@
 import { expect, it } from "vitest";
 
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+
 import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
 import { amigaLoadFile } from "../domain/amigaHunk.fixture.js";
 import {
-  hasAmigaHunkMagic,
+  amigaHunkPrefixDecision,
   type AmigaHunkLimits,
 } from "../domain/amigaHunk.js";
 import type {
@@ -26,33 +28,35 @@ it("acquires the largest resident-library header in fewer than 40 reads", () => 
     probe.write(file.subarray(probe.length, probe.limit));
     reads++;
   }
-  expect(hasAmigaHunkMagic(probe.finish(file.length).prefix, file.length)).toBe(
-    true,
-  );
+  expect(
+    amigaHunkPrefixDecision(probe.finish(file.length).prefix, file.length),
+  ).toEqual({ state: "recognized" });
   expect(reads).toBeLessThan(40);
 });
 
 const read = async (bytes: Buffer, limits?: AmigaHunkLimits) => {
-  const reader = new AmigaHunkArtifactReader(
-    await createTestTempFile("rea-amiga-hunk-boundary-", "program.hunk", bytes),
-    undefined,
-    limits,
+  const reader = closedAfterTest(
+    new AmigaHunkArtifactReader(
+      await createTestTempFile(
+        "rea-amiga-hunk-boundary-",
+        "program.hunk",
+        bytes,
+      ),
+      undefined,
+      limits,
+    ),
   );
   const coverage: ArtifactReaderTraversal[] = [];
   const entries: ArtifactEntry[] = [];
-  try {
-    for await (const entry of reader.entries(undefined, {
-      onCoverage: (value) => coverage.push(value),
-    }))
-      entries.push(entry);
-    return {
-      entries,
-      coverage: coverage[0],
-      metadata: reader.formatMetadata(),
-    };
-  } finally {
-    await reader.close();
-  }
+  for await (const entry of reader.entries(undefined, {
+    onCoverage: (value) => coverage.push(value),
+  }))
+    entries.push(entry);
+  return {
+    entries,
+    coverage: coverage[0],
+    metadata: reader.formatMetadata(),
+  };
 };
 
 it("reports a two-byte header with its available and required bounds", async () => {

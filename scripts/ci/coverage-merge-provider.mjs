@@ -17,21 +17,25 @@ const hitMaps = [
   ["b", "branchMap"],
 ];
 
-function matchingBranchCounts(left, right) {
-  if (
-    !Array.isArray(left) ||
-    !Array.isArray(right) ||
-    left.length !== right.length
-  )
-    return false;
-  for (let i = 0; i < left.length; i++) {
-    if (
-      (!Number.isSafeInteger(left[i]) && i in left) ||
-      (!Number.isSafeInteger(right[i]) && i in right)
-    )
-      return false;
+function validBranchCounts(counts) {
+  for (let i = 0; i < counts.length; i++) {
+    if (!Number.isSafeInteger(counts[i]) && i in counts) return false;
   }
   return true;
+}
+
+function matchingBranchCounts(left, right, packed) {
+  return (
+    Array.isArray(left) &&
+    Array.isArray(right) &&
+    left.length === right.length &&
+    validBranchCounts(left) &&
+    (packed || validBranchCounts(right))
+  );
+}
+
+function compareStarts(left, right) {
+  return left.line - right.line || left.column - right.column;
 }
 
 function recordRange(range, seen) {
@@ -50,11 +54,13 @@ function recordRange(range, seen) {
       seen.byLine.set(start.line, range);
       return true;
     }
-  } else if (!first || start.line > first.start.line) {
-    seen.last = range;
-    return true;
-  } else if (start.line < first.start.line) {
-    return undefined;
+  } else {
+    const order = first ? compareStarts(start, first.start) : 1;
+    if (order < 0) return undefined;
+    if (order > 0) {
+      seen.last = range;
+      return true;
+    }
   }
   if (
     first.start.column === start.column &&
@@ -63,6 +69,7 @@ function recordRange(range, seen) {
   )
     return false;
   const key = `${start.line}:${start.column}-${end.line}:${end.column}`;
+  seen.additionalRanges ??= new Set();
   if (seen.additionalRanges.has(key)) return false;
   seen.additionalRanges.add(key);
   return true;
@@ -72,8 +79,12 @@ function counterId(table, index) {
   return table.sparse?.[index] ?? index;
 }
 
-function hasCanonicalLocations(hits, map, { size, sparse }) {
-  if (sparse || Array.isArray(map) || Object.keys(map).length !== size)
+function hasCanonicalLocations(hits, map, { size, sparse, complete }) {
+  if (
+    sparse ||
+    Array.isArray(map) ||
+    (!complete && Object.keys(map).length !== size)
+  )
     return false;
   return (
     checkLocations(hits, map, size) ??
@@ -82,12 +93,13 @@ function hasCanonicalLocations(hits, map, { size, sparse }) {
 }
 
 function checkLocations(hits, map, size, byLine) {
-  const seen = { last: undefined, byLine, additionalRanges: new Set() };
-  const names = new Set();
+  const seen = { last: undefined, byLine, additionalRanges: undefined };
+  let names;
   for (let id = 0; id < size; id++) {
     const entry = map[id];
     let range = entry;
     if (hits === "f") {
+      names ??= new Set();
       if (typeof entry.name !== "string" || names.has(entry.name)) return false;
       names.add(entry.name);
       range = entry.loc;
@@ -119,7 +131,7 @@ function alignedIds(merged, map, counters, { firstPair, packed, counterIds }) {
     if (hits === "b") {
       for (let i = 0; i < table.size; i++) {
         const key = counterId(table, i);
-        if (!matchingBranchCounts(current[key], next[key])) return;
+        if (!matchingBranchCounts(current[key], next[key], packed)) return;
       }
     } else {
       for (let i = 0; i < table.size; i++) {
@@ -161,10 +173,14 @@ function addHits(merged, file, ids) {
   }
 }
 
-function decode(encoded, maxOutputLength = constants.MAX_STRING_LENGTH) {
+function decode(
+  encoded,
+  maxOutputLength = constants.MAX_STRING_LENGTH,
+  chunkSize = 128 * 1024,
+) {
   return zstdDecompressSync(Buffer.from(encoded, "base64"), {
     maxOutputLength,
-    chunkSize: 128 * 1024,
+    chunkSize,
   });
 }
 
@@ -191,28 +207,23 @@ function unpackColumns(columns) {
       throw new Error("Invalid coverage locations");
     maps[name] = [statements[i], functions[i], branches[i]];
   }
-  return maps;
+  return { maps, names };
 }
 
-function decodeLocations(raw, packed) {
-  let maps = JSON.parse(raw.toString());
-  if (packed === "columns") {
-    maps = unpackColumns(maps);
-    packed = "binary-span";
-  }
-  if (!packed) return maps;
-  const keyed =
-    packed === "keyed" || packed === "implicit-if" || packed === "binary-span";
-  const format = packed === "keyed" ? "pairs" : packed;
-  for (const name of Object.keys(maps)) {
+function decodeLocations(raw, grouped) {
+  const decoded = JSON.parse(raw.toString());
+  const { maps, names } = grouped
+    ? unpackColumns(decoded)
+    : { maps: decoded, names: Object.keys(decoded) };
+  for (const name of names) {
     const map = maps[name];
     if (!Array.isArray(map)) continue;
-    const path = keyed && map.length === 3 ? name : map.shift();
+    const path = map.length === 3 ? name : map.shift();
     if (
       map.length !== 3 ||
       typeof path !== "string" ||
       !map.every(Array.isArray) ||
-      (format !== "tables" && !unpackRanges(map, format))
+      !unpackRanges(map)
     )
       throw new Error("Invalid coverage locations");
     const [statements, functions, branches] = map;
@@ -223,7 +234,11 @@ function decodeLocations(raw, packed) {
       branchMap: expand(branches),
     };
   }
-  return maps;
+  return {
+    maps,
+    names: grouped ? names.sort() : names,
+    keyedByPath: grouped || names.every((name) => maps[name]?.path === name),
+  };
 }
 
 function unpackBranchHits(values, branchPairs, reuse) {
@@ -231,7 +246,7 @@ function unpackBranchHits(values, branchPairs, reuse) {
   for (let i = 0; i < values.length; i++) {
     const left = values[i];
     if (Array.isArray(left)) {
-      if (left.some((value) => !Number.isSafeInteger(value)))
+      if (!validBranchCounts(left))
         throw new Error("Invalid coverage counters");
       values[written++] = left;
       continue;
@@ -256,13 +271,13 @@ function mergeFile(
   target,
   map,
   counts,
-  { compact, pairs, firstPair, counterIds, branchPairs, expandCounts },
+  { firstPair, counterIds, branchPairs, expandCounts },
 ) {
-  const packed = compact && Array.isArray(counts);
+  const packed = Array.isArray(counts);
   if (packed && (counts.length !== 3 || !counts.every(Array.isArray)))
     throw new Error("Invalid coverage counters");
   const hits = packed ? { s: counts[0], f: counts[1], b: counts[2] } : counts;
-  if (packed && pairs) unpackBranchHits(hits.b, branchPairs, !!target);
+  if (packed) unpackBranchHits(hits.b, branchPairs, !!target);
   if (target && !target.all && !map.all && !target.bT && !map.bT) {
     const ids = alignedIds(target, map, hits, {
       firstPair,
@@ -274,7 +289,7 @@ function mergeFile(
       return;
     }
   }
-  if (packed && pairs) branchPairs.length = 0;
+  if (packed) branchPairs.length = 0;
   const { meta, ...locations } = map;
   const { s, f, b } = hits;
   return packed
@@ -288,9 +303,8 @@ function mergeFile(
     : { ...locations, s, f, b, meta };
 }
 
-function readLocations(previous, encoded, packedMaps) {
-  const comparable =
-    previous?.encoded !== undefined && packedMaps === previous.packedMaps;
+function readLocations(previous, encoded, grouped) {
+  const comparable = grouped === previous?.grouped;
   if (
     comparable &&
     (encoded === previous.encoded || encoded === previous.alternate)
@@ -306,31 +320,12 @@ function readLocations(previous, encoded, packedMaps) {
     return { ...previous, encoded, alternate: previous.encoded };
   return {
     encoded,
-    packedMaps,
-    maps: decodeLocations(raw, packedMaps),
+    grouped,
+    ...decodeLocations(raw, grouped),
     remaining,
     merged: 0,
   };
 }
-
-const locationPacking = new Map([
-  ["v5:", "tables"],
-  ["v6:", "ranges"],
-  ["v7:", "deltas"],
-  ["v8:", "rows"],
-  ["v9:", "short-ranges"],
-  ["v10:", "numeric"],
-  ["v11:", "omitted"],
-  ["v12:", "finite"],
-  ["v13:", "anonymous"],
-  ["v14:", "pairs"],
-  ["v15:", "keyed"],
-  ["v16:", "keyed"],
-  ["v17:", "implicit-if"],
-  ["v18:", "binary-span"],
-  ["v19:", "columns"],
-  ["v20:", "columns"],
-]);
 
 function indexedCounters(data, paths) {
   if (!Array.isArray(data) || data.length !== 3)
@@ -356,14 +351,11 @@ function indexedCounters(data, paths) {
   return { names: order, rows };
 }
 
-function counterRows(files, previous, indexed) {
-  if (indexed) {
-    previous.paths ??= Object.keys(previous.maps).sort();
-    return indexedCounters(files, previous.paths);
-  }
+function counterRows(files, previous) {
+  if (previous.grouped) return indexedCounters(files, previous.names);
   const names = Object.keys(files);
   if (
-    names.length !== Object.keys(previous.maps).length ||
+    names.length !== previous.names.length ||
     names.some((name) => !Object.hasOwn(previous.maps, name))
   )
     throw new Error("Mismatched coverage files");
@@ -371,11 +363,17 @@ function counterRows(files, previous, indexed) {
 }
 
 function createCoverageMerger(coverage, reportCount) {
+  let previous;
   const alignmentByTable = new WeakMap();
   const expandCounts = (values, locations) => {
     const counts = expand(values);
-    if (locations && values.every((_, i) => locations[i]))
-      alignmentByTable.set(counts, { locations, size: values.length });
+    const size = values.length;
+    const complete =
+      previous.grouped &&
+      (size === 0 || Object.hasOwn(locations, size - 1)) &&
+      !Object.hasOwn(locations, size);
+    if (complete || (locations && values.every((_, i) => locations[i])))
+      alignmentByTable.set(counts, { locations, size, complete });
     return counts;
   };
   const counterIds = (table, current, next, size) => {
@@ -398,45 +396,24 @@ function createCoverageMerger(coverage, reportCount) {
       alignmentByTable.set(table, alignment);
     return alignment;
   };
-  let previous;
   return (report) => {
     if (typeof report !== "string") return coverage.merge(report);
-    let files;
-    const prefix = report.slice(0, report.indexOf(":") + 1);
-    const packedMaps = locationPacking.get(prefix);
-    const compact = packedMaps !== undefined || prefix === "v4:";
-    if (compact || prefix === "v3:") {
-      const end = report.indexOf(":", prefix.length);
-      if (end < 0) throw new Error("Missing coverage counters");
-      const encoded = report.slice(prefix.length, end);
-      previous = readLocations(previous, encoded, packedMaps);
-      files = JSON.parse(
-        decode(report.slice(end + 1), previous.remaining).toString(),
-      );
-    } else if (prefix === "v2:") {
-      const bytes = decode(report.slice(3));
-      const end = bytes.indexOf("\n");
-      if (end < 0) throw new Error("Missing coverage counters");
-      const raw = bytes.subarray(0, end);
-      if (!previous?.raw?.equals(raw)) {
-        previous = { raw, maps: JSON.parse(raw.toString()), merged: 0 };
-      }
-      files = JSON.parse(bytes.toString("utf8", end + 1));
-    } else {
-      return coverage.merge(JSON.parse(decode(report).toString()));
-    }
-    const { names, rows } = counterRows(files, previous, prefix === "v20:");
+    const [version, encoded, counters] = report.split(":");
+    if (version !== "v18" && version !== "v20")
+      throw new Error("Unsupported coverage report version");
+    if (counters === undefined) throw new Error("Missing coverage counters");
+    previous = readLocations(previous, encoded, version === "v20");
+    const raw = decode(counters, previous.remaining, 2 * 1024 * 1024);
+    const files = JSON.parse(raw.toString());
+    const { names, rows } = counterRows(files, previous);
     const targets =
-      previous.merged > 0 &&
-      names.every((name) => previous.maps[name].path === name)
+      previous.merged > 0 && previous.keyedByPath
         ? coverage.toJSON()
         : undefined;
     const pending = Object.create(null);
     const options = {
-      compact,
       branchPairs: [],
       expandCounts: reportCount > 1 ? expandCounts : expand,
-      pairs: ["v16:", "v17:", "v18:", "v19:", "v20:"].includes(prefix),
       firstPair: previous.merged === 1,
       counterIds,
     };
@@ -453,24 +430,54 @@ function createCoverageMerger(coverage, reportCount) {
 
 const readOnlyReporters = new Set([
   "text",
+  "text-summary",
   fileURLToPath(new URL("./coverage-files-reporter.mjs", import.meta.url)),
 ]);
+
+function thresholdMap(provider, originals, cached) {
+  const map = provider.createCoverageMap();
+  const add = map.addFileCoverage.bind(map);
+  map.addFileCoverage = (file) => {
+    add(file);
+    if (originals[file.path] !== file) return;
+    const copy = map.fileCoverageFor(file.path);
+    if (copy.toJSON() === file.toJSON()) {
+      copy.toSummary = file.toSummary;
+      cached.push(copy);
+    }
+  };
+  return map;
+}
 
 async function generateReports(provider, coverage) {
   const reporters = provider.resolveOptions()?.reporter;
   if (!reporters?.every(([name]) => readOnlyReporters.has(name)))
     return provider.generateReports(coverage, true);
 
-  const files = Object.values(coverage.toJSON());
+  const originals = coverage.toJSON();
+  const files = Object.values(originals);
+  const reporting = Object.create(provider);
+  reporting.createCoverageMap = () => thresholdMap(provider, originals, files);
   try {
     for (const file of files) {
       const read = file.getLineCoverage;
+      const summarize = file.toSummary;
       let lines;
+      let nonemptySummary;
       file.getLineCoverage = () => (lines ??= read.call(file));
+      file.toSummary = () => {
+        if (nonemptySummary) return nonemptySummary;
+        const totals = summarize.call(file);
+        if (!totals.isEmpty()) nonemptySummary = totals;
+        return totals;
+      };
     }
-    await provider.generateReports(coverage, true);
+    await reporting.generateReports(coverage, true);
   } finally {
-    for (const file of files) delete file.getLineCoverage;
+    for (const file of files) {
+      delete file.getLineCoverage;
+      delete file.toSummary;
+    }
   }
 }
 

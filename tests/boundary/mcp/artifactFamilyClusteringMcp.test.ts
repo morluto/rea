@@ -1,3 +1,4 @@
+import { cancelledToolCall } from "../../support/mcp/cancelledToolCall.js";
 import { copyFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { TextReader, Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js";
@@ -19,7 +20,7 @@ import {
 } from "../../../src/domain/evidence.js";
 import { evidenceRecordSelectionSchema } from "../../../src/domain/evidenceRecordSummary.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
-import { inventoryEvidence } from "../../fixtures/artifactComparisonMcp.js";
+import { inventoryEvidence } from "../../fixtures/inspectionInventoryEvidence.js";
 import {
   connectLocalToolsMcp,
   lazyLocalToolsMcp,
@@ -88,24 +89,33 @@ const assertRetainedClosure = async (call: Call, root: Evidence) => {
 };
 
 it.each([
-  ["retained member selection", 1],
-  ["source collection", 3],
+  ["retained member selection", 1, 0],
+  ["a short source collection", 3, 0],
+  ["a long source collection", 3, 320],
 ] as const)(
   "stops artifact clustering when the MCP caller cancels during %s",
-  async (_phase, cancelAtLookup) => {
+  async (_phase, cancelAtLookup, provenanceCount) => {
     const { client, session } = await createApplicationMcpHarness();
     const { left, right } = ARTIFACT_COMPARISON_EXAMPLE;
     const target = evidenceSubjectTarget(left.subject);
     if (target === undefined) throw new Error("Expected an inventory target");
+    const provenance = Array.from({ length: provenanceCount }, (_, index) =>
+      createEvidence(target, left.provider, {
+        operation: "fixture_observation",
+        parameters: { index },
+        result: { index },
+      }),
+    );
+    const provenanceIds = provenance.map(({ evidence_id }) => evidence_id);
     const linkedInventory = createEvidence(target, left.provider, {
       operation: left.operation,
       parameters: left.parameters,
       result: left.normalized_result,
       confidence: left.confidence,
       authority: left.authority,
-      evidenceLinks: [right.evidence_id],
+      evidenceLinks: [right.evidence_id, ...provenanceIds],
     });
-    for (const source of [linkedInventory, right])
+    for (const source of [linkedInventory, right, ...provenance])
       expect(session.recordEvidence(source)).toEqual({
         ok: true,
         value: "added",
@@ -127,6 +137,7 @@ it.each([
       linkedInventory.evidence_id,
       right.evidence_id,
       right.evidence_id,
+      ...provenanceIds,
     ];
     let lookupCount = 0;
     lookups.mockImplementation((id) => {
@@ -138,7 +149,7 @@ it.each([
     });
     const clustered = vi.spyOn(
       await import("../../../src/domain/artifactFamilyClustering.js"),
-      "clusterArtifactFamilies",
+      "clusterArtifactFamilySteps",
     );
     const observed = observeToolCall(request.name, { kind: "none" });
     onTestFinished(() => {
@@ -156,13 +167,17 @@ it.each([
     const serverSide = new Promise<never>(() => undefined);
     await observed.cancelled(serverSide, request.name);
     await observed.settled(serverSide, request.name);
+    const visited = lookups.mock.calls.flat();
+    expect(visited.length).toBeGreaterThanOrEqual(cancelAtLookup);
+    expect(visited).toEqual(expectedLookups.slice(0, visited.length));
+    if (provenanceCount > 0)
+      expect(visited.length).toBeLessThan(expectedLookups.length);
+    else expect(visited).toHaveLength(cancelAtLookup);
     expect({
-      lookups: lookups.mock.calls.flat(),
       clusterings: clustered.mock.calls.length,
       retained: session.evidenceInspectionRecords(request.name).records.length,
       replies: observed.replies.length,
     }).toEqual({
-      lookups: expectedLookups.slice(0, cancelAtLookup),
       clusterings: 0,
       retained: 0,
       replies: 0,
@@ -188,6 +203,89 @@ it.each([
     ).toEqual([retried.evidence_id]);
   },
 );
+
+it("stops building the member index when the MCP caller cancels", async () => {
+  const root = await createTestTempDirectory("rea-cluster-cancel-index-");
+  const first = join(root, "first.zip");
+  const second = join(root, "second.zip");
+  const count = 320;
+  const entries = Array.from(
+    { length: count },
+    (_, index) => [`entry-${index}.txt`, `content-${index}`] as const,
+  );
+  await writeArchive(first, entries);
+  await writeArchive(second, [...entries].reverse());
+  const { call } = await sharedMcp();
+  const sources = [
+    inventoryEvidence(await inspect(call, first)),
+    inventoryEvidence(await inspect(call, second)),
+  ] as const;
+  const { client, session } = await createApplicationMcpHarness();
+  for (const source of sources)
+    expect(session.recordEvidence(source)).toEqual({
+      ok: true,
+      value: "added",
+    });
+  const keys = new Set(
+    artifactInventoryResultSchema
+      .parse(sources[0].normalized_result)
+      .nodes.map(({ artifact_id }) => artifact_id),
+  );
+  expect(keys.size).toBe(count + 1);
+  const request = {
+    name: "cluster_artifacts",
+    arguments: {
+      members: sources.map((source, index) => ({
+        label: String(index),
+        evidence: retained(source),
+      })),
+      detail: "complete",
+    },
+  };
+  const cancelled = cancelledToolCall(client, request);
+  const set = Map.prototype.set;
+  let inserted = 0;
+  const indexed = vi.spyOn(Map.prototype, "set").mockImplementation(function (
+    this: Map<unknown, unknown>,
+    key: unknown,
+    value: unknown,
+  ) {
+    if (
+      typeof key === "string" &&
+      keys.has(key) &&
+      typeof value === "object" &&
+      value !== null &&
+      "observations" in value &&
+      Array.isArray(value.observations) &&
+      ++inserted === 1
+    ) {
+      cancelled.cancelNextTurn();
+    }
+    return set.call(this, key, value);
+  });
+  onTestFinished(() => {
+    indexed.mockRestore();
+  });
+
+  await cancelled.run();
+  indexed.mockRestore();
+  expect.soft(inserted).toBeLessThan(keys.size);
+  expect(cancelled.replies).toEqual([]);
+  expect(session.evidenceInspectionRecords(request.name).records).toHaveLength(
+    0,
+  );
+  for (const source of sources)
+    expect(session.evidenceForAnalysis(source.evidence_id)).toEqual(source);
+
+  await expect(client.ping()).resolves.toEqual({});
+  const retry = evidenceResult(
+    await client.callTool(request),
+    artifactFamilyClusteringResultSchema,
+  );
+  expect(retry.summary.shared_member_groups).toBe(count);
+  const shared = retry.shared_members.map(({ artifact_id }) => artifact_id);
+  expect(shared).toEqual([...shared].sort());
+});
 
 it("clusters retained, aliased summary and inline sources after their files are removed", async () => {
   const root = await createTestTempDirectory("rea-cluster-sources-");

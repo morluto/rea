@@ -5,6 +5,7 @@ import { indexJavaScriptBindingsSteps } from "../../../tests/fixtures/javascript
 import {
   semanticClassPropertyReferences,
   semanticNativePrototypeChain,
+  semanticObjectAccessorReferences,
   semanticObjectPropertyReferences,
 } from "./javascriptSemanticObjectReferences.js";
 import { completeSemanticSteps } from "./javascriptSemanticTraversal.js";
@@ -107,6 +108,42 @@ const objectAndState = (source: string) => {
     state: completeSemanticSteps(indexJavaScriptBindingsSteps(parsed.program)),
   };
 };
+
+it("reuses unknown-key setter candidates with their original order and shadowing", () => {
+  const { object, state } = objectAndState(`
+    const o = {
+      set shadowed(value) {},
+      shadowed: 0,
+      set keep(value) {},
+      __proto__: inherited,
+      get readOnly() { return 1; },
+    };
+  `);
+  const setters = semanticObjectAccessorReferences(object, null, state, "set");
+  expect(setters).toEqual([
+    {
+      node: expect.objectContaining({ type: "Identifier", name: "inherited" }),
+      path: [null],
+      inherited: true,
+    },
+    {
+      node: expect.objectContaining({
+        type: "ObjectMethod",
+        key: expect.objectContaining({ name: "keep" }),
+      }),
+      path: [],
+    },
+  ]);
+  expect(semanticObjectAccessorReferences(object, null, state, "set")).toBe(
+    setters,
+  );
+  expect(
+    semanticObjectAccessorReferences(object, null, state, "set", "own"),
+  ).toEqual(setters.slice(1));
+  expect(
+    semanticObjectAccessorReferences(object, "shadowed", state, "set"),
+  ).toEqual([]);
+});
 
 const spelled = (
   fixture: ReturnType<typeof objectAndState>,

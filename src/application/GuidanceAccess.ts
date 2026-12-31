@@ -1,3 +1,5 @@
+import { safeParseBase64UrlJson } from "../domain/safeJson.js";
+import { isRecord } from "../kernel/isRecord.js";
 import {
   fileStatStamp,
   sameFileStatStamp,
@@ -170,7 +172,14 @@ const guidanceInterruption = (
   operation: string,
   signal: AbortSignal | undefined,
 ): GuidanceInterruption | undefined => {
-  if (isAbortOf(cause, signal)) return cancelledBy(operation, signal);
+  if (
+    isAbortOf(cause, signal) ||
+    (cause instanceof ArtifactReaderFailure &&
+      cause.reason === "cancelled" &&
+      cause.cleanup === undefined &&
+      isAbortOf(cause.cancellation?.reason, signal))
+  )
+    return cancelledBy(operation, signal);
   const cleanupFailed =
     cause instanceof RetainedRegularFileCleanupFailure ||
     (cause instanceof ArtifactReaderFailure && cause.cleanup !== undefined);
@@ -378,7 +387,7 @@ const runGuidanceOperation = async <Value>(
               });
             else await child.close();
           }
-        });
+        }, signal);
       } catch (cause: unknown) {
         const error = guidanceInterruption(
           cause,
@@ -486,10 +495,11 @@ const searchGuidanceInScope = async (
     });
 
   const queryWords = words(parsed.data.query);
-  const { coverage, ranked } = rankSections(
+  const { coverage, ranked } = await rankSections(
     bundle,
     queryWords,
     queryWords.filter((word) => !GENERIC_QUERY_WORDS.has(word)),
+    signal,
   );
 
   if (ranked.length === 0)
@@ -553,14 +563,27 @@ interface SectionRanking {
   readonly ranked: readonly RankedSection[];
 }
 
-const rankSections = (
+const GUIDANCE_RANKING_BATCH_SIZE = 128;
+
+const rankSections = async (
   bundle: GuidanceBundle,
   queryWords: readonly string[],
   specificWords: readonly string[],
-): SectionRanking => {
+  signal: AbortSignal | undefined,
+): Promise<SectionRanking> => {
   if (specificWords.length === 0) return { coverage: [], ranked: [] };
+  signal?.throwIfAborted();
+  let examined = 0;
+  const batchComplete = () =>
+    signal !== undefined && ++examined % GUIDANCE_RANKING_BATCH_SIZE === 0;
+  const checkCancellation = async () => {
+    await dispatchQueuedInterrupts();
+    signal?.throwIfAborted();
+  };
   const bySection = new Map<GuideSection, TermCoverage>();
-  const coverage = bundle.sections.map((section) => {
+  const coverage: TermCoverage[] = [];
+  for (const section of bundle.sections) {
+    if (batchComplete()) await checkCancellation();
     const own =
       bundle.ownWordsBySection.get(section) ??
       new Set(words(section.ownContent));
@@ -572,11 +595,12 @@ const rankSections = (
       childCovers: false,
     };
     bySection.set(section, fact);
-    return fact;
-  });
+    coverage.push(fact);
+  }
   const covers = (terms: ReadonlySet<string>): boolean =>
     specificWords.every((word) => terms.has(word));
   for (let index = coverage.length - 1; index >= 0; index -= 1) {
+    if (batchComplete()) await checkCancellation();
     const fact = coverage[index]!;
     const parent =
       fact.section.parent === undefined
@@ -588,6 +612,7 @@ const rankSections = (
   }
   const ranked: RankedSection[] = [];
   for (let index = 0; index < coverage.length; index += 1) {
+    if (batchComplete()) await checkCancellation();
     const fact = coverage[index]!;
     if (!covers(fact.subtree)) continue;
     const own = new Set(fact.own);
@@ -620,6 +645,7 @@ const rankSections = (
       compareUtf16Strings(left.section.guide, right.section.guide) ||
       left.section.ordinal - right.section.ordinal,
   );
+  if (signal !== undefined) await checkCancellation();
   return { coverage, ranked };
 };
 
@@ -788,42 +814,42 @@ const encodeGuidanceCursor = (cursor: GuidanceCursor): string =>
 
 const decodeGuidanceToken = (token: string, prefix: string) => {
   if (!token.startsWith(prefix)) return undefined;
-  try {
-    const value: unknown = JSON.parse(
-      Buffer.from(token.slice(prefix.length), "base64url").toString("utf8"),
-    );
-    if (typeof value !== "object" || value === null) return undefined;
-    const item = value as Partial<GuidanceCursor & LocatorIdentity>;
-    return item.v === 1 && isDigest(item.bundle) ? item : undefined;
-  } catch {
-    return undefined;
-  }
+  const parsed = safeParseBase64UrlJson(token.slice(prefix.length));
+  if (!parsed.ok || !isRecord(parsed.value)) return undefined;
+  const { v, bundle } = parsed.value;
+  return v === 1 && isDigest(bundle)
+    ? { bundle, value: parsed.value }
+    : undefined;
 };
 
 const decodeGuidanceCursor = (cursor: string): GuidanceCursor | undefined => {
   const item = decodeGuidanceToken(cursor, GUIDANCE_CURSOR_PREFIX);
+  if (item === undefined) return undefined;
+  const { query, offset } = item.value;
   if (
-    item === undefined ||
-    !isDigest(item.query) ||
-    typeof item.offset !== "number" ||
-    !Number.isInteger(item.offset) ||
-    item.offset < 1
+    !isDigest(query) ||
+    typeof offset !== "number" ||
+    !Number.isSafeInteger(offset) ||
+    offset < 1
   )
     return undefined;
-  return item as GuidanceCursor;
+  return { v: 1, bundle: item.bundle, query, offset };
 };
 
 const decodeLocator = (locator: string): LocatorIdentity | undefined => {
   const item = decodeGuidanceToken(locator, GUIDANCE_LOCATOR_PREFIX);
+  if (item === undefined) return undefined;
+  const { guide, ordinal, section } = item.value;
   if (
-    item === undefined ||
-    typeof item.guide !== "string" ||
-    !(MANAGED_SKILL_FILES as readonly string[]).includes(item.guide) ||
-    !Number.isInteger(item.ordinal) ||
-    !isDigest(item.section)
+    typeof guide !== "string" ||
+    !MANAGED_SKILL_FILES.some((file) => file === guide) ||
+    typeof ordinal !== "number" ||
+    !Number.isSafeInteger(ordinal) ||
+    ordinal < 0 ||
+    !isDigest(section)
   )
     return undefined;
-  return item as LocatorIdentity;
+  return { v: 1, bundle: item.bundle, guide, ordinal, section };
 };
 
 const originalOffset = (text: string, remaining: number): number => {

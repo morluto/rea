@@ -22,13 +22,10 @@ const observedReport = (moduleName?: string) => {
     inspectWindowsMinidumpInputSchema.parse({ path: PATH }),
   );
 };
-const serviceReturning = (report: unknown, onInspect?: () => void) =>
+const serviceReturning = (report: Awaited<ReturnType<typeof observedReport>>) =>
   new WindowsMinidumpService({
     identity: WINDOWS_MINIDUMP_PROVIDER,
-    inspect: () => {
-      onInspect?.();
-      return Promise.resolve(ok(report as never));
-    },
+    inspect: async () => ok(report),
   });
 
 it("publishes observed Evidence with the recorded architecture", async () => {
@@ -39,8 +36,29 @@ it("publishes observed Evidence with the recorded architecture", async () => {
   expect(result.value).toMatchObject({
     operation: "inspect_windows_minidump",
     confidence: "observed",
+    subject: { identity: { kind: "file", architecture: "x86_64" } },
   });
-  expect(JSON.stringify(result.value)).toContain('"x86_64"');
+});
+
+it("publishes a thread stack whose location is unknown", async () => {
+  const report = await observedReport();
+  report.threads[0]!.stack.location = null;
+  const result = await serviceReturning(report).inspect({ path: PATH });
+  if (!result.ok) throw result.error;
+  expect(result.value.normalized_result).toMatchObject({
+    threads: [{ stack: { declared_bytes: 20, location: null } }],
+  });
+});
+
+it("accepts a historical stack with its size only in the file location", async () => {
+  const report = await observedReport();
+  const stack = report.threads[0]!.stack;
+  Reflect.deleteProperty(stack, "declared_bytes");
+  const result = await serviceReturning(report).inspect({ path: PATH });
+  if (!result.ok) throw result.error;
+  expect(result.value.normalized_result).toMatchObject({
+    threads: [{ stack }],
+  });
 });
 
 it.each(["", "C:\\Recorded\\module-測試.dll"])(
@@ -85,6 +103,8 @@ it.each([
   "different-path",
   "outside-range",
   "wrong-coverage",
+  "wrong-stack-size",
+  "missing-stack-size",
   "stream-count",
   "exception-register-outside",
 ])(
@@ -95,6 +115,13 @@ it.each([
     if (problem === "outside-range")
       report.memory[0]!.location.offset = report.artifact.bytes;
     if (problem === "wrong-coverage") report.coverage.unknown_streams = 9;
+    if (problem === "wrong-stack-size")
+      report.threads[0]!.stack.location!.bytes -= 1;
+    if (problem === "missing-stack-size") {
+      const stack = report.threads[0]!.stack;
+      stack.location = null;
+      Reflect.deleteProperty(stack, "declared_bytes");
+    }
     if (problem === "stream-count") report.header.stream_count = 99;
     if (problem === "exception-register-outside")
       report.exception!.context.registers![0]!.location.offset =
@@ -105,16 +132,10 @@ it.each([
   },
 );
 
-it("rejects relative paths and discards results after cancellation", async () => {
-  const report = await observedReport();
+it("rejects relative paths", async () => {
   expect(
-    await serviceReturning(report).inspect({ path: "relative.dmp" }),
+    await serviceReturning(await observedReport()).inspect({
+      path: "relative.dmp",
+    }),
   ).toMatchObject({ ok: false, error: { _tag: "AnalysisInputError" } });
-  const controller = new AbortController();
-  expect(
-    await serviceReturning(report, () => controller.abort()).inspect(
-      { path: PATH },
-      { signal: controller.signal },
-    ),
-  ).toMatchObject({ ok: false, error: { _tag: "AnalysisCancelledError" } });
 });

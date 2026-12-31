@@ -13,7 +13,6 @@ import {
   x64FunctionStartsImage,
 } from "../../native/apple/MachoFunctionStarts.fixture.js";
 import { parseMachoFunctionStartsFromHandle } from "../../native/apple/MachoFunctionStarts.js";
-import type { StableArtifactHandle } from "../../resources/index.js";
 import { MachoFunctionStartsService } from "./MachoFunctionStartsService.js";
 
 const identity = MACHO_FUNCTION_STARTS_PROVIDER;
@@ -27,15 +26,8 @@ const parsed = (
     path: "/artifacts/program",
     ...raw,
   });
-  const source = bufferByteSource(bytes);
-  const handle: StableArtifactHandle = {
-    sha256: SHA,
-    size: source.size,
-    prefix: source.prefix,
-    readRange: source.readRange,
-  };
   return parseMachoFunctionStartsFromHandle(
-    handle,
+    { ...bufferByteSource(bytes), sha256: SHA },
     { path: input.path, sha256: SHA, bytes: bytes.length },
     input,
   );
@@ -43,14 +35,17 @@ const parsed = (
 
 const arm = await parsed(arm64FunctionStartsImage());
 
-const accept = (value: MachoFunctionStarts) =>
+const inspect = (value: MachoFunctionStarts, architecture?: string) =>
   new MachoFunctionStartsService({
     identity,
     inspect: () => Promise.resolve(ok(value)),
-  }).inspect({ path: value.artifact.path });
+  }).inspect({
+    path: value.artifact.path,
+    ...(architecture === undefined ? {} : { architecture }),
+  });
 
 it("records Mach-O function starts for the selected image", async () => {
-  const result = await accept(arm);
+  const result = await inspect(arm);
   if (!result.ok) throw result.error;
   expect(result.value).toMatchObject({
     confidence: "observed",
@@ -80,15 +75,17 @@ it("records Mach-O function starts for the selected image", async () => {
     ),
     { architecture: "x86_64" },
   );
-  const selected = await new MachoFunctionStartsService({
-    identity,
-    inspect: () => Promise.resolve(ok(universal)),
-  }).inspect({ path: universal.artifact.path, architecture: "x86_64" });
+  const selected = await inspect(universal, "x86_64");
   if (!selected.ok) throw selected.error;
   expect(selected.value.subject.identity).toMatchObject({
     format: "mach-o-universal",
     architecture: "x86_64",
   });
+  expect(selected.value.locations).toEqual([
+    { kind: "artifact-path", path: universal.artifact.path },
+    { kind: "file-offset-range", start: 0xa000, end: 0xa005 },
+    { kind: "file-offset-range", start: 0xa200, end: 0xa210 },
+  ]);
 });
 
 it("rejects a report whose coverage status disagrees with its counters", async () => {
@@ -112,7 +109,10 @@ it("rejects a report whose coverage status disagrees with its counters", async (
       ),
     },
   ]) {
-    const result = await accept(inconsistent);
-    expect(result.ok).toBe(false);
+    const result = await inspect(inconsistent);
+    expect(result).toMatchObject({
+      ok: false,
+      error: { _tag: "AnalysisOutputError" },
+    });
   }
 });

@@ -1,3 +1,5 @@
+import { hash } from "node:crypto";
+import { fileURLToPath } from "node:url";
 import { zstdCompressSync, zstdDecompressSync } from "node:zlib";
 
 import { expect, it } from "vitest";
@@ -36,8 +38,20 @@ async function packedCoverage() {
   const row: unknown[] = JSON.parse(
     zstdDecompressSync(Buffer.from(counters!, "base64")).toString(),
   )["branch.ts"];
+  map.addFileCoverage({
+    path: "empty.json",
+    statementMap: {},
+    s: {},
+    fnMap: {},
+    f: {},
+    branchMap: {},
+    b: {},
+  });
+  const combined = new Reporter({});
+  combined.onCoverage(map);
   return {
     provider,
+    combined: combined.coverage,
     valid: reporter.coverage,
     withCounts: (index: number, counts: unknown[]) => {
       const encoded = JSON.stringify({ "branch.ts": row.with(index, counts) });
@@ -70,19 +84,65 @@ it("preserves Istanbul's fallback for non-numeric scalar counts on either side",
   expect(results).toEqual([statement, statement, fn, fn]);
 });
 
-it("reuses line hits only while read-only merge reporters run", async () => {
-  const { provider, valid } = await packedCoverage();
-  const reporters = [["text"]];
+it("drops unmatched trailing locations when both indexed shards have short hit tables", async () => {
+  const { provider } = await packedCoverage();
+  const encode = (value: unknown) =>
+    zstdCompressSync(JSON.stringify(value)).toString("base64");
+  const paths = ["empty.ts", "partial.ts"];
+  const empty = [[], []];
+  const locations = encode([paths, [[101], [101, 101]], empty, empty]);
+  const counters = encode([
+    hash("sha256", JSON.stringify(paths)),
+    [0, 1],
+    [
+      [[], [], []],
+      [[3], [], []],
+    ],
+  ]);
+  const report = `v20:${locations}:${counters}`;
+  provider.generateReports = async (map) => {
+    expect(map.fileCoverageFor("empty.ts").statementMap).toEqual({});
+    const partial = map.fileCoverageFor("partial.ts");
+    expect(Object.keys(partial.statementMap)).toEqual(["0"]);
+    expect(partial.getLineCoverage()).toEqual({ 1: 6 });
+  };
+  await provider.mergeReports([report, report]);
+});
+
+it("shares merged line hits and threshold summaries only during read-only reporting", async () => {
+  const { provider, combined: valid } = await packedCoverage();
+  const files = fileURLToPath(
+    new URL("../../../scripts/ci/coverage-files-reporter.mjs", import.meta.url),
+  );
+  const reporters = [["text"], [files], ["text-summary"]];
   Object.assign(provider, { resolveOptions: () => ({ reporter: reporters }) });
   const failure = new Error("report failed");
   const retained: Array<() => number | undefined> = [];
-  provider.generateReports = async (map) => {
+  provider.generateReports = async function (map) {
     const file = map.fileCoverageFor("branch.ts");
     const lines = file.getLineCoverage();
     expect(lines[1]).toBe(4);
     expect(file.getLineCoverage()).toBe(lines);
+    const summary = file.toSummary();
+    expect(summary.branches).toMatchObject({ covered: 1, total: 2 });
+    const threshold = this.createCoverageMap();
+    threshold.addFileCoverage(file);
+    const copy = threshold.fileCoverageFor(file.path);
+    expect(copy.toSummary()).toBe(summary);
+    const empty = map.fileCoverageFor("empty.json");
+    const htmlSummary = empty.toSummary();
+    htmlSummary.branches.pct = 0;
+    threshold.addFileCoverage(empty);
+    expect(threshold.fileCoverageFor(empty.path).toSummary().branches.pct).toBe(
+      100,
+    );
+    const other = this.createCoverageMap();
+    other.addFileCoverage({ ...file.toJSON(), s: { 0: 0 } });
+    expect(other.getCoverageSummary().statements.covered).toBe(0);
     retained.push(() => {
       file.resetHits();
+      expect(file.toSummary().branches.covered).toBe(0);
+      expect(copy.toSummary().branches.covered).toBe(0);
       return file.getLineCoverage()[1];
     });
     if (retained.length === 2) throw failure;
@@ -95,8 +155,10 @@ it("reuses line hits only while read-only merge reporters run", async () => {
   provider.generateReports = async (map) => {
     const file = map.fileCoverageFor("branch.ts");
     expect(file.getLineCoverage()[1]).toBe(2);
+    expect(file.toSummary().statements.covered).toBe(1);
     file.resetHits();
     expect(file.getLineCoverage()[1]).toBe(0);
+    expect(file.toSummary().statements.covered).toBe(0);
   };
   await provider.mergeReports([valid]);
 });

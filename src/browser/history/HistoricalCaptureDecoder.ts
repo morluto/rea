@@ -63,7 +63,7 @@ import { snapshotEnvironment } from "../../process/snapshotEnvironment.js";
 import type { AnalysisSettingsReader } from "../../domain/analysisSettings.js";
 import type { ArtifactMemberCount } from "../../domain/artifactReaderLimits.js";
 import {
-  operationZipMemberCount,
+  runtimeArtifactMemberCount,
   zipMemberCountRefusal,
 } from "../../config/artifactMemberCount.js";
 import {
@@ -211,7 +211,7 @@ export class HistoricalCaptureDecoder {
           phase = "decoder";
           const memberCount =
             input.format === "saz"
-              ? operationZipMemberCount(this.environment, this.settings)
+              ? runtimeArtifactMemberCount(this.environment, this.settings)
               : undefined;
           runtime = await this.createRuntime();
           const snapshotPath = join(runtime.path, "capture.snapshot");
@@ -379,6 +379,9 @@ export class HistoricalCaptureDecoder {
             runtime_attribution: "unknown" as const,
             limitations: [
               ...(adapter.limitations ?? []),
+              ...("limitations" in reply.value
+                ? (reply.value.limitations ?? [])
+                : []),
               "This is retained producer evidence, without live browser transaction IDs, scenario provenance, execution attribution or deployment authenticity. Recorded URLs are never fetched.",
               "Every record is decoded before selection; no partial success is returned on malformed input or a resource limit.",
               "Known authentication headers/cookies and explicitly marked literal values are excluded. Unknown extension names do not establish sensitivity.",

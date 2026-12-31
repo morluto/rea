@@ -25,97 +25,93 @@ it("shares a typed string scan across concurrent searches and exact address read
     stringDelayMs: 50,
   });
   const client = open();
-  try {
-    const [literal, regex] = await Promise.all([
-      run(client, "search_strings", { pattern: "FIXTURE" }),
-      run(client, "search_strings", { pattern: "^δ", mode: "regex" }),
-    ]);
-    expect(literal.result).toEqual([
-      {
-        address: "0x3000",
-        value: "REA fixture prompt",
-        string: {
-          encoding: "ascii",
-          encoding_status: "observed",
-          termination: "present_or_not_required",
-          byte_length: 19,
-        },
+  const [literal, regex] = await Promise.all([
+    run(client, "search_strings", { pattern: "FIXTURE" }),
+    run(client, "search_strings", { pattern: "^δ", mode: "regex" }),
+  ]);
+  expect(literal.result).toEqual([
+    {
+      address: "0x3000",
+      value: "REA fixture prompt",
+      string: {
+        encoding: "ascii",
+        encoding_status: "observed",
+        termination: "present_or_not_required",
+        byte_length: 19,
       },
-    ]);
-    expect(regex.result).toEqual([
-      {
-        address: "0x3020",
-        value: "Δelta",
-        string: {
-          encoding: "utf8",
-          encoding_status: "observed",
-          termination: "missing",
-          byte_length: 6,
-        },
+    },
+  ]);
+  expect(regex.result).toEqual([
+    {
+      address: "0x3020",
+      value: "Δelta",
+      string: {
+        encoding: "utf8",
+        encoding_status: "observed",
+        termination: "missing",
+        byte_length: 6,
       },
-    ]);
-    expect(literal.rawResult).toMatchObject({
-      strings: {
-        kind: "kuna-string-inventory",
-        sha256: expect.stringMatching(/^[0-9a-f]{64}$/u),
-        inventory_count: 2,
-        selected_count: 1,
-        scanned: "sections",
-        xrefs: false,
-      },
-    });
-    expect(literal.limitations).toContainEqual(
-      expect.stringContaining("not proof of absence"),
-    );
-    expect(regex.limitations).toContainEqual(
-      expect.stringContaining("Regex mode uses ECMAScript Unicode semantics"),
-    );
-    expect(literal.limitations).not.toContainEqual(
-      expect.stringContaining("Regex mode uses ECMAScript Unicode semantics"),
-    );
-    const exact = await run(client, "list_strings", { address: "0X00003020" });
-    expect(exact.result).toEqual(regex.result);
-    expect(
-      (
-        await run(client, "search_strings", {
-          pattern: "fixture",
-          case_sensitive: true,
-        })
-      ).result,
-    ).toEqual(literal.result);
-    expect(
-      (
-        await run(client, "search_strings", {
-          pattern: "FIXTURE",
-          case_sensitive: true,
-        })
-      ).result,
-    ).toEqual([]);
-    const commands = (await fakeKunaCalls(kuna)).map(({ argv }) => argv[0]);
-    expect(commands.filter((command) => command !== "--version")).toEqual([
-      "strings",
-    ]);
-    for (const address of ["invalid", "0x1ffffffffffffffff"])
-      expect(await client.execute("list_strings", { address })).toMatchObject({
-        ok: false,
-        error: {
-          _tag: "AnalysisInputError",
-          issues: [{ path: ["address"], reason: "invalid_format" }],
-        },
-      });
-    expect(
-      await client.execute("search_strings", { pattern: "[", mode: "regex" }),
-    ).toMatchObject({
+    },
+  ]);
+  expect(literal.rawResult).toMatchObject({
+    strings: {
+      kind: "kuna-string-inventory",
+      sha256: expect.stringMatching(/^[0-9a-f]{64}$/u),
+      inventory_count: 2,
+      selected_count: 1,
+      scanned: "sections",
+      xrefs: false,
+    },
+  });
+  expect(literal.limitations).toContainEqual(
+    expect.stringContaining("not proof of absence"),
+  );
+  expect(regex.limitations).toContainEqual(
+    expect.stringContaining("Regex mode uses ECMAScript Unicode semantics"),
+  );
+  expect(literal.limitations).not.toContainEqual(
+    expect.stringContaining("Regex mode uses ECMAScript Unicode semantics"),
+  );
+  const exact = await run(client, "list_strings", { address: "0X00003020" });
+  expect(exact.result).toEqual(regex.result);
+  expect(
+    (
+      await run(client, "search_strings", {
+        pattern: "fixture",
+        case_sensitive: true,
+      })
+    ).result,
+  ).toEqual(literal.result);
+  expect(
+    (
+      await run(client, "search_strings", {
+        pattern: "FIXTURE",
+        case_sensitive: true,
+      })
+    ).result,
+  ).toEqual([]);
+  const commands = (await fakeKunaCalls(kuna)).map(({ argv }) => argv[0]);
+  expect(commands.filter((command) => command !== "--version")).toEqual([
+    "strings",
+  ]);
+  for (const address of ["invalid", "0x1ffffffffffffffff"])
+    expect(await client.execute("list_strings", { address })).toMatchObject({
       ok: false,
       error: {
         _tag: "AnalysisInputError",
-        issues: [{ path: ["pattern"], reason: "invalid_format" }],
+        issues: [{ path: ["address"], reason: "invalid_format" }],
       },
     });
-    expect((await run(client, "list_strings")).result).toHaveLength(2);
-  } finally {
-    expect(await client.close()).toEqual({ ok: true, value: null });
-  }
+  expect(
+    await client.execute("search_strings", { pattern: "[", mode: "regex" }),
+  ).toMatchObject({
+    ok: false,
+    error: {
+      _tag: "AnalysisInputError",
+      issues: [{ path: ["pattern"], reason: "invalid_format" }],
+    },
+  });
+  expect((await run(client, "list_strings")).result).toHaveLength(2);
 });
 
 it("returns every encoding at an exact address in numeric inventory order", async () => {
@@ -129,32 +125,26 @@ it("returns every encoding at an exact address in numeric inventory order", asyn
     ],
   });
   const client = open();
-  try {
-    const exact = await run(client, "list_strings", { address: "0X000010" });
-    expect(exact.result).toMatchObject([
-      { address: "0x10", string: { encoding: "ascii" } },
-      { address: "0x10", string: { encoding: "utf16" } },
-      { address: "0x10", string: { encoding: "utf8" } },
-    ]);
-    expect(exact.rawResult).toMatchObject({
-      strings: { inventory_count: 5, selected_count: 3 },
-    });
-    const complete = await run(client, "list_strings");
-    expect(complete.result).toMatchObject([
-      { address: "0xf" },
-      { address: "0x10" },
-      { address: "0x10" },
-      { address: "0x10" },
-      { address: "0x100" },
-    ]);
-    for (const address of ["0x0", "0x11", "0xffffffffffffffff"])
-      expect((await run(client, "list_strings", { address })).result).toEqual(
-        [],
-      );
-    expect(await scans(kuna)).toHaveLength(1);
-  } finally {
-    expect(await client.close()).toEqual({ ok: true, value: null });
-  }
+  const exact = await run(client, "list_strings", { address: "0X000010" });
+  expect(exact.result).toMatchObject([
+    { address: "0x10", string: { encoding: "ascii" } },
+    { address: "0x10", string: { encoding: "utf16" } },
+    { address: "0x10", string: { encoding: "utf8" } },
+  ]);
+  expect(exact.rawResult).toMatchObject({
+    strings: { inventory_count: 5, selected_count: 3 },
+  });
+  const complete = await run(client, "list_strings");
+  expect(complete.result).toMatchObject([
+    { address: "0xf" },
+    { address: "0x10" },
+    { address: "0x10" },
+    { address: "0x10" },
+    { address: "0x100" },
+  ]);
+  for (const address of ["0x0", "0x11", "0xffffffffffffffff"])
+    expect((await run(client, "list_strings", { address })).result).toEqual([]);
+  expect(await scans(kuna)).toHaveLength(1);
 });
 
 it("does not publish or cache a miscounted inventory after the producer exits", async () => {
@@ -162,22 +152,18 @@ it("does not publish or cache a miscounted inventory after the producer exits", 
     strings: "miscounted",
   });
   const client = open();
-  try {
-    expect(
-      await client.execute("search_strings", { pattern: "fixture" }),
-    ).toMatchObject({
-      ok: false,
-      error: {
-        _tag: "AnalysisOutputError",
-        reason: expect.stringContaining("count disagrees"),
-      },
-    });
-    await setFakeKunaBehavior(kuna, {});
-    expect((await run(client, "list_strings")).result).toHaveLength(2);
-    expect(await scans(kuna)).toHaveLength(2);
-  } finally {
-    expect(await client.close()).toEqual({ ok: true, value: null });
-  }
+  expect(
+    await client.execute("search_strings", { pattern: "fixture" }),
+  ).toMatchObject({
+    ok: false,
+    error: {
+      _tag: "AnalysisOutputError",
+      reason: expect.stringContaining("count disagrees"),
+    },
+  });
+  await setFakeKunaBehavior(kuna, {});
+  expect((await run(client, "list_strings")).result).toHaveLength(2);
+  expect(await scans(kuna)).toHaveLength(2);
 });
 
 it("parses a scan larger than any fixed output buffer as it streams", async () => {
@@ -186,21 +172,17 @@ it("parses a scan larger than any fixed output buffer as it streams", async () =
     stringPadding: padding,
   });
   const client = open();
-  try {
-    const listed = await run(client, "list_strings");
-    expect(listed.result).toHaveLength(2);
-    expect(listed.rawResult).toMatchObject({
-      strings: {
-        bytes: expect.any(Number),
-        inventory_count: 2,
-      },
-    });
-    expect(
-      (listed.rawResult as { strings: { bytes: number } }).strings.bytes,
-    ).toBeGreaterThan(padding);
-  } finally {
-    expect(await client.close()).toEqual({ ok: true, value: null });
-  }
+  const listed = await run(client, "list_strings");
+  expect(listed.result).toHaveLength(2);
+  expect(listed.rawResult).toMatchObject({
+    strings: {
+      bytes: expect.any(Number),
+      inventory_count: 2,
+    },
+  });
+  expect(
+    (listed.rawResult as { strings: { bytes: number } }).strings.bytes,
+  ).toBeGreaterThan(padding);
 });
 
 it("stops Kuna at the first contradictory row instead of awaiting the rest", async () => {
@@ -210,26 +192,22 @@ it("stops Kuna at the first contradictory row instead of awaiting the rest", asy
     { REA_KUNA_PROJECT_TIMEOUT_MS: "60000" },
   );
   const client = open();
-  try {
-    expect(
-      await client.execute("search_strings", { pattern: "fixture" }),
-    ).toMatchObject({
-      ok: false,
-      error: {
-        _tag: "AnalysisOutputError",
-        operation: "search_strings",
-        diagnostics: {
-          code: "address_hex_disagrees",
-          producer_operation: "kuna:strings",
-        },
+  expect(
+    await client.execute("search_strings", { pattern: "fixture" }),
+  ).toMatchObject({
+    ok: false,
+    error: {
+      _tag: "AnalysisOutputError",
+      operation: "search_strings",
+      diagnostics: {
+        code: "address_hex_disagrees",
+        producer_operation: "kuna:strings",
       },
-    });
-    await setFakeKunaBehavior(kuna, {});
-    expect((await run(client, "list_strings")).result).toHaveLength(2);
-    expect(await scans(kuna)).toHaveLength(2);
-  } finally {
-    expect(await client.close()).toEqual({ ok: true, value: null });
-  }
+    },
+  });
+  await setFakeKunaBehavior(kuna, {});
+  expect((await run(client, "list_strings")).result).toHaveLength(2);
+  expect(await scans(kuna)).toHaveLength(2);
 });
 
 it("cancels one waiter without stopping the shared scan, and rebuilds in a fresh session", async () => {
@@ -256,20 +234,12 @@ it("cancels one waiter without stopping the shared scan, and rebuilds in a fresh
     expect(await scans(kuna)).toHaveLength(1);
   } finally {
     abort.abort();
-    try {
-      await releaseFakeKunaCommand(kuna, "strings");
-      await Promise.allSettled([cancelled, survivor]);
-    } finally {
-      expect(await first.close()).toEqual({ ok: true, value: null });
-    }
+    await releaseFakeKunaCommand(kuna, "strings");
+    await Promise.allSettled([cancelled, survivor]);
   }
   const fresh = open();
-  try {
-    await run(fresh, "list_strings");
-    expect(await scans(kuna)).toHaveLength(2);
-  } finally {
-    expect(await fresh.close()).toEqual({ ok: true, value: null });
-  }
+  await run(fresh, "list_strings");
+  expect(await scans(kuna)).toHaveLength(2);
 });
 
 it("drains a cancelled last scan before retrying", async () => {
@@ -277,24 +247,16 @@ it("drains a cancelled last scan before retrying", async () => {
     strings: "hang",
   });
   const client = open();
-  try {
-    const abort = new AbortController();
-    const pending = client.execute(
-      "list_strings",
-      {},
-      { signal: abort.signal },
-    );
-    await waitFor(async () => expect(await scans(kuna)).toHaveLength(1));
-    abort.abort();
-    expect(await pending).toMatchObject({
-      ok: false,
-      error: { _tag: "AnalysisCancelledError" },
-    });
-    await setFakeKunaBehavior(kuna, {});
-    expect((await run(client, "list_strings")).result).toHaveLength(2);
-  } finally {
-    expect(await client.close()).toEqual({ ok: true, value: null });
-  }
+  const abort = new AbortController();
+  const pending = client.execute("list_strings", {}, { signal: abort.signal });
+  await waitFor(async () => expect(await scans(kuna)).toHaveLength(1));
+  abort.abort();
+  expect(await pending).toMatchObject({
+    ok: false,
+    error: { _tag: "AnalysisCancelledError" },
+  });
+  await setFakeKunaBehavior(kuna, {});
+  expect((await run(client, "list_strings")).result).toHaveLength(2);
 });
 
 it("retains metadata admission until a string process stop is proven", async () => {
@@ -356,11 +318,7 @@ it("uses the whole-program deadline independently of the single-function budget"
     },
   );
   const client = open();
-  try {
-    expect((await run(client, "list_strings")).result).toHaveLength(2);
-  } finally {
-    expect(await client.close()).toEqual({ ok: true, value: null });
-  }
+  expect((await run(client, "list_strings")).result).toHaveLength(2);
 });
 
 it.each([
@@ -399,76 +357,72 @@ it.each([
       { REA_KUNA_PROJECT_TIMEOUT_MS: mode === "hang" ? "500" : "5000" },
     );
     const client = open();
-    try {
-      const other =
-        starter === "list_strings" ? "search_strings" : "list_strings";
-      const operations = [starter, other] as const;
-      const results = await Promise.all(
-        operations.map((operation) =>
-          client.execute(
-            operation,
-            operation === "search_strings" ? { pattern: "fixture" } : {},
-          ),
+    const other =
+      starter === "list_strings" ? "search_strings" : "list_strings";
+    const operations = [starter, other] as const;
+    const results = await Promise.all(
+      operations.map((operation) =>
+        client.execute(
+          operation,
+          operation === "search_strings" ? { pattern: "fixture" } : {},
         ),
-      );
-      for (const [index, result] of results.entries()) {
-        expect(result).toMatchObject({
-          ok: false,
-          error: {
-            _tag: tag,
-            operation: operations[index],
-            diagnostics: { producer_operation: "kuna:strings" },
+      ),
+    );
+    for (const [index, result] of results.entries()) {
+      expect(result).toMatchObject({
+        ok: false,
+        error: {
+          _tag: tag,
+          operation: operations[index],
+          diagnostics: { producer_operation: "kuna:strings" },
+        },
+      });
+      if (result.ok) throw new Error("expected scan failure");
+      if (mode === "exit-failure")
+        expect(result.error.capturedOutput).toMatchObject({
+          exit_code: 7,
+          stderr: expect.stringContaining("fixture string scan failed"),
+        });
+      if (mode === "hang") {
+        expect(result.error).toMatchObject({ timeoutMs: 500 });
+        expect(projectAnalysisError(result.error)).toMatchObject({
+          code: "provider_timeout",
+          details: {
+            timeout_ms: 500,
+            limit: {
+              setting: "kuna.project_timeout_ms",
+              effective_value: 500,
+              update_mode: "runtime",
+              pending_restart: false,
+            },
           },
         });
-        if (result.ok) throw new Error("expected scan failure");
-        if (mode === "exit-failure")
-          expect(result.error.capturedOutput).toMatchObject({
-            exit_code: 7,
-            stderr: expect.stringContaining("fixture string scan failed"),
-          });
-        if (mode === "hang") {
-          expect(result.error).toMatchObject({ timeoutMs: 500 });
-          expect(projectAnalysisError(result.error)).toMatchObject({
-            code: "provider_timeout",
-            details: {
-              timeout_ms: 500,
-              limit: {
-                setting: "kuna.project_timeout_ms",
-                effective_value: 500,
-                update_mode: "runtime",
-                pending_restart: false,
-              },
-            },
-          });
-        }
-        if (mode === "oversize") {
-          expect(projectAnalysisError(result.error)).toMatchObject({
-            code: "resource_constraint",
-            retryable: false,
-          });
-          expect(result.error.capturedOutput).toMatchObject({
-            stdout: "",
-            truncated: true,
-          });
-        }
       }
-      if (results[0]?.ok === false && results[1]?.ok === false) {
-        expect(results[0].error).not.toBe(results[1].error);
-        expect(results[0].error.cause).toBe(results[1].error.cause);
-      }
-      expect(await scans(kuna)).toHaveLength(1);
       if (mode === "oversize") {
-        await setFakeKunaBehavior(kuna, {});
-        expect(
-          await client.execute("search_strings", { pattern: "fixture" }),
-        ).toMatchObject({
-          ok: false,
-          error: { operation: "search_strings", _tag: tag },
+        expect(projectAnalysisError(result.error)).toMatchObject({
+          code: "resource_constraint",
+          retryable: false,
         });
-        expect(await scans(kuna)).toHaveLength(1);
+        expect(result.error.capturedOutput).toMatchObject({
+          stdout: "",
+          truncated: true,
+        });
       }
-    } finally {
-      expect(await client.close()).toEqual({ ok: true, value: null });
+    }
+    if (results[0]?.ok === false && results[1]?.ok === false) {
+      expect(results[0].error).not.toBe(results[1].error);
+      expect(results[0].error.cause).toBe(results[1].error.cause);
+    }
+    expect(await scans(kuna)).toHaveLength(1);
+    if (mode === "oversize") {
+      await setFakeKunaBehavior(kuna, {});
+      expect(
+        await client.execute("search_strings", { pattern: "fixture" }),
+      ).toMatchObject({
+        ok: false,
+        error: { operation: "search_strings", _tag: tag },
+      });
+      expect(await scans(kuna)).toHaveLength(1);
     }
     if (mode === "oversize") {
       const fresh = open();

@@ -1,11 +1,13 @@
 import type { CallToolResult } from "@modelcontextprotocol/server";
 
-import { toolContract } from "../../src/contracts/toolContracts.js";
+import { contractNamed } from "../../src/cli/contractCliDescription.js";
+import { SESSION_TOOL_CONTRACTS } from "../../src/contracts/sessionToolContracts.js";
 import { parseEvidenceBundle } from "../../src/domain/evidenceBundle.js";
 
 export const parseMcpEvidenceBundle = (response: CallToolResult) =>
   parseEvidenceBundle(
-    toolContract("get_evidence_bundle").outputSchema.parse(
-      response.structuredContent,
-    ).result,
+    contractNamed(
+      SESSION_TOOL_CONTRACTS,
+      "get_evidence_bundle",
+    ).outputSchema.parse(response.structuredContent).result,
   );

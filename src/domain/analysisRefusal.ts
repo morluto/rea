@@ -1,4 +1,5 @@
 import type { AnalysisCallerLifetime } from "./analysisErrorBase.js";
+import type { ArtifactReaderLimitFact } from "./artifactReaderLimits.js";
 import type {
   AnalysisParameterLimit,
   AnalysisSettingLimit,
@@ -129,6 +130,34 @@ const quantity = (
   value: number | string,
   unit: AdjustableBudget["unit"],
 ): string => (unit === "count" ? String(value) : `${String(value)} ${unit}`);
+
+export const artifactReaderLimitRemediation = (
+  operation: string,
+  limit: ArtifactReaderLimitFact,
+): string => {
+  const {
+    parameter,
+    unit,
+    maximum,
+    required_value: required,
+    lower_bound: lowerBound,
+  } = limit;
+  const control = currentAnalysisRefusalSpelling().control(
+    parameter,
+    operation,
+  );
+  const cap = quantity(maximum, unit);
+  if (!limit.can_increase)
+    return `No supported increase to ${control} can admit this observation. The maximum is ${cap}. Keep the complete input, check its declared dimensions and use a reader that supports them if valid.`;
+  const amount = required ?? lowerBound;
+  const next =
+    amount === undefined
+      ? `Select a larger ${control}`
+      : `Set ${control} to at least ${quantity(amount, unit)}`;
+  const more =
+    lowerBound === undefined ? "" : " A later read may require more.";
+  return `${next} (maximum ${cap}) and retry the same complete artifact.${more} Changing the output page size does not raise this limit.`;
+};
 
 const adjustableBudgetRemediation = (
   facts: AdjustableBudgetRefusal,

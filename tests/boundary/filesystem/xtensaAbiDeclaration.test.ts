@@ -1,5 +1,5 @@
-import { open, readFile, type FileHandle } from "node:fs/promises";
-import { describe, expect, it, vi } from "vitest";
+import { readFile } from "node:fs/promises";
+import { describe, expect, it } from "vitest";
 import { parseBinaryTarget } from "../../../src/application/BinaryTargetResolver.js";
 import { AnalysisCancelledError } from "../../../src/domain/analysisErrorCore.js";
 import type { XtensaAbiDeclaration } from "../../../src/domain/binaryTargetTypes.js";
@@ -15,6 +15,7 @@ import {
   elfNoteFixture,
 } from "../../../src/native/elf/ElfNotes.fixture.js";
 import { createTestTempFile } from "../../fixtures/temporaryDirectory.js";
+import { interceptFileHandles } from "../../support/interceptFileHandles.js";
 
 const NOTE_SECTION = 52 + 40;
 const NAMES_SECTION = 52 + 2 * 40;
@@ -167,11 +168,14 @@ describe("Xtensa ELF target resolution", () => {
     expect(ghidraXtensaUnsupportedReason(target)).toBeNull();
     expect(isGhidraXtensaCall0Target(target)).toBe(true);
     expect(ghidraXtensaProfileParameters(target)).toEqual({
+      xtensa_hardware_loops: "loop-back-v1",
       xtensa_calling_convention: "call0-prototype-v1",
     });
     const windowed = await resolveFixture(xtensaElf());
     expect(isGhidraXtensaCall0Target(windowed)).toBe(false);
-    expect(ghidraXtensaProfileParameters(windowed)).toEqual({});
+    expect(ghidraXtensaProfileParameters(windowed)).toEqual({
+      xtensa_hardware_loops: "loop-back-v1",
+    });
   });
 
   it("reads big-endian note words and keeps the header-selected admission", async () => {
@@ -336,34 +340,21 @@ describe("Xtensa .xtensa.info inspection without a declaration", () => {
   it("propagates cancellation during .xtensa.info inspection instead of reporting unknown declarations", async () => {
     const bytes = movedTables(xtensaElf());
     const path = await writeFixture(bytes);
-    const sample = await open(path, "r");
-    const prototype = Object.getPrototypeOf(sample) as Pick<FileHandle, "read">;
-    await sample.close();
-    const original = prototype.read;
     const note = bytes.readUInt32LE(bytes.readUInt32LE(32) + 40 + 16);
     const controller = new AbortController();
     let reachedNote = false;
-    const read = vi.spyOn(prototype, "read").mockImplementation(function (
-      this: FileHandle,
-      ...args: unknown[]
-    ) {
+    interceptFileHandles("read", ({ args, run }) => {
       if (args[3] === note) {
         reachedNote = true;
         controller.abort();
       }
-      return Reflect.apply(original, this, args) as ReturnType<
-        FileHandle["read"]
-      >;
+      return run(...args);
     });
-    try {
-      const result = await parseBinaryTarget(path, {
-        signal: controller.signal,
-      });
-      expect(reachedNote).toBe(true);
-      if (result.ok) throw new Error("Cancelled target resolution succeeded");
-      expect(result.error).toBeInstanceOf(AnalysisCancelledError);
-    } finally {
-      read.mockRestore();
-    }
+    const result = await parseBinaryTarget(path, {
+      signal: controller.signal,
+    });
+    expect(reachedNote).toBe(true);
+    if (result.ok) throw new Error("Cancelled target resolution succeeded");
+    expect(result.error).toBeInstanceOf(AnalysisCancelledError);
   });
 });

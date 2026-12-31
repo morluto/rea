@@ -6,7 +6,7 @@ import {
   sameRegularFileState,
 } from "../filesystem/RegularFile.js";
 import { readFileHandleRange } from "../filesystem/readFileHandleRange.js";
-import type { ByteSource } from "../domain/byteSource.js";
+import type { ByteSource, PrefixedByteSource } from "../domain/byteSource.js";
 import { invariantViolation } from "../domain/internalInvariant.js";
 import { ParseFailureError } from "../domain/parseFailure.js";
 import {
@@ -169,7 +169,7 @@ interface StableArtifactChunkOptions {
   readonly resourceScope?: ArtifactResourceScope | undefined;
 }
 
-export interface StableArtifactStreamOptions extends StableArtifactChunkOptions {
+interface StableArtifactStreamOptions extends StableArtifactChunkOptions {
   readonly onChunk: (chunk: Buffer) => void | Promise<void>;
 }
 
@@ -214,18 +214,28 @@ export const readAdmittedRange = async (
   return bytes;
 };
 
-export const admittedByteSource = (
+export function admittedByteSource(
+  format: string,
+  source: PrefixedByteSource,
+): PrefixedByteSource;
+export function admittedByteSource(
   format: string,
   source: ByteSource,
-): ByteSource => ({
-  size: source.size,
-  ...(source.prefix === undefined ? {} : { prefix: source.prefix }),
-  readRange: (offset, length) =>
-    readAdmittedRange(format, source, offset, length),
-});
+): ByteSource;
+export function admittedByteSource(
+  format: string,
+  source: ByteSource,
+): ByteSource {
+  return {
+    size: source.size,
+    ...(source.prefix === undefined ? {} : { prefix: source.prefix }),
+    readRange: (offset, length) =>
+      readAdmittedRange(format, source, offset, length),
+  };
+}
 
-export interface StableArtifactHandleOptions<
-  Value = unknown,
+interface StableArtifactHandleOptions<
+  Value,
 > extends StableArtifactChunkOptions {
   readonly onIdentity?: (identity: {
     readonly sha256: string;

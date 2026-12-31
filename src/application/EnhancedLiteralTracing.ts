@@ -24,6 +24,7 @@ import { err, ok, type Result } from "../domain/result.js";
 import { analysisErrorWithCancellation } from "../domain/analysisErrorCancellation.js";
 import { stopsTraversal } from "./CallRelationshipTraversal.js";
 import { readCfStringRecord } from "./native/CfStringRecords.js";
+import { readStringInteriorReferences } from "./native/StringInteriorReferences.js";
 import type { EnhancedResult, TraceReference } from "./EnhancedToolTypes.js";
 
 type AnalysisCall = (
@@ -40,6 +41,7 @@ type ObserveCall = (
 
 interface ReferenceTraceRequest {
   readonly matches: readonly LiteralFeatureMatch[];
+  readonly containsQuery: (text: string) => boolean;
   readonly signal?: AbortSignal;
 }
 
@@ -65,7 +67,11 @@ export const traceLiteralFeature = async (
   };
   const searched = await literalMatches(analysis, input, signal);
   if (!searched.ok) return searched;
+  const folded = (text: string): string =>
+    input.case_sensitive ? text : text.toLowerCase();
+  const query = folded(input.query);
   const traced = await traceReferences(analysis, call, observe, {
+    containsQuery: (text) => folded(text).includes(query),
     matches: searched.value.matches,
     ...(signal === undefined ? {} : { signal }),
   });
@@ -144,6 +150,44 @@ const traceReferences = async (
   const containing = new Map<string, TraceContainingProcedure>();
   const imageCoverageGaps = new Set<string>();
   const unreadRecords = new Set<string>();
+  const containingProcedureOf = async (
+    source: string,
+  ): Promise<Result<TraceContainingProcedure, AnalysisError>> => {
+    const known = containing.get(source);
+    if (known !== undefined) return ok(known);
+    const resolved = await call(
+      "resolve_containing_procedure",
+      { address: source },
+      request.signal,
+    );
+    let owner: TraceContainingProcedure;
+    if (resolved.ok) {
+      const parsed = parseContainingProcedureResolution(resolved.value);
+      if (!parsed.ok) return parsed;
+      owner = parsed.value;
+    } else {
+      if (
+        !(resolved.error instanceof AnalysisCapabilityUnavailableError) ||
+        resolved.error.operation !== "resolve_containing_procedure" ||
+        resolved.error.cleanupIncomplete ||
+        resolved.error.retryable
+      )
+        return resolved;
+      if (request.signal?.aborted === true)
+        return err(cancelledBy("trace_feature", request.signal));
+      owner = {
+        query_address: source,
+        status: "unavailable",
+        provider_id: resolved.error.providerId,
+        reason: resolved.error.reason,
+      };
+      residual.push(
+        `Containing procedure for ${source} is unavailable: ${resolved.error.reason}`,
+      );
+    }
+    containing.set(source, owner);
+    return ok(owner);
+  };
   const targets: ReferenceTarget[] = request.matches.map((match) => ({
     address: match.address,
     matchedAddress: match.address,
@@ -205,39 +249,9 @@ const traceReferences = async (
             "provider returned a non-address value",
           ),
         );
-      let containingProcedure = containing.get(source);
-      if (containingProcedure === undefined) {
-        const resolved = await call(
-          "resolve_containing_procedure",
-          { address: source },
-          request.signal,
-        );
-        if (!resolved.ok) {
-          if (
-            !(resolved.error instanceof AnalysisCapabilityUnavailableError) ||
-            resolved.error.operation !== "resolve_containing_procedure" ||
-            resolved.error.cleanupIncomplete ||
-            resolved.error.retryable
-          )
-            return resolved;
-          if (request.signal?.aborted === true)
-            return err(cancelledBy("trace_feature", request.signal));
-          containingProcedure = {
-            query_address: source,
-            status: "unavailable",
-            provider_id: resolved.error.providerId,
-            reason: resolved.error.reason,
-          };
-          residual.push(
-            `Containing procedure for ${source} is unavailable: ${resolved.error.reason}`,
-          );
-        } else {
-          const parsed = parseContainingProcedureResolution(resolved.value);
-          if (!parsed.ok) return parsed;
-          containingProcedure = parsed.value;
-        }
-        containing.set(source, containingProcedure);
-      }
+      const owner = await containingProcedureOf(source);
+      if (!owner.ok) return owner;
+      const containingProcedure = owner.value;
       references.push({
         target_address: target.matchedAddress,
         source_address: source,
@@ -283,6 +297,43 @@ const traceReferences = async (
         });
     }
   }
+  const interiorTraced = new Set<string>();
+  const unreadStrings = new Set<string>();
+  for (const match of request.matches) {
+    if (interiorTraced.has(match.address)) continue;
+    interiorTraced.add(match.address);
+    const interior = await readStringInteriorReferences(
+      analysis,
+      match,
+      request.containsQuery,
+      request.signal,
+    );
+    if (!interior.ok) return interior;
+    if (interior.value.status === "unread") {
+      unreadStrings.add(interior.value.reason);
+      continue;
+    }
+    if (interior.value.status === "unsupported") {
+      residual.push(
+        `Code that points into the middle of matched text is not listed: ${interior.value.reason}`,
+      );
+      break;
+    }
+    for (const { source, byteOffset } of interior.value.references) {
+      const owner = await containingProcedureOf(source);
+      if (!owner.ok) return owner;
+      references.push({
+        target_address: match.address,
+        source_address: source,
+        containing_procedure: owner.value,
+        via: { kind: "string_interior", byte_offset: byteOffset },
+      });
+    }
+  }
+  for (const reason of unreadStrings)
+    residual.push(
+      `Some references into the middle of matched text could not be inspected: ${reason}`,
+    );
   for (const reason of unreadRecords)
     residual.push(
       `Code that uses matched text through Objective-C string literals is not listed, because the literals could not be read: ${reason}`,

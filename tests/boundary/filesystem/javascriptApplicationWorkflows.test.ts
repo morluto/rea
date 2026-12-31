@@ -226,7 +226,8 @@ describe("JavaScript application comparison workflows", () => {
 
 describe("JavaScript application workflow cancellation", () => {
   it("stops resolving retained version-comparison sources when the caller cancels mid-request", () => {
-    const { left, right } = JAVASCRIPT_APPLICATION_VERSION_COMPARISON_EXAMPLE;
+    const { left, right } =
+      JAVASCRIPT_APPLICATION_VERSION_COMPARISON_EXAMPLE.input;
     const sources = [left, right];
     const controller = new AbortController();
     const reason = { request: "cancel version comparison" };
@@ -349,7 +350,7 @@ describe("historical native comparison projections", () => {
 });
 
 describe("complete comparison projections", () => {
-  it("matches rechunked modules by exact source and minified modules by structural fingerprint", async () => {
+  it("matches modules by exact source, structural fingerprint and source-map identity", async () => {
     const root = await createTestTempDirectory("rea-application-versions-");
     const fixtures = await writeVersionedJavaScriptApplicationFixtures(root);
     const [left, right] = await Promise.all([
@@ -385,6 +386,16 @@ describe("complete comparison projections", () => {
         }),
       ]),
     );
+    expect(result.items).toContainEqual(
+      expect.objectContaining({
+        node_kind: "source-module",
+        status: "changed",
+        match: expect.objectContaining({
+          basis: "source-map-identity",
+          confidence: "high",
+        }),
+      }),
+    );
     expect(result.matching.ambiguous).toBeGreaterThanOrEqual(4);
     expect(modules.filter(({ match }) => match.status === "ambiguous")).toEqual(
       expect.arrayContaining([expect.objectContaining({ status: "unknown" })]),
@@ -409,28 +420,6 @@ describe("complete comparison projections", () => {
       /module ordinals|fuzzy pairing/u,
     );
     expectComparisonItemAlgebra(result);
-  });
-
-  it("pairs source-map originals without promoting the match to exact", async () => {
-    const root = await createTestTempDirectory("rea-source-map-versions-");
-    const fixtures = await writeVersionedJavaScriptApplicationFixtures(root);
-    const [left, right] = await Promise.all([
-      analyzeFixture(fixtures.left),
-      analyzeFixture(fixtures.right),
-    ]);
-    const compared = compareApplicationVersionsEvidence({ left, right });
-    if (!compared.ok) throw compared.error;
-    const result = compared.value.result;
-    expect(result.items).toContainEqual(
-      expect.objectContaining({
-        node_kind: "source-module",
-        status: "changed",
-        match: expect.objectContaining({
-          basis: "source-map-identity",
-          confidence: "high",
-        }),
-      }),
-    );
   });
 
   it("keeps incomplete one-sided absence unknown and reports source omissions", () => {

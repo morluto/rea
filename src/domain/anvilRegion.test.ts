@@ -136,6 +136,35 @@ describe("Anvil region layout", () => {
     expect(result.metadata).toMatchObject({ free_sector_count: 3 });
   });
 
+  it("reports a chunk whose allocated sectors extend past the file end", async () => {
+    const full = anvilRegionFixture([{ x: 0, z: 0, sector: 2, sectors: 2 }]);
+    const cut = full.subarray(0, 9000);
+    expect(recognized(cut)).toBe(true);
+    const { result, text } = await limitationsOf(cut);
+    expect(result.complete).toBe(false);
+    expect(text).toContain(
+      "1 Anvil chunk(s) declare a sector allocation that ends past the file; the first is chunk (0, 0).",
+    );
+    expect(result.regions.map((region) => region.path)).toEqual([
+      "chunks/0.0.zlib",
+    ]);
+  });
+
+  it("reports a truncated allocation for an external chunk marker", async () => {
+    const full = anvilRegionFixture([
+      { x: 0, z: 0, sector: 2, type: 0x82, payload: Buffer.alloc(0) },
+    ]);
+    const { result, text } = await limitationsOf(full.subarray(0, 9000));
+    expect(result.regions).toEqual([]);
+    expect(result.metadata.external_chunks).toEqual([
+      { x: 0, z: 0, compression_type: 2, compression: "zlib" },
+    ]);
+    expect(text).toContain(
+      "declare a sector allocation that ends past the file",
+    );
+    expect(text).toContain("are stored in separate .mcc files");
+  });
+
   it("reports nonzero bytes after a payload, not zero padding", async () => {
     const region = anvilRegionFixture([
       { x: 0, z: 0, sector: 2, sectors: 20 },

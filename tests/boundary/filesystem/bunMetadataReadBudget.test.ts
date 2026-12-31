@@ -2,6 +2,8 @@ import { artifactFileByteSource } from "../../../src/artifacts/ArtifactFileRange
 import { open, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it } from "vitest";
+
+import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { decodeBunModuleGraph } from "../../../src/artifacts/bun/BunModuleGraphMembers.js";
 import {
   elfAppendedBunPayload,
@@ -42,7 +44,7 @@ it("keeps scattered tiny metadata reads proportional to the graph instead of cac
     "app",
   );
   await writeFile(path, bytes);
-  const handle = await open(path, "r");
+  const handle = closedAfterTest(await open(path, "r"));
   let bytesRead = 0;
   const guard = bytes.length * 2;
   const counted = observeBunFixtureReads(handle, (count) => {
@@ -52,21 +54,17 @@ it("keeps scattered tiny metadata reads proportional to the graph instead of cac
         "Metadata read amplification crossed the owned test guard",
       );
   });
-  try {
-    const located = await locateBunGraphFixture(
-      artifactFileByteSource(counted, bytes.length),
-    );
-    if (located.status !== "present" || located.graph === undefined)
-      throw new Error("Missing graph");
-    const decoded = await decodeBunModuleGraph(located.graph);
-    expect(decoded.modules).toHaveLength(count);
-    expect(
-      decoded.modules.every((module) => module.nameText.text === "a"),
-    ).toBe(true);
-    expect(bytesRead).toBeLessThan(guard);
-  } finally {
-    await handle.close();
-  }
+  const located = await locateBunGraphFixture(
+    artifactFileByteSource(counted, bytes.length),
+  );
+  if (located.status !== "present" || located.graph === undefined)
+    throw new Error("Missing graph");
+  const decoded = await decodeBunModuleGraph(located.graph);
+  expect(decoded.modules).toHaveLength(count);
+  expect(decoded.modules.every((module) => module.nameText.text === "a")).toBe(
+    true,
+  );
+  expect(bytesRead).toBeLessThan(guard);
 });
 
 it("refuses cumulative uncached metadata work before the next file read", async () => {
@@ -82,7 +80,7 @@ it("refuses cumulative uncached metadata work before the next file read", async 
     "app",
   );
   await writeFile(path, bytes);
-  const handle = await open(path, "r");
+  const handle = closedAfterTest(await open(path, "r"));
   let reads = 0;
   const read = handle.read.bind(handle);
   const counted = new Proxy(handle, {
@@ -94,26 +92,22 @@ it("refuses cumulative uncached metadata work before the next file read", async 
           }
         : Reflect.get(target, key),
   });
-  try {
-    const located = await locateBunGraphFixture(
-      artifactFileByteSource(counted, bytes.length),
-    );
-    if (located.status !== "present" || located.graph === undefined)
-      throw new Error("Missing graph");
-    const graph = located.graph;
-    for (
-      let index = 0;
-      index < Math.floor((256 * 1024 * 1024) / rangeLength);
-      index++
-    )
-      await graph.data.read(0, rangeLength);
-    const admittedReads = reads;
-    await expect(graph.data.read(0, rangeLength)).rejects.toMatchObject({
-      reason: "limit",
-      boundary: "capacity",
-    });
-    expect(reads).toBe(admittedReads);
-  } finally {
-    await handle.close();
-  }
+  const located = await locateBunGraphFixture(
+    artifactFileByteSource(counted, bytes.length),
+  );
+  if (located.status !== "present" || located.graph === undefined)
+    throw new Error("Missing graph");
+  const graph = located.graph;
+  for (
+    let index = 0;
+    index < Math.floor((256 * 1024 * 1024) / rangeLength);
+    index++
+  )
+    await graph.data.read(0, rangeLength);
+  const admittedReads = reads;
+  await expect(graph.data.read(0, rangeLength)).rejects.toMatchObject({
+    reason: "limit",
+    boundary: "capacity",
+  });
+  expect(reads).toBe(admittedReads);
 });

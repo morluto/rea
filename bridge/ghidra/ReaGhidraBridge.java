@@ -238,6 +238,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
     private List<ProcedureEntry> procedureInventory;
     private Map<String, Object> procedureNameIndex;
     private List<StringEntry> stringInventory;
+    private ReaGhidraDelphiStrings delphiStrings;
     private Boolean swiftProgramCached;
     private DecompInterface decompiler;
     private final LinkedHashMap<DecompileCacheKey, SoftReference<DecompileResults>> decompileResults =
@@ -258,6 +259,9 @@ public final class ReaGhidraBridge extends HeadlessScript {
     private long decompileAheadGeneration;
     private static final int DECOMPILE_AHEAD_WORKERS = 8;
     private static final int DECOMPILE_AHEAD_WINDOW = DECOMPILE_RESULT_ENTRIES;
+    private static final int DECOMPILE_AHEAD_NAMES = 256;
+    private static final int DECOMPILE_AHEAD_LARGE_STARTS = 8;
+    private static final int DECOMPILE_AHEAD_LARGE_HELD = 16;
     private static final long DECOMPILE_AHEAD_IDLE_MILLIS = 30_000;
     private static final long DECOMPILE_AHEAD_STOP_MILLIS = 10_000;
     private final Object decompileAheadLock = new Object();
@@ -795,6 +799,9 @@ public final class ReaGhidraBridge extends HeadlessScript {
         String call0 = currentProgram.getOptions(ghidra.program.model.listing.Program.PROGRAM_INFO)
             .getString("REA Xtensa calling convention", null);
         if (call0 != null) result.add("xtensa_calling_convention", JsonParser.parseString(call0));
+        String xtensaLoops = currentProgram.getOptions(ghidra.program.model.listing.Program.PROGRAM_INFO)
+            .getString(ReaGhidraXtensaLoops.REPORT_KEY, null);
+        if (xtensaLoops != null) result.add("xtensa_hardware_loops", JsonParser.parseString(xtensaLoops));
         String riscvCallingConvention = currentProgram.getOptions(ghidra.program.model.listing.Program.PROGRAM_INFO)
             .getString("REA RISC-V calling convention", null);
         if (riscvCallingConvention != null) result.add("riscv_calling_convention", JsonParser.parseString(riscvCallingConvention));
@@ -2424,7 +2431,8 @@ public final class ReaGhidraBridge extends HeadlessScript {
             flow.addProperty("kind", type.isCall() ? "call" : type.isJump() ? "jump" : decodedReturn ? "return" : type.isTerminal() ? "terminal" : "fallthrough");
             flow.addProperty("conditional", type.isConditional());
             flow.addProperty("computed", type.isComputed());
-            if (!type.isComputed()) for (Address target : instruction.getFlows()) destinations.add(canonicalAddress(target));
+            Address[] direct = type.isComputed() ? instruction.getDefaultFlows() : instruction.getFlows();
+            for (Address target : direct) destinations.add(canonicalAddress(target));
             for (Reference reference : instruction.getReferencesFrom()) references.add(instructionReference(reference));
             for (int index = 0; index < instruction.getNumOperands(); index++) {
                 JsonObject operand = new JsonObject();
@@ -4377,11 +4385,12 @@ public final class ReaGhidraBridge extends HeadlessScript {
             return stringInventory.size();
         }
         int count = 0;
+        ReaGhidraDelphiStrings delphi = delphiStrings();
         DataIterator dataItems = currentProgram.getListing().getDefinedData(true);
         while (dataItems.hasNext()) {
             monitor.checkCancelled();
             Data data = dataItems.next();
-            if (!data.hasStringValue()) {
+            if (!data.hasStringValue() || delphi.containing(data.getAddress()) != null) {
                 continue;
             }
             if (StringDataInstance.getStringDataInstance(data).getStringValue() == null) {
@@ -4389,7 +4398,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
             }
             count++;
         }
-        return count;
+        return count + delphi.all().size();
     }
 
     private StreamingResult listNames(JsonObject params) throws Exception {
@@ -4529,8 +4538,13 @@ public final class ReaGhidraBridge extends HeadlessScript {
             if (stringInventory != null) {
                 entries = sliceAtAddress(stringInventory, StringEntry::address, address);
             } else {
-                Data data = currentProgram.getListing().getDefinedDataAt(address);
-                StringEntry entry = data == null ? null : stringEntry(data);
+                ReaGhidraDelphiStrings.Literal literal = delphiStrings().containing(address);
+                Data data = literal == null
+                    ? currentProgram.getListing().getDefinedDataAt(address)
+                    : null;
+                StringEntry entry = literal != null && literal.address().equals(address)
+                    ? stringEntry(literal)
+                    : data == null ? null : stringEntry(data);
                 entries = entry == null ? List.of() : List.of(entry);
             }
         } else {
@@ -4615,12 +4629,22 @@ public final class ReaGhidraBridge extends HeadlessScript {
                 }
             }
         } else {
+            ReaGhidraDelphiStrings delphi = delphiStrings();
             DataIterator dataItems = currentProgram.getListing().getDefinedData(true);
             while (dataItems.hasNext()) {
                 monitor.checkCancelled();
-                StringEntry entry = matchedStringEntry(dataItems.next(), matcher);
+                Data data = dataItems.next();
+                if (delphi.containing(data.getAddress()) != null) {
+                    continue;
+                }
+                StringEntry entry = matchedStringEntry(data, matcher);
                 if (entry != null) {
                     matches.add(entry);
+                }
+            }
+            for (ReaGhidraDelphiStrings.Literal literal : delphi.all()) {
+                if (matcher.matches(literal.value())) {
+                    matches.add(stringEntry(literal));
                 }
             }
             matches.sort(ReaGhidraBridge::compareInventory);
@@ -4759,13 +4783,21 @@ public final class ReaGhidraBridge extends HeadlessScript {
             return stringInventory;
         }
         List<StringEntry> result = new ArrayList<>();
+        ReaGhidraDelphiStrings delphi = delphiStrings();
         DataIterator dataItems = currentProgram.getListing().getDefinedData(true);
         while (dataItems.hasNext()) {
             monitor.checkCancelled();
-            StringEntry entry = stringEntry(dataItems.next());
+            Data data = dataItems.next();
+            if (delphi.containing(data.getAddress()) != null) {
+                continue;
+            }
+            StringEntry entry = stringEntry(data);
             if (entry != null) {
                 result.add(entry);
             }
+        }
+        for (ReaGhidraDelphiStrings.Literal literal : delphi.all()) {
+            result.add(stringEntry(literal));
         }
         result.sort(ReaGhidraBridge::compareInventory);
         stringInventory = List.copyOf(result);
@@ -4777,7 +4809,30 @@ public final class ReaGhidraBridge extends HeadlessScript {
         return new StringFacts(
             charset == null || charset.isEmpty() ? "unknown" : charset,
             instance.isMissingNullTerminator(),
-            Math.max(0, data.getLength())
+            Math.max(0, data.getLength()),
+            null,
+            false
+        );
+    }
+
+    private ReaGhidraDelphiStrings delphiStrings() throws Exception {
+        if (delphiStrings == null) {
+            delphiStrings = ReaGhidraDelphiStrings.read(currentProgram, monitor);
+        }
+        return delphiStrings;
+    }
+
+    private static StringEntry stringEntry(ReaGhidraDelphiStrings.Literal literal) {
+        return new StringEntry(
+            literal.address(),
+            literal.value(),
+            new StringFacts(
+                literal.encoding(),
+                false,
+                literal.byteLength(),
+                literal.layout(),
+                literal.encodingInferred()
+            )
         );
     }
 
@@ -6438,6 +6493,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
         final Function function;
         final DecompileCacheKey key;
         final int timeoutSeconds;
+        final long bodyBytes;
         final TaskMonitor monitor = new TaskMonitorAdapter(true);
         final CompletableFuture<DecompileResults> done = new CompletableFuture<>();
         boolean started;
@@ -6446,7 +6502,20 @@ public final class ReaGhidraBridge extends HeadlessScript {
             this.function = function;
             this.key = key;
             this.timeoutSeconds = timeoutSeconds;
+            this.bodyBytes = function.getBody().getNumAddresses();
         }
+    }
+
+    private static <T> List<T> decompileAheadOrder(List<T> near, List<T> far,
+            java.util.function.ToLongFunction<T> bodyBytes, java.util.function.Predicate<T> held) {
+        long heldFar = far.stream().filter(held).count();
+        List<T> order = new ArrayList<>(far.stream()
+            .filter(held.negate())
+            .sorted(Comparator.comparingLong(bodyBytes).reversed())
+            .limit(Math.max(0, Math.min(DECOMPILE_AHEAD_LARGE_STARTS, DECOMPILE_AHEAD_LARGE_HELD - heldFar)))
+            .toList());
+        order.addAll(near);
+        return order;
     }
 
     private void decompileAhead(List<String> selectors) throws Exception {
@@ -6459,7 +6528,8 @@ public final class ReaGhidraBridge extends HeadlessScript {
         } catch (RequestFailure unresolved) {
             own = null;
         }
-        List<AheadTask> pending = new ArrayList<>();
+        List<AheadTask> near = new ArrayList<>();
+        List<AheadTask> far = new ArrayList<>();
         Set<Address> seen = new HashSet<>();
         if (own != null) seen.add(own);
         for (int index = 1; index < selectors.size(); index++) {
@@ -6474,10 +6544,12 @@ public final class ReaGhidraBridge extends HeadlessScript {
             DecompileCacheKey key = new DecompileCacheKey(function.getEntryPoint(), false, modification, payloadMiB);
             SoftReference<DecompileResults> retained = decompileResults.get(key);
             if (retained != null && retained.get() != null) continue;
-            pending.add(new AheadTask(function, key, decompileTimeoutSeconds));
+            (index < DECOMPILE_AHEAD_WINDOW ? near : far)
+                .add(new AheadTask(function, key, decompileTimeoutSeconds));
         }
         synchronized (decompileAheadLock) {
-            for (AheadTask task : pending) {
+            for (AheadTask task : decompileAheadOrder(near, far, task -> task.bodyBytes,
+                    task -> decompileAheadTasks.containsKey(task.key))) {
                 if (decompileAheadTasks.containsKey(task.key)) continue;
                 decompileAheadTasks.put(task.key, task);
                 decompileAheadQueue.add(task);
@@ -6896,12 +6968,26 @@ public final class ReaGhidraBridge extends HeadlessScript {
             "x86".equalsIgnoreCase(currentProgram.getLanguage().getProcessor().toString());
     }
 
+    private boolean isXtensaProgram() {
+        return "Xtensa".equals(currentProgram.getLanguage().getProcessor().toString());
+    }
+
+    private static String hardwareLoopLimitation(Instruction instruction) {
+        return ReaGhidraXtensaLoops.lacksRepeat(instruction)
+            ? "The hardware loop at " + canonicalAddress(instruction.getAddress()) +
+                " can repeat the instructions that follow it. This analysis does not connect its end to its " +
+                "start, so pseudocode shows that code without the repeat and can leave other code out. " +
+                "Read the instructions from that address."
+            : null;
+    }
+
     private final class FunctionBoundaryLimitations {
         private final Function function;
         private final ExportMetadataBudget budget;
         private boolean budgetExhausted;
         private final boolean checkLoaderRelocations = !loaderInitializedRelocations.isEmpty();
         private final boolean checkBorlandSeh = isX86_32Program();
+        private final boolean checkHardwareLoops = isXtensaProgram();
         private final List<String> limitations = new ArrayList<>();
         private boolean inferredNoReturnCall;
         private final Set<Address> observedLoaderRelocations = new HashSet<>();
@@ -6947,6 +7033,10 @@ public final class ReaGhidraBridge extends HeadlessScript {
                         continue;
                     if (!retain(loaderInitializedRelocationLimitation(relocation))) return;
                 }
+            }
+            if (checkHardwareLoops) {
+                String loop = hardwareLoopLimitation(instruction);
+                if (loop != null && !retain(loop)) return;
             }
             if (checkBorlandSeh) {
                 if (beforePrevious != null && previous != null) {
@@ -7446,20 +7536,19 @@ public final class ReaGhidraBridge extends HeadlessScript {
 
     private JsonArray referencedStrings(List<Reference> references) throws Exception {
         TreeMap<String, JsonObject> observed = new TreeMap<>();
-        Map<Address, String[]> resolved = new HashMap<>();
+        Map<Address, StringEntry> resolved = new HashMap<>();
         Listing listing = currentProgram.getListing();
+        ReaGhidraDelphiStrings delphi = delphiStrings();
         for (Reference reference : references) {
             monitor.checkCancelled();
             Address target = reference.getToAddress();
-            String[] entry;
+            StringEntry entry;
             if (resolved.containsKey(target)) {
                 entry = resolved.get(target);
             } else {
-                Data data = listing.getDefinedDataContaining(target);
-                String value = data != null && data.hasStringValue()
-                    ? StringDataInstance.getStringDataInstance(data).getStringValue()
-                    : null;
-                entry = value == null ? null : new String[] { canonicalAddress(data.getAddress()), value };
+                ReaGhidraDelphiStrings.Literal literal = delphi.containing(target);
+                Data data = literal == null ? listing.getDefinedDataContaining(target) : null;
+                entry = literal != null ? stringEntry(literal) : data == null ? null : stringEntry(data);
                 resolved.put(target, entry);
             }
             if (entry == null) {
@@ -7467,10 +7556,12 @@ public final class ReaGhidraBridge extends HeadlessScript {
             }
             String sourceAddress = canonicalAddress(reference.getFromAddress());
             JsonObject item = new JsonObject();
-            item.addProperty("address", entry[0]);
-            item.addProperty("value", entry[1]);
+            String address = canonicalAddress(entry.address());
+            item.addProperty("address", address);
+            item.addProperty("value", entry.value());
             item.addProperty("source_address", sourceAddress);
-            String key = entry[0] + "\u0000" + entry[1] + "\u0000" + sourceAddress;
+            if (entry.facts().layout() != null) item.add("string", entry.facts().toJson());
+            String key = address + "\u0000" + entry.value() + "\u0000" + sourceAddress;
             observed.put(key, item);
         }
         JsonArray result = new JsonArray();
@@ -8550,7 +8641,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
             for (JsonElement selector : selectors.getAsJsonArray()) {
                 if (!selector.isJsonPrimitive() || !selector.getAsJsonPrimitive().isString())
                     throw new IllegalArgumentException("Invalid decompile read-ahead");
-                if (readAhead.size() < DECOMPILE_AHEAD_WINDOW) readAhead.add(selector.getAsString());
+                if (readAhead.size() < DECOMPILE_AHEAD_NAMES) readAhead.add(selector.getAsString());
             }
         }
         return new Request(id, requireString(object, "method"), params.getAsJsonObject(), timeout, payload, flowLimits,
@@ -8939,17 +9030,21 @@ public final class ReaGhidraBridge extends HeadlessScript {
     private record StringFacts(
         String encoding,
         boolean missingNullTerminator,
-        int byteLength
+        int byteLength,
+        String layout,
+        boolean encodingInferred
     ) implements InventoryFacts {
         @Override
         public JsonObject toJson() {
             JsonObject facts = new JsonObject();
             facts.addProperty("encoding", encoding);
+            if (encodingInferred) facts.addProperty("encoding_status", "inferred");
             facts.addProperty(
                 "termination",
                 missingNullTerminator ? "missing" : "present_or_not_required"
             );
             facts.addProperty("byte_length", byteLength);
+            if (layout != null) facts.addProperty("layout", layout);
             return facts;
         }
 
@@ -8957,10 +9052,12 @@ public final class ReaGhidraBridge extends HeadlessScript {
         public void writeJson(JsonWriter out) throws IOException {
             out.beginObject();
             out.name("encoding").value(encoding);
+            if (encodingInferred) out.name("encoding_status").value("inferred");
             out.name("termination").value(
                 missingNullTerminator ? "missing" : "present_or_not_required"
             );
             out.name("byte_length").value(byteLength);
+            if (layout != null) out.name("layout").value(layout);
             out.endObject();
         }
     }

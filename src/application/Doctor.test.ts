@@ -139,6 +139,13 @@ describe("doctor Hopper startup timeout", () => {
     const blocked = await runDoctor(undefined, timeoutHost("abc", ghidra), {
       providers: ["ghidra"],
     });
+    expect(blocked).toMatchObject({
+      native_analysis: {
+        status: "available",
+        available_providers: ["ghidra"],
+        blocking_checks: [],
+      },
+    });
     expect(blocked.healthy).toBe(false);
     expect(scopeChecksOf(blocked)).toContainEqual(
       expect.objectContaining({
@@ -157,6 +164,13 @@ describe("doctor Hopper startup timeout", () => {
       providers: ["ghidra"],
     });
     expect(ready.healthy).toBe(true);
+    expect(ready).toMatchObject({
+      native_analysis: {
+        status: "available",
+        available_providers: expect.arrayContaining(["ghidra"]),
+        blocking_checks: [],
+      },
+    });
     expect(ready.scope_checks).toContainEqual(
       expect.objectContaining({ name: "hopper-startup-timeout", ok: true }),
     );
@@ -2023,4 +2037,68 @@ describe("doctor installation count", () => {
       });
     },
   );
+});
+
+describe("doctor Termux host", () => {
+  it("admits Termux on Android as a Linux-compatible host without Hopper", async () => {
+    const result = await runDoctor(
+      undefined,
+      host({
+        platform: "android",
+        architecture: "arm64",
+        macosVersion: () => Promise.resolve(undefined),
+        linuxDistribution: () =>
+          Promise.resolve({
+            id: "termux",
+            versionId: "0.118.3",
+            packageFamily: "deb",
+            hopperSetupSupported: false,
+          }),
+        executable: () => Promise.resolve(false),
+      }),
+    );
+    const bare = await runDoctor(
+      undefined,
+      host({
+        platform: "android",
+        architecture: "arm64",
+        macosVersion: () => Promise.resolve(undefined),
+        linuxDistribution: () => Promise.resolve(undefined),
+        executable: () => Promise.resolve(false),
+      }),
+    );
+
+    expect(result.checks.find(({ name }) => name === "host")).toMatchObject({
+      ok: true,
+      detail: "termux 0.118.3",
+    });
+    expect(result.checks.find(({ name }) => name === "hopper")).toMatchObject({
+      ok: false,
+      classification: "unsupported_host",
+    });
+    expect(bare.checks.find(({ name }) => name === "host")).toMatchObject({
+      ok: false,
+      classification: "unsupported_host",
+    });
+
+    const outsideTermux = await runDoctor(
+      undefined,
+      host({
+        platform: "android",
+        architecture: "arm64",
+        macosVersion: () => Promise.resolve(undefined),
+        linuxDistribution: () =>
+          Promise.resolve({
+            id: "debian",
+            versionId: "12",
+            packageFamily: "deb",
+            hopperSetupSupported: false,
+          }),
+        executable: () => Promise.resolve(false),
+      }),
+    );
+    expect(
+      outsideTermux.checks.find(({ name }) => name === "host"),
+    ).toMatchObject({ ok: false, classification: "unsupported_host" });
+  });
 });

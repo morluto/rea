@@ -4,11 +4,15 @@ import {
   BinaryResourceFailure,
   rejectMalformedBinary as rejectLz4,
 } from "../domain/binaryContainer.js";
+
+const SHORT_COPY_BYTES = 64;
+
 export const decodeLz4Block = async (
   input: Buffer,
   expected: number,
   maximumBytes: number,
   signal?: AbortSignal,
+  { prefix = false }: { readonly prefix?: boolean } = {},
 ): Promise<Buffer> => {
   if (
     !Number.isSafeInteger(expected) ||
@@ -35,13 +39,23 @@ export const decodeLz4Block = async (
       let extra: number;
       do {
         extra = byte();
-        if (extra > remaining - total)
+        if (!prefix && extra > remaining - total)
           rejectLz4("LZ4 length exceeds its declared output");
         total += extra;
       } while (extra === 255);
     }
-    if (total > remaining) rejectLz4("LZ4 length exceeds its declared output");
-    return total;
+    if (total <= remaining) return total;
+    return prefix
+      ? remaining
+      : rejectLz4("LZ4 length exceeds its declared output");
+  };
+  const transfer = (source: Buffer, from: number, count: number): void => {
+    if (count > SHORT_COPY_BYTES) {
+      source.copy(output, write, from, from + count);
+      return;
+    }
+    for (let index = 0; index < count; index += 1)
+      output[write + index] = source[from + index]!;
   };
   while (read < input.length) {
     if (write - checkpoint >= 4 * 1024 * 1024) {
@@ -53,22 +67,29 @@ export const decodeLz4Block = async (
     const literals = length(token >>> 4, expected - write);
     if (literals > input.length - read)
       rejectLz4("LZ4 literals exceed their encoded input");
-    input.copy(output, write, read, read + literals);
+    transfer(input, read, literals);
     read += literals;
     write += literals;
-    if (read === input.length) break;
+    if (read === input.length || (prefix && write === expected)) break;
     const distance = byte() | (byte() << 8);
     if (distance === 0 || distance > write)
       rejectLz4("LZ4 match has an invalid backward distance");
-    const match = length(token & 15, expected - write - 4) + 4;
-    let copied = Math.min(distance, match);
-    output.copy(output, write, write - distance, write - distance + copied);
-    while (copied < match) {
-      const count = Math.min(copied, match - copied);
-      output.copy(output, write + copied, write, write + count);
-      copied += count;
+    const match = prefix
+      ? Math.min(length(token & 15, expected) + 4, expected - write)
+      : length(token & 15, expected - write - 4) + 4;
+    if (match <= SHORT_COPY_BYTES || distance >= match)
+      transfer(output, write - distance, match);
+    else {
+      let copied = distance;
+      output.copy(output, write, write - distance, write);
+      while (copied < match) {
+        const count = Math.min(copied, match - copied);
+        output.copy(output, write + copied, write, write + count);
+        copied += count;
+      }
     }
     write += match;
+    if (prefix && write === expected) break;
   }
   if (write !== expected)
     rejectLz4("LZ4 decoded length disagrees with its declaration");

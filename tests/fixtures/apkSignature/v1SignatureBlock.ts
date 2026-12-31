@@ -66,8 +66,6 @@ const encodeOid = (dotted: string): Uint8Array => {
   return tlv(0x06, Uint8Array.from(out));
 };
 export const oid = encodeOid;
-const integer = (value: number): Uint8Array =>
-  tlv(0x02, Uint8Array.from([value]));
 const algorithm = (dotted: string): Uint8Array => tlv(0x30, oid(dotted));
 
 interface DerSpan {
@@ -248,6 +246,7 @@ export interface SignerInfoSpec {
   readonly signature?: Uint8Array;
   readonly serial?: Uint8Array;
   readonly digestAlgorithmOid?: Uint8Array;
+  readonly versionBytes?: Uint8Array;
 }
 
 export const signerInfo = ({
@@ -256,10 +255,11 @@ export const signerInfo = ({
   signature,
   serial,
   digestAlgorithmOid,
+  versionBytes,
 }: SignerInfoSpec): Uint8Array =>
   tlv(
     0x30,
-    integer(identifier === undefined ? 1 : 3),
+    tlv(0x02, versionBytes ?? Uint8Array.of(identifier === undefined ? 1 : 3)),
     identifier ??
       issuerAndSerial(
         names,
@@ -274,8 +274,10 @@ export const signedDataBlock = (options: {
   readonly certificates: readonly Uint8Array[];
   readonly signerInfos: readonly Uint8Array[];
   readonly contentType?: string;
+  readonly encapsulatedContentType?: Uint8Array;
   readonly encapsulatedContent?: Uint8Array;
   readonly digestAlgorithmOid?: Uint8Array;
+  readonly versionBytes?: Uint8Array;
 }): Uint8Array =>
   tlv(
     0x30,
@@ -284,11 +286,11 @@ export const signedDataBlock = (options: {
       0xa0,
       tlv(
         0x30,
-        integer(1),
+        tlv(0x02, options.versionBytes ?? Uint8Array.of(1)),
         tlv(0x31, tlv(0x30, options.digestAlgorithmOid ?? oid(OID_SHA256))),
         tlv(
           0x30,
-          oid("1.2.840.113549.1.7.1"),
+          options.encapsulatedContentType ?? oid("1.2.840.113549.1.7.1"),
           ...(options.encapsulatedContent === undefined
             ? []
             : [tlv(0xa0, options.encapsulatedContent)]),

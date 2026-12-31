@@ -1,9 +1,12 @@
 import { Readable } from "node:stream";
 import { getHeapStatistics } from "node:v8";
 
-import { expect, it, vi } from "vitest";
+import { assert, expect, it, vi } from "vitest";
 
-import { cliOutcomeFromResult } from "../../src/cliLogging.js";
+import {
+  CliAnalysisFailure,
+  cliOutcomeFromResult,
+} from "../../src/cliLogging.js";
 import { parseCliJsonInput } from "../../src/cli/cliJsonInput.js";
 import { projectAnalysisError } from "../../src/domain/analysisErrorProjection.js";
 
@@ -24,6 +27,7 @@ it("refuses JSON stdin as measured exhaustion when its copies cannot fit", async
     expect(result).toMatchObject({
       ok: false,
       error: {
+        source: { path: "-", reason: "too-large" },
         analysis: {
           _tag: "AnalysisResourceConstraintError",
           recovery: { measuredExhaustion: true },
@@ -35,6 +39,7 @@ it("refuses JSON stdin as measured exhaustion when its copies cannot fit", async
       error: "Application workflow failed",
       code: "resource_constraint",
       input_path: "-",
+      input_reason: "too-large",
       details: {
         resource: "memory",
         reported_limits: { available_heap_bytes: 1 },
@@ -43,6 +48,17 @@ it("refuses JSON stdin as measured exhaustion when its copies cannot fit", async
     expect(outcome.failurePayload).toMatchObject({
       code: "resource_constraint",
       details: { input_path: "-", input_reason: "too-large" },
+    });
+    assert(outcome instanceof CliAnalysisFailure);
+    const fields = { input_path: "-", input_reason: "too-large" };
+    expect(outcome.value).toStrictEqual({
+      error: "Application workflow failed",
+      ...outcome.projection,
+      ...fields,
+    });
+    expect(outcome.failurePayload).toStrictEqual({
+      ...outcome.projection,
+      details: { ...outcome.projection.details, ...fields },
     });
     expect(projectAnalysisError).toHaveBeenCalledTimes(1);
     if (!result.ok)

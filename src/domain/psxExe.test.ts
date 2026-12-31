@@ -92,6 +92,15 @@ describe("PS-X EXE header", () => {
     expect(image.limitations.join(" ")).toContain("no text.bin is served");
   });
 
+  it("reports nonzero reserved header bytes as a limitation", () => {
+    const exe = psxExe();
+    exe[0x38] = 0x12;
+    exe[0x4b] = 0x34;
+    expect(parse(exe).limitations).toEqual([
+      "PS-X EXE header reserved bytes at 0x38..0x4B contain 2 nonzero byte(s), the first at offset 0x38; they are not interpreted.",
+    ]);
+  });
+
   it("refuses a non-integer file size", () => {
     for (const fileSize of [Number.NaN, -1, 1.5])
       expect(() => parsePsxExe(psxExe(), fileSize)).toThrow(

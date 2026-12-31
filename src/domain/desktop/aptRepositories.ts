@@ -340,17 +340,10 @@ const decodeAptListWord = (word: string): string | undefined => {
 const readAptListWord = (
   text: string,
   start: number,
-  inOptions = false,
 ): (AptListWord & { readonly end: number }) | undefined => {
   let end = start;
   while (end < text.length && !isAsciiSpace(text[end] ?? "")) {
     const character = text[end];
-    if (
-      inOptions &&
-      character === "]" &&
-      (end + 1 === text.length || isAsciiSpace(text[end + 1] ?? ""))
-    )
-      break;
     if (character === '"' || character === "[") {
       const closing = text.indexOf(character === '"' ? '"' : "]", end + 1);
       if (closing === -1) return undefined;
@@ -388,13 +381,17 @@ const readAptListOptions = (
   while (offset < text.length) {
     while (isAsciiSpace(text[offset] ?? "")) offset += 1;
     if (text[offset] === "]") return { options, end: offset + 1 };
-    const word = readAptListWord(text, offset, true);
+    const word = readAptListWord(text, offset);
     if (word === undefined) return undefined;
-    const { effective, end } = word;
-    const equals = effective.indexOf("=");
-    if (equals <= 0 || equals === effective.length - 1) return undefined;
-    options.set(effective.slice(0, equals), effective.slice(equals + 1));
-    offset = end;
+    const closesOptions = word.authored.endsWith("]");
+    const assignment = closesOptions
+      ? word.effective.slice(0, -1)
+      : word.effective;
+    const equals = assignment.indexOf("=");
+    if (equals <= 0 || equals === assignment.length - 1) return undefined;
+    options.set(assignment.slice(0, equals), assignment.slice(equals + 1));
+    if (closesOptions) return { options, end: word.end };
+    offset = word.end;
   }
   return undefined;
 };
@@ -452,15 +449,18 @@ const trimDeb822Line = (value: string): string =>
 export const deb822Paragraphs = (
   text: string | Buffer,
   limit = Number.POSITIVE_INFINITY,
+  onDuplicate?: (name: string) => void,
+  { keepFieldless = false }: { readonly keepFieldless?: boolean } = {},
 ): ReadonlyMap<string, string>[] => {
   if (limit <= 0) return [];
   const found: Map<string, string>[] = [];
   let current = new Map<string, string>();
   let last: string | undefined;
   let readable = true;
+  let hasContent = false;
   const finish = () => {
     if (!readable) found.push(new Map());
-    else if (current.size > 0) {
+    else if (current.size > 0 || hasContent) {
       for (const [name, value] of current) {
         const trimmed = trimTrailing(value, (character) => character === "\n");
         if (trimmed !== value) current.set(name, trimmed);
@@ -470,6 +470,7 @@ export const deb822Paragraphs = (
     current = new Map();
     last = undefined;
     readable = true;
+    hasContent = false;
   };
   for (const line of strictLfRows(text, true)) {
     if (line === undefined) {
@@ -480,8 +481,11 @@ export const deb822Paragraphs = (
     if (afterLeadingCr.length === 0) {
       finish();
       if (found.length >= limit) return found;
-    } else if (line.startsWith("#")) continue;
-    else if (/^[ \t\v\f]/u.test(afterLeadingCr) && last !== undefined) {
+      continue;
+    }
+    hasContent ||= keepFieldless && trimDeb822Line(line).length > 0;
+    if (line.startsWith("#")) continue;
+    if (/^[ \t\v\f]/u.test(afterLeadingCr) && last !== undefined) {
       const content = trimDeb822Line(line);
       const previous = current.get(last) ?? "";
       current.set(
@@ -494,6 +498,7 @@ export const deb822Paragraphs = (
       const colon = line.indexOf(":");
       if (colon <= 0) continue;
       last = trimDeb822Line(line.slice(0, colon)).toLowerCase();
+      if (onDuplicate !== undefined && current.has(last)) onDuplicate(last);
       current.set(last, trimDeb822Line(line.slice(colon + 1)));
     }
   }

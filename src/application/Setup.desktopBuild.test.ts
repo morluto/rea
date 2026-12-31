@@ -1,3 +1,4 @@
+import { createDeferred } from "../../tests/fixtures/deferred.js";
 import { describe, expect, it } from "vitest";
 
 import { createSupportedUbuntu, FakeSetupHost } from "./Setup.fixture.js";
@@ -94,19 +95,13 @@ describe("desktop setup cancellation", () => {
       );
       const controller = new AbortController();
       const reason = new Error("stop setup");
-      let started!: () => void;
-      let finish!: () => void;
-      const began = new Promise<void>((resolve) => {
-        started = resolve;
-      });
-      const cleanup = new Promise<void>((resolve) => {
-        finish = resolve;
-      });
+      const began = createDeferred<void>();
+      const cleanup = createDeferred<void>();
       let closed = false;
       const effect = async (_path: string, signal?: AbortSignal) => {
         expect(signal).toBe(controller.signal);
-        started();
-        await cleanup;
+        began.resolve();
+        await cleanup.promise;
         return undefined;
       };
       Object.assign(
@@ -128,10 +123,10 @@ describe("desktop setup cancellation", () => {
         host,
       );
       void pending.catch(() => undefined);
-      await began;
+      await began.promise;
       controller.abort(reason);
       expect(closed).toBe(false);
-      finish();
+      cleanup.resolve();
       const failure: unknown = await pending.catch((cause: unknown) => cause);
       expect(failure).toBeInstanceOf(AnalysisCancelledError);
       expect(failure).toMatchObject({ cause: reason });
@@ -140,6 +135,29 @@ describe("desktop setup cancellation", () => {
       expect(host.configuredProviderEnvironments).toEqual([]);
     },
   );
+});
+
+it("keeps desktop-only setup out of the agent picker when skills are off", async () => {
+  const { host, calls } = desktopHost();
+  const result = await runSetup(
+    {
+      approved: false,
+      installHopper: false,
+      structured: false,
+      desktopBuild: true,
+      installSkill: false,
+    },
+    host,
+    async (actions, context) => {
+      expect(context?.stage).toBe("confirm");
+      expect(actions.map(({ id }) => id)).toEqual(["pack_build_runtime"]);
+      return false;
+    },
+  );
+
+  expect(result.status).toBe("cancelled");
+  expect(calls).toEqual([]);
+  expect(host.configurations).toBe(0);
 });
 
 describe("rea setup --desktop-build", () => {

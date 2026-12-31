@@ -15,17 +15,19 @@ const internalName = rejectUnpairedSurrogates(
   z
     .string()
     .min(1, "Supply an internal name such as app/Main")
-    .refine(
-      (name) =>
-        !name.startsWith("/") &&
-        !name.endsWith("/") &&
-        !name.includes("//") &&
-        !/[.;[\\]/u.test(name) &&
-        !name.includes("\0"),
+    .regex(
+      /^(?:[^.;\x5b\x2f\x5c\x00]+(?:\x2f[^.;\x5b\x2f\x5c\x00]+)*)?$/u,
       "Use nonempty slash-separated names such as app/Main, without dots, semicolons, [, backslashes, NUL or the .class suffix",
     ),
   "Use a well-formed Unicode internal name such as app/Main",
 );
+
+const javaRelease = z.int().min(8).max(maximumJavaRelease);
+
+export const jarSingleClassSelectionSchema = z.strictObject({
+  internal_name: internalName,
+  java_release: javaRelease,
+});
 
 export const jarClassSelectionSchema = z.strictObject({
   internal_name: z
@@ -39,7 +41,7 @@ export const jarClassSelectionSchema = z.strictObject({
     .describe(
       "A case-sensitive JVM internal name such as app/Main, or a nonempty array of distinct names",
     ),
-  java_release: z.int().min(8).max(maximumJavaRelease),
+  java_release: javaRelease,
 });
 export type JarClassSelection = z.infer<typeof jarClassSelectionSchema>;
 
@@ -78,8 +80,15 @@ export const jarLookup = (inventory: {
   };
 };
 
-interface JarClassCandidate {
-  readonly row: ArtifactOccurrence;
+export interface JarDirectoryMember {
+  readonly id: string;
+  readonly storedName: string | null | undefined;
+  readonly regularFile: boolean;
+}
+
+interface JarClassCandidate<Member> {
+  readonly member: Member;
+  readonly storedName: string;
   readonly release: number;
   ambiguous: boolean;
 }
@@ -92,42 +101,61 @@ export const selectJarClassOccurrences = (
     return err("JVM class selection requires a JAR artifact");
   if (snapshot.coverage.status !== "complete")
     return err("The JAR directory has incomplete coverage");
-  const { internal_name: names, java_release: javaRelease } = selection;
   const { multiRelease: declaration, storedName } = jarLookup(snapshot);
+  function* members(): Generator<JarDirectoryMember> {
+    for (const row of snapshot.occurrences) {
+      if (row.parent_occurrence_id === null) continue;
+      yield {
+        id: row.occurrence_id,
+        storedName: storedName(row),
+        regularFile: row.entry_kind === "file",
+      };
+    }
+  }
+  const result = selectJarClassMembers(members(), declaration, selection);
+  return result.ok ? ok(result.value.map(({ member }) => member.id)) : result;
+};
+
+export const selectJarClassMembers = <Member extends JarDirectoryMember>(
+  members: Iterable<Member>,
+  declaration: boolean | null,
+  selection: JarClassSelection,
+): Result<readonly JarClassCandidate<Member>[], string> => {
+  const { internal_name: names, java_release: javaRelease } = selection;
   const effectiveMultiRelease = javaRelease >= 9 ? declaration : false;
   const manifestUnresolved = effectiveMultiRelease === null;
 
-  const entries = new Map<string, JarClassCandidate | undefined>();
+  const entries = new Map<string, JarClassCandidate<Member> | undefined>();
   for (const name of typeof names === "string" ? [names] : names)
     entries.set(`${name}.class`, undefined);
 
   const consider = (
     entry: string,
     release: number,
-    row: ArtifactOccurrence,
+    member: Member,
+    storedName: string,
   ): void => {
     if (!entries.has(entry)) return;
     const best = entries.get(entry);
     if (best === undefined || release > best.release)
-      entries.set(entry, { row, release, ambiguous: false });
+      entries.set(entry, { member, storedName, release, ambiguous: false });
     else if (release === best.release) best.ambiguous = true;
   };
 
-  for (const row of snapshot.occurrences) {
-    if (row.parent_occurrence_id === null) continue;
-    const path = storedName(row);
+  for (const member of members) {
+    const path = member.storedName;
     if (path === undefined)
       return err("The JAR inventory lacks stored entry names");
     if (path === null) return err("A stored JAR entry name is not valid UTF-8");
-    consider(path, 8, row);
+    consider(path, 8, member, path);
     if (effectiveMultiRelease !== false) {
       const versioned = parseVersionedJarEntry(path);
       if (versioned !== undefined && versioned.release <= javaRelease)
-        consider(versioned.entry, versioned.release, row);
+        consider(versioned.entry, versioned.release, member, path);
     }
   }
 
-  const selected = new Set<string>();
+  const selected = new Map<string, JarClassCandidate<Member>>();
   for (const [entry, best] of entries) {
     if (best === undefined)
       return err(
@@ -138,17 +166,17 @@ export const selectJarClassOccurrences = (
       return err(
         `The effective JAR class path has duplicate occurrences (${entry})`,
       );
-    if (best.row.entry_kind !== "file")
+    if (!best.member.regularFile)
       return err(
         `The effective JAR class entry is not a regular file (${entry})`,
       );
-    if (selected.has(best.row.occurrence_id))
+    if (selected.has(best.member.id))
       return err(
         `More than one requested name selects the same JAR entry (${entry})`,
       );
-    selected.add(best.row.occurrence_id);
+    selected.set(best.member.id, best);
   }
   return manifestUnresolved
     ? err("The JAR multi-release manifest decision is unresolved")
-    : ok([...selected]);
+    : ok([...selected.values()]);
 };

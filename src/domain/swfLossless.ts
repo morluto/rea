@@ -24,7 +24,6 @@ const writeDirect = (
     let at = start + 1;
     while (at < start + stride) {
       const prefix = pixels[input++]!;
-      if (!withAlpha && prefix !== 0) return false;
       const alpha = withAlpha ? prefix : 255;
       for (let c = 0; c < 3; c++) {
         const value = pixels[input++]!;
@@ -35,6 +34,27 @@ const writeDirect = (
     }
   }
   return true;
+};
+
+const packedLayout = (width: number, height: number) => {
+  const rowBytes = Math.ceil(width / 2) * 4;
+  const expand = (bits: number) => Math.round((bits * 255) / 31);
+  return {
+    decodedBytes: rowBytes * height,
+    writeRows(pixels: Buffer, rows: Buffer, stride: number) {
+      const reader = new BinaryReader(pixels, false, "swf");
+      for (let y = 0; y < height; y++) {
+        let out = y * stride + 1;
+        for (let x = 0; x < width; x++) {
+          const pixel = reader.u16(y * rowBytes + 2 * x);
+          rows[out++] = expand((pixel >>> 10) & 31);
+          rows[out++] = expand((pixel >>> 5) & 31);
+          rows[out++] = expand(pixel & 31);
+        }
+      }
+      return true;
+    },
+  };
 };
 
 const indexedLayout = (
@@ -96,18 +116,20 @@ export const exportSwfLossless = (
   const header = format === 3 ? 8 : 7;
   if (!character_id || !width || !height || bytes.length <= header)
     return { bytes, metadata: { ...metadata, conversion: "malformed" } };
-  if (format !== 5 && format !== 3)
+  if (format !== 5 && format !== 3 && !(code === 20 && format === 4))
     return { bytes, metadata: { ...metadata, conversion: "unsupported" } };
   const withAlpha = code === 36;
   const channels = withAlpha ? 4 : 3;
   const layout =
     format === 3
       ? indexedLayout(bytes[7]! + 1, width, height, channels)
-      : {
-          decodedBytes: width * height * 4,
-          writeRows: (pixels: Buffer, rows: Buffer, stride: number) =>
-            writeDirect(pixels, rows, stride, withAlpha),
-        };
+      : format === 4
+        ? packedLayout(width, height)
+        : {
+            decodedBytes: width * height * 4,
+            writeRows: (pixels: Buffer, rows: Buffer, stride: number) =>
+              writeDirect(pixels, rows, stride, withAlpha),
+          };
   const output = decodeSwfBitmap(
     { data: bytes.subarray(header), width, height, channels, ...layout },
     budgets,

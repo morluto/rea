@@ -10,6 +10,7 @@ import { elfDynamicExportsImage } from "../../../tests/fixtures/binaryDiagnostic
 import * as nativeExportContracts from "./nativeExports.js";
 import { BinaryFormatFailure } from "../binaryContainer.js";
 import {
+  DEFAULT_NATIVE_EXPORT_BUDGETS,
   parseNativeExports,
   parseNativeExportsFromHandle,
   parseNativeExportsSteps,
@@ -20,9 +21,41 @@ const parse = (bytes: Buffer) =>
   nativeExportContracts.nativeExportsSchema.parse(
     parseNativeExports(bytes, artifact),
   );
-const refusal = (bytes: Buffer): unknown => {
+
+const parseElf = (bytes: Buffer) => {
+  const result = parse(bytes);
+  if (result.format !== "elf") throw new Error("Expected ELF exports");
+  return result;
+};
+
+const unresolvedVersion = (index: number) => ({
+  index,
+  name: null,
+  name_bytes_base64: null,
+  name_utf8_decodable: null,
+  hidden: false,
+});
+
+const inspectHandle = (
+  bytes: Buffer,
+  readRange: (offset: number, length: number) => Promise<Buffer> = async (
+    offset,
+    length,
+  ) => bytes.subarray(offset, offset + length),
+  budgets = DEFAULT_NATIVE_EXPORT_BUDGETS,
+) =>
+  parseNativeExportsFromHandle(
+    { size: bytes.length, readRange },
+    artifact,
+    async () => {},
+    budgets,
+  );
+const refusal = (
+  bytes: Buffer,
+  budgets = DEFAULT_NATIVE_EXPORT_BUDGETS,
+): unknown => {
   try {
-    parseNativeExports(bytes, artifact);
+    parseNativeExports(bytes, artifact, budgets);
   } catch (cause) {
     return cause;
   }
@@ -359,12 +392,6 @@ const peExportNameAcrossSections = (overlapAtRva?: number): Buffer => {
   return bytes;
 };
 
-const withoutRva = (rows: readonly object[]) =>
-  rows.map((row) => {
-    const { rva: _rva, ...rest } = row as { readonly rva?: number };
-    return rest;
-  });
-
 describe("PE export name coverage", () => {
   it.each([
     ["with no conflicting mapping", undefined],
@@ -494,6 +521,47 @@ it("requires the declared section to contain the fixed PE export name ordinal ta
 });
 
 describe("PE export directories", () => {
+  it.each([
+    [28, "AddressOfFunctions"],
+    [32, "AddressOfNames"],
+    [36, "AddressOfNameOrdinals"],
+  ] as const)(
+    "refuses a zero RVA at directory offset %i (%s) for a nonempty export table",
+    async (offset, field) => {
+      for (const bits of [32, 64] as const) {
+        const bytes = peExportImage({
+          bits,
+          functions: [{ rva: 0x2000 }],
+          names: [{ name: "Named", index: 0 }],
+        });
+        bytes.writeUInt32LE(0, 0x400 + offset);
+        const error = {
+          failure: {
+            kind: "malformed",
+            format: "pe",
+            offset: 0x400 + offset,
+            field,
+          },
+        };
+        expect(refusal(bytes)).toMatchObject(error);
+        await expect(inspectHandle(bytes)).rejects.toMatchObject(error);
+      }
+    },
+  );
+
+  it("allows zero table RVAs when the corresponding counts are zero", async () => {
+    for (const used of [false, true]) {
+      const bytes = peExportImage({ functions: used ? [{ rva: 0x2000 }] : [] });
+      bytes.fill(0, 0x400 + (used ? 32 : 28), 0x400 + 40);
+      const result = parse(bytes);
+      expect(result.coverage.status).toBe("complete");
+      expect(result.exports).toMatchObject(
+        used ? [{ name: null, ordinal: 1 }] : [],
+      );
+      expect(await inspectHandle(bytes)).toEqual(result);
+    }
+  });
+
   it.each([32, 64] as const)(
     "reports named, aliased, ordinal-only and forwarded PE%d exports",
     (bits) => {
@@ -532,28 +600,32 @@ describe("PE export directories", () => {
         },
         issues: [],
       });
-      expect(withoutRva(result.exports)).toEqual([
+      expect(result.exports).toEqual([
         {
           name: "Alias",
           ordinal: 5,
+          rva: 0x2000,
           address: `0x${(base + 0x2000).toString(16)}`,
           forwarder: null,
         },
         {
           name: "Primary",
           ordinal: 5,
+          rva: 0x2000,
           address: `0x${(base + 0x2000).toString(16)}`,
           forwarder: null,
         },
         {
           name: null,
           ordinal: 6,
+          rva: 0x2010,
           address: `0x${(base + 0x2010).toString(16)}`,
           forwarder: null,
         },
         {
           name: "Forwarded",
           ordinal: 8,
+          rva: 0x1100,
           address: null,
           forwarder: "OTHER.Target",
         },
@@ -666,10 +738,14 @@ describe("ELF dynamic symbol exports", () => {
     { name: "local_fn", binding: 0 },
     { name: "local_version_fn", binding: 0, version: 0 },
     { name: "unversioned_fn", version: 0 },
+    { name: "weak_unversioned", binding: 2, version: 0 },
+    { name: "hidden_unversioned", visibility: 2, version: 0 },
+    { name: "undefined_unversioned", section: 0, version: 0 },
+    { name: "base_version_fn", version: 1 },
   ];
 
   it("lists defined default and protected globals with their versions", () => {
-    const result = parse(
+    const result = parseElf(
       elfExportImage({
         symbols,
         versionDefinitions: ["libfixture.so", "VER_1", "VER_0"],
@@ -681,80 +757,40 @@ describe("ELF dynamic symbol exports", () => {
       bits: 64,
       byte_order: "little",
       architecture: "amd64",
-      coverage: { status: "complete", examined_entries: 11, exports: 7 },
+      coverage: { status: "complete", examined_entries: 15, exports: 9 },
       issues: [],
     });
+    const named = (index: number, name: string, hidden: boolean) => ({
+      index,
+      name,
+      name_bytes_base64: null,
+      name_utf8_decodable: true,
+      hidden,
+    });
     expect(
-      result.format === "elf" &&
-        result.exports.map(({ name, type, binding, visibility, version }) => ({
-          name,
-          type,
-          binding,
-          visibility,
-          version,
-        })),
+      result.exports.map(({ name, type, binding, visibility, version }) => [
+        name,
+        type,
+        binding,
+        visibility,
+        version,
+      ]),
     ).toEqual([
-      {
-        name: "plain_fn",
-        type: "function",
-        binding: "global",
-        visibility: "default",
-        version: null,
-      },
-      {
-        name: "versioned_fn",
-        type: "function",
-        binding: "global",
-        visibility: "default",
-        version: {
-          index: 2,
-          name: "VER_1",
-          name_bytes_base64: null,
-          name_utf8_decodable: true,
-          hidden: false,
-        },
-      },
-      {
-        name: "old_fn",
-        type: "function",
-        binding: "global",
-        visibility: "default",
-        version: {
-          index: 3,
-          name: "VER_0",
-          name_bytes_base64: null,
-          name_utf8_decodable: true,
-          hidden: true,
-        },
-      },
-      {
-        name: "weak_obj",
-        type: "object",
-        binding: "weak",
-        visibility: "default",
-        version: null,
-      },
-      {
-        name: "ifunc_sym",
-        type: "ifunc",
-        binding: "global",
-        visibility: "default",
-        version: null,
-      },
-      {
-        name: "protected_fn",
-        type: "function",
-        binding: "global",
-        visibility: "protected",
-        version: null,
-      },
-      {
-        name: "unversioned_fn",
-        type: "function",
-        binding: "global",
-        visibility: "default",
-        version: null,
-      },
+      ["plain_fn", "function", "global", "default", null],
+      [
+        "versioned_fn",
+        "function",
+        "global",
+        "default",
+        named(2, "VER_1", false),
+      ],
+      ["old_fn", "function", "global", "default", named(3, "VER_0", true)],
+      ["weak_obj", "object", "weak", "default", null],
+      ["ifunc_sym", "ifunc", "global", "default", null],
+      ["protected_fn", "function", "global", "protected", null],
+      ["unversioned_fn", "function", "global", "default", null],
+      ["weak_unversioned", "function", "weak", "default", null],
+      ["base_version_fn", "function", "global", "default", null],
     ]);
   });
 
@@ -795,39 +831,6 @@ describe("ELF dynamic symbol exports", () => {
   });
 });
 
-describe("ELF version index 0 unversioned exports", () => {
-  it("retains defined global and weak symbols with GNU version index 0 as unversioned exports", () => {
-    const bytes = elfExportImage({
-      symbols: [
-        { name: "global_symbol", version: 0 },
-        { name: "weak_symbol", binding: 2, version: 0 },
-        { name: "plain_symbol", version: 1 },
-        { name: "hidden_symbol", visibility: 2, version: 0 },
-        { name: "undefined_symbol", section: 0, version: 0 },
-        { name: "local_symbol", binding: 0, version: 0 },
-      ],
-    });
-    const result = parse(bytes);
-    expect(result).toMatchObject({
-      format: "elf",
-      coverage: { status: "complete", examined_entries: 6, exports: 3 },
-      issues: [],
-    });
-    expect(
-      result.format === "elf" &&
-        result.exports.map(({ name, binding, version }) => ({
-          name,
-          binding,
-          version,
-        })),
-    ).toEqual([
-      { name: "global_symbol", binding: "global", version: null },
-      { name: "weak_symbol", binding: "weak", version: null },
-      { name: "plain_symbol", binding: "global", version: null },
-    ]);
-  });
-});
-
 describe("ELF export evidence without visibility", () => {
   it("refuses an ELF export row without visibility", () => {
     const withoutVisibility = {
@@ -864,18 +867,22 @@ describe("ELF export evidence without visibility", () => {
 });
 
 describe("ELF export version and name coverage", () => {
-  it("marks versions unknown when the version table does not fit", () => {
-    const result = parse(
+  it.each([
+    ["does not fit", { truncatedVersions: true }],
+    ["lies outside the file", { versionsOutsideFile: true }],
+  ])("marks versions unknown when the version table %s", (_label, fault) => {
+    const result = parseElf(
       elfExportImage({
         symbols: [{ name: "a" }, { name: "b", version: 2 }],
         versionDefinitions: ["lib.so", "V1"],
-        truncatedVersions: true,
+        ...fault,
       }),
     );
 
-    expect(
-      result.format === "elf" && result.exports.map(({ version }) => version),
-    ).toEqual(["unknown", "unknown"]);
+    expect(result.exports.map(({ version }) => version)).toEqual([
+      "unknown",
+      "unknown",
+    ]);
     expect(result.exports.map(({ name }) => name)).toEqual(["a", "b"]);
     expect(result.coverage).toMatchObject({
       status: "partial",
@@ -889,7 +896,7 @@ describe("ELF export version and name coverage", () => {
   });
 
   it("reports one issue per undefined version index", () => {
-    const result = parse(
+    const result = parseElf(
       elfExportImage({
         symbols: [
           { name: "a", version: 7 },
@@ -899,23 +906,9 @@ describe("ELF export version and name coverage", () => {
       }),
     );
 
-    expect(
-      result.format === "elf" && result.exports.map(({ version }) => version),
-    ).toEqual([
-      {
-        index: 7,
-        name: null,
-        name_bytes_base64: null,
-        name_utf8_decodable: null,
-        hidden: false,
-      },
-      {
-        index: 7,
-        name: null,
-        name_bytes_base64: null,
-        name_utf8_decodable: null,
-        hidden: false,
-      },
+    expect(result.exports.map(({ version }) => version)).toEqual([
+      unresolvedVersion(7),
+      unresolvedVersion(7),
     ]);
     expect(result.issues).toHaveLength(1);
   });
@@ -1188,39 +1181,16 @@ describe("export inventory review regressions", () => {
     });
   });
 
-  it("keeps exports when the version table lies outside the file", () => {
-    const result = parse(
-      elfExportImage({
-        symbols: [{ name: "a" }, { name: "b", version: 2 }],
-        versionDefinitions: ["lib.so", "V1"],
-        versionsOutsideFile: true,
-      }),
-    );
-
-    expect(
-      result.format === "elf" && result.exports.map(({ version }) => version),
-    ).toEqual(["unknown", "unknown"]);
-    expect(result.coverage.status).toBe("partial");
-  });
-
   it("reports an empty version name as unresolved", () => {
-    const result = parse(
+    const result = parseElf(
       elfExportImage({
         symbols: [{ name: "a", version: 2 }],
         versionDefinitions: ["lib.so", ""],
       }),
     );
 
-    expect(
-      result.format === "elf" && result.exports.map(({ version }) => version),
-    ).toEqual([
-      {
-        index: 2,
-        name: null,
-        name_bytes_base64: null,
-        name_utf8_decodable: null,
-        hidden: false,
-      },
+    expect(result.exports.map(({ version }) => version)).toEqual([
+      unresolvedVersion(2),
     ]);
     expect(result.issues).toMatchObject([{ code: "version_unresolved" }]);
     expect(result.exports.map(({ name }) => name)).toEqual(["a"]);
@@ -1326,7 +1296,6 @@ describe("ELF symbol-name text", () => {
     (length) => {
       const name = "n".repeat(length);
       const result = parse(elfExportImage({ symbols: [{ name }] }));
-      if (result.format !== "elf") throw new TypeError("expected ELF result");
       expect(result.exports.map((entry) => entry.name)).toEqual(
         length === 65535 ? [name] : [],
       );
@@ -1344,8 +1313,6 @@ describe("ELF symbol-name text", () => {
 
   it("decodes UTF-8 names and retains exact bytes", () => {
     const result = parse(elfExportImage({ symbols: [{ name: "cafÃ©" }] }));
-    expect(result.format).toBe("elf");
-    if (result.format !== "elf") throw new TypeError("expected ELF result");
     expect(result.exports[0]).toMatchObject({
       name: "café",
       name_bytes_base64: "Y2Fmw6k=",
@@ -1355,8 +1322,6 @@ describe("ELF symbol-name text", () => {
 
   it("retains invalid UTF-8 bytes without replacement", () => {
     const result = parse(elfExportImage({ symbols: [{ name: "\u00ff" }] }));
-    expect(result.format).toBe("elf");
-    if (result.format !== "elf") throw new TypeError("expected ELF result");
     expect(result.exports[0]).toMatchObject({
       name: "ÿ",
       name_bytes_base64: "/w==",
@@ -1367,32 +1332,24 @@ describe("ELF symbol-name text", () => {
   it.each([
     {
       source: "definition",
-      result: () =>
-        parse(
-          elfExportImage({
-            symbols: [{ name: "defined", version: 2 }],
-            versionDefinitions: ["libfixture.so", "libcafÃ©.so"],
-          }),
-        ),
+      image: {
+        symbols: [{ name: "defined", version: 2 }],
+        versionDefinitions: ["libfixture.so", "libcafÃ©.so"],
+      },
       versionIndex: 2,
     },
     {
       source: "requirement",
-      result: () =>
-        parse(
-          elfExportImage({
-            symbols: [{ name: "required", version: 3 }],
-            versionRequirements: [{ index: 3, name: "libcafÃ©.so" }],
-          }),
-        ),
+      image: {
+        symbols: [{ name: "required", version: 3 }],
+        versionRequirements: [{ index: 3, name: "libcafÃ©.so" }],
+      },
       versionIndex: 3,
     },
   ])(
     "decodes UTF-8 version names from the $source table",
-    ({ result, versionIndex }) => {
-      const parsed = result();
-      expect(parsed.format).toBe("elf");
-      if (parsed.format !== "elf") throw new TypeError("expected ELF result");
+    ({ image, versionIndex }) => {
+      const parsed = parseElf(elfExportImage(image));
       expect(parsed.exports[0]?.version).toEqual({
         index: versionIndex,
         name: "libcafé.so",
@@ -1406,14 +1363,12 @@ describe("ELF symbol-name text", () => {
   );
 
   it("retains invalid UTF-8 version-name bytes with a byte-preserving display", () => {
-    const result = parse(
+    const result = parseElf(
       elfExportImage({
         symbols: [{ name: "defined", version: 2 }],
         versionDefinitions: ["libfixture.so", "\u00ff"],
       }),
     );
-    expect(result.format).toBe("elf");
-    if (result.format !== "elf") throw new TypeError("expected ELF result");
     expect(result.exports[0]?.version).toEqual({
       index: 2,
       name: "ÿ",
@@ -1543,16 +1498,6 @@ describe("ELF sections of a once-only type", () => {
 });
 
 describe("positional native export parser", () => {
-  const inspect = (
-    bytes: Buffer,
-    readRange: (offset: number, length: number) => Promise<Buffer>,
-  ) =>
-    parseNativeExportsFromHandle(
-      { size: bytes.length, readRange },
-      artifact,
-      async () => {},
-    );
-
   it("reads the shared ELF symbol and version string table once", async () => {
     const bytes = elfExportImage({
       symbols: [
@@ -1568,7 +1513,7 @@ describe("positional native export parser", () => {
     const readRange = vi.fn(async (start: number, size: number) =>
       Buffer.from(bytes.subarray(start, start + size)),
     );
-    const result = await inspect(bytes, readRange);
+    const result = await inspectHandle(bytes, readRange);
     expect(result).toEqual(parse(bytes));
     expect(result.exports).toMatchObject([
       { name: "defined", version: { name: "LOCAL_1" } },
@@ -1609,7 +1554,7 @@ describe("positional native export parser", () => {
       BigInt(original.length + 64),
       table + count * 64 + 24,
     );
-    const result = await inspect(bytes, async (start, size) => {
+    const result = await inspectHandle(bytes, async (start, size) => {
       const destination = Buffer.alloc(size);
       bytes.copy(destination, 0, start, start + size);
       return destination;
@@ -1622,6 +1567,44 @@ describe("positional native export parser", () => {
   });
 
   it.each([
+    { bits: 32, little: false },
+    { bits: 64, little: true },
+  ] as const)(
+    "reports remaining bytes in short ELF$bits export records",
+    async ({ bits, little }) => {
+      const bytes = elfDynamicExportsImage({ bits, little, hash: "sysv" });
+      const complete = await inspectHandle(bytes);
+      expect(complete.coverage).toMatchObject({
+        status: "complete",
+        exports: 2,
+      });
+      const symbolBytes = bits === 64 ? 24 : 16;
+      const dynamicBytes = bits === 64 ? 16 : 8;
+      for (const [table, skip, requiredBytes] of [
+        [0x400, dynamicBytes, dynamicBytes],
+        [0x200, 0, symbolBytes],
+        [0x200, symbolBytes, symbolBytes],
+      ] as const) {
+        const availableBytes = requiredBytes - 1;
+        await expect(
+          inspectHandle(bytes, async (offset, length) => {
+            const size =
+              offset === table
+                ? Math.min(length, skip + availableBytes)
+                : length;
+            return bytes.subarray(offset, offset + size);
+          }),
+        ).rejects.toMatchObject({
+          failure: {
+            kind: "truncated",
+            extent: { availableBytes, requiredBytes },
+          },
+        });
+      }
+    },
+  );
+
+  it.each([
     ["sysv", 0x300, 8],
     ["gnu", 0x340, 16],
   ] as const)(
@@ -1630,7 +1613,7 @@ describe("positional native export parser", () => {
       const bytes = elfDynamicExportsImage({ hash });
       const failure = Object.assign(new Error("read failed"), { code: "EIO" });
       await expect(
-        inspect(bytes, async (start, size) => {
+        inspectHandle(bytes, async (start, size) => {
           if (start === header && size === headerBytes) throw failure;
           return bytes.subarray(start, start + size);
         }),
@@ -1654,7 +1637,7 @@ describe("positional native export parser", () => {
     const readRange = vi.fn(async (start: number, size: number) =>
       bytes.subarray(start, start + size),
     );
-    expect(await inspect(bytes, readRange)).toEqual(parse(bytes));
+    expect(await inspectHandle(bytes, readRange)).toEqual(parse(bytes));
     expect(
       readRange.mock.calls
         .filter(([, size]) => size >= 4096)
@@ -1663,27 +1646,99 @@ describe("positional native export parser", () => {
   });
 });
 
-it("reports each PE export's stored RVA, including a forwarder's string RVA", () => {
-  const result = parseNativeExports(
-    peExportImage({
-      ordinalBase: 5,
-      functions: [
-        { rva: 0x2000 },
-        { rva: 0x2010 },
-        null,
-        { forwarder: "OTHER.Target" },
-      ],
+it.each([32, 64] as const)(
+  "reports a zero PE%d export DLL name RVA instead of reading the image headers",
+  (bits) => {
+    const bytes = peExportImage({
+      bits,
+      functions: [{ rva: 0x2000 }],
+      names: [{ name: "Kept", index: 0 }],
+    });
+    bytes[2] = 0x90;
+    bytes.writeUInt32LE(0, 0x400 + 12);
+    const result = parse(bytes);
+    if (result.format !== "pe") throw new Error("Expected PE exports");
+    expect(result.export_directory?.dll_name).toBeNull();
+    expect(result.exports).toMatchObject([{ name: "Kept", ordinal: 1 }]);
+    expect(result.issues).toEqual([
+      {
+        code: "malformed_entry",
+        location: "0x1000",
+        message:
+          "Export directory DLL name RVA is zero; the DLL name is unknown",
+      },
+    ]);
+    expect(result.coverage.status).toBe("partial");
+  },
+);
+
+it.each([32, 64] as const)(
+  "keeps aliases without reading zero PE%d name pointers as header strings",
+  async (bits) => {
+    const bytes = peExportImage({
+      bits,
+      inHeaders: true,
+      functions: [{ rva: 0x2000 }, { rva: 0x2400 }],
       names: [
-        { name: "Primary", index: 0 },
-        { name: "Forwarded", index: 3 },
+        { name: "Alias", index: 0 },
+        { name: "Missing", index: 0 },
       ],
-    }),
-    artifact,
+      nameRvaOverride: { position: 1, rva: 0 },
+    });
+    const result = parse(bytes);
+    expect(result.exports).toMatchObject([
+      { name: "Alias", ordinal: 1 },
+      { name: null, ordinal: 2 },
+    ]);
+    expect(result.issues).toMatchObject([
+      { code: "malformed_entry", location: "0x284" },
+    ]);
+    expect(result.coverage.status).toBe("partial");
+    const file = await inspectHandle(bytes);
+    expect(file).toEqual(result);
+  },
+);
+
+it("distinguishes a PE export text limit from an unreadable name", async () => {
+  const bytes = peExportImage({
+    bits: 64,
+    functions: [{ rva: 0x2000 }],
+    names: [{ name: "Valid", index: 0 }],
+  });
+  const budgets = { ...DEFAULT_NATIVE_EXPORT_BUDGETS, textBytes: 4 };
+  const failure = {
+    failure: { kind: "limit", limit: { name: "retained_text", maximum: 4 } },
+  };
+  expect(refusal(bytes, budgets)).toMatchObject(failure);
+  await expect(inspectHandle(bytes, undefined, budgets)).rejects.toMatchObject(
+    failure,
   );
-  if (result.format !== "pe") throw new Error("Expected PE exports");
-  expect(result.exports.map(({ name, rva }) => [name, rva])).toEqual([
-    ["Primary", 0x2000],
-    [null, 0x2010],
-    ["Forwarded", 0x1100],
-  ]);
+  expect(
+    parseNativeExports(bytes, artifact, { ...budgets, textBytes: 5 }).exports,
+  ).toMatchObject([{ name: "Valid" }]);
 });
+
+it.each([24n, 24n << 50n])(
+  "keeps exact bounds for a dynamic symbol table declaring %s bytes",
+  async (size) => {
+    const bytes = elfExportImage({ symbols: [{ name: "exported" }] });
+    const section = Number(bytes.readBigUInt64LE(40)) + 64;
+    const offset = bytes.length - 16;
+    bytes.writeBigUInt64LE(BigInt(offset), section + 24);
+    bytes.writeBigUInt64LE(size, section + 32);
+    const failure = {
+      kind: "truncated",
+      format: "elf",
+      field: "ELF dynamic symbols",
+      offset,
+      detail: "ELF dynamic symbols range is outside the file",
+      ...(size === 24n
+        ? { extent: { availableBytes: 16, requiredBytes: 24 } }
+        : {}),
+    };
+    expect(refusal(bytes)).toEqual(expect.objectContaining({ failure }));
+    await expect(inspectHandle(bytes)).rejects.toEqual(
+      expect.objectContaining({ failure }),
+    );
+  },
+);

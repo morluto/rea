@@ -1,12 +1,13 @@
+import { providerlessMcp } from "../../support/mcp/providerlessMcp.js";
+import { advertisedMcpToolSchemas } from "../../fixtures/advertisedMcpTool.js";
+import { withCanonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import {
-  canonicalOutputSchema,
-  withCanonicalOutputSchema,
-} from "../../fixtures/canonicalOutputSchema.js";
-import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
-import { Ajv2020 } from "ajv/dist/2020.js";
+  parseCancelledMcpDelivery,
+  parseMcpToolError,
+  retainedEvidenceDetailsSchema,
+} from "../../fixtures/mcpToolError.js";
 import type { CallToolResult } from "@modelcontextprotocol/server";
 import { expect, it, onTestFinished, vi } from "vitest";
-import { z } from "zod";
 import { WebNetworkCaptureService } from "../../../src/application/WebNetworkCaptureService.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { expandToolAvailability } from "../../../src/contracts/toolOutputSchemaPrimitives.js";
@@ -16,10 +17,8 @@ import { ok } from "../../../src/domain/result.js";
 import { webNetworkCaptureSchema } from "../../../src/domain/webNetworkCapture.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { ToolResultDelivery } from "../../../src/server/ToolResultDelivery.js";
-import {
-  createDeferred,
-  createTestBinarySession,
-} from "../../fixtures/binarySession.js";
+import { createTestBinarySession } from "../../fixtures/binarySession.js";
+import { createDeferred } from "../../fixtures/deferred.js";
 import {
   createTestMcp,
   linkFixtureClient,
@@ -119,16 +118,10 @@ it("retains completed capture evidence when the client cancels its summary", asy
   ).rejects.toMatchObject({ code: "REQUEST_TIMEOUT" });
   const response = await finished.promise;
   expect(success).not.toHaveBeenCalled();
-  const failure = parseMcpToolError(response).error;
-  expect(failure.code).toBe("cancelled");
-  const reference = z
-    .object({
-      partial_observation: z.object({
-        kind: z.literal("retained-evidence"),
-        evidence_id: z.string(),
-      }),
-    })
-    .parse(failure.details).partial_observation;
+  const failure = parseCancelledMcpDelivery(response);
+  const reference = retainedEvidenceDetailsSchema.parse(
+    failure.details,
+  ).partial_observation;
   expect(session.evidenceById(reference.evidence_id)).toMatchObject({
     operation: "inspect_web_network_capture",
     normalized_result: { format: "har", total_records: 0, records: [] },
@@ -138,34 +131,13 @@ it("retains completed capture evidence when the client cancels its summary", asy
 
 it("publishes valid SDK schemas and retains historical inline Evidence with the supplied session", async () => {
   const service = syntheticCaptureService();
-  const session = createTestBinarySession(() => {
-    throw new Error("Binary provider must not start");
+  const { client, session } = await providerlessMcp({
+    webNetworkCapture: service,
   });
-  const server = createServer(
-    { kind: "session", session },
-    { webNetworkCapture: service },
+  const { ajv, inputSchema, advertised } = await advertisedMcpToolSchemas(
+    client,
+    "inspect_web_network_capture",
   );
-  const client = await linkFixtureClient(server, {
-    name: "historical-capture-contract",
-    version: "1",
-  });
-  onTestFinished(async () => {
-    await client.close();
-    await server.close();
-    await session.close();
-  });
-  const advertised = (await client.listTools()).tools.find(
-    (tool) => tool.name === "inspect_web_network_capture",
-  );
-  if (advertised === undefined)
-    throw new Error("Capture inspection must advertise both schemas");
-  const ajv = new Ajv2020({ strict: false, validateFormats: false });
-  const inputSchema: Record<string, unknown> = advertised.inputSchema;
-  const outputSchema: Record<string, unknown> = canonicalOutputSchema(
-    advertised.name,
-  );
-  expect(ajv.validateSchema(inputSchema)).toBe(true);
-  expect(ajv.validateSchema(outputSchema)).toBe(true);
   const args = { capture_path: "/capture.har", format: "har" };
   expect(ajv.validate(inputSchema, args)).toBe(true);
   const response = await client.callTool(

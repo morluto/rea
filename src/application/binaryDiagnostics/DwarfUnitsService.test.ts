@@ -9,7 +9,6 @@ import type { DwarfUnitsReport } from "../../domain/native/dwarfUnits.js";
 import { ok } from "../../domain/result.js";
 import { DwarfUnitsService } from "./DwarfUnitsService.js";
 
-const identity = DWARF_UNITS_PROVIDER;
 const report: DwarfUnitsReport = {
   artifact: {
     path: "/artifacts/program",
@@ -39,11 +38,34 @@ const report: DwarfUnitsReport = {
   ],
 };
 
+const serviceReturning = (value: DwarfUnitsReport, onInspect?: () => void) =>
+  new DwarfUnitsService({
+    identity: DWARF_UNITS_PROVIDER,
+    inspect: async () => {
+      onInspect?.();
+      return ok(value);
+    },
+  });
+
+const selectedReport = (subtype: number): DwarfUnitsReport => ({
+  ...report,
+  format: "macho",
+  architecture: "arm64",
+  selected_slice: {
+    kind: "macho-selected-image-v1",
+    container: "fat",
+    offset: 4096,
+    byte_length: 128,
+    cpu_type: 0x0100000c,
+    cpu_subtype: subtype,
+    container_table_sha256: "b".repeat(64),
+  },
+});
+
 it("records absent debug info for this file", async () => {
-  const result = await new DwarfUnitsService({
-    identity,
-    inspect: () => Promise.resolve(ok(report)),
-  }).inspect({ path: report.artifact.path });
+  const result = await serviceReturning(report).inspect({
+    path: report.artifact.path,
+  });
   if (!result.ok) throw result.error;
   expect(result.value).toMatchObject({
     confidence: "observed",
@@ -52,49 +74,26 @@ it("records absent debug info for this file", async () => {
   });
 });
 
-it("rejects a report that disagrees with the requested page or file budget", async () => {
-  const service = new DwarfUnitsService({
-    identity,
-    inspect: () =>
-      Promise.resolve(
-        ok({ ...report, page: { offset: 1, limit: 32, next_offset: null } }),
-      ),
-  });
-  const paged = await service.inspect({ path: report.artifact.path });
-  expect(paged.ok).toBe(false);
-  if (!paged.ok) expect(paged.error).toBeInstanceOf(AnalysisOutputError);
-  const oversized = await new DwarfUnitsService({
-    identity,
-    inspect: () => Promise.resolve(ok(report)),
-  }).inspect({ path: report.artifact.path, max_file_bytes: 64 });
-  expect(oversized.ok).toBe(false);
-  if (!oversized.ok)
-    expect(oversized.error).toBeInstanceOf(AnalysisOutputError);
-});
+it.each([{ offset: 1 }, { limit: 33 }, { max_file_bytes: 64 }])(
+  "rejects a report that disagrees with the requested page or file budget %j",
+  async (options) => {
+    const { max_file_bytes, ...page } = options;
+    const value = { ...report, page: { ...report.page, ...page } };
+    const result = await serviceReturning(value).inspect({
+      path: report.artifact.path,
+      ...(max_file_bytes === undefined ? {} : { max_file_bytes }),
+    });
+    if (result.ok) throw new Error("Unexpected report");
+    expect(result.error).toBeInstanceOf(AnalysisOutputError);
+  },
+);
 
 it("rejects a slice selection the caller did not request", async () => {
-  const result = await new DwarfUnitsService({
-    identity,
-    inspect: () =>
-      Promise.resolve(
-        ok({
-          ...report,
-          format: "macho",
-          architecture: "arm64",
-          selected_slice: {
-            kind: "macho-selected-image-v1",
-            container: "fat",
-            offset: 4096,
-            byte_length: 128,
-            cpu_type: 0x0100000c,
-            cpu_subtype: 0,
-            container_table_sha256: "b".repeat(64),
-          },
-        }),
-      ),
-  }).inspect({ path: report.artifact.path });
-  expect(result.ok).toBe(false);
-  if (!result.ok) expect(result.error).toBeInstanceOf(AnalysisOutputError);
+  const result = await serviceReturning(selectedReport(0)).inspect({
+    path: report.artifact.path,
+  });
+  if (result.ok) throw new Error("Unexpected slice");
+  expect(result.error).toBeInstanceOf(AnalysisOutputError);
 });
 
 it("retains caller-selected parameters if cancellation arrives as the provider completes", async () => {
@@ -109,14 +108,9 @@ it("retains caller-selected parameters if cancellation arrives as the provider c
     },
   ]) {
     const controller = new AbortController();
-    const result = await new DwarfUnitsService({
-      identity,
-      inspect: () => {
-        controller.abort();
-        return Promise.resolve(ok(report));
-      },
-    }).inspect(parameters, { signal: controller.signal });
-    expect(result.ok).toBe(false);
+    const result = await serviceReturning(report, () =>
+      controller.abort(),
+    ).inspect(parameters, { signal: controller.signal });
     if (result.ok) throw new Error("Expected late cancellation");
     expect(result.error).toBeInstanceOf(AnalysisCancelledError);
     const evidence = parseEvidence(result.error.partialObservation);
@@ -136,26 +130,9 @@ it.each([
 ] as const)(
   "accepts $architecture for a report of subtype $subtype: $accepted",
   async ({ architecture, subtype, accepted }) => {
-    const result = await new DwarfUnitsService({
-      identity,
-      inspect: () =>
-        Promise.resolve(
-          ok({
-            ...report,
-            format: "macho",
-            architecture: "arm64",
-            selected_slice: {
-              kind: "macho-selected-image-v1",
-              container: "fat",
-              offset: 4096,
-              byte_length: 128,
-              cpu_type: 0x0100000c,
-              cpu_subtype: Number(subtype),
-              container_table_sha256: "b".repeat(64),
-            },
-          }),
-        ),
-    }).inspect({ path: report.artifact.path, architecture });
+    const result = await serviceReturning(
+      selectedReport(Number(subtype)),
+    ).inspect({ path: report.artifact.path, architecture });
     if (accepted) {
       if (!result.ok) throw result.error;
       expect(result.value).toMatchObject({

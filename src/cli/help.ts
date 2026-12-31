@@ -3,7 +3,11 @@ import { z } from "zod";
 import type { CliArgvSchemas } from "./argvParser.js";
 import { CLI_OUTPUT_FORMATS, isTableFormat } from "./cliOutput.js";
 import { reportFormatsFor, type CliCommandEntry } from "./commandRegistry.js";
-import { declaredOptionType, optionFlagName } from "./optionFields.js";
+import {
+  declaredOptionType,
+  optionEnumValues,
+  optionFlagName,
+} from "./optionFields.js";
 
 export const CLI_CUSTOM_GLOBAL_OPTIONS = z.object({
   timings: z
@@ -25,6 +29,7 @@ export interface HelpCommandRow {
 
 export interface GlobalOptionsHelp {
   readonly formats: readonly string[];
+  readonly recordStream?: boolean;
   readonly custom?: z.ZodObject | undefined;
   readonly root?:
     | { readonly integrations: readonly HelpCommandRow[] }
@@ -50,23 +55,17 @@ const alignedRows = (
   );
 };
 
-const typeName = (field: z.ZodType): string => {
-  const type = declaredOptionType(field);
+const typeName = (type: z.ZodType): string => {
+  const choices = optionEnumValues(type, "help");
+  if (choices !== undefined) return choices.join("|");
   if (type instanceof z.ZodString) return "string";
   if (type instanceof z.ZodNumber) return "number";
   if (type instanceof z.ZodBoolean) return "boolean";
   if (type instanceof z.ZodArray) return "array";
-  if (type instanceof z.ZodEnum)
-    return type.options.map((value) => String(value)).join("|");
-  if (
-    type instanceof z.ZodUnion &&
-    type.options.every((option) => option instanceof z.ZodLiteral)
-  )
-    return type.options.map((option) => String(option.value)).join("|");
   return "value";
 };
 
-const shownDefault = (field: z.ZodType, type: string): unknown => {
+const shownDefault = (field: z.ZodType, type: z.ZodType): unknown => {
   const metadata = field.meta();
   const value =
     metadata !== undefined && Object.hasOwn(metadata, "default")
@@ -77,11 +76,11 @@ const shownDefault = (field: z.ZodType, type: string): unknown => {
           ? shownDefault(field.unwrap() as z.ZodType, type)
           : undefined;
   if (Array.isArray(value) && value.length === 0) return undefined;
-  if (type === "boolean" && value === false) return undefined;
+  if (type instanceof z.ZodBoolean && value === false) return undefined;
   return value;
 };
 
-const fieldDescription = (field: z.ZodType, type: string): string => {
+const fieldDescription = (field: z.ZodType, type: z.ZodType): string => {
   const defaultValue = shownDefault(field, type);
   const description = field.description ?? "";
   return defaultValue === undefined
@@ -92,7 +91,7 @@ const fieldDescription = (field: z.ZodType, type: string): string => {
 const fields = (schema: z.ZodObject | undefined) =>
   Object.entries(
     (schema?.shape ?? {}) as Readonly<Record<string, z.ZodType>>,
-  ).map(([key, field]) => ({ key, field, type: typeName(field) }));
+  ).map(([key, field]) => ({ key, field, type: declaredOptionType(field) }));
 
 const optionRow = (flag: string, description: string): HelpCommandRow => ({
   name: `--${flag}`,
@@ -105,12 +104,12 @@ const optionRows = (
 ): HelpCommandRow[] =>
   fields(options).map(({ key, field, type }) => {
     const short = alias?.[key];
-    const value = type === "boolean" ? "" : ` <${type}>`;
+    const value = type instanceof z.ZodBoolean ? "" : ` <${typeName(type)}>`;
     const label = `${optionFlagName(key)}${short === undefined ? "" : `, -${short}`}${value}`;
     const description = fieldDescription(field, type);
     return optionRow(
       label,
-      type === "array" && !/repeat/i.test(field.description ?? "")
+      type instanceof z.ZodArray && !/repeat/i.test(field.description ?? "")
         ? `${description}${description === "" ? "" : " "}(repeat the flag for each value)`
         : description,
     );
@@ -120,42 +119,55 @@ const synopsis = (name: string, args: ReturnType<typeof fields>): string =>
   [
     name,
     ...args.map(({ key, field, type }) => {
+      const name = typeName(type);
       const label =
-        (type.includes("|") ? type : key) + (type === "array" ? "..." : "");
+        type instanceof z.ZodArray
+          ? `${key}...`
+          : name.includes("|")
+            ? name
+            : key;
       return field._zod.optout === "optional" ? `[${label}]` : `<${label}>`;
     }),
   ].join(" ");
 
 const globalOptionRows = ({
   formats,
+  recordStream,
   root,
 }: GlobalOptionsHelp): HelpCommandRow[] =>
   [
-    optionRow(
-      "filter-output <keys>",
-      "Filter output by key paths (e.g. foo,bar.baz,a[0,3])",
-    ),
     optionRow(`format <${formats.join("|")}>`, "Output format"),
-    ...(formats.some(isTableFormat)
-      ? [
-          optionRow(
-            "columns <fields>",
-            "Comma-separated row fields for --format csv or tsv, in output order",
-          ),
-        ]
-      : []),
     optionRow("help", "Show help"),
-    optionRow("json", "Shorthand for --format json"),
     optionRow("llms, --llms-full", "Print LLM-readable manifest"),
     optionRow("schema", "Show JSON Schema for command"),
-    optionRow("token-count", "Print token count of output (instead of output)"),
-    optionRow("token-limit <n>", "Limit output to n tokens"),
-    optionRow("token-offset <n>", "Skip first n tokens of output"),
-    optionRow("full-output", "Show full output envelope"),
-    optionRow(
-      "no-retain",
-      "Write no over-budget result to the retained-Evidence cache",
-    ),
+    ...(recordStream
+      ? []
+      : [
+          optionRow(
+            "filter-output <keys>",
+            "Filter output by key paths (e.g. foo,bar.baz,a[0,3])",
+          ),
+          ...(formats.some(isTableFormat)
+            ? [
+                optionRow(
+                  "columns <fields>",
+                  "Comma-separated row fields for --format csv or tsv, in output order",
+                ),
+              ]
+            : []),
+          optionRow("json", "Shorthand for --format json"),
+          optionRow(
+            "token-count",
+            "Print token count of output (instead of output)",
+          ),
+          optionRow("token-limit <n>", "Limit output to n tokens"),
+          optionRow("token-offset <n>", "Skip first n tokens of output"),
+          optionRow("full-output", "Show full output envelope"),
+          optionRow(
+            "no-retain",
+            "Write no over-budget result to the retained-Evidence cache",
+          ),
+        ]),
     ...(root === undefined
       ? []
       : [
@@ -219,19 +231,34 @@ export const formatRegisteredCommandHelp = (
     alias: definition.alias,
     globalOptions: {
       ...commandGlobalOptions,
+      recordStream: definition.outputPolicy === "jsonl-stream",
       formats: reportFormatsFor(definition) ?? CLI_OUTPUT_FORMATS,
     },
   });
 
 export const formatCommandListHelp = (
   name: string,
-  help: Pick<CommandHelp, "description" | "version" | "globalOptions"> & {
+  help: Pick<
+    CommandHelp,
+    "description" | "version" | "hint" | "globalOptions"
+  > & {
+    readonly leading?: {
+      readonly title: string;
+      readonly commands: readonly HelpCommandRow[];
+    };
     readonly commands: readonly HelpCommandRow[];
   },
 ): string => {
   const lines = [title(name, help), "", `Usage: ${name} <command>`];
+  if (help.leading !== undefined && help.leading.commands.length > 0)
+    lines.push(
+      "",
+      `${help.leading.title}:`,
+      ...alignedRows(help.leading.commands, false),
+    );
   if (help.commands.length > 0)
     lines.push("", "Commands:", ...alignedRows(help.commands, false));
   lines.push(...globalOptionsLines(help.globalOptions));
+  if (help.hint !== undefined) lines.push("", help.hint);
   return lines.join("\n");
 };

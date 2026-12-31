@@ -1,10 +1,12 @@
 import { BinaryReader } from "./binaryContainer.js";
 
-const legacyPrefix = Buffer.from("ffd9ffd8ffd8", "hex");
+const strayJpegPrefix = Buffer.from("ffd9ffd8ffd8", "hex");
+export const jpegMarkerPairBytes = 4;
 
-export const jpegPrefixBytes = (bytes: Buffer, version: number) =>
-  version < 8 && bytes.subarray(0, legacyPrefix.length).equals(legacyPrefix)
-    ? 4
+export const jpegPrefixBytes = (bytes: Buffer, sharedVersion?: number) =>
+  (sharedVersion === undefined || sharedVersion < 8) &&
+  bytes.subarray(0, strayJpegPrefix.length).equals(strayJpegPrefix)
+    ? jpegMarkerPairBytes
     : 0;
 
 const segment = (reader: BinaryReader, offset: number) => {
@@ -14,6 +16,8 @@ const segment = (reader: BinaryReader, offset: number) => {
   while (bytes[at] === 0xff) at++;
   if (at + 3 > bytes.length - 2) return;
   const marker = bytes[at++]!;
+  if (marker === 0xd9 && reader.u16(at) === 0xffd8)
+    return { marker, at, size: 2 };
   if (!marker || (marker >= 0xd0 && marker <= 0xd9)) return;
   const size = reader.u16(at);
   if (size < 2 || at + size > bytes.length - 2) return;
@@ -79,11 +83,16 @@ export const jpegDimensions = (bytes: Buffer) => {
   if (bytes.length < 4 || reader.u16(bytes.length - 2) !== 0xffd9) return;
   let at = 2;
   let frame: { width: number; height: number } | undefined;
+  let strayMarkersAt: number | undefined;
   while (at < bytes.length - 2) {
     const part = segment(reader, at);
     if (!part) return;
     const { marker, size } = part;
     at = part.at;
+    if (marker === 0xd9) {
+      if (frame || strayMarkersAt !== undefined) return;
+      strayMarkersAt = at - 2;
+    }
     if (marker === 0xda) {
       if (
         size < 8 ||
@@ -91,7 +100,12 @@ export const jpegDimensions = (bytes: Buffer) => {
         at + size === bytes.length - 2
       )
         return;
-      return frame;
+      return (
+        frame && {
+          ...frame,
+          ...(strayMarkersAt === undefined ? {} : { strayMarkersAt }),
+        }
+      );
     }
     if (
       marker >= 0xc0 &&

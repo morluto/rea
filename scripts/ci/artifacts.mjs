@@ -424,7 +424,12 @@ function blobIdentityStatus(diagnostics, blobs) {
 }
 function sameTaskHashes(diagnostics, left, right) {
   return diagnostics.every((diagnostic) => {
-    const task = diagnostic.kind === "jscpd" ? "jscpd" : "lint";
+    const task =
+      diagnostic.kind === "lint" &&
+      (Object.hasOwn(left.taskHashes, "lint:checks") ||
+        Object.hasOwn(right.taskHashes, "lint:checks"))
+        ? "lint:checks"
+        : diagnostic.kind;
     return (
       TASK_HASH.test(left.taskHashes[task] ?? "") &&
       left.taskHashes[task] === right.taskHashes[task]

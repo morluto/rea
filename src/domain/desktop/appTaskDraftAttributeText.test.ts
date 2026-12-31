@@ -100,6 +100,19 @@ describe("draftTaskFiles for text an app keeps in an attribute", () => {
     },
   );
 
+  it("checks every run when a frame name spans lines", () => {
+    const named = (runs: readonly string[]) =>
+      flyer(runs).replace("Headline", "Main&#10;Headline");
+    const { suggested } = xmlDraft(
+      named(["Spring ", "Fair"]),
+      named(["Summer ", "Fair"]),
+    );
+    const passes = (...runs: string[]) =>
+      passing(FILE, xml(named(runs)), suggested);
+    expect(passes("Summer ", "Fete")).toEqual([false]);
+    expect(passes("Summer Fair")).toEqual([true]);
+  });
+
   it("keeps a check of a run's formatting the text check does not read, beside it", () => {
     const styled = (first: string, font: string) =>
       `<SCRIBUSUTF8NEW><DOCUMENT><PAGEOBJECT ANNAME="Headline"><StoryText><ITEXT FONT="Regular" CH="${first}"/><ITEXT FONT="${font}" CH="Fair"/></StoryText></PAGEOBJECT><PAGEOBJECT ANNAME="Details"/></DOCUMENT></SCRIBUSUTF8NEW>`;

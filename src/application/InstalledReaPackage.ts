@@ -1,18 +1,25 @@
 import {
+  existsSync,
   lstatSync,
+  readdirSync,
   readFileSync,
   readlinkSync,
   realpathSync,
   statSync,
 } from "node:fs";
+import { createRequire } from "node:module";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
-import { valid } from "semver";
+import { valid, validRange } from "semver";
 import { z } from "zod";
 
 import { isExecutableFileSync } from "../filesystem/regularFileProbe.js";
 import { PRODUCT_IDENTITY } from "../identity.js";
 import { isEnoentError } from "./ClientConfigPath.js";
-import { npxCache, packageRunnerSegments } from "./PackageRunnerCachePath.js";
+import {
+  bunxCachePackageReference,
+  npxCache,
+  packageRunnerSegments,
+} from "./PackageRunnerCachePath.js";
 
 const MAX_PACKAGE_MANIFEST_BYTES = 1024 * 1024;
 
@@ -68,24 +75,139 @@ export const installedReaPackageEvidence = (
   return evidence.every((value) => value === "absent") ? "absent" : "unknown";
 };
 
-const NPX_LAUNCHER_LAYOUTS: readonly (readonly string[])[] = [
-  [".bin", PRODUCT_IDENTITY.cliBinary],
-  [".bin", PRODUCT_IDENTITY.packageName],
-  [PRODUCT_IDENTITY.packageName, "scripts", "rea.mjs"],
-];
+const buildManifestSchema = z.object({
+  dependencies: z.record(z.string(), z.string()).default({}),
+  files: z.array(z.string()).default([]),
+});
 
-const npxReaScript = (path: string, platform: NodeJS.Platform): boolean => {
-  const segments = packageRunnerSegments(path, platform);
-  return NPX_LAUNCHER_LAYOUTS.some((layout) => {
-    const modules = segments.length - layout.length - 1;
+const installationComplete = (
+  script: string,
+  running: string,
+  contents: Buffer,
+): boolean => {
+  const manifest = buildManifestSchema.safeParse(
+    JSON.parse(contents.toString("utf8")),
+  );
+  if (!manifest.success) return false;
+  const root = dirname(dirname(script));
+  const lookup = createRequire(script).resolve;
+  const [present, expected] = [script, running].map((entry) =>
+    readdirSync(join(dirname(dirname(entry)), "dist"), {
+      encoding: "utf8",
+      recursive: true,
+    }),
+  );
+  const installed = new Set(present);
+  return (
+    Object.keys(manifest.data.dependencies).every((name) =>
+      lookup
+        .paths(name)
+        ?.some((modules) => existsSync(join(modules, name, "package.json"))),
+    ) &&
+    manifest.data.files
+      .filter((file) => file.startsWith("scripts/"))
+      .every((file) => existsSync(join(root, file))) &&
+    expected?.every((file) => installed.has(file)) === true
+  );
+};
+
+const readBuildFile = (path: string): Buffer | undefined => {
+  const stat = statSync(path);
+  return stat.isFile() && stat.size <= MAX_PACKAGE_MANIFEST_BYTES
+    ? readFileSync(path)
+    : undefined;
+};
+
+export const startsSameReaBuild = (
+  candidate: string,
+  current: string,
+): boolean => {
+  const script = resolvedScript(candidate);
+  const running = resolvedScript(current);
+  if (script === undefined || running === undefined) return false;
+  const buildFiles = (entry: string) => {
+    const root = dirname(dirname(entry));
+    return [
+      join(root, "package.json"),
+      entry,
+      join(root, "dist", "mcp", "main.js"),
+    ].map(readBuildFile);
+  };
+  try {
+    const installed = buildFiles(script);
+    const selected = buildFiles(running);
+    const [manifest] = installed;
     return (
+      manifest !== undefined &&
+      installed.every(
+        (contents, index) =>
+          contents !== undefined && selected[index]?.equals(contents) === true,
+      ) &&
+      installationComplete(script, running, manifest)
+    );
+  } catch {
+    return false;
+  }
+};
+
+const REA_PACKAGE_SCRIPT = [
+  PRODUCT_IDENTITY.packageName,
+  "scripts",
+  "rea.mjs",
+] as const;
+const REA_BIN_ALIAS = [".bin", PRODUCT_IDENTITY.cliBinary] as const;
+
+const NPX_LAUNCHER_LAYOUTS = [
+  REA_BIN_ALIAS,
+  [".bin", PRODUCT_IDENTITY.packageName],
+  REA_PACKAGE_SCRIPT,
+] as const;
+
+const BUNX_POSIX_LAUNCHER_LAYOUTS = [
+  REA_PACKAGE_SCRIPT,
+  REA_BIN_ALIAS,
+] as const;
+
+const launcherModules = (
+  segments: readonly string[],
+  layouts: readonly (readonly string[])[],
+): number | undefined => {
+  for (const layout of layouts) {
+    const modules = segments.length - layout.length - 1;
+    if (
       segments[modules] === "node_modules" &&
       layout.every(
         (segment, index) => segments[modules + 1 + index] === segment,
-      ) &&
-      npxCache(segments, modules)
-    );
-  });
+      )
+    )
+      return modules;
+  }
+  return undefined;
+};
+
+const npxReaScript = (path: string, platform: NodeJS.Platform): boolean => {
+  const segments = packageRunnerSegments(path, platform);
+  const modules = launcherModules(segments, NPX_LAUNCHER_LAYOUTS);
+  return modules !== undefined && npxCache(segments, modules);
+};
+
+const BUNX_PACKAGE_TAG = /^[a-z][a-z0-9._-]*$/iu;
+
+const bunxReaScript = (path: string, platform: NodeJS.Platform): boolean => {
+  const segments = packageRunnerSegments(path, platform);
+  const modules = launcherModules(
+    segments,
+    platform === "win32" ? [REA_PACKAGE_SCRIPT] : BUNX_POSIX_LAUNCHER_LAYOUTS,
+  );
+  if (modules === undefined) return false;
+  const reference = bunxCachePackageReference(segments, modules);
+  const prefix = `${PRODUCT_IDENTITY.packageName}@`;
+  if (!reference?.startsWith(prefix)) return false;
+  const selector = reference.slice(prefix.length);
+  return (
+    selector.length > 0 &&
+    (BUNX_PACKAGE_TAG.test(selector) || validRange(selector) !== null)
+  );
 };
 
 const absent = (path: string): boolean => {
@@ -219,12 +341,15 @@ export const nixRegistrationLauncher = (
   return undefined;
 };
 
+export type RemovedReaInstallation = "npx" | "bunx" | "nix";
+
 export const removedReaInstallation = (
   interpreter: string,
   script: string,
   platform: NodeJS.Platform,
-): "npx" | "nix" | undefined => {
+): RemovedReaInstallation | undefined => {
   if (npxReaScript(script, platform) && absent(script)) return "npx";
+  if (bunxReaScript(script, platform) && absent(script)) return "bunx";
   if (platform !== "linux") return undefined;
   const runtime = nixBinPath(interpreter);
   if (runtime?.name !== "rea-nodejs" || runtime.bin !== "node")

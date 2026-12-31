@@ -14,6 +14,7 @@ import { err, ok, type Result } from "../result.js";
 import { ownedJsonValueSchema, type JsonValue } from "../jsonValue.js";
 import { EvidenceIntegrityError } from "../evidenceErrors.js";
 import type { systemdJournalObjectHeaderSchema } from "../formatMetadata/androidAndSystemMetadata.js";
+import type { SafeParseOutcome } from "../zodCollectionSteps.js";
 
 export const validateAnalysisViewSubject = (
   subject: Evidence["subject"] | undefined,
@@ -91,6 +92,38 @@ export const createAnalysisViewResultReader = <Value>(parser: {
 
 const REPORT_ROWS_PER_CHECKPOINT = 128;
 
+export const createReportStepsReader = <Report extends Record<string, unknown>>(
+  parse: (
+    source: unknown,
+    cacheKey: object | undefined,
+  ) => Generator<void, SafeParseOutcome<Report>>,
+) => {
+  const checked = new WeakMap<object, Report>();
+  return function* readReport(
+    parent: AnalysisViewParent,
+  ): Generator<void, Result<Report, AnalysisError>> {
+    const source = parent.normalizedResult;
+    const cacheKey =
+      parent.sealedResult === true &&
+      typeof source === "object" &&
+      source !== null &&
+      isImmutableJsonSnapshot(source)
+        ? source
+        : undefined;
+    const known = cacheKey === undefined ? undefined : checked.get(cacheKey);
+    if (known !== undefined) return ok(known);
+    const parsed = yield* parse(source, cacheKey);
+    if (!parsed.success)
+      return err(analysisViewResultInputError(source, parsed.error));
+    if (cacheKey !== undefined) {
+      if (parsed.data !== cacheKey)
+        yield* freezeOwnedJsonSnapshotSteps(parsed.data as JsonValue);
+      checked.set(cacheKey, parsed.data);
+    }
+    return ok(parsed.data);
+  };
+};
+
 export const createReportArrayReader = <
   Field extends string,
   Report extends Record<Field, unknown[]> & Record<string, unknown>,
@@ -104,21 +137,11 @@ export const createReportArrayReader = <
   readonly header: z.ZodType<Omit<Report, Field>>;
   readonly field: Field;
   readonly row: z.ZodType<Report[Field][number]>;
-}) => {
-  const checked = new WeakMap<object, Report>();
-  return function* readReport(
-    parent: AnalysisViewParent,
-  ): Generator<void, Result<Report, AnalysisError>> {
-    const source = parent.normalizedResult;
+}) =>
+  createReportStepsReader<Report>(function* (source, cacheKey) {
     if (!isRecord(source) || !Array.isArray(source[field]))
-      return parseAnalysisViewResult(schema, parent);
+      return schema.safeParse(source);
     const rawRows: readonly unknown[] = source[field];
-    const cacheKey =
-      parent.sealedResult === true && isImmutableJsonSnapshot(source)
-        ? source
-        : undefined;
-    const known = cacheKey === undefined ? undefined : checked.get(cacheKey);
-    if (known !== undefined) return ok(known);
     const parsedHeader = header.safeParse(source);
     const issues = parsedHeader.success ? [] : [...parsedHeader.error.issues];
     const sourceRows = immutableJsonSnapshotMember(cacheKey, field);
@@ -139,15 +162,12 @@ export const createReportArrayReader = <
       }
     }
     if (!parsedHeader.success || issues.length > 0)
-      return err(analysisViewResultInputError(source, new z.ZodError(issues)));
-    const report = { ...parsedHeader.data, [field]: rows } as Report;
-    if (cacheKey !== undefined) {
-      yield* freezeOwnedJsonSnapshotSteps(report as JsonValue);
-      checked.set(cacheKey, report);
-    }
-    return ok(report);
-  };
-};
+      return { success: false, error: new z.ZodError(issues) };
+    return {
+      success: true,
+      data: { ...parsedHeader.data, [field]: rows } as Report,
+    };
+  });
 
 export const createReportProjector = <
   Report,

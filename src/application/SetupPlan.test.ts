@@ -38,60 +38,78 @@ const symlinkTarget = (entrypoint: string): string => {
   return target;
 };
 
+const setupHome = async (server?: object) => {
+  const workspace = await createTestWorkspace("rea-setup-plan-");
+  onTestFinished(() => removeTestWorkspace(workspace.root));
+  const inside = (...parts: string[]) => pathInside(workspace.root, ...parts);
+  const configPath = inside(".cursor", "mcp.json");
+  await mkdir(inside(".cursor"));
+  await writeFile(
+    configPath,
+    JSON.stringify({ mcpServers: server === undefined ? {} : { rea: server } }),
+  );
+  return {
+    inside,
+    cursor: {
+      name: "cursor",
+      registrationProfile: supportedClientRegistrationProfile("cursor"),
+      configPath,
+    } as const,
+    registrations: (entrypoint?: string) =>
+      readClientRegistrationStatuses(inside("."), entrypoint, {
+        platform: HOST_PLATFORM.platform,
+        environment: {},
+      }),
+  };
+};
+
+type Registrations = Awaited<ReturnType<typeof readClientRegistrationStatuses>>;
+
+const doctorFor = (registrations: Registrations) =>
+  runDoctor(
+    undefined,
+    createDoctorHostFixture({ clientRegistrations: async () => registrations }),
+  );
+
+const discover = (
+  clients: FakeSetupHost["clients"],
+  initialDoctor: Awaited<ReturnType<typeof doctorFor>>,
+) => {
+  const host = new FakeSetupHost();
+  host.clients = clients;
+  return discoverSetupState({
+    host,
+    providerConfigured: true,
+    forceHopperInstall: false,
+    proposeHopper: false,
+    initialDoctor,
+  });
+};
+
 it.skipIf(process.platform === "win32")(
   "retains doctor ownership observations when a launcher alias becomes unavailable before discovery",
   async () => {
-    const workspace = await createTestWorkspace("rea-plan-command-identity-");
-    onTestFinished(() => removeTestWorkspace(workspace.root));
-    const home = pathInside(workspace.root, ".");
     const entrypoint = CURRENT_ENTRYPOINT_PATH;
     if (entrypoint === undefined)
       throw new Error("Missing current REA entrypoint");
-    const alias = pathInside(workspace.root, "alias.mjs");
+    const root = await createTestWorkspace("rea-plan-command-identity-");
+    onTestFinished(() => removeTestWorkspace(root.root));
+    const alias = pathInside(root.root, "alias.mjs");
     await symlink(symlinkTarget(entrypoint), alias);
-    await mkdir(pathInside(workspace.root, ".cursor"));
-    const configPath = pathInside(workspace.root, ".cursor", "mcp.json");
-    await writeFile(
-      configPath,
-      JSON.stringify({
-        mcpServers: {
-          rea: { command: process.execPath, args: [alias, "mcp"] },
-        },
-      }),
-    );
-    const registrations = await readClientRegistrationStatuses(
-      home,
-      entrypoint,
-      { platform: HOST_PLATFORM.platform, environment: {} },
-    );
+    const home = await setupHome({
+      command: process.execPath,
+      args: [alias, "mcp"],
+    });
+    const registrations = await home.registrations(entrypoint);
     expect(registrations).toEqual([
       expect.objectContaining({ client: "cursor", state: "aligned" }),
     ]);
-    const initialDoctor = await runDoctor(
-      undefined,
-      createDoctorHostFixture({
-        clientRegistrations: async () => registrations,
-      }),
-    );
+    const initialDoctor = await doctorFor(registrations);
     expect(initialDoctor.identity?.registrations).toEqual([
       expect.objectContaining({ command_identity: "owned" }),
     ]);
     await rm(alias);
-    const host = new FakeSetupHost();
-    host.clients = [
-      {
-        name: "cursor",
-        registrationProfile: supportedClientRegistrationProfile("cursor"),
-        configPath,
-      },
-    ];
-    const discovery = await discoverSetupState({
-      host,
-      providerConfigured: true,
-      forceHopperInstall: false,
-      proposeHopper: false,
-      initialDoctor,
-    });
+    const discovery = await discover([home.cursor], initialDoctor);
     expect(discovery.defaultClientIds).toEqual(["cursor"]);
     expect(discovery.clientStates).toEqual([
       expect.objectContaining({ configured: true, status: "configured" }),
@@ -101,21 +119,22 @@ it.skipIf(process.platform === "win32")(
 
 it.each([
   {
-    settings: { startup_timeout_sec: 0 },
-    launcher: { command: command[0]!, args: command.slice(1) },
+    launcher: {
+      command: command[0]!,
+      args: command.slice(1),
+      startup_timeout_sec: 0,
+    },
     state: "invalid",
     identity: "owned",
     status: "invalid",
   },
   {
-    settings: {},
     launcher: { command: "./rea", args: ["mcp"] },
     state: "unknown",
     identity: "unknown",
     status: "unknown",
   },
   {
-    settings: {},
     launcher: { command: "other", args: ["serve"] },
     state: "stale",
     identity: "foreign",
@@ -123,66 +142,34 @@ it.each([
   },
 ] as const)(
   "keeps $identity launcher ownership separate from $state readiness",
-  async ({ settings, launcher, state, identity, status }) => {
-    const workspace = await createTestWorkspace("rea-plan-readiness-identity-");
-    onTestFinished(() => removeTestWorkspace(workspace.root));
-    const home = pathInside(workspace.root, ".");
-    const configPath = pathInside(workspace.root, ".cursor", "mcp.json");
-    await mkdir(pathInside(workspace.root, ".cursor"));
-    await writeFile(
-      configPath,
-      JSON.stringify({ mcpServers: { rea: { ...launcher, ...settings } } }),
-    );
-    const registrations = await readClientRegistrationStatuses(
-      home,
-      undefined,
-      { platform: HOST_PLATFORM.platform, environment: {} },
-    );
+  async ({ launcher, state, identity, status }) => {
+    const home = await setupHome(launcher);
+    const registrations = await home.registrations();
     expect(registrations).toEqual([
       expect.objectContaining({ state, command_identity: identity }),
     ]);
-    const initialDoctor = await runDoctor(
-      undefined,
-      createDoctorHostFixture({
-        clientRegistrations: async () => registrations,
-      }),
+    const discovery = await discover(
+      [home.cursor],
+      await doctorFor(registrations),
     );
-    const host = new FakeSetupHost();
-    host.clients = [
-      {
-        name: "cursor",
-        registrationProfile: supportedClientRegistrationProfile("cursor"),
-        configPath,
-      },
-    ];
-    const discovery = await discoverSetupState({
-      host,
-      providerConfigured: true,
-      forceHopperInstall: false,
-      proposeHopper: false,
-      initialDoctor,
-    });
     expect(discovery.defaultClientIds).toEqual([]);
     expect(discovery.clientStates).toEqual([
-      expect.objectContaining({ detected: true, status, configured: false }),
+      expect.objectContaining({
+        detected: true,
+        status,
+        configured: false,
+        remediation: registrations[0]!.remediation,
+      }),
     ]);
     expect(discovery.pickerClientIds).toEqual([]);
   },
 );
 
 it("offers detected missing and manual clients without treating absent launcher identity as unknown readiness", async () => {
-  const workspace = await createTestWorkspace("rea-plan-absent-launcher-");
-  onTestFinished(() => removeTestWorkspace(workspace.root));
-  const home = pathInside(workspace.root, ".");
-  const configPath = pathInside(workspace.root, ".cursor", "mcp.json");
-  await mkdir(pathInside(workspace.root, ".cursor"));
-  await writeFile(configPath, JSON.stringify({ mcpServers: {} }));
-  const grokbotPath = pathInside(workspace.root, ".grokbot");
+  const home = await setupHome();
+  const grokbotPath = home.inside(".grokbot");
   await mkdir(grokbotPath);
-  const registrations = await readClientRegistrationStatuses(home, undefined, {
-    platform: HOST_PLATFORM.platform,
-    environment: {},
-  });
+  const registrations = await home.registrations();
   expect(registrations).toEqual([
     expect.objectContaining({
       client: "cursor",
@@ -195,17 +182,8 @@ it("offers detected missing and manual clients without treating absent launcher 
       command_identity: "unknown",
     }),
   ]);
-  const initialDoctor = await runDoctor(
-    undefined,
-    createDoctorHostFixture({ clientRegistrations: async () => registrations }),
-  );
-  const host = new FakeSetupHost();
-  host.clients = [
-    {
-      name: "cursor",
-      registrationProfile: supportedClientRegistrationProfile("cursor"),
-      configPath,
-    },
+  const clients: FakeSetupHost["clients"] = [
+    home.cursor,
     {
       name: "grok_bot",
       registrationProfile: supportedClientRegistrationProfile("grok_bot"),
@@ -213,24 +191,15 @@ it("offers detected missing and manual clients without treating absent launcher 
       format: "unsupported",
     },
   ];
-  const discovery = await discoverSetupState({
-    host,
-    providerConfigured: true,
-    forceHopperInstall: false,
-    proposeHopper: false,
-    initialDoctor,
-  });
+  const discovery = await discover(clients, await doctorFor(registrations));
   expect(discovery.defaultClientIds).toEqual([]);
-  expect(discovery.clientStates).toEqual([
-    expect.objectContaining({
-      client: host.clients[0],
-      status: "needs_configuration",
-      configured: false,
-    }),
-    expect.objectContaining({
-      client: host.clients[1],
-      status: "needs_configuration",
-      configured: false,
-    }),
-  ]);
+  expect(discovery.clientStates).toEqual(
+    clients.map((client) =>
+      expect.objectContaining({
+        client,
+        status: "needs_configuration",
+        configured: false,
+      }),
+    ),
+  );
 });

@@ -49,7 +49,7 @@ export const catchScope = (
   input.skipDebug(strings, target - 4);
   if (input.offset !== target - 4) throw new ScriptStop("unsupported", end);
   requireByte(input, 0x10);
-  const done = target + input.signed24();
+  const done = input.branchTarget();
   if (done >= input.reader.bytes.length)
     throw new ScriptStop("unsupported", end);
   requireByte(input, 0xd0);
