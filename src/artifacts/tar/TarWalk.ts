@@ -28,7 +28,6 @@ import {
   artifactReaderLimitFailure,
   artifactParseFailure,
   assertArtifactReadActive,
-  redundantSegmentsLimitation,
   withoutRedundantSegments,
 } from "../../resources/index.js";
 import {
@@ -61,6 +60,17 @@ export interface TarMember {
   readonly limitations: readonly string[];
 }
 
+export interface TarEntryReading {
+  readonly name: string;
+  readonly isFile: boolean;
+  readonly bodyBytes: number;
+}
+
+export interface TarWalkObserver {
+  extension(header: Buffer, data: Buffer): void;
+  entry(header: Buffer, reading: TarEntryReading): void;
+}
+
 export type TarEndState = "end-marker" | "eof" | "malformed" | "truncated";
 
 export interface TarWalk {
@@ -76,9 +86,26 @@ export interface TarWalk {
   readonly firstNonzeroPadding: number | undefined;
   readonly trailingNonZeroBytes: number;
   readonly unreportedDumpLists: number;
+  readonly prefixedMembers: number;
   readonly streamBytes: number;
   readonly limitations: readonly string[];
 }
+
+export const tarWalkCoverageStatus = (
+  walk: Pick<
+    TarWalk,
+    | "endState"
+    | "firstNonzeroPadding"
+    | "trailingNonZeroBytes"
+    | "unreportedDumpLists"
+  >,
+): "complete" | "unknown" =>
+  walk.endState === "end-marker" &&
+  walk.firstNonzeroPadding === undefined &&
+  walk.trailingNonZeroBytes === 0 &&
+  walk.unreportedDumpLists === 0
+    ? "complete"
+    : "unknown";
 
 const decodeName = (
   bytes: Uint8Array,
@@ -299,6 +326,7 @@ export const walkTar = async (
   stream: TarByteStream,
   signal: AbortSignal | undefined,
   limits: TarReaderLimits,
+  observer?: TarWalkObserver,
 ): Promise<TarWalk> => {
   const members: TarMember[] = [];
   const omissions: { path: string; kind: ArtifactTraversalOmissionKind }[] = [];
@@ -495,6 +523,7 @@ export const walkTar = async (
           );
           break;
         }
+        observer?.extension(block, data);
         if (
           typeflag === TAR_TYPEFLAGS.paxLocal ||
           typeflag === TAR_TYPEFLAGS.paxGlobal
@@ -566,6 +595,14 @@ export const walkTar = async (
         }
       }
       const stored = tarStoredDataBytes(header.typeflag, storedName, size);
+      const sourcePath = name;
+      const path = withoutRedundantSegments(name);
+      const role = memberRole(typeflag, name, path, sparse);
+      observer?.entry(block, {
+        name,
+        isFile: "member" in role && role.member === "file",
+        bodyBytes: stream.position - dataOffset + stored,
+      });
       const skipped = await stream.skip(stored, signal);
       if (skipped < stored) {
         stop(
@@ -580,9 +617,6 @@ export const walkTar = async (
         paxValue(global, records, "GNU.dumpdir") !== undefined
       )
         unreportedDumpLists += 1;
-      const sourcePath = name;
-      const path = withoutRedundantSegments(name);
-      const role = memberRole(typeflag, name, path, sparse);
       const symlinkBytes =
         "member" in role && role.member === "symlink"
           ? paxLink === undefined
@@ -683,8 +717,6 @@ export const walkTar = async (
     limitations.push(
       `${String(unreportedDumpLists)} GNU incremental folder list(s) are not reported; any renames or files left out as unchanged that they record are not named.`,
     );
-  if (prefixedMembers > 0)
-    limitations.push(redundantSegmentsLimitation("tar", prefixedMembers));
   return {
     members,
     omissions,
@@ -695,6 +727,7 @@ export const walkTar = async (
     firstNonzeroPadding,
     trailingNonZeroBytes,
     unreportedDumpLists,
+    prefixedMembers,
     streamBytes: stream.position,
     limitations,
   };

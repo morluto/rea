@@ -1,5 +1,6 @@
 import { setImmediate as nextTurn } from "node:timers/promises";
 import { expect, it, onTestFinished, vi } from "vitest";
+import { createNpmPackageService } from "../../../src/composition/npmPackage.js";
 import { createNugetNupkgService } from "../../../src/composition/nugetNupkg.js";
 import { createPythonWheelService } from "../../../src/composition/pythonWheel.js";
 import { createVsixPackageService } from "../../../src/composition/vsixPackage.js";
@@ -8,10 +9,17 @@ import { nugetNupkgFixture } from "../../../src/nuget/NugetNupkg.fixture.js";
 import { pythonWheelFixture } from "../../../src/python/PythonWheel.fixture.js";
 import * as stableArtifact from "../../../src/resources/readStableArtifact.js";
 import { vsixPackageFixture } from "../../../src/vsix/VsixPackage.fixture.js";
+import { npmPackageFixture } from "../../fixtures/npmPackage.js";
 import { createTestTempFile } from "../../fixtures/temporaryDirectory.js";
 import { phaseGate } from "../../support/lifecycleHarness.js";
 
 it.each([
+  {
+    name: "npm package",
+    file: "demo-1.0.0.tgz",
+    fixture: npmPackageFixture,
+    createService: createNpmPackageService,
+  },
   {
     name: "NuGet package",
     file: "Demo.Package.1.0.0.nupkg",

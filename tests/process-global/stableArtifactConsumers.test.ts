@@ -127,6 +127,8 @@ import { NugetNupkgProvider } from "../../src/nuget/NugetNupkgProvider.js";
 import { NugetNupkgService } from "../../src/application/nuget/NugetNupkgService.js";
 import { nugetNupkgFixture } from "../../src/nuget/NugetNupkg.fixture.js";
 import { inspectNugetNupkgInputSchema } from "../../src/domain/nuget/nupkg.js";
+import { NpmPackageProvider } from "../../src/npm/NpmPackageProvider.js";
+import { inspectNpmPackageInputSchema } from "../../src/domain/npm/npmPackage.js";
 import { PythonWheelProvider } from "../../src/python/PythonWheelProvider.js";
 import { inspectPythonWheelInputSchema } from "../../src/domain/python/wheel.js";
 import { VsixPackageProvider } from "../../src/vsix/VsixPackageProvider.js";
@@ -1508,6 +1510,7 @@ const stableArtifactProviders = [
     fileProvider(WindowsShortcutProvider, inspectWindowsShortcutInputSchema),
     fileProvider(NativeExportsProvider, inspectNativeExportsInputSchema),
     fileProvider(PythonPycProvider, inspectPythonPycInputSchema),
+    fileProvider(NpmPackageProvider, inspectNpmPackageInputSchema),
   ].map((provider) => ({
     ...provider,
     readFailureTag: "ProviderAdapterError",

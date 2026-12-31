@@ -32,6 +32,7 @@ import {
 } from "./artifactFormatRecognition.js";
 import { uniqueSorted } from "./canonicalOrdering.js";
 import { jarLookup } from "./java/jarClassSelection.js";
+import { npmInstalledPath } from "./npm/npmInstallPaths.js";
 import { isZipJvmArchiveFormat } from "./zipPackageFormat.js";
 import {
   evidenceSchema,
@@ -460,7 +461,8 @@ const formatProbes = (
     return format === "zip"
       ? [...zipPackageProbes(inventory), ...firmwareProbes(inventory)]
       : zipPackageProbes(inventory);
-  if (format === "tar") return firmwareProbes(inventory);
+  if (format === "tar")
+    return [...npmPackageProbes(inventory), ...firmwareProbes(inventory)];
   if (format === "fit") return fitProbes(inventory);
   if (
     format === "swf" &&
@@ -603,6 +605,24 @@ const zipPackageProbes = (
     probes.push(extractionProbe(jvmExtractionHint(inventory)));
   return probes;
 };
+
+const npmPackageProbes = (
+  inventory: ArtifactInventoryResult,
+): ArtifactInspectionResult["next_probes"] =>
+  inventory.occurrences.some(
+    ({ logical_path, source_path, entry_kind }) =>
+      entry_kind === "file" &&
+      npmInstalledPath(source_path ?? logical_path) === "package.json",
+  )
+    ? [
+        {
+          operation: "inspect_npm_package",
+          rationale:
+            "List the commands this npm package asks to run at install time, its dependencies and its files without installing it.",
+          authority: "artifact-bytes",
+        },
+      ]
+    : [];
 
 const firmwareProbes = (
   inventory: ArtifactInventoryResult,

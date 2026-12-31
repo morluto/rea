@@ -310,6 +310,8 @@ explicit path or endpoint and do not need it.
     [kernel modules](https://github.com/morluto/rea/blob/main/docs/kernel-modules.md), [kernel build config](https://github.com/morluto/rea/blob/main/docs/guides/native/kernel-build-config.md).
   - Debian packages. `inspect_deb_package`.
     [Debian packages](references/native-and-artifacts.md#debian-packages).
+  - npm packages. `inspect_npm_package`.
+    [npm packages](references/native-and-artifacts.md#npm-packages).
   - Python wheels. `inspect_python_wheel`.
     [Python wheels](references/native-and-artifacts.md#python-wheels).
   - Language bytecode and packages. `inspect_python_pyc`, `inspect_erlang_beam`, `inspect_nuget_nupkg`, `inspect_vsix_package`.

@@ -1,5 +1,14 @@
 import type { FileHandle } from "node:fs/promises";
 
+export interface PositionedReader {
+  read(
+    buffer: Buffer,
+    offset: number,
+    length: number,
+    position: number,
+  ): Promise<{ readonly bytesRead: number }>;
+}
+
 const assertReadRange = (
   position: number,
   length: number,
@@ -19,7 +28,7 @@ const assertReadRange = (
 export const MAX_FILE_HANDLE_READ_CHUNK_BYTES = 16 * 1024 * 1024;
 
 export const readFileHandleRange = async (
-  handle: Pick<FileHandle, "read">,
+  handle: PositionedReader,
   position: number,
   length: number,
   assertActive: (bytesRead: number) => void = () => {},
