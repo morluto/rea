@@ -57,25 +57,22 @@ const isValidResourceId = (id: unknown): id is string =>
   id !== "" &&
   (!id.includes("#") || (id !== "#" && id.indexOf("#") === id.length - 1));
 
-type RelativeBase = {
-  readonly namespace: string;
-  readonly kind: "doc-self" | "doc-dir" | "root";
-  readonly url: string;
-};
+type RelativeBase =
+  | { readonly kind: "doc-self"; readonly query: string }
+  | {
+      readonly kind: "doc-dir";
+      readonly up: number;
+      readonly path: string;
+      readonly query: string;
+    }
+  | { readonly kind: "root"; readonly url: string }
+  | { readonly kind: "scheme-rel"; readonly url: string };
 
-const DOC_NAMESPACE = "doc";
 const RELATIVE_ORIGIN = "https://relative.invalid";
-const RELATIVE_DOC_DIR = `${RELATIVE_ORIGIN}/__root__/`;
 const RELATIVE_DOC_SELF = `${RELATIVE_ORIGIN}/__self__`;
 const DOC_SELF_BASE: RelativeBase = {
-  namespace: DOC_NAMESPACE,
   kind: "doc-self",
-  url: RELATIVE_DOC_SELF,
-};
-
-const isSingleDotSegment = (segment: string): boolean => {
-  const lower = segment.toLowerCase();
-  return lower === "." || lower === "%2e";
+  query: "",
 };
 
 const isDoubleDotSegment = (segment: string): boolean => {
@@ -85,79 +82,95 @@ const isDoubleDotSegment = (segment: string): boolean => {
   );
 };
 
-const escapesDocumentDirectory = (
-  baseUrl: string,
-  reference: string,
-): boolean => {
-  const cleaned = reference.replace(/[\t\r\n]/gu, "").split("?", 1)[0]!;
-  if (cleaned.startsWith("\\")) return true;
-  if (cleaned === "") return false;
-  const relBase = new URL(baseUrl).pathname.slice("/__root__/".length);
-  const lastSlash = relBase.lastIndexOf("/");
-  let depth =
-    lastSlash === -1 ? 0 : relBase.slice(0, lastSlash).split("/").length;
-  const segments = cleaned.split(/[\\/]/u);
-  for (let i = 0; i < segments.length; i++) {
-    const segment = segments[i]!;
-    if (isDoubleDotSegment(segment)) {
-      depth -= 1;
-      if (depth < 0) return true;
-    } else if (!isSingleDotSegment(segment) && i < segments.length - 1) {
-      depth += 1;
-    }
-  }
-  return false;
+const trimC0AndSpace = (value: string): string => {
+  let start = 0;
+  let end = value.length;
+  while (start < end && value.charCodeAt(start) <= 0x20) start += 1;
+  while (end > start && value.charCodeAt(end - 1) <= 0x20) end -= 1;
+  return value.slice(start, end);
+};
+
+const cleanRelativeInput = (reference: string): string =>
+  trimC0AndSpace(reference.split("#", 1)[0]!).replace(/[\t\r\n]/gu, "");
+
+const extractUrlQuery = (href: string): string => {
+  const queryStart = href.indexOf("?");
+  return queryStart === -1 ? "" : href.slice(queryStart);
 };
 
 const resolveRelativeBase = (
   base: RelativeBase,
   reference: string,
 ): RelativeBase | undefined => {
-  const path = reference.split("#", 1)[0]!.trimStart();
-  if (path === "" || path.startsWith("//")) return undefined;
+  const raw = cleanRelativeInput(reference);
+  if (raw === "" || /^[A-Za-z][A-Za-z0-9+.-]*:/u.test(raw)) return undefined;
   try {
-    if (path.startsWith("/")) {
-      const resolved = new URL(path, RELATIVE_ORIGIN);
+    if (/^[/\\]{2}/u.test(raw)) {
+      if (!/^[/\\]{2}[^/\\?#]/u.test(raw)) return undefined;
+      const resolved = new URL(`https:${raw}`);
+      resolved.hash = "";
+      return { kind: "scheme-rel", url: resolved.href };
+    }
+    if (base.kind === "scheme-rel") {
+      const resolved = new URL(raw, base.url);
+      resolved.hash = "";
+      return { kind: "scheme-rel", url: resolved.href };
+    }
+    if (raw.startsWith("/") || raw.startsWith("\\")) {
+      const resolved = new URL(raw, RELATIVE_ORIGIN);
       resolved.hash = "";
       if (resolved.origin !== RELATIVE_ORIGIN) return undefined;
-      return { namespace: base.namespace, kind: "root", url: resolved.href };
+      return { kind: "root", url: resolved.href };
     }
-    if (base.kind === "doc-self") {
-      if (path.startsWith("?")) {
-        const resolved = new URL(path, RELATIVE_DOC_SELF);
-        resolved.hash = "";
-        if (resolved.origin !== RELATIVE_ORIGIN) return undefined;
-        return {
-          namespace: base.namespace,
-          kind: "doc-self",
-          url: resolved.href,
-        };
-      }
-      if (escapesDocumentDirectory(RELATIVE_DOC_DIR, path)) return undefined;
-      const resolved = new URL(path, RELATIVE_DOC_DIR);
+    if (base.kind === "root") {
+      const resolved = new URL(raw, base.url);
       resolved.hash = "";
-      if (
-        resolved.origin !== RELATIVE_ORIGIN ||
-        !resolved.href.startsWith(RELATIVE_DOC_DIR)
-      )
-        return undefined;
-      return { namespace: base.namespace, kind: "doc-dir", url: resolved.href };
+      if (resolved.origin !== RELATIVE_ORIGIN) return undefined;
+      return { kind: "root", url: resolved.href };
     }
-    if (base.kind === "doc-dir" && escapesDocumentDirectory(base.url, path))
-      return undefined;
-    const resolved = new URL(path, base.url);
+    if (base.kind === "doc-self" && raw.startsWith("?")) {
+      const resolved = new URL(raw, RELATIVE_DOC_SELF);
+      resolved.hash = "";
+      if (resolved.origin !== RELATIVE_ORIGIN) return undefined;
+      return { kind: "doc-self", query: extractUrlQuery(resolved.href) };
+    }
+    const baseUp = base.kind === "doc-dir" ? base.up : 0;
+    const basePath = base.kind === "doc-dir" ? base.path : "";
+    const baseQuery = base.kind === "doc-dir" ? base.query : "";
+    const rawPathOnly = raw.split("?", 1)[0]!;
+    let dotDotCount = 0;
+    for (const segment of rawPathOnly.split(/[\\/]/u))
+      if (isDoubleDotSegment(segment)) dotDotCount += 1;
+    let sentinel = "__up__";
+    while (basePath.includes(sentinel) || rawPathOnly.includes(sentinel))
+      sentinel += "_";
+    const synthBase = `${RELATIVE_ORIGIN}/${`${sentinel}/`.repeat(dotDotCount)}${basePath}${baseQuery}`;
+    const resolved = new URL(raw, synthBase);
     resolved.hash = "";
     if (resolved.origin !== RELATIVE_ORIGIN) return undefined;
-    if (base.kind === "doc-dir" && !resolved.href.startsWith(RELATIVE_DOC_DIR))
-      return undefined;
-    return { namespace: base.namespace, kind: base.kind, url: resolved.href };
+    let rest = resolved.pathname.slice(1);
+    let remaining = 0;
+    while (remaining < dotDotCount && rest.startsWith(`${sentinel}/`)) {
+      rest = rest.slice(sentinel.length + 1);
+      remaining += 1;
+    }
+    return {
+      kind: "doc-dir",
+      up: baseUp + (dotDotCount - remaining),
+      path: rest,
+      query: extractUrlQuery(resolved.href),
+    };
   } catch {
     return undefined;
   }
 };
 
 const relativeIdentityKey = (base: RelativeBase): string =>
-  `${base.namespace}:${base.kind}:${base.url}`;
+  base.kind === "doc-self"
+    ? `doc-self:${base.query}`
+    : base.kind === "doc-dir"
+      ? `doc-dir:${base.up}:${base.path}${base.query}`
+      : `${base.kind}:${base.url}`;
 
 const dialectOf = (
   schema: SchemaObject,
@@ -249,7 +262,6 @@ export class JsonSchemaReferences {
     JsonSchemaScope,
     Map<string, LocalReference>
   >();
-  #detachedScopes = 0;
 
   constructor(root: SchemaObject) {
     let baseUri: string | undefined;
@@ -267,14 +279,14 @@ export class JsonSchemaReferences {
     else if (root.$id === undefined || root.$id === "") {
       this.#relativeBases.set(this.rootScope, DOC_SELF_BASE);
     } else if (isValidResourceId(root.$id)) {
-      const rootRelative =
-        resolveRelativeBase(DOC_SELF_BASE, root.$id) ??
-        this.#detachedRelativeBase(root.$id);
-      this.#relativeBases.set(this.rootScope, rootRelative);
-      this.#relativeIdentities.set(
-        relativeIdentityKey(rootRelative),
-        this.rootScope,
-      );
+      const rootRelative = resolveRelativeBase(DOC_SELF_BASE, root.$id);
+      if (rootRelative !== undefined) {
+        this.#relativeBases.set(this.rootScope, rootRelative);
+        this.#relativeIdentities.set(
+          relativeIdentityKey(rootRelative),
+          this.rootScope,
+        );
+      }
     }
     this.#registerEmbeddedScopes(root);
     this.#collectReferenceSites(root);
@@ -425,15 +437,15 @@ export class JsonSchemaReferences {
         let identity = baseUri;
         if (identity === undefined) {
           const parentBase = this.#relativeBases.get(parent);
-          const resolvedBase =
+          const nextBase =
             parentBase === undefined
               ? undefined
               : resolveRelativeBase(parentBase, schema.$id);
-          const nextBase =
-            resolvedBase ?? this.#detachedRelativeBase(schema.$id);
-          this.#relativeBases.set(scope, nextBase);
-          identity = relativeIdentityKey(nextBase);
-          identities = this.#relativeIdentities;
+          if (nextBase !== undefined) {
+            this.#relativeBases.set(scope, nextBase);
+            identity = relativeIdentityKey(nextBase);
+            identities = this.#relativeIdentities;
+          }
         }
         if (identity !== undefined) {
           const existing = identities.get(identity);
@@ -524,48 +536,6 @@ export class JsonSchemaReferences {
     )
       if (this.#ambiguous.has(current)) return undefined;
     return found;
-  }
-
-  #detachedRelativeBase(id: string): RelativeBase {
-    const withoutHash = id.split("#", 1)[0]!.trimStart();
-    const queryIndex = withoutHash.indexOf("?");
-    const rawPath =
-      queryIndex === -1 ? withoutHash : withoutHash.slice(0, queryIndex);
-    const query = queryIndex === -1 ? "" : withoutHash.slice(queryIndex);
-    const namespace = `scoped:${++this.#detachedScopes}`;
-    if (rawPath.endsWith("/")) {
-      const url =
-        query === "" ? RELATIVE_DOC_DIR : `${RELATIVE_DOC_DIR}${query}`;
-      return { namespace, kind: "doc-dir", url };
-    }
-    const lastSegment = rawPath.slice(rawPath.lastIndexOf("/") + 1);
-    if (
-      lastSegment !== "" &&
-      !isSingleDotSegment(lastSegment) &&
-      !isDoubleDotSegment(lastSegment) &&
-      !rawPath.startsWith("//")
-    ) {
-      try {
-        const resolved = new URL(`${lastSegment}${query}`, RELATIVE_DOC_DIR);
-        resolved.hash = "";
-        if (
-          resolved.origin === RELATIVE_ORIGIN &&
-          resolved.href.startsWith(RELATIVE_DOC_DIR)
-        ) {
-          return { namespace, kind: "doc-dir", url: resolved.href };
-        }
-      } catch {}
-    }
-    if (query !== "") {
-      try {
-        const resolved = new URL(query, RELATIVE_DOC_SELF);
-        resolved.hash = "";
-        if (resolved.origin === RELATIVE_ORIGIN) {
-          return { namespace, kind: "doc-self", url: resolved.href };
-        }
-      } catch {}
-    }
-    return { namespace, kind: "doc-self", url: RELATIVE_DOC_SELF };
   }
 
   #resolveRelativeScope(

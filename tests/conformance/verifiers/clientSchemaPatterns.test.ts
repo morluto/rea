@@ -186,3 +186,21 @@ it("resolves relative child resources inside an embedded resource whose own rela
     ).toThrow(SyntaxError);
   }
 });
+
+it("resolves owner-side references to embedded parent-traversal and scheme-relative resources", () => {
+  for (const id of ["../child.json", "//example.test/child.json"]) {
+    expect(() =>
+      assertClientSchemaPatterns({
+        $defs: {
+          child: {
+            $id: id,
+            default: { pattern: "[" },
+          },
+        },
+        properties: {
+          x: { $ref: `${id}#/default` },
+        },
+      }),
+    ).toThrow(SyntaxError);
+  }
+});

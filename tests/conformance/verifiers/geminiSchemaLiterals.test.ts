@@ -199,3 +199,25 @@ it("checks constraints in relative child resources beneath an embedded resource 
     });
   }
 });
+
+it("checks constraints reached by owner-side references to embedded parent-traversal and scheme-relative resources", () => {
+  for (const id of ["../child.json", "//example.test/child.json"]) {
+    expect(
+      geminiUnsupportedLiteral({
+        $defs: {
+          child: {
+            $id: id,
+            default: { enum: ["named", ""] },
+          },
+        },
+        properties: {
+          x: { $ref: `${id}#/default` },
+        },
+      }),
+    ).toEqual({
+      path: "$.$defs.child.default.enum",
+      keyword: "enum",
+      reason: "empty-string",
+    });
+  }
+});

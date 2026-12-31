@@ -541,4 +541,117 @@ describe("compact object-union output schemas", () => {
     expect(parent.$ref).toBeUndefined();
     expect(parent.description).toEqual(expect.stringContaining("reduced form"));
   });
+
+  it("matches owner-side references to embedded parent-traversal and scheme-relative $ids without colliding with document-dir resources", () => {
+    for (const id of ["../child.json", "//example.test/dir/child.json"]) {
+      const canonical = {
+        type: "object",
+        $defs: {
+          Child: {
+            $id: id,
+            default: { type: "string", pattern: "(?=a)a" },
+          },
+          LocalChild: {
+            $id: "child.json",
+            default: { type: "number" },
+          },
+        },
+        properties: {
+          fromOwner: { $ref: `${id}#/default` },
+          fromLocal: { $ref: "child.json#/default" },
+        },
+      };
+      const presented = presentOutputJsonSchema(canonical);
+      const props = presented.properties as Record<
+        string,
+        Record<string, unknown>
+      >;
+      expect(props.fromOwner!.$ref).toBeUndefined();
+      expect(props.fromOwner!.description).toEqual(
+        expect.stringContaining("reduced form"),
+      );
+      expect(props.fromLocal).toEqual({ $ref: "child.json#/default" });
+    }
+  });
+
+  it("marks duplicate escaping relative $ids ambiguous and rejects sentinel or scheme-prefixed collisions", () => {
+    const single = {
+      type: "object",
+      $defs: {
+        First: {
+          $id: "../dup.json",
+          type: "string",
+        },
+        Sibling: {
+          $id: "sub/other.json",
+          $ref: "../../dup.json",
+        },
+      },
+      properties: {
+        x: { $ref: "../dup.json" },
+        fromSibling: { $ref: "sub/other.json" },
+        helper: { $ref: "#/default/opaque" },
+      },
+      default: {
+        opaque: { type: "string" },
+      },
+    };
+    const { schema: singleSchema, presentation: singlePresentation } =
+      compactAdvertisedOutputSchema(single, 4096);
+    expect(singlePresentation).toBe("reduced");
+    expect(singleSchema).toHaveProperty("properties.x", { type: "string" });
+    expect(singleSchema).toHaveProperty("properties.fromSibling", {
+      type: "string",
+    });
+
+    const duplicate = {
+      type: "object",
+      $defs: {
+        First: {
+          $id: "../dup.json",
+          type: "string",
+        },
+        Second: {
+          $id: "sub/../../dup.json",
+          type: "number",
+        },
+      },
+      properties: {
+        x: { $ref: "../dup.json" },
+        helper: { $ref: "#/default/opaque" },
+      },
+      default: {
+        opaque: { type: "string" },
+      },
+    };
+    const { schema: dupSchema, presentation: dupPresentation } =
+      compactAdvertisedOutputSchema(duplicate, 4096);
+    expect(dupPresentation).toBe("reduced");
+    expect(dupSchema).toHaveProperty("properties.x", {});
+
+    for (const ref of ["../__up__/child.json", "https:child.json"]) {
+      const canonical = {
+        type: "object",
+        $defs: {
+          Child: {
+            $id: "child.json",
+            type: "string",
+          },
+        },
+        properties: {
+          x: { $ref: ref },
+          helper: { $ref: "#/default/opaque" },
+        },
+        default: {
+          opaque: { type: "string" },
+        },
+      };
+      const { schema, presentation } = compactAdvertisedOutputSchema(
+        canonical,
+        4096,
+      );
+      expect(presentation).toBe("reduced");
+      expect(schema).toHaveProperty("properties.x", {});
+    }
+  });
 });
