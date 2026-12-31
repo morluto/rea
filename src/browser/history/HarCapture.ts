@@ -91,7 +91,12 @@ export const decodeHarCapture = (
     "container",
   );
   const records = entries.map((entry, ordinal): WebNetworkCaptureRecord => {
-    const projected = projectRecordedHarEntry(entry, sensitiveValues);
+    const projected = projectHar(
+      entry,
+      sensitiveValues,
+      "entry",
+      capturePointer("/log/entries", String(ordinal)),
+    );
     const projection: Projection = recordsExcluded
       ? {
           reported: null,
@@ -205,6 +210,7 @@ const projectHar = (
   value: unknown,
   sensitiveValues: readonly string[],
   scope: "validation" | "container" | "entry",
+  origin = "",
 ): Projection => {
   const maxDepth = captureBudgets().depth;
   if (scope === "validation") {
@@ -303,7 +309,10 @@ const projectHar = (
         pointer === "/response/content/text" &&
         parent?.encoding === "base64"
       ) {
-        const { bytes, contentBase64 } = decodeHarBase64(item, pointer);
+        const { bytes, contentBase64 } = decodeHarBase64(
+          item,
+          `${origin}${pointer}`,
+        );
         const sha256 = sha256Hex(bytes);
         const hidden =
           redactor.sensitiveBytes(bytes) ||

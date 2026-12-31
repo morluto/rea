@@ -528,8 +528,9 @@ not register or wrap the Fiddler MCP server.
   For example, `"Y Q=\n="` stays as reported in `response.content.text`,
   while `binary_fields[].content_base64` contains `YQ==` for the single byte
   `a`. Missing padding (`YQ`) or nonzero padding bits (`YR==`) cause
-  `invalid_request` even if `--record` selects a different entry. Check
-  `/response/content/text` across the capture when diagnosing this error.
+  `invalid_request` even if `--record` selects a different entry. The error's
+  path names the first such entry, for example
+  `/log/entries/3/response/content/text`.
 - `redactions` identify known transport authentication exclusions and explicit
   sensitive-value exclusions. Redacted byte fields retain neither original
   bytes nor their digest. Unknown extension names and token-looking query
