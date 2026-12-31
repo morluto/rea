@@ -19,7 +19,7 @@ cliTest.for(["analyze", "inspect-artifact"])(
 );
 
 cliTest(
-  "inspect-artifact still admits an explicitly selected current directory",
+  "inspect-artifact admits an explicitly selected empty directory with an empty inventory",
   async ({ cli }) => {
     const cwd = await createTestTempDirectory("rea-explicit-target-");
     const result = await cli.run({

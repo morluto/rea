@@ -643,6 +643,7 @@ const PARSER_FOLDERS = [
     "managed",
     "model",
     "native",
+    "nuitka",
     "pcap",
     "python",
     "rust",

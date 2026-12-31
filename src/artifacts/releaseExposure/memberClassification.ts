@@ -23,6 +23,7 @@ export type PackageFormat = Extract<
   | "deno-standalone"
   | "dotnet-bundle"
   | "node-sea"
+  | "nuitka"
   | "pyinstaller"
 >;
 
@@ -32,6 +33,7 @@ const PACKAGE_FORMATS = [
   "deno-standalone",
   "dotnet-bundle",
   "node-sea",
+  "nuitka",
   "pyinstaller",
 ] as const satisfies readonly PackageFormat[];
 

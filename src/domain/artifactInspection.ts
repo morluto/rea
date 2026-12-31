@@ -9,6 +9,7 @@ import {
   artifactCrc32PairSchema,
   artifactDfuCrc32PairSchema,
   artifactIntegrityPairOf,
+  artifactNuitkaCrc32PairSchema,
   artifactSha256PairSchema,
   artifactMd5PairSchema,
   artifactSha1PairSchema,
@@ -83,6 +84,7 @@ const inspectionContradictionSchema = z.union([
   inspectionContradictionBaseSchema.extend(artifactSha1PairSchema.shape),
   inspectionContradictionBaseSchema.extend(artifactDfuCrc32PairSchema.shape),
   inspectionContradictionBaseSchema.extend(artifactCrc32PairSchema.shape),
+  inspectionContradictionBaseSchema.extend(artifactNuitkaCrc32PairSchema.shape),
 ]);
 
 const nextProbeSchema = z.strictObject({
@@ -307,7 +309,38 @@ const allObservations = (
           evidenceId,
         ),
       ]),
+  ...(inventory.nuitka === undefined
+    ? []
+    : [
+        observation(
+          "container-header",
+          inventory.manifest.root_artifact_id,
+          nuitkaObservation(inventory.nuitka),
+          evidenceId,
+        ),
+      ]),
 ];
+
+const nuitkaObservation = (
+  nuitka: NonNullable<ArtifactInventoryResult["nuitka"]>,
+) => ({
+  format_id: nuitka.format_id,
+  scope: nuitka.scope,
+  layout_family: nuitka.layout_family,
+  carrier: nuitka.carrier,
+  compile_mode: nuitka.compile_mode,
+  nuitka_version: nuitka.nuitka_version,
+  python_version: nuitka.python_version,
+  entry_module: nuitka.entry_module,
+  payload_size: nuitka.payload?.size ?? null,
+  protection: nuitka.constants_blob?.protection ?? null,
+  module_count: nuitka.modules.length,
+  constant_count: nuitka.constants.length,
+  unattributed_constant_blob_count: nuitka.unattributed_constant_blobs.length,
+  module_listing_status: nuitka.module_listing.status,
+  constant_decoding_status: nuitka.constant_decoding.status,
+  limitation_count: nuitka.limitations.length,
+});
 
 const observation = (
   kind: ArtifactInspectionResult["observations"][number]["kind"],
@@ -380,6 +413,29 @@ const contradictions = (
     };
   });
 
+const nuitkaProbes = (
+  nuitka: NonNullable<ArtifactInventoryResult["nuitka"]>,
+): ArtifactInspectionResult["next_probes"] =>
+  [
+    ...(nuitka.payload === null &&
+    !(nuitka.scope === "root" && nuitka.layout_family === "kax-kay-stream")
+      ? []
+      : [
+          {
+            operation: "extract_artifact",
+            rationale:
+              "Extract the confirmed Nuitka payload members into a fresh owned directory, then inspect usable files separately; module and constant facts stay in paged Evidence and no source-code recovery is claimed.",
+            authority: "artifact-bytes" as const,
+          },
+        ]),
+    {
+      operation: "open_binary",
+      rationale:
+        "Open the native carrier or an extracted file with a deep native provider for function-level analysis; Nuitka compilation does not preserve Python source.",
+      authority: "native-analysis-provider" as const,
+    },
+  ] satisfies ArtifactInspectionResult["next_probes"];
+
 const probesFor = (
   inventory: ArtifactInventoryResult,
   rootImage: ArtifactInspectionRootImage | undefined,
@@ -412,6 +468,19 @@ const uniqueOperations = (
   );
 
 const formatProbes = (
+  inventory: ArtifactInventoryResult,
+  rootImage: ArtifactInspectionRootImage | undefined,
+  rootPath: ArtifactInspectionRootPath | undefined,
+): ArtifactInspectionResult["next_probes"] => {
+  const nuitka = inventory.nuitka;
+  if (nuitka?.scope === "root") return nuitkaProbes(nuitka);
+  return [
+    ...rootFormatProbes(inventory, rootImage, rootPath),
+    ...(nuitka === undefined ? [] : nuitkaProbes(nuitka)),
+  ];
+};
+
+const rootFormatProbes = (
   inventory: ArtifactInventoryResult,
   rootImage: ArtifactInspectionRootImage | undefined,
   rootPath: ArtifactInspectionRootPath | undefined,
