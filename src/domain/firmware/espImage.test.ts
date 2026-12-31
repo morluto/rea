@@ -293,6 +293,31 @@ describe("ESP image segment classification", () => {
     ]);
   });
 
+  it("marks coverage unknown when the chip or a segment mapping is unknown", () => {
+    const unknownChip = image(
+      espImage({ chipId: 0x1f, segments: ESP32C3_APP_SEGMENTS }),
+    );
+    expect(unknownChip.limitations).toEqual([
+      ESP_IMAGE_LIMITATIONS.unknownChip(0x1f),
+    ]);
+    expect(unknownChip.coverage).toBe("unknown");
+
+    const undecidedPages = image(
+      espImage({
+        chipId: 0x0d,
+        segments: [{ address: 0x4230_0000, data: pattern(16, 2) }],
+      }),
+    );
+    expect(undecidedPages.limitations).toEqual([
+      ESP_IMAGE_LIMITATIONS.unclassifiedPages(
+        "esp32c6",
+        0x4220_0000,
+        0x4300_0000,
+      ),
+    ]);
+    expect(undecidedPages.coverage).toBe("unknown");
+  });
+
   it("derives the ISA from chip_id, not from the series letter", () => {
     expect(espChipForId(0x20)).toMatchObject({
       target: "esp32s31",

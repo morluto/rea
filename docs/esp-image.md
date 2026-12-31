@@ -103,8 +103,8 @@ RISC-V. The chip table covers every `esp_chip_id_t` in ESP-IDF v6.1:
 | `0x000D`  | `esp32c6` | riscv  | `0x0020`  | `esp32s31` | riscv |
 | `0x0010`  | `esp32h2` | riscv  |           |            |       |
 
-Other IDs, for example esptool v5.6.0's ESP32-E22 (`0x1F`), have `chip: null`
-and unclassified segments.
+Other IDs, for example esptool v5.6.0's ESP32-E22 (`0x1F`), have `chip: null`,
+unclassified segments and `unknown` coverage.
 
 **Integrity.** The checksum is the XOR of every segment data byte, seeded with
 `0xEF`, in the last byte of the next 16-byte block. The appended SHA-256 covers
@@ -263,6 +263,10 @@ erased flash. Every other byte is in `undescribed_trailing`.
 | Any other bytes after the image                                        | Ranges in `undescribed_trailing`, a limitation, and coverage `unknown`                                     |
 | Segment length that is not a multiple of 4                             | Limitation: ESP-IDF rejects such an image                                                                  |
 | Segment of 16 MiB or more, except on chips with 32-bit cache addresses | Limitation: ESP-IDF rejects such an image                                                                  |
+
+An image whose `chip_id` is not in the chip table, or whose segment mapping
+the bootloader's MMU page size decides, also has `unknown` coverage. Its
+limitation names the unknown chip or the unclassified address range.
 
 An empty `undescribed_trailing` list can accompany `unknown` coverage.
 For example, take an 80-byte ESP32-family image with `image_end: 80`.

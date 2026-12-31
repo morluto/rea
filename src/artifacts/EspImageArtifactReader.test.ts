@@ -166,6 +166,22 @@ it("keeps ESP image segments in inventory when reserved bytes are nonzero", asyn
   );
 });
 
+it("reports an image coverage unknown when its chip is outside the table", async () => {
+  const snapshot = await scanCanonicalArtifactInventory(
+    await writeImage(
+      espImage({ chipId: 0x1f, segments: ESP32C3_APP_SEGMENTS }),
+    ),
+  );
+  expect(snapshot.coverage).toEqual({
+    scope: "container-entries",
+    status: "unknown",
+  });
+  expect(snapshot.limitations).toEqual([
+    ESP_IMAGE_LIMITATIONS.inventoryScope,
+    ESP_IMAGE_LIMITATIONS.unknownChip(0x1f),
+  ]);
+});
+
 it("reports truncation and undescribed trailing bytes as coverage", async () => {
   const bytes = APP.subarray(0, 360);
   const truncated = await scanCanonicalArtifactInventory(

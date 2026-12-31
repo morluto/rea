@@ -193,7 +193,8 @@ export const deriveEspImage = (observed: EspImageObservations): EspImage => {
   const segments = observed.segments.map((segment) =>
     segmentFacts(observed, segment, chip),
   );
-  limitations.push(...segmentLimitations(chipId, chip, segments));
+  const mapping = segmentLimitations(chipId, chip, segments);
+  limitations.push(...mapping.limitations);
   reportAddressOverlap(segments, limitations);
   const truncated = truncation(observed, segments, limitations);
   const checksum = checksumFacts(observed, truncated, limitations);
@@ -224,6 +225,10 @@ export const deriveEspImage = (observed: EspImageObservations): EspImage => {
     limitations.push(detail);
     coverageAccumulator.recordUnknown(detail);
   }
+  if (mapping.unclassified)
+    coverageAccumulator.recordUnknown(
+      "ESP image has a chip or segment mapping that cannot be classified",
+    );
   if (truncated) coverageAccumulator.recordUnknown("ESP image is truncated");
   if (!imageComplete(observed))
     coverageAccumulator.recordUnknown("ESP image metadata is incomplete");
@@ -409,16 +414,18 @@ const segmentLimitations = (
   chipId: number,
   chip: EspChip | undefined,
   segments: readonly EspImageSegment[],
-): string[] => {
+): { limitations: string[]; unclassified: boolean } => {
   const limitations: string[] = [];
   const ambiguity =
     chip === undefined ? undefined : espPageSizedMappingAmbiguity(chip);
-  if (chip === undefined)
+  let unclassified = false;
+  if (chip === undefined) {
     limitations.push(ESP_IMAGE_LIMITATIONS.unknownChip(chipId));
-  else if (
+    unclassified = true;
+  } else if (
     ambiguity !== undefined &&
     segments.some(({ metadata }) => metadata.classification === "unknown")
-  )
+  ) {
     limitations.push(
       ESP_IMAGE_LIMITATIONS.unclassifiedPages(
         chip.target,
@@ -426,6 +433,8 @@ const segmentLimitations = (
         ambiguity.high,
       ),
     );
+    unclassified = true;
+  }
   const lengthLimit =
     chip === undefined ? undefined : espSegmentLengthLimit(chip);
   for (const { metadata } of segments) {
@@ -450,7 +459,7 @@ const segmentLimitations = (
         ),
       );
   }
-  return limitations;
+  return { limitations, unclassified };
 };
 
 const truncation = (
