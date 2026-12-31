@@ -6,6 +6,7 @@ import { CaptureFormatError } from "./CaptureFormatError.js";
 import { captureObject } from "./CaptureRedaction.js";
 
 const REQUIRED_TIMING_FIELDS = ["send", "wait", "receive"] as const;
+const OPTIONAL_TIMING_FIELDS = ["blocked", "dns", "connect", "ssl"] as const;
 
 const durationSchema = { type: "number", minimum: 0 };
 const optionalDurationSchema = {
@@ -42,6 +43,7 @@ interface HarProducerProfile {
   readonly nullPageTimings?: true;
   readonly firefoxOmissions?: true;
   readonly negativeTimings?: true;
+  readonly signedTimings?: true;
   readonly unavailableTimings?: true;
   readonly reqableOmissions?: true;
   readonly failedRequests?: true;
@@ -117,8 +119,14 @@ const HAR_PRODUCER_PROFILES: readonly HarProducerProfile[] = [
     name: "WebKit Web Inspector",
     version: "605.1.15",
     emptyCookieExpiry: true,
+    signedTimings: true,
   },
-  { name: "WebKit Web Inspector", version: "1.0", emptyCookieExpiry: true },
+  {
+    name: "WebKit Web Inspector",
+    version: "1.0",
+    emptyCookieExpiry: true,
+    signedTimings: true,
+  },
   ...["12.2.3", "12.3.1"].map((version): HarProducerProfile => ({
     name: "mitmproxy",
     version,
@@ -175,6 +183,7 @@ interface HarProducerAdaptations {
   readonly nullPageTimings?: { readonly producer: string };
   readonly firefoxOmissions?: HarEntryAdaptation;
   readonly negativeTimings?: HarEntryAdaptation;
+  readonly signedTimings?: HarEntryAdaptation;
   readonly unavailableTimings?: HarEntryAdaptation;
   readonly reqableOmissions?: HarEntryAdaptation;
   readonly failedRequests?: HarEntryAdaptation;
@@ -356,6 +365,22 @@ const adaptNegativeTimings = ({
   return adapted;
 };
 
+const adaptSignedTimings = ({ timings }: Record<string, unknown>): boolean => {
+  if (!captureObject(timings)) return false;
+  let adapted = false;
+  for (const field of REQUIRED_TIMING_FIELDS) {
+    if (!isFiniteNegative(timings[field])) continue;
+    timings[field] = 0;
+    adapted = true;
+  }
+  for (const field of OPTIONAL_TIMING_FIELDS) {
+    if (!isFiniteNegative(timings[field]) || timings[field] === -1) continue;
+    timings[field] = -1;
+    adapted = true;
+  }
+  return adapted;
+};
+
 const fillUnavailableTimings = ({
   timings,
 }: Record<string, unknown>): boolean => {
@@ -515,6 +540,7 @@ const allowObservedProducerRepresentations = (
   const nullStringEntries: number[] = [];
   const firefoxOmissionEntries: number[] = [];
   const negativeTimingEntries: number[] = [];
+  const signedTimingEntries: number[] = [];
   const unavailableTimingEntries: number[] = [];
   const reqableOmissionEntries: number[] = [];
   const failedRequestEntries: number[] = [];
@@ -540,6 +566,8 @@ const allowObservedProducerRepresentations = (
       firefoxOmissionEntries.push(ordinal);
     if (profile.negativeTimings && adaptNegativeTimings(candidate))
       negativeTimingEntries.push(ordinal);
+    if (profile.signedTimings && adaptSignedTimings(candidate))
+      signedTimingEntries.push(ordinal);
     if (!profile.nullPostDataText) continue;
     const request = candidate.request;
     if (!captureObject(request)) continue;
@@ -576,6 +604,9 @@ const allowObservedProducerRepresentations = (
     ...(negativeTimingEntries.length === 0
       ? {}
       : { negativeTimings: { producer, entries: negativeTimingEntries } }),
+    ...(signedTimingEntries.length === 0
+      ? {}
+      : { signedTimings: { producer, entries: signedTimingEntries } }),
     ...(unavailableTimingEntries.length === 0
       ? {}
       : {

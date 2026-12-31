@@ -199,6 +199,12 @@ versions also wrote it when `Set-Cookie` had only `Max-Age`, and the declared
 version does not tell these cases apart. REA excludes `Set-Cookie` values from the report, so
 check that header in the original file. Empty values from other producers or on
 request cookies, and other invalid dates, remain validation failures.
+The same Safari exports can report a negative value in `timings`, such as a
+`send` of `-0.41`. The writer subtracts recorded instants without a lower bound,
+so a request that starts before its connection is recorded as complete has a
+negative `send`. REA retains finite negative values in reported Evidence and
+replaces them only in its validation copy for these declared producers. The
+record's `limitations` say that a negative time is not a measurement.
 The observed Playwright 1.64.1, 1.65.1, 1.65.2, 1.66.0 and 1.66.1 profiles report `-1` for an entry's `time` and
 for mandatory timings that they did not measure:
 [their HAR writer](https://github.com/microsoft/playwright/blob/v1.65.2/packages/playwright-core/src/server/har/harTracer.ts)

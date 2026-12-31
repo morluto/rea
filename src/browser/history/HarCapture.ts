@@ -50,12 +50,14 @@ export const decodeHarCapture = (
   const {
     firefoxOmissions,
     negativeTimings,
+    signedTimings,
     unavailableTimings,
     reqableOmissions,
     failedRequests,
   } = adaptations;
   const firefoxOmissionEntries = new Set(firefoxOmissions?.entries);
   const negativeTimingEntries = new Set(negativeTimings?.entries);
+  const signedTimingEntries = new Set(signedTimings?.entries);
   const unavailableTimingEntries = new Set(unavailableTimings?.entries);
   const reqableOmissionEntries = new Set(reqableOmissions?.entries);
   const failedRequestEntries = new Set(failedRequests?.entries);
@@ -129,6 +131,11 @@ export const decodeHarCapture = (
         ...(negativeTimings !== undefined && negativeTimingEntries.has(ordinal)
           ? [
               `This capture declares ${negativeTimings.producer} and reports a negative timings.wait, or a negative timings.blocked other than -1, which its HAR writer can calculate for a redirect, a cached response or a request without a response. The recorded values are retained; only the validation copy replaces them. A negative time is not a measurement. Producer declarations are not authenticated.`,
+            ]
+          : []),
+        ...(signedTimings !== undefined && signedTimingEntries.has(ordinal)
+          ? [
+              `This capture declares ${signedTimings.producer} and reports a negative time in timings, other than the -1 that HAR allows for optional timings. Its HAR writer subtracts recorded instants without a lower bound, so an instant recorded out of order gives a negative time. The recorded values are retained; only the validation copy replaces them. A negative time is not a measurement. Producer declarations are not authenticated.`,
             ]
           : []),
         ...(unavailableTimings !== undefined &&
