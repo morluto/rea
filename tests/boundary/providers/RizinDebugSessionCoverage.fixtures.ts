@@ -7,9 +7,8 @@ import { PassThrough, Writable } from "node:stream";
 import { RizinDebugSessionManager } from "../../../src/rizin/RizinDebugSessionManager.js";
 import {
   createRizinTestManager,
-  rizinTestInferiorTty,
-} from "./RizinTestInferiorTty.js";
-import { stopOwnedDebuggerProcess } from "../../../src/process/ownedDebuggerSession.js";
+  passthroughExecutableResolver,
+} from "./debugTestSupport.js";
 import {
   ProviderProcessSupervisor,
   spawnOwnedProviderProcess,
@@ -18,6 +17,7 @@ import type {
   ProviderProcessHandle,
   SpawnedOwnedProviderProcess,
 } from "../../../src/process/ProviderProcess.js";
+import type { ProcessCleanupResult } from "../../../src/process/ProcessOwnership.js";
 
 interface InjectedProcessControl {
   output(chunk: Buffer | string): void;
@@ -26,6 +26,7 @@ interface InjectedProcessControl {
   exitLeader(signal?: NodeJS.Signals): void;
   closeOutput(): void;
   exit(signal?: NodeJS.Signals): void;
+  written(): string;
 }
 
 type RizinTestManagerOptions = NonNullable<
@@ -48,54 +49,10 @@ process.stdin.on("data", (chunk) => {
     if (boundary < 0) break;
     const line = input.slice(0, boundary);
     input = input.slice(boundary + 1);
+    if (line === "q!") process.exit(0);
     ${reply}
   }
 });`;
-
-export const incompleteStop: typeof stopOwnedDebuggerProcess = async (
-  session,
-  name,
-) => {
-  await stopOwnedDebuggerProcess(session, name);
-  return {
-    status: "incomplete",
-    code: "stop-failed",
-    reason: "injected stop uncertainty",
-  };
-};
-
-export const abortOnCheck = (
-  targetCheck: number,
-  reason?: unknown,
-): AbortSignal => {
-  let checks = 0;
-  let aborted = false;
-  type Listener = Parameters<AbortSignal["addEventListener"]>[1];
-  const listeners = new Set<Listener>();
-  return {
-    get aborted() {
-      checks += 1;
-      if (checks >= targetCheck) aborted = true;
-      return aborted;
-    },
-    addEventListener: (
-      _type: Parameters<AbortSignal["addEventListener"]>[0],
-      listener: Listener,
-    ) => {
-      if (listener !== null) listeners.add(listener);
-    },
-    removeEventListener: (
-      _type: Parameters<AbortSignal["removeEventListener"]>[0],
-      listener: Parameters<AbortSignal["removeEventListener"]>[1],
-    ) => {
-      if (listener !== null) listeners.delete(listener);
-    },
-    dispatchEvent: () => true,
-    onabort: null,
-    reason,
-    throwIfAborted: () => undefined,
-  } as AbortSignal;
-};
 
 export const createInjectedProcess = (
   options: {
@@ -110,6 +67,9 @@ export const createInjectedProcess = (
     readonly startup?: (control: InjectedProcessControl) => void;
     readonly beforeSpawnReturns?: () => void;
     readonly spawnError?: unknown;
+    readonly cleanup?: () => Promise<ProcessCleanupResult>;
+    readonly ignoreKill?: boolean;
+    readonly ignoreQuit?: boolean;
   } = {},
 ): {
   readonly spawnProcess: InjectedSpawnProcess;
@@ -119,6 +79,7 @@ export const createInjectedProcess = (
   const stderr = new PassThrough();
   let exitCode: number | null = null;
   let signalCode: NodeJS.Signals | null = null;
+  let written = "";
   const processHandle = new EventEmitter() as EventEmitter & {
     pid: number;
     stdout: PassThrough;
@@ -154,13 +115,18 @@ export const createInjectedProcess = (
       control.exitLeader(signal);
       control.closeOutput();
     },
+    written: () => written,
   };
   const stdin =
     options.stdin === "null"
       ? null
       : new Writable({
           write(chunk, _encoding, callback) {
-            options.onWrite?.(Buffer.from(chunk).toString("utf8"), control);
+            const text = Buffer.from(chunk).toString("utf8");
+            written += text;
+            options.onWrite?.(text, control);
+            if (text.trim() === "q!" && options.ignoreQuit !== true)
+              setImmediate(() => control.exit());
             callback(
               options.stdin === "write-error"
                 ? new Error("injected write callback failure")
@@ -180,6 +146,7 @@ export const createInjectedProcess = (
     processHandle.stdin = stdin;
   } else processHandle.stdin = null;
   processHandle.kill = (signal = "SIGTERM") => {
+    if (options.ignoreKill === true) return true;
     if (exitCode !== null || signalCode !== null) return false;
     control.exit(typeof signal === "string" ? signal : "SIGTERM");
     return true;
@@ -200,6 +167,8 @@ export const createInjectedProcess = (
         processGroupId: process.pid,
         expectedParentPid: process.pid,
       },
+      cleanup:
+        options.cleanup ?? (async () => ({ cleaned: true, signaled: false })),
     } satisfies SpawnedOwnedProviderProcess;
   };
   return { spawnProcess, control };
@@ -223,7 +192,17 @@ export const createRizinCoverageHarness = (
         { captureStdout: false, maxDiagnosticBytes: 0 },
       ),
     );
-    return launched;
+    return {
+      ...launched,
+      cleanup: async () => {
+        const exited =
+          launched.process.exitCode !== null ||
+          launched.process.signalCode !== null;
+        if (exited) return { cleaned: true, signaled: false };
+        launched.process.kill("SIGKILL");
+        return { cleaned: true, signaled: true };
+      },
+    };
   };
   const createManager: typeof createRizinTestManager = (
     environment = process.env,
@@ -256,10 +235,7 @@ export const createRizinCoverageHarness = (
       { REA_RIZIN_COMMAND: provider, ...environment },
       options,
     );
-    const result = await manager.start({
-      path: "/tmp/coverage-target",
-      inferior_tty: await rizinTestInferiorTty(),
-    });
+    const result = await manager.start({ path: "/tmp/coverage-target" });
     if (!result.ok) throw result.error;
     return { manager, sessionId: result.value.session_id };
   };
@@ -270,12 +246,13 @@ export const createRizinCoverageHarness = (
   ) => {
     const manager = createManager(
       { REA_RIZIN_COMMAND: "injected-rizin", ...environment },
-      { ...options, spawnProcess },
+      {
+        resolveExecutableBounded: passthroughExecutableResolver,
+        ...options,
+        spawnProcess,
+      },
     );
-    const started = await manager.start({
-      path: "/tmp/injected",
-      inferior_tty: await rizinTestInferiorTty(),
-    });
+    const started = await manager.start({ path: "/tmp/injected" });
     return { manager, started };
   };
   const cleanup = async (): Promise<void> => {

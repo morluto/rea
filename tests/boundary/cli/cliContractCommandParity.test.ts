@@ -349,6 +349,11 @@ const ARGV_SATISFYING_RULES: Readonly<
   "map-solidity-source": { pcs: [0] },
   "cutter-command": { sessionId: "00000000-0000-4000-8000-000000000001" },
   "inspect-native-data-type": { type: "/struct" },
+  "execute-rz-hash": { path: "rel/target" },
+  "inspect-with-rz-find": { pattern: "usage:" },
+  "convert-with-rz-ax": { value: "0x10" },
+  "generate-with-rz-gg": { hex: "90" },
+  "run-with-rz-run": { directives: ["program=/bin/echo"] },
   "capture-native-ui-scenario": {
     steps: '[{"kind":"wait","milliseconds":0}]',
   },

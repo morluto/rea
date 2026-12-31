@@ -59,6 +59,36 @@ import {
   rizinInputSchema,
   type RizinInput,
 } from "../../domain/reverseEngineering.js";
+import type { ZodType } from "zod";
+import {
+  DEFAULT_RIZIN_SUITE_OUTPUT_BYTES,
+  DEFAULT_RIZIN_SUITE_TIMEOUT_MS,
+  rizinFunctionInputSchema,
+  rizinInspectInputSchema,
+  rzArInputSchema,
+  rzAsmInputSchema,
+  rzAxInputSchema,
+  rzBinInputSchema,
+  rzDiffInputSchema,
+  rzFindInputSchema,
+  rzGgInputSchema,
+  rzHashInputSchema,
+  rzRunInputSchema,
+  rzSignInputSchema,
+  type RizinFunctionInput,
+  type RizinInspectInput,
+  type RzArInput,
+  type RzAsmInput,
+  type RzAxInput,
+  type RzBinInput,
+  type RzDiffInput,
+  type RzFindInput,
+  type RzGgInput,
+  type RzHashInput,
+  type RzRunInput,
+  type RzSignInput,
+} from "../../domain/rizin/rizinSuite.js";
+import type { RizinSuiteRequest } from "../../domain/rizin/rizinSuite.js";
 import type {
   ReverseEngineeringCommandPort,
   ReverseEngineeringCommandRepair,
@@ -114,7 +144,19 @@ import { RetryableClose } from "../../kernel/RetryableClose.js";
 
 export type ReverseEngineeringOperation =
   | "inspect_with_objdump"
-  | "execute_rizin_command";
+  | "execute_rizin_command"
+  | "inspect_with_rz_bin"
+  | "execute_rz_asm"
+  | "execute_rz_hash"
+  | "inspect_with_rz_find"
+  | "compare_with_rz_diff"
+  | "inspect_with_rz_sign"
+  | "convert_with_rz_ax"
+  | "generate_with_rz_gg"
+  | "run_with_rz_run"
+  | "archive_with_rz_ar"
+  | "inspect_with_rizin"
+  | "analyze_function_with_rizin";
 
 export interface CommandProviderLaunchFailure {
   readonly reason: string;
@@ -523,6 +565,218 @@ export class ReverseEngineeringService {
       signal: options.signal,
       timeoutMs: commandTimeoutMs ?? DEFAULT_REVERSE_COMMAND_TIMEOUT_MS,
       outputBudgetBytes: maxOutputBytes ?? DEFAULT_REVERSE_COMMAND_OUTPUT_BYTES,
+    });
+  }
+
+  inspectWithRzBin(
+    rawInput: unknown,
+    options: { readonly signal?: AbortSignal } = {},
+  ): Promise<Result<Evidence, AnalysisError>> {
+    return this.#suite(
+      "inspect_with_rz_bin",
+      "rz-bin",
+      rzBinInputSchema,
+      rawInput,
+      (input) => input.path,
+      options,
+    );
+  }
+
+  executeRzAsm(
+    rawInput: unknown,
+    options: { readonly signal?: AbortSignal } = {},
+  ): Promise<Result<Evidence, AnalysisError>> {
+    return this.#suite(
+      "execute_rz_asm",
+      "rz-asm",
+      rzAsmInputSchema,
+      rawInput,
+      () => undefined,
+      options,
+    );
+  }
+
+  executeRzHash(
+    rawInput: unknown,
+    options: { readonly signal?: AbortSignal } = {},
+  ): Promise<Result<Evidence, AnalysisError>> {
+    return this.#suite(
+      "execute_rz_hash",
+      "rz-hash",
+      rzHashInputSchema,
+      rawInput,
+      (input) => input.path,
+      options,
+    );
+  }
+
+  inspectWithRzFind(
+    rawInput: unknown,
+    options: { readonly signal?: AbortSignal } = {},
+  ): Promise<Result<Evidence, AnalysisError>> {
+    return this.#suite(
+      "inspect_with_rz_find",
+      "rz-find",
+      rzFindInputSchema,
+      rawInput,
+      (input) => input.path,
+      options,
+    );
+  }
+
+  compareWithRzDiff(
+    rawInput: unknown,
+    options: { readonly signal?: AbortSignal } = {},
+  ): Promise<Result<Evidence, AnalysisError>> {
+    return this.#suite(
+      "compare_with_rz_diff",
+      "rz-diff",
+      rzDiffInputSchema,
+      rawInput,
+      (input) => input.path_a,
+      options,
+    );
+  }
+
+  inspectWithRzSign(
+    rawInput: unknown,
+    options: { readonly signal?: AbortSignal } = {},
+  ): Promise<Result<Evidence, AnalysisError>> {
+    return this.#suite(
+      "inspect_with_rz_sign",
+      "rz-sign",
+      rzSignInputSchema,
+      rawInput,
+      (input) => input.path,
+      options,
+    );
+  }
+
+  convertWithRzAx(
+    rawInput: unknown,
+    options: { readonly signal?: AbortSignal } = {},
+  ): Promise<Result<Evidence, AnalysisError>> {
+    return this.#suite(
+      "convert_with_rz_ax",
+      "rz-ax",
+      rzAxInputSchema,
+      rawInput,
+      () => undefined,
+      options,
+    );
+  }
+
+  generateWithRzGg(
+    rawInput: unknown,
+    options: { readonly signal?: AbortSignal } = {},
+  ): Promise<Result<Evidence, AnalysisError>> {
+    return this.#suite(
+      "generate_with_rz_gg",
+      "rz-gg",
+      rzGgInputSchema,
+      rawInput,
+      () => undefined,
+      options,
+    );
+  }
+
+  runWithRzRun(
+    rawInput: unknown,
+    options: { readonly signal?: AbortSignal } = {},
+  ): Promise<Result<Evidence, AnalysisError>> {
+    return this.#suite(
+      "run_with_rz_run",
+      "rz-run",
+      rzRunInputSchema,
+      rawInput,
+      (input) =>
+        input.program !== undefined && /[\\/]/u.test(input.program)
+          ? input.program
+          : undefined,
+      options,
+    );
+  }
+
+  archiveWithRzAr(
+    rawInput: unknown,
+    options: { readonly signal?: AbortSignal } = {},
+  ): Promise<Result<Evidence, AnalysisError>> {
+    return this.#suite(
+      "archive_with_rz_ar",
+      "rz-ar",
+      rzArInputSchema,
+      rawInput,
+      (input) => input.path,
+      options,
+    );
+  }
+
+  inspectWithRizin(
+    rawInput: unknown,
+    options: { readonly signal?: AbortSignal } = {},
+  ): Promise<Result<Evidence, AnalysisError>> {
+    return this.#suite(
+      "inspect_with_rizin",
+      "rizin",
+      rizinInspectInputSchema,
+      rawInput,
+      (input) => input.path,
+      options,
+    );
+  }
+
+  analyzeFunctionWithRizin(
+    rawInput: unknown,
+    options: { readonly signal?: AbortSignal } = {},
+  ): Promise<Result<Evidence, AnalysisError>> {
+    return this.#suite(
+      "analyze_function_with_rizin",
+      "rizin-function",
+      rizinFunctionInputSchema,
+      rawInput,
+      (input) => input.path,
+      options,
+    );
+  }
+
+  #suite<T extends { command_timeout_ms?: number; max_output_bytes?: number }>(
+    operation: ReverseEngineeringOperation,
+    tool: RizinSuiteRequest["tool"],
+    schema: ZodType<T>,
+    rawInput: unknown,
+    pathOf: (input: T) => string | undefined,
+    options: { readonly signal?: AbortSignal },
+  ): Promise<Result<Evidence, AnalysisError>> {
+    const parsed = parseAnalysisInput(operation, rawInput, schema);
+    if (!parsed.ok) return Promise.resolve(parsed);
+    return this.#observeSuite(
+      operation,
+      { tool, input: parsed.value } as unknown as RizinSuiteRequest,
+      pathOf(parsed.value),
+      options,
+    );
+  }
+
+  #observeSuite(
+    operation: ReverseEngineeringOperation,
+    request: RizinSuiteRequest,
+    path: string | undefined,
+    options: { readonly signal?: AbortSignal },
+  ): Promise<Result<Evidence, AnalysisError>> {
+    const {
+      command_timeout_ms: commandTimeoutMs,
+      max_output_bytes: maxOutputBytes,
+    } = request.input;
+    return this.#observe({
+      operation,
+      selection: this.#commands.rizinSuite(request),
+      path,
+      parameters: request.input as unknown as Readonly<
+        Record<string, JsonValue>
+      >,
+      signal: options.signal,
+      timeoutMs: commandTimeoutMs ?? DEFAULT_RIZIN_SUITE_TIMEOUT_MS,
+      outputBudgetBytes: maxOutputBytes ?? DEFAULT_RIZIN_SUITE_OUTPUT_BYTES,
     });
   }
 

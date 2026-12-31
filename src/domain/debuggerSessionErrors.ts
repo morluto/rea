@@ -120,6 +120,13 @@ export const RIZIN_DEBUG_SESSION_TOOLS = {
   close: "close_rizin_debug_session",
 } as const satisfies DebuggerSessionTools;
 
+export const RIZIN_SESSION_TOOLS = {
+  providerId: "rizin",
+  name: "Rizin analysis",
+  start: "start_rizin_session",
+  close: "close_rizin_session",
+} as const satisfies DebuggerSessionTools;
+
 export const GDB_SESSION_TOOLS = {
   providerId: "gdb",
   name: "GDB",

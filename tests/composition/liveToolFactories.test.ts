@@ -68,8 +68,8 @@ it("keeps debugger lifetimes fresh and honors platform admission before any laun
     createGdbSessionManager({}, { platform: "win32", spawnProcess }),
   ] as const;
   const rizin = [
-    createRizinDebugSessionManager({}, { platform: "win32", spawnProcess }),
-    createRizinDebugSessionManager({}, { platform: "win32", spawnProcess }),
+    createRizinDebugSessionManager({}, { platform: "freebsd", spawnProcess }),
+    createRizinDebugSessionManager({}, { platform: "freebsd", spawnProcess }),
   ] as const;
   try {
     expect(spawnProcess).not.toHaveBeenCalled();
@@ -83,7 +83,7 @@ it("keeps debugger lifetimes fresh and honors platform admission before any laun
       ok: false,
       error: { _tag: "AnalysisCapabilityUnavailableError" },
     });
-    const input = { path: "fixture", inferior_tty: "fixture-tty" };
+    const input = { path: "fixture" };
     expect(await rizin[0].start(input)).toMatchObject({
       ok: false,
       error: { _tag: "AnalysisCancelledError" },

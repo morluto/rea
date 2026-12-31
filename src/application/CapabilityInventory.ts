@@ -683,6 +683,11 @@ const HOST_FEATURES: Readonly<
     remediation:
       "Run persistent debugger sessions on Linux with /proc descriptor readback.",
   },
+  rizinDebugPlatform: {
+    enabled: () => true,
+    remediation:
+      "Run REA on Linux, macOS or Windows; other hosts are not verified for Rizin target execution.",
+  },
   javascriptRecovery: {
     enabled: (policy) => policy.javascriptRecoveryEnabled,
     remediation: toolSetupRemediation(

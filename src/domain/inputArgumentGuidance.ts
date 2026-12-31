@@ -4,6 +4,7 @@ import type { AnalysisInputIssue } from "./analysisErrorCore.js";
 const argumentType = (schema: unknown): unknown => {
   if (
     schema instanceof z.ZodOptional ||
+    schema instanceof z.ZodExactOptional ||
     schema instanceof z.ZodDefault ||
     schema instanceof z.ZodNullable
   )

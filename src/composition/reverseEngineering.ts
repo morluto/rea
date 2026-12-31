@@ -22,6 +22,16 @@ import {
   rizinCommandRejection,
 } from "../rizin/RizinCommand.js";
 import {
+  buildRizinSuiteCommand,
+  type RizinSuiteCommand,
+} from "../rizin/suite/rizinSuiteCommands.js";
+import {
+  rizinSuiteExecutable,
+  rizinSuiteRepair,
+  rizinSuiteVersionProbe,
+} from "../rizin/suite/rizinSuiteIdentity.js";
+import type { RizinSuiteRequest } from "../domain/rizin/rizinSuite.js";
+import {
   RIZIN_COMMAND_REPAIR,
   RIZIN_PROVIDER_IDENTITY,
 } from "../rizin/RizinProviderIdentity.js";
@@ -58,6 +68,33 @@ export const createReverseEngineeringCommandPort = (
         versionProbe: RIZIN_VERSION_PROBE,
       },
     ),
+  rizinSuite: (input) => {
+    const command: RizinSuiteCommand = buildRizinSuiteCommand(input);
+    const tool = input.tool;
+    const rizinExecutable = environment.REA_RIZIN_COMMAND ?? "rizin";
+    return selectCommand(
+      rizinSuiteExecutable(tool, rizinExecutable, platform),
+      environment,
+      platform,
+      {
+        arguments: command.arguments,
+        limitations: [
+          `${command.executable} output reflects files and environment reachable by that executable; external inputs are not bound to Evidence.`,
+          ...(tool === "rz-run"
+            ? [
+                "rz-run executes the selected program, which may perform arbitrary side effects; Evidence covers only the captured output.",
+              ]
+            : []),
+        ],
+        identity: RIZIN_PROVIDER_IDENTITY,
+        repair: rizinSuiteRepair(tool),
+        ...(tool === "rizin" || tool === "rizin-function"
+          ? { rejection: rizinCommandRejection }
+          : {}),
+        versionProbe: rizinSuiteVersionProbe(tool),
+      },
+    );
+  },
 });
 
 const selectCommand = (

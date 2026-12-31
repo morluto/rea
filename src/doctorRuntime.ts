@@ -34,6 +34,11 @@ import {
   kunaSettingAffectsProbe,
 } from "./kuna/KunaDoctor.js";
 import { readIdaConfiguration } from "./ida/IdaConfiguration.js";
+import {
+  RIZIN_DOCTOR_SETTINGS,
+  inspectRizinProvider,
+  rizinSettingAffectsProbe,
+} from "./rizin/RizinDoctor.js";
 import { selectLinuxPrivateDisplayStrategy } from "./hopper/LinuxPrivateDisplayProbe.js";
 import {
   createMacHopperPythonHost,
@@ -244,6 +249,7 @@ const PROVIDER_SETTINGS: Readonly<Record<string, readonly string[]>> = {
   "binary-ninja": BINARY_NINJA_DOCTOR_SETTINGS,
   jadx: JADX_DOCTOR_SETTINGS,
   kuna: KUNA_DOCTOR_SETTINGS,
+  rizin: RIZIN_DOCTOR_SETTINGS,
 };
 
 export const settingAffectsProbe = (
@@ -266,6 +272,8 @@ export const settingAffectsProbe = (
       );
     case "kuna":
       return kunaSettingAffectsProbe(name, environment, platform);
+    case "rizin":
+      return rizinSettingAffectsProbe(name, environment, platform);
     default:
       return true;
   }
@@ -303,6 +311,7 @@ const PROVIDER_CONFIGURATION_KEYS: Readonly<Record<string, string>> = {
   "binary-ninja": BINARY_NINJA_DOCTOR_SETTINGS[0],
   jadx: "REA_JADX_MCP_JAR",
   kuna: "REA_KUNA_COMMAND",
+  rizin: "REA_RIZIN_COMMAND",
 };
 
 const providerConfigurationPresent = (
@@ -660,6 +669,12 @@ export const createSystemDoctorHost = (
         inspectionEnvironment,
         platform,
       );
+      const rizinUnresolved = unresolvedProvider(
+        "rizin",
+        unresolved,
+        inspectionEnvironment,
+        platform,
+      );
       const inspections = await settleConcurrent([
         ghidraUnresolved !== undefined
           ? Promise.resolve(ghidraUnresolved)
@@ -727,6 +742,11 @@ export const createSystemDoctorHost = (
                 signal: inspectionSignal,
               }),
             ),
+        rizinUnresolved !== undefined
+          ? Promise.resolve(rizinUnresolved)
+          : inspectRizinProvider(inspectionEnvironment, {
+              signal: inspectionSignal,
+            }),
       ]);
       return inspections.map((inspection) =>
         providerSettingOrigins(

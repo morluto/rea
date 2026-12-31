@@ -5,8 +5,8 @@ import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { createInjectedProcess } from "../providers/RizinDebugSessionCoverage.fixtures.js";
 import {
   createRizinTestManager,
-  rizinTestInferiorTty,
-} from "../providers/RizinTestInferiorTty.js";
+  passthroughExecutableResolver,
+} from "../providers/debugTestSupport.js";
 import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const test = it.skipIf(process.platform === "win32");
@@ -18,7 +18,7 @@ const observe = async (
 ) => {
   const injected = createInjectedProcess({
     onWrite: (text, control) => {
-      const marker = /!echo (.+)\n/u.exec(text)?.[1];
+      const marker = /echo (.+)\n/u.exec(text)?.[1];
       if (marker === undefined) return;
       setImmediate(() => {
         if (framing === "separate") control.output(`${prefix}\0${marker}\n\0`);
@@ -39,6 +39,7 @@ const observe = async (
         : { REA_DEBUGGER_MAX_COMMAND_OUTPUT_BYTES: String(maximum) }),
     },
     {
+      resolveExecutableBounded: passthroughExecutableResolver,
       spawnProcess: injected.spawnProcess,
     },
   );
@@ -52,7 +53,6 @@ const observe = async (
       name: "start_rizin_debug_session",
       arguments: {
         path: "/tmp/fixture.bin",
-        inferior_tty: await rizinTestInferiorTty(),
       },
     });
     expect(startReply.isError).not.toBe(true);

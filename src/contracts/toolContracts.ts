@@ -61,8 +61,10 @@ import { ENHANCED_TOOL_CONTRACTS } from "./enhancedToolContracts.js";
 import { SESSION_TOOL_CONTRACTS } from "./sessionToolContracts.js";
 import { CUTTER_TOOL_CONTRACTS } from "./cutterToolContracts.js";
 import { REVERSE_ENGINEERING_TOOL_CONTRACTS } from "./reverseEngineeringToolContracts.js";
+import { RIZIN_SUITE_TOOL_CONTRACTS } from "./rizinSuiteToolContracts.js";
 import { GDB_TOOL_CONTRACTS } from "./gdbToolContracts.js";
 import { RIZIN_DEBUG_TOOL_CONTRACTS } from "./rizinDebugToolContracts.js";
+import { RIZIN_SESSION_TOOL_CONTRACTS } from "./rizinSessionToolContracts.js";
 import { FRIDA_TOOL_CONTRACTS } from "./fridaToolContracts.js";
 import { ENVIRONMENT_TOOL_CONTRACTS } from "./environmentToolContracts.js";
 import { BROWSER_TOOL_CONTRACTS } from "./browserToolContracts.js";
@@ -131,8 +133,10 @@ const CATALOG_CONTRACT_GROUPS = {
   SESSION_TOOL_CONTRACTS,
   CUTTER_TOOL_CONTRACTS,
   REVERSE_ENGINEERING_TOOL_CONTRACTS,
+  RIZIN_SUITE_TOOL_CONTRACTS,
   GDB_TOOL_CONTRACTS,
   RIZIN_DEBUG_TOOL_CONTRACTS,
+  RIZIN_SESSION_TOOL_CONTRACTS,
   FRIDA_TOOL_CONTRACTS,
 } as const;
 

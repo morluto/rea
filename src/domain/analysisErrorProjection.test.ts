@@ -986,7 +986,7 @@ describe("analysis error projection: unclassified failures", () => {
     ["kuna", true],
     ["firmware", false],
     ["native-macos", false],
-    ["rizin", false],
+    ["rizin", true],
     ["rea-cdp-browser", false],
     ["rea", false],
   ] as const)(

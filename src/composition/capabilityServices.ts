@@ -95,7 +95,9 @@ import { createFridaInstrumentationProvider } from "./frida.js";
 import { createCutterBridgeService } from "./cutter.js";
 import {
   createGdbSessionManager,
+  createRizinAnalysisSessionManager,
   createRizinDebugSessionManager,
+  rizinDebugSessionPlatformSupported,
 } from "./debuggerSessions.js";
 import { persistentDebuggerHostSupported } from "../process/PersistentDebuggerHost.js";
 import { pcapCaptureHostSupported } from "../domain/pcap/pcapAnalysis.js";
@@ -634,6 +636,16 @@ const modules = {
   rizinDebugSessions: capability(
     ({ providerEnvironment, platform }) =>
       createRizinDebugSessionManager(providerEnvironment, { platform }),
+    (value) => value.closeAll(),
+    ({ platform }) => ({
+      hostUnsupported: {
+        rizinDebugPlatform: !rizinDebugSessionPlatformSupported(platform),
+      },
+    }),
+  ),
+  rizinAnalysisSessions: capability(
+    ({ providerEnvironment, platform }) =>
+      createRizinAnalysisSessionManager(providerEnvironment, { platform }),
     (value) => value.closeAll(),
   ),
   android: service(

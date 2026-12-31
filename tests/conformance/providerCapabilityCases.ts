@@ -207,6 +207,9 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
   rizinDebugSessions: {
     cases: ["tests/boundary/mcp/rizinDebuggerCancellationMcp.test.ts"],
   },
+  rizinAnalysisSessions: {
+    cases: ["tests/boundary/mcp/rizinAnalysisSessionMcp.test.ts"],
+  },
   rustBinary: { cases: ["tests/acceptance/rustBinaryCli.test.ts"] },
   signalRecording: { cases: ["tests/boundary/mcp/signalRecordingMcp.test.ts"] },
   sqliteDatabase: { cases: ["tests/acceptance/sqliteDatabaseCli.test.ts"] },

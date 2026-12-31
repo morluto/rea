@@ -11,6 +11,7 @@ import { ReverseEngineeringService } from "../../src/application/reverse/Reverse
 import { findsNoExecutable } from "../support/reverseEngineeringService.js";
 import { analysisErrorProjectionSchema } from "../../src/domain/analysisErrorProjectionSchema.js";
 import { projectAnalysisError } from "../../src/domain/analysisErrorProjection.js";
+import { rzBinInputSchema } from "../../src/domain/rizin/rizinSuite.js";
 import { ok } from "../../src/domain/result.js";
 import { createReverseEngineeringCommandPort } from "../../src/composition/reverseEngineering.js";
 import type { runOwnedCommand } from "../../src/process/OwnedCommand.js";
@@ -19,6 +20,26 @@ import {
   ownedOutput,
   unusedReverseEngineeringCommands,
 } from "../support/reverseEngineeringCompositionFixtures.js";
+
+it("infers suite executables from REA_RIZIN_COMMAND", () => {
+  const port = createReverseEngineeringCommandPort(
+    {
+      REA_RIZIN_COMMAND: "/opt/rizin/bin/rizin",
+      REA_RZ_BIN_COMMAND: "/unused/rz-bin",
+    },
+    "linux",
+  );
+  const selection = port.rizinSuite({
+    tool: "rz-bin",
+    input: rzBinInputSchema.parse({
+      path: "/bin/ls",
+      operation: "file_info",
+    }),
+  });
+  expect(selection.ok && selection.value.executable).toBe(
+    "/opt/rizin/bin/rz-bin",
+  );
+});
 
 it("uses provider profiles supplied through the application port", async () => {
   const directory = await createTestTempDirectory("rea-reverse-port-");
@@ -48,6 +69,13 @@ it("uses provider profiles supplied through the application port", async () => {
           arguments: ["--injected", path],
           repair: fixtureCommandRepair,
           identity: { id: "test.rizin", name: "Injected Rizin", version: null },
+        }),
+      rizinSuite: () =>
+        ok({
+          executable: "unused-rizin",
+          arguments: [],
+          repair: fixtureCommandRepair,
+          identity: { id: "test.rizin", name: "Test Rizin", version: null },
         }),
     },
     processes: { lookup: findsNoExecutable, runOwned: run },
@@ -97,6 +125,13 @@ it("does not reintroduce ambient variables absent from the captured provider env
           repair: fixtureCommandRepair,
           identity: { id: "test.rizin", name: "Captured Rizin", version: null },
         }),
+      rizinSuite: () =>
+        ok({
+          executable: "unused-rizin",
+          arguments: [],
+          repair: fixtureCommandRepair,
+          identity: { id: "test.rizin", name: "Test Rizin", version: null },
+        }),
     },
     processes: { lookup: findsNoExecutable, runOwned: run },
   });
@@ -136,6 +171,13 @@ it("projects missing and non-file objdump targets with actionable path reasons",
         ok({
           executable: "unused-rizin",
           arguments: [path],
+          repair: fixtureCommandRepair,
+          identity: { id: "test.rizin", name: "Test Rizin", version: null },
+        }),
+      rizinSuite: () =>
+        ok({
+          executable: "unused-rizin",
+          arguments: [],
           repair: fixtureCommandRepair,
           identity: { id: "test.rizin", name: "Test Rizin", version: null },
         }),
@@ -212,6 +254,13 @@ it("keeps target preflight I/O failures out of invalid-input classification", as
         ok({
           executable: "unused-rizin",
           arguments: [path],
+          repair: fixtureCommandRepair,
+          identity: { id: "test.rizin", name: "Test Rizin", version: null },
+        }),
+      rizinSuite: () =>
+        ok({
+          executable: "unused-rizin",
+          arguments: [],
           repair: fixtureCommandRepair,
           identity: { id: "test.rizin", name: "Test Rizin", version: null },
         }),
@@ -368,7 +417,11 @@ it("reports a launch refusal with the repair the command port names", async () =
   };
   const service = closedAfterTest(
     new ReverseEngineeringService({
-      commands: { objdump: () => ok(profile), rizin: () => ok(profile) },
+      commands: {
+        objdump: () => ok(profile),
+        rizin: () => ok(profile),
+        rizinSuite: () => ok(profile),
+      },
       processes: {
         lookup: findsNoExecutable,
         runOwned: async (spawn) => {

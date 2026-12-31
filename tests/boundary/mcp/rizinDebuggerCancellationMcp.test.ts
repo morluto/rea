@@ -12,10 +12,7 @@ import { thinMach } from "../../../src/domain/binaryTarget.fixture.js";
 import { evidenceSchema } from "../../../src/domain/evidence.js";
 import { absoluteCallerPath } from "../../../src/filesystem/callerPath.js";
 import { err, ok } from "../../../src/domain/result.js";
-import {
-  createRizinTestManager,
-  rizinTestInferiorTty,
-} from "../providers/RizinTestInferiorTty.js";
+import { createRizinTestManager } from "../providers/debugTestSupport.js";
 import { silentLogger } from "../../../src/logger.js";
 import type { RizinDebugToolOptions } from "../../../src/server/debuggerToolBindings.js";
 import { createToolResultDelivery } from "../../../src/server/toolResult.js";
@@ -50,7 +47,7 @@ process.stdin.on("data", (chunk) => {
     if (boundary < 0) break;
     const line = input.slice(0, boundary); input = input.slice(boundary + 1);
     if (line === "dr") process.stdout.write(Buffer.from([0xff, 0]));
-    else if (line.startsWith("!echo ")) process.stdout.write(line.slice(6) + "\\0");
+    else if (line.startsWith("echo ")) process.stdout.write(line.slice(5) + "\\0");
   }
 });
 `,
@@ -75,7 +72,6 @@ process.stdin.on("data", (chunk) => {
         name: "start_rizin_debug_session",
         arguments: {
           path: callerPath,
-          inferior_tty: await rizinTestInferiorTty(),
         },
       });
       const sessionId = z
@@ -96,7 +92,7 @@ process.stdin.on("data", (chunk) => {
       });
       expect(evidence.limitations).toContainEqual(
         expect.stringMatching(
-          /launch provenance.*does not establish.*current target/iu,
+          /target identity is unknown.*launch provenance.*startup paths/iu,
         ),
       );
 
@@ -139,7 +135,7 @@ it("admits Rizin startup across a bound analysis session", async () => {
     execute: async () =>
       err(new AnalysisCapabilityUnavailableError("rizin", "unused", "unused")),
     status: () => undefined,
-    close: async () => ({ ok: true, value: { target_state: "unknown" } }),
+    close: async () => ({ ok: true, value: { closed: true } }),
     retryCleanupFailures: async () => ok(null),
   } satisfies RizinDebugToolOptions["manager"];
   const server = rizinDebugMcpServer(
@@ -154,7 +150,7 @@ it("admits Rizin startup across a bound analysis session", async () => {
   try {
     const started = await client.callTool({
       name: "start_rizin_debug_session",
-      arguments: { path: target, inferior_tty: "/dev/null" },
+      arguments: { path: target },
     });
     expect(started.isError ?? false).toBe(false);
     expect(
@@ -195,7 +191,7 @@ process.stdout.write("\\0");
 process.stdin.setEncoding("utf8");
 process.stdin.on("data", async (chunk) => {
   for (const line of chunk.split("\\n")) {
-    if (line.startsWith("!echo ")) continue;
+    if (line.startsWith("echo ")) continue;
     await import("node:fs/promises").then((fs) => fs.writeFile(${JSON.stringify(commandPath)}, "started"));
   }
 });
@@ -215,7 +211,6 @@ process.stdin.on("data", async (chunk) => {
         name: "start_rizin_debug_session",
         arguments: {
           path: "/tmp/fixture.bin",
-          inferior_tty: await rizinTestInferiorTty(),
         },
       });
       const sessionId = z

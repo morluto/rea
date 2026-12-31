@@ -125,8 +125,8 @@ jobs:
         env:
           REA_REQUIRE_RIZIN: ${{ matrix.version }}
         run: npm run test:focused -- tests/boundary/providers/RizinDecoderInputs.test.ts
-      - name: Run the Linux inferior TTY gate
-        if: matrix.version == '0.7.4'
+      - name: Run the deep analysis and session gate
+        if: matrix.version == '0.9.1'
         env:
           REA_REQUIRE_RIZIN: ${{ matrix.version }}
-        run: npm run test:focused -- tests/boundary/providers/RizinInferiorTty.test.ts
+        run: npm run test:focused -- tests/boundary/providers/RizinAnalysisProvider.test.ts tests/boundary/providers/RizinAnalysisPseudoCode.test.ts tests/boundary/providers/RizinAnalysisSessionManager.test.ts tests/boundary/mcp/rizinAnalysisSessionMcp.test.ts

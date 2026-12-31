@@ -29,9 +29,13 @@ import {
 } from "../fixtures/temporaryDirectory.js";
 import { analysisViewNativeEvidence } from "../fixtures/analysisView.js";
 
+const PACK_BUDGET_BYTES: Readonly<Record<string, number>> = {
+  native: 160 * 1024,
+};
+
 it.each(MCP_TOOL_PACKS.filter(({ id }) => id !== "all"))(
-  "keeps the $id pack within 128 KiB of default tool schemas and descriptions",
-  async ({ families }) => {
+  "keeps the $id pack within its size budget of default tool schemas and descriptions",
+  async ({ families, id }) => {
     const tools = await listServedTools({
       ...defaultMcpEnvironment(),
       REA_MCP_TOOL_FAMILIES: families.join(","),
@@ -41,7 +45,7 @@ it.each(MCP_TOOL_PACKS.filter(({ id }) => id !== "all"))(
     );
     expect(tools.map(({ name }) => name).sort()).toEqual(expected.sort());
     expect(Buffer.byteLength(JSON.stringify(tools))).toBeLessThanOrEqual(
-      128 * 1024,
+      PACK_BUDGET_BYTES[id] ?? 128 * 1024,
     );
   },
 );

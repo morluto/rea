@@ -11,11 +11,17 @@ import type { CutterBridgeService } from "../cutter/CutterBridgeService.js";
 import {
   GDB_SESSION_TOOLS,
   RIZIN_DEBUG_SESSION_TOOLS,
+  RIZIN_SESSION_TOOLS,
   unknownDebuggerSessionError,
 } from "../domain/debuggerSessionErrors.js";
 import { err, ok } from "../domain/result.js";
+import { AnalysisOutputError } from "../domain/analysisErrorCore.js";
+import type { AnalysisError } from "../domain/analysisErrorBase.js";
+import { analysisErrorWithCleanupFailure } from "../domain/analysisErrorCleanup.js";
+import type { Evidence } from "../domain/evidence.js";
 import type { GdbSessionManager } from "../gdb/GdbSessionManager.js";
 import type { RizinDebugSessionManager } from "../rizin/RizinDebugSessionManager.js";
+import type { RizinAnalysisSessionManager } from "../rizin/RizinAnalysisSessionManager.js";
 import type { ContractToolBindings } from "./contractToolBindings.js";
 import type { ExternalMutationAdmission } from "./externalMutationAdmission.js";
 import { jsonValueResult } from "./jsonValueResult.js";
@@ -84,7 +90,6 @@ export const bindRizinDebugTools = ({
           const started = await manager.start(
             {
               path: input.path,
-              inferior_tty: input.inferior_tty,
               ...(input.backend === undefined
                 ? {}
                 : { backend: input.backend }),
@@ -137,6 +142,216 @@ export const bindRizinDebugTools = ({
         kind: "owned-cleanup",
         resource: (input) => input.session_id,
         run: (input) => manager.close(input.session_id),
+      },
+    },
+  };
+};
+
+export interface RizinAnalysisToolOptions {
+  readonly manager: Pick<
+    RizinAnalysisSessionManager,
+    "start" | "execute" | "status" | "close" | "retryCleanupFailures"
+  >;
+  readonly session: ExternalMutationAdmission | undefined;
+}
+
+export const bindRizinAnalysisTools = ({
+  manager,
+  session,
+}: RizinAnalysisToolOptions): ContractToolBindings => {
+  const retryCleanup = () => manager.retryCleanupFailures();
+  return {
+    start_rizin_session: {
+      admission: "sdk",
+      session,
+      mutation: {
+        kind: "value",
+        retryCleanup,
+        run: async (input, signal) => {
+          const started = await manager.start({ path: input.path }, signal);
+          if (!started.ok) return started;
+          const observed: Array<{
+            readonly argument: string;
+            readonly observation: Evidence;
+          }> = [];
+          const closeFailedStart = async (failure: AnalysisError) => {
+            const closed = await manager.close(started.value.session_id);
+            const retried = await manager.retryCleanupFailures();
+            const confirmed = closed.ok || retried.ok;
+            if (confirmed) return err(failure);
+            const cleanupError = !retried.ok
+              ? retried.error
+              : !closed.ok
+                ? closed.error
+                : new AnalysisOutputError(
+                    "start_rizin_session",
+                    "Initial Rizin session cleanup could not be confirmed.",
+                  );
+            return err(
+              analysisErrorWithCleanupFailure(
+                failure,
+                cleanupError,
+                "start_rizin_session",
+              ),
+            );
+          };
+          for (const [index, command] of (
+            input.initial_commands ?? []
+          ).entries()) {
+            const executed = await (async () => {
+              try {
+                return await manager.execute(
+                  started.value.session_id,
+                  command,
+                  signal,
+                  {
+                    operation: "start_rizin_session",
+                    ...(input.command_timeout_ms === undefined
+                      ? {}
+                      : { commandTimeoutMs: input.command_timeout_ms }),
+                  },
+                );
+              } catch (cause) {
+                return err(
+                  new AnalysisOutputError(
+                    "start_rizin_session",
+                    `Initial Rizin command threw: ${cause instanceof Error ? cause.message : "unknown error"}`,
+                  ),
+                );
+              }
+            })();
+            if (!executed.ok)
+              return closeFailedStart(
+                new AnalysisOutputError(
+                  "start_rizin_session",
+                  `Initial Rizin command failed: ${executed.error.message}`,
+                  {
+                    capturedOutput: executed.error.capturedOutput,
+                    diagnostics: {
+                      initial_commands_completed: observed,
+                      failed_command: command,
+                      failure: {
+                        tag: executed.error._tag,
+                        message: executed.error.message,
+                      },
+                    },
+                  },
+                ),
+              );
+            if (
+              executed.value.result.command_error ||
+              executed.value.result.completion_status !== "complete"
+            )
+              return closeFailedStart(
+                new AnalysisOutputError(
+                  "start_rizin_session",
+                  `Initial Rizin command did not complete: ${command}`,
+                  {
+                    capturedOutput: {
+                      stdout: executed.value.result.output,
+                      stderr: executed.value.result.command_logs
+                        .map((entry) => entry.message)
+                        .join("\n"),
+                      truncated:
+                        executed.value.result.output_truncated ||
+                        executed.value.result.command_stderr_truncated === true,
+                      ...(executed.value.result.output_invalid_utf8 ===
+                      undefined
+                        ? {}
+                        : {
+                            stdout_invalid_utf8:
+                              executed.value.result.output_invalid_utf8,
+                          }),
+                    },
+                    diagnostics: {
+                      initial_commands_completed: observed,
+                      failed_command: command,
+                      result: {
+                        command_error: executed.value.result.command_error,
+                        completion_status:
+                          executed.value.result.completion_status,
+                        command_code: executed.value.result.command_code,
+                        command_logs: executed.value.result.command_logs.map(
+                          (entry) => ({
+                            type: entry.type,
+                            ...(entry.origin === undefined
+                              ? {}
+                              : { origin: entry.origin }),
+                            message: entry.message,
+                          }),
+                        ),
+                        output_truncated:
+                          executed.value.result.output_truncated,
+                        ...(executed.value.result.command_stderr_truncated ===
+                        undefined
+                          ? {}
+                          : { command_stderr_truncated: true }),
+                      },
+                    },
+                  },
+                ),
+              );
+            observed.push({
+              argument: `initial_commands[${index}]`,
+              observation: executed.value.evidence,
+            });
+          }
+          return ok({
+            value: {
+              session_id: started.value.session_id,
+              ...(observed.length === 0 ? {} : { initial_commands: observed }),
+            },
+            retained: { session_id: started.value.session_id },
+          });
+        },
+      },
+    },
+    rizin_command: {
+      admission: "sdk",
+      session,
+      mutation: {
+        kind: "evidence",
+        retryCleanup,
+        run: async (input, signal) => {
+          const executed = await manager.execute(
+            input.session_id,
+            input.command,
+            signal,
+            {
+              operation: "rizin_command",
+              ...(input.command_timeout_ms === undefined
+                ? {}
+                : { commandTimeoutMs: input.command_timeout_ms }),
+            },
+          );
+          return executed.ok ? ok(executed.value.evidence) : executed;
+        },
+      },
+    },
+    rizin_session_status: {
+      admission: "sdk",
+      value: async (input) => {
+        const status = manager.status(input.session_id);
+        return status === undefined
+          ? err(
+              unknownDebuggerSessionError(
+                RIZIN_SESSION_TOOLS,
+                "rizin_session_status",
+              ),
+            )
+          : ok({ ...status, recent_output: [...status.recent_output] });
+      },
+    },
+    close_rizin_session: {
+      admission: "sdk",
+      session,
+      mutation: {
+        kind: "owned-cleanup",
+        resource: (input) => input.session_id,
+        run: async (input) => {
+          const closed = await manager.close(input.session_id);
+          return closed.ok ? ok({ closed: true as const }) : closed;
+        },
       },
     },
   };
