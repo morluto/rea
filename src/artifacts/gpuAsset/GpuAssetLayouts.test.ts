@@ -51,6 +51,45 @@ describe("DDS DX10 volume array size", () => {
   });
 });
 
+describe("DDS declared texture dimensions", () => {
+  it.each([
+    ["width", { width: 0, height: 4 }],
+    ["height", { width: 4, height: 0 }],
+  ] as const)(
+    "does not derive a payload size when the declared %s is zero",
+    (_axis, dimensions) => {
+      const bytes = ddsDx10Fixture(98, 16, dimensions);
+      const layout = ddsLayout(bytes, bytes.length);
+      expect(layout.metadata).toMatchObject({
+        width: dimensions.width,
+        height: dimensions.height,
+        payload_bytes: 16,
+        expected_payload_bytes: null,
+        extent_check: "consistent",
+      });
+      expect(layout.regionsExamined).toBe("unknown");
+      expect(layout.limitations).toEqual([
+        expect.stringContaining("zero width or height"),
+      ]);
+    },
+  );
+
+  it("keeps an empty zero-dimension payload consistent rather than truncated", () => {
+    const bytes = ddsDx10Fixture(98, 0, { width: 0, height: 4 });
+    const layout = ddsLayout(bytes, bytes.length);
+    expect(layout.metadata).toMatchObject({
+      payload_bytes: 0,
+      expected_payload_bytes: null,
+      extent_check: "consistent",
+    });
+    expect(layout.regions).toEqual([]);
+    expect(layout.regionsExamined).toBe("unknown");
+    expect(layout.limitations).toEqual([
+      expect.stringContaining("zero width or height"),
+    ]);
+  });
+});
+
 describe("GLB JSON root and images member shape", () => {
   it.each([
     ["an array", "[]"],

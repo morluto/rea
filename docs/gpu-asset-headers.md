@@ -49,6 +49,10 @@ Detection reads the bytes, so the file name does not matter:
   A DX10 volume texture must declare `arraySize` 1. For any other value,
   the reader keeps the header and payload, leaves `expected_payload_bytes`
   null and reports `unknown` coverage.
+  A DDS header that declares zero width or height describes a texture with
+  no texels. The reader keeps the header facts and any stored payload bytes,
+  leaves `expected_payload_bytes` null and reports `unknown` coverage. An
+  empty payload then stays `consistent` instead of `truncated`.
 - **GLB**: version, declared length and the chunk table. The `asset.version`
   and `asset.generator` fields come from the JSON chunk, along with the
   length of every top-level array (`counts`, for example `meshes` or

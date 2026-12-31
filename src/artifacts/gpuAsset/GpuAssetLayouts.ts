@@ -225,6 +225,7 @@ export const ddsLayout = (
       ? (caps2 & DDSCAPS2_VOLUME) !== 0
       : dx10.resource_dimension === D3D10_RESOURCE_DIMENSION_TEXTURE3D;
   const invalidVolumeArray = volume && dx10 !== null && dx10.array_size !== 1;
+  const invalidDimensions = width === 0 || height === 0;
   const depth = volume ? Math.max(1, u32(24)) : 1;
   const declaredMips = Math.max(1, u32(28));
   const mips = declaredMips <= MAX_LEVELS ? declaredMips : undefined;
@@ -249,6 +250,7 @@ export const ddsLayout = (
   const expected =
     unit === undefined ||
     invalidVolumeArray ||
+    invalidDimensions ||
     mips === undefined ||
     !rowsUnpadded
       ? null
@@ -271,7 +273,7 @@ export const ddsLayout = (
       `DDS payload holds ${String(payloadBytes)} byte(s) but its declared dimensions, mips and format need ${String(expected)}; the file is ${extent === "truncated" ? "truncated" : "followed by undeclared bytes"}.`,
     );
   }
-  if (expected === null && payloadBytes === 0) {
+  if (expected === null && payloadBytes === 0 && !invalidDimensions) {
     extent = "truncated";
     limitations.push(
       "DDS payload holds 0 bytes but the header declares at least one texel; the file is truncated.",
@@ -285,6 +287,10 @@ export const ddsLayout = (
     limitations.push(
       `DDS 3D textures require arraySize 1. The DX10 header declares ${String(dx10.array_size)}; the payload size was not derived.`,
     );
+  if (invalidDimensions)
+    limitations.push(
+      "The DDS header declares a texture with zero width or height, so it has no texels; the payload size was not derived.",
+    );
   if (mips === undefined)
     limitations.push(
       `The DDS header declares ${String(declaredMips)} mip levels, more than ${String(MAX_LEVELS)}; the payload size was not derived.`,
@@ -293,7 +299,12 @@ export const ddsLayout = (
     limitations.push(
       "The DDS rows are padded to a declared pitch; the payload size was not derived.",
     );
-  else if (expected === null && !invalidVolumeArray && !ambiguousFourCc)
+  else if (
+    expected === null &&
+    !invalidVolumeArray &&
+    !invalidDimensions &&
+    !ambiguousFourCc
+  )
     limitations.push(
       "The DDS payload size was not derived for this pixel format; payload bytes are listed but not checked against the declared dimensions.",
     );
@@ -331,7 +342,9 @@ export const ddsLayout = (
           ],
     limitations,
     regionsExamined:
-      invalidVolumeArray || ambiguousFourCc ? "unknown" : "complete",
+      invalidVolumeArray || invalidDimensions || ambiguousFourCc
+        ? "unknown"
+        : "complete",
   };
 };
 
