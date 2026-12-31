@@ -466,28 +466,69 @@ const registerRiscvLanguageCommitmentCases = () => {
     ]);
   });
 
-  it("carries a 192-bit instruction across a read-window boundary", async () => {
-    const code = Buffer.alloc(64 * 1024 + 22);
-    code.set([0x1f, 0x70], 64 * 1024 - 4);
-    code.set([0x06, 0xe4], 64 * 1024 - 2);
-    code.set([0x06, 0xe4], 64 * 1024 + 20);
+  it.each([
+    [4, 0x0003],
+    [6, 0x001f],
+    [8, 0x003f],
+    [10, 0x007f],
+    [12, 0x107f],
+    [22, 0x607f],
+  ])(
+    "continues after a %s-byte instruction without decoding its continuation",
+    async (length, prefix) => {
+      const code = Buffer.alloc(length + 2);
+      code.writeUInt16LE(prefix, 0);
+      code.set([0x06, 0xe4], 2);
+      code.set([0x06, 0xe4], length);
+      const resolved = await parseBinaryTarget(
+        await twoSegmentRiscvElf(
+          `rv64-${length}-byte-instruction.elf`,
+          code,
+          Buffer.alloc(2),
+        ),
+      );
+      if (!resolved.ok || resolved.value.architecture !== "riscv")
+        throw new Error("expected the instruction-length fixture");
+      expect(resolved.value.riscv.rv64CodeCandidates).toEqual([
+        {
+          address: `0x${(0x10000 + length).toString(16)}`,
+          fileOffset: `0x${(0x74 + length).toString(16)}`,
+          bytes: "06e4",
+          mnemonic: "c.sdsp",
+        },
+      ]);
+    },
+  );
+
+  it("stops scanning at a reserved instruction-length prefix", async () => {
+    const code = Buffer.alloc(26);
+    code.set([0x7f, 0x70], 0);
+    code.set([0x06, 0xe4], 22);
     const resolved = await parseBinaryTarget(
       await twoSegmentRiscvElf(
-        "rv64-192-bit-instruction.elf",
+        "rv64-reserved-instruction-length.elf",
         code,
         Buffer.alloc(2),
       ),
     );
     if (!resolved.ok || resolved.value.architecture !== "riscv")
-      throw new Error("expected the 192-bit instruction fixture");
-    expect(resolved.value.riscv.rv64CodeCandidates).toEqual([
-      {
-        address: "0x20014",
-        fileOffset: "0x10088",
-        bytes: "06e4",
-        mnemonic: "c.sdsp",
-      },
-    ]);
+      throw new Error("expected the reserved instruction-length fixture");
+    expect(resolved.value.riscv.rv64CodeCandidates).toEqual([]);
+  });
+
+  it("ignores an incomplete instruction in the final read window", async () => {
+    const code = Buffer.alloc(65_516);
+    code.set([0x1f, 0x00], 65_512);
+    const resolved = await parseBinaryTarget(
+      await twoSegmentRiscvElf(
+        "rv64-partial-final-instruction.elf",
+        code,
+        Buffer.alloc(2),
+      ),
+    );
+    if (!resolved.ok || resolved.value.architecture !== "riscv")
+      throw new Error("expected the final-window partial-instruction fixture");
+    expect(resolved.value.riscv.rv64CodeCandidates).toEqual([]);
   });
 
   it("does not infer code from a non-executable segment", async () => {

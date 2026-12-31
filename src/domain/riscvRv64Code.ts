@@ -11,7 +11,7 @@ import type { RiscvRv64CodeCandidate } from "./binaryTargetTypes.js";
 const PT_LOAD = 1;
 const PF_X = 1;
 const READ_WINDOW_BYTES = 64 * 1024;
-const MAX_INSTRUCTION_BYTES = 192 / 8;
+const MAX_INSTRUCTION_BYTES = 176 / 8;
 const MAX_CANDIDATES = 8;
 const CANDIDATE_SCAN_MAX_BYTES = 1024 * 1024;
 
@@ -32,13 +32,17 @@ const candidateAt = (
   return undefined;
 };
 
-const instructionLength = (reader: BinaryReader, at: number): number => {
+const instructionLength = (
+  reader: BinaryReader,
+  at: number,
+): number | undefined => {
   const half = reader.u16(at);
   if ((half & 0x3) !== 0x3) return 2;
-  if ((half & 0x3f) !== 0x1f) return 4;
-  if ((half & 0x40) === 0) return 6;
+  if ((half & 0x1f) !== 0x1f) return 4;
+  if ((half & 0x3f) === 0x1f) return 6;
   if ((half & 0x7f) === 0x3f) return 8;
-  return 10 + ((half >>> 12) & 0x7) * 2;
+  const parcels = (half >>> 12) & 0x7;
+  return parcels === 7 ? undefined : 10 + parcels * 2;
 };
 
 function* inspectSegment(
@@ -71,7 +75,7 @@ function* inspectSegment(
       at + 2 <= available && candidates.length < maximumCandidates;
     ) {
       const next = instructionLength(reader, at);
-      if (at + next > available) break;
+      if (next === undefined || at + next > available) break;
       const mnemonic = candidateAt(reader, at);
       if (mnemonic !== undefined)
         candidates.push({
@@ -83,7 +87,8 @@ function* inspectSegment(
       at += next;
       nextInstruction = read + BigInt(at);
     }
-    if (bytes.length !== requested) return candidates;
+    if (bytes.length !== requested || read + BigInt(requested) >= size)
+      return candidates;
   }
   return candidates;
 }
