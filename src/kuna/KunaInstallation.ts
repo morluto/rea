@@ -275,7 +275,7 @@ export const createKunaResourceScope = (
       retain: (owner, resource) => {
         retainClose(owner, resource);
       },
-      run: (operation) => parent.run(operation),
+      run: (operation, signal, cancel) => parent.run(operation, signal, cancel),
     },
     bindFailure: (failure, error) => {
       if (leases.has(failure.owner)) bindPendingFailure(error);
@@ -433,6 +433,10 @@ const installationSpecDeadline = (
       };
 };
 
+const cancelKunaInstallationRead = (reason: unknown): never => {
+  throw new RegularFileOperationCancelled(reason);
+};
+
 export const inspectKunaInstallation = async (
   environment: Readonly<NodeJS.ProcessEnv>,
   options: KunaInstallationOptions,
@@ -472,12 +476,15 @@ export const inspectKunaInstallation = async (
       { invocationPath: command, resolvedPath: executable },
       "kuna:installation",
     );
-    beforeProbeFingerprint = await options.resourceScope.run(() =>
-      hashStableFile(command, {
-        ...(options.signal === undefined ? {} : { signal: options.signal }),
-        retainFailedClose: (owner) =>
-          options.resourceScope.retain(owner, command),
-      }),
+    beforeProbeFingerprint = await options.resourceScope.run(
+      () =>
+        hashStableFile(command, {
+          ...(options.signal === undefined ? {} : { signal: options.signal }),
+          retainFailedClose: (owner) =>
+            options.resourceScope.retain(owner, command),
+        }),
+      options.signal,
+      cancelKunaInstallationRead,
     );
   } catch (cause: unknown) {
     if (cause instanceof ArtifactReaderFailure) throw cause;
@@ -499,29 +506,33 @@ export const inspectKunaInstallation = async (
   const deadline = options.probeTimeoutMs ?? VERSION_PROBE_TIMEOUT_MS;
   let snapshot: ProviderProcessSnapshot;
   try {
-    snapshot = await options.resourceScope.run(() =>
-      runOwnedCommand(
-        {
-          command,
-          arguments: ["--version"],
-          runId: `rea-kuna-version-${randomUUID()}`,
-          expectedCommand: null,
-          hostEnvironment: kunaChildEnvironment(configuration.value),
-        },
-        {
-          timeoutMs: deadline,
-          diagnosticBytes: VERSION_PROBE_MAX_OUTPUT_BYTES,
-        },
-        {
-          ...(options.signal === undefined ? {} : { signal: options.signal }),
-          ...(options.processLauncher === undefined
-            ? {}
-            : { launcher: options.processLauncher }),
-        },
-      ),
+    snapshot = await options.resourceScope.run(
+      () =>
+        runOwnedCommand(
+          {
+            command,
+            arguments: ["--version"],
+            runId: `rea-kuna-version-${randomUUID()}`,
+            expectedCommand: null,
+            hostEnvironment: kunaChildEnvironment(configuration.value),
+          },
+          {
+            timeoutMs: deadline,
+            diagnosticBytes: VERSION_PROBE_MAX_OUTPUT_BYTES,
+          },
+          {
+            ...(options.signal === undefined ? {} : { signal: options.signal }),
+            ...(options.processLauncher === undefined
+              ? {}
+              : { launcher: options.processLauncher }),
+          },
+        ),
+      options.signal,
+      cancelKunaInstallationRead,
     );
   } catch (cause: unknown) {
     if (cause instanceof ArtifactReaderFailure) throw cause;
+    if (cause instanceof RegularFileOperationCancelled) throw cause;
     const retainedCleanup = retainOwnedCommandCleanup(
       cause,
       options.resourceScope,
@@ -603,29 +614,33 @@ export const inspectKunaInstallation = async (
     probe: { deadlineMs: deadline, output: probeOutput },
   };
   try {
-    ({ fingerprint, script } = await options.resourceScope.run(async () => {
-      observed.phase = "identity";
-      await assertArtifactCommandPath(
-        { invocationPath: command, resolvedPath: executable },
-        "kuna:installation",
-      );
-      const observation = await observeStableFile(command, {
-        ...(options.signal === undefined ? {} : { signal: options.signal }),
-        retainFailedClose: (owner) =>
-          options.resourceScope.retain(owner, command),
-      });
-      const fingerprint = {
-        sha256: observation.sha256,
-        bytes: observation.bytes,
-      };
-      const script =
-        observation.prefix.length === 2 &&
-        observation.prefix.toString("latin1") === "#!";
-      observed.completedHash = fingerprint;
-      observed.script = script;
-      assertRegularFileActive(options.signal);
-      return { fingerprint, script };
-    }));
+    ({ fingerprint, script } = await options.resourceScope.run(
+      async () => {
+        observed.phase = "identity";
+        await assertArtifactCommandPath(
+          { invocationPath: command, resolvedPath: executable },
+          "kuna:installation",
+        );
+        const observation = await observeStableFile(command, {
+          ...(options.signal === undefined ? {} : { signal: options.signal }),
+          retainFailedClose: (owner) =>
+            options.resourceScope.retain(owner, command),
+        });
+        const fingerprint = {
+          sha256: observation.sha256,
+          bytes: observation.bytes,
+        };
+        const script =
+          observation.prefix.length === 2 &&
+          observation.prefix.toString("latin1") === "#!";
+        observed.completedHash = fingerprint;
+        observed.script = script;
+        assertRegularFileActive(options.signal);
+        return { fingerprint, script };
+      },
+      options.signal,
+      cancelKunaInstallationRead,
+    ));
   } catch (cause: unknown) {
     if (cause instanceof ArtifactReaderFailure) throw cause;
     if (
@@ -680,22 +695,25 @@ export const inspectKunaInstallation = async (
 
   const committed = committedKunaExternalSpecs(options.committedSpecs);
   const specDeadline = installationSpecDeadline(configuration.value, deadline);
-  const externalSpecIdentities = await options.resourceScope.run(() =>
-    identifyKunaExternalSpecs(configuration.value.externalSpecs, {
-      operation: "kuna:installation",
-      deadline: specDeadline,
-      budget: Deadline.after(specDeadline.ms),
-      platform: options.platform,
-      ...(committed === undefined ? {} : { committed }),
-      ...(options.signal === undefined ? {} : { signal: options.signal }),
-      retainFailedClose: (owner, resource) => {
-        const retainClose = options.resourceScope.retainClose;
-        if (retainClose !== undefined) return retainClose(owner, resource);
-        const lease = AnalysisCleanupLease.forCloseOwner(owner, resource);
-        options.resourceScope.retain(owner, resource);
-        return lease;
-      },
-    }),
+  const externalSpecIdentities = await options.resourceScope.run(
+    () =>
+      identifyKunaExternalSpecs(configuration.value.externalSpecs, {
+        operation: "kuna:installation",
+        deadline: specDeadline,
+        budget: Deadline.after(specDeadline.ms),
+        platform: options.platform,
+        ...(committed === undefined ? {} : { committed }),
+        ...(options.signal === undefined ? {} : { signal: options.signal }),
+        retainFailedClose: (owner, resource) => {
+          const retainClose = options.resourceScope.retainClose;
+          if (retainClose !== undefined) return retainClose(owner, resource);
+          const lease = AnalysisCleanupLease.forCloseOwner(owner, resource);
+          options.resourceScope.retain(owner, resource);
+          return lease;
+        },
+      }),
+    options.signal,
+    cancelKunaInstallationRead,
   );
 
   return ok({
