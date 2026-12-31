@@ -304,6 +304,101 @@ const verifyUnmodelledRefusal = async () => {
   };
 };
 
+const verifyRawImage = async () => {
+  const bytes = Buffer.from("212001a00100010015458280", "hex");
+  const path = join(workspace, "raw-riscv32.bin");
+  await writeFile(path, bytes, { mode: 0o600 });
+  const base = "0x8000000";
+  const called = "0x8000008";
+  const callTool = async (name, args = {}) => {
+    throwIfInterrupted();
+    return client.callTool(
+      { name, arguments: args },
+      { timeout: 240000, signal: commandInterruption.signal },
+    );
+  };
+  const observe = async (name, args) =>
+    parseEvidence(requireMcpOutput(await callTool(name, args), name));
+  const selection = {
+    path,
+    format: "raw-binary",
+    architecture: "riscv32",
+    entry_point: base,
+    provider_id: "ghidra",
+  };
+  const refused = JSON.stringify(
+    requireMcpToolError(
+      await callTool("open_binary", { ...selection, entry_point: "0x8000001" }),
+    ),
+  );
+  assert.ok(refused.includes("must be 2-byte aligned"), refused);
+  const opened = requireMcpLifecycleResult(
+    await callTool("open_binary", selection),
+    "open_binary",
+  );
+  assert.equal(opened.architecture, "riscv32");
+  assert.equal(opened.entry_point, base);
+  const image = await observe("inspect_native_load_image");
+  assert.equal(
+    image.normalized_result.status,
+    "verified",
+    JSON.stringify(image.normalized_result),
+  );
+  assert.equal(image.normalized_result.language_id, "RISCV:LE:32:default");
+  assert.equal(image.normalized_result.compiler_spec_id, "gcc");
+  assert.equal(image.normalized_result.base_address, base);
+  const memory = await observe("read_bytes", {
+    address: base,
+    length: bytes.length,
+  });
+  assert.equal(memory.normalized_result.bytes_hex, bytes.toString("hex"));
+  const procedures = await observe("list_procedures");
+  assert.deepEqual(
+    procedures.normalized_result.map(({ address }) => address).sort(),
+    [base, called],
+  );
+  const call = await observe("inspect_native_instruction", {
+    address: base,
+  });
+  assert.equal(call.normalized_result.flow.kind, "call");
+  assert.deepEqual(call.normalized_result.flow.direct_destinations, [called]);
+  const pseudocode = await observe("procedure_pseudo_code", {
+    procedure: called,
+  });
+  assert.match(JSON.stringify(pseudocode.normalized_result), /return 5;/u);
+  requireMcpLifecycleResult(await callTool("close_binary"), "close_binary");
+  const cli = await execOwned(
+    process.execPath,
+    [
+      entrypoint,
+      "inspect-native-load-image",
+      path,
+      "--target-format",
+      "raw-binary",
+      "--architecture",
+      "riscv32",
+      "--entry-point",
+      base,
+      "--provider",
+      "ghidra",
+      "--json",
+    ],
+    { env, timeout: 240000, maxBuffer: 16 * 1024 * 1024 },
+  );
+  const cliImage = parseEvidence(JSON.parse(cli.stdout));
+  assert.deepEqual(cliImage.normalized_result, image.normalized_result);
+  assert.deepEqual(await readFile(path), bytes);
+  return {
+    path,
+    sha256: createHash("sha256").update(bytes).digest("hex"),
+    lane: "raw-riscv32",
+    procedures: [base, called],
+    cli: true,
+    stdio_mcp: true,
+    original_unchanged: true,
+  };
+};
+
 const reports = [];
 let failure;
 try {
@@ -878,6 +973,7 @@ try {
     });
   }
   reports.push(await verifyUnmodelledRefusal());
+  reports.push(await verifyRawImage());
   for (const variant of ["soft", "single"])
     reports.push(await verifyForeignLanguageRefusal(variant));
   const esp = await buildRiscvFixture(workspace, 32, {

@@ -35,16 +35,16 @@ The example maps a 32-bit ARM-state image at `0x8000`. For `arm` without
 For Cortex-M firmware, select the Thumb decoder with `architecture_variant`.
 See [ARM M-profile images](#arm-m-profile-images).
 
-`architecture` is one of `x86`, `x86_64`, `arm`, `arm64`, `6502`, `m68k`, or `8051`. `entry_point` is a
+`architecture` is one of `x86`, `x86_64`, `arm`, `arm64`, `6502`, `m68k`, `8051`, or `riscv32`. `entry_point` is a
 hexadecimal address of the form `0x…`. The complete file is mapped starting at
 that address, and Ghidra seeds an `entry` function there before auto-analysis.
 Raw ARM entries without `architecture_variant` and AArch64 entries must be
 4-byte aligned; an ARM entry with an `architecture_variant` must be 2-byte
-aligned; m68k entries must be 2-byte aligned; x86, x86_64, 6502 and 8051 entries
-may be byte-aligned.
+aligned; m68k and riscv32 entries must be 2-byte aligned; x86, x86_64, 6502 and
+8051 entries may be byte-aligned.
 For 6502 and 8051, the entry and complete mapped file must fit within `0x0000..0xffff`;
 images that cross the 16-bit boundary are rejected before provider startup.
-For m68k, the mapping must fit within `0x0..0xffffffff`.
+For m68k and riscv32, the mapping must fit within `0x0..0xffffffff`.
 `open_binary` and an open `binary_session` return the canonical `entry_point`
 for raw targets so callers can verify the selected mapping directly.
 Omitted `format` keeps header-based detection; architecture and entry without
@@ -63,6 +63,7 @@ m68k and 8051 are big-endian and the others are little-endian.
 | 6502         | `6502:LE:16:default`  | `default`        |
 | m68k         | `68000:BE:32:default` | `default`        |
 | 8051         | `8051:BE:16:default`  | `default`        |
+| riscv32      | `RISCV:LE:32:default` | `gcc`            |
 
 Compiler specifications select analysis conventions; they do not identify the
 original compiler or ABI of a headerless target. Ghidra's x86 languages do not
@@ -327,6 +328,48 @@ is not discovered. Supply known entries through `REA_GHIDRA_SEED_FILE`.
 Windows Ghidra P0 does not admit 8051.
 
 There is no source-owned `verify:ghidra:8051` lane yet.
+
+## RISC-V (32-bit)
+
+```bash
+rea inspect-native-load-image /absolute/path/to/firmware.bin --target-format raw-binary --architecture riscv32 --entry-point 0x08000000 --provider ghidra --json
+rea list-procedures /absolute/path/to/firmware.bin --target-format raw-binary --architecture riscv32 --entry-point 0x08000000 --provider ghidra --json
+```
+
+Select headerless 32-bit little-endian RISC-V firmware whose first bytes are
+code, such as an image for a GD32VF103 or a BL602. Many such chips start running
+at the first byte of flash, so `entry_point` is often the flash address the image
+was linked for: `0x08000000` on the GD32VF103, `0x23000000` on the BL602. Take the
+address from the device's documentation or a linker map. REA does not check it.
+
+Ghidra's `RISCV:LE:32:default` language decodes the integer, multiply, atomic,
+floating-point and compressed instructions. The file does not say which of these
+the chip has, so an instruction that the chip would refuse can still decode.
+Vendor instructions have no modeled effect: some decode as placeholders, and the
+rest don't decode. 64-bit RISC-V is not selectable, and its code decodes wrongly
+here because the two widths reuse compressed opcodes.
+
+The file doesn't state its calling convention either. Ghidra's compiler model
+assumes `ilp32d`, which passes floating-point values in floating-point registers.
+Most small chips have no such registers and use `ilp32`, so in their code
+floating-point arguments and results can appear in the wrong place, and so can
+an integer argument that follows one. Functions that take and return only
+integers and pointers aren't affected. REA corrects this for an
+[ELF that declares its convention](ghidra-riscv.md#calling-conventions), not for
+a raw image.
+
+A raw image has no symbols, so expect fewer functions than from an ELF of the
+same build. Code reached only through interrupt tables or stored pointers can be
+missing. Compilers also address small data relative to the `gp` register, which
+startup code sets at run time, so some data references stay unresolved. Supply
+known functions through `REA_GHIDRA_SEED_FILE`, and prefer the ELF when you have
+it. For an ESP32-C3, C6 or H2 flash dump, start with
+[ESP flash images](../esp-flash-image.md). Windows Ghidra P0 does not admit
+riscv32.
+
+`npm run verify:ghidra:riscv` opens a source-owned 12-byte image through the CLI
+and MCP. It checks the mapping, the bytes, a compressed call that only 32-bit
+RISC-V has, decompilation, and the refusal of a misaligned entry.
 
 ## Limitations
 

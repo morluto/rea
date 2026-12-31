@@ -885,38 +885,44 @@ describe("Ghidra raw-binary profile", () => {
   });
 });
 
-describe("Ghidra raw 8051 support", () => {
-  it("binds raw 8051 to the 16-bit MCS-51 language outside Windows P0", async () => {
-    const target: BinaryTarget = {
-      path: "/tmp/8051.bin",
-      sha256: "a".repeat(64),
-      kind: "executable",
-      format: "raw-binary",
-      architecture: "8051",
-      availableArchitectures: ["8051"],
-      rawLoad: rawLoadAtEntry("0x0"),
-    };
-    const ghidra = provider();
-    expect(ghidra.inspectTargetSupport(target).status).toBe("supported");
-    const resolved = await ghidra.resolveAnalysisProfile(target);
-    if (!resolved.ok) throw resolved.error;
-    expect(resolved.value.profile?.parameters).toMatchObject({
-      target_format: "raw-binary",
-      architecture: "8051",
-      loader: "BinaryLoader",
-      language_id: "8051:BE:16:default",
-      compiler_spec_id: "default",
-      language_selection: "caller-supplied",
-      entry_point: "0x0",
+describe.each([
+  ["8051", "8051:BE:16:default", "default"],
+  ["riscv32", "RISCV:LE:32:default", "gcc"],
+] as const)(
+  "Ghidra raw %s support",
+  (architecture, languageId, compilerSpecId) => {
+    it("binds its language outside Windows P0", async () => {
+      const target: BinaryTarget = {
+        path: "/tmp/raw.bin",
+        sha256: "a".repeat(64),
+        kind: "executable",
+        format: "raw-binary",
+        architecture,
+        availableArchitectures: [architecture],
+        rawLoad: rawLoadAtEntry("0x0"),
+      };
+      const ghidra = provider();
+      expect(ghidra.inspectTargetSupport(target).status).toBe("supported");
+      const resolved = await ghidra.resolveAnalysisProfile(target);
+      if (!resolved.ok) throw resolved.error;
+      expect(resolved.value.profile?.parameters).toMatchObject({
+        target_format: "raw-binary",
+        architecture,
+        loader: "BinaryLoader",
+        language_id: languageId,
+        compiler_spec_id: compilerSpecId,
+        language_selection: "caller-supplied",
+        entry_point: "0x0",
+      });
+      expect(
+        provider(installationHost("win32")).inspectTargetSupport(target),
+      ).toMatchObject({
+        status: "unsupported",
+        code: "target_format_unsupported",
+      });
     });
-    expect(
-      provider(installationHost("win32")).inspectTargetSupport(target),
-    ).toMatchObject({
-      status: "unsupported",
-      code: "target_format_unsupported",
-    });
-  });
-});
+  },
+);
 
 describe("Ghidra Mach-O slice support", () => {
   it("declines parsed thin arm64_32 Mach-O targets, naming every admitted family", () => {
@@ -948,6 +954,7 @@ describe("Ghidra Mach-O slice support", () => {
         "6502",
         "m68k",
         "8051",
+        "riscv32",
       ]),
     );
   });
