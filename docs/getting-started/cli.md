@@ -99,8 +99,9 @@ working directory. The only optional fields are
 - `flash_offset` and `partition_table_offset` are hexadecimal address strings
   such as `"0x1000"` for `esp-flash-image` only. The partition table address
   must be a multiple of `0x1000` and disables the table scan.
-- `integrity_policy` defaults to `fail`. Use `record-and-continue` to retain
-  mismatches as untrusted observations.
+- `integrity_policy` defaults to `fail`. Evidence records the policy only when
+  you supply it. Use `record-and-continue` to retain mismatches as untrusted
+  observations.
 - `artifact_limits` takes the same JSON object as `inspect-artifact --artifact-limits`,
   for example `{"expanded_bytes": 1048576}`. Omitted limits keep their defaults.
 
@@ -118,10 +119,11 @@ and an empty result array.
 
 REA saves each completed item in a temporary directory and checks that
 there is enough disk space and memory to assemble the ordered report.
-If available memory drops before all staged records can be read back, REA
-keeps that staging directory on disk and reports the unread record file paths
-under `details.diagnostics.retained_stage` so you can recover them and remove
-the directory afterwards.
+If low memory or a read error prevents REA from reading back staged records,
+REA keeps the staging directory and lists recovery paths under
+`details.diagnostics.retained_stage`. Check `unread_records` for files skipped
+due to low memory and `unreadable_records` for files REA could not read or
+parse. Remove the directory after recovering the records.
 If the report is too large, split the manifest into smaller batches.
 Lowering `--concurrency` reduces simultaneous inspections but leaves the
 report size unchanged.

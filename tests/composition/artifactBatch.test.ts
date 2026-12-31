@@ -5,6 +5,7 @@ import { setImmediate } from "node:timers/promises";
 import { join } from "node:path";
 import { expect, it, vi, onTestFinished } from "vitest";
 import { expectRemoved } from "../support/expectRemoved.js";
+import type { AnalysisError } from "../../src/domain/analysisErrorBase.js";
 import {
   AnalysisCancelledError,
   AnalysisOutputError,
@@ -248,6 +249,41 @@ it("retains in-flight inspection results when a peer worker fails staging withou
   });
 });
 
+const expectRetainedFirstRecord = async (
+  error: AnalysisError,
+  root: string | undefined,
+  summary: { total: number; succeeded: number; failed: number },
+) => {
+  if (root === undefined) throw new Error("Expected staging directory");
+  onTestFinished(() => rm(root, { recursive: true, force: true }));
+  if (!(error instanceof AnalysisOutputError)) throw error;
+  const file = join(root, "0.json");
+  const projected = projectAnalysisError(error, "invocation");
+  expect(projected.retryable).toBe(false);
+  expect(projected.details).not.toHaveProperty("provider_diagnostics");
+  expect(projected.details?.diagnostics).toMatchObject({
+    retained_stage: {
+      directory: root,
+      summary,
+      unreadable_records: [{ index: 0, id: "a", path: "a", staged_file: file }],
+    },
+  });
+  expect(projected.details?.diagnostics).not.toHaveProperty(
+    "retained_stage.unread_records",
+  );
+  expect(error.remediationAction).toContain(root);
+  expect(projected.remediation.action).toContain(
+    "details.diagnostics.retained_stage.unreadable_records",
+  );
+  expect(projected.remediation.action).not.toContain("unread_records");
+  expect(JSON.parse(await readFile(file, "utf8"))).toEqual({
+    id: "a",
+    path: "a",
+    status: "ok",
+    result: evidence,
+  });
+};
+
 it("keeps the staging error and later readable records when recovery encounters invalid JSON and cancellation", async () => {
   const { options, controller, directory } = batchFixture();
   const writeError = new Error("write failed");
@@ -267,14 +303,15 @@ it("keeps the staging error and later readable records when recovery encounters 
       return ok(evidence);
     },
   });
-  await expectRemoved(directory());
   if (outcome.ok) throw new Error("Expected staging failure");
+  const summary = { total: 3, succeeded: 2, failed: 1 };
+  await expectRetainedFirstRecord(outcome.error, directory(), summary);
   expect(outcome.error.cause).toBe(writeError);
   expect(outcome.error.secondaryFailures).toMatchObject([
     { cause: controller.signal.reason },
   ]);
   expect(outcome.error.partialObservation).toMatchObject({
-    summary: { total: 3, succeeded: 2, failed: 1 },
+    summary,
     items: [
       { id: "b", path: "b", status: "error" },
       { id: "c", path: "c", status: "ok" },
@@ -326,6 +363,12 @@ it("retains unread staged records on disk with recovery info when heap headroom 
   const projected = projectAnalysisError(outcome.error, "invocation");
   expect(projected.retryable).toBe(false);
   expect(projected.remediation.action).toContain(root);
+  expect(projected.remediation.action).toContain(
+    "details.diagnostics.retained_stage.unread_records",
+  );
+  expect(projected.details?.diagnostics).not.toHaveProperty(
+    "retained_stage.unreadable_records",
+  );
   expect(projected.details).not.toHaveProperty("provider_diagnostics");
   expect(JSON.parse(await readFile(join(root, "1.json"), "utf8"))).toEqual({
     id: "b",
@@ -382,7 +425,13 @@ it("retains the staging directory and reports unreadable records when heap drops
   ]);
   const projected = projectAnalysisError(outcome.error, "invocation");
   expect(projected.details).not.toHaveProperty("provider_diagnostics");
-  expect(projected.remediation.action).toContain("unreadable_records");
+  expect(projected.retryable).toBe(false);
+  expect(projected.remediation.action).toContain(
+    "details.diagnostics.retained_stage.unread_records",
+  );
+  expect(projected.remediation.action).toContain(
+    "details.diagnostics.retained_stage.unreadable_records",
+  );
   expect(JSON.parse(await readFile(join(root, "2.json"), "utf8"))).toEqual({
     id: "c",
     path: "c",
@@ -590,9 +639,12 @@ it("retains later staged Evidence in manifest order when the first read fails", 
   const readError = Object.assign(new Error("read failed"), { code: "EIO" });
   vi.spyOn(options.host, "readFile").mockRejectedValueOnce(readError);
   const outcome = await runArtifactBatch(manifest, options);
-  await expectRemoved(directory());
   if (outcome.ok) throw new Error("Expected readback failure");
-  expect(outcome.error).toBeInstanceOf(AnalysisOutputError);
+  await expectRetainedFirstRecord(
+    outcome.error,
+    directory(),
+    completedReport.summary,
+  );
   expect(outcome.error.cause).toBe(readError);
   expect(outcome.error.partialObservation).toEqual({
     summary: completedReport.summary,
@@ -751,26 +803,33 @@ it.each([false, true])(
   },
 );
 
-it("retains the stage for retry when reading fails and cancellation arrives during failed cleanup", async () => {
+it("retains the stage for retry when writing fails and cancellation arrives during failed cleanup", async () => {
   const { options, controller, directory } = batchFixture();
-  const readError = new Error("read failed");
-  vi.spyOn(options.host, "readFile").mockRejectedValueOnce(readError);
-  vi.spyOn(options.host, "rm").mockImplementationOnce(async () => {
-    controller.abort();
-    throw new Error("busy");
-  });
+  const writeError = new Error("write failed");
+  vi.spyOn(options.host, "writeFile").mockRejectedValueOnce(writeError);
+  const remove = vi
+    .spyOn(options.host, "rm")
+    .mockImplementationOnce(async () => {
+      controller.abort();
+      throw new Error("busy");
+    });
   const outcome = await runArtifactBatch(manifest, options);
   const scope = options.retainCleanup.mock.calls[0]?.[0];
-  expect(scope?.cleanupResources).toEqual([directory()]);
-  expect(outcome).toMatchObject({
-    ok: false,
-    error: { cleanupIncomplete: true, cleanupPrimary: { cause: readError } },
+  if (outcome.ok || !scope) throw new Error("Expected pending cleanup");
+  expect(remove).toHaveBeenCalledTimes(1);
+  expect(scope.cleanupResources).toEqual([directory()]);
+  expect(outcome.error.cleanupIncomplete).toBe(true);
+  expect(outcome.error.cleanupPrimary?.cause).toBe(writeError);
+  expect(outcome.error.cleanupPrimary?.secondaryFailures).toMatchObject([
+    { cause: controller.signal.reason, _tag: "AnalysisCancelledError" },
+  ]);
+  expect(outcome.error.partialObservation).toEqual({
+    summary: { total: 3, succeeded: 1, failed: 0 },
+    items: [completedReport.items[0]],
   });
-  await scope?.close();
+  await scope.close();
+  expect(remove).toHaveBeenCalledTimes(2);
   await expectRemoved(directory());
-  expect(scope?.hasPending).toBe(false);
-  expect(outcome).toMatchObject({
-    ok: false,
-    error: { cleanupIncomplete: false },
-  });
+  expect(scope.hasPending).toBe(false);
+  expect(outcome.error.cleanupIncomplete).toBe(false);
 });

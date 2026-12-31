@@ -16,11 +16,9 @@ it("preserves caller paths, IDs and inspection controls and accepts an empty man
     integrity_policy: "record-and-continue",
     artifact_limits: { expanded_bytes: 1024 },
   };
-  expect(
-    artifactBatchManifestSchema.parse({ items: [archive, flash] }),
-  ).toEqual({
-    items: [{ ...archive, integrity_policy: "fail" }, flash],
-  });
+  const strict = { ...archive, id: "strict", integrity_policy: "fail" };
+  const items = [archive, strict, flash];
+  expect(artifactBatchManifestSchema.parse({ items })).toStrictEqual({ items });
   expect(artifactBatchManifestSchema.parse({ items: [] })).toEqual({
     items: [],
   });
@@ -58,6 +56,7 @@ it.each([
     ],
   },
   { items: [{ ...archive, integrity_policy: "ignore" }] },
+  { items: [{ ...archive, integrity_policy: undefined }] },
   { items: [{ ...archive, artifact_limits: { expanded_bytes: 0 } }] },
   { items: [{ ...archive, artifact_limits: { zip: { unknown: 1 } } }] },
 ])("rejects invalid or non-inspection inputs %#", (manifest) => {

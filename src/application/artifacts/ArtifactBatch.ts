@@ -179,10 +179,23 @@ const stagedFile = (directory: string, index: number) =>
 const baseOutputRemediation =
   "Check free space and permissions in the temporary directory and retry.";
 
-const retainedStageRemediation = (directory: string, hasUnreadable: boolean) =>
-  hasUnreadable
-    ? `Read the staged JSON record files listed under details.diagnostics.retained_stage.unread_records and inspect details.diagnostics.retained_stage.unreadable_records in ${directory}, then remove that staging directory after recovery.`
-    : `Read the unread staged JSON record files listed under details.diagnostics.retained_stage.unread_records in ${directory}, then remove that staging directory after recovery.`;
+const retainedStageRemediation = (
+  directory: string,
+  hasUnread: boolean,
+  hasUnreadable: boolean,
+) => {
+  const steps: string[] = [];
+  if (hasUnread)
+    steps.push(
+      "Read the staged JSON files listed in details.diagnostics.retained_stage.unread_records.",
+    );
+  if (hasUnreadable)
+    steps.push(
+      "Inspect the files listed in details.diagnostics.retained_stage.unreadable_records for read or JSON errors.",
+    );
+  steps.push(`Remove ${directory} after recovery.`);
+  return steps.join(" ");
+};
 
 const appendRemediation = (
   existing: string | undefined,
@@ -244,7 +257,9 @@ const attachRetainedStage = (
     retained_stage: {
       directory: stage.directory,
       summary: { ...stage.summary },
-      unread_records: stage.unread.map((record) => ({ ...record })),
+      ...(stage.unread.length === 0
+        ? {}
+        : { unread_records: stage.unread.map((record) => ({ ...record })) }),
       ...(stage.unreadable.length === 0
         ? {}
         : {
@@ -272,9 +287,15 @@ const buildBatchFailure = (
   report: BatchReport,
   stage: BatchStage | undefined,
 ): { readonly failure: AnalysisError; readonly stageRetained: boolean } => {
-  const retainStage = stage !== undefined && stage.unread.length > 0;
+  const retainStage =
+    stage !== undefined &&
+    (stage.unread.length > 0 || stage.unreadable.length > 0);
   const recovery = retainStage
-    ? retainedStageRemediation(stage.directory, stage.unreadable.length > 0)
+    ? retainedStageRemediation(
+        stage.directory,
+        stage.unread.length > 0,
+        stage.unreadable.length > 0,
+      )
     : undefined;
   let failure =
     cause instanceof AnalysisError
@@ -284,10 +305,7 @@ const buildBatchFailure = (
           "Could not stage or read the artifact report",
           {
             cause,
-            remediationAction:
-              recovery === undefined
-                ? baseOutputRemediation
-                : appendRemediation(baseOutputRemediation, recovery),
+            remediationAction: recovery ?? baseOutputRemediation,
           },
         );
   if (report.items.length > 0) failure.retainPartialObservation(report);

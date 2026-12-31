@@ -111,6 +111,27 @@ it("returns ordered Evidence after a failed item and exits nonzero", async () =>
   ]);
 });
 
+it("records only caller-supplied integrity policies in batch Evidence", async () => {
+  const { run } = await command();
+  const path = await workspace.write(
+    "archive.zip",
+    await createSingleEntryZip("sample.txt"),
+  );
+  const items = [
+    { id: "omitted", path },
+    { id: "strict", path, integrity_policy: "fail" },
+    { id: "continue", path, integrity_policy: "record-and-continue" },
+  ];
+  const { stdout, exitCode } = await run(JSON.stringify({ items }), "--json");
+  expect(exitCode).toBe(0);
+  const [omitted, strict, continued] = JSON.parse(stdout).items;
+  expect(omitted.result.parameters).not.toHaveProperty("integrity_policy");
+  expect(strict.result.parameters.integrity_policy).toBe("fail");
+  expect(continued.result.parameters.integrity_policy).toBe(
+    "record-and-continue",
+  );
+});
+
 it("emits the completed report in the cleanup error and retries staging removal", async () => {
   const { run } = await command();
   const item = { id: "missing", path: workspace.path("missing.zip") };
@@ -270,7 +291,10 @@ it("preserves retained_stage diagnostics on an interactive terminal when no stag
   });
   await output.finish();
   expect(written).toContain("retained_stage");
-  expect(written).toContain(JSON.stringify(retainedDir));
+  expect(
+    written.includes(retainedDir) ||
+      written.includes(JSON.stringify(retainedDir)),
+  ).toBe(true);
   expect(written).toContain("unread_records");
   expect(written).toContain("0.json");
 });

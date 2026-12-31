@@ -22,7 +22,7 @@ const artifactBatchItemSchema = z
     format: z.enum(ARTIFACT_FORMAT_HINTS).optional(),
     flash_offset: espFlashAddressSchema.optional(),
     partition_table_offset: espFlashAddressSchema.optional(),
-    integrity_policy: artifactIntegrityPolicySchema,
+    integrity_policy: artifactIntegrityPolicySchema.unwrap().exactOptional(),
     artifact_limits: artifactReaderLimitsInputSchema.exactOptional(),
   })
   .superRefine(validateEspFlashSelection);
