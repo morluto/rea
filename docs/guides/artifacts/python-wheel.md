@@ -149,6 +149,15 @@ and `gui_scripts` and points to the first entry that completes a pair.
 Both groups use the [same scripts directory](https://packaging.python.org/en/latest/specifications/entry-points/#use-for-scripts),
 so two declarations can produce just one installed command. Reusing a
 command name in a plugin group does not trigger this warning.
+
+A wheel can also ship a script file with the same name as a console or GUI
+command. For example, if `demo-1.0.data/scripts/probe` and a `probe` entry
+point both exist, an installer may keep only one `probe` command. REA counts
+distinct exact matches directly under the corresponding
+[`.data/scripts/` directory](https://packaging.python.org/en/latest/specifications/binary-distribution-format/)
+and links the first pair by zero-based `entry_points` and `contents` indices.
+This check does not infer platform-specific suffixes or installer behavior.
+
 REA keeps every declared object reference without choosing a target or
 importing the package.
 

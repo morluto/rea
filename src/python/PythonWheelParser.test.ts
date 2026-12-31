@@ -176,10 +176,51 @@ it.each(["console_scripts", "gui_scripts"])(
     ]);
     expect(stateOf(report, path)).toBe("verified");
     expect(report.limitations.filter((note) => note.includes(path))).toEqual([
-      expect.stringContaining("both console_scripts and gui_scripts"),
+      expect.stringMatching(
+        /both console_scripts and gui_scripts.*entry_points\[1\]/u,
+      ),
     ]);
   },
 );
+
+it("links launcher names to packaged scripts once per exact match", async () => {
+  const path = `${DIST_INFO}/entry_points.txt`;
+  const root = "demo_pkg-1.2.3.data/scripts";
+  const report = await parse(
+    await pythonWheelFixture({
+      members: {
+        [path]: [
+          "[demo.plugins]",
+          "plugin = demo:plugin",
+          "[gui_scripts]",
+          "view = demo:view",
+          "[console_scripts]",
+          "view = demo:other",
+          "run = demo:run",
+          "run = demo:repeat",
+          "nested = demo:nested",
+          "Case = demo:case",
+          "foreign = demo:foreign",
+        ].join("\n"),
+        [`${root}/plugin`]: "",
+        [`${root}/run`]: "",
+        [`${root}/view`]: "",
+        [`${root}/sub/nested`]: "",
+        [`${root}/case`]: "",
+        "other-1.0.data/scripts/foreign": "",
+      },
+    }),
+  );
+  expect(
+    report.limitations.filter((note) => note.includes(".data/scripts")),
+  ).toEqual([expect.stringMatching(/^2 .*entry_points\[1\].*contents\[8\]/u)]);
+  expect(report.entry_points[1]?.name).toBe("view");
+  expect(report.contents[8]).toMatchObject({
+    path: `${root}/view`,
+    record: "verified",
+  });
+  expect(stateOf(report, path)).toBe("verified");
+});
 
 it("verifies deflated members against RECORD with each supported algorithm", async () => {
   const body = new TextEncoder().encode("x = 1\n".repeat(4096));
