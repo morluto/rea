@@ -51,6 +51,33 @@ describe("DDS DX10 volume array size", () => {
   });
 });
 
+describe("DDS DX10 texture array size", () => {
+  it.each([
+    [0, null, "unknown"],
+    [1, 16, "complete"],
+    [2, 32, "complete"],
+  ] as const)(
+    "requires a positive arraySize when a 2D texture declares %i",
+    (layers, expected, examined) => {
+      const bytes = ddsDx10Fixture(98, 16 * Math.max(1, layers), {
+        width: 4,
+        height: 4,
+        pitch: 16,
+        layers,
+      });
+      const layout = ddsLayout(bytes, bytes.length);
+      expect(layout.metadata).toMatchObject({
+        dx10: { array_size: layers },
+        expected_payload_bytes: expected,
+      });
+      expect(layout.regionsExamined).toBe(examined);
+      expect(layout.limitations).toEqual(
+        layers === 0 ? [expect.stringContaining("arraySize")] : [],
+      );
+    },
+  );
+});
+
 describe("GLB JSON root and images member shape", () => {
   it.each([
     ["an array", "[]"],

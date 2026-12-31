@@ -46,9 +46,10 @@ Detection reads the bytes, so the file name does not matter:
   numbers 116 and 117. Numbers 36 and 110–115 can refer to a Direct3D 9 or
   DXGI format, so the exact size stays null and coverage is `unknown`.
   The raw FourCC and stored bytes remain available.
-  A DX10 volume texture must declare `arraySize` 1. For any other value,
-  the reader keeps the header and payload, leaves `expected_payload_bytes`
-  null and reports `unknown` coverage.
+  A DX10 volume texture must declare `arraySize` 1, and any DX10 texture
+  must declare a positive `arraySize`. For any other value, the reader keeps
+  the header and payload, leaves `expected_payload_bytes` null and reports
+  `unknown` coverage.
 - **GLB**: version, declared length and the chunk table. The `asset.version`
   and `asset.generator` fields come from the JSON chunk, along with the
   length of every top-level array (`counts`, for example `meshes` or
