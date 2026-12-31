@@ -124,3 +124,60 @@ cliTest.for(["pe", "elf"] as const)(
     expect(viewContract.outputSchema.parse(offline.json)).toEqual(page);
   },
 );
+
+const EM_RISCV = 243;
+const EM_XTENSA = 94;
+const ET_EXEC = 2;
+
+cliTest.for([
+  { architecture: "riscv", machine: EM_RISCV, dynamicSymbols: true },
+  { architecture: "xtensa", machine: EM_XTENSA, dynamicSymbols: false },
+] as const)(
+  "preserves ELF machine, class and byte order in a $architecture export summary",
+  async ({ architecture, machine, dynamicSymbols }, { cli }) => {
+    const root = await createTestTempDirectory("rea-export-elf32-");
+    const path = join(root, "example.elf");
+    const symbols = dynamicSymbols ? [{ name: "example" }] : [];
+    const bytes = elfExportImage({
+      bits: 32,
+      little: true,
+      machine,
+      dynamicSymbols,
+      symbols,
+    });
+    bytes.writeUInt16LE(ET_EXEC, 16);
+    await writeFile(path, bytes);
+    const args = ["inspect-native-exports", path, "--json"];
+    const complete = await cli.run({ arguments: args });
+    expect(complete.exitCode, complete.stderr).toBe(0);
+    const parent = exportsContract.outputSchema.parse(complete.json);
+    const identity = {
+      format: "elf",
+      architecture,
+      bits: 32,
+      byte_order: "little",
+    };
+    expect(parent.normalized_result).toMatchObject({
+      ...identity,
+      coverage: { status: "complete", exports: symbols.length },
+    });
+    const result = await cli.run({
+      arguments: [
+        ...args,
+        "--detail",
+        "summary",
+        "--evidence_output",
+        join(root, "elf32.bundle.json"),
+      ],
+    });
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(result.json).toMatchObject({
+      summary: {
+        normalized_result: {
+          parent_evidence_id: parent.evidence_id,
+          summary: { ...identity, export_count: symbols.length },
+        },
+      },
+    });
+  },
+);
