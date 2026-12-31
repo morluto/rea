@@ -905,12 +905,31 @@ const ntfsJournalPage = ({ ancestors, path }: DelimitedRowsSelection) => {
   return undefined;
 };
 
+const jvmMemberPage = ({ ancestors, path }: DelimitedRowsSelection) => {
+  if (
+    path.length !== 2 ||
+    path[0] !== "normalized_result" ||
+    path[1] !== "items"
+  )
+    return undefined;
+  const coverage = ancestors.at(-1)?.coverage;
+  if (!isRecord(coverage)) return undefined;
+  const parameters = ancestors[0]?.parameters;
+  const input = isRecord(parameters) ? parameters : undefined;
+  return {
+    offset: input?.offset,
+    limit: input?.limit,
+    next_offset: coverage.next_offset,
+  };
+};
+
 const delimitedPage = (
   selection: DelimitedRowsSelection,
   operation: unknown,
 ) => {
   const { ancestors, path, rows: selected } = selection;
   if (operation === "inspect_ntfs_journal") return ntfsJournalPage(selection);
+  if (operation === "inspect_jvm_members") return jvmMemberPage(selection);
   const owner = ancestors.at(-1);
   if (!owner || !isRecord(owner.page)) return undefined;
   const { page } = owner;

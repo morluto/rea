@@ -712,6 +712,56 @@ it.each(["csv", "tsv"] as const)(
 );
 
 it.each(["csv", "tsv"] as const)(
+  "keeps JVM member item cursors in %s",
+  async (format) => {
+    for (const [offset, limit, next] of [
+      [0, 16, 16],
+      [16, 8, null],
+    ] as const) {
+      const returned = next === null ? 8 : limit;
+      const report = {
+        operation: "inspect_jvm_members",
+        parameters: { table: "methods", offset, limit },
+        normalized_result: {
+          table: "methods",
+          items: [{ index: offset, name: "run", descriptor: "()V" }],
+          coverage: {
+            status: "page",
+            examined: returned,
+            total: 24,
+            next_offset: next,
+            exhausted: next === null,
+          },
+        },
+      };
+      expect(await exportColumn(report, format, "items", "name")).toEqual({
+        rows: ["name", "run"],
+        pagination: { offset, limit, next_offset: next },
+      });
+    }
+    const omitted = {
+      operation: "inspect_jvm_members",
+      parameters: { table: "methods" },
+      normalized_result: {
+        table: "methods",
+        items: [{ index: 0, name: "run", descriptor: "()V" }],
+        coverage: {
+          status: "page",
+          examined: 32,
+          total: 40,
+          next_offset: 32,
+          exhausted: false,
+        },
+      },
+    };
+    expect(await exportColumn(omitted, format, "items", "name")).toEqual({
+      rows: ["name", "run"],
+      pagination: { next_offset: 32 },
+    });
+  },
+);
+
+it.each(["csv", "tsv"] as const)(
   "keeps native search cursors off scope-wide %s tables",
   async (format) => {
     for (const [operation, scopeTables] of [

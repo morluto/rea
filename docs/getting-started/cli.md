@@ -1489,6 +1489,9 @@ to `--mft-record-start` with `--mft-record-limit` between 1 and 32. The default
 limit of zero can leave the next index at zero. A `null` continuation means
 that table has no further page. Check the last journal coverage row for
 decoding errors before assuming the reader reached the end of the file.
+For `inspect-jvm-members`, only `normalized_result.items` is paged. Its
+`pagination` reports the request `offset` and `limit` and repeats the report's
+`coverage.next_offset`; pass it to `--offset` until it is `null`.
 For `search-bytes` and `search-instructions`, follow `pagination.next_cursor`
 for matches and for the byte ranges examined on each page (`searched.blocks`).
 Export skipped blocks and instruction scope ranges once. These describe the
