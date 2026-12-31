@@ -241,7 +241,10 @@ export const parseGbaRom = (
               : null,
         }
       : null;
-  if (multiboot !== null && fileSize < GBA_MULTIBOOT_HEADER_END)
+  if (
+    fileSize < GBA_MULTIBOOT_HEADER_END &&
+    (multiboot !== null || fileSize < GBA_FIELD.ramEntry + 4)
+  )
     limitations.push(
       `The multiboot fields run to ${hex(GBA_MULTIBOOT_HEADER_END, 2)}; the file ends at offset ${hex(fileSize, 2)}, so the fields past it are unknown.`,
     );

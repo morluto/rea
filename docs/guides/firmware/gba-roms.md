@@ -78,7 +78,8 @@ Coverage is `complete` only when nothing below applies. Otherwise coverage is
 - The logo differs from the boot logo the BIOS compares.
 - The declared complement check differs from the computed one.
 - Reserved bytes at `0xB5..0xBC` or `0xBE..0xC0` are not zero.
-- The multiboot layout could apply but the file ends before `0xE4`; the
+- The multiboot layout could apply but the file ends before `0xE4`,
+  including inside the RAM entry branch word at `0xC0..0xC3`; the
   limitation names that offset.
 - The file is longer than the 32 MiB cartridge window; the limitation names
   the offset where the extra bytes begin.

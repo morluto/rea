@@ -357,6 +357,19 @@ describe("Game Boy Advance cartridge header", () => {
     },
   );
 
+  it.each([0xc0, 0xc1, 0xc2, 0xc3])(
+    "keeps an incomplete multiboot RAM entry word at %i bytes unknown",
+    (length) => {
+      const rom = gbaRom({ entryWord: 0xea00_0000 }).subarray(0, length);
+      const image = parseGbaRom(rom, rom.length);
+      expect(image.metadata.multiboot).toBeNull();
+      expect(image.metadata.multiboot_layout).toBe("not-applicable");
+      expect(image.limitations).toEqual([
+        `The multiboot fields run to 0xe4; the file ends at offset 0x${length.toString(16)}, so the fields past it are unknown.`,
+      ]);
+    },
+  );
+
   it("distinguishes a branch before the image from one targeting offset zero", () => {
     const before = gbaRom({ entryWord: 0xeaff_fffd });
     const image = parseGbaRom(before, before.length);

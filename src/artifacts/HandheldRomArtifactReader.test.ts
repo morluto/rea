@@ -281,6 +281,22 @@ describe("Game Boy Advance ROM reader", () => {
     expect(result.contents.get("program.bin")?.equals(rom)).toBe(true);
   });
 
+  it("reports a file ending inside the multiboot RAM entry word as unknown coverage", async () => {
+    const rom = gbaRom({ entryWord: 0xea00_0000 }).subarray(0, 0xc2);
+    const result = await readArtifactEntries(
+      new GbaRomArtifactReader(await write(rom, "short-multiboot-word.gba")),
+    );
+    expect(result.coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          "The multiboot fields run to 0xe4; the file ends at offset 0xc2, so the fields past it are unknown.",
+        ],
+      },
+    ]);
+    expect(result.contents.get("program.bin")?.equals(rom)).toBe(true);
+  });
+
   it("classifies by content and extracts program.bin byte-identical", async () => {
     const rom = gbaRom({ badComplement: true });
     expect(classifyArtifactBytesAtPath("rom.bin", rom)).toEqual({
