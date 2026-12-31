@@ -1,3 +1,4 @@
+import { createDeferred } from "../../fixtures/deferred.js";
 import { AnalysisError } from "../../../src/domain/analysisErrorBase.js";
 import { ProviderCleanupError } from "../../../src/domain/providerCleanupError.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
@@ -112,19 +113,16 @@ it.skipIf(process.platform === "win32")(
   async () => {
     const java = await writeJava();
     const controller = new AbortController();
-    let entered = (): void => undefined;
-    const preparing = new Promise<void>((resolve) => {
-      entered = resolve;
-    });
+    const preparing = createDeferred<void>();
     vi.spyOn(systemProcessOwnershipHost, "prepare").mockImplementation(
       async (signal) => {
-        entered();
+        preparing.resolve();
         await waitForProcessOwnershipInspection(60_000, signal);
       },
     );
 
     const outcome = probe(java.command, controller.signal);
-    await preparing;
+    await preparing.promise;
     controller.abort();
     const result = await outcome;
 

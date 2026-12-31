@@ -45,7 +45,15 @@ jobs:
             !/CHANGELOG.md
             !/assets/rea-plugin.png
             !/scripts/*website*.py
-            !/scripts/verify/advertised-schemas/
+            !/scripts/*/
+            /scripts/lib/
+            !/scripts/verify-*.mjs
+            /scripts/verify-real-cutter.mjs
+            /scripts/ci/portable-build-cache.mjs
+            /scripts/ci/static-task-context.mjs
+            /scripts/verify/mutation-target-tsconfig.mjs
+            /scripts/verify/managed/
+            /scripts/fixtures/managed/
             !/src/**/*.test.ts
             /src/process/ExecFileOutput.test.ts
             !/tests/conformance/

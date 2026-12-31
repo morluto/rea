@@ -212,6 +212,7 @@ export const solcArtifactSchema = z
       context.addIssue({
         code: "custom",
         message: "Compiler object ranges must contain at least an object token",
+        params: { constraint: "range-holds-an-object" },
       });
     if (
       value.object !== null &&
@@ -278,6 +279,7 @@ export const solcArtifactSchema = z
       context.addIssue({
         code: "custom",
         message: "Object range is outside selected bytecode",
+        params: { constraint: "object-inside-bytecode" },
       });
     if (
       value.metadata.source_range !== null &&
@@ -288,6 +290,7 @@ export const solcArtifactSchema = z
       context.addIssue({
         code: "custom",
         message: "Metadata range is outside selected contract",
+        params: { constraint: "metadata-inside-contract" },
       });
     if (
       value.metadata.source_range !== null &&
@@ -339,6 +342,7 @@ export const solcArtifactSchema = z
             path: ["diagnostics"],
             message:
               "Compiler diagnostics region leaves no room for the JSON wrappers between it and the selected contract",
+            params: { constraint: "diagnostics-leave-wrapper-room" },
           });
       } else if (
         firstDiagnostic.start - value.contract_range.end <
@@ -349,6 +353,7 @@ export const solcArtifactSchema = z
           path: ["diagnostics"],
           message:
             "Compiler diagnostics region leaves no room for the JSON wrappers between the selected contract and it",
+          params: { constraint: "diagnostics-leave-wrapper-room" },
         });
     }
   })

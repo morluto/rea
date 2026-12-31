@@ -36,12 +36,14 @@ jobs:
             !/CHANGELOG.md
             /.github/actions/npm-cache/
             /patches/
-            /scripts/
-            !/scripts/*website*.py
-            !/scripts/verify/advertised-schemas/
+            /scripts/lib/
+            /scripts/prepare.mjs
+            /scripts/rea.mjs
+            /scripts/run-exact-tests.mjs
             /src/
             !/src/**/*.test.ts
             /src/application/sqlite/**
+            !/src/**/*.fixture.ts
             /tests/*.ts
             /tests/support/
             !/tests/support/**/*.test.ts

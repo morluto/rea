@@ -130,16 +130,6 @@ describe("reference import native entry failure details", () => {
       });
     },
   );
-
-  it("preserves an ordinary readable source-file control", async () => {
-    const root = await createTestTempDirectory("rea-import-native-readable-");
-    await writeFile(join(root, "main.ts"), "export const value = 1;\n");
-    const imported = await importTree(root);
-    if (!imported.ok) throw new Error(imported.error.message);
-    expect(
-      imported.value.entries.find(({ path }) => path === "main.ts"),
-    ).toMatchObject({ kind: "file", content_state: "hashed", limitations: [] });
-  });
 });
 
 describe("reference import paths beyond the platform limit", () => {

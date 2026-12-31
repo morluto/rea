@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
-import { writeFile } from "node:fs/promises";
+import { open, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
+import { expectDescriptorRetryCancellation } from "../../tests/fixtures/descriptorCloseFailure.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { verifySolidityMetadataInputSchema } from "../domain/evm/solidityMetadataBinding.js";
@@ -21,6 +22,8 @@ const bytecodeCommittingTo = (content: string) => {
     Buffer.from([0, cbor.length]),
   ]);
 };
+
+vi.mock(import("node:fs/promises"), { spy: true });
 
 const files = async (bytecode: Uint8Array | string, metadata: string) => {
   const root = await createTestTempDirectory("rea-solidity-binding-");
@@ -47,6 +50,19 @@ const sha256 = (content: string | Uint8Array) =>
   createHash("sha256").update(content).digest("hex");
 
 describe("verify_solidity_metadata", () => {
+  it("cancels while retrying a retained bytecode close and recovers both files", async () => {
+    const input = verifySolidityMetadataInputSchema.parse(
+      await files(bytecodeCommittingTo(METADATA), METADATA),
+    );
+    const recovered = await expectDescriptorRetryCancellation({
+      openFile: vi.mocked(open),
+      provider: new SolidityMetadataBindingProvider(),
+      input,
+      operation: "verify_solidity_metadata",
+    });
+    expect(await verify(input)).toEqual({ ok: true, value: recovered });
+  });
+
   it.each([
     ["match", METADATA],
     ["mismatch", `${METADATA}\n`],

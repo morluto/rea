@@ -202,6 +202,7 @@
         "src/contracts/**/*.ts",
         "licenses/**",
         "docs/**",
+        "!docs/releases/*.contributions.json",
         "!docs/public/product-catalog.json",
         "!docs/verification/managed-conformance-*.json",
         ".agents/skills/**",
@@ -242,7 +243,12 @@
         "package.json",
         "package-lock.json",
         "scripts/generate-product-catalog.mjs",
-        "scripts/lib/**/*.mjs",
+        "scripts/lib/catalog-builders.mjs",
+        "scripts/lib/catalog-cli.mjs",
+        "scripts/lib/catalog-core.mjs",
+        "scripts/lib/format-generated-file.mjs",
+        "scripts/lib/generated-file.mjs",
+        "scripts/lib/product-catalog.mjs",
         ".oxfmtrc.json"
       ],
       "outputs": ["docs/public/product-catalog.json"]

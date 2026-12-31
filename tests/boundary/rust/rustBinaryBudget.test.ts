@@ -1,3 +1,4 @@
+import { constants as bufferConstants } from "node:buffer";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { scheduler } from "node:timers/promises";
@@ -219,6 +220,7 @@ it("refuses dependency JSON at the binding parser budget and admits the measured
         effective_value: 1,
         unit: "bytes",
         minimum: 1,
+        maximum: bufferConstants.MAX_LENGTH,
         default_value: 1024 * 1024,
         applies_at: "next_call",
       },
@@ -228,6 +230,7 @@ it("refuses dependency JSON at the binding parser budget and admits the measured
         control: "max_compressed_dependency_bytes",
         effective_value: 1,
         unit: "bytes",
+        range: { minimum: 1, maximum: bufferConstants.MAX_LENGTH },
         default_value: 1024 * 1024,
       },
     },

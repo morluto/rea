@@ -494,10 +494,12 @@ optional inputs do not meet, and REA does not claim strict-mode support.
 
 ### Worker and subprocess limits
 
-The reused CLI boundary workers cap V8 old space at 512 MiB, with or without
-coverage. Ordinary CI also exhausted the former 384 MiB budget after earlier
-files loaded the shared source/contract graph, while later command registration
-and schema/help rendering still needed transient allocation space. This is a
+The reused CLI boundary workers cap V8 old space at 1024 MiB, with or without
+coverage. Loading the shared source/contract graph takes about 350 MiB. In one
+worker that ran all 281 files, the heap settled at 600 to 800 MiB and peaked at
+903 MiB. JavaScript analysis started inside a worker may only use that worker's
+free heap, so the former 512 MiB cap made such cases fail or crash depending on
+which files ran before them. This is a
 measured capacity control, not a suite-wide speedup claim. The worker count
 remains bounded, and spawned REA processes retain their own heap settings.
 Coverage enablement still controls instrumentation, test deadlines and coverage
@@ -564,8 +566,11 @@ is greater, to report a failure. Consider a local source test tagged
   the child's own deadline.
 
 A wait started late can outlast the test. Use the project's `waitFor` helper
-instead of `vi.waitFor`. The `rea/project-wait-deadline` rule rejects
-`vi.waitFor` and explicit poll timeouts.
+instead of `vi.waitFor`. When waiting for an event with `once` from
+`node:events`, import `testWaitDeadline` from `tests/support/testWait.ts`
+and use `AbortSignal.timeout(testWaitDeadline())` if the wait needs a deadline. The
+`rea/project-wait-deadline` rule rejects `vi.waitFor`, explicit poll timeouts
+and fixed numeric abort deadlines on these event waits.
 
 Deadlines detect hangs. To test prompt cancellation, require it to finish
 before releasing the gate that would otherwise let the operation complete.
@@ -1413,36 +1418,43 @@ attempt. A successful sweep requires both jobs and their nonempty reports;
 partial diagnostics and preflights do not establish complete mutation outcomes
 or qualify the release revision for mutation coverage.
 
-Static checks skip published images, videos and translation catalogs. They
-keep the release contribution JSON for formatting. Before checking comments,
-Git batches requests for missing versions by summarizing staged changes
-against each baseline. This prefetch skips Markdown, gettext catalogs, JSON
-and PNG files. The comment checker still examines the full staged diff for
-renames and reads the source files it needs.
+Static checks skip published images, videos, translation catalogs and plain
+text license files. They also skip the changelog, which Oxfmt ignores.
+The formatter still checks release contribution JSON, license metadata and
+Markdown guides.
 
-Deep static checks and Windows typechecking share a checkout. They keep all
-tests, website JavaScript and VitePress source. They skip published pages,
-website Python scripts, release contributions, schema summaries, changelog,
-plugin and license files. The build also keeps every test and the VitePress
-configuration for Knip. It checks the schema summaries and skips the rest of
-the documentation and website. Package verification keeps every tracked file
-for the repository skill snapshot.
+The comment checker examines the full staged diff for renames. CI then
+batches Git reads for just the source paths the checker needs from each
+baseline and the index. Git may still need other files to detect renames.
+Paths with line breaks skip the batch and are read by object ID.
+
+Deep static checks keep all tests, website JavaScript and VitePress source.
+They skip published pages, website Python scripts, release contributions,
+schema summaries, the changelog, plugin and license files.
+
+The build and Windows typecheck jobs share a checkout. They keep every test
+module, JavaScript and TypeScript helper, test JSON file and VitePress
+source. They skip the website and test data such as images, golden text and
+native samples. Only the build job needs schema summaries. Package
+verification keeps every tracked file for the repository skill snapshot.
 
 Portable tests and native test jobs keep the APK signature,
 CI analysis, process capture and browser scenario guides. They also keep
-website JavaScript, examples and packaged license notices. The formatter
+the website README, worker and its Wrangler configuration, language list,
+browser JavaScript, examples and packaged license notices. The formatter
 keeps the other top-level Markdown pages, guides, site files and website
-Python scripts. When a test reads another page, add it to the shared
+Python scripts. When a test reads another file, add it to the shared
 checkout and the Git fixture in `ciRequiredLanes.test.ts`.
 
-The test planner keeps publication files with the tests that read them. The
+The test planner keeps publication and fixture files with their readers. The
 source job reads the changelog, plugin and allocation report. The package
 notice test needs the license inventory. The change scope, README and product
 catalog tests read translations. The catalog test also scans the development,
 getting started, provider and reference pages. Tests that check an example
-or table keep the directory containing that page. Update
-`publicationInputs` in `scripts/ci/test-selection.mjs` when a test starts
-reading one of these files.
+or table keep the directory containing that page. Only the CLI parity test
+needs the golden text files. The README, comparison and Electron tests keep
+the analysis efficiency helpers. Update `testResources` in
+`scripts/ci/test-selection.mjs` when a test starts reading one of these files.
 
 When fast CI runs the complete portable suite, the source-only projects start
 after classification, independently of build and static checks. The source
@@ -1453,6 +1465,13 @@ after the build. The Linux x64 shard checks out and runs the tests listed in
 uses the Vitest sequencer to divide the remaining tests among the ARM64
 shards. Each shard checks out its assigned tests and any files those tests
 inspect. Only assigned tests run. A missing assignment path fails the shard.
+
+For a complete fast run, the build includes the CLI detail command list and
+canonical MCP schemas in `rea-test-runtime`. The list comes from the built
+CLI and the schemas come from the source contracts. Each ARM64 shard with
+acceptance tests writes the schemas to its Vitest project directory. Isolated
+workers read just the schemas they need. Vitest removes the files on close.
+Selected tests and coverage runs still derive their schemas in the worker.
 
 If timings are unavailable, paths cannot be represented safely or the plan
 does not match the tracked inventory, ARM64 shards keep the built projects
@@ -1465,6 +1484,13 @@ capability and lifecycle checks each keep the tests they cite. The change
 scope test needs the reverse tools, packet capture and Rizin tests. The
 curated Windows check needs the package lane and focused package tests.
 Only selections that run these checks need those extra files.
+
+When a fast PR fits in one shard and every selected test runs from source,
+the shard can start alongside the build. It waits for the build if the plan
+includes package checks, Apple checks or Windows test candidates, or if the
+planner cannot verify the selected checkout. The required gate still checks
+the build, the selected shard and its report. SQLite checks still receive
+the built runtime when they need it.
 
 If a selected file is a symlink or its name could change a sparse pattern,
 the test and report jobs both fall back to their wider checkouts. Neither
@@ -1507,15 +1533,20 @@ the complete inventory. When both jobs run, the formats job runs the
 compiler tests before verifying the formats. The tests job prepares the
 helper and runs the packaged tests. When only the tests job runs, it also
 runs the compiler tests before preparing the helper. Each job checks out
-its own tests. Both keep the publication files needed by either phase so
+its own tests. Both keep the files needed by either phase so
 they can share one job. If a path is missing, a symlink or unsafe in a sparse
-pattern, macOS keeps all tests and publication files.
+pattern, macOS keeps all tests and their resources.
 
-Windows portable checks keep the build inputs and fixtures and skip test
-modules. The capability and installed-package jobs check out all candidate
-tests. The build confirms which of them need Windows. Package verification
-also keeps the curated suite and its Node 22 checks. When candidates exceed
-the selection cap or cannot be represented safely, both jobs keep all tests.
+The Windows capability job checks out all candidate tests. The build
+confirms which ones need Windows. If the candidate list is too long or
+contains unsafe paths, the job keeps all tests.
+
+The installed-package job needs only its Node 22 tests, their helpers and
+the package inputs. Windows portable verification keeps the package and
+its setup guide and skips the test tree. Both jobs use the shared script
+library and omit unrelated script directories and compiler fixtures.
+If the planner cannot verify the Node 22 test paths, the package job
+keeps every test and the portable job keeps the shared fixtures.
 
 When the Windows capability job runs the curated suite, it adds any affected
 files from a single selected shard to that same run. The separate affected
@@ -1794,9 +1825,13 @@ to job requirements in `scripts/ci/lanes.mjs`, or any other accompanying
 edit keeps the full portable suite.
 
 When a [test-only PR](../testing-lanes.md#native-platform-baseline-in-ci)
-includes helpers and only affected tests trigger macOS verification, fast CI
-keeps both native test phases and skips the Apple format verifiers. Direct
-Apple inputs still run the format checks.
+includes traceable TypeScript helpers with no dedicated lane, fast CI keeps
+both native test phases if the tests require macOS. It runs every compiler
+test and the affected tests that use the packaged helper. If none of the
+selected files use that helper, it runs the entire packaged phase. These
+PRs skip the Apple format verifiers even when a changed test is listed in
+the Apple lane. Changes to Apple sources, owned fixtures or untraced helpers
+keep the full Apple inventory and format checks when the lane runs.
 
 When tests alone trigger macOS verification for a Ghidra change, fast PRs
 with a selected portable suite run both native test phases and skip the
@@ -1816,6 +1851,21 @@ test helpers, `CHANGELOG.md`, this guide and [Testing lanes](../testing-lanes.md
 Tests that name a changed document still run. A missing input or any other
 kind of edit keeps the full suite.
 
+Fast PRs that edit `release.yml` or `release-recovery.yml` run the shared
+workflow tests and the checks for both workflows, release checkpoints,
+verified packages and MCP publication. Test files, the changelog, the two
+testing guides, [Releasing](releasing.md) and the `workflowGit.ts` test
+helper can accompany these edits. If either workflow or a test owner is
+missing, or a release script or action changes, the full portable suite
+runs. Package checks and release qualification keep their own rules.
+
+Fast PRs that edit `scripts/ci/archive-build-sources.sh` run the shared
+workflow checks and the tests for all three archive consumers. The Nix,
+native client registration and Termux workflows and the files listed above
+can accompany the script. A missing workflow or test owner, an edit to the
+Termux emulator script or any other input keeps the full portable suite.
+Each workflow retains its existing triggers.
+
 For `.github/workflows/ci.yml`, fast PRs can focus portable tests when only
 steps in the static, deep static, docs, Python, reconstruction, reverse tools,
 Apple artifact or native package jobs change. Edits to the Windows native build
@@ -1828,10 +1878,15 @@ It compares the text outside those steps
 and the resolved YAML, so an anchor shared with a test job keeps the full suite
 when its value changes. Missing inputs or parser errors also keep the full suite.
 
+The manual docs build (`pages.yml`) and the mutation sweep
+(`mutation.yml`) can change alongside these steps. Both share checkout
+rules with CI jobs. The planner keeps the workflow checks, tests that
+read the workflow and any affected tests. Mutation edits also select
+the sweep and Stryker configuration tests. Other workflow edits alongside
+`ci.yml` keep the full portable suite.
+
 These edits may include tests, the changelog and the two testing guides.
-CI runs the workflow checks, tests that read the workflow and any affected
-tests. The job selection rules for builds, native checks and providers still
-apply. Changes to the classifier, build, portable test jobs or required gate
+The job selection rules for builds, native checks and providers still apply. Changes to the classifier, build, portable test jobs or required gate
 keep the full portable suite.
 
 On public repositories with Git 2.55 or newer, the Linux Nix and native
@@ -1841,12 +1896,12 @@ the checked-out revision. On older Git or a private repository, checkout
 provides the inputs instead. Both paths disable lazy fetching during
 archive creation. Windows and Termux still build from working files.
 
-Client and Termux archives omit TypeScript tests, their fixture modules and
-unrelated verifier directories. They keep the shared script library, the
-client and emulator helpers, and the npm installer and integrity manifest
-used inside Termux. The Nix archive keeps test and fixture modules and
-CI scripts so the installation check can verify that Nix excludes them
-from the package source.
+Client and Termux archives omit TypeScript tests, their fixture modules,
+unrelated verifier directories and the standalone `verify-real-*.mjs`
+scripts. They keep the shared script library, the client and emulator
+helpers, and the npm installer and integrity manifest used inside Termux.
+The Nix archive keeps test and fixture modules and CI scripts so the
+installation check can verify that Nix excludes them from the package source.
 
 For edits to the Nix checks and VM fixtures listed in `NIX_CHECK_INPUTS`,
 fast PRs run the archive, registration, toolchain and Nix workflow tests
@@ -1897,8 +1952,8 @@ Fast PRs can also focus on one of these groups along with tests,
   routing, selection and Nix workflow checks.
 - The change planner (`scripts/ci/change-plan.mjs` and its declaration) runs
   routing, selection and required-job tests. Changes to the entry point
-  (`plan.mjs`) or the selector (`test-selection.mjs`) still run the complete
-  fast suite.
+  (`plan.mjs`), the selector (`test-selection.mjs`) or the plan reader and
+  shard rules (`test-plan.mjs` and its declaration) run the complete fast suite.
 - The portable test report and history lookup cover report generation,
   timing history and shard sequencing.
 - The static check reporter and duplicate report path helper cover diagnostics,

@@ -1,11 +1,11 @@
 {
   "schemas": {
-    "input compact": "56c5c89509a861d8",
+    "input compact": "d3506905b73e6c21",
     "output compact": "ab60debdc7b65c85"
   },
   "patterns": {
     "input": [
-      "^(?:[\\x2f\\\\]|[A-Za-z]:[\\x2f\\\\])[^\\x00]*$",
+      "^(?:[A-Za-z]:)?[\\x2f\\\\][^\\x00]*$",
       "^[0-9a-z]+(?:-[0-9a-z]+)*$"
     ]
   }

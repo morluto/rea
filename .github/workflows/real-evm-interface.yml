@@ -60,6 +60,11 @@ jobs:
             !/scripts/*website*.py
             !/scripts/*/
             /scripts/lib/
+            !/scripts/verify-*.mjs
+            /scripts/verify-windows-native-artifact.mjs
+            /scripts/verify-evm-interface.mjs
+            /scripts/verify-solc-artifacts.mjs
+            /scripts/verify-solidity-*.mjs
             /scripts/ci/portable-build-cache.mjs
             /scripts/ci/static-task-context.mjs
             /scripts/ci/require-provider-tests.mjs

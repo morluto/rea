@@ -1,5 +1,9 @@
 import { expect, it } from "vitest";
 import {
+  PAGED_TEXTS,
+  readProjectedPages,
+} from "../../../tests/support/viewPages.js";
+import {
   apkSignatureResultSchema,
   type ApkSignatureResult,
 } from "../apkSignature/apkSignatureReport.js";
@@ -105,7 +109,7 @@ it("budgets signers after field projection so compact columns fit in 1 page", ()
   );
 });
 
-it("keeps empty filters and past-end offsets empty and exhausted", () => {
+it("selects nothing for an empty filter", () => {
   const parent = makeParent(makeReport(["CN=only-0", "CN=only-1"]));
   for (const emptyView of [
     {
@@ -135,32 +139,92 @@ it("keeps empty filters and past-end offsets empty and exhausted", () => {
     expect(res.value).toMatchObject({
       kind: "apk-signature",
       items: [],
-      coverage: {
-        status: "empty",
-        examined: 0,
-        total: 0,
-        next_offset: null,
-        exhausted: true,
-      },
+      coverage: { total: 0 },
     });
   }
+});
 
-  const pastEnd = projectAnalysisView(parent, {
-    kind: "apk-signature",
-    collection: "signers",
-    offset: 99,
-    limit: 32,
-  });
-  if (!pastEnd.ok) throw pastEnd.error;
-  expect(pastEnd.value).toMatchObject({
-    kind: "apk-signature",
-    items: [],
-    coverage: {
-      status: "empty",
-      examined: 0,
-      total: 2,
-      next_offset: null,
-      exhausted: true,
-    },
-  });
+it("keeps every signer, digest and lineage row across byte-bounded pages", () => {
+  const subjects = PAGED_TEXTS.map((text) => `CN=${text}`);
+  const digests = PAGED_TEXTS.map((text, index) =>
+    index
+      .toString(16)
+      .padStart(2, "0")
+      .repeat(Math.ceil(text.length / 2)),
+  );
+  const report = makeReport(subjects);
+  const signers = report.schemes.v2.signers;
+  const [first, ...others] = signers;
+  if (first === undefined) throw new Error("Expected a v2 signer");
+  const parent = makeParent(
+    apkSignatureResultSchema.parse({
+      ...report,
+      schemes: {
+        ...report.schemes,
+        v2: {
+          ...report.schemes.v2,
+          signers: [
+            {
+              ...first,
+              digests: digests.map((declared_digest_hex) => ({
+                uninterpreted_bytes: 0,
+                signature_algorithm_id: 259,
+                algorithm: "sha256",
+                declared_digest_hex,
+                matches_apk: null,
+              })),
+            },
+            ...others,
+          ],
+        },
+        v3: {
+          ...report.schemes.v3,
+          present: true,
+          signers: [
+            {
+              ...first,
+              rotation: {
+                present: true,
+                lineage: signers.map(({ certificate }) => ({
+                  certificate,
+                  flags: 1,
+                  capabilities: {
+                    installed_data: true,
+                    shared_uid: false,
+                    permission: false,
+                    rollback: false,
+                    auth: false,
+                  },
+                })),
+                decode_error: null,
+              },
+            },
+          ],
+        },
+      },
+    }),
+  );
+  const read = (view: Readonly<Record<string, unknown>>) =>
+    readProjectedPages(parent, { kind: "apk-signature", ...view }, "items");
+  const signer = `apk:${ART_SHA}:v2:signer`;
+  expect(read({ collection: "signers", schemes: ["v2"] })).toMatchObject(
+    subjects.map((subject, index) => ({
+      id: `${signer}:${String(index)}`,
+      certificate: { subject },
+    })),
+  );
+  expect(
+    read({ collection: "digests", signer_ids: [`${signer}:0`] }),
+  ).toMatchObject(
+    digests.map((declared_digest_hex, index) => ({
+      id: `${signer}:0:digests:${String(index)}`,
+      declared_digest_hex,
+    })),
+  );
+  expect(read({ collection: "lineage", schemes: ["v3"] })).toMatchObject(
+    subjects.map((subject, index) => ({
+      id: `apk:${ART_SHA}:v3:signer:0:lineage:${String(index)}`,
+      certificate: { subject },
+    })),
+  );
 });

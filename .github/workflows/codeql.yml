@@ -114,6 +114,8 @@ jobs:
             /*
             !/tests/
             !/src/**/*.test.ts
+            !/src/**/*.fixture.ts
+            !/scripts/verify/advertised-schemas/tools/*.json
             !/docs/assets/**/*.jpg
             !/docs/assets/**/*.png
             !/website/**/*.jpg

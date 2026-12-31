@@ -19,7 +19,7 @@ import {
   verifyRecoveryPackage,
 } from "../../../scripts/ci/release-recovery.mjs";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { scriptImportClosure } from "../../support/scriptImportClosure.js";
+import { releaseVerifierSources } from "../../support/scriptImportClosure.js";
 import {
   commitWorkflowInputs,
   executeWorkflowFixture,
@@ -461,11 +461,8 @@ it("keeps recovery controller inputs and complete tagged metadata with a real ma
   const rules = z
     .string()
     .parse(workflow.jobs.verify.steps[0]?.with?.["sparse-checkout"]);
-  const closure = await scriptImportClosure([
-    "scripts/prepare.mjs",
+  const closure = await releaseVerifierSources([
     "scripts/ci/release-recovery.mjs",
-    "scripts/verify-release-artifact.mjs",
-    "scripts/verify-published-package.mjs",
     ".github/actions/publish-mcp/registry-state.mjs",
   ]);
   expect(closure).toEqual(

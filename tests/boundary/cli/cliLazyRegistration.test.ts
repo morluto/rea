@@ -429,7 +429,18 @@ const LAZY_DISCOVERY_CASES: readonly LazyDiscoveryCase[] = [
         options: { type: "object" },
         globals: { properties: { timings: { type: "boolean" } } },
       });
-      expect(Object.keys(schema).sort()).toEqual(["globals", "options"]);
+      expect(Object.keys(schema).sort()).toEqual([
+        "globals",
+        "options",
+        "outputSchemas",
+      ]);
+      expect(schema.outputSchemas).toEqual({
+        "list-cutter-sessions": expect.objectContaining({
+          $schema: "https://json-schema.org/draft/2020-12/schema",
+          type: "object",
+          properties: expect.objectContaining({ sessions: expect.any(Object) }),
+        }),
+      });
     },
   },
   {
@@ -552,6 +563,25 @@ describe("lazy CLI discovery", () => {
 
   processTest.concurrent.for([
     { words: ["--json", "demangle-s"], index: 2, expected: "demangle-swift" },
+    ...["setup", "doctor"].flatMap((name) => [
+      { words: [name, "--client", "cur"], index: 3, expected: "cursor" },
+      {
+        words: [name, "--client", "codex", "--client", "cur"],
+        index: 5,
+        expected: "cursor",
+      },
+      {
+        words: [name, "--client=gem"],
+        index: 2,
+        expected: "--client=gemini_cli",
+      },
+    ]),
+    { words: ["setup", "--skill-client", "sha"], index: 3, expected: "shared" },
+    {
+      words: ["setup", "--skill-client=codeb"],
+      index: 2,
+      expected: "--skill-client=codebuddy",
+    },
     { words: ["--format", "ya"], index: 2, expected: "yaml" },
     {
       words: ["cutter-command", "--json-"],
@@ -569,7 +599,7 @@ describe("lazy CLI discovery", () => {
       expected: "cutter-command",
     },
   ])(
-    "completes $expected from the words before the cursor",
+    "completes $expected from $words before the cursor",
     async ({ words, index, expected }, { processes, onTestFinished }) => {
       const home = await createTestTempDirectory(
         "rea-cli-completion-",

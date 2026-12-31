@@ -1,10 +1,8 @@
+import { createDeferred } from "../../fixtures/deferred.js";
 import { randomUUID } from "node:crypto";
 import { access } from "node:fs/promises";
 import { afterEach, expect, it, vi } from "vitest";
-import {
-  stopFakeNoInferior,
-  rizinTestInferiorTty,
-} from "./RizinTestInferiorTty.js";
+import { rizinTestInferiorTty } from "./RizinTestInferiorTty.js";
 import * as providerProcess from "../../../src/process/ProviderProcess.js";
 import type { SpawnedOwnedProviderProcess } from "../../../src/process/ProviderProcess.js";
 import {
@@ -48,13 +46,10 @@ it.skipIf(process.platform === "win32")(
 it.skipIf(process.platform === "win32")(
   "times out startup through the frame wait when Rizin never emits a frame",
   async () => {
-    let resolveSpawned!: () => void;
-    const spawned = new Promise<void>((resolve) => {
-      resolveSpawned = resolve;
-    });
+    const spawned = createDeferred<void>();
     const injected = createInjectedProcess({
       startup: () => undefined,
-      beforeSpawnReturns: resolveSpawned,
+      beforeSpawnReturns: spawned.resolve,
     });
     const manager = createManager(
       { REA_RIZIN_COMMAND: "injected-rizin" },
@@ -73,7 +68,7 @@ it.skipIf(process.platform === "win32")(
         path: "/tmp/no-startup-frame",
         inferior_tty: await rizinTestInferiorTty(),
       });
-      await spawned;
+      await spawned.promise;
       await vi.advanceTimersByTimeAsync(30_001);
       const result = await starting;
       expect(result.ok).toBe(false);
@@ -88,23 +83,19 @@ it.skipIf(process.platform === "win32")(
   "closeAll aborts concurrent startups as owner-closed, waits for them, and blocks later admission",
   async () => {
     let spawnCount = 0;
+    const signals: (AbortSignal | undefined)[] = [];
     let stopCount = 0;
-    let resolveSpawnCalls!: () => void;
-    const bothSpawnsCalled = new Promise<void>((resolve) => {
-      resolveSpawnCalls = resolve;
-    });
-    let releaseSpawns!: () => void;
-    const spawnGate = new Promise<void>((resolve) => {
-      releaseSpawns = resolve;
-    });
+    const bothSpawnsCalled = createDeferred<void>();
+    const spawnGate = createDeferred<void>();
     const injected = createInjectedProcess();
     const manager = createManager(
       { REA_RIZIN_COMMAND: "injected-rizin" },
       {
         spawnProcess: async (options) => {
           spawnCount += 1;
-          if (spawnCount === 2) resolveSpawnCalls();
-          await spawnGate;
+          signals.push(options.signal);
+          if (spawnCount === 2) bothSpawnsCalled.resolve();
+          await spawnGate.promise;
           return injected.spawnProcess(options);
         },
         stopProcess: async () => {
@@ -118,14 +109,18 @@ it.skipIf(process.platform === "win32")(
       manager.start({ path: "/tmp/start-one", inferior_tty: tty }),
       manager.start({ path: "/tmp/start-two", inferior_tty: tty }),
     ];
-    await bothSpawnsCalled;
+    await bothSpawnsCalled.promise;
     let closeAllResolved = false;
     const closing = manager.closeAll().then(() => {
       closeAllResolved = true;
     });
     await Promise.resolve();
     expect(closeAllResolved).toBe(false);
-    releaseSpawns();
+    expect(signals.map((signal) => signal?.reason)).toEqual([
+      OwnerCancellation.ownerClosed,
+      OwnerCancellation.ownerClosed,
+    ]);
+    spawnGate.resolve();
     const started = await Promise.all(starts);
     for (const result of started)
       expect(result).toMatchObject({
@@ -153,10 +148,7 @@ it
     const provider = await makeProvider(
       "process.stdin.resume(); setInterval(() => {}, 1000);",
     );
-    let resolveSpawned!: () => void;
-    const spawned = new Promise<void>((resolve) => {
-      resolveSpawned = resolve;
-    });
+    const spawned = createDeferred<void>();
     let ownedLaunch: SpawnedOwnedProviderProcess | undefined;
     const nativeSpawn = providerProcess.spawnOwnedProviderProcess;
     const spy = vi
@@ -164,7 +156,7 @@ it
       .mockImplementation(async (options) => {
         const launched = await nativeSpawn(options);
         ownedLaunch = launched;
-        resolveSpawned();
+        spawned.resolve();
         return launched;
       });
     try {
@@ -191,7 +183,7 @@ it
         },
         abort.signal,
       );
-      await spawned;
+      await spawned.promise;
       const reason = { stage: "startup cancellation" };
       abort.abort(reason);
       const result = await starting;
@@ -323,45 +315,6 @@ it.skipIf(process.platform === "win32")(
 );
 
 it.skipIf(process.platform === "win32")(
-  "retains close failures and resolves their owner after cleanup retry",
-  async () => {
-    const provider = await makeProvider(
-      'process.stdout.write("\\0"); process.stdin.resume();',
-    );
-    let stopCalls = 0;
-    const { manager, sessionId } = await start(provider, {
-      stopProcess: async (session, name, options) => {
-        stopCalls += 1;
-        if (stopCalls === 1) {
-          session.launched.process.kill("SIGTERM");
-          return {
-            status: "incomplete",
-            code: "stop-failed",
-            reason: "first stop result is uncertain",
-          };
-        }
-        await session.supervisor.waitForExit(1000);
-        return stopFakeNoInferior(session, name, options);
-      },
-    });
-    const closed = await manager.close(sessionId);
-    expect(closed.ok).toBe(false);
-    if (!closed.ok) {
-      expect(closed.error.cleanupIncomplete).toBe(true);
-      expect(closed.error.cleanup?.resources).toEqual([sessionId]);
-      const retainedFailure = closed.error;
-      expect(await manager.retryCleanupFailures()).toEqual({
-        ok: true,
-        value: null,
-      });
-      expect(retainedFailure.cleanupIncomplete).toBe(false);
-    }
-    expect(stopCalls).toBe(2);
-    expect(manager.status(sessionId)).toBeUndefined();
-  },
-);
-
-it.skipIf(process.platform === "win32")(
   "retains a Rizin close owner until inherited output writers close",
   async () => {
     const injected = createInjectedProcess();
@@ -383,6 +336,7 @@ it.skipIf(process.platform === "win32")(
     expect(firstClose.ok).toBe(false);
     if (!firstClose.ok) {
       expect(firstClose.error.cleanupIncomplete).toBe(true);
+      expect(firstClose.error.cleanup?.resources).toEqual([sessionId]);
       expect(firstClose.error.message).toMatch(/inherited output streams/i);
     }
     expect(manager.status(sessionId)).toBeDefined();
@@ -391,6 +345,7 @@ it.skipIf(process.platform === "win32")(
     const retried = await manager.retryCleanupFailures();
 
     expect(retried).toEqual({ ok: true, value: null });
+    if (!firstClose.ok) expect(firstClose.error.cleanupIncomplete).toBe(false);
     expect(manager.status(sessionId)).toBeUndefined();
   },
 );

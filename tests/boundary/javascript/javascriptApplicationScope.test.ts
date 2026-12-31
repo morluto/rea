@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { ArtifactResourceScope } from "../../../src/resources/index.js";
-import { withReusableJavaScriptScopeForTest } from "../../support/javascriptApplicationScope.js";
+import { ArtifactResourceScope } from "../../../src/resources/ArtifactResourceScope.js";
+import { withReusableJavaScriptScopeForTest } from "../../support/reusableJavaScriptScope.js";
 
 describe("withReusableJavaScriptScopeForTest", () => {
   it("re-registers teardown across consecutive files sharing module state", async () => {

@@ -12,6 +12,7 @@ import {
   SELECTION_TEST_FIXTURES,
 } from "../../../scripts/ci/scopes.mjs";
 import { planTestShardInputs } from "../../../scripts/ci/plan-test-shards.mjs";
+import { projectForTest } from "../../../scripts/lib/test-projects.mjs";
 import {
   commitWorkflowInputs,
   workflowGit,
@@ -129,10 +130,10 @@ it("keeps timed shard order when Vitest sorts with a separate sequencer", async 
 
 async function timedCheckout(
   tier: "fast" | "full",
-  projects: ("boundary" | "evaluation" | "conformance")[],
   names: string[],
   inputs: string[] = [],
 ) {
+  const projects = new Set(names.map(projectForTest));
   const root = await createTestTempDirectory("rea-planned-shard-");
   await commitWorkflowInputs(
     root,
@@ -143,10 +144,11 @@ async function timedCheckout(
       root,
       config: false,
       watch: false,
-      projects: projects.map((project) => ({
+      projects: Array.from(projects, ({ name, include, exclude = [] }) => ({
         test: {
-          name: project,
-          include: [`tests/${project}/**/*.test.ts`],
+          name,
+          include: [...include],
+          exclude: [...exclude],
           maxWorkers: 1,
         },
       })),
@@ -202,21 +204,25 @@ it("includes nested test inputs only on the coverage shard that reads them", asy
   const catalog = "tests/boundary/filesystem/productCatalog.test.ts";
   const variants = "tests/conformance/architectureVariantDocs.test.ts";
   const comparison = "tests/conformance/artifactComparisonDocs.test.ts";
-  const { plan, shards } = await timedCheckout(
-    "full",
-    ["evaluation", "conformance", "boundary"],
-    [
-      release,
-      plugin,
-      readmes,
-      catalog,
-      variants,
-      comparison,
-      CI_TEST_SELECTION_TEST,
-      ...fixtures,
-      ...Array.from({ length: 164 }, (_, i) => `tests/evaluation/${i}.test.ts`),
-    ],
-  );
+  const parity = "tests/boundary/cli/cliParityGoldens.test.ts";
+  const efficiency = [
+    "tests/boundary/browser/electronActiveHook.test.ts",
+    "tests/boundary/cli/nativeEfficiencyComparison.test.ts",
+    "tests/evaluation/analysisEfficiencyComparison.test.ts",
+  ];
+  const { plan, shards } = await timedCheckout("full", [
+    release,
+    plugin,
+    readmes,
+    catalog,
+    variants,
+    comparison,
+    parity,
+    ...efficiency,
+    CI_TEST_SELECTION_TEST,
+    ...fixtures,
+    ...Array.from({ length: 164 }, (_, i) => `tests/evaluation/${i}.test.ts`),
+  ]);
   expect(Object.keys(plan)).toEqual(
     Array.from({ length: 12 }, (_, i) => `${i + 1}/12`),
   );
@@ -242,6 +248,10 @@ it("includes nested test inputs only on the coverage shard that reads them", asy
         expected.push("!/docs/getting-started/");
     }
     expected.push("!/licenses/");
+    if (!assigned.includes(parity))
+      expected.push("!/tests/fixtures/cli-parity/");
+    if (![readmes, ...efficiency].some((test) => assigned.includes(test)))
+      expected.push("!/tests/support/analysis-efficiency/");
     expect(inputs.split("\n").filter(Boolean).toSorted()).toEqual(
       expected.toSorted(),
     );
@@ -258,7 +268,6 @@ it("runs only assigned tests and preserves weights when Git requires a full chec
   const input = "src/process/ExecFileOutput.test.ts";
   const { root, vitest, plan, shards } = await timedCheckout(
     "fast",
-    ["boundary"],
     [
       scope,
       ...Array.from({ length: 107 }, (_, i) => `tests/boundary/${i}.test.ts`),
@@ -278,6 +287,8 @@ it("runs only assigned tests and preserves weights when Git requires a full chec
       "!/docs/getting-started/",
       "!/docs/providers/",
       "!/docs/reference/",
+      "!/tests/fixtures/cli-parity/",
+      "!/tests/support/analysis-efficiency/",
     ];
     expect(inputs.split("\n")).toEqual(expected);
   }
@@ -309,6 +320,43 @@ it("runs only assigned tests and preserves weights when Git requires a full chec
   );
 });
 
+it("checks the original path and mode of every test before narrowing fast shards", async ({
+  onTestFinished,
+}) => {
+  onTestFinished(() => {
+    vi.unstubAllEnvs();
+  });
+  const { root, vitest, plan } = await timedCheckout(
+    "fast",
+    Array.from({ length: 108 }, (_, i) => `tests/boundary/${i}.test.ts`),
+  );
+  const head = await workflowGit(root, ["rev-parse", "HEAD"]);
+  const addGitlink = async (path: string) => {
+    await workflowGit(root, [
+      "update-index",
+      "--add",
+      "--cacheinfo",
+      `160000,${head},${path}`,
+    ]);
+    await workflowGit(root, ["commit", "-qm", "add gitlink"]);
+  };
+  await workflowGit(root, [
+    "update-index",
+    "--chmod=+x",
+    "tests/boundary/0.test.ts",
+  ]);
+  await addGitlink("tests/fixture");
+  await expect(planTestShardInputs(vitest, "fast")).resolves.toBe(
+    JSON.stringify(plan),
+  );
+  await workflowGit(root, ["config", "core.quotePath", "true"]);
+  for (const path of ["src/linked.test.ts", "src/café.test.ts"]) {
+    await addGitlink(path);
+    await expect(planTestShardInputs(vitest, "fast")).resolves.toBeUndefined();
+    await workflowGit(root, ["update-index", "--force-remove", path]);
+  }
+});
+
 it("requires a successful v1 timing report and finite durations", () => {
   const root = resolve("/workspace/rea");
   const files = [{ name: "tests/valid.test.ts", durationMs: 10 }];
@@ -327,6 +375,28 @@ it("requires a successful v1 timing report and finite durations", () => {
       root,
     ),
   ).toBeUndefined();
+});
+
+it.each([
+  "tests/sub/../slow.test.ts",
+  "./tests/slow.test.ts",
+  "tests/slow.test.ts",
+  "tests//slow.test.ts",
+  "tests/./slow.test.ts",
+  "tests/slow.test.ts/",
+])("keeps relative and absolute timings for %s", (path) => {
+  const root = resolve("/workspace/rea");
+  for (const name of [path, `${root}/${path}`]) {
+    const durations = parseTestDurations(
+      JSON.stringify({
+        version: 1,
+        success: true,
+        files: [{ name, durationMs: 70 }],
+      }),
+      root,
+    );
+    expect(durations, name).toEqual(new Map([["tests/slow.test.ts", 70]]));
+  }
 });
 
 it("uses the middle of three large timings without overflowing", () => {
@@ -417,6 +487,7 @@ describe("CI test history", () => {
         version: 1,
         success: true,
         files: [
+          { name: "tests/slow.test.ts", durationMs: 75 },
           {
             name: join(root, "tests/slow.test.ts"),
             durationMs: 100,
@@ -429,12 +500,7 @@ describe("CI test history", () => {
             name: resolve(root, "../outside.test.ts"),
             durationMs: 990,
           },
-          { name: "tests/sub/../slow.test.ts", durationMs: 90 },
-          { name: "./tests/slow.test.ts", durationMs: 80 },
-          { name: "tests/slow.test.ts", durationMs: 75 },
-          { name: "tests//slow.test.ts", durationMs: 70 },
-          { name: "tests/./slow.test.ts", durationMs: 65 },
-          { name: "tests/slow.test.ts/", durationMs: 55 },
+          { name: `${root}/tests/../../outside.test.ts`, durationMs: 990 },
           { name: "tests/..", durationMs: 990 },
           { name: "../outside.test.ts", durationMs: 990 },
           { name: root, durationMs: 990 },

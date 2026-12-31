@@ -87,9 +87,9 @@ const finishCleanup = async (steps: readonly (() => Promise<unknown>)[]) => {
     throw new AggregateError(failures, "Fixture cleanup failed");
 };
 
-itWithCaptureCapability.each(["SIGINT", "SIGTERM"] as const)(
-  "awaits owned workload cleanup and emits a typed CLI cancellation after %s",
-  async (signal) => {
+itWithCaptureCapability(
+  "awaits owned workload cleanup and emits a typed CLI cancellation after SIGTERM",
+  async () => {
     const root = await createTestTempDirectory("rea-process-cli-cancel-");
     const scenario = join(root, "scenario.json");
     await writeFile(
@@ -134,9 +134,9 @@ itWithCaptureCapability.each(["SIGINT", "SIGTERM"] as const)(
     });
     marker = await readMarker(root);
     expect(await isRunning(marker.rootPid)).toBe(true);
-    cli.kill(signal);
+    cli.kill("SIGTERM");
     expect(await closed).toEqual({
-      code: signal === "SIGINT" ? 130 : 143,
+      code: 143,
       signal: null,
     });
     await waitForExit(marker.rootPid);

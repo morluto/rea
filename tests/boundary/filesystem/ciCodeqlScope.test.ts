@@ -104,6 +104,8 @@ const omittedTests = [
   "tests/support/analysis-efficiency/resource-run.py",
   "src/process/ExecFileOutput.test.ts",
   "src/example.test.ts",
+  "src/process/ProcessOwnership.fixture.ts",
+  "scripts/verify/advertised-schemas/tools/address_name.json",
 ];
 
 it.each([
@@ -113,7 +115,6 @@ it.each([
   "scripts/verify/advertised-schemas/engines.py",
   "scripts/verify-real-browser.mjs",
   "scripts/verify-qwen-client.mjs",
-  "src/process/ProcessOwnership.fixture.ts",
   "scripts/lib/http3-verifier-lifecycle.test.mjs",
   "bridge/pwndbg/test_core_context.py",
   "bridge/example_test.py",

@@ -47,6 +47,7 @@ import { OwnedFileHandle } from "../../../src/filesystem/OwnedFileHandle.js";
 import { RegularFileCleanupFailure } from "../../../src/filesystem/OwnedRegularFile.js";
 import { OwnedStagedOutput } from "../../../src/filesystem/OwnedStagedOutput.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
+import { interceptFileHandles } from "../../support/interceptFileHandles.js";
 
 const snapshotFixture = (text = "unicode"): AnalysisSnapshot => {
   const payload = { name: "main", "😀": { "\uE000": text } };
@@ -407,12 +408,6 @@ describe("analysis snapshot file ownership", () => {
       });
       await writeFile(path, document + " ".repeat(padding));
       const probe = await open(path, "r");
-      const prototype = Object.getPrototypeOf(probe) as {
-        read(
-          this: FileHandle,
-          ...args: [Buffer, number, number, number | null]
-        ): Promise<{ readonly bytesRead: number; readonly buffer: Buffer }>;
-      };
       const identity = await probe.stat();
       await probe.close();
       const controller = new AbortController();
@@ -421,26 +416,23 @@ describe("analysis snapshot file ownership", () => {
       let firstReads = 0;
       let beforeVerification: readonly unknown[] | undefined;
       let verificationHandle: FileHandle | undefined;
-      const originalRead = prototype.read;
-      const reading = vi
-        .spyOn(prototype, "read")
-        .mockImplementation(async function (this: FileHandle, ...args) {
-          const result = await originalRead.call(this, ...args);
-          if (args[3] === 0) {
-            const current = await this.stat();
-            if (current.dev === identity.dev && current.ino === identity.ino) {
-              firstReads += 1;
-              if (firstReads === 2) {
-                beforeVerification = [...seen];
-                verificationHandle = this;
-                if (failure === "changed bytes")
-                  result.buffer[document.indexOf("1")] = "3".charCodeAt(0);
-                else controller.abort(reason);
-              }
+      interceptFileHandles("read", async ({ handle, args, run }) => {
+        const result = await run(...args);
+        if (args[3] === 0) {
+          const current = await handle.stat();
+          if (current.dev === identity.dev && current.ino === identity.ino) {
+            firstReads += 1;
+            if (firstReads === 2) {
+              beforeVerification = [...seen];
+              verificationHandle = handle;
+              if (failure === "changed bytes")
+                result.buffer[document.indexOf("1")] = "3".charCodeAt(0);
+              else controller.abort(reason);
             }
           }
-          return result;
-        });
+        }
+        return result;
+      });
       const member = (mode: "value" | "array") => ({
         mode,
         begin() {},
@@ -451,32 +443,26 @@ describe("analysis snapshot file ownership", () => {
           throw cause;
         },
       });
-      try {
-        const read = readJsonObjectFile(
-          path,
-          "test-input",
-          [
-            new Map([["entries", member("array")]]),
-            new Map([["target", member("value")]]),
-          ],
-          controller.signal,
-          undefined,
-          { combineScans: true },
-        );
-        if (failure === "changed bytes")
-          await expect(read).rejects.toBeInstanceOf(RegularFileChangedError);
-        else {
-          await expect(read).rejects.toBeInstanceOf(
-            JsonInputCancellationFailure,
-          );
-          expect(controller.signal.reason).toBe(reason);
-        }
-        expect(beforeVerification).toEqual([1, 2]);
-        expect(seen).toEqual([1, 2]);
-        expect(verificationHandle?.fd).toBe(-1);
-      } finally {
-        reading.mockRestore();
+      const read = readJsonObjectFile(
+        path,
+        "test-input",
+        [
+          new Map([["entries", member("array")]]),
+          new Map([["target", member("value")]]),
+        ],
+        controller.signal,
+        undefined,
+        { combineScans: true },
+      );
+      if (failure === "changed bytes")
+        await expect(read).rejects.toBeInstanceOf(RegularFileChangedError);
+      else {
+        await expect(read).rejects.toBeInstanceOf(JsonInputCancellationFailure);
+        expect(controller.signal.reason).toBe(reason);
       }
+      expect(beforeVerification).toEqual([1, 2]);
+      expect(seen).toEqual([1, 2]);
+      expect(verificationHandle?.fd).toBe(-1);
     },
   );
 
@@ -485,33 +471,25 @@ describe("analysis snapshot file ownership", () => {
     const path = join(directory, "input.json");
     const document = '{"value":1}';
     await writeFile(path, document + " ".repeat(9 * 1024 * 1024));
-    const probe = await open(path, "r");
-    const prototype = Object.getPrototypeOf(probe) as {
-      read(
-        this: FileHandle,
-        ...args: [Buffer, number, number, number | null]
-      ): Promise<{ readonly bytesRead: number; readonly buffer: Buffer }>;
-    };
-    const identity = await probe.stat();
-    await probe.close();
+    const identity = await stat(path);
 
     const observed: unknown[] = [];
-    const read = prototype.read;
-    const reading = vi
-      .spyOn(prototype, "read")
-      .mockImplementation(async function (this: FileHandle, ...args) {
-        const result = await read.call(this, ...args);
+    const reading = interceptFileHandles(
+      "read",
+      async ({ handle, args, run }) => {
+        const result = await run(...args);
         if (
           args[3] === 0 &&
           observed.length === 1 &&
           result.bytesRead >= document.length
         ) {
-          const current = await this.stat();
+          const current = await handle.stat();
           if (current.dev === identity.dev && current.ino === identity.ino)
             result.buffer[document.indexOf("1")] = "2".charCodeAt(0);
         }
         return result;
-      });
+      },
+    );
     const reader = new Map([
       [
         "value",

@@ -10,6 +10,7 @@ case "${1:-}" in
       scripts/ci/install-npm-toolchain.mjs scripts/ci/npm-toolchain-integrity.json
       ':(exclude)CHANGELOG.md'
       ':(exclude,glob)scripts/*website*.py'
+      ':(exclude,glob)scripts/verify-real-*.mjs'
       ':(exclude,glob)src/**/*.fixture.ts'
       ':(exclude,glob)src/**/*.test.ts'
     )

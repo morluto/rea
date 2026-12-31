@@ -56,7 +56,7 @@ export class WindowsMinidumpProvider implements WindowsMinidumpPort {
         return ok(
           await parseWindowsMinidump(snapshot.bytes, artifact, input, signal),
         );
-      });
+      }, options?.signal);
     } catch (cause) {
       const failure =
         isParseLimit(cause, FORMAT) && !Object.is(cause, signal?.reason)

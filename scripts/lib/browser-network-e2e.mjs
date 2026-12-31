@@ -15,21 +15,22 @@ import {
   networkFixtureSecret,
 } from "../fixtures/browser-network-site.mjs";
 import { assertBrowserNetworkEvidence } from "./browser-network-assertions.mjs";
-import { scenarioProfiles } from "./browser-scenario-verifier.mjs";
-import { withVerifierCleanup } from "./verifier-cleanup.mjs";
+import { openScenarioProfileFixture } from "./browser-scenario-profiles.mjs";
+import { withVerifierFixture } from "./verifier-fixture.mjs";
 
 export async function verifyBrowserNetworkEvidence(
   executable,
   entrypoint = fileURLToPath(new URL("../rea.mjs", import.meta.url)),
   attachment,
 ) {
-  let site;
-  let profilesBefore;
+  const { fixture, temporary } = await openScenarioProfileFixture();
   let transport;
   let client;
-  return withVerifierCleanup(async () => {
-    site = await startBrowserNetworkSite();
-    profilesBefore = await scenarioProfiles();
+  return withVerifierFixture(fixture, async () => {
+    const site = await startBrowserNetworkSite();
+    fixture.releaseAfter(() => client?.close());
+    fixture.releaseAfter(() => transport?.close());
+    fixture.releaseAfter(() => site.close());
     const scenario = {
       browser: { mode: "launch", executable_path: executable },
       start_url: { url: site.origin },
@@ -65,6 +66,7 @@ export async function verifyBrowserNetworkEvidence(
     };
     const env = {
       ...process.env,
+      ...temporary,
       REA_LOG_LEVEL: "silent",
       REA_NETWORK_FIXTURE_SECRET: networkFixtureSecret,
       HOPPER_LAUNCHER_PATH: "/rea-unconfigured-provider/hopper",
@@ -194,11 +196,6 @@ export async function verifyBrowserNetworkEvidence(
         `Unexpected implicit refetch of ${path}`,
       );
     assert.equal(site.counts.get("/same"), attachment === undefined ? 4 : 6);
-    const profilesAfter = await scenarioProfiles();
-    assert.ok(
-      [...profilesAfter].every((profile) => profilesBefore.has(profile)),
-      "A scenario profile survived cleanup",
-    );
     return {
       ...cliProof,
       cli: true,
@@ -208,5 +205,5 @@ export async function verifyBrowserNetworkEvidence(
       profile_cleanup: true,
       connected_network_verified: attachment !== undefined,
     };
-  }, [() => client?.close(), () => transport?.close(), () => site?.close()]);
+  });
 }

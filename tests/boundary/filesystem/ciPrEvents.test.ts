@@ -227,9 +227,6 @@ async function fetchRequests(trace: string) {
     });
 }
 
-const commentPrefetch = (base: string) =>
-  `git diff --cached --no-renames --shortstat ${base} -- ":(exclude)*.md" ":(exclude)*.po" ":(exclude)*.pot" ":(exclude)*.json" ":(exclude)*.png"`;
-
 it("checks new comments against the tested merge parent before restoring the static cache", async () => {
   const steps = (await workflow("ci.yml")).jobs.static!.steps!;
   const checkout = steps.find((step) =>
@@ -253,11 +250,13 @@ it("checks new comments against the tested merge parent before restoring the sta
   );
   expect(steps[lintIndex]).toMatchObject({
     if: "github.event_name == 'pull_request'",
-    env: { PR_HEAD: "${{ github.event.pull_request.head.sha }}" },
+    env: {
+      CI_PREFETCH_SOURCES: "true",
+      PR_HEAD: "${{ github.event.pull_request.head.sha }}",
+    },
     run: expect.stringContaining(
       [
         'test "$(git rev-parse HEAD^2)" = "${PR_HEAD:?}"',
-        commentPrefetch("HEAD^1"),
         "node --run lint:comments -- --staged HEAD^1",
       ].join("\n"),
     ),
@@ -274,9 +273,11 @@ it("checks the whole push and comments carried over from a cancelled push", asyn
   const step = steps[index];
   expect(step).toMatchObject({
     if: "github.event_name == 'push' && inputs.source_sha == ''",
-    env: { PUSH_BASE: "${{ github.event.before }}" },
+    env: {
+      CI_PREFETCH_SOURCES: "true",
+      PUSH_BASE: "${{ github.event.before }}",
+    },
   });
-  expect(step?.run).toContain(commentPrefetch('"$1"'));
   expect(step?.run).toContain('node --run lint:comments -- --staged "$1"');
   expect(steps.findIndex((item) => item.id === "static-cache")).toBeGreaterThan(
     index,
@@ -290,13 +291,17 @@ it("checks the whole push and comments carried over from a cancelled push", asyn
     "messages.pot",
     "people.json",
     "avatars.png",
+    "NOTICE.txt",
+    "poster.jpg",
+    "preview.mp4",
+    "manifest.dat",
   ];
   const commit = async (source: string, version: number) => {
     await writeFile(join(origin, "inventory.mjs"), source);
     for (const path of publications)
       await writeFile(join(origin, path), path + version);
     await writeFile(
-      join(origin, "version.ts"),
+      join(origin, "version[1].ts"),
       `export const version = ${version};\n`,
     );
     await workflowGit(origin, ["add", "."]);
@@ -317,6 +322,7 @@ it("checks the whole push and comments carried over from a cancelled push", asyn
         GIT_DIR: join(checkout, ".git"),
         GIT_WORK_TREE: checkout,
         GIT_TRACE2_EVENT: trace,
+        CI_PREFETCH_SOURCES: step?.env?.CI_PREFETCH_SOURCES,
         PUSH_BASE: base,
         CHECKED_BASE: checked,
       }),

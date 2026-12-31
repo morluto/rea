@@ -8,8 +8,8 @@ import {
 import { readGoBinaryImageFromHandle } from "../../../src/go/GoBinaryImage.js";
 import { BinaryResourceFailure } from "../../../src/domain/binaryContainer.js";
 import { readMachoImage } from "../../../src/domain/apple/machoImage.js";
+import { readGoFixture } from "../../fixtures/go/readImage.js";
 import {
-  readGoFixture,
   createGoBinaryFixture,
   createGoCrossLoadPointerFixture,
   createGoPeHeaderPointerFixture,
@@ -1098,6 +1098,15 @@ it.each(pointerMappingCases)(
     });
   },
 );
+
+it("rejects a pointer that crosses a one-byte gap between ELF loads", async () => {
+  const { bytes } = createGoCrossLoadPointerFixture("contents");
+  bytes.writeBigUInt64LE(4095n, 160);
+  bytes.writeBigUInt64LE(4095n, 168);
+  await expect(readGoFixture(bytes)).rejects.toMatchObject({
+    failure: { kind: expect.stringMatching(/^(?:malformed|truncated)$/u) },
+  });
+});
 
 it("uses a retained prefix for Go build info and rejects extra bytes from an admitted read", async () => {
   const { bytes, headerOffset } = createGoSplitElfFixture({

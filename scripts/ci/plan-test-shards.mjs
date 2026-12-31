@@ -10,13 +10,12 @@ import {
 } from "../lib/test-projects.mjs";
 import { gitRepository } from "./git-repository.mjs";
 import { historyDirectory, writeTestHistory } from "./test-history-file.mjs";
+import { planFastBuiltShard, testShards } from "./test-plan.mjs";
 import {
   additionalCheckoutTests,
-  builtPublicationCheckoutRules,
+  builtTestResourceRules,
   isCheckoutTest,
-  planFastBuiltShard,
-  publicationCheckoutRules,
-  testShards,
+  testResourceRules,
 } from "./test-selection.mjs";
 
 export async function planTestShardInputs(vitest, tier, historyOutput) {
@@ -32,11 +31,10 @@ export async function planTestShardInputs(vitest, tier, historyOutput) {
   const full = tier === "full";
   const root = vitest.config.root;
   const repository = gitRepository(root);
-  const tests = repository
-    .listFiles("HEAD", ["src", "tests"])
-    .filter((path) => path.endsWith(".test.ts"));
-  if (!tests.every(isCheckoutTest) || !repository.regularFilesAtHead(tests))
-    return;
+  const tests = repository.listRegularFilesAtHead(["src", "tests"], (path) =>
+    path.endsWith(".test.ts"),
+  );
+  if (!tests?.every(isCheckoutTest)) return;
   const pathOf = (spec) => relative(root, spec.moduleId).replaceAll("\\", "/");
   const onArm = (path) => !LINUX_X64_BUILT_TEST_FILES.includes(path);
   const expected = full
@@ -73,17 +71,14 @@ export async function planTestShardInputs(vitest, tier, historyOutput) {
     report.wrongProjects.length
   )
     return;
-  const inherited = full ? [] : builtPublicationCheckoutRules();
+  const inherited = full ? [] : builtTestResourceRules();
   const tracked = new Set(tests);
   const inputs = {};
   for (const [index, shard] of shards.entries()) {
     const files = shard.map(pathOf);
     const additional = await additionalCheckoutTests(files, () => tests);
     if (additional.some((path) => !tracked.has(path))) return;
-    const rules = publicationCheckoutRules(
-      (test) => files.includes(test),
-      inherited,
-    );
+    const rules = testResourceRules((test) => files.includes(test), inherited);
     inputs[ids[index]] = {
       files: files.join("\n"),
       inputs: [...additional, ...rules].join("\n"),

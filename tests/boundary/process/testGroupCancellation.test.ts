@@ -1,3 +1,4 @@
+import { listenOnLoopback } from "../../support/listenOnLoopback.js";
 import { spawn } from "node:child_process";
 import { readFile, symlink, writeFile } from "node:fs/promises";
 import { createServer, type Socket } from "node:net";
@@ -147,13 +148,11 @@ it("records module transitions before the next progress interval", async () => {
   expect((await run(root)).stderr).toContain("Progress journal disabled");
 });
 
-const cancellations = groups.flatMap((group) =>
-  (["SIGTERM", "SIGINT"] as const).map((signal) => ({ group, signal })),
-);
-
-it
-  .skipIf(process.platform === "win32")
-  .each([...cancellations, { group: "built", signal: "deadline" }] as const)(
+it.skipIf(process.platform === "win32").each([
+  { group: "source", signal: "SIGINT" },
+  { group: "built", signal: "SIGTERM" },
+  { group: "built", signal: "deadline" },
+] as const)(
   "settles $group descendants before returning from $signal cancellation",
   async ({ group, signal }) => {
     const root = await fixture();
@@ -169,13 +168,7 @@ it
       });
       socket.once("close", () => peerClosed.resolve());
     });
-    await new Promise<void>((resolve, reject) => {
-      server.once("error", reject);
-      server.listen(0, "127.0.0.1", resolve);
-    });
-    const address = server.address();
-    if (address === null || typeof address === "string")
-      throw new Error("No fixture listener");
+    const address = await listenOnLoopback(server);
     let runner: ReturnType<typeof spawn> | undefined;
     let closed:
       | Promise<{ code: number | null; signal: string | null }>

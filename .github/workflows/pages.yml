@@ -26,19 +26,32 @@ jobs:
             /*
             !/CHANGELOG.md
             !/assets/rea-plugin.png
+            !/docs/releases/*.contributions.json
             !/scripts/*website*.py
-            !/scripts/verify/advertised-schemas/
+            !/scripts/*/
+            /scripts/lib/
+            !/scripts/verify-*.mjs
+            /scripts/verify-documentation-routes.mjs
+            /scripts/ci/portable-build-cache.mjs
+            /scripts/ci/static-task-context.mjs
+            /scripts/fixtures/managed/
+            /scripts/fixtures/apple/
+            /scripts/verify/*.mjs
+            /scripts/verify/managed/
+            /scripts/verify/apple/
             !/website/artwork/*.png
             !/website/locales/*/messages.po
             !/website/locales/messages.pot
             !/website/public/assets/**/*.jpg
             !/website/public/assets/**/*.mp4
             !/src/**/*.test.ts
-            /src/contracts/**/*.test.ts
+            !/src/**/*.fixture.ts
+            /src/contracts/**/*.ts
             /src/hopper/**/*.test.ts
             !/tests/*/
             /tests/support/
-            /tests/fixtures/*.ts
+            /tests/fixtures/shellStub.ts
+            /tests/fixtures/temporaryDirectory.ts
             !/tests/**/*.test.ts
             /tests/boundary/providers/hopper/**/*.test.ts
             /tests/conformance/readmeConsistency.test.ts

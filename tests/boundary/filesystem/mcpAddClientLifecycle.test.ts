@@ -40,10 +40,10 @@ import {
 import type { UninstallFileSystem } from "../../../src/application/UninstallShared.js";
 import { existingMaintenanceScope } from "../../../src/application/UpdateMaintenance.js";
 import { ArtifactResourceScope } from "../../../src/resources/ArtifactResourceScope.js";
-import { OwnedFileHandle } from "../../../src/filesystem/OwnedFileHandle.js";
 import { clearClientLocationEnvironment } from "../../fixtures/clientEnvironment.js";
 import { uninstallFileSystem } from "../../support/uninstallFileSystem.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { interceptFileCloses } from "../../support/interceptFileCloses.js";
 
 const platform = process.platform;
 const command = currentClientRegistrationCommand({ platform });
@@ -476,21 +476,14 @@ it.skipIf(platform === "win32")(
       ({ name }) => name === "fx",
     );
     if (row === undefined) throw new Error("fx has no table row");
-    const originalClose = OwnedFileHandle.prototype.close;
-    const close = vi
-      .spyOn(OwnedFileHandle.prototype, "close")
-      .mockImplementation(async function (this: OwnedFileHandle) {
-        if ((await this.handle.stat()).isDirectory())
-          throw new Error("fixture private directory close denied");
-        return originalClose.call(this);
-      });
-    try {
-      await expect(
-        configureClientConfiguration(row, {}, command),
-      ).rejects.toMatchObject({ cleanupIncomplete: true });
-    } finally {
-      close.mockRestore();
-    }
+    interceptFileCloses(async ({ owner, close }) => {
+      if ((await owner.handle.stat()).isDirectory())
+        throw new Error("fixture private directory close denied");
+      return close();
+    });
+    await expect(
+      configureClientConfiguration(row, {}, command),
+    ).rejects.toMatchObject({ cleanupIncomplete: true });
   },
 );
 

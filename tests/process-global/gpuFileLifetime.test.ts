@@ -11,6 +11,7 @@ import {
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { phaseGate } from "../support/lifecycleHarness.js";
 import { amdFixture, cudaFixture } from "../fixtures/gpu/codeObjects.js";
+import { interceptFileHandles } from "../support/interceptFileHandles.js";
 type ReadFile = (
   buffer: Buffer,
   offset: number,
@@ -79,17 +80,10 @@ it("reserves the inspection work budget before reading aliased HIP payloads", as
   } finally {
     await file.close();
   }
-  const handle = await open(path, "r"),
-    prototype = Object.getPrototypeOf(handle) as { read: ReadFile };
-  await handle.close();
-  const read = prototype.read;
   let payloadReads = 0;
-  const spy = vi.spyOn(prototype, "read").mockImplementation(async function (
-    this: FileHandle,
-    ...args: Parameters<ReadFile>
-  ) {
+  const spy = interceptFileHandles("read", async ({ args, run }) => {
     if (args[3] === start && args[2] === payloadSize) payloadReads++;
-    return read.apply(this, args);
+    return run(...args);
   });
   const provider = new GpuCodeObjectsProvider();
   try {

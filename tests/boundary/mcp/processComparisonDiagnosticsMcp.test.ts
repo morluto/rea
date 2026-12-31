@@ -1,12 +1,11 @@
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
+import { cancelledToolCall } from "../../support/mcp/cancelledToolCall.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { expect, it, onTestFinished, vi } from "vitest";
 import * as comparisonSemantics from "../../../src/domain/comparisonSemantics.js";
-import { observeOutcome } from "../../support/lifecycleHarness.js";
-import { observeToolCall } from "../../support/mcpToolCallObserver.js";
 
 import { compareProcessCaptureFiles } from "../../support/cli/processComparisonCli.js";
 import { PROCESS_PROVIDER } from "../../../src/domain/process/processEvidenceProvider.js";
@@ -246,7 +245,7 @@ it("stops scanning the terminal prefix after SDK cancellation", async () => {
       },
     },
   };
-  const controller = new AbortController();
+  const cancelled = cancelledToolCall(client, request);
   const compareValue = comparisonSemantics.sameJsonValue;
   let compared = 0;
   const comparisons = vi
@@ -262,32 +261,17 @@ it("stops scanning the terminal prefix after SDK cancellation", async () => {
         left.data.startsWith(frameMarker)
       ) {
         compared++;
-        if (compared === 1) setImmediate(() => controller.abort());
+        if (compared === 1) cancelled.cancelNextTurn();
       }
       return compareValue(left, right);
     });
-  const observed = observeToolCall(request.name, { kind: "none" });
-  const serverSettlement = new Promise<never>(() => undefined);
-  try {
-    const outcome = await observeOutcome(
-      client.callTool(request, { signal: controller.signal }),
-    );
-    await observed.settled(serverSettlement, "cancelled process comparison");
-    expect(compared).toBeGreaterThan(0);
-    expect(compared).toBeLessThan(frameCount);
-    expect(outcome.ok).toBe(false);
-    await observed.cancelled(
-      serverSettlement,
-      "SDK terminal comparison cancellation",
-    );
-    expect(observed.replies).toEqual([]);
-    expect(session.recordsForAnalysis()).toEqual([leftCapture, rightCapture]);
-    expect(session.listUnknowns({})).toEqual([]);
-  } finally {
-    controller.abort();
-    observed.restore();
-    comparisons.mockRestore();
-  }
+  onTestFinished(() => comparisons.mockRestore());
+  await cancelled.run();
+  comparisons.mockRestore();
+  expect(compared).toBeLessThan(frameCount);
+  expect(cancelled.replies).toEqual([]);
+  expect(session.recordsForAnalysis()).toEqual([leftCapture, rightCapture]);
+  expect(session.listUnknowns({})).toEqual([]);
 
   await expect(client.ping()).resolves.toEqual({});
   const retry = await client.callTool(request);

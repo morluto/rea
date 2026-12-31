@@ -117,6 +117,14 @@ const vitestSpecifiers = function* (source, tokens, literals) {
   }
 };
 
+export const mayNameFixtureDirectory = (file, source) => {
+  const url = source.indexOf("URL");
+  if (url < 0) return false;
+  const marker = isFixturePath(file) ? "${" : "/${";
+  const start = source.indexOf(marker, url + 3);
+  return start >= 0 && source.includes("meta", start + marker.length);
+};
+
 const fixtureUrlDirectory = (path, source, tokens, index) => {
   if (
     !isUrlConstructorArgument(tokens, index) ||
@@ -178,11 +186,59 @@ export const referencesOf = (path, source) => {
   };
 };
 
-export const mayImport = (file, source, targets) => {
-  if (/%[\da-fA-F]{2}/u.test(source)) return true;
+const mentionsDirectory = (file, target, mentions) => {
+  const stem = posix.basename(target) + "/";
+  if (!mentions(stem)) return false;
+  const parent = posix.dirname(target);
+  return (
+    parent === "." ||
+    file.startsWith(`${parent}/`) ||
+    mentions(`${posix.basename(parent)}/${stem}`) ||
+    mentions(`./${stem}`) ||
+    mentions(`//${stem}`)
+  );
+};
+
+const moduleSuffix = ".mjs";
+
+const modulePrefixes = (...texts) =>
+  texts
+    .filter((text) => text?.includes(moduleSuffix))
+    .map((text) =>
+      text.slice(0, text.lastIndexOf(moduleSuffix) + moduleSuffix.length),
+    );
+
+export const mayImport = (file, source, targets, kind = "file") => {
+  let decoded;
+  const percent = source.indexOf("%");
+  if (percent >= 0 && /%[\da-fA-F]{2}/u.test(source.slice(percent))) {
+    try {
+      decoded = source.replace(/(?:%[\da-fA-F]{2})+/gu, decodeURIComponent);
+    } catch {
+      return true;
+    }
+  }
+  const mentions = (text, path = file) =>
+    source.includes(text) || decoded?.includes(text) || path.includes(text);
+  const multiple = (targets.size ?? targets.length) > 1;
+  let mentionsTest;
+  let prefixes;
   for (const target of targets) {
-    const stem = posix.basename(target).replace(/\.m?ts$/u, ".");
-    if (source.includes(stem) || file.includes(stem)) return true;
+    if (multiple && kind === "file" && target.endsWith(moduleSuffix)) {
+      prefixes ??= modulePrefixes(source, decoded, file);
+      if (!prefixes.length) continue;
+      const name = posix.basename(target);
+      if (prefixes.some((prefix) => prefix.includes(name))) return true;
+      continue;
+    }
+    if (multiple && target.endsWith(".test.ts")) {
+      mentionsTest ??= mentions(".test.", posix.dirname(file));
+      if (!mentionsTest) continue;
+    }
+    if (kind === "directory") {
+      if (mentionsDirectory(file, target, mentions)) return true;
+    } else if (mentions(posix.basename(target).replace(/\.m?ts$/u, ".")))
+      return true;
   }
   return false;
 };

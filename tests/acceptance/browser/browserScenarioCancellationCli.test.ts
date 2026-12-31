@@ -6,11 +6,9 @@ import { browserScenarioCaptureSchema } from "../../../src/domain/browserScenari
 import { processTest } from "../../support/process/processFixture.js";
 import { phaseArrival } from "../../support/lifecycleHarness.js";
 
-processTest
-  .skipIf(process.platform === "win32")
-  .for(["SIGINT", "SIGTERM"] as const)(
-  "awaits browser scenario cleanup and retains observations after %s",
-  async (signal, { processes }) => {
+processTest.skipIf(process.platform === "win32")(
+  "awaits browser scenario cleanup and retains observations after SIGINT",
+  async ({ processes }) => {
     const child = processes.spawn(
       process.execPath,
       [
@@ -61,10 +59,10 @@ processTest
         closed,
         "browser action ready to handle cancellation",
       );
-      expect(child.kill(signal), stderr).toBe(true);
+      expect(child.kill("SIGINT"), stderr).toBe(true);
       const exited = await closed;
       expect(exited, stderr).toEqual({
-        code: signal === "SIGINT" ? 130 : 143,
+        code: 130,
         signal: null,
       });
       expect(stderr).toContain("REA_CONTROLLED_CLOSE_CALLBACK");

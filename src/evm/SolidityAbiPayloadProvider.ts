@@ -149,7 +149,7 @@ export class SolidityAbiPayloadProvider implements SolidityAbiPayloadPort {
           input.max_decoded_words,
         ),
       },
-      options,
+      options?.signal,
       async (read) => {
         const abiSource = await read(abiFile);
         const { shape, entries, items, rejected } = readAbi(abiSource.bytes);

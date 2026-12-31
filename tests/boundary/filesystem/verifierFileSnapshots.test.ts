@@ -46,6 +46,7 @@ it("reports both a missing tracked file and a failed Skills CLI install", async 
   const root = await createTestTempDirectory("rea-skill-source-");
   const workspace = await createTestTempDirectory("rea-skill-workspace-");
   await writeSkillsTool(root);
+  await writeFile(join(root, "present.txt"), "tracked");
 
   const installFailure = new Error("Skills install failed");
   await expect(
@@ -53,7 +54,9 @@ it("reports both a missing tracked file and a failed Skills CLI install", async 
       root,
       workspace,
       commands: {
-        exec: async () => ({ stdout: "100644 missing.txt\0" }),
+        exec: async () => ({
+          stdout: "100644 present.txt\0" + "100644 missing.txt\0",
+        }),
         execNpm: async () => {
           throw installFailure;
         },
@@ -89,6 +92,7 @@ it.skipIf(process.platform === "win32")(
     await writeFile(join(root, unusual), "literal newline");
     await mkdir(join(root, "nested/inputs"), { recursive: true });
     await writeFile(join(root, "nested/inputs/原名.java"), "tracked");
+    await writeFile(join(root, "nested/inputs/second.java"), "also tracked");
     await workflowGit(root, ["add", "--", "."]);
     await workflowGit(root, ["commit", "-qm", "fixture"]);
     const head = await workflowGit(root, ["rev-parse", "HEAD"]);
@@ -108,6 +112,7 @@ it.skipIf(process.platform === "win32")(
     const stopBeforeInstall = new Error("Snapshot ready for inspection");
     const snapshot = join(workspace, "repository");
     const commands = await snapshotCommands(workspace);
+    let installSettled = false;
     await withVerifierCleanup(async () => {
       await expect(
         verifyRepositorySkill({
@@ -115,12 +120,21 @@ it.skipIf(process.platform === "win32")(
           workspace,
           commands: {
             exec: async (...args: Parameters<typeof commands.exec>) => {
+              if (args[0] === "/usr/bin/mkbom")
+                expect(installSettled).toBe(true);
               const result = await commands.exec(...args);
               if (args[0] === "/usr/bin/ditto")
                 await rm(join(snapshot, "omitted.txt"), { force: true });
               return result;
             },
             execNpm: async () => {
+              if (process.platform === "darwin")
+                await expect
+                  .poll(() =>
+                    readFile(join(workspace, "snapshot-paths"), "utf8"),
+                  )
+                  .toContain("./tracked file\n");
+              installSettled = true;
               throw stopBeforeInstall;
             },
           },
@@ -140,6 +154,7 @@ it.skipIf(process.platform === "win32")(
       );
       expect(await readdir(join(snapshot, "nested/submodule"))).toEqual([]);
       expect(await readdir(join(snapshot, "nested/inputs"))).toEqual([
+        "second.java",
         "原名.java",
       ]);
       expect(await readFile(join(snapshot, unusual), "utf8")).toBe(

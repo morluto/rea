@@ -69,7 +69,11 @@ import {
   FIT_EMBEDDED,
   FIT_EXTERNAL,
 } from "../../../src/artifacts/fit/FitImage.fixture.js";
-import { devicetreeFixture } from "../../../src/domain/firmware/devicetree.fixture.js";
+import {
+  devicetreeFixture,
+  dtString,
+} from "../../../src/domain/firmware/devicetree.fixture.js";
+import { buildIso9660Image } from "../../../src/domain/iso9660/iso9660.fixture.js";
 import {
   gzipTarFixture,
   withGzipExtraField,
@@ -88,6 +92,7 @@ import {
   riffXma2Fixture,
   vulkanPipelineCacheFixture,
 } from "../../../src/artifacts/mediaAsset/mediaAsset.fixture.js";
+import { interceptFileHandles } from "../../support/interceptFileHandles.js";
 
 it.concurrent.for([
   [4000, false],
@@ -1024,12 +1029,21 @@ it("classifies a FIT by its /images node and a plain DTB as a devicetree artifac
   const itb = join(directory, "boot.itb");
   const extensionless = join(directory, "boot");
   const dtb = join(directory, "board.dtb");
+  const late = join(directory, "late-images");
   await Promise.all([
+    writeFile(
+      late,
+      devicetreeFixture({
+        name: "",
+        properties: { description: dtString("a".repeat(5000)) },
+        children: [{ name: "images" }],
+      }),
+    ),
     writeFile(itb, FIT_EMBEDDED),
     writeFile(extensionless, FIT_EXTERNAL),
     writeFile(dtb, devicetreeFixture()),
   ]);
-  for (const path of [itb, extensionless])
+  for (const path of [itb, extensionless, late])
     expect(await parseBinaryTarget(path)).toMatchObject({
       ok: true,
       value: { kind: "archive", format: "fit" },
@@ -1037,6 +1051,23 @@ it("classifies a FIT by its /images node and a plain DTB as a devicetree artifac
   expect(await parseBinaryTarget(dtb)).toMatchObject({
     ok: true,
     value: { kind: "artifact", format: "devicetree" },
+  });
+});
+
+it("opens an ISO 9660 image named like a Hopper database as an archive", async () => {
+  const path = join(
+    await createTestTempDirectory("rea-iso-target-"),
+    "installer.hop",
+  );
+  await writeFile(
+    path,
+    buildIso9660Image({
+      files: [{ path: "README.TXT", bytes: Buffer.from("readme") }],
+    }).bytes,
+  );
+  expect(await parseBinaryTarget(path)).toMatchObject({
+    ok: true,
+    value: { kind: "archive", format: "iso9660" },
   });
 });
 
@@ -1079,9 +1110,18 @@ it("classifies stored and gzip-compressed tar archives as tar whatever their nam
   const stored = join(directory, "release.tar");
   const gzip = join(directory, "package.unitypackage");
   const extra = join(directory, "package-with-extra");
+  const split = join(directory, "split-package");
+  const archive = tarFixture(RELEASE_TAR_MEMBERS);
   const plainGzip = join(directory, "notes.gz");
   await Promise.all([
-    writeFile(stored, tarFixture(RELEASE_TAR_MEMBERS)),
+    writeFile(stored, archive),
+    writeFile(
+      split,
+      Buffer.concat([
+        gzipSync(archive.subarray(0, 511)),
+        withGzipExtraField(gzipSync(archive.subarray(511)), 65_531),
+      ]),
+    ),
     writeFile(gzip, gzipTarFixture(RELEASE_TAR_MEMBERS)),
     writeFile(
       extra,
@@ -1092,7 +1132,7 @@ it("classifies stored and gzip-compressed tar archives as tar whatever their nam
       withGzipExtraField(gzipSync(Buffer.alloc(4096, 0x41)), 9000),
     ),
   ]);
-  for (const path of [stored, gzip, extra])
+  for (const path of [stored, gzip, extra, split])
     expect(await parseBinaryTarget(path)).toMatchObject({
       ok: true,
       value: { kind: "archive", format: "tar" },
@@ -1350,71 +1390,51 @@ describe("binary target I/O: explicit kinds and database identity", () => {
         writeFile(join(directory, name), signature),
       ),
     );
-    const probe = await open(join(directory, "renamed.bin"), "r");
-    const prototype = Object.getPrototypeOf(probe) as {
-      read(
-        this: FileHandle,
-        buffer: Buffer,
-        offset: number,
-        length: number,
-        position: number | null,
-      ): Promise<{ bytesRead: number; buffer: Buffer }>;
-    };
-    await probe.close();
-    const original = prototype.read;
-    const reads = vi.spyOn(prototype, "read").mockImplementation(function (
-      this: FileHandle,
-      buffer,
-      offset,
-      length,
-      position,
-    ) {
-      return original.call(
-        this,
-        buffer,
-        offset,
-        position === 0 ? Math.min(length, 2) : length,
-        position,
-      );
-    });
-    try {
-      const parse = (
-        name: string,
-        targetKind?: BinaryTargetResolverOptions["targetKind"],
-      ) =>
-        parseBinaryTarget(name, {
-          cwd: directory,
-          ...(targetKind === undefined ? {} : { targetKind }),
-        });
-      const databases = [
-        ["renamed.bin", undefined, "ida"],
-        ["legacy.idb", undefined, "ida"],
-        ["renamed.bin", "database", "ida"],
-        ["sample.hop", undefined, "hopper"],
-        ["truncated.i64", "database", null],
-        ["saved-analysis", "database", null],
-      ] as const;
-      const results = await Promise.all(
-        databases.map(([name, kind]) => parse(name, kind)),
-      );
-      expect(results).toMatchObject(
-        databases.map(([name, , databaseEngine]) => ({
-          ok: true,
-          value: {
-            path: join(directory, name),
-            kind: "database",
-            format: "analysis-database",
-            databaseEngine,
-          },
-        })),
-      );
-      expect(await parse("spoofed.i64")).toMatchObject({ ok: false });
-      expect(await parse("renamed.bin", "executable")).toMatchObject({
-        ok: false,
+    interceptFileHandles(
+      "read",
+      ({ args: [buffer, offset, length, position], run }) => {
+        return run(
+          buffer,
+          offset,
+          position === 0 ? Math.min(length, 2) : length,
+          position,
+        );
+      },
+    );
+    const parse = (
+      name: string,
+      targetKind?: BinaryTargetResolverOptions["targetKind"],
+    ) =>
+      parseBinaryTarget(name, {
+        cwd: directory,
+        ...(targetKind === undefined ? {} : { targetKind }),
       });
-    } finally {
-      reads.mockRestore();
-    }
+    const databases = [
+      ["renamed.bin", undefined, "ida"],
+      ["legacy.idb", undefined, "ida"],
+      ["renamed.bin", "database", "ida"],
+      ["sample.hop", undefined, "hopper"],
+      ["truncated.i64", "database", null],
+      ["saved-analysis", "database", null],
+    ] as const;
+    const results = await Promise.all(
+      databases.map(([name, kind]) => parse(name, kind)),
+    );
+    expect(results).toMatchObject(
+      databases.map(([name, , databaseEngine]) => ({
+        ok: true,
+        value: {
+          path: join(directory, name),
+          kind: "database",
+          format: "analysis-database",
+          databaseEngine,
+        },
+      })),
+    );
+    expect(await parse("spoofed.i64")).toMatchObject({ ok: false });
+    expect(await parse("renamed.bin", "executable")).toMatchObject({
+      ok: false,
+    });
   });
 });
 

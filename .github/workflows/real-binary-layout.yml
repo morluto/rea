@@ -53,7 +53,11 @@ jobs:
             !/website/
             !/CHANGELOG.md
             !/scripts/*website*.py
-            !/scripts/verify/advertised-schemas/
+            !/scripts/lint/
+            !/scripts/verify/
+            /scripts/verify/javascript/
+            /scripts/verify/managed/
+            !/src/**/*.fixture.ts
             !/tests/
             /tests/conformance/
             /tests/fixtures/historicalHar.ts

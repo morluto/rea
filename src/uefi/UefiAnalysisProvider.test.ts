@@ -1107,6 +1107,75 @@ it.each([
   },
 );
 
+it("retains an opaque volume and scopes its unparsed range to the selected volume", async () => {
+  const module = driverFile(buildSection(0x10, MODULE_A));
+  const nvDataGuid = "fff12b8d-7696-4c8b-a985-2747075b4f50";
+  const valid = buildFv({
+    fileSystemGuid: FFS3_FILE_SYSTEM_GUID,
+    files: [module],
+  });
+  const opaque = buildFv({ fileSystemGuid: nvDataGuid, files: [module] });
+  const suffix = Buffer.from("vendor footer");
+  const opaqueOffset = valid.buffer.length;
+  const opaqueRange = {
+    offset: opaqueOffset + opaque.headerLength,
+    length: opaque.buffer.length - opaque.headerLength,
+  };
+  const { inspect, extract } = await uefiFixture(
+    Buffer.concat([valid.buffer, opaque.buffer, suffix]),
+  );
+
+  const inspected = await inspect();
+  expect(inspected.coverage).toBe("partial");
+  expect(inspected.firmware_volumes).toMatchObject([
+    { offset: 0, ffs_files: [{ guid: GUID_DRIVER }] },
+    { offset: opaqueOffset, file_system_guid: nvDataGuid, ffs_files: [] },
+  ]);
+  expect(inspected.unknown_regions).toContainEqual(
+    expect.objectContaining({
+      classification: "unsupported-file-system",
+      sha256: sha256(opaque.buffer.subarray(opaque.headerLength)),
+      ...opaqueRange,
+    }),
+  );
+
+  const opaqueGap = {
+    kind: "unparsed-region",
+    logical_path: `flash/FV@0x${opaqueOffset.toString(16)}`,
+    source_stream: null,
+    range: opaqueRange,
+  };
+  const whole = await extract("whole");
+  expect(whole.files.map((file) => file.sha256)).toEqual([sha256(MODULE_A)]);
+  expect(whole).toMatchObject({
+    coverage: "partial",
+    extraction_gaps: [
+      opaqueGap,
+      {
+        kind: "unparsed-region",
+        logical_path: "flash",
+        source_stream: null,
+        range: {
+          offset: opaqueOffset + opaque.buffer.length,
+          length: suffix.length,
+        },
+      },
+    ],
+  });
+  expect(
+    await extract("volume", { target: { kind: "volume", offset: 0 } }),
+  ).toMatchObject({ coverage: "complete", extraction_gaps: [] });
+  expect(
+    await extract("opaque", {
+      target: { kind: "volume", offset: opaqueOffset },
+    }),
+  ).toMatchObject({
+    coverage: "partial",
+    files: [],
+    extraction_gaps: [opaqueGap],
+  });
+});
+
 it("scopes a short non-erased FFS suffix to its own volume", async () => {
   const raw = rawFile(Buffer.alloc(3992, 0x42));
   const damaged = buildFv({ files: [raw] }).buffer;

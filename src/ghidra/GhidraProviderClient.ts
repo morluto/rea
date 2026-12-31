@@ -23,7 +23,6 @@ import {
   DEFAULT_GHIDRA_VALUE_FLOW_MAX_INPUTS_PER_OPERATION,
   DEFAULT_GHIDRA_VALUE_FLOW_MAX_EDGES,
 } from "../domain/analysisResourceLimits.js";
-import { analysisClientFailureForOperation } from "../providers/AnalysisClientFailure.js";
 import { MachoEncryptionObservation } from "../providers/MachoEncryptionObservation.js";
 import { AbortedWait } from "../process/AbortablePromise.js";
 import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
@@ -31,7 +30,6 @@ import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { GHIDRA_BRIDGE_SOURCES } from "./GhidraBridgeSources.js";
 import { ghidraProfileComImport } from "./GhidraComImport.js";
-import { GHIDRA_RESTRICTED_TEMP_REMEDIATION } from "./GhidraTemporaryDirectory.js";
 
 import {
   createAnalysisExecution,
@@ -70,7 +68,7 @@ import {
 } from "./GhidraAnalyzerOptions.js";
 import { isGhidraArmSoftFloatTarget } from "./GhidraArmProfile.js";
 import {
-  ghidraMipsProfileMismatchReason,
+  ghidraMipsProfileMismatch,
   GHIDRA_MIPS_SOFT_FLOAT_STORAGE,
   ghidraMipsEarlierIsaLimitations,
   ghidraMipsAnalysisThreads,
@@ -180,14 +178,7 @@ import {
   machoTargetSliceOffset,
   type MachoProgramInput,
 } from "../domain/apple/machoEncryptionLimitations.js";
-import {
-  GhidraSessionError,
-  isGhidraInputFailureCode,
-} from "./GhidraSessionError.js";
-import {
-  ghidraFileOffsetOutcome,
-  ghidraFileOffsetUnavailable,
-} from "./GhidraFileOffsetFailure.js";
+import { GhidraSessionError } from "./GhidraSessionError.js";
 import type { GhidraSessionInfo } from "./GhidraSessionValues.js";
 import { ghidraExtensionFailure } from "./extensions/GhidraExtensionFailures.js";
 import {
@@ -439,6 +430,7 @@ export const createGhidraProviderClient = (input: {
       ghidraProfileConflict(
         "open_binary",
         "Resolve the soft-float MIPS storage policy into the analysis profile before opening the session.",
+        { rejection: "mips_soft_float_storage_mismatch" },
       ),
     );
   const analysisThreads = ghidraMipsAnalysisThreads(
@@ -454,6 +446,7 @@ export const createGhidraProviderClient = (input: {
       ghidraProfileConflict(
         "open_binary",
         "The committed analysis profile records another Ghidra thread count for this MIPS import; reopen the target to resolve a new profile.",
+        { rejection: "mips_analysis_threads_mismatch" },
       ),
     );
   const elfImageBase = ghidraMipsElfImageBase(target);
@@ -466,6 +459,7 @@ export const createGhidraProviderClient = (input: {
     return err(
       new ProviderAdapterError("ghidra", "open_binary", {
         diagnostics: {
+          rejection: "mips_image_base_mismatch",
           reason:
             "Resolve the MIPS shared-image link base into the analysis profile before opening the session.",
         },
@@ -628,6 +622,7 @@ export const createGhidraProviderClient = (input: {
       ghidraProfileConflict(
         "open_binary",
         `The committed profile pins the ${pinnedLanguage.languageId} language, which the current target does not establish; reopen an admitted target to resolve a new profile.`,
+        { rejection: "pinned_language_not_established" },
       ),
     );
   if (
@@ -640,7 +635,7 @@ export const createGhidraProviderClient = (input: {
         `The committed profile pins its import language, ${pinnedLanguage.languageId}; REA_GHIDRA_LANGUAGE_ID/REA_GHIDRA_COMPILER_SPEC_ID cannot be combined with it. Reopen the target without the override.`,
       ),
     );
-  const mipsProfileMismatch = ghidraMipsProfileMismatchReason(
+  const mipsProfileMismatch = ghidraMipsProfileMismatch(
     target,
     committedProfile.parameters,
     project !== undefined &&
@@ -648,7 +643,11 @@ export const createGhidraProviderClient = (input: {
         "existing-project-private-copy",
   );
   if (mipsProfileMismatch !== null)
-    return err(ghidraProfileConflict("open_binary", mipsProfileMismatch));
+    return err(
+      ghidraProfileConflict("open_binary", mipsProfileMismatch.reason, {
+        rejection: mipsProfileMismatch.rejection,
+      }),
+    );
   if (
     !sameGhidraLanguageOverride(
       parameterLanguage,

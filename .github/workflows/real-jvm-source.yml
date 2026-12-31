@@ -134,6 +134,9 @@ jobs:
             !/scripts/*website*.py
             !/scripts/*/
             /scripts/lib/
+            !/scripts/verify-*.mjs
+            /scripts/verify-jvm.mjs
+            /scripts/verify-windows-native-artifact.mjs
             /scripts/verify/jvm/
             !/src/**/*.fixture.ts
             !/src/**/*.test.ts

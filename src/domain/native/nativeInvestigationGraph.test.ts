@@ -86,6 +86,32 @@ const graph = nativeInvestigationGraphSchema.parse({
   truncated: false,
 });
 
+const buildTappedDocument = (
+  relativePath: string,
+  objects: Readonly<Record<string, Readonly<Record<string, string>>>>,
+  destinationId = "controller",
+) =>
+  buildInterfaceBuilderAnalysis({
+    targetSha256: "b".repeat(64),
+    toolVersion: "test",
+    documents: [
+      {
+        relativePath,
+        archiveSha256: "c".repeat(64),
+        documentKind: relativePath.includes("storyboardc")
+          ? "storyboard_scene"
+          : "nib",
+        raw: {
+          "com.apple.ibtool.document.objects": objects,
+          "com.apple.ibtool.document.connections": {
+            button: [{ type: "action", label: "buildTapped:", destinationId }],
+          },
+        },
+      },
+    ],
+    limits: interfaceBuilderLimitsSchema.parse({}),
+  });
+
 describe("native investigation graph traces", () => {
   it.each(["forward", "backward"] as const)(
     "keeps both endpoints of retained edges within the %s node budget",
@@ -290,32 +316,9 @@ describe("Interface Builder dispatch joins", () => {
   ])(
     "joins the declared $className without mixing record and implementation offsets",
     ({ className, recordOffset, existingOffset }) => {
-      const ui = buildInterfaceBuilderAnalysis({
-        targetSha256: "b".repeat(64),
-        toolVersion: "test",
-        documents: [
-          {
-            relativePath: "Main.storyboardc/scene.nib/objects.nib",
-            archiveSha256: "c".repeat(64),
-            documentKind: "storyboard_scene",
-            raw: {
-              "com.apple.ibtool.document.objects": {
-                controller: { customClass: className },
-                button: { class: "UIButton", title: "Build" },
-              },
-              "com.apple.ibtool.document.connections": {
-                button: [
-                  {
-                    type: "action",
-                    label: "buildTapped:",
-                    destinationId: "controller",
-                  },
-                ],
-              },
-            },
-          },
-        ],
-        limits: interfaceBuilderLimitsSchema.parse({}),
+      const ui = buildTappedDocument("Main.storyboardc/scene.nib/objects.nib", {
+        controller: { customClass: className },
+        button: { class: "UIButton", title: "Build" },
       });
       const recordLocation = {
         address: recordOffset === null ? "0x1000" : "0x2000",
@@ -402,32 +405,9 @@ describe("Objective-C category ownership joins", () => {
   ])(
     "matches exact instance owner $className with category $category",
     ({ className, category }) => {
-      const ui = buildInterfaceBuilderAnalysis({
-        targetSha256: "b".repeat(64),
-        toolVersion: "test",
-        documents: [
-          {
-            relativePath: "Main.nib",
-            archiveSha256: "c".repeat(64),
-            documentKind: "nib",
-            raw: {
-              "com.apple.ibtool.document.objects": {
-                controller: { customClass: className },
-                button: { class: "UIButton" },
-              },
-              "com.apple.ibtool.document.connections": {
-                button: [
-                  {
-                    type: "action",
-                    label: "buildTapped:",
-                    destinationId: "controller",
-                  },
-                ],
-              },
-            },
-          },
-        ],
-        limits: interfaceBuilderLimitsSchema.parse({}),
+      const ui = buildTappedDocument("Main.nib", {
+        controller: { customClass: className },
+        button: { class: "UIButton" },
       });
       const metadata = {
         objc_classes: [],
@@ -491,33 +471,14 @@ describe("Objective-C category ownership joins", () => {
 
 describe("placeholder dispatch joins", () => {
   it("keeps a unique selector match inferred when the receiver is only a placeholder", () => {
-    const ui = buildInterfaceBuilderAnalysis({
-      targetSha256: "b".repeat(64),
-      toolVersion: "test",
-      documents: [
-        {
-          relativePath: "Main.storyboardc/scene.nib/objects.nib",
-          archiveSha256: "c".repeat(64),
-          documentKind: "storyboard_scene",
-          raw: {
-            "com.apple.ibtool.document.objects": {
-              receiver: { class: "NSStoryboardPlaceholder" },
-              button: { class: "UIButton", title: "Build" },
-            },
-            "com.apple.ibtool.document.connections": {
-              button: [
-                {
-                  type: "action",
-                  label: "buildTapped:",
-                  destinationId: "receiver",
-                },
-              ],
-            },
-          },
-        },
-      ],
-      limits: interfaceBuilderLimitsSchema.parse({}),
-    });
+    const ui = buildTappedDocument(
+      "Main.storyboardc/scene.nib/objects.nib",
+      {
+        receiver: { class: "NSStoryboardPlaceholder" },
+        button: { class: "UIButton", title: "Build" },
+      },
+      "receiver",
+    );
     const joined = joinInterfaceBuilderDispatch(ui.graph, {
       objc_classes: [],
       objc_protocols: [],
@@ -565,32 +526,13 @@ describe("placeholder dispatch joins", () => {
 });
 
 it("counts an authored action with an unresolved receiver in dispatch coverage", () => {
-  const ui = buildInterfaceBuilderAnalysis({
-    targetSha256: "b".repeat(64),
-    toolVersion: "test",
-    limits: interfaceBuilderLimitsSchema.parse({}),
-    documents: [
-      {
-        relativePath: "Main.nib",
-        archiveSha256: "c".repeat(64),
-        documentKind: "nib",
-        raw: {
-          "com.apple.ibtool.document.objects": {
-            button: { class: "UIButton" },
-          },
-          "com.apple.ibtool.document.connections": {
-            button: [
-              {
-                type: "action",
-                label: "buildTapped:",
-                destinationId: "missing",
-              },
-            ],
-          },
-        },
-      },
-    ],
-  });
+  const ui = buildTappedDocument(
+    "Main.nib",
+    {
+      button: { class: "UIButton" },
+    },
+    "missing",
+  );
   const joined = joinInterfaceBuilderDispatch(
     ui.graph,
     objcSwiftMetadataSchema.parse({ db_save_result: null }),

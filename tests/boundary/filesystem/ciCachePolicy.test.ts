@@ -25,6 +25,7 @@ import {
   packageScriptNames,
   packageVerificationCommand,
   stepConditionValue,
+  workflowCheckoutRules,
 } from "../../support/workflowSteps.js";
 
 const policyExpression = (expression: string) =>
@@ -700,7 +701,11 @@ printf '%s\n' 'C:\Users\runner with spaces\AppData\Local\npm-cache'
             (candidate, candidateIndex) =>
               candidateIndex > index &&
               typeof candidate.run === "string" &&
-              candidate.run.split("\n").includes("npm ci"),
+              candidate.run
+                .split("\n")
+                .some(
+                  (line) => line === "npm ci" || line === "corepack npm ci",
+                ),
           );
           expect(
             npmCiIndex,
@@ -894,27 +899,33 @@ it.each([
   },
 );
 
-it("checks unused code after preparing the build without transferring Knip metadata", () => {
+it("prepares test artifacts once and checks unused code only for code builds", async () => {
   const ci = workflows.find(({ file }) => file === "ci.yml");
   const steps = ci?.workflow.jobs?.build?.steps ?? [];
-  const prepare = steps.findIndex(
-    (step) => step.run === "node --run test:prepare",
+  const prepare = "node --run test:prepare";
+  const combined = prepare + " -- knip --continue=dependencies-successful";
+  const builds = steps.filter(
+    (step) =>
+      typeof step.run === "string" &&
+      (step.run.startsWith(prepare) || /\bknip\b/u.test(step.run)),
   );
-  const check = steps.findIndex(
-    (step) => step.run === "node scripts/run-turbo.mjs run knip",
-  );
-  expect(prepare).toBeGreaterThanOrEqual(0);
-  expect(check).toBeGreaterThan(prepare);
-  expect(steps[check]?.["continue-on-error"] ?? false).toBe(false);
-  const condition = z.string().parse(steps[check]?.if);
+  expect(builds.map((step) => step.run)).toEqual([combined, prepare]);
+  for (const step of builds)
+    expect(step["continue-on-error"] ?? false).toBe(false);
   for (const tier of ["fast", "warm", "full"]) {
     for (const code of [true, false]) {
       const needs = { changes: { outputs: { tier, code: String(code) } } };
-      expect(evaluatePolicy(condition, { needs, success: () => true })).toBe(
-        code,
+      const selected = builds.filter((step) =>
+        stepConditionValue(z.string().parse(step.if), { needs }),
       );
+      expect(selected.map((step) => step.run)).toEqual([
+        code ? combined : prepare,
+      ]);
     }
   }
+  expect(JSON.parse(await readFile("turbo.json", "utf8"))).toMatchObject({
+    tasks: { knip: { dependsOn: expect.arrayContaining(["compile"]) } },
+  });
   expect(
     steps.some((step) => step.with?.path === "node_modules/.cache/knip"),
   ).toBe(false);
@@ -1204,6 +1215,27 @@ it("shares the portable build cache for confirmed Windows tests", () => {
   }
 });
 
+it("restores npm downloads in the Windows client checkout", async () => {
+  const entry = workflows.find(
+    (item) => item.file === "real-client-registration.yml",
+  );
+  const steps = entry?.workflow.jobs?.["opencode-windows"]?.steps ?? [];
+  const checkout = steps.find((step) =>
+    step.uses?.startsWith("actions/checkout@"),
+  )?.with;
+  const rules = z.string().parse(checkout?.["sparse-checkout"]);
+  const root = await createTestTempDirectory("rea-windows-client-checkout-");
+  const action = ".github/actions/npm-cache/action.yml";
+  expect(
+    await sparseCheckoutFiles(root, workflowCheckoutRules(rules, { env: {} }), [
+      action,
+    ]),
+  ).toEqual([action]);
+  expect(steps.map((step) => step.uses)).toContain(
+    "./.github/actions/npm-cache",
+  );
+});
+
 it("keeps the JVM build, Java fixtures and named suites in each matrix checkout", async () => {
   const patches = await trackedWorkflowFiles("patches");
   for (const [file, job] of [
@@ -1235,14 +1267,17 @@ it("keeps the JVM build, Java fixtures and named suites in each matrix checkout"
       "native/windows/src/addon.cc",
       "scripts/prepare.mjs",
       "scripts/lib/verifier-source-loader.mjs",
-      "scripts/verify-jvm.mjs",
-      "scripts/verify/jvm/fetch-vineflower.sh",
       "src/main.ts",
       "src/application/java/JvmDebugMetadataService.ts",
       "tsconfig.build.json",
       "turbo.json",
       ...requested,
     ];
+    const verifiers = [
+      "scripts/verify-jvm.mjs",
+      "scripts/verify-windows-native-artifact.mjs",
+    ];
+    const fetcher = "scripts/verify/jvm/fetch-vineflower.sh";
     const support = [
       "src/domain/desktop/zipArchive.fixture.ts",
       "tests/ciTestSequencer.ts",
@@ -1258,6 +1293,9 @@ it("keeps the JVM build, Java fixtures and named suites in each matrix checkout"
     const selected = await sparseCheckoutFiles(root, rules, [
       ...inputs,
       ...support,
+      ...verifiers,
+      fetcher,
+      "scripts/verify-packet-capture.mjs",
       ".cursor-plugin/plugin.json",
       ".github/workflows/ci.yml",
       "licenses/npm-dependencies.txt",
@@ -1278,7 +1316,8 @@ it("keeps the JVM build, Java fixtures and named suites in each matrix checkout"
       "src/adb/AdbCommand.test.ts",
       "tests/acceptance/applications/unrelated.test.ts",
     ]);
-    if (job !== "source") inputs.push(...support);
+    inputs.push(...(job === "source" ? verifiers : support));
+    if (job !== "archive-selection") inputs.push(fetcher);
     expect(selected, file).toEqual(inputs.toSorted());
   }
 });
