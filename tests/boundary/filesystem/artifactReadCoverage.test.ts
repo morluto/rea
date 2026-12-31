@@ -1,5 +1,6 @@
 import { open, type FileHandle } from "node:fs/promises";
 import { expect, it, vi } from "vitest";
+import { artifactFileByteSource } from "../../../src/artifacts/ArtifactFileRange.js";
 import { DenoStandaloneArtifactReader } from "../../../src/artifacts/DenoStandaloneArtifactReader.js";
 import {
   buildDenoSection,
@@ -99,7 +100,9 @@ it.each(["marker", "metadata", "redirects"] as const)(
     );
     const handle = closedAfterTest(await open(path, "r"));
     const source = { handle, initial: await handle.stat() };
-    const probe = await locateDenoStandalone(handle, source.initial.size);
+    const probe = await locateDenoStandalone(
+      artifactFileByteSource(handle, source.initial.size),
+    );
     if (!("location" in probe)) throw new Error("Missing Deno section");
     const reader = closedAfterTest(
       new DenoStandaloneArtifactReader(path, {

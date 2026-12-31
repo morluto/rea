@@ -1,3 +1,4 @@
+import { artifactFileByteSource } from "../ArtifactFileRange.js";
 import { int32LE as int32 } from "../../native/BinaryInteger.fixture.js";
 import { pythonPycFixture } from "../../python/PythonPyc.fixture.js";
 import { parsePythonPyc } from "../../python/PythonPycParser.js";
@@ -315,11 +316,13 @@ it("reports read-coverage integrity instead of truncation when a CArchive shrink
     bytes,
   );
   const handle = closedAfterTest(await open(path, "r+"));
-  const observed = await observePyInstallerCookie(handle, bytes.length);
-  expect(observed).toMatchObject({ ok: true, value: { state: "located" } });
-  if (!observed.ok || observed.value.state !== "located")
+  const observed = await observePyInstallerCookie(
+    artifactFileByteSource(handle, bytes.length),
+  );
+  expect(observed).toMatchObject({ state: "located" });
+  if (observed.state !== "located")
     throw new Error("Expected a located CArchive cookie");
-  const { cookie } = observed.value;
+  const { cookie } = observed;
   await handle.truncate(cookie.archiveStart + cookie.tocOffset + 4);
   await expect(
     readCArchiveToc(handle, cookie, undefined, bytes.length),

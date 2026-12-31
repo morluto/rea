@@ -1,12 +1,21 @@
+import { denoElf } from "./deno/DenoStandalone.fixture.js";
 import { WEB_SOURCE_MAP_LIMITS } from "../domain/sourceMapLimits.js";
 import { sourceMapFixture } from "../../scripts/fixtures/releaseExposure.mjs";
 import { writeMinimalElfHeader } from "../../tests/fixtures/nativeHeaders.js";
 import { createHash } from "node:crypto";
 import { Readable } from "node:stream";
+import { setImmediate as queueImmediate } from "node:timers";
 import { setImmediate } from "node:timers/promises";
 import { deflateRawSync, deflateSync } from "node:zlib";
 import type { Dirent } from "node:fs";
-import { mkdir, readdir, symlink, truncate, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  symlink,
+  truncate,
+  writeFile,
+} from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { describe, expect, it, vi } from "vitest";
@@ -19,6 +28,7 @@ import {
   AnalysisResourceConstraintError,
 } from "../domain/analysisErrorCore.js";
 import { pe } from "../domain/binaryTarget.fixture.js";
+import { elfNoteFixture } from "../native/elf/ElfNotes.fixture.js";
 import { nodeSeaElf } from "./nodeSea/NodeSea.fixture.js";
 import * as nodeSeaLocation from "./nodeSea/NodeSeaLocation.js";
 import * as bunLayout from "./bun/BunModuleGraphLayout.js";
@@ -28,6 +38,7 @@ import {
   bunPrefixedPayload,
   elfBunSection,
 } from "./bun/BunStandalone.fixture.js";
+import * as dotnet from "./dotnet/DotnetBundle.js";
 import { dotnetBundleFixture } from "./dotnet/DotnetBundle.fixture.js";
 import {
   cArchiveExecutable,
@@ -237,6 +248,7 @@ vi.mock("node:fs/promises", async () => {
     );
   return {
     ...actual,
+    mkdtemp: vi.fn(actual.mkdtemp),
     opendir: async (...args: Parameters<typeof actual.opendir>) => {
       const directory = await actual.opendir(...args);
       const read = directory.read.bind(
@@ -1932,6 +1944,109 @@ describe("ReleaseExposureReader native member names", () => {
   });
 });
 
+it("stops before CodeView when cancelled during the in-memory package probe", async () => {
+  const root = await createTestTempDirectory(
+    "rea-release-exposure-probe-cancel-",
+  );
+  const image = Buffer.concat([
+    pe(0x8664, 64, 0x0002, false, { pdbPath: "cancelled.pdb" }),
+    Buffer.alloc(8192),
+  ]);
+  await writeFile(
+    join(root, "app.asar"),
+    asarArchive([{ name: "tool.dll", bytes: image }]),
+  );
+  const probe = phaseGate();
+  const findHeader = dotnet.findDotnetBundleHeader;
+  const observe = vi
+    .spyOn(dotnet, "findDotnetBundleHeader")
+    .mockImplementation(async (source, signal, end) => {
+      if (source.prefix?.equals(image)) await probe.hold();
+      return findHeader(source, signal, end);
+    });
+
+  const reader = new ReleaseExposureReader();
+  const controller = new AbortController();
+  const reason = { phase: "in-memory PE probe" };
+  const interrupted: ReleaseExposureScan[] = [];
+  const pending = reader.inspect(
+    { path: root },
+    { signal: controller.signal },
+    ignoreText,
+    (scan) => interrupted.push(scan),
+  );
+  try {
+    await probe.reached(pending, "in-memory PE probe");
+    controller.abort(reason);
+    probe.release();
+    const result = await pending;
+    if (result.ok)
+      throw new Error("Expected cancellation before CodeView inspection");
+    expect(result.error).toBeInstanceOf(AnalysisCancelledError);
+    expect(result.error.cause).toBe(reason);
+    expect(interrupted).toMatchObject([
+      { coverage: "unknown", pdb: { examined: 0, paths: [] } },
+    ]);
+  } finally {
+    probe.release();
+    await pending;
+    observe.mockRestore();
+    await reader.close();
+  }
+});
+
+it("honors externally delivered cancellation while probing an in-memory ELF member", async () => {
+  const root = await createTestTempDirectory(
+    "rea-release-exposure-elf-cancel-",
+  );
+  const image = elfNoteFixture({
+    notes: Buffer.alloc(200_000 * 12),
+    ownership: "program",
+    type: 2,
+  });
+  await writeFile(
+    join(root, "app.asar"),
+    asarArchive([{ name: "addon.node", bytes: image }]),
+  );
+  const controller = new AbortController();
+  const reason = { phase: "external ELF note abort" };
+  const locate = nodeSeaLocation.locateNodeSea;
+  let queued = false;
+  let completed = false;
+  const observe = vi
+    .spyOn(nodeSeaLocation, "locateNodeSea")
+    .mockImplementation(async (source, signal, limits) => {
+      if (!queued && source.size === image.length) {
+        queued = true;
+        queueImmediate(() => {
+          controller.abort(reason);
+        });
+        const found = await locate(source, signal, limits);
+        completed = true;
+        return found;
+      }
+      return locate(source, signal, limits);
+    });
+
+  const reader = new ReleaseExposureReader();
+  try {
+    const result = await reader.inspect(
+      { path: root },
+      { signal: controller.signal },
+      ignoreText,
+    );
+    expect(queued).toBe(true);
+    expect(completed).toBe(false);
+    if (result.ok)
+      throw new Error("Expected cancellation during in-memory ELF note probe");
+    expect(result.error).toBeInstanceOf(AnalysisCancelledError);
+    expect(result.error.cause).toBe(reason);
+  } finally {
+    observe.mockRestore();
+    await reader.close();
+  }
+});
+
 describe("ReleaseExposureReader nested packages in a host", () => {
   it("leaves coverage unknown for an ASAR a PyInstaller host carries", async () => {
     const root = await createTestTempDirectory("rea-release-exposure-nest-");
@@ -1983,6 +2098,7 @@ describe("ReleaseExposureReader nested packages in a host", () => {
       ),
     ],
     ["Node SEA", nodeSeaElf()],
+    ["Deno", denoElf()],
     [
       ".NET",
       dotnetBundleFixture([{ path: "app.js.map", bytes: embeddedSourceMap() }])
@@ -1994,7 +2110,11 @@ describe("ReleaseExposureReader nested packages in a host", () => {
       join(root, "app.asar"),
       asarArchive([{ name: "tool", bytes: executable }]),
     );
+    vi.mocked(mkdtemp).mockClear();
     const scanned = await inspect(join(root, "app.asar"));
+    expect(mkdtemp).not.toHaveBeenCalledWith(
+      expect.stringContaining("rea-release-member-"),
+    );
     expect(scanned.source_maps.embedded).toBe(0);
     expect(scanned.coverage).toBe("unknown");
     expect(sourceMapSourcesStatus(scanned)).toBe("unknown");

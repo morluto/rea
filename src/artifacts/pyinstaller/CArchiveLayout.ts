@@ -1,3 +1,7 @@
+import { setImmediate } from "node:timers/promises";
+import type { ByteSource } from "../../domain/byteSource.js";
+import { readExactArtifactSource } from "../ArtifactFileRange.js";
+import { ArtifactReaderFailure, abortIfNeeded } from "../../resources/index.js";
 import type { FileHandle } from "node:fs/promises";
 import { readPyInstallerBytes } from "./PyInstallerBytes.js";
 
@@ -91,30 +95,58 @@ export type PyInstallerCookieObservation =
     }
   | { readonly state: "located"; readonly cookie: PyInstallerCookie };
 
-export const observePyInstallerCookie = async (
-  handle: FileHandle,
-  fileSize: number,
+const readCookieRange = async (
+  source: ByteSource,
+  offset: number,
+  length: number,
+  label: string,
   signal?: AbortSignal,
-): Promise<Result<PyInstallerCookieObservation, PyInstallerFailure>> => {
+): Promise<Buffer> => {
+  try {
+    return await readExactArtifactSource(
+      "pyinstaller",
+      source,
+      offset,
+      length,
+      source.size,
+      signal,
+    );
+  } catch (cause) {
+    if (cause instanceof ArtifactReaderFailure) throw cause;
+    throw new ArtifactReaderFailure("io", `${label} could not be read`, {
+      cause,
+    });
+  }
+};
+
+export const observePyInstallerCookie = async (
+  source: ByteSource,
+  signal?: AbortSignal,
+): Promise<PyInstallerCookieObservation> => {
+  const fileSize = source.size;
   if (
     !Number.isSafeInteger(fileSize) ||
     fileSize < PYINSTALLER_COOKIE_MAGIC.length
   )
-    return ok({ state: "absent" });
+    return { state: "absent" };
   const tailSize = Math.min(fileSize, PYINSTALLER_COOKIE_SEARCH_BYTES);
-  const read = await readPyInstallerBytes(handle, {
-    measuredEnd: fileSize,
-    position: fileSize - tailSize,
-    length: tailSize,
-    label: "CArchive tail",
+  const observed = await readCookieRange(
+    source,
+    fileSize - tailSize,
+    tailSize,
+    "CArchive tail",
     signal,
-  });
-  if (!read.ok) return read;
-  const observed = read.value;
+  );
   let failure: PyInstallerFailure | undefined;
   let selected: PyInstallerCookie | undefined;
   let from = observed.length;
+  let tailCandidates = 0;
   while (from >= PYINSTALLER_COOKIE_MAGIC.length) {
+    if (tailCandidates > 0 && tailCandidates % 256 === 0) {
+      await setImmediate();
+      abortIfNeeded(signal);
+    }
+    tailCandidates += 1;
     const relative = observed
       .subarray(0, from)
       .lastIndexOf(PYINSTALLER_COOKIE_MAGIC);
@@ -128,49 +160,52 @@ export const observePyInstallerCookie = async (
     if (parsed.ok) {
       if (selected === undefined) selected = parsed.value;
       else
-        return ok({
+        return {
           state: "located",
           cookie: { ...selected, precedingCookieOffset: cookieOffset },
-        });
+        };
     } else if (selected === undefined) failure = parsed.error;
     from = relative;
   }
   if (selected !== undefined) {
     const unsearchedEnd = Math.min(selected.archiveStart, fileSize - tailSize);
-    if (unsearchedEnd === 0) return ok({ state: "located", cookie: selected });
+    if (unsearchedEnd === 0) return { state: "located", cookie: selected };
     if (unsearchedEnd > PYINSTALLER_COOKIE_SEARCH_BYTES)
-      return ok({
+      return {
         state: "located",
         cookie: { ...selected, unsearchedPrecedingBytes: unsearchedEnd },
-      });
-    const prefix = await readPyInstallerBytes(handle, {
-      measuredEnd: fileSize,
-      position: 0,
-      length: Math.min(fileSize, unsearchedEnd + PYINSTALLER_COOKIE_V21_BYTES),
-      label: "CArchive prefix",
+      };
+    const prefix = await readCookieRange(
+      source,
+      0,
+      Math.min(fileSize, unsearchedEnd + PYINSTALLER_COOKIE_V21_BYTES),
+      "CArchive prefix",
       signal,
-    });
-    if (!prefix.ok) return prefix;
+    );
     let prefixFrom = unsearchedEnd;
+    let prefixCandidates = 0;
     while (prefixFrom > 0) {
-      const relative = prefix.value
+      if (prefixCandidates > 0 && prefixCandidates % 256 === 0) {
+        await setImmediate();
+        abortIfNeeded(signal);
+      }
+      prefixCandidates += 1;
+      const relative = prefix
         .subarray(0, prefixFrom + PYINSTALLER_COOKIE_MAGIC.length - 1)
         .lastIndexOf(PYINSTALLER_COOKIE_MAGIC);
       if (relative < 0) break;
-      if (parseCookieAt(prefix.value, relative, relative).ok)
-        return ok({
+      if (parseCookieAt(prefix, relative, relative).ok)
+        return {
           state: "located",
           cookie: { ...selected, precedingCookieOffset: relative },
-        });
+        };
       prefixFrom = relative;
     }
-    return ok({ state: "located", cookie: selected });
+    return { state: "located", cookie: selected };
   }
-  return ok(
-    failure === undefined
-      ? { state: "absent" }
-      : { state: "rejected-candidates", failure },
-  );
+  return failure === undefined
+    ? { state: "absent" }
+    : { state: "rejected-candidates", failure };
 };
 
 export const readCArchiveToc = async (

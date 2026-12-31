@@ -1,3 +1,4 @@
+import { setImmediate } from "node:timers/promises";
 import {
   PE_RESOURCE_DATA_ENTRY_BYTES,
   PE_RESOURCE_DIRECTORY_BYTES,
@@ -206,6 +207,8 @@ async function* namedResourceTargets(
   const types = root.value;
   const expected = Buffer.from(name, "utf16le");
   for (let at = 0; at < types.length; at += PE_RESOURCE_ENTRY_BYTES) {
+    if (at > 0 && at % (PE_RESOURCE_ENTRY_BYTES * 256) === 0)
+      await setImmediate();
     const type = readPeResourceEntryFacts(
       types.subarray(at, at + PE_RESOURCE_ENTRY_BYTES),
     );
@@ -225,6 +228,8 @@ async function* namedResourceTargets(
       entry < names.length;
       entry += PE_RESOURCE_ENTRY_BYTES
     ) {
+      if (entry > 0 && entry % (PE_RESOURCE_ENTRY_BYTES * 256) === 0)
+        await setImmediate();
       const { identity, target } = readPeResourceEntryFacts(
         names.subarray(entry, entry + PE_RESOURCE_ENTRY_BYTES),
       );
@@ -287,6 +292,8 @@ export const locatePeResourcePayloads = async (
     const languages = directory.value;
     const before = found.length;
     for (let at = 0; at < languages.length; at += PE_RESOURCE_ENTRY_BYTES) {
+      if (at > 0 && at % (PE_RESOURCE_ENTRY_BYTES * 256) === 0)
+        await setImmediate();
       const language = readPeResourceEntryFacts(
         languages.subarray(at, at + PE_RESOURCE_ENTRY_BYTES),
       );

@@ -1,3 +1,5 @@
+import { bufferByteSource } from "../domain/byteSource.js";
+import { artifactFileByteSource } from "./ArtifactFileRange.js";
 import { collectEntries } from "../../tests/fixtures/artifactEntries.js";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
@@ -299,7 +301,11 @@ it.each(["cpu-type", "cpu-subtype"] as const)(
         "r",
       );
       try {
-        return await locateNodeSea(handle, bytes.length, undefined, limits);
+        return await locateNodeSea(
+          artifactFileByteSource(handle, bytes.length),
+          undefined,
+          limits,
+        );
       } finally {
         await handle.close();
       }
@@ -373,7 +379,9 @@ it("reads a 28-byte FAT header without borrowing the following padding", async (
   );
   const read = vi.spyOn(handle, "read");
   try {
-    expect(await locateNodeSea(handle, fixture.bytes.length)).toMatchObject({
+    expect(
+      await locateNodeSea(artifactFileByteSource(handle, fixture.bytes.length)),
+    ).toMatchObject({
       carrier: "mach-o",
       blobOffset: sibling.offset + good.readUInt32LE(32 + 72 + 48),
     });
@@ -431,7 +439,9 @@ it.each([
     const handle = closedAfterTest(
       await open(await writeCarrier("macho-backing", bytes), "r"),
     );
-    await expect(locateNodeSea(handle, bytes.length)).rejects.toMatchObject({
+    await expect(
+      locateNodeSea(artifactFileByteSource(handle, bytes.length)),
+    ).rejects.toMatchObject({
       reason: "malformed",
       message: expect.stringContaining(reason),
     });
@@ -467,7 +477,11 @@ it.each(["thin", "universal"] as const)(
         "r",
       );
       try {
-        return await locateNodeSea(handle, bytes.length, undefined, limits);
+        return await locateNodeSea(
+          artifactFileByteSource(handle, bytes.length),
+          undefined,
+          limits,
+        );
       } finally {
         await handle.close();
       }
@@ -692,10 +706,12 @@ it.each([false, true])(
       try {
         if (!sea)
           await expect(
-            locateNodeSea(handle, bytes.length),
+            locateNodeSea(artifactFileByteSource(handle, bytes.length)),
           ).resolves.toBeUndefined();
         await handle.truncate(MAX_INSPECT_PE_FILE_BYTES + 1);
-        const located = locateNodeSea(handle, MAX_INSPECT_PE_FILE_BYTES + 1);
+        const located = locateNodeSea(
+          artifactFileByteSource(handle, MAX_INSPECT_PE_FILE_BYTES + 1),
+        );
         if (sea)
           await expect(located).rejects.toMatchObject({
             reason: "limit",
@@ -730,7 +746,9 @@ it.each(["section", "both"] as const)(
     const handle = closedAfterTest(
       await open(await writeCarrier("reserved-sections", bytes), "r"),
     );
-    const location = await locateNodeSea(handle, bytes.length);
+    const location = await locateNodeSea(
+      artifactFileByteSource(handle, bytes.length),
+    );
     if (ownership === "section") expect(location).toBeUndefined();
     else expect(location).toMatchObject({ carrier: "elf" });
   },
@@ -784,7 +802,7 @@ it("leaves a non-SEA PE with a cyclic resource tree to native classification", a
   const handle = await open(path, "r");
   try {
     await expect(
-      locateNodeSea(handle, fixture.bytes.length),
+      locateNodeSea(artifactFileByteSource(handle, fixture.bytes.length)),
     ).resolves.toBeUndefined();
   } finally {
     await handle.close();
@@ -985,7 +1003,9 @@ it("reports limited SEA recognition rather than absence above the ELF header pol
     bytes.writeUInt32LE(0, 64 + index * 56);
   const path = await writeCarrier("sea-header-count", bytes);
   const handle = closedAfterTest(await open(path, "r"));
-  await expect(locateNodeSea(handle, bytes.length)).rejects.toMatchObject({
+  await expect(
+    locateNodeSea(artifactFileByteSource(handle, bytes.length)),
+  ).rejects.toMatchObject({
     reason: "limit",
     readerLimit: {
       parameter: "artifact_limits.node_sea.recognition_header_count",
@@ -994,7 +1014,7 @@ it("reports limited SEA recognition rather than absence above the ELF header pol
     },
   });
   await expect(
-    locateNodeSea(handle, bytes.length, undefined, {
+    locateNodeSea(artifactFileByteSource(handle, bytes.length), undefined, {
       ...DEFAULT_NODE_SEA_READER_LIMITS,
       recognition_header_count: 4097,
     }),
@@ -1008,7 +1028,7 @@ it("recovers SEA recognition after raising Mach-O load-command admission", async
     await open(await writeCarrier("sea-load-commands", bytes), "r"),
   );
   await expect(
-    locateNodeSea(handle, bytes.length, undefined, {
+    locateNodeSea(artifactFileByteSource(handle, bytes.length), undefined, {
       ...DEFAULT_NODE_SEA_READER_LIMITS,
       recognition_load_command_bytes: required - 1,
     }),
@@ -1020,7 +1040,7 @@ it("recovers SEA recognition after raising Mach-O load-command admission", async
     },
   });
   await expect(
-    locateNodeSea(handle, bytes.length, undefined, {
+    locateNodeSea(artifactFileByteSource(handle, bytes.length), undefined, {
       ...DEFAULT_NODE_SEA_READER_LIMITS,
       recognition_load_command_bytes: required,
     }),
@@ -1037,7 +1057,7 @@ it("reads repeated PT_NOTE declarations at most once per note the file holds", a
   const read = vi.spyOn(handle, "read");
   try {
     await expect(
-      locateNodeSea(handle, unconfirmed.length),
+      locateNodeSea(artifactFileByteSource(handle, unconfirmed.length)),
     ).resolves.toBeUndefined();
     expect(read.mock.calls.length).toBeLessThanOrEqual(
       2 + 64 + Math.floor(unconfirmed.length / 12),
@@ -1218,7 +1238,9 @@ it("leaves Mach-O carriers with unreadable command framing unrecognized", async 
       "r",
     );
     try {
-      expect(await locateNodeSea(handle, bytes.length)).toBeUndefined();
+      expect(
+        await locateNodeSea(artifactFileByteSource(handle, bytes.length)),
+      ).toBeUndefined();
     } finally {
       await handle.close();
     }
@@ -1232,7 +1254,9 @@ it("rejects missing Mach-O load commands after a confirmed SEA section", async (
   const inventory = await scanCanonicalArtifactInventory(path);
   expect(inventory.manifest.root_format).toBe("unknown");
   const handle = closedAfterTest(await open(path, "r"));
-  await expect(locateNodeSea(handle, bytes.length)).rejects.toMatchObject({
+  await expect(
+    locateNodeSea(artifactFileByteSource(handle, bytes.length)),
+  ).rejects.toMatchObject({
     reason: "truncated",
     parseFailure: {
       offset: 184,
@@ -1251,7 +1275,9 @@ it("bounds a missing SEA load command header to the universal slice's command ta
   const handle = closedAfterTest(
     await open(await writeCarrier("partial-command", bytes), "r"),
   );
-  await expect(locateNodeSea(handle, bytes.length)).rejects.toMatchObject({
+  await expect(
+    locateNodeSea(artifactFileByteSource(handle, bytes.length)),
+  ).rejects.toMatchObject({
     reason: "truncated",
     parseFailure: {
       field: "load_command",
@@ -1271,7 +1297,9 @@ it.each([1, 2])(
     const handle = closedAfterTest(
       await open(await writeCarrier("bad-command", bytes), "r"),
     );
-    await expect(locateNodeSea(handle, bytes.length)).rejects.toMatchObject({
+    await expect(
+      locateNodeSea(artifactFileByteSource(handle, bytes.length)),
+    ).rejects.toMatchObject({
       reason: "malformed",
       message: expect.stringContaining(
         count === 1 ? "sizeofcmds" : "invalid cmdsize 0",
@@ -1431,7 +1459,9 @@ it.each(["__TEXT", "NODE_SEA"])(
     const handle = closedAfterTest(
       await open(await writeCarrier("incomplete-segment", bytes), "r"),
     );
-    expect(await locateNodeSea(handle, bytes.length)).toBeUndefined();
+    expect(
+      await locateNodeSea(artifactFileByteSource(handle, bytes.length)),
+    ).toBeUndefined();
   },
 );
 
@@ -1451,7 +1481,9 @@ it("leaves a SEA section in a misaligned Mach-O command unrecognized", async () 
   const handle = closedAfterTest(
     await open(await writeCarrier("unaligned-command", bytes), "r"),
   );
-  expect(await locateNodeSea(handle, bytes.length)).toBeUndefined();
+  expect(
+    await locateNodeSea(artifactFileByteSource(handle, bytes.length)),
+  ).toBeUndefined();
 });
 
 it.each([0xfeedface, 0xfeedfacf, 0xcefaedfe, 0xcffaedfe])(
@@ -1463,7 +1495,9 @@ it.each([0xfeedface, 0xfeedfacf, 0xcefaedfe, 0xcffaedfe])(
     const inventory = await scanCanonicalArtifactInventory(path);
     expect(inventory.manifest.root_format).toBe("unknown");
     const handle = closedAfterTest(await open(path, "r"));
-    expect(await locateNodeSea(handle, bytes.length)).toBeUndefined();
+    expect(
+      await locateNodeSea(artifactFileByteSource(handle, bytes.length)),
+    ).toBeUndefined();
   },
 );
 
@@ -1489,7 +1523,7 @@ it("confirms SEA naming before rejecting an unrelated cyclic PE resource branch"
     ),
   );
   await expect(
-    locateNodeSea(handle, fixture.bytes.length),
+    locateNodeSea(artifactFileByteSource(handle, fixture.bytes.length)),
   ).rejects.toMatchObject({ reason: "malformed" });
 });
 
@@ -1616,7 +1650,9 @@ it.each([
     const handle = closedAfterTest(
       await open(await writeCarrier("short-sea-note", bytes), "r"),
     );
-    await expect(locateNodeSea(handle, bytes.length)).rejects.toMatchObject({
+    await expect(
+      locateNodeSea(artifactFileByteSource(handle, bytes.length)),
+    ).rejects.toMatchObject({
       reason: "truncated",
       parseFailure: {
         kind: "truncated",
@@ -1650,7 +1686,9 @@ it.each(["32-bit", "big-endian", "universal"] as const)(
     const handle = closedAfterTest(
       await open(await writeCarrier("short-section-table", bytes), "r"),
     );
-    await expect(locateNodeSea(handle, bytes.length)).rejects.toMatchObject({
+    await expect(
+      locateNodeSea(artifactFileByteSource(handle, bytes.length)),
+    ).rejects.toMatchObject({
       reason: "truncated",
       parseFailure: {
         kind: "truncated",
@@ -1662,3 +1700,22 @@ it.each(["32-bit", "big-endian", "universal"] as const)(
     });
   },
 );
+
+it("yields to externally delivered cancellation while scanning in-memory ELF notes", async () => {
+  const bytes = elfNoteFixture({
+    notes: Buffer.alloc(200_000 * 12),
+    ownership: "program",
+    type: 2,
+  });
+  const controller = new AbortController();
+  const reason = { source: "external-abort" };
+  setImmediate(() => {
+    controller.abort(reason);
+  });
+  await expect(
+    locateNodeSea(bufferByteSource(bytes), controller.signal),
+  ).rejects.toMatchObject({
+    reason: "cancelled",
+    cause: reason,
+  });
+});

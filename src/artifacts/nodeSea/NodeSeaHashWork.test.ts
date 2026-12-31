@@ -1,3 +1,4 @@
+import { artifactFileByteSource } from "../ArtifactFileRange.js";
 import { open, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
@@ -32,7 +33,7 @@ it("bounds verification of distinct overlapping SEA declarations by carrier byte
   }) as typeof handle.read);
   let failure: unknown;
   try {
-    await locateNodeSea(handle, image.length);
+    await locateNodeSea(artifactFileByteSource(handle, image.length));
   } catch (cause) {
     failure = cause;
   }
@@ -52,7 +53,9 @@ it.each(["exact aliases", "disjoint copies"] as const)(
     const path = join(root, "carrier");
     await writeFile(path, image);
     const handle = closedAfterTest(await open(path, "r"));
-    await expect(locateNodeSea(handle, image.length)).resolves.toMatchObject({
+    await expect(
+      locateNodeSea(artifactFileByteSource(handle, image.length)),
+    ).resolves.toMatchObject({
       carrier: "mach-o",
       blobLength: blob.length,
     });
@@ -79,7 +82,9 @@ it("rejects unequal blob lengths before hashing either copy", async () => {
     if (length >= 16 * 1024) payloadReads++;
     return read(buffer, offset, length, position);
   }) as typeof handle.read);
-  await expect(locateNodeSea(handle, image.length)).rejects.toMatchObject({
+  await expect(
+    locateNodeSea(artifactFileByteSource(handle, image.length)),
+  ).rejects.toMatchObject({
     reason: "malformed",
   });
   expect(payloadReads).toBe(0);

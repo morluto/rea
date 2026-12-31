@@ -1,3 +1,6 @@
+import { setImmediate } from "node:timers/promises";
+import { artifactFileByteSource } from "../ArtifactFileRange.js";
+import type { ByteSource } from "../../domain/byteSource.js";
 import { decodeMachoFixedName } from "../../domain/apple/appleMachoNames.js";
 import {
   hasElfMagic,
@@ -9,6 +12,7 @@ import {
   hashArtifactRange,
   uniqueArtifactRanges,
   type ArtifactCarrierRange,
+  type ArtifactRangeCarrier,
   readArtifactRange as readExact,
 } from "../ArtifactCarrierRange.js";
 import {
@@ -110,10 +114,7 @@ interface MachoSliceScan {
 
 const EMPTY_MACHO_SLICE: MachoSliceScan = { ranges: [] };
 
-interface Carrier {
-  readonly handle: FileHandle;
-  readonly fileSize: number;
-  readonly signal: AbortSignal | undefined;
+interface Carrier extends ArtifactRangeCarrier {
   readonly limits?: NodeSeaReaderLimits;
 }
 
@@ -143,13 +144,13 @@ const admitBlobBytes = (carrier: Carrier, required: number): void => {
 };
 
 export const locateNodeSea = async (
-  handle: FileHandle,
-  fileSize: number,
+  source: ByteSource,
   signal?: AbortSignal,
   limits: NodeSeaReaderLimits = DEFAULT_NODE_SEA_READER_LIMITS,
 ): Promise<NodeSeaLocation | undefined> => {
+  const fileSize = source.size;
   if (!Number.isSafeInteger(fileSize) || fileSize < 4) return undefined;
-  const carrier: Carrier = { handle, fileSize, signal, limits };
+  const carrier: Carrier = { source, signal, limits };
   const prefix = await readExact(carrier, 0, Math.min(fileSize, 64));
   if (prefix === undefined || prefix.length < 4) return undefined;
   const thin = readMachoHeaderPrefixFacts(prefix).format;
@@ -186,9 +187,14 @@ export const readNodeSeaBlob = async (
     handle,
     initial: { size: fileSize },
   } = source;
-  admitBlobBytes({ handle, fileSize, signal, limits }, location.blobLength);
+  const carrier = {
+    source: artifactFileByteSource(handle, fileSize, signal),
+    signal,
+    limits,
+  };
+  admitBlobBytes(carrier, location.blobLength);
   const bytes = await readExact(
-    { handle, fileSize, signal },
+    carrier,
     location.blobOffset,
     location.blobLength,
   );
@@ -319,14 +325,14 @@ const collapseRanges = async (
       throw formatFailure(NODE_SEA_DUPLICATE_BLOB);
     // Disjoint copies fit in the file; overlapping declarations must not
     // multiply verification work by the number of native table entries.
-    let remainingBytes = carrier.fileSize;
+    let remainingBytes = carrier.source.size;
     for (const range of unique) {
       if (range.length > remainingBytes)
         throw artifactFixedLimitFailure(
           {
             name: "Node SEA duplicate-blob verification allowance",
             kind: "work",
-            limit: carrier.fileSize,
+            limit: carrier.source.size,
             unit: "bytes",
           },
           "Node SEA duplicate-blob verification exceeds the carrier-byte work allowance.",
@@ -353,21 +359,21 @@ const locateFatMachO = async (
   prefix: Buffer,
 ): Promise<readonly ArtifactCarrierRange[]> => {
   let bytes = prefix;
-  let header = readFatContainerHeader(bytes, carrier.fileSize);
+  let header = readFatContainerHeader(bytes, carrier.source.size);
   if (header.state === "needs-data") {
     const required = await readExact(
       carrier,
       0,
-      Math.min(carrier.fileSize, header.requiredBytes),
+      Math.min(carrier.source.size, header.requiredBytes),
     );
     if (required === undefined || required.length < header.requiredBytes)
       return [];
     bytes = required;
-    header = readFatContainerHeader(bytes, carrier.fileSize);
+    header = readFatContainerHeader(bytes, carrier.source.size);
   }
   if (header.state !== "parsed") {
     if (readMachoHeaderPrefixFacts(bytes).format !== null)
-      return (await locateThinMachO(carrier, 0, carrier.fileSize)).ranges;
+      return (await locateThinMachO(carrier, 0, carrier.source.size)).ranges;
     return [];
   }
   const found: ArtifactCarrierRange[] = [];
@@ -399,8 +405,8 @@ const locateThinMachO = async (
     !Number.isSafeInteger(sliceSize) ||
     base < 0 ||
     sliceSize < 4 ||
-    base > carrier.fileSize ||
-    sliceSize > carrier.fileSize - base
+    base > carrier.source.size ||
+    sliceSize > carrier.source.size - base
   )
     return EMPTY_MACHO_SLICE;
   const header = await readExact(carrier, base, Math.min(32, sliceSize));
@@ -431,7 +437,10 @@ const locateThinMachO = async (
   if (commands === undefined) return EMPTY_MACHO_SLICE;
   const found: ArtifactCarrierRange[] = [];
   const cursor = new MachoLoadCommandCursor(framing.value);
+  let commandIndex = 0;
   while (cursor.nextOffset !== null) {
+    if (commandIndex > 0 && commandIndex % 256 === 0) await setImmediate();
+    commandIndex += 1;
     abortIfNeeded(carrier.signal);
     const read = cursor.read(commands.subarray(cursor.nextOffset));
     if (!read.ok) {
@@ -485,6 +494,10 @@ const locateThinMachO = async (
           sliceSize,
         );
         for (let index = 0; index < nsects; index += 1) {
+          if (index > 0 && index % 256 === 0) {
+            await setImmediate();
+            abortIfNeeded(carrier.signal);
+          }
           const section = table + index * sectionSize;
           const parsedSection = readMachoSectionHeader(
             commands.subarray(section, section + sectionSize),
@@ -522,14 +535,14 @@ const locateElfNotes = async (
   carrier: Carrier,
   prefix: Buffer,
 ): Promise<ArtifactCarrierRange[]> => {
-  const header = readElfFixedHeader(prefix, carrier.fileSize);
+  const header = readElfFixedHeader(prefix, carrier.source.size);
   if (!header.ok) return [];
   const little = header.value.byteOrder === "little";
   const { elfClass } = header.value;
   const fields = await readExact(
     carrier,
     0,
-    Math.min(carrier.fileSize, header.value.headerSize),
+    Math.min(carrier.source.size, header.value.headerSize),
   );
   if (fields === undefined) return [];
   const raw = readElfRawTableDeclarations(fields, header.value);
@@ -551,7 +564,7 @@ const locateElfNotes = async (
   // Overlapping declarations must not repeatedly scan the same bytes.
   const scan: NoteScan = {
     little,
-    frames: Math.floor(carrier.fileSize / ELF_NOTE_HEADER_BYTES),
+    frames: Math.floor(carrier.source.size / ELF_NOTE_HEADER_BYTES),
   };
   const scanNote = async (
     offset: bigint,
@@ -581,7 +594,9 @@ const locateElfNotes = async (
   if (programs === undefined && phnum > 0)
     opaque = NODE_SEA_ELF_TABLE_TRUNCATED;
   if (programs !== undefined)
-    for (const entry of programs) {
+    for (const [index, entry] of programs.entries()) {
+      if (index > 0 && index % 256 === 0) await setImmediate();
+      abortIfNeeded(carrier.signal);
       const parsedProgram = readElfProgramHeader(
         entry,
         header.value.elfClass,
@@ -606,7 +621,9 @@ const locateElfNotes = async (
   if (sections === undefined && shnum > 0)
     opaque ??= NODE_SEA_ELF_TABLE_TRUNCATED;
   if (sections !== undefined)
-    for (const entry of sections) {
+    for (const [index, entry] of sections.entries()) {
+      if (index > 0 && index % 256 === 0) await setImmediate();
+      abortIfNeeded(carrier.signal);
       const parsedSection = readElfSectionHeader(
         entry,
         header.value.elfClass,
@@ -640,9 +657,9 @@ const readElfTables = async (
   if (
     table.offset === undefined ||
     table.entrySize < table.minimumEntry ||
-    table.offset > carrier.fileSize ||
+    table.offset > carrier.source.size ||
     table.count >
-      Math.floor((carrier.fileSize - table.offset) / table.entrySize)
+      Math.floor((carrier.source.size - table.offset) / table.entrySize)
   )
     return undefined;
   const limits = carrier.limits ?? DEFAULT_NODE_SEA_READER_LIMITS;
@@ -655,11 +672,12 @@ const readElfTables = async (
     );
   const entries: Buffer[] = [];
   for (let index = 0; index < table.count; index += 1) {
+    if (index > 0 && index % 256 === 0) await setImmediate();
     if (index % 128 === 0) abortIfNeeded(carrier.signal);
     const offset = table.offset + index * table.entrySize;
     if (
-      offset > carrier.fileSize ||
-      table.minimumEntry > carrier.fileSize - offset
+      offset > carrier.source.size ||
+      table.minimumEntry > carrier.source.size - offset
     )
       return undefined;
     const entry = await readExact(carrier, offset, table.minimumEntry);
@@ -696,14 +714,17 @@ const scanElfNoteTable = async (
   if (
     note.offset === undefined ||
     note.length === undefined ||
-    note.offset > carrier.fileSize ||
-    note.length > carrier.fileSize - note.offset
+    note.offset > carrier.source.size ||
+    note.length > carrier.source.size - note.offset
   )
     return undefined;
   const alignment = elfNoteAlignment(note.align === 8 ? 8 : 4);
   const found: ArtifactCarrierRange[] = [];
   let cursor = 0;
+  let notes = 0;
   while (cursor + ELF_NOTE_HEADER_BYTES <= note.length) {
+    if (notes > 0 && notes % 256 === 0) await setImmediate();
+    notes += 1;
     abortIfNeeded(carrier.signal);
     if (!chargeNoteFrame(scan, alreadyFound || found.length > 0))
       return undefined;
@@ -794,7 +815,7 @@ const locatePeResources = async (
   if (
     !(await hasPeResourceName(
       prefix,
-      carrier.fileSize,
+      carrier.source.size,
       (offset, length) => readExact(carrier, offset, length),
       RT_RCDATA,
       RESOURCE_NAME,
@@ -802,12 +823,12 @@ const locatePeResources = async (
     ))
   )
     return [];
-  if (carrier.fileSize > MAX_INSPECT_PE_FILE_BYTES) {
+  if (carrier.source.size > MAX_INSPECT_PE_FILE_BYTES) {
     throw limitFailure(
       "Node SEA PE inspection exceeds the 512 MiB PE parser input ceiling",
     );
   }
-  const bytes = await readExact(carrier, 0, carrier.fileSize);
+  const bytes = await readExact(carrier, 0, carrier.source.size);
   if (bytes === undefined) throw truncatedFailure(NODE_SEA_TRUNCATED);
   let layout: ReturnType<typeof readPeResourceLayout>;
   try {

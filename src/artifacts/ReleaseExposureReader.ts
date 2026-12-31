@@ -9,9 +9,9 @@ import {
   releaseExposureFailure,
 } from "./releaseExposure/releaseExposureFailures.js";
 import type { Dirent } from "node:fs";
-import { lstat, mkdtemp, opendir, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { lstat, opendir } from "node:fs/promises";
+import { bufferByteSource, type ByteSource } from "../domain/byteSource.js";
+import { basename, dirname, isAbsolute, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import type {
@@ -31,7 +31,6 @@ import {
   type ArtifactReader,
   ArtifactResourceScope,
   type ArtifactCleanupAttempt,
-  type ArtifactResourceOwner,
   artifactFilePrimaryFacts,
   readStableArtifact,
   withStableArtifactHandle,
@@ -87,7 +86,8 @@ import {
   parsesAsSourceMap,
   type SourceMapReference,
 } from "./releaseExposure/sourceMapDetection.js";
-import { ArtifactEmbeddedFormatProbes } from "./ArtifactEmbeddedFormatProbes.js";
+import { artifactFileByteSource } from "./ArtifactFileRange.js";
+import { EmbeddedPackageProbes } from "./ArtifactEmbeddedFormatProbes.js";
 import {
   DEFAULT_ASAR_HEADER_ADMISSION,
   type AsarHeaderAdmission,
@@ -2373,14 +2373,36 @@ type EmbeddedPackageProbe =
   | { readonly kind: "unreadable" };
 
 const embeddedPackageFormat = async (
-  filePath: string,
+  input:
+    | { readonly bytes: Buffer; readonly location: string }
+    | {
+        readonly filePath: string;
+        readonly expectedSha256: string | undefined;
+      },
   nativeFormat: NativeFormat,
   state: ScanState,
   context: ScanContext,
-  location: string,
-  expectedSha256?: string,
 ): Promise<EmbeddedPackageProbe> => {
+  const location = "bytes" in input ? input.location : input.filePath;
+  const probe = async (source: ByteSource): Promise<EmbeddedPackageProbe> => {
+    const classified = await classifyEmbeddedExecutablePackage(
+      new EmbeddedPackageProbes(source, context.signal),
+      nativeFormat,
+      context.signal,
+    );
+    if (classified.status === "present")
+      return { kind: "package", format: classified.package.format };
+    if (classified.status === "unknown") {
+      for (const limitation of classified.limitations)
+        pushLimitation(state, `${location}: ${limitation}`);
+      return { kind: "unreadable" };
+    }
+    return { kind: "absent" };
+  };
+
   try {
+    if ("bytes" in input) return await probe(bufferByteSource(input.bytes));
+    const { filePath, expectedSha256 } = input;
     return await withMemberDescriptor(filePath, context, async (source) => {
       if (source.initial.size > context.maxFileBytes) {
         pushLimitation(
@@ -2389,23 +2411,14 @@ const embeddedPackageFormat = async (
         );
         return { kind: "unreadable" };
       }
-      const probes = new ArtifactEmbeddedFormatProbes(
-        filePath,
-        source,
-        context.signal,
+      const observed = await probe(
+        artifactFileByteSource(
+          source.handle,
+          source.initial.size,
+          context.signal,
+        ),
       );
-      const classified = await classifyEmbeddedExecutablePackage(
-        probes,
-        nativeFormat,
-        context.signal,
-      );
-      if (classified.status === "present")
-        return { kind: "package", format: classified.package.format };
-      if (classified.status === "unknown") {
-        for (const limitation of classified.limitations)
-          pushLimitation(state, `${location}: ${limitation}`);
-        return { kind: "unreadable" };
-      }
+      if (observed.kind !== "absent") return observed;
       if (expectedSha256 !== undefined) {
         const digest = await hashStableRootArtifactHandle(
           filePath,
@@ -2427,56 +2440,6 @@ const embeddedPackageFormat = async (
     pushLimitation(
       state,
       `Could not probe ${location} for an embedded package.`,
-    );
-    return { kind: "unreadable" };
-  }
-};
-
-const embeddedPackageFormatOfBytes = async (
-  bytes: Buffer,
-  member: MemberView,
-  nativeFormat: NativeFormat,
-  state: ScanState,
-  context: ScanContext,
-): Promise<EmbeddedPackageProbe> => {
-  try {
-    const root = await mkdtemp(join(tmpdir(), "rea-release-member-"));
-    const owner: ArtifactResourceOwner = {
-      kind: "lease",
-      resource: root,
-      lease: { release: () => rm(root, { force: true, recursive: true }) },
-    };
-    let settled: Result<EmbeddedPackageProbe, unknown>;
-    try {
-      const filePath = join(root, "member");
-      await writeFile(filePath, bytes, { flag: "wx", mode: 0o600 });
-      settled = ok(
-        await embeddedPackageFormat(
-          filePath,
-          nativeFormat,
-          state,
-          context,
-          member.location,
-        ),
-      );
-    } catch (cause) {
-      settled = err(cause);
-    }
-    const removal = await context.resources.release(owner);
-    if (removal.kind === "failed")
-      throw context.resources.cleanupFailure(
-        settled.ok
-          ? { kind: "completed" }
-          : { kind: "failed", cause: settled.error },
-        [removal],
-      );
-    if (!settled.ok) throw settled.error;
-    return settled.value;
-  } catch (cause) {
-    rethrowReadFailure(cause);
-    pushLimitation(
-      state,
-      `Could not probe ${member.location} for an embedded package.`,
     );
     return { kind: "unreadable" };
   }
@@ -2505,9 +2468,8 @@ const probePackagedImage = async (
     return null;
   }
   state.packagedProbeBytes += image.bytes.length;
-  const probe = await embeddedPackageFormatOfBytes(
-    image.bytes,
-    member,
+  const probe = await embeddedPackageFormat(
+    { bytes: image.bytes, location: member.location },
     nativeFormat,
     state,
     context,
@@ -2540,12 +2502,10 @@ const scanEmbeddedPackage = async (
   }
   state.embeddedProbes += 1;
   const probe = await embeddedPackageFormat(
-    filePath,
+    { filePath, expectedSha256: state.nativeDigests.get(filePath) },
     nativeFormat,
     state,
     input,
-    filePath,
-    state.nativeDigests.get(filePath),
   );
   if (probe.kind === "unreadable") {
     noteUnexaminedPackage(state);

@@ -1,3 +1,4 @@
+import { setImmediate } from "node:timers/promises";
 import type { ByteSource } from "../../domain/byteSource.js";
 import { readExactArtifactSource } from "../ArtifactFileRange.js";
 import { BinaryReader } from "../../domain/binaryContainer.js";
@@ -82,7 +83,10 @@ export const findDotnetBundleHeader = async (
     return undefined;
   };
   const chunkSize = 64 * 1024;
+  let chunks = 0;
   for (let start = 0; start < markerSearchEnd; start += chunkSize) {
+    if (chunks > 0 && chunks % 64 === 0) await setImmediate();
+    chunks += 1;
     const chunk = await readExactArtifactSource(
       "dotnet-bundle",
       source,
