@@ -352,7 +352,10 @@ const readGodotPckHeader = async (
       ? godotPckHeaderEnd(start, version)
       : start + Number(directoryOffset);
   if (!godotPckDataStartsAfterHeader(start, version, directory))
-    throw formatFailure("directory overlaps the pack header");
+    throw formatFailure("directory overlaps the pack header", {
+      field: "directory",
+      offset: start + 32,
+    });
   const fileBase =
     version === 1
       ? 0

@@ -1008,6 +1008,29 @@ describe("GodotPckArtifactReader", () => {
       });
     },
   );
+  it.each([false, true])(
+    "locates a directory offset inside the header (embedded=%s)",
+    async (embedded) => {
+      const pack = buildGodotPck(4, [{ path: "a.gd", data: "x" }]);
+      pack.writeBigUInt64LE(4n, 32);
+      const carrier = embedded ? embedGodotPck(pack) : pack;
+      const fieldOffset = carrier.indexOf(pack) + 32;
+      expect(carrier.readBigUInt64LE(fieldOffset)).toBe(4n);
+      await withReader(carrier, async (reader) => {
+        await expect(list(reader)).rejects.toMatchObject({
+          reason: "malformed",
+          parseFailure: {
+            kind: "malformed",
+            format: "godot-pck",
+            field: "directory",
+            offset: fieldOffset,
+            detail: expect.stringContaining("directory overlaps"),
+          },
+        });
+      });
+    },
+  );
+
   it("keeps an unrepresentable directory offset malformed", async () => {
     const pack = buildGodotPck(4, [{ path: "a.gd", data: "x" }]);
     pack.writeBigUInt64LE((1n << 63n) + 1n, 32);
