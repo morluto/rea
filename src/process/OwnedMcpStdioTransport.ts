@@ -150,6 +150,7 @@ export class OwnedMcpStdioTransport implements Transport {
         `${this.settings.label} launcher did not supply protocol stdin/stdout`,
       );
     spawned.process.stdout.on("data", this.#read);
+    spawned.process.stdout.once("end", this.#stdoutEnded);
     spawned.process.stdout.on("error", this.#error);
     spawned.process.stderr?.on("data", this.#countStderr);
     if (this.settings.onStderr !== undefined)
@@ -246,6 +247,7 @@ export class OwnedMcpStdioTransport implements Transport {
     this.#supervisor?.markStopRequested();
     const process = this.#supervisor?.launch.process;
     process?.stdout?.off("data", this.#read);
+    process?.stdout?.off("end", this.#stdoutEnded);
     process?.stdout?.off("error", this.#error);
     process?.stderr?.off("data", this.#countStderr);
     process?.off("error", this.#error);
@@ -382,6 +384,12 @@ export class OwnedMcpStdioTransport implements Transport {
   readonly #outputClosed = (): void => {
     this.#endWrites();
     if (this.settings.notifyOnExit !== true) this.#notifyClosed();
+  };
+  readonly #stdoutEnded = (): void => {
+    if (!this.#closed && this.#frameLength > 0)
+      this.#fail(
+        new Error(`${this.settings.label} stdout ended during an MCP frame`),
+      );
   };
   readonly #countStderr = (chunk: Buffer | string): void => {
     if (this.#closed) return;
