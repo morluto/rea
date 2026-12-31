@@ -470,6 +470,17 @@ it.each([
   },
 );
 
+it("refuses a PT_NOTE that starts inside compressed note storage", async () => {
+  const bytes = compressedElfNoteSectionFixture(64, true, "both");
+  bytes.writeBigUInt64LE(bytes.readBigUInt64LE(64 + 8) + 4n, 64 + 8);
+  await expect(parse(bytes)).rejects.toThrow(
+    expect.objectContaining({
+      kind: "unsupported",
+      message: expect.stringMatching(/compressed.*note/iu),
+    }),
+  );
+});
+
 it("still checks an independent PT_NOTE beside an exact compressed-note alias", async () => {
   const original = compressedElfNoteSectionFixture(64, true, "both");
   const alias = original.subarray(64, 120);
@@ -1439,6 +1450,122 @@ it("decodes Linux core dump notes for 32-bit big-endian", async () => {
   expect(report.entries[2]?.core?.auxv).toEqual([
     { type: 6, type_name: "AT_PAGESZ", value: "0x1000" },
     { type: 11, type_name: "AT_UID", value: "0x1f4" },
+  ]);
+});
+
+it("decodes a 64-bit Linux core dump beside a file table without paths", async () => {
+  const withoutPaths = coreFileTableWithoutPaths(40);
+  const process = {
+    state: 0,
+    pid: 31337,
+    ppid: 1,
+    pgrp: 31337,
+    sid: 31337,
+    uid: 1000,
+    gid: 1000,
+  };
+  const absent = { prpsinfo: null, file: null, siginfo: null, auxv: null };
+  const notes = Buffer.concat([
+    elfNote("CORE", 0x46494c45, withoutPaths),
+    corePrpsinfoNote({
+      ...process,
+      sname: "R",
+      fname: "target-service",
+      psargs: "/opt/target-service --worker 1",
+    }),
+    coreFileNote([
+      {
+        start: 0x555555554000n,
+        end: 0x555555558000n,
+        file_ofs: 0n,
+        path: "/opt/target-service",
+      },
+      {
+        start: 0x7ffff7dc0000n,
+        end: 0x7ffff7de0000n,
+        file_ofs: 10n,
+        path: "/lib/libc.so.6",
+      },
+    ]),
+    coreSiginfoNote(11, 1, 0, true),
+    coreAuxvNote([
+      [6, 4096n],
+      [3, 0x555555554040n],
+      [999, 0x1234n],
+    ]),
+  ]);
+  const report = await parse(
+    elfNoteFixture({ type: 4, ownership: "program", notes }),
+  );
+  expect(report.coverage).toMatchObject({
+    status: "complete",
+    examined_tables: 1,
+    examined_entries: 5,
+  });
+  expect(report.entries).toMatchObject([
+    {
+      type_name: "core_file",
+      descriptor: {
+        bytes: withoutPaths.length,
+        sha256: createHash("sha256").update(withoutPaths).digest("hex"),
+      },
+      core: null,
+    },
+    {
+      type: 3,
+      type_name: "core_prpsinfo",
+      core: {
+        ...absent,
+        prpsinfo: {
+          ...process,
+          filename: "target-service",
+          psargs: "/opt/target-service --worker 1",
+        },
+      },
+    },
+    {
+      type: 0x46494c45,
+      type_name: "core_file",
+      core: {
+        ...absent,
+        file: {
+          count: 2,
+          page_size: 4096,
+          mappings: [
+            {
+              start_address: "0x555555554000",
+              end_address: "0x555555558000",
+              file_offset_pages: "0x0",
+              path: "/opt/target-service",
+            },
+            {
+              start_address: "0x7ffff7dc0000",
+              end_address: "0x7ffff7de0000",
+              file_offset_pages: "0xa",
+              path: "/lib/libc.so.6",
+              path_hex: Buffer.from("/lib/libc.so.6").toString("hex"),
+            },
+          ],
+        },
+      },
+    },
+    {
+      type: 0x53494749,
+      type_name: "core_siginfo",
+      core: { ...absent, siginfo: { signo: 11, errno: 0, code: 1 } },
+    },
+    {
+      type: 6,
+      type_name: "core_auxv",
+      core: {
+        ...absent,
+        auxv: [
+          { type: 6, type_name: "AT_PAGESZ", value: "0x1000" },
+          { type: 3, type_name: "AT_PHDR", value: "0x555555554040" },
+          { type: 999, type_name: null, value: "0x1234" },
+        ],
+      },
+    },
   ]);
 });
 

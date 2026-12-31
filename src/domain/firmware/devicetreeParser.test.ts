@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { createHash } from "node:crypto";
 import { completeSteps } from "../../../tests/support/completeSteps.js";
@@ -20,6 +21,24 @@ import {
   emptyStringsAtReservationBoundaryFixture,
   type FixtureNode,
 } from "./devicetree.fixture.js";
+const RESERVATION_ORACLE: {
+  readonly cases: readonly {
+    readonly version: 16 | 17;
+    readonly table_hex: string;
+    readonly reservations: readonly {
+      readonly address: string;
+      readonly size: string;
+    }[];
+  }[];
+} = JSON.parse(
+  readFileSync(
+    new URL(
+      "../../../tests/fixtures/devicetree-reservations/oracle.json",
+      import.meta.url,
+    ),
+    "utf8",
+  ),
+);
 const parse = (b: Buffer, limits = {}) =>
   parseDevicetree(
     b,
@@ -33,6 +52,34 @@ const parse = (b: Buffer, limits = {}) =>
 const parseTreeWithChildren = (children: FixtureNode[]) =>
   parse(devicetreeFixture({ name: "", children }));
 describe("flattened devicetree", () => {
+  it.each(RESERVATION_ORACLE.cases)(
+    "reads the 64-bit reservations libfdt wrote for v$version",
+    ({ version, table_hex, reservations }) => {
+      const source = devicetreeFixture(undefined, version);
+      const start = source.readUInt32BE(16);
+      const end = source.readUInt32BE(8);
+      const table = Buffer.from(table_hex, "hex");
+      const bytes = Buffer.concat([
+        source.subarray(0, start),
+        table,
+        source.subarray(end),
+      ]);
+      for (const field of [4, 8, 12])
+        bytes.writeUInt32BE(
+          source.readUInt32BE(field) + table.length - (end - start),
+          field,
+        );
+      const report = parse(bytes);
+      expect(report.header.version).toBe(version);
+      expect(report.coverage.status).toBe("complete");
+      expect(report.reservations).toEqual(
+        reservations.map((row, index) => ({
+          offset: start + index * 16,
+          ...row,
+        })),
+      );
+    },
+  );
   it.each([16, 17])(
     "decodes v%s with derived facts and unresolved references",
     (version) => {

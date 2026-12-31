@@ -175,8 +175,17 @@ Restore the cached fields and remove the reference before using the record
 as Evidence. If the cache is lost, read
 `rea://evidence/{evidence_id}` for the complete record.
 
-Omit the digest to disable references. A mismatch, explicit `detail`,
-advertised output schemas, summaries and errors use their usual reply forms.
+For `binary_session`, cache `{ capabilities, tool_availability }` from
+`result` and send the digest of that object in the same request field.
+REA computes the current inventory on each call. Only an exact match replaces
+those two fields with `result.session_metadata_ref`. Remove the reference and
+merge the matching snapshot into `result` to restore the reply. Keep that
+snapshot with historical replies. A retry without the digest reads current
+state, which may have changed.
+
+Omit the digest to disable references. A mismatch, advertised output schemas
+and errors use their usual reply forms. Explicit `detail` and summary delivery
+also disable references for retained Evidence.
 
 Saved records from the pre-6.6 identity projection that omitted
 `relationship_coverage: null` from its digest remain incompatible, even when
@@ -756,13 +765,14 @@ response budget, keep its filters and offset and reduce its limit; export if a
 single metadata row still cannot fit. Omitted `detail` preserves complete
 canonical bundle delivery; filters require summary, records or links.
 
-For `summary` or `links`, set `compact: true` in `get_evidence_bundle` or
-`inspect-evidence-bundle` to share repeated fields within a page. When this
-reduces JSON size, the kind is `evidence-bundle-summary-compact` or
-`evidence-link-inspection-compact`. Expand each entry in `records` or `rows`
-as `{ evidence_id: entry.evidence_id, ...result.groups[entry.group] }` in
-order. Group indexes start at zero on each page. Otherwise the original
-format is returned. Filters, counts and pagination are unchanged.
+For `summary`, `records` or `links`, set `compact: true` in `get_evidence_bundle`
+or `inspect-evidence-bundle` to share repeated fields within a page. When this
+reduces JSON size, the kind is `evidence-bundle-summary-compact`,
+`evidence-record-selection-compact` or `evidence-link-inspection-compact`,
+respectively. Expand each entry in `records` or `rows` in order. Destructure
+`{ group, ...fields }` from the entry and merge `{ ...result.groups[group], ...fields }`.
+Group indexes start at zero on each page. Otherwise the original format is
+returned. Filters, counts and pagination are unchanged.
 
 To read a discovered record without transferring the whole bundle, call
 `get_evidence_bundle` with `detail: "records"` and the same exact `filters`.
@@ -1804,8 +1814,12 @@ When no format route recognizes a file's content, `open_binary` and
 `inspect_artifact` report `target_unavailable` with `details.constraint`
 `file_format_rejected`, `details.file_bytes`, and `details.leading_bytes`, the
 first 16 bytes or fewer in hex. The remediation names `inspect_byte_entropy`,
-`inspect_file_strings` and `inspect_yara_matches`, which accept any file, and
-the explicit `raw-binary` load for headerless machine code.
+`inspect_file_strings`, `read_file_bytes` and `inspect_yara_matches`, which
+accept any file. Check `tools/list` before calling them. For example, the
+native pack includes `read_file_bytes`. With the files pack, run
+`rea read-file-bytes PATH --offset N --length N` from the CLI to inspect
+the same range. Use the explicit `raw-binary` load only for headerless
+machine code with a known architecture and entry point.
 
 When the caller opens a directory, `inspect_macho` and `inspect_signature`
 include `normalized_result.bundle_provenance`. It records the canonical bundle

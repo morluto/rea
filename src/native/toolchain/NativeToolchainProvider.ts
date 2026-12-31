@@ -123,7 +123,7 @@ export class NativeToolchainProvider {
           },
         );
         return ok(report);
-      });
+      }, options?.signal);
     } catch (cause) {
       return err(nativeToolchainFailure(cause, input, snapshot));
     }

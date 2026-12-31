@@ -232,7 +232,7 @@ export const createCliResultOutput = (
       ? {
           ok: false,
           error: failure,
-          meta: { command: metadata.command, duration: metadata.duration },
+          meta: resultMeta({ ...metadata, cta: undefined }),
         }
       : failure;
   const recoverFormattingFailure = async (cause: unknown): Promise<boolean> => {
@@ -741,11 +741,12 @@ export const createCliResultOutput = (
 
       if (format === "toon" && hasUnpairedSurrogate(window.text))
         return refuseUnrepresentableText();
+      const data = window.truncated ? window.text : filtered;
       const outputDocument = options.fullOutput
         ? formatCliOutput(
             {
               ok: true,
-              data: window.truncated ? window.text : filtered,
+              ...(data === undefined && ownsFilteredOutput ? {} : { data }),
               meta: window.truncated
                 ? tokenWindowMeta(resultMeta(metadata), window.nextOffset)
                 : meta,
@@ -880,11 +881,36 @@ const countedPageRows = new Map([
   ["inspect_dwarf_units", "units"],
 ]);
 
-const delimitedPage = ({
-  ancestors,
-  path,
-  rows: selected,
-}: DelimitedRowsSelection) => {
+const ntfsJournalPage = ({ ancestors, path }: DelimitedRowsSelection) => {
+  if (path[0] !== "normalized_result") return undefined;
+  const owner = ancestors.at(-1);
+  const parameters = ancestors[0]?.parameters;
+  const input = isRecord(parameters) ? parameters : undefined;
+  if (path.length === 2 && path[1] === "rows")
+    return {
+      offset: input?.start_file_offset,
+      limit: input?.max_rows,
+      next_offset: owner?.nextFileOffset,
+    };
+  if (
+    path.length === 3 &&
+    path[1] === "mftMetadata" &&
+    path[2] === "record_headers"
+  )
+    return {
+      offset: owner?.record_header_start_index,
+      limit: input?.mft_record_limit,
+      next_offset: owner?.next_record_header_index,
+    };
+  return undefined;
+};
+
+const delimitedPage = (
+  selection: DelimitedRowsSelection,
+  operation: unknown,
+) => {
+  const { ancestors, path, rows: selected } = selection;
+  if (operation === "inspect_ntfs_journal") return ntfsJournalPage(selection);
   const owner = ancestors.at(-1);
   if (!owner || !isRecord(owner.page)) return undefined;
   const { page } = owner;
@@ -898,7 +924,6 @@ const delimitedPage = ({
   )
     return { ...cursor, matching_records: owner.matching_records };
   if (path.length !== 2 || path[0] !== "normalized_result") return undefined;
-  const operation = ancestors[0]?.operation;
   if (operation === "inspect_delphi_map" && rows === "rows")
     return {
       ...cursor,
@@ -942,6 +967,46 @@ const delimitedPage = ({
   return undefined;
 };
 
+const isScopeWideSearchTable = (
+  operation: unknown,
+  path: readonly string[],
+) => {
+  if (path.length !== 3 || path[1] !== "searched") return false;
+  const key = path[2];
+  return (
+    (operation === "search_bytes" &&
+      (key === "skipped_uninitialized" ||
+        key === "skipped_not_loaded" ||
+        key === "skipped_overlays")) ||
+    (operation === "search_instructions" &&
+      (key === "ranges" || key === "skipped"))
+  );
+};
+
+const unpagedTableMetadata = (
+  { ancestors, path }: DelimitedRowsSelection,
+  operation: unknown,
+) => {
+  if (path[0] !== "normalized_result") return undefined;
+  const table = path[1];
+  if (path.length !== 2)
+    return isScopeWideSearchTable(operation, path) ? {} : undefined;
+  if (
+    operation === "inspect_asset_catalog" &&
+    (table === "catalogs" || table === "resource_key_matches")
+  )
+    return {};
+  if (
+    operation !== "trace_native_values" ||
+    (table !== "procedures" && table !== "unknowns")
+  )
+    return undefined;
+  const trace = ancestors[1];
+  const traversal = trace?.traversal;
+  if (isRecord(traversal) && traversal.status === "complete") return {};
+  return trace?.truncated === true ? { truncated: true } : {};
+};
+
 const delimitedMetadata = (
   selection: DelimitedRowsSelection,
   format: "csv" | "tsv",
@@ -967,12 +1032,8 @@ const delimitedMetadata = (
         return value === undefined ? [] : [[key, value]];
       }),
     );
-  const unpagedCatalogTable =
-    ancestors[0]?.operation === "inspect_asset_catalog" &&
-    path.length === 2 &&
-    path[0] === "normalized_result" &&
-    (path[1] === "catalogs" || path[1] === "resource_key_matches");
-  const pagination = {
+  const operation = ancestors[0]?.operation;
+  const pagination = unpagedTableMetadata(selection, operation) ?? {
     ...projectOwnFields([
       "offset",
       "limit",
@@ -984,7 +1045,7 @@ const delimitedMetadata = (
       "truncated",
       "pagination",
     ]),
-    ...delimitedPage(selection),
+    ...delimitedPage(selection, operation),
   };
   const metadataValue = (key: string): unknown => field(key) ?? null;
   return {
@@ -1005,7 +1066,7 @@ const delimitedMetadata = (
       "parent_digest",
       "inventory_evidence_ids",
     ]),
-    pagination: unpagedCatalogTable ? {} : pagination,
+    pagination,
   };
 };
 

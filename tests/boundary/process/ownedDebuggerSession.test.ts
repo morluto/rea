@@ -2,14 +2,11 @@ import { createDeferred } from "../../fixtures/deferred.js";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { writeFile } from "node:fs/promises";
 import { connect } from "node:net";
-import { join } from "node:path";
 import { spawn as spawnPty } from "@lydell/node-pty";
 
 import { expect, it, onTestFinished, vi } from "vitest";
 
-import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { waitForExit } from "../../support/process/processFixture.js";
 import { testWaitDeadline, waitFor } from "../../support/testWait.js";
 import {
@@ -108,12 +105,15 @@ const closableSession = (id: string, pid?: number) => ({
   supervisor: { ref: vi.fn(), unref: vi.fn() },
 });
 
-const startStopProbe = (source: string, pipeInput = false) => {
+const startStopProbe = (
+  source: string,
+  stdin: "ignore" | "pipe" = "ignore",
+) => {
   const runId = randomUUID();
   const child = spawn(process.execPath, ["--input-type=module", "-e", source], {
     detached: process.platform !== "win32",
     env: { ...process.env, REA_PROCESS_RUN_ID: runId },
-    stdio: [pipeInput ? "pipe" : "ignore", "pipe", "pipe"],
+    stdio: [stdin, "pipe", "pipe"],
   });
   const leaderPid = child.pid;
   if (leaderPid === undefined) throw new Error("Fixture probe did not spawn");
@@ -707,11 +707,11 @@ it.skipIf(process.platform === "win32")(
 it.skipIf(process.platform === "win32")(
   "retains the debugger owner while an unknown descendant holds output pipes open",
   async () => {
-    const releaseDirectory = await createTestTempDirectory(
-      "rea-debugger-output-writer-",
-    );
-    const releaseFile = join(releaseDirectory, "release-writer");
-    const writerSource = `const{existsSync,watch}=require("node:fs");const watcher=watch(${JSON.stringify(releaseDirectory)},()=>{if(existsSync(${JSON.stringify(releaseFile)})){watcher.close();process.exit(0)}});process.stdout.write("writer-ready\\n");`;
+    const writerSource = [
+      'process.stdin.once("end", () => process.stdout.write("writer-released\\n"));',
+      "process.stdin.resume();",
+      'process.stdout.write("writer-ready\\n");',
+    ].join("\n");
     const providerProcessUrl = new URL(
       "../../../dist/process/ProviderProcess.js",
       import.meta.url,
@@ -723,7 +723,6 @@ it.skipIf(process.platform === "win32")(
     const debuggerSource = [
       'const { spawn } = require("node:child_process");',
       `spawn(process.execPath, ["-e", ${JSON.stringify(writerSource)}], { stdio: "inherit" });`,
-      "process.stdout.write(`debugger=${process.pid}\\n`);",
       "setInterval(() => {}, 1000);",
     ].join("\n");
     const probeSource = [
@@ -731,15 +730,14 @@ it.skipIf(process.platform === "win32")(
       'import { once } from "node:events";',
       `import { ProviderProcessSupervisor } from ${JSON.stringify(providerProcessUrl)};`,
       `import { stopOwnedDebuggerProcess } from ${JSON.stringify(debuggerSessionUrl)};`,
-      `const child = spawn(process.execPath, ["-e", ${JSON.stringify(debuggerSource)}], { stdio: ["ignore", "pipe", "pipe"] });`,
+      `const child = spawn(process.execPath, ["-e", ${JSON.stringify(debuggerSource)}], { stdio: ["inherit", "pipe", "pipe"] });`,
+      "process.stderr.write(`debugger-pid=${child.pid}\\n`);",
       "const supervisor = new ProviderProcessSupervisor({ process: child, ownsProcessLifetime: true });",
       "const closed = Promise.all([once(child.stdout, 'close'), once(child.stderr, 'close')]);",
       "let output = '';",
       "await new Promise((resolve, reject) => {",
       "  child.stdout.on('data', (chunk) => {",
       "    output += chunk.toString();",
-      "    const debuggerMatch = /^debugger=(\\d+)/mu.exec(output);",
-      "    if (debuggerMatch) process.stderr.write(`debugger-pid=${debuggerMatch[1]}\\n`);",
       "    if (output.includes('writer-ready\\n')) { resolve(); }",
       "  });",
       "  child.once('error', reject);",
@@ -749,12 +747,12 @@ it.skipIf(process.platform === "win32")(
       "session.detachInferior = async () => ({ status: 'no-inferior' });",
       "const result = await stopOwnedDebuggerProcess(session, 'GDB', { platform: 'linux' });",
       "process.stdout.write(JSON.stringify({ result }) + '\\n');",
-      "await new Promise((resolve) => process.stdin.once('data', () => { process.stdin.destroy(); resolve(); }));",
       "await closed;",
+      "if (!output.includes('writer-released\\n')) throw new Error('output writer exited before release');",
       "const retried = await stopOwnedDebuggerProcess(session, 'GDB', { platform: 'linux' });",
       "process.stdout.write(JSON.stringify({ retried }) + '\\n');",
     ].join("\n");
-    const stopProbe = startStopProbe(probeSource, true);
+    const stopProbe = startStopProbe(probeSource, "pipe");
     const probe = stopProbe.child;
     await waitFor(() =>
       expect(stopProbe.output).toMatch(/^\{"result":.*\}\r?\n/mu),
@@ -765,8 +763,8 @@ it.skipIf(process.platform === "win32")(
     expect(probe.exitCode).toBeNull();
     expect(probe.signalCode).toBeNull();
 
-    await writeFile(releaseFile, "release");
-    probe.stdin?.end("retry\n");
+    if (!probe.stdin) throw new Error("Missing output writer input");
+    probe.stdin.end();
     expect(await waitForExit(probe, testWaitDeadline()), stopProbe.output).toBe(
       true,
     );

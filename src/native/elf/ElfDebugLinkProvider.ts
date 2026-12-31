@@ -107,7 +107,7 @@ export class ElfDebugLinkProvider implements ElfDebugLinkPort {
             options?.signal,
           ),
         );
-      });
+      }, options?.signal);
     } catch (cause) {
       let retained: AnalysisPartialObservation | undefined;
       if (candidatePhase !== undefined)

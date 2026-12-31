@@ -3,7 +3,11 @@ import { z } from "zod";
 import type { CliArgvSchemas } from "./argvParser.js";
 import { CLI_OUTPUT_FORMATS, isTableFormat } from "./cliOutput.js";
 import { reportFormatsFor, type CliCommandEntry } from "./commandRegistry.js";
-import { declaredOptionType, optionFlagName } from "./optionFields.js";
+import {
+  declaredOptionType,
+  optionEnumValues,
+  optionFlagName,
+} from "./optionFields.js";
 
 export const CLI_CUSTOM_GLOBAL_OPTIONS = z.object({
   timings: z
@@ -51,23 +55,17 @@ const alignedRows = (
   );
 };
 
-const typeName = (field: z.ZodType): string => {
-  const type = declaredOptionType(field);
+const typeName = (type: z.ZodType): string => {
+  const choices = optionEnumValues(type, "help");
+  if (choices !== undefined) return choices.join("|");
   if (type instanceof z.ZodString) return "string";
   if (type instanceof z.ZodNumber) return "number";
   if (type instanceof z.ZodBoolean) return "boolean";
   if (type instanceof z.ZodArray) return "array";
-  if (type instanceof z.ZodEnum)
-    return type.options.map((value) => String(value)).join("|");
-  if (
-    type instanceof z.ZodUnion &&
-    type.options.every((option) => option instanceof z.ZodLiteral)
-  )
-    return type.options.map((option) => String(option.value)).join("|");
   return "value";
 };
 
-const shownDefault = (field: z.ZodType, type: string): unknown => {
+const shownDefault = (field: z.ZodType, type: z.ZodType): unknown => {
   const metadata = field.meta();
   const value =
     metadata !== undefined && Object.hasOwn(metadata, "default")
@@ -78,11 +76,11 @@ const shownDefault = (field: z.ZodType, type: string): unknown => {
           ? shownDefault(field.unwrap() as z.ZodType, type)
           : undefined;
   if (Array.isArray(value) && value.length === 0) return undefined;
-  if (type === "boolean" && value === false) return undefined;
+  if (type instanceof z.ZodBoolean && value === false) return undefined;
   return value;
 };
 
-const fieldDescription = (field: z.ZodType, type: string): string => {
+const fieldDescription = (field: z.ZodType, type: z.ZodType): string => {
   const defaultValue = shownDefault(field, type);
   const description = field.description ?? "";
   return defaultValue === undefined
@@ -93,7 +91,7 @@ const fieldDescription = (field: z.ZodType, type: string): string => {
 const fields = (schema: z.ZodObject | undefined) =>
   Object.entries(
     (schema?.shape ?? {}) as Readonly<Record<string, z.ZodType>>,
-  ).map(([key, field]) => ({ key, field, type: typeName(field) }));
+  ).map(([key, field]) => ({ key, field, type: declaredOptionType(field) }));
 
 const optionRow = (flag: string, description: string): HelpCommandRow => ({
   name: `--${flag}`,
@@ -106,12 +104,12 @@ const optionRows = (
 ): HelpCommandRow[] =>
   fields(options).map(({ key, field, type }) => {
     const short = alias?.[key];
-    const value = type === "boolean" ? "" : ` <${type}>`;
+    const value = type instanceof z.ZodBoolean ? "" : ` <${typeName(type)}>`;
     const label = `${optionFlagName(key)}${short === undefined ? "" : `, -${short}`}${value}`;
     const description = fieldDescription(field, type);
     return optionRow(
       label,
-      type === "array" && !/repeat/i.test(field.description ?? "")
+      type instanceof z.ZodArray && !/repeat/i.test(field.description ?? "")
         ? `${description}${description === "" ? "" : " "}(repeat the flag for each value)`
         : description,
     );
@@ -121,8 +119,13 @@ const synopsis = (name: string, args: ReturnType<typeof fields>): string =>
   [
     name,
     ...args.map(({ key, field, type }) => {
+      const name = typeName(type);
       const label =
-        (type.includes("|") ? type : key) + (type === "array" ? "..." : "");
+        type instanceof z.ZodArray
+          ? `${key}...`
+          : name.includes("|")
+            ? name
+            : key;
       return field._zod.optout === "optional" ? `[${label}]` : `<${label}>`;
     }),
   ].join(" ");

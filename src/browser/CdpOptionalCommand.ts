@@ -6,7 +6,7 @@ import {
   type CdpCommandResult,
 } from "./protocol/CdpCommands.js";
 import { CdpCommandRejection } from "./CdpCommandRejection.js";
-import { CdpConnection } from "./CdpConnection.js";
+import type { CdpConnection } from "./CdpConnection.js";
 
 export type CdpOptionalCommandGap =
   | { readonly _tag: "CdpCommandUnavailable" }
@@ -16,9 +16,17 @@ export const cdpOptionalCommandUnavailableLimitation = (
   method: CdpCommand,
 ): string => `${method} was unavailable from this browser target.`;
 
+const optionalCommandGap = (cause: unknown): CdpOptionalCommandGap => {
+  if (cause instanceof CdpMalformedReply)
+    return { _tag: "CdpMalformedReply", reply: cause };
+  if (cause instanceof CdpCommandRejection && cause.code === -32_601)
+    return { _tag: "CdpCommandUnavailable" };
+  throw cause;
+};
+
 export const optionalCdpCommand = async <M extends CdpCommand>(
   context: {
-    readonly connection: CdpConnection;
+    readonly connection: Pick<CdpConnection, "send">;
     readonly sessionId: string | undefined;
     readonly signal?: AbortSignal;
   },
@@ -36,14 +44,12 @@ export const optionalCdpCommand = async <M extends CdpCommand>(
       ),
     );
   } catch (cause: unknown) {
-    if (cause instanceof CdpMalformedReply) {
-      const limitation = `${method} returned a malformed result; the section that reads it is incomplete.`;
-      if (!limitations.includes(limitation)) limitations.push(limitation);
-      return err({ _tag: "CdpMalformedReply", reply: cause });
-    }
-    if (!(cause instanceof CdpCommandRejection) || cause.code !== -32_601)
-      throw cause;
-    limitations.push(cdpOptionalCommandUnavailableLimitation(method));
-    return err({ _tag: "CdpCommandUnavailable" });
+    const gap = optionalCommandGap(cause);
+    const limitation =
+      gap._tag === "CdpMalformedReply"
+        ? `${method} returned a malformed result; the section that reads it is incomplete.`
+        : cdpOptionalCommandUnavailableLimitation(method);
+    if (!limitations.includes(limitation)) limitations.push(limitation);
+    return err(gap);
   }
 };

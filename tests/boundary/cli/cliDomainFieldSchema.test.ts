@@ -60,6 +60,34 @@ it.each([
     invalid: [{ key: "key with space" }, { key: "k".repeat(257) }],
   },
   {
+    command: "list-adb-directory",
+    group: "args",
+    valid: { serial: "emulator-5554", "device-path": "/sdcard/notes" },
+    invalid: [{ "device-path": "sdcard/notes" }],
+  },
+  {
+    command: "pull-adb-file",
+    group: "args",
+    valid: { serial: "emulator-5554", "device-path": "/sdcard/notes" },
+    invalid: [{ "device-path": "sdcard/notes" }],
+  },
+  {
+    command: "push-adb-file",
+    group: "args",
+    valid: {
+      serial: "emulator-5554",
+      "local-path": "payload.bin",
+      "device-path": "/data/payload.bin",
+    },
+    invalid: [{ "device-path": "data/payload.bin" }],
+  },
+  {
+    command: "resolve-adb-packages",
+    group: "args",
+    valid: { serial: "emulator-5554", query: "a".repeat(256) },
+    invalid: [{ query: "a".repeat(257) }],
+  },
+  {
     command: "inspect-web-event-listeners",
     group: "args",
     valid: listener,

@@ -1407,11 +1407,20 @@ and restart Harness.
 ### If a new chat hits its token limit after adding REA
 
 If your [DSH MCP client supports on-demand tool loading](https://github.com/deepseek-ai/deepseek-harness/blob/bb6cdc38265d7e445b9ae6e18ff025cc918a9b87/packages/mcp/mcp-client/README.md#model-experience),
-set `toolLoading: on-demand` under `config` for `id: rea-mcp` in the patch
-above, at the same indentation as `toolCallTimeoutMs`. Keep REA's `full`
-catalog. DSH uses short tool summaries and loads the definitions when an
-agent needs them. Fully restart DSH, start a new chat, and ask your agent
-to use one REA tool.
+run the following command and review the setup plan.
+
+```sh
+rea setup --client dsh --dsh-tool-loading on-demand --no-skill
+```
+
+Setup sets `toolLoading: on-demand` in the `rea-mcp` entry and selects REA's
+`full` catalog for DSH. DSH lists short summaries, loads complete definitions
+when needed and reuses them in the same conversation. Fully restart DSH,
+start a new chat and ask your agent to use an REA tool twice.
+
+Setup keeps any tool family filter. Add `--tool-pack all` to restore every
+family. To load definitions up front again, use `--dsh-tool-loading eager`.
+Omit the option to keep the saved loading mode.
 
 If your DSH version does not support that option, run
 `npx rea-agents@latest setup --client dsh --tool-families session --no-skill`

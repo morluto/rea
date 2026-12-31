@@ -16,7 +16,7 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
     cases: ["tests/boundary/mcp/mobileApplicationGraphMcp.test.ts"],
   },
   apkSignature: {
-    cases: ["tests/acceptance/apkSignatureLimitsCliMcp.test.ts"],
+    cases: ["tests/acceptance/apkSignatureV1Cli.test.ts"],
   },
   apktool: { cases: ["tests/boundary/cli/apktoolCli.test.ts"] },
   appleApplicationGraph: {
@@ -85,6 +85,7 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
   solidityMetadata: {
     cases: ["tests/boundary/mcp/solidityMetadataMcpCli.test.ts"],
   },
+  fileBytes: { cases: ["tests/boundary/mcp/fileBytesMcp.test.ts"] },
   fileStrings: { cases: ["tests/boundary/mcp/fileStringsMcp.test.ts"] },
   firmwareAnalysis: { cases: ["tests/boundary/mcp/firmwareMcp.test.ts"] },
   firmwareArchitectureCandidates: {

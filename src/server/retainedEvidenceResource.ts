@@ -27,6 +27,7 @@ import {
 export const RETAINED_EVIDENCE_RESOURCE = "retained-evidence";
 
 const URI_PREFIX = "rea://evidence/";
+export const RETAINED_EVIDENCE_URI_TEMPLATE = `${URI_PREFIX}{evidence_id}`;
 const MIME_TYPE = "application/json";
 
 export const retainedEvidenceUri = (evidenceId: string): string =>
@@ -250,7 +251,7 @@ export const registerRetainedEvidenceResource = (
 ): void => {
   server.registerResource(
     RETAINED_EVIDENCE_RESOURCE,
-    new ResourceTemplate(`${URI_PREFIX}{evidence_id}`, { list: undefined }),
+    new ResourceTemplate(RETAINED_EVIDENCE_URI_TEMPLATE, { list: undefined }),
     {
       title: "Retained Evidence",
       description:

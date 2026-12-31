@@ -1,11 +1,10 @@
+import { directAnalysisDependencies } from "../fixtures/directAnalysisDependencies.js";
 import { join } from "node:path";
 import { projectCliAnalysisResult } from "../../src/cli/projectCliAnalysisResult.js";
-import { parseConfig } from "../../src/config/parseConfig.js";
 import { describe, expect, it } from "vitest";
 
 import { closedAfterTest } from "../support/closedAfterTest.js";
 import { runDirectAnalysis } from "../../src/application/DirectAnalysis.js";
-import type { DirectAnalysisDependencies } from "../../src/application/DirectAnalysisDependencies.js";
 import { readAnalysisSnapshot } from "../../src/application/binary/AnalysisSnapshotFiles.js";
 import { BinarySession } from "../../src/application/binary/BinarySession.js";
 import { executeWithNativeSymbolSelection } from "../../src/application/NativeSymbolSelection.js";
@@ -119,14 +118,7 @@ const fixture = (
         return Promise.resolve(resultOk(null));
       },
     }));
-  const dependencies: DirectAnalysisDependencies = {
-    readConfiguration: () => parseConfig({}),
-    createBinarySession: createSession,
-    createArtifactBinarySession: createSession,
-    createNativeDispatchBinarySession: createSession,
-    createNativeBinarySession: createSession,
-    createManagedBinarySession: createSession,
-  };
+  const dependencies = directAnalysisDependencies(createSession);
   return { dependencies, calls, closed: () => closed };
 };
 
@@ -412,14 +404,7 @@ describe("named Ghidra one-shot snapshot replay", () => {
     };
     const createSession = () =>
       new BinarySession(createTestProviderRouter(provider));
-    const dependencies: DirectAnalysisDependencies = {
-      readConfiguration: () => parseConfig({}),
-      createBinarySession: createSession,
-      createArtifactBinarySession: createSession,
-      createNativeDispatchBinarySession: createSession,
-      createNativeBinarySession: createSession,
-      createManagedBinarySession: createSession,
-    };
+    const dependencies = directAnalysisDependencies(createSession);
     return {
       dependencies,
       createSession,

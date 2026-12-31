@@ -15,6 +15,10 @@ import {
   artifactFormatFailure,
 } from "./ArtifactReader.js";
 import { translateArtifactFailure } from "./ArtifactOperationFailure.js";
+import { MAXIMUM_ARTIFACT_READER_COUNT } from "../domain/artifactReaderLimits.js";
+import { analysisErrorWithCleanupFailure } from "../domain/analysisErrorCleanup.js";
+import { ProviderCleanupError } from "../domain/providerCleanupError.js";
+import { releaseOwnedCleanup } from "../../tests/support/cleanupRelease.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { constants as bufferConstants } from "node:buffer";
 import {
@@ -278,6 +282,58 @@ it("preserves an oversized lower bound without suggesting an impossible increase
   expect(failure.message).toContain(
     "at least " + lowerBound.toString() + " bytes",
   );
+});
+
+it("asks for a raised limit first, and never a same-call retry", () => {
+  const parameter = "artifact_limits.ar.header_count";
+  const limited = (effectiveValue: number) =>
+    translateArtifactFailure(
+      "inventory_artifact",
+      "/selected/artifact",
+      artifactReaderLimitFailure(parameter, effectiveValue, "count"),
+    );
+
+  expect(projectAnalysisError(limited(10))).toMatchObject({
+    retryable: false,
+    retry_class: "change_first",
+    details: {
+      reader_limit: {
+        parameter,
+        effective_value: 10,
+        can_increase: true,
+        update_mode: "parameter",
+      },
+    },
+  });
+  expect(
+    projectAnalysisError(limited(MAXIMUM_ARTIFACT_READER_COUNT)),
+  ).toMatchObject({
+    retryable: false,
+    retry_class: "never",
+    details: {
+      reader_limit: {
+        parameter,
+        effective_value: MAXIMUM_ARTIFACT_READER_COUNT,
+        can_increase: false,
+        update_mode: "parameter",
+      },
+    },
+  });
+  const composed = analysisErrorWithCleanupFailure(
+    limited(10),
+    new ProviderCleanupError(
+      "artifact",
+      ["/tmp/reader"],
+      { reason: "close failed" },
+      { operation: "inventory_artifact" },
+    ),
+    "inventory_artifact",
+  );
+  expect(projectAnalysisError(composed)).toMatchObject({
+    code: "cleanup_incomplete",
+    retryable: false,
+  });
+  releaseOwnedCleanup(composed);
 });
 
 it("preserves adjustable reader admission facts and gives cleanup priority", () => {

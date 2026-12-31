@@ -1,6 +1,10 @@
-import { createDeferred } from "../../tests/fixtures/deferred.js";
 import { listenOnLoopback } from "../../tests/support/listenOnLoopback.js";
-import { expect, it } from "vitest";
+import { expect, it, onTestFinished } from "vitest";
+import { startFakeCdpBrowser } from "../../tests/fixtures/fakeCdpBrowser.js";
+import {
+  phaseArrival,
+  phaseGate,
+} from "../../tests/support/lifecycleHarness.js";
 import { createServer, type ServerResponse } from "node:http";
 
 import { createBrowserObservationProvider } from "../composition/browserObservation.js";
@@ -16,11 +20,12 @@ import { observeWebSessionInputSchema } from "../domain/browserSession.js";
 import { discoverWebMcpToolsInputSchema } from "../domain/webMcpDiscovery.js";
 import { captureWebScreenshotInputSchema } from "../domain/webScreenshot.js";
 
-const input = analyzeWebBundleInputSchema.parse({
-  cdp_endpoint: "http://127.0.0.1:9",
-  target_id: "page-1",
-  include_script_sources: true,
-});
+const bundleInput = (endpoint: string) =>
+  analyzeWebBundleInputSchema.parse({
+    cdp_endpoint: endpoint,
+    target_id: "page-1",
+    include_script_sources: true,
+  });
 
 const assertSettled = (outcomes: PromiseSettledResult<unknown>[]) => {
   const failures = outcomes.flatMap((outcome) =>
@@ -30,22 +35,59 @@ const assertSettled = (outcomes: PromiseSettledResult<unknown>[]) => {
     throw new AggregateError(failures, "Browser admission cleanup failed");
 };
 
-it("shares a capture limit when browser providers use one admission", async () => {
-  const admission = new WebBundleAnalysisAdmission();
+it.each([
+  {
+    name: "shares a capture limit when browser providers use one admission",
+    shared: true,
+  },
+  {
+    name: "does not share a capture limit across browser providers",
+    shared: false,
+  },
+])("$name", async ({ shared }) => {
+  const admission = shared ? new WebBundleAnalysisAdmission() : undefined;
+  const discovery = phaseGate<string>();
+  const busy = await startFakeCdpBrowser({
+    discoveryGate: discovery,
+    malformedDiscovery: true,
+  });
+  onTestFinished(() => busy.close());
+  const probe = await startFakeCdpBrowser({ malformedDiscovery: true });
+  onTestFinished(() => probe.close());
   const first = createBrowserObservationProvider(admission);
   const second = createBrowserObservationProvider(admission);
-  const pending = first.analyzeBundle(input);
-  const blocked = await second.analyzeBundle(input);
+  const pending = first.analyzeBundle(bundleInput(busy.endpoint));
+  const attempt = () => second.analyzeBundle(bundleInput(probe.endpoint));
+  const discoveryFailure = {
+    ok: false,
+    error: {
+      _tag: "BrowserObservationError",
+      reason: "invalid_endpoint_response",
+    },
+  };
   try {
-    if (blocked.ok) throw new Error("expected the shared admission to refuse");
-    expect(projectAnalysisError(blocked.error)).toMatchObject({
-      code: "resource_constraint",
-      details: {
-        resource: "capacity",
-        reported_limits: { concurrent_web_bundle_analyses: 1 },
-      },
-    });
+    expect(await discovery.reached(pending, "first bundle discovery")).toBe(
+      "/json/version",
+    );
+    const result = await attempt();
+    if (shared) {
+      if (result.ok) throw new Error("expected the shared admission to refuse");
+      expect(projectAnalysisError(result.error)).toMatchObject({
+        code: "resource_constraint",
+        details: {
+          resource: "capacity",
+          reported_limits: { concurrent_web_bundle_analyses: 1 },
+        },
+      });
+      expect(probe.httpRequests).toHaveLength(0);
+    } else expect(result).toMatchObject(discoveryFailure);
+    discovery.release();
+    await expect(pending).resolves.toMatchObject(discoveryFailure);
+    if (shared)
+      await expect(attempt()).resolves.toMatchObject(discoveryFailure);
+    expect(probe.httpRequests.map(({ url }) => url)).toEqual(["/json/version"]);
   } finally {
+    discovery.release();
     const settled = await Promise.allSettled([pending]);
     const closed = await Promise.allSettled([
       first.close?.(),
@@ -55,39 +97,17 @@ it("shares a capture limit when browser providers use one admission", async () =
   }
 });
 
-it("does not share a capture limit across browser providers", async () => {
-  const first = createBrowserObservationProvider();
-  const second = createBrowserObservationProvider();
-  const pending = first.analyzeBundle(input);
-  const other = second.analyzeBundle(input);
-  try {
-    const blocked = await other;
-    if (blocked.ok) throw new Error("expected capture to fail closed");
-    expect(projectAnalysisError(blocked.error).code).not.toBe(
-      "resource_constraint",
-    );
-  } finally {
-    const settled = await Promise.allSettled([
-      pending,
-      other,
-      first.close?.(),
-      second.close?.(),
-    ]);
-    assertSettled(settled);
-  }
-});
-
 it.each(["complete", "cancelled"] as const)(
   "drains admitted HTTP discovery (%s) and refuses new work once provider shutdown starts",
   async (outcome) => {
     let requests = 0;
     let held: ServerResponse | undefined;
-    const seen = createDeferred<void>();
+    const seen = phaseArrival<ServerResponse>();
     const server = createServer((request, response) => {
       requests += 1;
       if (request.url === "/json/list" && held === undefined) {
         held = response;
-        seen.resolve();
+        seen.arrive(response);
       } else if (request.url === "/json/list") response.end("[]");
       else
         response.end(
@@ -123,6 +143,17 @@ it.each(["complete", "cancelled"] as const)(
           captureWebScreenshotInputSchema.parse(target),
         ),
     ];
+    const expectClosed = async () => {
+      for (const request of lateRequests)
+        await expect(request()).resolves.toMatchObject({
+          ok: false,
+          error: {
+            _tag: "ProviderAdapterError",
+            diagnostics: { reason: "provider_closed" },
+          },
+        });
+      expect(requests).toBe(2);
+    };
     const controller = new AbortController();
     const reason = { caller: "cancel discovery during provider shutdown" };
     const pending = provider.listTargets(selected, {
@@ -130,18 +161,15 @@ it.each(["complete", "cancelled"] as const)(
     });
     let closing: Promise<void> | undefined;
     try {
-      await seen.promise;
+      const listing = await seen.reached(pending, "target list discovery");
       let closed = false;
       closing = provider.close().then(() => {
         closed = true;
       });
-      await new Promise<void>((resolve) => setImmediate(resolve));
+      await expectClosed();
       expect(closed).toBe(false);
-      for (const request of lateRequests)
-        expect((await request()).ok).toBe(false);
-      expect(requests).toBe(2);
       if (outcome === "cancelled") controller.abort(reason);
-      else held?.end("[]");
+      else listing.end("[]");
       const result = await pending;
       if (outcome === "complete")
         expect(result).toMatchObject({ ok: true, value: { targets: [] } });
@@ -151,20 +179,20 @@ it.each(["complete", "cancelled"] as const)(
         expect(result.error.cause).toBe(reason);
       }
       await closing;
-      for (const request of lateRequests)
-        expect((await request()).ok).toBe(false);
-      expect(requests).toBe(2);
+      await expectClosed();
     } finally {
-      held?.end("[]");
-      await pending;
-      await closing;
-      await provider.close();
-      server.closeAllConnections();
-      await new Promise<void>((resolve, reject) =>
-        server.close((error) =>
-          error === undefined ? resolve() : reject(error),
-        ),
-      );
+      if (held && !held.writableEnded && !held.destroyed) held.end("[]");
+      const work = await Promise.allSettled([pending, closing]);
+      const cleanup = await Promise.allSettled([
+        provider.close(),
+        new Promise<void>((resolve, reject) => {
+          server.close((error) =>
+            error === undefined ? resolve() : reject(error),
+          );
+          server.closeAllConnections();
+        }),
+      ]);
+      assertSettled([...work, ...cleanup]);
     }
   },
 );

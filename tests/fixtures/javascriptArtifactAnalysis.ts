@@ -7,7 +7,7 @@ import {
 import { createJavaScriptSourceAnalysis } from "../../src/javascript/analysis/JavaScriptSourceAnalysis.js";
 import type { ArtifactResourceScope } from "../../src/resources/ArtifactResourceScope.js";
 import type { JavaScriptArtifactFileSet } from "../../src/domain/javascript/javascriptArtifactFiles.js";
-import { withArtifactResourceScope } from "./artifactResourceScope.js";
+import { withReusableJavaScriptScopeForTest } from "../support/reusableJavaScriptScope.js";
 
 const analyzeArtifactFilesInScope = async (
   fileSet: JavaScriptArtifactFileSet,
@@ -50,7 +50,7 @@ export const withArtifactFileAnalyzer = <T>(
     ) => ReturnType<typeof analyzeArtifactFilesInScope>,
   ) => Promise<T>,
 ): Promise<T> =>
-  withArtifactResourceScope((scope) =>
+  withReusableJavaScriptScopeForTest((scope) =>
     operation((fileSet) => analyzeArtifactFilesInScope(fileSet, scope)),
   );
 

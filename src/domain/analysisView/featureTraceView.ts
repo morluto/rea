@@ -15,7 +15,7 @@ import {
 import { ok } from "../result.js";
 import { completeSummaryView } from "./analysisViewBase.js";
 import {
-  boundedViewLimitations,
+  selectViewLimitations,
   boundedViewMessages,
 } from "./analysisViewCoverage.js";
 import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
@@ -275,14 +275,14 @@ export const projectFeatureTraceView = (
   const parsed = checkedTrace(parent);
   if (!parsed.ok) return parsed;
   const result = parsed.value;
-  const limitations = [
-    ...result.limitations,
-    ...(result.graph?.limitations ?? []),
-  ];
+  const limitations = selectViewLimitations(parent, [
+    result.limitations,
+    result.graph?.limitations ?? [],
+  ]);
   const shared = {
     ...viewParentIdentity(parent, OPERATION),
     artifact: parent.artifact ?? null,
-    limitations: boundedViewLimitations(parent, limitations),
+    limitations: limitations.messages,
     unknowns: boundedViewMessages(
       [],
       parent.evidenceId,
@@ -297,7 +297,7 @@ export const projectFeatureTraceView = (
       ...(result.semantic_discovery === undefined
         ? {}
         : { semantic_discovery: result.semantic_discovery }),
-      limitation_count: new Set([...parent.limitations, ...limitations]).size,
+      limitation_count: limitations.count,
     });
   return tracePage(result, view, { ...shared, ...context });
 };

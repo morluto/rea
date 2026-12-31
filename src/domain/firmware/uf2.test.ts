@@ -905,3 +905,55 @@ it("bounds numbering descriptions while retaining every group and payload", () =
     [0xde, 0xad, 0xbe, 0xef],
   ]);
 });
+
+it("reports undefined UF2 flag bits as unknown coverage", () => {
+  const decoded = image(
+    uf2File([
+      uf2Block({
+        address: 0x1000_0000,
+        payload: [1, 2, 3, 4],
+        blockNo: 0,
+        numBlocks: 2,
+        familyId: RP2040_FAMILY,
+      }),
+      uf2Block({
+        address: 0x1000_0004,
+        payload: [5, 6, 7, 8],
+        blockNo: 1,
+        numBlocks: 2,
+        familyId: RP2040_FAMILY,
+        flags: 0x2,
+      }),
+    ]),
+  );
+  expect(decoded.complete).toBe(false);
+  expect(decoded.limitations).toEqual([
+    "1 UF2 block(s) set undefined UF2 flag bits (0x2); the first is block 1 at byte offset 512 with flags 0x2002. Those bits are not interpreted.",
+  ]);
+});
+
+it("reports the union of undefined UF2 flag bits and the first block that sets them", () => {
+  const blocks = uf2Image(RP2040_FAMILY, 0x1000_0000, patternBytes(1024));
+  const setFlags = (index: number, flags: number) => {
+    const block = blocks[index];
+    if (block === undefined) throw new Error("Expected a UF2 block");
+    new DataView(block.buffer, block.byteOffset).setUint32(
+      8,
+      flags >>> 0,
+      true,
+    );
+  };
+  setFlags(0, UF2_FLAGS.familyId | 0x4);
+  setFlags(1, UF2_FLAGS.familyId | 0x4 | 0x8000_0000);
+  setFlags(3, UF2_FLAGS.familyId | 0x100);
+  const decoded = image(uf2File(blocks));
+  expect(decoded.complete).toBe(false);
+  expect(decoded.limitations).toEqual([
+    "3 UF2 block(s) set undefined UF2 flag bits (0x80000104); the first is block 0 at byte offset 0 with flags 0x2004. Those bits are not interpreted.",
+  ]);
+  expect(decoded.metadata).toMatchObject({
+    block_count: 4,
+    flash_block_count: 4,
+    region_count: 1,
+  });
+});

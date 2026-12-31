@@ -1,3 +1,4 @@
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { unknownTarget } from "../domain/targetIdentity.js";
 import { AnalysisCleanupLease } from "../resources/AnalysisCleanupLease.js";
 import {
@@ -699,7 +700,7 @@ it("preserves typed caller cancellation through failed workspace cleanup and ret
   }
 });
 
-it("observes cancellation after pending descriptor cleanup before admitting replacement work", async () => {
+it("returns a cancelled replacement while keeping the pending descriptor cleanup", async () => {
   let closes = 0;
   const descriptorCleanup = phaseGate();
   const readArtifact: typeof readStableArtifact = async (
@@ -744,17 +745,39 @@ it("observes cancellation after pending descriptor cleanup before admitting repl
       error: { cleanupIncomplete: true },
     });
     const reason = { request: "cancel while old descriptor closes" };
-    pending = resources.run(async () => {
-      calls++;
-      return ok("Must not run");
-    }, caller.signal);
+    pending = resources.run(
+      async () => {
+        calls++;
+        return ok("Must not run");
+      },
+      caller.signal,
+      "replacement",
+    );
     await descriptorCleanup.reached(pending, "descriptor cleanup");
     caller.abort(reason);
-    descriptorCleanup.release();
-    const result = await pending;
+    const result = await Promise.race([
+      pending,
+      nextTurn("waiting for descriptor cleanup" as const),
+    ]);
+    if (typeof result === "string") throw new Error(result);
     if (result.ok) throw new Error("Expected cancelled replacement");
+    expect(result.error).toMatchObject({
+      _tag: "AnalysisCancelledError",
+      operation: "replacement",
+    });
     expect(result.error.cause).toBe(reason);
     expect(calls).toBe(0);
+    if (!first.ok) expect(first.error.cleanupIncomplete).toBe(true);
+    const retry = resources.run(async () => {
+      calls++;
+      return ok("retried");
+    });
+    await nextTurn();
+    expect(calls).toBe(0);
+    descriptorCleanup.release();
+    expect(await retry).toEqual(ok("retried"));
+    expect(calls).toBe(1);
+    expect(closes).toBe(2);
     if (!first.ok) expect(first.error.cleanupIncomplete).toBe(false);
   }, [
     () => caller.abort(),
