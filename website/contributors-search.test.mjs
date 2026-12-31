@@ -133,6 +133,25 @@ await test("Escape cancels contributor search composition without clearing the c
   assert.equal(await page.locator("[data-contributor]:visible").count(), 2);
 });
 
+await test("Escape restores contributors without a native search clear action", async (t) => {
+  const page = await contributorsPage(t, (route) => route.abort());
+  await page.goto(origin + "/");
+  const input = page.getByRole("searchbox");
+  const empty = page.locator("[data-contributors-empty]");
+  await input.fill("nobody");
+  assert.equal(await empty.isVisible(), true);
+
+  await input.dispatchEvent("keydown", { key: "Escape" });
+  assert.equal(await input.inputValue(), "");
+  assert.equal(await empty.isVisible(), false);
+  assert.equal(await page.locator("[data-contributor]:visible").count(), 2);
+  assert.equal(await page.getByRole("status").textContent(), "Contributors: 2");
+  assert.equal(
+    await input.evaluate((el) => el === document.activeElement),
+    true,
+  );
+});
+
 await test("contributors match the query restored on history navigation", async (t) => {
   const page = await contributorsPage(t, (route) => route.abort());
   await page.route(origin + "/other", (route) =>

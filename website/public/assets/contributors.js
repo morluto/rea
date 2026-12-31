@@ -30,7 +30,12 @@ if (search && input && status && empty) {
   }
 
   input.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && event.isComposing) event.preventDefault();
+    if (event.defaultPrevented || event.key !== "Escape") return;
+    if (!input.value && !event.isComposing) return;
+    event.preventDefault();
+    if (event.isComposing) return;
+    input.value = "";
+    filterContributors();
   });
   input.addEventListener("input", filterContributors);
   input.addEventListener("search", filterContributors);
