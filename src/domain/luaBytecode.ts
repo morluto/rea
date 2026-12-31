@@ -58,9 +58,20 @@ export type LuaVersion = (typeof VERSIONS)[keyof typeof VERSIONS];
 export type LuaJitVersion =
   (typeof LUAJIT_VERSIONS)[keyof typeof LUAJIT_VERSIONS];
 
-const hasPucLuaHeader = (prefix: Uint8Array): boolean =>
-  prefix.length >= SIGNATURE.length &&
-  SIGNATURE.every((byte, index) => prefix[index] === byte);
+const pucLuaSignatureOffset = (bytes: Uint8Array): number | undefined => {
+  if (bytes[0] !== 0x23) return 0;
+  const newline = bytes.indexOf(0x0a);
+  return newline === -1 ? undefined : newline + 1;
+};
+
+const hasPucLuaHeaderAt = (prefix: Uint8Array, start: number): boolean =>
+  prefix.length >= start + SIGNATURE.length &&
+  SIGNATURE.every((byte, index) => prefix[start + index] === byte);
+
+const hasPucLuaHeader = (prefix: Uint8Array): boolean => {
+  const start = pucLuaSignatureOffset(prefix);
+  return start !== undefined && hasPucLuaHeaderAt(prefix, start);
+};
 
 const hasLuaJitHeader = (prefix: Uint8Array): boolean =>
   prefix.length >= LUAJIT_SIGNATURE.length &&
@@ -361,13 +372,17 @@ const assertDeclaredSizes = (
 };
 
 const parseHeader = (bytes: Uint8Array): HeaderFacts => {
-  if (!hasPucLuaHeader(bytes))
+  const signatureOffset = pucLuaSignatureOffset(bytes);
+  if (
+    signatureOffset === undefined ||
+    !hasPucLuaHeaderAt(bytes, signatureOffset)
+  )
     throw unrecognizedInput(
       LUA_BYTECODE_FORMAT,
       "the bytes do not start with the Lua signature",
       { offset: 0, field: "signature" },
     );
-  const versionOffset = SIGNATURE.length;
+  const versionOffset = signatureOffset + SIGNATURE.length;
   const versionByte = bytes[versionOffset];
   if (versionByte === undefined)
     throw truncatedInput(
@@ -391,43 +406,50 @@ const parseHeader = (bytes: Uint8Array): HeaderFacts => {
       `Lua bytecode version byte ${hex(versionByte)} is not 5.1-5.4`,
       { offset: versionOffset, field: "version" },
     );
-  const formatByte = bytes[5];
+  const formatOffset = signatureOffset + 5;
+  const formatByte = bytes[formatOffset];
   if (formatByte === undefined)
     throw truncatedInput(
       LUA_BYTECODE_FORMAT,
       "Lua chunk format byte is missing",
       {
-        offset: 5,
+        offset: formatOffset,
         field: "format",
-        extent: { availableBytes: bytes.length, requiredBytes: 6 },
+        extent: {
+          availableBytes: bytes.length,
+          requiredBytes: formatOffset + 1,
+        },
       },
     );
   if (formatByte !== 0)
     throw malformedInput(
       LUA_BYTECODE_FORMAT,
       `Lua chunk format ${hex(formatByte)} is not the official format 0x00`,
-      { offset: 5, field: "format" },
+      { offset: formatOffset, field: "format" },
     );
   const early = version === "5.1" || version === "5.2";
-  const declared = early ? bytes[6] : undefined;
+  const declared = early ? bytes[signatureOffset + 6] : undefined;
   if (declared === undefined && early)
     throw truncatedInput(
       LUA_BYTECODE_FORMAT,
       "Lua chunk endianness byte is missing",
       {
-        offset: 6,
+        offset: signatureOffset + 6,
         field: "endianness",
-        extent: { availableBytes: bytes.length, requiredBytes: 7 },
+        extent: {
+          availableBytes: bytes.length,
+          requiredBytes: signatureOffset + 7,
+        },
       },
     );
   if (declared !== undefined && declared !== 0 && declared !== 1)
     throw malformedInput(
       LUA_BYTECODE_FORMAT,
       `Lua chunk endianness byte ${hex(declared)} is not 0 or 1`,
-      { offset: 6, field: "endianness" },
+      { offset: signatureOffset + 6, field: "endianness" },
     );
   const cursor = new ChunkCursor(bytes, declared !== 0);
-  cursor.at = early ? 7 : 6;
+  cursor.at = signatureOffset + (early ? 7 : 6);
 
   const sizeOffsets = new Map<SizeField, number>();
   const readSize = (field: keyof LuaBytecodeSizes): number => {
@@ -512,7 +534,7 @@ const parseHeader = (bytes: Uint8Array): HeaderFacts => {
     throw malformedInput(
       LUA_BYTECODE_FORMAT,
       "Lua chunk LUAC_DATA does not match the six conversion-check bytes",
-      { offset: early ? 12 : 6, field: "LUAC_DATA" },
+      { offset: signatureOffset + (early ? 12 : 6), field: "LUAC_DATA" },
     );
 
   return {

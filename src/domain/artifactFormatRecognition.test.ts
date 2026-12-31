@@ -194,6 +194,15 @@ it("recognizes a Lua precompiled chunk from its signature", () => {
   expect(recognize(Buffer.from([0x1b, 0x4c]))).not.toMatchObject(
     recognizedFormat("lua-bytecode"),
   );
+  const firstLine = Buffer.from("#!/usr/bin/lua\n");
+  expect(
+    recognize(Buffer.concat([firstLine, luaBytecodeChunk({ version: "5.1" })])),
+  ).toMatchObject(recognizedFormat("lua-bytecode"));
+  expect(
+    recognize(
+      Buffer.concat([firstLine, luajitBytecodeChunk({ version: "2.1" })]),
+    ),
+  ).not.toMatchObject(recognizedFormat("lua-bytecode"));
 });
 
 it("recognizes a Nintendo 64 ROM in every byte order", () => {

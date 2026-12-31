@@ -81,10 +81,43 @@ describe("hasLuaBytecodeHeader", () => {
     ).toBe(true);
     expect(hasLuaBytecodeHeader(Buffer.from([0x1b, 0x4c, 0x4a]))).toBe(true);
     expect(hasLuaBytecodeHeader(Buffer.from([0x1b, 0x4c]))).toBe(false);
+    const firstLine = Buffer.from("#!/usr/bin/lua\n");
+    expect(
+      hasLuaBytecodeHeader(
+        Buffer.concat([firstLine, chunk("5.4").subarray(0, 4)]),
+      ),
+    ).toBe(true);
+    expect(
+      hasLuaBytecodeHeader(
+        Buffer.concat([firstLine, chunk("5.4").subarray(0, 3)]),
+      ),
+    ).toBe(false);
+    expect(
+      hasLuaBytecodeHeader(
+        Buffer.concat([firstLine, luajitBytecodeChunk({ version: "2.1" })]),
+      ),
+    ).toBe(false);
   });
 });
 
 describe.each(versions)("parseLuaBytecode %s", (version) => {
+  it("skips a hash-prefixed first line while retaining file offsets", () => {
+    const firstLine = Buffer.from("#!/usr/bin/lua\n");
+    const bytes = Buffer.concat([firstLine, chunk(version)]);
+    const layout = parseLuaBytecode(bytes);
+    expect(layout.metadata).toMatchObject({
+      version,
+      header_bytes: headerBytes[version] + firstLine.length,
+      source: "@fixture.lua",
+      trailing_bytes: 0,
+    });
+    expect(layout.regions.map((region) => region.offset)).toEqual(
+      parseLuaBytecode(chunk(version)).regions.map(
+        (region) => region.offset + firstLine.length,
+      ),
+    );
+  });
+
   it("reports the header facts and the prototype tree", () => {
     const layout = parseLuaBytecode(chunk(version));
     expect(layout.metadata).toMatchObject({
@@ -868,6 +901,20 @@ describe("parseLuaBytecode LuaJIT 2.0 and 2.1", () => {
     expect(tooLong.metadata.source).toBeNull();
     expect(tooLong.complete).toBe(false);
     expect(tooLong.limitations).toHaveLength(1);
+  });
+
+  it("refuses LuaJIT bytecode behind a hash-prefixed first line", () => {
+    const bytes = Buffer.concat([
+      Buffer.from("#!/usr/bin/luajit\n"),
+      luajitBytecodeChunk({ version: "2.1" }),
+    ]);
+    expect(hasLuaBytecodeHeader(bytes)).toBe(false);
+    expect(refusal(bytes).failure).toMatchObject({
+      kind: "unrecognized",
+      format: "lua-bytecode",
+      field: "signature",
+      offset: 0,
+    });
   });
 
   it("refuses a missing or unsupported LuaJIT version byte", () => {
