@@ -1,4 +1,5 @@
 import { createDeferred } from "../../fixtures/deferred.js";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { AnalysisProviderRegistry } from "../../../src/application/binary/AnalysisProviderRegistry.js";
 import { composeBinarySession } from "../../../src/application/binary/BinarySessionComposition.js";
 import { createHash } from "node:crypto";
@@ -29,6 +30,8 @@ import { parseBinaryTarget } from "../../../src/application/BinaryTargetResolver
 import { GhidraProvider } from "../../../src/ghidra/GhidraProvider.js";
 import { ghidraProcessorUnsupportedReason } from "../../../src/ghidra/GhidraProcessorAdmission.js";
 import { inspectGhidraPspExtension } from "../../../src/ghidra/GhidraPspExtension.js";
+import { AnalysisCancelledError } from "../../../src/domain/analysisErrorCore.js";
+import { phaseGate } from "../../support/lifecycleHarness.js";
 import {
   SUPPORTED_GHIDRA_JAVA_MAJOR,
   SUPPORTED_GHIDRA_VERSION,
@@ -1066,3 +1069,42 @@ describe.skipIf(process.platform === "win32")(
     );
   },
 );
+
+it("cancels PSP extension inspection while retained cleanup runs", async () => {
+  const { root } = await installation();
+  const resources = new ArtifactResourceScope();
+  const cleanup = phaseGate();
+  resources.retain({
+    kind: "lease",
+    resource: "retained PSP cleanup fixture",
+    lease: { release: () => cleanup.hold() },
+  });
+  const controller = new AbortController();
+  const reason = new Error("PSP inspection cancelled during retained cleanup");
+  const inspecting = inspectGhidraPspExtension(
+    root,
+    INSTALL_VERSION,
+    resources,
+    controller.signal,
+  );
+  try {
+    await cleanup.reached(inspecting, "retained PSP cleanup");
+    controller.abort(reason);
+    const outcome = await Promise.race([
+      inspecting.catch((cause: unknown) => cause),
+      nextTurn("waiting for retained PSP cleanup" as const),
+    ]);
+    if (typeof outcome === "string") throw new Error(outcome);
+    if (!(outcome instanceof AnalysisCancelledError))
+      throw new Error("Expected a cancelled PSP inspection", {
+        cause: outcome,
+      });
+    expect(outcome.cause).toBe(reason);
+    expect(resources.hasPending).toBe(true);
+  } finally {
+    cleanup.release();
+    await inspecting.catch(() => undefined);
+    await resources.retryCleanup();
+  }
+  expect(resources.hasPending).toBe(false);
+});

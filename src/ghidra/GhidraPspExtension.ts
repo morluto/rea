@@ -52,8 +52,9 @@ export const inspectGhidraPspExtension = async (
   signal?: AbortSignal,
 ): Promise<GhidraPspExtension> => {
   try {
-    return await resources.run(() =>
-      fingerprint(root, ghidraVersion, resources, signal),
+    return await resources.run(
+      () => fingerprint(root, ghidraVersion, resources, signal),
+      signal,
     );
   } catch (cause: unknown) {
     throw classifyProviderFailure(cause, GHIDRA_PSP_INSPECTION_DIALECT);
