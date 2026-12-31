@@ -53,9 +53,10 @@ export const jsonInputContentSchema = (
 export const jsonInputArgument = (
   description: string,
   schema: z.ZodType,
+  argument = z.string(),
 ): z.ZodString => {
   return jsonDocumentText(
-    z.string().describe(description),
+    argument.describe(description),
     jsonInputContentSchema(schema),
   );
 };

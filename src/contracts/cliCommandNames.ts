@@ -10,6 +10,7 @@ export const cliCommandFor = <Name extends string>(
 export const CLI_COMMANDS = Object.freeze({
   analyze: "analyze",
   batch: "batch",
+  batchArtifacts: "batch-artifacts",
   inspect: "inspect",
   decompile: "decompile",
   setup: "setup",

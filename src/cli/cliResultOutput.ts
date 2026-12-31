@@ -136,7 +136,8 @@ const hasPreservedFailureEvidence = (
   if (
     isRecord(diagnostics) &&
     (diagnostics.evidence_bundle !== undefined ||
-      diagnostics.evidence_bundle_error !== undefined)
+      diagnostics.evidence_bundle_error !== undefined ||
+      diagnostics.retained_stage !== undefined)
   )
     return true;
   const secondary = details.secondary_failures;

@@ -135,6 +135,10 @@ export type TargetFormatHint = (typeof TARGET_FORMAT_HINTS)[number];
 export const CALLER_SELECTED_ROOT_FORMATS = [
   "esp8266-image",
 ] as const satisfies readonly TargetFormatHint[];
+export const ARTIFACT_FORMAT_HINTS = [
+  "esp-flash-image",
+  ...CALLER_SELECTED_ROOT_FORMATS,
+] as const satisfies readonly TargetFormatHint[];
 export type CallerSelectedRootFormat =
   (typeof CALLER_SELECTED_ROOT_FORMATS)[number];
 

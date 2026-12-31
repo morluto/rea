@@ -9,7 +9,7 @@ import {
   analysisEvidenceDeliveryOptions,
   cliEvidenceDeliveryInputError,
 } from "./analysisEvidenceDeliveryOptions.js";
-import { cliJsonCallerPathSchema } from "./cliJsonInput.js";
+import { jsonCallerPathSchema } from "../domain/localPath.js";
 import { parseCliJsonOption } from "./cliJsonOption.js";
 import type {
   CliEvidenceDeliveryChoice,
@@ -79,8 +79,8 @@ const admitDocumentCallerPath = (
   if (head === undefined) {
     const admitted =
       core(schema) instanceof z.ZodArray
-        ? z.array(cliJsonCallerPathSchema)
-        : cliJsonCallerPathSchema;
+        ? z.array(jsonCallerPathSchema)
+        : jsonCallerPathSchema;
     const field = admitsOmission(schema) ? admitted.optional() : admitted;
     const description = schema.description ?? core(schema).description;
     return description === undefined ? field : field.describe(description);

@@ -16,6 +16,20 @@ export const localPathStringSchema = rejectUnpairedSurrogates(
   UNPAIRED_SURROGATE_PATH_MESSAGE,
 );
 
+const URL_REFERENCE_SOURCE = "(?:[Ff][Ii][Ll][Ee]:|[A-Za-z][A-Za-z0-9+.-]+://)";
+
+export const URL_REFERENCE_PATTERN = new RegExp(
+  `^${URL_REFERENCE_SOURCE}`,
+  "u",
+);
+
+export const jsonCallerPathSchema = localPathStringSchema
+  .regex(/\S/u, "must be a nonblank local path")
+  .regex(
+    new RegExp(`^(?!${URL_REFERENCE_SOURCE})`, "u"),
+    "must be a local path, not a URL",
+  );
+
 export const windowsAbsolutePathPattern = /^(?:[A-Za-z]:)?[\x5C\x2F]/u;
 
 const absoluteNulFreePathPattern = new RegExp(

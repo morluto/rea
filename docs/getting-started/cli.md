@@ -62,6 +62,72 @@ jq -R 'fromjson? | .rea_timings? // empty' diagnostics.log
 `command_ms` measures dispatch and result delivery. Unmeasured stages are
 omitted. Version-only reporting does not dispatch a command.
 
+## Inspect independent artifacts from a manifest
+
+Use `rea batch-artifacts` to inventory several local files or directories in one
+run. Each item gets its own offline `inspect-artifact` inspection. REA does
+not run the targets or open interactive providers.
+
+Save a JSON object like this as `artifacts.json`.
+
+```json
+{
+  "items": [
+    { "id": "release", "path": "./release.zip" },
+    { "id": "staging", "path": "./build" },
+    {
+      "id": "firmware",
+      "path": "./flash.bin",
+      "format": "esp-flash-image",
+      "flash_offset": "0x0",
+      "partition_table_offset": "0x8000"
+    }
+  ]
+}
+```
+
+```bash
+rea batch-artifacts artifacts.json --json > report.json
+rea batch-artifacts - --concurrency 2 --format json < artifacts.json
+```
+
+The manifest accepts only `items`, an array. Every item requires a unique,
+nonblank string `id` and a local `path`. Relative paths start at the command's
+working directory. The only optional fields are
+
+- `format` selects `esp-flash-image` or `esp8266-image`. Omit it for automatic detection.
+- `flash_offset` and `partition_table_offset` are hexadecimal address strings
+  such as `"0x1000"` for `esp-flash-image` only. The partition table address
+  must be a multiple of `0x1000` and disables the table scan.
+- `integrity_policy` defaults to `fail`. Evidence records the policy only when
+  you supply it. Use `record-and-continue` to retain mismatches as untrusted
+  observations.
+- `artifact_limits` takes the same JSON object as `inspect-artifact --artifact-limits`,
+  for example `{"expanded_bytes": 1048576}`. Omitted limits keep their defaults.
+
+REA validates the whole manifest before inspecting anything. Invalid JSON,
+unknown fields, duplicate IDs or malformed entries fail the command immediately.
+`--concurrency` allows 1 to 8 simultaneous inspections and defaults to 4.
+
+The JSON report contains `summary` with `total`, `succeeded` and `failed` counts,
+and `items` in manifest order. Each item preserves its `id` and `path`.
+A success has `status: "ok"` and inspection Evidence in `result`. A missing,
+unsupported or unreadable artifact has `status: "error"` and a structured
+`error`. REA finishes the other items and writes the full report before exiting
+with a nonzero status if any failed. `{"items":[]}` succeeds with zero counts
+and an empty result array.
+
+REA saves each completed item in a temporary directory and checks that
+there is enough disk space and memory to assemble the ordered report.
+If low memory or a read error prevents REA from reading back staged records,
+REA keeps the staging directory and lists recovery paths under
+`details.diagnostics.retained_stage`. Check `unread_records` for files skipped
+due to low memory and `unreadable_records` for files REA could not read or
+parse. Remove the directory after recovering the records.
+If the report is too large, split the manifest into smaller batches.
+Lowering `--concurrency` reduces simultaneous inspections but leaves the
+report size unchanged.
+
 ## Run several calls in one session
 
 Use `rea batch` when several queries need the same open file or earlier Evidence.

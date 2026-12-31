@@ -7,6 +7,7 @@
   "capabilities: no contract capabilities",
   "providers: no contract providers",
   "import-reference-source: no contract import_reference_source",
+  "batch-artifacts: no contract batch_artifacts",
   "project-managed-application-graph: no object shape project_managed_application_graph",
   "compare-web-captures: no object shape compare_web_captures",
   "guided-workflows: no object shape guided_workflows",

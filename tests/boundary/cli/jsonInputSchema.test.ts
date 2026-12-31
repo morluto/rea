@@ -42,7 +42,8 @@ import {
   jsonInputContentSchema,
 } from "../../../src/cli/jsonInputArgument.js";
 import { appleApplicationProjectionInputSchema } from "../../../src/domain/apple/appleApplication.js";
-import { cliJsonCallerPathSchema } from "../../../src/cli/cliJsonInput.js";
+import { jsonCallerPathSchema } from "../../../src/domain/localPath.js";
+import { artifactBatchManifestSchema } from "../../../src/domain/artifactBatchManifest.js";
 import { cliCommands } from "../../../src/cli/commandRegistry.js";
 import type { CliInstance } from "../../../src/cli/types.js";
 
@@ -59,9 +60,15 @@ const inventoryDocumentSchema = frame(
 
 const documents: readonly {
   readonly command: string;
+  readonly argument?: string;
   readonly schema: z.ZodType;
   readonly callerPaths?: readonly (readonly string[])[];
 }[] = [
+  {
+    command: CLI_COMMANDS.batchArtifacts,
+    argument: "manifest",
+    schema: artifactBatchManifestSchema,
+  },
   {
     command: cliCommandFor("trace_application_feature"),
     schema: frame(traceApplicationFeatureRequestSchema),
@@ -192,7 +199,12 @@ const jsonInputCommands = (cli: CliInstance): string[] => {
   cliCommands(cli).forEach(({ definition: command, name: path }) => {
     if (
       command.args instanceof z.ZodObject &&
-      Object.hasOwn(command.args.shape, "inputJson")
+      (Object.hasOwn(command.args.shape, "inputJson") ||
+        Object.values(command.args.shape).some(
+          (field) =>
+            field instanceof z.ZodString &&
+            field.meta()?.contentMediaType === "application/json",
+        ))
     )
       names.push(path);
   });
@@ -205,15 +217,18 @@ beforeAll(() => {
   cli = createCli({});
 });
 
-const advertisedInput = (stdout: string): InputJsonSchema => {
+const advertisedInput = (
+  stdout: string,
+  argument = "inputJson",
+): InputJsonSchema => {
   const document = JSON.parse(stdout) as {
     args?: {
-      properties?: { inputJson?: InputJsonSchema };
+      properties?: Record<string, InputJsonSchema>;
       required?: readonly string[];
     };
   };
-  expect(document.args?.required).toContain("inputJson");
-  const inputJson = document.args?.properties?.inputJson;
+  expect(document.args?.required).toContain(argument);
+  const inputJson = document.args?.properties?.[argument];
   expect(inputJson).toMatchObject({
     type: "string",
     contentMediaType: "application/json",
@@ -225,7 +240,7 @@ const advertisedInput = (stdout: string): InputJsonSchema => {
 type JsonSchemaNode = Record<string, unknown>;
 
 const cliCallerPath = jsonInputContentSchema(
-  cliJsonCallerPathSchema,
+  jsonCallerPathSchema,
 ) as JsonSchemaNode;
 
 const admitRelativePath = (
@@ -274,10 +289,10 @@ it("advertises the parsed document for every JSON-input command", async () => {
   expect(jsonInputCommands(cli).sort()).toEqual(
     documents.map(({ command }) => command).sort(),
   );
-  for (const { command, schema, callerPaths = [] } of documents) {
+  for (const { command, argument, schema, callerPaths = [] } of documents) {
     const served = await serveJsonSchema(command);
     expect(served.exitCode, served.stdout).toBe(0);
-    const inputJson = advertisedInput(served.stdout);
+    const inputJson = advertisedInput(served.stdout, argument);
     expect(inputJson.contentSchema, command).toBeDefined();
     expect(inputJson.contentSchema, command).toEqual(
       callerPaths.reduce(
@@ -291,6 +306,33 @@ it("advertises the parsed document for every JSON-input command", async () => {
       command,
     ).not.toThrow();
   }
+});
+
+it("advertises the required artifact manifest and all item controls", async () => {
+  const served = await serveJsonSchema(CLI_COMMANDS.batchArtifacts);
+  const manifest = advertisedInput(served.stdout, "manifest");
+  expect(manifest).toMatchObject({ minLength: 1, pattern: expect.any(String) });
+  expect(manifest.contentSchema).toMatchObject({
+    required: ["items"],
+    properties: {
+      items: {
+        type: "array",
+        items: {
+          required: ["id", "path"],
+          additionalProperties: false,
+          properties: {
+            id: { type: "string" },
+            path: { type: "string" },
+            format: expect.any(Object),
+            flash_offset: expect.any(Object),
+            partition_table_offset: expect.any(Object),
+            integrity_policy: expect.any(Object),
+            artifact_limits: { type: "object" },
+          },
+        },
+      },
+    },
+  });
 });
 
 it("advertises caller paths as local spellings the CLI resolves, not URLs", async () => {

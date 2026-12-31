@@ -76,7 +76,7 @@ const cleanupIncompleteRetry = (failure: AnalysisError) => {
   return retry === "same_call" ? "change_first" : retry;
 };
 
-const directFailureProjection = ({
+export const directFailureProjection = ({
   callerInputPath,
   cleanup: failed,
   error,

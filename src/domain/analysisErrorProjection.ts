@@ -608,9 +608,6 @@ const requestErrorDetails = (
     return {
       operation: error.operation,
       reason: error.reason,
-      ...(error.diagnostics === undefined
-        ? {}
-        : { diagnostics: error.diagnostics }),
     };
   if (error instanceof AnalysisInputError && error.issues.length > 0)
     return {
