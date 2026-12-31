@@ -455,18 +455,23 @@ export const ghidraRiscvLimitations = (
   const convention = ghidraRiscvCallingConvention(target);
   const floatAbi = riscvFloatAbi(target.riscv.flags);
   const isa = target.riscv.isa;
+  const rv64Selected =
+    selectedLanguage !== undefined &&
+    ghidraRiscvMaySelectRv64Language(target, selectedLanguage);
   return [
     ...ghidraRiscvRv64CodeLimitation(target, selectedLanguage),
     !callerSelected
       ? `RISC-V ELF: REA pins the Ghidra generic \`RISCV:LE:${target.riscv.elfClass}:default\` language with the \`gcc\` compiler specification instead of accepting the loader's header-based choice, which selects \`RISCV:LE:32:AndeStar_v5\` for ordinary RV32 images on Ghidra 12.1.4.`
       : `RISC-V ELF: REA uses the caller-selected Ghidra generic \`${selectedLanguage?.languageId}\` language with the \`${selectedLanguage?.compilerSpecId ?? "language-default"}\` compiler specification instead of the loader's header-based choice, which selects \`RISCV:LE:32:AndeStar_v5\` for ordinary RV32 images on Ghidra 12.1.4.`,
-    convention === undefined
-      ? "The generic language models the double-float ABI declared by `e_flags`; the declaration is recorded as an ELF fact and is not evidence of the original compiler or of verified instruction semantics."
-      : `The ELF header declares the ${floatAbi}-float ABI (${
-          GHIDRA_RISCV_CALLING_CONVENTIONS[convention].abi
-        }); the pinned language's compiler specification models ilp32d, so REA applies its \`${
-          GHIDRA_RISCV_CALLING_CONVENTIONS[convention].prototype
-        }\` prototype instead. The declaration is recorded as an ELF fact and is not evidence of the original compiler.`,
+    rv64Selected
+      ? "The ELF header declares the ELF32 double-float ABI (ilp32d), but the caller-selected RV64 `gcc` compiler specification does not preserve the ELF32 ilp32d ABI: pointer, `long` and calling-convention widths can differ. The declaration remains an ELF fact; the ABI and calling convention of this override are unverified."
+      : convention === undefined
+        ? "The generic language models the double-float ABI declared by `e_flags`; the declaration is recorded as an ELF fact and is not evidence of the original compiler or of verified instruction semantics."
+        : `The ELF header declares the ${floatAbi}-float ABI (${
+            GHIDRA_RISCV_CALLING_CONVENTIONS[convention].abi
+          }); the pinned language's compiler specification models ilp32d, so REA applies its \`${
+            GHIDRA_RISCV_CALLING_CONVENTIONS[convention].prototype
+          }\` prototype instead. The declaration is recorded as an ELF fact and is not evidence of the original compiler.`,
     ...(convention !== undefined && isa?.status === "declared"
       ? [
           `\`.riscv.attributes\` declares \`${isa.arch}\`. Every declared extension is in the set this lane decodes; the declaration does not prove that every instruction belongs to it.`,

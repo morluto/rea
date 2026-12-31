@@ -75,7 +75,8 @@ function* inspectSegment(
       at + 2 <= available && candidates.length < maximumCandidates;
     ) {
       const next = instructionLength(reader, at);
-      if (next === undefined || at + next > available) break;
+      if (next === undefined) return candidates;
+      if (at + next > available) break;
       const mnemonic = candidateAt(reader, at);
       if (mnemonic !== undefined)
         candidates.push({

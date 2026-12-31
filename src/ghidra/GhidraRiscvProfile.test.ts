@@ -516,6 +516,22 @@ const registerRiscvLanguageCommitmentCases = () => {
     expect(resolved.value.riscv.rv64CodeCandidates).toEqual([]);
   });
 
+  it("stops a multi-window segment at a reserved instruction-length prefix", async () => {
+    const code = Buffer.alloc(65_538);
+    code.set([0x7f, 0x70], 0);
+    code.set([0x06, 0xe4], 65_536);
+    const resolved = await parseBinaryTarget(
+      await twoSegmentRiscvElf(
+        "rv64-reserved-prefix-large-segment.elf",
+        code,
+        Buffer.alloc(2),
+      ),
+    );
+    if (!resolved.ok || resolved.value.architecture !== "riscv")
+      throw new Error("expected the large reserved-prefix fixture to open");
+    expect(resolved.value.riscv.rv64CodeCandidates).toEqual([]);
+  });
+
   it("ignores an incomplete instruction in the final read window", async () => {
     const code = Buffer.alloc(65_516);
     code.set([0x1f, 0x00], 65_512);
@@ -586,6 +602,14 @@ const registerRiscvLanguageCommitmentCases = () => {
       }),
     ).toContainEqual(
       expect.stringContaining("caller selected `RISCV:LE:64:default`"),
+    );
+    expect(
+      ghidraRiscvLimitations(resolved.value, {
+        languageId: "RISCV:LE:64:default",
+        compilerSpecId: "gcc",
+      }),
+    ).toContainEqual(
+      expect.stringContaining("does not preserve the ELF32 ilp32d ABI"),
     );
   });
 
@@ -1277,6 +1301,9 @@ describe("RISC-V RV64 candidate session limitations", () => {
       expect.stringContaining(
         "caller-selected Ghidra generic `RISCV:LE:64:default` language with the `gcc`",
       ),
+    );
+    expect(health.value.limitations).toContainEqual(
+      expect.stringContaining("does not preserve the ELF32 ilp32d ABI"),
     );
   });
 });
