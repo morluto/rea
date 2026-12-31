@@ -368,13 +368,11 @@ it("resolves extensionless TypeScript imports to declaration files and directory
   const read = readSourceFiles([
     [
       "src/main.ts",
-      'import type { User } from "./types";\nimport type { Post } from "./api";\nimport type { Tag } from "./api/";\nimport type { Kind } from "./pkg";\nimport legacy = require("./legacy");\n',
+      'import type { User } from "./types";\nimport type { Post } from "./api";\nimport type { Tag } from "./api/";\nimport legacy = require("./legacy");\n',
     ],
     ["src/types.d.ts", "export interface User { id: string }\n"],
     ["src/api.d.ts", "export interface Post { id: string }\n"],
     ["src/api/index.d.ts", "export interface Tag { id: string }\n"],
-    ["src/pkg/package.json", '{"types":"index.d.ts"}\n'],
-    ["src/pkg/index.d.ts", "export type Kind = 1;\n"],
     ["src/legacy.d.ts", "declare const legacy: 1;\nexport = legacy;\n"],
   ]);
 
@@ -382,7 +380,6 @@ it("resolves extensionless TypeScript imports to declaration files and directory
     expectedInternalEdge("src/main.ts", "src/types.d.ts", "imports"),
     expectedInternalEdge("src/main.ts", "src/api.d.ts", "imports"),
     expectedInternalEdge("src/main.ts", "src/api/index.d.ts", "imports"),
-    expectedInternalEdge("src/main.ts", "src/pkg/index.d.ts", "imports"),
     expectedInternalEdge("src/main.ts", "src/legacy.d.ts", "requires"),
   ]);
 });
@@ -391,7 +388,7 @@ it("uses a declaration file only when a TypeScript import has no runtime target"
   const read = readSourceFiles([
     [
       "main.ts",
-      'import "./source";\nimport "./runtime";\nimport "./pkg";\nimport "./typed";\n',
+      'import "./source";\nimport "./runtime";\nimport "./pkg";\nimport "./typed";\nimport type { Api } from "./declared";\n',
     ],
     ["loader.cts", 'require("./types");\n'],
     ["main.js", 'import "./types";\n'],
@@ -404,6 +401,9 @@ it("uses a declaration file only when a TypeScript import has no runtime target"
     ["typed/package.json", '{"main":"lib.js"}\n'],
     ["typed/lib.js", "module.exports = 1;\n"],
     ["typed/index.d.ts", "export declare const value: 1;\n"],
+    ["declared/package.json", '{"types":"public.d.ts"}\n'],
+    ["declared/public.d.ts", "export interface Api { id: string }\n"],
+    ["declared/index.d.ts", "export interface Internal { id: string }\n"],
     ["types.d.ts", "export interface User { id: string }\n"],
   ]);
 
@@ -425,6 +425,7 @@ it("uses a declaration file only when a TypeScript import has no runtime target"
     ["main.ts", "runtime.js", "internal"],
     ["main.ts", "pkg/lib.js", "internal"],
     ["main.ts", "typed/lib.js", "internal"],
+    ["main.ts", "declared", "unresolved"],
     ["loader.cts", "types", "unresolved"],
     ["main.js", "types", "unresolved"],
   ]);

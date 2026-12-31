@@ -263,7 +263,9 @@ const selectDeclarationCandidate = (
   const selection = selectObservedCandidate(
     [
       ...(directoryReference ? [] : [`${normalized}.d.ts`]),
-      posix.join(normalized, "index.d.ts"),
+      ...(packageMainForDirectory(normalized, context) === undefined
+        ? [posix.join(normalized, "index.d.ts")]
+        : []),
     ],
     context,
   );
