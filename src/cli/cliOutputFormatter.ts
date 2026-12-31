@@ -47,8 +47,54 @@ type DelimitedScalar = string | number | boolean | null | undefined;
 export const containsUnpairedSurrogate = (value: unknown): boolean =>
   containsUnrepresentableText(value, "toon");
 
-export const containsUnrepresentableMarkdown = (value: unknown): boolean =>
-  containsUnrepresentableText(value, "md");
+const markdownTextIsUnrepresentable = (value: string): boolean =>
+  value.includes("\u0000") || hasUnpairedSurrogate(value);
+
+export const containsUnrepresentableMarkdown = (value: unknown): boolean => {
+  const pending: unknown[] = [value];
+  const seen = new WeakSet<object>();
+  while (pending.length > 0) {
+    const current = pending.pop();
+    if (typeof current === "string") {
+      if (markdownTextIsUnrepresentable(current)) return true;
+      continue;
+    }
+    if (current === null || typeof current !== "object" || seen.has(current))
+      continue;
+    seen.add(current);
+    if (Array.isArray(current)) {
+      if (!isRecordArray(current, "any")) continue;
+      const keys = new Set<string>();
+      let fields = 0;
+      for (const item of current)
+        for (const [key] of markdownFields(item)) {
+          keys.add(key);
+          fields += 1;
+        }
+      if (
+        keys.size === 0 ||
+        keys.size * current.length > MAX_TABLE_EXPANSION * fields
+      )
+        continue;
+      for (const key of keys) {
+        if (markdownTextIsUnrepresentable(key)) return true;
+        for (const item of current) {
+          const child = Object.hasOwn(item, key) ? item[key] : undefined;
+          if (typeof child === "string" && markdownTextIsUnrepresentable(child))
+            return true;
+        }
+      }
+      continue;
+    }
+    for (const [key, child] of markdownFields(
+      current as Record<string, unknown>,
+    )) {
+      if (markdownTextIsUnrepresentable(key)) return true;
+      pending.push(child);
+    }
+  }
+  return false;
+};
 
 const containsUnrepresentableText = (
   value: unknown,

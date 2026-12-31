@@ -225,6 +225,31 @@ it.each(["bad\u0000key", "bad\ud800key"])(
   },
 );
 
+it("keeps unrepresentable code units inside JSON Markdown cells escaped", async () => {
+  const value = {
+    rows: [
+      {
+        name: "kept",
+        detail: {
+          "bad\u0000key": "a\ud800b",
+          list: ["c\u0000d", { "bad\udc00key": "v" }],
+        },
+      },
+    ],
+  };
+  const rendered = await writeCaptured("md", value);
+  expect(rendered.output.error).toBeUndefined();
+  expect(rendered.capturedText()).toContain("bad\\\\u0000key");
+  expect(rendered.capturedText()).toContain("a\\\\ud800b");
+  expect(rendered.capturedText()).not.toContain("\u0000");
+  expect(rendered.capturedText()).not.toContain("\ud800");
+  const counted = await writeCaptured("md", value, "--token-count");
+  expect(counted.output.error).toBeUndefined();
+  expect(Number(counted.capturedText())).toBe(
+    estimateTokenCount(rendered.capturedText()),
+  );
+});
+
 it("refuses unrepresentable delimited cells and column names before output", () => {
   for (const [rows, fields] of [
     [[{ x: "\ud800" }], ["x"]],
