@@ -186,3 +186,58 @@ it("does not hoist a declaration out of a trailing test", () => {
   ];
   expect(infer(code)).toMatchObject({ status: "unsupported" });
 });
+
+const initialize = (
+  middle: number[],
+  tail = [0xd1, 0x68, 2],
+  receiver = [0x60, 3],
+) => {
+  const arm = [...receiver, 0x24, 1, 0xd5, ...middle, ...tail];
+  return [0xd1, 0x12, arm.length, 0, 0, ...arm, 0x47];
+};
+const setup = [0xd1, 0x12, 2, 0, 0, 0xc2, 1];
+it("captures a lexical receiver while a field value is initialized under a guard", () => {
+  expect(infer(initialize(setup))).toEqual({
+    status: "inferred",
+    source: [
+      "if (x) {",
+      "  var receiver9 = Shared;",
+      "  x = 1;",
+      "  if (x) {",
+      "    x = int(int(x) + 1);",
+      "  }",
+      "  (receiver9).count = x;",
+      "}",
+    ].join("\n"),
+  });
+});
+it("preserves the receiver across both arms of a conditional initializer", () => {
+  const body = [0xd1, 0x12, 6, 0, 0, 0xc2, 1, 0x10, 2, 0, 0, 0xc3, 1];
+  const result = infer(initialize(body, [0x62, 1, 0x68, 2]));
+  expect(result).toMatchObject({
+    status: "inferred",
+    source: expect.stringContaining("} else {"),
+  });
+  expect(result).toMatchObject({
+    source: expect.stringContaining("  (receiver9).count = x;"),
+  });
+});
+it("counts the captured receiver against the declared operand stack", () => {
+  const code = initialize([0xd1, 0xd1, 0x68, 2]);
+  expect(infer(code, "x", 2048, 2)).toMatchObject({ status: "malformed" });
+  expect(infer(code, "x", 2048, 3)).toMatchObject({ status: "inferred" });
+  expect(infer(code, "receiver9")).toMatchObject({ status: "unsupported" });
+  expect(infer(code, "x", 28)).toMatchObject({ status: "limited" });
+});
+it.each([
+  initialize([], []),
+  initialize([], [0xd0, 0x68, 2]),
+  initialize([], [0xd1, 0x61, 2]),
+  initialize([], [0xd1, 0x68, 2, 0x02]),
+  initialize([], undefined, [0xd0, 0x46, 1, 0]),
+  initialize([0xd1, 0x12, 3, 0, 0]),
+  initialize([0xd1, 0x12, 1, 0, 0, 0x47]),
+  initialize([0xd1, 0x12, 3, 0, 0, 0xd1, 0x68, 2], []),
+])("refuses an unverified initializer receiver or exit %#", (...code) => {
+  expect(infer(code)?.status).not.toBe("inferred");
+});

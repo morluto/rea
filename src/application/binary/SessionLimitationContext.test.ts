@@ -2,7 +2,10 @@ import { describe, expect, it } from "vitest";
 
 import { unknownTarget } from "../../domain/targetIdentity.js";
 import { createAnalysisExecution } from "../../ports/AnalysisProvider.js";
-import { deliverSessionLimitations } from "./SessionLimitationContext.js";
+import {
+  deliverSessionLimitations,
+  inlineLinkedSessionLimitations,
+} from "./SessionLimitationContext.js";
 import { admitInvestigationAuthentication } from "../investigation/InvestigationRetention.js";
 
 const deliver = (...args: Parameters<typeof deliverSessionLimitations>) => {
@@ -27,30 +30,26 @@ describe("session limitation delivery", () => {
     expect(inline.sourceEvidence).toBeUndefined();
   });
 
-  it("replaces shared facts with one reference to a linked retained record", () => {
-    const referenced = deliver(
-      execution("call", ["a", "b"]),
-      target,
-      "reference",
-    );
+  it("links and restores shared facts with one stable record per set of limitations", () => {
+    const original = execution("call", ["a", "b"]);
+    const referenced = deliver(original, target, "reference");
+    expect(referenced.sourceEvidence).toHaveLength(1);
     const [context] = referenced.sourceEvidence ?? [];
-    expect(context?.limitations).toEqual(["a", "b"]);
-    expect(context?.normalized_result).toEqual({ limitations: ["a", "b"] });
+    if (!context) throw new Error("Missing limitation context");
+    expect(context.limitations).toEqual(["a", "b"]);
+    expect(context.normalized_result).toEqual({ limitations: ["a", "b"] });
     expect(referenced.limitations).toEqual([
       "call",
-      expect.stringContaining(context?.evidence_id ?? "missing"),
+      expect.stringContaining(context.evidence_id),
     ]);
-  });
-
-  it("gives every result with the same session facts the same record", () => {
-    const first = deliver(execution("one", ["a", "b"]), target, "reference");
-    const second = deliver(execution("two", ["a", "b"]), target, "reference");
-    const other = deliver(execution("one", ["a"]), target, "reference");
-    expect(second.sourceEvidence?.[0]?.evidence_id).toBe(
-      first.sourceEvidence?.[0]?.evidence_id,
-    );
+    const restored = inlineLinkedSessionLimitations(referenced);
+    expect(restored.limitations).toEqual(original.limitations);
+    const same = deliver(execution("two", ["a", "b"]), target, "reference");
+    const other = deliver(execution("call", ["a"]), target, "reference");
+    expect(same.sourceEvidence?.[0]?.evidence_id).toBe(context.evidence_id);
+    expect(other.sourceEvidence?.[0]?.evidence_id).toEqual(expect.any(String));
     expect(other.sourceEvidence?.[0]?.evidence_id).not.toBe(
-      first.sourceEvidence?.[0]?.evidence_id,
+      context.evidence_id,
     );
   });
 

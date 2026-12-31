@@ -1,3 +1,4 @@
+import { serveInProcessCli } from "../../support/cli/serveInProcessCli.js";
 import { expect, it } from "vitest";
 
 import { createCli } from "../../../src/cli.js";
@@ -13,17 +14,10 @@ it.each([
   "keeps correction fields and concise guidance for invalid CLI arguments: %j",
   async (...argv) => {
     const cli = createCli({});
-    let text = "";
-    let exit = 0;
-    await cli.serve([...argv, "--json"], {
-      stdout: (chunk) => {
-        text += chunk;
-      },
-      exit: (code) => {
-        exit = code;
-      },
-      env: {},
-    });
+    const { stdout: text, exitCode: exit } = await serveInProcessCli(cli, [
+      ...argv,
+      "--json",
+    ]);
     expect(exit).toBe(1);
     const result = JSON.parse(text);
     expect(result).toMatchObject({

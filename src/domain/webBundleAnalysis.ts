@@ -1,10 +1,14 @@
 import {
   MAX_NODE_TIMER_DELAY_MS,
+  TIMER_DURATION_MINIMUM_MS,
   deadlineParameterLimit,
 } from "./analysisResourceLimits.js";
 import type { AnalysisControlLimit } from "./analysisSettings.js";
 import { analysisResultLimitSchema } from "./analysisSettingDefinitions.js";
-import { javaScriptSemanticPrecisionSchema } from "./javascript/javascriptSemanticPrecision.js";
+import {
+  javaScriptSemanticPrecisionSchema,
+  semanticPrecisionDefaultsText,
+} from "./javascript/javascriptSemanticPrecision.js";
 import { javaScriptRefusedPhaseSchema } from "./javascript/javascriptSemanticWorkAllowance.js";
 import { fetchedSourceMapLimitsSchema } from "./sourceMapLimits.js";
 import { z } from "zod";
@@ -37,11 +41,20 @@ export const DEFAULT_WEB_BUNDLE_SCRIPT_TIMEOUT_MS = 30_000;
 export const DEFAULT_WEB_BUNDLE_TOTAL_TIMEOUT_MS = 300_000;
 export const DEFAULT_SOURCE_MAP_FETCH_TIMEOUT_MS = 30_000;
 
-const webBundleHeapDescription = `Heap phase: maximum V8 old-space for the isolated inert-script analyzer, in MiB (default ${String(DEFAULT_WEB_BUNDLE_HEAP_MB)}, range ${String(MIN_WEB_BUNDLE_HEAP_MB)}..${String(MAX_WEB_BUNDLE_HEAP_MB)}). Omitted means ${String(DEFAULT_WEB_BUNDLE_HEAP_MB)} and applies on the next call. This is not a total process RSS limit, not analysis_timeout_ms, and not total_analysis_timeout_ms. Bun ignores V8 flags; Windows Bun uses an owned process commit limit plus a 512 MiB runtime reserve, while other Bun hosts have no enforced memory limit. Raising max_heap_mb does not raise the fixed worker protocol or result byte budgets.`;
+const webBundleHeapDescription = `V8 old-space for the isolated inert-script analyzer, in MiB (default ${String(DEFAULT_WEB_BUNDLE_HEAP_MB)}, range ${String(MIN_WEB_BUNDLE_HEAP_MB)}..${String(MAX_WEB_BUNDLE_HEAP_MB)}). Applies on the next call. RSS, deadlines and fixed worker protocol and result byte budgets are separate. Bun ignores V8 flags. Windows Bun limits owned process commit with a 512 MiB runtime reserve. Other Bun hosts enforce no memory limit.`;
 
-const webBundleScriptTimeoutDescription = `Per-script deadline phase: maximum startup, analysis and result transfer time for one captured script, in milliseconds (default ${String(DEFAULT_WEB_BUNDLE_SCRIPT_TIMEOUT_MS)}, range 1..${String(MAX_NODE_TIMER_DELAY_MS)}). Omitted means ${String(DEFAULT_WEB_BUNDLE_SCRIPT_TIMEOUT_MS)}. deadlineExpired for one script is not total_analysis_timeout_ms. A per-script value above the effective total is rejected. Timed-out scripts are explicit unknowns and other scripts may still be analyzed. Applies on the next call.`;
+const webBundleDeadline = (defaultMs: number) =>
+  `ms (default ${String(defaultMs)}, range ${String(TIMER_DURATION_MINIMUM_MS)}..${String(MAX_NODE_TIMER_DELAY_MS)})`;
 
-const webBundleTotalTimeoutDescription = `Total analysis deadline phase: maximum time for all captured-script analysis, in milliseconds (default ${String(DEFAULT_WEB_BUNDLE_TOTAL_TIMEOUT_MS)}, range 1..${String(MAX_NODE_TIMER_DELAY_MS)}). Omitted means ${String(DEFAULT_WEB_BUNDLE_TOTAL_TIMEOUT_MS)}. This is not the per-script analysis_timeout_ms, not capture, and not source-map fetch. A per-script timeout above this total is rejected. Unstarted scripts remain explicit unknowns. Applies on the next call.`;
+const webBundleScriptTimeoutDescription = `Startup, analysis and result transfer for one script on the next call, in ${webBundleDeadline(DEFAULT_WEB_BUNDLE_SCRIPT_TIMEOUT_MS)}. Must fit total_analysis_timeout_ms. A per-script deadlineExpired leaves that script unknown. Other scripts can still run.`;
+
+const webBundleTotalTimeoutDescription = `Analysis of all captured scripts on the next call, in ${webBundleDeadline(DEFAULT_WEB_BUNDLE_TOTAL_TIMEOUT_MS)}. Excludes capture and source-map fetch. Must cover analysis_timeout_ms. Unstarted scripts remain unknown.`;
+
+const sourceMapLimitsRequirement =
+  "source_map_limits requires fetch_source_maps: true";
+const fetchedLimitNames = Object.keys(fetchedSourceMapLimitsSchema.shape).join(
+  ", ",
+);
 
 export const analyzeWebBundleInputSchema = inspectWebPageWithSourceInputSchema
   .safeExtend({
@@ -49,12 +62,12 @@ export const analyzeWebBundleInputSchema = inspectWebPageWithSourceInputSchema
     semantic_precision: javaScriptSemanticPrecisionSchema
       .exactOptional()
       .describe(
-        "Per-script semantic evaluator budgets; omitted fields preserve defaults. Independent of worker memory, deadlines and reply budgets.",
+        `Per-script evaluator budgets. Defaults: ${semanticPrecisionDefaultsText}. Independent of worker memory, deadlines and reply budgets.`,
       ),
     source_map_limits: fetchedSourceMapLimitsSchema
       .exactOptional()
       .describe(
-        "Source-map fetch/representation and decoder admission for this call. Omitted fields keep existing defaults; no restart required.",
+        `${sourceMapLimitsRequirement}. Per-call keys: ${fetchedLimitNames}. Omitted keys keep their defaults.`,
       ),
     max_heap_mb: z
       .number()
@@ -70,7 +83,7 @@ export const analyzeWebBundleInputSchema = inspectWebPageWithSourceInputSchema
       webBundleTotalTimeoutDescription,
     ),
     source_map_fetch_timeout_ms: optionalBrowserDeadlineMs(
-      `Source-map fetch deadline in milliseconds (default ${String(DEFAULT_SOURCE_MAP_FETCH_TIMEOUT_MS)}). Omitted means ${String(DEFAULT_SOURCE_MAP_FETCH_TIMEOUT_MS)} and applies on the next fetch. After response cleanup completes, a fetch overrun is an item limitation (fetch_failed), not a thrown analysis timeout. Pending or failed response cleanup is reported as an error with its retained owner. Response/representation and decoder budgets are independent source_map_limits fields.`,
+      `Next source-map fetch deadline in ${webBundleDeadline(DEFAULT_SOURCE_MAP_FETCH_TIMEOUT_MS)}. After response cleanup, an overrun yields an item limitation (fetch_failed). Pending or failed cleanup returns an error with the retained owner. source_map_limits separately bound response bytes, representation and decoding.`,
     ),
   })
   .superRefine((input, context) => {
@@ -78,8 +91,7 @@ export const analyzeWebBundleInputSchema = inspectWebPageWithSourceInputSchema
       context.addIssue({
         code: "custom",
         path: ["source_map_limits"],
-        message:
-          "source_map_limits requires fetch_source_maps: true; inspection does not fetch maps unless explicitly selected.",
+        message: `${sourceMapLimitsRequirement}; inspection does not fetch maps unless explicitly selected.`,
       });
     const perScript =
       input.analysis_timeout_ms ?? DEFAULT_WEB_BUNDLE_SCRIPT_TIMEOUT_MS;

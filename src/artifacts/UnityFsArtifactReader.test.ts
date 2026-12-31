@@ -2,10 +2,13 @@ import {
   collectEntries,
   collectEntriesWithCoverage,
 } from "../../tests/fixtures/artifactEntries.js";
+import { lz4DistanceFixture } from "../../tests/fixtures/lz4Distance.js";
 import { buffer, text } from "node:stream/consumers";
 import { Worker } from "node:worker_threads";
 
 import { describe, expect, it, vi } from "vitest";
+
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
 
 import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
 import { classifyArtifactBytesAtPath } from "../../tests/fixtures/artifactClassification.js";
@@ -23,14 +26,12 @@ const withReader = async <T>(
   bytes: Buffer,
   use: (reader: UnityFsArtifactReader) => Promise<T>,
 ): Promise<T> => {
-  const reader = new UnityFsArtifactReader(
-    await createTestTempFile("rea-unityfs-", "content.bundle", bytes),
+  const reader = closedAfterTest(
+    new UnityFsArtifactReader(
+      await createTestTempFile("rea-unityfs-", "content.bundle", bytes),
+    ),
   );
-  try {
-    return await use(reader);
-  } finally {
-    await reader.close();
-  }
+  return await use(reader);
 };
 
 const members: readonly UnityFsMember[] = [
@@ -169,6 +170,25 @@ describe("UnityFS payloads and malformed declarations", () => {
         if (entry === undefined) throw new Error("expected one entry");
         const stream = await reader.open(entry);
         expect((await buffer(stream)).equals(big)).toBe(true);
+      },
+    );
+  });
+
+  it("reads a liblz4 block with a 513-byte match distance", async () => {
+    const { source, encoded } = await lz4DistanceFixture();
+    await withReader(
+      buildUnityFs([{ path: "payload.bin", data: source }], {
+        blockCompression: 2,
+        blocksInfoCompression: 0,
+        encodeBlock: (input) => {
+          expect(input.equals(source)).toBe(true);
+          return encoded;
+        },
+      }),
+      async (reader) => {
+        const [entry] = await collectEntries(reader);
+        const bytes = await buffer(await reader.open(entry!));
+        expect(bytes.equals(source)).toBe(true);
       },
     );
   });
@@ -446,5 +466,58 @@ describe("UnityFsArtifactReader member streams", () => {
       terminateSpy.mockRestore();
       onSpy.mockRestore();
     }
+  });
+});
+
+it.each([0, 2])(
+  "keeps invalid node paths in decoded table coordinates with codec %i",
+  async (blocksInfoCompression) => {
+    const path = "asset-name";
+    const bytes = buildUnityFs([{ path, data: "x" }], {
+      blocksInfoCompression,
+    });
+    const storedPath = bytes.indexOf(path);
+    expect(storedPath).toBeGreaterThan(54);
+    bytes[storedPath] = 0xff;
+
+    await withReader(bytes, async (reader) => {
+      const failed = collectEntries(reader);
+      await expect(failed).rejects.not.toHaveProperty("parseFailure.offset");
+      await expect(failed).rejects.toMatchObject({
+        reason: "malformed",
+        parseFailure: {
+          kind: "malformed",
+          format: "unityfs",
+          field: "node-path",
+          detail: expect.stringContaining("decoded table offset 54"),
+        },
+      });
+    });
+  },
+);
+
+it("reports the actual and declared bundle lengths without rounding unsafe widths", async () => {
+  const complete = buildUnityFs(members);
+  const short = complete.subarray(0, -3);
+  await withReader(short, async (reader) => {
+    await expect(collectEntries(reader)).rejects.toMatchObject({
+      reason: "truncated",
+      parseFailure: {
+        kind: "truncated",
+        format: "unityfs",
+        field: "bundle",
+        offset: 0,
+        extent: {
+          availableBytes: short.length,
+          requiredBytes: complete.length,
+        },
+      },
+    });
+  });
+  complete.writeBigUInt64BE((1n << 53n) + 1n, 32);
+  await withReader(complete, async (reader) => {
+    const failed = collectEntries(reader);
+    await expect(failed).rejects.toMatchObject({ reason: "truncated" });
+    await expect(failed).rejects.not.toHaveProperty("parseFailure.extent");
   });
 });

@@ -7,7 +7,7 @@ import { createInflateRaw } from "node:zlib";
 import { expect, it, vi } from "vitest";
 import { DotnetBundleArtifactReader } from "../../../src/artifacts/DotnetBundleArtifactReader.js";
 import { dotnetBundleFixture } from "../../../src/artifacts/dotnet/DotnetBundle.fixture.js";
-import { createDeferred } from "../../fixtures/binarySession.js";
+import { createDeferred } from "../../fixtures/deferred.js";
 import { awaitAcknowledgement } from "../../fixtures/lifecycleAcknowledgement.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
@@ -290,5 +290,68 @@ it.each(cases)(
       await reader.close();
     }
     await reader.close();
+  },
+);
+
+it.each([
+  ["close", "full"],
+  ["close", "short"],
+  ["cancel", "full"],
+  ["cancel", "short"],
+  ["complete", "short"],
+] as const)(
+  "handles %s after a %s first read of a multi-chunk .NET bundle gap",
+  async (interruption, firstRead) => {
+    const root = await createTestTempDirectory("rea-dotnet-gap-stop-");
+    const path = join(root, "host.exe");
+    const paddingAfter = Buffer.alloc(2 * 64 * 1024 + 1);
+    const fixture = dotnetBundleFixture([
+      { path: "member", bytes: Buffer.from("x"), paddingAfter },
+    ]);
+    await writeFile(path, fixture.bytes);
+    const handle = await open(path, "r");
+    const reader = new DotnetBundleArtifactReader(path, {
+      kind: "dotnet-bundle",
+      source: { handle, initial: await handle.stat() },
+      headerOffset: fixture.headerOffset,
+    });
+    const controller = new AbortController();
+    const read = handle.read.bind(handle);
+    let closing: Promise<void> | undefined;
+    let gapReads = 0;
+    handle.read = (async (
+      buffer: Buffer,
+      offset: number,
+      length: number,
+      position: number,
+    ) => {
+      const inGap =
+        position >= fixture.headerOffset - paddingAfter.length &&
+        position < fixture.headerOffset;
+      const short = inGap && firstRead === "short" && gapReads === 0;
+      const result = await read(buffer, offset, short ? 1 : length, position);
+      if (inGap) {
+        gapReads += 1;
+        if (interruption === "close") closing ??= reader.close();
+        if (interruption === "cancel") controller.abort();
+      }
+      return result;
+    }) as typeof handle.read;
+    try {
+      const entries = reader.entries(controller.signal)[Symbol.asyncIterator]();
+      if (interruption === "complete") {
+        await expect(entries.next()).resolves.toMatchObject({ done: false });
+        await expect(entries.next()).resolves.toMatchObject({ done: true });
+        expect(gapReads).toBe(4);
+        return;
+      }
+      await expect(entries.next()).rejects.toMatchObject({
+        reason: interruption === "close" ? "unavailable" : "cancelled",
+      });
+      expect(gapReads).toBe(1);
+    } finally {
+      await (closing ?? reader.close());
+      await handle.close();
+    }
   },
 );

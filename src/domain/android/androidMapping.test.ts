@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import {
   projectAndroidMapping,
+  resolveAndroidMappingLimits,
   type AndroidMappingSource,
 } from "./androidMapping.js";
 import { parseProguardMapping } from "./proguardMapping.js";
@@ -15,6 +16,7 @@ const source = (text: string): AndroidMappingSource => {
       bytes: Buffer.byteLength(text),
     },
     mapping: parsed.value,
+    limits: resolveAndroidMappingLimits(),
   };
 };
 
@@ -40,7 +42,13 @@ it("admits combined outer and inner claims while retaining every observation on 
     ambiguous: 0,
     unmapped: 1,
   });
-  const limited = projectAndroidMapping(mapping, queries, 700);
+  const limited = projectAndroidMapping(
+    {
+      ...mapping,
+      limits: resolveAndroidMappingLimits({ projection_bytes: 700 }),
+    },
+    queries,
+  );
   expect(limited.coverage).toEqual({
     symbols: 6,
     mapped: 2,
@@ -75,7 +83,15 @@ it("admits bounded ambiguous samples as one claim without relabelling omitted cl
   expect(
     projectAndroidMapping(mapping, queries).symbols[0]?.resolution,
   ).toMatchObject({ status: "ambiguous", candidate_count: 2 });
-  expect(projectAndroidMapping(mapping, queries, 700)).toMatchObject({
+  expect(
+    projectAndroidMapping(
+      {
+        ...mapping,
+        limits: resolveAndroidMappingLimits({ projection_bytes: 700 }),
+      },
+      queries,
+    ),
+  ).toMatchObject({
     coverage: { symbols: 1, mapped: 0, ambiguous: 0, unmapped: 0, unknown: 1 },
     symbols: [
       {

@@ -1,5 +1,6 @@
 import { compareBigInt as compareBigints } from "../compareBigInt.js";
 import { boundedList } from "../boundedList.js";
+import { jsonByteLength } from "../jsonSerialization.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 import {
   formatHexAddress,
@@ -12,11 +13,11 @@ import {
 
 const DISTINCT_ADDRESS_DISPLAY_COUNT = 16;
 const SAMPLE_ADDRESS_DISPLAY_COUNT = 6;
-const BASE_GROUP_JSON_BYTES = 320;
+export const MAX_UNNAMED_GROUP_BYTES =
+  320 + (DISTINCT_ADDRESS_DISPLAY_COUNT + SAMPLE_ADDRESS_DISPLAY_COUNT) * 22;
 const PAGE_MASK = ~0xfffn;
 
 interface GroupAccumulator {
-  readonly nameBytes: number;
   baseAddress: bigint;
   readonly first: FirmwareMmioAccess;
   // not-an-allowance: observed accesses in this peripheral group
@@ -94,9 +95,6 @@ export class MmioGroupIndex<T> {
   }
 }
 
-export const mmioGroupNameBytes = (identity: MmioGroupIdentity): number =>
-  identity.kind === "page" ? 0 : Buffer.byteLength(identity.name, "utf8");
-
 const groupAccess = (access: FirmwareMmioAccess) =>
   mmioGroupIdentity({
     address: BigInt(access.address),
@@ -107,31 +105,9 @@ const groupAccess = (access: FirmwareMmioAccess) =>
     regionKind: access.region_kind,
   });
 
-const groupBytes = (
-  nameBytes: number,
-  shownAddresses: number,
-  samples: number,
-  registerNames: readonly string[],
-): number => {
-  let bytes =
-    BASE_GROUP_JSON_BYTES + nameBytes * 2 + (shownAddresses + samples) * 22;
-  for (const name of registerNames) {
-    bytes += Buffer.byteLength(name, "utf8") + 3;
-  }
-  return bytes;
-};
-
-export const maxUnnamedGroupBytes = (nameBytes: number): number =>
-  groupBytes(
-    nameBytes,
-    DISTINCT_ADDRESS_DISPLAY_COUNT,
-    SAMPLE_ADDRESS_DISPLAY_COUNT,
-    [],
-  );
-
 export const buildMmioPeripheralGroups = (
   accesses: readonly FirmwareMmioAccess[],
-  charge: (bytes: number) => void,
+  charge?: (bytes: number) => void,
 ): FirmwareMmioPeripheralGroup[] => {
   const index = new MmioGroupIndex<GroupAccumulator>();
   for (const access of accesses) {
@@ -140,7 +116,6 @@ export const buildMmioPeripheralGroups = (
     let group = index.get(identity);
     if (group === undefined) {
       group = {
-        nameBytes: mmioGroupNameBytes(identity),
         baseAddress: identity.base,
         first: access,
         accessCount: 0,
@@ -178,15 +153,7 @@ export const buildMmioPeripheralGroups = (
     const registerNames = [...group.registerNames].sort(
       compareUnicodeCodePoints,
     );
-    charge(
-      groupBytes(
-        group.nameBytes,
-        shown.length,
-        group.samples.length,
-        registerNames,
-      ),
-    );
-    groups.push({
+    const emitted: FirmwareMmioPeripheralGroup = {
       base_address: formatHexAddress(group.baseAddress),
       region_kind: group.first.region_kind,
       basis: mmioAttributionBasis(
@@ -204,7 +171,9 @@ export const buildMmioPeripheralGroups = (
       distinct_addresses: shown,
       register_names: registerNames,
       sample_instruction_addresses: group.samples,
-    });
+    };
+    charge?.(jsonByteLength(emitted));
+    groups.push(emitted);
   }
   groups.sort(
     (a, b) =>

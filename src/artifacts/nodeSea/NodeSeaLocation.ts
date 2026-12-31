@@ -17,6 +17,7 @@ import {
 } from "../../domain/apple/machoSegmentHeader.js";
 import {
   machoSectionBacking,
+  machoSectionHeaderSize,
   readMachoSectionHeader,
 } from "../../domain/apple/machoSectionHeader.js";
 import {
@@ -278,10 +279,19 @@ export const scanNodeSeaFuse = async (
     position += length;
     if (position === fileSize) {
       const hit = trailingFusePrefixOffset(window);
-      if (hit !== undefined)
-        throw truncatedFailure(
-          `Node SEA fuse sentinel at file offset ${String(position - windowLength + hit)} is truncated.`,
+      if (hit !== undefined) {
+        const offset = position - windowLength + hit;
+        throw truncatedArtifact(
+          "node-sea",
+          `Node SEA fuse sentinel at file offset ${String(offset)} is truncated.`,
+          {
+            offset,
+            field: "fuse",
+            availableBytes: windowLength - hit,
+            requiredBytes: FUSE_LENGTH,
+          },
         );
+      }
       break;
     }
     if (matches.size > 1) {
@@ -424,11 +434,20 @@ const locateThinMachO = async (
   while (cursor.nextOffset !== null) {
     abortIfNeeded(carrier.signal);
     const read = cursor.read(commands.subarray(cursor.nextOffset));
-    if (!read.ok) break;
+    if (!read.ok) {
+      if (found.length === 0) break;
+      if (read.error.kind === "truncated")
+        throw truncatedArtifact("node-sea", NODE_SEA_MACHO_COMMANDS_TRUNCATED, {
+          field: "load_command",
+          offset: base + headerSize + read.error.offset,
+          ...read.error.extent,
+        });
+      throw formatFailure(`Mach-O Node SEA ${read.error.message}`);
+    }
     const { command: cmd, offset, size } = read.value;
     if (cmd === LC.SEGMENT || cmd === LC.SEGMENT_64) {
       const segment64 = cmd === LC.SEGMENT_64;
-      const sectionSize = segment64 ? 80 : 68;
+      const sectionSize = machoSectionHeaderSize(segment64);
       const parsedSegment = readMachoSegmentHeader(
         commands.subarray(offset, offset + size),
         segment64,
@@ -448,7 +467,16 @@ const locateThinMachO = async (
         const table = offset + segmentHeader;
         if (nsects > Math.floor((size - segmentHeader) / sectionSize)) {
           if (identityIssue !== null) continue;
-          throw truncatedFailure(NODE_SEA_MACHO_SEGMENT_TRUNCATED);
+          throw truncatedArtifact(
+            "node-sea",
+            NODE_SEA_MACHO_SEGMENT_TRUNCATED,
+            {
+              offset: base + headerSize + table,
+              field: "section_table",
+              availableBytes: size - segmentHeader,
+              requiredBytes: nsects * sectionSize,
+            },
+          );
         }
         const admission = admitMachoSegmentCommand(
           segment,
@@ -483,8 +511,10 @@ const locateThinMachO = async (
       }
     }
   }
-  if (found.length > 0 && !cursor.finish().ok)
-    throw truncatedFailure(NODE_SEA_MACHO_COMMANDS_TRUNCATED);
+  if (found.length > 0) {
+    const complete = cursor.finish();
+    if (!complete.ok) throw formatFailure(`Mach-O Node SEA ${complete.error}`);
+  }
   return { ranges: found };
 };
 
@@ -703,8 +733,27 @@ const scanElfNoteTable = async (
     const nul = name.indexOf(0);
     const owner = name.toString("latin1", 0, nul < 0 ? name.length : nul);
     if (owner === RESOURCE_NAME) {
-      if (framing === "truncated-descriptor")
-        throw truncatedFailure(NODE_SEA_ELF_DESCRIPTOR_TRUNCATED);
+      if (framing === "truncated-descriptor") {
+        const start = note.offset + cursor;
+        const remaining = note.length - cursor;
+        throw truncatedArtifact(
+          "node-sea",
+          NODE_SEA_ELF_DESCRIPTOR_TRUNCATED,
+          remaining < descriptor
+            ? {
+                field: "elf_note",
+                offset: start,
+                availableBytes: remaining,
+                requiredBytes: descriptor + descsz,
+              }
+            : {
+                field: "elf_note_descriptor",
+                offset: start + descriptor,
+                availableBytes: remaining - descriptor,
+                requiredBytes: descsz,
+              },
+        );
+      }
       admitBlobBytes(carrier, descsz);
       found.push({ offset: note.offset + cursor + descriptor, length: descsz });
     }

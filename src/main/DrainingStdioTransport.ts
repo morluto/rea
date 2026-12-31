@@ -85,6 +85,10 @@ export class DrainingStdioTransport implements Transport {
       this.failDelivery(
         new Error("MCP stdout closed before write acknowledgement"),
       );
+    else if (this.pendingCounts.size > 0)
+      this.failDelivery(
+        new Error("MCP stdout closed before pending replies could be written"),
+      );
   };
 
   private readonly onStdoutError = (error: Error): void => {

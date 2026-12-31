@@ -52,6 +52,21 @@ it("skips unrelated environment names and regexes but parses dynamic keys", () =
   expect(parse).toHaveBeenCalledTimes(1);
 });
 
+it("checks each numeric limit source before requesting the next one", () => {
+  const parse = vi.mocked(ts.createSourceFile);
+  parse.mockClear();
+  function* files() {
+    const source = "Number(process.env.REA_SAMPLE_MAX_BYTES)";
+    yield { path: PATH, source };
+    expect(parse).toHaveBeenCalledTimes(1);
+    yield { path: "src/other.ts", source };
+  }
+  const found = discoverNumericLimitUses(files());
+  expect(
+    found.get("REA_SAMPLE_MAX_BYTES")?.sites.map((site) => site.path),
+  ).toEqual([PATH, "src/other.ts"]);
+});
+
 it("skips unrelated enum escapes but parses an escaped complete status", () => {
   const parse = vi.mocked(ts.createSourceFile);
   parse.mockClear();

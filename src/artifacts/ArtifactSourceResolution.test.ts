@@ -2,6 +2,8 @@ import { lstat, mkdir, rename, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { openRegularFile } from "../filesystem/RegularFile.js";
 import { readStableArtifact } from "../resources/readStableArtifact.js";
@@ -22,15 +24,11 @@ it.skipIf(process.platform === "win32")(
     const selected = join(root, "selected");
     await mkdir(directory);
     await symlink(directory, selected);
-    const reader = new DirectoryArtifactReader(selected);
-    try {
-      const metadata = await lstat(directory, { bigint: true });
-      await expect(reader.rootObservation()).resolves.toMatchObject({
-        identity: { dev: metadata.dev, ino: metadata.ino },
-      });
-    } finally {
-      await reader.close();
-    }
+    const reader = closedAfterTest(new DirectoryArtifactReader(selected));
+    const metadata = await lstat(directory, { bigint: true });
+    await expect(reader.rootObservation()).resolves.toMatchObject({
+      identity: { dev: metadata.dev, ino: metadata.ino },
+    });
   },
 );
 
@@ -39,15 +37,13 @@ it.skipIf(process.platform === "win32")(
   async () => {
     const root = await createTestTempDirectory("rea-directory-resolution-");
     await writeFile(join(root, "file"), "carrier");
-    const reader = new DirectoryArtifactReader(`${root}/file/..`);
-    try {
-      await expect(reader.rootObservation()).rejects.toMatchObject({
-        reason: "io",
-        cause: { code: "ENOTDIR" },
-      });
-    } finally {
-      await reader.close();
-    }
+    const reader = closedAfterTest(
+      new DirectoryArtifactReader(`${root}/file/..`),
+    );
+    await expect(reader.rootObservation()).rejects.toMatchObject({
+      reason: "io",
+      cause: { code: "ENOTDIR" },
+    });
   },
 );
 

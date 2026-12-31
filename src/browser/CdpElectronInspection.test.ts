@@ -69,6 +69,61 @@ const inspectRaceConnection = (
     }),
   });
 
+const pageFiles = async () => {
+  const root = await createTestTempDirectory("rea-electron-page-");
+  const write = async (name: string): Promise<string> => {
+    const path = join(root, name);
+    await writeFile(path, "void 0;");
+    return pathToFileURL(path).href;
+  };
+  const [mainUrl, childUrl, scriptUrl] = await Promise.all([
+    write("main.html"),
+    write("child.html"),
+    write("app.js"),
+  ]);
+  return { mainUrl, childUrl, scriptUrl };
+};
+
+type FakeEvents = ReturnType<typeof fakeCdpEvents>;
+
+const pageConnection = (
+  events: Pick<FakeEvents, "onEvent">,
+  reply: (method: string) => object | undefined,
+): CdpConnection =>
+  ({
+    onEvent: events.onEvent,
+    send: fakeCdpSend(async (method) => {
+      const answer = reply(method);
+      if (answer !== undefined) return answer;
+      if (method === "Page.getResourceTree")
+        return { frameTree: { resources: [] } };
+      if (method === "DOMSnapshot.captureSnapshot")
+        return { strings: [], documents: [] };
+      if (method === "Target.getTargets") return { targetInfos: [] };
+      return {};
+    }),
+  }) as unknown as CdpConnection;
+
+const emitScript = (
+  { emit }: Pick<FakeEvents, "emit">,
+  script: {
+    readonly hash: string;
+    readonly url: string;
+    readonly frameId?: string;
+    readonly contextId?: number;
+  },
+): void => {
+  const { hash, url, frameId = "child", contextId = 7 } = script;
+  emit({
+    method: "Runtime.executionContextCreated",
+    params: { context: { id: contextId, auxData: { frameId } } },
+  });
+  emit({
+    method: "Debugger.scriptParsed",
+    params: { scriptId: hash, url, executionContextId: contextId, hash },
+  });
+};
+
 it.each([
   "initial",
   "refreshed",
@@ -80,38 +135,14 @@ it.each([
   "binds frame authorization to the tree read across file checks: %s",
   async (stage) => {
     const isAncestor = stage.endsWith("ancestor");
-    const root = await createTestTempDirectory("rea-frame-generation-race-");
-    const main = join(root, "main.html"),
-      child = join(root, "child.html"),
-      script = join(root, "app.js");
-    await Promise.all([
-      writeFile(main, "main"),
-      writeFile(child, "child"),
-      writeFile(script, "void 0;"),
-    ]);
-    const mainUrl = pathToFileURL(main).href,
-      childUrl = pathToFileURL(child).href;
+    const { mainUrl, childUrl, scriptUrl } = await pageFiles();
     const events = fakeCdpEvents();
-    const listener = events.emit;
     let reads = 0,
       fired = false;
-    const emitScript = () => {
-      listener({
-        method: "Runtime.executionContextCreated",
-        params: { context: { id: 7, auxData: { frameId: "child" } } },
-      });
-      listener({
-        method: "Debugger.scriptParsed",
-        params: {
-          scriptId: "new-document-script",
-          url: pathToFileURL(script).href,
-          executionContextId: 7,
-          hash: "new-document",
-        },
-      });
-    };
+    const emitNewDocument = () =>
+      emitScript(events, { hash: "new-document", url: scriptUrl });
     const inject = () => {
-      listener({
+      events.emit({
         method: "Page.frameNavigated",
         params: {
           frame: {
@@ -121,92 +152,71 @@ it.each([
           },
         },
       });
-      if (stage !== "initial") emitScript();
+      if (stage !== "initial") emitNewDocument();
     };
-    const connection = {
-      onEvent: events.onEvent,
-      send: fakeCdpSend(async (method) => {
-        if (method === "Page.getFrameTree") {
-          reads++;
-          const shouldInject =
-            (stage === "initial" && reads === 1) ||
-            (stage === "refreshed" && reads === 2) ||
-            (isAncestor && reads === 2) ||
-            (stage === "final" && reads === 3);
-          return {
-            frameTree: {
-              frame: { id: "main", url: mainUrl },
-              childFrames:
-                (stage === "initial" && reads > 1) ||
-                (stage === "refreshed" && reads !== 2) ||
-                (isAncestor && reads !== 2) ||
-                (stage === "final" && reads === 1)
-                  ? []
-                  : [
-                      {
-                        frame: {
-                          id: isAncestor ? "parent" : "child",
-                          parentId: "main",
-                          get url() {
-                            if (shouldInject && !isAncestor && !fired) {
-                              fired = true;
-                              queueMicrotask(inject);
-                            }
-                            return stage === "opaque-ancestor"
-                              ? "about:blank"
-                              : childUrl;
-                          },
+    const connection = pageConnection(events, (method) => {
+      if (method === "Page.getFrameTree") {
+        reads++;
+        const shouldInject =
+          (stage === "initial" && reads === 1) ||
+          (stage === "refreshed" && reads === 2) ||
+          (isAncestor && reads === 2) ||
+          (stage === "final" && reads === 3);
+        return {
+          frameTree: {
+            frame: { id: "main", url: mainUrl },
+            childFrames:
+              (stage === "initial" && reads > 1) ||
+              (stage === "refreshed" && reads !== 2) ||
+              (isAncestor && reads !== 2) ||
+              (stage === "final" && reads === 1)
+                ? []
+                : [
+                    {
+                      frame: {
+                        id: isAncestor ? "parent" : "child",
+                        parentId: "main",
+                        get url() {
+                          if (shouldInject && !isAncestor && !fired) {
+                            fired = true;
+                            queueMicrotask(inject);
+                          }
+                          return stage === "opaque-ancestor"
+                            ? "about:blank"
+                            : childUrl;
                         },
-                        ...(isAncestor
-                          ? {
-                              childFrames: [
-                                {
-                                  frame: {
-                                    id: "child",
-                                    parentId: "parent",
-                                    get url() {
-                                      if (shouldInject && !fired) {
-                                        fired = true;
-                                        queueMicrotask(inject);
-                                      }
-                                      return childUrl;
-                                    },
+                      },
+                      ...(isAncestor
+                        ? {
+                            childFrames: [
+                              {
+                                frame: {
+                                  id: "child",
+                                  parentId: "parent",
+                                  get url() {
+                                    if (shouldInject && !fired) {
+                                      fired = true;
+                                      queueMicrotask(inject);
+                                    }
+                                    return childUrl;
                                   },
                                 },
-                              ],
-                            }
-                          : {}),
-                      },
-                    ],
-            },
-          };
-        }
-        if (method === "Debugger.enable" && stage === "initial") emitScript();
-        if (method === "Debugger.enable" && stage === "stable") {
-          listener({
-            method: "Runtime.executionContextCreated",
-            params: { context: { id: 7, auxData: { frameId: "child" } } },
-          });
-          listener({
-            method: "Debugger.scriptParsed",
-            params: {
-              scriptId: "stable-script",
-              url: pathToFileURL(script).href,
-              executionContextId: 7,
-              hash: "stable",
-            },
-          });
-        }
-        if (method === "Page.getResourceTree")
-          return {
-            frameTree: { frame: { id: "main", url: mainUrl }, resources: [] },
-          };
-        if (method === "DOMSnapshot.captureSnapshot")
-          return { strings: [], documents: [] };
-        if (method === "Target.getTargets") return { targetInfos: [] };
-        return {};
-      }),
-    } as unknown as CdpConnection;
+                              },
+                            ],
+                          }
+                        : {}),
+                    },
+                  ],
+          },
+        };
+      }
+      if (method === "Debugger.enable" && stage === "initial")
+        emitNewDocument();
+      if (method === "Debugger.enable" && stage === "stable") {
+        emitScript(events, { hash: "stable", url: scriptUrl });
+      }
+      return undefined;
+    });
     const result = await inspectRaceConnection(connection, mainUrl);
     if (stage === "stable")
       expect(result.scripts.items).toContainEqual(
@@ -285,85 +295,50 @@ it.each([
 ])(
   "preserves document identity through final file validation: %s",
   async (kind) => {
-    const root = await createTestTempDirectory(
-      "rea-electron-document-identity-",
-    );
-    const main = join(root, "main.html"),
-      child = join(root, "child.html"),
-      script = join(root, "app.js");
-    await Promise.all([
-      writeFile(main, "main"),
-      writeFile(child, "child"),
-      writeFile(script, "void 0;"),
-    ]);
-    const mainUrl = pathToFileURL(main).href,
-      childUrl = pathToFileURL(child).href;
+    const { mainUrl, childUrl, scriptUrl } = await pageFiles();
     const events = fakeCdpEvents();
-    const listener = events.emit;
     let reads = 0,
       fired = false;
     const inject = () => {
       const { event, isMain } = documentIdentityEvent(kind, mainUrl, childUrl);
-      listener(event);
+      events.emit(event);
       if (!isMain) {
-        listener({
-          method: "Runtime.executionContextCreated",
-          params: { context: { id: 7, auxData: { frameId: "child" } } },
-        });
-        listener({
-          method: "Debugger.scriptParsed",
-          params: {
-            scriptId: "observed",
-            url: pathToFileURL(script).href,
-            executionContextId: 7,
-            hash: "observed",
-          },
-        });
+        emitScript(events, { hash: "observed", url: scriptUrl });
       }
     };
-    const connection = {
-      onEvent: events.onEvent,
-      send: fakeCdpSend(async (method) => {
-        if (method === "Page.getFrameTree") {
-          reads++;
-          const trigger =
-            kind === "late-main-progress"
-              ? false
-              : kind === "duplicate-initial"
-                ? reads === 1
-                : kind === "late-main"
-                  ? reads === 3
-                  : reads === 2;
-          if (trigger && !fired) {
-            fired = true;
-            setImmediate(inject);
-          }
-          return {
-            frameTree: {
-              frame: { id: "main", url: mainUrl, loaderId: "loader-main" },
-              childFrames: [
-                {
-                  frame: {
-                    id: "child",
-                    parentId: "main",
-                    loaderId: "loader-child",
-                    url: childUrl,
-                  },
-                },
-              ],
-            },
-          };
+    const connection = pageConnection(events, (method) => {
+      if (method === "Page.getFrameTree") {
+        reads++;
+        const trigger =
+          kind === "late-main-progress"
+            ? false
+            : kind === "duplicate-initial"
+              ? reads === 1
+              : kind === "late-main"
+                ? reads === 3
+                : reads === 2;
+        if (trigger && !fired) {
+          fired = true;
+          setImmediate(inject);
         }
-        if (method === "Page.getResourceTree")
-          return {
-            frameTree: { frame: { id: "main", url: mainUrl }, resources: [] },
-          };
-        if (method === "DOMSnapshot.captureSnapshot")
-          return { strings: [], documents: [] };
-        if (method === "Target.getTargets") return { targetInfos: [] };
-        return {};
-      }),
-    } as unknown as CdpConnection;
+        return {
+          frameTree: {
+            frame: { id: "main", url: mainUrl, loaderId: "loader-main" },
+            childFrames: [
+              {
+                frame: {
+                  id: "child",
+                  parentId: "main",
+                  loaderId: "loader-child",
+                  url: childUrl,
+                },
+              },
+            ],
+          },
+        };
+      }
+      return undefined;
+    });
     const result = inspectRaceConnection(connection, mainUrl, {
       report: async (update) => {
         if (kind === "late-main-progress" && update.completed === 3) {
@@ -652,36 +627,12 @@ it.each([
 ])(
   "detects tree-first document replacement $scope/read$stage/late=$lateEvent/changed=$changed/url=$urlChange/full=$fullReplay",
   async ({ scope, stage, lateEvent, changed, urlChange, fullReplay }) => {
-    const root = await createTestTempDirectory("rea-tree-first-document-");
-    const main = join(root, "main.html"),
-      child = join(root, "child.html"),
-      script = join(root, "app.js");
-    await Promise.all([
-      writeFile(main, "main"),
-      writeFile(child, "child"),
-      writeFile(script, "void 0;"),
-    ]);
-    const mainUrl = pathToFileURL(main).href,
-      childUrl = pathToFileURL(child).href;
+    const { mainUrl, childUrl, scriptUrl } = await pageFiles();
     const events = fakeCdpEvents();
-    const listener = events.emit;
     let reads = 0;
     let replayed = false;
-    const emitScript = (hash: string, frameId: string, contextId: number) => {
-      listener({
-        method: "Runtime.executionContextCreated",
-        params: { context: { id: contextId, auxData: { frameId } } },
-      });
-      listener({
-        method: "Debugger.scriptParsed",
-        params: {
-          scriptId: hash,
-          url: pathToFileURL(script).href,
-          executionContextId: contextId,
-          hash,
-        },
-      });
-    };
+    const emit = (hash: string, frameId: string, contextId: number) =>
+      emitScript(events, { hash, url: scriptUrl, contextId, frameId });
     const document = (id: string) => ({
       id,
       ...(id === "main" ? {} : { parentId: id === "child" ? "main" : "child" }),
@@ -697,7 +648,7 @@ it.each([
       if (replayed || reads < stage) return;
       replayed = true;
       if (lateEvent)
-        listener(
+        events.emit(
           urlChange && !fullReplay
             ? {
                 method: "Page.navigatedWithinDocument",
@@ -708,42 +659,36 @@ it.each([
                 params: { frame: document(scope) },
               },
         );
-      emitScript("after-child", "child", 10);
-      emitScript("after-grandchild", "grandchild", 11);
+      emit("after-child", "child", 10);
+      emit("after-grandchild", "grandchild", 11);
     };
-    const connection = {
-      onEvent: events.onEvent,
-      send: fakeCdpSend(async (method) => {
-        if (method === "Page.getFrameTree") {
-          reads++;
-          return {
-            frameTree: {
-              frame: document("main"),
-              childFrames: [
-                {
-                  frame: document("child"),
-                  childFrames: [{ frame: document("grandchild") }],
-                },
-              ],
-            },
-          };
-        }
-        if (method === "Debugger.enable") {
-          emitScript("before-child", "child", 7);
-          emitScript("before-grandchild", "grandchild", 8);
-        }
-        if (method === "Page.getResourceTree") {
-          replay();
-          return {
-            frameTree: { frame: { id: "main", url: mainUrl }, resources: [] },
-          };
-        }
-        if (method === "DOMSnapshot.captureSnapshot")
-          return { strings: [], documents: [] };
-        if (method === "Target.getTargets") return { targetInfos: [] };
-        return {};
-      }),
-    } as unknown as CdpConnection;
+    const connection = pageConnection(events, (method) => {
+      if (method === "Page.getFrameTree") {
+        reads++;
+        return {
+          frameTree: {
+            frame: document("main"),
+            childFrames: [
+              {
+                frame: document("child"),
+                childFrames: [{ frame: document("grandchild") }],
+              },
+            ],
+          },
+        };
+      }
+      if (method === "Debugger.enable") {
+        emit("before-child", "child", 7);
+        emit("before-grandchild", "grandchild", 8);
+      }
+      if (method === "Page.getResourceTree") {
+        replay();
+        return {
+          frameTree: { frame: { id: "main", url: mainUrl }, resources: [] },
+        };
+      }
+      return undefined;
+    });
     const result = inspectRaceConnection(connection, mainUrl, {
       report: async (update) => {
         if (update.completed === 3) replay();
@@ -775,34 +720,23 @@ it.each([
 it.each([2, 3])(
   "refuses a tree-first main frame identity replacement at read %s",
   async (stage) => {
-    const root = await createTestTempDirectory("rea-electron-root-identity-");
-    const main = join(root, "main.html");
-    await writeFile(main, "main");
-    const mainUrl = pathToFileURL(main).href;
+    const { mainUrl } = await pageFiles();
     let reads = 0;
-    const connection = {
-      onEvent: () => () => {},
-      send: fakeCdpSend(async (method) => {
-        if (method === "Page.getFrameTree") {
-          reads += 1;
-          return {
-            frameTree: {
-              frame: {
-                id: reads >= stage ? "replacement-main" : "initial-main",
-                url: mainUrl,
-                loaderId: "same-url-document",
-              },
+    const connection = pageConnection({ onEvent: () => () => {} }, (method) => {
+      if (method === "Page.getFrameTree") {
+        reads += 1;
+        return {
+          frameTree: {
+            frame: {
+              id: reads >= stage ? "replacement-main" : "initial-main",
+              url: mainUrl,
+              loaderId: "same-url-document",
             },
-          };
-        }
-        if (method === "Page.getResourceTree")
-          return { frameTree: { resources: [] } };
-        if (method === "DOMSnapshot.captureSnapshot")
-          return { strings: [], documents: [] };
-        if (method === "Target.getTargets") return { targetInfos: [] };
-        return {};
-      }),
-    } as unknown as CdpConnection;
+          },
+        };
+      }
+      return undefined;
+    });
     await expect(
       inspectRaceConnection(connection, mainUrl),
     ).rejects.toMatchObject({
@@ -821,69 +755,49 @@ it.each([
 ])(
   "retains uncertainty when the main loader is missing at read $stage",
   async ({ stage, loader }) => {
-    const root = await createTestTempDirectory("rea-electron-missing-loader-");
-    const main = join(root, "main.html");
-    const child = join(root, "child.html");
-    await Promise.all([writeFile(main, "main"), writeFile(child, "child")]);
-    const mainUrl = pathToFileURL(main).href;
-    const childUrl = pathToFileURL(child).href;
+    const { mainUrl, childUrl } = await pageFiles();
     let reads = 0;
     const events = fakeCdpEvents();
-    const listener = events.emit;
-    const emitScript = (hash: string, id: number, frameId: string) => {
-      listener({
-        method: "Runtime.executionContextCreated",
-        params: { context: { id, auxData: { frameId } } },
-      });
-      listener({
-        method: "Debugger.scriptParsed",
-        params: { scriptId: hash, url: mainUrl, executionContextId: id, hash },
-      });
-    };
-    const connection = {
-      onEvent: events.onEvent,
-      send: fakeCdpSend(async (method) => {
-        if (method === "Page.getFrameTree") {
-          reads++;
-          return {
-            frameTree: {
-              childFrames: [
-                {
-                  frame: {
-                    id: "child",
-                    parentId: "main",
-                    url: childUrl,
-                    loaderId: "loader-child",
-                  },
+    const emit = (hash: string, contextId: number, frameId: string) =>
+      emitScript(events, { hash, url: mainUrl, contextId, frameId });
+    const connection = pageConnection(events, (method) => {
+      if (method === "Page.getFrameTree") {
+        reads++;
+        return {
+          frameTree: {
+            childFrames: [
+              {
+                frame: {
+                  id: "child",
+                  parentId: "main",
+                  url: childUrl,
+                  loaderId: "loader-child",
                 },
-              ],
-              frame: {
-                id: "main",
-                url: mainUrl,
-                ...(reads === stage
-                  ? loader === undefined
-                    ? {}
-                    : { loaderId: loader }
-                  : { loaderId: "loader-main" }),
               },
+            ],
+            frame: {
+              id: "main",
+              url: mainUrl,
+              ...(reads === stage
+                ? loader === undefined
+                  ? {}
+                  : { loaderId: loader }
+                : { loaderId: "loader-main" }),
             },
-          };
-        }
-        if (method === "Debugger.enable") {
-          emitScript("before", 7, "main");
-          emitScript("child-before", 9, "child");
-        }
-        if (method === "Page.getResourceTree") {
-          emitScript("after", 8, "main");
-          emitScript("child-after", 10, "child");
-          return { frameTree: { resources: [] } };
-        }
-        if (method === "DOMSnapshot.captureSnapshot")
-          return { strings: [], documents: [] };
-        if (method === "Target.getTargets") return { targetInfos: [] };
-        return {};
-      }),
-    } as unknown as CdpConnection;
+          },
+        };
+      }
+      if (method === "Debugger.enable") {
+        emit("before", 7, "main");
+        emit("child-before", 9, "child");
+      }
+      if (method === "Page.getResourceTree") {
+        emit("after", 8, "main");
+        emit("child-after", 10, "child");
+        return { frameTree: { resources: [] } };
+      }
+      return undefined;
+    });
     const result = await inspectRaceConnection(connection, mainUrl);
     for (const section of ["frames", "scripts", "workers"] as const)
       expect(
@@ -923,34 +837,23 @@ it.each([
 ])(
   "compares later root identity with the last proven loader: $loaders",
   async ({ loaders, changed }) => {
-    const root = await createTestTempDirectory("rea-electron-loader-history-");
-    const main = join(root, "main.html");
-    await writeFile(main, "main");
-    const mainUrl = pathToFileURL(main).href;
+    const { mainUrl } = await pageFiles();
     let reads = 0;
-    const connection = {
-      onEvent: () => () => {},
-      send: fakeCdpSend(async (method) => {
-        if (method === "Page.getFrameTree") {
-          const loaderId = loaders[reads++];
-          return {
-            frameTree: {
-              frame: {
-                id: "main",
-                url: mainUrl,
-                ...(loaderId === undefined ? {} : { loaderId }),
-              },
+    const connection = pageConnection({ onEvent: () => () => {} }, (method) => {
+      if (method === "Page.getFrameTree") {
+        const loaderId = loaders[reads++];
+        return {
+          frameTree: {
+            frame: {
+              id: "main",
+              url: mainUrl,
+              ...(loaderId === undefined ? {} : { loaderId }),
             },
-          };
-        }
-        if (method === "Page.getResourceTree")
-          return { frameTree: { resources: [] } };
-        if (method === "DOMSnapshot.captureSnapshot")
-          return { strings: [], documents: [] };
-        if (method === "Target.getTargets") return { targetInfos: [] };
-        return {};
-      }),
-    } as unknown as CdpConnection;
+          },
+        };
+      }
+      return undefined;
+    });
     const result = inspectRaceConnection(connection, mainUrl);
     if (changed)
       await expect(result).rejects.toMatchObject({ reason: "target_changed" });
@@ -1023,25 +926,16 @@ it("reports scripts parsed after script capture as omitted, not silently absent"
       params: { scriptId, url: pathToFileURL(path).href, hash: scriptId },
     });
   let inventories = 0;
-  const connection = {
-    onEvent: events.onEvent,
-    send: fakeCdpSend(async (method) => {
-      if (method === "Page.getFrameTree")
-        return { frameTree: { frame: { id: "main", url: mainUrl } } };
-      if (method === "Debugger.enable") parsed("early", early);
-      if (method === "Page.getResourceTree")
-        return {
-          frameTree: { frame: { id: "main", url: mainUrl }, resources: [] },
-        };
-      if (method === "DOMSnapshot.captureSnapshot")
-        return { strings: [], documents: [] };
-      if (method === "Target.getTargets") {
-        if (++inventories === 2) parsed("late", late);
-        return { targetInfos: [] };
-      }
-      return {};
-    }),
-  } as unknown as CdpConnection;
+  const connection = pageConnection(events, (method) => {
+    if (method === "Page.getFrameTree")
+      return { frameTree: { frame: { id: "main", url: mainUrl } } };
+    if (method === "Debugger.enable") parsed("early", early);
+    if (method === "Target.getTargets") {
+      if (++inventories === 2) parsed("late", late);
+      return { targetInfos: [] };
+    }
+    return undefined;
+  });
   const result = await inspectRaceConnection(connection, mainUrl);
   expect(result.scripts.items.map(({ cdp_hash }) => cdp_hash)).toEqual([
     "early",

@@ -1,3 +1,4 @@
+import { listenOnLoopback } from "../../../support/listenOnLoopback.js";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { expect, it } from "vitest";
 import { z } from "zod";
@@ -71,10 +72,7 @@ const startProducer = async (
         .end(JSON.stringify({ jsonrpc: "2.0", id: message.id, result }));
     },
   );
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address();
-  if (address === null || typeof address === "string")
-    throw new Error("Expected TCP listener");
+  const address = await listenOnLoopback(server);
   return { endpoint: `http://127.0.0.1:${address.port}/mcp`, calls, close };
 };
 
@@ -125,6 +123,31 @@ const failures: {
       success: false,
       error: { code: "PROJECT_BUSY", message: "" },
       message: "",
+    },
+    message: "PROJECT_BUSY",
+  },
+  {
+    name: "close project is explicitly unnecessary",
+    encoding: "structured",
+    payload: {
+      success: false,
+      error: {
+        code: "PROJECT_BUSY",
+        recovery_required_before_retry: false,
+        recovery_tool: "close_project",
+      },
+    },
+    message: "PROJECT_BUSY",
+  },
+  {
+    name: "required recovery without a named step",
+    encoding: "json-text",
+    payload: {
+      success: false,
+      error: {
+        code: "PROJECT_BUSY",
+        recovery_required_before_retry: true,
+      },
     },
     message: "PROJECT_BUSY",
   },
@@ -190,6 +213,41 @@ it.each(failures)(
     expect(projected.error).toMatchObject({
       code: "execution_failure",
       message,
+      retryable: false,
+      retry_class: "never",
+      remediation: { action: message },
+    });
+    expect(projected.error.details.diagnostics).toEqual({
+      endpoint,
+      upstream_response: payload,
+      input,
+    });
+  },
+);
+
+it.each(["structured", "json-text"] as const)(
+  "names the JEB project owner's prerequisite for a %s refusal",
+  async (encoding) => {
+    const payload: JsonValue = {
+      success: false,
+      error: {
+        code: "PROJECT_BUSY",
+        message: "A JEB project is already open",
+        recovery_required_before_retry: true,
+        recovery_tool: "close_project",
+      },
+      metadata: { retain: "the original refusal" },
+    };
+    const { projected, endpoint } = await refuseOpenProject(payload, encoding);
+    expect(projected.error).toMatchObject({
+      code: "execution_failure",
+      message: "A JEB project is already open",
+      retryable: false,
+      retry_class: "never",
+      remediation: {
+        action:
+          "Ask the project owner to close the active project in their JEB client. Then retry open_jeb_project with the same path.",
+      },
     });
     expect(projected.error.details.diagnostics).toEqual({
       endpoint,

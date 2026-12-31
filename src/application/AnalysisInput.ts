@@ -32,6 +32,7 @@ export const parseAnalysisInput = <T>(
     return err(
       analysisInputErrorFromIssues(operation, input.error.issues, rawInput, {
         cause: input.error,
+        schema,
       }),
     );
   return signal?.aborted ? err(cancelledBy(operation, signal)) : ok(input.data);

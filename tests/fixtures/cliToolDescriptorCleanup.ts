@@ -1,3 +1,4 @@
+import type { ExecutionOptions } from "../../src/ports/AnalysisProvider.js";
 import { lstat, writeFile } from "node:fs/promises";
 import type { FileHandle } from "node:fs/promises";
 import { join } from "node:path";
@@ -9,6 +10,7 @@ import { spawnOwnedProviderProcess } from "../../src/process/ProviderProcess.js"
 import {
   descriptorFailurePath,
   expectRetainedDescriptor,
+  expectWaitingDescriptorCancellation,
 } from "./descriptorCloseFailure.js";
 import { createTestTempDirectory } from "./temporaryDirectory.js";
 
@@ -51,7 +53,9 @@ export interface CliToolDescriptorCleanupOptions {
     readonly recordingPath: string;
   }) => {
     readonly close: () => Promise<void>;
-    readonly runPrimary: () => Promise<Result<unknown, AnalysisError>>;
+    readonly runPrimary: (
+      options?: ExecutionOptions,
+    ) => Promise<Result<unknown, AnalysisError>>;
     readonly runDiscovery: () => Promise<Result<unknown, AnalysisError>>;
   };
 }
@@ -126,6 +130,13 @@ export const runCliToolDescriptorCleanupScenario = async (
     await expect(lstat(runtimeRoot!.path)).resolves.toBeDefined();
   }
   const launchCount = launches;
+  const cancelled = await expectWaitingDescriptorCancellation(
+    cleanup,
+    (signal) => fixture.runPrimary({ signal }),
+  );
+  expect(cancelled).toMatchObject({ operation: options.primaryOperation });
+  expect(first.error.cleanupIncomplete).toBe(true);
+  expect(launches).toBe(launchCount);
   expect(await fixture.runPrimary()).toMatchObject({
     ok: false,
     error: { cleanupIncomplete: true, operation },

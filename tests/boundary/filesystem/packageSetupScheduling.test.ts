@@ -5,9 +5,10 @@ import { expect, it, vi } from "vitest";
 import { verifyPackageSetup } from "../../../scripts/verify-package-setup.mjs";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
+const redirected = vi.hoisted(() => vi.fn<() => Promise<void>>(async () => {}));
 vi.mock("../../../scripts/lib/verify-setup-terminal.mjs", () => ({
   verifyInteractiveSetup: async () => {},
-  verifyRedirectedStdoutSetup: async () => {},
+  verifyRedirectedStdoutSetup: redirected,
 }));
 
 type Setup = Parameters<typeof verifyPackageSetup>[0];
@@ -36,6 +37,7 @@ async function setupFixture(
     commands: { run: async () => "", runWithStatus, adopt: () => {} },
     cli,
     packageRunnerCli: cli,
+    expectedToolCount: 1,
     home,
     root: home,
     environment: { HOME: home },
@@ -49,6 +51,23 @@ async function setupFixture(
     hopperSetupSupported: false,
   });
 }
+
+it("collects both redirected output and dry-run failures without applying setup", async () => {
+  const terminal = new Error("redirected setup failed");
+  const plan = new Error("dry run failed");
+  redirected.mockImplementationOnce(async () => {
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    throw terminal;
+  });
+  const calls: string[] = [];
+  await expect(
+    setupFixture(true, async (_, args) => {
+      calls.push(args.join(" "));
+      throw plan;
+    }),
+  ).rejects.toMatchObject({ errors: [plan, terminal] });
+  expect(calls).toEqual(["setup --all-detected --dry-run --json"]);
+});
 
 it("waits for the started first-run check on plan failure and skips readback", async () => {
   const plan = new Error("plan failed");

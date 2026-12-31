@@ -350,9 +350,19 @@ const witnessFixture = (
   };
 };
 
-it("returns a located issue for an emitted unresolved witness slot", () => {
+const decodeWitness = (
+  { values, relative }: ReturnType<typeof witnessFixture>,
+  {
+    segments = [],
+    target,
+  }: {
+    readonly segments?: Parameters<
+      typeof decodeSwiftDispatchFacets
+    >[0]["segments"];
+    readonly target: (address: bigint) => bigint;
+  },
+) => {
   const result = objcSwiftMetadataSchema.parse({ db_save_result: null });
-  const { values, relative } = witnessFixture(0, 0x2b0n, 1);
   const budget: DispatchRecordBudget = {
     truncated: false,
     isFull: () => false,
@@ -363,15 +373,12 @@ it("returns a located issue for an emitted unresolved witness slot", () => {
   };
   const facts = decodeSwiftDispatchFacets({
     sections: [{ name: "__swift5_proto", address: 0x100n, size: 4 }],
-    segments: [],
+    segments,
     readers: {
       u32: (address) => values.get(address) ?? 0,
       i32: (address) => values.get(address) ?? 0,
-      pointer: (address) => (address === 0x380n ? 0x200n : 0x900n),
-      resolvePointer: (address) => ({
-        kind: "raw",
-        target: address === 0x380n ? 0x200n : 0x900n,
-      }),
+      pointer: target,
+      resolvePointer: (address) => ({ kind: "raw", target: target(address) }),
       string: (address) => (address === 0x600n ? "Proto" : "Widget"),
       location: swiftFixtureLocation,
       targetLocation: swiftFixtureLocation,
@@ -379,9 +386,15 @@ it("returns a located issue for an emitted unresolved witness slot", () => {
       offset: (address) => Number(address),
     },
     relative,
-
     budget,
     result,
+  });
+  return { result, facts };
+};
+
+it("returns a located issue for an emitted unresolved witness slot", () => {
+  const { result, facts } = decodeWitness(witnessFixture(0, 0x2b0n, 1), {
+    target: (address) => (address === 0x380n ? 0x200n : 0x900n),
   });
 
   expect(result.swift_dispatch_slots[0]?.decode.status).toBe("partial");
@@ -393,18 +406,7 @@ it("returns a located issue for an emitted unresolved witness slot", () => {
 });
 
 it("decodes a retroactive static witness slot when flags include retroactive bit 0x40", () => {
-  const result = objcSwiftMetadataSchema.parse({ db_save_result: null });
-  const { values, relative } = witnessFixture(0x48, 0x2a0n, 1);
-  const budget: DispatchRecordBudget = {
-    truncated: false,
-    isFull: () => false,
-    markTruncated: () => {
-      budget.truncated = true;
-    },
-    admit: () => true,
-  };
-  const facts = decodeSwiftDispatchFacets({
-    sections: [{ name: "__swift5_proto", address: 0x100n, size: 4 }],
+  const { result, facts } = decodeWitness(witnessFixture(0x48, 0x2a0n, 1), {
     segments: [
       {
         address: 0x900n,
@@ -413,25 +415,8 @@ it("decodes a retroactive static witness slot when flags include retroactive bit
         executable: true,
       },
     ],
-    readers: {
-      u32: (address) => values.get(address) ?? 0,
-      i32: (address) => values.get(address) ?? 0,
-      pointer: (address) => (address === 0x380n ? 0x200n : 0x900n),
-      resolvePointer: (address) => ({
-        kind: "raw",
-        target:
-          address === 0x2a0n ? 0x2b0n : address === 0x380n ? 0x200n : 0x900n,
-      }),
-      string: (address) => (address === 0x600n ? "Proto" : "Widget"),
-      location: swiftFixtureLocation,
-      targetLocation: swiftFixtureLocation,
-      evidence: swiftFixtureEvidence,
-      offset: (address) => Number(address),
-    },
-    relative,
-
-    budget,
-    result,
+    target: (address) =>
+      address === 0x2a0n ? 0x2b0n : address === 0x380n ? 0x200n : 0x900n,
   });
 
   expect(result.swift_conformances[0]).toMatchObject({
@@ -455,35 +440,8 @@ it("decodes a retroactive static witness slot when flags include retroactive bit
 });
 
 it("retains partial coverage for retroactive conformance when conditional requirement flags are set", () => {
-  const result = objcSwiftMetadataSchema.parse({ db_save_result: null });
-  const { values, relative } = witnessFixture(0x148, 0x2a0n);
-  const budget: DispatchRecordBudget = {
-    truncated: false,
-    isFull: () => false,
-    markTruncated: () => {},
-    admit: () => true,
-  };
-  const facts = decodeSwiftDispatchFacets({
-    sections: [{ name: "__swift5_proto", address: 0x100n, size: 4 }],
-    segments: [],
-    readers: {
-      u32: (address) => values.get(address) ?? 0,
-      i32: (address) => values.get(address) ?? 0,
-      pointer: () => 0n,
-      resolvePointer: (address) => ({
-        kind: "raw",
-        target: address === 0x2a0n ? 0x2b0n : 0x200n,
-      }),
-      string: (address) => (address === 0x600n ? "Proto" : "Widget"),
-      location: swiftFixtureLocation,
-      targetLocation: swiftFixtureLocation,
-      evidence: swiftFixtureEvidence,
-      offset: (address) => Number(address),
-    },
-    relative,
-
-    budget,
-    result,
+  const { result, facts } = decodeWitness(witnessFixture(0x148, 0x2a0n), {
+    target: (address) => (address === 0x2a0n ? 0x2b0n : 0x200n),
   });
 
   expect(result.swift_conformances[0]).toMatchObject({

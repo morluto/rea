@@ -70,11 +70,11 @@ import {
   type CdpEndpointTarget,
 } from "./CdpEndpoint.js";
 import {
-  attachCdpTargetSession,
   closeCdpTargetSession,
   openCdpEndpoint,
   openCdpTargetSession,
   type CdpTargetSession,
+  type CdpTransportDisposition,
 } from "./CdpTargetSession.js";
 import { capturePage, type CapturedPage } from "./CdpPageCapture.js";
 import {
@@ -98,16 +98,16 @@ import {
   bindCdpTransportCleanup,
 } from "./CdpTargetSessionOwner.js";
 import { errorMessage } from "../kernel/errorMessage.js";
-import { RetryableClose } from "../kernel/RetryableClose.js";
+import { CdpProviderOperations } from "./CdpProviderOperations.js";
 import { fileScopeKey, fileUrlScopeKey } from "./CdpFileScope.js";
 export class CdpBrowserProvider implements BrowserObservationPort {
   readonly #owner = new CdpTargetSessionOwner();
   readonly #unclosedFiles = new ArtifactResourceScope();
   readonly #bundleAnalyzer: IsolatedWebBundleAnalyzer;
-  #activeOperations = 0;
-  #closing = false;
-  readonly #closeAttempt = new RetryableClose();
-  readonly #idleWaiters = new Set<() => void>();
+  readonly #operations = new CdpProviderOperations(
+    CDP_BROWSER_PROVIDER_IDENTITY.id,
+    "Browser",
+  );
 
   readonly #memberMutationAllowance: () => Result<
     JavaScriptMemberMutationAllowance,
@@ -125,13 +125,11 @@ export class CdpBrowserProvider implements BrowserObservationPort {
     this.#memberMutationAllowance = memberMutationAllowance;
   }
 
-  async close(): Promise<void> {
-    this.#closing = true;
-    return await this.#closeAttempt.run(() => this.#closeResources());
+  close(): Promise<void> {
+    return this.#operations.close((drained) => this.#closeResources(drained));
   }
 
-  async #closeResources(): Promise<void> {
-    const drained = this.#waitForActiveOperations();
+  async #closeResources(drained: Promise<void>): Promise<void> {
     const outcomes = await Promise.allSettled([
       drained.then(() => this.#owner.close()),
       this.#bundleAnalyzer.close(),
@@ -167,34 +165,6 @@ export class CdpBrowserProvider implements BrowserObservationPort {
     }
   }
 
-  async #waitForActiveOperations(): Promise<void> {
-    while (this.#activeOperations > 0)
-      await new Promise<void>((resolve) => this.#idleWaiters.add(resolve));
-  }
-
-  async #withAdmission<Value>(
-    operation: BrowserObservationOperation,
-    work: () => Promise<Result<Value, AnalysisError>>,
-  ): Promise<Result<Value, AnalysisError>> {
-    if (this.#closing)
-      return err(
-        new ProviderAdapterError(CDP_BROWSER_PROVIDER_IDENTITY.id, operation, {
-          diagnostics: { reason: "provider_closed" },
-          userMessage: "Browser provider is closed to new observations.",
-        }),
-      );
-    this.#activeOperations += 1;
-    try {
-      return await work();
-    } finally {
-      this.#activeOperations -= 1;
-      if (this.#activeOperations === 0) {
-        for (const resolve of this.#idleWaiters) resolve();
-        this.#idleWaiters.clear();
-      }
-    }
-  }
-
   identity(): ProviderIdentity {
     return CDP_BROWSER_PROVIDER_IDENTITY;
   }
@@ -203,7 +173,7 @@ export class CdpBrowserProvider implements BrowserObservationPort {
     input: ListBrowserTargetsInput,
     options: ExecutionOptions = {},
   ): Promise<Result<BrowserTargetList, AnalysisError>> {
-    return await this.#withAdmission("list_browser_targets", () =>
+    return await this.#operations.run("list_browser_targets", () =>
       this.#listTargets(input, options),
     );
   }
@@ -225,11 +195,8 @@ export class CdpBrowserProvider implements BrowserObservationPort {
           reuseBrowserSocket: true,
         },
       );
-      if (endpoint.connection !== undefined) {
-        if (endpoint.reusableBrowserSocket === true)
-          await this.#owner.releaseBrowserSocket(endpoint.connection);
-        else await this.#owner.finish(endpoint.connection);
-      }
+      if (endpoint.connection !== undefined)
+        await this.#owner.releaseBrowserSocket(endpoint.connection);
       const { discovery } = endpoint;
       const selected = selectTargets(
         discovery,
@@ -275,7 +242,7 @@ export class CdpBrowserProvider implements BrowserObservationPort {
     input: InspectWebPageInput,
     options: ExecutionOptions = {},
   ): Promise<Result<WebPageInspection, AnalysisError>> {
-    return await this.#withAdmission("inspect_web_page", () =>
+    return await this.#operations.run("inspect_web_page", () =>
       this.#inspectPage(input, options),
     );
   }
@@ -296,7 +263,7 @@ export class CdpBrowserProvider implements BrowserObservationPort {
     input: AnalyzeWebBundleInput,
     options: ExecutionOptions = {},
   ): Promise<Result<WebBundleAnalysis, AnalysisError>> {
-    return await this.#withAdmission("analyze_web_bundle", () =>
+    return await this.#operations.run("analyze_web_bundle", () =>
       this.#analyzeBundle(input, options),
     );
   }
@@ -381,7 +348,7 @@ export class CdpBrowserProvider implements BrowserObservationPort {
     input: ObserveWebSessionInput,
     options: ExecutionOptions = {},
   ): Promise<Result<WebObservationSession, AnalysisError>> {
-    return await this.#withAdmission("observe_web_session", () =>
+    return await this.#operations.run("observe_web_session", () =>
       this.#observeSession(input, options),
     );
   }
@@ -411,7 +378,7 @@ export class CdpBrowserProvider implements BrowserObservationPort {
     input: DiscoverWebMcpToolsInput,
     options: ExecutionOptions = {},
   ): Promise<Result<WebMcpDiscovery, AnalysisError>> {
-    return await this.#withAdmission("discover_webmcp_tools", () =>
+    return await this.#operations.run("discover_webmcp_tools", () =>
       this.#discoverWebMcpTools(input, options),
     );
   }
@@ -441,7 +408,7 @@ export class CdpBrowserProvider implements BrowserObservationPort {
     input: CaptureWebScreenshotInput,
     options: ExecutionOptions = {},
   ): Promise<Result<WebScreenshot, AnalysisError>> {
-    return await this.#withAdmission("capture_web_screenshot", async () => {
+    return await this.#operations.run("capture_web_screenshot", async () => {
       try {
         return await this.#unclosedFiles.run(() =>
           this.#captureScreenshot(input, options),
@@ -507,7 +474,11 @@ export class CdpBrowserProvider implements BrowserObservationPort {
       input,
       operation,
       options,
-      async (session) => await capturePage({ ...session, operation }),
+      async (session) =>
+        await capturePage(
+          { ...session, operation },
+          session.requireTransportClose,
+        ),
       this.#owner,
       (captured) => captured.inspection,
     );
@@ -515,6 +486,7 @@ export class CdpBrowserProvider implements BrowserObservationPort {
 }
 
 interface CdpTargetOperationSession<Input> {
+  readonly requireTransportClose: () => void;
   readonly connection: CdpTargetSession["connection"];
   readonly sessionId: CdpTargetSession["sessionId"];
   readonly discovery: CdpEndpointDiscovery;
@@ -523,6 +495,17 @@ interface CdpTargetOperationSession<Input> {
   readonly signal?: AbortSignal;
   readonly progress?: NonNullable<ExecutionOptions["progress"]>;
 }
+
+type BrowserTargetCleanup =
+  | {
+      readonly kind: "release" | "evict";
+      readonly connection: CdpTargetSession["connection"];
+    }
+  | {
+      readonly kind: "attached";
+      readonly session: CdpTargetSession;
+      disposition: CdpTransportDisposition;
+    };
 
 const withTargetSession = async <
   Input extends Pick<
@@ -555,9 +538,10 @@ const withTargetSession = async <
     commandTimeoutMs,
     reuseBrowserSocket: true,
   });
-  let targetSession: CdpTargetSession | undefined;
-  let attachAttempted = false;
-  let attachRejected = false;
+  let cleanup: BrowserTargetCleanup | undefined =
+    endpoint.connection === undefined
+      ? undefined
+      : { kind: "release", connection: endpoint.connection };
   const finalized = await runOwned<Output>(
     async () => {
       try {
@@ -574,27 +558,30 @@ const withTargetSession = async <
           )
             ? input
             : { ...input, allowed_origins: [...allowedOrigins] };
-        if (endpoint.connection === undefined) {
-          targetSession = await openCdpTargetSession(
-            endpoint.discovery,
-            target,
-            operation,
-            options.signal,
-            { commandTimeoutMs },
+        if (endpoint.connection !== undefined)
+          cleanup = { kind: "evict", connection: endpoint.connection };
+        const targetSession = await openCdpTargetSession(
+          endpoint,
+          target,
+          operation,
+          {
+            signal: options.signal,
+            commandTimeoutMs,
             owner,
-          );
-        } else {
-          attachAttempted = true;
-          targetSession = await attachCdpTargetSession(
-            endpoint.connection,
-            target,
-            operation,
-            options.signal,
-            owner,
-          );
-        }
+          },
+        );
+        const attached: BrowserTargetCleanup = {
+          kind: "attached",
+          session: targetSession,
+          disposition: endpoint.connection === undefined ? "finish" : "release",
+        };
+        cleanup = attached;
         return ok(
           await work({
+            requireTransportClose: () => {
+              if (attached.disposition === "release")
+                attached.disposition = "evict";
+            },
             connection: targetSession.connection,
             sessionId: targetSession.sessionId,
             discovery: endpoint.discovery,
@@ -607,7 +594,8 @@ const withTargetSession = async <
           }),
         );
       } catch (cause: unknown) {
-        attachRejected = cause instanceof CdpCommandRejection;
+        if (cleanup?.kind === "evict" && cause instanceof CdpCommandRejection)
+          cleanup = { kind: "release", connection: cleanup.connection };
         return err(providerError(cause, operation));
       }
     },
@@ -620,24 +608,20 @@ const withTargetSession = async <
         : { partial: partialObservation }),
       close: async () => {
         try {
-          if (targetSession !== undefined)
-            await closeCdpTargetSession(
-              targetSession,
-              options.signal,
-              owner,
-              endpoint.reusableBrowserSocket === true,
-            );
-          if (
-            endpoint.connection !== undefined &&
-            endpoint.connection !== targetSession?.connection
-          ) {
-            if (endpoint.reusableBrowserSocket === true) {
-              if (attachAttempted && !attachRejected)
-                await owner.evictBrowserSocket(endpoint.connection);
-              else await owner.releaseBrowserSocket(endpoint.connection);
-            } else {
-              await owner.finish(endpoint.connection);
-            }
+          switch (cleanup?.kind) {
+            case undefined:
+              return;
+            case "attached":
+              return await closeCdpTargetSession(
+                cleanup.session,
+                options.signal,
+                owner,
+                cleanup.disposition,
+              );
+            case "release":
+              return await owner.releaseBrowserSocket(cleanup.connection);
+            case "evict":
+              return await owner.evictBrowserSocket(cleanup.connection);
           }
         } catch (cause: unknown) {
           const failure = cause instanceof AnalysisError ? cause : undefined;

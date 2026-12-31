@@ -5,6 +5,8 @@ import {
 } from "../../../tests/fixtures/evidenceSubject.js";
 import { expect, it, vi } from "vitest";
 
+import type { Result } from "../../domain/result.js";
+import type { EvidenceWorkflowExecution } from "../investigation/EvidenceWorkflowExecution.js";
 import { createEvidence, type Evidence } from "../../domain/evidence.js";
 import { createJavaScriptApplicationGraph } from "../../domain/javascript/javascriptApplicationGraph.js";
 import { createJavaScriptSemanticGraph } from "../../domain/javascript/javascriptSemanticGraph.js";
@@ -21,6 +23,30 @@ import {
 import { reconcileJavaScriptRuntimeEvidence } from "./JavaScriptRuntimeReconciliationService.js";
 import { traceJavaScriptSemanticsEvidence } from "./JavaScriptSemanticTraceService.js";
 import { inspectAnalysisView } from "../analysisView/AnalysisViewService.js";
+
+const unobservedProperty = {
+  seed: { kind: "property", name: "unobserved" },
+  direction: "ownership",
+} as const;
+
+const lookupFor = (sources: readonly Evidence[]) => {
+  const records = new Map(
+    sources.map((record) => [record.evidence_id, record]),
+  );
+  return (id: string) => records.get(id);
+};
+
+const expectEquivalent = <T extends EvidenceWorkflowExecution>(
+  inline: Result<T, unknown>,
+  retained: Result<T, unknown>,
+) => {
+  if (!inline.ok) throw inline.error;
+  if (!retained.ok) throw retained.error;
+  expect(retained.value.evidence.evidence_id).toBe(
+    inline.value.evidence.evidence_id,
+  );
+  return { resolved: retained.value, original: inline.value };
+};
 
 const reference = ({ evidence_id }: Evidence) => ({
   kind: "retained-evidence" as const,
@@ -101,16 +127,12 @@ it("preserves the verified application subject in both trace workflows", async (
   });
   const semantic = traceJavaScriptSemanticsEvidence({
     application,
-    query: {
-      seed: { kind: "property", name: "unobserved" },
-      direction: "ownership",
-    },
+    query: unobservedProperty,
   });
-  for (const result of [feature, semantic]) {
-    if (!result.ok) throw result.error;
-    expect(result.value.evidence.subject).toEqual(application.subject);
-  }
   if (!feature.ok) throw feature.error;
+  if (!semantic.ok) throw semantic.error;
+  expect(feature.value.evidence.subject).toEqual(application.subject);
+  expect(semantic.value.evidence.subject).toEqual(application.subject);
   const view = await inspectAnalysisView({
     source: { kind: "inline", evidence: feature.value.evidence },
     view: { kind: "summary" },
@@ -120,7 +142,8 @@ it("preserves the verified application subject in both trace workflows", async (
 });
 
 it("does not attribute a multi-source reconciliation graph to its envelope subject", () => {
-  const original = JAVASCRIPT_APPLICATION_VERSION_COMPARISON_EXAMPLE.right;
+  const original =
+    JAVASCRIPT_APPLICATION_VERSION_COMPARISON_EXAMPLE.input.right;
   const reconciliation = createEvidence(
     { path: "/other/artifact", sha256: "f".repeat(64), format: "file" },
     original.provider,
@@ -148,10 +171,7 @@ it("resolves feature native arrays without changing source identity or unknowns"
     native_observations: [native],
   };
   const inline = traceApplicationFeatureEvidence(input);
-  const records = new Map(
-    [input.application, native].map((record) => [record.evidence_id, record]),
-  );
-  const lookup = vi.fn((id: string) => records.get(id));
+  const lookup = vi.fn(lookupFor([input.application, native]));
   const retained = traceApplicationFeatureEvidence(
     {
       ...input,
@@ -160,13 +180,9 @@ it("resolves feature native arrays without changing source identity or unknowns"
     },
     lookup,
   );
-  if (!inline.ok) throw inline.error;
-  if (!retained.ok) throw retained.error;
-  expect(retained.value.evidence.evidence_id).toBe(
-    inline.value.evidence.evidence_id,
-  );
-  expect(retained.value.result).toEqual(inline.value.result);
-  expect(retained.value.sources.map(({ evidence_id }) => evidence_id)).toEqual([
+  const { resolved, original } = expectEquivalent(inline, retained);
+  expect(resolved.result).toEqual(original.result);
+  expect(resolved.sources.map(({ evidence_id }) => evidence_id)).toEqual([
     input.application.evidence_id,
     native.evidence_id,
   ]);
@@ -174,7 +190,8 @@ it("resolves feature native arrays without changing source identity or unknowns"
 });
 
 it("preserves native Evidence on each side while resolving a shared ID once", () => {
-  const { left, right } = JAVASCRIPT_APPLICATION_VERSION_COMPARISON_EXAMPLE;
+  const { left, right } =
+    JAVASCRIPT_APPLICATION_VERSION_COMPARISON_EXAMPLE.input;
   const leftNative = nativeObservation("0x1100");
   const rightNative = nativeObservation("0x1200");
   const inline = compareApplicationVersionsEvidence({
@@ -183,13 +200,8 @@ it("preserves native Evidence on each side while resolving a shared ID once", ()
     left_native_observations: [leftNative, native],
     right_native_observations: [rightNative, native],
   });
-  const records = new Map(
-    [left, right, leftNative, rightNative, native].map((record) => [
-      record.evidence_id,
-      record,
-    ]),
-  );
-  const lookup = vi.fn((id: string) => records.get(id));
+  const records = [left, right, leftNative, rightNative, native];
+  const lookup = vi.fn(lookupFor(records));
   const retained = compareApplicationVersionsEvidence(
     {
       left: reference(left),
@@ -199,29 +211,27 @@ it("preserves native Evidence on each side while resolving a shared ID once", ()
     },
     lookup,
   );
-  if (!inline.ok) throw inline.error;
-  if (!retained.ok) throw retained.error;
-  expect(retained.value.evidence.evidence_id).toBe(
-    inline.value.evidence.evidence_id,
-  );
-  expect(retained.value.result).toEqual(inline.value.result);
-  expect(retained.value.evidence.parameters).toMatchObject({
+  const { resolved, original } = expectEquivalent(inline, retained);
+  expect(resolved.result).toEqual(original.result);
+  expect(resolved.evidence.parameters).toMatchObject({
     left_evidence_id: left.evidence_id,
     right_evidence_id: right.evidence_id,
     left_native_evidence_ids: [leftNative.evidence_id, native.evidence_id],
     right_native_evidence_ids: [rightNative.evidence_id, native.evidence_id],
   });
-  expect(lookup.mock.calls.flat().sort()).toEqual([...records.keys()].sort());
+  const ids = records.map(({ evidence_id }) => evidence_id).sort();
+  expect(lookup.mock.calls.flat().sort()).toEqual(ids);
+  expect(
+    new Set(resolved.sources.map(({ evidence_id }) => evidence_id)),
+  ).toEqual(new Set(ids));
 });
 
 it("resolves nested static layers and runtime arrays before source-owned reconciliation", () => {
   const input = JAVASCRIPT_RUNTIME_RECONCILIATION_EXAMPLE;
-  const records = new Map(
-    [
-      ...input.static_layers.map(({ analysis }) => analysis),
-      ...input.runtime_observations,
-    ].map((record) => [record.evidence_id, record]),
-  );
+  const records = [
+    ...input.static_layers.map(({ analysis }) => analysis),
+    ...input.runtime_observations,
+  ];
   const inline = reconcileJavaScriptRuntimeEvidence(input);
   const retained = reconcileJavaScriptRuntimeEvidence(
     {
@@ -232,36 +242,28 @@ it("resolves nested static layers and runtime arrays before source-owned reconci
       })),
       runtime_observations: input.runtime_observations.map(reference),
     },
-    (id) => records.get(id),
+    lookupFor(records),
   );
-  if (!inline.ok) throw inline.error;
-  if (!retained.ok) throw retained.error;
-  expect(retained.value.evidence.evidence_id).toBe(
-    inline.value.evidence.evidence_id,
+  const { resolved } = expectEquivalent(inline, retained);
+  expect(resolved.sources.map(({ evidence_id }) => evidence_id).sort()).toEqual(
+    records.map(({ evidence_id }) => evidence_id).sort(),
   );
-  expect(
-    retained.value.sources.map(({ evidence_id }) => evidence_id).sort(),
-  ).toEqual([...records.keys()].sort());
 });
 
 it("preserves semantic-trace unknown coverage through retained sources", () => {
   const application = JAVASCRIPT_FEATURE_TRACE_EXAMPLE.application;
   const input = {
     application,
-    query: {
-      seed: { kind: "property", name: "unobserved" },
-      direction: "ownership",
-    },
+    query: unobservedProperty,
   };
   const inline = traceJavaScriptSemanticsEvidence(input);
   const retained = traceJavaScriptSemanticsEvidence(
     { ...input, application: reference(application) },
-    (id) => (id === application.evidence_id ? application : undefined),
+    lookupFor([application]),
   );
-  if (!inline.ok) throw inline.error;
-  if (!retained.ok) throw retained.error;
-  expect(retained.value.result).toEqual(inline.value.result);
-  expect(retained.value.sources).toEqual([application]);
+  const { resolved, original } = expectEquivalent(inline, retained);
+  expect(resolved.result).toEqual(original.result);
+  expect(resolved.sources).toEqual([application]);
 });
 
 it("reports missing nested references before reconciliation without guessing a source", () => {

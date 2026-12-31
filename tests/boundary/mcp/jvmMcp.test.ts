@@ -1,5 +1,3 @@
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { expect, it, onTestFinished, vi } from "vitest";
 import type { RequestAnalysisPort } from "../../../src/ports/AnalysisProvider.js";
 import {
@@ -15,6 +13,7 @@ import type { JvmRequest } from "../../../src/domain/jvm/jvmAnalysis.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { assertAdvertisedMcpContracts } from "./mcpContractHarness.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 // distinct-adapter: An injected provider exposes successful request forwarding and session retention. The public CLI and stdio cases exercise unavailable tools and conflicting destinations.
 it("advertises JVM schemas and preserves caller inputs and source provenance through target-free MCP", async () => {
@@ -40,19 +39,15 @@ it("advertises JVM schemas and preserves caller inputs and source provenance thr
       environment: { REA_MCP_OUTPUT_SCHEMA_PROFILE: "compact" },
     },
   );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  const client = new Client(
-    { name: "jvm-boundary", version: "0.0.0" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
+  const client = await linkFixtureClient(server, {
+    name: "jvm-boundary",
+    version: "0.0.0",
+  });
   onTestFinished(async () => {
     await client.close();
     await server.close();
     expect(close).toHaveBeenCalled();
   });
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
   const names = ["inspect_jvm_decompiler", "decompile_jvm_artifact"] as const;
   const { tools } = await client.listTools();
   assertAdvertisedMcpContracts(names, tools);

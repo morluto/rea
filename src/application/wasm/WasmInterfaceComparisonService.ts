@@ -41,7 +41,6 @@ import {
 } from "../../domain/evidenceValidation.js";
 import { EvidenceIntegrityError } from "../../domain/evidenceErrors.js";
 import type { EvidenceInputPath } from "../../domain/evidenceInputContract.js";
-import { completeProviderEvidence } from "../ProviderOperationExecution.js";
 import type { EvidenceWorkflowExecution } from "../investigation/EvidenceWorkflowExecution.js";
 import {
   withEvidenceSources,
@@ -294,12 +293,16 @@ export const compareWasmInterfaces = async (
       },
     );
     await setImmediate();
-    const completed = completeProviderEvidence(evidence, options?.signal);
     const sources = [left.evidence, right.evidence];
-    return withEvidenceSources(
-      completed.ok ? ok({ evidence: completed.value, sources }) : completed,
-      sources,
-    );
+    return options?.signal?.aborted
+      ? withEvidenceSources(
+          {
+            ...err(cancelledBy(OPERATION, options.signal)),
+            completedEvidence: evidence,
+          },
+          sources,
+        )
+      : withEvidenceSources(ok({ evidence, sources }), sources);
   } catch (cause: unknown) {
     if (cause instanceof AnalysisError) return err(cause);
     throw cause;

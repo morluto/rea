@@ -3,6 +3,8 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { build } from "plist";
 import { expect, it, vi } from "vitest";
+
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { scanCanonicalArtifactInventory } from "../../tests/fixtures/artifactInventory.js";
 import {
@@ -101,7 +103,12 @@ it.each(["same", "other", "missing-path", "no-path", "empty-group"] as const)(
             provenance: [
               { arguments: ["verify", path], exit_code: 0 },
               {
-                arguments: expect.arrayContaining(["attach", path]),
+                arguments: expect.arrayContaining([
+                  "attach",
+                  "-readonly",
+                  "-nobrowse",
+                  path,
+                ]),
                 exit_code: 1,
               },
             ],
@@ -142,43 +149,39 @@ it("rejects a scoped DMG mount refusal with root facts instead of completing its
       throw new Error("Unexpected fixture command");
     },
   };
-  const scope = new ArtifactResourceScope();
+  const scope = closedAfterTest(new ArtifactResourceScope());
   const consume = vi.fn(async () => "consumed");
-  try {
-    await expect(
-      scanCanonicalWithMemberAccessInScope(
-        path,
-        { resourceScope: scope, retainRootSource: true },
-        consume,
-        () => new NativeDmgArtifactReader(path, {}, host),
-      ),
-    ).rejects.toMatchObject({
-      reason: "unavailable",
-      partialObservation: {
-        kind: "artifact-inventory",
-        inventory: {
-          manifest: {
-            root_sha256: createHash("sha256").update(bytes).digest("hex"),
-          },
-          coverage: { status: "unknown" },
+  await expect(
+    scanCanonicalWithMemberAccessInScope(
+      path,
+      { resourceScope: scope, retainRootSource: true },
+      consume,
+      () => new NativeDmgArtifactReader(path, {}, host),
+    ),
+  ).rejects.toMatchObject({
+    reason: "unavailable",
+    partialObservation: {
+      kind: "artifact-inventory",
+      inventory: {
+        manifest: {
+          root_sha256: createHash("sha256").update(bytes).digest("hex"),
         },
+        coverage: { status: "unknown" },
       },
-    });
-    expect(consume).not.toHaveBeenCalled();
-    expect(commands).not.toContain("detach");
-    expect(scope.hasPending).toBe(false);
+    },
+  });
+  expect(consume).not.toHaveBeenCalled();
+  expect(commands).not.toContain("detach");
+  expect(scope.hasPending).toBe(false);
 
-    const plain = join(root, "input.bin");
-    await writeFile(plain, "plain root");
-    expect(
-      await scanCanonicalWithMemberAccessInScope(
-        plain,
-        { resourceScope: scope, retainRootSource: true },
-        consume,
-      ),
-    ).toBe("consumed");
-    expect(consume).toHaveBeenCalledTimes(1);
-  } finally {
-    await scope.close();
-  }
+  const plain = join(root, "input.bin");
+  await writeFile(plain, "plain root");
+  expect(
+    await scanCanonicalWithMemberAccessInScope(
+      plain,
+      { resourceScope: scope, retainRootSource: true },
+      consume,
+    ),
+  ).toBe("consumed");
+  expect(consume).toHaveBeenCalledTimes(1);
 });

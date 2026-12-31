@@ -6,6 +6,7 @@ import {
 import { setImmediate } from "node:timers/promises";
 import {
   assertArtifactReadActive,
+  admittedByteSource,
   type StableArtifactHandle,
 } from "../../resources/index.js";
 import {
@@ -276,8 +277,9 @@ export const parsePeLoadConfigFromHandle = async (
   signal?: AbortSignal,
 ): Promise<PeLoadConfig> => {
   assertArtifactReadActive(signal);
-  const image = await readPeImageFromReader(handle);
-  const readBytes = peImageRangeReader(handle);
+  const source = admittedByteSource("PE load config", handle);
+  const image = await readPeImageFromReader(source);
+  const readBytes = peImageRangeReader(source);
   return parsePeLoadConfigFromReader(readBytes, image, artifact, input, signal);
 };
 

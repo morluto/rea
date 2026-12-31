@@ -898,11 +898,10 @@ it("refuses a semantic no-op when the admitted file was replaced with identical 
   expect(await readFile(path, "utf8")).toBe(original);
 });
 
-it("canonicalizes an existing Muse legacy selector through MCP registration", async () => {
+it("adds the schema version and canonicalizes a Muse legacy selector through MCP registration", async () => {
   const home = await createTestTempDirectory("rea-muse-legacy-registration-");
   const path = join(home, "settings.json");
   const original = {
-    schema_version: 1,
     mcpServers: {
       peer: { command: "peer" },
       rea: {
@@ -924,6 +923,7 @@ it("canonicalizes an existing Muse legacy selector through MCP registration", as
   expect(result.ok).toBe(true);
   expect(JSON.parse(await readFile(path, "utf8"))).toEqual({
     ...original,
+    schema_version: 1,
     mcpServers: {
       ...original.mcpServers,
       rea: {

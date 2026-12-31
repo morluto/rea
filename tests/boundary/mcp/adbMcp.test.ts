@@ -1,8 +1,8 @@
+import { providerlessMcp } from "../../support/mcp/providerlessMcp.js";
 import { availableFixtureProvider } from "../../fixtures/analysisExecution.js";
 import type { RequestAnalysisPort } from "../../../src/ports/AnalysisProvider.js";
 import type { AdbRequest } from "../../../src/domain/adb/adbDeviceAnalysis.js";
 import { canonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { expect, it, onTestFinished } from "vitest";
 
 import { createAnalysisExecution } from "../../../src/ports/AnalysisProvider.js";
@@ -14,6 +14,7 @@ import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { assertAdvertisedMcpContracts } from "./mcpContractHarness.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const identity = { id: "adb", name: "Android Debug Bridge", version: null };
 
@@ -321,23 +322,7 @@ it("advertises exact valid ADB schemas and records inline evidence through MCP",
       return ok(createAnalysisExecution(results[request.operation], identity));
     },
   };
-  const session = createTestBinarySession(() => {
-    throw new Error("deep provider must not start");
-  });
-  const server = createServer(
-    { kind: "session", session },
-    { adbDeviceAnalysis: provider },
-  );
-  onTestFinished(() => server.close());
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  const client = new Client(
-    { name: "adb-boundary", version: "0.0.0" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  onTestFinished(() => client.close());
-  await client.connect(clientTransport);
+  const { client } = await providerlessMcp({ adbDeviceAnalysis: provider });
 
   const { tools } = await client.listTools();
   const operationNames = ADB_TOOL_CONTRACTS.map(({ name }) => name);
@@ -421,15 +406,11 @@ it("rejects invalid tool input before reaching the provider", async () => {
     { adbDeviceAnalysis: provider },
   );
   onTestFinished(() => server.close());
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  const client = new Client(
-    { name: "adb-boundary-invalid", version: "0.0.0" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
+  const client = await linkFixtureClient(server, {
+    name: "adb-boundary-invalid",
+    version: "0.0.0",
+  });
   onTestFinished(() => client.close());
-  await client.connect(clientTransport);
 
   const rejected = await client.callTool({
     name: "inspect_adb_device",

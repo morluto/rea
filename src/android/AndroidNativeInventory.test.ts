@@ -27,6 +27,7 @@ const inventory = () => ({
     examined_methods: 9,
   },
   unknowns: [] as string[],
+  jna_registrations: [],
   manifest_splits: {
     status: "observed",
     required_split_types: [] as string[],

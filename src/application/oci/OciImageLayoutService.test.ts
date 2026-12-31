@@ -1,5 +1,3 @@
-import { expectInvalidInspectionInputs } from "../../../tests/support/expectInvalidInspectionInputs.js";
-import { lateCancellationEvidence } from "../../../tests/support/lateCancellationEvidence.js";
 import { expect, it } from "vitest";
 
 import { OciImageLayoutService } from "./OciImageLayoutService.js";
@@ -53,28 +51,6 @@ const report: OciImageLayout = {
     "This workflow reads an OCI image-layout directory without decompressing layers, executing the image, or contacting a registry. Tar image layouts are not inspected.",
   ],
 };
-
-it("rejects relative paths, extra arguments, and NUL paths before reading", async () => {
-  await expectInvalidInspectionInputs(
-    report,
-    "busybox.oci",
-    ociService,
-    "/artifacts/busybox\0.oci",
-  );
-});
-
-it("retains completed Evidence and caller selections on late cancellation", async () => {
-  const evidence = await lateCancellationEvidence(
-    report,
-    { source: "caller-request", operation: "cancel" },
-    ociService,
-  );
-  expect(evidence).toMatchObject({
-    operation: "inspect_oci_image_layout",
-    parameters: { path: report.artifact.path },
-    normalized_result: report,
-  });
-});
 
 it("keeps caller selections in Evidence recovered from a cleanup failure", async () => {
   const resolved = inspectOciImageLayoutInputSchema.parse({

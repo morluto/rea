@@ -94,85 +94,81 @@ const extractState = (exchanges: readonly ExchangeSpec[]) => {
 };
 
 describe("postgrestQuery syntax parser and evaluator", () => {
-  it("parses and evaluates eq, neq, in.(...), is, comparisons, like/ilike, and not. negation", () => {
-    const eq = parsePostgrestFilter("eq.list-1");
-    expect(eq).toEqual({ operator: "eq", value: "list-1", negated: false });
-    expect(evaluatePostgrestFilter(eq!, "list-1")).toBe(true);
-    expect(evaluatePostgrestFilter(eq!, "list-2")).toBe(false);
-
-    const eqJsonArray = parsePostgrestFilter('eq.["sea"]')!;
-    const eqScalarInArray = parsePostgrestFilter("eq.sea")!;
-    expect(evaluatePostgrestFilter(eqJsonArray, ["sea"])).toBe(true);
-    expect(evaluatePostgrestFilter(eqJsonArray, ["other"])).toBe(false);
-    expect(evaluatePostgrestFilter(eqScalarInArray, ["sea"])).toBeUndefined();
-    expect(
-      evaluatePostgrestFilter(eqScalarInArray, { name: "sea" }),
-    ).toBeUndefined();
-
-    const inFilter = parsePostgrestFilter('in.(a,"b,c","d""e")');
-    expect(inFilter).toEqual({
+  it("parses filters, quoted lists and targets", () => {
+    expect(parsePostgrestFilter("eq.list-1")).toEqual({
+      operator: "eq",
+      value: "list-1",
+      negated: false,
+    });
+    expect(parsePostgrestFilter('in.(a,"b,c","d""e")')).toEqual({
       operator: "in",
       values: ["a", "b,c", 'd"e'],
       negated: false,
     });
-    expect(evaluatePostgrestFilter(inFilter!, "b,c")).toBe(true);
-    expect(evaluatePostgrestFilter(inFilter!, 'd"e')).toBe(true);
-    expect(evaluatePostgrestFilter(inFilter!, "other")).toBe(false);
+    expect(
+      postgrestFilterTargets("?select=*&list_id=eq.list-2&id=in.(a,b)"),
+    ).toEqual([
+      { parameter: "list_id", operator: "eq", values: ["list-2"] },
+      { parameter: "id", operator: "in", values: ["a", "b"] },
+    ]);
+  });
 
-    const notIsNull = parsePostgrestFilter("not.is.null");
-    expect(evaluatePostgrestFilter(notIsNull!, "present")).toBe(true);
-    expect(evaluatePostgrestFilter(notIsNull!, null)).toBe(false);
-
-    const gte = parsePostgrestFilter("gte.10");
-    expect(evaluatePostgrestFilter(gte!, 12)).toBe(true);
-    expect(evaluatePostgrestFilter(gte!, 9)).toBe(false);
-
-    const ilike = parsePostgrestFilter("ilike.*bread*");
-    expect(evaluatePostgrestFilter(ilike!, "Sourdough Bread")).toBe(true);
-    expect(evaluatePostgrestFilter(ilike!, "Milk")).toBe(false);
-
-    expect(parsePostgrestOrder("created_at.desc.nullslast")).toEqual({
+  it.each([
+    ["created_at.desc.nullslast", true, "last"],
+    ["created_at.asc.nullsfirst", false, "first"],
+  ])("parses the order %s", (order, descending, nulls) => {
+    expect(parsePostgrestOrder(order)).toEqual({
       column: "created_at",
-      descending: true,
-      nulls: "last",
+      descending,
+      nulls,
     });
-    expect(parsePostgrestOrder("created_at.asc.nullsfirst")).toEqual({
-      column: "created_at",
-      descending: false,
-      nulls: "first",
-    });
+  });
 
-    const neqClosed = parsePostgrestFilter("neq.closed")!;
-    const notEqClosed = parsePostgrestFilter("not.eq.closed")!;
-    const notInClosed = parsePostgrestFilter("not.in.(closed,archived)")!;
-    const notGtFive = parsePostgrestFilter("not.gt.5")!;
-    const notIsTrue = parsePostgrestFilter("not.is.true")!;
-    expect(evaluatePostgrestFilter(neqClosed, null)).toBe(false);
-    expect(evaluatePostgrestFilter(neqClosed, undefined)).toBe(false);
-    expect(evaluatePostgrestFilter(neqClosed, "open")).toBe(true);
-    expect(evaluatePostgrestFilter(notEqClosed, null)).toBe(false);
-    expect(evaluatePostgrestFilter(notEqClosed, "open")).toBe(true);
-    expect(evaluatePostgrestFilter(notInClosed, null)).toBe(false);
-    expect(evaluatePostgrestFilter(notInClosed, "open")).toBe(true);
-    expect(evaluatePostgrestFilter(notGtFive, null)).toBe(false);
-    expect(evaluatePostgrestFilter(notGtFive, 3)).toBe(true);
-    expect(evaluatePostgrestFilter(notIsTrue, null)).toBe(true);
-    expect(evaluatePostgrestFilter(notIsTrue, false)).toBe(true);
-    expect(evaluatePostgrestFilter(notIsTrue, true)).toBe(false);
-
-    // Numeric PostgREST equality compares exact decimals for numbers without IEEE-754 integer rounding.
-    const eqOnePointZero = parsePostgrestFilter("eq.1.0")!;
-    const inOnePointZero = parsePostgrestFilter("in.(1.0)")!;
-    const eqLargeInt = parsePostgrestFilter("eq.9007199254740993")!;
-    const eqLargeIntExact = parsePostgrestFilter("eq.9007199254740992.0")!;
-    expect(evaluatePostgrestFilter(eqOnePointZero, 1)).toBe(true);
-    expect(evaluatePostgrestFilter(eqOnePointZero, "1")).toBe(false);
-    expect(evaluatePostgrestFilter(inOnePointZero, 1)).toBe(true);
-    expect(evaluatePostgrestFilter(eqLargeInt, 9007199254740992)).toBe(false);
-    expect(evaluatePostgrestFilter(eqLargeIntExact, 9007199254740992)).toBe(
-      true,
+  it.each<[string, JsonValue | undefined, boolean | undefined]>([
+    ["eq.list-1", "list-1", true],
+    ["eq.list-1", "list-2", false],
+    ['eq.["sea"]', ["sea"], true],
+    ['eq.["sea"]', ["other"], false],
+    ["eq.sea", ["sea"], undefined],
+    ["eq.sea", { name: "sea" }, undefined],
+    ['in.(a,"b,c","d""e")', "b,c", true],
+    ['in.(a,"b,c","d""e")', 'd"e', true],
+    ['in.(a,"b,c","d""e")', "other", false],
+    ["not.is.null", "present", true],
+    ["not.is.null", null, false],
+    ["gte.10", 12, true],
+    ["gte.10", 9, false],
+    ["gt.10", 10, false],
+    ["lt.10", 9, true],
+    ["lt.10", 10, false],
+    ["lte.10", 10, true],
+    ["lte.10", 11, false],
+    ["ilike.*bread*", "Sourdough Bread", true],
+    ["ilike.*bread*", "Milk", false],
+    ["neq.closed", null, false],
+    ["neq.closed", undefined, false],
+    ["neq.closed", "open", true],
+    ["not.eq.closed", null, false],
+    ["not.eq.closed", "open", true],
+    ["not.in.(closed,archived)", null, false],
+    ["not.in.(closed,archived)", "open", true],
+    ["not.gt.5", null, false],
+    ["not.gt.5", 3, true],
+    ["not.is.true", null, true],
+    ["not.is.true", false, true],
+    ["not.is.true", true, false],
+    ["eq.1.0", 1, true],
+    ["eq.1.0", "1", false],
+    ["in.(1.0)", 1, true],
+    ["eq.9007199254740993", 9007199254740992, false],
+    ["eq.9007199254740992.0", 9007199254740992, true],
+  ])("evaluates %s against %j as %s", (filter, value, expected) => {
+    expect(evaluatePostgrestFilter(parsePostgrestFilter(filter)!, value)).toBe(
+      expected,
     );
+  });
 
+  it("learns filter syntax only from a PostgREST collection", () => {
     const ordinaryEntities = [
       {
         type: "tickets",
@@ -227,7 +223,9 @@ describe("postgrestQuery syntax parser and evaluator", () => {
     expect(learnedPostgrest?.parameters).toEqual({
       status: { role: "filter", field: "status", syntax: "postgrest" },
     });
+  });
 
+  it("sorts null scores where the order asks", () => {
     const scoredEntities = [
       {
         type: "items",
@@ -268,12 +266,6 @@ describe("postgrestQuery syntax parser and evaluator", () => {
         scoredEntities,
       )?.page.map((e) => e.id),
     ).toEqual(["b", "a", "c"]);
-    expect(
-      postgrestFilterTargets("?select=*&list_id=eq.list-2&id=in.(a,b)"),
-    ).toEqual([
-      { parameter: "list_id", operator: "eq", values: ["list-2"] },
-      { parameter: "id", operator: "in", values: ["a", "b"] },
-    ]);
   });
 
   it("accepts PostgREST order values that omit the ascending direction", () => {
@@ -327,6 +319,76 @@ describe("postgrestQuery syntax parser and evaluator", () => {
     expect(idsFor("score")).toEqual(["a", "c", "b"]);
     expect(idsFor("score.nullsfirst")).toEqual(["b", "a", "c"]);
     expect(idsFor("score.nullslast")).toEqual(["a", "c", "b"]);
+  });
+
+  it("parses and evaluates is.not_null as the negation of is.null", () => {
+    for (const value of ["is.not_null", "is.NOT_NULL", "not.is.null"])
+      expect(parsePostgrestFilter(value)).toEqual({
+        operator: "is",
+        value: "null",
+        negated: true,
+      });
+    for (const value of ["not.is.not_null", "is.null"])
+      expect(parsePostgrestFilter(value)).toEqual({
+        operator: "is",
+        value: "null",
+        negated: false,
+      });
+    for (const value of ["IS.not_null", "is.notnull"])
+      expect(parsePostgrestFilter(value)).toBeUndefined();
+
+    const rows = [null, "2026-01-02", 0, false].map((done, index) => ({
+      type: "items",
+      collection: "/rest/v1/items",
+      id: String(index),
+      fields: { done },
+      view_fields: [],
+      record_ordinals: [0],
+    }));
+    const parameters = {
+      done: { role: "filter", field: "done", syntax: "postgrest" },
+    } as const;
+    const idsFor = (filter: string) =>
+      evaluateQuery(parameters, new Map([["done", filter]]), rows)?.page.map(
+        (row) => row.id,
+      );
+    expect(idsFor("is.not_null")).toEqual(["1", "2", "3"]);
+    expect(idsFor("not.is.not_null")).toEqual(["0"]);
+  });
+
+  it("learns a filter from a recorded is.not_null list read", () => {
+    const items = [
+      { id: "item-a1", title: "Bread", done: null },
+      { id: "item-b2", title: "Milk", done: "2026-01-02" },
+      { id: "item-c3", title: "Eggs", done: "2026-01-03" },
+    ];
+    const state = extractState([
+      {
+        method: "GET",
+        path: "/rest/v1/items",
+        responseBody: items,
+        startMs: 1000,
+      },
+      {
+        method: "GET",
+        path: "/rest/v1/items?done=is.not_null",
+        responseBody: items.slice(1),
+        startMs: 2000,
+      },
+      {
+        method: "GET",
+        path: "/rest/v1/items?id=eq.item-a1",
+        responseBody: items.slice(0, 1),
+        startMs: 3000,
+      },
+    ]);
+    const list = state.views.find((view) => view.shape === "list");
+    expect(list?.query?.parameters["done"]).toMatchObject({
+      role: "filter",
+      field: "done",
+      syntax: "postgrest",
+    });
+    expect(list?.query?.record_ordinals).toEqual([1, 2]);
   });
 
   it("keeps PostgREST tables, RPCs, and edge functions as distinct manifest tools under default template rules", () => {

@@ -1,4 +1,8 @@
-import { createExpressionUnwrapper, findBinding } from "../bindings.mjs";
+import {
+  createExpressionUnwrapper,
+  findBinding,
+  mayImport,
+} from "../bindings.mjs";
 
 const FS_PROMISES = new Set(["node:fs/promises", "fs/promises"]);
 const FS = new Set(["node:fs", "fs"]);
@@ -12,17 +16,18 @@ const unwrap = createExpressionUnwrapper(
   "ChainExpression",
 );
 
+const importedName = (specifier) =>
+  specifier.type === "ImportSpecifier"
+    ? (specifier.imported.name ?? specifier.imported.value)
+    : "*";
+
 const importedFrom = (sourceCode, identifier) => {
   const definition = findBinding(sourceCode, identifier)?.defs?.[0];
   if (definition?.type !== "ImportBinding") return undefined;
   const declaration = definition.parent;
-  const specifier = definition.node;
   return {
     source: declaration?.source?.value,
-    imported:
-      specifier.type === "ImportSpecifier"
-        ? (specifier.imported.name ?? specifier.imported.value)
-        : "*",
+    imported: importedName(definition.node),
   };
 };
 
@@ -55,6 +60,18 @@ const callsImport = (sourceCode, call, modules, names) => {
 
 const OPEN = new Set(["open"]);
 const DESCRIPTOR_CLOSE = new Set(["close", "closeSync"]);
+
+const importsFileOperation = ({ source, specifiers }) => {
+  const promises = FS_PROMISES.has(source.value);
+  if (!promises && !FS.has(source.value)) return false;
+  return specifiers.some((specifier) => {
+    const name = importedName(specifier);
+    if (name === "*") return true;
+    return promises
+      ? OPEN.has(name) || name === "FileHandle"
+      : DESCRIPTOR_CLOSE.has(name);
+  });
+};
 
 const opensFileHandle = (sourceCode, expression) => {
   const value = unwrap(expression);
@@ -198,6 +215,7 @@ export default {
   },
   create(context) {
     const { sourceCode } = context;
+    if (!mayImport(sourceCode, importsFileOperation)) return {};
     return {
       CallExpression(node) {
         if (callsImport(sourceCode, node, FS, DESCRIPTOR_CLOSE)) {

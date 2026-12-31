@@ -28,14 +28,21 @@ in another `http://maven.apache.org/POM/` model namespace is
 `unsupported_target`, and so is a project in a Maven POM namespace whose
 `modelVersion` names another model. A legacy unqualified project that declares
 another `modelVersion` is read with the 4.0.0 model rules. REA reads structural
-declarations in the project's namespace. A POM is read as UTF-8, as UTF-16
-with a byte order mark, or as ISO-8859-1 when its XML declaration says so; a
-POM that declares another encoding is `unsupported_target`. A Gradle metadata
-object starts with
-`formatVersion`.
+declarations in the project's namespace. REA reads POMs in UTF-8 and
+UTF-16 with a byte order mark. Without a byte order mark, UTF-16 requires
+an XML declaration of `UTF-16LE` or `UTF-16BE` that matches the bytes.
+REA also reads ISO-8859-1 when the XML declaration specifies it. Other
+declared encodings return `unsupported_target`.
+
+A Gradle metadata object starts with `formatVersion`.
 Version `1.1` can omit `component` and `variants`. For other revisions, REA
 also requires a `component` object or `variants` array as format evidence.
 [Gradle Module Metadata 1.1 specification](https://github.com/gradle/gradle/blob/v9.2.1/platforms/documentation/docs/src/docs/design/gradle-module-metadata-latest-specification.md#contents)
+
+`inspect-artifact` recognizes a Maven POM by its XML project element and
+suggests `inspect_maven_gradle_metadata` even if the file has been renamed.
+For a project without a Maven namespace, the reader checks for a direct
+`modelVersion` or `artifactId` child.
 
 ## Observations
 
@@ -90,8 +97,11 @@ with `field` `optional`.
 For Gradle, a trailing `+` marks a dynamic selector. For example,
 `1.+` reports `dynamic`, while `+1` reports `literal`. A selector starting
 with `latest.` such as `latest.release` also reports `dynamic`. In a Maven
-POM, both `1.+` and `latest.release` report `literal`. Property references
-take precedence in both formats, so `${major}.+` reports `property`.
+POM, both `1.+` and `latest.release` report `literal`. The exact uppercase
+[Maven selectors](https://maven.apache.org/ref/3.9.11/maven-resolver-provider/xref/org/apache/maven/repository/internal/DefaultVersionResolver.html#L156)
+`LATEST` and `RELEASE` report `dynamic` in a POM and `literal` in Gradle
+module metadata. A version such as `1.2.RELEASE` remains `literal`. Property
+references take precedence in both formats, so `${major}.+` reports `property`.
 
 For Gradle module metadata, `gradle` records `format_version`,
 `created_by_gradle`, and each variant's name, `org.gradle.category`,
@@ -194,6 +204,11 @@ For a dependency or constraint, REA fills `version` from the first
 non-null field among `requires`, `strictly` and `prefers`, in that order.
 `version_kind` describes that one string. Check `gradle_version` for the
 full declaration before comparing two dependencies.
+
+`unresolved` includes property references in all three selectors and in
+every `rejects` entry, even when the displayed version is literal. Repeating
+the same property across selectors in one row produces one `version` record.
+A constraint that mentions it again gets its own record.
 
 For example, a row with `requires: "1.+"`, `strictly: "[1,2)"` and
 `prefers: "1.4"` reports `version: "1.+"` and `version_kind: "dynamic"`.

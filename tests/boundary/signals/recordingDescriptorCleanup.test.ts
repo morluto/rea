@@ -42,8 +42,8 @@ it.runIf(process.platform === "linux").each(DESCRIPTOR_CLEANUP_MEMBERS)(
         const service = new SignalRecordingService(provider);
         return {
           close: () => provider.close(),
-          runPrimary: () =>
-            service.decode({ path: recordingPath, decoders: "uart" }),
+          runPrimary: (options) =>
+            service.decode({ path: recordingPath, decoders: "uart" }, options),
           runDiscovery: () => service.inspectDecoders({ query: "uart" }),
         };
       },

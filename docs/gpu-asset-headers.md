@@ -24,14 +24,31 @@ Detection reads the bytes, so the file name does not matter:
   and the array size. The payload after the header is one region,
   `payload.bin`. For block-compressed formats (BC1–BC7, DXT1–DXT5, ATI1/ATI2),
   DXGI formats with a fixed number of bytes per texel, legacy uncompressed
-  formats, `R1_UNORM`, and packed RGB pairs (`R8G8_B8G8`, `G8R8_G8B8`, and
-  their legacy FourCCs `RGBG` and `GRGB`), `expected_payload_bytes` is derived
-  from the dimensions, mips, cube faces, array layers and volume depth. Each
-  packed mip row rounds up to a whole byte for `R1_UNORM` or to a whole
-  four-byte pair for the RGB formats. The size stays null for formats without
-  a derived layout, including planar video, and for rows with a declared
-  padded pitch. Legacy signed FourCCs `BC4S` and `BC5S` use 8 and 16 bytes per
-  4×4 block, respectively.
+  formats, `R1_UNORM`, packed RGB pairs (`R8G8_B8G8`, `G8R8_G8B8`, and
+  their legacy FourCCs `RGBG` and `GRGB`), and packed 4:2:2 YUV formats,
+  `expected_payload_bytes` is derived from the dimensions, mips, cube faces,
+  array layers and volume depth. Each mip row rounds up to a whole
+  byte for `R1_UNORM` or a whole pixel pair for packed RGB and 4:2:2 YUV.
+  For 4:4:4 YUV, DXGI `AYUV` and `Y410` use four bytes per pixel and `Y416`
+  uses eight. Packed RGB,
+  legacy `UYVY` and `YUY2`, and DXGI `YUY2` use four bytes per pair.
+  DXGI `Y210` and `Y216` use eight.
+  For planar 4:2:0 video, REA checks single-level 2D textures and arrays
+  with positive even dimensions. Each layer has one Y row per image row
+  and half as many UV rows at the same pitch. A tight row uses one byte
+  per pixel of width for `NV12` and two for `P010` and `P016`.
+  The size stays null for unsupported layouts and declared padded rows.
+  Legacy signed FourCCs `BC4S` and `BC5S` use 8 and 16 bytes per
+  4×4 block, respectively. Files written for Direct3D 9 can store a D3DFORMAT
+  number in the FourCC field instead of four letters, so an HDR texture in
+  `D3DFMT_A16B16G16R16F` has the FourCC value 113, and `four_cc` reports it as
+  `q` followed by three NUL characters. REA derives the size for legacy
+  numbers 116 and 117. Numbers 36 and 110–115 can refer to a Direct3D 9 or
+  DXGI format, so the exact size stays null and coverage is `unknown`.
+  The raw FourCC and stored bytes remain available.
+  A DX10 volume texture must declare `arraySize` 1. For any other value,
+  the reader keeps the header and payload, leaves `expected_payload_bytes`
+  null and reports `unknown` coverage.
 - **GLB**: version, declared length and the chunk table. The `asset.version`
   and `asset.generator` fields come from the JSON chunk, along with the
   length of every top-level array (`counts`, for example `meshes` or
@@ -40,13 +57,28 @@ Detection reads the bytes, so the file name does not matter:
   by its `mimeType` (`images/<n>.png`). An embedded image therefore gets its
   own content hash. The image must fit within both `buffers[0].byteLength`
   and the BIN chunk. Alignment padding remains in the raw chunk region.
-  `external_images` counts images stored outside the GLB, either named by a
-  non-`data:` URI or held in a buffer with a non-`data:` URI. These are not
-  regions of the file and do not make coverage unknown. An image whose `uri`
-  is a `data:` URI, or whose `bufferView` names a buffer with one, is inline in
-  the JSON chunk; it is not counted as external or listed as a region, and
-  coverage stays unchanged. An image whose `bufferView` resolves to neither the
-  BIN chunk nor a URI-backed buffer is not listed, and coverage is `unknown`.
+  GLB 2 requires one JSON chunk first and permits one BIN chunk second.
+  A second JSON chunk or a BIN chunk in any other position makes coverage
+  `unknown`. The inventory reports the first misplaced chunk, lists readable
+  regions and keeps using the first JSON and first BIN for image lookup.
+  Extension chunks after the standard chunks are allowed.
+  If `buffers[0]` declares a byte length and omits `uri`, GLB 2 permits up to
+  three extra BIN bytes for alignment. A missing, short or excessively padded
+  BIN chunk makes coverage `unknown` even for models without images.
+  The inventory still lists readable chunks and images that fit.
+  When an image declares both `uri` and `bufferView`, its source is ambiguous.
+  Coverage becomes `unknown`. The reader skips that image without counting it
+  as external and preserves the indices of other images.
+  `external_images` counts references to non-`data:` URIs, including images
+  that name a buffer with an external URI. A `data:` URI stays inline in the
+  JSON chunk. Neither kind of URI creates a separate region in the file.
+  An image view must have a positive length and fit within its buffer's
+  declared byte length, even when the buffer has a URI. An invalid range
+  makes coverage `unknown` and leaves the external reference count intact.
+  REA checks the declaration without opening the URI or decoding inline data.
+  Coverage is also `unknown` for a missing buffer or a buffer
+  with a non-string `uri`, such as `null`. Only a buffer that omits `uri` can
+  supply embedded image bytes from the BIN chunk.
 - **KTX 1.1**: endianness, the GL type and format fields, dimensions, array
   elements, faces, mip levels and key/value byte count. Regions are the
   key/value data and one region per mip level. The level region holds the
@@ -76,6 +108,17 @@ disagreement is reported as a fact, not a refusal:
 - A GLB, KTX or KTX2 region that ends past the file is not listed. A region
   is never clipped. A limitation names the region and the file end.
 - Bytes after every declared region are counted in a limitation.
+- KTX and KTX2 declare one face or six square cubemap faces with zero
+  pixel depth. Paletted KTX 1.1 textures allow only one face. Conflicting
+  declarations make coverage `unknown`. The reader preserves the header
+  fields and readable level bytes. The byte extent can still be consistent.
+- KTX 1.1 pads each mip level to a four-byte boundary with zeros. Nonzero
+  padding bytes are counted in a limitation with the first offset, and make
+  coverage `unknown`. The level region still ends at its stored size.
+- KTX2 levels without supercompression must declare equal stored and
+  uncompressed lengths. BasisLZ levels must declare an uncompressed length
+  of zero. A mismatch makes coverage `unknown`. The reader keeps both
+  lengths and lists the stored bytes when they fit in the file.
 - KTX2 bytes inside the declared extent that belong to no declared region,
   and declared regions that overlap the header, level index or each other,
   are named in a limitation and make coverage `unknown`. The reader
@@ -93,7 +136,8 @@ bytes give `extent_check: "trailing-bytes"`. Move that offset to 216 and
 `extent_check` becomes `truncated`. Check the member list before selecting
 a level for extraction.
 
-Coverage is `complete` only when `extent_check` is `consistent`.
+Coverage is `complete` only when `extent_check` is `consistent` and none of
+the limitations above makes it `unknown`.
 
 For example, a 4×4 BC7 texture with a DX10 header, one layer and one
 mip needs one 16-byte block at offset 148. Check `payload_bytes` before

@@ -3,7 +3,7 @@ import type {
   FlutterRequest,
   FlutterOperation,
 } from "../domain/flutter/flutterBuildAnalysis.js";
-import { projectCliAnalysisResult } from "./projectCliAnalysisResult.js";
+import { cliOutcomeFromResult } from "../cliLogging.js";
 import { withEvidenceCallerInputPath } from "../domain/evidence.js";
 import { recognizeEvidence } from "../domain/evidenceValidation.js";
 import { createFlutterBuildAnalysisService } from "../application/ProviderOperationServices.js";
@@ -53,7 +53,7 @@ export const registerFlutterCommands = (
               : undefined;
           },
         },
-      ).then(projectCliAnalysisResult);
+      ).then(cliOutcomeFromResult);
 
   registerContractCommand(
     cli,

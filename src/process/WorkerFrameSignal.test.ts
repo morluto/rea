@@ -1,5 +1,6 @@
 import { getEventListeners } from "node:events";
 import { expect, it } from "vitest";
+import { ProcessEventWaiters } from "./ProcessEventWaiters.js";
 import { WorkerFrameSignal } from "./WorkerFrameSignal.js";
 
 it("releases every pending frame wait and its abort listener on worker reset", async () => {
@@ -33,7 +34,7 @@ it("interrupts a frame wait even when another owner listener stops propagation",
   expect(getEventListeners(owner.signal, "abort")).toHaveLength(0);
 });
 
-it.each(["interrupted", "frame"] as const)(
+it.each(["interrupted", "frame", "closed"] as const)(
   "disposes output-close forwarding when %s wins",
   async (winner) => {
     const owner = new AbortController();
@@ -41,30 +42,27 @@ it.each(["interrupted", "frame"] as const)(
     owner.signal.addEventListener("abort", stopPropagation, { once: true });
     const frames = new WorkerFrameSignal();
     let forwarded: AbortSignal | undefined;
+    const close = new ProcessEventWaiters();
     const supervisor = {
-      waitForOutputClose: (_timeout?: number, signal?: AbortSignal) => {
-        if (signal === undefined)
-          throw new Error("expected output-close signal");
+      waitForOutputClose: (timeout?: number, signal?: AbortSignal) => {
         forwarded = signal;
-        return new Promise<boolean>((resolve) => {
-          signal.addEventListener("abort", () => resolve(false), {
-            once: true,
-          });
-        });
+        return close.wait(false, timeout, signal);
       },
     };
 
     const pending = frames.waitForOutputClose(supervisor, owner.signal);
     const reason = new Error("cancelled while waiting for output close");
     if (winner === "interrupted") owner.abort(reason);
-    frames.wake("frame");
+    if (winner === "closed") close.notify();
+    else frames.wake("frame");
     expect(await pending).toBe(winner);
+    expect(close.size).toBe(0);
     if (forwarded === undefined) throw new Error("expected a forwarded signal");
     expect(forwarded.aborted).toBe(true);
     if (winner === "interrupted") expect(forwarded.reason).toBe(reason);
     expect(getEventListeners(forwarded, "abort")).toEqual([]);
     expect(getEventListeners(owner.signal, "abort")).toEqual(
-      winner === "frame" ? [stopPropagation] : [],
+      winner === "interrupted" ? [] : [stopPropagation],
     );
   },
 );

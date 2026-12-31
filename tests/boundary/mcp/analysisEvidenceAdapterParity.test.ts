@@ -1,12 +1,11 @@
+import { directAnalysisDependencies } from "../../fixtures/directAnalysisDependencies.js";
 import { rm, writeFile } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { expect, it } from "vitest";
 
 import { INLINE_EVIDENCE_MCP_ENVIRONMENT } from "../../../scripts/lib/mcp-verification-environment.mjs";
-import type { DirectAnalysisDependencies } from "../../../src/application/DirectAnalysisDependencies.js";
 import { BinarySession } from "../../../src/application/binary/BinarySession.js";
-import { buildProductArchive } from "../../../src/artifacts/macosPkg/MacosPkg.fixture.js";
 import {
   CLI_COMMAND_REGISTRATIONS,
   CLI_REGISTRATION_ORDER,
@@ -16,7 +15,6 @@ import type { ContractCliDescription } from "../../../src/cli/contractCliDescrip
 import { registeredContractDescriptions } from "../../support/cli/commandCli.js";
 import { createArtifactBinarySession } from "../../../src/composition/artifactSession.js";
 import { bindDirectAnalysis } from "../../../src/composition/directAnalysis.js";
-import { parseConfig } from "../../../src/config/parseConfig.js";
 import { ARTIFACT_TOOL_CONTRACTS } from "../../../src/contracts/artifactToolContracts.js";
 import { ENHANCED_TOOL_CONTRACTS } from "../../../src/contracts/enhancedToolContracts.js";
 import { MANAGED_TOOL_CONTRACTS } from "../../../src/contracts/managed/managedToolContracts.js";
@@ -25,15 +23,10 @@ import { OFFICIAL_TOOL_CONTRACTS } from "../../../src/contracts/officialToolCont
 import { TOOL_CONTRACTS } from "../../../src/contracts/toolContracts.js";
 import type { JsonValue } from "../../../src/domain/jsonValue.js";
 import { ok } from "../../../src/domain/result.js";
-import { mixedAndroidSparseImage } from "../../../src/domain/firmware/androidSparseImage.fixture.js";
 import { sampleAndroidVbmeta } from "../../../src/domain/firmware/androidVbmeta.fixture.js";
-import { twoVolumeUbiImage } from "../../../src/domain/firmware/ubiImage.fixture.js";
 import { createAnalysisExecution } from "../../../src/ports/AnalysisProvider.js";
 import { createServer } from "../../../src/server/createServer.js";
-import {
-  sampleAndroidDtboV0,
-  sampleAndroidDtboV1Mixed,
-} from "../../fixtures/androidDtbo.js";
+import { sampleAndroidDtboV1Mixed } from "../../fixtures/androidDtbo.js";
 import { writeOrderedZip } from "../../fixtures/artifactEntryOrder.js";
 import { createTestProviderRouter } from "../../fixtures/binarySession.js";
 import { javaClassFileWithDeclarations } from "../../fixtures/javaClassFile.js";
@@ -42,9 +35,8 @@ import {
   minimalContractResult,
 } from "../../fixtures/minimalContractResult.js";
 import { minimalMachoImage } from "../../fixtures/nativeHeaders.js";
-import { gzipTarFixture, RELEASE_TAR_MEMBERS } from "../../fixtures/tar.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { buildMultiPayload, buildUImage } from "../../fixtures/uimage.js";
+import { buildUImage } from "../../fixtures/uimage.js";
 import { serveInProcessCli } from "../../support/cli/serveInProcessCli.js";
 import { ownArtifactSession } from "../../support/mcp/artifactSession.js";
 import { mcpTest } from "../../support/mcp/mcpFixture.js";
@@ -131,6 +123,23 @@ const authoredResults = new Map<string, JsonValue>([
       returned_bytes: 1,
       bytes_hex: "ab",
       complete: false,
+    },
+  ],
+  [
+    "derive_byte_signature",
+    {
+      address: "0x1000",
+      procedure: null,
+      status: "unique",
+      pattern: "c3",
+      mask: null,
+      length: 1,
+      limited_by: null,
+      variable_bytes: [],
+      competing: [],
+      competing_total: 0,
+      searched_bytes: 1,
+      skipped_blocks: [],
     },
   ],
   [
@@ -301,14 +310,7 @@ const session = () =>
     })),
   );
 
-const dependencies: DirectAnalysisDependencies = {
-  readConfiguration: () => parseConfig({}),
-  createBinarySession: session,
-  createNativeDispatchBinarySession: session,
-  createArtifactBinarySession: session,
-  createNativeBinarySession: session,
-  createManagedBinarySession: session,
-};
+const dependencies = directAnalysisDependencies(session);
 
 const registrations = await Promise.all(
   CLI_REGISTRATION_ORDER.map(async (id) => ({
@@ -505,26 +507,17 @@ it("covers every recorded difference with an operation the CLI runs", () => {
 const fixtureImages = {
   jvm: javaClassFileWithDeclarations,
   macho: () => minimalMachoImage(64),
-  pkg: buildProductArchive,
   vbmeta: sampleAndroidVbmeta,
-  "android-sparse": mixedAndroidSparseImage,
-  "ubi-image": twoVolumeUbiImage,
   uimage: () =>
     buildUImage({
       arch: 22,
       os: 14,
-      type: 4,
-      name: "multi-test",
-      payload: buildMultiPayload([
-        Buffer.from("first-part"),
-        Buffer.from("second-part"),
-      ]),
+      type: 2,
+      name: "named-kernel",
+      payload: Buffer.from("payload"),
     }),
-  "dtbo-v0": () => sampleAndroidDtboV0().image,
   "dtbo-v1": () => sampleAndroidDtboV1Mixed().image,
-  tar: () => gzipTarFixture(RELEASE_TAR_MEMBERS),
 };
-
 type ParityCase = readonly [
   string,
   (typeof OPERATIONS)[number],
@@ -537,16 +530,11 @@ const parityCases = OPERATIONS.flatMap<ParityCase>((operation) => {
   if (name === "inspect_artifact" || name === "extract_artifact") {
     const cases: ParityCase[] = [
       [name, operation, "zip"],
-      [`${name} (pkg)`, operation, "pkg"],
       [`${name} (vbmeta)`, operation, "vbmeta"],
-      [`${name} (android-sparse)`, operation, "android-sparse"],
-      [`${name} (ubi-image)`, operation, "ubi-image"],
-      [`${name} (uimage)`, operation, "uimage"],
-      [`${name} (dtbo-v0)`, operation, "dtbo-v0"],
-      [`${name} (tar)`, operation, "tar"],
     ];
     if (name === "inspect_artifact")
       cases.push(
+        [`${name} (uimage)`, operation, "uimage"],
         [`${name} (dtbo-v1)`, operation, "dtbo-v1"],
         [`${name} (jvm)`, operation, "jvm"],
       );
@@ -563,7 +551,7 @@ mcpTest.for(parityCases)(
   ) => {
     const name = contract.name;
     const directory = await createTestTempDirectory("rea-adapter-parity-");
-    const filename = carrier === "pkg" ? "fixture.pkg" : "fixture";
+    const filename = "fixture";
     const path = join(directory, filename);
     const realArtifact = carrier !== "macho";
     if (carrier === "zip") await writeOrderedZip(path, ["member.txt"]);

@@ -31,7 +31,9 @@ Supported `hardware_architecture` families:
 - `xtensa`: `rsr`/`wsr`/`xsr` special registers (`PS`, `INTENABLE`, `VECBASE`,
   `CCOUNT`, `EXCCAUSE`), `rsil`, `waiti`, and `memw`/`isync`/`dsync`.
 - `mips`: `mfc0`/`mtc0` CP0 transfers, `ei`/`di`, `eret`, `sync`/`ehb`, and
-  `cache`/`tlbwi`/`tlbwr`.
+  `cache`/`tlbwi`/`tlbwr`. Ghidra writes an instruction in a branch delay slot
+  with a leading underscore, such as `_mtc0`; `mnemonic` omits it and
+  `raw_instruction` keeps it.
 - `x86` and `x86_64`: `in`/`out`/`ins*`/`outs*` port I/O (attributing 8-bit
   immediate ports `0x00..0xff` such as `0x70`/`0x71` CMOS/RTC, `0x60`/`0x64`
   8042/EC, `0x80` POST, and `0xb2`/`0xb3` APM/SMI across `0x`, Intel `h`, `$`,

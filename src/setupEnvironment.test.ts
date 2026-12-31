@@ -20,6 +20,11 @@ import { createSystemDoctorHost } from "./doctorRuntime.js";
 import { PRODUCT_IDENTITY } from "./identity.js";
 import { snapshotEnvironment } from "./process/snapshotEnvironment.js";
 
+vi.mock(
+  import("./contracts/catalog/defaultCatalogIdentity.js"),
+  () => import("./contracts/catalog/defaultCatalogIdentity.fixture.js"),
+);
+
 afterEach(() => vi.unstubAllEnvs());
 
 it.each([undefined, "/caller/tools with spaces/ilspycmd"])(
@@ -184,6 +189,49 @@ it("preserves a validated selected JEB endpoint in setup registrations without c
   }
 });
 
+it("forwards selected REA_GHIDRA_DIAGNOSTICS_DIR into setup registrations instead of ambient environment", async () => {
+  const root = await createTestTempDirectory("rea-ghidra-diagnostics-setup-");
+  const diagnosticsDir = join(root, "diagnostics");
+  const ambientDiagnosticsDir = join(root, "ambient-diagnostics");
+  vi.stubEnv("REA_GHIDRA_DIAGNOSTICS_DIR", ambientDiagnosticsDir);
+  try {
+    const environment = {
+      HOME: root,
+      USERPROFILE: root,
+      CODEX_HOME: join(root, "codex"),
+      REA_GHIDRA_DIAGNOSTICS_DIR: diagnosticsDir,
+    };
+    const doctorHost = createSystemDoctorHost(environment);
+    const setupHost = systemSetupHost(doctorHost, environment);
+    try {
+      const state = await setupHost.initialSetupState();
+      expect(state.providerEnvironment).toHaveProperty(
+        "REA_GHIDRA_DIAGNOSTICS_DIR",
+        diagnosticsDir,
+      );
+      const planned = await runSetup(
+        {
+          ...options(false),
+          dryRun: true,
+          clientIds: ["codex"],
+          installSkill: false,
+        },
+        setupHost,
+      );
+      expect(planned.status).toBe("planned");
+      const serialized = JSON.stringify(planned.plannedActions);
+      expect(serialized).toContain(JSON.stringify(diagnosticsDir).slice(1, -1));
+      expect(serialized).not.toContain(
+        JSON.stringify(ambientDiagnosticsDir).slice(1, -1),
+      );
+    } finally {
+      await setupHost.close?.();
+    }
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
 it.each([
   {
     name: "registration-only settings",
@@ -191,6 +239,7 @@ it.each([
       REA_ANALYSIS_PROVIDER: "auto",
       REA_BRIDGE_MAX_REQUEST_BYTES: "33554432",
       REA_GHIDRA_STARTUP_TIMEOUT_MS: "2700000",
+      REA_GHIDRA_DIAGNOSTICS_DIR: "/tmp/ghidra-diagnostics",
       REA_HOPPER_STARTUP_TIMEOUT_MS: "120000",
       REA_MCP_INPUT_SCHEMA_PROFILE: "compact",
       REA_MCP_TOOL_CATALOG_PROFILE: "hot-cold",
@@ -234,6 +283,7 @@ it.each([
           REA_ANALYSIS_PROVIDER: "auto",
           REA_BRIDGE_MAX_REQUEST_BYTES: "33554432",
           REA_GHIDRA_STARTUP_TIMEOUT_MS: "2700000",
+          REA_GHIDRA_DIAGNOSTICS_DIR: "/tmp/ghidra-diagnostics",
           REA_HOPPER_STARTUP_TIMEOUT_MS: "120000",
           REA_MCP_INPUT_SCHEMA_PROFILE: "compact",
           REA_MCP_TOOL_CATALOG_PROFILE: "hot-cold",
@@ -260,6 +310,9 @@ it.each([
         );
         expect(initial.providerEnvironment).not.toHaveProperty(
           "REA_MCP_INITIALIZE_BUDGET_MS",
+        );
+        expect(initial.providerEnvironment).not.toHaveProperty(
+          "REA_GHIDRA_DIAGNOSTICS_DIR",
         );
       }
       const discovery = await discoverSetupState({

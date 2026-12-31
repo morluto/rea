@@ -5,13 +5,14 @@ import {
   createFunctionAddressProjection,
   DEFAULT_NAMED_SYMBOL_CODE_UNITS,
   hasFunctionBodyExtent,
+  type AddressMask,
   type AddressProjection,
 } from "./functionComparisonAddressProjection.js";
 import type { FunctionSnapshot } from "./functionDossierEvidence.js";
 import {
   createTextAddressLocator,
   parseAddress,
-  transformProviderText,
+  transformProviderTextSteps,
 } from "./functionComparisonTextParsing.js";
 import type {
   FunctionNormalizedViews,
@@ -37,7 +38,7 @@ const RULES = [
   {
     rule: "address_derived_identifier",
     description:
-      "Recognized provider address-derived identifiers whose embedded address this dossier corroborates are replaced by provider-label-preserving ordinals; identifiers inside strings and comments, and names the dossier reports with a named symbol origin, stay visible. Function-local labels retain their explicit entry-relative offset.",
+      "Recognized provider address-derived identifiers whose embedded address this dossier corroborates are replaced by provider-label-preserving ordinals; identifiers inside strings and comments, and names the dossier reports with a named symbol origin, stay visible. Function-local labels retain their explicit entry-relative offset. Assembly labels with an explicit address-space qualifier stay visible.",
   },
   {
     rule: "function_relative_address",
@@ -69,16 +70,21 @@ const replacement = (value: string): string =>
 const projectedLength = (text: string): number =>
   [...text.replaceAll(REPLACEMENT_DELIMITER, "")].length;
 
-const normalizeText = (
-  text: string,
-  projection: AddressProjection,
-  dimension: NormalizedViewDimension,
-): {
+const NORMALIZATION_TOKENS_PER_STEP = 128;
+
+interface ProjectedText {
   readonly text: string;
   readonly counts: MaskingCounts;
   readonly maskedComparedCallee: boolean;
   readonly maskedUncomparedCallee: boolean;
-} | null => {
+}
+
+function* normalizeTextSteps(
+  text: string,
+  projection: AddressProjection,
+  dimension: NormalizedViewDimension,
+  architecture: string | null,
+): Generator<void, ProjectedText | null> {
   const identifiers = new Map<string, number>();
   const addresses = new Map<string, number>();
   let maskedIdentifiers = 0;
@@ -96,15 +102,18 @@ const normalizeText = (
   const addressLocation = createTextAddressLocator(
     text,
     dimension === "assembly_normalized",
+    architecture,
   );
   if (text.includes(REPLACEMENT_DELIMITER)) return null;
-  const normalized = transformProviderText(
+  let scanned = 0;
+  const normalized = yield* transformProviderTextSteps(
     text,
     dimension === "assembly_normalized",
-    (code, codeStart) => {
+    function* (code, codeStart) {
       let output = "";
       let cursor = 0;
       for (const token of code.matchAll(NORMALIZABLE_ADDRESS_TOKEN)) {
+        if (++scanned % NORMALIZATION_TOKENS_PER_STEP === 0) yield;
         const match = token[0];
         const index = token.index;
         const groups = token.groups;
@@ -116,15 +125,14 @@ const normalizeText = (
           ? `${groups.identifier_prefix ?? "0x"}${groups.identifier_address ?? ""}`
           : (groups.address ?? match);
         const address = parseAddress(addressText.toLowerCase());
-        const mask =
-          address === null
-            ? null
-            : isIdentifier
+        let mask: AddressMask | null = null;
+        if (address !== null) {
+          const location = addressLocation(codeStart + index);
+          if (!location.isAddressSpaceQualified)
+            mask = isIdentifier
               ? projection.maskIdentifier(address, { code, index, match })
-              : projection.maskTextAddress(
-                  address,
-                  addressLocation(codeStart + index),
-                );
+              : projection.maskTextAddress(address, location);
+        }
         if (mask === null) {
           if (isIdentifier) unmaskedIdentifiers += 1;
           else visibleAddresses += 1;
@@ -163,7 +171,7 @@ const normalizeText = (
       visible_addresses: visibleAddresses,
     },
   };
-};
+}
 
 const ordinal = (ordinals: Map<string, number>, key: string): number => {
   const existing = ordinals.get(key);
@@ -191,7 +199,7 @@ const unknownView = (
   conclusion_kind: "unresolved_branch",
 });
 
-export const normalizedViews = (
+export function* normalizedViewsSteps(
   left: FunctionSnapshot,
   right: FunctionSnapshot,
   options: {
@@ -203,7 +211,7 @@ export const normalizedViews = (
     readonly diffEdits?: number;
     readonly diffTimeoutMs?: number;
   },
-): FunctionNormalizedViews => {
+): Generator<void, FunctionNormalizedViews> {
   const { links, providersDiffer } = options;
   const shared = [...SHARED_LIMITATIONS];
   if (providersDiffer) {
@@ -249,108 +257,109 @@ export const normalizedViews = (
     relativeOffsets,
     allowance.codeUnits,
   );
-  return {
-    policy: POLICY,
-    views: NORMALIZED_VIEW_DIMENSIONS.map((dimension) => {
-      const facetLimitations = [
-        ...functionFacetLimitations(
-          left,
-          dimension === "pseudocode_normalized" ? "pseudocode" : "assembly",
-        ).map((reason) => `Left: ${reason}`),
-        ...functionFacetLimitations(
-          right,
-          dimension === "pseudocode_normalized" ? "pseudocode" : "assembly",
-        ).map((reason) => `Right: ${reason}`),
-      ];
-      if (facetLimitations.length > 0)
-        return unknownView(dimension, links, [
-          ...limitations,
-          ...facetLimitations,
-        ]);
-      const texts = projectTexts(
-        [left, leftProjection],
-        [right, rightProjection],
-        dimension,
-        allowance,
+  function* normalizedView(
+    dimension: NormalizedViewDimension,
+  ): Generator<void, NormalizedTextView> {
+    const facetLimitations = [
+      ...functionFacetLimitations(
+        left,
+        dimension === "pseudocode_normalized" ? "pseudocode" : "assembly",
+      ).map((reason) => `Left: ${reason}`),
+      ...functionFacetLimitations(
+        right,
+        dimension === "pseudocode_normalized" ? "pseudocode" : "assembly",
+      ).map((reason) => `Right: ${reason}`),
+    ];
+    if (facetLimitations.length > 0)
+      return unknownView(dimension, links, [
+        ...limitations,
+        ...facetLimitations,
+      ]);
+    const texts = yield* projectTextsSteps(
+      [left, leftProjection],
+      [right, rightProjection],
+      dimension,
+      allowance,
+    );
+    if (!texts.projected)
+      return unknownView(dimension, links, [...limitations, texts.reason]);
+    const { left: leftText, right: rightText } = texts;
+    const masking: NonNullable<NormalizedTextView["masking"]> = {
+      policy: POLICY,
+      provider_id: left.evidence.provider.id,
+      rules: RULES.map((rule) => ({ ...rule })),
+      left: leftText.counts,
+      right: rightText.counts,
+    };
+    const projected = {
+      dimension,
+      left_digest: digest(leftText.text),
+      right_digest: digest(rightText.text),
+      left_count: projectedLength(leftText.text),
+      right_count: projectedLength(rightText.text),
+      evidence_links: [...links],
+      masking,
+    };
+    const unresolved = (reason: string): NormalizedTextView => ({
+      ...projected,
+      status: "unknown",
+      text_delta: null,
+      limitations: [...limitations, reason],
+      conclusion_kind: "unresolved_branch",
+    });
+    const started = Date.now();
+    const changes = diffLines(leftText.text, rightText.text, {
+      timeout: diffAllowance.timeoutMs.value,
+      maxEditLength: diffAllowance.edits.value,
+    });
+    if (changes === undefined)
+      return unresolved(diffStopReason(diffAllowance, Date.now() - started));
+    const delta = changes.reduce(
+      (summary, change) => ({
+        added_lines: summary.added_lines + (change.added ? change.count : 0),
+        removed_lines:
+          summary.removed_lines + (change.removed ? change.count : 0),
+        hunks: summary.hunks + (change.added || change.removed ? 1 : 0),
+      }),
+      { added_lines: 0, removed_lines: 0, hunks: 0 },
+    );
+    if (
+      delta.hunks === 0 &&
+      !sameMaskingCounts(leftText.counts, rightText.counts)
+    )
+      return unresolved(
+        "Projected texts are equal but their masking counts differ, so normalized equality cannot be established.",
       );
-      if (!texts.projected)
-        return unknownView(dimension, links, [...limitations, texts.reason]);
-      const { left: leftText, right: rightText } = texts;
-      const masking: NonNullable<NormalizedTextView["masking"]> = {
-        policy: POLICY,
-        provider_id: left.evidence.provider.id,
-        rules: RULES.map((rule) => ({ ...rule })),
-        left: leftText.counts,
-        right: rightText.counts,
-      };
-      const projected = {
-        dimension,
-        left_digest: digest(leftText.text),
-        right_digest: digest(rightText.text),
-        left_count: projectedLength(leftText.text),
-        right_count: projectedLength(rightText.text),
-        evidence_links: [...links],
-        masking,
-      };
-      const unresolved = (reason: string): NormalizedTextView => ({
-        ...projected,
-        status: "unknown",
-        text_delta: null,
-        limitations: [...limitations, reason],
-        conclusion_kind: "unresolved_branch",
-      });
-      const started = Date.now();
-      const changes = diffLines(leftText.text, rightText.text, {
-        timeout: diffAllowance.timeoutMs.value,
-        maxEditLength: diffAllowance.edits.value,
-      });
-      if (changes === undefined)
-        return unresolved(diffStopReason(diffAllowance, Date.now() - started));
-      const delta = changes.reduce(
-        (summary, change) => ({
-          added_lines: summary.added_lines + (change.added ? change.count : 0),
-          removed_lines:
-            summary.removed_lines + (change.removed ? change.count : 0),
-          hunks: summary.hunks + (change.added || change.removed ? 1 : 0),
-        }),
-        { added_lines: 0, removed_lines: 0, hunks: 0 },
+    const endpointUncertain = delta.hunks === 0 && !options.sameEvidence;
+    if (
+      endpointUncertain &&
+      (leftText.maskedUncomparedCallee || rightText.maskedUncomparedCallee)
+    )
+      return unresolved(
+        "Masked text references an incoming call source, or a call, tail-jump or thunk target, that the exact calls dimension does not compare; normalized equality cannot establish callee identity or call order.",
       );
-      if (
-        delta.hunks === 0 &&
-        !sameMaskingCounts(leftText.counts, rightText.counts)
-      )
-        return unresolved(
-          "Projected texts are equal but their masking counts differ, so normalized equality cannot be established.",
-        );
-      const endpointUncertain = delta.hunks === 0 && !options.sameEvidence;
-      if (
-        endpointUncertain &&
-        (leftText.maskedUncomparedCallee || rightText.maskedUncomparedCallee)
-      )
-        return unresolved(
-          "Masked text references an incoming call source, or a call, tail-jump or thunk target, that the exact calls dimension does not compare; normalized equality cannot establish callee identity or call order.",
-        );
-      if (
-        endpointUncertain &&
-        options.callsStatus === "unknown" &&
-        (leftText.maskedComparedCallee || rightText.maskedComparedCallee)
-      )
-        return unresolved(
-          "Masked text references a dossier-listed caller, callee or thunk target while the exact calls dimension is unknown; normalized equality cannot establish callee identity or call order.",
-        );
-      return {
-        ...projected,
-        status: delta.hunks === 0 ? "unchanged" : "changed",
-        text_delta: delta,
-        limitations: [...limitations],
-        conclusion_kind: "derived_relationship",
-      } satisfies NormalizedTextView;
-    }),
-    limitations: [...limitations],
-  };
-};
+    if (
+      endpointUncertain &&
+      options.callsStatus === "unknown" &&
+      (leftText.maskedComparedCallee || rightText.maskedComparedCallee)
+    )
+      return unresolved(
+        "Masked text references a dossier-listed caller, callee or thunk target while the exact calls dimension is unknown; normalized equality cannot establish callee identity or call order.",
+      );
+    return {
+      ...projected,
+      status: delta.hunks === 0 ? "unchanged" : "changed",
+      text_delta: delta,
+      limitations: [...limitations],
+      conclusion_kind: "derived_relationship",
+    } satisfies NormalizedTextView;
+  }
 
-type ProjectedText = NonNullable<ReturnType<typeof normalizeText>>;
+  const views = [];
+  for (const dimension of NORMALIZED_VIEW_DIMENSIONS)
+    views.push(yield* normalizedView(dimension));
+  return { policy: POLICY, views, limitations: [...limitations] };
+}
 
 interface NamedSymbolAllowance {
   readonly codeUnits: number;
@@ -378,27 +387,31 @@ const diffStopReason = (allowance: DiffAllowance, elapsedMs: number): string =>
     ? `The line diff needs more than its allowance of ${editsControl(allowance)}, so normalized equality was not established. Raise max_normalized_diff_edits in the next compare_functions call; no restart is needed, and it does not raise normalized_diff_timeout_ms, which a longer diff may reach next.`
     : `The line diff stopped after its time allowance of ${timeoutControl(allowance)} had passed; its allowance of ${editsControl(allowance)} may also have been reached, so normalized equality was not established. Raise normalized_diff_timeout_ms in the next compare_functions call, and max_normalized_diff_edits if the diff still stops; no restart is needed.`;
 
-const projectTexts = (
+function* projectTextsSteps(
   [left, leftProjection]: readonly [FunctionSnapshot, AddressProjection],
   [right, rightProjection]: readonly [FunctionSnapshot, AddressProjection],
   dimension: NormalizedViewDimension,
   allowance: NamedSymbolAllowance,
-):
+): Generator<
+  void,
   | {
       readonly projected: true;
       readonly left: ProjectedText;
       readonly right: ProjectedText;
     }
-  | { readonly projected: false; readonly reason: string } => {
-  const leftText = normalizeText(
+  | { readonly projected: false; readonly reason: string }
+> {
+  const leftText = yield* normalizeTextSteps(
     viewText(left, dimension),
     leftProjection,
     dimension,
+    left.target.architecture,
   );
-  const rightText = normalizeText(
+  const rightText = yield* normalizeTextSteps(
     viewText(right, dimension),
     rightProjection,
     dimension,
+    right.target.architecture,
   );
   const sides = (leftFailed: boolean, rightFailed: boolean) =>
     [...(leftFailed ? ["Left"] : []), ...(rightFailed ? ["Right"] : [])].join(
@@ -419,7 +432,7 @@ const projectTexts = (
         projected: false,
         reason: `${exhausted} named-symbol matching examined its allowance of ${String(allowance.codeUnits)} code units (max_named_symbol_code_units, source ${allowance.source}; default ${String(DEFAULT_NAMED_SYMBOL_CODE_UNITS)}, minimum 1, maximum ${String(Number.MAX_SAFE_INTEGER)}) before the text was projected, so normalization was skipped. Raise max_named_symbol_code_units in the next compare_functions call; no restart is needed, and it does not raise max_normalized_diff_edits or normalized_diff_timeout_ms.`,
       };
-};
+}
 
 const viewText = (
   snapshot: FunctionSnapshot,

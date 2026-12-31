@@ -7,6 +7,8 @@ import {
 } from "../../../../tests/fixtures/protobufCapture.js";
 import { createHash } from "node:crypto";
 import { expect, it } from "vitest";
+
+import { closedAfterTest } from "../../../../tests/support/closedAfterTest.js";
 import { ArtifactResourceScope } from "../../../resources/ArtifactResourceScope.js";
 import {
   inspectWebNetworkCaptureInputSchema,
@@ -276,28 +278,24 @@ it.each([
         schema: { descriptor_set_path: descriptor, message_type: type },
       },
     });
-    const resources = new ArtifactResourceScope();
-    try {
-      const prepared = await prepareCaptureProtobuf(report, input);
-      await expect(
-        decodeCaptureProtobuf(report, input, resources, prepared),
-      ).rejects.toMatchObject({
-        _tag: "AnalysisInputError",
-        issues: [
-          {
-            path: ["protobuf", "schema", field],
-            reason,
-            message: expect.stringContaining(message),
-          },
-        ],
-      });
-      expect(report.records).toEqual(retained);
-      expect(report.protobuf_coverage).toMatchObject({
-        status: "partial",
-        inspected_records: 0,
-      });
-    } finally {
-      await resources.close();
-    }
+    const resources = closedAfterTest(new ArtifactResourceScope());
+    const prepared = await prepareCaptureProtobuf(report, input);
+    await expect(
+      decodeCaptureProtobuf(report, input, resources, prepared),
+    ).rejects.toMatchObject({
+      _tag: "AnalysisInputError",
+      issues: [
+        {
+          path: ["protobuf", "schema", field],
+          reason,
+          message: expect.stringContaining(message),
+        },
+      ],
+    });
+    expect(report.records).toEqual(retained);
+    expect(report.protobuf_coverage).toMatchObject({
+      status: "partial",
+      inspected_records: 0,
+    });
   },
 );

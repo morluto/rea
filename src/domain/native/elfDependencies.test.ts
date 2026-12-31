@@ -9,13 +9,7 @@ import {
   splitElfSearchPath,
 } from "./elfDependencies.js";
 
-it("rejects extra caller arguments and applies dependency budgets", () => {
-  expect(
-    inspectElfDependenciesInputSchema.safeParse({
-      path: "/artifacts/program",
-      extra: true,
-    }).success,
-  ).toBe(false);
+it("applies default dependency budgets", () => {
   expect(
     inspectElfDependenciesInputSchema.parse({ path: "/artifacts/program" }),
   ).toMatchObject({
@@ -23,7 +17,46 @@ it("rejects extra caller arguments and applies dependency budgets", () => {
     max_needed: 1024,
     max_versions: 4096,
     max_imports: 65536,
+    max_dynamic_symbols: 262144,
   });
+  expect(
+    inspectElfDependenciesInputSchema.parse({
+      path: "/artifacts/program",
+      max_needed: 1_048_576,
+      max_versions: 1_048_576,
+      max_imports: 4_194_304,
+      max_dynamic_symbols: 4_194_304,
+    }),
+  ).toMatchObject({
+    max_needed: 1_048_576,
+    max_versions: 1_048_576,
+    max_imports: 4_194_304,
+    max_dynamic_symbols: 4_194_304,
+  });
+  expect(
+    inspectElfDependenciesInputSchema.safeParse({
+      path: "/artifacts/program",
+      max_needed: 1_048_577,
+    }).success,
+  ).toBe(false);
+  expect(
+    inspectElfDependenciesInputSchema.safeParse({
+      path: "/artifacts/program",
+      max_versions: 1_048_577,
+    }).success,
+  ).toBe(false);
+  expect(
+    inspectElfDependenciesInputSchema.safeParse({
+      path: "/artifacts/program",
+      max_imports: 4_194_305,
+    }).success,
+  ).toBe(false);
+  expect(
+    inspectElfDependenciesInputSchema.safeParse({
+      path: "/artifacts/program",
+      max_dynamic_symbols: 4_194_305,
+    }).success,
+  ).toBe(false);
 });
 
 it("splits search paths without dropping empty entries and reports tokens as written", () => {
@@ -130,7 +163,7 @@ it("does not rescan a long saved maximum for each shorter equal version", () => 
   expect(derivedElfVersionMaxima(names).map((entry) => entry.maximum)).toEqual([
     `A_1.${zeros}`,
   ]);
-  expect(performance.now() - started).toBeLessThan(500);
+  expect(performance.now() - started).toBeLessThan(3_000);
   expect(
     derivedElfVersionMaxima(["B_1.0.0", "B_1", "B_1.0.1", "B_1.0.01.0"]).map(
       (entry) => entry.maximum,

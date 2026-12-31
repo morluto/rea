@@ -1,3 +1,4 @@
+import { createDeferred } from "../../fixtures/deferred.js";
 import { existsSync } from "node:fs";
 import { open, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -13,14 +14,6 @@ import { spawnOwnedProviderProcess } from "../../../src/process/ProviderProcess.
 import { waitForProviderProcessReady } from "../../fixtures/providerProcess.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { observeOutcome } from "../../support/lifecycleHarness.js";
-
-const deferred = () => {
-  let resolve!: () => void;
-  const promise = new Promise<void>((finish) => {
-    resolve = finish;
-  });
-  return { promise, resolve };
-};
 
 it("rejects unsupported stdin before acquiring a launcher", async () => {
   const directory = await createTestTempDirectory("rea-verifier-stdin-");
@@ -131,6 +124,25 @@ process.stdin.resume();
     expect(Buffer.compare(await readFile(artifact), bytes)).toBe(0);
   },
 );
+
+it("delivers a verifier worker request over stdin and closes the pipe", async () => {
+  const request = Buffer.from('{"request":"fixture Ω"}\n');
+  const commands = await createVerifierCommands();
+  try {
+    const result = await commands.exec(
+      process.execPath,
+      [
+        "-e",
+        'process.stdout.write(require("node:fs").readFileSync(0).toString("hex"));',
+      ],
+      { stdin: request, timeout: 10_000 },
+    );
+    expect(result).toEqual({ stdout: request.toString("hex"), stderr: "" });
+  } finally {
+    await commands.close();
+  }
+  expect(commands.cleanupResources).toEqual([]);
+});
 
 it("reports a numeric nonzero exit with its complete output snapshot after cleanup", async () => {
   const directory = await createTestTempDirectory("rea-verifier-exit-");
@@ -377,9 +389,9 @@ it.skipIf(process.platform === "win32")(
     const artifact = join(directory, "retained evidence.bin");
     const bytes = Buffer.from([0, 255, 65]);
     await writeFile(artifact, bytes);
-    const entered = deferred();
-    const cancelled = deferred();
-    const release = deferred();
+    const entered = createDeferred<void>();
+    const cancelled = createDeferred<void>();
+    const release = createDeferred<void>();
     const controller = new AbortController();
     const reason = { request: "cancel before owned launch delivery" };
     const denial = "authored exact process cleanup denial";
@@ -398,7 +410,7 @@ it.skipIf(process.platform === "win32")(
         });
         acquired = owned;
         await waitForProviderProcessReady(owned.process);
-        input.signal?.addEventListener("abort", cancelled.resolve, {
+        input.signal?.addEventListener("abort", () => cancelled.resolve(), {
           once: true,
         });
         if (input.signal?.aborted) cancelled.resolve();
@@ -526,12 +538,12 @@ it.skipIf(process.platform === "win32")(
     const artifact = join(directory, "retained evidence");
     const forbidden = join(directory, "forbidden launch");
     await writeFile(artifact, "retained before launch");
-    const entered = deferred();
-    const cancelled = deferred();
-    const release = deferred();
+    const entered = createDeferred<void>();
+    const cancelled = createDeferred<void>();
+    const release = createDeferred<void>();
     const commands = await createVerifierCommands({
       launcher: async (input) => {
-        input.signal?.addEventListener("abort", cancelled.resolve, {
+        input.signal?.addEventListener("abort", () => cancelled.resolve(), {
           once: true,
         });
         if (input.signal?.aborted) cancelled.resolve();

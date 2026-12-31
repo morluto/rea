@@ -18,6 +18,9 @@ export const abcDefaultValue = (
   let source: string | null = null;
   if (index !== 0) {
     switch (kind) {
+      case 0:
+        source = "undefined";
+        break;
       case 1: {
         const text = entry(pools.strings);
         source = stringValue(text, reserve).text;

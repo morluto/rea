@@ -3,7 +3,7 @@ import { vsixPackageSchema } from "../../../src/domain/vsix/vsixPackage.js";
 import { budgetedSummaryOf } from "../../fixtures/mcpClientProjection.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect } from "vitest";
+import { expect, vi } from "vitest";
 import { VSIX_PACKAGE_TOOL_CONTRACTS } from "../../../src/contracts/vsix/vsixPackageToolContracts.js";
 import { contractNamed } from "../../../src/cli/contractCliDescription.js";
 import { createServer } from "../../../src/server/createServer.js";
@@ -20,6 +20,13 @@ import {
   testDeliveryEnvironment,
   type TestDelivery,
 } from "../../support/completeEvidenceByDefault.js";
+
+import * as analysisViewBase from "../../../src/domain/analysisView/analysisViewBase.js";
+import { closedAfterTest } from "../../support/closedAfterTest.js";
+import {
+  cancelledViewScan,
+  watchSafeParse,
+} from "../../support/mcp/cancelledViewScan.js";
 
 const vsixContract = contractNamed(
   VSIX_PACKAGE_TOOL_CONTRACTS,
@@ -46,12 +53,9 @@ const connect = async (
   return { client, session };
 };
 
-mcpTest.for([
-  "Run Demo",
-  { message: "Run Demo", comment: ["Command Palette label"] },
-])(
-  "advertises inspect_vsix_package and reads package identity (%j)",
-  async (translation, { mcp }) => {
+mcpTest(
+  "advertises inspect_vsix_package and reads package identity",
+  async ({ mcp }) => {
     const { client, session } = await connect(mcp, "budgeted");
     try {
       await expectInspectionHints(client, "inspect_vsix_package");
@@ -68,7 +72,7 @@ mcpTest.for([
           }),
           extraMembers: {
             "extension/package.nls.json": JSON.stringify({
-              "demo.title": translation,
+              "demo.title": { message: "Run Demo", comment: ["Label"] },
             }),
           },
         }),
@@ -349,26 +353,74 @@ mcpTest(
   },
 );
 
-mcpTest(
-  "reports a Zstandard dictionary member as an unsupported target, not a malformed package",
-  async ({ mcp }) => {
+mcpTest.for(["activation validation", "publication"] as const)(
+  "stops retained VSIX summary publication after cancelling at %s",
+  async (phase, { mcp }) => {
     const { client, session } = await connect(mcp);
-    try {
-      const root = await createTestTempDirectory("rea-vsix-mcp-");
-      const path = join(root, "demo.hello.vsix");
-      await writeFile(
-        path,
-        zstandardZipRefusalFixture("extension.vsixmanifest", "dictionary"),
-      );
-      const response = await client.callTool({
-        name: "inspect_vsix_package",
-        arguments: { path },
-      });
-      const { error } = parseMcpToolError(response);
-      expect(error.code).toBe("unsupported_target");
-      expect(error.message).toMatch(/Zstandard dictionary/u);
-    } finally {
-      await session.close();
-    }
+    closedAfterTest(session);
+    const path = join(
+      await createTestTempDirectory("rea-vsix-summary-cancel-"),
+      "demo.hello.vsix",
+    );
+    const activationEvents = [
+      "*",
+      "onStartupFinished",
+      ...Array.from(
+        { length: 520 },
+        (_, index) => `onCommand:demo.fixture.${index}`,
+      ),
+    ];
+    await writeFile(
+      path,
+      await vsixPackageFixture({
+        packageJson: JSON.stringify({
+          ...JSON.parse(defaultPackageJson),
+          activationEvents,
+        }),
+      }),
+    );
+    const inspected = await client.callTool({
+      name: "inspect_vsix_package",
+      arguments: { path, detail: "complete" },
+    });
+    expect(inspected.isError).not.toBe(true);
+    const parent = completeVsixEvidenceSchema.parse(
+      inspected.structuredContent,
+    );
+    const events = parent.normalized_result.activation_events;
+    expect(events).toHaveLength(522);
+    const retry = await cancelledViewScan({
+      client,
+      session,
+      parent,
+      total: phase === "publication" ? 2 : events.length,
+      watch: (visit) => {
+        if (phase === "activation validation")
+          return [
+            watchSafeParse(
+              vsixPackageSchema.shape.activation_events.element,
+              () => ({}),
+              visit,
+            ),
+          ];
+        const summarize = analysisViewBase.artifactSummaryView;
+        const summary = vi
+          .spyOn(analysisViewBase, "artifactSummaryView")
+          .mockImplementation((source, view, options) => {
+            const result = summarize(source, view, options);
+            if (source.evidenceId === parent.evidence_id) visit();
+            return result;
+          });
+        return [() => summary.mockRestore()];
+      },
+    });
+    expect(retry.normalized_result).toMatchObject({
+      parent_evidence_id: parent.evidence_id,
+      summary: {
+        activation_event_count: 522,
+        eager_activation_event_count: 2,
+        content_count: parent.normalized_result.contents.length,
+      },
+    });
   },
 );

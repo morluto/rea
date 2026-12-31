@@ -5,9 +5,11 @@ import {
 } from "../dist/application/BrowserObservationService.js";
 
 import { access } from "node:fs/promises";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 import { CdpBrowserProvider } from "../dist/browser/CdpBrowserProvider.js";
+import { browserObservationReadyPhase } from "../dist/browser/CdpCaptureValues.js";
 import { startRuntimeFixtureBrowser } from "./lib/browser-runtime-fixture-lifecycle.mjs";
 
 import { createBrowserScenarioProvider } from "../dist/composition/browserScenario.js";
@@ -27,13 +29,14 @@ import {
   assertBundleAnalysis,
   assertObservation,
   assertSensitiveShapes,
+  assertStableCaptureScripts,
 } from "./lib/browser-verifier-assertions.mjs";
 import {
   assertScenarioCapture,
   browserScenario,
   browserScenarioInput,
   runScenarioCli as runBrowserScenarioCli,
-  scenarioProfiles,
+  localScenarioProfiles,
   verifyScenarioFailureEvidence,
 } from "./lib/browser-scenario-verifier.mjs";
 import {
@@ -66,14 +69,16 @@ import {
 
 const SCENARIO_SECRET_VALUE = "rea-browser-verifier-secret";
 const SCENARIO_URL_SECRET_VALUE = "rea-browser-url-verifier-secret";
-process.env.REA_BROWSER_VERIFIER_SECRET = SCENARIO_SECRET_VALUE;
-process.env.REA_BROWSER_VERIFIER_URL = SCENARIO_URL_SECRET_VALUE;
 const verifierRun = createVerifierRun();
+const scenarioEnv = {
+  ...process.env,
+  REA_BROWSER_VERIFIER_SECRET: SCENARIO_SECRET_VALUE,
+  REA_BROWSER_VERIFIER_URL: SCENARIO_URL_SECRET_VALUE,
+};
 
 await requireOrdinaryWindowsVerifierCaller();
-const scenarioCommands = await createVerifierCommands();
-const runScenarioCli = (scenario) =>
-  runBrowserScenarioCli(scenario, scenarioCommands);
+const runScenarioCli = (scenario, env) =>
+  runBrowserScenarioCli(scenario, createVerifierCommands, env);
 let site;
 let browser;
 let pageProxy;
@@ -157,6 +162,11 @@ await withVerifierCleanup(async () => {
       "Real Chrome did not return independently approved accessibility text",
     );
   assertSensitiveShapes(withSource.value);
+  const scriptExport = await verifyBrowserScriptExport(executable, undefined, {
+    cdp_endpoint: endpoint,
+    target_id: target,
+    sourceSha256: source.source.artifact.sha256,
+  });
 
   const bundle = await verifyPublicBundle(endpoint, target, site.origin);
 
@@ -171,9 +181,7 @@ await withVerifierCleanup(async () => {
   if (!captureDiff.ok) throw captureDiff.error;
   if (
     captureDiff.value.normalized_result.dimensions.dom_structure.status !==
-      "unchanged" ||
-    captureDiff.value.normalized_result.dimensions.scripts.status !==
-      "unchanged"
+    "unchanged"
   )
     throw new Error(
       `Real Chrome stable capture identities did not reconcile: ${JSON.stringify(
@@ -186,6 +194,11 @@ await withVerifierCleanup(async () => {
         },
       )}`,
     );
+  assertStableCaptureScripts(
+    observed.value,
+    withSource.value,
+    captureDiff.value.normalized_result.dimensions.scripts,
+  );
 
   const screenshot = await provider.captureScreenshot(
     captureWebScreenshotInputSchema.parse({
@@ -214,17 +227,15 @@ await withVerifierCleanup(async () => {
   )
     throw new Error("Real Chrome PNG artifact did not compare identically");
 
-  const sessionPromise = provider.observeSession(
+  const session = await provider.observeSession(
     observeWebSessionInputSchema.parse({
       cdp_endpoint: endpoint,
       allowed_origins: [site.origin],
       target_id: target,
       observation_ms: 1_500,
     }),
+    { progress: whenSessionArmed(() => site.triggerSessionNavigation()) },
   );
-  await delay(250);
-  site.triggerSessionNavigation();
-  const session = await sessionPromise;
   if (!session.ok) throw session.error;
   if (
     !session.value.timeline.some(
@@ -252,10 +263,11 @@ await withVerifierCleanup(async () => {
   try {
     attachedScenario = await runScenarioCli(
       browserScenarioInput(attachedBrowser, site.origin),
+      scenarioEnv,
     );
   } catch (cliError) {
     const direct = await createBrowserScenarioProvider(
-      process.env,
+      scenarioEnv,
     ).captureScenario(browserScenario(attachedBrowser, site.origin));
     if (!direct.ok) {
       const underlying = direct.error.cause;
@@ -295,6 +307,7 @@ await withVerifierCleanup(async () => {
       { ...attachedBrowser, cdp_endpoint: socketUrl },
       site.origin,
     ),
+    scenarioEnv,
   );
   if (
     socketScenario.normalized_result?.browser?.cleanup !==
@@ -313,7 +326,7 @@ await withVerifierCleanup(async () => {
   )
     throw new Error("Browser socket scenario exposed its socket identifier");
 
-  const profilesBefore = await scenarioProfiles();
+  const profilesBefore = await localScenarioProfiles();
   process.stderr.write("Browser verifier: scenario environment\n");
   const scenarioEnvironment = await verifyScenarioEnvironment(
     endpoint,
@@ -341,7 +354,7 @@ await withVerifierCleanup(async () => {
     runScenarioCli,
   );
   const launchedScenario = await createBrowserScenarioProvider(
-    process.env,
+    scenarioEnv,
   ).captureScenario(
     browserScenario(
       {
@@ -357,14 +370,14 @@ await withVerifierCleanup(async () => {
     launchedScenario.value.browser.process_ownership !== "provider-owned"
   )
     throw new Error("Scenario launch did not report owned-process cleanup");
-  const profilesAfter = await scenarioProfiles();
+  const profilesAfter = await localScenarioProfiles();
   if ([...profilesAfter].some((entry) => !profilesBefore.has(entry)))
     throw new Error("Scenario launch retained a temporary browser profile");
   assertScenarioCapture(launchedScenario.value);
   const scenarioFailure = await verifyScenarioFailureEvidence(
     executable,
     site.origin,
-    scenarioCommands,
+    runScenarioCli,
   );
   const scenarioResults = JSON.stringify([
     attachedScenario,
@@ -407,10 +420,6 @@ await withVerifierCleanup(async () => {
     undefined,
     { cdp_endpoint: endpoint, target_id: target },
   );
-  const scriptExport = await verifyBrowserScriptExport(executable, undefined, {
-    cdp_endpoint: endpoint,
-    target_id: target,
-  });
   const moduleTrace = await verifyBrowserModules(executable);
   const captureMetadata = await verifyBrowserCaptureMetadataBudget(endpoint);
   const urlUserInfo = await verifyBrowserUrlUserInfo(endpoint, site.origin);
@@ -421,6 +430,7 @@ await withVerifierCleanup(async () => {
     domNodes: observed.value.dom.nodes.length,
     accessibilityNodes: observed.value.accessibility.nodes.length,
     scripts: observed.value.scripts.items.length,
+    scriptComparison: captureDiff.value.normalized_result.dimensions.scripts,
     networkRequests: observed.value.network.requests.length,
     consoleEvents: observed.value.console.events.length,
     websocketConnections: observed.value.network.websocket_connections.length,
@@ -455,7 +465,6 @@ await withVerifierCleanup(async () => {
     verified: true,
   };
 }, [
-  () => scenarioCommands.close(),
   async () => {
     if (pageProxy !== undefined) {
       process.stderr.write("Browser verifier cleanup: closing page proxy\n");
@@ -517,6 +526,15 @@ async function verifyPublicBundle(endpoint, target, origin) {
   return evidence.normalized_result;
 }
 
+function whenSessionArmed(action) {
+  return {
+    report({ phase, completed }) {
+      if (phase === "browser_observation" && completed === 1) action();
+      return Promise.resolve();
+    },
+  };
+}
+
 async function verifyPageScopedTransport(provider, proxy, origin) {
   const target = await pageTarget(provider, proxy.endpoint);
   const input = inspectWebPageInputSchema.parse({
@@ -531,40 +549,39 @@ async function verifyPageScopedTransport(provider, proxy, origin) {
     throw new Error("Page-scoped CDP transport returned no DOM nodes");
 
   const controller = new AbortController();
-  const cancelledPromise = provider.inspectPage(
+  const cancelled = await provider.inspectPage(
     { ...input, observation_ms: 5_000 },
-    { signal: controller.signal },
+    {
+      signal: controller.signal,
+      progress: {
+        report({ phase }) {
+          if (phase === browserObservationReadyPhase)
+            setImmediate(() => controller.abort());
+          return Promise.resolve();
+        },
+      },
+    },
   );
-  await delay(100);
-  controller.abort();
-  const cancelled = await cancelledPromise;
   if (
     cancelled.ok ||
+    !controller.signal.aborted ||
     cancelled.error._tag !== "AnalysisCancelledError" ||
+    cancelled.error.cause !== controller.signal.reason ||
     cancelled.error.operation !== "inspect_web_page"
   )
     throw new Error(
       "Page-scoped CDP cancellation lost its operation semantics",
     );
 
-  const disconnectedPromise = provider.observeSession(
+  const disconnected = await provider.observeSession(
     observeWebSessionInputSchema.parse({
       cdp_endpoint: proxy.endpoint,
       allowed_origins: [origin],
       target_id: target,
       observation_ms: 5_000,
     }),
-    {
-      progress: {
-        report(event) {
-          if (event.phase === "browser_observation" && event.completed === 1)
-            proxy.disconnectClients();
-          return Promise.resolve();
-        },
-      },
-    },
+    { progress: whenSessionArmed(() => proxy.disconnectClients()) },
   );
-  const disconnected = await disconnectedPromise;
   if (
     !disconnected.ok ||
     disconnected.value.window.end_reason !== "transport_disconnected" ||
@@ -621,8 +638,4 @@ async function pageTarget(provider, endpoint) {
     await delay(25);
   }
   throw new Error("Real Chrome did not expose the local test page target");
-}
-
-function delay(milliseconds) {
-  return new Promise((resolve) => setTimeout(resolve, milliseconds));
 }

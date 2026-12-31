@@ -96,6 +96,8 @@ export const parsePostgrestFilter = (
   }
   if (op === "is") {
     const lower = rest.toLowerCase();
+    if (lower === "not_null")
+      return { operator: "is", value: "null", negated: !negated };
     if (
       lower === "null" ||
       lower === "true" ||

@@ -220,6 +220,7 @@ function initializeShowcaseTabs() {
   let current = 0;
   let animation = null;
   let stoppedForInteraction = root.matches(":focus-within");
+  let inViewport = !("IntersectionObserver" in window);
 
   const select = (index, focus) => {
     current = (index + tabs.length) % tabs.length;
@@ -245,9 +246,11 @@ function initializeShowcaseTabs() {
     stop();
   };
 
+  const canRotate = () =>
+    inViewport && !still.matches && !stoppedForInteraction && !document.hidden;
   const play = () => {
     stop();
-    if (still.matches || stoppedForInteraction || document.hidden) return;
+    if (!canRotate()) return;
     if (typeof progress?.animate !== "function") return;
     animation = progress.animate(
       [{ transform: "scaleX(0)" }, { transform: "scaleX(1)" }],
@@ -283,26 +286,26 @@ function initializeShowcaseTabs() {
       select(target, true);
     });
   });
-  const pause = () => animation?.pause();
-  const resume = () => {
-    if (!document.hidden && !root.matches(":hover")) animation?.play();
+  const syncPlayback = () => {
+    if (!canRotate()) animation?.pause();
+    else if (animation === null) play();
+    else if (root.matches(":hover")) animation.pause();
+    else animation.play();
   };
-  const syncVisibility = () => {
-    if (document.hidden) {
-      pause();
-      return;
-    }
-    if (animation === null) play();
-    else resume();
-  };
-  root.addEventListener("pointerenter", pause);
-  root.addEventListener("pointerleave", resume);
+  root.addEventListener("pointerenter", syncPlayback);
+  root.addEventListener("pointerleave", syncPlayback);
   root.addEventListener("focusin", stopForInteraction);
   listenForMotionChanges(still, () => {
     if (still.matches) stop();
-    else play();
+    else syncPlayback();
   });
-  document.addEventListener("visibilitychange", syncVisibility);
+  document.addEventListener("visibilitychange", syncPlayback);
+  if ("IntersectionObserver" in window) {
+    new window.IntersectionObserver(([entry]) => {
+      inViewport = entry.isIntersecting;
+      syncPlayback();
+    }).observe(root);
+  }
   const revealPanel = () => {
     const target = homeFragmentTarget(window.location.hash);
     if (!target || !root.contains(target)) return;
@@ -318,7 +321,7 @@ function initializeShowcaseTabs() {
   window.addEventListener("hashchange", revealPanel);
   tablist.hidden = false;
   revealPanel();
-  play();
+  syncPlayback();
 }
 
 function initializeHeroArt() {

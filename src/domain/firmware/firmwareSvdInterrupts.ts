@@ -1,3 +1,4 @@
+import { appendToMapList } from "../appendToMapList.js";
 import type { ParseFailureError } from "../parseFailure.js";
 import { err, ok, type Result } from "../result.js";
 import { xmlChildrenNamed, xmlFirstChildTrimmedText } from "../xmlDocument.js";
@@ -7,8 +8,7 @@ import {
   type SvdParseOptions,
 } from "./firmwareSvdXml.js";
 
-export interface SvdInterruptCandidate {
-  readonly irqNumber: number;
+interface SvdInterruptCandidate {
   readonly interruptName: string;
   readonly peripheralName: string;
 }
@@ -33,19 +33,70 @@ export type SvdInterruptParseError =
 const HEX_IRQ_VALUE = /^0[xX][0-9a-fA-F]+$/u;
 const DECIMAL_IRQ_VALUE = /^\+?[0-9]+$/u;
 
-const parseIrqNumber = (raw: string): number | null => {
-  const normalized = raw.trim();
-  const parsed = HEX_IRQ_VALUE.test(normalized)
-    ? Number.parseInt(normalized.slice(2), 16)
-    : DECIMAL_IRQ_VALUE.test(normalized)
-      ? Number.parseInt(normalized, 10)
+const parseIrqNumber = (value: string | null): number | null => {
+  if (value === null) return null;
+  const parsed = HEX_IRQ_VALUE.test(value)
+    ? Number.parseInt(value.slice(2), 16)
+    : DECIMAL_IRQ_VALUE.test(value)
+      ? Number.parseInt(value, 10)
       : Number.NaN;
   return Number.isSafeInteger(parsed) ? parsed : null;
 };
 
-interface IrqCandidateAccumulator {
-  readonly items: SvdInterruptCandidate[];
-}
+const unboundInterrupt = (
+  peripheral: string,
+  name: string | null,
+  value: string | null,
+  irqNumber: number | null,
+): readonly string[] => {
+  if (name === null && irqNumber !== null && value !== null)
+    return [
+      'CMSIS-SVD interrupt with <value> "',
+      value,
+      '" of peripheral ',
+      peripheral,
+      " has no <name>; it was not bound.",
+    ];
+  const subject =
+    name === null
+      ? [
+          "CMSIS-SVD interrupt of peripheral ",
+          peripheral,
+          " has no <name> and ",
+        ]
+      : ["CMSIS-SVD interrupt ", name, " of peripheral ", peripheral, " has "];
+  if (value === null) return [...subject, "no <value>; it was not bound."];
+  return [
+    ...subject,
+    'value "',
+    value,
+    '", which is not a non-negative integer; it was not bound.',
+  ];
+};
+
+const resolveInterruptNames = (
+  rawByIrq: ReadonlyMap<number, readonly SvdInterruptCandidate[]>,
+): ReadonlyMap<number, SvdIrqLookupEntry> => {
+  const lookup = new Map<number, SvdIrqLookupEntry>();
+  for (const [irqNumber, candidates] of rawByIrq) {
+    const first = candidates[0]!;
+    const sharedName = candidates.every(
+      (candidate) => candidate.interruptName === first.interruptName,
+    );
+    lookup.set(irqNumber, {
+      irqNumber,
+      primaryName: sharedName ? first.interruptName : null,
+      primaryPeripheral: candidates.length === 1 ? first.peripheralName : null,
+      ambiguousNames: sharedName
+        ? []
+        : candidates.map(
+            ({ peripheralName, interruptName }) =>
+              `${peripheralName}:${interruptName}`,
+          ),
+    });
+  }
+  return lookup;
+};
 
 export const parseSvdInterruptMap = (
   svdXml: string,
@@ -59,7 +110,7 @@ export const parseSvdInterruptMap = (
     return ok({ byIrq: new Map(), skipped });
   }
 
-  const rawByIrq = new Map<number, IrqCandidateAccumulator>();
+  const rawByIrq = new Map<number, SvdInterruptCandidate[]>();
   const boundByPeripheral = new Map<string, Map<number, Set<string>>>();
   const chargeExpandedChars = createSvdExpansionCharge(
     maxExpandedChars,
@@ -105,52 +156,11 @@ export const parseSvdInterruptMap = (
     for (const intEl of interrupts) {
       const intName = xmlFirstChildTrimmedText(intEl, "name");
       const valueText = xmlFirstChildTrimmedText(intEl, "value");
-      const irqNumber = valueText === null ? null : parseIrqNumber(valueText);
-      if (intName === null) {
-        const skippedError =
-          valueText === null
-            ? appendSkipped([
-                "CMSIS-SVD interrupt of peripheral ",
-                periphName,
-                " has no <name> and no <value>; it was not bound.",
-              ])
-            : irqNumber === null
-              ? appendSkipped([
-                  "CMSIS-SVD interrupt of peripheral ",
-                  periphName,
-                  ' has no <name> and value "',
-                  valueText,
-                  '", which is not a non-negative integer; it was not bound.',
-                ])
-              : appendSkipped([
-                  'CMSIS-SVD interrupt with <value> "',
-                  valueText,
-                  '" of peripheral ',
-                  periphName,
-                  " has no <name>; it was not bound.",
-                ]);
-        if (skippedError !== null) return err(skippedError);
-        continue;
-      }
-      if (irqNumber === null) {
-        const skippedError =
-          valueText === null
-            ? appendSkipped([
-                "CMSIS-SVD interrupt ",
-                intName,
-                " of peripheral ",
-                periphName,
-                " has no <value>; it was not bound.",
-              ])
-            : appendSkipped([
-                "CMSIS-SVD interrupt ",
-                intName,
-                " of peripheral ",
-                periphName,
-                ' has value "',
-                valueText,
-                '", which is not a non-negative integer; it was not bound.',
-              ]);
+      const irqNumber = parseIrqNumber(valueText);
+      if (intName === null || irqNumber === null) {
+        const skippedError = appendSkipped(
+          unboundInterrupt(periphName, intName, valueText, irqNumber),
+        );
         if (skippedError !== null) return err(skippedError);
         continue;
       }
@@ -167,48 +177,12 @@ export const parseSvdInterruptMap = (
         boundByIrq.set(irqNumber, boundNames);
       }
       boundNames.add(intName);
-      let acc = rawByIrq.get(irqNumber);
-      if (acc === undefined) {
-        acc = {
-          items: [
-            {
-              irqNumber,
-              interruptName: intName,
-              peripheralName: periphName,
-            },
-          ],
-        };
-        rawByIrq.set(irqNumber, acc);
-      } else {
-        acc.items.push({
-          irqNumber,
-          interruptName: intName,
-          peripheralName: periphName,
-        });
-      }
+      appendToMapList(rawByIrq, irqNumber, {
+        interruptName: intName,
+        peripheralName: periphName,
+      });
     }
   }
 
-  const lookup = new Map<number, SvdIrqLookupEntry>();
-  for (const [irqNumber, acc] of rawByIrq.entries()) {
-    if (acc.items.length === 1) {
-      const only = acc.items[0]!;
-      lookup.set(irqNumber, {
-        irqNumber,
-        primaryName: only.interruptName,
-        primaryPeripheral: only.peripheralName,
-        ambiguousNames: [],
-      });
-    } else {
-      lookup.set(irqNumber, {
-        irqNumber,
-        primaryName: null,
-        primaryPeripheral: null,
-        ambiguousNames: acc.items.map(
-          (c) => `${c.peripheralName}:${c.interruptName}`,
-        ),
-      });
-    }
-  }
-  return ok({ byIrq: lookup, skipped });
+  return ok({ byIrq: resolveInterruptNames(rawByIrq), skipped });
 };

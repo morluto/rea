@@ -1,3 +1,4 @@
+import { createDeferred } from "../../fixtures/deferred.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
@@ -35,7 +36,7 @@ it.each([false, true])(
         throw new Error("cleanup failed");
       });
     try {
-      const result = await runCliJavaScriptApplicationAnalysis(
+      const { value: result } = await runCliJavaScriptApplicationAnalysis(
         { input_path: root },
         {},
         controller.signal,
@@ -73,7 +74,7 @@ it("retains completed JavaScript Evidence when cancellation arrives during final
       controller.abort("stop after analysis");
     });
   try {
-    const result = await runCliJavaScriptApplicationAnalysis(
+    const { value: result } = await runCliJavaScriptApplicationAnalysis(
       { input_path: root },
       {},
       controller.signal,
@@ -135,7 +136,7 @@ it("retains completed Evidence and inspector remediation when an artifact and th
     if (denied) throw hookFailure;
   });
   try {
-    const result = await runCliJavaScriptApplicationAnalysis(
+    const { value: result } = await runCliJavaScriptApplicationAnalysis(
       { input_path: root },
       {},
       undefined,
@@ -199,7 +200,7 @@ it.each([false, true])(
         await retryCleanup();
       });
     try {
-      const result = await runCliJavaScriptApplicationAnalysis(
+      const { value: result } = await runCliJavaScriptApplicationAnalysis(
         { input_path: root },
         {},
         controller.signal,
@@ -252,7 +253,7 @@ it("keeps the primary analysis error when one-shot finalization fails and retain
     released = true;
   });
   try {
-    const result = await runCliJavaScriptApplicationAnalysis(
+    const { value: result } = await runCliJavaScriptApplicationAnalysis(
       {},
       {},
       undefined,
@@ -314,7 +315,7 @@ it("preserves the pre-delivery retry and final close retry before projecting the
     },
   });
   try {
-    const result = await runCliJavaScriptApplicationAnalysis(
+    const { value: result } = await runCliJavaScriptApplicationAnalysis(
       {},
       {},
       undefined,
@@ -331,15 +332,12 @@ it("preserves the pre-delivery retry and final close retry before projecting the
 it("shares one in-flight JavaScript worker shutdown between callers", async () => {
   await closeCliResources();
   let calls = 0;
-  let release = (): void => {};
-  const gate = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+  const gate = createDeferred<void>();
   ArtifactResourceScope.prototype.close = function (
     this: ArtifactResourceScope,
   ) {
     calls += 1;
-    return gate.then(() => originalClose.call(this));
+    return gate.promise.then(() => originalClose.call(this));
   };
 
   try {
@@ -353,10 +351,10 @@ it("shares one in-flight JavaScript worker shutdown between callers", async () =
     await Promise.resolve();
     expect(secondSettled).toBe(false);
     expect(calls).toBe(1);
-    release();
+    gate.resolve();
     await Promise.all([first, second]);
     expect(calls).toBe(1);
   } finally {
-    release();
+    gate.resolve();
   }
 });

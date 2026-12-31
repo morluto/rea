@@ -164,22 +164,6 @@ export class ControllableAnalysisClient implements AnalysisClient {
   }
 }
 
-export const createDeferred = <T>(): {
-  readonly promise: Promise<T>;
-  resolve(value: T): void;
-} => {
-  let resolvePromise: ((value: T) => void) | undefined;
-  const promise = new Promise<T>((resolve) => {
-    resolvePromise = resolve;
-  });
-  return {
-    promise,
-    resolve(value) {
-      resolvePromise?.(value);
-    },
-  };
-};
-
 const cacheCapability = (
   provider: CapabilityDescriptor["provider"],
   operation: "address_name" | "set_address_name",

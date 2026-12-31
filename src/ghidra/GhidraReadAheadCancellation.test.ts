@@ -25,6 +25,23 @@ describe("Ghidra read-ahead cancellation", () => {
     expect(cancellation.owns(1)).toBe(true);
   });
 
+  it.each([0, 1])(
+    "keeps the running batch cancellable when a later request sends %i names",
+    (sent) => {
+      const { generations, cancellation } = watcher();
+      const running = new AbortController();
+      cancellation.admitted(2, running.signal);
+      cancellation.watch(running.signal);
+      const later = new AbortController();
+      cancellation.admitted(sent, later.signal);
+      cancellation.watch(later.signal);
+      later.abort();
+      expect(generations).toEqual([]);
+      running.abort();
+      expect(generations).toEqual([1]);
+    },
+  );
+
   it("abandons read-ahead when an earlier listener stops abort propagation", () => {
     const { generations, cancellation } = watcher();
     const controller = new AbortController();

@@ -235,31 +235,46 @@ Not yet read: v4 `.apk.idsig` (a sibling file), verity (`0x0421`/`0x0423`/`0x042
 
 ## Bounds and errors
 
-The archive is read once, bounded at 512 MiB, without following symlinks and
-with change detection. ZIP tail offsets, the central-directory size and signing
-block spans used by the reader are checked against their containing sections,
-including the complete central-directory extent before ZIP end records. A process-wide queue permits
+The archive is read once, bounded by `max_file_bytes` (default 512 MiB, range
+1..4 GiB), without following symlinks and with change detection. ZIP tail
+offsets, the central-directory size and signing block spans used by the reader
+are checked against their containing sections, including the complete
+central-directory extent before ZIP end records. A process-wide queue permits
 one active whole-file inspection and eight pending scans across provider
 instances; pending scans retain no APK bytes and can be cancelled with their
 original reason. Further requests receive a capacity error. The active slot
-is held through parsing and cleanup. Signers per scheme, v1 signers and
-lineage nodes are capped at 32 each as resource admission limits, not format
-maxima (apksig separately accepts at most 10 v1 signers). Each v1 block is
-inflated to at most 1 MiB, and its BER is read within 32 levels of nesting and
-65,536 elements, with at most 32 certificates and 32 `SignerInfo`s; BER
-indefinite lengths and constructed OCTET STRING fields are accepted. Embedded
-X.509 certificates retain their DER requirement. The report's size is
-bounded from above by those counts before anything is materialised, and the exact
-serialized size of the report together with its limitations (which repeat
-archive names) is then checked against an 8 MiB output budget (the exact check
-is authoritative); an over-budget report is refused, not truncated.
+is held through parsing and cleanup. Resource admission counts are configurable
+per call (not format maxima; apksig separately accepts at most 10 v1 signers):
 
-Signing blocks admit at most 4096 ID/value pairs; at most 4096 signing-relevant
-META-INF entries are retained. These fixed counts, signer/lineage counts and the
-report byte budget return nonretryable `resource_constraint` errors naming the
-effective allowance. This release has no runtime override for them. Waiting for
-an active scan cannot raise a fixed count, and complete CLI JSON cannot raise the
-report budget. Occupied scan-queue capacity remains retryable after a scan finishes.
+| Parameter                  | Default | Range      | Unit  |
+| -------------------------- | ------- | ---------- | ----- |
+| `max_file_bytes`           | 512 MiB | 1..4 GiB   | bytes |
+| `max_output_bytes`         | 8 MiB   | 1..128 MiB | bytes |
+| `max_signing_block_pairs`  | 4,096   | 1..65,536  | count |
+| `max_v1_signature_entries` | 4,096   | 1..65,536  | count |
+| `max_v1_signers`           | 32      | 1..512     | count |
+| `max_signers`              | 32      | 1..512     | count |
+| `max_lineage_nodes`        | 32      | 1..512     | count |
+| `max_scheme_elements`      | 4,096   | 1..65,536  | count |
+
+Each v1 block is inflated to at most 1 MiB, and its BER is read within 32 levels
+of nesting and 65,536 elements, with at most 32 certificates and 32
+`SignerInfo`s; BER indefinite lengths and constructed OCTET STRING fields are
+accepted. Embedded X.509 certificates retain their DER requirement. The report's
+size is bounded from above by those counts before anything is materialised, and
+the exact serialized size of the report together with its limitations (which
+repeat archive names) is then checked against `max_output_bytes` (the exact
+check is authoritative); an over-budget report is refused, not truncated.
+
+Exceeding any of the per-call budgets above returns a nonretryable
+`resource_constraint` error with structured `details.limit`
+(`control_kind: "parameter"`, `applies_at: "next_call"`). Omitted budget
+parameters stay omitted from Evidence `parameters`. Exact totals report
+`required_value` (`max_file_bytes`, `max_v1_signers`, and the exact serialized
+`max_output_bytes` check); early-stop scans and the pre-materialization output
+estimate omit `required_value`. Waiting for an active scan cannot raise a
+per-call budget, and complete CLI JSON cannot raise `max_output_bytes`. Occupied
+scan-queue capacity remains retryable after a scan finishes.
 
 The whole-file reader allocates the selected snapshot and bounded read scratch;
 total process memory exceeds the selected file's size. It also computes the complete
@@ -287,9 +302,11 @@ When `inspect-apk-signature --json` returns `unsupported_target`, check
 signature reports `truncated` with `details.field` set to `header` and the
 available and required byte counts. The same applies to a recognized ZIP record
 cut inside its fixed header. For example, a local file header needs 30 bytes.
-A ZIP with complete local headers but no
-end-of-central-directory record reports `malformed` with `details.format` set
-to `zip`. A central-directory offset that leaves the 16-byte block magic before
+If the end-of-central-directory record is missing and the entire archive
+fits in the ZIP tail window, REA checks for a cut inside a declared record.
+A proven shortfall reports `truncated` with the record offset and byte counts.
+Otherwise a ZIP with local headers but no end record reports `malformed`
+with `details.format` set to `zip`. A central-directory offset that leaves the 16-byte block magic before
 it but fewer than the 24-byte signing block footer reports `truncated` with
 `details.field` set to `signing block footer`, the central-directory offset as
 `available_bytes`, and 24 as `required_bytes`. Retrieve a complete copy before

@@ -106,6 +106,7 @@ const validateNormalizedViewOptIn = (
     return err(
       new EvidenceIntegrityError(
         "Function comparison include_normalized_views selection is not a boolean",
+        { constraint: "include_normalized_views" },
       ),
     );
   for (const { parameter, maximum } of RECORDED_VIEW_CONTROLS) {
@@ -121,6 +122,7 @@ const validateNormalizedViewOptIn = (
       return err(
         new EvidenceIntegrityError(
           `Function comparison ${parameter} is not an integer from 1 to ${String(maximum)} recorded with include_normalized_views`,
+          { constraint: parameter },
         ),
       );
   }
@@ -183,6 +185,7 @@ const validateSelfComparison = (
     ? err(
         new EvidenceIntegrityError(
           "Same-Evidence function comparison must cite the same source on both sides",
+          { constraint: "one-source-is-unchanged" },
         ),
       )
     : ok(undefined);

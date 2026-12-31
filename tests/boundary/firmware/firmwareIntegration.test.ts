@@ -1,9 +1,14 @@
 import { fileIdentity } from "../../fixtures/evidenceSubject.js";
 import { STDIO_DEFAULT_MAX_BUFFER_SIZE } from "@modelcontextprotocol/server";
 import { access, mkdir, readFile, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
-import { expect, it as test, vi } from "vitest";
+import { join } from "node:path";
+import { setImmediate as nextTurn } from "node:timers/promises";
+import { phaseGate } from "../../support/lifecycleHarness.js";
+import { AnalysisCancelledError } from "../../../src/domain/analysisErrorCore.js";
+import { expect, it as test } from "vitest";
 import { expectProviderLaunchCleanup } from "../../support/process/expectProviderLaunchCleanup.js";
+import { failNextOutputTreeSetup } from "../../support/outputTreeSetupFailure.js";
+import { injectPublishedDirectoryCloseFailure } from "../../support/publishedDirectoryCloseFailure.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { firmwareFixture } from "../../fixtures/firmware/provider.js";
 import { firmwareResultSchemas } from "../../../src/domain/firmware/firmwareAnalysis.js";
@@ -12,10 +17,9 @@ import { FIRMWARE_LIMITS } from "../../../src/firmware/FirmwareRelease.js";
 import { FirmwareProvider } from "../../../src/firmware/FirmwareProvider.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { AnalysisError } from "../../../src/domain/analysisErrorBase.js";
-import { toolContract } from "../../../src/contracts/toolContracts.js";
+import { contractNamed } from "../../../src/cli/contractCliDescription.js";
+import { FIRMWARE_TOOL_CONTRACTS } from "../../../src/contracts/firmware/firmwareToolContracts.js";
 import { createToolResultDelivery } from "../../../src/server/toolResult.js";
-import { SafeOutputTree } from "../../../src/resources/SafeOutputTree.js";
-import { SafeOutputTreeCreationFailure } from "../../../src/resources/SafeOutputTreeCreationFailure.js";
 
 const stageGapsWithContinuations = (
   result: ReturnType<typeof firmwareResultSchemas.extract_firmware.parse>,
@@ -41,42 +45,6 @@ const extractFixture = (fixture: Awaited<ReturnType<typeof firmwareFixture>>) =>
     path: fixture.path,
     output_directory: fixture.output,
   });
-
-const directoryCloseFailure = vi.hoisted(() => ({
-  mode: "off" as "off" | "transient" | "persistent",
-  attempts: 0,
-  parent: "",
-}));
-
-vi.mock("node:fs/promises", async (importOriginal) => {
-  const filesystem = await importOriginal<typeof import("node:fs/promises")>();
-  return {
-    ...filesystem,
-    open: async (...args: Parameters<typeof filesystem.open>) => {
-      const handle = await filesystem.open(...args);
-      if (
-        directoryCloseFailure.mode !== "off" &&
-        String(args[0]) === directoryCloseFailure.parent &&
-        (await handle.stat()).isDirectory()
-      ) {
-        const close = handle.close.bind(handle);
-        let attempted = false;
-        handle.close = async () => {
-          directoryCloseFailure.attempts += 1;
-          if (
-            directoryCloseFailure.mode === "persistent" ||
-            (directoryCloseFailure.mode === "transient" && !attempted)
-          ) {
-            attempted = true;
-            throw new Error("injected published directory close failure");
-          }
-          await close();
-        };
-      }
-      return handle;
-    },
-  };
-});
 
 const delivery = createToolResultDelivery(STDIO_DEFAULT_MAX_BUFFER_SIZE);
 
@@ -209,25 +177,9 @@ it("extracts a selected interval with verified file identity and parent-byte lin
 
 it("retains a setup-failed publication tree for provider cleanup retry", async () => {
   const fixture = await firmwareFixture();
-  const createTree = SafeOutputTree.create.bind(SafeOutputTree);
-  let cleanupAttempts = 0;
   let retained: AnalysisError | undefined;
-  const create = vi
-    .spyOn(SafeOutputTree, "create")
-    .mockImplementationOnce(async (outputRoot, platform) => {
-      const tree = await createTree(outputRoot, platform);
-      const rollbackTree = tree.rollback.bind(tree);
-      vi.spyOn(tree, "rollback").mockImplementation(async () => {
-        cleanupAttempts += 1;
-        if (cleanupAttempts === 1)
-          throw new Error("injected first cleanup failure");
-        return rollbackTree();
-      });
-      throw new SafeOutputTreeCreationFailure(
-        new Error("injected post-acquisition setup failure"),
-        tree,
-      );
-    });
+  const gate = phaseGate();
+  const setup = failNextOutputTreeSetup(() => gate.hold());
   try {
     const result = await fixture.service.execute("extract_firmware", {
       path: fixture.path,
@@ -248,11 +200,32 @@ it("retains a setup-failed publication tree for provider cleanup retry", async (
       "injected post-acquisition setup failure",
     );
     await expect(access(fixture.output)).resolves.toBeUndefined();
+    const controller = new AbortController();
+    const pending = fixture.service.execute(
+      "inspect_firmware_regions",
+      { path: fixture.path },
+      { signal: controller.signal },
+    );
+    await gate.reached(pending, "retained output rollback");
+    const reason = new Error("Cancelled during output rollback");
+    controller.abort(reason);
+    const outcome = await Promise.race([
+      pending,
+      nextTurn("waiting for rollback" as const),
+    ]);
+    if (typeof outcome === "string") throw new Error(outcome);
+    if (outcome.ok) throw new Error("Expected cancelled request");
+    expect(outcome.error).toBeInstanceOf(AnalysisCancelledError);
+    expect(outcome.error.cause).toBe(reason);
+    expect(retained.cleanupIncomplete).toBe(true);
+    expect(setup.cleanupAttempts()).toBe(2);
+    await access(fixture.output);
   } finally {
-    create.mockRestore();
+    gate.release();
+    setup.restore();
   }
   await fixture.close();
-  expect(cleanupAttempts).toBe(2);
+  expect(setup.cleanupAttempts()).toBe(2);
   expect(retained?.cleanupIncomplete).toBe(false);
   await expect(access(fixture.output)).rejects.toMatchObject({
     code: "ENOENT",
@@ -261,7 +234,9 @@ it("retains a setup-failed publication tree for provider cleanup retry", async (
 
 it("returns firmware output after a transient published-directory close failure", async () => {
   const fixture = await firmwareFixture();
-  const closeFailure = injectPublishedDirectoryCloseFailure(false);
+  const closeFailure = await injectPublishedDirectoryCloseFailure(
+    fixture.output,
+  );
   try {
     const result = await fixture.service.execute("extract_firmware", {
       path: fixture.path,
@@ -276,7 +251,8 @@ it("returns firmware output after a transient published-directory close failure"
     expect(await readFile(normalized.files[0]?.path ?? "", "utf8")).toBe(
       "firmware=true\n",
     );
-    expect(closeFailure.attempts()).toBeGreaterThanOrEqual(2);
+    expect(closeFailure.wasInjected()).toBe(true);
+    expect(closeFailure.owners.length).toBeGreaterThanOrEqual(2);
   } finally {
     closeFailure.restore();
   }
@@ -285,7 +261,10 @@ it("returns firmware output after a transient published-directory close failure"
 it("retains the complete firmware result when published output cleanup stays uncertain", async () => {
   const fixture = await firmwareFixture();
   let retained: AnalysisError | undefined;
-  const closeFailure = injectPublishedDirectoryCloseFailure(true);
+  const closeFailure = await injectPublishedDirectoryCloseFailure(
+    fixture.output,
+    true,
+  );
   try {
     const result = await fixture.service.execute("extract_firmware", {
       path: fixture.path,
@@ -325,8 +304,10 @@ it("retains the complete firmware result when published output cleanup stays unc
     expect(await readFile(`${fixture.output}/rootfs/config`, "utf8")).toBe(
       "firmware=true\n",
     );
-    expect(closeFailure.attempts()).toBeGreaterThanOrEqual(2);
+    expect(closeFailure.wasInjected()).toBe(true);
+    expect(closeFailure.owners.length).toBeGreaterThanOrEqual(2);
   } finally {
+    closeFailure.allowCleanup();
     closeFailure.restore();
   }
   await fixture.close();
@@ -620,26 +601,6 @@ it("carries the owning multi-file stage on a task-level dependency gap", async (
   ]);
 });
 
-const injectPublishedDirectoryCloseFailure = (persistent: boolean) => {
-  directoryCloseFailure.attempts = 0;
-  const commit = SafeOutputTree.prototype.commit;
-  const spy = vi
-    .spyOn(SafeOutputTree.prototype, "commit")
-    .mockImplementation(async function (this: SafeOutputTree) {
-      directoryCloseFailure.mode = persistent ? "persistent" : "transient";
-      directoryCloseFailure.parent = dirname(this.outputRoot);
-      await commit.call(this);
-    });
-  return {
-    attempts: () => directoryCloseFailure.attempts,
-    restore: () => {
-      directoryCloseFailure.mode = "off";
-      directoryCloseFailure.parent = "";
-      spy.mockRestore();
-    },
-  };
-};
-
 it.each(["depth", "dependency", "link"])(
   "reports partial extraction for %s without losing inline results",
   async (mode) => {
@@ -750,16 +711,34 @@ it("distinguishes a real output file named $input from the selected original", a
   await expectProviderLaunchCleanup(fixture.launches);
 });
 
-it.each(["hash", "malformed", "budget", "missing-file"])(
+const unreadable = (details: object) => ({
+  code: "unreadable_output",
+  details,
+});
+it.each([
+  ["hash", unreadable({ reason: expect.stringContaining("disagree") })],
+  ["malformed", unreadable({ diagnostics: { report_state: "invalid_json" } })],
+  [
+    "budget",
+    {
+      code: "resource_constraint",
+      details: {
+        limit: { parameter: "max_output_bytes", effective_value: 1000 },
+      },
+    },
+  ],
+  ["missing-file", unreadable({ reason: expect.stringContaining("absent") })],
+])(
   "rejects invalid or over-budget extraction and rolls back output: %s",
-  async (mode) => {
+  async (mode, failure) => {
     const fixture = await firmwareFixture(mode);
     const result = await fixture.service.execute("extract_firmware", {
       path: fixture.path,
       output_directory: fixture.output,
       ...(mode === "budget" ? { max_output_bytes: 1000 } : {}),
     });
-    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error("Expected extraction refusal");
+    expect(projectAnalysisError(result.error)).toMatchObject(failure);
     await expect(access(fixture.output)).rejects.toMatchObject({
       code: "ENOENT",
     });
@@ -804,8 +783,12 @@ it("retains startup stderr when Unblob exits 1 without a report", async () => {
   };
   expect(projectAnalysisError(result.error)).toMatchObject({ details });
   expect(
-    delivery.toCallToolResult(result, toolContract("extract_firmware"))
-      .structuredContent,
+    (
+      await delivery.toCallToolResult(
+        result,
+        contractNamed(FIRMWARE_TOOL_CONTRACTS, "extract_firmware"),
+      )
+    ).structuredContent,
   ).toMatchObject({ error: { details } });
   expect(result).toMatchObject({
     ok: false,
@@ -863,8 +846,12 @@ it.each([
       "rea doctor",
     );
     expect(
-      delivery.toCallToolResult(result, toolContract(operation))
-        .structuredContent,
+      (
+        await delivery.toCallToolResult(
+          result,
+          contractNamed(FIRMWARE_TOOL_CONTRACTS, operation),
+        )
+      ).structuredContent,
     ).toMatchObject({ error });
     await expectProviderLaunchCleanup(fixture.launches);
   },

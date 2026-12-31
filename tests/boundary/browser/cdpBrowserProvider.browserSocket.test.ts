@@ -1,8 +1,8 @@
+import { listenOnLoopback } from "../../support/listenOnLoopback.js";
 import { createServer, type Socket } from "node:net";
 
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import {
-  controlledCleanup,
   phaseArrival,
   phaseGate,
   type PhaseGate,
@@ -488,10 +488,11 @@ const expectDiscoveryTimeout = async (
 ): Promise<void> => {
   const controller = new AbortController();
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const owner = new CdpTargetSessionOwner();
   const opening = openCdpEndpoint(
     browserObservationEndpointSchema.parse(url),
     "list_browser_targets",
-    { signal: controller.signal, discoveryTimeoutMs: 50 },
+    { owner, signal: controller.signal, discoveryTimeoutMs: 50 },
   );
   try {
     await reached.reached(opening, "discovery producer request");
@@ -512,6 +513,7 @@ const expectDiscoveryTimeout = async (
     controller.abort();
     vi.useRealTimers();
     await Promise.allSettled([opening]);
+    await owner.close();
   }
 };
 
@@ -538,12 +540,7 @@ describe("CdpBrowserProvider: browser socket discovery deadline", () => {
       socket.on("close", () => sockets.delete(socket));
       socket.once("data", () => sent.arrive());
     });
-    await new Promise<void>((resolve) =>
-      server.listen(0, "127.0.0.1", resolve),
-    );
-    const address = server.address();
-    if (address === null || typeof address === "string")
-      throw new Error("Expected a TCP listener address");
+    const address = await listenOnLoopback(server);
     onTestFinished(async () => {
       for (const socket of sockets) socket.destroy();
       await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -578,7 +575,7 @@ const startPeerObservation = (
   return { controller, endpoint, observing, started, target };
 };
 
-const observePeerDuringDetachFailure = async (refuseClose = false) => {
+const observePeerDuringDetachFailure = async () => {
   const browser = await startFakeCdpBrowser({
     commandError: ({ method }) =>
       method === "Target.detachFromTarget"
@@ -586,24 +583,17 @@ const observePeerDuringDetachFailure = async (refuseClose = false) => {
         : undefined,
   });
   const provider = new CdpBrowserProvider();
-  const cleanup = controlledCleanup({ refused: refuseClose });
-  const originalClose = CdpConnection.prototype.close;
-  const closeSpy = vi
-    .spyOn(CdpConnection.prototype, "close")
-    .mockImplementation(function (this: CdpConnection) {
-      return cleanup.close(() => originalClose.call(this));
-    });
+  const close = vi.spyOn(CdpConnection.prototype, "close");
   const { controller, endpoint, observing, started, target } =
     startPeerObservation(provider, browser.browserWebSocketUrl);
   onTestFinished(async () => {
-    cleanup.allow();
+    close.mockRestore();
     controller.abort();
     try {
       await Promise.allSettled([observing]);
       await provider.close();
       await waitFor(() => expect(browser.activeConnectionCount()).toBe(0));
     } finally {
-      closeSpy.mockRestore();
       await browser.close();
     }
   });
@@ -617,7 +607,7 @@ const observePeerDuringDetachFailure = async (refuseClose = false) => {
     );
   return {
     browser,
-    cleanup,
+    close,
     controller,
     endpoint,
     inspect,
@@ -715,11 +705,11 @@ describe("CdpBrowserProvider: shared browser socket lifecycle regressions", () =
   );
 
   it("closes a shared browser socket immediately when detach fails alongside an active observation", async () => {
-    const { browser, cleanup, inspect, observing } =
+    const { browser, close, inspect, observing } =
       await observePeerDuringDetachFailure();
     const inspected = await inspect();
     if (!inspected.ok) throw inspected.error;
-    expect(cleanup.attempts).toBe(1);
+    expect(close).toHaveBeenCalledTimes(1);
     expect(browser.openedConnectionCount()).toBe(1);
     const session = await observing;
     if (!session.ok) throw session.error;
@@ -728,8 +718,9 @@ describe("CdpBrowserProvider: shared browser socket lifecycle regressions", () =
   });
 
   it("surfaces cleanupIncomplete when forced shared-socket close fails after detach rejection", async () => {
-    const { browser, cleanup, controller, inspect, observing, provider } =
-      await observePeerDuringDetachFailure(true);
+    const { browser, close, controller, inspect, observing, provider } =
+      await observePeerDuringDetachFailure();
+    close.mockRejectedValue(new Error("shared socket close failed"));
     const inspected = await inspect();
     if (inspected.ok) throw new Error("Expected incomplete transport cleanup");
     expect(inspected.error.cleanupIncomplete).toBe(true);
@@ -746,7 +737,9 @@ describe("CdpBrowserProvider: shared browser socket lifecycle regressions", () =
     expect(ended.error.cleanupIncomplete).toBe(true);
     expect(browser.activeConnectionCount()).toBe(1);
 
-    cleanup.allow();
+    expect(close).toHaveBeenCalledTimes(2);
+    expect(close.mock.contexts[1]).toBe(close.mock.contexts[0]);
+    close.mockRestore();
     await provider.close();
     expect(inspected.error.cleanupIncomplete).toBe(false);
     expect(ended.error.cleanupIncomplete).toBe(false);
@@ -756,6 +749,58 @@ describe("CdpBrowserProvider: shared browser socket lifecycle regressions", () =
 });
 
 describe("CdpTargetSessionOwner: callback failures and idle protocol eviction", () => {
+  it.each(
+    [undefined, new Error("child cleanup failed")].flatMap((child) =>
+      [false, true].map((refuseClose) => ({ child, refuseClose })),
+    ),
+  )(
+    "retains child rejection $child when transport refusal is $refuseClose",
+    async ({ child, refuseClose }) => {
+      const browser = await startFakeCdpBrowser();
+      trackBrowser(browser);
+      const owner = new CdpTargetSessionOwner();
+      const connection = await owner.acquireBrowserSocket(
+        browser.browserWebSocketUrl,
+        "inspect_web_page",
+        {},
+        1_000,
+      );
+      owner.admitBrowserSocket(connection);
+      const transport = new Error("transport close failed");
+      const close = vi.spyOn(connection.transportRoot, "close");
+      if (refuseClose) close.mockRejectedValueOnce(transport);
+      const cleanup = vi
+        .fn<() => Promise<boolean>>()
+        .mockRejectedValueOnce(child);
+      try {
+        const failure = await owner
+          .releaseBrowserSocket(connection, cleanup)
+          .catch((cause: unknown) => cause);
+        if (!(failure instanceof ProviderCleanupError))
+          throw new Error("Expected the child cleanup failure");
+        expect(failure.cleanupIncomplete).toBe(refuseClose);
+        if (refuseClose) {
+          if (!(failure.cause instanceof AggregateError))
+            throw new Error("Expected both cleanup failures");
+          expect(failure.cause.errors).toHaveLength(2);
+          expect(failure.cause.errors[0]).toBe(child);
+          expect(failure.cause.errors[1]).toBe(transport);
+          expect(failure.cleanupResources).toEqual(["browser-endpoint"]);
+        } else {
+          expect(failure.cause).toBe(child);
+        }
+        await owner.retryPending();
+        expect(failure.cleanupIncomplete).toBe(false);
+        expect(close).toHaveBeenCalledTimes(refuseClose ? 2 : 1);
+        expect(cleanup).toHaveBeenCalledTimes(1);
+        await waitFor(() => expect(browser.activeConnectionCount()).toBe(0));
+      } finally {
+        close.mockRestore();
+        await owner.close();
+      }
+    },
+  );
+
   it("records cleanup lease ownership when finish() callback rejects and resolves on retryPending", async () => {
     const browser = await startFakeCdpBrowser();
     trackBrowser(browser);
@@ -793,41 +838,29 @@ describe("CdpTargetSessionOwner: callback failures and idle protocol eviction", 
     const browser = await startFakeCdpBrowser();
     trackBrowser(browser);
     const provider = new CdpBrowserProvider();
-    const originalClose = CdpConnection.prototype.close;
-    let denyClose = true;
     const closeSpy = vi
       .spyOn(CdpConnection.prototype, "close")
-      .mockImplementation(function (this: CdpConnection) {
-        return denyClose
-          ? Promise.reject(new Error("controlled idle protocol close failure"))
-          : originalClose.call(this);
-      });
+      .mockRejectedValue(new Error("controlled idle protocol close failure"));
+    const input = listBrowserTargetsInputSchema.parse({
+      cdp_endpoint: browser.browserWebSocketUrl,
+    });
     try {
-      const first = await provider.listTargets(
-        listBrowserTargetsInputSchema.parse({
-          cdp_endpoint: browser.browserWebSocketUrl,
-        }),
-      );
+      const first = await provider.listTargets(input);
       if (!first.ok) throw first.error;
       expect(browser.activeConnectionCount()).toBe(1);
 
       browser.emitRawMessage("{not-json");
       await waitFor(() => expect(closeSpy).toHaveBeenCalledTimes(1));
 
-      const blocked = await provider.listTargets(
-        listBrowserTargetsInputSchema.parse({
-          cdp_endpoint: browser.browserWebSocketUrl,
-        }),
-      );
+      const blocked = await provider.listTargets(input);
       if (blocked.ok) throw new Error("Expected pending cleanup refusal");
       expect(blocked.error.cleanupIncomplete).toBe(true);
 
-      denyClose = false;
-      const recovered = await provider.listTargets(
-        listBrowserTargetsInputSchema.parse({
-          cdp_endpoint: browser.browserWebSocketUrl,
-        }),
-      );
+      expect(closeSpy).toHaveBeenCalledTimes(2);
+      expect(closeSpy.mock.contexts[1]).toBe(closeSpy.mock.contexts[0]);
+      expect(browser.openedConnectionCount()).toBe(1);
+      closeSpy.mockRestore();
+      const recovered = await provider.listTargets(input);
       if (!recovered.ok) throw recovered.error;
       expect(blocked.error.cleanupIncomplete).toBe(false);
       expect(browser.openedConnectionCount()).toBe(2);
@@ -843,8 +876,9 @@ describe("CdpTargetSessionOwner: callback failures and idle protocol eviction", 
 });
 
 it("blocks new admissions while forced shared-socket cleanup fails with an active peer, then recovers cleanly", async () => {
-  const { browser, cleanup, endpoint, inspect, observing, provider } =
-    await observePeerDuringDetachFailure(true);
+  const { browser, close, endpoint, inspect, observing, provider } =
+    await observePeerDuringDetachFailure();
+  close.mockRejectedValue(new Error("shared socket close failed"));
   const failedInspect = await inspect();
   if (failedInspect.ok)
     throw new Error("Expected failed forced shared-socket close");
@@ -857,7 +891,9 @@ it("blocks new admissions while forced shared-socket cleanup fails with an activ
   expect(blocked.error.cleanupIncomplete).toBe(true);
   expect(browser.openedConnectionCount()).toBe(1);
 
-  cleanup.allow();
+  expect(close).toHaveBeenCalledTimes(2);
+  expect(close.mock.contexts[1]).toBe(close.mock.contexts[0]);
+  close.mockRestore();
   const recovered = await provider.listTargets(input);
   if (!recovered.ok) throw recovered.error;
   expect(failedInspect.error.cleanupIncomplete).toBe(false);

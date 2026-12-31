@@ -1,4 +1,4 @@
-import { readFile, glob } from "node:fs/promises";
+import { globSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -96,7 +96,7 @@ export const namedCompletenessEnumLines = (source: string): number[] => {
 if (import.meta.main) {
   const root = fileURLToPath(new URL("../../", import.meta.url));
   const failures: string[] = [];
-  for await (const path of glob("src/**/*.ts", {
+  for (const path of globSync("src/**/*.ts", {
     cwd: root,
     exclude: [
       "**/*.test.ts",
@@ -105,7 +105,7 @@ if (import.meta.main) {
       "src/domain/coverage.ts",
     ],
   })) {
-    const source = await readFile(join(root, path), "utf8");
+    const source = readFileSync(join(root, path), "utf8");
     for (const line of namedCompletenessEnumLines(source))
       failures.push(`${path}:${line}`);
   }

@@ -1,4 +1,5 @@
 import { parseCliArgv } from "../../../src/cli/argvParser.js";
+import { commandOptions } from "../../../src/cli/contractCommand.js";
 import { z } from "zod";
 import { describe, expect, it } from "vitest";
 
@@ -21,6 +22,7 @@ import {
   cliCommands,
   type CliCommandEntry,
 } from "../../../src/cli/commandRegistry.js";
+import { absoluteLocalPathStringSchema } from "../../../src/domain/localPath.js";
 import { absoluteCallerPath } from "../../../src/filesystem/callerPath.js";
 import { presentRootDiscriminator } from "../../../src/domain/schemaAnnotations.js";
 import {
@@ -344,6 +346,7 @@ const ARGV_SATISFYING_RULES: Readonly<
   "annotate-native-function": { name: "renamed" },
   "search-bytes": { pattern: "41 ??" },
   "search-instructions": { scalar: "0x2a" },
+  "map-solidity-source": { pcs: [0] },
   "cutter-command": { sessionId: "00000000-0000-4000-8000-000000000001" },
   "inspect-native-data-type": { type: "/struct" },
   "capture-native-ui-scenario": {
@@ -405,6 +408,40 @@ it("builds every contract-named command from its contract", () => {
   expect(
     [...contractBuilt].filter((name) => !named.has(name)).toSorted(),
   ).toEqual(RENAMED_CONTRACT_COMMANDS);
+});
+
+const ABSOLUTE_ONLY_PATHS = [
+  "extract-artifact outputRoot",
+  "inspect-android-class mappingPath",
+  "inspect-android-method mappingPath",
+  "map-solidity-source sources",
+  "recover-javascript-sources additionalPath",
+  "recover-javascript-sources outputDirectory",
+  "recover-javascript-sources path",
+  "trace-web-module-imports importMapPath",
+];
+
+it("resolves every absolute contract path from the caller's directory except the listed ones", () => {
+  const { pattern } = z.toJSONSchema(absoluteLocalPathStringSchema, {
+    io: "input",
+  });
+  const needsAbsolutePath = (schema: z.ZodType) =>
+    JSON.stringify(
+      z.toJSONSchema(schema, { io: "input", unrepresentable: "any" }),
+    ).includes(JSON.stringify(pattern));
+  expect(
+    descriptions
+      .flatMap((description) =>
+        description.parameters
+          .filter(
+            (parameter) =>
+              !parameter.callerPath &&
+              needsAbsolutePath(suppliedField(description, parameter)),
+          )
+          .map(({ key }) => `${description.command} ${key}`),
+      )
+      .sort(),
+  ).toEqual(ABSOLUTE_ONLY_PATHS);
 });
 
 it("describes every caller path without requiring an absolute path", () => {
@@ -1198,6 +1235,40 @@ describe("Opening options of session-targeted contract commands", () => {
       const format = target.options.find(({ key }) => key === "target-format")!;
       expect(admits(format.schema, "raw-binary")).toBe(true);
       expect(admits(format.schema, "esp-flash-image")).toBe(false);
+      expect(openingKeys(description)).toContain("dsym-path");
+      expect(
+        target.admitOpening(description.contract.name, {
+          [target.key]: "rel/app",
+          "dsym-path": "/abs/app.dSYM",
+        }),
+      ).toEqual({
+        ok: true,
+        value: { dsym_path: "/abs/app.dSYM" },
+      });
+      const relativeDsym = target.admitOpening(description.contract.name, {
+        [target.key]: "rel/app",
+        "dsym-path": "rel/app.dSYM",
+      });
+      expect(relativeDsym.ok).toBe(false);
+      if (!relativeDsym.ok)
+        expect(relativeDsym.error.issues).toEqual([
+          expect.objectContaining({ path: ["dsym-path"] }),
+        ]);
+      const dsymWithFormat = target.admitOpening(description.contract.name, {
+        [target.key]: "rel/app",
+        "target-format": "raw-binary",
+        architecture: "x86",
+        "entry-point": "0x100",
+        "dsym-path": "/abs/app.dSYM",
+      });
+      expect(dsymWithFormat.ok).toBe(false);
+      if (!dsymWithFormat.ok)
+        expect(dsymWithFormat.error.issues).toEqual([
+          expect.objectContaining({
+            path: ["dsym-path"],
+            message: expect.stringContaining("detected Mach-O"),
+          }),
+        ]);
     },
   );
 
@@ -2000,4 +2071,40 @@ describe("Contract command field groups", () => {
       }),
     ).toThrow("group_probe.path is a required group member");
   });
+});
+
+it("admits sample-windows-process --producer-limits JSON text within output_bytes bounds", () => {
+  const description = descriptions.find(
+    ({ command }) => command === "sample-windows-process",
+  );
+  expect(description).toBeDefined();
+  if (description === undefined) return;
+
+  const optionsSchema = commandOptions(description);
+  const parsed = optionsSchema.safeParse({
+    pid: 1234,
+    producerLimits: '{"output_bytes":134217728}',
+  });
+  expect(parsed.success).toBe(true);
+  if (parsed.success) {
+    expect(
+      description.admit(parsed.data as Readonly<Record<string, unknown>>),
+    ).toMatchObject({
+      ok: true,
+      value: {
+        input: { pid: 1234, producer_limits: { output_bytes: 134217728 } },
+      },
+    });
+  }
+
+  for (const producerLimits of [
+    '{"output_bytes":0}',
+    '{"output_bytes":268435457}',
+    '{"output_bytes":"134217728"}',
+    "not-json",
+  ]) {
+    expect(optionsSchema.safeParse({ pid: 1234, producerLimits }).success).toBe(
+      false,
+    );
+  }
 });

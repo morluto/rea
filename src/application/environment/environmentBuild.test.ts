@@ -274,6 +274,38 @@ describe("buildEnvironment naming and refusals", () => {
     });
   });
 
+  it("names its projection budget and builds within a raised one", async () => {
+    const root = await createTestTempDirectory("rea-environment-build-");
+    const plan = async (maxProjectionBytes: number) =>
+      buildEnvironment(
+        await buildInput(root, undefined, {
+          maxProjectionBytes,
+          dryRun: true,
+        }),
+      );
+    const refused = await plan(4096);
+    if (refused.ok) throw new Error("Expected a projection refusal");
+    expect(projectAnalysisError(refused.error)).toMatchObject({
+      code: "resource_constraint",
+      retryable: false,
+      details: {
+        operation: "environment-build",
+        limit: {
+          control_kind: "parameter",
+          parameter: "max_projection_bytes",
+          effective_value: 4096,
+          default_value: 100_663_296,
+          maximum: 1_073_741_824,
+        },
+      },
+    });
+
+    expect(await plan(1_073_741_824)).toMatchObject({
+      ok: true,
+      value: { status: "planned", state: { served: true } },
+    });
+  });
+
   it("refuses an occupied directory and leaves it as it was", async () => {
     const root = await createTestTempDirectory("rea-environment-build-busy-");
     const input = await buildInput(root);
@@ -659,16 +691,72 @@ describe("buildEnvironment credential scan coverage", () => {
   });
 });
 
+const dryRunTarball = async (
+  signal?: AbortSignal,
+  content: string | Buffer = "packed",
+) => {
+  const root = await createTestTempDirectory("rea-build-tarball-");
+  const tarball = join(root, "rea-agents.tgz");
+  await writeFile(tarball, content);
+  const input = await buildInput(root, undefined, {
+    dryRun: true,
+    packageTarball: tarball,
+    signal,
+  });
+  return { input, prototype: await fileHandlePrototype(tarball) };
+};
+
+const failTarballClose = (
+  prototype: FileHandle,
+  persistent: boolean,
+  retry?: () => void,
+) => {
+  const stat = prototype.stat;
+  let owner: FileHandle | undefined;
+  let close: (() => Promise<void>) | undefined;
+  let attempts = 0;
+  const attach = (handle: FileHandle) => {
+    owner = handle;
+    const original = handle.close.bind(handle);
+    close = original;
+    handle.close = async () => {
+      if (++attempts === 2) retry?.();
+      if (persistent || attempts === 1)
+        throw Object.assign(new Error("controlled tarball close failure"), {
+          code: "EIO",
+        });
+      await original();
+    };
+  };
+  const spy = vi.spyOn(prototype, "stat").mockImplementation(function (
+    this: FileHandle,
+    ...args: unknown[]
+  ) {
+    if (owner === undefined) attach(this);
+    return Reflect.apply(stat, this, args) as ReturnType<FileHandle["stat"]>;
+  } as FileHandle["stat"]);
+  return {
+    get attempts() {
+      return attempts;
+    },
+    async release(failure: unknown) {
+      if (!(failure instanceof ArtifactFileCleanupFailure))
+        throw new Error("Missing exact cleanup owner");
+      if (!owner || !close) throw new Error("Missing controlled descriptor");
+      owner.close = close;
+      await failure.cleanupLease.release();
+      expect(owner.fd).toBe(-1);
+    },
+    async restore() {
+      spy.mockRestore();
+      if (owner !== undefined && owner.fd >= 0) await close?.();
+    },
+  };
+};
+
 describe("buildEnvironment dry-run package tarball", () => {
   it("refuses a tarball whose descriptor stats successfully but fails to read", async () => {
-    const root = await createTestTempDirectory("rea-environment-build-read-");
-    const tarball = join(root, "rea-agents.tgz");
-    await writeFile(tarball, "packed");
-    const input = await buildInput(root, undefined, {
-      dryRun: true,
-      packageTarball: tarball,
-    });
-    const prototype = await fileHandlePrototype(tarball);
+    const { input, prototype } = await dryRunTarball();
     const failure = Object.assign(
       new Error("controlled tarball read failure"),
       { code: "EIO" },
@@ -693,50 +781,13 @@ describe("buildEnvironment dry-run package tarball", () => {
   it.each([false, true])(
     "retries a failed tarball close and retains its owner when the failure persists: %s",
     async (persistent) => {
-      const root = await createTestTempDirectory(
-        "rea-environment-build-close-",
-      );
-      const tarball = join(root, "rea-agents.tgz");
-      await writeFile(tarball, "packed");
-      const input = await buildInput(root, undefined, {
-        dryRun: true,
-        packageTarball: tarball,
-      });
-      const prototype = await fileHandlePrototype(tarball);
-      const stat = prototype.stat;
-      let owner: FileHandle | undefined;
-      let close: (() => Promise<void>) | undefined;
-      let attempts = 0;
-      let released = false;
-      const failClose = (handle: FileHandle): void => {
-        const original = handle.close.bind(handle);
-        owner = handle;
-        close = original;
-        handle.close = () => {
-          attempts += 1;
-          return !released && (persistent || attempts === 1)
-            ? Promise.reject(
-                Object.assign(new Error("controlled tarball close failure"), {
-                  code: "EIO",
-                }),
-              )
-            : original();
-        };
-      };
-      const spy = vi.spyOn(prototype, "stat").mockImplementation(function (
-        this: FileHandle,
-        ...args: unknown[]
-      ) {
-        if (owner === undefined) failClose(this);
-        return Reflect.apply(stat, this, args) as ReturnType<
-          FileHandle["stat"]
-        >;
-      } as FileHandle["stat"]);
+      const { input, prototype } = await dryRunTarball();
+      const closing = failTarballClose(prototype, persistent);
       try {
         const planned = await buildEnvironment(input);
         if (!persistent) {
           if (!planned.ok) throw planned.error;
-          expect(attempts).toBe(2);
+          expect(closing.attempts).toBe(2);
           expect(planned.value.files.at(-1)).toEqual({
             path: expect.stringMatching(/\.tgz$/u),
             bytes: 6,
@@ -749,17 +800,10 @@ describe("buildEnvironment dry-run package tarball", () => {
           operation: "environment-export",
           cleanupIncomplete: true,
         });
-        const failure = planned.error.cause;
-        if (!(failure instanceof ArtifactFileCleanupFailure))
-          throw new Error("Missing exact cleanup owner");
-        released = true;
-        await failure.cleanupLease.release();
+        await closing.release(planned.error.cause);
         expect(planned.error.cleanupIncomplete).toBe(false);
-        expect(owner?.fd).toBe(-1);
       } finally {
-        released = true;
-        spy.mockRestore();
-        if (owner !== undefined && owner.fd >= 0) await close?.();
+        await closing.restore();
       }
     },
   );
@@ -767,56 +811,23 @@ describe("buildEnvironment dry-run package tarball", () => {
   it.each([false, true])(
     "preserves the read outcome when cancellation arrives during a failed close retry: read fails=%s",
     async (failRead) => {
-      const root = await createTestTempDirectory("rea-tarball-close-cancel-");
-      const tarball = join(root, "rea-agents.tgz");
-      await writeFile(tarball, "packed");
       const controller = new AbortController();
       const reason = new Error("cancel during close retry");
-      const input = await buildInput(root, undefined, {
-        dryRun: true,
-        packageTarball: tarball,
-        signal: controller.signal,
-      });
-      const prototype = await fileHandlePrototype(tarball);
-      const originalStat = prototype.stat;
-      const originalRead = prototype.read;
-      let owner: FileHandle | undefined;
-      let close: (() => Promise<void>) | undefined;
-      let attempts = 0;
-      const stat = vi.spyOn(prototype, "stat").mockImplementation(function (
-        this: FileHandle,
-        ...args: unknown[]
-      ) {
-        if (owner === undefined) {
-          owner = this;
-          close = this.close.bind(this);
-          this.close = async () => {
-            if (++attempts === 2) controller.abort(reason);
-            throw new Error("controlled close retry failure");
-          };
-        }
-        return Reflect.apply(originalStat, this, args) as ReturnType<
-          FileHandle["stat"]
-        >;
-      } as FileHandle["stat"]);
-      const read = vi.spyOn(prototype, "read").mockImplementation(function (
-        this: FileHandle,
-        ...args: unknown[]
-      ) {
-        if (failRead)
-          return Promise.reject(
+      const { input, prototype } = await dryRunTarball(controller.signal);
+      const closing = failTarballClose(prototype, true, () =>
+        controller.abort(reason),
+      );
+      const read = failRead
+        ? vi.spyOn(prototype, "read").mockRejectedValue(
             Object.assign(new Error("controlled tarball read failure"), {
               code: "EIO",
             }),
-          );
-        return Reflect.apply(originalRead, this, args) as ReturnType<
-          FileHandle["read"]
-        >;
-      } as FileHandle["read"]);
+          )
+        : undefined;
       try {
         const planned = await buildEnvironment(input);
         if (planned.ok) throw new Error("Expected a retained cleanup failure");
-        expect(attempts).toBe(2);
+        expect(closing.attempts).toBe(2);
         expect(planned.error.cleanupIncomplete).toBe(true);
         expect(planned.error._tag).toBe(
           failRead ? "AnalysisOutputError" : "AnalysisCancelledError",
@@ -836,16 +847,11 @@ describe("buildEnvironment dry-run package tarball", () => {
               ),
             },
           });
-        if (owner === undefined || close === undefined)
-          throw new Error("Missing controlled descriptor");
-        owner.close = close;
-        await failure.cleanupLease.release();
-        expect(owner.fd).toBe(-1);
+        await closing.release(failure);
         expect(planned.error.cleanupIncomplete).toBe(false);
       } finally {
-        read.mockRestore();
-        stat.mockRestore();
-        if (owner !== undefined && owner.fd >= 0) await close?.();
+        read?.mockRestore();
+        await closing.restore();
       }
     },
   );
@@ -853,35 +859,18 @@ describe("buildEnvironment dry-run package tarball", () => {
   it.each([false, true])(
     "preserves tarball read cancellation with failed close: %s",
     async (failClose) => {
-      const root = await createTestTempDirectory(
-        "rea-environment-build-tgz-stop-",
-      );
-      const tarball = join(root, "rea-agents.tgz");
-      await writeFile(tarball, Buffer.alloc(256 * 1024, 0x41));
       const controller = new AbortController();
       const reason = new Error("stop reading package");
-      let owner: FileHandle | undefined;
-      let close: (() => Promise<void>) | undefined;
-      let attempts = 0;
-      const input = await buildInput(root, undefined, {
-        dryRun: true,
-        packageTarball: tarball,
-        signal: controller.signal,
-      });
-      const prototype = await fileHandlePrototype(tarball);
+      const { input, prototype } = await dryRunTarball(
+        controller.signal,
+        Buffer.alloc(256 * 1024, 0x41),
+      );
+      const closing = failClose ? failTarballClose(prototype, true) : undefined;
       const original = prototype.read;
       const read = vi.spyOn(prototype, "read").mockImplementation(function (
         this: FileHandle,
         ...args: unknown[]
       ) {
-        if (failClose) {
-          owner = this;
-          close = this.close.bind(this);
-          this.close = async () => {
-            attempts++;
-            throw new Error("controlled close failure");
-          };
-        }
         controller.abort(reason);
         return Reflect.apply(original, this, args) as ReturnType<
           FileHandle["read"]
@@ -897,16 +886,9 @@ describe("buildEnvironment dry-run package tarball", () => {
           cause: reason,
           cleanupIncomplete: failClose,
         });
-        if (failClose) {
-          expect(attempts).toBe(2);
-          const failure = planned.error.secondaryFailures[0]?.cause;
-          if (!(failure instanceof ArtifactFileCleanupFailure))
-            throw new Error("Missing exact cleanup owner");
-          if (owner === undefined || close === undefined)
-            throw new Error("Missing controlled descriptor");
-          owner.close = close;
-          await failure.cleanupLease.release();
-          expect(owner.fd).toBe(-1);
+        if (closing) {
+          expect(closing.attempts).toBe(2);
+          await closing.release(planned.error.secondaryFailures[0]?.cause);
           expect(planned.error.cleanupIncomplete).toBe(false);
         }
         expect(projectAnalysisError(planned.error)).toMatchObject({
@@ -915,7 +897,7 @@ describe("buildEnvironment dry-run package tarball", () => {
         });
       } finally {
         read.mockRestore();
-        if (owner !== undefined && owner.fd >= 0) await close?.();
+        await closing?.restore();
       }
     },
   );

@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it, onTestFinished } from "vitest";
 import { startFakeCdpBrowser } from "../../tests/fixtures/fakeCdpBrowser.js";
 import { resultFor } from "../../tests/fixtures/fakeCdpBrowserResults.js";
 import { fakeCdpEvents } from "../../tests/fixtures/fakeCdpEvents.js";
@@ -173,10 +173,13 @@ it.each([
     const screenshot = stage === "screenshot-document";
     const run = () =>
       screenshot
-        ? captureCdpScreenshot({
-            ...context,
-            input: captureWebScreenshotInputSchema.parse(selection),
-          })
+        ? captureCdpScreenshot(
+            {
+              ...context,
+              input: captureWebScreenshotInputSchema.parse(selection),
+            },
+            (owner) => onTestFinished(() => owner.close()),
+          )
         : discoverWebMcp({
             ...context,
             input: discoverWebMcpToolsInputSchema.parse({

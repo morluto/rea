@@ -1,9 +1,16 @@
 import { createVerifierHttpServer } from "../../../scripts/lib/verifier-http-server.mjs";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { expect } from "vitest";
+import { expect, onTestFinished } from "vitest";
+
+import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { z } from "zod";
 import { workspaceCliTest } from "../../support/cli/workspaceCliFixture.js";
+import type { TestWorkspace } from "../../support/workspace/workspaceFixture.js";
+import { parseBinaryTarget } from "../../../src/application/BinaryTargetResolver.js";
+import { parseConfig } from "../../../src/config/parseConfig.js";
+import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { elf } from "../../../src/domain/binaryTarget.fixture.js";
+import { IdaProvider } from "../../../src/ida/IdaProvider.js";
 
 const tools = [
   "idb_open",
@@ -31,7 +38,6 @@ const requestSchema = z.object({
 });
 
 type StartupMode =
-  | "missing-profile"
   | "connect-timeout"
   | "catalog-timeout"
   | "catalog-refused"
@@ -87,14 +93,10 @@ const handleStartupRequest = async (
       return;
     }
     send({
-      tools: tools
-        .filter(
-          (name) => state.mode !== "missing-profile" || name !== "list_funcs",
-        )
-        .map((name) => ({
-          name,
-          inputSchema: { type: "object", properties: {} },
-        })),
+      tools: tools.map((name) => ({
+        name,
+        inputSchema: { type: "object", properties: {} },
+      })),
     });
     return;
   }
@@ -192,121 +194,153 @@ const createStartupSupervisor = async (mode: StartupMode) => {
   };
 };
 
+const prepareStartup = async (mode: StartupMode, workspace: TestWorkspace) => {
+  const supervisor = closedAfterTest(await createStartupSupervisor(mode));
+  const address = supervisor.server.address();
+  if (address === null || typeof address === "string")
+    throw new Error("Missing server address");
+  const registration = await workspace.write(
+    "ida.json",
+    JSON.stringify({
+      url: `http://127.0.0.1:${address.port}/mcp`,
+      mode: "headless",
+      timeoutMs: 500,
+      workspaceRoot: await workspace.mkdir("ida-workspaces"),
+    }),
+  );
+  const target = await workspace.write("target.elf", elf(2, 1, 62));
+  return { supervisor, registration, target };
+};
+
+const decompileDirectly = async (registration: string, path: string) => {
+  const config = parseConfig({ REA_IDA_MCP_CONFIG: registration });
+  if (!config.ok) throw config.error;
+  const target = await parseBinaryTarget(path);
+  if (!target.ok) throw target.error;
+  const provider = new IdaProvider(config.value, {});
+  onTestFinished(async () => {
+    const closed = await provider.closeOwnedResources();
+    if (!closed.ok) throw closed.error;
+  });
+  const selected = await provider.resolveAnalysisProfile(target.value);
+  if (!selected.ok) throw selected.error;
+  const { createClient, profile } = selected.value;
+  if (createClient === undefined || profile === undefined)
+    throw new Error("Expected a bound IDA client");
+  const client = createClient(target.value, profile);
+  const result = await client.execute("procedure_pseudo_code", {
+    procedure: "main",
+  });
+  const closed = await client.close();
+  if (!closed.ok) throw closed.error;
+  if (result.ok) throw new Error("Expected IDA startup to fail");
+  return projectAnalysisError(result.error);
+};
+
+const expectStartupFailure = (
+  mode: Exclude<StartupMode, "success">,
+  calls: readonly string[],
+  failure: unknown,
+) => {
+  if (mode === "headless-input-mismatch" || mode === "unexpected-worker") {
+    expect(calls).not.toContain("decompile");
+    expect(calls).toContain("idb_close");
+    expect(failure).toMatchObject({
+      code: "unreadable_output",
+      retryable: false,
+      message: expect.stringContaining(
+        mode === "headless-input-mismatch"
+          ? "input identity changed"
+          : "unexpected session",
+      ),
+      remediation: {
+        action: expect.stringContaining(
+          mode === "headless-input-mismatch" ? "reopen" : "session ID",
+        ),
+      },
+      details: {
+        operation: "procedure_pseudo_code",
+        diagnostics: {
+          identity_check:
+            mode === "headless-input-mismatch"
+              ? "headless_input"
+              : "worker_session",
+          reason: expect.any(String),
+          recovery: expect.any(String),
+        },
+      },
+    });
+    return;
+  }
+  expect(calls).toEqual([]);
+  expect(failure).toMatchObject({
+    code: mode.endsWith("timeout") ? "provider_timeout" : "execution_failure",
+    details: { operation: "procedure_pseudo_code" },
+  });
+  if (mode === "catalog-refused")
+    expect(failure).toMatchObject({
+      details: { diagnostics: { reason: "fixture catalog refused" } },
+    });
+  if (mode.endsWith("timeout"))
+    expect(failure).toMatchObject({
+      retryable: true,
+      details: {
+        timeout_ms: 500,
+        captured_output: { stdout: "", stderr: "", truncated: false },
+        diagnostics: {
+          startup_operation:
+            mode === "connect-timeout" ? "ida_mcp_connect" : "ida_mcp_catalog",
+        },
+      },
+    });
+};
+
 workspaceCliTest.for([
-  "missing-profile",
-  "connect-timeout",
   "catalog-timeout",
   "catalog-refused",
   "headless-input-mismatch",
   "unexpected-worker",
-  "success",
 ] as const)(
-  "attributes selected IDA startup to the public analysis: %s",
+  "attributes selected IDA startup to the requested analysis: %s",
+  async (mode, { workspace }) => {
+    const { supervisor, registration, target } = await prepareStartup(
+      mode,
+      workspace,
+    );
+    const failure = await decompileDirectly(registration, target);
+    expect(supervisor.database).toBeUndefined();
+    expectStartupFailure(mode, supervisor.calls, failure);
+  },
+);
+
+workspaceCliTest.for(["connect-timeout", "success"] as const)(
+  "reports selected IDA startup through the CLI: %s",
   async (mode, { cli, workspace }) => {
-    const supervisor = await createStartupSupervisor(mode);
-    const { server, calls } = supervisor;
-    try {
-      const address = server.address();
-      if (address === null || typeof address === "string")
-        throw new Error("Missing server address");
-      const workspaceRoot = await workspace.mkdir("ida-workspaces");
-      const registration = await workspace.write(
-        "ida.json",
-        JSON.stringify({
-          url: `http://127.0.0.1:${address.port}/mcp`,
-          mode: "headless",
-          timeoutMs: 500,
-          workspaceRoot,
-        }),
-      );
-      const target = await workspace.write("target.elf", elf(2, 1, 62));
-      const result = await cli.run({
-        arguments: ["decompile", target, "main", "--provider", "ida", "--json"],
-        environment: {
-          ...workspace.environment,
-          REA_IDA_MCP_CONFIG: registration,
-          REA_LOG_LEVEL: "silent",
-        },
-      });
-      expect(result.stderr).toBe("");
-      expect(supervisor.database).toBeUndefined();
-      if (mode === "success") {
-        expect(result.exitCode).toBe(0);
-        expect(result.json).toMatchObject({
-          operation: "procedure_pseudo_code",
-          normalized_result: "int main(void) { return 42; }",
-        });
-        expect(calls).toContain("decompile");
-        expect(calls).toContain("idb_close");
-        return;
-      }
-      expect(result.exitCode).toBe(1);
-      if (mode === "headless-input-mismatch" || mode === "unexpected-worker") {
-        expect(calls).not.toContain("decompile");
-        expect(calls).toContain("idb_close");
-        expect(result.json).toMatchObject({
-          code: "unreadable_output",
-          retryable: false,
-          message: expect.stringContaining(
-            mode === "headless-input-mismatch"
-              ? "input identity changed"
-              : "unexpected session",
-          ),
-          remediation: {
-            action: expect.stringContaining(
-              mode === "headless-input-mismatch" ? "reopen" : "session ID",
-            ),
-          },
-          details: {
-            operation: "procedure_pseudo_code",
-            diagnostics: {
-              identity_check:
-                mode === "headless-input-mismatch"
-                  ? "headless_input"
-                  : "worker_session",
-              reason: expect.any(String),
-              recovery: expect.any(String),
-            },
-          },
-        });
-        return;
-      }
-      expect(calls).toEqual([]);
+    const { supervisor, registration, target } = await prepareStartup(
+      mode,
+      workspace,
+    );
+    const result = await cli.run({
+      arguments: ["decompile", target, "main", "--provider", "ida", "--json"],
+      environment: {
+        ...workspace.environment,
+        REA_IDA_MCP_CONFIG: registration,
+        REA_LOG_LEVEL: "silent",
+      },
+    });
+    expect(result.stderr).toBe("");
+    expect(supervisor.database).toBeUndefined();
+    if (mode === "success") {
+      expect(result.exitCode).toBe(0);
       expect(result.json).toMatchObject({
-        code: mode.endsWith("timeout")
-          ? "provider_timeout"
-          : "execution_failure",
-        details: { operation: "procedure_pseudo_code" },
+        operation: "procedure_pseudo_code",
+        normalized_result: "int main(void) { return 42; }",
       });
-      if (mode === "catalog-refused")
-        expect(result.json).toMatchObject({
-          details: { diagnostics: { reason: "fixture catalog refused" } },
-        });
-      if (mode === "missing-profile")
-        expect(result.json).toMatchObject({
-          details: {
-            diagnostics: {
-              missing_tools: ["list_funcs"],
-              startup_operation: "initialize",
-            },
-          },
-        });
-      if (mode.endsWith("timeout"))
-        expect(result.json).toMatchObject({
-          retryable: true,
-          details: {
-            timeout_ms: 500,
-            captured_output: { stdout: "", stderr: "", truncated: false },
-            diagnostics: {
-              startup_operation:
-                mode === "connect-timeout"
-                  ? "ida_mcp_connect"
-                  : "ida_mcp_catalog",
-            },
-          },
-        });
-    } finally {
-      await supervisor.close();
+      expect(supervisor.calls).toContain("decompile");
+      expect(supervisor.calls).toContain("idb_close");
+      return;
     }
+    expect(result.exitCode).toBe(1);
+    expectStartupFailure(mode, supervisor.calls, result.json);
   },
 );

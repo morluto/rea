@@ -71,7 +71,7 @@ export const inspectFirmwareVectorTableInputSchema = z.strictObject({
   base_address: z
     .string()
     .regex(
-      /^0x[0-9a-fA-F]{1,8}$/u,
+      /^0[xX][0-9a-fA-F]{1,8}$/u,
       "base_address must be a 32-bit hex address such as 0x08000000",
     )
     .describe(

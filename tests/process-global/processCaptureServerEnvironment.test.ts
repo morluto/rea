@@ -1,4 +1,3 @@
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { AnalysisCapabilityUnavailableError } from "../../src/domain/analysisErrorCore.js";
@@ -6,7 +5,7 @@ import { err } from "../../src/domain/result.js";
 import { captureProcessScenario } from "../../src/process/capture/ProcessHarness.js";
 import { createServer } from "../../src/server/createServer.js";
 import { createTestBinarySession } from "../fixtures/binarySession.js";
-import { createMcpSchemaValidation } from "../fixtures/mcpSchemaValidation.js";
+import { connectFixtureClient } from "../support/mcp/mcpFixture.js";
 
 vi.mock(
   "../../src/process/capture/ProcessHarness.js",
@@ -42,15 +41,12 @@ it("captures MCP process scenarios with the server's selected environment", asyn
     { kind: "session", session },
     { environment: { REA_CAPTURE_SELECTION_MARKER: "selected" } },
   );
-  const client = new Client(
+  const client = await connectFixtureClient(
+    server,
     { name: "capture-environment", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
+    resources,
   );
-  resources.push(client, server, session);
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
+  resources.push(session);
 
   const result = await client.callTool({
     name: "capture_process_scenario",

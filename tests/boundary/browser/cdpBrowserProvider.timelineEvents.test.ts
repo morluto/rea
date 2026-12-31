@@ -3,75 +3,101 @@ import { describe, expect, it } from "vitest";
 
 import { CdpBrowserProvider } from "../../../src/browser/CdpBrowserProvider.js";
 import { observeWebSessionInputSchema } from "../../../src/domain/browserSession.js";
-import { startFakeCdpBrowser } from "../../fixtures/fakeCdpBrowser.js";
+import {
+  startFakeCdpBrowser,
+  type FakeOptions,
+} from "../../fixtures/fakeCdpBrowser.js";
+import {
+  expectResultError,
+  expectResultValue,
+} from "../../support/expectResultValue.js";
 import { frameNavigated, trackBrowser } from "./cdpBrowserProvider.support.js";
 
-it("keeps a long observation pending until the caller cancels it", async () => {
-  const browser = await startFakeCdpBrowser();
+const LONG_WINDOW_MS = 3_000_000_000;
+
+const observe = async (
+  browserOptions: Parameters<typeof startFakeCdpBrowser>[0],
+  observationMs: number,
+  options?: Parameters<CdpBrowserProvider["observeSession"]>[1],
+) => {
+  const browser = await startFakeCdpBrowser(browserOptions);
   trackBrowser(browser);
   const provider = new CdpBrowserProvider();
-  const controller = new AbortController();
-  const reason = { stop: "long observation" };
-  let stop: ReturnType<typeof setTimeout> | undefined;
   try {
     const result = await provider.observeSession(
       observeWebSessionInputSchema.parse({
-        cdp_endpoint: browser.endpoint,
-        allowed_origins: [browser.allowedOrigin],
-        target_id: "allowed-page",
-        observation_ms: 3_000_000_000,
+        ...browser.approvedPage,
+        observation_ms: observationMs,
       }),
-      {
-        signal: controller.signal,
-        progress: {
-          async report(update) {
-            if (
-              update.phase === "browser_observation" &&
-              update.completed === 1
-            )
-              stop = setTimeout(() => controller.abort(reason), 150);
-          },
-        },
-      },
+      options,
     );
-
-    if (result.ok) throw new Error("Long window completed before cancellation");
-    expect(result.error).toMatchObject({ _tag: "AnalysisCancelledError" });
-    expect(result.error.cause).toBe(reason);
-    expect(getEventListeners(controller.signal, "abort")).toHaveLength(0);
     await expect.poll(() => browser.activeConnectionCount()).toBe(0);
+    return { browser, result };
   } finally {
-    clearTimeout(stop);
     await provider.close();
   }
+};
+
+const whenArmed = (action: () => void) => ({
+  async report(update: { readonly phase: string; readonly completed: number }) {
+    if (update.phase === "browser_observation" && update.completed === 1)
+      action();
+  },
+});
+
+const crashAfter = (event: string): FakeOptions => ({
+  eventsBeforeReply: [event],
+  commandEvents: ({ method, sessionId }) =>
+    method === event
+      ? [
+          {
+            method: "Inspector.targetCrashed",
+            ...(sessionId === undefined ? {} : { sessionId }),
+            params: {},
+          },
+        ]
+      : undefined,
+});
+
+it.each([
+  ["at the armed handshake", 0],
+  ["while a long observation waits", 150],
+])("preserves the caller's cancellation %s", async (_when, delayMs) => {
+  const controller = new AbortController();
+  const reason = { stop: "long observation" };
+  const abort = () => controller.abort(reason);
+  const { result } = await observe({}, LONG_WINDOW_MS, {
+    signal: controller.signal,
+    progress: whenArmed(() => {
+      if (delayMs === 0) abort();
+      else setTimeout(abort, delayMs);
+    }),
+  });
+  const error = expectResultError(result);
+  expect(error).toMatchObject({ _tag: "AnalysisCancelledError" });
+  expect(error.cause).toBe(reason);
+  expect(getEventListeners(controller.signal, "abort")).toHaveLength(0);
 });
 
 it("does not retain a caller listener when the target ends before the wait starts", async () => {
-  const browser = await startFakeCdpBrowser({
-    eventsBeforeReply: ["Page.setLifecycleEventsEnabled"],
-    commandEvents: ({ method, sessionId }) =>
-      method === "Page.setLifecycleEventsEnabled"
-        ? [
-            {
-              method: "Page.frameNavigated",
-              ...(sessionId === undefined ? {} : { sessionId }),
-              params: {
-                frame: { id: "frame-main", url: "https://outside.test/" },
-              },
-            },
-          ]
-        : undefined,
-  });
-  trackBrowser(browser);
   const controller = new AbortController();
-  const provider = new CdpBrowserProvider();
-  const result = await provider.observeSession(
-    observeWebSessionInputSchema.parse({
-      cdp_endpoint: browser.endpoint,
-      allowed_origins: [browser.allowedOrigin],
-      target_id: "allowed-page",
-      observation_ms: 3_000_000_000,
-    }),
+  const { result } = await observe(
+    {
+      eventsBeforeReply: ["Page.setLifecycleEventsEnabled"],
+      commandEvents: ({ method, sessionId }) =>
+        method === "Page.setLifecycleEventsEnabled"
+          ? [
+              {
+                method: "Page.frameNavigated",
+                ...(sessionId === undefined ? {} : { sessionId }),
+                params: {
+                  frame: { id: "frame-main", url: "https://outside.test/" },
+                },
+              },
+            ]
+          : undefined,
+    },
+    LONG_WINDOW_MS,
     { signal: controller.signal },
   );
   if (!result.ok) throw result.error;
@@ -80,85 +106,48 @@ it("does not retain a caller listener when the target ends before the wait start
     end_reason: "target_left_scope",
   });
   expect(getEventListeners(controller.signal, "abort")).toHaveLength(0);
-  await expect.poll(() => browser.activeConnectionCount()).toBe(0);
-  await provider.close();
-});
-
-it("preserves cancellation during the armed handshake", async () => {
-  const browser = await startFakeCdpBrowser();
-  trackBrowser(browser);
-  const controller = new AbortController();
-  const reason = { stop: "at armed handshake" };
-  const provider = new CdpBrowserProvider();
-  const result = await provider.observeSession(
-    observeWebSessionInputSchema.parse({
-      cdp_endpoint: browser.endpoint,
-      allowed_origins: [browser.allowedOrigin],
-      target_id: "allowed-page",
-      observation_ms: 3_000_000_000,
-    }),
-    {
-      signal: controller.signal,
-      progress: {
-        async report(update) {
-          if (update.phase === "browser_observation" && update.completed === 1)
-            controller.abort(reason);
-        },
-      },
-    },
-  );
-  if (result.ok) throw new Error("Expected armed cancellation");
-  expect(result.error.cause).toBe(reason);
-  expect(getEventListeners(controller.signal, "abort")).toHaveLength(0);
-  await expect.poll(() => browser.activeConnectionCount()).toBe(0);
-  await provider.close();
 });
 
 it("retains incomplete navigation facts without rejecting the target scope", async () => {
-  const browser = await startFakeCdpBrowser({
-    eventsBeforeReply: ["Page.setLifecycleEventsEnabled"],
-    commandEvents: (command, origin) => {
-      if (command.method !== "Page.setLifecycleEventsEnabled") return undefined;
-      return [
-        frameNavigated(command, {
-          id: "frame-main",
-          loaderId: "numeric-fragment",
-          url: `${origin}/first`,
-          urlFragment: 7,
-        }),
-        frameNavigated(command, {
-          id: "frame-main",
-          loaderId: "unprefixed-fragment",
-          url: `${origin}/second`,
-          urlFragment: "bad-fragment",
-        }),
-        {
-          method: "Page.navigatedWithinDocument",
-          sessionId: command.sessionId,
-          params: { frameId: "frame-main" },
-        },
-        {
-          method: "Network.requestWillBeSent",
-          sessionId: command.sessionId,
-          params: {
-            frameId: "frame-main",
-            requestId: "missing-destination",
-            type: "Document",
-            redirectResponse: { url: `${origin}/prior`, status: 302 },
-            request: {},
+  const { browser, result } = await observe(
+    {
+      eventsBeforeReply: ["Page.setLifecycleEventsEnabled"],
+      commandEvents: (command, origin) => {
+        if (command.method !== "Page.setLifecycleEventsEnabled")
+          return undefined;
+        return [
+          frameNavigated(command, {
+            id: "frame-main",
+            loaderId: "numeric-fragment",
+            url: `${origin}/first`,
+            urlFragment: 7,
+          }),
+          frameNavigated(command, {
+            id: "frame-main",
+            loaderId: "unprefixed-fragment",
+            url: `${origin}/second`,
+            urlFragment: "bad-fragment",
+          }),
+          {
+            method: "Page.navigatedWithinDocument",
+            sessionId: command.sessionId,
+            params: { frameId: "frame-main" },
           },
-        },
-      ];
+          {
+            method: "Network.requestWillBeSent",
+            sessionId: command.sessionId,
+            params: {
+              frameId: "frame-main",
+              requestId: "missing-destination",
+              type: "Document",
+              redirectResponse: { url: `${origin}/prior`, status: 302 },
+              request: {},
+            },
+          },
+        ];
+      },
     },
-  });
-  trackBrowser(browser);
-  const result = await new CdpBrowserProvider().observeSession(
-    observeWebSessionInputSchema.parse({
-      cdp_endpoint: browser.endpoint,
-      allowed_origins: [browser.allowedOrigin],
-      target_id: "allowed-page",
-      observation_ms: 1,
-    }),
+    1,
   );
   if (!result.ok) throw result.error;
   expect(result.value.window.end_reason).toBe("window_elapsed");
@@ -199,27 +188,21 @@ it("retains incomplete navigation facts without rejecting the target scope", asy
 });
 
 it("ends the window when a malformed commit still identifies a foreign origin", async () => {
-  const browser = await startFakeCdpBrowser({
-    eventsBeforeReply: ["Page.setLifecycleEventsEnabled"],
-    commandEvents: (command) =>
-      command.method === "Page.setLifecycleEventsEnabled"
-        ? [
-            frameNavigated(command, {
-              id: "frame-main",
-              url: "https://foreign.test/",
-              urlFragment: "bad-fragment",
-            }),
-          ]
-        : undefined,
-  });
-  trackBrowser(browser);
-  const result = await new CdpBrowserProvider().observeSession(
-    observeWebSessionInputSchema.parse({
-      cdp_endpoint: browser.endpoint,
-      allowed_origins: [browser.allowedOrigin],
-      target_id: "allowed-page",
-      observation_ms: 1,
-    }),
+  const { result } = await observe(
+    {
+      eventsBeforeReply: ["Page.setLifecycleEventsEnabled"],
+      commandEvents: (command) =>
+        command.method === "Page.setLifecycleEventsEnabled"
+          ? [
+              frameNavigated(command, {
+                id: "frame-main",
+                url: "https://foreign.test/",
+                urlFragment: "bad-fragment",
+              }),
+            ]
+          : undefined,
+    },
+    1,
   );
   if (!result.ok) throw result.error;
   expect(result.value.window.end_reason).toBe("target_left_scope");
@@ -277,20 +260,14 @@ it.each([
 ])(
   "uses the final frame-tree evidence for $name",
   async ({ frame, finalUrl, endReason, exclusions }) => {
-    const browser = await startFakeCdpBrowser({
-      commandResult: ({ method }, origin, reads) =>
-        method === "Page.getFrameTree" && reads > 1
-          ? { frameTree: { frame: { id: "frame-main", ...frame(origin) } } }
-          : undefined,
-    });
-    trackBrowser(browser);
-    const result = await new CdpBrowserProvider().observeSession(
-      observeWebSessionInputSchema.parse({
-        cdp_endpoint: browser.endpoint,
-        allowed_origins: [browser.allowedOrigin],
-        target_id: "allowed-page",
-        observation_ms: 1,
-      }),
+    const { browser, result } = await observe(
+      {
+        commandResult: ({ method }, origin, reads) =>
+          method === "Page.getFrameTree" && reads > 1
+            ? { frameTree: { frame: { id: "frame-main", ...frame(origin) } } }
+            : undefined,
+      },
+      1,
     );
     if (!result.ok) throw result.error;
     expect(result.value.target.final_url).toBe(finalUrl(browser.allowedOrigin));
@@ -312,15 +289,9 @@ describe("CdpBrowserProvider navigation timeline", () => {
   it.each(["outside_policy", "target_detached"] as const)(
     "settles and releases a long wait after %s",
     async (sessionTimeline) => {
-      const browser = await startFakeCdpBrowser({ sessionTimeline });
-      trackBrowser(browser);
-      const result = await new CdpBrowserProvider().observeSession(
-        observeWebSessionInputSchema.parse({
-          cdp_endpoint: browser.endpoint,
-          allowed_origins: [browser.allowedOrigin],
-          target_id: "allowed-page",
-          observation_ms: 3_000_000_000,
-        }),
+      const { browser, result } = await observe(
+        { sessionTimeline },
+        LONG_WINDOW_MS,
       );
       if (!result.ok) throw result.error;
       expect(result.value.window.end_reason).toBe(
@@ -366,37 +337,29 @@ describe("CdpBrowserProvider navigation timeline", () => {
           ),
         );
       }
-      await expect.poll(() => browser.activeConnectionCount()).toBe(0);
     },
   );
   it("returns every event of a long session timeline without truncating it", async () => {
     const timestamps = Array.from({ length: 2_001 }, (_, index) => index + 1);
-    const browser = await startFakeCdpBrowser({
-      pageScopedVersionWebSocket: true,
-      omitTargetWebSocket: true,
-      eventsBeforeReply: ["Page.setLifecycleEventsEnabled"],
-      commandEvents: (command) =>
-        command.method === "Page.setLifecycleEventsEnabled"
-          ? timestamps.map((timestamp) => ({
-              method: "Page.lifecycleEvent",
-              sessionId: command.sessionId,
-              params: {
-                frameId: "frame-main",
-                name: "networkIdle",
-                timestamp,
-              },
-            }))
-          : undefined,
-    });
-    trackBrowser(browser);
-
-    const result = await new CdpBrowserProvider().observeSession(
-      observeWebSessionInputSchema.parse({
-        cdp_endpoint: browser.endpoint,
-        allowed_origins: [browser.allowedOrigin],
-        target_id: "allowed-page",
-        observation_ms: 1,
-      }),
+    const { result } = await observe(
+      {
+        pageScopedVersionWebSocket: true,
+        omitTargetWebSocket: true,
+        eventsBeforeReply: ["Page.setLifecycleEventsEnabled"],
+        commandEvents: (command) =>
+          command.method === "Page.setLifecycleEventsEnabled"
+            ? timestamps.map((timestamp) => ({
+                method: "Page.lifecycleEvent",
+                sessionId: command.sessionId,
+                params: {
+                  frameId: "frame-main",
+                  name: "networkIdle",
+                  timestamp,
+                },
+              }))
+            : undefined,
+      },
+      1,
     );
 
     if (!result.ok) throw result.error;
@@ -412,68 +375,17 @@ describe("CdpBrowserProvider navigation timeline", () => {
 });
 
 it("reports a termination observed while the final state is read after the window", async () => {
-  const browser = await startFakeCdpBrowser({
-    eventsBeforeReply: ["Page.getFrameTree"],
-    commandEvents: ({ method, sessionId }) =>
-      method === "Page.getFrameTree"
-        ? [
-            {
-              method: "Inspector.targetCrashed",
-              ...(sessionId === undefined ? {} : { sessionId }),
-              params: {},
-            },
-          ]
-        : undefined,
-  });
-  trackBrowser(browser);
-  const provider = new CdpBrowserProvider();
-  try {
-    const result = await provider.observeSession(
-      observeWebSessionInputSchema.parse({
-        cdp_endpoint: browser.endpoint,
-        allowed_origins: [browser.allowedOrigin],
-        target_id: "allowed-page",
-        observation_ms: 1,
-      }),
-    );
-    if (!result.ok) throw result.error;
-    expect(result.value.window.end_reason).toBe("target_terminated");
-  } finally {
-    await provider.close();
-  }
+  const { result } = await observe(crashAfter("Page.getFrameTree"), 1);
+  expect(expectResultValue(result).window.end_reason).toBe("target_terminated");
 });
 
 it("does not enable lifecycle events for a capture that ended before arming", async () => {
-  const browser = await startFakeCdpBrowser({
-    eventsBeforeReply: ["Performance.getMetrics"],
-    commandEvents: ({ method, sessionId }) =>
-      method === "Performance.getMetrics"
-        ? [
-            {
-              method: "Inspector.targetCrashed",
-              ...(sessionId === undefined ? {} : { sessionId }),
-              params: {},
-            },
-          ]
-        : undefined,
-  });
-  trackBrowser(browser);
-  const provider = new CdpBrowserProvider();
-  try {
-    const result = await provider.observeSession(
-      observeWebSessionInputSchema.parse({
-        cdp_endpoint: browser.endpoint,
-        allowed_origins: [browser.allowedOrigin],
-        target_id: "allowed-page",
-        observation_ms: 3_000_000_000,
-      }),
-    );
-    if (!result.ok) throw result.error;
-    expect(result.value.window.end_reason).toBe("target_terminated");
-    expect(browser.commands.map(({ method }) => method)).not.toContain(
-      "Page.setLifecycleEventsEnabled",
-    );
-  } finally {
-    await provider.close();
-  }
+  const { browser, result } = await observe(
+    crashAfter("Performance.getMetrics"),
+    LONG_WINDOW_MS,
+  );
+  expect(expectResultValue(result).window.end_reason).toBe("target_terminated");
+  expect(browser.commands.map(({ method }) => method)).not.toContain(
+    "Page.setLifecycleEventsEnabled",
+  );
 });

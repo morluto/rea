@@ -202,6 +202,7 @@ export interface ProviderProcessSupervisorOptions {
   readonly captureStdout?: boolean;
   readonly maxDiagnosticBytes?: ProcessDiagnosticBudget;
   readonly diagnosticRetention?: "head" | "tail";
+  readonly onOutput?: (stream: "stdout" | "stderr", bytes: Buffer) => void;
   readonly onDiagnostic?: (event: ProviderProcessDiagnostic) => void;
   readonly onMemoryLimit?: () => void;
 }
@@ -332,6 +333,7 @@ export const spawnOwnedProviderProcess = async (
     processGroupId: pid,
     expectedParentPid: process.pid,
     evidenceOwner: new ProcessOwnershipEvidenceOwner(),
+    ...(platform === "win32" ? {} : { launchGroupHeld: () => unreaped(child) }),
     ...(captureBaseline === undefined
       ? {}
       : { sweepTokenOwnedProcesses: true, captureBaseline }),
@@ -346,12 +348,15 @@ export const spawnOwnedProviderProcess = async (
   };
 };
 
+const unreaped = (child: ChildProcess): boolean =>
+  child.exitCode === null && child.signalCode === null;
+
 const signalUnreapedGroup = (
   child: ChildProcess,
   processGroupId: number,
   signal: NodeJS.Signals,
 ): boolean => {
-  if (child.exitCode !== null || child.signalCode !== null) return false;
+  if (!unreaped(child)) return false;
   try {
     process.kill(-processGroupId, signal);
     return true;
@@ -658,8 +663,12 @@ export class ProviderProcessSupervisor {
     this.#resetMarkers();
   }
 
-  async waitForExit(timeoutMs: number): Promise<boolean> {
-    return this.#exit.wait(this.#exitObservation !== undefined, timeoutMs);
+  async waitForExit(timeoutMs: number, signal?: AbortSignal): Promise<boolean> {
+    return this.#exit.wait(
+      this.#exitObservation !== undefined,
+      timeoutMs,
+      signal,
+    );
   }
 
   async waitForOutputClose(
@@ -756,11 +765,16 @@ export class ProviderProcessSupervisor {
     return this.#release;
   }
 
+  markStopRequested(): void {
+    if (!this.launch.ownsProcessLifetime) return;
+    this.limitAdditionalOutputBytes(MAX_LATE_OUTPUT_BYTES);
+    if (this.#exitObservation === undefined) this.#stopRequested = true;
+  }
+
   stop(
     options: ProviderProcessStopOptions = {},
   ): Promise<ProviderProcessStopResult> {
-    if (this.launch.ownsProcessLifetime && this.#exitObservation === undefined)
-      this.#stopRequested = true;
+    this.markStopRequested();
     this.#stopPromise ??= this.#stop(options)
       .then((result) => {
         if (result.status === "incomplete") this.#stopPromise = undefined;
@@ -808,10 +822,7 @@ export class ProviderProcessSupervisor {
   async #stop(
     options: ProviderProcessStopOptions,
   ): Promise<ProviderProcessStopResult> {
-    if (this.launch.ownsProcessLifetime) {
-      this.ref();
-      this.limitAdditionalOutputBytes(MAX_LATE_OUTPUT_BYTES);
-    }
+    if (this.launch.ownsProcessLifetime) this.ref();
     let completed = false;
     try {
       const result = await this.#stopWithin(options);
@@ -944,6 +955,7 @@ export class ProviderProcessSupervisor {
     chunk: Buffer | string,
   ): void {
     const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    this.#options.onOutput?.(stream, bytes);
     if (stream === "stdout") {
       this.#stdoutMarker?.scan(bytes, this.#stdoutObservedBytes);
       this.#stdoutObservedBytes += bytes.byteLength;

@@ -24,15 +24,33 @@ const movie = (bytes: number[], version = 13, code = 70) => {
 };
 const pad = (n: number) => Array<number>(n).fill(0xa5);
 
+const black = [0, 0, 0, 255];
+const white = [255, 255, 255, 255];
+const fixed = (whole: number) => [0, 0, whole, 0];
+const blur = [...fixed(4), ...fixed(3)];
+const angle = fixed(1);
+const distance = fixed(2);
+const strength = [0, 1];
+const compositeAndOnePass = 0x21;
+const shadow = [
+  ...blur,
+  ...angle,
+  ...distance,
+  ...strength,
+  compositeAndOnePass,
+];
+const glow = [2, ...black, ...blur, ...strength, compositeAndOnePass];
+const gradientGlow = [4, 2, ...black, ...white, 0, 255, ...shadow];
+
 it.each([
-  [0, ...pad(23)],
-  [1, ...pad(9)],
-  [2, ...pad(15)],
-  [3, ...pad(27)],
-  [4, 2, ...pad(29)],
+  [0, ...black, ...shadow],
+  [1, ...blur, 8],
+  glow,
+  [3, ...black, ...white, ...shadow],
+  gradientGlow,
   [5, 3, 2, ...pad(37)],
   [6, ...pad(80)],
-  [7, 3, ...pad(34)],
+  [7, 3, ...black, ...white, ...black, 0, 128, 255, ...shadow],
 ])(
   "skips the complete filter of type %i before reading a handler",
   (type, ...fields) => {
@@ -99,9 +117,9 @@ it("reads class, display, multiple filter and compositing fields in a sprite", (
     0,
     2,
     1,
-    ...pad(9),
-    2,
-    ...pad(15),
+    ...blur,
+    8,
+    ...glow,
     14,
     1,
     1,
@@ -218,6 +236,8 @@ it.each([
   [[0x82, 32, 9, 0, 23, 0, 1, ...handler], 10, 70],
   [[0x82, 128, 9, 0, 23, 0, ...handler], 13, 70],
   [[0x82, 1, 9, 0, 23, 0, 1, 8, ...handler], 13, 70],
+  [[0x82, 1, 9, 0, 23, 0, 1, ...glow.slice(0, -1), ...handler], 19, 94],
+  [[0x82, 1, 9, 0, 23, 0, 1, ...gradientGlow.slice(0, -1), ...handler], 13, 70],
   [[0x82, 1, 9, 0, 23, 0, 1, 4, 255, ...handler], 13, 70],
   [[0x82, 1, 9, 0, 23, 0, 1, 5, 255, 255, ...handler], 13, 70],
   [[0x82, 1, 9, 0, 23, 0, 1, 6, ...handler], 13, 70],

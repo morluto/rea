@@ -111,7 +111,9 @@ of those magics is refused the same way, with the minimum header size as
 A longer file that differs inside a magic stays `unsupported`. An
 unsupported CCOB version remains
 `unsupported`; a short Clang bundle directory after a complete header stays
-`malformed`.
+`malformed`. For CUDA fatbins and CCOB v2/v3 with a complete header but a
+short declared payload, `field: "payload"` locates the payload start and the
+byte counts exclude the header.
 
 The declared decoded length bounds decompression. An understated length can
 stop decoding before the codec completes, leaving any subsequent recovery extent
@@ -179,7 +181,10 @@ Kernel representations have different meanings:
     unknown shared-memory declarations keep their known facts with an unknown
     value, explicit limitations and partial coverage.
 - **CUBIN** identifies CUDA entry symbols and reads numeric `nv.info` records,
-  including V2 kernel-parameter sizes, and native section declarations. Global
+  including V2 kernel-parameter sizes, and native section declarations. A
+  kernel whose `nv.info` section has no parameter-area record (parameter info,
+  bank, offsets or size), as nvcc emits for a kernel without parameters,
+  reports zero parameters and zero parameter bytes. Global
   register declarations also cover compilers that leave the older text-section
   register field empty. Conflicting register declarations keep the physical
   count unknown, preserve the kernel's other facts, and mark object, report and
@@ -311,10 +316,29 @@ page exceeds that limit, read or export the complete parent Evidence using its
 retained Evidence ID.
 
 Payload work is reserved before reading or allocating, and a capacity refusal
-does not reread an aliased payload. Top-level container/report/directory/ID
-refusals fail with `code: "resource_constraint"` and `details.limit`, while
-per-object payload/metadata/visit/nesting limits retain sibling observations and
-record `inspection: "capacity"` with the budget name in `limitations`. AMD note
+does not reread an aliased payload. Top-level budget refusals
+return `code: "resource_constraint"`. For an adjustable budget, `details.limit`
+names the parameter. For a single Clang bundle with IDs of 25 and 31 bytes,
+a 4-byte budget stops at the first ID and reports `details.reported_limits.lower_bound`
+of 25. A 25-byte budget reaches the final ID and reports `required_value: 31`.
+If the measured requirement exceeds the parameter maximum,
+`details.refusal.kind` is `fixed_ceiling` and the response
+omits `details.limit`. A 65,537-byte ID exceeds the 65,536-byte maximum even
+when the caller selected a smaller budget.
+
+One file can contain several Clang bundles. A header count gives a lower
+bound for `max_parser_entries` because later bundles can declare more entries.
+An oversized ID gives a lower bound for `max_token_bytes` until the final ID
+of a bundle known to reach the end of the input.
+
+If a Clang directory exceeds `max_report_bytes`,
+`details.reported_limits.lower_bound` includes the remaining entry headers.
+Unread IDs can add bytes. Even at the last entry, the retained report
+also needs space for object facts, so the refusal omits `required_value`.
+A lower bound above the parameter maximum also produces a `fixed_ceiling`.
+
+Per-object payload, metadata, visit and nesting limits retain sibling observations
+and record `inspection: "capacity"` with the budget name in `limitations`. AMD note
 discovery also bounds depth and container and string allocations, and shares the
 per-call `max_parser_visits` allowance (default and maximum 262,144) across
 all of a code object's notes, which also bounds the PAL pipeline facts expanded

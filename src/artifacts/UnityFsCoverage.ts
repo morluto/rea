@@ -1,3 +1,5 @@
+import type { UnityFsBundleLayout } from "../domain/unityfsFormat.js";
+import { NonzeroByteCounts } from "../domain/nonzeroByteCounts.js";
 import type { FileHandle } from "node:fs/promises";
 import { unaccountedBytes } from "../domain/unaccountedBytes.js";
 import { readArtifactFileBytes } from "./ArtifactFileRange.js";
@@ -9,13 +11,7 @@ export const unityFsCoverageLimitations = async (input: {
     readonly compressedBlocksInfoSize: number;
     readonly uncompressedBlocksInfoSize: number;
   };
-  readonly layout: {
-    readonly afterFixed: number;
-    readonly afterHeader: number;
-    readonly blocksInfoOffset: number;
-  };
-  readonly unalignedDataStart: number;
-  readonly dataStart: number;
+  readonly layout: UnityFsBundleLayout;
   readonly compressedBytes: number;
   readonly streamSize: number;
   readonly nodes: readonly {
@@ -26,16 +22,16 @@ export const unityFsCoverageLimitations = async (input: {
   readonly tableEnd: number;
   readonly signal: AbortSignal | undefined;
 }): Promise<readonly string[]> => {
-  const { header, layout, dataStart } = input;
+  const { header, layout } = input;
+  const { dataStart, unalignedDataStart } = layout;
   const padding = [
     { offset: layout.afterFixed, size: layout.afterHeader - layout.afterFixed },
     {
-      offset: input.unalignedDataStart,
-      size: dataStart - input.unalignedDataStart,
+      offset: unalignedDataStart,
+      size: dataStart - unalignedDataStart,
     },
   ];
-  let nonzero = 0;
-  let firstNonzero: number | null = null;
+  const counts = new NonzeroByteCounts();
   for (const range of padding) {
     if (range.size <= 0) continue;
     const bytes = await readArtifactFileBytes(
@@ -46,11 +42,7 @@ export const unityFsCoverageLimitations = async (input: {
       header.declaredSize,
       input.signal,
     );
-    bytes.forEach((byte, index) => {
-      if (byte === 0) return;
-      nonzero++;
-      firstNonzero ??= range.offset + index;
-    });
+    counts.observe(bytes, range.offset);
   }
   const fileGap = unaccountedBytes(layout.afterHeader, header.declaredSize, [
     {
@@ -67,10 +59,10 @@ export const unityFsCoverageLimitations = async (input: {
   );
   const tableSlack = header.uncompressedBlocksInfoSize - input.tableEnd;
   return [
-    ...(firstNonzero === null
+    ...(counts.firstNonzero === undefined
       ? []
       : [
-          `${String(nonzero)} nonzero byte(s) in UnityFS alignment padding, the first at offset ${String(firstNonzero)}, were not exposed as entries.`,
+          `${String(counts.nonzeroBytes)} nonzero byte(s) in UnityFS alignment padding, the first at offset ${String(counts.firstNonzero)}, were not exposed as entries.`,
         ]),
     ...(fileGap.firstOffset === null
       ? []

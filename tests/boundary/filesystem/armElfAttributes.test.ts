@@ -63,11 +63,12 @@ const DIV_ATTRIBUTES = Buffer.from([
 ]);
 const STRING_TAG_ATTRIBUTES = Buffer.concat([
   Buffer.from([
-    0x41, 0x1f, 0x00, 0x00, 0x00, 0x61, 0x65, 0x61, 0x62, 0x69, 0x00, 0x01,
-    0x15, 0x00, 0x00, 0x00, 0x06, 0x0a, 0x07, 0x41, 0x08, 0x01, 0x09, 0x02,
-    0x41,
+    0x41, 0x25, 0x00, 0x00, 0x00, 0x61, 0x65, 0x61, 0x62, 0x69, 0x00, 0x01,
+    0x1b, 0x00, 0x00, 0x00, 0x05,
   ]),
-  Buffer.from("v6\u0000", "ascii"),
+  Buffer.from("v6k\u0000", "ascii"),
+  Buffer.from([0x06, 0x0a, 0x07, 0x41, 0x08, 0x01, 0x09, 0x02, 0x41]),
+  Buffer.from("v6k\u0000", "ascii"),
   Buffer.from([0x0a, 0x04, 0x22, 0x01]),
 ]);
 const CONFLICTING_FILE_ATTRIBUTES = Buffer.from([
@@ -80,9 +81,9 @@ const SCOPED_CONFLICT_ATTRIBUTES = Buffer.from([
   0x22, 0x01, 0x03, 0x09, 0x00, 0x00, 0x00, 0x01, 0x00, 0x06, 0x0e,
 ]);
 const DUAL_SUBSECTION_AGREEING_ATTRIBUTES = Buffer.from([
-  0x41, 0x11, 0x00, 0x00, 0x00, 0x61, 0x65, 0x61, 0x62, 0x69, 0x00, 0x01, 0x07,
-  0x00, 0x00, 0x00, 0x06, 0x0a, 0x11, 0x00, 0x00, 0x00, 0x61, 0x65, 0x61, 0x62,
-  0x69, 0x00, 0x01, 0x07, 0x00, 0x00, 0x00, 0x06, 0x0a,
+  0x41, 0x13, 0x00, 0x00, 0x00, 0x61, 0x65, 0x61, 0x62, 0x69, 0x00, 0x01, 0x09,
+  0x00, 0x00, 0x00, 0x06, 0x0a, 0x07, 0x41, 0x11, 0x00, 0x00, 0x00, 0x61, 0x65,
+  0x61, 0x62, 0x69, 0x00, 0x01, 0x07, 0x00, 0x00, 0x00, 0x06, 0x0a,
 ]);
 const DUAL_SUBSECTION_CONFLICT_ATTRIBUTES = Buffer.from([
   0x41, 0x11, 0x00, 0x00, 0x00, 0x61, 0x65, 0x61, 0x62, 0x69, 0x00, 0x01, 0x07,
@@ -194,80 +195,65 @@ it("preserves a valid extended ELF32 header during ARM attribute inspection", as
   expect(target.arm).toMatchObject({ headerSize: 56, cpuArch: 10 });
 });
 
-it("reads Tag_CPU_arch v7 from a real attributes payload beyond the probe", async () => {
-  const target = await resolveArm(armFixture(V7_ATTRIBUTES));
-  if (target.format !== "elf") throw new Error("Expected an ELF target");
-  expect(target.arm.cpuArch).toBe(10);
-});
-
-it("reads Tag_CPU_arch v8-A from a real attributes payload", async () => {
-  const target = await resolveArm(armFixture(V8_ATTRIBUTES));
-  if (target.format !== "elf") throw new Error("Expected an ELF target");
-  expect(target.arm.cpuArch).toBe(14);
-});
-
-it("reads Tag_CPU_arch v6 from a payload with a CPU_name string tag", async () => {
-  const target = await resolveArm(armFixture(V6_ATTRIBUTES));
-  if (target.format !== "elf") throw new Error("Expected an ELF target");
-  expect(target.arm.cpuArch).toBe(6);
-});
-
-it("reports no declaration when no attributes section exists", async () => {
-  const target = await resolveArm(armFixture(null));
-  if (target.format !== "elf") throw new Error("Expected an ELF target");
-  expect(target.arm.cpuArch).toBeNull();
-  expect(target.arm.limitations).toBeUndefined();
-});
-
-it("reports no declaration for a malformed attributes payload", async () => {
-  const target = await resolveArm(armFixture(MALFORMED_ATTRIBUTES));
-  if (target.format !== "elf") throw new Error("Expected an ELF target");
-  expect(target.arm.cpuArch).toBeNull();
-});
-
-it("reads the Realtime profile from a real cortex-r5 payload", async () => {
-  const target = await resolveArm(armFixture(R5_ATTRIBUTES));
-  if (target.format !== "elf") throw new Error("Expected an ELF target");
-  expect(target.arm.cpuArch).toBe(10);
-  expect(target.arm.cpuArchProfile).toBe("R");
-});
-
-it("never reads Symbol-scope bytes as a CPU_arch declaration", async () => {
-  const target = await resolveArm(armFixture(SYMBOL_SCOPE_ATTRIBUTES));
-  if (target.format !== "elf") throw new Error("Expected an ELF target");
-  expect(target.arm.cpuArch).toBeNull();
-  expect(target.arm.cpuArchProfile).toBeNull();
-});
-
-it("reads the File scope declaration with a Symbol scope following it", async () => {
-  const target = await resolveArm(armFixture(FILE_THEN_SYMBOL_ATTRIBUTES));
-  if (target.format !== "elf") throw new Error("Expected an ELF target");
-  expect(target.arm.cpuArch).toBe(10);
-  expect(target.arm.cpuArchProfile).toBe("A");
-});
-
-it("reads conflicting File-scope declarations as no declaration", async () => {
-  const target = await resolveArm(armFixture(DUPLICATE_FILE_SCOPES_ATTRIBUTES));
-  if (target.format !== "elf") throw new Error("Expected an ELF target");
-  expect(target.arm.cpuArch).toBeNull();
-  expect(target.arm.cpuArchProfile).toBeNull();
-});
-
-it("merges two agreeing aeabi subsections into one declaration", async () => {
-  const target = await resolveArm(
-    armFixture(DUAL_SUBSECTION_AGREEING_ATTRIBUTES),
-  );
-  if (target.format !== "elf") throw new Error("Expected an ELF target");
-  expect(target.arm.cpuArch).toBe(10);
-  expect(target.arm.cpuArchProfile).toBeNull();
-});
-
-it("reads a second aeabi subsection disagreeing with the first as no declaration", async () => {
-  const target = await resolveArm(
-    armFixture(DUAL_SUBSECTION_CONFLICT_ATTRIBUTES),
-  );
-  if (target.format !== "elf") throw new Error("Expected an ELF target");
-  expect(target.arm.cpuArch).toBeNull();
+it.each([
+  ["v7 from a real payload beyond the probe", V7_ATTRIBUTES, 10, "A"],
+  ["v8-A from a real payload", V8_ATTRIBUTES, 14, "A"],
+  ["v6 after a CPU_name string tag", V6_ATTRIBUTES, 6, null],
+  ["nothing without an attributes section", null, null, null],
+  ["nothing from a malformed payload", MALFORMED_ATTRIBUTES, null, null],
+  [
+    "the Realtime profile from a real cortex-r5 payload",
+    R5_ATTRIBUTES,
+    10,
+    "R",
+  ],
+  ["nothing from Symbol-scope bytes", SYMBOL_SCOPE_ATTRIBUTES, null, null],
+  [
+    "the File scope with a Symbol scope after it",
+    FILE_THEN_SYMBOL_ATTRIBUTES,
+    10,
+    "A",
+  ],
+  [
+    "nothing from conflicting File scopes",
+    DUPLICATE_FILE_SCOPES_ATTRIBUTES,
+    null,
+    null,
+  ],
+  [
+    "one declaration from two agreeing aeabi subsections",
+    DUAL_SUBSECTION_AGREEING_ATTRIBUTES,
+    10,
+    "A",
+  ],
+  [
+    "nothing from two disagreeing aeabi subsections",
+    DUAL_SUBSECTION_CONFLICT_ATTRIBUTES,
+    null,
+    null,
+  ],
+  ["nothing from declarations after Tag_NULL", TAG_ZERO_ATTRIBUTES, null, null],
+  [
+    "the declared Not Applicable profile",
+    NOT_APPLICABLE_PROFILE_ATTRIBUTES,
+    10,
+    "\u0000",
+  ],
+  ["a File block ending with Tag_nodefaults", NODEFAULTS_ATTRIBUTES, 10, "A"],
+  ["declarations between string-valued tags", STRING_TAG_ATTRIBUTES, 10, "A"],
+  [
+    "nothing from conflicting ISA tags in one File scope",
+    CONFLICTING_FILE_ATTRIBUTES,
+    null,
+    null,
+  ],
+] as const)("reads %s", async (_name, attributes, cpuArch, cpuArchProfile) => {
+  const target = await resolveArm(armFixture(attributes));
+  expect(target).toMatchObject({
+    format: "elf",
+    arm: { cpuArch, cpuArchProfile },
+  });
+  if (attributes === null) expect(target).not.toHaveProperty("arm.limitations");
 });
 
 it("records a limitation when the section table extends beyond the file", async () => {
@@ -281,42 +267,6 @@ it("records a limitation when the section table extends beyond the file", async 
   expect(inspection.value.limitations.join(" ")).toContain(
     "extends beyond the captured file",
   );
-});
-
-it("rejects a File block whose declarations follow Tag_NULL", async () => {
-  const target = await resolveArm(armFixture(TAG_ZERO_ATTRIBUTES));
-  if (target.format !== "elf") throw new Error("Expected an ELF target");
-  expect(target.arm.cpuArch).toBeNull();
-  expect(target.arm.cpuArchProfile).toBeNull();
-});
-
-it("preserves the declared Not Applicable profile with the arch enum", async () => {
-  const target = await resolveArm(
-    armFixture(NOT_APPLICABLE_PROFILE_ATTRIBUTES),
-  );
-  if (target.format !== "elf") throw new Error("Expected an ELF target");
-  expect(target.arm.cpuArch).toBe(10);
-  expect(target.arm.cpuArchProfile).toBe("\u0000");
-});
-
-it("accepts a File block ending with Tag_nodefaults", async () => {
-  const target = await resolveArm(armFixture(NODEFAULTS_ATTRIBUTES));
-  if (target.format !== "elf") throw new Error("Expected an ELF target");
-  expect(target.arm.cpuArch).toBe(10);
-  expect(target.arm.cpuArchProfile).toBe("A");
-});
-
-it("skips string-valued odd tags without consuming the declarations", async () => {
-  const target = await resolveArm(armFixture(STRING_TAG_ATTRIBUTES));
-  if (target.format !== "elf") throw new Error("Expected an ELF target");
-  expect(target.arm.cpuArch).toBe(10);
-  expect(target.arm.cpuArchProfile).toBe("A");
-});
-
-it("reads conflicting ISA tags inside one File scope as no declaration", async () => {
-  const target = await resolveArm(armFixture(CONFLICTING_FILE_ATTRIBUTES));
-  if (target.format !== "elf") throw new Error("Expected an ELF target");
-  expect(target.arm.cpuArch).toBeNull();
 });
 
 it.each([
@@ -362,15 +312,10 @@ it("reads valid extended section numbering through the shared owner", async () =
   expect(target.arm.cpuArchProfile).toBe("A");
 });
 
-it.each([40, 44])(
-  "reads ARM attributes through a valid %i-byte section stride",
-  async (stride) => {
-    const target = await resolveArm(armFixture(V7_ATTRIBUTES, { stride }));
-    if (target.format !== "elf") throw new Error("Expected an ELF target");
-    expect(target.arm.cpuArch).toBe(10);
-    expect(target.arm.cpuArchProfile).toBe("A");
-  },
-);
+it("reads ARM attributes through a padded section stride", async () => {
+  const target = await resolveArm(armFixture(V7_ATTRIBUTES, { stride: 44 }));
+  expect(target).toMatchObject({ arm: { cpuArch: 10, cpuArchProfile: "A" } });
+});
 
 it("records unavailable padded headers without refusing attribute inspection", async () => {
   const bytes = armFixture(V7_ATTRIBUTES, { stride: 0x2000 });

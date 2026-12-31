@@ -11,8 +11,8 @@ export class AbcCursor {
 
   readDebug(op: 0xef | 0xf0 | 0xf1, strings: readonly string[]): void {
     if (op === 0xef) {
-      this.byte();
-      this.uint();
+      if (this.byte() === 1) this.index(strings, false);
+      else this.uint();
       this.byte();
       this.uint();
     } else if (op === 0xf0) this.uint();
@@ -29,9 +29,22 @@ export class AbcCursor {
     }
   }
 
+  signedShort(): number {
+    const raw = this.uint(32);
+    const value = (raw << 16) >> 16;
+    if (raw >= 2 ** 30 && value >>> 0 !== raw)
+      throw new ScriptStop("malformed", this.offset - 1);
+    return value;
+  }
+
   signed24(): number {
     const raw = this.byte() | (this.byte() << 8) | (this.byte() << 16);
     return (raw << 8) >> 8;
+  }
+
+  branchTarget(): number {
+    const delta = this.signed24();
+    return this.offset + delta;
   }
 
   take(length: number): Buffer {

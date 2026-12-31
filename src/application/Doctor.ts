@@ -77,11 +77,16 @@ import {
   copyableProviderRegistrationSettings,
   registrationSpelledSettings,
 } from "./SetupRegistrationEnvironment.js";
-import { collectDoctorDiagnostics } from "./DoctorDiagnostics.js";
+import {
+  collectDoctorDiagnostics,
+  type DoctorDiagnostics,
+} from "./DoctorDiagnostics.js";
 import {
   clientRegistrationCheck,
   configuredDoctorScope,
   doctorHealthy,
+  doctorProviderSummary,
+  type DoctorProviderSummary,
   normalizeDoctorScope,
   scopeDoctorChecks,
   selectConfiguredDoctorScope,
@@ -99,6 +104,7 @@ import type {
 import { errorMessage } from "../kernel/errorMessage.js";
 import { settleConcurrent } from "./settleConcurrent.js";
 import {
+  bunxCachePackageReference,
   hexDigits,
   npxCache,
   packageRunnerSegments,
@@ -193,7 +199,7 @@ export type StaticDoctorProviderSettings = Readonly<
   >
 >;
 
-export interface DoctorReport {
+export interface DoctorReport extends DoctorProviderSummary {
   readonly healthy: boolean;
   readonly environment_healthy: boolean;
   readonly scope: DoctorScopeReport;
@@ -317,6 +323,7 @@ const inspectDoctor = async (
   return {
     healthy: scope.mode === "audit-wide" ? environmentHealthy : scoped.healthy,
     environment_healthy: environmentHealthy,
+    ...providers.summary,
     scope,
     ...(scope.mode === "audit-wide"
       ? {}
@@ -350,18 +357,19 @@ const collectDoctorFacts = async (
   host: DoctorHost,
   scope: DoctorScopeReport,
 ): Promise<DoctorFacts> => {
+  const diagnostics = await collectDoctorDiagnostics(
+    target,
+    host,
+    scope.clients,
+  );
   const {
     checks: diagnosticChecks,
     hopperPath,
     configuredHopperPath,
     staticProviderSettings,
     providerInspections,
-  } = await collectDoctorDiagnostics(target, host, scope.clients);
-  const providers = doctorProviderState(diagnosticChecks, {
-    hopperPath,
-    configuredHopperPath,
-    providerInspections,
-  });
+  } = diagnostics;
+  const providers = doctorProviderState(diagnostics);
   const { hopperAvailable } = providers;
   const selections = providerSettingSelections(
     providerInspections,
@@ -397,24 +405,17 @@ const collectDoctorFacts = async (
 };
 
 const doctorProviderState = (
-  checks: readonly DoctorCheck[],
-  diagnostics: {
-    readonly hopperPath?: string | undefined;
-    readonly configuredHopperPath?: string | undefined;
-    readonly providerInspections?:
-      | readonly DoctorProviderInspection[]
-      | undefined;
-  },
-): DoctorProviderState => ({
-  hopperAvailable:
-    diagnostics.hopperPath !== undefined &&
-    checks
-      .filter(({ name }) => name.startsWith("hopper"))
-      .every(({ ok }) => ok),
-  hopperConfigured: diagnostics.configuredHopperPath !== undefined,
-  hopperDiscovered: diagnostics.hopperPath !== undefined,
-  providerInspections: diagnostics.providerInspections,
-});
+  diagnostics: DoctorDiagnostics,
+): DoctorProviderState => {
+  const summary = doctorProviderSummary(diagnostics);
+  return {
+    summary,
+    hopperAvailable: summary.availableProviders.includes("hopper"),
+    hopperConfigured: diagnostics.configuredHopperPath !== undefined,
+    hopperDiscovered: diagnostics.hopperPath !== undefined,
+    providerInspections: diagnostics.providerInspections,
+  };
+};
 
 const inspectConfiguredScope = async (
   target: string | undefined,
@@ -463,9 +464,9 @@ const collectClientFacts = async (
       ...auditChecks.filter(({ name }) => name === "target"),
       ...(skillIdentityAligned(skillIdentity, toolCount)
         ? []
-        : [skillIdentityCheck(skillIdentity, toolCount)]),
+        : [skillIdentityCheck(skillIdentity, toolCount, host.packageRunner)]),
     ],
-    providers: doctorProviderState(diagnostics.checks, diagnostics),
+    providers: doctorProviderState(diagnostics),
     skillIdentity,
   };
 };
@@ -706,6 +707,7 @@ const collectDoctorIdentity = async (
             skillIdentityCheck(
               installedSkillIdentity,
               defaultCatalogIdentity.counts.mcp_tools,
+              host.packageRunner,
             ),
           ]),
       ...registrations
@@ -744,7 +746,10 @@ const collectDoctorIdentity = async (
           : { issues: installedSkillIdentity.issues }),
         remediation: skillAligned
           ? null
-          : skillIdentityRemediation(installedSkillIdentity),
+          : skillIdentityRemediation(
+              installedSkillIdentity,
+              host.packageRunner,
+            ),
       },
       registrations,
     },
@@ -787,26 +792,29 @@ const skillIdentityState = (
 
 const skillIdentityRemediation = (
   identity: InstalledSkillIdentity | undefined,
+  packageRunner: DoctorHost["packageRunner"],
 ): string => {
+  const setup = `${packageRunner === undefined ? PRODUCT_IDENTITY.cliBinary : `${packageRunner} ${PRODUCT_IDENTITY.packageName}`} setup`;
   if (identity === undefined)
-    return "Run rea setup --skill-client shared --skill to install the shared REA skill.";
+    return `Run ${setup} --skill-client shared --skill to install the shared REA skill.`;
   const issues = identity.issues;
   if (issues !== undefined && issues.length > 0)
     return issues
       .map(({ path, detail, kind, client }) => {
         const repair =
           kind === "stale" || kind === "missing"
-            ? `Run rea setup --skill-client ${client ?? "shared"} --skill to repair this copy.`
+            ? `Run ${setup} --skill-client ${client ?? "shared"} --skill to repair this copy.`
             : "Repair the selected path/profile before rerunning setup, or use --skill=false to configure clients without installing the skill.";
         return `${detail} (${path}). ${repair}`;
       })
       .join(" ");
-  return "Run rea setup to update the installed REA skill.";
+  return `Run ${setup} to update the installed REA skill.`;
 };
 
 const skillIdentityCheck = (
   identity: InstalledSkillIdentity | undefined,
   expectedToolCount: number,
+  packageRunner: DoctorHost["packageRunner"],
 ): DoctorCheck => {
   const issues = identity?.issues;
   const state = skillIdentityState(identity, expectedToolCount);
@@ -820,7 +828,7 @@ const skillIdentityCheck = (
         : identity === undefined
           ? "Installed REA skill identity is missing."
           : "Installed REA skill identity is stale.",
-    remediation: skillIdentityRemediation(identity),
+    remediation: skillIdentityRemediation(identity, packageRunner),
   };
 };
 
@@ -855,8 +863,6 @@ const launcherInstallation = async (
 const PNPM_DLX_KEY_HEX_DIGITS = [64, 32] as const;
 const PNPM_DLX_PREPARE = /^[a-z0-9]+-[a-z0-9]+$/u;
 const YARN_DLX_TEMP = /^xfs-[0-9a-f]{8,9}$/u;
-const BUNX_CACHE_DIR = /^\.bunx-[0-9]+$/u;
-const BUNX_TEMP_DIR = /^bunx-[0-9]+-.+$/u;
 
 const packageRunnerBinRoot = (
   segments: readonly string[],
@@ -889,12 +895,6 @@ const yarnDlxCache = (segments: readonly string[], modules: number): boolean =>
   YARN_DLX_TEMP.test(segmentAt(segments, modules - 2) ?? "") &&
   /^dlx-[0-9]+$/u.test(segmentAt(segments, modules - 1) ?? "");
 
-const bunxCache = (segments: readonly string[], modules: number): boolean =>
-  BUNX_TEMP_DIR.test(segmentAt(segments, modules - 1) ?? "") ||
-  BUNX_TEMP_DIR.test(segmentAt(segments, modules - 2) ?? "") ||
-  BUNX_CACHE_DIR.test(segmentAt(segments, modules - 2) ?? "") ||
-  BUNX_CACHE_DIR.test(segmentAt(segments, modules - 3) ?? "");
-
 const packageRunnerCacheShim = (
   path: string,
   platform: NodeJS.Platform,
@@ -908,18 +908,20 @@ const packageRunnerCacheShim = (
     npxCache(segments, modules) ||
     pnpmDlxCache(segments, modules) ||
     yarnDlxCache(segments, modules) ||
-    bunxCache(segments, modules)
+    bunxCachePackageReference(segments, modules) !== undefined
   );
 };
 
-export interface RetainedProviderRequestBudgetResolver {
+export interface RetainedProviderRequestBudgetResolver extends Pick<
+  ProviderRequestBudgetResolver,
+  "budgetSettings"
+> {
   (
     provider: Parameters<ProviderRequestBudgetResolver>[0],
     environment: Parameters<ProviderRequestBudgetResolver>[1],
     resources: RetainedResourceScope,
     signal: AbortSignal,
   ): ReturnType<ProviderRequestBudgetResolver>;
-  readonly budgetSettings?: ProviderRequestBudgetResolver["budgetSettings"];
 }
 
 export interface SystemDoctorHostOptions {
@@ -1193,13 +1195,13 @@ export const systemDoctorHost = (
     ...terminalProbeHost,
     macosVersion: () =>
       readMacosVersion(hostExecFileOutput, commandEnvironment),
-    linuxDistribution: () => readLinuxDistribution(architecture),
+    linuxDistribution: () =>
+      readLinuxDistribution(architecture, platform, environment),
     ...(packageRunner === undefined ? {} : { packageRunner }),
     runtime: javaScriptRuntime(process.versions),
     async inspectTarget(path) {
       const { parseBinaryTarget } = await import("./BinaryTargetResolver.js");
       const result = await parseBinaryTarget(path, {
-        cwd: process.cwd(),
         hostArchitecture: architecture,
       });
       if (result.ok)

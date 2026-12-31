@@ -9,7 +9,10 @@ import { estimateTokenCount } from "tokenx";
 import { describe, expect, it } from "vitest";
 
 import { createCliResultOutput } from "../../../src/cli/cliResultOutput.js";
-import { jsonLinesErrorRecord } from "../../../src/cli/jsonLines.js";
+import {
+  jsonLinesErrorRecord,
+  prepareJsonLines,
+} from "../../../src/cli/jsonLines.js";
 import { parseCliOutputArguments } from "../../../src/cli/cliOutput.js";
 import { CliOutcome, logCliCommand } from "../../../src/cliLogging.js";
 import { silentLogger } from "../../../src/logger.js";
@@ -33,6 +36,20 @@ const lines = (text: string): unknown[] =>
 const metadata = { command: "fixture", duration: "1ms", format: "jsonl" };
 
 describe("row-oriented CLI JSON Lines", () => {
+  it("does not treat changes as a record collection for unrelated commands or locations", () => {
+    const changes = [{ logical_path: "index.txt", classification: "changed" }];
+    expect(
+      prepareJsonLines(
+        { normalized_result: { changes } },
+        { command: "fixture" },
+      ).ok,
+    ).toBe(false);
+    expect(
+      prepareJsonLines({ page: { changes } }, { command: "compare-artifacts" })
+        .ok,
+    ).toBe(false);
+  });
+
   it.each(["rows", "items", "records", "occurrences"])(
     "preserves all context around %s without a field whitelist",
     async (key) => {

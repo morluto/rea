@@ -6,6 +6,7 @@ import type { AnalysisError } from "../analysisErrorBase.js";
 import { uniqueSorted } from "../canonicalOrdering.js";
 import { err, ok, type Result } from "../result.js";
 import { distinctItems } from "../schemaConstraints.js";
+import { webNetworkProjectionBytesSchema } from "./webNetworkProjectionBudget.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import { ownedView, type AdmittedView } from "./analysisViewShape.js";
 import { EnvironmentManifestAccumulator } from "./EnvironmentManifestAccumulator.js";
@@ -36,6 +37,7 @@ export const environmentManifestViewRequestSchema = z.strictObject({
     .describe(
       "Include distinct observed query parameter names per tool; names do not establish required parameters or a complete API schema.",
     ),
+  max_projection_bytes: webNetworkProjectionBytesSchema,
 });
 
 export interface CaptureParent {
@@ -125,7 +127,7 @@ export const createEnvironmentManifestAccumulator = (
   return selected === undefined
     ? new EnvironmentManifestAccumulator()
     : new EnvironmentManifestAccumulator(
-        undefined,
+        selected.max_projection_bytes,
         selected.include_query_parameter_names,
         selected.template_rules,
       );

@@ -11,7 +11,7 @@ import { decodeSazHttp } from "./SazHttp.js";
 import { decodeSazMetadata } from "./SazMetadata.js";
 import { projectSazRecord, type SazValue } from "./SazProjection.js";
 import {
-  operationZipMemberCount,
+  runtimeArtifactMemberCount,
   ZIP_MEMBER_COUNT_PARAMETER,
   zipMemberCountReason,
 } from "../../config/artifactMemberCount.js";
@@ -34,16 +34,12 @@ interface SessionMember {
 export const decodeSazCapture = async (
   snapshotPath: string,
   sensitiveValues: readonly string[],
-  memberCount: number = operationZipMemberCount(process.env).value,
+  memberCount: number = runtimeArtifactMemberCount(process.env).value,
 ) => {
-  const reader = new ZipArtifactReader(
-    snapshotPath,
-    "zip",
-    captureBudgets().inputBytes,
-    undefined,
-    undefined,
+  const reader = new ZipArtifactReader(snapshotPath, "zip", {
+    maximumMetadataReadBytes: captureBudgets().inputBytes,
     memberCount,
-  );
+  });
   try {
     const groups = new Map<string, SessionMember[]>();
     const inventory: SazValue[] = [];

@@ -1,5 +1,6 @@
 import { positiveDecimalIntegerSchema } from "../domain/positiveDecimalInteger.js";
 
+import type { AnalysisErrorOptions } from "../domain/analysisErrorBase.js";
 import type { AnalysisSettingsReader } from "../domain/analysisSettings.js";
 import {
   type AnalysisResourceConstraintError,
@@ -12,6 +13,7 @@ import {
   DEFAULT_ARTIFACT_MEMBER_COUNT,
   MAXIMUM_ARTIFACT_READER_COUNT,
   type ArtifactMemberCount,
+  type ArtifactReaderLimitFact,
 } from "../domain/artifactReaderLimits.js";
 import { ConfigurationError } from "../domain/configurationErrors.js";
 
@@ -54,18 +56,16 @@ export const runtimeArtifactMemberCount = (
   return { value: parsed.data, source: "setting" };
 };
 
-export const operationZipMemberCount = (
-  environment: Readonly<Record<string, string | undefined>>,
-  read?: AnalysisSettingsReader,
-): ArtifactMemberCount => runtimeArtifactMemberCount(environment, read);
-
 export const zipMemberCountReason = (effectiveValue: number): string =>
   `ZIP admission reached ${ARTIFACT_MEMBER_COUNT_SETTING} at ${String(effectiveValue)} count. ${memberCountRecovery}`;
 
 export const zipMemberCountRefusal = (
   operation: string,
   resolved: ArtifactMemberCount,
-  cause?: unknown,
+  options?: Pick<
+    AnalysisErrorOptions,
+    "cause" | "cleanup" | "partialObservation"
+  >,
 ): AnalysisResourceConstraintError =>
   sessionSettingConstraint(
     operation,
@@ -73,7 +73,7 @@ export const zipMemberCountRefusal = (
     zipMemberCountReason(resolved.value),
     { member_count: resolved.value },
     {
-      ...(cause === undefined ? {} : { cause }),
+      ...options,
       limit: analysisSettingLimit(
         ARTIFACT_MEMBER_COUNT_SETTING,
         resolved.value,
@@ -84,10 +84,8 @@ export const zipMemberCountRefusal = (
 
 export const zipMemberCountConstraint = (
   operation: string,
-  cause: {
-    readonly readerLimit?:
-      | { readonly parameter: string; readonly effective_value: number }
-      | undefined;
+  cause: Pick<AnalysisErrorOptions, "cleanup" | "partialObservation"> & {
+    readonly readerLimit: ArtifactReaderLimitFact | undefined;
   },
   resolved: ArtifactMemberCount,
 ): AnalysisResourceConstraintError | undefined => {
@@ -95,9 +93,11 @@ export const zipMemberCountConstraint = (
   if (limit?.parameter !== ZIP_MEMBER_COUNT_PARAMETER) return undefined;
   return zipMemberCountRefusal(
     operation,
-    limit.effective_value === resolved.value
-      ? resolved
-      : { value: limit.effective_value, source: resolved.source },
-    cause,
+    { value: limit.effective_value, source: resolved.source },
+    {
+      cause,
+      cleanup: cause.cleanup,
+      partialObservation: cause.partialObservation,
+    },
   );
 };

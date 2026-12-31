@@ -5,16 +5,18 @@ import type { TargetFailureKind } from "../../../src/domain/targetFailure.js";
 export interface TargetFailureCase {
   readonly name: string;
   readonly kind: TargetFailureKind;
-  readonly bytes: () => Buffer;
+  readonly bytes: (root: string) => Buffer | Promise<Buffer>;
   readonly facts?: Readonly<Record<string, string | number>>;
   readonly cli?: readonly string[];
   readonly mcp?: Readonly<Record<string, unknown>>;
   readonly identity: boolean;
+  readonly partialResult?: Readonly<Record<string, unknown>>;
 }
 
 export interface TargetFailureReader {
   readonly operation: string;
   readonly session?: true;
+  readonly available?: boolean;
   readonly cases: readonly TargetFailureCase[];
 }
 

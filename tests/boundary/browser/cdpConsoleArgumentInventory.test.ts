@@ -30,9 +30,7 @@ const inspect = async (
   trackBrowser(browser);
   const result = await new CdpBrowserProvider().inspectPage(
     inspectWebPageInputSchema.parse({
-      cdp_endpoint: browser.endpoint,
-      allowed_origins: [browser.allowedOrigin],
-      target_id: "allowed-page",
+      ...browser.approvedPage,
       observation_ms: 1,
       include_console_text: true,
     }),
@@ -269,9 +267,7 @@ describe("CdpBrowserProvider: WebMCP registration stacks", () => {
     trackBrowser(browser);
     const result = await new CdpBrowserProvider().discoverWebMcpTools(
       discoverWebMcpToolsInputSchema.parse({
-        cdp_endpoint: browser.endpoint,
-        allowed_origins: [browser.allowedOrigin],
-        target_id: "allowed-page",
+        ...browser.approvedPage,
         observation_ms: 0,
       }),
     );
@@ -334,6 +330,18 @@ describe("CdpBrowserProvider: WebMCP registration stacks", () => {
   it.each<[string, JsonValue | undefined]>([
     ["an omitted", undefined],
     ["an empty", { callFrames: [] }],
+    [
+      "an unapproved",
+      {
+        callFrames: [
+          {
+            url: "https://outside.invalid/a.js",
+            lineNumber: 0,
+            columnNumber: 0,
+          },
+        ],
+      },
+    ],
   ])("reports %s registration stack as having no source", async (_l, stack) => {
     const { discovery } = await discover(() => stack);
 
