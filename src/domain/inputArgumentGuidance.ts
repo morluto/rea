@@ -94,11 +94,7 @@ const namedOffsetCorrection = (
   if (!(field instanceof z.ZodNumber) || typeof value !== "number")
     return undefined;
   return field.safeParse(value).success
-    ? argumentCorrection(
-        argumentName,
-        expected,
-        ` with the ${argumentName} returned by the previous page`,
-      )
+    ? argumentCorrection(argumentName, expected)
     : undefined;
 };
 
