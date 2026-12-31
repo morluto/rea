@@ -1,4 +1,3 @@
-import { isRecord } from "../../kernel/isRecord.js";
 import { equalJsonValues, type JsonValue } from "../jsonValue.js";
 import type { DesktopTaskCheckInput } from "./appTask.js";
 import { numberOf } from "./appTaskChecks.js";
@@ -28,15 +27,6 @@ export const passesOn = (
     ? number !== undefined && Math.abs(number - check.value) <= check.tolerance
     : equalJsonValues(value, check.value);
 };
-
-export const isObjectReset = (
-  before: JsonValue | undefined,
-  after: JsonValue,
-): boolean =>
-  isRecord(after) &&
-  Object.keys(after).length === 0 &&
-  isRecord(before) &&
-  Object.keys(before).length > 0;
 
 export const valueEqualsCheck = (
   file: string,

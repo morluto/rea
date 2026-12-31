@@ -27,11 +27,7 @@ import {
   isStamp,
   type NoiseReason,
 } from "./appTaskDraftNoise.js";
-import {
-  isObjectReset,
-  passesOn,
-  valueEqualsCheck,
-} from "./appTaskDraftScalars.js";
+import { passesOn, valueEqualsCheck } from "./appTaskDraftScalars.js";
 import { isIdentifyingAttribute } from "./attributeRank.js";
 import {
   wholeTextSuggestions,
@@ -40,6 +36,7 @@ import {
 import { draftValues, type DraftValue } from "./appTaskDraftValues.js";
 import {
   diffNamedMembers,
+  isObjectReset,
   type DesktopStateDifference,
 } from "./stateChanges.js";
 import {

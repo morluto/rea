@@ -13,12 +13,13 @@ import {
   MAX_SIBLINGS_READ,
 } from "./appTaskDraftGuards.js";
 import { isStamp } from "./appTaskDraftNoise.js";
-import { isObjectReset, valueEqualsCheck } from "./appTaskDraftScalars.js";
+import { valueEqualsCheck } from "./appTaskDraftScalars.js";
 import { KIND_FIELD } from "./jsonRecordPairing.js";
 import { pairMembers } from "./memberPairing.js";
-import type {
-  DesktopStateDifference,
-  GeneratedRecordIds,
+import {
+  isObjectReset,
+  type DesktopStateDifference,
+  type GeneratedRecordIds,
 } from "./stateChanges.js";
 import {
   locatePointer as locateView,
@@ -37,6 +38,7 @@ type Suggestion = DesktopTaskCheckInput;
 type Ends = {
   readonly baseline: JsonValue | null;
   readonly final: JsonValue | null;
+  readonly objectResets?: readonly string[];
 };
 
 export const generatedValue = (
@@ -192,18 +194,20 @@ export const jsonRemovals: typeof arrayRemovals = (
   canCount,
 ) => {
   const arrays = arrayRemovals(file, ends, removed, canCount);
-  const cleared = new Map<string, boolean>();
-  const remaining: string[] = [];
-  for (const pointer of arrays.remaining) {
-    const parent = pointer.slice(0, pointer.lastIndexOf("/"));
-    if (!cleared.has(parent)) {
-      const empty = clearedObject(ends, parent) && canCount?.(parent) !== false;
-      cleared.set(parent, empty);
-      if (empty) arrays.checks.push(valueEqualsCheck(file, parent, {}));
-    }
-    if (!cleared.get(parent)) remaining.push(pointer);
+  if (!ends.objectResets?.length) return arrays;
+  const cleared = new Set<string>();
+  for (const parent of ends.objectResets) {
+    if (!clearedObject(ends, parent) || canCount?.(parent) === false) continue;
+    cleared.add(parent);
   }
-  return { checks: arrays.checks, remaining };
+  for (const parent of cleared)
+    arrays.checks.push(valueEqualsCheck(file, parent, {}));
+  return {
+    checks: arrays.checks,
+    remaining: arrays.remaining.filter(
+      (pointer) => !cleared.has(pointer.slice(0, pointer.lastIndexOf("/"))),
+    ),
+  };
 };
 
 const arrayRemovals = (

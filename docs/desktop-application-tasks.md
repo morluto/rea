@@ -151,6 +151,10 @@ operation `describe_desktop_application_task` and predicate type
   and JSON entries in ZIP files, the draft gives this check priority over
   individual field edits. For example, changing ten colors while clearing
   keyboard shortcuts keeps the reset check and nine color checks.
+  The draft tracks up to 100 cleared object paths separately from the
+  100 displayed removals. Clearing 101 shortcuts and one key binding
+  can therefore produce checks for both empty objects. The limit of ten
+  suggested checks per file still applies.
   SQLite tables gain rows added,
   changed and removed, plus their new row count. When an edit empties a
   table, the draft checks for zero rows and a complete view of that table

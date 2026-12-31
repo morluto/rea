@@ -1118,6 +1118,39 @@ it.each(["json", "zip"] as const)(
 );
 
 it.each(["json", "zip"] as const)(
+  "checks later %s object resets beyond the removal sample",
+  (format) => {
+    const file = `Documents/settings.${format}`;
+    const wrap = (view: JsonValue) =>
+      format === "zip" ? jsonStateArchive(view) : view;
+    const shortcuts = Object.fromEntries(
+      Array.from({ length: 101 }, (_, i) => [`key${i}`, i]),
+    );
+    const bindings = { save: "Ctrl+S" };
+    const after = wrap({ shortcuts: {}, bindings: {} });
+    const { change, suggested } = draftFile(
+      file,
+      format,
+      wrap({ shortcuts, bindings }),
+      after,
+    );
+    const accepts = (view: JsonValue) =>
+      passingChecks(file, view, suggested, format).every(Boolean);
+    expect(change).toMatchObject({
+      removed_count: 102,
+      removed: { length: 100 },
+    });
+    expect(accepts(after)).toBe(true);
+    expect(accepts(wrap({ shortcuts: {}, bindings }))).toBe(false);
+    expect(accepts(wrap({ shortcuts, bindings: {} }))).toBe(false);
+    expect(accepts(wrap({ shortcuts: {}, bindings: { other: 1 } }))).toBe(
+      false,
+    );
+    expect(suggested).toHaveLength(2);
+  },
+);
+
+it.each(["json", "zip"] as const)(
   "keeps the first ten %s resets when more objects are cleared",
   (format) => {
     const file = `Documents/settings.${format}`;
