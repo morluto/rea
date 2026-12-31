@@ -14,6 +14,8 @@
 
 - Let a cancelled file read return while REA finishes closing an earlier file.
 
+- Flag DDS cubemap declarations that contradict the resource dimension or set fewer than all six face bits, and leave their payload size unknown.
+
 - Let a cancelled binary hardening inspection return while a previous file close finishes. [#26825](https://github.com/morluto/rea/pull/26825) Thanks @XiaoBinGan.
 
 - Let cancelled reference imports, directory reads and Git metadata reads return while earlier cleanup is retried. [#26900](https://github.com/morluto/rea/pull/26900) Thanks @XiaoBinGan.

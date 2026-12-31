@@ -67,6 +67,7 @@ const DDSCAPS2_CUBEMAP = 0x200;
 const DDSD_PITCH = 0x8;
 const DDSCAPS2_VOLUME = 0x200000;
 const DDS_RESOURCE_MISC_TEXTURECUBE = 0x4;
+const DDSCAPS2_CUBEMAP_ALLFACES = 0x3f;
 const D3D10_RESOURCE_DIMENSION_TEXTURE2D = 3;
 const D3D10_RESOURCE_DIMENSION_TEXTURE3D = 4;
 
@@ -183,6 +184,37 @@ const ddsExpectedBytes = (
   return Number.isSafeInteger(total) ? total : null;
 };
 
+const ddsCubeDeclaration = (
+  caps2: number,
+  volume: boolean,
+  dx10: DdsMetadata["dx10"],
+): { readonly faces: number; readonly limitation: string | null } => {
+  const faceBits = (caps2 >>> 10) & DDSCAPS2_CUBEMAP_ALLFACES;
+  if (dx10 === null) {
+    if ((caps2 & DDSCAPS2_CUBEMAP) === 0) return { faces: 1, limitation: null };
+    if (volume)
+      return {
+        faces: 1,
+        limitation:
+          "DDS caps2 declares both a volume and a cubemap. The cube face bits were not counted; the payload size was not derived.",
+      };
+    if (faceBits !== DDSCAPS2_CUBEMAP_ALLFACES)
+      return {
+        faces: 1,
+        limitation: `DDS legacy cubemap declares ${String(popcount(faceBits))} of six face bits. The payload size was not derived.`,
+      };
+    return { faces: 6, limitation: null };
+  }
+  if ((dx10.misc_flag & DDS_RESOURCE_MISC_TEXTURECUBE) === 0)
+    return { faces: 1, limitation: null };
+  if (dx10.resource_dimension === D3D10_RESOURCE_DIMENSION_TEXTURE2D)
+    return { faces: 6, limitation: null };
+  return {
+    faces: 1,
+    limitation: `DDS TEXTURECUBE requires resource dimension ${String(D3D10_RESOURCE_DIMENSION_TEXTURE2D)} (TEXTURE2D) but declares ${String(dx10.resource_dimension)}. The payload size was not derived.`,
+  };
+};
+
 export const ddsLayout = (
   header: Buffer,
   fileSize: number,
@@ -228,14 +260,11 @@ export const ddsLayout = (
   const depth = volume ? Math.max(1, u32(24)) : 1;
   const declaredMips = Math.max(1, u32(28));
   const mips = declaredMips <= MAX_LEVELS ? declaredMips : undefined;
-  const faces =
-    dx10 === null
-      ? (caps2 & DDSCAPS2_CUBEMAP) !== 0
-        ? Math.max(1, popcount((caps2 >>> 10) & 0x3f))
-        : 1
-      : (dx10.misc_flag & DDS_RESOURCE_MISC_TEXTURECUBE) !== 0
-        ? 6
-        : 1;
+  const { faces, limitation: cubeLimitation } = ddsCubeDeclaration(
+    caps2,
+    volume,
+    dx10,
+  );
   const layers = faces * (dx10 === null ? 1 : Math.max(1, dx10.array_size));
   const unit = ambiguousFourCc
     ? undefined
@@ -249,6 +278,7 @@ export const ddsLayout = (
   const expected =
     unit === undefined ||
     invalidVolumeArray ||
+    cubeLimitation !== null ||
     mips === undefined ||
     !rowsUnpadded
       ? null
@@ -285,6 +315,7 @@ export const ddsLayout = (
     limitations.push(
       `DDS 3D textures require arraySize 1. The DX10 header declares ${String(dx10.array_size)}; the payload size was not derived.`,
     );
+  if (cubeLimitation !== null) limitations.push(cubeLimitation);
   if (mips === undefined)
     limitations.push(
       `The DDS header declares ${String(declaredMips)} mip levels, more than ${String(MAX_LEVELS)}; the payload size was not derived.`,
@@ -293,7 +324,12 @@ export const ddsLayout = (
     limitations.push(
       "The DDS rows are padded to a declared pitch; the payload size was not derived.",
     );
-  else if (expected === null && !invalidVolumeArray && !ambiguousFourCc)
+  else if (
+    expected === null &&
+    !invalidVolumeArray &&
+    !ambiguousFourCc &&
+    cubeLimitation === null
+  )
     limitations.push(
       "The DDS payload size was not derived for this pixel format; payload bytes are listed but not checked against the declared dimensions.",
     );
@@ -331,7 +367,9 @@ export const ddsLayout = (
           ],
     limitations,
     regionsExamined:
-      invalidVolumeArray || ambiguousFourCc ? "unknown" : "complete",
+      invalidVolumeArray || ambiguousFourCc || cubeLimitation !== null
+        ? "unknown"
+        : "complete",
   };
 };
 

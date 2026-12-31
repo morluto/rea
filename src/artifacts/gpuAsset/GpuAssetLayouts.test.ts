@@ -51,6 +51,99 @@ describe("DDS DX10 volume array size", () => {
   });
 });
 
+describe("DDS DX10 cubemap resource dimension", () => {
+  const cube = (dimension: number, payloadBytes: number) => {
+    const bytes = ddsDx10Fixture(98, payloadBytes, {
+      width: 4,
+      height: 4,
+      layers: 1,
+    });
+    bytes.writeUInt32LE(dimension, 132);
+    bytes.writeUInt32LE(0x4, 136);
+    return ddsLayout(bytes, bytes.length);
+  };
+
+  it.each([1, 2, 4])(
+    "leaves the payload size unknown for TEXTURECUBE with resource dimension %i",
+    (dimension) => {
+      const layout = cube(dimension, 96);
+      expect(layout.metadata).toMatchObject({
+        dx10: { resource_dimension: dimension, misc_flag: 0x4 },
+        expected_payload_bytes: null,
+      });
+      expect(layout.regionsExamined).toBe("unknown");
+      expect(layout.limitations).toEqual([
+        expect.stringContaining("resource dimension"),
+      ]);
+    },
+  );
+
+  it("keeps checking a 2D cubemap payload", () => {
+    const layout = cube(3, 96);
+    expect(layout.metadata).toMatchObject({
+      dx10: { resource_dimension: 3, misc_flag: 0x4 },
+      expected_payload_bytes: 96,
+      extent_check: "consistent",
+    });
+    expect(layout.regionsExamined).toBe("complete");
+    expect(layout.limitations).toEqual([]);
+  });
+});
+
+describe("DDS legacy cubemap declarations", () => {
+  const legacy = (caps2: number, payloadBytes: number) => {
+    const bytes = Buffer.alloc(128 + payloadBytes, 0x55);
+    bytes.write("DDS ", 0, "latin1");
+    bytes.writeUInt32LE(124, 4);
+    bytes.writeUInt32LE(0x81007, 8);
+    bytes.writeUInt32LE(4, 12);
+    bytes.writeUInt32LE(4, 16);
+    bytes.writeUInt32LE(16, 20);
+    bytes.writeUInt32LE(2, 24);
+    bytes.writeUInt32LE(1, 28);
+    bytes.writeUInt32LE(32, 76);
+    bytes.writeUInt32LE(0x4, 80);
+    bytes.write("DXT1", 84, "latin1");
+    bytes.writeUInt32LE(0x1000, 108);
+    bytes.writeUInt32LE(caps2, 112);
+    return ddsLayout(bytes, bytes.length);
+  };
+
+  it("counts all six face bits on a complete legacy cubemap", () => {
+    const layout = legacy(0x200 | (0x3f << 10), 48);
+    expect(layout.metadata).toMatchObject({
+      expected_payload_bytes: 48,
+      extent_check: "consistent",
+    });
+    expect(layout.regionsExamined).toBe("complete");
+    expect(layout.limitations).toEqual([]);
+  });
+
+  it("leaves the payload size unknown when a legacy cubemap omits face bits", () => {
+    const layout = legacy(0x200 | (0x3 << 10), 16);
+    expect(layout.metadata).toMatchObject({
+      caps2: 0x200 | (0x3 << 10),
+      expected_payload_bytes: null,
+    });
+    expect(layout.regionsExamined).toBe("unknown");
+    expect(layout.limitations).toEqual([
+      expect.stringContaining("2 of six face bits"),
+    ]);
+  });
+
+  it("leaves the payload size unknown when caps2 declares both a volume and a cubemap", () => {
+    const layout = legacy(0x200000 | 0x200 | (0x3f << 10), 16);
+    expect(layout.metadata).toMatchObject({
+      caps2: 0x200000 | 0x200 | (0x3f << 10),
+      expected_payload_bytes: null,
+    });
+    expect(layout.regionsExamined).toBe("unknown");
+    expect(layout.limitations).toEqual([
+      expect.stringContaining("both a volume and a cubemap"),
+    ]);
+  });
+});
+
 describe("GLB JSON root and images member shape", () => {
   it.each([
     ["an array", "[]"],

@@ -49,6 +49,11 @@ Detection reads the bytes, so the file name does not matter:
   A DX10 volume texture must declare `arraySize` 1. For any other value,
   the reader keeps the header and payload, leaves `expected_payload_bytes`
   null and reports `unknown` coverage.
+  A DX10 `TEXTURECUBE` misc flag is only meaningful on a `TEXTURE2D`
+  resource. A cubemap flag on any other resource dimension, a legacy cubemap
+  that sets fewer than all six face bits, and a legacy `caps2` that declares
+  both a volume and a cubemap leave `expected_payload_bytes` null and report
+  `unknown` coverage while keeping the header and payload.
 - **GLB**: version, declared length and the chunk table. The `asset.version`
   and `asset.generator` fields come from the JSON chunk, along with the
   length of every top-level array (`counts`, for example `meshes` or
