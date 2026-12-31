@@ -342,6 +342,27 @@ const registerRiscvLanguageCommitmentCases = () => {
     );
   });
 
+  it("ignores a trailing byte in an odd-sized executable segment", async () => {
+    const resolved = await parseBinaryTarget(
+      await issueRiscvElf(
+        "rv64-odd-segment.elf",
+        32,
+        true,
+        Buffer.from("06e4ff", "hex"),
+      ),
+    );
+    if (!resolved.ok || resolved.value.architecture !== "riscv")
+      throw new Error("expected the odd-sized RISC-V segment to open");
+    expect(resolved.value.riscv.rv64CodeCandidates).toEqual([
+      {
+        address: "0x10054",
+        fileOffset: "0x54",
+        bytes: "06e4",
+        mnemonic: "c.sdsp",
+      },
+    ]);
+  });
+
   it("scans the collected segments when the next segment exceeds the byte budget", async () => {
     const resolved = await parseBinaryTarget(
       await twoSegmentRiscvElf(
@@ -381,6 +402,25 @@ const registerRiscvLanguageCommitmentCases = () => {
       bytes: "06e4",
       mnemonic: "c.sdsp",
     });
+  });
+
+  it("does not restart decoding inside the previous read window", async () => {
+    const code = Buffer.alloc(64 * 1024 + 2);
+    code.set([0x37, 0x05, 0x03, 0x00], 64 * 1024 - 4);
+    code.set([0x06, 0xe4], 64 * 1024);
+    const resolved = await parseBinaryTarget(
+      await issueRiscvElf("rv64-after-read-window.elf", 32, true, code),
+    );
+    if (!resolved.ok || resolved.value.architecture !== "riscv")
+      throw new Error("expected the overlapping read-window fixture");
+    expect(resolved.value.riscv.rv64CodeCandidates).toEqual([
+      {
+        address: "0x20054",
+        fileOffset: "0x10054",
+        bytes: "06e4",
+        mnemonic: "c.sdsp",
+      },
+    ]);
   });
 
   it("continues decoding after a 32-bit instruction crosses a read-window boundary", async () => {

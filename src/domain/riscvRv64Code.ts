@@ -39,6 +39,7 @@ function* inspectSegment(
   maximumCandidates: number,
 ): Generator<ElfDeclarationRead, readonly RiscvRv64CodeCandidate[], Buffer> {
   const candidates: RiscvRv64CodeCandidate[] = [];
+  let nextInstruction = 0n;
   for (
     let read = 0n;
     read < size && candidates.length < maximumCandidates;
@@ -55,10 +56,14 @@ function* inspectSegment(
     };
     const reader = BinaryReader.fromView(bytes, true, "elf");
     const available = Math.min(bytes.length, requested);
-    for (let at = 0; at < available && candidates.length < maximumCandidates;) {
+    const first = Number(nextInstruction - read);
+    for (
+      let at = first;
+      at + 2 <= available && candidates.length < maximumCandidates;
+    ) {
       const half = reader.u16(at);
-      if (at + 2 >= available && (half & 0x3) === 3) break;
-      const next = (half & 0x3) === 3 ? 4 : 2;
+      const next = (half & 0x3) === 3 ? MAX_INSTRUCTION_BYTES : 2;
+      if (at + next > available) break;
       const mnemonic = candidateAt(reader, at);
       if (mnemonic !== undefined)
         candidates.push({
@@ -68,6 +73,7 @@ function* inspectSegment(
           mnemonic,
         });
       at += next;
+      nextInstruction = read + BigInt(at);
     }
     if (bytes.length !== requested) return candidates;
   }
