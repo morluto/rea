@@ -712,6 +712,29 @@ it.each(["csv", "tsv"] as const)(
 );
 
 it.each(["csv", "tsv"] as const)(
+  "keeps JVM debug metadata method cursors in %s",
+  async (format) => {
+    for (const [offset, limit, next] of [
+      [0, 16, 16],
+      [16, 8, null],
+    ] as const) {
+      const report = {
+        operation: "inspect_jvm_debug_metadata",
+        parameters: { method_limit: limit },
+        normalized_result: {
+          coverage: { method_offset: offset, next_method_offset: next },
+          methods: [{ index: offset, name: "run" }],
+        },
+      };
+      expect(await exportColumn(report, format, "methods", "name")).toEqual({
+        rows: ["name", "run"],
+        pagination: { offset, limit, next_offset: next },
+      });
+    }
+  },
+);
+
+it.each(["csv", "tsv"] as const)(
   "keeps native search cursors off scope-wide %s tables",
   async (format) => {
     for (const [operation, scopeTables] of [
