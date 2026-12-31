@@ -654,4 +654,56 @@ describe("compact object-union output schemas", () => {
       expect(schema).toHaveProperty("properties.x", {});
     }
   });
+
+  it("preserves explicit ports in scheme-relative identities when root has no absolute $id", () => {
+    for (const embeddedId of [
+      "//example.test:443/child.json",
+      "//example.test:80/child.json",
+    ]) {
+      const canonical = {
+        type: "object",
+        $defs: {
+          Child: {
+            $id: embeddedId,
+            type: "string",
+          },
+        },
+        properties: {
+          wrongPort: { $ref: "//example.test/child.json" },
+          exactPort: { $ref: embeddedId },
+          helper: { $ref: "#/default/opaque" },
+        },
+        default: {
+          opaque: { type: "string" },
+        },
+      };
+      const { schema, presentation } = compactAdvertisedOutputSchema(
+        canonical,
+        4096,
+      );
+      expect(presentation).toBe("reduced");
+      expect(schema).toHaveProperty("properties.wrongPort", {});
+      expect(schema).toHaveProperty("properties.exactPort", { type: "string" });
+    }
+  });
+
+  it("resolves relative embedded resources when root declares an empty-fragment $id '#'", () => {
+    const presented = presentOutputJsonSchema({
+      $id: "#",
+      type: "object",
+      $defs: {
+        Child: {
+          $id: "child.json",
+          default: { type: "string", pattern: "(?=a)a" },
+        },
+      },
+      properties: {
+        x: { $ref: "child.json#/default" },
+      },
+    });
+    const x = (presented.properties as Record<string, Record<string, unknown>>)
+      .x!;
+    expect(x.$ref).toBeUndefined();
+    expect(x.description).toEqual(expect.stringContaining("reduced form"));
+  });
 });

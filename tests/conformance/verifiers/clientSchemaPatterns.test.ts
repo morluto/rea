@@ -152,18 +152,20 @@ it("keeps local fragment references working when an embedded resource has an unr
 });
 
 it("resolves relative embedded resources when root declares an empty $id", () => {
-  expect(() =>
-    assertClientSchemaPatterns({
-      $id: "",
-      $defs: {
-        Child: {
-          $id: "child.json",
-          default: { pattern: "[" },
+  for (const rootId of ["", "#"]) {
+    expect(() =>
+      assertClientSchemaPatterns({
+        $id: rootId,
+        $defs: {
+          Child: {
+            $id: "child.json",
+            default: { pattern: "[" },
+          },
         },
-      },
-      $ref: "child.json#/default",
-    }),
-  ).toThrow(SyntaxError);
+        $ref: "child.json#/default",
+      }),
+    ).toThrow(SyntaxError);
+  }
 });
 
 it("resolves relative child resources inside an embedded resource whose own relative $id is unknown", () => {

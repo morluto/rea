@@ -70,6 +70,7 @@ type RelativeBase =
 
 const RELATIVE_ORIGIN = "https://relative.invalid";
 const RELATIVE_DOC_SELF = `${RELATIVE_ORIGIN}/__self__`;
+const UNKNOWN_SCHEME = "unknown-scheme:";
 const DOC_SELF_BASE: RelativeBase = {
   kind: "doc-self",
   query: "",
@@ -105,18 +106,20 @@ const resolveRelativeBase = (
   const raw = cleanRelativeInput(reference);
   if (raw === "" || /^[A-Za-z][A-Za-z0-9+.-]*:/u.test(raw)) return undefined;
   try {
-    if (/^[/\\]{2}/u.test(raw)) {
-      if (!/^[/\\]{2}[^/\\?#]/u.test(raw)) return undefined;
-      const resolved = new URL(`https:${raw}`);
+    if (raw.startsWith("//")) {
+      if (!/^\/\/[^/?#\\]/u.test(raw)) return undefined;
+      const resolved = new URL(`${UNKNOWN_SCHEME}${raw}`);
       resolved.hash = "";
       return { kind: "scheme-rel", url: resolved.href };
     }
+    if (raw.startsWith("\\")) return undefined;
     if (base.kind === "scheme-rel") {
       const resolved = new URL(raw, base.url);
       resolved.hash = "";
+      if (resolved.protocol !== UNKNOWN_SCHEME) return undefined;
       return { kind: "scheme-rel", url: resolved.href };
     }
-    if (raw.startsWith("/") || raw.startsWith("\\")) {
+    if (raw.startsWith("/")) {
       const resolved = new URL(raw, RELATIVE_ORIGIN);
       resolved.hash = "";
       if (resolved.origin !== RELATIVE_ORIGIN) return undefined;
@@ -276,7 +279,7 @@ export class JsonSchemaReferences {
       dialect: dialectOf(root, "draft-2020-12"),
     };
     if (baseUri !== undefined) this.#identities.set(baseUri, this.rootScope);
-    else if (root.$id === undefined || root.$id === "") {
+    else if (root.$id === undefined || root.$id === "" || root.$id === "#") {
       this.#relativeBases.set(this.rootScope, DOC_SELF_BASE);
     } else if (isValidResourceId(root.$id)) {
       const rootRelative = resolveRelativeBase(DOC_SELF_BASE, root.$id);
