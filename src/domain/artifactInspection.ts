@@ -453,6 +453,7 @@ const formatProbes = (
           ),
         ]
       : [];
+  if (format === "silabs-gbl") return silabsGblProbes(inventory);
   if (format === "bflt") return bfltProbes(inventory);
   if (format === "esp-image" || format === "esp-flash-image")
     return espImageProbes(inventory);
@@ -543,6 +544,36 @@ const dotnetResourcesProbes = (
       ]
     : []),
 ];
+
+const silabsGblProbes = (
+  inventory: ArtifactInventoryResult,
+): ArtifactInspectionResult["next_probes"] => {
+  const root = artifactRootOccurrence(inventory)?.format_metadata;
+  if (root?.kind !== "silabs-gbl" || root.encrypted) return [];
+  const code = inventory.occurrences.flatMap((row) => {
+    const facts = row.format_metadata;
+    return facts?.kind === "silabs-gbl-entry" &&
+      (facts.role === "program" || facts.role === "bootloader") &&
+      facts.start_address !== null
+      ? [{ path: row.logical_path, address: facts.start_address, facts }]
+      : [];
+  });
+  const programs = code.filter(({ facts }) => facts.role === "program");
+  const candidates = programs.length > 0 ? programs : code;
+  const vector = candidates.find(({ facts }) => facts.vector_table !== null);
+  const [selected] = vector === undefined ? candidates : [vector];
+  if (selected === undefined) return [];
+  const address = offsetText(selected.address);
+  const entry =
+    vector === undefined
+      ? `It does not start with a recognizable vector table, so find the entry point first: try inspect_firmware_architecture_candidates on the extracted file, then set architecture_variant, base_address ${address} and entry_point or vector_table_address.`
+      : `Its first words fit a Cortex-M vector table. Confirm the part from the device, or try inspect_firmware_architecture_candidates on the extracted file, then set architecture_variant and base_address ${address}. Omit entry_point to derive Reset from that table.`;
+  return [
+    extractionProbe(
+      `Extract ${selected.path}, then open it with format raw-binary and architecture arm. The GBL does not name the chip: EFR32 Series 1 parts use a Cortex-M4 (armv7e-m) and Series 2 parts a Cortex-M33 (armv8-m.main). ${entry}`,
+    ),
+  ];
+};
 
 const bfltProbes = (
   inventory: ArtifactInventoryResult,

@@ -797,3 +797,10 @@ summaries, unverified signature metadata, and plaintext SHA-256/384/512 digest
 checks over `header + payload + protected_tlv`. Encrypted images keep
 `payload.bin` marked `encrypted` without exporting wrapped key bytes or
 permitting extraction. See [MCUboot images](mcuboot-images.md).
+
+## Inspect Silicon Labs GBL images
+
+`inspect-artifact` / `extract-artifact` read GBL version 3 updates for EFR32
+and EFM32 parts. Plain program tags become regions at their flash addresses,
+ready to open as `raw-binary`. Encrypted files are named as encrypted, with no
+program entry. See [Silicon Labs GBL images](silabs-gbl-images.md).

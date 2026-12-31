@@ -86,6 +86,7 @@ export const PE_OVERLAY_LEADING_FORMATS = [
   "srec",
   "uf2",
   "dfuse",
+  "silabs-gbl",
   "amiga-hunk",
   "bflt",
   "esp-image",

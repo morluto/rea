@@ -26,6 +26,10 @@ import {
 } from "../../../../src/domain/firmware/androidVbmeta.fixture.js";
 import { dfuseFile } from "../../../../src/domain/firmware/dfuse.fixture.js";
 import {
+  GBL_TAG,
+  gblFile,
+} from "../../../../src/domain/firmware/silabsGbl.fixture.js";
+import {
   RP2040_FAMILY,
   patternBytes,
   uf2Block,
@@ -173,6 +177,7 @@ const slice = (
 
 const REGION_PROBE = ["extract_artifact"];
 const FLASH = Uint8Array.from([1, 2, 3, 4]);
+const OPTION_BYTES = Uint8Array.from([0xaa, 0x55]);
 const APP = patternBytes(300, 9);
 const ISO_README = Buffer.concat([
   Buffer.alloc(128 * 1024, 0x41),
@@ -280,6 +285,23 @@ it.each<RegionFormat>([
     region: "target-0/element-0-0x08000000-0x08000003.bin",
     regionFacts: { kind: "dfuse-element" },
     contents: FLASH,
+    probes: REGION_PROBE,
+  },
+  {
+    format: "silabs-gbl",
+    name: "a Silicon Labs GBL update",
+    bytes: gblFile({
+      tags: [
+        { id: GBL_TAG.eraseProgram, words: [0x4000], data: FLASH },
+        { id: GBL_TAG.eraseProgram, words: [0x4006], data: OPTION_BYTES },
+        { id: GBL_TAG.metadata, data: OPTION_BYTES },
+      ],
+    }),
+    root: { kind: "silabs-gbl", program_region_count: 1, tag_count: 5 },
+    region: "program-0-0x00004000-0x00004007.bin",
+    regionFacts: {},
+    contents: Uint8Array.from([...FLASH, 0xff, 0xff, ...OPTION_BYTES]),
+    paths: ["metadata-0.bin", "program-0-0x00004000-0x00004007.bin"],
     probes: REGION_PROBE,
   },
   {
