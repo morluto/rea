@@ -98,6 +98,44 @@ model unless the language is stated. REA therefore pins `RISCV:LE:32:default` or
 pin without changing the requested override. An override that matches the pin is
 accepted and recorded as `configured`.
 
+The only disagreement admitted for an affected ELF32 image is the explicit RV64
+selection described below. REA does not switch that image to RV64 automatically.
+
+## RV64 compressed code in an ELF32 image
+
+The target reader checks two-byte-aligned bytes in executable `PT_LOAD` segments
+of little-endian ELF32 images for the compressed `c.ld`, `c.sd`, `c.ldsp` and
+`c.sdsp` encodings. It examines at most the first 1 MiB of those segments in
+program-header order and retains at most eight candidates; code outside that
+coverage is not inspected for this inference. Non-executable segments and ELF64
+images are not candidates.
+
+Those encodings also represent RV32F `c.flw`, `c.fsw`, `c.flwsp` and `c.fswsp`,
+so a match is not proof of RV64. Only the ELF32 double-float lane turns this
+observation into an inference, and only when `Tag_RISCV_arch` does not establish
+F or D. A declared RV32F or RV32D ISA, the soft- or single-float lanes, and
+images with no candidates receive no RV64 warning. This narrow heuristic avoids
+labeling ordinary RV32 floating-point code as RV64; absence of the warning does
+not establish RV32.
+
+When the inference applies, the default import remains `RISCV:LE:32:default`.
+Pseudocode stays available, and the session limitation names the first candidate
+and explains that RV32 can interpret it as a floating-point instruction and lose
+integer memory accesses. To select RV64 for that file, set:
+
+```sh
+REA_GHIDRA_LANGUAGE_ID=RISCV:LE:64:default
+REA_GHIDRA_COMPILER_SPEC_ID=gcc
+```
+
+The compiler setting is optional because the generic RV64 language's installed
+definition selects `gcc` by default. Reopen the file after setting them. This
+override is accepted only for an image with the warning's candidate evidence; it
+does not relax the language pin for other RISC-V images. The resulting session
+records `language_selection: configured` and states that the caller selected
+RV64. The candidate bits remain ambiguous, so this is an analyst decision, not an
+automatic ISA correction.
+
 The soft-float lane pins the same `RISCV:LE:32:default` language. In the 12.2
 language definitions, every generic RV32 language, including the deprecated
 soft-float `RV32I`, `RV32IC` and `RV32IMC` variants in
@@ -455,7 +493,11 @@ of them is evidence of the original compiler or of instruction conformance.
 Session Evidence states the prototype and how many functions and definitions
 use it. An image that needs the [load layout](#load-layout) preparation also
 commits `elf_load_preparation`: the policy, each section's index, name, address
-and size, and the code's file offset.
+and size, and the code's file offset. An image covered by the RV64-code
+inference also commits `rv64_code_candidates`; each entry retains its virtual
+address, file offset, raw bytes and compressed mnemonic. These are observations
+of shared encodings, not proof of instruction conformance or of the selected
+XLEN.
 
 ## Verification and limits
 

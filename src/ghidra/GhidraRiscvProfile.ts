@@ -5,6 +5,7 @@ import type {
   ElfSectionWitness,
   RiscvElfMetadata,
   RiscvIsaDeclaration,
+  RiscvRv64CodeCandidate,
 } from "../domain/binaryTargetTypes.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import {
@@ -341,6 +342,29 @@ export const ghidraRiscvLanguageOverride = (
       }
     : undefined;
 
+const ghidraRiscvRv64CodeCandidates = (
+  target: BinaryTarget,
+): readonly RiscvRv64CodeCandidate[] =>
+  target.kind === "executable" &&
+  target.architecture === "riscv" &&
+  target.riscv.elfClass === 32 &&
+  riscvFloatAbi(target.riscv.flags) === "double" &&
+  !(
+    target.riscv.isa?.status === "declared" &&
+    (target.riscv.isa.extensions.includes("f") ||
+      target.riscv.isa.extensions.includes("d"))
+  )
+    ? (target.riscv.rv64CodeCandidates ?? [])
+    : [];
+
+export const ghidraRiscvMaySelectRv64Language = (
+  target: BinaryTarget,
+  override: GhidraLanguageOverride,
+): boolean =>
+  ghidraRiscvRv64CodeCandidates(target).length > 0 &&
+  override.languageId === "RISCV:LE:64:default" &&
+  (override.compilerSpecId === undefined || override.compilerSpecId === "gcc");
+
 export const ghidraRiscvProfileParameters = (
   target: BinaryTarget,
 ): Readonly<Record<string, JsonValue>> => {
@@ -355,6 +379,7 @@ export const ghidraRiscvProfileParameters = (
   const convention = ghidraRiscvCallingConvention(target);
   const preparation = ghidraRiscvLoadPreparation(target);
   const isa = target.riscv.isa;
+  const candidates = ghidraRiscvRv64CodeCandidates(target);
   return {
     riscv_elf: {
       elf_class: target.riscv.elfClass,
@@ -391,26 +416,62 @@ export const ghidraRiscvProfileParameters = (
       floatAbi,
       ...(isPie ? { loadModel: "pie" } : {}),
     }),
+    ...(candidates.length === 0
+      ? {}
+      : {
+          rv64_code_candidates: candidates.map((candidate) => ({
+            ...candidate,
+          })),
+        }),
   };
+};
+
+const ghidraRiscvRv64CodeLimitation = (
+  target: BinaryTarget,
+  selectedLanguage?: GhidraLanguageOverride,
+): readonly string[] => {
+  const candidates = ghidraRiscvRv64CodeCandidates(target);
+  const selected =
+    selectedLanguage !== undefined &&
+    ghidraRiscvMaySelectRv64Language(target, selectedLanguage);
+  if (candidates.length === 0) return [];
+  const first = candidates[0]!;
+  return [
+    `ELF32 code looks like RV64: executable segments contain ${candidates.length} compressed RV64 load/store candidate${candidates.length === 1 ? "" : "s"}, beginning with \`${first.mnemonic}\` (${first.bytes}) at ${first.address} (file offset ${first.fileOffset}). The default RV32 language reads these bits as RV32F floating-point instructions instead, so its pseudocode may lose integer memory accesses. These encodings are shared with RV32F \`c.flw\`/\`c.fsw\` and do not prove RV64; REA reports them only when the ISA declaration does not establish F or D. ${
+      selected
+        ? "The caller selected `RISCV:LE:64:default` for this file."
+        : "The default remains `RISCV:LE:32:default`. To analyze the file as RV64, set `REA_GHIDRA_LANGUAGE_ID=RISCV:LE:64:default` and, optionally, `REA_GHIDRA_COMPILER_SPEC_ID=gcc`, then reopen it."
+    }`,
+  ];
 };
 
 export const ghidraRiscvLimitations = (
   target: BinaryTarget,
+  selectedLanguage?: GhidraLanguageOverride,
+  callerSelected = selectedLanguage !== undefined,
 ): readonly string[] => {
   if (target.kind !== "executable" || target.architecture !== "riscv")
     return [];
   const convention = ghidraRiscvCallingConvention(target);
   const floatAbi = riscvFloatAbi(target.riscv.flags);
   const isa = target.riscv.isa;
+  const rv64Selected =
+    selectedLanguage !== undefined &&
+    ghidraRiscvMaySelectRv64Language(target, selectedLanguage);
   return [
-    `RISC-V ELF: REA pins Ghidra's generic \`RISCV:LE:${target.riscv.elfClass}:default\` language with the \`gcc\` compiler specification instead of accepting the loader's header-based choice, which selects \`RISCV:LE:32:AndeStar_v5\` for ordinary RV32 images on Ghidra 12.1.4.`,
-    convention === undefined
-      ? "The pinned generic language models the double-float ABI declared by `e_flags`; the declaration is recorded as an ELF fact and is not evidence of the original compiler or of verified instruction semantics."
-      : `The ELF header declares the ${floatAbi}-float ABI (${
-          GHIDRA_RISCV_CALLING_CONVENTIONS[convention].abi
-        }); the pinned language's compiler specification models ilp32d, so REA applies its \`${
-          GHIDRA_RISCV_CALLING_CONVENTIONS[convention].prototype
-        }\` prototype instead. The declaration is recorded as an ELF fact and is not evidence of the original compiler.`,
+    ...ghidraRiscvRv64CodeLimitation(target, selectedLanguage),
+    !callerSelected
+      ? `RISC-V ELF: REA pins the Ghidra generic \`RISCV:LE:${target.riscv.elfClass}:default\` language with the \`gcc\` compiler specification instead of accepting the loader's header-based choice, which selects \`RISCV:LE:32:AndeStar_v5\` for ordinary RV32 images on Ghidra 12.1.4.`
+      : `RISC-V ELF: REA uses the caller-selected Ghidra generic \`${selectedLanguage?.languageId}\` language with the \`${selectedLanguage?.compilerSpecId ?? "language-default"}\` compiler specification instead of the loader's header-based choice, which selects \`RISCV:LE:32:AndeStar_v5\` for ordinary RV32 images on Ghidra 12.1.4.`,
+    rv64Selected
+      ? "The ELF header declares the ELF32 double-float ABI (ilp32d), but the caller-selected RV64 `gcc` compiler specification does not preserve the ELF32 ilp32d ABI: pointer, `long` and calling-convention widths can differ. The declaration remains an ELF fact; the ABI and calling convention of this override are unverified."
+      : convention === undefined
+        ? "The generic language models the double-float ABI declared by `e_flags`; the declaration is recorded as an ELF fact and is not evidence of the original compiler or of verified instruction semantics."
+        : `The ELF header declares the ${floatAbi}-float ABI (${
+            GHIDRA_RISCV_CALLING_CONVENTIONS[convention].abi
+          }); the pinned language's compiler specification models ilp32d, so REA applies its \`${
+            GHIDRA_RISCV_CALLING_CONVENTIONS[convention].prototype
+          }\` prototype instead. The declaration is recorded as an ELF fact and is not evidence of the original compiler.`,
     ...(convention !== undefined && isa?.status === "declared"
       ? [
           `\`.riscv.attributes\` declares \`${isa.arch}\`. Every declared extension is in the set this lane decodes; the declaration does not prove that every instruction belongs to it.`,

@@ -188,9 +188,17 @@ export interface ArmIsaExtensionDeclaration {
   readonly value: number;
 }
 
+export interface RiscvRv64CodeCandidate {
+  readonly address: string;
+  readonly fileOffset: string;
+  readonly bytes: string;
+  readonly mnemonic: "c.ld" | "c.sd" | "c.ldsp" | "c.sdsp";
+}
+
 export interface RiscvElfMetadata extends ElfFamilyMetadata {
   readonly isa?: RiscvIsaDeclaration;
   readonly sectionOverlap?: ElfSectionOverlap;
+  readonly rv64CodeCandidates?: readonly RiscvRv64CodeCandidate[];
 }
 
 export interface ElfSectionExtent {
