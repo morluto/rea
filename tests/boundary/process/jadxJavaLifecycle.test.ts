@@ -36,7 +36,6 @@ const expectEmpty = async (launched: Launched) => {
 
 it.each([
   null,
-  { caller: "opaque" },
   new ProviderCleanupError("foreign", ["/foreign/resource"], {
     reason: "foreign cleanup",
   }),

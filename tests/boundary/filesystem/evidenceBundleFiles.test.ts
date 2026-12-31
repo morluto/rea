@@ -466,7 +466,9 @@ it("preserves the caller cancellation reason during an active bundle read", asyn
   await writeFile(path, JSON.stringify(bundle()));
   const reader = await holdFirstFileRead(path);
   const controller = new AbortController();
-  const reason = new Error("stop bundle import");
+  const reason = new JsonInputPhysicalReadFailure(
+    new Error("stop bundle import"),
+  );
   try {
     const pending = readImmutableEvidenceBundle(path, controller.signal);
     await reader.reached(pending, "first file read");

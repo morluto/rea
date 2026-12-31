@@ -101,7 +101,7 @@ export class DwarfUnitsProvider {
           },
         );
         return ok(report);
-      });
+      }, options?.signal);
     } catch (cause) {
       return err(dwarfUnitsFailure(cause, input, snapshot));
     }

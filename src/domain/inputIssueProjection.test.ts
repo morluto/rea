@@ -9,6 +9,7 @@ import {
   projectInputIssueGroupsWithinBudget,
 } from "./inputIssueProjection.js";
 import { projectAnalysisError } from "./analysisErrorProjection.js";
+import { inspectDelphiMapInputSchema } from "./native/delphiMap.js";
 import { processScenarioSchema } from "./process/processScenario.js";
 import { applicationFeatureSeedSchema } from "./javascript/javascriptFeatureTraceSchemas.js";
 import { updateAnalysisSettingsInputSchema } from "../contracts/analysisSettingsContracts.js";
@@ -173,6 +174,30 @@ describe("input issue projection", () => {
 });
 
 describe("input issue argument guidance", () => {
+  it("does not route an ambiguous procedure name to a MAP coordinate", () => {
+    const schema = inspectDelphiMapInputSchema;
+    const path = "/artifacts/program.map";
+    const procedure = "Unit1.Run";
+    expect(schema.safeParse({ path, symbol: procedure }).success).toBe(true);
+    expect(schema.safeParse({ path, address: procedure }).success).toBe(false);
+    expect(schema.safeParse({ path, address: "0001:00001000" }).success).toBe(
+      true,
+    );
+
+    const input = { path, procedure };
+    const parsed = schema.safeParse(input);
+    if (parsed.success) throw new Error("expected invalid input");
+    const error = analysisInputErrorFromIssues(
+      "inspect_delphi_map",
+      parsed.error.issues,
+      input,
+      { schema },
+    );
+    expect(error.issues).toEqual([
+      { path: ["procedure"], reason: "unknown_argument" },
+    ]);
+  });
+
   it("corrects neighboring-tool keys without accepting unknown arguments", () => {
     const cases = [
       {

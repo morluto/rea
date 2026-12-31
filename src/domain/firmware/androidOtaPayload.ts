@@ -133,8 +133,15 @@ export type AndroidOtaPayloadReconstructError =
 
 const ANDROID_OTA_FORMAT = "android-ota-payload";
 
-const malformed = (message: string): AndroidOtaPayloadParseError =>
-  malformedInput(ANDROID_OTA_FORMAT, message);
+const malformed = (
+  message: string,
+  field?: string,
+): AndroidOtaPayloadParseError =>
+  malformedInput(
+    ANDROID_OTA_FORMAT,
+    message,
+    field === undefined ? {} : { field },
+  );
 
 const truncated = (
   message: string,
@@ -340,11 +347,15 @@ const asSafeUint = (
 const hex = (bytes: Uint8Array): string =>
   Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("hex");
 
-const protobufFailure = (cause: unknown): AndroidOtaPayloadParseError =>
+const protobufFailure = (
+  cause: unknown,
+  field: string,
+): AndroidOtaPayloadParseError =>
   malformed(
     cause instanceof Error
       ? `DeltaArchiveManifest protobuf is truncated or malformed: ${cause.message}`
       : "DeltaArchiveManifest protobuf is truncated or malformed",
+    field,
   );
 
 const fail = (failure: AndroidOtaPayloadParseError): never => {
@@ -362,6 +373,7 @@ const readSafeUint = (reader: BinaryReader, label: string): number =>
 const walk = (
   bytes: Uint8Array,
   visit: (field: number, wire: WireType, reader: BinaryReader) => void,
+  region: "manifest" | "signatures" = "manifest",
 ): Result<undefined, AndroidOtaPayloadParseError> => {
   try {
     const reader = new BinaryReader(bytes);
@@ -372,7 +384,9 @@ const walk = (
     return ok(undefined);
   } catch (cause: unknown) {
     return err(
-      cause instanceof ParseFailureError ? cause : protobufFailure(cause),
+      cause instanceof ParseFailureError
+        ? cause
+        : protobufFailure(cause, region),
     );
   }
 };
@@ -386,7 +400,9 @@ export const parseAndroidOtaHeader = (
       malformed("Android OTA payload size is not an exact nonnegative extent"),
     );
   if (!hasAndroidOtaPayloadMagic(bytes, fileSize))
-    return err(malformed("Android OTA payload magic mismatch: expected CrAU"));
+    return err(
+      malformed("Android OTA payload magic mismatch: expected CrAU", "magic"),
+    );
   const majorVersion = readAndroidOtaMajorVersion(bytes);
   if (majorVersion !== undefined && majorVersion !== ANDROID_OTA_MAJOR_VERSION)
     return err(unsupportedVersion(majorVersion));
@@ -809,18 +825,26 @@ const countAndroidOtaSignatures = (
   bytes: Uint8Array,
 ): Result<number, AndroidOtaPayloadParseError> => {
   let count = 0;
-  const walked = walk(bytes, (field, wire, reader) => {
-    if (field === 1 && wire === WireType.LengthDelimited) {
+  const walked = walk(
+    bytes,
+    (field, wire, reader) => {
+      if (field === 1 && wire === WireType.LengthDelimited) {
+        reader.skip(wire);
+        count += 1;
+        if (count > ANDROID_OTA_MAX_SIGNATURES)
+          fail(
+            capacity(
+              "signature count",
+              ANDROID_OTA_MAX_SIGNATURES,
+              "signature",
+            ),
+          );
+        return;
+      }
       reader.skip(wire);
-      count += 1;
-      if (count > ANDROID_OTA_MAX_SIGNATURES)
-        fail(
-          capacity("signature count", ANDROID_OTA_MAX_SIGNATURES, "signature"),
-        );
-      return;
-    }
-    reader.skip(wire);
-  });
+    },
+    "signatures",
+  );
   return walked.ok ? ok(count) : walked;
 };
 
@@ -850,7 +874,8 @@ const decodeManifest = (
   const walked = walk(bytes, (field, wire, reader) => {
     if (field === 3 && wire === WireType.Varint) {
       const size = readSafeUint(reader, "block_size");
-      if (size === 0) fail(malformed("manifest block_size is zero"));
+      if (size === 0)
+        fail(malformed("manifest block_size is zero", "block_size"));
       draft.blockSize = size;
       return;
     }
@@ -1018,6 +1043,7 @@ export const parseAndroidOtaPayload = (
         return err(
           malformed(
             `operation data extent ${String(operation.dataOffset)}+${String(operation.dataLength)} overruns the ${String(signatureDeclaration.blobOffset)}-byte payload blob`,
+            "data_length",
           ),
         );
       if (end > blobAvailable) blobTruncated = true;
@@ -1216,6 +1242,7 @@ const writeExtents = (
       return err(
         malformed(
           "InstallOperation destination extent overruns the partition image",
+          "dst_extents",
         ),
       );
     const length = Math.min(extentBytes, image.length - start);
@@ -1228,6 +1255,7 @@ const writeExtents = (
       return err(
         malformed(
           "InstallOperation data is shorter than its destination extents",
+          "data_length",
         ),
       );
     image.set(data.subarray(cursor, cursor + length), start);
@@ -1235,7 +1263,10 @@ const writeExtents = (
   }
   if (!fillZero && data.length > span)
     return err(
-      malformed("InstallOperation data is longer than its destination extents"),
+      malformed(
+        "InstallOperation data is longer than its destination extents",
+        "data_length",
+      ),
     );
   return ok(undefined);
 };
@@ -1505,6 +1536,7 @@ function* reconstructAndroidOtaPartitionSteps(
     return err(
       malformed(
         `Android OTA partition ${partition.name} destination extents do not cover the full ${String(size)}-byte image`,
+        "dst_extents",
       ),
     );
   if (options.verifyDeclaredHash === false) return ok(image);

@@ -30,13 +30,12 @@ import {
   dtString,
 } from "../../../src/domain/firmware/devicetree.fixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { phaseArrival, settledCause } from "../../support/lifecycleHarness.js";
 import {
   callStructured,
   mcpTest,
   successfulTool,
 } from "../../support/mcp/mcpFixture.js";
-import { observeTrackedToolCall } from "../../support/mcpToolCallObserver.js";
+import { cancelledViewScan } from "../../support/mcp/cancelledViewScan.js";
 
 const createDtbServer = (
   session: ReturnType<typeof createTestBinarySession>,
@@ -100,85 +99,44 @@ mcpTest.for(["property rows", "coverage checks"] as const)(
         detail: "complete",
       }),
     );
-    const request = {
-      name: "inspect_analysis_view",
-      arguments: {
-        source: { kind: "retained-evidence", evidence_id: parent.evidence_id },
-        view: { kind: "summary" },
+    const retry = await cancelledViewScan({
+      client,
+      session,
+      parent,
+      total: count,
+      watch: (visit) => {
+        const testPattern = RegExp.prototype.test;
+        const add = Set.prototype.add;
+        const scan =
+          phase === "property rows"
+            ? vi.spyOn(RegExp.prototype, "test").mockImplementation(function (
+                this: RegExp,
+                value: string,
+              ) {
+                const index = Number.parseInt(value, 16) - marker;
+                if (
+                  this.source === "^[0-9a-f]*$" &&
+                  value.length === 8 &&
+                  index >= 0 &&
+                  index < count
+                )
+                  visit(index);
+                return testPattern.call(this, value);
+              })
+            : vi.spyOn(Set.prototype, "add").mockImplementation(function (
+                this: Set<unknown>,
+                value: unknown,
+              ) {
+                if (
+                  typeof value === "string" &&
+                  value.startsWith("/summary-child-")
+                )
+                  visit(value);
+                return add.call(this, value);
+              });
+        return [() => scan.mockRestore()];
       },
-    };
-    const controller = new AbortController();
-    const reason = new Error(`cancel retained Devicetree ${phase}`);
-    const queued = phaseArrival();
-    const observed = observeTrackedToolCall(server, request.name);
-    const visited = new Set<number>();
-    const add = Set.prototype.add;
-    const visit = (index: number) => {
-      if (!Number.isInteger(index) || index < 0 || index >= count) return;
-      if (visited.size === 0) {
-        setImmediate(() => controller.abort(reason));
-        queued.arrive();
-      }
-      add.call(visited, index);
-    };
-    const testPattern = RegExp.prototype.test;
-    const propertySpy =
-      phase === "property rows"
-        ? vi.spyOn(RegExp.prototype, "test").mockImplementation(function (
-            this: RegExp,
-            value: string,
-          ) {
-            if (this.source === "^[0-9a-f]*$" && value.length === 8)
-              visit(Number.parseInt(value, 16) - marker);
-            return testPattern.call(this, value);
-          })
-        : undefined;
-    const addSpy =
-      phase === "coverage checks"
-        ? vi.spyOn(Set.prototype, "add").mockImplementation(function (
-            this: Set<unknown>,
-            value: unknown,
-          ) {
-            if (
-              typeof value === "string" &&
-              value.startsWith("/summary-child-")
-            )
-              visit(Number(value.slice("/summary-child-".length)));
-            return add.call(this, value);
-          })
-        : undefined;
-    const restore = async () => {
-      propertySpy?.mockRestore();
-      addSpy?.mockRestore();
-      await observed.restore();
-    };
-    onTestFinished(async () => {
-      controller.abort();
-      await restore();
     });
-    const pending = settledCause(
-      client.callTool(request, { signal: controller.signal }),
-    );
-    await queued.reached(pending, reason.message);
-    expect.soft(await pending).toMatchObject({
-      code: "REQUEST_TIMEOUT",
-      message: expect.stringContaining(reason.message),
-    });
-    await observed.settled(reason.message);
-    await restore();
-    expect.soft(visited.size).toBeGreaterThan(0);
-    expect.soft(visited.size).toBeLessThan(count);
-    expect.soft(observed.replies).toEqual([]);
-    expect(
-      session
-        .immutableEvidenceBundle()
-        .records.map(({ evidence_id }) => evidence_id),
-    ).toEqual([parent.evidence_id]);
-    await expect(client.ping()).resolves.toEqual({});
-
-    const retry = parseEvidence(
-      await callStructured(client, request.name, request.arguments),
-    );
     expect(retry.normalized_result).toMatchObject({
       kind: "summary",
       parent_evidence_id: parent.evidence_id,

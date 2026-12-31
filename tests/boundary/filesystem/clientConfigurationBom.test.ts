@@ -147,7 +147,7 @@ it.each(['\uFEFF{"servers": {"rea": @}}', '\uFEFF{"setting":\uFEFFtrue}'])(
       ok: false,
       error: {
         kind: "syntax",
-        detail: `Invalid JSON/JSONC at offset ${invalidOffset}: InvalidSymbol`,
+        detail: `Invalid JSON/JSONC at line 1 column ${invalidOffset + 1}: unexpected text`,
       },
     });
 

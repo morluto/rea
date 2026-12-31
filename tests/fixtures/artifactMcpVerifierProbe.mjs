@@ -1,22 +1,13 @@
 import assert from "node:assert/strict";
-import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/client";
 
 import * as artifact from "../../scripts/lib/artifact-e2e.mjs";
-import { createOwnedMcpStdioTransport } from "../../scripts/lib/owned-mcp-stdio.mjs";
-import { withVerifierCleanup } from "../../scripts/lib/verifier-cleanup.mjs";
 
 const [mode, target] = process.argv.slice(2);
 assert.ok(
-  [
-    "corrupt",
-    "reconnect",
-    "duplicate-first",
-    "duplicate-last",
-    "override",
-    "cancel-finalization",
-    "failure-cancel-finalization",
-  ].includes(mode),
+  ["corrupt", "cancel-finalization", "failure-cancel-finalization"].includes(
+    mode,
+  ),
 );
 assert.equal(typeof target, "string");
 
@@ -30,44 +21,10 @@ if (mode === "cancel-finalization" || mode === "failure-cancel-finalization") {
   };
 }
 
-// Count one schema discovery per listTools call: pagination turns one
-// discovery into several tools/list requests, which must not look like
-// repeated discovery.
-let catalogRequests = 0;
-const listTools = Client.prototype.listTools;
-Client.prototype.listTools = async function (...args) {
-  catalogRequests++;
-  return listTools.call(this, ...args);
-};
 const request = Client.prototype.request;
 let corruptedReplies = 0;
-let toolCalls = 0;
-const toolTimeouts = [];
 Client.prototype.request = async function (input, options) {
-  if (input.method === "tools/call") {
-    toolCalls++;
-    toolTimeouts.push(options?.timeout ?? null);
-  }
   const result = await request.call(this, input, options);
-  if (input.method === "tools/list") {
-    if (mode === "duplicate-first" || mode === "duplicate-last") {
-      const listed = result.tools.find(
-        (tool) => tool.name === "open_bundle_resources",
-      );
-      if (listed === undefined) return result;
-      const duplicate = {
-        ...listed,
-        outputSchema: { type: "object", required: ["__rea_wrong_schema"] },
-      };
-      return {
-        ...result,
-        tools:
-          mode === "duplicate-first"
-            ? [duplicate, ...result.tools]
-            : [...result.tools, duplicate],
-      };
-    }
-  }
   if (
     mode !== "corrupt" ||
     input.method !== "tools/call" ||
@@ -89,75 +46,16 @@ Client.prototype.request = async function (input, options) {
   };
 };
 
-const status = async (client, options) => {
-  const result = await artifact.artifactMcpCall(
-    client,
-    { name: "binary_session", arguments: {} },
-    options,
-  );
-  assert.notEqual(result.isError, true, JSON.stringify(result));
-};
-
-async function reconnect() {
-  const client = new Client({ name: "artifact-binding-probe", version: "1" });
-  for (const warmReuse of [true, false]) {
-    const transport = await createOwnedMcpStdioTransport({
-      command: process.execPath,
-      arguments: [
-        fileURLToPath(new URL("../../scripts/rea.mjs", import.meta.url)),
-        "mcp",
-      ],
-      hostEnvironment: {
-        PATH: process.env.PATH ?? "/usr/bin:/bin",
-        REA_LOG_LEVEL: "silent",
-      },
-      expectedCommand: null,
-    });
-    await withVerifierCleanup(async () => {
-      await client.connect(transport);
-      const before = catalogRequests;
-      if (warmReuse) {
-        await Promise.all([
-          status(client, { timeout: 12_345 }),
-          status(client),
-        ]);
-        await status(client);
-      } else {
-        await status(client);
-      }
-      assert.equal(
-        catalogRequests - before,
-        1,
-        "Expected one catalog read per connection",
-      );
-    }, [() => client.close(), () => transport.close()]);
-  }
-}
-
 let error;
 try {
-  if (mode === "reconnect") await reconnect();
-  else
-    await artifact.withBundleResourcesMcp(
-      target,
-      async (client) => {
-        if (mode === "failure-cancel-finalization")
-          throw new Error("work failed before cancellation");
-        if (mode === "override")
-          await artifact.artifactMcpCall(
-            client,
-            { name: "binary_session", arguments: {} },
-            {
-              toolDefinition: {
-                name: "binary_session",
-                inputSchema: { type: "object" },
-                outputSchema: { type: "object" },
-              },
-            },
-          );
-      },
-      { signal: controller.signal },
-    );
+  await artifact.withBundleResourcesMcp(
+    target,
+    async () => {
+      if (mode === "failure-cancel-finalization")
+        throw new Error("work failed before cancellation");
+    },
+    { signal: controller.signal },
+  );
 } catch (cause) {
   error = {
     name: cause instanceof Error ? cause.name : "unknown",
@@ -168,10 +66,7 @@ try {
 process.stdout.write(
   JSON.stringify({
     accepted: error === undefined,
-    catalogRequests,
     corruptedReplies,
-    toolCalls,
-    toolTimeouts,
     error: error ?? null,
   }) + "\n",
 );

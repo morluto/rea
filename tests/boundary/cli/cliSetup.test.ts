@@ -297,14 +297,14 @@ const manualConnectorFixture = async (): Promise<{
 };
 
 describe("manual connector approval", () => {
-  it.skipIf(process.platform === "win32").each([true, false])(
-    "discloses the manual step before approval (apply: %s)",
-    async (approved) => {
+  it.skipIf(process.platform === "win32")(
+    "discloses the manual step before approval",
+    async () => {
       const { home, environment } = await manualConnectorFixture();
       const { output, exitCode } = await runSetupInTty(
         home,
         ["--client", "grok_bot"],
-        approved,
+        true,
         environment,
       );
       const prompt = output.indexOf("Apply this change?");
@@ -316,13 +316,8 @@ describe("manual connector approval", () => {
         home,
         ".agents/skills/reverse-engineer-anything/SKILL.md",
       );
-      if (approved) {
-        expect(exitCode, output).toBe(1);
-        expect(await readFile(skill, "utf8")).not.toBe("");
-      } else {
-        expect(exitCode, output).toBe(0);
-        await expect(access(skill)).rejects.toMatchObject({ code: "ENOENT" });
-      }
+      expect(exitCode, output).toBe(1);
+      expect(await readFile(skill, "utf8")).not.toBe("");
     },
   );
 
@@ -496,20 +491,6 @@ describe("TTY setup dry run", () => {
     });
   });
 
-  it("does not ask a Cline setup to choose tools", async () => {
-    const home = await createTestTempDirectory("rea-cli-setup-cline-");
-    const config = join(home, "cline.json");
-    const { output } = await runSetupInTty(
-      home,
-      ["--client", "cline", "--skill=false"],
-      false,
-      { CLINE_MCP_SETTINGS_PATH: config },
-    );
-    expect(output).not.toContain("Which tools should your agent see?");
-    expect(output).toMatch(setupApprovalQuestion);
-    await expect(access(config)).rejects.toMatchObject({ code: "ENOENT" });
-  });
-
   it("cancels the tool picker without applying the setup plan", async () => {
     const home = await createTestTempDirectory("rea-cli-setup-pack-cancel-");
     const { output } = await runSetupInTty(
@@ -533,13 +514,17 @@ describe("TTY setup dry run", () => {
     });
   });
 
-  it("opens the setup rail once when a scoped run starts at approval", async () => {
+  it("opens the setup rail once and writes nothing when a scoped run is declined", async () => {
     const home = await createTestTempDirectory("rea-cli-setup-scoped-");
-    const { output } = await runSetupInTty(
+    const { exitCode, output } = await runSetupInTty(
       home,
       ["--client", "codex", "--skill=false"],
       false,
     );
+    expect(exitCode, output).toBe(0);
+    await expect(
+      access(join(home, ".codex/config.toml")),
+    ).rejects.toMatchObject({ code: "ENOENT" });
 
     expect(output).not.toContain("Which tools should your agent see?");
     const prompt = output.search(setupApprovalQuestion);
@@ -871,6 +856,7 @@ describe("interactive setup journey", () => {
     const result = await runJourney(
       [
         step("Configure Codex?", "\r"),
+        step("Set up an agent that was not found", "\u001b[A\r"),
         step("Configure OpenCode?", "\u001b[A\r"),
         step("Apply this change?", "\r"),
       ],
@@ -880,6 +866,22 @@ describe("interactive setup journey", () => {
     expect(result.decision.selectedActionIds).toEqual([
       "configure_client:opencode",
     ]);
+  });
+
+  it("asks only about agents it found in accessible mode", async () => {
+    const result = await runJourney(
+      [
+        step("Configure Codex?", "\u001b[A\r"),
+        step("Set up an agent that was not found", "\r"),
+        step("Apply these 2 changes?", "\r"),
+      ],
+      true,
+    );
+    expect(result.decision.selectedActionIds).toEqual([
+      "configure_client:codex",
+      "install_skill",
+    ]);
+    expect(result.output).not.toContain("Configure OpenCode?");
   });
 
   it("starts from the clients setup preselects", async () => {
@@ -994,7 +996,7 @@ describe("setup review", () => {
       },
     ];
     const stderr = rendered(() =>
-      renderSetupPlan(plan, undefined, "Dry run complete."),
+      renderSetupPlan({ plannedActions: plan }, "Dry run complete."),
     );
 
     const lines = stderr.split(/\r?\n/u).map((line) => line.trim());
@@ -1011,15 +1013,23 @@ describe("setup review", () => {
 
   it("does not announce changes for an empty plan", () => {
     const unchanged = rendered(() =>
-      renderSetupPlan([], undefined, "Dry run complete."),
+      renderSetupPlan({ plannedActions: [] }, "Dry run complete."),
     );
     expect(unchanged).toContain("Nothing needs to change.");
     expect(unchanged).not.toContain("Setup will make these changes");
 
     const unselected = rendered(() =>
-      renderSetupPlan([], "No AI agent was selected.", "No changes were made."),
+      renderSetupPlan(
+        {
+          plannedActions: [],
+          remediation: "No AI agent was selected.",
+          notice: "Setup was started with sudo.",
+        },
+        "No changes were made.",
+      ),
     );
     expect(unselected).toContain("No AI agent was selected.");
+    expect(unselected).toContain("!  Setup was started with sudo.");
     expect(unselected).not.toContain("Nothing needs to change.");
     expect(unselected).not.toContain("Setup will make these changes");
   });
@@ -1149,6 +1159,32 @@ describe("interactive setup completion", () => {
     expect(binaryNinja).toContain("Deep analysis: Binary Ninja");
     expect(binaryNinja).not.toContain("rea.tools/get-started");
     expect(binaryNinja).toContain("Next: Open Codex and ask it to use REA.");
+  });
+
+  it("names the detected agent it left out and why", () => {
+    const result = {
+      ...ready({ codex: { status: "configured" } }, ["ghidra"]),
+      clientStates: [
+        {
+          ...clientStates[0]!,
+          status: "invalid",
+          remediation: "Configuration /settings.json is malformed:\n  line 3",
+        },
+        {
+          ...clientStates[0]!,
+          client: { ...clientStates[0]!.client, name: "cursor" },
+          status: "foreign",
+          remediation: "Another tool uses /home/a  b/mcp.json.\n1: x",
+        },
+      ],
+    } as SetupResult;
+    const stderr = rendered(() => renderInteractiveSetupResult(result, {}));
+
+    expect(stderr).toContain(
+      "Cursor can't use REA yet: Another tool uses /home/a  b/mcp.json.\n   1: x",
+    );
+    expect(stderr).toContain("After fixing that, run setup again.");
+    expect(stderr).not.toContain("Codex can't use REA yet");
   });
 
   it("tells a person to open an agent that was already connected", () => {

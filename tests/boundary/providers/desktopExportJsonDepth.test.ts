@@ -1,8 +1,6 @@
 import { execFileSync } from "node:child_process";
-import { writeFile } from "node:fs/promises";
-import { join } from "node:path";
 
-import { expect, it } from "vitest";
+import { beforeAll, expect, it } from "vitest";
 
 import {
   PYTHON_HELPERS,
@@ -12,7 +10,6 @@ import {
   detectStateFormat,
   textualView,
 } from "../../../src/domain/desktop/stateFormats.js";
-import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 const arrays = "[".repeat(1500) + "1" + "]".repeat(1500);
 const objects = '{"a":'.repeat(1500) + "1" + "}".repeat(1500);
@@ -74,135 +71,92 @@ const cases = [
   ["wrong closing bracket", `{"value":${arrays},"value":"done"]`, false],
 ] as const;
 
-it.each(cases)("reads JSON with %s", async (_name, text, readable) => {
-  const root = await createTestTempDirectory("desktop-json-depth-");
-  const script = join(root, "read.py");
+const runPython = (program: string, input?: unknown): unknown => {
   const imports = PYTHON_IMPORTS.split("\n")
     .filter((line) => !line.includes("agentenv_protocol"))
     .join("\n");
-  await writeFile(
-    script,
-    `${imports}${PYTHON_HELPERS}
-text = json.load(sys.stdin)
-print(json.dumps(_text_view("state.json", text, len(text.encode("utf-8")))))
-`,
-  );
-  const output = JSON.parse(
+  return JSON.parse(
     execFileSync(
       process.platform === "win32" ? "python" : "python3",
-      ["-I", "-B", "-X", "utf8", script],
-      { input: JSON.stringify(text), encoding: "utf8" },
+      ["-I", "-B", "-X", "utf8", "-"],
+      {
+        input: `${imports}${PYTHON_HELPERS}\n${program}`.replace("INPUT", () =>
+          JSON.stringify(JSON.stringify(input)),
+        ),
+        encoding: "utf8",
+        timeout: 30_000,
+      },
     ),
-  ) as { format: string; view: unknown; error?: string };
-  const bytes = Buffer.from(text);
-  const format = detectStateFormat("state.json", bytes);
-  if (format !== "json" && format !== "text")
-    throw new Error(`Unexpected native format ${format}`);
-  const native = textualView(format, bytes);
-  expect(format === "json" && native.ok).toBe(readable);
-  expect(output.format).toBe(format);
-  if (native.ok) {
-    expect(output.error).toBeUndefined();
-    if (format === "json") expect(output).toMatchObject({ truncated: false });
-    expect(JSON.stringify(output.view)).toBe(JSON.stringify(native.value));
-    if (
-      readable &&
-      (_name.startsWith("discarded") || _name === "escaped duplicate key")
-    )
-      expect(output.view).toEqual({ value: "done" });
-  } else {
-    expect(output.view).toBeNull();
-    expect(output.error).toBe(native.error);
-  }
+  );
+};
+
+let views: { format: string; view: unknown; error?: string }[] = [];
+beforeAll(() => {
+  views = runPython(
+    `print(json.dumps([_text_view("state.json", text, len(text.encode("utf-8"))) for text in json.loads(INPUT)], default=repr))`,
+    cases.map(([, text]) => text),
+  ) as typeof views;
 });
 
-it("bounds construction before refusing retained excessive JSON depth", async () => {
-  const root = await createTestTempDirectory("desktop-json-construction-");
-  const script = join(root, "bounded.py");
-  const imports = PYTHON_IMPORTS.split("\n")
-    .filter((line) => !line.includes("agentenv_protocol"))
-    .join("\n");
-  await writeFile(
-    script,
-    `${imports}${PYTHON_HELPERS}
+it.each(cases.map((row, index) => [...row, index] as const))(
+  "reads JSON with %s",
+  (name, text, readable, index) => {
+    const output = views[index];
+    const bytes = Buffer.from(text);
+    const format = detectStateFormat("state.json", bytes);
+    if (format !== "json" && format !== "text")
+      throw new Error(`Unexpected native format ${format}`);
+    const native = textualView(format, bytes);
+    expect(format === "json" && native.ok).toBe(readable);
+    expect(output?.format).toBe(format);
+    if (native.ok) {
+      expect(output?.error).toBeUndefined();
+      if (format === "json") expect(output).toMatchObject({ truncated: false });
+      expect(JSON.stringify(output?.view)).toBe(JSON.stringify(native.value));
+      if (
+        readable &&
+        (name.startsWith("discarded") || name === "escaped duplicate key")
+      )
+        expect(output?.view).toEqual({ value: "done" });
+    } else {
+      expect(output?.view).toBeNull();
+      expect(output?.error).toBe(native.error);
+    }
+  },
+);
+
+const TOO_DEEP = {
+  format: "json",
+  view: null,
+  error: "nested deeper than the 500 levels a JSON view keeps",
+};
+
+it.each([
+  ["a retained deep value", `"[" * 20_000 + "0" + "]" * 20_000`, TOO_DEEP],
+  [
+    "an overwritten deep value",
+    `'{"value":' + "[" * 20_000 + "1" + "]" * 20_000 + ',"value":"done"}'`,
+    { format: "json", view: { value: "done" }, truncated: false },
+  ],
+  [
+    "a wide container past the depth limit",
+    `"[" * 501 + ",".join(['"abc"'] * 50_000) + "]" * 501`,
+    TOO_DEEP,
+  ],
+])("bounds what it builds for %s", (_name, text, entry) => {
+  expect(
+    runPython(`
 import tracemalloc
-text = "[" * 20_000 + "0" + "]" * 20_000
+text = ${text}
 recursion_limit = sys.getrecursionlimit()
 tracemalloc.start()
 entry = _json_view(text, len(text))
 peak = tracemalloc.get_traced_memory()[1]
-tracemalloc.stop()
 print(json.dumps({"entry": entry, "peak": peak, "recursion_unchanged": sys.getrecursionlimit() == recursion_limit}))
-`,
-  );
-  const output = JSON.parse(
-    execFileSync(
-      process.platform === "win32" ? "python" : "python3",
-      ["-I", "-B", "-X", "utf8", script],
-      { encoding: "utf8" },
-    ),
-  ) as { entry: unknown; peak: number; recursion_unchanged: boolean };
-  expect(output.entry).toEqual({
-    format: "json",
-    view: null,
-    error: "nested deeper than the 500 levels a JSON view keeps",
+`),
+  ).toEqual({
+    entry,
+    peak: expect.toSatisfy((peak: number) => peak < 1024 * 1024),
+    recursion_unchanged: true,
   });
-  expect(output.recursion_unchanged).toBe(true);
-  expect(output.peak).toBeLessThan(1024 * 1024);
-});
-
-it("bounds allocations when a very deep value is overwritten", async () => {
-  const root = await createTestTempDirectory("desktop-json-memory-");
-  const script = join(root, "read.py");
-  const imports = PYTHON_IMPORTS.split("\n")
-    .filter((line) => !line.includes("agentenv_protocol"))
-    .join("\n");
-  await writeFile(
-    script,
-    `${imports}\nimport tracemalloc\n${PYTHON_HELPERS}
-text = '{"value":' + '[' * 200000 + '1' + ']' * 200000 + ',"value":"done"}'
-tracemalloc.start()
-result = _json_view(text, len(text))
-_, peak = tracemalloc.get_traced_memory()
-print(json.dumps({"view": result["view"], "peak": peak}))
-`,
-  );
-  const measured = JSON.parse(
-    execFileSync(
-      process.platform === "win32" ? "python" : "python3",
-      ["-I", "-B", script],
-      { encoding: "utf8", timeout: 30000 },
-    ),
-  ) as { view: unknown; peak: number };
-  expect(measured.view).toEqual({ value: "done" });
-  expect(measured.peak).toBeLessThan(8 * 1024 * 1024);
-});
-
-it("bounds a wide container already beyond the retained view depth", async () => {
-  const root = await createTestTempDirectory("desktop-json-wide-depth-");
-  const script = join(root, "read.py");
-  const imports = PYTHON_IMPORTS.split("\n")
-    .filter((line) => !line.includes("agentenv_protocol"))
-    .join("\n");
-  await writeFile(
-    script,
-    `${imports}\nimport tracemalloc\n${PYTHON_HELPERS}
-text = '[' * 501 + ','.join(['"abc"'] * 600000) + ']' * 501
-tracemalloc.start()
-result = _json_view(text, len(text))
-_, peak = tracemalloc.get_traced_memory()
-print(json.dumps({"error": result.get("error"), "peak": peak}))
-`,
-  );
-  const measured = JSON.parse(
-    execFileSync(
-      process.platform === "win32" ? "python" : "python3",
-      ["-I", "-B", script],
-      { encoding: "utf8", timeout: 30000 },
-    ),
-  ) as { error: string; peak: number };
-  expect(measured.error).toBe(
-    "nested deeper than the 500 levels a JSON view keeps",
-  );
-  expect(measured.peak).toBeLessThan(8 * 1024 * 1024);
 });

@@ -10,13 +10,12 @@ import {
 } from "../lib/test-projects.mjs";
 import { gitRepository } from "./git-repository.mjs";
 import { historyDirectory, writeTestHistory } from "./test-history-file.mjs";
+import { planFastBuiltShard, testShards } from "./test-plan.mjs";
 import {
   additionalCheckoutTests,
   builtTestResourceRules,
   isCheckoutTest,
-  planFastBuiltShard,
   testResourceRules,
-  testShards,
 } from "./test-selection.mjs";
 
 export async function planTestShardInputs(vitest, tier, historyOutput) {

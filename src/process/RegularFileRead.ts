@@ -116,7 +116,7 @@ export const retryRegularFileCleanup = async <Value>(
     failure.outcome.kind === "failed" &&
     failure.operationFailure === undefined &&
     failure.outcome.cause instanceof RegularFileOperationCancelled &&
-    !(signal?.aborted === true && failure.outcome.cause === signal.reason)
+    !isCallerReason(failure.outcome.cause, signal)
       ? { kind: "failed", cause: failure.outcome.cause.reason }
       : failure.outcome;
   const retained =
@@ -195,37 +195,49 @@ export interface RegularFileCompletion<Value> {
   readonly cancellation?: { readonly reason: unknown } | undefined;
 }
 
+const isCallerReason = (
+  cause: unknown,
+  signal: AbortSignal | undefined,
+): boolean => signal?.aborted === true && Object.is(cause, signal.reason);
+
+const cancelRead = (
+  reason: unknown,
+  options: RegularFileReadOptions,
+): never => {
+  if (options.cancellationFailure !== undefined)
+    throw options.cancellationFailure(reason);
+  throw reason;
+};
+
 export const withRegularFileCompletion = async <Value>(
   path: string,
   read: (handle: FileHandle, stats: Stats) => Promise<Value>,
   options: RegularFileReadOptions = {},
 ): Promise<RegularFileCompletion<Value>> => {
   const { signal, resources } = options;
+  const access = {
+    symlinks: options.symlinks ?? "follow",
+    ...(signal === undefined ? {} : { signal }),
+  } as const;
   let admitted: FileHandle | undefined;
   const operation = async (): Promise<RegularFileCompletion<Value>> => {
     try {
       const value = await withOwnedRegularFile(
         path,
-        {
-          ...(signal === undefined ? {} : { signal }),
-          symlinks: options.symlinks ?? "follow",
-        },
+        access,
         async ({ handle, initial: stats }) => {
           admitted = handle;
           assertRegularFileActive(signal);
           const value = await read(handle, stats);
           assertRegularFileActive(signal);
-          await assertStableRegularFileIdentity(handle, path, stats, {
-            symlinks: options.symlinks ?? "follow",
-            ...(signal === undefined ? {} : { signal }),
-          });
+          await assertStableRegularFileIdentity(handle, path, stats, access);
           assertRegularFileActive(signal);
           return value;
         },
       );
       return { value };
     } catch (cause: unknown) {
-      if (signal?.aborted === true && cause === signal.reason) throw cause;
+      if (isCallerReason(cause, signal)) throw cause;
       if (cause instanceof RegularFileReadFailure) throw cause;
       if (
         cause instanceof RegularFileCancelled &&
@@ -238,28 +250,17 @@ export const withRegularFileCompletion = async <Value>(
         const retry = await retryRegularFileCleanup(cause, resources, signal);
         if (retry.failure !== undefined) throw retry.failure;
         if (retry.outcome.kind === "failed") {
-          if (
-            cause.operationFailure === undefined &&
-            signal?.aborted === true &&
-            retry.outcome.cause === signal.reason
-          )
-            throw signal.reason;
+          const failed = retry.outcome.cause;
+          if (cause.operationFailure !== undefined)
+            throw options.cancellationFailure === undefined
+              ? failed
+              : cause.operationFailure;
+          if (isCallerReason(failed, signal)) throw failed;
           const cancellation =
-            cause.operationFailure === undefined
-              ? (regularFileCancellation(retry.outcome.cause) ??
-                regularFileCancellation(cause))
-              : undefined;
-          if (cancellation !== undefined) {
-            if (options.cancellationFailure !== undefined)
-              throw options.cancellationFailure(cancellation.reason);
-            throw cancellation.reason;
-          }
-          if (
-            cause.operationFailure !== undefined &&
-            options.cancellationFailure !== undefined
-          )
-            throw cause.operationFailure;
-          throw retry.outcome.cause;
+            regularFileCancellation(failed) ?? regularFileCancellation(cause);
+          if (cancellation !== undefined)
+            return cancelRead(cancellation.reason, options);
+          throw failed;
         }
         return {
           value: retry.outcome.value as Value,
@@ -272,11 +273,8 @@ export const withRegularFileCompletion = async <Value>(
           cancellation: { reason: cause.reason },
         };
       const cancellation = regularFileCancellation(cause);
-      if (cancellation !== undefined) {
-        if (options.cancellationFailure !== undefined)
-          throw options.cancellationFailure(cancellation.reason);
-        throw cancellation.reason;
-      }
+      if (cancellation !== undefined)
+        return cancelRead(cancellation.reason, options);
       if (options.cancellationFailure !== undefined)
         throw new RegularFileReadFailure(cause);
       throw cause;
@@ -284,7 +282,9 @@ export const withRegularFileCompletion = async <Value>(
   };
   const completion = await (resources === undefined
     ? operation()
-    : resources.run(operation));
+    : resources.run(operation, signal, (reason) =>
+        cancelRead(reason, options),
+      ));
   return completion.cancellation !== undefined || signal?.aborted !== true
     ? completion
     : { ...completion, cancellation: { reason: signal.reason } };
@@ -301,12 +301,8 @@ export const withRegularFile = async <Value>(
     (options.signal?.aborted === true
       ? { reason: options.signal.reason }
       : undefined);
-  if (cancellation !== undefined) {
-    const { reason } = cancellation;
-    if (options.cancellationFailure !== undefined)
-      throw options.cancellationFailure(reason);
-    throw reason;
-  }
+  if (cancellation !== undefined)
+    return cancelRead(cancellation.reason, options);
   return completion.value;
 };
 
@@ -377,6 +373,7 @@ const readRegularFileContent = <Value>(
   );
   if (options.cancellationFailure !== undefined) return operation;
   return operation.catch((cause: unknown) => {
+    if (isCallerReason(cause, options.signal)) throw cause;
     if (cause instanceof RegularFileReadFailure) throw cause.operationCause;
     throw cause;
   });

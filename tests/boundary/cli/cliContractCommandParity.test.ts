@@ -1,4 +1,5 @@
 import { parseCliArgv } from "../../../src/cli/argvParser.js";
+import { commandOptions } from "../../../src/cli/contractCommand.js";
 import { z } from "zod";
 import { describe, expect, it } from "vitest";
 
@@ -2070,4 +2071,40 @@ describe("Contract command field groups", () => {
       }),
     ).toThrow("group_probe.path is a required group member");
   });
+});
+
+it("admits sample-windows-process --producer-limits JSON text within output_bytes bounds", () => {
+  const description = descriptions.find(
+    ({ command }) => command === "sample-windows-process",
+  );
+  expect(description).toBeDefined();
+  if (description === undefined) return;
+
+  const optionsSchema = commandOptions(description);
+  const parsed = optionsSchema.safeParse({
+    pid: 1234,
+    producerLimits: '{"output_bytes":134217728}',
+  });
+  expect(parsed.success).toBe(true);
+  if (parsed.success) {
+    expect(
+      description.admit(parsed.data as Readonly<Record<string, unknown>>),
+    ).toMatchObject({
+      ok: true,
+      value: {
+        input: { pid: 1234, producer_limits: { output_bytes: 134217728 } },
+      },
+    });
+  }
+
+  for (const producerLimits of [
+    '{"output_bytes":0}',
+    '{"output_bytes":268435457}',
+    '{"output_bytes":"134217728"}',
+    "not-json",
+  ]) {
+    expect(optionsSchema.safeParse({ pid: 1234, producerLimits }).success).toBe(
+      false,
+    );
+  }
 });

@@ -449,70 +449,78 @@ def get_config():
   "agentenv_protocol/tool_client.py": "class ToolSession:\n    pass\n",
 };
 
-it.each([
-  ["REA_AGENT_ENV_COMMAND names the runner", false],
-  ["the runner is found on PATH", true],
-])(
-  "witnesses a screen-judged task with the bundle's own judge on a fresh screenshot at each stage when %s",
-  async (_, onPath) => {
-    const task = {
-      name: "result-shown",
-      prompt: "In Notes, show the total and leave it showing.",
-      checks: [
-        {
-          id: "shown",
-          kind: "screen_judge",
-          question: "Does the window show the total?",
-        },
-      ],
-    };
-    const { act, check, computer, directory, runner } = await witnessed(
-      0,
-      {},
-      task,
-      { onPath },
-    );
-    for (const [path, source] of Object.entries(JUDGE_STUBS)) {
-      await mkdir(join(runner.state, "site", path, ".."), { recursive: true });
-      await writeFile(join(runner.state, "site", path), source);
-    }
-    const shows = (verdict: boolean) =>
-      writeFile(join(runner.state, "judge-verdict"), verdict ? "yes" : "no");
+const JUDGED_TASK = {
+  name: "result-shown",
+  prompt: "In Notes, show the total and leave it showing.",
+  checks: [
+    {
+      id: "shown",
+      kind: "screen_judge",
+      question: "Does the window show the total?",
+    },
+  ],
+};
 
-    await shows(false);
-    const seed = parsed(await check({ task, stage: "seed", directory }));
-    expect(seed.results[0]).toMatchObject({ id: "shown", passed: false });
-    expect(seed.results[0]?.description).toContain("3 of 3 votes");
-    await act("type", { text: "=" });
-    await shows(true);
-    await check({ task, stage: "after_edit" });
-    await act("type", { text: "x" });
-    await shows(false);
-    await check({ task, stage: "near_miss" });
-    await act("reset");
-    const last = await check({ task, stage: "after_reset" });
-    expectNoToken(computer, last);
-    const record = parsed(last).witness?.record;
-    expect(record?.verdict).toBe("held");
-    expect(record?.stages.map((stage) => stage.results[0]?.passed)).toEqual([
-      false,
-      true,
-      false,
-      false,
-    ]);
-    const calls = (await readFile(join(runner.state, "judge-calls"), "utf8"))
-      .trim()
-      .split("\n")
-      .map((line) => JSON.parse(line) as { images: number });
-    expect(calls).toHaveLength(12);
-    expect(calls.every(({ images }) => images === 3)).toBe(true);
-    const evidence = parseEvidence(
-      JSON.parse(await readFile(join(directory, "witness.json"), "utf8")),
-    );
-    expect(evidence.limitations.join(" ")).toContain("judge");
-    expect(evidence.limitations.join(" ")).not.toContain("data/get");
-  },
-);
+const judged = async (onPath: boolean) => {
+  const witness = await witnessed(0, {}, JUDGED_TASK, { onPath });
+  const { state } = witness.runner;
+  for (const [path, source] of Object.entries(JUDGE_STUBS)) {
+    await mkdir(join(state, "site", path, ".."), { recursive: true });
+    await writeFile(join(state, "site", path), source);
+  }
+  return {
+    ...witness,
+    task: JUDGED_TASK,
+    shows: (verdict: boolean) =>
+      writeFile(join(state, "judge-verdict"), verdict ? "yes" : "no"),
+  };
+};
+
+it("asks the bundle's own judge when the runner is found on PATH", async () => {
+  const { check, shows, task } = await judged(true);
+  await shows(true);
+  expect(parsed(await check({ task })).results[0]).toMatchObject({
+    id: "shown",
+    passed: true,
+  });
+});
+
+it("witnesses a screen-judged task with the bundle's own judge on a fresh screenshot at each stage", async () => {
+  const { act, check, computer, directory, runner, shows, task } =
+    await judged(false);
+  await shows(false);
+  const seed = parsed(await check({ task, stage: "seed", directory }));
+  expect(seed.results[0]).toMatchObject({ id: "shown", passed: false });
+  expect(seed.results[0]?.description).toContain("3 of 3 votes");
+  await act("type", { text: "=" });
+  await shows(true);
+  await check({ task, stage: "after_edit" });
+  await act("type", { text: "x" });
+  await shows(false);
+  await check({ task, stage: "near_miss" });
+  await act("reset");
+  const last = await check({ task, stage: "after_reset" });
+  expectNoToken(computer, last);
+  const record = parsed(last).witness?.record;
+  expect(record?.verdict).toBe("held");
+  expect(record?.stages.map((stage) => stage.results[0]?.passed)).toEqual([
+    false,
+    true,
+    false,
+    false,
+  ]);
+  const calls = (await readFile(join(runner.state, "judge-calls"), "utf8"))
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line) as { images: number });
+  expect(calls).toHaveLength(12);
+  expect(calls.every(({ images }) => images === 3)).toBe(true);
+  const evidence = parseEvidence(
+    JSON.parse(await readFile(join(directory, "witness.json"), "utf8")),
+  );
+  expect(evidence.limitations.join(" ")).toContain("judge");
+  expect(evidence.limitations.join(" ")).not.toContain("data/get");
+});
 
 it("fails the witness at after_reset when the reset leaves the near miss instead of the seed", async () => {
   const task = {

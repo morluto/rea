@@ -1,10 +1,9 @@
-import { createHash } from "node:crypto";
 import { lstat, readdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { Readable } from "node:stream";
 
 import { expect, it, vi } from "vitest";
 
+import { writeOutputText } from "../support/writeOutputText.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { SafeOutputTree } from "../../src/resources/SafeOutputTree.js";
 
@@ -32,10 +31,7 @@ vi.mock("node:fs/promises", async (original) => {
 
 const writeAccent = async (tree: SafeOutputTree) => {
   const bytes = Buffer.from("owned");
-  await tree.write("café.txt", Readable.from([bytes]), {
-    bytes: bytes.length,
-    sha256: createHash("sha256").update(bytes).digest("hex"),
-  });
+  await writeOutputText(tree, "café.txt", bytes);
 };
 
 it("accepts a decomposed directory listing while verifying the original owned file identity", async () => {

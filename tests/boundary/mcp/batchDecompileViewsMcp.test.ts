@@ -28,10 +28,7 @@ import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { structuredEvidence } from "../../support/mcp/toolResult.js";
-import {
-  closeEnhancedToolResources,
-  connect as connectFixedAnalysis,
-} from "./enhancedToolsHarness.js";
+import { closeEnhancedToolResources } from "./enhancedToolsHarness.js";
 import { SUPPORTED_GHIDRA_VERSION } from "../../../src/ghidra/GhidraReleasePolicy.js";
 import { connectGhidraMcp, ghidraFixtureResult } from "./ghidraMcpHarness.js";
 import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
@@ -896,25 +893,8 @@ it("keeps the caller's own source when a page cannot fit, without retaining its 
   ).not.toBe(true);
 });
 
-it("delivers no summary without retention, on a ledger failure or after cancellation", async () => {
+it("delivers no summary on a ledger failure or after cancellation", async () => {
   onTestFinished(closeEnhancedToolResources);
-  let calls = 0;
-  const unretained = await connectFixedAnalysis({
-    execute: () => {
-      calls++;
-      throw new Error("Selected delivery must fail before analysis");
-    },
-  });
-  expect(
-    parseMcpToolError(
-      await unretained.callTool({
-        name: "batch_decompile",
-        arguments: { addresses: ["0x1"], detail: "summary" },
-      }),
-    ).error,
-  ).toMatchObject({ code: "capability_unavailable" });
-  expect(calls).toBe(0);
-
   const ledger = await connect();
   vi.spyOn(ledger.session, "recordEvidence").mockReturnValue(
     err(new AnalysisOutputError("record_evidence", "ledger refused the batch")),

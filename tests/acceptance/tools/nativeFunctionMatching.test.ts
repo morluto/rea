@@ -9,7 +9,7 @@ import {
 } from "../../support/cli/cliFixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { expectCliEvidence } from "../../support/cli/expectCliEvidence.js";
-import { inspectViewBundleArgs } from "../../support/cli/inspectEvidenceView.js";
+import { inspectViewBundleArgs } from "../../support/cli/inspectViewBundleArgs.js";
 import {
   connectLocalToolsMcp,
   lazyLocalToolsMcp,

@@ -1,3 +1,4 @@
+import { directAnalysisDependencies } from "../../../tests/fixtures/directAnalysisDependencies.js";
 import { expect, it, vi, onTestFinished } from "vitest";
 import { createTestTempFile } from "../../../tests/fixtures/temporaryDirectory.js";
 import { noProviderEffects } from "../../../tests/fixtures/analysisExecution.js";
@@ -18,7 +19,6 @@ import { ok, err } from "../../domain/result.js";
 import { AnalysisInputError } from "../../domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 import { executeWithNativeSymbolSelection } from "../NativeSymbolSelection.js";
-import { parseConfig } from "../../config/parseConfig.js";
 import {
   executeComposedWorkflow,
   createWorkflowEvidence,
@@ -349,14 +349,7 @@ it("keeps native CLI materialization provenance and the exact caller path", asyn
   const { session, path } = await fixture("ghidra");
   const createSession = () => session;
   const result = await runDirectAnalysis(
-    {
-      readConfiguration: () => parseConfig({}),
-      createBinarySession: createSession,
-      createArtifactBinarySession: createSession,
-      createNativeDispatchBinarySession: createSession,
-      createNativeBinarySession: createSession,
-      createManagedBinarySession: createSession,
-    },
+    directAnalysisDependencies(createSession),
     path,
     "read_bytes",
     { address: "0x1000", length: 1 },

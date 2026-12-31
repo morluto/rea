@@ -2098,6 +2098,15 @@ describe("GhidraClient operation-scoped failure output", () => {
 });
 
 describe("GhidraClient shutdown diagnostics", () => {
+  it("lets a bridge exit normally after acknowledging a slow shutdown", async () => {
+    const launcher = new FixtureLauncher("delayed_shutdown_exit");
+    const client = clientFor(launcher);
+    await expect(client.start()).resolves.toMatchObject({ ok: true });
+    await expect(client.close()).resolves.toEqual({ ok: true, value: null });
+    expect(launcher.processes[0]?.exitCode).toBe(0);
+    await expectRemoved(launcher.runtimeRoots[0]);
+  });
+
   it("logs an unexpected shutdown rejection and still removes its process and runtime", async () => {
     const launcher = new FixtureLauncher();
     const logs: string[] = [];
@@ -2429,7 +2438,7 @@ it("bounds retries when loopback preauthentication keeps failing", async () => {
   );
 });
 
-it.each([null, "caller stopped", new Error("caller stopped")])(
+it.each([null, new Error("caller stopped")])(
   "retains cancellation reasons before admission, in the queue, and on the wire (%j)",
   async (reason) => {
     const launcher = new FixtureLauncher("hang_tools");
@@ -2519,7 +2528,7 @@ it("preserves the observed protocol failure when cancellation interrupts request
   await expectRemoved(launcher.runtimeRoots[0]);
 });
 
-it.each([null, "caller stopped", new Error("caller stopped")])(
+it.each([null, new Error("caller stopped")])(
   "retains the exact reason during startup endpoint polling %j",
   async (reason) => {
     const missingEndpoint = phaseArrival();

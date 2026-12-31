@@ -590,6 +590,75 @@ it("normalizes unsafe and duplicate volume names into distinct paths", async () 
   ]);
 });
 
+describe("autoresize flags in the selected volume table", () => {
+  const table = (flags: number) =>
+    ubiVolumeTable(
+      [
+        { id: 0, name: "system", type: "dynamic", reservedPebs: 1, flags: 1 },
+        { id: 2, name: "data", type: "dynamic", reservedPebs: 1, flags },
+      ],
+      ubiVolumeTableSlots(),
+    );
+  const clean = table(0);
+  const conflict = table(1);
+  const corrupt = Buffer.from(clean);
+  corrupt[20] = 0x7a;
+  const input = (first: Buffer, second: Buffer) =>
+    ubiImage([
+      ...ubiLayoutPebs([], {}, [first, second]),
+      { kind: "free" },
+      { kind: "free" },
+    ]);
+  it.each([
+    ["both copies agree", conflict, conflict],
+    ["the second copy has one flag", conflict, clean],
+    ["only the second copy is readable", corrupt, conflict],
+  ] as const)(
+    "rejects conflicting volume IDs when %s",
+    async (_label, first, second) => {
+      expect(await parse(input(first, second))).toMatchObject(
+        malformedResultContaining("volumes 0 and 2"),
+      );
+    },
+  );
+  it.each([
+    [
+      "both copies agree",
+      clean,
+      clean,
+      { sourceLnum: 0, copiesValid: 2, copiesAgree: true },
+    ],
+    [
+      "only the second copy conflicts",
+      clean,
+      conflict,
+      { sourceLnum: 0, copiesValid: 2, copiesAgree: false },
+    ],
+    [
+      "only the second copy is readable",
+      corrupt,
+      clean,
+      { sourceLnum: 1, copiesValid: 1, copiesAgree: null },
+    ],
+  ] as const)(
+    "keeps the selected flag and copy evidence when %s",
+    async (_label, first, second, expected) => {
+      const result = await image(input(first, second));
+      expect(result.volumeTable).toMatchObject({ copiesFound: 2, ...expected });
+      expect(
+        result.volumes.map(({ id, flags, autoresize }) => [
+          id,
+          flags,
+          autoresize,
+        ]),
+      ).toEqual([
+        [0, 1, true],
+        [2, 0, false],
+      ]);
+    },
+  );
+});
+
 describe("a volume table copy whose names Linux UBI attach rejects", () => {
   const slots = ubiVolumeTableSlots();
   const named = (...names: readonly (string | Buffer)[]) =>

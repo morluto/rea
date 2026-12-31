@@ -12,7 +12,7 @@ import {
   planFastBuiltShard,
   testShards,
   type TestSelectionPlan,
-} from "../../../scripts/ci/test-selection.mjs";
+} from "../../../scripts/ci/test-plan.mjs";
 import { LINUX_X64_BUILT_TEST_FILES } from "../../../scripts/lib/test-projects.mjs";
 import {
   NUMERIC_LIMIT_REGISTRY,
@@ -763,7 +763,7 @@ it("delivers the built distribution to both shard jobs and SQLite while keeping 
   expect(preparesData("true", "full", "full")).toBe(false);
   expect(built?.env?.REA_CI_FAST_TEST_DATA).toBe("1");
   expect(z.string().parse(upload.with?.path).split("\n")).toContain(
-    ".cache/ci-fast-test-data.json",
+    ".cache/ci-fast-test-data.json.zst",
   );
   const pack = build[build.indexOf(upload) - 1]!;
   expect(pack.id).toBe("runtime");

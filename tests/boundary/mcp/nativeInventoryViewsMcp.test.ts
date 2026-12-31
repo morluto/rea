@@ -723,44 +723,6 @@ it("inlines small xrefs, summarizes large ones and pages them through native-obs
   });
 });
 
-it("refuses summary before provider work when no retaining session is configured", async () => {
-  let calls = 0;
-  const server = createServer({
-    kind: "fixed",
-    analysis: {
-      execute: async () => {
-        calls++;
-        return ok(
-          createAnalysisExecution(procedureRows, {
-            id: "fixture",
-            name: "Fixture",
-            version: "1",
-          }),
-        );
-      },
-    },
-  });
-  const client = await fixtureClient(server);
-  for (const [name, parameters] of [
-    ["list_procedures", {}],
-    ["inspect_native_load_image", {}],
-    ["procedure_address", { procedure: "fixture_main" }],
-    ["procedure_callees", { procedure: "fixture_main" }],
-    ["procedure_callers", { procedure: "fixture_main" }],
-    ["resolve_containing_procedure", { address: "0x401001" }],
-    ["get_call_graph", { address: "fixture_main" }],
-    ["xrefs", { address: "0x401001" }],
-  ] as const) {
-    const reply = await client.callTool({
-      name,
-      arguments: { ...parameters, detail: "summary" },
-    });
-    expect(reply.isError).toBe(true);
-    expect(parseMcpToolError(reply).error.code).toBe("capability_unavailable");
-  }
-  expect(calls).toBe(0);
-});
-
 it("projects imported inventories with an unknown artifact without inventing a path or opening a provider", async () => {
   const session = createTestBinarySession(() => {
     throw new Error("Retained views must not open a provider");

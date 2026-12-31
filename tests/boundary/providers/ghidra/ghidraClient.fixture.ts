@@ -48,6 +48,7 @@ type FixtureMode =
   | "import_identity_mismatch"
   | "late_identity_failure"
   | "shutdown_error"
+  | "delayed_shutdown_exit"
   | "invalid_shutdown_ack"
   | "missing_shutdown_ack"
   | "hang_after_start"

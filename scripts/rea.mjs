@@ -12,6 +12,7 @@ const packageJson = JSON.parse(
 const unsupportedRuntime = unsupportedRuntimeMessage(
   packageJson.engines && packageJson.engines.node,
   process.versions.node,
+  process.versions.bun,
 );
 if (unsupportedRuntime === undefined) {
   let settled = false;

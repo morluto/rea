@@ -7,8 +7,10 @@ import {
 } from "../domain/explicitSensitiveValues.js";
 import {
   clearCliEvidencePublication,
+  cliEvidenceDeliverySettled,
   cliPublicationInvocation,
   recordCliEvidencePublication,
+  settleCliEvidenceDelivery,
   type PublishedEvidenceReceipt,
 } from "./cliEvidencePublication.js";
 import { recordCliDeliveredEvidence } from "./cliResultControls.js";
@@ -74,13 +76,18 @@ interface CliEvidencePublication {
   readonly detail: CliDeliveryDetail;
   readonly evidenceOutput: string | undefined;
   readonly callerInputPath?: string;
-  readonly callerInputPaths?: CallerInputPaths;
+  readonly additionalInputPaths?: () => readonly string[];
   readonly sourceEvidence?: readonly Evidence[];
   readonly sensitiveValues?: readonly string[];
   readonly rerunRecoversResult?: boolean;
+  readonly withoutDeliveryOptions?: true;
 }
 
-interface CliEvidenceDelivery extends CliEvidencePublication {
+interface CliEvidenceDelivery extends Omit<
+  CliEvidencePublication,
+  "additionalInputPaths"
+> {
+  readonly callerInputPaths?: CallerInputPaths;
   readonly providerId: string;
 }
 
@@ -140,6 +147,12 @@ export const deliverCliAnalysisEvidence = async (
     ...(input.callerInputPath === undefined
       ? {}
       : { callerInputPath: input.callerInputPath }),
+    ...(input.callerInputPaths === undefined
+      ? {}
+      : {
+          additionalInputPaths: () =>
+            Object.values(input.callerInputPaths ?? {}).flat(),
+        }),
     ...(input.sensitiveValues === undefined
       ? {}
       : { sensitiveValues: input.sensitiveValues }),
@@ -209,6 +222,7 @@ export const publishCliEvidenceOutcome = async (
   initial: CliOutcome<JsonValue>,
   input: CliEvidencePublication,
 ): Promise<CliOutcome> => {
+  settleCliEvidenceDelivery();
   const { evidenceOutput } = input;
   const projectFailure = (error: AnalysisError) =>
     projectAnalysisError(
@@ -304,6 +318,32 @@ export const publishCliEvidenceOutcome = async (
   );
 };
 
+export const budgetUndeliveredFailure = async (
+  outcome: CliOutcome,
+  {
+    operation,
+    signal,
+    values,
+    inputPaths,
+  }: Pick<CliEvidencePublication, "operation" | "signal"> & {
+    readonly values: Readonly<Record<string, unknown>>;
+    readonly inputPaths: () => readonly string[];
+  },
+): Promise<CliOutcome> =>
+  outcome instanceof CliAnalysisFailure &&
+  !cliEvidenceDeliverySettled() &&
+  values.sensitiveValue === undefined
+    ? publishCliEvidenceOutcome(outcome, {
+        operation,
+        signal,
+        additionalInputPaths: inputPaths,
+        detail: values.detail === "complete" ? "complete" : undefined,
+        evidenceOutput: undefined,
+        rerunRecoversResult: false,
+        withoutDeliveryOptions: true,
+      })
+    : outcome;
+
 const deliverRetainedSummary = async (
   complete: Evidence,
   input: CliEvidencePublication,
@@ -325,7 +365,8 @@ const deliverRetainedSummary = async (
   if (retained?.ok === true)
     return budgetedSummaryOutcome(
       { summary, evidence_bundle: retained.value.receipt },
-      (withheld) => cacheFileDelivery(overBudget, retained.value, withheld),
+      (withheld) =>
+        cacheFileDelivery(overBudget, input, retained.value, withheld),
     );
   const recovery = rerunRecovery(input, retained?.error.reason);
   return recovery === undefined
@@ -352,6 +393,7 @@ const budgetedSummaryOutcome = (
 
 const cacheFileDelivery = (
   overBudget: OverBudgetDelivery,
+  input: Pick<CliEvidencePublication, "withoutDeliveryOptions">,
   retained: {
     readonly path: string | undefined;
     readonly retentionFailure?: string;
@@ -365,6 +407,9 @@ const cacheFileDelivery = (
       ...(retained.retentionFailure === undefined
         ? {}
         : { reason: retained.retentionFailure }),
+      ...(input.withoutDeliveryOptions === undefined
+        ? {}
+        : { withoutDeliveryOptions: input.withoutDeliveryOptions }),
     },
     withheld,
   );
@@ -465,7 +510,10 @@ const retainOverBudgetEvidence = async (
     cacheKey,
     completeBytes,
     retention,
-    inputPath: input.callerInputPath,
+    inputPaths: [
+      ...(input.callerInputPath === undefined ? [] : [input.callerInputPath]),
+      ...(input.additionalInputPaths?.() ?? []),
+    ],
     rejectResolvedDirectory: (resolved) =>
       revealsSensitiveValue(resolved, input)
         ? sensitiveCachePathReason
@@ -655,7 +703,7 @@ const budgetFailurePartialEvidence = async (
         ...details,
         partial_observation: summary,
         [PARTIAL_OBSERVATION_DELIVERY]: deliveryJson(
-          cacheFileDelivery(overBudget, retained.value),
+          cacheFileDelivery(overBudget, input, retained.value),
         ),
         diagnostics: {
           ...diagnostics,

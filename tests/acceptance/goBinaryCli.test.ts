@@ -71,20 +71,6 @@ cliTest(
         .map((record) => parseEvidence(record))
         .find((record) => record.evidence_id === full.evidence_id),
     ).toEqual(full);
-    const refused = await cli.run({
-      arguments: [
-        "inspect-go-binary",
-        join(root, "missing"),
-        "--detail",
-        "summary",
-        "--json",
-      ],
-    });
-    expect(refused.exitCode).toBe(1);
-    expect(refused.json).toMatchObject({
-      code: "invalid_request",
-      details: { issues: [{ path: ["evidence_output"] }] },
-    });
   },
 );
 

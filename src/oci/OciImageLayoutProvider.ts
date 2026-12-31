@@ -248,7 +248,7 @@ export class OciImageLayoutProvider {
         }
         if (outcome.kind === "failed") throw outcome.cause;
         return ok(outcome.value);
-      });
+      }, options?.signal);
     } catch (cause) {
       return err(layoutFailure(cause, input));
     }

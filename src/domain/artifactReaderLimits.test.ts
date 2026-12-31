@@ -1,7 +1,9 @@
-import { expect, it } from "vitest";
+import { expect, expectTypeOf, it } from "vitest";
 
 import { issueFacts } from "../../tests/support/issueFacts.js";
 import {
+  type ArtifactReaderLimitFact,
+  type ArtifactReaderLimitParameter,
   artifactMemberCountSelected,
   DEFAULT_ANDROID_VBMETA_READER_LIMITS,
   DEFAULT_KUBERNETES_AUDIT_LOG_READER_LIMITS,
@@ -11,6 +13,16 @@ import {
   artifactReaderLimitsSchema,
   resolveArtifactReaderLimits,
 } from "./artifactReaderLimits.js";
+
+expectTypeOf<
+  ArtifactReaderLimitFact["parameter"]
+>().toEqualTypeOf<ArtifactReaderLimitParameter>();
+expectTypeOf<
+  Omit<ArtifactReaderLimitFact, "required_value" | "lower_bound"> & {
+    required_value: number;
+    lower_bound: number;
+  }
+>().not.toExtend<ArtifactReaderLimitFact>();
 
 it.each([
   "android_vbmeta",

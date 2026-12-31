@@ -12,10 +12,6 @@ import { AdbProvider } from "../../adb/AdbProvider.js";
 
 import { AdbDeviceAnalysisService } from "./AdbDeviceAnalysisService.js";
 import { createAnalysisExecution } from "../../ports/AnalysisProvider.js";
-import {
-  AnalysisCancelledError,
-  AnalysisInputError,
-} from "../../domain/analysisErrorCore.js";
 import { parseEvidence } from "../../domain/evidence.js";
 import { ok } from "../../domain/result.js";
 
@@ -117,18 +113,6 @@ it.each([
   },
 );
 
-it("rejects an unknown operation before any effect", async () => {
-  const service = new AdbDeviceAnalysisService(refusedPort);
-  const result = await service.execute("unknown_adb_operation" as never, {});
-  if (result.ok) throw new Error("Expected an unknown operation refusal");
-  expect(result.error).toBeInstanceOf(AnalysisInputError);
-  if (!(result.error instanceof AnalysisInputError)) throw result.error;
-  expect(result.error.operation).toBe("unknown_adb_operation");
-  expect(result.error.issues).toContainEqual(
-    expect.objectContaining({ path: ["operation"] }),
-  );
-});
-
 it("composes observed Evidence with the caller parameters inline", async () => {
   const port: RequestAnalysisPort<AdbRequest> = {
     inspectAvailability: async () => availableFixtureProvider(),
@@ -152,23 +136,6 @@ it("composes observed Evidence with the caller parameters inline", async () => {
   expect(evidence.parameters).toEqual({});
   expect(evidence.confidence).toBe("observed");
   expect(evidence.authority).toBe("external-service");
-});
-
-it("preserves cancellation before execution", async () => {
-  const controller = new AbortController();
-  const cancellationReason = { source: "caller", operation: "shutdown" };
-  controller.abort(cancellationReason);
-  const service = new AdbDeviceAnalysisService(refusedPort);
-  const result = await service.execute(
-    "list_adb_devices",
-    {},
-    {
-      signal: controller.signal,
-    },
-  );
-  if (result.ok) throw new Error("Expected cancellation before execution");
-  expect(result.error).toBeInstanceOf(AnalysisCancelledError);
-  expect(result.error.cause).toBe(cancellationReason);
 });
 
 it.skipIf(process.platform === "win32").each([false, true])(

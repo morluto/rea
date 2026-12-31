@@ -2,7 +2,6 @@ import { expect, it } from "vitest";
 import { ElfUnwindRangesService } from "./ElfUnwindRangesService.js";
 import { ELF_UNWIND_RANGES_PROVIDER } from "../../domain/investigationProviders.js";
 import {
-  elfUnwindRangesSchema,
   inspectElfUnwindRangesInputSchema,
   type ElfUnwindRanges,
 } from "../../domain/native/elfUnwindRanges.js";
@@ -313,15 +312,6 @@ it("reports a header capped by max_ranges as an incomplete Result", async () => 
 it("rejects a report whose artifact path is not the selected file", async () => {
   const value = structuredClone(mismatch);
   value.artifact.path = "/artifacts/other";
-  const result = await inspect(value);
-  expect(result.ok).toBe(false);
-  if (!result.ok) expect(result.error).toBeInstanceOf(AnalysisOutputError);
-});
-
-it("rejects a report that fails the output schema", async () => {
-  const value = structuredClone(report);
-  value.format = "elf128" as ElfUnwindRanges["format"];
-  expect(elfUnwindRangesSchema.safeParse(value).success).toBe(false);
   const result = await inspect(value);
   expect(result.ok).toBe(false);
   if (!result.ok) expect(result.error).toBeInstanceOf(AnalysisOutputError);

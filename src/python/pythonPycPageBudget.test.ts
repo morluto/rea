@@ -84,7 +84,7 @@ it("preserves an oversized parsed code object and continues in source order", ()
   };
   const read = (
     offset: number,
-    selection: { fields?: string[]; names?: string[] } = {},
+    selection: { fields?: string[]; names?: string[]; indices?: number[] } = {},
   ) => {
     const result = projectAnalysisView(
       parent,
@@ -126,6 +126,10 @@ it("preserves an oversized parsed code object and continues in source order", ()
     items: [],
     coverage: { total: 0, next_offset: null },
   });
+  expect(
+    read(0, { names: ["<module>"], indices: [0], fields: ["nested_code"] })
+      .items,
+  ).toEqual([{ source_index: 0, nested_code: [1, 2, 3, 4] }]);
   expect(read(99)).toMatchObject({
     items: [],
     coverage: { total: 3, next_offset: null },
