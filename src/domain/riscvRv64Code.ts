@@ -11,7 +11,7 @@ import type { RiscvRv64CodeCandidate } from "./binaryTargetTypes.js";
 const PT_LOAD = 1;
 const PF_X = 1;
 const READ_WINDOW_BYTES = 64 * 1024;
-const MAX_INSTRUCTION_BYTES = 4;
+const MAX_INSTRUCTION_BYTES = 192 / 8;
 const MAX_CANDIDATES = 8;
 const CANDIDATE_SCAN_MAX_BYTES = 1024 * 1024;
 
@@ -30,6 +30,15 @@ const candidateAt = (
     if (operation === 7) return "c.sdsp";
   }
   return undefined;
+};
+
+const instructionLength = (reader: BinaryReader, at: number): number => {
+  const half = reader.u16(at);
+  if ((half & 0x3) !== 0x3) return 2;
+  if ((half & 0x3f) !== 0x1f) return 4;
+  if ((half & 0x40) === 0) return 6;
+  if ((half & 0x7f) === 0x3f) return 8;
+  return 10 + ((half >>> 12) & 0x7) * 2;
 };
 
 function* inspectSegment(
@@ -61,8 +70,7 @@ function* inspectSegment(
       let at = first;
       at + 2 <= available && candidates.length < maximumCandidates;
     ) {
-      const half = reader.u16(at);
-      const next = (half & 0x3) === 3 ? MAX_INSTRUCTION_BYTES : 2;
+      const next = instructionLength(reader, at);
       if (at + next > available) break;
       const mnemonic = candidateAt(reader, at);
       if (mnemonic !== undefined)

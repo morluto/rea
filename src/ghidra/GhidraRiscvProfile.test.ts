@@ -442,6 +442,54 @@ const registerRiscvLanguageCommitmentCases = () => {
     ]);
   });
 
+  it("does not decode a 48-bit instruction continuation as compressed code", async () => {
+    const code = Buffer.alloc(24);
+    code.set([0x1f, 0x00], 0);
+    code.set([0x06, 0xe4], 4);
+    code.set([0x06, 0xe4], 22);
+    const resolved = await parseBinaryTarget(
+      await twoSegmentRiscvElf(
+        "rv64-48-bit-instruction.elf",
+        code,
+        Buffer.alloc(2),
+      ),
+    );
+    if (!resolved.ok || resolved.value.architecture !== "riscv")
+      throw new Error("expected the 48-bit instruction fixture");
+    expect(resolved.value.riscv.rv64CodeCandidates).toEqual([
+      {
+        address: "0x10016",
+        fileOffset: "0x8a",
+        bytes: "06e4",
+        mnemonic: "c.sdsp",
+      },
+    ]);
+  });
+
+  it("carries a 192-bit instruction across a read-window boundary", async () => {
+    const code = Buffer.alloc(64 * 1024 + 22);
+    code.set([0x1f, 0x70], 64 * 1024 - 4);
+    code.set([0x06, 0xe4], 64 * 1024 - 2);
+    code.set([0x06, 0xe4], 64 * 1024 + 20);
+    const resolved = await parseBinaryTarget(
+      await twoSegmentRiscvElf(
+        "rv64-192-bit-instruction.elf",
+        code,
+        Buffer.alloc(2),
+      ),
+    );
+    if (!resolved.ok || resolved.value.architecture !== "riscv")
+      throw new Error("expected the 192-bit instruction fixture");
+    expect(resolved.value.riscv.rv64CodeCandidates).toEqual([
+      {
+        address: "0x20014",
+        fileOffset: "0x10088",
+        bytes: "06e4",
+        mnemonic: "c.sdsp",
+      },
+    ]);
+  });
+
   it("does not infer code from a non-executable segment", async () => {
     const resolved = await parseBinaryTarget(
       await issueRiscvElf("rv64-bytes-in-data.elf", 32, false),
