@@ -451,13 +451,15 @@ export class IdaSessionClient implements AnalysisClient {
     };
     try {
       if (!readyOnly) await this.#start(operation);
-      this.#encryptionLimitations ??= await this.#sourceReads.run(() =>
-        readMachoTargetEncryptionLimitations(
-          this.target,
-          this.#machoProgram(),
-          this.#sourceReads,
-          options?.signal,
-        ),
+      this.#encryptionLimitations ??= await this.#sourceReads.run(
+        () =>
+          readMachoTargetEncryptionLimitations(
+            this.target,
+            this.#machoProgram(),
+            this.#sourceReads,
+            options?.signal,
+          ),
+        options?.signal,
       );
       const before = await this.#observe(options);
       failureContext.metadataBefore = before;

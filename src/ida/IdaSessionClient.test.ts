@@ -14,6 +14,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { basename, dirname, join, sep } from "node:path";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { describe, expect, it, vi } from "vitest";
 import {
   phaseArrival,
@@ -45,6 +46,10 @@ import {
   expectCancelledReadCleanup,
 } from "../../tests/support/cancelReadWithFailingClose.js";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
+import {
+  interceptFileHandles,
+  interceptHandleClose,
+} from "../../tests/support/interceptFileHandles.js";
 
 const roots: string[] = [];
 registerIdaFixtureCleanup(roots);
@@ -2493,5 +2498,56 @@ describe("IDA results on an encrypted Mach-O slice", () => {
       "are ciphertext (cryptid 1);",
     );
     expect(await client.close()).toMatchObject({ ok: true });
+  });
+
+  it("cancels an encryption read while a retained descriptor cleanup is pending", async () => {
+    const { client } = await openEncrypted("attached");
+    const gate = phaseGate();
+    const closeFailure = new Error("controlled descriptor close failure");
+    const controller = new AbortController();
+    let attempts = 0;
+    interceptFileHandles(
+      "read",
+      async ({ handle, args, run }) => {
+        interceptHandleClose(handle, async (attempt, close) => {
+          attempts = attempt;
+          if (attempt === 1) throw closeFailure;
+          if (attempt === 2) await gate.hold();
+          await close();
+        });
+        controller.abort(new Error("caller cancelled"));
+        return run(...args);
+      },
+      { once: true },
+    );
+    const first = await client.execute(
+      "health",
+      {},
+      { signal: controller.signal },
+    );
+    if (first.ok) throw new Error("Expected a retained descriptor");
+    expect(first.error.cleanupIncomplete).toBe(true);
+    expect(attempts).toBe(1);
+
+    const waiting = new AbortController();
+    const reason = new Error("cancelled while waiting for retained cleanup");
+    let pending: ReturnType<IdaSessionClient["execute"]> | undefined;
+    try {
+      pending = client.execute("health", {}, { signal: waiting.signal });
+      await gate.reached(pending, "retained descriptor cleanup");
+      waiting.abort(reason);
+      const settled = await Promise.race([
+        pending,
+        nextTurn("waiting for retained cleanup" as const),
+      ]);
+      if (typeof settled === "string") throw new Error(settled);
+      if (settled.ok) throw new Error("Expected cancellation");
+      expect(settled.error._tag).toBe("AnalysisCancelledError");
+      expect(settled.error.cause).toBe(reason);
+    } finally {
+      gate.release();
+      await pending;
+      await client.close();
+    }
   });
 });
