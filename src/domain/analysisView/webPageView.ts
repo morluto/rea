@@ -108,7 +108,16 @@ export const webPageViewRequestSchema = z.discriminatedUnion("collection", [
 ]);
 type WebPageView = z.output<typeof webPageViewRequestSchema>;
 
+const summaryTokenLimit = 256;
+const tokenInventory = page.design_tokens.unwrap();
 export const webPageSummarySchema = z.strictObject({
+  design_tokens: tokenInventory
+    .extend({
+      root_custom_properties:
+        tokenInventory.shape.root_custom_properties.max(summaryTokenLimit),
+      additional_supported: z.int().positive().optional(),
+    })
+    .optional(),
   browser: page.browser,
   target: page.target,
   capture_window: page.capture_window,
@@ -156,6 +165,18 @@ export const webPageViewItemsSchema = z.union([
 
 const readReport = createAnalysisViewResultReader(webPageInspectionSchema);
 
+function summarizeTokens(
+  tokens: NonNullable<WebPageInspection["design_tokens"]>,
+) {
+  const properties = tokens.root_custom_properties;
+  if (properties.length <= summaryTokenLimit) return tokens;
+  return {
+    root_custom_properties: properties.slice(0, summaryTokenLimit),
+    additional_supported: properties.length - summaryTokenLimit,
+    omitted: tokens.omitted,
+  };
+}
+
 const summarize = (report: WebPageInspection): WebPageSummary => {
   const byType: Record<string, number> = {};
   for (const event of report.console.events)
@@ -165,6 +186,9 @@ const summarize = (report: WebPageInspection): WebPageSummary => {
   const { requests, websocket_connections, ...network } = report.network;
   const { events, ...consoleContext } = report.console;
   return {
+    ...(report.design_tokens === undefined
+      ? {}
+      : { design_tokens: summarizeTokens(report.design_tokens) }),
     browser: report.browser,
     target: report.target,
     capture_window: report.capture_window,

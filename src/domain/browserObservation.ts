@@ -255,6 +255,12 @@ const inspectWebPageInputFacts = {
 
 export const inspectWebPageShapeSchema = z.strictObject({
   ...inspectWebPageInputFacts,
+  include_design_tokens: z
+    .boolean()
+    .optional()
+    .describe(
+      "Read root CSS custom property names and simple hex colors or numeric values. These may contain sensitive page data.",
+    ),
   include_script_sources: z.boolean().default(false),
 });
 

@@ -23,6 +23,19 @@ authority are validated independently before selection and connection.
 
 - `list_browser_targets` / `rea list-browser-targets` discovers all eligible page targets at the endpoint by default, with an optional exact-origin filter.
 - `inspect_web_page` / `rea inspect-web-page` captures DOM structure, accessibility nodes, scripts, resources, safe response/DOM metadata, attach-window network and console metadata, WebSocket frame sizes, workers, quota, and optionally selected storage key names, redacted storage-content fingerprints, or script sources.
+  Set `include_design_tokens: true` (CLI `--include-design-tokens`) to read the
+  main document root's computed CSS custom properties. Complete Evidence retains
+  all supported entries in `design_tokens.root_custom_properties`. Summaries
+  show the first 256 and report any further supported entries as
+  `design_tokens.additional_supported`. Request `detail: "complete"` or read
+  the saved Evidence for the full list.
+  Names use simple ASCII identifiers up to 128 characters. Values up to 64
+  characters can be hex colors, numbers, percentages or dimensions in px,
+  em, rem, vh, vw, deg, ms or s. Check `design_tokens.omitted` for unsupported
+  properties and `limitations` if the browser cannot supply a root inventory.
+  Names and values can contain private page data. This option runs no page
+  script and fetches no stylesheets or fonts.
+
   An MCP call that omits `detail` returns the capture inline when its Evidence
   fits the [agent result budget](../../reference/limits-and-recovery.md#agent-result-budget). A larger capture is retained, and the call returns a
   summary with the small sections and counts. On a local page with 2,000 list
@@ -40,6 +53,7 @@ authority are validated independently before selection and connection.
   `{"kind":"retained-evidence","evidence_id":...}` in `compare_web_captures`
   instead of resending it; either the summary's or the complete record's ID
   works.
+
 - `analyze_web_bundle` / `rea analyze-web-bundle` parses page script artifacts without execution and derives chunk edges, route and endpoint candidates, vendor fingerprints, static WebMCP declarations, and optionally source-map/original-source evidence. Its analysis and completeness cover page scripts only. Worker target selection belongs to `inspect_web_page`; worker source and runtime evidence can be inspected and exported but is not included in static bundle analysis.
   When looking for request URLs, check both `normalized_result.observations.endpoints`
   and `normalized_result.inferences`. For example, in an uncalled function

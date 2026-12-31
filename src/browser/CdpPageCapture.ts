@@ -12,6 +12,7 @@ import type { BrowserObservationOperation } from "../domain/browserObservationEr
 import { stableWebResources } from "../domain/webInventory.js";
 import type { CdpEndpointDiscovery, CdpEndpointTarget } from "./CdpEndpoint.js";
 import { CdpConnection } from "./CdpConnection.js";
+import { captureDesignTokens } from "./CdpDesignTokens.js";
 import { onCdpTargetEvent } from "./CdpTargetEvents.js";
 import { CdpCaptureEvents } from "./CdpCaptureEvents.js";
 import { authorizedMainFrame } from "./CdpAuthorizedMainFrame.js";
@@ -89,6 +90,7 @@ interface CapturedSections {
   readonly scripts: WebPageInspection["scripts"];
   readonly resources: WebPageInspection["resources"];
   readonly workers: WebPageInspection["workers"];
+  readonly designTokens: WebPageInspection["design_tokens"];
   readonly storage: WebPageInspection["storage"];
 }
 
@@ -235,6 +237,10 @@ const captureAuthorizedPage = async (
           frameIds,
         )
       : undefined;
+  const designTokens =
+    input.include_design_tokens === true
+      ? await captureDesignTokens(context, limitations)
+      : undefined;
   const storageCapture = await captureStorage(
     context,
     attachedUrl,
@@ -266,6 +272,7 @@ const captureAuthorizedPage = async (
       scripts: scriptInventory,
       resources,
       workers,
+      designTokens,
       storage: storageCapture.value,
     }),
     sourceMapRequests: scripts.sourceMapRequests,
@@ -533,6 +540,9 @@ const normalizedInspection = (
     excluded_dom_urls: captured.dom.excludedUrls,
     headers_allowlisted: true,
   },
+  ...(captured.designTokens === undefined
+    ? {}
+    : { design_tokens: captured.designTokens }),
   storage: captured.storage,
   limitations: state.limitations,
 });

@@ -97,6 +97,11 @@ const CDP_COMMAND_REPLIES = {
       isSVG: z.boolean().optional(),
     }),
   }),
+  "CSS.enable": acknowledgement,
+  "CSS.disable": acknowledgement,
+  "CSS.getComputedStyleForNode": z.object({
+    computedStyle: z.array(z.object({ name: z.string(), value: z.string() })),
+  }),
   "DOM.disable": acknowledgement,
   "DOM.enable": acknowledgement,
   "DOM.getDocument": z.object({ root: z.object({ nodeId }) }),
