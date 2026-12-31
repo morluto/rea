@@ -27,6 +27,9 @@ export const ghidraProjectHistoryEvidence = (
     ...(info.xtensa_calling_convention === undefined
       ? {}
       : { xtensa_calling_convention: info.xtensa_calling_convention }),
+    ...(info.thumb_referenced_functions === undefined
+      ? {}
+      : { thumb_referenced_functions: info.thumb_referenced_functions }),
     ...(info.riscv_calling_convention === undefined
       ? {}
       : { riscv_calling_convention: info.riscv_calling_convention }),

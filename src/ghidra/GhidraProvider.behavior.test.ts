@@ -6782,11 +6782,24 @@ describe("Ghidra analyzer option overrides", () => {
 });
 
 describe("Ghidra raw-binary launch", () => {
-  it("hands the committed label policy to the launcher", async () => {
+  it("hands the committed label and function policies to the launcher", async () => {
     const launchers: GhidraHeadlessLauncher[] = [];
     const ghidra = configuredProvider({}, (options) => {
       launchers.push(options.launcher as GhidraHeadlessLauncher);
-      return session();
+      return session({
+        start: () =>
+          Promise.resolve(
+            ok({
+              ...sessionInfo(),
+              thumb_referenced_functions: {
+                policy: "thumb-referenced-code-v1" as const,
+                shared_returns: "contiguous-functions" as const,
+                added: 3,
+                switch_targets: 0,
+              },
+            }),
+          ),
+      });
     });
     const target: BinaryTarget = {
       path: "/tmp/flash.bin",
@@ -6810,6 +6823,9 @@ describe("Ghidra raw-binary launch", () => {
     expect(launchers[0]?.options.rawBinary).toMatchObject({
       applyProcessorLabels: false,
     });
+    expect(launchers[0]?.options.thumbFunctions).toEqual(
+      resolved.parameters.thumb_function_discovery,
+    );
     await client.close();
   });
 });

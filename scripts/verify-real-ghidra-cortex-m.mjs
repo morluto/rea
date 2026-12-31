@@ -21,6 +21,8 @@ import {
   thumb2Fixture,
   v8mBaselineFixture,
   v8mMsplimFixture,
+  referencedFunctionsFixture,
+  REFERENCED_FUNCTIONS_SOURCE,
 } from "../tests/conformance/ghidra/cortexM.fixture.mjs";
 import { inspectVerifierGhidraFromEnvironment } from "./lib/ghidra-installation-inspection.mjs";
 import { llvmThumbMnemonics } from "./lib/llvm-thumb-oracle.mjs";
@@ -107,6 +109,7 @@ try {
     V8M_BASELINE_SOURCE,
     V8M_MSPLIM_SOURCE,
     CORTEX_M55_SOURCE,
+    REFERENCED_FUNCTIONS_SOURCE,
   ])
     oracle.set(source, await llvmThumbMnemonics(source, llvm));
   await client.connect(transport);
@@ -177,6 +180,19 @@ try {
       stackPointer: 0x20005000,
       notDisassembled: [0x5c],
       loopBranches: [0x46, 0x58],
+    }),
+  );
+  cases.push(
+    await verifyCase({
+      name: "armv7e-m-referenced-functions",
+      variant: "armv7e-m",
+      base: 0x08000000,
+      bytes: referencedFunctionsFixture(),
+      source: REFERENCED_FUNCTIONS_SOURCE,
+      stackPointer: 0x20006000,
+      notDisassembled: [0x56, 0x9a],
+      functions: [0x40, 0x60, 0x64, 0x6e, 0x72, 0x90, 0xb4, 0xb8, 0xd4, 0xdc],
+      functionReport: /It added [1-9], (?!.*(?:\d here|stopped))/u,
     }),
   );
   const identity = await verifyIdentityAndSnapshots();
@@ -427,6 +443,19 @@ async function verifyDecoding(fixture, address, digest) {
   const delivered = linkedSessionLimitationReader((name, args) =>
     client.callTool({ name, arguments: args }, { timeout: 240000 }),
   );
+  if (fixture.functions !== undefined) {
+    assert.deepEqual(
+      procedures.normalized_result.map((item) => item.address).toSorted(),
+      fixture.functions.map(address).toSorted(),
+      `${fixture.name}: ${JSON.stringify(procedures.normalized_result)}`,
+    );
+    const limitations = await delivered(procedures);
+    assert.equal(
+      limitations.filter((text) => fixture.functionReport.test(text)).length,
+      1,
+      JSON.stringify(limitations),
+    );
+  }
   for (const offset of fixture.loopBranches ?? []) {
     const evidence = await call(
       "inspect_native_instruction",
