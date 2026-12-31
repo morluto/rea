@@ -11,6 +11,7 @@ import { BinaryNinjaProvider } from "../binaryNinja/BinaryNinjaProvider.js";
 import { createIdaMcpConnection } from "../ida/IdaMcpConnection.js";
 import { IdaProvider } from "../ida/IdaProvider.js";
 import { KunaProvider } from "../kuna/KunaProvider.js";
+import { Radare2AnalysisProvider } from "../radare2/Radare2AnalysisProvider.js";
 import type { Logger } from "pino";
 import { auxiliaryAnalysisProviderDeclarations } from "./auxiliaryAnalysisProviders.js";
 import { AnalysisProviderRegistry } from "../application/binary/AnalysisProviderRegistry.js";
@@ -74,6 +75,7 @@ const composeDeepBinarySession = (
     regexWorkerHeapRequest: config.regexWorkerHeapRequest,
   });
   const binaryNinja = new BinaryNinjaProvider(config);
+  const radare2 = new Radare2AnalysisProvider(environment);
   const auxiliaryDeclarations = auxiliaryAnalysisProviderDeclarations(
     environment,
     platform,
@@ -88,7 +90,7 @@ const composeDeepBinarySession = (
     );
   return composeBinarySession(
     new AnalysisProviderRegistry(
-      [hopper, ghidra, ida, kuna, binaryNinja],
+      [hopper, ghidra, ida, kuna, binaryNinja, radare2],
       config.analysisProvider,
       nativeInspectionAvailable ? isAppleDispatchMetadataTarget : undefined,
     ),

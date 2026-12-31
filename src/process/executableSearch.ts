@@ -8,6 +8,8 @@ import {
 import { err, ok, type Result } from "../domain/result.js";
 import { snapshotEnvironment } from "./snapshotEnvironment.js";
 
+export const DEFAULT_POSIX_SEARCH_PATH = "/usr/bin:/bin";
+
 export interface PathSearchCandidate {
   readonly path: string;
   readonly relativeEntry: boolean;

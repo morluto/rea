@@ -140,19 +140,38 @@ describe("instruction search page contract", () => {
     expect(instructionSearchResultSchema.safeParse(value).success).toBe(true);
   });
 
+  it("admits examined rows beyond the match limit", () => {
+    const value = {
+      ...page(),
+      budget: {
+        setting: INSTRUCTION_SEARCH_BUDGET_SETTING,
+        max_instructions: 1,
+      },
+    };
+    expect(instructionSearchResultSchema.safeParse(value).success).toBe(true);
+  });
+
+  it("refuses returned matches beyond the match limit", () => {
+    const value = page();
+    value.matches = [
+      ...value.matches,
+      { ...value.matches[0]!, address: "0x1034" },
+    ];
+    expect(
+      instructionSearchResultSchema.safeParse({
+        ...value,
+        budget: {
+          setting: INSTRUCTION_SEARCH_BUDGET_SETTING,
+          max_instructions: 1,
+        },
+      }).success,
+    ).toBe(false);
+  });
+
   it.each([
     ["truncated yet complete", { truncated: true }],
     ["complete with a cursor", { next_cursor: "binding:0x1034" }],
     ["incomplete without a cursor", { complete: false }],
-    [
-      "examined past its budget",
-      {
-        budget: {
-          setting: INSTRUCTION_SEARCH_BUDGET_SETTING,
-          max_instructions: 11,
-        },
-      },
-    ],
   ])("refuses a page %s", (_label, change) => {
     expect(
       instructionSearchResultSchema.safeParse({ ...page(), ...change }).success,
@@ -169,12 +188,21 @@ describe("instruction search page contract", () => {
     expect(instructionSearchResultSchema.safeParse(value).success).toBe(true);
   });
 
-  it("names its budget setting exactly", () => {
+  it("requires the budget to name its governing setting", () => {
     expect(
       instructionSearchResultSchema.safeParse({
         ...page(),
-        budget: { setting: "other", max_instructions: 12 },
+        budget: { setting: "", max_instructions: 12 },
       }).success,
     ).toBe(false);
+    expect(
+      instructionSearchResultSchema.safeParse({
+        ...page(),
+        budget: {
+          setting: "ghidra.instruction_search_max_instructions",
+          max_instructions: 12,
+        },
+      }).success,
+    ).toBe(true);
   });
 });

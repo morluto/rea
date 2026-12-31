@@ -244,7 +244,7 @@ it("preserves the Rizin operation error when analysis retirement also fails", as
       ) => {
         const result = await operation();
         observedOperationResult(result);
-        return err(rebindFailure(result, retirement));
+        return err(await rebindFailure(result, retirement));
       },
     },
   });
