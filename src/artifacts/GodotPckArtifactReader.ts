@@ -194,6 +194,7 @@ export class GodotPckArtifactReader extends PositionalArtifactReader<GodotPckMet
     const rawPath = await cursor.bytes(pathBytes);
     const offsetSite = { field: "offset", offset: cursor.offset };
     const offset = await cursor.uint64();
+    const sizeSite = { field: "size", offset: cursor.offset };
     const size = await cursor.uint64();
     const md5 = (await cursor.bytes(16)).toString("hex");
     const flags = header.format_version === 1 ? 0 : await cursor.uint32();
@@ -227,7 +228,7 @@ export class GodotPckArtifactReader extends PositionalArtifactReader<GodotPckMet
     )
       throw formatFailure(`member overlaps the pack header: ${sourcePath}`);
     if (size > BigInt(header.pack_end - start))
-      throw formatFailure(`member exceeds the pack: ${sourcePath}`);
+      throw formatFailure(`member exceeds the pack: ${sourcePath}`, sizeSite);
     const zeroMd5 = /^0{32}$/u.test(md5);
     return {
       path,
