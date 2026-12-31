@@ -88,7 +88,7 @@ and `source` says where that text points, judged from its spelling:
 | `other`    | Another protocol, which npm itself may not support | `workspace:*`               |
 
 A user name or password inside an address is removed, also from Git forms such
-as `git@host:path`. Folder paths stay as declared. A changed row has
+as `git@github.com:user/repo`. Folder paths stay as declared. A changed row has
 `credentials_redacted: true`. `spec` is `null` when it could not be separated
 from the rest. `devDependencies` are not installed with the package; a
 limitation counts them.
