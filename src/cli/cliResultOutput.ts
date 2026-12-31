@@ -1007,6 +1007,36 @@ const unpagedTableMetadata = (
   return trace?.truncated === true ? { truncated: true } : {};
 };
 
+const apktoolPrimaryStringPage = (
+  { ancestors, path }: DelimitedRowsSelection,
+  operation: unknown,
+) => {
+  if (
+    operation !== "decode_android_resources" ||
+    path.length !== 2 ||
+    path[0] !== "normalized_result" ||
+    path[1] !== "strings"
+  )
+    return undefined;
+  const parameters = ancestors[0]?.parameters;
+  if (isRecord(parameters) && parameters.string_tables_only === true)
+    return undefined;
+  const result = ancestors.at(-1);
+  const table =
+    isRecord(result) && Array.isArray(result.string_tables)
+      ? result.string_tables[0]
+      : undefined;
+  const page = isRecord(table) ? table.page : undefined;
+  if (!isRecord(table) || !isRecord(page)) return undefined;
+  return {
+    offset: page.offset,
+    limit: page.limit,
+    returned: page.returned_count,
+    total: table.total_count,
+    next_offset: page.next_offset,
+  };
+};
+
 const delimitedMetadata = (
   selection: DelimitedRowsSelection,
   format: "csv" | "tsv",
@@ -1046,6 +1076,7 @@ const delimitedMetadata = (
       "pagination",
     ]),
     ...delimitedPage(selection, operation),
+    ...(apktoolPrimaryStringPage(selection, operation) ?? {}),
   };
   const metadataValue = (key: string): unknown => field(key) ?? null;
   return {

@@ -1500,6 +1500,13 @@ still reports `pagination.truncated` on those tables.
 For `inspect-asset-catalog`, only `normalized_result.records` is paged.
 The `catalogs` and `resource_key_matches` tables span all record pages and
 have empty `pagination` metadata. Export each of those tables once.
+For `decode-android-resources`, only `normalized_result.strings` carries the
+primary string table's page metadata when explicit page or budget controls
+supply one. Its `pagination` reports `offset`, `limit`, `returned`, `total` and
+`next_offset`; pass `next_offset` as `--string-offset` with the same APK and
+locale until it is `null`. `normalized_result.string_tables` lists every
+requested table and `--string-tables-only` empties the top-level copy; both
+exports have empty `pagination` metadata.
 The following line is the header.
 CSV records use CRLF line endings; TSV records use LF. Cells containing the
 delimiter, quotes, or line breaks are quoted and embedded quotes are doubled.
