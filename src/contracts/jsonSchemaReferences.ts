@@ -110,6 +110,7 @@ const resolveRelativeBase = (
       if (!/^\/\/[^/?#\\]/u.test(raw)) return undefined;
       const resolved = new URL(`${UNKNOWN_SCHEME}${raw}`);
       resolved.hash = "";
+      resolved.hostname = resolved.hostname.toLowerCase();
       return { kind: "scheme-rel", url: resolved.href };
     }
     if (raw.startsWith("\\")) return undefined;

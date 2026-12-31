@@ -203,7 +203,12 @@ it("checks constraints in relative child resources beneath an embedded resource 
 });
 
 it("checks constraints reached by owner-side references to embedded parent-traversal and scheme-relative resources", () => {
-  for (const id of ["../child.json", "//example.test/child.json"]) {
+  for (const [id, ref] of [
+    ["../child.json", "../child.json#/default"],
+    ["//example.test/child.json", "//example.test/child.json#/default"],
+    ["//EXAMPLE.test/child.json", "//example.test/child.json#/default"],
+    ["//EXAMPLE.test:443/child.json", "//example.test:443/child.json#/default"],
+  ]) {
     expect(
       geminiUnsupportedLiteral({
         $defs: {
@@ -213,7 +218,7 @@ it("checks constraints reached by owner-side references to embedded parent-trave
           },
         },
         properties: {
-          x: { $ref: `${id}#/default` },
+          x: { $ref: ref },
         },
       }),
     ).toEqual({
