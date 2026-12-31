@@ -117,7 +117,8 @@ coverage is `unknown` and a limitation names the problem:
 - An external RAM type byte outside the known set, or an external RAM end
   before its start.
 - Unprintable header bytes, unknown device characters, a 32X or Sega CD
-  system string, and an SMD split flag (bit `0x40` set in header byte 2).
+  system string, a region field that is neither classic region letters nor one
+  hex digit, and an SMD split flag (bit `0x40` set in header byte 2).
 - Nonzero bytes in the reserved part of the SMD copier header. The copier
   header is not exposed as an entry, so those bytes are named by count and
   first file offset instead.

@@ -532,7 +532,12 @@ const parseMegaDriveImage = (
   else if (hexDigit) {
     regionStyle = "hex";
     regionMask = Number.parseInt(regionCode, 16);
-  } else regionStyle = "other";
+  } else {
+    regionStyle = "other";
+    note(
+      `The region field ${regionCode} is neither the classic region letters nor one hex digit, so the region is not interpreted.`,
+    );
+  }
 
   const modem = readText("modem");
   const memo = readText("memo");

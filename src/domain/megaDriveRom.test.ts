@@ -404,6 +404,22 @@ it("classifies region letters, one hex digit and other text", () => {
   expect(decodedRom({ regions: "Z" }).metadata.region_style).toBe("other");
 });
 
+it("reports an unrecognized region field as unknown coverage", () => {
+  for (const [field, characters] of [
+    ["Z", "Z"],
+    ["J Z", "JZ"],
+  ] as const) {
+    const decoded = decodedRom({ regions: field });
+    expect(decoded.metadata.region_style).toBe("other");
+    expect(decoded.metadata.region_mask).toBeNull();
+    expect(decoded.complete).toBe(false);
+    expect(decoded.limitations.join("\n")).toContain(
+      `The region field ${characters} is neither the classic region letters nor one hex digit`,
+    );
+  }
+  expect(decodedRom({ regions: "JUE" }).complete).toBe(true);
+});
+
 it("reads region letters around leading and inner spaces", () => {
   for (const [field, letters] of [
     [" U", ["U"]],
