@@ -174,19 +174,13 @@ export const vsixMemberMagicKind = (
 ): VsixMemberKind | undefined => {
   if (bytes.length >= 2 && bytes[0] === 0x23 && bytes[1] === 0x21)
     return "shell_script";
+  if (hasDosMzMagic(bytes)) return "executable";
+  if (hasGzipMagic(bytes)) return "nested_archive";
   if (bytes.length < 4) return undefined;
   if (matchesMagic(bytes, WASM_MAGIC)) return "wasm";
-  if (
-    hasElfMagic(bytes) ||
-    hasDosMzMagic(bytes) ||
-    (hasMachoMagic(bytes) && !isJvmClassFile(bytes))
-  )
+  if (hasElfMagic(bytes) || (hasMachoMagic(bytes) && !isJvmClassFile(bytes)))
     return "executable";
-  if (
-    hasZipSignature(bytes) ||
-    hasGzipMagic(bytes) ||
-    matchesMagic(bytes, SEVEN_ZIP_MAGIC)
-  )
+  if (hasZipSignature(bytes) || matchesMagic(bytes, SEVEN_ZIP_MAGIC))
     return "nested_archive";
   return undefined;
 };

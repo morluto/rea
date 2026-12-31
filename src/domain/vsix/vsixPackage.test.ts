@@ -155,3 +155,15 @@ it("classifies member magic with BinaryReader", () => {
     undefined,
   );
 });
+
+it("classifies complete MZ and gzip magic shorter than four bytes", () => {
+  expect(vsixMemberMagicKind(Uint8Array.from([0x4d, 0x5a]))).toBe("executable");
+  expect(vsixMemberMagicKind(Uint8Array.from([0x1f, 0x8b, 0x08]))).toBe(
+    "nested_archive",
+  );
+  expect(vsixMemberMagicKind(Uint8Array.from([0x4d]))).toBeUndefined();
+  expect(vsixMemberMagicKind(Uint8Array.from([0x1f, 0x8b]))).toBeUndefined();
+  expect(
+    vsixMemberMagicKind(Uint8Array.from([0x1f, 0x8b, 0x07])),
+  ).toBeUndefined();
+});

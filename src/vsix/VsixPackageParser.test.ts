@@ -1940,3 +1940,27 @@ it("requires a complete archive signature to confirm a nested member", async () 
     "extension/full.7z": "observed",
   });
 });
+
+it("observes complete MZ and gzip signatures shorter than four bytes", async () => {
+  const report = await inspect({
+    extraBinaryMembers: {
+      "extension/short.exe": Uint8Array.of(0x4d, 0x5a),
+      "extension/short.gz": Uint8Array.of(0x1f, 0x8b, 0x08),
+      "extension/truncated.exe": Uint8Array.of(0x4d),
+      "extension/truncated.gz": Uint8Array.of(0x1f, 0x8b),
+    },
+  });
+  expect(
+    Object.fromEntries(
+      report.interesting_members.map(({ path, classification }) => [
+        path,
+        classification,
+      ]),
+    ),
+  ).toMatchObject({
+    "extension/short.exe": "observed",
+    "extension/short.gz": "observed",
+    "extension/truncated.exe": "inferred",
+    "extension/truncated.gz": "inferred",
+  });
+});
