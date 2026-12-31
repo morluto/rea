@@ -143,6 +143,22 @@ describe("Game Boy ROM reader", () => {
     },
   );
 
+  it("reports complete coverage with SGB support withheld for another old licensee", async () => {
+    const rom = gameBoyRom({ sgbFlag: 0x03, oldLicensee: 0x01 });
+    const result = await readArtifactEntries(
+      new GameBoyRomArtifactReader(await write(rom, "game.gb")),
+    );
+    expect(result.metadata).toMatchObject({
+      sgb_flag: 0x03,
+      sgb_supported: false,
+      old_licensee_code: 0x01,
+      header_checksum: { status: "match" },
+      global_checksum: { status: "match" },
+    });
+    expect(result.coverage).toEqual([{ status: "complete", limitations: [] }]);
+    expect(result.contents.get("program.bin")?.equals(rom)).toBe(true);
+  });
+
   it("inventories a bad global checksum as unknown coverage", async () => {
     const rom = gameBoyRom({ badGlobalChecksum: true });
     const graph = await inventoryArtifact(await write(rom, "game.gbc"));
