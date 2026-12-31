@@ -364,6 +364,72 @@ it("resolves extensionless imports and requires to .mts and .cts files and direc
   );
 });
 
+it("resolves extensionless TypeScript imports to declaration files and directory indexes", () => {
+  const read = readSourceFiles([
+    [
+      "src/main.ts",
+      'import type { User } from "./types";\nimport type { Post } from "./api";\nimport type { Tag } from "./api/";\nimport type { Kind } from "./pkg";\nimport legacy = require("./legacy");\n',
+    ],
+    ["src/types.d.ts", "export interface User { id: string }\n"],
+    ["src/api.d.ts", "export interface Post { id: string }\n"],
+    ["src/api/index.d.ts", "export interface Tag { id: string }\n"],
+    ["src/pkg/package.json", '{"types":"index.d.ts"}\n'],
+    ["src/pkg/index.d.ts", "export type Kind = 1;\n"],
+    ["src/legacy.d.ts", "declare const legacy: 1;\nexport = legacy;\n"],
+  ]);
+
+  expect(parseReferenceSourceEntries(read, []).relationships).toEqual([
+    expectedInternalEdge("src/main.ts", "src/types.d.ts", "imports"),
+    expectedInternalEdge("src/main.ts", "src/api.d.ts", "imports"),
+    expectedInternalEdge("src/main.ts", "src/api/index.d.ts", "imports"),
+    expectedInternalEdge("src/main.ts", "src/pkg/index.d.ts", "imports"),
+    expectedInternalEdge("src/main.ts", "src/legacy.d.ts", "requires"),
+  ]);
+});
+
+it("uses a declaration file only when a TypeScript import has no runtime target", () => {
+  const read = readSourceFiles([
+    [
+      "main.ts",
+      'import "./source";\nimport "./runtime";\nimport "./pkg";\nimport "./typed";\n',
+    ],
+    ["loader.cts", 'require("./types");\n'],
+    ["main.js", 'import "./types";\n'],
+    ["source.ts", "export const value = 1;\n"],
+    ["source.d.ts", "export declare const value: number;\n"],
+    ["runtime.js", "export const value = 1;\n"],
+    ["runtime.d.ts", "export declare const value: number;\n"],
+    ["pkg/package.json", '{"main":"lib.js"}\n'],
+    ["pkg/lib.js", "module.exports = 1;\n"],
+    ["typed/package.json", '{"main":"lib.js"}\n'],
+    ["typed/lib.js", "module.exports = 1;\n"],
+    ["typed/index.d.ts", "export declare const value: 1;\n"],
+    ["types.d.ts", "export interface User { id: string }\n"],
+  ]);
+
+  expect(
+    parseReferenceSourceEntries(read, [
+      {
+        path: "pkg/index.d.ts",
+        entry_kind: "file",
+        reason: "caller-excluded",
+        pattern: "pkg/index.d.ts",
+      },
+    ]).relationships.map(({ from_path, to, resolution }) => [
+      from_path,
+      to,
+      resolution,
+    ]),
+  ).toEqual([
+    ["main.ts", "source.ts", "internal"],
+    ["main.ts", "runtime.js", "internal"],
+    ["main.ts", "pkg/lib.js", "internal"],
+    ["main.ts", "typed/lib.js", "internal"],
+    ["loader.cts", "types", "unresolved"],
+    ["main.js", "types", "unresolved"],
+  ]);
+});
+
 it("does not infer missing candidates or manifests from partial directory enumeration", () => {
   const read: ReferenceSourceRead = uncountedSourceRead([
     sourceFile("package.json", '{"type":"commonjs"}'),
