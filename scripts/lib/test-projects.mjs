@@ -103,14 +103,21 @@ const matchTestPath = (pattern) => {
         .split(",")
         .map((name) => [name, pattern.replace(group[0], name + "/")]),
     );
-  return (path, repeated) => {
-    if (repeated) return matchesGlob(path, pattern);
+  const recursive =
+    pattern.slice(prefix.length + (group?.[0].length ?? 0)) === "**/*.test.ts";
+  const direct = pattern.slice(prefix.length) === "*.test.ts";
+  return (path, useGlob) => {
+    if (useGlob) return matchesGlob(path, pattern);
     if (!path.startsWith(prefix)) return false;
-    if (!byDirectory) return matchesGlob(path, pattern);
-    const end = path.indexOf("/", prefix.length);
-    if (end < 0) return false;
-    const glob = byDirectory.get(path.slice(prefix.length, end));
-    return glob !== undefined && matchesGlob(path, glob);
+    if (direct && path.includes("/", prefix.length)) return false;
+    let glob = pattern;
+    if (byDirectory) {
+      const end = path.indexOf("/", prefix.length);
+      if (end < 0) return false;
+      glob = byDirectory.get(path.slice(prefix.length, end));
+      if (glob === undefined) return false;
+    }
+    return recursive || matchesGlob(path, glob);
   };
 };
 
@@ -144,17 +151,20 @@ export const projectForTest = (testPath) => {
     typeof testPath !== "string" ||
     testPath.startsWith("/") ||
     testPath.includes("\\") ||
-    testPath.split("/").some((part) => part === ".." || part === ".") ||
+    /(?:^|\/)\.{1,2}(?:\/|$)/u.test(testPath) ||
     !testPath.endsWith(".test.ts")
   )
     throw new Error(`Expected a normalized repository test path: ${testPath}`);
 
-  const repeated = testPath.includes("//");
+  const useGlob =
+    testPath.includes("//") ||
+    testPath.includes("/.") ||
+    testPath.startsWith(".");
   const owners = projects
     .filter(
       ({ include, exclude }) =>
-        include.some((matches) => matches(testPath, repeated)) &&
-        !exclude?.some((matches) => matches(testPath, repeated)),
+        include.some((matches) => matches(testPath, useGlob)) &&
+        !exclude?.some((matches) => matches(testPath, useGlob)),
     )
     .map(({ project }) => project);
   if (owners.length !== 1)

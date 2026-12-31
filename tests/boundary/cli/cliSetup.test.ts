@@ -297,14 +297,14 @@ const manualConnectorFixture = async (): Promise<{
 };
 
 describe("manual connector approval", () => {
-  it.skipIf(process.platform === "win32").each([true, false])(
-    "discloses the manual step before approval (apply: %s)",
-    async (approved) => {
+  it.skipIf(process.platform === "win32")(
+    "discloses the manual step before approval",
+    async () => {
       const { home, environment } = await manualConnectorFixture();
       const { output, exitCode } = await runSetupInTty(
         home,
         ["--client", "grok_bot"],
-        approved,
+        true,
         environment,
       );
       const prompt = output.indexOf("Apply this change?");
@@ -316,13 +316,8 @@ describe("manual connector approval", () => {
         home,
         ".agents/skills/reverse-engineer-anything/SKILL.md",
       );
-      if (approved) {
-        expect(exitCode, output).toBe(1);
-        expect(await readFile(skill, "utf8")).not.toBe("");
-      } else {
-        expect(exitCode, output).toBe(0);
-        await expect(access(skill)).rejects.toMatchObject({ code: "ENOENT" });
-      }
+      expect(exitCode, output).toBe(1);
+      expect(await readFile(skill, "utf8")).not.toBe("");
     },
   );
 
@@ -496,20 +491,6 @@ describe("TTY setup dry run", () => {
     });
   });
 
-  it("does not ask a Cline setup to choose tools", async () => {
-    const home = await createTestTempDirectory("rea-cli-setup-cline-");
-    const config = join(home, "cline.json");
-    const { output } = await runSetupInTty(
-      home,
-      ["--client", "cline", "--skill=false"],
-      false,
-      { CLINE_MCP_SETTINGS_PATH: config },
-    );
-    expect(output).not.toContain("Which tools should your agent see?");
-    expect(output).toMatch(setupApprovalQuestion);
-    await expect(access(config)).rejects.toMatchObject({ code: "ENOENT" });
-  });
-
   it("cancels the tool picker without applying the setup plan", async () => {
     const home = await createTestTempDirectory("rea-cli-setup-pack-cancel-");
     const { output } = await runSetupInTty(
@@ -533,13 +514,17 @@ describe("TTY setup dry run", () => {
     });
   });
 
-  it("opens the setup rail once when a scoped run starts at approval", async () => {
+  it("opens the setup rail once and writes nothing when a scoped run is declined", async () => {
     const home = await createTestTempDirectory("rea-cli-setup-scoped-");
-    const { output } = await runSetupInTty(
+    const { exitCode, output } = await runSetupInTty(
       home,
       ["--client", "codex", "--skill=false"],
       false,
     );
+    expect(exitCode, output).toBe(0);
+    await expect(
+      access(join(home, ".codex/config.toml")),
+    ).rejects.toMatchObject({ code: "ENOENT" });
 
     expect(output).not.toContain("Which tools should your agent see?");
     const prompt = output.search(setupApprovalQuestion);

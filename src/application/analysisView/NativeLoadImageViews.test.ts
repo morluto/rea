@@ -8,6 +8,7 @@ import type { NativeLoadImage } from "../../domain/native/nativeLoadImage.js";
 import {
   nativeDosLoadImageFixture,
   nativeLoadImageObservationFixture,
+  nativeRawLoadImageFixture,
 } from "../../../tests/fixtures/nativeLoadImage.js";
 import { inspectAnalysisView } from "./AnalysisViewService.js";
 
@@ -194,11 +195,16 @@ it("filters indices before paging and projects only selected fields", async () =
   });
 });
 
-it.each(["checks", "sections"])(
-  "keeps unrecorded or inapplicable %s null rather than inventing empty observations",
-  async (collection) => {
+it.each([
+  { collection: "checks" },
+  { collection: "sections" },
+  { collection: "sections", offset: 5, indices: [] },
+])(
+  "keeps unrecorded or inapplicable rows null rather than inventing empty observations for $collection, offset $offset",
+  async (request) => {
+    const { collection } = request;
     expect(
-      await view(source(), { kind: "native-load-image", collection }),
+      await view(source(), { kind: "native-load-image", ...request }),
     ).toMatchObject({
       items: { collection, rows: null },
       coverage: {
@@ -221,16 +227,23 @@ it("distinguishes an explicitly recorded empty metadata collection and exhausted
   expect(await view(report, { kind: "summary" })).toMatchObject({
     summary: { counts: { metadata_recovery: 0 } },
   });
-  for (const request of [
-    { collection: "entry_context" },
-    { collection: "relocations", indices: [] },
-    { collection: "relocations", offset: 400 },
-  ])
+  for (const [recorded, request, total] of [
+    [report, { collection: "entry_context" }, 0],
+    [nativeRawLoadImageFixture(), { collection: "checks" }, 0],
+    [report, { collection: "relocations", indices: [] }, 0],
+    [report, { collection: "relocations", offset: 400 }, 2],
+  ] as const)
     expect(
-      await view(report, { kind: "native-load-image", ...request }),
+      await view(recorded, { kind: "native-load-image", ...request }),
     ).toMatchObject({
       items: { rows: [] },
-      coverage: { status: "empty", exhausted: true, next_offset: null },
+      coverage: {
+        status: "empty",
+        examined: 0,
+        total,
+        exhausted: true,
+        next_offset: null,
+      },
     });
 });
 

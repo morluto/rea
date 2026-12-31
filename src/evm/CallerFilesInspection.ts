@@ -4,7 +4,6 @@ import type { AnalysisParameterLimit } from "../domain/analysisSettings.js";
 import { ParseFailureError } from "../domain/parseFailure.js";
 import { parseLimitConstraint } from "../domain/parseFailureAnalysisError.js";
 import { err, ok, type Result } from "../domain/result.js";
-import type { ExecutionOptions } from "../ports/AnalysisProvider.js";
 import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
 import {
   artifactFileSizeConstraintFor,
@@ -53,7 +52,7 @@ const isParseLimit = (
 
 export const inspectCallerFiles = async <Report>(
   inspection: CallerFilesInspection,
-  options: ExecutionOptions | undefined,
+  signal: AbortSignal | undefined,
   run: (
     read: (file: CallerFile) => Promise<CallerFileSnapshot>,
   ) => Promise<Report>,
@@ -74,16 +73,16 @@ export const inspectCallerFiles = async <Report>(
     const { bytes, sha256 } = await readStableArtifact(
       file.path,
       file.limit.effective_value,
-      options?.signal,
+      signal,
       undefined,
       resources,
     );
     observed = { path: file.path, sha256, bytes: bytes.length };
-    assertArtifactReadActive(options?.signal);
+    assertArtifactReadActive(signal);
     return { bytes, identity: observed };
   };
   try {
-    return await resources.run(async () => ok(await run(read)));
+    return await resources.run(async () => ok(await run(read)), signal);
   } catch (cause) {
     const file = current;
     const facts = artifactFilePrimaryFacts(cause);

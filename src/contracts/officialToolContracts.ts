@@ -32,7 +32,10 @@ import {
 } from "../domain/native/nativeDataType.js";
 import { nativeInstructionInputSchema } from "../domain/native/nativeInstruction.js";
 import { functionInstructionInputSchema } from "./functionInstructionContract.js";
-import { HOPPER_MEMORY_TOOL_DEFINITIONS } from "./hopperMemoryContracts.js";
+import {
+  HOPPER_MEMORY_TOOL_DEFINITIONS,
+  NATIVE_SEARCH_PAGING,
+} from "./hopperMemoryContracts.js";
 import { nativeSearchInput } from "../domain/native/nativeSearch.js";
 import {
   byteSignatureFields,
@@ -148,7 +151,7 @@ export const OFFICIAL_TOOL_CONTRACTS = [
   official(
     "search_instructions",
     evidenceEffects,
-    "Find analyzed instructions by mnemonic, operand text and decoded immediate value, e.g. every use of the constant 0x5a827999, every cpuid or rdtsc, every svc #0x80, or every mrs that reads TPIDR_EL0. Supplied criteria must all match; at least one of mnemonic, operand and scalar is required. Scope to one procedure or inclusive start/end bounds; otherwise loaded non-overlay memory. Each match has its address, containing function, mnemonic, operands, bytes and the operand and immediate that matched. scalar matches immediate (Scalar) operands only, including memory displacements, not branch or call targets or RIP/PC-relative addresses. Only disassembled instructions are searched and split or loaded constants are not reconstructed, so an empty result is not proof of absence; use search_bytes for encodings. Pages stop at limit matches or the ghidra.instruction_search_max_instructions budget (truncated true); reuse the same query with next_cursor to continue. Ghidra only; other providers report the capability unavailable.",
+    `Find analyzed instructions by mnemonic, operand text and decoded immediate value, e.g. every use of the constant 0x5a827999, every cpuid or rdtsc, every svc #0x80, or every mrs that reads TPIDR_EL0. Supplied criteria must all match; at least one of mnemonic, operand and scalar is required. Scope to one procedure or inclusive start/end bounds; otherwise loaded non-overlay memory. Each match has its address, containing function, mnemonic, operands, bytes and the operand and immediate that matched. scalar matches immediate (Scalar) operands only, including memory displacements, not branch or call targets or RIP/PC-relative addresses. Searches disassembled instructions only. Split or loaded constants may be missed. Use search_bytes for encodings. Pages stop at limit matches or the ghidra.instruction_search_max_instructions budget (truncated true). ${NATIVE_SEARCH_PAGING} Ghidra only.`,
     z
       .strictObject({
         ...instructionQueryFields,

@@ -41,6 +41,11 @@ import { RegularFileCleanupFailure } from "./filesystem/OwnedRegularFile.js";
 import { registeredEmptyRunner } from "../tests/support/desktopBuildDoctor.js";
 import { readDesktopBuildFacts } from "./desktop/DesktopBuildDoctorFacts.js";
 
+vi.mock(
+  import("./contracts/catalog/defaultCatalogIdentity.js"),
+  () => import("./contracts/catalog/defaultCatalogIdentity.fixture.js"),
+);
+
 const readyDisplay = {
   ok: true,
   strategy: "direct",
@@ -641,6 +646,27 @@ test.each([
       expect(
         await host.resolveProviderRequestBudget?.("auto", environment),
       ).toEqual(ok(expected));
+    } finally {
+      await host.close?.();
+    }
+  },
+);
+
+test.each([
+  ["ghidra", []],
+  ["ida", ["REA_IDA_MCP_CONFIG"]],
+  ["binary-ninja", ["REA_BINARY_NINJA_MCP_CONFIG"]],
+  ["auto", ["REA_BINARY_NINJA_MCP_CONFIG", "REA_IDA_MCP_CONFIG"]],
+] as const)(
+  "depends only on the registrations %s selects for its request budget",
+  async (provider, settings) => {
+    const host = createSystemDoctorHost({});
+    try {
+      const needed = host.resolveProviderRequestBudget?.budgetSettings?.(
+        provider,
+        { REA_IDA_MCP_CONFIG: "/selected/ida.json" },
+      );
+      expect([...(needed ?? ["missing"])].sort()).toEqual(settings);
     } finally {
       await host.close?.();
     }

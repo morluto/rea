@@ -4,6 +4,7 @@ import { expect, it } from "vitest";
 import { BinaryReader } from "../binaryContainer.js";
 import {
   gzipHeaderEnd,
+  gzipHeaderLayout,
   inflateFirstGzipMember,
   inflateGzipMembers,
 } from "./gzipMember.js";
@@ -39,6 +40,23 @@ it("finds the end of a gzip header that uses every optional field", () => {
   expect(inflateFirstGzipMember(member, BODY.length)).toEqual({
     ok: true,
     value: { output: BODY, end: member.length },
+  });
+});
+
+it("keeps framing distinct from a failed header checksum", () => {
+  const header = headerWithEveryField();
+  const checksumOffset = header.length - 2;
+  header[checksumOffset] = header[checksumOffset]! ^ 1;
+  const member = memberAfter(header);
+  const reader = new BinaryReader(member, true, "gzip");
+  expect(gzipHeaderLayout(reader, 0)).toEqual({
+    end: header.length,
+    checksumOffset,
+  });
+  expect(headerEnd(member)).toBe("invalid");
+  expect(inflateFirstGzipMember(member, BODY.length)).toEqual({
+    ok: false,
+    error: "unreadable",
   });
 });
 

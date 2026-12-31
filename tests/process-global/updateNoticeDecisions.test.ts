@@ -108,44 +108,47 @@ it("announces a newer cached release without refreshing a fresh cache", async ()
   });
 });
 
-it("refreshes a fresh notice from another registry without advertising its version", async () => {
-  const current = "7.0.0";
-  const mirror = "https://registry.example.org/team";
-  const decision = await decide({
-    current,
-    cache: { registryKey, checkedAt: fresh(), latest: "7.1.0" },
-    variables: { npm_config_registry: mirror },
-  });
-  expect(decision.update).toBeUndefined();
-  expect(decision.refreshes).toBe(1);
-  expect(decision.cache).not.toContain("registry.example.org");
+it.each(["npm_config_registry", "NPM_CONFIG_REGISTRY", "Npm_Config_Registry"])(
+  "refreshes a fresh notice from another registry in %s without advertising its version",
+  async (variable) => {
+    const current = "7.0.0";
+    const mirror = "https://registry.example.org/team";
+    const decision = await decide({
+      current,
+      cache: { registryKey, checkedAt: fresh(), latest: "7.1.0" },
+      variables: { [variable]: mirror },
+    });
+    expect(decision.update).toBeUndefined();
+    expect(decision.refreshes).toBe(1);
+    expect(decision.cache).not.toContain("registry.example.org");
 
-  const cache = {
-    ...(JSON.parse(decision.cache!) as Record<string, unknown>),
-    latest: "7.0.1",
-  };
-  spawn.mockClear();
-  const same = await decide({
-    current,
-    cache,
-    variables: { npm_config_registry: mirror + "/" },
-  });
-  expect(same.update?.latest).toBe("7.0.1");
-  expect(same.refreshes).toBe(0);
-  for (const registry of [
-    "https://registry.example.org/other",
-    "https://registry.npmjs.org/",
-  ]) {
+    const cache = {
+      ...(JSON.parse(decision.cache!) as Record<string, unknown>),
+      latest: "7.0.1",
+    };
     spawn.mockClear();
-    const next = await decide({
+    const same = await decide({
       current,
       cache,
-      variables: { npm_config_registry: registry },
+      variables: { npm_config_registry: mirror + "/" },
     });
-    expect(next.update).toBeUndefined();
-    expect(next.refreshes).toBe(1);
-  }
-});
+    expect(same.update?.latest).toBe("7.0.1");
+    expect(same.refreshes).toBe(0);
+    for (const registry of [
+      "https://registry.example.org/other",
+      "https://registry.npmjs.org/",
+    ]) {
+      spawn.mockClear();
+      const next = await decide({
+        current,
+        cache,
+        variables: { npm_config_registry: registry },
+      });
+      expect(next.update).toBeUndefined();
+      expect(next.refreshes).toBe(1);
+    }
+  },
+);
 
 it.each([
   ["the running version", "7.1.0", "7.1.0"],

@@ -77,7 +77,7 @@ export class PeUnwindRangesProvider implements PeUnwindRangesPort {
           },
         );
         return ok(report);
-      });
+      }, options?.signal);
     } catch (cause) {
       const failure = projectPeBinaryFailure<typeof PE_UNWIND_ENTRY_LIMIT>(
         cause,

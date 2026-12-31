@@ -198,7 +198,6 @@ type DiscoveryAnswer =
       readonly kind: "document";
       readonly value: unknown;
       readonly format: CliOutputFormat;
-      readonly tokens: boolean;
       readonly exitCode: number;
     };
 
@@ -223,9 +222,8 @@ const markupAnswer = (text: string): DiscoveryAnswer => ({
 const documentAnswer = (
   value: unknown,
   format: CliOutputFormat,
-  tokens = true,
   exitCode = 0,
-): DiscoveryAnswer => ({ kind: "document", value, format, tokens, exitCode });
+): DiscoveryAnswer => ({ kind: "document", value, format, exitCode });
 
 const discoveryDocument = (
   value: unknown,
@@ -258,25 +256,20 @@ const presentDiscoveryAnswer = (
   stdoutIsTerminal: boolean,
 ): string => {
   if (result.kind === "rendered") return result.text;
-  if (result.kind === "text")
-    return result.exitCode !== 0 && controls.format === "jsonl"
-      ? renderCliDocument(jsonLinesErrorRecord(result.text), "jsonl", false)
-      : result.text;
-  let encoded: string;
-  if (result.kind === "markup") encoded = result.text;
-  else {
-    const value =
-      result.format === "jsonl" && result.exitCode !== 0
-        ? jsonLinesErrorRecord(result.value)
-        : result.value;
-    encoded =
-      result.format === "json" || result.format === "jsonl"
-        ? renderCliDocument(value, result.format, stdoutIsTerminal)
-        : formatCliOutput(value, result.format);
+  const format = result.kind === "document" ? result.format : controls.format;
+  if (result.exitCode !== 0 && format === "jsonl") {
+    const error = result.kind === "document" ? result.value : result.text;
+    return renderCliDocument(jsonLinesErrorRecord(error), "jsonl", false);
   }
+  if (result.kind === "text") return result.text;
+  const encoded =
+    result.kind === "markup"
+      ? result.text
+      : result.format === "json" || result.format === "jsonl"
+        ? renderCliDocument(result.value, result.format, stdoutIsTerminal)
+        : formatCliOutput(result.value, result.format);
   const text = encoded.endsWith("\n") ? encoded : `${encoded}\n`;
-  if ((result.kind === "document" && !result.tokens) || result.exitCode !== 0)
-    return text;
+  if (!controls.validation.ok) return text;
   if (controls.tokenCount) return `${estimateTokenCount(text)}\n`;
   if (!controls.tokenWindow) return text;
   const window = formatTokenWindow(text, controls);
@@ -333,6 +326,9 @@ const llmsAnswer = (
   return llmsPage(cli.name, { commands, full }, controls);
 };
 
+const plainDiscoveryFailure = (controls: ParsedCliOutputArguments): boolean =>
+  !structuredOutputRequested(controls) && !controls.tokenWindow;
+
 const schemaAnswer = (
   cli: CliInstance,
   global: CliGlobalArguments,
@@ -355,7 +351,7 @@ const schemaAnswer = (
       suggestion: suggestion?.name,
       keepsArguments: suggestion?.keepsArguments ?? true,
     });
-    if (!structuredOutputRequested(controls) || !validation.ok)
+    if (!validation.ok || plainDiscoveryFailure(controls))
       return answer(`Error: ${failure.message}`, 1);
     return failureAnswer(
       failure,
@@ -367,9 +363,10 @@ const schemaAnswer = (
   }
   if (!validation.ok)
     return renderedAnswer(renderCliOutputArgumentError(validation), 1);
+  const selectedFormat = formatExplicit ? format : "toon";
   return discoveryDocument(
-    commandSchemaDocument(entry, CLI_CUSTOM_GLOBAL_OPTIONS),
-    formatExplicit ? format : "toon",
+    commandSchemaDocument(entry, CLI_CUSTOM_GLOBAL_OPTIONS, selectedFormat),
+    selectedFormat,
     controls,
   );
 };
@@ -393,12 +390,11 @@ const updateRefusalAnswer = (
       declaredSensitiveValues(global.command),
     ),
   };
-  return invocation.stdoutIsTerminal && !structuredOutputRequested(controls)
+  return invocation.stdoutIsTerminal && plainDiscoveryFailure(controls)
     ? answer(`Error (${failure.code}): ${failure.message}`, 1)
     : documentAnswer(
         failure,
         cliFailurePresentation(controls, false).format,
-        false,
         1,
       );
 };
@@ -485,7 +481,7 @@ const discoveryFailureAnswer = (
   const controls = readCliOutputArguments(global);
   if (!controls.validation.ok)
     return renderedAnswer(renderCliOutputArgumentError(controls.validation), 1);
-  if (!structuredOutputRequested(controls))
+  if (plainDiscoveryFailure(controls))
     return answer(`Error (${failure.code}): ${failure.message}`, 1);
   return failureAnswer(
     failure,

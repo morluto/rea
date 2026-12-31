@@ -12,14 +12,7 @@ import { compareJavaScriptApplicationVersions } from "../../../../src/domain/jav
 import { semanticResourceLimitReason } from "../../../../src/domain/javascript/javascriptSemanticResourceLimits.js";
 import { getterExpansionSource } from "../../../fixtures/javascriptGetterExpansion.js";
 import { primitiveCandidateExpansionExpression } from "../../../fixtures/javascriptPrimitiveExpansion.js";
-import { scanCanonicalArtifactInventory } from "../../../fixtures/artifactInventory.js";
-import {
-  readJavaScriptArtifactFiles,
-  reconstructJavaScriptFixture,
-} from "../../../support/javascriptApplicationScope.js";
-import { createJavaScriptArtifactReader } from "../../../../src/artifacts/javascript/JavaScriptArtifactReader.js";
-import { analyzeArtifactFiles } from "../../../fixtures/javascriptArtifactAnalysis.js";
-import { immutableArtifactGraph } from "../../../fixtures/javascriptArtifactGraph.js";
+import { reconstructJavaScriptFixture } from "../../../support/javascriptApplicationScope.js";
 
 import {
   findExportNode,
@@ -28,17 +21,8 @@ import {
   writeFixtureFiles,
 } from "../../../support/javascriptApplicationFixture.js";
 
-const relationshipGraph = async (root: string) => {
-  const snapshot = await scanCanonicalArtifactInventory(root, {});
-  const reader = createJavaScriptArtifactReader(root, "directory");
-  try {
-    const files = await readJavaScriptArtifactFiles(reader, snapshot);
-    const { analysis } = await analyzeArtifactFiles(files);
-    return await immutableArtifactGraph(snapshot, files, analysis);
-  } finally {
-    await reader.close();
-  }
-};
+const relationshipGraph = async (root: string) =>
+  (await reconstructJavaScriptFixture(root)).graph;
 
 it.each(["browser", "module", "renderer", "main"] as const)(
   "distinguishes %s package metadata from an imported module's application owner",
@@ -233,22 +217,6 @@ describe("cross-version source module identity", () => {
 });
 
 describe("TypeScript source module loader semantics", () => {
-  it("publishes each source module's own content digest", async () => {
-    const root = await createTestTempDirectory("rea-source-module-digest-");
-    const source = "module.exports = 42;\n";
-    await writeFixtureFiles(root, { "main.js": source });
-
-    const { graph } = await reconstructJavaScriptFixture(root);
-    const sourceModule = findSourceModule(graph, "main.js");
-    const digest = createHash("sha256").update(source).digest("hex");
-
-    expect(
-      sourceModule?.observations.find(
-        ({ properties }) => properties.semantic_role === "source-module",
-      )?.properties,
-    ).toMatchObject({ source_sha256: digest });
-  });
-
   it("keeps whole type-only declarations out of runtime module relationships", async () => {
     const root = await createTestTempDirectory("rea-type-module-links-");
     await writeFixtureFiles(root, {

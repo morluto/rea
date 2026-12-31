@@ -227,10 +227,10 @@ describe("Ghidra COM loader", () => {
       ["-cspec", "default"],
     ]);
     expect(arguments_).not.toContain("-loader-baseAddr");
-    const prepare = arguments_.indexOf("-preScript");
-    expect(arguments_[prepare + 1]).toBe(
-      join("/package/bridge", "ReaGhidraPrepareCom.java"),
-    );
+    const prepare =
+      arguments_.indexOf(join("/package/bridge", "ReaGhidraPrepareCom.java")) -
+      1;
+    expect(arguments_[prepare]).toBe("-preScript");
     expect(prepare).toBeLessThan(arguments_.indexOf("-postScript"));
     expect(arguments_).toContain("-readOnly");
     expect(arguments_).toContain("-deleteProject");
@@ -282,9 +282,11 @@ describe("Ghidra ESP app loader", () => {
           ["-processor", importLanguage.languageId],
           ["-cspec", importLanguage.compilerSpecId],
         ]);
-        const prepare = args.indexOf("-preScript");
-        expect(prepare).toBeGreaterThan(-1);
-        expect(args.slice(prepare + 1, prepare + 5)).toEqual([
+        const prepare = args.indexOf(
+          join(parent, "ReaGhidraPrepareEspApp.java"),
+        );
+        expect(args.slice(prepare - 1, prepare + 4)).toEqual([
+          "-preScript",
           join(parent, "ReaGhidraPrepareEspApp.java"),
           importLanguage.languageId,
           importLanguage.compilerSpecId,
@@ -369,10 +371,10 @@ describe("Ghidra raw-binary loader", () => {
       ["-processor", "ARM:LE:32:v7"],
       ["-cspec", "default"],
     ]);
-    const prepare = arguments_.indexOf("-preScript");
-    expect(arguments_[prepare + 1]).toBe(
-      join("/package/bridge", "ReaGhidraPrepareRaw.java"),
-    );
+    const prepare =
+      arguments_.indexOf(join("/package/bridge", "ReaGhidraPrepareRaw.java")) -
+      1;
+    expect(arguments_[prepare]).toBe("-preScript");
     expect(arguments_.slice(prepare + 2, prepare + 6)).toEqual([
       "ARM:LE:32:v7",
       "0x8000000",
@@ -406,8 +408,11 @@ describe("Ghidra raw-binary loader", () => {
       ["-processor", "ARM:LE:32:v8-m"],
       ["-cspec", "default"],
     ]);
-    const prepare = arguments_.indexOf("-preScript");
-    expect(arguments_.slice(prepare + 1, prepare + 6)).toEqual([
+    const prepare = arguments_.indexOf(
+      join("/package/bridge", "ReaGhidraPrepareRaw.java"),
+    );
+    expect(arguments_.slice(prepare - 1, prepare + 5)).toEqual([
+      "-preScript",
       join("/package/bridge", "ReaGhidraPrepareRaw.java"),
       "ARM:LE:32:v8-m",
       "0x8000000",
@@ -1094,6 +1099,8 @@ describe("Ghidra disabled analyzers", () => {
       "/tmp/script.log",
       "-scriptPath",
       "/package/bridge",
+      "-preScript",
+      "/package/bridge/ReaGhidraOwnerWatch.java",
       "-postScript",
       "/package/bridge/ReaGhidraNoReturnFix.java",
       "-postScript",
@@ -1129,6 +1136,8 @@ describe("Ghidra existing project", () => {
       "/tmp/script.log",
       "-scriptPath",
       "/package/bridge",
+      "-preScript",
+      "/package/bridge/ReaGhidraOwnerWatch.java",
       "-postScript",
       "/package/bridge/ReaGhidraBridge.java",
       "/tmp/session.json",
@@ -1350,6 +1359,7 @@ describe("Ghidra existing project launcher", () => {
         expectOptions(spawned[0]?.arguments ?? [], [["-process", "game.exe"]]);
         expect(spawned[0]?.arguments).toContain("-noanalysis");
         expect(spawned[0]?.arguments).toContain("-readOnly");
+        expect(spawned[0]?.stdin).toBe("pipe");
         expect(await readFile(projectMarker, { encoding: "utf8" })).toBe(
           "pre-imported",
         );

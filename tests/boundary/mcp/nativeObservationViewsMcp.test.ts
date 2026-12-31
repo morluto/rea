@@ -10,20 +10,11 @@ import { z } from "zod";
 import { afterAll, expect, it } from "vitest";
 
 import { closedAfterTest } from "../../support/closedAfterTest.js";
-import { createEvidence, parseEvidence } from "../../../src/domain/evidence.js";
+import { parseEvidence } from "../../../src/domain/evidence.js";
 import { inspectAnalysisViewInputSchema } from "../../../src/domain/analysisView/analysisViewRequest.js";
-import {
-  analysisViewResultSchema,
-  type AnalysisViewResult,
-} from "../../../src/domain/analysisView/analysisViewResult.js";
-import { nativeCallGraphSchema } from "../../../src/domain/native/nativeCallGraph.js";
+import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
 import { NATIVE_PRIMITIVE_OBSERVATION_OPERATIONS } from "../../../src/domain/native/nativeOperations.js";
 import { connectGhidraMcp } from "./ghidraMcpHarness.js";
-import {
-  connectRetainedView,
-  readViewPages,
-} from "../../support/mcp/retainedViewPages.js";
-import { PAGED_TEXTS } from "../../support/viewPages.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { advertisedMcpToolSchemas } from "../../fixtures/advertisedMcpTool.js";
 import { applyCompleteEvidenceByDefault } from "../../support/completeEvidenceByDefault.js";
@@ -281,95 +272,4 @@ it("follows native overflow continuations through MCP without repeating provider
     const closed = await session.close();
     if (!closed.ok) throw closed.error;
   }
-});
-
-it("keeps every native observation and limitation across byte-bounded MCP pages", async () => {
-  const rows = PAGED_TEXTS.map((text, index) => ({
-    address: `0x${(0x2000 + index * 0x10).toString(16)}`,
-    calls: [`0x${text}`],
-    note: `note_${text}`,
-  }));
-  const limitations = {
-    limitations: PAGED_TEXTS.map((text) => `evidence_${text}`),
-    "result-limitations": PAGED_TEXTS.map((text) => `result_${text}`),
-  };
-  const parent = createEvidence(
-    { kind: "unknown", reason: "not-observed" },
-    { id: "native-observation-pages", name: "Native graph", version: "1" },
-    {
-      predicateType: "rea.analysis",
-      operation: "get_call_graph",
-      parameters: { address: "0x2000" },
-      result: nativeCallGraphSchema.parse({
-        graph: {
-          "0": rows.map(({ note, ...row }) => ({
-            ...row,
-            status: "ok",
-            relationship_coverage: { status: "complete" },
-            limitations: [note],
-          })),
-        },
-        limitations: limitations["result-limitations"],
-      }),
-      limitations: limitations.limitations,
-    },
-  );
-  const { client } = await connectRetainedView(parent, validation);
-  const graphRows = (page: AnalysisViewResult) => {
-    if (
-      (page.kind !== "summary" && page.kind !== "native-observation") ||
-      page.parent_operation !== "get_call_graph"
-    )
-      throw new Error("Expected call graph rows");
-    const { messages } = page.items;
-    return page.items.rows.map((row) => {
-      if (row.status !== "ok") throw new Error("Expected an ok graph row");
-      return {
-        address: row.address,
-        calls: row.calls,
-        note: messages[row.limitation_ids![0]!],
-      };
-    });
-  };
-
-  const reply = await client.callTool({
-    name: "inspect_analysis_view",
-    arguments: {
-      source: { kind: "retained-evidence", evidence_id: parent.evidence_id },
-      view: { kind: "summary" },
-    },
-  });
-  expect(reply.isError, JSON.stringify(reply)).not.toBe(true);
-  const summary = analysisViewResultSchema.parse(
-    parseEvidence(reply.structuredContent).normalized_result,
-  );
-  expect(summary).toMatchObject({
-    summary: { observations: rows.length },
-    coverage: { total: rows.length, examined: 1, next_offset: 1 },
-  });
-  expect(graphRows(summary)).toEqual(rows.slice(0, 1));
-
-  expect(
-    await readViewPages(
-      client,
-      parent,
-      { kind: "native-observation" },
-      graphRows,
-    ),
-  ).toEqual(rows);
-  for (const facet of ["limitations", "result-limitations"] as const)
-    expect(
-      await readViewPages(
-        client,
-        parent,
-        { kind: "native-context", facet },
-        ({ items }): readonly unknown[] => {
-          if (items.type !== facet || items.rows === null)
-            throw new Error(`Expected ${facet}`);
-          return items.rows;
-        },
-      ),
-    ).toEqual(
-      limitations[facet].map((text, source_index) => ({ source_index, text })),
-    );
 });

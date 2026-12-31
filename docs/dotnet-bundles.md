@@ -184,10 +184,10 @@ Compare those records with inspection Evidence and the extracted bytes.
 This verifies Microsoft's compression writer separately from synthetic parser
 fixtures; it is not evidence that the bundled host executes on a target runtime.
 
-Deterministic boundary and public-entrypoint coverage:
+Deterministic boundary coverage:
 
 ```bash
-npm run test:focused -- tests/boundary/filesystem/dotnetBundleArtifacts.test.ts tests/acceptance/dotnetBundleJourney.test.ts
+npm run test:focused -- tests/boundary/filesystem/dotnetBundleArtifacts.test.ts tests/boundary/providers/native/artifactProvider.containerRegions.test.ts
 ```
 
 Layout references: Microsoft's [manifest writer](https://github.com/dotnet/runtime/blob/v8.0.22/src/installer/managed/Microsoft.NET.HostModel/Bundle/Manifest.cs),

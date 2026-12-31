@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import {
   access,
   mkdir,
@@ -8,10 +7,10 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { join } from "node:path";
-import { Readable } from "node:stream";
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { writeOutputText } from "../../support/writeOutputText.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 import { SafeOutputTree } from "../../../src/resources/SafeOutputTree.js";
@@ -24,12 +23,6 @@ vi.mock("node:fs/promises", async (importOriginal) => {
     readdir: vi.fn(actual.readdir),
   };
 });
-
-const writeText = (tree: SafeOutputTree, path: string, text: string) =>
-  tree.write(path, Readable.from(Buffer.from(text)), {
-    sha256: createHash("sha256").update(text).digest("hex"),
-    bytes: Buffer.byteLength(text),
-  });
 
 const isCaseSensitive = async (directory: string): Promise<boolean> => {
   await writeFile(join(directory, "case-probe"), "lower");
@@ -51,12 +44,12 @@ describe("safe artifact output nested directory reuse", () => {
     const output = join(parent, "published");
     const tree = await SafeOutputTree.create(output);
 
-    await writeText(tree, "Lib/first.txt", "first");
+    await writeOutputText(tree, "Lib/first.txt", "first");
     expect(calledPaths(mkdir)).toContain(join(output, "Lib"));
     vi.mocked(mkdir).mockClear();
     vi.mocked(readdir).mockClear();
 
-    await writeText(tree, "Lib/second.txt", "second");
+    await writeOutputText(tree, "Lib/second.txt", "second");
     expect(calledPaths(mkdir)).toEqual([]);
     expect(calledPaths(readdir)).toEqual([]);
     await tree.commit();
@@ -72,8 +65,8 @@ describe("safe artifact output nested directory reuse", () => {
     const tree = await SafeOutputTree.create(output);
 
     await Promise.all([
-      writeText(tree, "Lib/first.txt", "first"),
-      writeText(tree, "Lib/second.txt", "second"),
+      writeOutputText(tree, "Lib/first.txt", "first"),
+      writeOutputText(tree, "Lib/second.txt", "second"),
     ]);
     expect(
       calledPaths(mkdir).filter((path) => path === join(output, "Lib")),
@@ -81,7 +74,7 @@ describe("safe artifact output nested directory reuse", () => {
     vi.mocked(mkdir).mockClear();
     vi.mocked(readdir).mockClear();
 
-    await writeText(tree, "Lib/third.txt", "third");
+    await writeOutputText(tree, "Lib/third.txt", "third");
     expect(calledPaths(mkdir)).toEqual([]);
     expect(calledPaths(readdir)).toEqual([]);
     await tree.commit();
@@ -98,11 +91,11 @@ describe("safe artifact output nested directory reuse", () => {
     const output = join(parent, "published");
     const tree = await SafeOutputTree.create(output);
 
-    await writeText(tree, "Lib/first.txt", "first");
-    await writeText(tree, "Lib/second.txt", "second");
+    await writeOutputText(tree, "Lib/first.txt", "first");
+    await writeOutputText(tree, "Lib/second.txt", "second");
     vi.mocked(mkdir).mockClear();
     vi.mocked(readdir).mockClear();
-    const sibling = writeText(tree, "lib/third.txt", "third");
+    const sibling = writeOutputText(tree, "lib/third.txt", "third");
     if (caseSensitive) {
       await sibling;
       expect(calledPaths(mkdir)).toEqual([join(output, "lib")]);
@@ -130,11 +123,11 @@ describe("safe artifact output nested directory reuse", () => {
     const output = join(parent, "published");
     const tree = await SafeOutputTree.create(output);
 
-    await writeText(tree, "nested/first.txt", "first");
+    await writeOutputText(tree, "nested/first.txt", "first");
     await rm(join(output, "nested"), { recursive: true });
     vi.mocked(mkdir).mockClear();
     await expect(
-      writeText(tree, "nested/second.txt", "second"),
+      writeOutputText(tree, "nested/second.txt", "second"),
     ).rejects.toMatchObject({ code: "ENOENT", syscall: "lstat" });
     expect(calledPaths(mkdir)).toEqual([]);
     await expect(access(join(output, "nested"))).rejects.toMatchObject({

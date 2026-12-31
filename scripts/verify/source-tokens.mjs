@@ -398,9 +398,12 @@ const scan = (source, keepTokens) => {
     const start = at;
     const comment = commentEnd(source, at);
     if (isWhitespace(char)) {
-      whitespace.lastIndex = at;
-      whitespace.test(source);
-      at = whitespace.lastIndex;
+      at += 1;
+      if (at < end && isWhitespace(source[at])) {
+        whitespace.lastIndex = at;
+        whitespace.test(source);
+        at = whitespace.lastIndex;
+      }
     } else if (comment !== undefined) {
       at = comment;
       comments.push({ text: source.slice(start, at), end: at });

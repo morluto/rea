@@ -1,6 +1,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { lstat, readFile, realpath, stat } from "node:fs/promises";
 import { join, parse, relative, resolve, sep } from "node:path";
+import { zstdDecompressSync } from "node:zlib";
 
 import { createVitest, parseCLI } from "vitest/node";
 
@@ -35,7 +36,7 @@ let requested = ciWindowsGated
     )
   : filter;
 if (ciWindowsCurated && process.env.CI_CURATED_WINDOWS_SELECTION) {
-  const { parseTestSelection } = await import("./ci/test-selection.mjs");
+  const { parseTestSelection } = await import("./ci/test-plan.mjs");
   const plan = parseTestSelection(process.env.CI_CURATED_WINDOWS_SELECTION);
   if (plan.mode === "selected" && plan.shards === 1)
     requested = [...new Set([...filter, ...plan.files])];
@@ -175,7 +176,9 @@ async function provideBuiltTestData(specifications) {
     return;
   }
   const { cliDetailCommands, schemas } = JSON.parse(
-    await readFile(".cache/ci-fast-test-data.json", "utf8"),
+    zstdDecompressSync(
+      await readFile(".cache/ci-fast-test-data.json.zst"),
+    ).toString(),
   );
   if (shutdownSignal !== undefined) return;
   const directory = join(

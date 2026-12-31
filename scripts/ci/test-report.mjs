@@ -13,7 +13,7 @@ import { relativeTestPath } from "../lib/test-projects.mjs";
 import { compareSelectionShadow } from "./selection-shadow.mjs";
 import { summaryCell, summaryTextLine } from "./summary-text.mjs";
 import { historyDirectory, writeTestHistory } from "./test-history-file.mjs";
-import { parseTestSelection } from "./test-selection.mjs";
+import { parseTestSelection } from "./test-plan.mjs";
 
 function parseTimingReport(contents) {
   const report = JSON.parse(contents);

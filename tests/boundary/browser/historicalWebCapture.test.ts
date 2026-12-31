@@ -210,11 +210,30 @@ cliTest(
       artifact: { path: supportedPath },
       total_records: 1,
     });
+    const forcedNative = await inspectCapture(cli, supportedPath, "mitmproxy");
+    expect(forcedNative.ok).toBe(false);
+    expect(JSON.parse(forcedNative.stdout)).toMatchObject({
+      category: "unsupported_provider",
+      message: expect.stringContaining(
+        process.platform === "linux" ? "REA_MITMDUMP_COMMAND" : "only on Linux",
+      ),
+      remediation: { action: expect.stringContaining("REA_MITMDUMP_COMMAND") },
+    });
+
     const missing = await inspectCapture(cli, path, "mitmproxy");
     expect(missing.ok).toBe(false);
     expect(JSON.parse(missing.stdout)).toMatchObject({
+      code: "capability_unavailable",
       category: "unsupported_provider",
-      message: expect.stringContaining("REA_MITMDUMP_COMMAND"),
+      details: {
+        provider_id: "mitmproxy",
+        operation: "inspect_web_network_capture",
+        reason: expect.stringContaining(
+          process.platform === "linux"
+            ? "REA_MITMDUMP_COMMAND"
+            : process.platform,
+        ),
+      },
     });
   },
 );

@@ -13,6 +13,7 @@ import {
 } from "../domain/analysisErrorCore.js";
 import type { BrowserObservationEndpoint } from "../domain/browserObservation.js";
 import { BrowserObservationError } from "../domain/browserObservationError.js";
+import { RetryableClose } from "../kernel/RetryableClose.js";
 import { isCdpSessionGoneRejection } from "./CdpCommandRejection.js";
 import { CdpTargetSessionOwner } from "./CdpTargetSessionOwner.js";
 import {
@@ -54,6 +55,15 @@ type PolicyTarget = {
   identifier?: string;
 };
 
+interface PolicyFrame extends Pick<Frame, "isDetached" | "url"> {
+  evaluate(expression: string): Promise<unknown>;
+}
+
+interface PolicyPage extends Pick<Page, "isClosed"> {
+  frames(): readonly PolicyFrame[];
+  mainFrame(): PolicyFrame;
+}
+
 export class PlaywrightScenarioServiceWorkers {
   readonly #transportOwner = new CdpTargetSessionOwner();
   private readonly marker = JSON.stringify(
@@ -68,9 +78,7 @@ export class PlaywrightScenarioServiceWorkers {
   #closed = false;
   #released = false;
   #detached = false;
-  #loadingStopped = false;
-  #stopRequested = false;
-  #stopPromise: Promise<void> | undefined;
+  #stopRequest: RetryableClose | undefined;
   #removeListener: (() => void) | undefined;
   #removeProtocolFailure: (() => void) | undefined;
   #removeDisconnect: (() => void) | undefined;
@@ -78,7 +86,7 @@ export class PlaywrightScenarioServiceWorkers {
   #setup = new AbortController();
 
   constructor(
-    private readonly page: Pick<Page, "frames" | "isClosed" | "mainFrame">,
+    private readonly page: PolicyPage,
     private readonly endpoint: BrowserObservationEndpoint,
     private readonly targetId: string,
     private readonly commandTimeoutMs: number = selectedCdpCommandTimeoutMs(
@@ -206,11 +214,15 @@ export class PlaywrightScenarioServiceWorkers {
     void ready.catch(() => undefined);
   }
 
+  private isCurrent(target: PolicyTarget): boolean {
+    return this.#targets.get(target.id) === target;
+  }
+
   private async initializeTarget(target: PolicyTarget): Promise<void> {
     try {
       if (this.#closed) return;
       await this.send(target.id, "Page.enable");
-      if (this.#closed) return;
+      if (this.#closed || !this.isCurrent(target)) return;
       const added = await this.send(
         target.id,
         "Page.addScriptToEvaluateOnNewDocument",
@@ -237,6 +249,7 @@ export class PlaywrightScenarioServiceWorkers {
         })()`,
         },
       );
+      if (!this.isCurrent(target)) return;
       target.identifier = added.identifier;
       if (!this.#closed)
         await this.send(target.id, "Target.setAutoAttach", {
@@ -246,10 +259,7 @@ export class PlaywrightScenarioServiceWorkers {
           filter: [{ type: "iframe", exclude: false }, { exclude: true }],
         });
     } finally {
-      if (
-        this.#targets.has(target.id) &&
-        target.id !== this.#session?.sessionId
-      )
+      if (this.isCurrent(target) && target.id !== this.#session?.sessionId)
         await this.send(target.id, "Runtime.runIfWaitingForDebugger");
     }
   }
@@ -277,7 +287,7 @@ export class PlaywrightScenarioServiceWorkers {
       await Promise.all(targets.map((target) => this.settleTarget(target)));
       if (
         targets.length === this.#targets.size &&
-        targets.every((target) => this.#targets.get(target.id) === target)
+        targets.every((target) => this.isCurrent(target))
       )
         return;
     }
@@ -287,7 +297,7 @@ export class PlaywrightScenarioServiceWorkers {
     try {
       await Promise.race([target.ready, target.detached]);
     } catch (cause: unknown) {
-      if (this.#targets.get(target.id) === target) throw cause;
+      if (this.isCurrent(target)) throw cause;
     }
   }
 
@@ -321,7 +331,7 @@ export class PlaywrightScenarioServiceWorkers {
       throw new BrowserObservationError(OPERATION, "protocol_error");
   }
 
-  private async restorePlaywrightFrame(frame: Frame): Promise<void> {
+  private async restorePlaywrightFrame(frame: PolicyFrame): Promise<void> {
     try {
       const failure = await frame.evaluate(this.restorationScript());
       if (failure === "policy_owned")
@@ -335,7 +345,7 @@ export class PlaywrightScenarioServiceWorkers {
     }
   }
 
-  private async stopMainFrame(frame: Frame): Promise<void> {
+  private async stopMainFrame(frame: PolicyFrame): Promise<void> {
     try {
       await frame.evaluate("globalThis.stop()");
     } catch (cause: unknown) {
@@ -380,7 +390,7 @@ export class PlaywrightScenarioServiceWorkers {
 
   close(stopLoading = false): Promise<void> {
     this.#closed = true;
-    this.#stopRequested ||= stopLoading;
+    if (stopLoading) this.#stopRequest ??= new RetryableClose();
     this.#session?.connection.beginCleanupGrace(
       POLICY_CLEANUP_CONFIRMATION_TIMEOUT_MS,
     );
@@ -398,36 +408,44 @@ export class PlaywrightScenarioServiceWorkers {
   }
 
   private fulfillStopRequest(): Promise<void> {
-    if (!this.#stopRequested || this.#loadingStopped) return Promise.resolve();
-    if (this.#stopPromise !== undefined) return this.#stopPromise;
-    const stopping = (async () => {
-      if (this.page.isClosed()) {
-        this.#loadingStopped = true;
+    return (
+      this.#stopRequest?.run(() => this.stopLoading()) ?? Promise.resolve()
+    );
+  }
+
+  private async stopLoading(): Promise<void> {
+    if (this.page.isClosed()) return;
+    const session = this.#session;
+    if (
+      !this.#released &&
+      !this.#detached &&
+      session?.sessionId !== undefined
+    ) {
+      try {
+        await this.send(session.sessionId, "Page.stopLoading");
         return;
+      } catch (cause: unknown) {
+        if (!this.#detached) throw cause;
       }
-      const session = this.#session;
-      if (
-        !this.#released &&
-        !this.#detached &&
-        session?.sessionId !== undefined
-      ) {
-        try {
-          await this.send(session.sessionId, "Page.stopLoading");
-        } catch (cause: unknown) {
-          if (!this.#detached) throw cause;
-          await this.stopMainFrame(this.page.mainFrame());
-        }
-      } else {
-        await this.stopMainFrame(this.page.mainFrame());
+    }
+    await this.stopMainFrame(this.page.mainFrame());
+  }
+
+  private async removeTargetScript(target: PolicyTarget): Promise<void> {
+    if (this.#detached || target.identifier === undefined) return;
+    try {
+      await this.send(target.id, "Page.removeScriptToEvaluateOnNewDocument", {
+        identifier: target.identifier,
+      });
+    } catch (cause: unknown) {
+      if (!this.isCurrent(target)) return;
+      if (!isCdpSessionGoneRejection(cause)) throw cause;
+      if (target.id !== this.#session?.sessionId) {
+        target.markDetached();
+        this.#targets.delete(target.id);
       }
-      this.#loadingStopped = true;
-    })();
-    this.#stopPromise = stopping;
-    const clearStop = (): void => {
-      if (this.#stopPromise === stopping) this.#stopPromise = undefined;
-    };
-    void stopping.then(clearStop, clearStop);
-    return stopping;
+    }
+    delete target.identifier;
   }
 
   private async restore(): Promise<void> {
@@ -451,25 +469,8 @@ export class PlaywrightScenarioServiceWorkers {
           this.settleTargetForRestore(target),
         ),
       );
-      for (const target of this.#targets.values()) {
-        if (!this.#detached && target.identifier !== undefined) {
-          try {
-            await this.send(
-              target.id,
-              "Page.removeScriptToEvaluateOnNewDocument",
-              { identifier: target.identifier },
-            );
-          } catch (cause: unknown) {
-            const gone = isCdpSessionGoneRejection(cause);
-            if (!gone && this.#targets.get(target.id) === target) throw cause;
-            if (gone && target.id !== session.sessionId) {
-              target.markDetached();
-              this.#targets.delete(target.id);
-            }
-          }
-          delete target.identifier;
-        }
-      }
+      for (const target of this.#targets.values())
+        await this.removeTargetScript(target);
       if (!this.#detached && session.sessionId !== undefined) {
         await this.restoreMainFrame(session.sessionId);
       } else {

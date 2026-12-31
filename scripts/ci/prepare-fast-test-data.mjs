@@ -1,4 +1,5 @@
 import { mkdir, writeFile } from "node:fs/promises";
+import { zstdCompressSync } from "node:zlib";
 
 import { tsImport } from "tsx/esm/api";
 
@@ -11,10 +12,11 @@ const { canonicalSchemas } = await tsImport(
 );
 
 await mkdir(".cache", { recursive: true });
+const data = {
+  cliDetailCommands: await completeDetailCommands(),
+  schemas: [...canonicalSchemas()],
+};
 await writeFile(
-  ".cache/ci-fast-test-data.json",
-  JSON.stringify({
-    cliDetailCommands: await completeDetailCommands(),
-    schemas: [...canonicalSchemas()],
-  }),
+  ".cache/ci-fast-test-data.json.zst",
+  zstdCompressSync(JSON.stringify(data)),
 );

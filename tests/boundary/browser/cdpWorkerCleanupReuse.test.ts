@@ -11,6 +11,14 @@ import { trackBrowser } from "./cdpBrowserProvider.support.js";
 import { waitFor } from "../../support/testWait.js";
 
 const workerSessionId = "explicit-worker-session";
+const attachmentFailures = {
+  "attach-cancel": { _tag: "AnalysisCancelledError" },
+  "attach-timeout": { reason: "timeout" },
+  "attach-disconnected": { reason: "disconnected" },
+  "attach-rejected": { reason: "protocol_error" },
+  "attach-unsupported": { reason: "protocol_error" },
+  "attach-malformed": { reason: "protocol_error" },
+} as const;
 const explicitCleanupCases = [
   ["shared_worker", "detached"],
   ["worker", "detached"],
@@ -66,9 +74,13 @@ it.each(explicitCleanupCases)(
       }
       const result = await inspecting;
       if (attachFailed) {
-        expect(result.ok).toBe(false);
-        if (confirmedRejection || outcome === "attach-malformed")
-          expect(result).toMatchObject({ error: { reason: "protocol_error" } });
+        expect(result).toMatchObject({
+          ok: false,
+          error: {
+            operation: "inspect_web_page",
+            ...attachmentFailures[outcome],
+          },
+        });
       } else if (!result.ok) throw result.error;
       expect(
         browser.commands.some(
@@ -316,20 +328,20 @@ function startExplicitWorkerBrowser(
         return { code: -32_000, message: "Detach rejected" };
       return undefined;
     },
-    commandDelayMs: ({ method, params }) => {
+    hangOnCommand: ({ method, params }) => {
       if (
         onAttach !== undefined &&
         method === "Target.attachToTarget" &&
         params.targetId === "explicit-worker"
       ) {
         onAttach();
-        return 250;
+        return true;
       }
-      return undefined;
+      return (
+        outcome === "timeout" &&
+        method === "Target.detachFromTarget" &&
+        params.sessionId === workerSessionId
+      );
     },
-    hangOnCommand: ({ method, params }) =>
-      outcome === "timeout" &&
-      method === "Target.detachFromTarget" &&
-      params.sessionId === workerSessionId,
   });
 }
