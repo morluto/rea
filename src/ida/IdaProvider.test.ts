@@ -1,4 +1,5 @@
 import { gamecubeDolTargetFixture } from "../domain/gamecubeDol.fixture.js";
+import { espAppTargetFixture } from "../domain/espAppTarget.fixture.js";
 import { AnalysisSettings } from "../application/AnalysisSettings.js";
 import { runtimeAnalysisConfig } from "../config/runtimeAnalysisSettings.js";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
@@ -224,6 +225,29 @@ it.each(["missing", "file", "directory", "omitted"] as const)(
 );
 
 describe("IDA provider target support", () => {
+  it("preserves the ESP app slot when refusing it before IDA setup", async () => {
+    const config = parseConfig({});
+    if (!config.ok) throw config.error;
+    const provider = new IdaProvider(config.value, {});
+    const target = espAppTargetFixture("ota_0");
+    const support = provider.inspectTargetSupport(target);
+    expect(support).toMatchObject({
+      status: "unsupported",
+      code: "target_format_unsupported",
+      reason: expect.stringContaining('open_binary with provider_id "ghidra"'),
+      diagnostics: {
+        selection: { occurrence_id: target.espApp.occurrence_id },
+      },
+    });
+    expect(await provider.resolveAnalysisProfile(target)).toMatchObject({
+      ok: false,
+      error: {
+        _tag: "AnalysisCapabilityUnavailableError",
+        remediationAction: expect.stringContaining(target.espApp.occurrence_id),
+      },
+    });
+  });
+
   it("declines caller-selected gamecube-dol targets", () => {
     const config = parseConfig({});
     if (!config.ok) throw new Error("expected valid configuration");

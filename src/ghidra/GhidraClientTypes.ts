@@ -4,6 +4,7 @@ import type { BridgeMaxRequestBytes } from "../config/bridgeMaxRequestBytes.js";
 import type { GhidraCancelGrace } from "../config/ghidraCancelGrace.js";
 import type { GhidraCheckpointSaveWait } from "../config/ghidraCheckpointSaveWait.js";
 import type { BridgeMaxReplyBytes } from "../config/bridgeMaxReplyBytes.js";
+import type { EspAppTarget } from "./GhidraEspAppProfile.js";
 import type {
   UniversalMachOSlice,
   MachODebugCompanion,
@@ -56,6 +57,7 @@ export interface GhidraClientOptions {
   readonly diagnosticsDir?: string;
   readonly targetPath: string;
   readonly targetSha256: string;
+  readonly espAppTarget?: EspAppTarget;
   readonly companionDsymSha256?: string | null;
   readonly existingProject?: boolean;
   readonly debugCompanion?: MachODebugCompanion;

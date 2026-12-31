@@ -270,6 +270,73 @@ even a complete app image. When it does, its entry's `written_offset` and
 `written_end` say where, and a limitation says that the slot holds bytes the
 bootloader does not read; REA does not look for images in them.
 
+### Open one ESP app in Ghidra
+
+Use this to read an ESP32-C3, ESP32-C6 or ESP32-H2 app as code. It needs
+Ghidra on Linux or macOS. Open the **original flash dump**, not an extracted
+partition, so that every address keeps its position in the dump.
+
+1. Run `inspect_artifact` on the dump. Find the app under `apps[]` and check
+   that its `facts.image.chip.target` is `esp32c3`, `esp32c6` or `esp32h2`.
+   The summary view calls this field `summary.chip`.
+2. Find the entry whose `logical_path` equals that app's `path` and copy its
+   `occurrence_id`. Two slots can hold identical bytes and still have
+   different IDs. If the slot is unclear, ask the person which one they mean.
+3. Reopen the dump with the ID, the chip and the same offsets as before.
+   Omit the offsets if you used the defaults.
+
+```sh
+rea inspect-artifact dump.bin --target-format esp-flash-image \
+  --flash-offset 0x1000 --partition-table-offset 0x8000 --detail complete --json
+rea inspect-native-load-image dump.bin --provider ghidra \
+  --target-format esp-app-program --chip esp32c3 --occurrence-id "$SLOT" \
+  --flash-offset 0x1000 --partition-table-offset 0x8000 --detail complete --json
+```
+
+On MCP, call `open_binary` with the dump's absolute `path`,
+`provider_id: "ghidra"`, `format: "esp-app-program"`, `chip`, `occurrence_id`
+and the same `flash_offset` and `partition_table_offset`. Then call
+`inspect_native_load_image`.
+
+The result lists each segment's load `address`, with its `dump_offset` and
+`flash_address` under `backing`. To turn another address into a dump offset,
+subtract the region's `address` and add `backing.dump_offset`. Start reading
+at `entry.address`.
+
+REA opens an app only when the partition is plaintext, the image checksum and
+appended SHA-256 are valid, every segment fits one known placement, no two
+segments overlap, and the declared entry falls in a segment. Otherwise it
+names the check that failed, and the inventory stays available. On an
+ESP32-C6 or ESP32-H2, a segment can pass `0x42200000` only when the app
+declares a [page size](esp-image.md#segments) that covers it. Bytes left in
+the slot by an earlier, larger update do not block the open. REA maps only the
+verified image and reports where the other bytes start.
+
+Before the first answer, REA compares the segments, bytes, dump offsets and
+entry that Ghidra imported with the selected app. A mismatch stops the open.
+
+A valid app can still sit in a doubtful layout, such as a table that fails its
+MD5 check or a dump start that nothing confirms. These notes appear in
+`app.layout_limitations` and in the limitations of later results.
+
+These points stay unknown or are analysis choices:
+
+- The running slot, peripheral values, ROM contents and boot path are unknown.
+- Ghidra treats loaded segments as writable, flash mappings as read-only and
+  both as executable. A stored initial value can change at runtime.
+- The generic RISC-V processor model does not confirm the chip's instruction
+  extensions or the build's calling convention.
+- Ghidra can split one function in two when code continues after an early
+  return.
+- Ghidra can miss functions that it cannot reach from the entry. If
+  `inspect_native_instruction` reports `not-in-listing`, use `read_bytes`
+  before concluding that the code is absent.
+
+This route needs a fresh import with default analysis settings. It refuses an
+existing project, a checkpoint folder, seeds, and language or analyzer
+overrides. An older REA cannot read a saved Evidence bundle that contains one
+of these app selections.
+
 ### OTA data
 
 The otadata partition holds two `esp_ota_select_entry_t` records, one at the

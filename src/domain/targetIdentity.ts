@@ -3,13 +3,15 @@ import { z } from "zod";
 
 import type {
   BinaryTarget,
+  EspFlashTargetSelection,
   UniversalMachOSliceIdentity,
 } from "./binaryTargetTypes.js";
-import { digestSchema } from "./digests.js";
+import { digestSchema, prefixedDigestSchema } from "./digests.js";
 import {
   DIRECTORY_TREE_DIGEST_ALGORITHM,
   DIRECTORY_TREE_DIGEST_VERSION,
 } from "./directoryTreeDigest.js";
+import { espAppChipSchema } from "./firmware/espAppChip.js";
 import {
   rawBinaryEntryPointSchema,
   rawLoadIdentity,
@@ -19,6 +21,20 @@ import { sha256Hex } from "../kernel/sha256Hex.js";
 
 const flashOffsetSchema = z.number().int().min(0).max(0xffff_ffff).nullable();
 const fatCpuSchema = z.number().int().min(0).max(0xffff_ffff).nullable();
+
+export const espAppProgramDeclaration = {
+  format: z.literal("esp-app-program"),
+  architecture: z.literal("riscv"),
+};
+
+export const espAppTargetSelectionSchema = z.strictObject({
+  kind: z.literal("esp-app"),
+  version: z.literal(1),
+  occurrence_id: prefixedDigestSchema("occ"),
+  chip: espAppChipSchema,
+  flash_offset: flashOffsetSchema,
+  partition_table_offset: flashOffsetSchema,
+});
 
 export const fileTargetSelectionSchema = z.discriminatedUnion("kind", [
   z.strictObject({
@@ -38,6 +54,7 @@ export const fileTargetSelectionSchema = z.discriminatedUnion("kind", [
     cpu_type: fatCpuSchema,
     cpu_subtype: fatCpuSchema,
   }),
+  espAppTargetSelectionSchema,
 ]);
 
 export type FileTargetSelection = z.infer<typeof fileTargetSelectionSchema>;
@@ -57,6 +74,34 @@ export interface FileTargetIdentity {
   readonly architecture: string | null;
   readonly selection: FileTargetSelection | null;
 }
+
+const SELECTION_KINDS: ReadonlyMap<string, FileTargetSelection["kind"]> =
+  new Map([
+    ["raw-binary", "entry-point"],
+    ["gamecube-dol", "entry-point"],
+    ["esp-flash-image", "esp-flash"],
+    ["mach-o-universal", "universal-slice"],
+    [espAppProgramDeclaration.format.value, "esp-app"],
+  ]);
+
+export const isSelectedProgramFormat = (format: string): boolean =>
+  format === espAppProgramDeclaration.format.value;
+
+export const fileTargetSelectionIssue = (
+  { format, selection }: Pick<FileTargetIdentity, "format" | "selection">,
+  role: "observation" | "open-target",
+): string | undefined => {
+  const expected = SELECTION_KINDS.get(format);
+  if (selection !== null && selection.kind !== expected)
+    return `A ${selection.kind} selection does not apply to format ${format}`;
+  if (
+    selection === null &&
+    expected !== undefined &&
+    (role === "open-target" || isSelectedProgramFormat(format))
+  )
+    return `Format ${format} requires a ${expected} selection`;
+  return undefined;
+};
 
 export const directoryTargetIdentitySchema = z.strictObject({
   kind: z.literal("directory"),
@@ -212,6 +257,21 @@ const rawBinarySelection = (
   };
 };
 
+export const espFlashSelectionFields = (
+  selection: EspFlashTargetSelection,
+) => ({
+  flash_offset: selection.flashOffset,
+  partition_table_offset: selection.partitionTableOffset,
+});
+
+export const espAppSelectionFields = (
+  target: Extract<BinaryTarget, { format: "esp-app-program" }>,
+) => ({
+  occurrence_id: target.espApp.occurrence_id,
+  chip: target.espApp.chip.target,
+  ...espFlashSelectionFields(target.espFlash),
+});
+
 export const binaryTargetSelection = (
   target: BinaryTarget,
 ): FileTargetSelection | null =>
@@ -220,17 +280,15 @@ export const binaryTargetSelection = (
     : target.format === "gamecube-dol"
       ? { kind: "entry-point", entry_point: target.entryPoint }
       : target.format === "esp-flash-image"
-        ? {
-            kind: "esp-flash",
-            flash_offset: target.espFlash.flashOffset,
-            partition_table_offset: target.espFlash.partitionTableOffset,
-          }
-        : target.format === "mach-o-universal"
-          ? universalSliceSelection(
-              target.universalSlice,
-              target.universalSlices,
-            )
-          : null;
+        ? { kind: "esp-flash", ...espFlashSelectionFields(target.espFlash) }
+        : target.format === "esp-app-program"
+          ? { kind: "esp-app", version: 1, ...espAppSelectionFields(target) }
+          : target.format === "mach-o-universal"
+            ? universalSliceSelection(
+                target.universalSlice,
+                target.universalSlices,
+              )
+            : null;
 
 export const binaryTargetIdentity = (
   target: BinaryTarget,

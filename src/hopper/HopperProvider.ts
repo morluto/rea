@@ -36,6 +36,7 @@ import {
   selectedHopperLauncherPath,
 } from "../hopperPaths/HopperLauncherDiscovery.js";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
+import { espAppProgramProviderSupport } from "../domain/providerAlternativeRecovery.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import type { Logger } from "pino";
 import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
@@ -166,6 +167,8 @@ export class HopperProvider implements AnalysisProviderCandidate {
   }
 
   inspectTargetSupport(target: BinaryTarget): ProviderTargetSupport {
+    if (target.format === "esp-app-program")
+      return espAppProgramProviderSupport(target);
     const diagnostics = {
       target_kind: target.kind,
       target_format: target.format,

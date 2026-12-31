@@ -1,6 +1,6 @@
 {
   "schemas": {
-    "input compact": "8d911b3743ead52b",
+    "input compact": "e21913b692224c5c",
     "output compact": "9cda19dfa1310afa"
   },
   "patterns": {
@@ -8,7 +8,8 @@
       "^(?:[A-Za-z]:)?[\\x2f\\\\][^\\x00]*$",
       "^0[Xx][0-9A-Fa-f]{1,8}$",
       "^0x[0-9A-Fa-f]{1,16}$",
-      "^[a-z][\\-0-9a-z]*$"
+      "^[a-z][\\-0-9a-z]*$",
+      "^occ_[0-9a-f]{64}$"
     ]
   }
 }

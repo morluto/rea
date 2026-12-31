@@ -177,7 +177,7 @@ range you need. Both files remain available for extraction.
 | `mapped`     | Inside the chip's IROM, DROM or, where the MMU is per memory type, PSRAM range (`soc.h`)          |
 | `loaded`     | `should_load` selects it: not mapped, at or above `0x10000000`. RAM ranges are not checked        |
 | `not-loaded` | Below `0x10000000`: the padding segments esptool writes at address 0, including `--secure-pad-v2` |
-| `unknown`    | The chip is unknown, or the mapping depends on the bootloader's MMU page size                     |
+| `unknown`    | The chip is unknown, or no declared MMU page size places the address                              |
 
 `loaded` does not mean the bootloader accepts the segment. Before loading,
 ESP-IDF's `verify_load_addresses` rejects the image when a loaded segment is
@@ -189,10 +189,12 @@ RAM ranges.
 Padding segments are inventoried and extractable, but are never load regions.
 When waking from deep sleep, ESP-IDF also skips RTC-memory segments; that
 runtime case is not modelled. ESP32-C6 and ESP32-H2 map flash from
-`0x42000000` through 256 pages of the bootloader's configured MMU page size,
-which no image records. The app descriptor's page size describes the app's
-build, not the bootloader's. With page sizes from 8 KiB (which the hardware
-supports and esptool builds for) to 64 KiB, segments from `0x42200000` to
+`0x42000000` through 256 MMU pages. REA uses the page size that the app
+descriptor declares. Bootloaders from ESP-IDF v5.4 read that value and set the
+MMU to it. An older bootloader must be built with the same size. With 64 KiB
+pages the range ends at `0x43000000`. A limitation names the page size when a
+segment passes `0x42200000`, the end of the range with 8 KiB pages. Apps built
+before v5.4 declare no page size, so their segments from `0x42200000` to
 `0x43000000` are `unknown`. Ranges follow ESP-IDF's `should_map`, not esptool's
 wider placement ranges.
 

@@ -1,3 +1,9 @@
+import { attestGhidraEspAppLoadImage } from "./GhidraEspAppLoadImage.js";
+import {
+  ghidraEspAppTargetDiagnostics,
+  type EspAppTarget,
+} from "./GhidraEspAppProfile.js";
+import { parseGhidraInventoryResult } from "./GhidraInventoryValues.js";
 import {
   ghidraAsciiLiteralCandidate,
   ghidraAsciiLiteralSubstring,
@@ -1031,11 +1037,16 @@ export class GhidraClient {
       },
     );
     const { elapsed_ms: elapsedMs } = primary.diagnostics;
+    const { espAppTarget } = this.#options;
     primary = await this.#withMemoryCgroupEvidence(
       primary.withDiagnostics(
-        elapsedMs === undefined
-          ? refreshed.diagnostics
-          : { ...refreshed.diagnostics, elapsed_ms: elapsedMs },
+        {
+          ...refreshed.diagnostics,
+          ...(elapsedMs === undefined ? {} : { elapsed_ms: elapsedMs }),
+          ...(espAppTarget === undefined
+            ? {}
+            : ghidraEspAppTargetDiagnostics(espAppTarget)),
+        },
         refreshed.message,
       ),
     );
@@ -1289,6 +1300,7 @@ export class GhidraClient {
                 keepContainer: this.#options.universalContainerImport === true,
               }),
           ...(this.#options.existingProject === true ||
+          this.#options.espAppTarget !== undefined ||
           this.#options.debugCompanion !== undefined
             ? { skipCompanionDsym: true }
             : {}),
@@ -1523,6 +1535,14 @@ export class GhidraClient {
     const completed = await this.#connectAndHandshake(endpoint, deadline);
     if (!completed.ok) return this.#startupFailure(completed.error, deadline);
     await launched.value.onReady?.(deadline.signal);
+    if (this.#options.espAppTarget !== undefined) {
+      const mismatch = await this.#espAppMapFailure(
+        this.#options.espAppTarget,
+        deadline,
+      );
+      if (mismatch !== undefined)
+        return this.#startupFailure(mismatch, deadline);
+    }
     try {
       await this.#lineage.observe(this.#launch);
     } catch (cause: unknown) {
@@ -1658,6 +1678,66 @@ export class GhidraClient {
     }
     await rm(staged.path, { force: true });
     this.#checkpointStaging = undefined;
+  }
+
+  async #espAppMapFailure(
+    target: EspAppTarget,
+    deadline: ProviderStartupDeadline,
+  ): Promise<GhidraSessionError | undefined> {
+    const limits = this.#wire.sessionLimits();
+    const observed = await this.#wire.request(
+      "inspect_native_load_image",
+      {},
+      {
+        signal: deadline.signal,
+        timeoutMs: deadline.remainingMs(),
+        ...(limits === undefined ? {} : { limits }),
+      },
+    );
+    if (!observed.ok)
+      return observed.error.kind === "cancelled" ||
+        observed.error.kind === "timeout"
+        ? this.#interruptionFailure(deadline, observed.error)
+        : observed.error;
+    const measured = parseGhidraInventoryResult(
+      "inspect_native_load_image",
+      observed.value,
+      null,
+    );
+    if (!measured.ok)
+      return this.#failure(
+        "protocol",
+        "Ghidra returned an invalid ESP app memory map",
+        measured.error,
+      );
+    const verified = attestGhidraEspAppLoadImage(target, measured.value.value);
+    if (verified.ok && verified.value.status === "verified") return undefined;
+    const failedCheck =
+      verified.ok && "checks" in verified.value
+        ? verified.value.checks.find((item) => !item.matched)
+        : undefined;
+    const message = "Ghidra's memory map does not match the selected ESP app";
+    return this.#failure(
+      "admission",
+      message,
+      new ProviderAdapterError("ghidra", "open_binary", {
+        userMessage: `${message}. Startup stopped before returning native results.`,
+        remediationAction:
+          "Reinspect the original ESP flash dump and confirm the app occurrence and offsets. Resolve any cleanup failure before reopening that occurrence.",
+        diagnostics: {
+          reason: "esp_app_map_mismatch",
+          ...ghidraEspAppTargetDiagnostics(target),
+          ...(failedCheck === undefined
+            ? {}
+            : {
+                failed_check: failedCheck.name,
+                expected: failedCheck.expected,
+                observed: failedCheck.observed,
+              }),
+          ...(verified.ok ? {} : { comparison_error: verified.error }),
+        },
+      }),
+    );
   }
 
   async #connectAndHandshake(

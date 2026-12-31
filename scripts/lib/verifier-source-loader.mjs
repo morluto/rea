@@ -5,6 +5,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const sourceRoots = [
   fileURLToPath(new URL("../../src/", import.meta.url)),
+  fileURLToPath(new URL("../../tests/fixtures/", import.meta.url)),
   fileURLToPath(new URL("./", import.meta.url)),
 ];
 /** @type {nodeModule.ModuleHooks | undefined} */

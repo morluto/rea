@@ -13,6 +13,7 @@ import {
 } from "../domain/rawBinary.js";
 import { architectureVariantSchema } from "../domain/architectureVariant.js";
 import { z } from "zod";
+import { espAppTargetSelectionSchema } from "../domain/targetIdentity.js";
 import {
   espFlashAddressSchema,
   espFlashSelectionError,
@@ -42,6 +43,8 @@ export const openBinaryLoadSelection = (input: {
     | NativeLoadSelection["architectureVariant"]
     | undefined;
   readonly vector_table_address?: string | undefined;
+  readonly occurrence_id?: string | undefined;
+  readonly chip?: string | undefined;
 }): NativeLoadSelection => ({
   ...(input.format === undefined ? {} : { format: input.format }),
   ...(input.architecture === undefined
@@ -57,6 +60,10 @@ export const openBinaryLoadSelection = (input: {
   ...(input.vector_table_address === undefined
     ? {}
     : { vectorTableAddress: input.vector_table_address }),
+  ...(input.occurrence_id === undefined
+    ? {}
+    : { occurrenceId: input.occurrence_id }),
+  ...(input.chip === undefined ? {} : { chip: input.chip }),
 });
 
 const targetFormatHintSchema = z.enum(TARGET_FORMAT_HINTS);
@@ -67,7 +74,7 @@ export const openBinaryInputSchema = z
     format: targetFormatHintSchema
       .optional()
       .describe(
-        "Explicit interpretation: dos-com or raw-binary (headerless), gamecube-dol (GameCube/Wii DOL, never auto-detected), esp-flash-image (an ESP flash dump read with flash_offset and partition_table_offset), or esp8266-image (an ESP8266 firmware image, never auto-detected because it shares the ESP32 image magic). Omission preserves header-based detection.",
+        "Explicit interpretation: dos-com or raw-binary (headerless), gamecube-dol (GameCube/Wii DOL, never auto-detected), esp-flash-image (an ESP flash dump read with flash_offset and partition_table_offset), esp-app-program (one selected ESP RISC-V app in that dump), or esp8266-image (an ESP8266 firmware image, never auto-detected because it shares the ESP32 image magic). Omission preserves header-based detection.",
       ),
     architecture: binaryArchitectureSchema
       .optional()
@@ -94,15 +101,25 @@ export const openBinaryInputSchema = z
       .describe(
         "Address of the M-profile vector table (0xhex) when it is not at base_address, such as after a bootloader header. Only when entry_point is omitted.",
       ),
+    occurrence_id: espAppTargetSelectionSchema.shape.occurrence_id
+      .optional()
+      .describe(
+        "App partition occurrence_id from inspect_artifact on this ESP flash dump. Required with format=esp-app-program. Omit for other formats.",
+      ),
+    chip: espAppTargetSelectionSchema.shape.chip
+      .optional()
+      .describe(
+        "Chip declared by the selected app header. Required with format=esp-app-program. Omit for other formats.",
+      ),
     flash_offset: espFlashAddressSchema
       .optional()
       .describe(
-        "Flash address (0xhex) of the dump's first byte, when it does not start at flash address 0. Only with format=esp-flash-image.",
+        "Flash address (0xhex) of the dump's first byte, when it does not start at flash address 0. Only with format=esp-flash-image or esp-app-program.",
       ),
     partition_table_offset: espFlashAddressSchema
       .optional()
       .describe(
-        "Flash address (0xhex, a multiple of 0x1000) of the partition table, which disables the table scan. Only with format=esp-flash-image.",
+        "Flash address (0xhex, a multiple of 0x1000) of the partition table, which disables the table scan. Only with format=esp-flash-image or esp-app-program.",
       ),
     function_bounds_path: absoluteLocalPathStringSchema
       .optional()
@@ -194,6 +211,8 @@ export const openBinaryTargetSelection = (
     | "base_address"
     | "architecture_variant"
     | "vector_table_address"
+    | "occurrence_id"
+    | "chip"
     | "dsym_path"
     | "flash_offset"
     | "partition_table_offset"

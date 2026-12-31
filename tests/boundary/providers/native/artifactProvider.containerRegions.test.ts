@@ -158,6 +158,7 @@ interface RegionFormat {
   readonly paths?: readonly string[];
   readonly selected?: true;
   readonly probes?: readonly string[];
+  readonly rationale?: RegExp;
   readonly carrier?: Parameters<typeof expectCarrierProbes>[1];
   readonly limitation?: string;
   readonly offers?: string;
@@ -628,7 +629,9 @@ it.each<RegionFormat>([
     summaryRoot: { kind: "esp-flash-image-summary" },
     region: "partitions/ota_1.bin",
     regionFacts: {},
-    probes: ["inspect_esp_nvs", "inspect_artifact"],
+    probes: ["inspect_esp_nvs", "inspect_artifact", "open_binary"],
+    rationale:
+      /occurrence_id.*logical_path.*esp32c3.*esp32c6.*esp32h2.*esp-app-program/u,
   },
   {
     format: "ines",
@@ -818,6 +821,7 @@ it.each<RegionFormat>([
     contents,
     coverage = "complete",
     probes = [],
+    rationale,
     carrier,
     offers,
     paths,
@@ -849,6 +853,11 @@ it.each<RegionFormat>([
       expect(inspection.next_probes.map(({ operation }) => operation)).toEqual(
         probes,
       );
+    if (rationale !== undefined)
+      expect(inspection.next_probes.at(-1)).toMatchObject({
+        authority: "native-analysis-provider",
+        rationale: expect.stringMatching(rationale),
+      });
     const row = (logicalPath: string) => {
       const found = graph.occurrences.find(
         ({ logical_path }) => logical_path === logicalPath,
