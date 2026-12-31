@@ -73,6 +73,9 @@
 
 - Suggest `offset` for a misplaced `next_offset` whenever the active tool accepts the number, including zero. [#26832](https://github.com/morluto/rea/pull/26832) Thanks @XiaoBinGan.
 
+- Suggest `row_offset` or `method_offset` when a tool input receives the corresponding `next_*_offset` value returned by a previous page, instead of rejecting it as an unknown argument.
+
+
 - Honor token limits and offsets when a terminal command is missing a required argument. [#26855](https://github.com/morluto/rea/pull/26855) Thanks @2SinceJuly.
 
 - Let a cancelled Ghidra endpoint observation return while a previous file close finishes. [#26876](https://github.com/morluto/rea/pull/26876) Thanks @XiaoBinGan.

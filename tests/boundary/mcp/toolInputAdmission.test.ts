@@ -220,6 +220,107 @@ mcpTest(
         "Use 'offset'",
       );
     }
+    for (const [name, args, given, expected] of [
+      [
+        "inspect_sqlite_database",
+        { path: "/artifacts/database.sqlite", next_row_offset: 0 },
+        "next_row_offset",
+        "row_offset",
+      ],
+      [
+        "inspect_sqlite_database",
+        { path: "/artifacts/database.sqlite", next_row_offset: 20 },
+        "next_row_offset",
+        "row_offset",
+      ],
+      [
+        "inspect_jvm_debug_metadata",
+        { path: "/artifacts/Example.class", next_method_offset: 16 },
+        "next_method_offset",
+        "method_offset",
+      ],
+    ] as const) {
+      const { error } = parseMcpToolError(
+        await client.callTool({ name, arguments: args }),
+      );
+      expect(error.details, name).toMatchObject({
+        issues: expect.arrayContaining([
+          expect.objectContaining({
+            path: [given],
+            reason: "unknown_argument",
+            expected,
+          }),
+        ]),
+      });
+      expect(error.remediation.action, name).toContain(`Use '${expected}'`);
+    }
+    for (const [name, args, given, expected] of [
+      [
+        "inspect_sqlite_database",
+        {
+          path: "/artifacts/database.sqlite",
+          row_offset: 0,
+          next_row_offset: 20,
+        },
+        "next_row_offset",
+        "row_offset",
+      ],
+      [
+        "inspect_sqlite_database",
+        { path: "/artifacts/database.sqlite", next_row_offset: null },
+        "next_row_offset",
+        "row_offset",
+      ],
+      [
+        "inspect_sqlite_database",
+        { path: "/artifacts/database.sqlite", next_row_offset: "20" },
+        "next_row_offset",
+        "row_offset",
+      ],
+      [
+        "inspect_sqlite_database",
+        { path: "/artifacts/database.sqlite", next_row_offset: -1 },
+        "next_row_offset",
+        "row_offset",
+      ],
+      [
+        "inspect_sqlite_database",
+        { path: "/artifacts/database.sqlite", next_row_offset: 1.5 },
+        "next_row_offset",
+        "row_offset",
+      ],
+      [
+        "inspect_jvm_debug_metadata",
+        {
+          path: "/artifacts/Example.class",
+          method_offset: 0,
+          next_method_offset: 16,
+        },
+        "next_method_offset",
+        "method_offset",
+      ],
+      [
+        "inspect_jvm_debug_metadata",
+        { path: "/artifacts/Example.class", next_method_offset: 1.5 },
+        "next_method_offset",
+        "method_offset",
+      ],
+    ] as const) {
+      const { error } = parseMcpToolError(
+        await client.callTool({ name, arguments: args }),
+      );
+      expect(error.details, JSON.stringify(args)).toMatchObject({
+        issues: expect.arrayContaining([
+          expect.objectContaining({
+            path: [given],
+            reason: "unknown_argument",
+          }),
+        ]),
+      });
+      expect(error.remediation.action, JSON.stringify(args)).not.toContain(
+        `Use '${expected}'`,
+      );
+    }
     const structured = parseMcpToolError(
       await client.callTool({
         name: "trace_javascript_semantics",

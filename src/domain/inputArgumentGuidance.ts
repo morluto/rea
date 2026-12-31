@@ -82,6 +82,26 @@ const textCorrection = (
   }
 };
 
+const namedOffsetCorrection = (
+  argumentName: string,
+  fields: Readonly<Record<string, unknown>>,
+  value: unknown,
+): ArgumentMistakeGuidance | undefined => {
+  const match = /^next_([a-z][a-z0-9_]*)_offset$/u.exec(argumentName);
+  if (match === null) return undefined;
+  const expected = `${match[1]!}_offset`;
+  const field = argumentType(fields[expected]);
+  if (!(field instanceof z.ZodNumber) || typeof value !== "number")
+    return undefined;
+  return field.safeParse(value).success
+    ? argumentCorrection(
+        argumentName,
+        expected,
+        ` with the ${argumentName} returned by the previous page`,
+      )
+    : undefined;
+};
+
 const pageCorrection = (
   key: "next_cursor" | "next_offset",
   fields: Readonly<Record<string, unknown>>,
@@ -115,6 +135,12 @@ export const knownArgumentMistakeGuidance = (
   if (Object.hasOwn(fields, argumentName)) return undefined;
   if (argumentName === "next_cursor" || argumentName === "next_offset")
     return pageCorrection(argumentName, fields, argumentAt(argumentName));
+  const namedOffset = namedOffsetCorrection(
+    argumentName,
+    fields,
+    argumentAt(argumentName),
+  );
+  if (namedOffset !== undefined) return namedOffset;
   if (
     operation === "search_instructions" &&
     INSTRUCTION_QUERY_ALIASES.has(argumentName) &&
