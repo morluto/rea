@@ -1,4 +1,6 @@
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { readFile, rm } from "node:fs/promises";
+import { PassThrough } from "node:stream";
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { createSingleEntryZip } from "../../tests/fixtures/zipNames.js";
 import { serveInProcessCli } from "../../tests/support/cli/serveInProcessCli.js";
 import { expectRemoved } from "../../tests/support/expectRemoved.js";
@@ -8,11 +10,20 @@ import {
   type TestWorkspace,
 } from "../../tests/support/workspace/workspaceFixture.js";
 import * as batch from "../application/artifacts/ArtifactBatch.js";
+import { cliFailureOutcome } from "../cliLogging.js";
 import { createDirectAnalysis } from "../composition/directAnalysis.js";
 import { analysisErrorProjectionSchema } from "../domain/analysisErrorProjectionSchema.js";
+import {
+  artifactBatchConcurrencySchema,
+  artifactBatchManifestSchema,
+} from "../domain/artifactBatchManifest.js";
+import { err } from "../domain/result.js";
 import { CLI_COMMAND_REGISTRATIONS } from "./cliCommandRegistrations.js";
+import { parseCliOutputArguments } from "./cliOutput.js";
+import { createCliResultOutput } from "./cliResultOutput.js";
 import { createCliShell } from "./cliShell.js";
 import { closeCliResources } from "./cliResources.js";
+import { directFailureProjection } from "./directAnalysisFailure.js";
 
 let workspace: TestWorkspace;
 
@@ -133,6 +144,135 @@ it("emits the completed report in the cleanup error and retries staging removal"
     await closeCliResources();
   }
   await expectRemoved(remove.mock.calls[0]?.[0].toString());
+});
+
+it("keeps unread staged records on disk across CLI shutdown when heap drops after staging", async () => {
+  const { run } = await command();
+  const first = { id: "first", path: workspace.path("first.zip") };
+  const second = { id: "second", path: workspace.path("second.zip") };
+  const host = batch.createArtifactBatchHost();
+  const writes = vi.spyOn(host, "writeFile");
+  const heap = host.getHeapStatistics();
+  vi.spyOn(host, "getHeapStatistics").mockImplementation(() =>
+    writes.mock.calls.length === 2
+      ? { ...heap, total_available_size: 1024 }
+      : heap,
+  );
+  const runBatch = batch.runArtifactBatch;
+  const spy = vi
+    .spyOn(batch, "runArtifactBatch")
+    .mockImplementationOnce((manifest, options) =>
+      runBatch(manifest, { ...options, host }),
+    );
+  let retainedDir: string | undefined;
+  let secondStagedFile: string | undefined;
+  try {
+    const { stdout, exitCode } = await run(
+      JSON.stringify({ items: [first, second] }),
+      "--concurrency",
+      "1",
+      "--json",
+    );
+    expect(exitCode).toBe(1);
+    const body = JSON.parse(stdout);
+    retainedDir = body.details?.diagnostics?.retained_stage?.directory;
+    secondStagedFile =
+      body.details?.diagnostics?.retained_stage?.unread_records?.[1]
+        ?.staged_file;
+    expect(typeof retainedDir).toBe("string");
+    expect(typeof secondStagedFile).toBe("string");
+    if (retainedDir !== undefined) {
+      const retainedPath = retainedDir;
+      onTestFinished(() => rm(retainedPath, { recursive: true, force: true }));
+    }
+    expect(body).toMatchObject({
+      code: "resource_constraint",
+      details: {
+        resource: "memory",
+        diagnostics: {
+          retained_stage: {
+            directory: retainedDir,
+            unread_records: [
+              { index: 0, id: "first", path: first.path },
+              { index: 1, id: "second", path: second.path },
+            ],
+          },
+        },
+      },
+    });
+    expect(body.remediation.action).toContain(retainedDir);
+  } finally {
+    spy.mockRestore();
+    await closeCliResources();
+  }
+  if (typeof secondStagedFile !== "string")
+    throw new Error("Expected staged file path");
+  expect(JSON.parse(await readFile(secondStagedFile, "utf8"))).toMatchObject({
+    id: "second",
+    path: second.path,
+    status: "error",
+  });
+});
+
+it("preserves retained_stage diagnostics on an interactive terminal when no staged record fits in heap", async () => {
+  const first = { id: "first", path: workspace.path("first.zip") };
+  const analysis = createDirectAnalysis(workspace.environment);
+  const host = batch.createArtifactBatchHost();
+  const writes = vi.spyOn(host, "writeFile");
+  const heap = host.getHeapStatistics();
+  vi.spyOn(host, "getHeapStatistics").mockImplementation(() =>
+    writes.mock.calls.length === 1
+      ? { ...heap, total_available_size: 1024 }
+      : heap,
+  );
+  const outcome = await batch.runArtifactBatch(
+    artifactBatchManifestSchema.parse({ items: [first] }),
+    {
+      concurrency: artifactBatchConcurrencySchema.parse(1),
+      signal: new AbortController().signal,
+      retainCleanup: vi.fn(),
+      host,
+      inspect: async (path, parameters, signal, selection) => {
+        const result = await analysis.runProviderAnalysis(
+          path,
+          "inspect_artifact",
+          parameters,
+          undefined,
+          signal,
+          selection,
+        );
+        return result.ok ? result : err(directFailureProjection(result));
+      },
+    },
+  );
+  if (outcome.ok) throw new Error("Expected heap constraint failure");
+  const retainedStage = outcome.error.diagnostics?.retained_stage;
+  if (
+    typeof retainedStage !== "object" ||
+    retainedStage === null ||
+    !("directory" in retainedStage) ||
+    typeof retainedStage.directory !== "string"
+  )
+    throw new Error("Expected retained_stage directory");
+  const retainedDir = retainedStage.directory;
+  onTestFinished(() => rm(retainedDir, { recursive: true, force: true }));
+  const stream = Object.assign(new PassThrough(), { isTTY: true });
+  let written = "";
+  stream.on("data", (chunk: Buffer | string) => {
+    written += chunk.toString();
+  });
+  const output = createCliResultOutput(parseCliOutputArguments([]), stream);
+  if (output === undefined) throw new Error("Expected CLI result output");
+  await output.write(cliFailureOutcome(outcome.error), {
+    command: "batch-artifacts",
+    duration: "1ms",
+    failure: true,
+  });
+  await output.finish();
+  expect(written).toContain("retained_stage");
+  expect(written).toContain(JSON.stringify(retainedDir));
+  expect(written).toContain("unread_records");
+  expect(written).toContain("0.json");
 });
 
 it("succeeds with no items and with a directory using the default concurrency", async () => {

@@ -118,6 +118,10 @@ and an empty result array.
 
 REA saves each completed item in a temporary directory and checks that
 there is enough disk space and memory to assemble the ordered report.
+If available memory drops before all staged records can be read back, REA
+keeps that staging directory on disk and reports the unread record file paths
+under `details.diagnostics.retained_stage` so you can recover them and remove
+the directory afterwards.
 If the report is too large, split the manifest into smaller batches.
 Lowering `--concurrency` reduces simultaneous inspections but leaves the
 report size unchanged.

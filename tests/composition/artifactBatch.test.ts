@@ -8,9 +8,12 @@ import { expectRemoved } from "../support/expectRemoved.js";
 import {
   AnalysisCancelledError,
   AnalysisOutputError,
+  AnalysisResourceConstraintError,
   cancelledBy,
 } from "../../src/domain/analysisErrorCore.js";
 import { analysisErrorWithCancellation } from "../../src/domain/analysisErrorCancellation.js";
+import { projectAnalysisError } from "../../src/domain/analysisErrorProjection.js";
+import { InternalInvariantError } from "../../src/domain/internalInvariant.js";
 import { directAnalysisCleanupFailure } from "../../src/application/DirectAnalysisCleanup.js";
 import { ProviderCleanupError } from "../../src/domain/providerCleanupError.js";
 import { createEvidence } from "../../src/domain/evidence.js";
@@ -279,10 +282,11 @@ it("keeps the staging error and later readable records when recovery encounters 
   });
 });
 
-it("recovers only the records that still fit when heap headroom drops after staging", async () => {
+it("retains unread staged records on disk with recovery info when heap headroom drops after staging", async () => {
   const { options, directory } = batchFixture();
   const writes = vi.spyOn(options.host, "writeFile");
   const reads = vi.spyOn(options.host, "readFile");
+  const remove = vi.spyOn(options.host, "rm");
   const heap = options.host.getHeapStatistics();
   vi.spyOn(options.host, "getHeapStatistics").mockImplementation(() =>
     writes.mock.calls.length === manifest.items.length
@@ -290,18 +294,214 @@ it("recovers only the records that still fit when heap headroom drops after stag
       : heap,
   );
   const outcome = await runArtifactBatch(manifest, options);
-  await expectRemoved(directory());
+  const root = directory();
+  if (root === undefined) throw new Error("Expected staging directory");
+  onTestFinished(() => rm(root, { recursive: true, force: true }));
   expect(reads).toHaveBeenCalledTimes(1);
-  expect(outcome).toMatchObject({
-    ok: false,
-    error: {
-      resource: "memory",
-      partialObservation: {
+  expect(remove).not.toHaveBeenCalled();
+  expect(options.retainCleanup).not.toHaveBeenCalled();
+  if (outcome.ok) throw new Error("Expected heap constraint failure");
+  expect(outcome.error).toBeInstanceOf(AnalysisResourceConstraintError);
+  if (!(outcome.error instanceof AnalysisResourceConstraintError))
+    throw outcome.error;
+  expect(outcome.error).toMatchObject({
+    resource: "memory",
+    cleanupIncomplete: false,
+    partialObservation: {
+      summary: { total: 3, succeeded: 3, failed: 0 },
+      items: [{ id: "a", status: "ok" }],
+    },
+    diagnostics: {
+      retained_stage: {
+        directory: root,
         summary: { total: 3, succeeded: 3, failed: 0 },
-        items: [{ id: "a", status: "ok" }],
+        unread_records: [
+          { index: 1, id: "b", path: "b", staged_file: join(root, "1.json") },
+          { index: 2, id: "c", path: "c", staged_file: join(root, "2.json") },
+        ],
       },
     },
   });
+  expect(outcome.error.remediationAction).toContain(root);
+  const projected = projectAnalysisError(outcome.error, "invocation");
+  expect(projected.retryable).toBe(false);
+  expect(projected.remediation.action).toContain(root);
+  expect(projected.details).not.toHaveProperty("provider_diagnostics");
+  expect(JSON.parse(await readFile(join(root, "1.json"), "utf8"))).toEqual({
+    id: "b",
+    path: "b",
+    status: "ok",
+    result: evidence,
+  });
+  expect(JSON.parse(await readFile(join(root, "2.json"), "utf8"))).toEqual({
+    id: "c",
+    path: "c",
+    status: "ok",
+    result: evidence,
+  });
+});
+
+it("retains the staging directory and reports unreadable records when heap drops mid-readback after an earlier read error", async () => {
+  const { options, directory } = batchFixture();
+  const readError = Object.assign(new Error("read failed"), { code: "EIO" });
+  const heap = options.host.getHeapStatistics();
+  let readCalls = 0;
+  vi.spyOn(options.host, "readFile").mockImplementation(async (path) => {
+    readCalls++;
+    if (readCalls === 1) throw readError;
+    return readFile(path);
+  });
+  vi.spyOn(options.host, "getHeapStatistics").mockImplementation(() =>
+    readCalls >= 2 ? { ...heap, total_available_size: 10 * 1024 * 1024 } : heap,
+  );
+  const outcome = await runArtifactBatch(manifest, options);
+  const root = directory();
+  if (root === undefined) throw new Error("Expected staging directory");
+  onTestFinished(() => rm(root, { recursive: true, force: true }));
+  if (outcome.ok) throw new Error("Expected readback failure");
+  expect(outcome.error).toBeInstanceOf(AnalysisOutputError);
+  expect(outcome.error.cause).toBe(readError);
+  expect(outcome.error.partialObservation).toEqual({
+    summary: { total: 3, succeeded: 3, failed: 0 },
+    items: [{ id: "b", path: "b", status: "ok", result: evidence }],
+  });
+  expect(outcome.error.diagnostics).toMatchObject({
+    retained_stage: {
+      directory: root,
+      summary: { total: 3, succeeded: 3, failed: 0 },
+      unread_records: [
+        { index: 2, id: "c", path: "c", staged_file: join(root, "2.json") },
+      ],
+      unreadable_records: [
+        { index: 0, id: "a", path: "a", staged_file: join(root, "0.json") },
+      ],
+    },
+  });
+  expect(outcome.error.secondaryFailures).toMatchObject([
+    { resource: "memory" },
+  ]);
+  const projected = projectAnalysisError(outcome.error, "invocation");
+  expect(projected.details).not.toHaveProperty("provider_diagnostics");
+  expect(projected.remediation.action).toContain("unreadable_records");
+  expect(JSON.parse(await readFile(join(root, "2.json"), "utf8"))).toEqual({
+    id: "c",
+    path: "c",
+    status: "ok",
+    result: evidence,
+  });
+});
+
+it("retains every unread staged record on disk even when none fit in heap during recovery", async () => {
+  const { options, directory } = batchFixture();
+  const writes = vi.spyOn(options.host, "writeFile");
+  const reads = vi.spyOn(options.host, "readFile");
+  const heap = options.host.getHeapStatistics();
+  vi.spyOn(options.host, "getHeapStatistics").mockImplementation(() =>
+    writes.mock.calls.length === manifest.items.length
+      ? { ...heap, total_available_size: 1024 }
+      : heap,
+  );
+  const outcome = await runArtifactBatch(manifest, options);
+  const root = directory();
+  if (root === undefined) throw new Error("Expected staging directory");
+  onTestFinished(() => rm(root, { recursive: true, force: true }));
+  expect(reads).not.toHaveBeenCalled();
+  if (outcome.ok) throw new Error("Expected heap constraint failure");
+  expect(outcome.error.partialObservation).toBeUndefined();
+  expect(outcome.error.diagnostics).toMatchObject({
+    retained_stage: {
+      directory: root,
+      summary: { total: 3, succeeded: 3, failed: 0 },
+      unread_records: [
+        { index: 0, id: "a", path: "a", staged_file: join(root, "0.json") },
+        { index: 1, id: "b", path: "b", staged_file: join(root, "1.json") },
+        { index: 2, id: "c", path: "c", staged_file: join(root, "2.json") },
+      ],
+    },
+  });
+  expect(JSON.parse(await readFile(join(root, "0.json"), "utf8"))).toEqual({
+    id: "a",
+    path: "a",
+    status: "ok",
+    result: evidence,
+  });
+});
+
+it("marks capacity failures non-retryable and retains unread staged records when heap drops during recovery", async () => {
+  const { options, space, directory } = batchFixture();
+  space.mockResolvedValue({
+    ...(await statfs(tmpdir())),
+    bsize: 128 * 1024,
+    bavail: 1,
+  });
+  const heap = options.host.getHeapStatistics();
+  let heapChecks = 0;
+  vi.spyOn(options.host, "getHeapStatistics").mockImplementation(() => {
+    heapChecks++;
+    return heapChecks >= 3 ? { ...heap, total_available_size: 1024 } : heap;
+  });
+  const outcome = await runArtifactBatch(manifest, options);
+  const root = directory();
+  if (root === undefined) throw new Error("Expected staging directory");
+  onTestFinished(() => rm(root, { recursive: true, force: true }));
+  if (outcome.ok) throw new Error("Expected capacity constraint failure");
+  const projected = projectAnalysisError(outcome.error, "invocation");
+  expect(projected).toMatchObject({
+    code: "resource_constraint",
+    retryable: false,
+    retry_class: "change_first",
+    details: {
+      resource: "capacity",
+      diagnostics: {
+        retained_stage: {
+          directory: root,
+          unread_records: [
+            { index: 0, id: "a", path: "a", staged_file: join(root, "0.json") },
+          ],
+        },
+      },
+      secondary_failures: [{ code: "resource_constraint" }],
+    },
+  });
+  expect(projected.remediation.action).toContain(root);
+});
+
+it("cleans up the staging directory if an InternalInvariantError interrupts recovery after an unread record", async () => {
+  const { options, directory } = batchFixture();
+  const writes = vi.spyOn(options.host, "writeFile");
+  const heap = options.host.getHeapStatistics();
+  let heapAfterStage = 0;
+  vi.spyOn(options.host, "getHeapStatistics").mockImplementation(() => {
+    if (writes.mock.calls.length < manifest.items.length) return heap;
+    heapAfterStage++;
+    return heapAfterStage <= 2 ? { ...heap, total_available_size: 1024 } : heap;
+  });
+  vi.spyOn(options.host, "readFile").mockRejectedValueOnce(
+    new InternalInvariantError("unexpected invariant breach"),
+  );
+  await expect(runArtifactBatch(manifest, options)).rejects.toBeInstanceOf(
+    InternalInvariantError,
+  );
+  await expectRemoved(directory());
+});
+
+it("does not double-count earlier records when live heap shrinks during healthy report readback", async () => {
+  const { options, directory } = batchFixture();
+  const writes = vi.spyOn(options.host, "writeFile");
+  const reads = vi.spyOn(options.host, "readFile");
+  const heap = options.host.getHeapStatistics();
+  vi.spyOn(options.host, "getHeapStatistics").mockImplementation(() => {
+    if (writes.mock.calls.length < manifest.items.length) return heap;
+    return {
+      ...heap,
+      total_available_size:
+        reads.mock.calls.length === 0 ? 30 * 1024 * 1024 : 10 * 1024 * 1024,
+    };
+  });
+  const outcome = await runArtifactBatch(manifest, options);
+  await expectRemoved(directory());
+  if (!outcome.ok) throw outcome.error;
+  expect(outcome.value.items.map(({ id }) => id)).toEqual(["a", "b", "c"]);
 });
 
 it("refuses cumulative UTF-8 output before staging the record that exceeds heap headroom", async () => {
