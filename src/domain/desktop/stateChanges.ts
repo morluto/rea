@@ -62,7 +62,7 @@ interface WalkOptions {
   readonly generated?: GeneratedRecordIds | undefined;
   readonly keyed?: boolean;
   readonly outermost?: boolean;
-  readonly unlisted?: { added: string[]; removed: string[] };
+  readonly unlisted?: { added: CountSamples; removed: CountSamples };
   readonly format?: (
     pointer: string,
     older: boolean,
@@ -181,6 +181,25 @@ const keyedMembers = (
   });
 };
 
+type CountSamples = ReturnType<typeof countSamples>;
+
+const countSamples = () => {
+  const lists: string[] = [];
+  const extraKinds: string[] = [];
+  return {
+    full: (extraKind: boolean) =>
+      lists.length + (extraKind ? extraKinds.length : 0) >= MAX_LISTED,
+    add: (pointer: string, extraKind: boolean) => {
+      if (extraKind) extraKinds.push(pointer);
+      else {
+        if (lists.length + extraKinds.length === MAX_LISTED) extraKinds.pop();
+        lists.push(pointer);
+      }
+    },
+    paths: () => [...lists, ...extraKinds],
+  };
+};
+
 const sampleGroup = (item: JsonValue, format: string | null | undefined) => {
   if (format === "xml" && isXmlElement(item)) return item.name;
   const kind = format === "json" ? jsonCountKind(item) : undefined;
@@ -192,7 +211,7 @@ const sampleAddedArray = (into: Noting, list: string, value: JsonValue) => {
   if (
     into.older ||
     !added ||
-    added.length === MAX_LISTED ||
+    added.full(false) ||
     !Array.isArray(value) ||
     value.length < 2 ||
     into.format?.(list, false) !== "json"
@@ -200,13 +219,14 @@ const sampleAddedArray = (into: Noting, list: string, value: JsonValue) => {
     return;
   const seen = new Set<string>();
   for (const [index, item] of value.entries()) {
+    const extraKind = seen.size > 0;
+    if (added.full(extraKind)) break;
     const group = sampleGroup(item, "json");
     if (seen.has(group)) continue;
     const pointer = `${list}/${String(index)}`;
     if (pointer.length > MAX_LISTED_POINTER) break;
     seen.add(group);
-    added.push(pointer);
-    if (added.length === MAX_LISTED) break;
+    added.add(pointer, extraKind);
   }
 };
 
@@ -251,13 +271,15 @@ const walk = (
     const unlisted = into.older ? into.unlisted?.removed : into.unlisted?.added;
     let seen: Set<string> | undefined;
     const sampleForCounts = (item: JsonValue, key: string) => {
-      if (!unlisted || unlisted.length === MAX_LISTED) return;
+      const extraKind = format === "json" && seen !== undefined;
+      if (!unlisted || unlisted.full(extraKind)) return;
       const group = sampleGroup(item, format);
       if (seen?.has(group)) return;
       const pointer = `${list}/${escapeJsonPointerToken(key)}`;
       if (pointer.length > MAX_LISTED_POINTER) return;
       (seen ??= new Set()).add(group);
-      if (into.missing.listed.length === MAX_LISTED) unlisted.push(pointer);
+      if (into.missing.listed.length === MAX_LISTED)
+        unlisted.add(pointer, extraKind);
     };
     from.forEach((item, index) => {
       const member = members[index];
@@ -566,10 +588,7 @@ export const diffNamedMembers = (
   after: JsonValue,
   format: "json" | "xml" | "zip" = "xml",
 ) => {
-  const unlisted: { added: string[]; removed: string[] } = {
-    added: [],
-    removed: [],
-  };
+  const unlisted = { added: countSamples(), removed: countSamples() };
   const change = compareTrees(before, after, {
     keyed: true,
     outermost: true,
@@ -580,8 +599,8 @@ export const diffNamedMembers = (
     ...change,
     forCounts: {
       ...change,
-      added: [...change.added, ...unlisted.added],
-      removed: [...change.removed, ...unlisted.removed],
+      added: [...change.added, ...unlisted.added.paths()],
+      removed: [...change.removed, ...unlisted.removed.paths()],
     },
   };
 };

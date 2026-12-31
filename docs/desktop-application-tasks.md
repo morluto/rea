@@ -113,8 +113,10 @@ operation `describe_desktop_application_task` and predicate type
   the draft checks for 101 nodes and 100 edges. It samples arrays added
   directly to existing JSON objects, including those in readable ZIP
   entries. The draft samples up to 100 additional paths per direction for
-  counts only, one per JSON kind or XML tag in each list. For example, a
-  single task after 100 notes still gets a count. Replacing a record without
+  counts only. It prioritizes the first sample for each JSON list or XML
+  tag before sampling more kinds in the same JSON list. Even 201 distinct
+  card kinds leave room to check a second list. A single task after 100
+  notes still gets a count. Replacing a record without
   changing its kind’s count leaves both slots available for other kinds.
   A text file gains `lines_present` for its new lines and `lines_absent` for
   lines it lost (when either is at most ten), and `line_count` for each line

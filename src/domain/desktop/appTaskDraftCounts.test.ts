@@ -32,6 +32,48 @@ it("reads a JSON kind column once for all its counts", () => {
   expect(reads).toBeLessThanOrEqual(3 * cards.length);
 });
 
+it.each(["json", "zip"] as const)(
+  "reserves a count for a second %s list after 201 distinct kinds",
+  (format) => {
+    const file = `Documents/board.${format}`;
+    const cards = Array.from({ length: 201 }, (_, i) => ({
+      id: String(i),
+      type: `kind${i}`,
+    }));
+    const seed = ["seed"];
+    const saved = [...seed, "two", "three"];
+    const view = (state: { cards?: typeof cards; saved?: string[] }) =>
+      format === "zip" ? jsonStateArchive(state) : state;
+    const small = view({ cards: [], saved: seed });
+    const large = view({ cards, saved });
+    for (const [before, after, wrong] of [
+      [small, large, view({ cards, saved: seed })],
+      [view({}), large, view({ cards, saved: seed })],
+      [large, small, view({ cards: [], saved })],
+      [
+        view({ saved: seed, cards: [] }),
+        view({ saved, cards }),
+        view({ saved: [...saved, "extra"], cards }),
+      ],
+    ] as const) {
+      const { suggested, guards } = draftFile(file, format, before, after);
+      const accepts = (state: typeof after) =>
+        passing(file, state, [...suggested, ...guards], format).every(Boolean);
+      expect(accepts(after)).toBe(true);
+      expect(accepts(wrong)).toBe(false);
+      expect(
+        suggested.filter(({ kind }) => kind === "member_count"),
+      ).toHaveLength(2);
+      expect(suggested.length).toBeLessThanOrEqual(10);
+      const change = diffNamedMembers(before, after, format);
+      for (const direction of ["added", "removed"] as const)
+        expect(
+          change.forCounts[direction].length - change[direction].length,
+        ).toBeLessThanOrEqual(100);
+    }
+  },
+);
+
 describe("counts across kinds of records", () => {
   it.each(["json", "zip"] as const)(
     "checks a new %s kind after another kind fills the displayed paths",
