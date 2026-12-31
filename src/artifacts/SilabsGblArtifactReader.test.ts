@@ -114,6 +114,27 @@ it("reports a cut file as truncated", async () => {
   });
 });
 
+it.each([
+  [
+    "a program tag without an address",
+    { id: GBL_TAG.program, data: [1, 2] },
+    20,
+  ],
+  [
+    "a program that wraps the address space",
+    { id: GBL_TAG.program, words: [0xffff_fffe], data: [1, 2, 3] },
+    24,
+  ],
+])("locates %s in the file", async (_name, tag, offset) => {
+  const path = await writeGbl(gblFile({ tags: [tag] }));
+  await expect(
+    readArtifactEntries(new SilabsGblArtifactReader(path)),
+  ).rejects.toMatchObject({
+    reason: "malformed",
+    parseFailure: { kind: "malformed", format: "silabs-gbl", offset },
+  });
+});
+
 it("refuses a file with too many tags as a fixed allowance", async () => {
   const path = await writeGbl(
     gblFile({
