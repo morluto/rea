@@ -1,6 +1,15 @@
 import { createHash } from "node:crypto";
-import { access, mkdir, open, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  access,
+  mkdir,
+  open,
+  readFile,
+  rm,
+  writeFile,
+  type FileHandle,
+} from "node:fs/promises";
 import { join } from "node:path";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { expect, it, vi, onTestFinished } from "vitest";
 import { NativeMacOSProvider } from "../../../../src/native/NativeMacOSProvider.js";
 import { ArtifactFileCleanupFailure } from "../../../../src/resources/ArtifactFileOperation.js";
@@ -40,6 +49,63 @@ const fixture = async () => {
   });
   return { path, runner, client };
 };
+
+it("cancels plist inspection while a retained source descriptor closes", async () => {
+  const { client, path } = await fixture();
+  const primary = Object.assign(new Error("controlled prefix read failure"), {
+    code: "EIO",
+  });
+  const cleanup = new Error("controlled prefix close failure");
+  const retry = phaseGate<FileHandle>();
+  let attempts = 0;
+  interceptFileHandles(
+    "read",
+    async ({ handle }) => {
+      interceptHandleClose(handle, async (attempt, close) => {
+        attempts = attempt;
+        if (attempt === 1) throw cleanup;
+        await retry.hold(handle);
+        await close();
+      });
+      throw primary;
+    },
+    { once: true },
+  );
+  const first = await client.execute("inspect_plist", { path });
+  if (first.ok) throw new Error("Expected retained cleanup failure");
+  expect(first.error.cleanupIncomplete).toBe(true);
+  expect(first.error.cleanupResources).toContain(path);
+  const controller = new AbortController();
+  const reason = new Error(
+    "cancel while waiting for the retained plist descriptor",
+  );
+  try {
+    const pending = client.execute(
+      "inspect_plist",
+      { path },
+      { signal: controller.signal },
+    );
+    await retry.reached(pending, reason.message);
+    controller.abort(reason);
+    const outcome = await Promise.race([pending, nextTurn()]);
+    if (outcome === undefined)
+      throw new Error(
+        "Cancellation stayed queued behind the plist descriptor close",
+      );
+    if (outcome.ok) throw new Error("Expected cancellation");
+    expect(outcome.error).toMatchObject({
+      _tag: "AnalysisCancelledError",
+      operation: "inspect_plist",
+      cause: reason,
+    });
+    expect(attempts).toBe(2);
+  } finally {
+    retry.release();
+  }
+  const recovered = await client.execute("inspect_plist", { path });
+  if (!recovered.ok) throw recovered.error;
+  expect(inspectPlistSchema.parse(recovered.value.result).value).toBe("value");
+});
 
 it("does not adopt a command's arbitrary thrown cleanup marker as a file owner", async () => {
   const { client, path, runner } = await fixture();

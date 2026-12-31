@@ -954,7 +954,7 @@ class NativeMacOSClient implements AnalysisClient {
             }),
           );
         }
-      });
+      }, signal);
     } catch (cause: unknown) {
       return err(nativePlistFailure(cause, undefined));
     }
