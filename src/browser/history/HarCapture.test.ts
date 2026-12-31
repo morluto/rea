@@ -780,6 +780,8 @@ it.each([
   { name: "Playwright", version: "1.64.1", addresses: ["[::1]"] },
   { name: "Playwright", version: "1.65.1", addresses: ["[::1]"] },
   { name: "Playwright", version: "1.65.2", addresses: ["[::1]"] },
+  { name: "Playwright", version: "1.66.0", addresses: ["[::1]"] },
+  { name: "Playwright", version: "1.66.1", addresses: ["[::1]"] },
   {
     name: "WebInspector",
     version: "537.36",

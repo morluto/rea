@@ -93,6 +93,18 @@ const HAR_PRODUCER_PROFILES: readonly HarProducerProfile[] = [
     unmeasuredTimings: true,
   },
   {
+    name: "Playwright",
+    version: "1.66.0",
+    bracketedIpv6: true,
+    unmeasuredTimings: true,
+  },
+  {
+    name: "Playwright",
+    version: "1.66.1",
+    bracketedIpv6: true,
+    unmeasuredTimings: true,
+  },
+  {
     name: "WebInspector",
     version: "537.36",
     label: "Chromium DevTools (WebInspector 537.36)",

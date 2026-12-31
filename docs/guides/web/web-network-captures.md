@@ -155,7 +155,7 @@ an empty `response.content` and any error in `response._error`. REA keeps the
 entry as recorded and fills in the required `size` and `mimeType` only in its
 validation copy. The record's `limitations` say that it holds no response. Other
 mitmproxy versions with such an entry stay validation failures.
-The observed Playwright 1.58.2, 1.64.1, 1.65.1 and 1.65.2 profiles can report a bracketed IPv6
+The observed Playwright 1.58.2, 1.64.1, 1.65.1, 1.65.2, 1.66.0 and 1.66.1 profiles can report a bracketed IPv6
 `serverIPAddress`, forwarded from Chromium's `remoteIPAddress` through
 [Playwright's HAR tracer](https://github.com/microsoft/playwright/blob/v1.64.1/packages/playwright-core/src/server/har/harTracer.ts).
 Chromium DevTools exports (declared as `WebInspector` `537.36`, the frozen
@@ -199,7 +199,7 @@ versions also wrote it when `Set-Cookie` had only `Max-Age`, and the declared
 version does not tell these cases apart. REA excludes `Set-Cookie` values from the report, so
 check that header in the original file. Empty values from other producers or on
 request cookies, and other invalid dates, remain validation failures.
-The observed Playwright 1.64.1, 1.65.1 and 1.65.2 profiles report `-1` for an entry's `time` and
+The observed Playwright 1.64.1, 1.65.1, 1.65.2, 1.66.0 and 1.66.1 profiles report `-1` for an entry's `time` and
 for mandatory timings that they did not measure:
 [their HAR writer](https://github.com/microsoft/playwright/blob/v1.65.2/packages/playwright-core/src/server/har/harTracer.ts)
 starts every entry with these values. Some or all of them stay in the file for a
