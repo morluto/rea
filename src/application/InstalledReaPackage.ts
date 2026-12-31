@@ -1,10 +1,13 @@
 import {
+  existsSync,
   lstatSync,
+  readdirSync,
   readFileSync,
   readlinkSync,
   realpathSync,
   statSync,
 } from "node:fs";
+import { createRequire } from "node:module";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { valid, validRange } from "semver";
 import { z } from "zod";
@@ -70,6 +73,81 @@ export const installedReaPackageEvidence = (
   );
   if (evidence.length === 1) return evidence[0] ?? "unknown";
   return evidence.every((value) => value === "absent") ? "absent" : "unknown";
+};
+
+const buildManifestSchema = z.object({
+  dependencies: z.record(z.string(), z.string()).default({}),
+  files: z.array(z.string()).default([]),
+});
+
+const installationComplete = (
+  script: string,
+  running: string,
+  contents: Buffer,
+): boolean => {
+  const manifest = buildManifestSchema.safeParse(
+    JSON.parse(contents.toString("utf8")),
+  );
+  if (!manifest.success) return false;
+  const root = dirname(dirname(script));
+  const lookup = createRequire(script).resolve;
+  const [present, expected] = [script, running].map((entry) =>
+    readdirSync(join(dirname(dirname(entry)), "dist"), {
+      encoding: "utf8",
+      recursive: true,
+    }),
+  );
+  const installed = new Set(present);
+  return (
+    Object.keys(manifest.data.dependencies).every((name) =>
+      lookup
+        .paths(name)
+        ?.some((modules) => existsSync(join(modules, name, "package.json"))),
+    ) &&
+    manifest.data.files
+      .filter((file) => file.startsWith("scripts/"))
+      .every((file) => existsSync(join(root, file))) &&
+    expected?.every((file) => installed.has(file)) === true
+  );
+};
+
+const readBuildFile = (path: string): Buffer | undefined => {
+  const stat = statSync(path);
+  return stat.isFile() && stat.size <= MAX_PACKAGE_MANIFEST_BYTES
+    ? readFileSync(path)
+    : undefined;
+};
+
+export const startsSameReaBuild = (
+  candidate: string,
+  current: string,
+): boolean => {
+  const script = resolvedScript(candidate);
+  const running = resolvedScript(current);
+  if (script === undefined || running === undefined) return false;
+  const buildFiles = (entry: string) => {
+    const root = dirname(dirname(entry));
+    return [
+      join(root, "package.json"),
+      entry,
+      join(root, "dist", "mcp", "main.js"),
+    ].map(readBuildFile);
+  };
+  try {
+    const installed = buildFiles(script);
+    const selected = buildFiles(running);
+    const [manifest] = installed;
+    return (
+      manifest !== undefined &&
+      installed.every(
+        (contents, index) =>
+          contents !== undefined && selected[index]?.equals(contents) === true,
+      ) &&
+      installationComplete(script, running, manifest)
+    );
+  } catch {
+    return false;
+  }
 };
 
 const REA_PACKAGE_SCRIPT = [

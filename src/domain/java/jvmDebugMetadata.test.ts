@@ -1,19 +1,20 @@
 import { expect, it, vi } from "vitest";
 import { javaClassFileWithOverloads } from "../../../tests/fixtures/javaClassFile.js";
 import { jvmDebugClass } from "../../../tests/fixtures/jvmDebugClass.js";
+import { completeSteps } from "../../../tests/support/completeSteps.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
 import {
   parseJvmClassMetadata,
-  readJvmClassDebugMetadata,
+  readJvmClassDebugMetadataSteps,
 } from "./jvmClassFile.js";
 import type { JvmDebugMetadataOptions } from "./jvmDebugMetadata.js";
 import * as modifiedUtf8 from "./jvmModifiedUtf8.js";
 
-const inspect = (
+const inspectSteps = (
   bytes: Uint8Array,
   overrides: Partial<JvmDebugMetadataOptions> = {},
-) => {
-  const result = readJvmClassDebugMetadata(bytes, {
+) =>
+  readJvmClassDebugMetadataSteps(bytes, {
     methodOffset: 0,
     methodLimit: 8,
     rowOffset: 0,
@@ -23,9 +24,29 @@ const inspect = (
     maxReportBytes: 4096,
     ...overrides,
   });
+
+const inspect = (
+  bytes: Uint8Array,
+  overrides: Partial<JvmDebugMetadataOptions> = {},
+) => {
+  const result = completeSteps(inspectSteps(bytes, overrides));
   if (result === null) throw new Error("Fixture did not frame as a JVM class");
   return result;
 };
+
+it("yields during the instruction scan needed for the first local scope", () => {
+  const steps = inspectSteps(
+    jvmDebugClass({
+      code: [...Array.from({ length: 520 }, () => 0), 0xb1],
+      locals: [{ startPc: 0, length: 1, slot: 0, descriptor: "I" }],
+    }),
+  );
+  expect(steps.next().done).toBe(false);
+  const result = completeSteps(steps);
+  expect(result?.methods[0]?.local_variable_table.rows).toMatchObject([
+    { scope: "aligned", start_pc: 0, slot: 0 },
+  ]);
+});
 
 it("keeps exact method identities, ambiguous lines and distinct locals sharing a slot", () => {
   const bytes = jvmDebugClass({
@@ -101,6 +122,7 @@ it("distinguishes local scope alignment and the two-slot boundary", () => {
     line_number_table: { presence: "present", rows: [{ start_pc: 1 }] },
     local_variable_table: {
       presence: "malformed",
+      coverage: "complete",
       rows: [
         { scope: "misaligned" },
         { scope: "aligned", descriptor: "J", slot: 1 },
@@ -220,15 +242,89 @@ it("matches a generic type row without replacing its declared local descriptor",
   });
 });
 
+it.each([
+  { startPc: 1, length: 1, scope: "misaligned", state: "malformed" },
+  { startPc: 0, length: 1, scope: "misaligned", state: "malformed" },
+  { startPc: 2, length: 2, scope: "aligned", state: "partial" },
+])(
+  "classifies a type row covering $length byte(s) from $startPc as $scope beside a paged local table",
+  ({ startPc, length, scope, state }) => {
+    const locals = [0, 2].map(
+      (start) =>
+        ({ startPc: start, length: 2, slot: 0, descriptor: "L" }) as const,
+    );
+    const bytes = jvmDebugClass({
+      code: [0x10, 0x00, 0x57, 0xb1],
+      locals,
+      typedLocals: [{ startPc, length, slot: 0, descriptor: "L" }],
+    });
+    expect(inspect(bytes, { rowLimit: 1 }).methods[0]).toMatchObject({
+      state,
+      local_variable_table: {
+        presence: "present",
+        coverage: "partial",
+        next_row_offset: 1,
+      },
+      local_variable_type_table: {
+        presence: scope === "aligned" ? "present" : "malformed",
+        rows: [{ start_pc: startPc, length, scope }],
+      },
+    });
+  },
+);
+
+it.each([
+  { localCount: 1, coverage: "complete", local: "present", type: "malformed" },
+  { localCount: 2, coverage: "partial", local: "malformed", type: "present" },
+])(
+  "checks type rows against locals with $coverage local coverage",
+  ({ localCount, coverage, local, type }) => {
+    const bytes = jvmDebugClass({
+      localCount,
+      locals: [{ slot: 0, descriptor: "L" }],
+      typedLocals: [{ slot: 1, descriptor: "L" }],
+    });
+    expect(inspect(bytes).methods[0]).toMatchObject({
+      state: "malformed",
+      local_variable_table: {
+        declared_count: localCount,
+        coverage,
+        presence: local,
+        next_row_offset: null,
+        rows: [{ slot: 0 }],
+      },
+      local_variable_type_table: {
+        presence: type,
+        coverage: "complete",
+        rows: [{ slot: 1 }],
+      },
+    });
+  },
+);
+
 it("keeps the complete rows of a truncated table and the next framed sibling", () => {
   expect(inspect(jvmDebugClass({ lineCount: 5 })).methods[0]).toMatchObject({
     state: "malformed",
     line_number_table: {
       presence: "malformed",
       declared_count: 5,
+      coverage: "partial",
+      next_row_offset: null,
       rows: [{ line_number: 1 }],
     },
     local_variable_table: { presence: "present", rows: [{ slot: 0 }] },
+  });
+});
+
+it("distinguishes a missing row count from a complete empty table", () => {
+  expect(inspect(jvmDebugClass({ lineCount: null })).methods[0]).toMatchObject({
+    line_number_table: {
+      presence: "malformed",
+      coverage: "partial",
+      next_row_offset: null,
+      rows: [],
+    },
+    local_variable_table: { presence: "present", coverage: "complete" },
   });
 });
 

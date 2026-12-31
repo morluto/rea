@@ -68,7 +68,10 @@ import { hasQualcommMbnHeader } from "./qualcommMbnImage.js";
 import { mbnLegacyImage } from "./qualcommMbnImage.fixture.js";
 import { N64_MAX_ROM_BYTES } from "./n64Rom.js";
 import { n64RomImage } from "./n64Rom.fixture.js";
-import { luaBytecodeChunk } from "./luaBytecode.fixture.js";
+import {
+  luaBytecodeChunk,
+  luajitBytecodeChunk,
+} from "./luaBytecode.fixture.js";
 import { LUA_BYTECODE_RECOGNITION_BYTES } from "./luaBytecode.js";
 
 const AMIGA_CODE = Buffer.from([0x4e, 0x75, 0x00, 0x00]);
@@ -181,6 +184,16 @@ it("recognizes a Lua precompiled chunk from its signature", () => {
   expect(
     recognize(chunk.subarray(0, LUA_BYTECODE_RECOGNITION_BYTES - 1)),
   ).not.toMatchObject(recognizedFormat("lua-bytecode"));
+  for (const version of ["2.0", "2.1"] as const)
+    expect(recognize(luajitBytecodeChunk({ version }))).toMatchObject(
+      recognizedFormat("lua-bytecode"),
+    );
+  expect(recognize(Buffer.from([0x1b, 0x4c, 0x4a]))).toMatchObject(
+    recognizedFormat("lua-bytecode"),
+  );
+  expect(recognize(Buffer.from([0x1b, 0x4c]))).not.toMatchObject(
+    recognizedFormat("lua-bytecode"),
+  );
 });
 
 it("recognizes a Nintendo 64 ROM in every byte order", () => {
@@ -1111,6 +1124,24 @@ it("keeps an NRO when the leading bytes look like ar without a member header", (
   expect(recognize(bytes)).toMatchObject(recognizedFormat("nro"));
   bytes.write("!<arch>\n", 0, "ascii");
   expect(recognize(bytes)).toMatchObject(recognizedFormat("nro"));
+});
+
+it.each([
+  ["a truncated cartridge", Buffer.from([0x4e, 0x45, 0x53, 0x1a, 255])],
+  ["a Godot pack", Buffer.from("GDPC")],
+  ["a UnityFS bundle", Buffer.from("UnityFS")],
+])("keeps an ISO descriptor when its system area resembles %s", (_, marker) => {
+  const { bytes } = buildIso9660Image();
+  marker.copy(bytes);
+  expect(recognize(bytes)).toMatchObject(recognizedFormat("iso9660"));
+  expect(
+    recognizeBoundedArtifactFormat({
+      prefix: bytes.subarray(0, 4096),
+      fileSize: bytes.length,
+      xmlPlistSignature: false,
+      iso9660Descriptor: bytes.subarray(32768, 32775),
+    }),
+  ).toBe("iso9660");
 });
 
 it.each(["readme.txt", "report--NRO0"])(

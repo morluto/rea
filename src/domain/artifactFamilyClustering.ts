@@ -12,11 +12,11 @@ import type {
 import { isImmutableEvidence, type Evidence } from "./evidence.js";
 import {
   declaresCompleteInventory,
-  parseArtifactInventoryEvidence,
+  parseArtifactInventoryEvidenceSteps,
   type InventorySet,
 } from "./artifactInventoryEvidence.js";
 import {
-  buildMemberIndex,
+  buildMemberIndexSteps,
   memberIndexRowSchema,
 } from "./artifactFamilyClusteringIndex.js";
 
@@ -100,16 +100,14 @@ export type ArtifactFamilyClusteringResult = z.infer<
 type UnknownReason = z.infer<typeof unknownReasonSchema>;
 type MemberRow = z.infer<typeof memberRowSchema>;
 interface MemberInventory {
-  readonly index: number;
   readonly label: string;
   readonly evidenceId: string;
   readonly inventory: InventorySet;
+  readonly reason: UnknownReason | null;
 }
 
 interface ComparableScope {
-  readonly clustered: readonly (MemberInventory & {
-    readonly reason: UnknownReason | null;
-  })[];
+  readonly clustered: readonly MemberInventory[];
   readonly scopes: readonly ArtifactInventoryCoverage["scope"][];
   readonly majorityScope: ArtifactInventoryCoverage["scope"] | null;
 }
@@ -133,9 +131,7 @@ const placementBlocker = (input: {
   return null;
 };
 
-const memberRow = (
-  member: MemberInventory & { readonly reason?: UnknownReason },
-): MemberRow => ({
+const memberRow = (member: MemberInventory): MemberRow => ({
   label: member.label,
   evidence_id: member.evidenceId,
   root_sha256: member.inventory.manifest.root_sha256,
@@ -158,38 +154,47 @@ const hasByteRootDigest = (member: MemberInventory): boolean => {
   );
 };
 
-const parseMembers = (
+function* parseMemberSteps(
   members: readonly { readonly label: string; readonly evidence: Evidence }[],
   budgets: ArtifactFamilyBudgets,
-) => {
+): Generator<
+  void,
+  {
+    parsed: MemberInventory[];
+    assemblyBytes: bigint;
+  }
+> {
   const admission = createArtifactFamilyGraphAdmission(members.length, budgets);
   const inventories = new WeakMap<
     Evidence,
     { readonly inventory: InventorySet; readonly evidenceId: string }
   >();
-  const parsed = members.map((member, index) => {
+  const parsed: MemberInventory[] = [];
+  for (const [index, member] of members.entries()) {
     try {
       let resolved = isImmutableEvidence(member.evidence)
         ? inventories.get(member.evidence)
         : undefined;
       if (resolved === undefined) {
-        const parsed = parseArtifactInventoryEvidence(member.evidence, {
-          admitPhysicalInventory: (allocation) => admission.admit(allocation),
-        });
+        const source = yield* parseArtifactInventoryEvidenceSteps(
+          member.evidence,
+          {
+            admitPhysicalInventory: (allocation) => admission.admit(allocation),
+          },
+        );
         resolved = {
-          inventory: parsed.inventory,
-          evidenceId: parsed.evidence[0]!.evidence_id,
+          inventory: source.inventory,
+          evidenceId: source.evidence[0]!.evidence_id,
         };
         if (isImmutableEvidence(member.evidence))
           inventories.set(member.evidence, resolved);
       }
-      return {
-        index,
+      parsed.push({
         label: member.label,
         evidenceId: resolved.evidenceId,
         inventory: resolved.inventory,
         reason: placementBlocker({ inventory: resolved.inventory }),
-      };
+      });
     } catch (cause) {
       if (cause instanceof AnalysisError)
         throw cause.retainDiagnostics({
@@ -197,14 +202,12 @@ const parseMembers = (
         });
       throw cause;
     }
-  });
+  }
   return { parsed, assemblyBytes: admission.bytes };
-};
+}
 
 const comparableScope = (
-  parsed: readonly (MemberInventory & {
-    readonly reason: UnknownReason | null;
-  })[],
+  parsed: readonly MemberInventory[],
 ): ComparableScope => {
   const counts = countValues(
     parsed.map((entry) => entry.inventory.coverage.scope),
@@ -262,9 +265,7 @@ const statusFor = (input: {
       : "partial";
 
 const clusteringLimitations = (input: {
-  readonly parsed: readonly (MemberInventory & {
-    readonly reason: UnknownReason | null;
-  })[];
+  readonly parsed: readonly MemberInventory[];
   readonly scopes: readonly ArtifactInventoryCoverage["scope"][];
   readonly majorityScope: ArtifactInventoryCoverage["scope"] | null;
   readonly memberCount: number;
@@ -308,7 +309,7 @@ const clusteringLimitations = (input: {
     "Exhausting the returned page is not complete capture; every family remains addressable by paging.",
   ]);
 
-export const clusterArtifactFamilies = (
+export function* clusterArtifactFamilySteps(
   members: readonly { readonly label: string; readonly evidence: Evidence }[],
   options: {
     readonly sharedMemberMinimum?: number;
@@ -316,14 +317,13 @@ export const clusterArtifactFamilies = (
     readonly offset: number;
     readonly limit: number;
   },
-): ArtifactFamilyClusteringResult => {
+): Generator<void, ArtifactFamilyClusteringResult> {
   const minimum = options.sharedMemberMinimum ?? members.length;
   const budgets = selectedArtifactFamilyBudgets(options.budgets);
   admitArtifactFamilyMembers(members.length, budgets);
-  const { parsed, assemblyBytes } = parseMembers(members, budgets);
+  const { parsed, assemblyBytes } = yield* parseMemberSteps(members, budgets);
   const { clustered, scopes, majorityScope } = comparableScope(parsed);
   const complete = clustered.filter((entry) => entry.reason === null);
-  const counted = parsed;
   const unplaced = clustered
     .filter(
       (entry): entry is MemberInventory & { readonly reason: UnknownReason } =>
@@ -342,14 +342,14 @@ export const clusterArtifactFamilies = (
     if (!hasByteRootDigest(entry)) withoutByteRootDigest++;
   }
 
-  const index = buildMemberIndex({
+  const index = yield* buildMemberIndexSteps({
     observed: clustered.filter(
       (entry) =>
         entry.inventory.coverage.scope === majorityScope &&
         entry.reason !== "contradictory-integrity",
     ),
     uniquenessComplete: complete.length === members.length,
-    counted,
+    counted: parsed,
     minimum,
     scope: majorityScope,
     budgets,
@@ -409,4 +409,4 @@ export const clusterArtifactFamilies = (
     },
     limitations,
   };
-};
+}

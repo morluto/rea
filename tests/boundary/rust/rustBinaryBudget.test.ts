@@ -1,3 +1,4 @@
+import { constants as bufferConstants } from "node:buffer";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { scheduler } from "node:timers/promises";
@@ -28,11 +29,12 @@ it("recovers the same complete Rust image after input and report budget changes"
   expect(projectedInput).toMatchObject({
     code: "resource_constraint",
     details: {
-      reported_limits: { maximum_input_bytes: 4095 },
+      reported_limits: { maximum_input_bytes: 4095, observed_file_bytes: 4096 },
       limit: {
         control_kind: "parameter",
         parameter: "producer_limits.input_bytes",
         effective_value: 4095,
+        required_value: 4096,
       },
     },
   });
@@ -218,6 +220,7 @@ it("refuses dependency JSON at the binding parser budget and admits the measured
         effective_value: 1,
         unit: "bytes",
         minimum: 1,
+        maximum: bufferConstants.MAX_LENGTH,
         default_value: 1024 * 1024,
         applies_at: "next_call",
       },
@@ -227,6 +230,7 @@ it("refuses dependency JSON at the binding parser budget and admits the measured
         control: "max_compressed_dependency_bytes",
         effective_value: 1,
         unit: "bytes",
+        range: { minimum: 1, maximum: bufferConstants.MAX_LENGTH },
         default_value: 1024 * 1024,
       },
     },

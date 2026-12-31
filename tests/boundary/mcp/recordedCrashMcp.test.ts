@@ -1,9 +1,6 @@
+import { advertisedMcpToolSchemas } from "../../fixtures/advertisedMcpTool.js";
 import { fileIdentity } from "../../fixtures/evidenceSubject.js";
-import {
-  canonicalOutputSchema,
-  withCanonicalOutputSchema,
-} from "../../fixtures/canonicalOutputSchema.js";
-import { Ajv2020 } from "ajv/dist/2020.js";
+import { withCanonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { expect, it, onTestFinished } from "vitest";
 import { RecordedCrashService } from "../../../src/application/binaryDiagnostics/RecordedCrashService.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
@@ -49,18 +46,10 @@ it("records inline recorded-core evidence with compact schemas and canonical pat
     expect(providerClosed).toBe(true);
     await session.close();
   });
-  const advertised = (await client.listTools()).tools.find(
-    (tool) => tool.name === "inspect_recorded_crash",
+  const { ajv, inputSchema, advertised } = await advertisedMcpToolSchemas(
+    client,
+    "inspect_recorded_crash",
   );
-  if (advertised === undefined)
-    throw new Error("recorded crash must publish both schemas");
-  const ajv = new Ajv2020({ strict: false, validateFormats: false });
-  const inputSchema: Record<string, unknown> = advertised.inputSchema;
-  const outputSchema: Record<string, unknown> = canonicalOutputSchema(
-    advertised.name,
-  );
-  expect(ajv.validateSchema(inputSchema)).toBe(true);
-  expect(ajv.validateSchema(outputSchema)).toBe(true);
   expect(ajv.validate(inputSchema, { path: value.artifact.path })).toBe(true);
   expect(
     ajv.validate(inputSchema, {

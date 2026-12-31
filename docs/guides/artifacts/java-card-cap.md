@@ -36,6 +36,11 @@ The root's `format_metadata` (`kind: "java-card-cap"`) gives:
 | `malformed`            | Its bytes do not follow the component layout                   |
 | `unsupported`          | It uses the extended layout, which is not read                 |
 
+When the Header declares the extended format, a readable Applet component
+in the same directory also reports `unsupported`. Extended entries include
+a method block index, so REA leaves `applets` empty. A missing Applet still
+reports `absent`.
+
 The ZIP inventory still lists these components. For a Header or Applet CRC32
 failure, `--integrity-policy record-and-continue` keeps intact siblings
 available and records the failed component as unreadable when the directory is

@@ -13,6 +13,7 @@ import {
   DEFAULT_ARTIFACT_MEMBER_COUNT,
   MAXIMUM_ARTIFACT_READER_COUNT,
   type ArtifactMemberCount,
+  type ArtifactReaderLimitFact,
 } from "../domain/artifactReaderLimits.js";
 import { ConfigurationError } from "../domain/configurationErrors.js";
 
@@ -55,11 +56,6 @@ export const runtimeArtifactMemberCount = (
   return { value: parsed.data, source: "setting" };
 };
 
-export const operationZipMemberCount = (
-  environment: Readonly<Record<string, string | undefined>>,
-  read?: AnalysisSettingsReader,
-): ArtifactMemberCount => runtimeArtifactMemberCount(environment, read);
-
 export const zipMemberCountReason = (effectiveValue: number): string =>
   `ZIP admission reached ${ARTIFACT_MEMBER_COUNT_SETTING} at ${String(effectiveValue)} count. ${memberCountRecovery}`;
 
@@ -89,9 +85,7 @@ export const zipMemberCountRefusal = (
 export const zipMemberCountConstraint = (
   operation: string,
   cause: Pick<AnalysisErrorOptions, "cleanup" | "partialObservation"> & {
-    readonly readerLimit?:
-      | { readonly parameter: string; readonly effective_value: number }
-      | undefined;
+    readonly readerLimit: ArtifactReaderLimitFact | undefined;
   },
   resolved: ArtifactMemberCount,
 ): AnalysisResourceConstraintError | undefined => {
@@ -99,9 +93,7 @@ export const zipMemberCountConstraint = (
   if (limit?.parameter !== ZIP_MEMBER_COUNT_PARAMETER) return undefined;
   return zipMemberCountRefusal(
     operation,
-    limit.effective_value === resolved.value
-      ? resolved
-      : { value: limit.effective_value, source: resolved.source },
+    { value: limit.effective_value, source: resolved.source },
     {
       cause,
       cleanup: cause.cleanup,

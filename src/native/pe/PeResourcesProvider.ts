@@ -16,6 +16,7 @@ import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import { AnalysisResourceConstraintError } from "../../domain/analysisErrorCore.js";
 import { projectOfflineArtifactFailure } from "../../providers/classifyProviderFailure.js";
 import {
+  PE_RESOURCE_ENTRY_BUDGET,
   peResourceEntryLimit,
   peResourceMetadataLimit,
   MAX_INSPECT_PE_FILE_BYTES,
@@ -51,7 +52,7 @@ export class PeResourcesProvider implements PeResourcesPort {
       | { readonly sha256: string; readonly bytes: number }
       | undefined;
     try {
-      return await this.#resources.run(async () =>
+      const inspect = async () =>
         withStableArtifactHandle(
           input.path,
           PE_FILE_CEILING_BYTES,
@@ -90,8 +91,8 @@ export class PeResourcesProvider implements PeResourcesPort {
               throw artifactParseFailure(cause, options?.signal);
             }
           },
-        ),
-      );
+        );
+      return await this.#resources.run(inspect, options?.signal);
     } catch (cause) {
       return err(peResourcesFailure(cause, input, observed));
     }
@@ -150,15 +151,26 @@ const peResourcesFailure = (
               retryable: false,
               limit: peResourceMetadataLimit(limit.maximum),
             });
-          if (boundary === "capacity")
+          if (boundary === "capacity") {
+            const { maximum, unit } = PE_RESOURCE_ENTRY_BUDGET;
+            const minimum = limit.required ?? limit.lowerBound;
             return parseLimitConstraint(operation, boundary, failure, {
-              reportedLimitContext: {
-                ...reportedLimitContext,
-                max_entries: limit.maximum,
-              },
+              reportedLimitContext,
               retryable: false,
-              limit: peResourceEntryLimit(limit.maximum),
+              ...(minimum !== undefined && minimum > maximum
+                ? {
+                    fixedAllowance: {
+                      name: "max_entries maximum",
+                      kind: "count",
+                      limit: maximum,
+                      unit,
+                    },
+                  }
+                : {
+                    limit: peResourceEntryLimit(limit.maximum, limit.required),
+                  }),
             });
+          }
         }
         if (
           origin === "owned-or-classified" &&

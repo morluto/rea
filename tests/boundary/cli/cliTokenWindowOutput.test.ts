@@ -15,9 +15,15 @@ const renderWindow = async (
   value: unknown,
   offset: number,
   limit: number,
-  fullOutput = false,
-  terminal = false,
-  formatExplicit = true,
+  {
+    fullOutput = false,
+    terminal = false,
+    formatExplicit = true,
+  }: {
+    readonly fullOutput?: boolean;
+    readonly terminal?: boolean;
+    readonly formatExplicit?: boolean;
+  } = {},
 ): Promise<{ readonly handled: boolean; readonly text: string }> => {
   const argv = [
     "fixture",
@@ -49,16 +55,88 @@ const expectedWindowText = (value: unknown, fullOutput: boolean) =>
     "toon",
   )}\n`;
 
-describe("successful CLI token windows", () => {
+describe("empty values and missing fields in CLI token windows", () => {
   it.each([undefined, null, ""])(
     "preserves the full-output data field for a fitting empty value (%j)",
     async (value) => {
-      const page = await renderWindow(value, 0, 1000, true);
+      const page = await renderWindow(value, 0, 1000, { fullOutput: true });
       expect(page.handled).toBe(true);
       expect(page.text).toBe(expectedWindowText(value, true));
     },
   );
 
+  it.each([
+    { format: "default output", flags: [], data: "data:", meta: "meta:" },
+    {
+      format: "TOON",
+      flags: ["--format", "toon"],
+      data: "data:",
+      meta: "meta:",
+    },
+    {
+      format: "Markdown",
+      flags: ["--format", "md"],
+      data: "## data",
+      meta: "## meta",
+    },
+  ])(
+    "preserves absent and present selections in full-output $format windows",
+    async ({ flags, data, meta }) => {
+      const render = async (field: string, ...windowFlags: string[]) => {
+        const { output, text } = captureResultOutput([
+          "fixture",
+          ...flags,
+          "--full-output",
+          "--filter-output",
+          field,
+          ...windowFlags,
+        ]);
+        if (output === undefined) throw new Error("Missing output owner");
+        await output.write(
+          { value: 1, empty: null },
+          { command: "fixture", duration: "0ms" },
+        );
+        return text();
+      };
+      for (const field of ["missing", "empty", "value"]) {
+        const whole = await render(field);
+        expect(whole).toContain(meta);
+        if (field === "missing") {
+          expect(whole).not.toContain(data);
+          expect(whole).not.toContain("undefined");
+          for (const flags of [
+            ["--token-offset", "2"],
+            ["--token-offset", "2", "--token-limit", "0"],
+            [
+              "--token-offset",
+              String(Number.MAX_SAFE_INTEGER),
+              "--token-limit",
+              "1",
+            ],
+          ])
+            expect(await render(field, ...flags)).toBe(whole);
+        } else expect(whole).toContain(data);
+        for (const [flag, number] of [
+          ["--token-limit", "1000"],
+          ["--token-offset", "0"],
+        ] as const) {
+          expect(await render(field, flag, number)).toBe(whole);
+        }
+      }
+    },
+  );
+
+  it("distinguishes empty input from a page past the last token", async () => {
+    const empty = await renderWindow("", 2, 10, { fullOutput: true });
+    expect(empty.text).toBe(expectedWindowText("", true));
+    const zero = await renderWindow("one", 0, 0, { fullOutput: true });
+    expect(zero.text).toContain("showing tokens 0–0 of 1");
+    const pastEnd = await renderWindow("one", 2, 10, { fullOutput: true });
+    expect(pastEnd.text).toContain("showing tokens 1–1 of 1");
+  });
+});
+
+describe("successful CLI token windows", () => {
   it("preserves an existing final newline when the whole result fits", async () => {
     const page = await renderWindow("abcdefghij\n", 0, 1000);
     expect(page.handled).toBe(true);
@@ -69,7 +147,7 @@ describe("successful CLI token windows", () => {
     "owns fitting windows and preserves full-output structure (%s)",
     async (fullOutput) => {
       const value = { text: "😀é", nested: { value: 42 } };
-      const page = await renderWindow(value, 0, 1000, fullOutput);
+      const page = await renderWindow(value, 0, 1000, { fullOutput });
       expect(page.handled).toBe(true);
       expect(page.text).toBe(expectedWindowText(value, fullOutput));
       expect(page.text).not.toContain("nextOffset");
@@ -92,14 +170,10 @@ describe("successful CLI token windows", () => {
       const total = estimateTokenCount(full);
       const pages: string[] = [];
       for (let offset = 0; offset < total; offset += 10) {
-        const page = await renderWindow(
-          value,
-          offset,
-          10,
-          false,
+        const page = await renderWindow(value, offset, 10, {
           terminal,
           formatExplicit,
-        );
+        });
         expect(page.handled).toBe(true);
         const marker = page.text.lastIndexOf("\n[truncated: showing tokens ");
         expect(marker).toBeGreaterThanOrEqual(0);
@@ -112,15 +186,24 @@ describe("successful CLI token windows", () => {
     },
   );
 
+  it.each([0, 2])(
+    "omits a non-advancing nextOffset for a zero limit at offset %i",
+    async (offset) => {
+      const page = await renderWindow("one two three four", offset, 0, {
+        fullOutput: true,
+      });
+      expect(page.handled).toBe(true);
+      expect(page.text).toContain(`showing tokens ${offset}–${offset} of`);
+      expect(page.text).not.toContain("nextOffset");
+    },
+  );
+
   it("retains full-output metadata while returning a truncated page", async () => {
-    const page = await renderWindow(
-      { value: "abcdefghij" },
-      0,
-      2,
-      true,
-      true,
-      false,
-    );
+    const page = await renderWindow({ value: "abcdefghij" }, 0, 2, {
+      fullOutput: true,
+      terminal: true,
+      formatExplicit: false,
+    });
     expect(page.handled).toBe(true);
     expect(page.text).toContain("ok: true");
     expect(page.text).toContain("nextOffset: 2");
@@ -227,6 +310,44 @@ describe("token windows and CLI presentation policy", () => {
     },
   );
 
+  it.each([
+    { terminal: true, flags: [], summary: true },
+    { terminal: true, flags: ["--json"], summary: false },
+    { terminal: true, flags: ["--full-output"], summary: false },
+    { terminal: true, flags: ["--token-limit", "50"], summary: false },
+    { terminal: false, flags: [], summary: false },
+  ])(
+    "shows a command's summary only to a person ($terminal, $flags)",
+    async ({ terminal, flags, summary }) => {
+      const argv = ["fixture", ...flags];
+      const captured = captureResultOutput(argv, terminal);
+      const { output } = captured;
+      if (output === undefined) throw new Error("Missing output owner");
+      const cli = createCommandCli(output);
+      registerCliCommand(cli, "fixture", {
+        run: ({ presentInTerminal }) => {
+          presentInTerminal?.("Plain summary\n");
+          return new CliOutcome(
+            { healthy: false },
+            { kind: "completedReport" },
+          );
+        },
+      });
+      await cli.serve(argv, {
+        stdout: (chunk) => captured.destination.write(chunk),
+        exit: () => {},
+      });
+      const text = captured.text();
+      if (summary) expect(text).toBe("Plain summary\n");
+      else {
+        expect(text).toContain("healthy");
+        expect(text).not.toContain("Plain summary");
+      }
+    },
+  );
+});
+
+describe("failure and discovery output by destination", () => {
   it.each([
     { terminal: true, flags: [], human: true },
     { terminal: false, flags: [], human: false },

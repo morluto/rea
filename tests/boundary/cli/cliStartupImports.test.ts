@@ -263,9 +263,10 @@ const startupCommandOptions = () => ({
 const resolvedPackages = async (
   arguments_: readonly string[],
   entries: readonly ImportMarker[] = DEFERRED_IMPORTS,
+  registerCleanup: typeof onTestFinished = onTestFinished,
 ): Promise<ReadonlySet<string>> => {
   const commands = await createVerifierCommands();
-  onTestFinished(() => commands.close());
+  registerCleanup(() => commands.close());
   const { stderr } = await withVerifierCleanup(
     () =>
       commands.exec(
@@ -456,27 +457,43 @@ describe("CLI startup imports", () => {
     expect(imports).toEqual(new Set(["artifact-session"]));
   });
 
-  it("refuses closed, cancelled and unavailable IDA calls without loading input contracts", async () => {
-    const resolved = await resolvedPackages(
-      evaluate(`
-      import assert from "node:assert/strict";
-      import { IdaSessionClient } from "./dist/ida/IdaSessionClient.js";
-      const client = new IdaSessionClient({ protocol: "native", mode: "attached" }, {}, { close: async () => {} });
-      const refusal = async (operation, signal) => (await client.execute(operation, {}, { signal })).error?._tag;
-      assert.equal(await refusal("list_documents", AbortSignal.abort()), "AnalysisCancelledError");
-      assert.equal(await refusal("read_bytes"), "AnalysisCapabilityUnavailableError");
-      assert.equal(await refusal("resolve_containing_procedure"), "AnalysisCapabilityUnavailableError");
-      assert.equal((await client.close()).ok, true);
-      assert.equal(await refusal("list_documents"), "AnalysisProtocolError");
-    `),
-      [
-        ...DEFERRED_IMPORTS,
-        { name: "ida-input", path: "/dist/ida/IdaInput.js" },
-      ],
-    );
-    expect(resolved).not.toContain("ida-input");
-    expect(resolved).not.toContain("tool-contracts");
-  });
+  it.each([
+    {
+      provider: "IDA",
+      setup: `import { IdaSessionClient } from "./dist/ida/IdaSessionClient.js";
+        const client = new IdaSessionClient({ protocol: "native", mode: "attached" }, {}, { close: async () => {} });`,
+      input: "/dist/ida/IdaInput.js",
+      unsupported: "resolve_containing_procedure",
+      closed: "AnalysisProtocolError",
+    },
+    {
+      provider: "attached Binary Ninja",
+      setup: `import { BinaryNinjaSessionClient } from "./dist/binaryNinja/BinaryNinjaSessionClient.js";
+        const client = new BinaryNinjaSessionClient({}, {}, { close: async () => {} });`,
+      input: "/dist/binaryNinja/BinaryNinjaInput.js",
+      unsupported: "resolve_containing_procedure",
+      closed: "AnalysisProtocolError",
+    },
+  ])(
+    "refuses closed, cancelled and unavailable $provider calls without loading input contracts",
+    async ({ setup, input, unsupported, closed }) => {
+      const resolved = await resolvedPackages(
+        evaluate(`
+          import assert from "node:assert/strict";
+          ${setup}
+          const refusal = async (operation, signal) => (await client.execute(operation, {}, { signal })).error?._tag;
+          assert.equal(await refusal("list_documents", AbortSignal.abort()), "AnalysisCancelledError");
+          assert.equal(await refusal("read_bytes"), "AnalysisCapabilityUnavailableError");
+          assert.equal(await refusal(${JSON.stringify(unsupported)}), "AnalysisCapabilityUnavailableError");
+          assert.equal((await client.close()).ok, true);
+          assert.equal(await refusal("list_documents"), ${JSON.stringify(closed)});
+        `),
+        [...DEFERRED_IMPORTS, { name: "provider-input", path: input }],
+      );
+      expect(resolved).not.toContain("provider-input");
+      expect(resolved).not.toContain("tool-contracts");
+    },
+  );
 
   it("checks one-shot input and a missing target without loading the full catalog", async () => {
     const target = join(
@@ -763,19 +780,31 @@ describe("JVM export startup imports", () => {
 });
 
 describe("Bundled heavy startup controls", () => {
-  it("detects bundled heavy modules through native command and AnalysisView runs", async () => {
-    await expect(
-      resolvedPackages(
-        ["scripts/rea.mjs", "match-native-functions", "--help"],
-        HEAVY_SHARED_MODULES,
-      ),
-    ).resolves.toContain("session-tool-contracts");
-    await expect(
-      resolvedPackages(
-        ["scripts/rea.mjs", "inspect-analysis-view", "--help"],
-        HEAVY_SHARED_MODULES,
-      ),
-    ).resolves.toContain("analysis-view-result");
+  const helpImports = (
+    command: string,
+    registerCleanup: typeof onTestFinished,
+  ) =>
+    resolvedPackages(
+      ["scripts/rea.mjs", command, "--help"],
+      HEAVY_SHARED_MODULES,
+      registerCleanup,
+    );
+
+  it.concurrent.for([
+    { command: "match-native-functions", marker: "session-tool-contracts" },
+    { command: "inspect-analysis-view", marker: "analysis-view-result" },
+    {
+      command: "trace-application-feature",
+      marker: "application-tool-contracts",
+    },
+  ])(
+    "detects $marker in $command help",
+    async ({ command, marker }, { onTestFinished }) => {
+      expect(await helpImports(command, onTestFinished)).toContain(marker);
+    },
+  );
+
+  it("loads AnalysisViewService and its result for a summary", async () => {
     const viewDir = await createTestTempDirectory("rea-startup-view-");
     const samplePath = join(viewDir, "sample.bin");
     const viewInputPath = join(viewDir, "view.json");
@@ -804,11 +833,6 @@ describe("Bundled heavy startup controls", () => {
     );
     expect(viewResolved).toContain("analysis-view-service");
     expect(viewResolved).toContain("analysis-view-result");
-    const appContractResolved = await resolvedPackages(
-      ["scripts/rea.mjs", "trace-application-feature", "--help"],
-      HEAVY_SHARED_MODULES,
-    );
-    expect(appContractResolved).toContain("application-tool-contracts");
   });
 
   it("skips unrelated output schemas and defers managed workflows during inspection", async () => {
@@ -844,54 +868,50 @@ describe("Bundled heavy startup controls", () => {
     );
   });
 
-  it("does not load AnalysisView, session, or application contract barrels for single-command startup", async () => {
-    for (const command of [
-      "inspect-uefi-nvram",
-      "inspect-sqlite-database",
-      "inspect-wasm-artifact",
-      "guided-workflows",
-      "compare-source-to-bundle",
-      "compare-static-and-observed-endpoints",
-      "environment-serve",
-      "environment-compare",
-      "environment-export",
-      "environment-build",
-    ]) {
-      await expect(
-        resolvedPackages(
-          ["scripts/rea.mjs", command, "--help"],
-          HEAVY_SHARED_MODULES,
-        ),
-      ).resolves.toEqual(new Set());
-    }
-  });
+  it.concurrent.for([
+    "inspect-uefi-nvram",
+    "inspect-sqlite-database",
+    "inspect-wasm-artifact",
+    "guided-workflows",
+    "compare-source-to-bundle",
+    "compare-static-and-observed-endpoints",
+    "environment-serve",
+    "environment-compare",
+    "environment-export",
+    "environment-build",
+  ])(
+    "skips heavy shared modules in %s help",
+    async (command, { onTestFinished }) => {
+      expect(await helpImports(command, onTestFinished)).toEqual(new Set());
+    },
+  );
 
-  it("defers AnalysisViewService for artifact inspection, non-summary comparison, Frida, and environment modules", async () => {
-    for (const command of [
-      "inspect-artifact",
-      "compare-artifacts",
-      "frida-devices",
-    ]) {
-      await expect(
-        resolvedPackages(
-          ["scripts/rea.mjs", command, "--help"],
-          HEAVY_SHARED_MODULES,
-        ),
-      ).resolves.not.toContain("analysis-view-service");
-    }
+  it.concurrent.for(["inspect-artifact", "compare-artifacts", "frida-devices"])(
+    "defers AnalysisViewService in %s help",
+    async (command, { onTestFinished }) => {
+      expect(await helpImports(command, onTestFinished)).not.toContain(
+        "analysis-view-service",
+      );
+    },
+  );
 
-    for (const modulePath of [
-      "./dist/application/environment/environmentState.js",
-      "./dist/application/environment/environmentBuild.js",
-    ]) {
+  it.concurrent.for([
+    "./dist/application/environment/environmentState.js",
+    "./dist/application/environment/environmentBuild.js",
+  ])(
+    "defers AnalysisViewService when importing %s",
+    async (modulePath, { onTestFinished }) => {
       await expect(
         resolvedPackages(
           evaluate(`await import(${JSON.stringify(modulePath)});`),
           HEAVY_SHARED_MODULES,
+          onTestFinished,
         ),
       ).resolves.not.toContain("analysis-view-service");
-    }
+    },
+  );
 
+  it("defers AnalysisViewService for artifact inspection and non-summary comparison", async () => {
     const dir = await createTestTempDirectory("rea-startup-artifact-compare-");
     const leftDir = join(dir, "left");
     const rightDir = join(dir, "right");

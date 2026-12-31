@@ -17,7 +17,11 @@ import {
 } from "../../domain/byteSource.js";
 import { fixedAllowanceOptions } from "../../domain/fixedAllowanceRemediation.js";
 import { PROVISIONING_PROFILE_PROVIDER } from "../../domain/investigationProviders.js";
-import { decodeLimit, ParseFailureError } from "../../domain/parseFailure.js";
+import {
+  decodeLimit,
+  type LimitRef,
+  ParseFailureError,
+} from "../../domain/parseFailure.js";
 import {
   isParseLimit,
   parseLimitConstraint,
@@ -197,8 +201,9 @@ export class ProvisioningProfileProvider implements ProvisioningProfilePort {
       });
     try {
       return ok(
-        await this.#resources.run(() =>
-          bundle === undefined ? inspectFile() : inspectBundle(bundle),
+        await this.#resources.run(
+          () => (bundle === undefined ? inspectFile() : inspectBundle(bundle)),
+          options?.signal,
         ),
       );
     } catch (cause: unknown) {
@@ -211,6 +216,23 @@ const DECODED_FORMATS = [PROVISIONING_PROFILE_FORMAT, "plist", "xml"];
 
 const isDecodeLimit = (cause: unknown): cause is ParseFailureError<"limit"> =>
   DECODED_FORMATS.some((format) => isParseLimit(cause, format));
+
+const decodeRecovery = ({ name, maximum, required }: LimitRef) => {
+  if (!isProvisioningProfileBudget(name))
+    return fixedAllowanceOptions(
+      `The ${name.replaceAll("-", " ")} allowance`,
+      "parser",
+      { limit: maximum },
+    );
+  const limit = provisioningProfileBudgetLimit(name, maximum, required);
+  if (required !== undefined && required > limit.maximum)
+    return fixedAllowanceOptions(
+      `${name} maximum`,
+      name === "max_entries" ? "count" : "input",
+      { limit: limit.maximum, unit: limit.unit },
+    );
+  return { retryable: false as const, limit };
+};
 
 const comparison = async (
   executable: ByteSource,
@@ -280,28 +302,12 @@ const failure = (
       description: "provisioning profile",
       recognise: (failed) => {
         if (!isDecodeLimit(failed)) return undefined;
-        const { name, maximum, required } = failed.failure.limit;
+        const { limit } = failed.failure;
         return parseLimitConstraint(
           OPERATION,
-          name === "max_entries" ? "capacity" : "memory",
+          limit.name === "max_entries" ? "capacity" : "memory",
           failed,
-          {
-            path: active.path,
-            ...(isProvisioningProfileBudget(name)
-              ? {
-                  retryable: false,
-                  limit: provisioningProfileBudgetLimit(
-                    name,
-                    maximum,
-                    required,
-                  ),
-                }
-              : fixedAllowanceOptions(
-                  `The ${name.replaceAll("-", " ")} allowance`,
-                  "parser",
-                  { limit: maximum },
-                )),
-          },
+          { path: active.path, ...decodeRecovery(limit) },
         );
       },
       fileSize: artifactFileSizeConstraintFor(

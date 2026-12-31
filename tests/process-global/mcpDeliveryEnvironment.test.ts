@@ -1,3 +1,4 @@
+import { createDeferred } from "../fixtures/deferred.js";
 import { connectFixtureClient } from "../support/mcp/mcpFixture.js";
 import { STDIO_DEFAULT_MAX_BUFFER_SIZE } from "@modelcontextprotocol/server";
 import { afterEach, expect, it, vi } from "vitest";
@@ -155,10 +156,7 @@ it("keeps the selected input and response budgets on replacement servers after o
   const observed: EvidenceMcpServer[] = [];
   const selectedDeliveries = new Set<EvidenceMcpServer["delivery"]>();
   let shutdown: (() => void) | undefined;
-  let finishClose: (() => void) | undefined;
-  const closed = new Promise<void>((resolve) => {
-    finishClose = resolve;
-  });
+  const closed = createDeferred<void>();
   vi.stubEnv(
     "REA_MCP_MAX_RESPONSE_BYTES",
     String(STDIO_DEFAULT_MAX_BUFFER_SIZE),
@@ -190,7 +188,7 @@ it("keeps the selected input and response budgets on replacement servers after o
       return {
         close: async () => {
           await Promise.all(observed.map((server) => server.close()));
-          finishClose?.();
+          closed.resolve();
         },
       };
     },
@@ -219,7 +217,7 @@ it("keeps the selected input and response budgets on replacement servers after o
     }
   } finally {
     shutdown();
-    await closed;
+    await closed.promise;
     await new Promise<void>((resolve) => setImmediate(resolve));
   }
 });

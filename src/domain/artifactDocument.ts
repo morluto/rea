@@ -1,5 +1,6 @@
 import { BinaryReader } from "./binaryContainer.js";
 import { Budget } from "./budget.js";
+import { utf16XmlDeclarationStart } from "./propertyListXmlText.js";
 import { byteOrderMarkEncoding } from "./textByteOrderMark.js";
 import { API_CONTRACT_MAX_FILE_BYTES } from "./apiContract/apiContract.js";
 import { OpenApiJsonIdentity } from "./apiContract/openApiIdentity.js";
@@ -26,6 +27,7 @@ const documentStart = (
     ).u16(2);
     return first === 0x3c || xmlSpace(first) ? "maven-pom" : null;
   }
+  if (utf16XmlDeclarationStart(bytes) !== undefined) return "maven-pom";
   if (
     bytes[0] === 0xef &&
     (bytes.length < 3 || (bytes[1] === 0xbb && bytes[2] === 0xbf))

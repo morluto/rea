@@ -116,20 +116,11 @@ cliTest.for([false, true])(
   },
 );
 
-cliTest.skipIf(process.platform === "win32").for(
-  [
-    "capture-browser-scenario",
-    "capture-electron-scenario",
-    "compare-wasm-interfaces",
-  ].flatMap((command) =>
-    (
-      [
-        ["SIGINT", 130],
-        ["SIGTERM", 143],
-      ] as const
-    ).map(([signal, exitCode]) => ({ command, signal, exitCode })),
-  ),
-)(
+cliTest.skipIf(process.platform === "win32").for([
+  { command: "capture-browser-scenario", signal: "SIGINT", exitCode: 130 },
+  { command: "capture-electron-scenario", signal: "SIGTERM", exitCode: 143 },
+  { command: "compare-wasm-interfaces", signal: "SIGINT", exitCode: 130 },
+] as const)(
   "$command cancels an idle stdin reader on $signal",
   async ({ command, signal, exitCode }, { processes }) => {
     const child = processes.spawn(

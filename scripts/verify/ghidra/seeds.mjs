@@ -362,6 +362,7 @@ async function runHeadless(
     env: await ghidraFixtureHome(join(workspace, "ghidra-home")),
     runId: run.run_id,
     expectedCommand: null,
+    stdin: "pipe",
   });
   supervisor = new ProviderProcessSupervisor({
     ...launch,

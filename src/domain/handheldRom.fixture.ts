@@ -26,6 +26,7 @@ export interface GameBoyRomFixtureOptions {
   readonly cgbFlag?: number;
   readonly title?: string;
   readonly manufacturerCode?: string;
+  readonly destinationCode?: number;
   readonly sgbFlag?: number;
   readonly oldLicensee?: number;
   readonly newLicensee?: string;
@@ -54,7 +55,7 @@ export const gameBoyRom = (options: GameBoyRomFixtureOptions = {}): Buffer => {
   rom[0x147] = options.cartridgeType ?? 0x00;
   rom[0x148] = romSizeCode;
   rom[0x149] = options.ramSizeCode ?? 0x00;
-  rom[0x14a] = 0x01;
+  rom[0x14a] = options.destinationCode ?? 0x01;
   rom[0x14b] = options.oldLicensee ?? 0x33;
   rom[0x14c] = 0x02;
   for (let offset = 0x150; offset < rom.length; offset++)

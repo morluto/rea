@@ -31,7 +31,6 @@ import {
 import { DecompileExport, INDEX_CHUNK_CHARACTERS } from "./exportTree.js";
 import { ExportResources } from "./exportResources.js";
 import { selectProcedures, validateDecompileBounds } from "./selection.js";
-import { OwnedFileHandle } from "../../filesystem/OwnedFileHandle.js";
 import { OwnedStagedOutput } from "../../filesystem/OwnedStagedOutput.js";
 import {
   composedLimitationBudget,
@@ -59,6 +58,7 @@ import {
 import type { JsonValue } from "../../domain/jsonValue.js";
 import { err, ok } from "../../domain/result.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
+import { interceptFileCloses } from "../../../tests/support/interceptFileCloses.js";
 
 const readIndex = async (root: string) =>
   decompileDirectoryIndexSchema.parse(
@@ -1038,8 +1038,8 @@ describe("decompile_all filters and layout", () => {
     ]);
   });
 
-  it("names consecutive windows that cover every requested function once", async () => {
-    const procedures = Array.from({ length: 40 }, (_, index) => ({
+  it("names at most 256 functions a run will still request, every 32 requests", async () => {
+    const procedures = Array.from({ length: 300 }, (_, index) => ({
       address: `0x${(0x1000 + index * 0x10).toString(16)}`,
       name: `fn_${index}`,
     }));
@@ -1051,27 +1051,44 @@ describe("decompile_all filters and layout", () => {
 
     const whole = harness({ procedures });
     expect((await run(whole.tools, directory())).ok).toBe(true);
-    expect(windows(whole.calls)).toEqual([
-      [addresses[0], addresses.slice(0, 32)],
-      [addresses[32], addresses.slice(32)],
-    ]);
+    expect(windows(whole.calls)).toEqual(
+      Array.from({ length: 10 }, (_, window) => [
+        addresses[window * 32],
+        addresses.slice(window * 32, window * 32 + 256),
+      ]),
+    );
 
     const limited = harness({ procedures });
     expect(
       (await run(limited.tools, `${directory()}-limited`, { limit: 34 })).ok,
     ).toBe(true);
     expect(windows(limited.calls)).toEqual([
-      [addresses[0], addresses.slice(0, 32)],
+      [addresses[0], addresses.slice(0, 34)],
       [addresses[32], addresses.slice(32, 34)],
+    ]);
+
+    await rm(join(`${directory()}-limited`, `functions/${addresses[0]!}.c`));
+    const resumed = harness({ procedures });
+    expect(
+      (
+        await run(resumed.tools, `${directory()}-limited`, {
+          resume: true,
+          limit: 40,
+        })
+      ).ok,
+    ).toBe(true);
+    expect(windows(resumed.calls)).toEqual([
+      [addresses[0], [addresses[0], ...addresses.slice(34, 73)]],
+      [addresses[65], addresses.slice(65, 73)],
     ]);
 
     const external = harness({ procedures, external: [addresses[0]!] });
     expect((await run(external.tools, `${directory()}-external`)).ok).toBe(
       true,
     );
-    expect(windows(external.calls)).toEqual([
-      [addresses[1], addresses.slice(1, 32)],
-      [addresses[32], addresses.slice(32)],
+    expect(windows(external.calls)[0]).toEqual([
+      addresses[1],
+      addresses.slice(1, 256),
     ]);
   });
 
@@ -2467,22 +2484,19 @@ describe("decompile_all resumed file cleanup", () => {
         await writeFile(journal, `${header}\n`);
       }
       const identity = await stat(join(directory(), "functions/0x1000.c"));
-      const close = OwnedFileHandle.prototype.close;
       let failed = false;
-      vi.spyOn(OwnedFileHandle.prototype, "close").mockImplementation(
-        async function (this: OwnedFileHandle) {
-          const observed = await this.handle.stat();
-          if (
-            !failed &&
-            observed.dev === identity.dev &&
-            observed.ino === identity.ino
-          ) {
-            failed = true;
-            throw new Error("verification close denied");
-          }
-          return close.call(this);
-        },
-      );
+      interceptFileCloses(async ({ owner, close }) => {
+        const observed = await owner.handle.stat();
+        if (
+          !failed &&
+          observed.dev === identity.dev &&
+          observed.ino === identity.ino
+        ) {
+          failed = true;
+          throw new Error("verification close denied");
+        }
+        return close();
+      });
       const result = await run(tools, directory(), { resume: true });
       expect(failed).toBe(true);
       expect(result.ok).toBe(false);

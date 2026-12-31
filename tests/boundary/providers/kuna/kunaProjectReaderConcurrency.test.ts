@@ -3,7 +3,7 @@ import { join } from "node:path";
 
 import { afterEach, expect, it as test, vi } from "vitest";
 
-import { createDeferred } from "../../../fixtures/binarySession.js";
+import { createDeferred } from "../../../fixtures/deferred.js";
 import { spawnOwnedProviderProcess } from "../../../../src/process/ProviderProcess.js";
 import { run, session } from "./kunaSessionFixture.js";
 

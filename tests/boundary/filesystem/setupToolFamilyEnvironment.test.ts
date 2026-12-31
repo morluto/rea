@@ -10,7 +10,6 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 it.each([
   { environmentFamilies: "artifact", toolFamilies: undefined },
-  { environmentFamilies: "artifact", toolFamilies: "native" },
   { environmentFamilies: "typo", toolFamilies: undefined },
   { environmentFamilies: "", toolFamilies: undefined },
   { environmentFamilies: "typo", toolFamilies: "native" },

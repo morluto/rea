@@ -11,6 +11,7 @@ import { ownedJsonValueSchema } from "../domain/jsonValue.js";
 import { PLAYWRIGHT_BROWSER_SCENARIO_PROVIDER_IDENTITY } from "./providerIdentities.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
+import { err, ok, type Result } from "../domain/result.js";
 import {
   BrowserObservationError,
   browserCleanupObservation,
@@ -43,6 +44,11 @@ import {
 } from "./BrowserScenarioPartialObservation.js";
 
 const OPERATION = "capture_browser_scenario" as const;
+
+type OpeningCleanup = Result<
+  OpenedScenarioBrowser["cleanup"],
+  AnalysisError | undefined
+>;
 
 const throwCleanupFailures = (failures: readonly unknown[]): void => {
   if (failures.length === 1) throw failures[0];
@@ -77,6 +83,43 @@ const initializePage = async (
   await installCookies(context, scenario, secrets);
 };
 
+class ScenarioNavigationStop {
+  #state: "idle" | "requested" | "page" | "confirmed" = "idle";
+
+  constructor(private storage: PlaywrightScenarioStorage | undefined) {}
+
+  get revision(): number {
+    return this.#state === "idle" ? 0 : 1;
+  }
+
+  request(): void {
+    if (this.#state === "idle") this.#state = "requested";
+  }
+
+  claimPageStop(): boolean {
+    if (this.#state === "requested") this.#state = "page";
+    return this.#state === "page";
+  }
+
+  confirm(): void {
+    this.#state = "confirmed";
+  }
+
+  async closeStorage(): Promise<{ readonly cause: unknown } | undefined> {
+    const storage = this.storage;
+    if (storage === undefined) return undefined;
+    try {
+      const result = await storage.close(this.#state === "requested");
+      this.storage = undefined;
+      if (result.loadingStopped) this.confirm();
+      return undefined;
+    } catch (cause: unknown) {
+      if (storage.loadingStopped) this.confirm();
+      return { cause };
+    }
+  }
+}
+
 export class PlaywrightScenarioSession implements BrowserScenarioSessionPort {
   readonly mode: "launch" | "connect";
   readonly processOwnership: "provider-owned" | "external";
@@ -89,13 +132,8 @@ export class PlaywrightScenarioSession implements BrowserScenarioSessionPort {
   private readonly storage: PlaywrightScenarioStorage | undefined;
   private readonly serviceWorkers: PlaywrightScenarioServiceWorkers | undefined;
   private readonly signal: AbortSignal | undefined;
-  #storageReleased = false;
-  #storageCloseCompleted = false;
-  #storageStopConfirmed = false;
-  #stopLoading = false;
-  #stopRevision = 0;
+  readonly #navigationStop: ScenarioNavigationStop;
   readonly cleanupLease: AnalysisCleanupLease;
-  #navigationStopConfirmed = false;
   readonly #browserReleaseGate: PlaywrightScenarioBrowserReleaseGate;
   readonly #subscription: Disposable | undefined;
 
@@ -114,23 +152,25 @@ export class PlaywrightScenarioSession implements BrowserScenarioSessionPort {
     this.mode = options.mode;
     this.processOwnership =
       options.mode === "launch" ? "provider-owned" : "external";
-    this.secrets = options.secrets;
+    const { secrets } = options;
+    this.secrets = secrets;
     this.startOrigin = options.startOrigin;
     this.eventCapture = options.eventCapture;
     this.storage = options.storage;
     this.serviceWorkers = options.serviceWorkers;
     this.signal = options.signal;
-    const session = this;
+    const navigationStop = new ScenarioNavigationStop(options.storage);
+    this.#navigationStop = navigationStop;
     this.#browserReleaseGate = {
       get revision() {
-        return session.#stopRevision;
+        return navigationStop.revision;
       },
       run: () => this.#fulfillNavigationStopRequest(),
     };
-    if (this.signal?.aborted === true) this.#recordStopRequest();
+    if (this.signal?.aborted === true) navigationStop.request();
     else if (this.signal)
       this.#subscription = addAbortListener(this.signal, () =>
-        this.#recordStopRequest(),
+        navigationStop.request(),
       );
     this.version = opened.browser.version();
     this.initialUrl = opened.page.url();
@@ -153,7 +193,7 @@ export class PlaywrightScenarioSession implements BrowserScenarioSessionPort {
       {
         get cleanupResources() {
           return opened.cleanup.cleanupResources?.map((resource) =>
-            session.secrets.redact(resource),
+            secrets.redact(resource),
           );
         },
       },
@@ -209,13 +249,19 @@ export class PlaywrightScenarioSession implements BrowserScenarioSessionPort {
         options.retainCleanup?.(lease);
       },
     });
-    let openingSettled = false;
-    void opening.then(
-      () => {
-        openingSettled = true;
-      },
-      () => {
-        openingSettled = true;
+    let outcome: OpeningCleanup | undefined;
+    const settle = (cleanup: OpeningCleanup): OpeningCleanup => {
+      outcome = cleanup;
+      return cleanup;
+    };
+    const completion = opening.then(
+      ({ cleanup }) => settle(ok(cleanup)),
+      (cause: unknown) => {
+        const cancelled =
+          options.signal?.aborted === true && cause === options.signal.reason;
+        const failure =
+          cause instanceof AnalysisError && !cancelled ? cause : undefined;
+        return settle(err(failure));
       },
     );
     let opened: OpenedScenarioBrowser;
@@ -226,40 +272,25 @@ export class PlaywrightScenarioSession implements BrowserScenarioSessionPort {
         options.signal,
       );
     } catch (cause: unknown) {
-      let lateOpened: OpenedScenarioBrowser | undefined;
-      let openingFailure: AnalysisError | undefined;
       const cleanup = new AnalysisCleanupLease(
         async () => {
-          try {
-            lateOpened = await opening;
-          } catch (cause: unknown) {
-            openingFailure =
-              cause instanceof AnalysisError &&
-              !(
-                options.signal?.aborted === true &&
-                cause === options.signal.reason
-              )
-                ? cause
-                : undefined;
-            const results = await Promise.allSettled(
-              [...openingCleanup].map((lease) => lease.release()),
-            );
-            const failures = results.flatMap((result) =>
-              result.status === "rejected" ? [result.reason as unknown] : [],
-            );
-            throwCleanupFailures(failures);
-            if (openingFailure?.cleanupIncomplete === true)
-              throw openingFailure;
-            return;
-          }
-          await lateOpened.cleanup.release();
+          const result = await completion;
+          if (result.ok) return result.value.release();
+          const results = await Promise.allSettled(
+            [...openingCleanup].map((lease) => lease.release()),
+          );
+          throwCleanupFailures(
+            results.flatMap((release) =>
+              release.status === "rejected" ? [release.reason as unknown] : [],
+            ),
+          );
+          if (result.error?.cleanupIncomplete === true) throw result.error;
         },
         {
           get cleanupResources() {
-            return (
-              lateOpened?.cleanup.cleanupResources ??
-              openingFailure?.cleanupResources
-            );
+            return outcome?.ok
+              ? outcome.value.cleanupResources
+              : outcome?.error?.cleanupResources;
           },
         },
       );
@@ -268,7 +299,7 @@ export class PlaywrightScenarioSession implements BrowserScenarioSessionPort {
         () => cleanup.release(),
         1_000,
       ).catch(() => undefined);
-      if (openingSettled) await releasing;
+      if (outcome !== undefined) await releasing;
       throw cause;
     }
     const session = await this.initializeSession(
@@ -412,28 +443,21 @@ export class PlaywrightScenarioSession implements BrowserScenarioSessionPort {
         signal: options.signal,
       });
     } catch (cause: unknown) {
-      let storageReleased = false;
-      const storageStopsLoading =
-        storage !== undefined && options.signal?.aborted === true;
-      let policyStopsLoading = !storageStopsLoading;
+      const navigationStop = new ScenarioNavigationStop(storage);
+      const cancelled = options.signal?.aborted === true;
+      if (cancelled) navigationStop.request();
       const cleanup = async () => {
         await pageInitialization?.catch(() => undefined);
-        let storageFailure: { readonly cause: unknown } | undefined;
+        const storageFailure = opened.cleanup.browserClosed
+          ? undefined
+          : await navigationStop.closeStorage();
         let policyFailure: { readonly cause: unknown } | undefined;
         let browserFailure: { readonly cause: unknown } | undefined;
-        if (!storageReleased) {
-          try {
-            const result = await storage?.close(storageStopsLoading);
-            if (storageStopsLoading && result?.loadingStopped !== true)
-              policyStopsLoading = true;
-          } catch (failure: unknown) {
-            storageFailure = { cause: failure };
-            policyStopsLoading = true;
-          }
-        }
         try {
           if (!opened.cleanup.browserClosed)
-            await serviceWorkers?.close(policyStopsLoading);
+            await serviceWorkers?.close(
+              !cancelled || navigationStop.claimPageStop(),
+            );
         } catch (failure: unknown) {
           policyFailure = { cause: failure };
         }
@@ -454,10 +478,9 @@ export class PlaywrightScenarioSession implements BrowserScenarioSessionPort {
             browserFailure = { cause: failure };
           }
         }
-        if (opened.cleanup.browserClosed) storageReleased = true;
         throwCleanupFailures([
           ...(policyFailure === undefined ? [] : [policyFailure.cause]),
-          ...(storageReleased || storageFailure === undefined
+          ...(opened.cleanup.browserClosed || storageFailure === undefined
             ? []
             : [storageFailure.cause]),
           ...(browserFailure === undefined ? [] : [browserFailure.cause]),
@@ -586,7 +609,7 @@ export class PlaywrightScenarioSession implements BrowserScenarioSessionPort {
   }
 
   async close(stopLoading = this.signal?.aborted === true) {
-    if (stopLoading) this.#recordStopRequest();
+    if (stopLoading) this.#navigationStop.request();
     try {
       await withPlaywrightExecutionBoundary(
         () => this.cleanupLease.release(),
@@ -615,30 +638,18 @@ export class PlaywrightScenarioSession implements BrowserScenarioSessionPort {
   }
 
   async #closeResources(): Promise<void> {
-    const stopLoading = this.#stopLoading;
-    let storageFailure: { readonly cause: unknown } | undefined;
+    const storageFailure = await this.#navigationStop.closeStorage();
     let policyFailure: { readonly cause: unknown } | undefined;
     let browserFailure: { readonly cause: unknown } | undefined;
-    if (!this.#storageCloseCompleted) {
-      try {
-        const result = await this.storage?.close(stopLoading);
-        this.#storageStopConfirmed = result?.loadingStopped === true;
-        this.#storageCloseCompleted = true;
-      } catch (failure: unknown) {
-        storageFailure = { cause: failure };
-      }
-    }
     try {
-      if (!this.opened.cleanup.browserClosed)
-        await this.serviceWorkers?.close(
-          stopLoading && !this.#storageStopConfirmed,
-        );
       if (
-        stopLoading &&
-        !this.#storageStopConfirmed &&
+        !this.opened.cleanup.browserClosed &&
         this.serviceWorkers !== undefined
-      )
-        this.#navigationStopConfirmed = true;
+      ) {
+        const stopLoading = this.#navigationStop.claimPageStop();
+        await this.serviceWorkers.close(stopLoading);
+        if (stopLoading) this.#navigationStop.confirm();
+      }
     } catch (failure: unknown) {
       policyFailure = { cause: failure };
     }
@@ -665,44 +676,28 @@ export class PlaywrightScenarioSession implements BrowserScenarioSessionPort {
         browserFailure = { cause: failure };
       }
     }
-    if (this.opened.cleanup.browserClosed) {
-      this.#storageReleased = true;
+    if (this.opened.cleanup.browserClosed)
       this.#subscription?.[Symbol.dispose]();
-    }
     throwCleanupFailures([
       ...(policyFailure === undefined ? [] : [policyFailure.cause]),
-      ...(this.#storageReleased || storageFailure === undefined
+      ...(this.opened.cleanup.browserClosed || storageFailure === undefined
         ? []
         : [storageFailure.cause]),
       ...(browserFailure === undefined ? [] : [browserFailure.cause]),
     ]);
   }
 
-  #recordStopRequest(): void {
-    if (!this.#stopLoading) this.#stopRevision += 1;
-    this.#stopLoading = true;
-  }
-
   async #fulfillNavigationStopRequest(): Promise<void> {
-    if (
-      !this.#stopLoading ||
-      this.#storageStopConfirmed ||
-      this.#navigationStopConfirmed ||
-      this.mode === "launch"
-    )
-      return;
+    if (this.mode === "launch" || !this.#navigationStop.claimPageStop()) return;
     if (this.serviceWorkers !== undefined) {
       await this.serviceWorkers.close(true);
-    } else if (this.opened.page.isClosed()) {
-      this.#navigationStopConfirmed = true;
-      return;
-    } else {
+    } else if (!this.opened.page.isClosed()) {
       const frame = this.opened.page.mainFrame();
       if (frame.isDetached())
         throw new Error("Cannot stop navigation through a detached main frame");
       await frame.evaluate("globalThis.stop()");
     }
-    this.#navigationStopConfirmed = true;
+    this.#navigationStop.confirm();
   }
 
   redactError(error: unknown): string {

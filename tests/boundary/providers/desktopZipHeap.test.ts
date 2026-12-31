@@ -19,7 +19,7 @@ it(
     await writeFile(archive, emptyEntriesArchive(600_000));
     const script = join(folder, "read.mjs");
     const reader = pathToFileURL(
-      join(ROOT, "src/application/desktop/DesktopZipView.ts"),
+      join(ROOT, "dist/application/desktop/DesktopZipView.js"),
     ).href;
     await writeFile(
       script,
@@ -33,14 +33,7 @@ console.log(JSON.stringify({ listed: read.value.entries.length, count: read.valu
 
     const output = execFileSync(
       process.execPath,
-      [
-        "--max-old-space-size=36",
-        "--max-semi-space-size=1",
-        "--import",
-        "tsx",
-        script,
-        archive,
-      ],
+      ["--max-old-space-size=36", "--max-semi-space-size=1", script, archive],
       { cwd: ROOT, encoding: "utf8", timeout: 120_000 },
     );
 
