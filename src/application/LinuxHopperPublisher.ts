@@ -623,7 +623,7 @@ export class LinuxHopperPublisher {
           );
         }
         return result;
-      });
+      }, signal);
     } catch (cause: unknown) {
       return err(releaseFailure(cause, signal, "verification_unavailable"));
     }
@@ -1072,7 +1072,12 @@ const releaseFailure = (
   signal: AbortSignal | undefined,
   fallback: HopperReleaseError["reason"],
 ): HopperReleaseError => {
-  if (isAbortOf(cause, signal))
+  if (
+    isAbortOf(cause, signal) ||
+    (cause instanceof ArtifactReaderFailure &&
+      cause.reason === "cancelled" &&
+      isAbortOf(cause.cause, signal))
+  )
     return new HopperReleaseError(
       "cancelled",
       "Hopper publisher verification was cancelled.",
