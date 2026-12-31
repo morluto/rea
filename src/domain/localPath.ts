@@ -16,8 +16,7 @@ export const localPathStringSchema = rejectUnpairedSurrogates(
   UNPAIRED_SURROGATE_PATH_MESSAGE,
 );
 
-export const windowsAbsolutePathPattern =
-  /^(?:[\x5C\x2F]|[A-Za-z]:[\x5C\x2F])/u;
+export const windowsAbsolutePathPattern = /^(?:[A-Za-z]:)?[\x5C\x2F]/u;
 
 const absoluteNulFreePathPattern = new RegExp(
   `${windowsAbsolutePathPattern.source}[^\\x00]*$`,

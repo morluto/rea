@@ -1,49 +1,25 @@
+import { providerlessMcp } from "../../support/mcp/providerlessMcp.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
-import { afterAll, expect, it, onTestFinished } from "vitest";
+import { expect, it, onTestFinished } from "vitest";
 
 import { CdpElectronProvider } from "../../../src/browser/CdpElectronProvider.js";
 import { JAVASCRIPT_RUNTIME_RECONCILIATION_EXAMPLE } from "../../../src/contracts/javascript/javascriptRuntimeReconciliationExample.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
-import { createServer } from "../../../src/server/createServer.js";
-import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { startFakeCdpBrowser } from "../../fixtures/fakeCdpBrowser.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { partialElectronScriptOptions } from "../../fixtures/webRuntime.js";
 import { waitFor } from "../../support/testWait.js";
 
-const schemaValidation = createMcpSchemaValidation();
-afterAll(() => schemaValidation.clear());
-
-const startElectronMcp = async () => {
+const startElectronMcp = () => {
   const provider = new CdpElectronProvider();
-  const session = createTestBinarySession(() => {
-    throw new Error("Binary provider must not start");
+  onTestFinished(() => provider.close());
+  return providerlessMcp({
+    electronObservation: provider,
   });
-  const server = createServer(
-    { kind: "session", session },
-    { electronObservation: provider },
-  );
-  const client = new Client(
-    { name: "electron-browser-socket", version: "1" },
-    { jsonSchemaValidator: schemaValidation },
-  );
-  onTestFinished(async () => {
-    await client.close();
-    await server.close();
-    await provider.close();
-    await session.close();
-  });
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
-  return { client, session };
 };
 
 const startElectronBrowser = async () => {

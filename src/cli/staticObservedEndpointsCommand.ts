@@ -18,6 +18,7 @@ export const registerStaticObservedEndpointsCommand = (
     logger,
     COMPARE_STATIC_AND_OBSERVED_ENDPOINTS_TOOL_CONTRACT,
     {
+      result: "contract",
       description:
         "Compare static JavaScript endpoints and HAR Evidence JSON offline; --detail summary with --evidence_output saves full facts for selected inspect-analysis-view pages",
       document:

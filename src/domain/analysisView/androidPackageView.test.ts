@@ -4,6 +4,7 @@ import {
   androidPackageReport as report,
 } from "../../../tests/fixtures/androidPackageReport.js";
 import { expect, it } from "vitest";
+import { androidResultSchemas } from "../android/androidAnalysis.js";
 import { createEvidence } from "../evidence.js";
 import { projectAnalysisError } from "../analysisErrorProjection.js";
 import { projectAnalysisView } from "./analysisView.js";
@@ -11,6 +12,7 @@ import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
   androidComponentSummaryViewResultSchema,
   androidComponentsViewResultSchema,
+  androidPackageSummaryViewResultSchema,
 } from "./summarySchemas/androidSummarySchemas.js";
 import { analysisViewRequestSchema } from "./analysisViewRequest.js";
 
@@ -110,6 +112,53 @@ it("refuses a component without its declaration facets instead of reporting them
   });
 });
 
+it.each([
+  {
+    label: "malformed package name and permissions",
+    declaration: {},
+    reportFields: { package_name: 42, permissions: 17 },
+  },
+  {
+    label: "malformed component name and authorities",
+    declaration: { name: 42, authorities: "example.Provider" },
+  },
+  {
+    label: "malformed intent filter priority and data",
+    declaration: {
+      intent_filters: [
+        {
+          source_index: 0,
+          location: null,
+          priority: 42,
+          actions: [],
+          categories: [],
+          data: [null],
+          coverage: "complete",
+        },
+      ],
+    },
+  },
+])(
+  "preserves the report schema diagnostics for $label in summaries",
+  ({ declaration, reportFields }) => {
+    const value = report([component("example.Main", declaration)]);
+    Object.assign(value, reportFields);
+    const canonical =
+      androidResultSchemas.inspect_android_package.safeParse(value);
+    if (canonical.success)
+      throw new Error("Expected a malformed Android report");
+    expect(
+      projectAnalysisView(
+        parent(value),
+        analysisViewRequestSchema.parse({ kind: "summary" }),
+      ),
+    ).toMatchObject({
+      ok: false,
+      error: { cause: { issues: canonical.error.issues } },
+    });
+  },
+);
+
 it("counts explicit exported declarations separately from defaults and declaration coverage", () => {
   const source = parent();
   const summary = androidComponentSummaryViewResultSchema.parse(
@@ -128,6 +177,10 @@ it("counts explicit exported declarations separately from defaults and declarati
     exported_defaults: { true: 1, false: 0, unknown: 2 },
     declaration_coverage: { complete: 2, partial: 1 },
   });
+  const packageSummary = androidPackageSummaryViewResultSchema.parse(
+    project(source, { kind: "summary" }),
+  );
+  expect(packageSummary.summary.components).toMatchObject(summary.summary);
   const explicit = componentPage(source, { exported: true, fields: [] });
   expect(explicit.items.map((row) => row.source_index)).toEqual([0]);
   const unknown = androidComponentSummaryViewResultSchema.parse(

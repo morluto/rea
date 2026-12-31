@@ -149,7 +149,7 @@ export const observeGhidraEndpoint = async (
           );
         },
       );
-    });
+    }, options.signal);
     return ok(target);
   } catch (cause: unknown) {
     if (

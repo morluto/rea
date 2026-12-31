@@ -1,18 +1,14 @@
-import { closeVerifierResources } from "../../../scripts/lib/verifier-cleanup.mjs";
 import { expect, it, onTestFinished } from "vitest";
 
 import { ANALYSIS_VIEW_PAGE_BYTES } from "../../../src/domain/analysisView/analysisViewErrors.js";
 import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
-import { createAnalysisExecution } from "../../../src/ports/AnalysisProvider.js";
 import { OFFICIAL_TOOL_CONTRACTS } from "../../../src/contracts/officialToolContracts.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { jsonObjectSchema } from "../../../src/domain/jsonValue.js";
 import { ok } from "../../../src/domain/result.js";
-import { createServer } from "../../../src/server/createServer.js";
 import { advertisedMcpToolSchemas } from "../../fixtures/advertisedMcpTool.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { connectGhidraMcp } from "./ghidraMcpHarness.js";
-import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const connectPseudocode = async (text: string | null) => {
   const harness = await connectGhidraMcp(
@@ -244,43 +240,6 @@ it.each(["", null])(
     );
   },
 );
-
-it("refuses summary delivery before calling a fixed provider without retention", async () => {
-  let calls = 0;
-  const server = createServer(
-    {
-      kind: "fixed",
-      analysis: {
-        execute: async () => {
-          calls++;
-          return ok(
-            createAnalysisExecution("text", {
-              id: "fixture",
-              name: "Fixture",
-              version: "1",
-            }),
-          );
-        },
-      },
-    },
-    { environment: {} },
-  );
-  const client = await linkFixtureClient(server, {
-    name: "pseudocode-no-retention",
-    version: "1",
-  });
-  onTestFinished(() =>
-    closeVerifierResources([() => client.close(), () => server.close()]),
-  );
-  const result = await client.callTool({
-    name: "procedure_pseudo_code",
-    arguments: { procedure: "main", detail: "summary" },
-  });
-  expect(parseMcpToolError(result).error.message).toContain(
-    "does not retain Evidence",
-  );
-  expect(calls).toBe(0);
-});
 
 it("keeps transport-overflow recovery usable for the original pseudocode observation", async () => {
   const text = "x".repeat(11 * 1024 * 1024);

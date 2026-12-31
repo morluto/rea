@@ -1,4 +1,4 @@
-import { access, mkdtemp, realpath, writeFile } from "node:fs/promises";
+import { access, chmod, mkdtemp, realpath, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -28,6 +28,15 @@ export const fixturePathExists = (path: string) =>
     () => true,
     () => false,
   );
+
+export const writeTestFileWithMode = async (
+  path: string,
+  contents: Uint8Array | string,
+  mode: number,
+): Promise<void> => {
+  await writeFile(path, contents, { mode });
+  if (process.platform !== "win32") await chmod(path, mode);
+};
 
 export const createTestTempFile = async (
   prefix: string,

@@ -27,7 +27,11 @@ import {
   type LlmsSource,
 } from "./commandManifests.js";
 import { cliCommand, cliCommands } from "./commandRegistry.js";
-import { suggestCommand } from "./commandSuggestion.js";
+import {
+  LIFECYCLE_COMMANDS,
+  suggestRootCommand,
+} from "./rootCommandSuggestion.js";
+import { cliInvocation } from "../application/ClientRegistrationIdentity.js";
 import { unknownCommandReply } from "./unknownCommandReply.js";
 import { cliFailurePresentation, renderFailure } from "./outputEnvelope.js";
 import {
@@ -95,13 +99,21 @@ const rootHelpCommands = (cli: CliInstance): readonly HelpCommandRow[] =>
     description: definition.description,
   }));
 
+const publicInvocation = ({ variables, platform }: UpdateEnvironment): string =>
+  cliInvocation(variables, platform);
+
 const rootPage = (cli: CliInstance, invocation: Invocation): string =>
-  formatRootHelp(cli.name, invocation.rootCommands ?? rootHelpCommands(cli));
+  formatRootHelp(
+    cli.name,
+    invocation.rootCommands ?? rootHelpCommands(cli),
+    invocation.environment,
+  );
 
 export const recordedDiscoveryPage = (
   global: CliGlobalArguments,
   controls: ParsedCliOutputArguments,
   stdoutIsTerminal: boolean,
+  environment: UpdateEnvironment,
 ): { readonly text: string; readonly exitCode: number } | undefined => {
   const commands = recordedCliRootCommands();
   if (commands === undefined) return undefined;
@@ -115,7 +127,7 @@ export const recordedDiscoveryPage = (
         : commands.filter((row) => row.name === scope);
     if (recorded.length === 0) return undefined;
     page = llmsPage(name, { recorded }, controls);
-  } else page = answer(formatRootHelp(name, commands));
+  } else page = answer(formatRootHelp(name, commands, environment));
   return {
     text: presentDiscoveryAnswer(page, controls, stdoutIsTerminal),
     exitCode: page.exitCode,
@@ -130,11 +142,21 @@ const byCommandName = (
 const formatRootHelp = (
   name: string,
   commands: readonly HelpCommandRow[],
+  environment: UpdateEnvironment,
 ): string =>
   formatCommandListHelp(name, {
     version: PRODUCT_IDENTITY.packageVersion,
     description: CLI_DESCRIPTION,
-    commands: commands.toSorted(byCommandName),
+    leading: {
+      title: "Set up and maintain REA",
+      commands: LIFECYCLE_COMMANDS.flatMap((lifecycle) =>
+        commands.filter((command) => command.name === lifecycle),
+      ),
+    },
+    commands: commands
+      .filter((command) => !LIFECYCLE_COMMANDS.includes(command.name))
+      .toSorted(byCommandName),
+    hint: `New to REA? Run \`${publicInvocation(environment)} setup\` to connect it to your AI agent.`,
     globalOptions: {
       ...commandGlobalOptions,
       root: {
@@ -176,7 +198,6 @@ type DiscoveryAnswer =
       readonly kind: "document";
       readonly value: unknown;
       readonly format: CliOutputFormat;
-      readonly tokens: boolean;
       readonly exitCode: number;
     };
 
@@ -201,9 +222,8 @@ const markupAnswer = (text: string): DiscoveryAnswer => ({
 const documentAnswer = (
   value: unknown,
   format: CliOutputFormat,
-  tokens = true,
   exitCode = 0,
-): DiscoveryAnswer => ({ kind: "document", value, format, tokens, exitCode });
+): DiscoveryAnswer => ({ kind: "document", value, format, exitCode });
 
 const discoveryDocument = (
   value: unknown,
@@ -236,25 +256,20 @@ const presentDiscoveryAnswer = (
   stdoutIsTerminal: boolean,
 ): string => {
   if (result.kind === "rendered") return result.text;
-  if (result.kind === "text")
-    return result.exitCode !== 0 && controls.format === "jsonl"
-      ? renderCliDocument(jsonLinesErrorRecord(result.text), "jsonl", false)
-      : result.text;
-  let encoded: string;
-  if (result.kind === "markup") encoded = result.text;
-  else {
-    const value =
-      result.format === "jsonl" && result.exitCode !== 0
-        ? jsonLinesErrorRecord(result.value)
-        : result.value;
-    encoded =
-      result.format === "json" || result.format === "jsonl"
-        ? renderCliDocument(value, result.format, stdoutIsTerminal)
-        : formatCliOutput(value, result.format);
+  const format = result.kind === "document" ? result.format : controls.format;
+  if (result.exitCode !== 0 && format === "jsonl") {
+    const error = result.kind === "document" ? result.value : result.text;
+    return renderCliDocument(jsonLinesErrorRecord(error), "jsonl", false);
   }
+  if (result.kind === "text") return result.text;
+  const encoded =
+    result.kind === "markup"
+      ? result.text
+      : result.format === "json" || result.format === "jsonl"
+        ? renderCliDocument(result.value, result.format, stdoutIsTerminal)
+        : formatCliOutput(result.value, result.format);
   const text = encoded.endsWith("\n") ? encoded : `${encoded}\n`;
-  if ((result.kind === "document" && !result.tokens) || result.exitCode !== 0)
-    return text;
+  if (!controls.validation.ok) return text;
   if (controls.tokenCount) return `${estimateTokenCount(text)}\n`;
   if (!controls.tokenWindow) return text;
   const window = formatTokenWindow(text, controls);
@@ -311,27 +326,32 @@ const llmsAnswer = (
   return llmsPage(cli.name, { commands, full }, controls);
 };
 
+const plainDiscoveryFailure = (controls: ParsedCliOutputArguments): boolean =>
+  !structuredOutputRequested(controls) && !controls.tokenWindow;
+
 const schemaAnswer = (
   cli: CliInstance,
   global: CliGlobalArguments,
-  { started, stdoutIsTerminal, rootCommands }: Invocation,
+  { environment, started, stdoutIsTerminal, rootCommands }: Invocation,
 ): DiscoveryAnswer | undefined => {
   const name = global.command[0]!;
   const entry = cliCommands(cli).find((command) => command.name === name);
   const controls = readCliOutputArguments(global);
   const { format, formatExplicit, validation } = controls;
   if (entry === undefined) {
-    const suggestion = suggestCommand(
+    const suggestion = suggestRootCommand(
       name,
       (rootCommands ?? cliCommands(cli)).map((command) => command.name),
     );
     const { command, cta, failure } = unknownCommandReply({
       name: cli.name,
+      invocation: publicInvocation(environment),
       global,
       commandIndex: 0,
-      suggestion,
+      suggestion: suggestion?.name,
+      keepsArguments: suggestion?.keepsArguments ?? true,
     });
-    if (!structuredOutputRequested(controls) || !validation.ok)
+    if (!validation.ok || plainDiscoveryFailure(controls))
       return answer(`Error: ${failure.message}`, 1);
     return failureAnswer(
       failure,
@@ -343,9 +363,10 @@ const schemaAnswer = (
   }
   if (!validation.ok)
     return renderedAnswer(renderCliOutputArgumentError(validation), 1);
+  const selectedFormat = formatExplicit ? format : "toon";
   return discoveryDocument(
-    commandSchemaDocument(entry, CLI_CUSTOM_GLOBAL_OPTIONS),
-    formatExplicit ? format : "toon",
+    commandSchemaDocument(entry, CLI_CUSTOM_GLOBAL_OPTIONS, selectedFormat),
+    selectedFormat,
     controls,
   );
 };
@@ -369,12 +390,11 @@ const updateRefusalAnswer = (
       declaredSensitiveValues(global.command),
     ),
   };
-  return invocation.stdoutIsTerminal && !structuredOutputRequested(controls)
+  return invocation.stdoutIsTerminal && plainDiscoveryFailure(controls)
     ? answer(`Error (${failure.code}): ${failure.message}`, 1)
     : documentAnswer(
         failure,
         cliFailurePresentation(controls, false).format,
-        false,
         1,
       );
 };
@@ -419,7 +439,7 @@ const unknownCommandAnswer = (
   const selectedFormat = controls.formatExplicit ? controls.format : "toon";
   const human = stdoutIsTerminal && !structuredOutputRequested(controls);
   const unknown = global.command[0]!;
-  const suggestion = suggestCommand(unknown, [
+  const suggestion = suggestRootCommand(unknown, [
     ...(rootCommands ?? cliCommands(cli)).map(({ name }) => name),
     "completions",
     "mcp",
@@ -433,9 +453,11 @@ const unknownCommandAnswer = (
       : updateNoticeCta(cli.name, update, environment).commands;
   const { command, cta, failure } = unknownCommandReply({
     name: cli.name,
+    invocation: publicInvocation(environment),
     global,
     commandIndex: 0,
-    suggestion,
+    suggestion: suggestion?.name,
+    keepsArguments: suggestion?.keepsArguments ?? true,
     additionalCommands: notice,
   });
   return failureAnswer(
@@ -459,7 +481,7 @@ const discoveryFailureAnswer = (
   const controls = readCliOutputArguments(global);
   if (!controls.validation.ok)
     return renderedAnswer(renderCliOutputArgumentError(controls.validation), 1);
-  if (!structuredOutputRequested(controls))
+  if (plainDiscoveryFailure(controls))
     return answer(`Error (${failure.code}): ${failure.message}`, 1);
   return failureAnswer(
     failure,

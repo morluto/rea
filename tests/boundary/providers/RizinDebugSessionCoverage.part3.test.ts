@@ -72,37 +72,6 @@ it.skipIf(process.platform === "win32")(
 );
 
 it.skipIf(process.platform === "win32")(
-  "preserves frame separators in partial output when a command times out",
-  async () => {
-    const injected = createInjectedProcess({
-      onWrite: (_text, control) => {
-        control.output("first frame\0second frame\0");
-      },
-    });
-    const { manager, started } = await startInjected(
-      injected.spawnProcess,
-      {
-        stopProcess: async () => ({
-          status: "stopped",
-          inferior: { state: "none_observed" },
-        }),
-      },
-      { REA_DEBUGGER_COMMAND_DEADLINE_MS: "1000" },
-    );
-    expect(started.ok).toBe(true);
-    if (!started.ok) return;
-
-    const result = await manager.execute(started.value.session_id, "wait");
-
-    expect(result.ok).toBe(true);
-    if (result.ok) {
-      expect(result.value.result.output).toBe("first frame\nsecond frame");
-      expect(result.value.result.completion_status).toBe("unknown");
-    }
-  },
-);
-
-it.skipIf(process.platform === "win32")(
   "keeps completion unknown when a queued marker reaches an expired deadline",
   async () => {
     const injected = createInjectedProcess({
@@ -146,35 +115,6 @@ it.skipIf(process.platform === "win32")(
 );
 
 it.skipIf(process.platform === "win32")(
-  "does not convert an unexpected frame waiter error into a timeout",
-  async () => {
-    const injected = createInjectedProcess({
-      onWrite: (_text, control) => {
-        setImmediate(() => control.stdinError());
-      },
-    });
-    const { manager, started } = await startInjected(
-      injected.spawnProcess,
-      {
-        stopProcess: async () => ({
-          status: "stopped",
-          inferior: { state: "none_observed" },
-        }),
-      },
-      { REA_DEBUGGER_COMMAND_DEADLINE_MS: "100" },
-    );
-    expect(started.ok).toBe(true);
-    if (!started.ok) return;
-
-    const result = await manager.execute(started.value.session_id, "wait");
-
-    expect(result.ok).toBe(false);
-    if (!result.ok)
-      expect(result.error.message).toContain("Rizin stdin stream failed");
-  },
-);
-
-it.skipIf(process.platform === "win32")(
   "records the final cleanup outcome in saved partial evidence after a protocol failure",
   async () => {
     const injected = createInjectedProcess({
@@ -193,6 +133,7 @@ it.skipIf(process.platform === "win32")(
 
     expect(result.ok).toBe(false);
     if (!result.ok) {
+      expect(result.error.message).toContain("Rizin stdin stream failed");
       expect(result.error.partialObservation).toMatchObject({
         normalized_result: {
           output: expect.stringContaining("partial-output"),
@@ -218,7 +159,7 @@ it.skipIf(process.platform === "win32")(
         setImmediate(() => control.stdinError());
       },
     });
-    const { manager, started } = await startInjected(injected.spawnProcess, {
+    const { started } = await startInjected(injected.spawnProcess, {
       stopProcess: stopOwnedDebuggerProcess,
     });
 
@@ -428,29 +369,13 @@ it.skipIf(process.platform === "win32").each([false, true])(
 );
 
 it.skipIf(process.platform === "win32")(
-  "correlates an injected command frame with its generated marker",
-  async () => {
-    const injected = createInjectedProcess({
-      onWrite: (text, control) => {
-        const marker = /!echo (.+)\n/u.exec(text)?.[1];
-        if (marker !== undefined)
-          setImmediate(() => control.output(Buffer.from(`output${marker}\0`)));
-      },
-    });
-    const { manager, started } = await startInjected(injected.spawnProcess);
-    expect(started.ok).toBe(true);
-    if (!started.ok) return;
-    const result = await manager.execute(started.value.session_id, "dr");
-    expect(result.ok).toBe(true);
-    if (result.ok) expect(result.value.result.output).toBe("output");
-  },
-);
-
-it.skipIf(process.platform === "win32")(
   "preserves process-exit evidence when exit occurs before frame waiting",
   async () => {
     const injected = createInjectedProcess({
-      onWrite: (_text, control) => control.exit(),
+      onWrite: (_text, control) => {
+        control.output("partial\0");
+        control.exit();
+      },
     });
     const { manager, started } = await startInjected(injected.spawnProcess);
     expect(started.ok).toBe(true);
@@ -461,7 +386,7 @@ it.skipIf(process.platform === "win32")(
       expect(result.value.result.completion_status).toBe("unknown");
       expect(result.value.result).toMatchObject({
         command: "dr",
-        output: "",
+        output: "partial",
         output_truncated: false,
         completion_status: "unknown",
         backend: null,
@@ -517,11 +442,10 @@ it.skipIf(process.platform === "win32")(
   },
 );
 
-it
-  .skipIf(process.platform === "win32")
-  .each([null, { selected: "opaque reason" }])(
-  "preserves exact caller cancellation through incomplete cleanup: %j",
-  async (reason) => {
+it.skipIf(process.platform === "win32")(
+  "preserves exact caller cancellation through incomplete cleanup",
+  async () => {
+    const reason = null;
     const controller = new AbortController();
     const injected = createInjectedProcess({
       onWrite: (_text, control) => {

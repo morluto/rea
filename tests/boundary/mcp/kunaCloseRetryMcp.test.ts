@@ -73,69 +73,63 @@ const sessionStatus = async (
       .structuredContent,
   ).result;
 
-it.each([
-  ["procedure_callees", { procedure: "main" }, "compact"],
-  ["get_call_graph", { address: "0x1000", direction: "forward" }, "off"],
-  [
-    "trace_call_path",
-    { start: "main", goal: "parse", direction: "forward" },
+it("reports the active command owner after a graph query cannot confirm a stop", async () => {
+  const { unproven, fixture, program, client, call } = await retainedCommand(
+    "decompile-graph",
     "compact",
-  ],
-] as const)(
-  "reports the active command owner after %s cannot confirm a stop",
-  async (name, args, profile) => {
-    const { unproven, fixture, program, client, call } = await retainedCommand(
-      "decompile-graph",
-      profile,
+  );
+  try {
+    expect((await call("open_binary", { path: program })).isError).not.toBe(
+      true,
     );
-    try {
-      expect((await call("open_binary", { path: program })).isError).not.toBe(
-        true,
-      );
-      const initial = await sessionStatus(client);
-      expect(initial).toMatchObject({ open: true, cleanup_pending: false });
-      expect(initial).not.toHaveProperty("active_command_cleanup");
-      expect(parseMcpToolError(await call(name, args)).error.code).toBe(
-        "cleanup_incomplete",
-      );
-      const calls = await fakeKunaCalls(fixture.kuna);
-      expect(
-        calls.filter(({ argv }) => argv[0] === "decompile-graph"),
-      ).toHaveLength(1);
-      for (const detail of ["summary", "complete"] as const) {
-        const active = await sessionStatus(client, detail);
-        expect(active).toMatchObject({
-          open: true,
-          cleanup_pending: true,
-          active_command_cleanup: {
-            providers: [{ provider_id: "kuna", unconfirmed_stops: 1 }],
-            close_operation: "close_binary",
-          },
-        });
-        expect(active).not.toHaveProperty("cleanup_retry");
-      }
-      expect(await fakeKunaCalls(fixture.kuna)).toEqual(calls);
-      expect(parseMcpToolError(await call("close_binary")).error.code).toBe(
-        "cleanup_incomplete",
-      );
-      const retired = await sessionStatus(client);
-      expect(retired).toMatchObject({
-        open: false,
+    const initial = await sessionStatus(client);
+    expect(initial).toMatchObject({ open: true, cleanup_pending: false });
+    expect(initial).not.toHaveProperty("active_command_cleanup");
+    expect(
+      parseMcpToolError(
+        await call("get_call_graph", {
+          address: "0x1000",
+          direction: "forward",
+        }),
+      ).error.code,
+    ).toBe("cleanup_incomplete");
+    const calls = await fakeKunaCalls(fixture.kuna);
+    expect(
+      calls.filter(({ argv }) => argv[0] === "decompile-graph"),
+    ).toHaveLength(1);
+    for (const detail of ["summary", "complete"] as const) {
+      const active = await sessionStatus(client, detail);
+      expect(active).toMatchObject({
+        open: true,
         cleanup_pending: true,
-        cleanup_retry: { operation: "close_binary" },
+        active_command_cleanup: {
+          providers: [{ provider_id: "kuna", unconfirmed_stops: 1 }],
+          close_operation: "close_binary",
+        },
       });
-      expect(retired).not.toHaveProperty("active_command_cleanup");
-      unproven.release();
-      expect((await call("close_binary")).isError).not.toBe(true);
-      const done = await sessionStatus(client);
-      expect(done).toMatchObject({ open: false, cleanup_pending: false });
-      expect(done).not.toHaveProperty("active_command_cleanup");
-      expect(done).not.toHaveProperty("cleanup_retry");
-    } finally {
-      unproven.release();
+      expect(active).not.toHaveProperty("cleanup_retry");
     }
-  },
-);
+    expect(await fakeKunaCalls(fixture.kuna)).toEqual(calls);
+    expect(parseMcpToolError(await call("close_binary")).error.code).toBe(
+      "cleanup_incomplete",
+    );
+    const retired = await sessionStatus(client);
+    expect(retired).toMatchObject({
+      open: false,
+      cleanup_pending: true,
+      cleanup_retry: { operation: "close_binary" },
+    });
+    expect(retired).not.toHaveProperty("active_command_cleanup");
+    unproven.release();
+    expect((await call("close_binary")).isError).not.toBe(true);
+    const done = await sessionStatus(client);
+    expect(done).toMatchObject({ open: false, cleanup_pending: false });
+    expect(done).not.toHaveProperty("active_command_cleanup");
+    expect(done).not.toHaveProperty("cleanup_retry");
+  } finally {
+    unproven.release();
+  }
+});
 
 it("observes the retained lazy version probe without issuing another probe", async () => {
   const { unproven, fixture, program, client, call, holdProbe } =

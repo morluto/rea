@@ -76,17 +76,12 @@ it.each(
   },
 );
 
-it("preserves malformed provider output instead of relabeling it as a late abort", async () => {
-  const controller = new AbortController();
-  const service = serviceFor(async () => {
-    controller.abort(new Error("later caller stop"));
-    return ok({
-      ...report,
-      artifact: { ...report.artifact, path: "/different.deb" },
-    });
+it("rejects a report for another package", async () => {
+  const service = serviceFor(async () =>
+    ok({ ...report, artifact: { ...report.artifact, path: "/different.deb" } }),
+  );
+  expect(await service.inspect({ path })).toMatchObject({
+    ok: false,
+    error: expect.any(AnalysisOutputError),
   });
-  const result = await service.inspect({ path }, { signal: controller.signal });
-  if (result.ok) throw new Error("Expected output failure");
-  expect(result.error).toBeInstanceOf(AnalysisOutputError);
-  expect(result.error.partialObservation).toBeUndefined();
 });

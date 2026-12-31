@@ -199,6 +199,12 @@ export const parseConfig = (
     ...(providerFailures.ida === undefined
       ? {}
       : { idaConfigurationFailure: providerFailures.ida }),
+    ...(env.REA_BINARY_NINJA_MCP_CONFIG === undefined
+      ? {}
+      : { binaryNinjaMcpConfigPath: env.REA_BINARY_NINJA_MCP_CONFIG }),
+    ...(providerFailures["binary-ninja"] === undefined
+      ? {}
+      : { binaryNinjaConfigurationFailure: providerFailures["binary-ninja"] }),
     ...(providerFailures.ghidra === undefined
       ? {}
       : { ghidraConfigurationFailure: providerFailures.ghidra }),

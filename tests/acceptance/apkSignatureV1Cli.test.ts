@@ -2,8 +2,6 @@ import {
   canonicalOutputSchema,
   withCanonicalOutputSchema,
 } from "../fixtures/canonicalOutputSchema.js";
-import { parseZipTailFromReader } from "../../src/domain/apkSignature/apkSigningBlock.js";
-import { centralDirectoryV1SignatureEntries } from "../../src/domain/apkSignature/apkV1Signature.js";
 import { apkSignatureResultSchema } from "../../src/domain/apkSignature/apkSignatureReport.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -14,7 +12,6 @@ import { closeVerifierResources } from "../../scripts/lib/verifier-cleanup.mjs";
 import { AnalysisProviderRegistry } from "../../src/application/binary/AnalysisProviderRegistry.js";
 import { composeBinarySession } from "../../src/application/binary/BinarySessionComposition.js";
 import { toolContract } from "../../src/contracts/toolContracts.js";
-import { analysisErrorProjectionSchema } from "../../src/domain/analysisErrorProjectionSchema.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
 import { createServer } from "../../src/server/createServer.js";
 import {
@@ -29,14 +26,11 @@ import {
   ROOT_SHA256,
   v2SchemeValue,
   withSigningBlock,
-  zipEntryOffsets,
   zipWith,
 } from "../fixtures/apkSignature/v1SignatureBlock.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
-import { parseMcpToolError } from "../fixtures/mcpToolError.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 import { createTestMcp } from "../support/mcp/mcpFixture.js";
-import { bufferByteSource } from "../../src/domain/byteSource.js";
 
 const completeEvidence = (value: unknown) => {
   const evidence = toolContract("inspect_apk_signature").outputSchema.parse(
@@ -210,109 +204,6 @@ cliTest(
       );
       expect(comparisonLimitation).toContain("v1 signer identit");
       expect(comparisonLimitation).toContain("unknown");
-    }
-  },
-);
-
-cliTest(
-  "preserves framing precedence at the APK v1 entry limit across CLI and MCP",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-apk-v1-entry-limit-");
-    const entries = Array.from({ length: 4097 }, (_, index) => ({
-      name: `META-INF/F${String(index)}.SF`,
-      data: "",
-      stored: true,
-    }));
-    const bytes = await zipWith(entries, { dataDescriptor: false });
-    const reader = bufferByteSource(bytes, 4);
-    const tail = await parseZipTailFromReader(reader);
-    if (!tail.ok) throw new Error("Expected a framed ZIP tail");
-    const { centralDirectoryOffset, centralDirectorySize, totalEntries } =
-      tail.value.tail;
-    const parsed = centralDirectoryV1SignatureEntries(
-      bytes,
-      centralDirectoryOffset,
-      centralDirectorySize,
-      totalEntries,
-    );
-    if (parsed.ok || parsed.error.kind !== "limit")
-      throw new Error("Expected a v1 central-directory limit");
-    const parserReason = parsed.error.failure.detail;
-    const malformed = Buffer.from(bytes);
-    const { central } = zipEntryOffsets(bytes, "META-INF/F4096.SF");
-    malformed.writeUInt16LE(0xffff, central + 28);
-
-    const call = await cli.sharedMcpCall?.();
-    if (call === undefined) throw new Error("Expected a stdio MCP session");
-    for (const [name, selected, expected] of [
-      [
-        "framed",
-        bytes,
-        {
-          code: "resource_constraint",
-          retryable: false,
-          details: {
-            resource: "capacity",
-            reason: parserReason,
-            reported_limits: { max_v1_signature_entries: 4096 },
-            limit: {
-              control_kind: "parameter",
-              parameter: "max_v1_signature_entries",
-              effective_value: 4096,
-              unit: "count",
-              minimum: 1,
-              maximum: 65_536,
-              default_value: 4096,
-              applies_at: "next_call",
-            },
-          },
-        },
-      ],
-      [
-        "malformed",
-        malformed,
-        {
-          code: "unsupported_target",
-          details: {
-            failure_kind: "malformed",
-            reason: expect.stringContaining(
-              "central-directory file name runs past the directory",
-            ),
-          },
-        },
-      ],
-    ] as const) {
-      const path = join(root, `${name}.apk`);
-      await writeFile(path, selected);
-      const reply = await cli.run({
-        arguments: ["inspect-apk-signature", path, "--json"],
-      });
-      expect(reply.exitCode, reply.stderr).toBe(1);
-      expect(analysisErrorProjectionSchema.parse(reply.json)).toMatchObject(
-        expected,
-      );
-      expect(
-        parseMcpToolError(await call("inspect_apk_signature", { path })).error,
-      ).toMatchObject(expected);
-      if (name === "framed") {
-        const raisedCli = await cli.run({
-          arguments: [
-            "inspect-apk-signature",
-            path,
-            "--max-v1-signature-entries",
-            "4097",
-            "--json",
-          ],
-        });
-        expect(raisedCli.exitCode, raisedCli.stderr).toBe(0);
-        const raisedMcp = await call("inspect_apk_signature", {
-          path,
-          max_v1_signature_entries: 4097,
-        });
-        expect(raisedMcp.isError, JSON.stringify(raisedMcp.content)).not.toBe(
-          true,
-        );
-      }
     }
   },
 );

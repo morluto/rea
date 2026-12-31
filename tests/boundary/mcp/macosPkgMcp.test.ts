@@ -14,7 +14,7 @@ import { sha256 } from "../../support/sha256.js";
 it("retains macOS product metadata and extracts the inspected payload through compiled MCP", async () => {
   const root = await createTestTempDirectory("rea-macos-pkg-mcp-");
   const path = join(root, "fixture.pkg");
-  const bytes = buildProductArchive();
+  const bytes = buildProductArchive({ osVersionBefore: "14.2" });
   await writeFile(path, bytes);
   const { call } = await connectLocalToolsMcp({
     TMPDIR: root,
@@ -43,6 +43,9 @@ it("retains macOS product metadata and extracts the inspected payload through co
   ).toMatchObject({
     kind: "macos-pkg",
     archive_kind: "product",
+    distribution: {
+      allowed_os_versions: [{ min: "13.0", max: null, before: "14.2" }],
+    },
     scripts: { preinstall: true, postinstall: true },
     signature: { verification: "not_verified" },
   });

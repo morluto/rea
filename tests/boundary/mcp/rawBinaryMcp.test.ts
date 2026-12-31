@@ -3,7 +3,7 @@ import { mkdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { Ajv2020 } from "ajv/dist/2020.js";
-import { expect, it, onTestFinished } from "vitest";
+import { expect, it } from "vitest";
 import { z } from "zod";
 
 import { createServer } from "../../../src/server/createServer.js";
@@ -23,7 +23,7 @@ import { silentLogger } from "../../../src/logger.js";
 import { GHIDRA_PROVIDER_IDENTITY } from "../../../src/ghidra/GhidraProviderMetadata.js";
 import { RAW_ONLY_ARCHITECTURES } from "../../../src/domain/binaryTargetTypes.js";
 import type { CallToolResult } from "@modelcontextprotocol/server";
-import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
+import { fixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const connect = async (
   provider: AnalysisProvider = createCacheProvider([]),
@@ -33,15 +33,7 @@ const connect = async (
     { kind: "session", session },
     { logger: silentLogger },
   );
-  const client = await linkFixtureClient(server, {
-    name: "raw-binary-mcp",
-    version: "1",
-  });
-  onTestFinished(async () => {
-    await client.close();
-    await server.close();
-    await session.close();
-  });
+  const client = await fixtureClient(server, session);
   return { client, session };
 };
 

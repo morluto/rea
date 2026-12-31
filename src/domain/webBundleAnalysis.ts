@@ -5,7 +5,10 @@ import {
 } from "./analysisResourceLimits.js";
 import type { AnalysisControlLimit } from "./analysisSettings.js";
 import { analysisResultLimitSchema } from "./analysisSettingDefinitions.js";
-import { javaScriptSemanticPrecisionSchema } from "./javascript/javascriptSemanticPrecision.js";
+import {
+  javaScriptSemanticPrecisionSchema,
+  semanticPrecisionDefaultsText,
+} from "./javascript/javascriptSemanticPrecision.js";
 import { javaScriptRefusedPhaseSchema } from "./javascript/javascriptSemanticWorkAllowance.js";
 import { fetchedSourceMapLimitsSchema } from "./sourceMapLimits.js";
 import { z } from "zod";
@@ -47,18 +50,24 @@ const webBundleScriptTimeoutDescription = `Startup, analysis and result transfer
 
 const webBundleTotalTimeoutDescription = `Analysis of all captured scripts on the next call, in ${webBundleDeadline(DEFAULT_WEB_BUNDLE_TOTAL_TIMEOUT_MS)}. Excludes capture and source-map fetch. Must cover analysis_timeout_ms. Unstarted scripts remain unknown.`;
 
+const sourceMapLimitsRequirement =
+  "source_map_limits requires fetch_source_maps: true";
+const fetchedLimitNames = Object.keys(fetchedSourceMapLimitsSchema.shape).join(
+  ", ",
+);
+
 export const analyzeWebBundleInputSchema = inspectWebPageWithSourceInputSchema
   .safeExtend({
     fetch_source_maps: z.boolean().default(false),
     semantic_precision: javaScriptSemanticPrecisionSchema
       .exactOptional()
       .describe(
-        "Per-script semantic evaluator budgets; omitted fields preserve defaults. Independent of worker memory, deadlines and reply budgets.",
+        `Per-script evaluator budgets. Defaults: ${semanticPrecisionDefaultsText}. Independent of worker memory, deadlines and reply budgets.`,
       ),
     source_map_limits: fetchedSourceMapLimitsSchema
       .exactOptional()
       .describe(
-        "Source-map fetch/representation and decoder admission for this call. Omitted fields keep existing defaults; no restart required.",
+        `${sourceMapLimitsRequirement}. Per-call keys: ${fetchedLimitNames}. Omitted keys keep their defaults.`,
       ),
     max_heap_mb: z
       .number()
@@ -82,8 +91,7 @@ export const analyzeWebBundleInputSchema = inspectWebPageWithSourceInputSchema
       context.addIssue({
         code: "custom",
         path: ["source_map_limits"],
-        message:
-          "source_map_limits requires fetch_source_maps: true; inspection does not fetch maps unless explicitly selected.",
+        message: `${sourceMapLimitsRequirement}; inspection does not fetch maps unless explicitly selected.`,
       });
     const perScript =
       input.analysis_timeout_ms ?? DEFAULT_WEB_BUNDLE_SCRIPT_TIMEOUT_MS;

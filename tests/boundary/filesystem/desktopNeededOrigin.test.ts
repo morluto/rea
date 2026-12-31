@@ -84,15 +84,7 @@ it.skipIf(process.platform === "win32")(
       [child, "child-owner"],
       [decoy, "decoy-owner"],
     ]);
-    const report = await inspectLibraryPackages(
-      executable,
-      "app",
-      async (command, args) =>
-        command === "ldconfig"
-          ? { stdout: "", exitCode: 0 }
-          : packageOwnerReply(args, owners),
-      undefined,
-    );
+    const { report } = await inspectWithPackageOwners(executable, owners);
     expect(report).toEqual({
       library_packages: [
         "bridge-owner",
@@ -226,14 +218,9 @@ it.skipIf(process.platform === "win32")(
       [child, "child-owner"],
       [join(physical, "libchild.so"), "decoy-owner"],
     ]);
-    const result = await inspectLibraryPackages(
+    const { report: result } = await inspectWithPackageOwners(
       executable,
-      "app",
-      async (command, args) =>
-        command === "ldconfig"
-          ? { stdout: "", exitCode: 0 }
-          : packageOwnerReply(args, owners),
-      undefined,
+      owners,
     );
     expect(result).toEqual({
       library_packages: ["child-owner", "parent-owner"],
@@ -536,15 +523,7 @@ it.skipIf(process.platform === "win32").each([
         ? [[intermediate, "intermediate-package"] as [string, string]]
         : []),
     ]);
-    const report = await inspectLibraryPackages(
-      executable,
-      "app",
-      async (command, args) =>
-        command === "ldconfig"
-          ? { stdout: "", exitCode: 0 }
-          : packageOwnerReply(args, owners),
-      undefined,
-    );
+    const { report } = await inspectWithPackageOwners(executable, owners);
     expect(report).toEqual({
       library_packages: [
         ...(owned ? ["alias-package"] : []),
@@ -583,15 +562,7 @@ it.skipIf(process.platform === "win32").each([false, true])(
       ...(intermediate ? [[leaf, "leaf-package"] as [string, string]] : []),
       [alias, "alias-package"],
     ]);
-    const report = await inspectLibraryPackages(
-      executable,
-      "app",
-      async (command, args) =>
-        command === "ldconfig"
-          ? { stdout: "", exitCode: 0 }
-          : packageOwnerReply(args, owners),
-      undefined,
-    );
+    const { report } = await inspectWithPackageOwners(executable, owners);
     expect(report).toEqual({
       library_packages: intermediate
         ? ["alias-package", "leaf-package", "payload-package"]

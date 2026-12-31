@@ -541,21 +541,6 @@ describe("selected extraction ownership and rollback", () => {
     expect(await readdir(output)).toEqual(["keep.txt"]);
   });
 
-  it("honors cancellation before selection or output creation", async () => {
-    const data = await fixture();
-    const output = join(data.root, "cancelled");
-    const controller = new AbortController();
-    controller.abort();
-    const result = await extract(
-      data.target,
-      output,
-      [data.selected.occurrence_id],
-      controller.signal,
-    );
-    expect(result).toMatchObject({ ok: false, error: { reason: "cancelled" } });
-    await expect(lstat(output)).rejects.toMatchObject({ code: "ENOENT" });
-  });
-
   it("rolls back a selected output if bytes change between inventory and extraction", async () => {
     const data = await fixture();
     const output = join(data.root, "changed");

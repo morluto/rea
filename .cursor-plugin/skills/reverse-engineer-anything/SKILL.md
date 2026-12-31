@@ -168,9 +168,9 @@ explicit path or endpoint and do not need it.
   `inspect_firmware_regions` or `extract_firmware` with caller-supplied
   Binwalk or Unblob. Extraction needs a caller-selected new absolute output
   directory. See the [firmware guide](https://github.com/morluto/rea/blob/main/docs/guides/firmware/firmware-analysis.md).
-- ESP32-family app or bootloader image (`0xE9` magic): `inspect_artifact`
-  without a provider. An ESP8266 image shares the magic: open it with
-  `format: "esp8266-image"`. See the ESP section of
+- ESP32-family app or bootloader image (`0xE9` magic): `open_binary` with no
+  `provider_id`, then `inspect_artifact`. An ESP8266 image shares the magic:
+  open it with `format: "esp8266-image"`. See the ESP section of
   `references/native-and-artifacts.md`.
 - .NET NativeAOT PE/ELF: native Ghidra analysis. Native code can yield pseudocode;
   consult the NativeAOT workflow in `references/native-and-artifacts.md` for
@@ -287,8 +287,8 @@ explicit path or endpoint and do not need it.
     [Maven and Gradle guide](https://github.com/morluto/rea/blob/main/docs/maven-gradle-metadata.md).
   - PE tables and PE or ELF exports. `inspect_pe_certificates`, `inspect_pe_imports`, `inspect_pe_load_config`, `inspect_pe_resources`, `inspect_native_exports`.
     [certificates](https://github.com/morluto/rea/blob/main/docs/pe-certificates.md), [imports](https://github.com/morluto/rea/blob/main/docs/pe-imports.md), [load configuration](https://github.com/morluto/rea/blob/main/docs/pe-load-config.md).
-  - MFC classes and the code that saves their files. `inspect_mfc_classes`.
-    [MFC guide](https://github.com/morluto/rea/blob/main/docs/guides/native/mfc-classes.md).
+  - C++ classes and vftables in PE and ELF files, and MFC file formats. `inspect_cpp_classes`.
+    [C++ class guide](https://github.com/morluto/rea/blob/main/docs/guides/native/cpp-classes.md).
   - Windows shortcuts. `inspect_windows_shortcut`.
     [shortcut guide](https://github.com/morluto/rea/blob/main/docs/guides/native/windows-shortcut.md).
   - ELF, PE or Mach-O hardening. `inspect_binary_hardening`. Use
@@ -378,10 +378,12 @@ REA could not recognize the format, continue with read-only inspection.
    does not establish plaintext, compression or encryption.
    Run `inspect_file_strings` for printable UTF-8 and UTF-16 strings with
    their file offsets; a string is a byte pattern, not a parsed field.
+   Run `read_file_bytes` for the exact bytes at a file offset, up to 1,042,022 at a
+   time, such as the header after `details.leading_bytes`.
    Use `inspect_yara_matches` when rules apply. Open with `raw-binary` only for
    headerless machine code with a known architecture and entry point.
 3. When REA has no tool for the next step, continue with read-only local
-   means, such as a hex dump or a short script that reads the file.
+   means, such as a short script that reads the file.
    Never run the target. Compare several samples and any known inputs, such as
    sources or build settings, before naming a field.
 4. Cite offsets and the SHA-256, and label each fact observed, derived or

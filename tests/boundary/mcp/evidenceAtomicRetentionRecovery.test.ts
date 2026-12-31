@@ -13,12 +13,9 @@ import { parseEvidenceBundle } from "../../../src/domain/evidenceBundle.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { analysisErrorProjectionSchema } from "../../../src/domain/analysisErrorProjectionSchema.js";
 
-it.each([
-  { profile: "compact", preexisting: false },
-  { profile: "compact", preexisting: true },
-] as const)(
-  "preserves the completed comparison on atomic retention failure ($profile schema, preexisting: $preexisting)",
-  async ({ profile, preexisting }) => {
+it.each([false, true])(
+  "preserves the completed comparison on atomic retention failure (preexisting: %s)",
+  async (preexisting) => {
     const input = { ...FUNCTION_COMPARISON_EXAMPLE };
     const computed = compareFunctionEvidence(input);
     if (!computed.ok) throw computed.error;
@@ -49,7 +46,7 @@ it.each([
         serverOptions: {
           environment: {
             ...process.env,
-            REA_MCP_OUTPUT_SCHEMA_PROFILE: profile,
+            REA_MCP_OUTPUT_SCHEMA_PROFILE: "compact",
           },
         },
       }),

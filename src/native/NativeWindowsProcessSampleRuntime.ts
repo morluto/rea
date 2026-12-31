@@ -6,10 +6,7 @@ import {
   AnalysisCapabilityUnavailableError,
   isAborted,
 } from "../domain/analysisErrorCore.js";
-import {
-  WINDOWS_PROCESS_SAMPLE_OUTPUT_BUDGET_BYTES,
-  type WindowsProcessSamplingResult,
-} from "../domain/native/windowsProcessSampling.js";
+import type { WindowsProcessSamplingResult } from "../domain/native/windowsProcessSampling.js";
 import { malformedInput } from "../domain/parseFailure.js";
 import { NativeRuntimeCleanupError } from "./NativeRuntimeCleanupError.js";
 import { safeParseJson } from "../domain/safeJson.js";
@@ -34,7 +31,7 @@ import { NATIVE_WINDOWS_PROVIDER_IDENTITY } from "./NativeWindowsProviderIdentit
 
 const OPERATION = "sample_windows_process";
 const MAX_WORKER_STDERR_BYTES = 64 * 1024;
-const MAX_SINGLE_LINE_BYTES = WINDOWS_PROCESS_SAMPLE_OUTPUT_BUDGET_BYTES;
+const MAX_SINGLE_LINE_BYTES = 64 * 1024 * 1024;
 const WORKER_SCRIPT = fileURLToPath(
   new URL("../../scripts/windows-process-sample-worker.mjs", import.meta.url),
 );
@@ -165,7 +162,7 @@ const launchOwnedWindowsProcessSampleWorker: WindowsProcessSampleWorkerLauncher 
         void child.cleanup();
         failPending(
           new WindowsProcessSampleWorkerError(
-            "Windows process sampling worker output exceeded the fixed 64 MiB output budget",
+            "Windows process sampling worker reply exceeded the fixed 64 MiB protocol limit",
           ),
         );
         return;
