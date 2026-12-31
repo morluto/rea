@@ -4,9 +4,10 @@ import { AnalysisError } from "../domain/analysisErrorBase.js";
 import { AnalysisCleanupLease } from "../resources/AnalysisCleanupLease.js";
 import { AnalysisCancelledError } from "../domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
-import { afterEach, beforeEach, expect, it, vi, onTestFinished } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi, onTestFinished } from "vitest";
 import {
   mkdir,
+  mkdtemp,
   writeFile,
   rm,
   access,
@@ -58,12 +59,25 @@ import {
 } from "./ScenarioProfileReclamation.js";
 import type { CoordinatedChromiumInstance } from "./PlaywrightScenarioStartupProxy.js";
 
-beforeEach(async () => {
-  vi.stubEnv("TMPDIR", await createTestTempDirectory("rea-browser-test-"));
+let testTempRoot: string | undefined;
+
+beforeAll(async () => {
+  testTempRoot = await realpath(
+    await mkdtemp(join(tmpdir(), "rea-browser-test-")),
+  );
+});
+
+beforeEach(() => {
+  vi.stubEnv("TMPDIR", testTempRoot!);
 });
 
 afterEach(() => {
   vi.unstubAllEnvs();
+});
+
+afterAll(async () => {
+  if (testTempRoot !== undefined)
+    await rm(testTempRoot, { recursive: true, force: true });
 });
 
 it("locks one attached browser for spellings that discover the same endpoint", () => {
