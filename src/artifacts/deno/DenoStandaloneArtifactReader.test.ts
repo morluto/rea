@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { buffer } from "node:stream/consumers";
 import type { FileHandle } from "node:fs/promises";
 import { open } from "node:fs/promises";
+import { setImmediate } from "node:timers";
 
 import { expect, it, vi } from "vitest";
 
@@ -1963,3 +1964,22 @@ it.each(["https://example.test/mod.ts", "\uFEFFhttps://example.test/mod.ts"])(
     ).toBe(createHash("sha256").update(body).digest("hex"));
   },
 );
+
+it("yields to externally delivered cancellation while scanning in-memory ELF notes", async () => {
+  const bytes = elfNoteFixture({
+    notes: Buffer.alloc((MAX_INSPECT_ELF_NOTE_ENTRIES + 1) * 12),
+    ownership: "program",
+    type: 2,
+  });
+  const controller = new AbortController();
+  const reason = { source: "external-deno-abort" };
+  setImmediate(() => {
+    controller.abort(reason);
+  });
+  await expect(
+    locateDenoStandalone(bufferByteSource(bytes), controller.signal),
+  ).rejects.toMatchObject({
+    reason: "cancelled",
+    cause: reason,
+  });
+});

@@ -1,3 +1,4 @@
+import { setImmediate } from "node:timers/promises";
 import { LC } from "../../domain/apple/machoLoadCommandCodes.js";
 import { Budget } from "../../domain/budget.js";
 import {
@@ -668,7 +669,10 @@ const machOClaims = async (
   const claims: SectionClaim[] = [];
   const cursor = new MachoLoadCommandCursor(table);
   let framingFailure: string | undefined;
+  let commandIndex = 0;
   while (cursor.nextOffset !== null) {
+    if (commandIndex > 0 && commandIndex % 256 === 0) await setImmediate();
+    commandIndex += 1;
     abortIfNeeded(signal);
     const read = cursor.read(commands.subarray(cursor.nextOffset));
     if (!read.ok) {
@@ -925,6 +929,8 @@ const elfClaims = async (
   const names = new Map<number, boolean>();
   const claims: SectionWindow[] = [];
   for (let index = 0; index < count; index += 1) {
+    if (index > 0 && index % 256 === 0) await setImmediate();
+    abortIfNeeded(signal);
     const section = readSection(index);
     if (
       section === null ||

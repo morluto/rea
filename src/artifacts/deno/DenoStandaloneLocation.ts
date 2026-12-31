@@ -1,3 +1,4 @@
+import { setImmediate } from "node:timers/promises";
 import type { ByteSource } from "../../domain/byteSource.js";
 import { decodeMachoFixedName } from "../../domain/apple/appleMachoNames.js";
 import { BinaryReader, hasElfMagic } from "../../domain/binaryContainer.js";
@@ -427,7 +428,10 @@ const locateIntelTrailers = async (
     }
     return undefined;
   };
+  let chunks = 0;
   while (position > base) {
+    if (chunks > 0) await setImmediate();
+    chunks += 1;
     abortIfNeeded(carrier.signal);
     const chunkStart = Math.max(base, position - INTEL_CHUNK_BYTES);
     const chunk = await readExact(carrier, chunkStart, position - chunkStart);
@@ -569,7 +573,10 @@ const locateElfNotes = async (carrier: Carrier): Promise<SectionRange[]> => {
       index < programHeaders.length;
       index += programs.width
     ) {
-      if (index % (programs.width * 128) === 0) abortIfNeeded(carrier.signal);
+      if (index % (programs.width * 128) === 0) {
+        if (index > 0) await setImmediate();
+        abortIfNeeded(carrier.signal);
+      }
       const parsed = readElfProgramHeader(
         programHeaders.subarray(index, index + programs.width),
         header.value.elfClass,
@@ -592,7 +599,10 @@ const locateElfNotes = async (carrier: Carrier): Promise<SectionRange[]> => {
       index < sectionHeaders.length;
       index += sections.width
     ) {
-      if (index % (sections.width * 128) === 0) abortIfNeeded(carrier.signal);
+      if (index % (sections.width * 128) === 0) {
+        if (index > 0) await setImmediate();
+        abortIfNeeded(carrier.signal);
+      }
       const parsed = readElfSectionHeader(
         sectionHeaders.subarray(index, index + sections.width),
         header.value.elfClass,
@@ -665,6 +675,7 @@ const scanElfNoteTable = async (
   let cursor = 0;
   let notes = 0;
   while (cursor + ELF_NOTE_HEADER_BYTES <= table.length) {
+    if (notes > 0 && notes % 64 === 0) await setImmediate();
     abortIfNeeded(carrier.signal);
     notes += 1;
     if (examined + notes * table.copies > MAX_INSPECT_ELF_NOTE_ENTRIES) {

@@ -1,3 +1,4 @@
+import { setImmediate } from "node:timers/promises";
 import { artifactFileByteSource } from "../ArtifactFileRange.js";
 import type { ByteSource } from "../../domain/byteSource.js";
 import { decodeMachoFixedName } from "../../domain/apple/appleMachoNames.js";
@@ -436,7 +437,10 @@ const locateThinMachO = async (
   if (commands === undefined) return EMPTY_MACHO_SLICE;
   const found: ArtifactCarrierRange[] = [];
   const cursor = new MachoLoadCommandCursor(framing.value);
+  let commandIndex = 0;
   while (cursor.nextOffset !== null) {
+    if (commandIndex > 0 && commandIndex % 256 === 0) await setImmediate();
+    commandIndex += 1;
     abortIfNeeded(carrier.signal);
     const read = cursor.read(commands.subarray(cursor.nextOffset));
     if (!read.ok) {
@@ -490,6 +494,10 @@ const locateThinMachO = async (
           sliceSize,
         );
         for (let index = 0; index < nsects; index += 1) {
+          if (index > 0 && index % 256 === 0) {
+            await setImmediate();
+            abortIfNeeded(carrier.signal);
+          }
           const section = table + index * sectionSize;
           const parsedSection = readMachoSectionHeader(
             commands.subarray(section, section + sectionSize),
@@ -586,7 +594,9 @@ const locateElfNotes = async (
   if (programs === undefined && phnum > 0)
     opaque = NODE_SEA_ELF_TABLE_TRUNCATED;
   if (programs !== undefined)
-    for (const entry of programs) {
+    for (const [index, entry] of programs.entries()) {
+      if (index > 0 && index % 256 === 0) await setImmediate();
+      abortIfNeeded(carrier.signal);
       const parsedProgram = readElfProgramHeader(
         entry,
         header.value.elfClass,
@@ -611,7 +621,9 @@ const locateElfNotes = async (
   if (sections === undefined && shnum > 0)
     opaque ??= NODE_SEA_ELF_TABLE_TRUNCATED;
   if (sections !== undefined)
-    for (const entry of sections) {
+    for (const [index, entry] of sections.entries()) {
+      if (index > 0 && index % 256 === 0) await setImmediate();
+      abortIfNeeded(carrier.signal);
       const parsedSection = readElfSectionHeader(
         entry,
         header.value.elfClass,
@@ -660,6 +672,7 @@ const readElfTables = async (
     );
   const entries: Buffer[] = [];
   for (let index = 0; index < table.count; index += 1) {
+    if (index > 0 && index % 256 === 0) await setImmediate();
     if (index % 128 === 0) abortIfNeeded(carrier.signal);
     const offset = table.offset + index * table.entrySize;
     if (
@@ -708,7 +721,10 @@ const scanElfNoteTable = async (
   const alignment = elfNoteAlignment(note.align === 8 ? 8 : 4);
   const found: ArtifactCarrierRange[] = [];
   let cursor = 0;
+  let notes = 0;
   while (cursor + ELF_NOTE_HEADER_BYTES <= note.length) {
+    if (notes > 0 && notes % 256 === 0) await setImmediate();
+    notes += 1;
     abortIfNeeded(carrier.signal);
     if (!chargeNoteFrame(scan, alreadyFound || found.length > 0))
       return undefined;

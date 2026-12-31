@@ -1,3 +1,4 @@
+import { setImmediate } from "node:timers/promises";
 import type { ByteSource } from "../domain/byteSource.js";
 import { createHash } from "node:crypto";
 import { readExactArtifactSource } from "./ArtifactFileRange.js";
@@ -58,7 +59,10 @@ export const hashArtifactRange = async (
   const hash = createHash("sha256");
   let remaining = length;
   let position = offset;
+  let chunks = 0;
   while (remaining > 0) {
+    if (chunks > 0 && chunks % 64 === 0) await setImmediate();
+    chunks += 1;
     const chunkLength = Math.min(64 * 1024, remaining);
     const chunk = await readArtifactRange(carrier, position, chunkLength);
     if (chunk === undefined) return undefined;

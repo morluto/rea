@@ -4,6 +4,7 @@ import { sourceMapFixture } from "../../scripts/fixtures/releaseExposure.mjs";
 import { writeMinimalElfHeader } from "../../tests/fixtures/nativeHeaders.js";
 import { createHash } from "node:crypto";
 import { Readable } from "node:stream";
+import { setImmediate as queueImmediate } from "node:timers";
 import { setImmediate } from "node:timers/promises";
 import { deflateRawSync, deflateSync } from "node:zlib";
 import type { Dirent } from "node:fs";
@@ -27,6 +28,7 @@ import {
   AnalysisResourceConstraintError,
 } from "../domain/analysisErrorCore.js";
 import { pe } from "../domain/binaryTarget.fixture.js";
+import { elfNoteFixture } from "../native/elf/ElfNotes.fixture.js";
 import { nodeSeaElf } from "./nodeSea/NodeSea.fixture.js";
 import * as nodeSeaLocation from "./nodeSea/NodeSeaLocation.js";
 import * as bunLayout from "./bun/BunModuleGraphLayout.js";
@@ -1988,6 +1990,58 @@ it("stops before CodeView when cancelled during the in-memory package probe", as
   } finally {
     probe.release();
     await pending;
+    observe.mockRestore();
+    await reader.close();
+  }
+});
+
+it("honors externally delivered cancellation while probing an in-memory ELF member", async () => {
+  const root = await createTestTempDirectory(
+    "rea-release-exposure-elf-cancel-",
+  );
+  const image = elfNoteFixture({
+    notes: Buffer.alloc(200_000 * 12),
+    ownership: "program",
+    type: 2,
+  });
+  await writeFile(
+    join(root, "app.asar"),
+    asarArchive([{ name: "addon.node", bytes: image }]),
+  );
+  const controller = new AbortController();
+  const reason = { phase: "external ELF note abort" };
+  const locate = nodeSeaLocation.locateNodeSea;
+  let queued = false;
+  let completed = false;
+  const observe = vi
+    .spyOn(nodeSeaLocation, "locateNodeSea")
+    .mockImplementation(async (source, signal, limits) => {
+      if (!queued && source.size === image.length) {
+        queued = true;
+        queueImmediate(() => {
+          controller.abort(reason);
+        });
+        const found = await locate(source, signal, limits);
+        completed = true;
+        return found;
+      }
+      return locate(source, signal, limits);
+    });
+
+  const reader = new ReleaseExposureReader();
+  try {
+    const result = await reader.inspect(
+      { path: root },
+      { signal: controller.signal },
+      ignoreText,
+    );
+    expect(queued).toBe(true);
+    expect(completed).toBe(false);
+    if (result.ok)
+      throw new Error("Expected cancellation during in-memory ELF note probe");
+    expect(result.error).toBeInstanceOf(AnalysisCancelledError);
+    expect(result.error.cause).toBe(reason);
+  } finally {
     observe.mockRestore();
     await reader.close();
   }

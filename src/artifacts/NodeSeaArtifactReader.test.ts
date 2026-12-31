@@ -1,3 +1,4 @@
+import { bufferByteSource } from "../domain/byteSource.js";
 import { artifactFileByteSource } from "./ArtifactFileRange.js";
 import { collectEntries } from "../../tests/fixtures/artifactEntries.js";
 import { createHash } from "node:crypto";
@@ -1699,3 +1700,22 @@ it.each(["32-bit", "big-endian", "universal"] as const)(
     });
   },
 );
+
+it("yields to externally delivered cancellation while scanning in-memory ELF notes", async () => {
+  const bytes = elfNoteFixture({
+    notes: Buffer.alloc(200_000 * 12),
+    ownership: "program",
+    type: 2,
+  });
+  const controller = new AbortController();
+  const reason = { source: "external-abort" };
+  setImmediate(() => {
+    controller.abort(reason);
+  });
+  await expect(
+    locateNodeSea(bufferByteSource(bytes), controller.signal),
+  ).rejects.toMatchObject({
+    reason: "cancelled",
+    cause: reason,
+  });
+});

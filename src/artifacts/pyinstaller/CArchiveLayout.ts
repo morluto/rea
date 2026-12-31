@@ -1,6 +1,7 @@
+import { setImmediate } from "node:timers/promises";
 import type { ByteSource } from "../../domain/byteSource.js";
 import { readExactArtifactSource } from "../ArtifactFileRange.js";
-import { ArtifactReaderFailure } from "../../resources/index.js";
+import { ArtifactReaderFailure, abortIfNeeded } from "../../resources/index.js";
 import type { FileHandle } from "node:fs/promises";
 import { readPyInstallerBytes } from "./PyInstallerBytes.js";
 
@@ -139,7 +140,13 @@ export const observePyInstallerCookie = async (
   let failure: PyInstallerFailure | undefined;
   let selected: PyInstallerCookie | undefined;
   let from = observed.length;
+  let tailCandidates = 0;
   while (from >= PYINSTALLER_COOKIE_MAGIC.length) {
+    if (tailCandidates > 0 && tailCandidates % 256 === 0) {
+      await setImmediate();
+      abortIfNeeded(signal);
+    }
+    tailCandidates += 1;
     const relative = observed
       .subarray(0, from)
       .lastIndexOf(PYINSTALLER_COOKIE_MAGIC);
@@ -176,7 +183,13 @@ export const observePyInstallerCookie = async (
       signal,
     );
     let prefixFrom = unsearchedEnd;
+    let prefixCandidates = 0;
     while (prefixFrom > 0) {
+      if (prefixCandidates > 0 && prefixCandidates % 256 === 0) {
+        await setImmediate();
+        abortIfNeeded(signal);
+      }
+      prefixCandidates += 1;
       const relative = prefix
         .subarray(0, prefixFrom + PYINSTALLER_COOKIE_MAGIC.length - 1)
         .lastIndexOf(PYINSTALLER_COOKIE_MAGIC);
