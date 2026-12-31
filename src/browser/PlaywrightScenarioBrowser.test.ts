@@ -4,7 +4,7 @@ import { AnalysisError } from "../domain/analysisErrorBase.js";
 import { AnalysisCleanupLease } from "../resources/AnalysisCleanupLease.js";
 import { AnalysisCancelledError } from "../domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
-import { afterEach, expect, it, vi, onTestFinished } from "vitest";
+import { afterEach, beforeEach, expect, it, vi, onTestFinished } from "vitest";
 import {
   mkdir,
   writeFile,
@@ -57,6 +57,10 @@ import {
   writeScenarioProfileOwner,
 } from "./ScenarioProfileReclamation.js";
 import type { CoordinatedChromiumInstance } from "./PlaywrightScenarioStartupProxy.js";
+
+beforeEach(async () => {
+  vi.stubEnv("TMPDIR", await createTestTempDirectory("rea-browser-test-"));
+});
 
 afterEach(() => {
   vi.unstubAllEnvs();
