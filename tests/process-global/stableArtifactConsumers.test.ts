@@ -1458,7 +1458,6 @@ const stableArtifactProviders = [
       inspectKernelBuildConfigInputSchema,
     ),
     fileProvider(PeCertificatesProvider, inspectPeCertificatesInputSchema),
-    fileProvider(NpmPackageProvider, inspectNpmPackageInputSchema),
     fileProvider(NugetNupkgProvider, inspectNugetNupkgInputSchema),
     fileProvider(PythonWheelProvider, inspectPythonWheelInputSchema),
     fileProvider(
@@ -1511,6 +1510,7 @@ const stableArtifactProviders = [
     fileProvider(WindowsShortcutProvider, inspectWindowsShortcutInputSchema),
     fileProvider(NativeExportsProvider, inspectNativeExportsInputSchema),
     fileProvider(PythonPycProvider, inspectPythonPycInputSchema),
+    fileProvider(NpmPackageProvider, inspectNpmPackageInputSchema),
   ].map((provider) => ({
     ...provider,
     readFailureTag: "ProviderAdapterError",
