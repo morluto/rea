@@ -731,6 +731,20 @@ it.each(["csv", "tsv"] as const)(
         pagination: { offset, limit, next_offset: next },
       });
     }
+    const omittedLimit = {
+      operation: "inspect_jvm_debug_metadata",
+      parameters: {},
+      normalized_result: {
+        coverage: { method_offset: 0, next_method_offset: 16 },
+        methods: [{ index: 0, name: "run" }],
+      },
+    };
+    expect(await exportColumn(omittedLimit, format, "methods", "name")).toEqual(
+      {
+        rows: ["name", "run"],
+        pagination: { offset: 0, next_offset: 16 },
+      },
+    );
   },
 );
 
