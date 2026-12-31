@@ -140,6 +140,8 @@ describe("Silicon Labs GBL regions", () => {
       { id: GBL_TAG.deltaLz4, words: [1, 2, 0x4004], data: [9] },
     ],
     ["a bootloader", { id: GBL_TAG.bootloader, words: [1, 0x4004], data: [9] }],
+    ["encrypted data", { id: GBL_TAG.encryptedData, data: [9] }],
+    ["an unknown tag", { id: 0x1234_5678, data: [9] }],
   ])("leaves a gap unfilled when %s may write there", (_name, tag) => {
     const decoded = image({
       tags: [

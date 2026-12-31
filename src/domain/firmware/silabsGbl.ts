@@ -267,10 +267,14 @@ const parseSilabsGbl = (
     const failure = walk.visit(tag);
     if (failure !== undefined) return failure;
   }
+  const encrypted = (type & TYPE_ENCRYPTED) !== 0 || walk.holdsEncryptionTag;
   const { regions, ordered } = layOutPrograms(
     walk.programs,
     walk.bootloaders,
-    walk.compressed.size + walk.deltas,
+    encrypted ||
+      walk.compressed.size > 0 ||
+      walk.deltas > 0 ||
+      walk.unknownTags > 0,
   );
   const joined = regions.filter((region) => region.erasedFillBytes > 0);
   const entries = [
@@ -280,7 +284,6 @@ const parseSilabsGbl = (
   const endOffset = end.offset + TAG_HEADER_BYTES + END_BODY_BYTES;
   const trailing = bytes.subarray(endOffset);
   const paddingOnly = trailing.every((byte) => byte === 0xff || byte === 0);
-  const encrypted = (type & TYPE_ENCRYPTED) !== 0 || walk.holdsEncryptionTag;
   const listed = boundedList(
     tags.map((tag, index) => ({
       index,
@@ -402,7 +405,7 @@ const isAscending = (blocks: readonly ProgramBlock[]): boolean => {
 const layOutPrograms = (
   blocks: readonly ProgramBlock[],
   bootloaders: readonly ProgramBlock[],
-  otherContentTags: number,
+  hasUnplacedContent: boolean,
 ): ProgramLayout => {
   const [first] = blocks;
   const last = blocks.at(-1);
@@ -414,7 +417,7 @@ const layOutPrograms = (
       ordered: false,
     };
   const gapsAreUnclaimed =
-    otherContentTags === 0 &&
+    !hasUnplacedContent &&
     bootloaders.every(
       (block) => endOf(block) <= first.address || block.address >= endOf(last),
     );

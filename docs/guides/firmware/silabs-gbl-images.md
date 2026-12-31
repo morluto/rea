@@ -45,11 +45,11 @@ counts the filled bytes, and a limitation names the first four regions. 2 KiB is
 smallest flash page on the supported parts. A tag in a later page stays a
 separate entry.
 
-REA fills nothing when another tag may write to the gap: the file holds a
-compressed or delta payload, or a bootloader inside the program's range. The
-filled bytes in a file never exceed its stored program bytes. When program tags
-overlap or are out of address order, every tag is a separate entry and coverage
-is `unknown`.
+REA fills nothing when another tag may write to the gap: the file holds
+encrypted data, a compressed or delta payload, a tag REA does not know, or a
+bootloader inside the program's range. The filled bytes in a file never exceed
+its stored program bytes. When program tags overlap or are out of address
+order, every tag is a separate entry and coverage is `unknown`.
 
 For example, tags at `0x4000` (564 bytes) and `0x4238` become one region from
 `0x4000` with four filled bytes.
