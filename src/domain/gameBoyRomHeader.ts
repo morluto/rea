@@ -320,6 +320,10 @@ export const parseGameBoyRom = (
     );
   const oldLicensee = byte(GAME_BOY_FIELD.oldLicensee);
   const sgbFlag = byte(GAME_BOY_FIELD.sgbFlag);
+  if (sgbFlag !== 0x00 && sgbFlag !== 0x03)
+    limitations.push(
+      `SGB flag ${hex(sgbFlag, 2)} is outside the documented table, so Super Game Boy support is unknown.`,
+    );
 
   const declaredHeader = byte(GAME_BOY_FIELD.headerChecksum);
   const computedHeader = gameBoyHeaderChecksum(header);

@@ -112,6 +112,37 @@ describe("Game Boy ROM reader", () => {
       global_checksum: { status: "match" },
     });
   });
+
+  it.each([
+    [0x00, false, "complete"],
+    [0x03, true, "complete"],
+    [0x01, false, "unknown"],
+    [0x80, false, "unknown"],
+  ] as const)(
+    "reports the Super Game Boy flag and coverage for code %i",
+    async (sgbFlag, sgbSupported, status) => {
+      const rom = gameBoyRom({ sgbFlag });
+      const result = await readArtifactEntries(
+        new GameBoyRomArtifactReader(await write(rom, "game.gb")),
+      );
+      expect(result.metadata).toMatchObject({
+        sgb_flag: sgbFlag,
+        sgb_supported: sgbSupported,
+        header_checksum: { status: "match" },
+        global_checksum: { status: "match" },
+      });
+      expect(result.coverage).toEqual([
+        status === "complete"
+          ? { status: "complete", limitations: [] }
+          : {
+              status: "unknown",
+              limitations: [expect.stringContaining("SGB flag")],
+            },
+      ]);
+      expect(result.contents.get("program.bin")?.equals(rom)).toBe(true);
+    },
+  );
+
   it("inventories a bad global checksum as unknown coverage", async () => {
     const rom = gameBoyRom({ badGlobalChecksum: true });
     const graph = await inventoryArtifact(await write(rom, "game.gbc"));

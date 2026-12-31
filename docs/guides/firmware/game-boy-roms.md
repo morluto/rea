@@ -41,7 +41,8 @@ Root `format_metadata` (`kind: "game-boy-rom"`) holds the header at
 - `cgb_flag` and `cgb`: `compatible` (`0x80`), `required` (`0xC0`), `none`
   (bit 7 clear) or `other`.
 - `sgb_flag` and `sgb_supported`. Super Game Boy functions need flag `0x03`
-  and old licensee code `0x33`.
+  and old licensee code `0x33`. A flag outside `0x00` and `0x03` is
+  undocumented and keeps its raw byte.
 - `cartridge_type`, `mapper` (`none`, `mbc1`, `mbc2`, `mmm01`, `mbc3`,
   `mbc4`, `mbc5`, `mbc6`, `mbc7`, `pocket-camera`, `tama5`, `huc3`, `huc1`,
   or null for an undocumented byte) and `features` (`ram`, `battery`,
@@ -84,9 +85,11 @@ Coverage is `complete` only when nothing below applies. Otherwise coverage is
 - The file is shorter than the declared ROM size (the limitation names the
   offset where the file ends) or longer (it names the offset where the
   bytes outside the declared size begin).
-- The cartridge type, ROM size code, RAM size code or destination code is
-  outside the documented table. An unknown destination keeps the raw byte
-  in `destination_code` and sets `destination` to null.
+- The cartridge type, ROM size code, RAM size code, destination code or
+  Super Game Boy flag is outside the documented table. An unknown destination
+  keeps the raw byte in `destination_code` and sets `destination` to null. An
+  unknown Super Game Boy flag keeps the raw byte in `sgb_flag` and sets
+  `sgb_supported` to false.
 
 There is no fixed size ceiling. The header is parsed and the global checksum
 is summed in bounded reads, so the file is not held in memory. Inventory
