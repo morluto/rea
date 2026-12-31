@@ -8,6 +8,148 @@ import {
   xml,
   xmlDraft,
 } from "./appTaskDraft.fixture.js";
+import { jsonCounts } from "./appTaskDraftJson.js";
+import { diffNamedMembers } from "./stateChanges.js";
+
+it("reads a JSON kind column once for all its counts", () => {
+  let reads = 0;
+  const cards = Array.from({ length: 100 }, (_, i) => ({
+    get type() {
+      reads++;
+      return String(i);
+    },
+  }));
+  const { checks } = jsonCounts(
+    "board.json",
+    {
+      added: cards.map((_, i) => `/cards/${String(i)}`),
+      removed: [],
+      changed: [],
+    },
+    { baseline: { cards: [] }, final: { cards } },
+  );
+  expect(checks).toHaveLength(2);
+  expect(reads).toBeLessThanOrEqual(3 * cards.length);
+});
+
+describe("counts across kinds of records", () => {
+  it.each(["json", "zip"] as const)(
+    "checks a new %s kind after another kind fills the displayed paths",
+    (format) => {
+      const file = `Documents/board.${format}`;
+      const view = (cards: { id: string; type: string }[]) =>
+        format === "zip" ? jsonStateArchive({ cards }) : { cards };
+      const notes = Array.from({ length: 100 }, (_, i) => ({
+        id: String(i),
+        type: "note",
+      }));
+      const after = view([...notes, { id: "last", type: "task" }]);
+      for (const before of [
+        view([]),
+        format === "zip" ? jsonStateArchive({}) : {},
+      ]) {
+        const { suggested, guards } = draftFile(file, format, before, after);
+        const accepts = (state: typeof after) =>
+          passing(file, state, [...suggested, ...guards], format).every(
+            Boolean,
+          );
+        expect(accepts(after)).toBe(true);
+        expect(accepts(view([...notes, { id: "last", type: "link" }]))).toBe(
+          false,
+        );
+        expect(accepts(view(notes))).toBe(false);
+        expect(suggested.length).toBeLessThanOrEqual(10);
+      }
+    },
+  );
+
+  it("bounds count samples in both directions and keeps one per JSON kind", () => {
+    const notes = Array.from({ length: 115 }, (_, i) => ({
+      id: String(i),
+      type: "note",
+    }));
+    const cards = [
+      ...notes,
+      { id: "later", type: "task" },
+      { id: "last", type: "task" },
+    ];
+    const many = [
+      ...cards,
+      ...Array.from({ length: 110 }, (_, i) => ({
+        id: `x${i}`,
+        type: `kind${i}`,
+      })),
+    ];
+    for (const [rows, length] of [
+      [cards, 101],
+      [many, 200],
+    ] as const) {
+      const added = diffNamedMembers([], rows, "json");
+      const removed = diffNamedMembers(rows, [], "json");
+      expect(added.added).toHaveLength(100);
+      expect(removed.removed).toHaveLength(100);
+      expect(added.forCounts.added).toHaveLength(length);
+      expect(removed.forCounts.removed).toHaveLength(length);
+      expect(added.forCounts.added[100]).toContain("later");
+      expect(removed.forCounts.removed[100]).toContain("later");
+    }
+  });
+
+  it.each(["json", "zip", "xml"] as const)(
+    "keeps both changed %s kinds when another kind is replaced in place",
+    (format) => {
+      const file = `Documents/board.${format}`;
+      const view = (cards: { id: string; type: string }[]) => {
+        if (format === "json") return { cards };
+        if (format === "zip") return jsonStateArchive({ cards });
+        return xml(
+          `<board>${cards.map(({ id, type }) => `<card id="${id}" type="${type}"/>`).join("")}</board>`,
+        );
+      };
+      const base = [
+        { id: "a", type: "A" },
+        { id: "b", type: "B" },
+      ];
+      const seed = view([{ id: "old", type: "memo" }, ...base]);
+      const replay = (type: string) =>
+        view([
+          { id: "new", type: "memo" },
+          ...base,
+          ...Array.from({ length: 12 }, (_, i) => ({ id: `a${i}`, type: "A" })),
+          { id: "extra", type },
+        ]);
+      const { suggested, guards } = draftFile(file, format, seed, replay("B"));
+      const accepts = (type: string) =>
+        passing(file, replay(type), [...suggested, ...guards], format).every(
+          Boolean,
+        );
+      expect(accepts("B")).toBe(true);
+      expect(accepts("C")).toBe(false);
+    },
+  );
+
+  it("keeps the total when two more kinds have opposite deltas", () => {
+    const file = "Documents/board.json";
+    const notes = Array.from({ length: 12 }, (_, i) => ({
+      id: String(i),
+      type: "note",
+    }));
+    const before = [{ id: "old", type: "memo" }];
+    const after = [
+      ...notes,
+      { id: "b", type: "task" },
+      { id: "c", type: "link" },
+    ];
+    const { suggested, guards } = draftFile(file, "json", before, after);
+    const accepts = (cards: typeof after) =>
+      passing(file, cards, [...suggested, ...guards], "json").every(Boolean);
+    expect(accepts(after)).toBe(true);
+    expect(accepts(after.slice(0, -1))).toBe(false);
+    expect(
+      suggested.filter(({ kind }) => kind === "member_count"),
+    ).toHaveLength(2);
+  });
+});
 
 describe("counts across independently edited lists", () => {
   it("checks a cleared list inside a ZIP even when ten fields change", () => {

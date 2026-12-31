@@ -1,6 +1,7 @@
 import { escapeJsonPointerToken } from "../jsonPointer.js";
 import type { JsonValue } from "../jsonValue.js";
 import { countValues } from "../valueCounts.js";
+import { jsonCountKind } from "./jsonRecordPairing.js";
 import type { DesktopStateFormat } from "./stateFormats.js";
 import { holdsTagOnly, pairMembers } from "./memberPairing.js";
 import { isXmlElement, memberLookup } from "./viewPointer.js";
@@ -180,6 +181,12 @@ const keyedMembers = (
   });
 };
 
+const sampleGroup = (item: JsonValue, format: string | null | undefined) => {
+  if (format === "xml" && isXmlElement(item)) return item.name;
+  const kind = format === "json" ? jsonCountKind(item) : undefined;
+  return kind ? `${kind.key}\u0000${kind.value}` : "";
+};
+
 const sampleAddedArray = (into: Noting, list: string, value: JsonValue) => {
   const added = into.unlisted?.added;
   if (
@@ -191,8 +198,16 @@ const sampleAddedArray = (into: Noting, list: string, value: JsonValue) => {
     into.format?.(list, false) !== "json"
   )
     return;
-  const first = `${list}/0`;
-  if (first.length <= MAX_LISTED_POINTER) added.push(first);
+  const seen = new Set<string>();
+  for (const [index, item] of value.entries()) {
+    const group = sampleGroup(item, "json");
+    if (seen.has(group)) continue;
+    const pointer = `${list}/${String(index)}`;
+    if (pointer.length > MAX_LISTED_POINTER) break;
+    seen.add(group);
+    added.push(pointer);
+    if (added.length === MAX_LISTED) break;
+  }
 };
 
 const walk = (
@@ -237,11 +252,11 @@ const walk = (
     let seen: Set<string> | undefined;
     const sampleForCounts = (item: JsonValue, key: string) => {
       if (!unlisted || unlisted.length === MAX_LISTED) return;
-      const tag = format === "xml" && isXmlElement(item) ? item.name : "";
-      if (seen?.has(tag)) return;
+      const group = sampleGroup(item, format);
+      if (seen?.has(group)) return;
       const pointer = `${list}/${escapeJsonPointerToken(key)}`;
       if (pointer.length > MAX_LISTED_POINTER) return;
-      (seen ??= new Set()).add(tag);
+      (seen ??= new Set()).add(group);
       if (into.missing.listed.length === MAX_LISTED) unlisted.push(pointer);
     };
     from.forEach((item, index) => {

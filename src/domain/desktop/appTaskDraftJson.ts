@@ -5,6 +5,7 @@ import {
   unescapeJsonPointerToken,
 } from "../jsonPointer.js";
 import { equalJsonValues, type JsonValue } from "../jsonValue.js";
+import { incrementCount } from "../valueCounts.js";
 import type { DesktopTaskCheckInput } from "./appTask.js";
 import { changedMemberCounts } from "./appTaskDraftCounts.js";
 import type { FileNote } from "./appTaskDraftFileNotes.js";
@@ -15,7 +16,7 @@ import {
 } from "./appTaskDraftGuards.js";
 import { isStamp } from "./appTaskDraftNoise.js";
 import { valueEqualsCheck } from "./appTaskDraftScalars.js";
-import { KIND_FIELD } from "./jsonRecordPairing.js";
+import { jsonCountKind } from "./jsonRecordPairing.js";
 import { pairMembers } from "./memberPairing.js";
 import type {
   DesktopStateDifference,
@@ -120,23 +121,35 @@ interface Counted {
 }
 
 const kindOf = (member: JsonValue | undefined, items: readonly JsonValue[]) => {
-  if (!isRecord(member)) return undefined;
-  const key = Object.keys(member).find((field) => KIND_FIELD.test(field));
-  const value = key === undefined ? undefined : member[key];
-  return key === undefined ||
-    typeof value !== "string" ||
-    value.includes("][") ||
-    !items.every((item) => isRecord(item) && typeof item[key] === "string")
-    ? undefined
-    : { key, value };
+  const kind = jsonCountKind(member);
+  return kind &&
+    items.every((item) => isRecord(item) && typeof item[kind.key] === "string")
+    ? kind
+    : undefined;
 };
 
-const memberCount = (items: readonly JsonValue[], kind?: Counted["kind"]) => {
-  if (kind === undefined) return items.length;
-  let count = 0;
-  for (const item of items)
-    if (isRecord(item) && item[kind.key] === kind.value) count++;
-  return count;
+const kindCounts = () => {
+  const lists = new WeakMap<
+    readonly JsonValue[],
+    Map<string, Map<string | undefined, number>>
+  >();
+  return (items: readonly JsonValue[], key: string) => {
+    let fields = lists.get(items);
+    if (!fields) {
+      fields = new Map();
+      lists.set(items, fields);
+    }
+    let counts = fields.get(key);
+    if (!counts) {
+      counts = new Map();
+      for (const item of items) {
+        const value = isRecord(item) ? item[key] : undefined;
+        incrementCount(counts, typeof value === "string" ? value : undefined);
+      }
+      fields.set(key, counts);
+    }
+    return counts;
+  };
 };
 
 const countOf = (
@@ -207,6 +220,11 @@ export const jsonCounts = (
 ): { readonly checks: Suggestion[]; readonly guards: Suggestion[] } => {
   const lists = new Map<string, Counted>();
   const byList = new Map<string, ReturnType<typeof namedArrays>>();
+  const counts = kindCounts();
+  const memberCount = (items: readonly JsonValue[], kind?: Counted["kind"]) =>
+    kind === undefined
+      ? items.length
+      : (counts(items, kind.key).get(kind.value) ?? 0);
   const note = (pointer: string, removed: boolean) => {
     const list = pointer.replace(/\/[^/]+$/u, "");
     if (list === pointer) return;
@@ -221,10 +239,13 @@ export const jsonCounts = (
     if (arrays === undefined) return;
     const items = removed ? arrays.seed : arrays.end;
     if (items === undefined) return;
-    const kind = kindOf(
+    const candidate = jsonCountKind(
       resolvePointer(removed ? ends.baseline : ends.final, pointer),
-      items,
     );
+    const kind =
+      candidate && !counts(items, candidate.key).has(undefined)
+        ? candidate
+        : undefined;
     const counted = { list, ...(kind && { kind }) };
     lists.set(JSON.stringify(counted), counted);
   };
@@ -237,7 +258,8 @@ export const jsonCounts = (
       const arrays = byList.get(counted.list)!;
       const seed = memberCount(arrays.seed ?? [], counted.kind);
       const end = memberCount(arrays.end, counted.kind);
-      return seed !== end && Math.max(seed, end) > 1
+      return seed !== end &&
+        Math.max(arrays.seed?.length ?? 0, arrays.end.length) > 1
         ? { check: countOf(file, counted, end), delta: end - seed }
         : undefined;
     },

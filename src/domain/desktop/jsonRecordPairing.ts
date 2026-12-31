@@ -15,7 +15,7 @@ export const isRecordIdField = (field: string): boolean =>
   OWN_ID.includes(field.toLowerCase()) ||
   (ID_FIELD.test(field) && !/^[@>]|[=[\]]/u.test(field));
 
-export const KIND_FIELD = /^(?:type|kind|format|category)$/iu;
+const KIND_FIELD = /^(?:type|kind|format|category)$/iu;
 
 const MAX_NAME = 64;
 const MAX_TALLIES = 64;
@@ -70,13 +70,19 @@ const namePath = (
   return undefined;
 };
 
-const kindOf = (record: Record<string, JsonValue>) =>
-  Object.keys(record).find((key) => {
+export const jsonCountKind = (record: JsonValue | undefined) => {
+  if (!isRecord(record)) return undefined;
+  for (const key of Object.keys(record)) {
     const value = record[key];
-    return (
-      KIND_FIELD.test(key) && typeof value === "string" && !value.includes("][")
-    );
-  });
+    if (
+      KIND_FIELD.test(key) &&
+      typeof value === "string" &&
+      !value.includes("][")
+    )
+      return { key, value };
+  }
+  return undefined;
+};
 
 const tally = (members: readonly JsonValue[]) => {
   const counted = new Map<string, Map<string, number>>();
@@ -138,7 +144,7 @@ const nameOf = (
 ) => {
   if (!isRecord(record) || (partner !== undefined && !isRecord(partner)))
     return undefined;
-  const kind = kindOf(record);
+  const kind = jsonCountKind(record)?.key;
   const path = namePath(
     record,
     partner === undefined
