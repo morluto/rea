@@ -84,6 +84,7 @@ const UNREADABLE_FEATURES = new Set(["compression", "journal_dev", "dirdata"]);
 
 export interface Ext4Superblock {
   readonly blockSize: number;
+  readonly clusterSize: number;
   readonly blockCount: number;
   readonly filesystemBytes: number;
   readonly firstDataBlock: number;
@@ -211,6 +212,12 @@ export const readExt4Superblock = async (
   const features = dynamic ? readFeatures(bytes) : new Set<string>();
   const wide = features.has("64bit");
   const blockSize = 1024 << bytes.u32(0x18);
+  const clusterShift = bytes.u32(0x1c);
+  const clusterBytes = clusterShift <= 18 ? 1024 * 2 ** clusterShift : 0;
+  const clusterSize =
+    features.has("bigalloc") && clusterBytes >= blockSize
+      ? clusterBytes
+      : blockSize;
   const blockCount = bytes.u32(4) + (wide ? bytes.u32(0x150) * 2 ** 32 : 0);
   const filesystemBytes = blockCount * blockSize;
   const firstDataBlock = bytes.u32(0x14);
@@ -233,6 +240,7 @@ export const readExt4Superblock = async (
     );
   return {
     blockSize,
+    clusterSize,
     blockCount,
     filesystemBytes,
     firstDataBlock,
@@ -306,7 +314,7 @@ export const parseExt4Inode = (
   stored: Buffer,
   number: number,
   offset: number,
-  { blockSize, features }: Ext4Superblock,
+  { clusterSize, features }: Ext4Superblock,
 ): Ext4Inode => {
   const bytes = ext4Fields(stored);
   const mode = bytes.u16(0);
@@ -333,11 +341,10 @@ export const parseExt4Inode = (
   const inlineData = (flags & FLAG_INLINE_DATA) !== 0;
   const sectors = bytes.u32(0x1c) + bytes.u16(0x74) * 2 ** 32;
   const attributeSectors =
-    bytes.u32(0x68) + bytes.u16(0x76) === 0 ? 0 : blockSize / 512;
-  const shortTargetMayUseBlocks =
-    !features.has("bigalloc") &&
-    !features.has("ea_inode") &&
-    sectors > attributeSectors;
+    bytes.u32(0x68) + bytes.u16(0x76) === 0 ? 0 : clusterSize / 512;
+  const fastSymlink = features.has("ea_inode")
+    ? size > 0 && size < EXT4_INLINE_MAP_BYTES
+    : sectors === attributeSectors;
   const epoch =
     stored.length >= 0x8c && bytes.u16(0x80) >= 0x0c ? bytes.u32(0x88) & 3 : 0;
   return {
@@ -354,11 +361,7 @@ export const parseExt4Inode = (
     usesExtents,
     inlineData,
     storesTargetInline:
-      type === "symlink" &&
-      size < EXT4_INLINE_MAP_BYTES &&
-      !usesExtents &&
-      !inlineData &&
-      !shortTargetMayUseBlocks,
+      type === "symlink" && !usesExtents && !inlineData && fastSymlink,
     map: Buffer.from(stored.subarray(0x28, 0x28 + EXT4_INLINE_MAP_BYTES)),
   };
 };

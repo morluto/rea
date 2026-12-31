@@ -278,6 +278,22 @@ it("reads a short link target that ext2 stored in a block", async () => {
   expect(image.entries.get("link")?.linkTarget?.text).toBe("d/d/d/");
 });
 
+it("reads a short link target that bigalloc stores in a block", async () => {
+  const { bytes, inodes, inodeOffset } = buildExt4Image(
+    [{ path: "link", target: "d/".repeat(40) }],
+    {
+      blockSize: 4096,
+      blocks: 64,
+      mapping: "blocks",
+      readOnlyCompatible: 0x200,
+      incompatible: 0x40,
+    },
+  );
+  bytes.writeUInt32LE(6, inodeOffset(inodes.get("link")!) + 4);
+  const image = await listing(bytes);
+  expect(image.entries.get("link")?.linkTarget?.text).toBe("d/d/d/");
+});
+
 describe("damaged and incomplete images", () => {
   const damaged = async (
     damage: (image: Ext4Fixture) => Buffer | void,

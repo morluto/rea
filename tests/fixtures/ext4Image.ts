@@ -97,8 +97,12 @@ export const buildExt4Image = (
   bytes.writeUInt32LE(blocks, SUPERBLOCK + 4);
   bytes.writeUInt32LE(firstDataBlock, SUPERBLOCK + 0x14);
   bytes.writeUInt32LE(Math.log2(blockSize / 1024), SUPERBLOCK + 0x18);
+  if ((readOnlyCompatible & 0x200) !== 0)
+    bytes.writeUInt32LE(Math.log2(blockSize / 1024) + 4, SUPERBLOCK + 0x1c);
 
   bytes.writeUInt32LE(8 * blockSize, SUPERBLOCK + 0x20);
+  if ((readOnlyCompatible & 0x200) !== 0)
+    bytes.writeUInt32LE(blockSize / 2, SUPERBLOCK + 0x24);
   bytes.writeUInt32LE(INODES, SUPERBLOCK + 0x28);
   bytes.writeUInt16LE(0xef53, SUPERBLOCK + 0x38);
   bytes.writeUInt16LE(state, SUPERBLOCK + 0x3a);
