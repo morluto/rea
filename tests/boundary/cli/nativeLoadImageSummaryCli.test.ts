@@ -19,6 +19,7 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 it("preserves the relative request path in a load-image CLI summary and its complete bundle", async () => {
   const directory = await createTestTempDirectory("rea-load-image-cli-path-");
   const destination = join(directory, "complete.json");
+  const snapshotPath = join(directory, "analysis.snapshot.json");
   const selectedPath = "./alias/../selected.exe";
   const parent = withEvidenceCallerInputPath(
     createEvidence(
@@ -38,6 +39,8 @@ it("preserves the relative request path in a load-image CLI summary and its comp
   const { stdout } = await serveInProcessCli(cli, [
     "inspect-native-load-image",
     selectedPath,
+    "--snapshot",
+    snapshotPath,
     "--detail",
     "summary",
     "--evidence_output",
@@ -45,13 +48,14 @@ it("preserves the relative request path in a load-image CLI summary and its comp
     "--json",
   ]);
   const receipt = JSON.parse(stdout);
+  expect(receipt, stdout).not.toHaveProperty("code");
   const summary = parseEvidence(receipt.summary);
   expect(summary.caller_input_path).toBe(selectedPath);
   expect(run).toHaveBeenCalledExactlyOnceWith(
     selectedPath,
     "inspect_native_load_image",
     {},
-    expect.any(Object),
+    expect.objectContaining({ snapshotPath }),
   );
   const bundle = parseEvidenceBundle(
     JSON.parse(await readFile(destination, "utf8")),

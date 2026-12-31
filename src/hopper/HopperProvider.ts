@@ -171,6 +171,14 @@ export class HopperProvider implements AnalysisProviderCandidate {
       target_format: target.format,
       architecture: target.architecture ?? null,
     };
+    if (target.format === "intel-hex-program")
+      return {
+        status: "unsupported",
+        code: "target_format_unsupported",
+        reason:
+          "This provider has no verified Intel HEX program import. To inspect the file, use open_binary with only its path, then inspect_artifact.",
+        diagnostics,
+      };
     if (target.kind !== "executable" && target.kind !== "database")
       return {
         status: "unsupported",

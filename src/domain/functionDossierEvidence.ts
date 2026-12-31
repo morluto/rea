@@ -41,6 +41,24 @@ export type FunctionSnapshotCoordinateContext =
   | "cross-artifact"
   | "unknown";
 
+export const compatibleFunctionMappings = (
+  left: FunctionSnapshot,
+  right: FunctionSnapshot,
+  use: "comparison" | "call-path",
+): boolean => {
+  const first = left.evidence.analysis_profile;
+  const second = right.evidence.analysis_profile;
+  if (
+    use === "call-path" &&
+    left.target.selection?.kind !== "addressed-program" &&
+    right.target.selection?.kind !== "addressed-program" &&
+    first?.parameters.function_coordinate_context === undefined &&
+    second?.parameters.function_coordinate_context === undefined
+  )
+    return true;
+  return functionCoordinateContextsEqual(first, second);
+};
+
 export const functionSnapshotCoordinateContext = (
   left: FunctionSnapshot,
   right: FunctionSnapshot,
@@ -48,10 +66,7 @@ export const functionSnapshotCoordinateContext = (
   if (left.target.sha256 !== right.target.sha256) return "cross-artifact";
   return left.target.architecture !== null &&
     sameTargetCoordinates(left.target, right.target) &&
-    functionCoordinateContextsEqual(
-      left.evidence.analysis_profile,
-      right.evidence.analysis_profile,
-    )
+    compatibleFunctionMappings(left, right, "comparison")
     ? "common"
     : "unknown";
 };

@@ -37,6 +37,9 @@ const debugCompanionSchema = z
     "Caller-selected dSYM companion admitted for this Mach-O target; omitted when none was admitted.",
   );
 const executable = { ...identity, kind: z.literal("executable") };
+const canonicalArmAddressSchema = z
+  .string()
+  .regex(/^0x(?:0|[1-9a-f][0-9a-f]{0,7})$/u);
 
 export const liveBinaryTargetSummaryVariants = [
   z.object({
@@ -89,6 +92,18 @@ export const liveBinaryTargetSummaryVariants = [
     architecture: z.literal("powerpc"),
     entry_point: rawBinaryEntryPointSchema.describe(
       "Canonical entry address taken from the caller-selected DOL header.",
+    ),
+  }),
+  z.object({
+    ...executable,
+    format: z.literal("intel-hex-program"),
+    architecture: z.literal("arm"),
+    architecture_variant: architectureVariantSchema,
+    vector_table_address: canonicalArmAddressSchema.describe(
+      "Canonical address of the caller-selected vector table.",
+    ),
+    entry_point: canonicalArmAddressSchema.describe(
+      "Canonical code address derived from the vector table's Reset word.",
     ),
   }),
   z.object({

@@ -31,6 +31,7 @@ import {
   NATIVE_DATA_TYPE_SELECTOR_RULE,
 } from "../domain/native/nativeDataType.js";
 import { nativeInstructionInputSchema } from "../domain/native/nativeInstruction.js";
+import { nativeIntelHexLoadImageSchema } from "../domain/native/nativeLoadImage.js";
 import { functionInstructionInputSchema } from "./functionInstructionContract.js";
 import {
   HOPPER_MEMORY_TOOL_DEFINITIONS,
@@ -53,6 +54,8 @@ export const decompileAnalysisSelection = decompileAnalysisSchema
   .describe(
     "Select standalone analysis. independent_fresh requires independent_decompile. call_destination requires call_destination_decompile and an exact address.",
   );
+
+export const NATIVE_LOAD_IMAGE_GUIDANCE = `Inspect mappings and entry points. On Linux and macOS, Ghidra checks selected Cortex-M (${nativeIntelHexLoadImageSchema.shape.format.value}) programs. Verification cannot confirm the hardware.`;
 
 const OFFICIAL_CLI_CONTRACTS: ReadonlySet<string> = new Set([
   "annotate_native_function",
@@ -126,7 +129,8 @@ export const OFFICIAL_TOOL_CONTRACTS = [
   official(
     "inspect_native_load_image",
     evidenceEffects,
-    "Inspect provider source digests, loaded mappings, relocations, entries and register context without executing or changing the target. Independent snapshot checks support DOS MZ, selected COM, raw binaries and GameCube DOL; other formats retain observations with unsupported verification. Relocation symbols do not prove runtime binding. detail summary retains complete Evidence for inspect_analysis_view kind native-load-image, collection source_files/mappings/relocations/entry_points/entry_context/checks/sections. Null collections are unrecorded/inapplicable; payload bytes require explicit fields. Overlay and uninitialized coverage remain explicit.",
+    NATIVE_LOAD_IMAGE_GUIDANCE +
+      " On supported hosts Ghidra also checks DOS MZ, selected COM, raw binaries and GameCube DOL. Unsupported verification still returns observations. Inspect digests, relocations and register context without executing or changing the target. Relocation symbols do not prove runtime binding. detail summary retains complete Evidence for inspect_analysis_view kind native-load-image, collection source_files/mappings/relocations/entry_points/entry_context/checks/sections. Null collections are unrecorded/inapplicable; payload bytes require explicit fields. Overlay and uninitialized coverage remain explicit.",
     z.strictObject({ detail: analysisDetailSchema }),
     { evidenceParameters: "omit-detail" },
   ),

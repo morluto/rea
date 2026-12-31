@@ -46,6 +46,7 @@ export class ProviderSelectionError extends AnalysisError {
   readonly candidateIds: readonly string[];
   readonly rejections: readonly ProviderSelectionRejection[];
   readonly remediationAction: string | undefined;
+  readonly targetRepairAvailable: boolean;
   readonly repairsListedInAction: ReadonlySet<string>;
   override readonly userMessage: string;
 
@@ -69,18 +70,20 @@ export class ProviderSelectionError extends AnalysisError {
       options.reason === "target_unsupported"
         ? options.offeredProviderIds
         : undefined;
+    const targetRepair = targetRepairRemediation(options);
+    this.targetRepairAvailable = targetRepair !== undefined;
     const setup =
-      options.remediationAction === undefined
+      options.remediationAction === undefined && targetRepair === undefined
         ? noReadyProviderRecovery(options)
         : undefined;
     this.remediationAction =
       options.remediationAction === undefined
-        ? (requestedProviderRepair(options) ?? setup?.action)
+        ? (targetRepair ?? requestedProviderRepair(options) ?? setup?.action)
         : withTargetRecovery(options.remediationAction, offered);
     this.repairsListedInAction = new Set(setup?.providerIds);
     this.userMessage =
       options.userMessage === undefined
-        ? providerSelectionUserMessage(options)
+        ? providerSelectionUserMessage(options, this.targetRepairAvailable)
         : withTargetRecovery(options.userMessage, offered);
   }
 }
@@ -94,6 +97,22 @@ const providerSelectionDiagnostic = (
       : options.candidateIds.join(", ");
   return `Analysis provider selection failed (${options.reason}) for ${options.requestedProviderId}; candidates: ${candidates}`;
 };
+
+const TARGET_REPAIR_MESSAGE =
+  "No available analysis provider has confirmed support for this file as it was opened. Reopen it as remediation.action describes.";
+
+const targetRepairRemediation = (
+  options: ProviderSelectionErrorOptions,
+): string | undefined =>
+  options.reason === "target_unsupported"
+    ? options.rejections?.find(
+        ({ providerId, origin, remediation }) =>
+          origin === "target" &&
+          remediation !== undefined &&
+          (options.requestedProviderId === "auto" ||
+            providerId === options.requestedProviderId),
+      )?.remediation
+    : undefined;
 
 const requestedProviderRepair = (
   options: ProviderSelectionErrorOptions,
@@ -160,6 +179,7 @@ const providerAvailabilityOnly = (
 
 const providerSelectionUserMessage = (
   options: ProviderSelectionErrorOptions,
+  targetRepairAvailable: boolean,
 ): string => {
   switch (options.reason) {
     case "ambiguous":
@@ -173,10 +193,12 @@ const providerSelectionUserMessage = (
         ? "No analysis tool that can open this file is set up on this computer yet."
         : "Provider selection failed local readiness checks. No target-support refusal was reported. Review the local provider diagnostics or run `rea doctor`, then retry.";
     case "target_unsupported":
-      return withTargetRecovery(
-        "The selected analysis provider does not support this target.",
-        options.offeredProviderIds ?? [],
-      );
+      return targetRepairAvailable && !options.offeredProviderIds?.length
+        ? TARGET_REPAIR_MESSAGE
+        : withTargetRecovery(
+            "The selected analysis provider does not support this target.",
+            options.offeredProviderIds ?? [],
+          );
     case "invalid_options":
       return "The analysis provider selection or open options are invalid. Correct them and try again.";
   }

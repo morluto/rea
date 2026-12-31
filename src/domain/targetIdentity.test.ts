@@ -4,6 +4,7 @@ import { rawLoadAtEntry } from "./rawBinary.fixture.js";
 import type { BinaryTarget } from "./binaryTargetTypes.js";
 import {
   binaryTargetIdentity,
+  sameTargetCoordinates,
   sameTargetIdentity,
   targetIdentityKey,
   urlTargetIdentitySchema,
@@ -123,6 +124,73 @@ describe("target identity key", () => {
       cpu_type: null,
       cpu_subtype: null,
     });
+  });
+
+  it("binds the HEX digest and isolates coordinate joins by selection", () => {
+    const target: Extract<BinaryTarget, { format: "intel-hex-program" }> = {
+      kind: "executable",
+      format: "intel-hex-program",
+      path: "/fixture/toy.hex",
+      sha256: SHA256,
+      packedSha256: "b".repeat(64),
+      architecture: "arm",
+      availableArchitectures: ["arm"],
+      bits: 32,
+      byteOrder: "little",
+      intelHex: {
+        selection: { variant: "armv7-m", vectorAddress: 0x0800_0000 },
+        declaredStart: null,
+        initialStackPointer: 0x2000_1000,
+        resetWord: 0x0800_0009,
+        resetAddress: 0x0800_0008,
+        regions: [
+          {
+            ordinal: 0,
+            start: 0x0800_0000,
+            length: 10,
+            sha256: "b".repeat(64),
+            firstLine: 2,
+            lastLine: 2,
+            recordCount: 1,
+          },
+        ],
+        decodedBytes: 10,
+      },
+    };
+    const identity = binaryTargetIdentity(target);
+    expect(identity).toStrictEqual({
+      kind: "file",
+      sha256: SHA256,
+      format: "intel-hex-program",
+      architecture: "arm",
+      selection: {
+        kind: "addressed-program",
+        version: 1,
+        architecture_variant: "armv7-m",
+        vector_table_address: "0x8000000",
+      },
+    });
+    const copy = binaryTargetIdentity({ ...target, path: "/other/toy.hex" });
+    const archive = binaryTargetIdentity({
+      kind: "archive",
+      format: "intel-hex",
+      path: target.path,
+      sha256: target.sha256,
+    });
+    for (const agrees of [sameTargetIdentity, sameTargetCoordinates]) {
+      expect(agrees(identity, copy)).toBe(true);
+      expect(agrees(identity, archive)).toBe(false);
+      for (const selection of [
+        { variant: "armv7-m", vectorAddress: 0x0800_0080 },
+        { variant: "armv6-m", vectorAddress: 0x0800_0000 },
+      ] as const) {
+        const sibling = binaryTargetIdentity({
+          ...target,
+          intelHex: { ...target.intelHex, selection },
+        });
+        expect(agrees(identity, sibling)).toBe(false);
+      }
+    }
   });
 });
 

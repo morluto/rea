@@ -26,6 +26,10 @@ import {
 } from "../../../../src/domain/firmware/androidVbmeta.fixture.js";
 import { dfuseFile } from "../../../../src/domain/firmware/dfuse.fixture.js";
 import {
+  INTEL_HEX_I32_GAP,
+  intelHexRecord,
+} from "../../../../src/domain/firmware/hexRecords.fixture.js";
+import {
   RP2040_FAMILY,
   patternBytes,
   uf2Block,
@@ -909,6 +913,100 @@ it.each<RegionFormat>([
         contents ?? slice(bytes, row(region).source_location),
       ),
     ).toBe(true);
+  },
+);
+
+const typeThreeStartHex = (segmented: boolean) =>
+  [
+    ...(segmented ? [intelHexRecord(2, 0, [0, 0])] : []),
+    intelHexRecord(0, 512, [0, 32, 0, 32, 1, 32, 0, 0]),
+    intelHexRecord(0, 8192, [112, 71]),
+    intelHexRecord(3, 0, [0, 0, 32, 1]),
+    intelHexRecord(1, 0),
+    "",
+  ].join("\r\n");
+
+it.each([
+  {
+    name: "a complete image with linear addresses",
+    text: INTEL_HEX_I32_GAP,
+    root: { variant: "I32HEX", region_count: 2, termination: "present" },
+    program: true,
+  },
+  {
+    name: "an image without its termination record",
+    text: INTEL_HEX_I32_GAP.replace(/:00000001FF\n$/u, ""),
+    root: { region_count: 2, termination: "absent" },
+    coverage: "unknown",
+    program: false,
+  },
+  {
+    name: "an image with segmented data addresses",
+    text: INTEL_HEX_I32_GAP.replace(
+      /^:020000040800F2/u,
+      intelHexRecord(2, 0, [0x08, 0x00]),
+    ),
+    root: { region_count: 2, termination: "present" },
+    program: false,
+  },
+  {
+    name: "a type 03 start over unsegmented data",
+    text: typeThreeStartHex(false),
+    root: { variant: "I16HEX", start_segment_cs: 0, start_segment_ip: 8193 },
+    program: true,
+  },
+  {
+    name: "a type 03 start over segmented data",
+    text: typeThreeStartHex(true),
+    root: { variant: "I16HEX", start_segment_cs: 0, start_segment_ip: 8193 },
+    program: false,
+  },
+])(
+  "suggests the program format only when $name can open as one",
+  async ({ text, root, coverage = "complete", program }) => {
+    const directory = await createTestTempDirectory("rea-hex-probes-");
+    const path = join(directory, "firmware.hex");
+    await writeFile(path, text);
+    const inspection = artifactInspectionResultSchema.parse(
+      (await analyzed(path, "inspect_artifact")).normalized_result,
+    );
+    const graph = artifactInventoryResultSchema.parse(
+      inspection.substeps[0]?.evidence.normalized_result,
+    );
+    expect(graph.manifest.root_format).toBe("intel-hex");
+    expect(graph.coverage.status).toBe(coverage);
+    expect(
+      graph.occurrences.find(({ logical_path }) => logical_path === ".")
+        ?.format_metadata,
+    ).toMatchObject({ kind: "hex-records", ...root });
+    expect(inspection.next_probes).toEqual([
+      expect.objectContaining({
+        operation: "extract_artifact",
+        authority: "artifact-bytes",
+      }),
+      ...(program
+        ? [
+            expect.objectContaining({
+              operation: "open_binary",
+              authority: "native-analysis-provider",
+              rationale: expect.stringMatching(
+                /provider_id ghidra, format intel-hex-program, architecture arm, and that architecture_variant/u,
+              ),
+            }),
+          ]
+        : []),
+    ]);
+    if (!program) return;
+    const rationale = inspection.next_probes[1]?.rationale;
+    expect(rationale).toContain(
+      "Ask the caller which device the file is for if unknown",
+    );
+    expect(rationale).toContain(
+      "explicit vector_table_address and omit base_address and entry_point",
+    );
+    expect(rationale).toMatch(
+      /inspect_native_load_image.*Reset.*entry\.address/u,
+    );
   },
 );
 

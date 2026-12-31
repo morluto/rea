@@ -7,6 +7,42 @@ import type {
   NativeFunctionMatching,
 } from "./functionMatching.js";
 
+import type { FileTargetIdentity } from "../targetIdentity.js";
+
+type BodyPairing = "eligible" | "candidate" | "unavailable";
+
+const bodyInstructionMode = ({
+  architecture,
+  format,
+  selection,
+}: FileTargetIdentity) => {
+  if (selection?.kind === "addressed-program")
+    return selection.architecture_variant;
+  if (
+    selection?.kind === "entry-point" &&
+    selection.raw_load?.architecture_variant !== undefined
+  )
+    return selection.raw_load.architecture_variant;
+  return architecture === "arm" && format === "raw-binary" ? "arm" : undefined;
+};
+
+export const functionBodyPairing = (
+  left: FileTargetIdentity | undefined,
+  right: FileTargetIdentity | undefined,
+): BodyPairing => {
+  if (left?.architecture == null || left.architecture !== right?.architecture)
+    return "unavailable";
+  const leftMode = bodyInstructionMode(left);
+  const rightMode = bodyInstructionMode(right);
+  if (leftMode === rightMode) return "eligible";
+  if (
+    left.architecture === "arm" &&
+    (leftMode === undefined || rightMode === undefined)
+  )
+    return "candidate";
+  return "unavailable";
+};
+
 type Groups = ReadonlyMap<string, readonly MatchingFunction[]>;
 type PairingIndexes = readonly [Groups, Groups];
 interface MatchInput {
@@ -138,7 +174,7 @@ class InventoryMatcher {
         basis: null,
         ...group,
         reason:
-          "Repeated exact names/bytes, aliases or observed CFG/call/string fingerprints leave correspondence unresolved. Connected group membership does not imply pairwise equivalence. No candidate is forced into a pair.",
+          "Repeated names or bytes, aliases, uncertain decoding modes or observed CFG/call/string fingerprints leave correspondence unresolved. Connected group membership does not imply pairwise equivalence. No candidate is forced into a pair.",
       });
   }
 }
@@ -147,7 +183,7 @@ export const matchFunctionInventories = async (
   left: readonly MatchingFunction[],
   right: readonly MatchingFunction[],
   options: {
-    readonly identicalBytesComparable: boolean;
+    readonly bodyPairing: BodyPairing;
     readonly checkpoint: NativeMatchingCheckpoint;
   },
 ): Promise<{
@@ -160,10 +196,10 @@ export const matchFunctionInventories = async (
   ];
   const bytes: PairingIndexes = [
     groupByNonNullKey(left, (x) =>
-      options.identicalBytesComparable ? x.fingerprint : null,
+      options.bodyPairing !== "unavailable" ? x.fingerprint : null,
     ),
     groupByNonNullKey(right, (x) =>
-      options.identicalBytesComparable ? x.fingerprint : null,
+      options.bodyPairing !== "unavailable" ? x.fingerprint : null,
     ),
   ];
   const structural: PairingIndexes = [
@@ -172,7 +208,8 @@ export const matchFunctionInventories = async (
   ];
   const matcher = new InventoryMatcher(options.checkpoint);
   await matcher.pairUnique(names, "exact-symbol");
-  await matcher.pairUnique(bytes, "identical-bytes");
+  if (options.bodyPairing === "eligible")
+    await matcher.pairUnique(bytes, "identical-bytes");
   await matcher.connectCandidates([names, bytes, structural]);
   await matcher.finish(left, right);
   const summary = { matched: 0, only_left: 0, only_right: 0, unresolved: 0 };

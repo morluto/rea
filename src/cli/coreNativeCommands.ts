@@ -10,7 +10,10 @@ import { nativeTarget } from "./nativeTargetOption.js";
 import type { CliInstance } from "./types.js";
 import { contractNamed } from "./contractCliDescription.js";
 import { ENHANCED_TOOL_CONTRACTS } from "../contracts/enhancedToolContracts.js";
-import { OFFICIAL_TOOL_CONTRACTS } from "../contracts/officialToolContracts.js";
+import {
+  NATIVE_LOAD_IMAGE_GUIDANCE,
+  OFFICIAL_TOOL_CONTRACTS,
+} from "../contracts/officialToolContracts.js";
 import { registerContractCommand } from "./contractCommand.js";
 import { runDirectOnTarget } from "./contractCommandRunners.js";
 
@@ -164,9 +167,8 @@ export const registerCoreNativeCommands = (
     logger,
     contractNamed(OFFICIAL_TOOL_CONTRACTS, "inspect_native_load_image"),
     {
-      description:
-        "Inspect native load observations and supported snapshot verification",
-      sessionTarget: executable,
+      description: NATIVE_LOAD_IMAGE_GUIDANCE,
+      sessionTarget: nativeTarget("Local executable path", true),
       evidenceDelivery: true,
     },
     run,

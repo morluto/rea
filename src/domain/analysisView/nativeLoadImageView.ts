@@ -20,6 +20,7 @@ import {
   nativeRawLoadImageSchema,
   nativeSegmentsLoadImageSchema,
   nativeDolLoadImageSchema,
+  nativeIntelHexLoadImageSchema,
 } from "../native/nativeLoadImage.js";
 import { nativeAddressObservationSchema } from "../native/nativeAddress.js";
 import { ok } from "../result.js";
@@ -39,6 +40,7 @@ const rows = {
   entry_context: observation.entry_context.element,
   checks: nativeLoadImageCheckSchema,
   sections: nativeDolLoadImageSchema.shape.sections.element,
+  regions: nativeIntelHexLoadImageSchema.shape.regions.element,
 };
 const defaultFields: Partial<Record<keyof typeof rows, readonly string[]>> = {
   relocations: rows.relocations
@@ -86,6 +88,7 @@ export const nativeLoadImageViewRequestSchema = z.discriminatedUnion(
     request("entry_context"),
     request("checks"),
     request("sections"),
+    request("regions"),
   ],
 );
 const items = <Name extends keyof typeof rows>(name: Name) => {
@@ -98,7 +101,9 @@ const items = <Name extends keyof typeof rows>(name: Name) => {
   return z.strictObject({
     collection: z.literal(name),
     rows:
-      name === "checks" || name === "sections" ? records.nullable() : records,
+      name === "checks" || name === "sections" || name === "regions"
+        ? records.nullable()
+        : records,
   });
 };
 export const nativeLoadImageViewItemsSchema = z.discriminatedUnion(
@@ -111,6 +116,7 @@ export const nativeLoadImageViewItemsSchema = z.discriminatedUnion(
     items("entry_context"),
     items("checks"),
     items("sections"),
+    items("regions"),
   ],
 );
 
@@ -137,6 +143,10 @@ export const nativeLoadImageSummarySchema = z.strictObject({
       ...verificationWithChecks,
       sections: true,
     }),
+    nativeIntelHexLoadImageSchema.omit({
+      ...verificationWithChecks,
+      regions: true,
+    }),
   ]),
   observation: nativeLoadImageObservationSchema.pick({
     executable_format: true,
@@ -154,6 +164,7 @@ export const nativeLoadImageSummarySchema = z.strictObject({
     metadata_recovery: z.int().nonnegative().nullable(),
     checks: z.int().nonnegative().nullable(),
     sections: z.int().nonnegative().nullable(),
+    regions: z.int().nonnegative().exactOptional(),
   }),
 });
 
@@ -205,9 +216,10 @@ export const projectNativeLoadImageView = createReportProjector(
   ) => {
     const observed = report.observations;
     const { observations: _, limitations, ...verification } = report;
-    const { checks, sections, ...smallVerification } = {
+    const { checks, sections, regions, ...smallVerification } = {
       checks: undefined,
       sections: undefined,
+      regions: undefined,
       ...verification,
     };
     const {
@@ -241,6 +253,7 @@ export const projectNativeLoadImageView = createReportProjector(
           metadata_recovery: metadata_recovery?.length ?? null,
           checks: checks?.length ?? null,
           sections: sections?.length ?? null,
+          ...(regions === undefined ? {} : { regions: regions.length }),
         },
       });
 
@@ -249,7 +262,9 @@ export const projectNativeLoadImageView = createReportProjector(
         ? checks
         : view.collection === "sections"
           ? sections
-          : observed[view.collection];
+          : view.collection === "regions"
+            ? regions
+            : observed[view.collection];
     const context = {
       ...shared,
       kind: "native-load-image" as const,

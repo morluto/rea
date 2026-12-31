@@ -450,6 +450,11 @@ export const classifyAnalysisError = (
       ...kindClassification(error.failure.kind),
       retry: targetFailureRetryClass(error.failure),
     };
+  if (error instanceof ProviderSelectionError && error.targetRepairAvailable)
+    return {
+      ...PROVIDER_SELECTION_CLASSIFICATIONS[error.reason],
+      retry: "change_first",
+    };
   if (error instanceof ProviderSelectionError)
     return error.reason === "provider_unavailable" &&
       error.rejections.some(

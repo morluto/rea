@@ -19,7 +19,13 @@ import {
   architectureVariantSchema,
   type ArchitectureVariant,
 } from "./architectureVariant.js";
-import { BinaryReader } from "./binaryContainer.js";
+import {
+  ARM_M_PROFILE_VECTOR_PREFIX_BYTES,
+  armMProfileThumbCodeAddress,
+  decodeArmMProfileVectorWords,
+} from "./firmware/armMProfileVectorWords.js";
+import { ARM_M_PROFILE_TABLE_ALIGNMENT_BYTES } from "./firmware/firmwareArmExceptions.js";
+import type { IntelHexSelection } from "./firmware/intelHexProgram.js";
 import { err, ok, type Result } from "./result.js";
 
 export const BINARY_ARCHITECTURES = [
@@ -183,9 +189,10 @@ const addressWidth = (architecture: BinaryArchitecture): bigint =>
       ? 0xffffffffn
       : 0xffffffffffffffffn;
 
-export const VECTOR_TABLE_ALIGNMENT = 128n;
-const VECTOR_TABLE_READ_BYTES = 8;
-const VECTOR_TABLE_READ_LAST = BigInt(VECTOR_TABLE_READ_BYTES - 1);
+export const VECTOR_TABLE_ALIGNMENT = BigInt(
+  ARM_M_PROFILE_TABLE_ALIGNMENT_BYTES,
+);
+const VECTOR_TABLE_READ_LAST = BigInt(ARM_M_PROFILE_VECTOR_PREFIX_BYTES - 1);
 const selectionRejected = (
   reason: string,
   field: LoadSelectionIssue["field"] | undefined,
@@ -201,17 +208,16 @@ const selectionRejected = (
 const parseRawBinaryAddress = (
   value: unknown,
   field: "base_address" | "vector_table_address",
-): Result<CanonicalRawBinaryEntry, RawBinaryAdmissionRejection> =>
-  typeof value === "string" && RAW_BINARY_ENTRY_POINT.test(value)
-    ? ok({
-        source: value,
-        canonical: hexAddress(BigInt(value)),
-        value: BigInt(value),
-      })
-    : selectionRejected(
-        `${field} must be a hexadecimal address of the form 0x…`,
-        field,
-      );
+): Result<CanonicalRawBinaryEntry, RawBinaryAdmissionRejection> => {
+  if (typeof value === "string") {
+    const parsed = parseRawBinaryEntryPoint(value);
+    if (parsed.ok) return parsed;
+  }
+  return selectionRejected(
+    `${field} must be a hexadecimal address of the form 0x…`,
+    field,
+  );
+};
 
 const armThumbEntryNote =
   "; an odd address can be a Thumb function pointer with bit 0 set, but raw-binary arm without architecture_variant decodes ARM state only, so the entry was not adjusted";
@@ -368,34 +374,34 @@ export const admitRawBinary = (input: {
     );
   if (table.value + VECTOR_TABLE_READ_LAST > last)
     return selectionRejected(
-      `raw-binary file ends before the Reset vector at ${hexAddress(table.value + 4n)}; the vector table at ${table.canonical} needs ${VECTOR_TABLE_READ_BYTES} bytes`,
+      `raw-binary file ends before the Reset vector at ${hexAddress(table.value + 4n)}; the vector table at ${table.canonical} needs ${ARM_M_PROFILE_VECTOR_PREFIX_BYTES} bytes`,
       input.vectorTableAddress === undefined ? undefined : tableField,
     );
   return ok({
     fileOffset: Number(table.value - start.value),
-    byteLength: VECTOR_TABLE_READ_BYTES,
+    byteLength: ARM_M_PROFILE_VECTOR_PREFIX_BYTES,
     admit: (words) => {
-      if (words.byteLength !== VECTOR_TABLE_READ_BYTES)
+      if (words.byteLength !== ARM_M_PROFILE_VECTOR_PREFIX_BYTES)
         return err({
           reason: `raw-binary vector table at ${table.canonical} could not be read in full`,
           constraint: "file_format_rejected",
         });
-      const reader = BinaryReader.fromView(words, true, "raw-binary");
-      const stackPointer = hexWord(reader.u32(0));
-      const resetWord = reader.u32(4);
+      const [initialSpWord, resetWord] = decodeArmMProfileVectorWords(words);
+      const stackPointer = hexWord(initialSpWord);
       const reset = hexWord(resetWord);
       const observed = {
         vector_table_address: table.canonical,
         initial_stack_pointer: stackPointer,
         reset_vector: reset,
       };
-      if (resetWord % 2 === 0)
+      const codeAddress = armMProfileThumbCodeAddress(resetWord);
+      if (codeAddress === null)
         return selectionRejected(
           `raw-binary Reset vector ${reset} at ${hexAddress(table.value + 4n)} is even; an M-profile Reset handler runs in Thumb state, so bit 0 must be set`,
           undefined,
           observed,
         );
-      const code = BigInt(resetWord - 1);
+      const code = BigInt(codeAddress);
       if (code < start.value || code > last)
         return selectionRejected(
           `raw-binary Reset vector ${reset} points to ${hexAddress(code)}, outside the image mapped at ${mapped}`,
@@ -435,8 +441,70 @@ export interface LoadSelectionIssue {
   readonly message: string;
 }
 
-const RAW_ONLY_INPUTS =
-  "base_address, architecture_variant and vector_table_address apply only with format=raw-binary";
+type LoadSelectionInputs = {
+  readonly format?: TargetFormatHint;
+  readonly architecture?: unknown;
+  readonly entryPoint?: unknown;
+  readonly baseAddress?: unknown;
+  readonly architectureVariant?: unknown;
+  readonly vectorTableAddress?: unknown;
+};
+
+export const parseIntelHexProgramSelection = (
+  input: Omit<LoadSelectionInputs, "format">,
+): Result<IntelHexSelection, LoadSelectionIssue> => {
+  if (input.architecture !== "arm")
+    return err({
+      field: "architecture",
+      message: "format=intel-hex-program requires architecture=arm",
+    });
+  const variant = architectureVariantRow(input.architectureVariant);
+  if (variant?.architecture !== "arm")
+    return err({
+      field: "architecture_variant",
+      message:
+        "format=intel-hex-program requires an ARM M-profile architecture_variant",
+    });
+  if (input.baseAddress !== undefined)
+    return err({
+      field: "base_address",
+      message:
+        "Omit base_address with format=intel-hex-program. Intel HEX records supply the load addresses.",
+    });
+  if (input.entryPoint !== undefined)
+    return err({
+      field: "entry_point",
+      message:
+        "Omit entry_point with format=intel-hex-program. Reset is read from the selected vector table.",
+    });
+  if (input.vectorTableAddress === undefined)
+    return err({
+      field: "vector_table_address",
+      message:
+        "format=intel-hex-program requires the address of the vector table in vector_table_address",
+    });
+  const table = parseRawBinaryAddress(
+    input.vectorTableAddress,
+    "vector_table_address",
+  );
+  if (!table.ok)
+    return err({
+      field: "vector_table_address",
+      message: table.error.reason,
+    });
+  if (
+    table.value.value > 0xffff_ffffn ||
+    table.value.value % VECTOR_TABLE_ALIGNMENT !== 0n
+  )
+    return err({
+      field: "vector_table_address",
+      message: `vector_table_address must be a 32-bit address aligned to ${ARM_M_PROFILE_TABLE_ALIGNMENT_BYTES} bytes`,
+    });
+  return ok({
+    variant: variant.name,
+    vectorAddress: Number(table.value.value),
+  });
+};
 
 export const rawBinaryVariantSelectionIssue = (input: {
   readonly architecture?: unknown;
@@ -492,61 +560,61 @@ export const rawBinaryVariantSelectionIssue = (input: {
       };
 };
 
-export const rawBinarySelectionError = (input: {
-  readonly format?: TargetFormatHint;
-  readonly architecture?: unknown;
-  readonly entryPoint?: unknown;
-  readonly baseAddress?: unknown;
-  readonly architectureVariant?: unknown;
-  readonly vectorTableAddress?: unknown;
-}): LoadSelectionIssue | undefined => {
+export const rawBinarySelectionError = (
+  input: LoadSelectionInputs,
+): LoadSelectionIssue | undefined => {
+  if (input.format === "intel-hex-program") {
+    const selection = parseIntelHexProgramSelection(input);
+    return selection.ok ? undefined : selection.error;
+  }
   const hasArchitecture = input.architecture !== undefined;
   const hasEntry = input.entryPoint !== undefined;
   const hasBase = input.baseAddress !== undefined;
   const hasVariant = input.architectureVariant !== undefined;
   const hasVectorTable = input.vectorTableAddress !== undefined;
-  const rawOnlyField = hasBase
+  const variantOrAddressField = hasBase
     ? "base_address"
     : hasVariant
       ? "architecture_variant"
       : hasVectorTable
         ? "vector_table_address"
         : undefined;
-  if (input.format === "gamecube-dol") {
-    if (hasArchitecture)
-      return {
-        field: "architecture",
-        message:
-          "format=gamecube-dol takes its architecture from the DOL header; omit architecture",
-      };
-    return rawOnlyField === undefined
-      ? undefined
-      : { field: rawOnlyField, message: RAW_ONLY_INPUTS };
-  }
   if (input.format === "raw-binary") {
     if (!hasArchitecture)
       return {
         field: "architecture",
         message:
-          rawOnlyField === undefined
+          variantOrAddressField === undefined
             ? "format=raw-binary requires architecture and entry_point"
             : "format=raw-binary requires architecture",
       };
     const issue = rawBinaryVariantSelectionIssue(input);
     if (issue !== undefined) return issue;
-    return hasEntry || rawOnlyField !== undefined
+    return hasEntry || variantOrAddressField !== undefined
       ? undefined
       : {
           field: "entry_point",
           message: "format=raw-binary requires architecture and entry_point",
         };
   }
-  if (hasArchitecture || hasEntry)
+  if (input.format === "gamecube-dol" && hasArchitecture)
+    return {
+      field: "architecture",
+      message:
+        "format=gamecube-dol takes its architecture from the DOL header; omit architecture",
+    };
+  if (input.format !== "gamecube-dol" && (hasArchitecture || hasEntry))
     return {
       field: hasArchitecture ? "architecture" : "entry_point",
-      message: "architecture and entry_point apply only with format=raw-binary",
+      message:
+        !hasEntry && input.architecture === "arm"
+          ? "architecture applies only with format=raw-binary or format=intel-hex-program"
+          : "architecture and entry_point apply only with format=raw-binary",
     };
-  return rawOnlyField === undefined
+  return variantOrAddressField === undefined
     ? undefined
-    : { field: rawOnlyField, message: RAW_ONLY_INPUTS };
+    : {
+        field: variantOrAddressField,
+        message: `${variantOrAddressField} applies only with format=raw-binary${hasBase ? "" : " or format=intel-hex-program"}`,
+      };
 };

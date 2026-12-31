@@ -9,6 +9,7 @@ import {
   inspectRegionInventorySummary,
   inspectRetainedOccurrences,
 } from "../fixtures/artifactInventoryMcp.js";
+import { parseMcpToolError } from "../fixtures/mcpToolError.js";
 import { callOk, evidenceResult } from "../support/mcp/toolResult.js";
 import { INTEL_HEX_I32_GAP } from "../../src/domain/firmware/hexRecords.fixture.js";
 import { artifactExtractionResultSchema } from "../../src/domain/artifactGraph.js";
@@ -138,6 +139,57 @@ cliTest(
           format_metadata,
         })),
       });
+    } finally {
+      await callOk(call, "close_binary");
+    }
+  },
+);
+
+cliTest.skipIf(process.platform === "win32")(
+  "names the program format when an engine is asked to read an Intel HEX container",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-hex-program-route-");
+    const path = join(root, "firmware.hex");
+    await writeFile(path, INTEL_HEX_I32_GAP);
+    for (const selection of [["--provider", "ghidra"], []]) {
+      const refused = await cli.run({
+        arguments: ["list-procedures", path, ...selection, "--json"],
+      });
+      expect(refused.exitCode, refused.stderr).toBe(1);
+      expect(refused.json).toMatchObject({
+        code: "capability_unavailable",
+        retry_class: "change_first",
+        remediation: {
+          action: expect.stringMatching(
+            /--provider ghidra, --target-format "intel-hex-program", --architecture "arm".*--architecture-variant.*--vector-table-address.*inspect-artifact.*path/u,
+          ),
+        },
+        details: { selection_reason: "target_unsupported" },
+      });
+    }
+    const call = await cli.sharedMcpCall!();
+    const action = expect.stringMatching(
+      /provider_id "ghidra", format "intel-hex-program", architecture "arm".*architecture_variant.*vector_table_address.*inspect_artifact.*path/u,
+    ) as unknown;
+    const refusal = {
+      error: {
+        code: "capability_unavailable",
+        retry_class: "change_first",
+        remediation: { action },
+        details: { selection_reason: "target_unsupported" },
+      },
+    };
+    expect(
+      parseMcpToolError(
+        await call("open_binary", { path, provider_id: "ghidra" }),
+      ),
+    ).toMatchObject(refusal);
+    await callOk(call, "inspect_artifact", { path });
+    await callOk(call, "open_binary", { path });
+    try {
+      expect(
+        parseMcpToolError(await call("list_procedures", {})),
+      ).toMatchObject(refusal);
     } finally {
       await callOk(call, "close_binary");
     }

@@ -4,7 +4,12 @@ import { expect, it } from "vitest";
 import { createHash } from "node:crypto";
 import { matchNativeFunctions } from "./NativeFunctionMatchingService.js";
 import { nativeFunctionMatchingSchema } from "../../domain/native/functionMatching.js";
-import { createEvidence, immutableEvidence } from "../../domain/evidence.js";
+import {
+  createEvidence,
+  immutableEvidence,
+  type EvidenceSubjectTarget,
+} from "../../domain/evidence.js";
+import type { ArchitectureVariant } from "../../domain/architectureVariant.js";
 import { createAnalysisProfile } from "../../domain/analysisProfile.js";
 import { AnalysisResourceConstraintError } from "../../domain/analysisErrorCore.js";
 import { DEFAULT_NATIVE_MATCHING_REPRESENTATION_BYTES } from "../../domain/analysisResourceLimits.js";
@@ -1422,3 +1427,114 @@ it.each(["left_observations", "right_observations"] as const)(
     expect(restored.report.summary.matched).toBe(1);
   },
 );
+
+it("matches identical ARM bodies according to each view's selected instruction mode", async () => {
+  const side = (
+    digit: "1" | "2",
+    format: "raw-binary" | "intel-hex-program" | "elf",
+    variant?: ArchitectureVariant,
+  ) => {
+    const address = "0x1000";
+    const target: EvidenceSubjectTarget = {
+      path: "/tmp/firmware.bin",
+      sha256: digit.repeat(64),
+      format,
+      architecture: "arm",
+      selection:
+        format === "elf"
+          ? null
+          : format === "intel-hex-program"
+            ? {
+                kind: "addressed-program",
+                version: 1,
+                architecture_variant: variant ?? "armv7-m",
+                vector_table_address: "0x800",
+              }
+            : {
+                kind: "entry-point",
+                entry_point: address,
+                ...(variant === undefined
+                  ? {}
+                  : {
+                      raw_load: {
+                        version: 1,
+                        base_address: address,
+                        architecture_variant: variant,
+                        entries: [
+                          {
+                            address,
+                            role: "entry",
+                            basis: "caller",
+                            isa_mode: "thumb",
+                          },
+                        ],
+                      },
+                    }),
+              },
+    };
+    const reissue = (source: ReturnType<typeof nativeMatchingInventory>) =>
+      createEvidence(target, nativeMatchingProvider, {
+        operation: source.operation,
+        parameters: source.parameters,
+        result: source.normalized_result,
+      });
+    return {
+      inventory: reissue(
+        unqualifiedInventory(digit, [{ address, value: "entry" }]),
+      ),
+      facts: nativeMatchingDetails(digit, address, "7047a0e3").map(reissue),
+    };
+  };
+  const arm = side("1", "raw-binary");
+  const other = side("2", "raw-binary");
+  const thumb = side("2", "raw-binary", "armv7-m");
+  const hex = side("1", "intel-hex-program", "armv7-m");
+  const labels = await compare({ left: arm.inventory, right: other.inventory });
+  expect(labels.report.summary.matched).toBe(0);
+  const withBody = (left: typeof arm, right: typeof arm) =>
+    compare({
+      left: left.inventory,
+      right: right.inventory,
+      left_observations: left.facts,
+      right_observations: right.facts,
+    });
+  expect((await withBody(arm, other)).report.matches[0]?.basis).toBe(
+    "identical-bytes",
+  );
+  expect((await withBody(arm, thumb)).report.summary.matched).toBe(0);
+  const elf = side("1", "elf");
+  for (const dump of [other, thumb]) {
+    const { report } = await withBody(elf, dump);
+    expect(report.summary).toMatchObject({ matched: 0, unresolved: 1 });
+    expect(report.matches[0]).toMatchObject({
+      basis: null,
+      left: [{ address: "0x1000" }],
+      right: [{ address: "0x1000" }],
+    });
+  }
+  for (const compatible of [thumb, side("2", "intel-hex-program", "armv7-m")]) {
+    const { report } = await withBody(hex, compatible);
+    expect(report.matches[0]).toMatchObject({
+      state: "matched",
+      basis: "identical-bytes",
+    });
+  }
+  for (const incompatible of [
+    other,
+    side("2", "raw-binary", "armv6-m"),
+    side("2", "intel-hex-program", "armv6-m"),
+  ]) {
+    const { report } = await withBody(hex, incompatible);
+    expect(report.summary).toEqual({
+      matched: 0,
+      unresolved: 0,
+      only_left: 1,
+      only_right: 1,
+    });
+  }
+  const unknownMode = await withBody(hex, side("2", "elf"));
+  expect(unknownMode.report.summary).toMatchObject({
+    matched: 0,
+    unresolved: 1,
+  });
+});
