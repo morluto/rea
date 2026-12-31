@@ -99,7 +99,8 @@ limitation counts them.
 `path` where npm installs the file, and its size. npm drops the first directory
 of every name, whatever it is called, so both `package/index.js` and
 `node/index.js` install as `index.js`. It refuses names that contain `..`, and
-those rows have `path: null`. Links are not listed because npm does not extract
+those rows have `path: null`. npm installs `.gitignore` as `.npmignore`, or skips
+it when the archive lists that directory's `.npmignore` first. Links are not listed because npm does not extract
 them; `inspect_artifact` shows them.
 
 When several entries install to the same path, npm keeps the last one. REA

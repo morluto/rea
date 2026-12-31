@@ -174,7 +174,7 @@ export class NpmTarHeaderCheck implements TarWalkObserver {
   constructor(private readonly admitEntry: () => void) {}
 
   get differences(): number {
-    return this.#differences;
+    return this.#differences + Number(this.#extensionDiffers);
   }
 
   extension(header: Buffer, data: Buffer): void {

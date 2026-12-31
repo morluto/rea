@@ -48,40 +48,87 @@ export const decodeNpmManifest = (bytes: Uint8Array): NpmManifestDecoding => {
 };
 
 const GITHUB_SHORTHAND = /^[^\s@:/#.][^\s@:/#]*\/[^\s@:/#]+(?:#|$)/u;
-const PASSWORD_ADDRESS = /^[^\s@:/#]+:[^\s/#]*@[^\s@:/#]+\.[^\s@:/#]+:/u;
 const FOLDER = /^(?:file:|\.|~\/|\/|[a-z]:)/iu;
 const GIT_USER_INFO =
   /^((?:git|git\+[a-z]+|ssh|github|gitlab|bitbucket|gist|sourcehut):)?[^\s/#]+@/iu;
 
-const HOSTED_WEB_ADDRESS =
-  /^(https?):\/\/(?:[^/?#]*@)?(?:www\.)?([^/?#:]+)(?::[0-9]*)?\/([^?#]*)/iu;
-const HOSTED_USER_ADDRESS = /^[^/#]*@(?:www\.)?([^\s@:/#]+)[:/](?!\/)([^?#]*)/u;
+interface RepositoryAddress {
+  readonly host: string;
+  readonly path: string;
+}
 
-const HOSTED_REPOSITORY_PATHS: ReadonlyMap<string, RegExp> = new Map([
-  ["github.com", /^[^/]+\/[^/]+(?:\/|\/tree(?:\/.*)?)?$/u],
-  ["bitbucket.org", /^[^/]+\/[^/]+(?:\/(?!get(?:\/|$)).*)?$/u],
-  [
-    "gitlab.com",
-    /^(?!.*\/-\/)(?!.*\/archive\.tar\.gz)(?=.*[^/].*\/).+\/[^/]+$/u,
-  ],
-  ["gist.github.com", /^(?:[^/]+\/?|[^/]*\/[^/]+(?:\/(?!raw(?:\/|$)).*)?)$/u],
-  ["git.sr.ht", /^[^/]+\/[^/]+(?:\/(?!archive(?:\/|$)).*)?$/u],
-]);
+const beforeFirst = (text: string, delimiter: RegExp): string => {
+  const index = text.search(delimiter);
+  return index === -1 ? text : text.slice(0, index);
+};
+
+const webAddress = (spec: string): RepositoryAddress | undefined => {
+  const scheme = /^https?:\/\//iu.exec(spec)?.[0];
+  if (scheme === undefined) return undefined;
+  const address = beforeFirst(spec.slice(scheme.length), /[?#]/u);
+  const slash = address.indexOf("/");
+  if (slash === -1) return undefined;
+  const authority = address.slice(0, slash);
+  const server = authority.slice(authority.lastIndexOf("@") + 1);
+  const host = beforeFirst(server, /:/u).toLowerCase();
+  return scheme.toLowerCase() === "https://" ||
+    host === "github.com" ||
+    host === "www.github.com"
+    ? { host, path: address.slice(slash + 1) }
+    : undefined;
+};
+
+const userAddress = (spec: string): RepositoryAddress | undefined => {
+  const at = beforeFirst(spec, /[/#]/u).lastIndexOf("@");
+  if (at === -1) return undefined;
+  const address = beforeFirst(spec.slice(at + 1), /[?#]/u);
+  const host = beforeFirst(address, /[:/]/u);
+  const path = address.slice(host.length + 1);
+  return address.startsWith(":/", host.length) ? undefined : { host, path };
+};
+
+const isPasswordAddress = (spec: string): boolean => {
+  const address = beforeFirst(spec, /[\s/#]/u);
+  const at = address.lastIndexOf("@");
+  const passwordStart = address.indexOf(":");
+  const hostEnd = address.indexOf(":", at + 1);
+  return (
+    passwordStart > 0 &&
+    passwordStart < address.indexOf("@") &&
+    address.slice(at + 2, Math.max(hostEnd - 1, 0)).includes(".")
+  );
+};
+
+const namesRepository = ({ host, path }: RepositoryAddress): boolean => {
+  const [user, project, kind] = path.split("/", 3);
+  const hasProject = Boolean(user && project && project !== ".git");
+  switch (host.replace(/^www\./u, "")) {
+    case "github.com":
+      return hasProject && (!kind || kind === "tree");
+    case "bitbucket.org":
+      return hasProject && kind !== "get";
+    case "git.sr.ht":
+      return hasProject && kind !== "archive";
+    case "gist.github.com":
+      return Boolean(user || project) && kind !== "raw";
+    case "gitlab.com": {
+      const last = path.slice(path.lastIndexOf("/") + 1);
+      return (
+        path.lastIndexOf("/") > 0 &&
+        last !== "" &&
+        last !== ".git" &&
+        !path.includes("/-/") &&
+        !path.includes("/archive.tar.gz")
+      );
+    }
+    default:
+      return false;
+  }
+};
 
 const isHostedRepository = (spec: string): boolean => {
-  const web = HOSTED_WEB_ADDRESS.exec(spec);
-  if (web !== null) {
-    const host = web[2]!.toLowerCase();
-    return (
-      (web[1]!.toLowerCase() === "https" || host === "github.com") &&
-      HOSTED_REPOSITORY_PATHS.get(host)?.test(web[3]!) === true
-    );
-  }
-  const address = HOSTED_USER_ADDRESS.exec(spec);
-  return (
-    address !== null &&
-    HOSTED_REPOSITORY_PATHS.get(address[1]!)?.test(address[2]!) === true
-  );
+  const address = webAddress(spec) ?? userAddress(spec);
+  return address !== undefined && namesRepository(address);
 };
 
 export const npmDependencySource = (spec: string): NpmDependencySource => {
@@ -91,7 +138,7 @@ export const npmDependencySource = (spec: string): NpmDependencySource => {
     /^(?:git|git\+[a-z]+|ssh|github|gitlab|bitbucket|gist|sourcehut):/iu.test(
       spec,
     ) ||
-    PASSWORD_ADDRESS.test(spec) ||
+    isPasswordAddress(spec) ||
     GITHUB_SHORTHAND.test(spec) ||
     isHostedRepository(spec)
   )

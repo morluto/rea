@@ -17,6 +17,22 @@ export const npmInstalledPath = (storedName: string): string | null => {
   return installed === "" ? null : installed;
 };
 
+const GIT_IGNORE = ".gitignore";
+const NPM_IGNORE = ".npmignore";
+
+export const npmExtractedNames = (): ((
+  storedName: string,
+) => string | null) => {
+  const npmIgnoreFiles = new Set<string>();
+  return (storedName) => {
+    const fileName = storedName.slice(storedName.lastIndexOf("/") + 1);
+    if (fileName === NPM_IGNORE) npmIgnoreFiles.add(storedName);
+    if (fileName !== GIT_IGNORE) return storedName;
+    const renamed = storedName.slice(0, -GIT_IGNORE.length) + NPM_IGNORE;
+    return npmIgnoreFiles.has(renamed) ? null : renamed;
+  };
+};
+
 export const npmBundledPackageLocation = (
   installedPath: string,
 ): string | undefined => {
@@ -36,12 +52,13 @@ export const npmBundledPackageLocation = (
   return segments.join("/");
 };
 
-const foldedSegment = (segment: string): string =>
-  segment
-    .normalize("NFD")
-    .toUpperCase()
-    .toLowerCase()
-    .replace(/[. ]+$/u, "");
+const foldedSegment = (segment: string): string => {
+  const folded = segment.normalize("NFD").toUpperCase().toLowerCase();
+  let end = folded.length;
+  while (end > 0 && (folded[end - 1] === "." || folded[end - 1] === " "))
+    end -= 1;
+  return folded.slice(0, end);
+};
 
 export interface NpmInstallInput {
   readonly packageKey: string;

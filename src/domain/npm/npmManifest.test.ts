@@ -213,3 +213,13 @@ it("decodes package.json as npm does and refuses what it cannot hold", () => {
     reason: "too-many-values",
   });
 });
+
+it.each<readonly [string, (length: number) => string]>([
+  ["user marks", (length) => `https://${"@".repeat(length)}`],
+  ["a GitLab path", (length) => `git@gitlab.com:${"a".repeat(length)}`],
+  ["a password host", (length) => `a:@${".a".repeat(length / 2)}`],
+])("reads a long dependency value of %s in linear time", (_, spec) => {
+  const started = performance.now();
+  readNpmManifestFacts({ dependencies: { declared: spec(1_000_000) } });
+  expect(performance.now() - started).toBeLessThan(5_000);
+});

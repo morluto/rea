@@ -16,6 +16,7 @@ import type { PrefixedByteSource } from "../domain/byteSource.js";
 import { joinCoverageStatus } from "../domain/coverage.js";
 import {
   npmBundledPackageLocation,
+  npmExtractedNames,
   npmInstalledPath,
   npmInstallInput,
   type NpmInstallInput,
@@ -75,6 +76,8 @@ export const NPM_PACKAGE_LIMITATIONS = {
     `${String(count)} entries install as package.json or binding.gyp files only where different spellings name the same file, as with letter case on macOS and Windows; for example ${quoted(name)} as ${quoted(path)}. The report does not use them, so commands may be missing.`,
   refusedPaths: (count: number): string =>
     `${String(count)} file entries have no path because npm does not extract them: the stored name contains ".." or has nothing after its first directory.`,
+  skippedIgnoreFiles: (count: number): string =>
+    `${String(count)} .gitignore entries have no path because npm does not extract them after the .npmignore of the same directory.`,
   otherEntries: (count: number): string =>
     `${String(count)} link or special-file entries are not in contents; inspect_artifact lists them. npm does not extract links or special files.`,
   differentHeaders: (count: number): string =>
@@ -236,17 +239,25 @@ export const parseNpmPackage = async (
   const installed = new Map<string, InstalledFile>();
   let otherEntries = walk.omissions.length;
   let refusedPaths = 0;
+  let skippedIgnoreFiles = 0;
+  const extractedNameOf = npmExtractedNames();
   let repeatedPaths = 0;
   let manifestEntries = 0;
   const inputs: InstallInputEntry[] = [];
   for (const member of walk.members) {
     if (member.kind === "symlink") otherEntries += 1;
     if (member.kind !== "file") continue;
-    const path = npmInstalledPath(member.sourcePath);
+    const extractedName = extractedNameOf(member.sourcePath);
+    const path =
+      extractedName === null ? null : npmInstalledPath(extractedName);
     contents.push({ name: member.sourcePath, path, bytes: member.size });
     const installInput = npmInstallInput(member.sourcePath);
     if (installInput !== undefined)
       inputs.push({ ...installInput, member, path });
+    if (extractedName === null) {
+      skippedIgnoreFiles += 1;
+      continue;
+    }
     if (path === null) {
       refusedPaths += 1;
       continue;
@@ -374,6 +385,10 @@ export const parseNpmPackage = async (
     limitations.push(NPM_PACKAGE_LIMITATIONS.repeatedPaths(repeatedPaths));
   if (refusedPaths > 0)
     limitations.push(NPM_PACKAGE_LIMITATIONS.refusedPaths(refusedPaths));
+  if (skippedIgnoreFiles > 0)
+    limitations.push(
+      NPM_PACKAGE_LIMITATIONS.skippedIgnoreFiles(skippedIgnoreFiles),
+    );
   if (otherEntries > 0)
     limitations.push(NPM_PACKAGE_LIMITATIONS.otherEntries(otherEntries));
   if (installed.has("npm-shrinkwrap.json"))

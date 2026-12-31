@@ -339,19 +339,18 @@ it.each<readonly [string, TarFixtureMember]>([
   expect(report.coverage.status).toBe("partial");
 });
 
+const signChecksum = (header: Buffer) => {
+  const declared = Number.parseInt(header.toString("latin1", 148, 154), 8);
+  const highBytes = header.filter((byte) => byte > 127).length;
+  header.write((declared - 256 * highBytes).toString(8).padStart(6, "0"), 148);
+};
+
 const editedHeader = (edit: (header: Buffer) => void, signed = false) => {
   const bytes = tarMembers([manifest({})]);
   const header = bytes.subarray(0, 512);
   edit(header);
   writeTarChecksum(header);
-  if (signed) {
-    const declared = Number.parseInt(header.toString("latin1", 148, 154), 8);
-    const highBytes = header.filter((byte) => byte > 127).length;
-    header.write(
-      (declared - 256 * highBytes).toString(8).padStart(6, "0"),
-      148,
-    );
-  }
+  if (signed) signChecksum(header);
   return bytes;
 };
 
@@ -373,6 +372,52 @@ it.each<readonly [string, Buffer]>([
     Buffer.concat([tarMembers([scripted]), last, Buffer.alloc(1024)]),
   );
   expect(report.coverage.status).toBe("partial");
+});
+
+it("does not trust a list before a last extension that npm reads differently", async () => {
+  const records = paxRecords({
+    comment: "y".repeat(499) + tarMembers([scripted]).toString("latin1"),
+  });
+  const last = tarMembers([extension("g", records, "é")]);
+  signChecksum(last.subarray(0, 512));
+  const report = await inspectBytes(
+    Buffer.concat([tarMembers([manifest({})]), last, Buffer.alloc(1024)]),
+  );
+  expect(report).toMatchObject({
+    install_scripts: [],
+    coverage: { status: "partial" },
+  });
+  expect(report.limitations).toContain(
+    NPM_PACKAGE_LIMITATIONS.differentHeaders(1),
+  );
+});
+
+it("names .gitignore files as npm installs them", async () => {
+  const files = [
+    "package/.gitignore",
+    "package/a/.npmignore",
+    "package/a/.gitignore",
+    "package/b/.gitignore",
+    "package/b/.npmignore",
+    "package/c.gitignore",
+  ];
+  const report = await inspect([
+    manifest({}),
+    ...files.map((name) => ({ name, data: "x" })),
+  ]);
+  expect(report.contents.slice(1).map(({ path }) => path)).toEqual([
+    ".npmignore",
+    "a/.npmignore",
+    null,
+    "b/.npmignore",
+    "b/.npmignore",
+    "c.gitignore",
+  ]);
+  expect(report.contents[1]?.name).toBe("package/.gitignore");
+  expect(report.limitations).toContain(
+    NPM_PACKAGE_LIMITATIONS.skippedIgnoreFiles(1),
+  );
+  expect(report.coverage.status).toBe("complete");
 });
 
 it("keeps coverage complete after headers that npm reads the same way", async () => {
