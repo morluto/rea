@@ -16,8 +16,10 @@ import {
 } from "./NativeMacosErrorProjection.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import {
+  artifactFileCancellationError,
   bindArtifactFileCleanup,
   AnalysisCleanupLeaseGroup,
+  ArtifactReaderFailure,
   ArtifactResourceScope,
   withArtifactTargetIdentity,
   withMachoTargetSource,
@@ -1469,8 +1471,13 @@ class NativeMacOSClient implements AnalysisClient {
             }),
           );
         return result;
-      });
+      }, signal);
     } catch (cause: unknown) {
+      if (
+        cause instanceof ArtifactReaderFailure &&
+        cause.reason === "cancelled"
+      )
+        return err(artifactFileCancellationError(operation, cause));
       const failure = new ProviderCleanupError(
         IDENTITY.id,
         this.#nativeOperandResources.cleanupResources,

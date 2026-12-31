@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { access, mkdir, open, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { expect, it, vi, onTestFinished } from "vitest";
 import { NativeMacOSProvider } from "../../../../src/native/NativeMacOSProvider.js";
 import { ArtifactFileCleanupFailure } from "../../../../src/resources/ArtifactFileOperation.js";
@@ -520,5 +521,66 @@ it("retains the completed plist and exact cancellation until the private source 
   expect(attempts).toBe(2);
   expect(result.error.cleanupIncomplete).toBe(false);
   expect(resolvedAnalysisError(result.error).cause).toBe(reason);
+  await expect(access(workspace)).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+it("cancels a plist inspection waiting for a retained private operand", async () => {
+  const root = await createTestTempDirectory("rea-plist-operand-retained-");
+  const path = join(root, "selected.plist");
+  const workspace = join(root, "owned");
+  await writeFile(path, "<plist><string>value</string></plist>");
+  await mkdir(workspace, { mode: 0o700 });
+  const retry = phaseGate();
+  let attempts = 0;
+  const provider = new NativeMacOSProvider(
+    {},
+    new NativeFixtureRunner(),
+    "darwin",
+    undefined,
+    async () => ({
+      path: workspace,
+      async close() {
+        attempts += 1;
+        if (attempts === 1)
+          throw new Error("controlled private source removal failure");
+        await retry.hold();
+        await rm(workspace, { recursive: true, force: true });
+      },
+    }),
+  );
+  const client = provider.createClient(nativeMachoTarget(join(root, "target")));
+  const first = await client.execute("inspect_plist", { path });
+  if (first.ok) throw new Error("Expected retained private operand cleanup");
+  expect(first.error.cleanupIncomplete).toBe(true);
+  expect(first.error.cleanupResources).toEqual([workspace]);
+  const controller = new AbortController();
+  const reason = new Error(
+    "cancelled while waiting for private source cleanup",
+  );
+  const pending = client.execute(
+    "inspect_plist",
+    { path },
+    { signal: controller.signal },
+  );
+  try {
+    await retry.reached(pending, "retained private operand cleanup");
+    controller.abort(reason);
+    const outcome = await Promise.race([
+      pending,
+      nextTurn("waiting for retained private operand cleanup" as const),
+    ]);
+    if (typeof outcome === "string") throw new Error(outcome);
+    if (outcome.ok) throw new Error("Expected cancellation");
+    expect(outcome.error).toMatchObject({
+      _tag: "AnalysisCancelledError",
+      operation: "inspect_plist",
+      cause: reason,
+    });
+    expect(attempts).toBe(2);
+  } finally {
+    retry.release();
+    await pending;
+    await client.close();
+  }
   await expect(access(workspace)).rejects.toMatchObject({ code: "ENOENT" });
 });
