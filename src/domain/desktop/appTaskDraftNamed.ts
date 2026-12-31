@@ -27,7 +27,11 @@ import {
   isStamp,
   type NoiseReason,
 } from "./appTaskDraftNoise.js";
-import { passesOn, valueEqualsCheck } from "./appTaskDraftScalars.js";
+import {
+  isObjectReset,
+  passesOn,
+  valueEqualsCheck,
+} from "./appTaskDraftScalars.js";
 import { isIdentifyingAttribute } from "./attributeRank.js";
 import {
   wholeTextSuggestions,
@@ -207,11 +211,24 @@ const take = (
   kind: "elements" | "values",
   checks: readonly Suggestion[],
 ) => {
+  const { noise, tree, ends, limit } = collected.context;
+  let resets = 0;
   for (const check of checks) {
-    const list = isNoisy(collected.context.noise, check)
-      ? collected.noise[kind]
-      : collected[kind];
-    if (room(collected, list)) list.push(check);
+    const target = isNoisy(noise, check) ? collected.noise : collected;
+    if (
+      target === collected &&
+      tree === ARCHIVE &&
+      check.kind === "value_equals" &&
+      isRecord(check.value) &&
+      isObjectReset(
+        resolveEndValue(tree, ends, "baseline", check.pointer),
+        check.value,
+      )
+    ) {
+      target.values.splice(resets, 0, check);
+      resets += 1;
+      if (target.values.length > limit.suggestions) target.values.pop();
+    } else if (room(collected, target[kind])) target[kind].push(check);
   }
 };
 

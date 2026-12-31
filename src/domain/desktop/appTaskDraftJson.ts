@@ -13,7 +13,7 @@ import {
   MAX_SIBLINGS_READ,
 } from "./appTaskDraftGuards.js";
 import { isStamp } from "./appTaskDraftNoise.js";
-import { valueEqualsCheck } from "./appTaskDraftScalars.js";
+import { isObjectReset, valueEqualsCheck } from "./appTaskDraftScalars.js";
 import { KIND_FIELD } from "./jsonRecordPairing.js";
 import { pairMembers } from "./memberPairing.js";
 import type {
@@ -175,19 +175,13 @@ const namedArrays = (ends: Ends, list: string) => {
 const clearedObject = (ends: Ends, parent: string) => {
   if (parent === "") return false;
   const end = locatePointer(ends.final, parent);
-  if (
-    end.byPosition.length ||
-    end.kind !== "value" ||
-    !isRecord(end.value) ||
-    Object.keys(end.value).length
-  )
+  if (end.byPosition.length || end.kind !== "value" || !isRecord(end.value))
     return false;
   const seed = locatePointer(ends.baseline, parent);
   return (
     seed.byPosition.length === 0 &&
     seed.kind === "value" &&
-    isRecord(seed.value) &&
-    Object.keys(seed.value).length > 0
+    isObjectReset(seed.value, end.value)
   );
 };
 
@@ -467,16 +461,26 @@ export const recordGuards = (
 export const decisive = (
   suggestions: readonly Suggestion[],
   ends: Ends,
-): Suggestion[] =>
-  suggestions.filter((check) =>
-    check.kind === "value_equals"
-      ? !equalJsonValues(
-          resolvePointer(ends.baseline, check.pointer),
-          check.value,
-        )
-      : check.kind !== "value_absent" ||
-        locatePointer(ends.final, check.pointer).kind === "none",
-  );
+): Suggestion[] => {
+  const clears: Suggestion[] = [];
+  const details: Suggestion[] = [];
+  for (const check of suggestions) {
+    if (check.kind === "value_equals") {
+      const before = resolvePointer(ends.baseline, check.pointer);
+      if (equalJsonValues(before, check.value)) continue;
+      if (isObjectReset(before, check.value)) {
+        clears.push(check);
+        continue;
+      }
+    } else if (
+      check.kind === "value_absent" &&
+      locatePointer(ends.final, check.pointer).kind !== "none"
+    )
+      continue;
+    details.push(check);
+  }
+  return clears.concat(details);
+};
 
 export const positionalNotes = (
   file: string,

@@ -147,7 +147,10 @@ operation `describe_desktop_application_task` and predicate type
   root array, including in a ZIP entry, the draft checks that the array
   still exists and has zero members of any kind. When an edit clears a named
   JSON object, the draft checks that the object equals `{}`. This catches
-  replacement keys even when every original key is gone.
+  replacement keys even when every original key is gone. In JSON files
+  and JSON entries in ZIP files, the draft gives this check priority over
+  individual field edits. For example, changing ten colors while clearing
+  keyboard shortcuts keeps the reset check and nine color checks.
   SQLite tables gain rows added,
   changed and removed, plus their new row count. When an edit empties a
   table, the draft checks for zero rows and a complete view of that table

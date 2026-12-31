@@ -1084,6 +1084,66 @@ it.each(["json", "zip"] as const)(
   },
 );
 
+it.each(["json", "zip"] as const)(
+  "rejects a %s reset that changes ten fields but keeps keyboard shortcuts",
+  (format) => {
+    const file = `Documents/settings.${format}`;
+    const settings = (color: string, shortcuts: JsonValue) => {
+      const state = {
+        ...Object.fromEntries(
+          Array.from({ length: 10 }, (_, i) => [`color${i}`, color]),
+        ),
+        shortcuts,
+      };
+      return format === "zip" ? jsonStateArchive(state) : state;
+    };
+    const old = { save: "Ctrl+S", undo: "Ctrl+Z" };
+    const after = settings("blue", {});
+    const { suggested, guards } = draftFile(
+      file,
+      format,
+      settings("red", old),
+      after,
+    );
+    const accepts = (view: JsonValue) =>
+      passingChecks(file, view, [...suggested, ...guards], format).every(
+        Boolean,
+      );
+    expect(suggested).toHaveLength(10);
+    expect(accepts(after)).toBe(true);
+    expect(accepts(settings("blue", old))).toBe(false);
+    expect(accepts(settings("blue", { other: "Alt+X" }))).toBe(false);
+    expect(accepts(settings("red", {}))).toBe(false);
+  },
+);
+
+it.each(["json", "zip"] as const)(
+  "keeps the first ten %s resets when more objects are cleared",
+  (format) => {
+    const file = `Documents/settings.${format}`;
+    const profiles = (retained: "all" | "none" | number) => {
+      const state = Object.fromEntries(
+        Array.from({ length: 12 }, (_, i) => [
+          `profile${i}`,
+          retained === "all" || retained === i ? { save: "Ctrl+S" } : {},
+        ]),
+      );
+      return format === "zip" ? jsonStateArchive(state) : state;
+    };
+    const { suggested } = draftFile(
+      file,
+      format,
+      profiles("all"),
+      profiles("none"),
+    );
+    expect(suggested).toHaveLength(10);
+    for (const index of [0, 9])
+      expect(
+        passingChecks(file, profiles(index), suggested, format).every(Boolean),
+      ).toBe(false);
+  },
+);
+
 it("addresses the cleared parent of a single key with escaped pointer tokens", () => {
   const { suggested } = draftFile(
     FILE,
