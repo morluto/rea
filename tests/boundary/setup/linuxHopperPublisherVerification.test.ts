@@ -18,6 +18,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { join } from "node:path";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 
@@ -953,6 +954,58 @@ portableTar(
       fileClose.mockRestore();
       rootClose.mockRestore();
       rootCreate.mockRestore();
+      await f.publisher.close();
+    }
+  },
+);
+
+portableTar(
+  "cancels launcher inspection waiting for retained cleanup",
+  async () => {
+    const f = await fixture("arch");
+    admitFixturePublisher(f.fingerprint);
+    const gate = phaseGate();
+    const closeRoot = PrivateRuntimeRoot.prototype.close;
+    let rootCloseAttempts = 0;
+    vi.spyOn(PrivateRuntimeRoot.prototype, "close").mockImplementation(
+      async function (this: PrivateRuntimeRoot) {
+        rootCloseAttempts += 1;
+        if (rootCloseAttempts === 1)
+          throw new Error("Fixture cleanup remains unavailable");
+        await gate.hold();
+        return await closeRoot.apply(this);
+      },
+    );
+    const controller = new AbortController();
+    const reason = new Error("stop launcher inspection");
+    try {
+      expect(
+        await f.publisher.verifyArchive(
+          "arch",
+          f.release,
+          f.archive,
+          undefined,
+          f.publicKey,
+        ),
+      ).toMatchObject({ ok: false, error: { reason: "cleanup_failed" } });
+      const inspection = f.publisher.inspectLauncher(
+        f.launcher,
+        controller.signal,
+      );
+      await gate.reached(inspection, "retained publisher cleanup");
+      controller.abort(reason);
+      const outcome = await Promise.race([
+        inspection,
+        nextTurn("waiting for retained cleanup" as const),
+      ]);
+      if (typeof outcome === "string") throw new Error(outcome);
+      expect(outcome).toMatchObject({
+        ok: false,
+        error: { reason: "cancelled", cause: reason },
+      });
+    } finally {
+      controller.abort();
+      gate.release();
       await f.publisher.close();
     }
   },

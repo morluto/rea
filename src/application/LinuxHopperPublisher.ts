@@ -588,7 +588,7 @@ export class LinuxHopperPublisher {
     ) => Promise<Result<T, HopperReleaseError>>,
   ): Promise<Result<T, HopperReleaseError>> {
     try {
-      return await this.#resources.run(async () => {
+      return await runPublisherOperation(this.#resources, signal, async () => {
         const resources = new ArtifactResourceScope();
         let result: Result<T, HopperReleaseError>;
         try {
@@ -1067,6 +1067,19 @@ export const retryLinuxHopperPublisherCleanup = async (): Promise<void> => {
 
 const decodeUtf8 = (bytes: Uint8Array): string =>
   decodeStrictUtf8(bytes, "strip-signature");
+const runPublisherOperation = <T>(
+  resources: ArtifactResourceScope,
+  signal: AbortSignal | undefined,
+  operation: () => Promise<T>,
+): Promise<T> =>
+  resources.run(operation, signal, (reason) => {
+    throw new HopperReleaseError(
+      "cancelled",
+      "Hopper publisher verification was cancelled.",
+      { cause: reason },
+    );
+  });
+
 const releaseFailure = (
   cause: unknown,
   signal: AbortSignal | undefined,
