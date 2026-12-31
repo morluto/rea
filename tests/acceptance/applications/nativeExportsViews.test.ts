@@ -141,6 +141,26 @@ cliTest.for(["pe", "elf"] as const)(
   },
 );
 
+cliTest(
+  "refuses CLI summary without a durable Evidence destination before reading",
+  async ({ cli }) => {
+    const result = await cli.run({
+      arguments: [
+        "inspect-native-exports",
+        "/rea-nonexistent/export.so",
+        "--detail",
+        "summary",
+        "--json",
+      ],
+    });
+    expect(result.exitCode).toBe(1);
+    expect(result.json).toMatchObject({
+      code: "invalid_request",
+      details: { issues: [{ path: ["evidence_output"] }] },
+    });
+  },
+);
+
 const EM_RISCV = 243;
 const EM_XTENSA = 94;
 const ET_EXEC = 2;
@@ -194,26 +214,6 @@ cliTest.for([
           summary: { ...identity, export_count: symbols.length },
         },
       },
-    });
-  },
-);
-
-cliTest(
-  "refuses CLI summary without a durable Evidence destination before reading",
-  async ({ cli }) => {
-    const result = await cli.run({
-      arguments: [
-        "inspect-native-exports",
-        "/rea-nonexistent/export.so",
-        "--detail",
-        "summary",
-        "--json",
-      ],
-    });
-    expect(result.exitCode).toBe(1);
-    expect(result.json).toMatchObject({
-      code: "invalid_request",
-      details: { issues: [{ path: ["evidence_output"] }] },
     });
   },
 );
