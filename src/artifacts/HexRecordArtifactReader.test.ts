@@ -61,9 +61,10 @@ it.each([
       integrityPolicy: "fail",
       resourceScope,
     });
-    expect(
-      await readFile(join(extracted.output_root, "0x00000000-0x00000000.bin")),
-    ).toEqual(Buffer.of(0x41));
+    const bytes = await readFile(
+      join(extracted.output_root, "0x00000000-0x00000000.bin"),
+    );
+    expect(bytes.equals(Buffer.of(0x41))).toBe(true);
   },
 );
 
