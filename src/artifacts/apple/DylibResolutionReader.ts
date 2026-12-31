@@ -221,7 +221,7 @@ export const traceDylibResolution = async (options: {
     } catch (cause: unknown) {
       throw classifyDylibReadFailure(root, cause);
     }
-  });
+  }, options.signal);
 };
 
 const executableRoots = async (
