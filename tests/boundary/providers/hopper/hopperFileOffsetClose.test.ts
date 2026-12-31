@@ -4,7 +4,9 @@ import { mkdir, rm, writeFile, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 
 import { expect, it, vi } from "vitest";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
+import { phaseGate } from "../../../support/lifecycleHarness.js";
 
 import { createAnalysisProfile } from "../../../../src/domain/analysisProfile.js";
 import {
@@ -31,6 +33,7 @@ const state = vi.hoisted(() => ({
   statFailure: undefined as Error | undefined,
   abortOnClose: undefined as AbortController | undefined,
   afterRead: undefined as (() => void) | undefined,
+  beforeClose: undefined as (() => Promise<void>) | undefined,
 }));
 
 vi.mock("node:fs/promises", async (importOriginal) => {
@@ -57,6 +60,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
       }) as typeof handle.read;
       handle.close = async () => {
         state.abortOnClose?.abort("caller cancelled during source close");
+        await state.beforeClose?.();
         if (state.fail)
           throw Object.assign(
             new Error("controlled descriptor close failure"),
@@ -517,6 +521,84 @@ it("retains a changed source digest without publishing verified coordinates afte
     expect(state.handles.at(-1)?.handle.fd).toBe(-1);
   } finally {
     state.abortOnClose = undefined;
+    call.mockRestore();
+    await client.close();
+  }
+});
+
+it("cancels a file-offset read while a retained descriptor close is retried", async () => {
+  const root = await createTestTempDirectory(
+    "rea-hopper-file-offset-retained-cleanup-",
+  );
+  const bytes = Buffer.alloc(64);
+  bytes.writeUInt32LE(0xfeedfacf, 0);
+  bytes.writeUInt32LE(0x0100000c, 4);
+  state.path = join(root, "sample");
+  state.fail = false;
+  state.beforeClose = undefined;
+  state.handles.length = 0;
+  state.ended = 0;
+  await writeFile(state.path, bytes);
+  const client = await clientFor(state.path, bytes);
+  const call = vi
+    .spyOn(HopperClient.prototype, "callTool")
+    .mockResolvedValue(ok(observation));
+  const gate = phaseGate();
+  try {
+    state.fail = true;
+    const failed = await client.execute("address_to_file_offset", {
+      address: "0x1000",
+    });
+    expect(failed.ok).toBe(false);
+    if (failed.ok) return;
+    expect(failed.error.cleanupIncomplete).toBe(true);
+    const owned = state.handles.at(-1);
+    if (owned === undefined) throw new Error("missing descriptor");
+    expect(owned.handle.fd).toBeGreaterThanOrEqual(0);
+    const calls = call.mock.calls.length;
+
+    state.fail = false;
+    state.beforeClose = gate.hold;
+    const controller = new AbortController();
+    const reason = { caller: "cancelled while retained cleanup waits" };
+    const pending = client.execute(
+      "address_to_file_offset",
+      { address: "0x1000" },
+      { signal: controller.signal },
+    );
+    try {
+      await gate.reached(pending, "retained descriptor cleanup");
+      controller.abort(reason);
+      const outcome = await Promise.race([
+        pending.then(
+          (result) => ({ result }),
+          (cause: unknown) => ({ cause }),
+        ),
+        nextTurn().then(() => undefined),
+      ]);
+      if (outcome === undefined)
+        throw new Error("file-offset read waited for retained cleanup");
+      if (!("result" in outcome)) throw outcome.cause;
+      expect(outcome.result).toMatchObject({
+        ok: false,
+        error: {
+          _tag: "HopperCancelledError",
+          cause: reason,
+        },
+      });
+      expect(call).toHaveBeenCalledTimes(calls);
+      expect(owned.handle.fd).toBeGreaterThanOrEqual(0);
+    } finally {
+      state.beforeClose = undefined;
+      gate.release();
+    }
+    await pending;
+    expect((await client.close()).ok).toBe(true);
+    expect(owned.handle.fd).toBe(-1);
+  } finally {
+    state.fail = false;
+    state.beforeClose = undefined;
+    gate.release();
     call.mockRestore();
     await client.close();
   }

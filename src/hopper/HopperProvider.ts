@@ -84,6 +84,7 @@ import {
   sourceReadCleanupFailure,
 } from "../providers/sourceReadCleanupError.js";
 import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
+import { HopperCancelledError } from "./HopperErrors.js";
 
 import {
   hopperCapabilities,
@@ -416,13 +417,15 @@ export class HopperProvider implements AnalysisProviderCandidate {
       machoTargetSliceOffset(target) === undefined
         ? undefined
         : new MachoEncryptionObservation((signal) =>
-            encryptionReads.run(() =>
-              readMachoTargetEncryptionLimitations(
-                target,
-                machoProgram,
-                encryptionReads,
-                signal,
-              ),
+            encryptionReads.run(
+              () =>
+                readMachoTargetEncryptionLimitations(
+                  target,
+                  machoProgram,
+                  encryptionReads,
+                  signal,
+                ),
+              signal,
             ),
           );
     const projectExecution = (
@@ -495,7 +498,7 @@ export class HopperProvider implements AnalysisProviderCandidate {
     return {
       execute: async (operation, parameters, options) => {
         try {
-          return await sourceReads.run(async () => {
+          const read = async () => {
             if (!isHopperOperation(operation))
               return err(
                 new AnalysisCapabilityUnavailableError(
@@ -641,8 +644,12 @@ export class HopperProvider implements AnalysisProviderCandidate {
                 searchMode: usesRegex ? "regex" : "literal",
               }),
             );
+          };
+          return await sourceReads.run(read, options?.signal, (reason) => {
+            throw new HopperCancelledError(reason);
           });
         } catch (cause: unknown) {
+          if (cause instanceof HopperCancelledError) return err(cause);
           if (!(cause instanceof ArtifactReaderFailure)) throw cause;
           if (cause.cleanup !== undefined || cause.reason === "cancelled")
             return err(
