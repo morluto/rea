@@ -1502,7 +1502,10 @@ The `catalogs` and `resource_key_matches` tables span all record pages and
 have empty `pagination` metadata. Export each of those tables once.
 For `search-android-classes`, only `normalized_result.matches` is paged.
 Export `duplicate_names` once for each match page; the table itself has empty
-`pagination` metadata and its counts describe only that page.
+`pagination` metadata and its counts describe only that page. To read the next
+match offset alongside those counts, run
+`rea search-android-classes --format json --filter-output normalized_result.duplicate_names,normalized_result.next_offset`
+and pass `normalized_result.next_offset` to `--offset` when it is not `null`.
 The following line is the header.
 CSV records use CRLF line endings; TSV records use LF. Cells containing the
 delimiter, quotes, or line breaks are quoted and embedded quotes are doubled.
