@@ -20,6 +20,7 @@ processTest(
       "transport",
       "both",
       "early",
+      "evidence",
     ]);
   },
 );

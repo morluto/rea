@@ -17,6 +17,7 @@ import {
   unsupportedEvidenceFormatError,
 } from "../../domain/evidenceValidation.js";
 import { isUnsupportedEvidenceFormat } from "../../domain/evidenceFormat.js";
+import { withoutDeliveryNote } from "../../domain/sourceClosure.js";
 import { EvidenceFileError } from "../../domain/evidenceErrors.js";
 import {
   invalidAnalysisInputValue,
@@ -183,7 +184,9 @@ const readEvidenceFileContents = async (
     description: "Insufficient heap headroom to authenticate the Evidence file",
   });
   if (!headroom.ok) return headroom;
-  const steps = safeParseOwnedImmutableEvidenceSteps(value);
+  const steps = safeParseOwnedImmutableEvidenceSteps(
+    withoutDeliveryNote(value),
+  );
   try {
     let step = steps.next();
     while (!step.done) {

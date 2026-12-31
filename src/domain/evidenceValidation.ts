@@ -16,13 +16,14 @@ import {
   firstValidationIssue,
 } from "./validationFailure.js";
 import { err, ok, type Result } from "./result.js";
+import { withoutDeliveryNote } from "./sourceClosure.js";
 
 export type EvidenceReadFailure = z.ZodError | UnsupportedEvidenceFormat;
 
 export const safeParseEvidence = (
   input: unknown,
 ): Result<Evidence, EvidenceReadFailure> =>
-  authenticateEvidence(input, parseEvidence);
+  authenticateEvidence(withoutDeliveryNote(input), parseEvidence);
 
 export const safeParseImmutableEvidence = (
   input: unknown,
@@ -80,7 +81,7 @@ export const readEvidence = (
 export const readImmutableEvidence = (
   input: unknown,
 ): Result<Evidence, EvidenceIntegrityError> => {
-  const parsed = safeParseImmutableEvidence(input);
+  const parsed = safeParseImmutableEvidence(withoutDeliveryNote(input));
   return parsed.ok
     ? parsed
     : err(integrityFailure(parsed.error, { within: [] }));

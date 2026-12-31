@@ -18,6 +18,11 @@ const redirected = new Set([
 registerHooks({
   resolve(specifier, context, next) {
     const parent = context.parentURL ? new URL(context.parentURL).pathname : "";
+    if (
+      parent.endsWith("/scripts/lib/complete-evidence.mjs") &&
+      specifier.endsWith("/evidenceValidation.js")
+    )
+      return { shortCircuit: true, url: mockUrl };
     if (!parent.endsWith("/scripts/lib/native-value-e2e.mjs"))
       return next(specifier, context);
     if (
@@ -71,7 +76,7 @@ const verifyFault = async (fault) => {
       failures.includes(nativeCleanupState.primary),
       "Original verification failure was lost",
     );
-    if (fault === "early") {
+    if (fault === "early" || fault === "evidence") {
       assert.deepEqual(nativeCleanupState.events, ["rm"]);
       assert.equal(present, false);
     } else {
@@ -117,7 +122,14 @@ const verifyFault = async (fault) => {
 };
 
 const checked = [];
-for (const fault of ["none", "client", "transport", "both", "early"]) {
+for (const fault of [
+  "none",
+  "client",
+  "transport",
+  "both",
+  "early",
+  "evidence",
+]) {
   await verifyFault(fault).catch((cause) => {
     throw new Error(`Native cleanup check failed for fault: ${fault}`, {
       cause,

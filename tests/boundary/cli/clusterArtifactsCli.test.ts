@@ -11,6 +11,7 @@ import {
   type Evidence,
 } from "../../../src/domain/evidence.js";
 import { parseEvidenceBundle } from "../../../src/domain/evidenceBundle.js";
+import { expectCliEvidence } from "../../support/cli/expectCliEvidence.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
@@ -114,7 +115,7 @@ cliTest(
     expect(admitted.exitCode, admitted.stderr).toBe(0);
     expect(
       artifactFamilyClusteringResultSchema.parse(
-        parseEvidence(admitted.json).normalized_result,
+        expectCliEvidence(admitted.json).normalized_result,
       ).summary.members_examined,
     ).toBe(3);
   },

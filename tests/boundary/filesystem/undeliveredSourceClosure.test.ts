@@ -12,6 +12,7 @@ import {
   publishCliEvidenceOutcome,
   publishCliAnalysisEvidence,
 } from "../../../src/cli/analysisEvidenceDelivery.js";
+import { withCliEvidencePublication } from "../../../src/cli/cliEvidencePublication.js";
 import { AnalysisCancelledError } from "../../../src/domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { createArtifactInspection } from "../../../src/domain/artifactInspection.js";
@@ -75,6 +76,83 @@ const expectPublicationFailure = async (
 const closureOf = (output: unknown) =>
   (output as { details: { source_closure: UndeliveredSourceClosure } }).details
     .source_closure;
+
+it("counts the source note when deciding whether a complete answer fits", async () => {
+  const root = await createTestTempDirectory("rea-source-budget-");
+  const path = join(root, "input.txt");
+  await writeFile(path, "artifact contents");
+  const inventory = await inventoryArtifact(path);
+  const held = source("held");
+  const complete = createEvidence(
+    {
+      path,
+      sha256: inventory.manifest.root_sha256,
+      format: inventory.manifest.root_format,
+    },
+    provider,
+    {
+      operation: "inventory_artifact",
+      parameters: {},
+      result: inventory,
+      evidenceLinks: [held.evidence_id],
+      limitations: ["é".repeat(4096)],
+    },
+  );
+  const publish = async (bytes?: number) => {
+    const outcome = await withCliEvidencePublication(
+      () =>
+        publishCliAnalysisEvidence(ok(complete), {
+          operation: complete.operation,
+          signal: new AbortController().signal,
+          detail: bytes === undefined ? "complete" : undefined,
+          evidenceOutput: undefined,
+          sourceEvidence: [held],
+        }),
+      { agentBudgetSeed: bytes?.toString() },
+    );
+    expect(outcome.failure).toBeUndefined();
+    return outcome.value;
+  };
+  const full = await publish();
+  expect(full).toMatchObject({
+    source_closure: {
+      omitted: [{ evidence_id: held.evidence_id, reason: "not_inlined" }],
+    },
+  });
+  const size = jsonByteLength(full);
+  expect(await publish(size)).toEqual(full);
+  expect(await publish(size - 1)).toMatchObject({
+    delivery: {
+      budget_bytes: size - 1,
+      complete_bytes: jsonByteLength(complete),
+    },
+  });
+});
+
+it("keeps the source note on a complete fallback when the result cannot be replayed", async () => {
+  const held = source("held");
+  const complete = source("x".repeat(8192), [held.evidence_id]);
+  const outcome = await withCliEvidencePublication(
+    () =>
+      publishCliAnalysisEvidence(ok(complete), {
+        operation: complete.operation,
+        signal: new AbortController().signal,
+        detail: undefined,
+        evidenceOutput: undefined,
+        sourceEvidence: [held],
+        rerunRecoversResult: false,
+      }),
+    { agentBudgetSeed: "8192" },
+  );
+  expect(outcome.failure).toBeUndefined();
+  expect(outcome.value).toMatchObject({
+    evidence_id: complete.evidence_id,
+    source_closure: {
+      complete: false,
+      omitted: [{ evidence_id: held.evidence_id, reason: "not_inlined" }],
+    },
+  });
+});
 
 it("reports never-captured links as explicit omissions without fabricating records", async () => {
   const root = await createTestTempDirectory("rea-closure-missing-");
@@ -515,7 +593,7 @@ it("defers to the published file when staging cleanup stays incomplete after com
   expect(output).not.toHaveProperty("details.source_closure");
 });
 
-it("keeps the complete observation inline and writes its sources only when requested", async () => {
+it("annotates inline delivery and saves its sources only when requested", async () => {
   const root = await createTestTempDirectory("rea-closure-success-");
   const held = source("held");
   const observation = observed([held.evidence_id]);
@@ -525,7 +603,17 @@ it("keeps the complete observation inline and writes its sources only when reque
     evidenceOutput: undefined,
   });
   expect(withoutOutput.failure).toBeUndefined();
-  expect(withoutOutput.value).toEqual(observation);
+  expect(withoutOutput.value).toEqual({
+    ...observation,
+    source_closure: {
+      publication: "not_published",
+      complete: false,
+      records: [],
+      omitted_count: 1,
+      omitted: [{ evidence_id: held.evidence_id, reason: "not_inlined" }],
+      recovery: expect.stringContaining("--evidence_output"),
+    },
+  });
   expect(await readdir(root)).toEqual([]);
   const delivered = await publishCliAnalysisEvidence(
     ok(observation),
@@ -539,9 +627,16 @@ it("keeps the complete observation inline and writes its sources only when reque
   expect(records).toEqual(expect.arrayContaining([held, observation]));
 });
 
-it.each(["interrupt", "cleanup-failure", "interrupt-cleanup-failure"] as const)(
-  "states the sources a production direct analysis never captured: %s",
-  async (scenario) => {
+it.each([
+  { scenario: "interrupt", requested: false },
+  { scenario: "cleanup-failure", requested: false },
+  { scenario: "interrupt-cleanup-failure", requested: false },
+  { scenario: "interrupt", requested: true },
+  { scenario: "cleanup-failure", requested: true },
+  { scenario: "interrupt-cleanup-failure", requested: true },
+] as const)(
+  "keeps held sources distinct from missing records on $scenario with bundle requested=$requested",
+  async ({ scenario, requested }) => {
     const workflow = await composedWorkflowFixture();
     const controller = new AbortController();
     const close = workflow.session.close.bind(workflow.session);
@@ -565,11 +660,12 @@ it.each(["interrupt", "cleanup-failure", "interrupt-cleanup-failure"] as const)(
       workflow.path,
       "binary_overview",
       {},
-      { signal: controller.signal },
+      { signal: controller.signal, includeEvidenceSources: requested },
     );
+    const publication = { ...delivery(root), signal: controller.signal };
     const { value: output } = await publishCliAnalysisEvidence(complete, {
-      ...delivery(root),
-      signal: controller.signal,
+      ...publication,
+      evidenceOutput: requested ? publication.evidenceOutput : undefined,
     });
     const failure = output as {
       code: string;
@@ -582,65 +678,34 @@ it.each(["interrupt", "cleanup-failure", "interrupt-cleanup-failure"] as const)(
       failure.details.partial_observation,
     ).evidence_links;
     expect(links.length).toBeGreaterThan(0);
-    expect(closureOf(output)).toMatchObject({
-      publication: "not_published",
-      complete: false,
-      records: [],
-      omitted_count: links.length,
-      omitted: links.map((evidence_id) => ({
-        evidence_id,
-        reason: "not_captured",
-      })),
-    });
-    expect(await readdir(root)).toEqual([]);
-  },
-);
-
-it.each(["interrupt", "cleanup-failure"] as const)(
-  "preserves captured sources when direct finalization fails: %s",
-  async (scenario) => {
-    const workflow = await composedWorkflowFixture();
-    const controller = new AbortController();
-    const close = workflow.session.close.bind(workflow.session);
-    workflow.session.close = async () => {
-      workflow.session.close = close;
-      if (scenario === "interrupt") controller.abort();
-      const closed = await close();
-      if (scenario === "interrupt" || !closed.ok) return closed;
-      return err(
-        new ProviderCleanupError(
-          "fixture",
-          ["owned-root"],
-          { reason: "controlled session close failure" },
-          { operation: "close_binary" },
-        ),
+    const captured = complete.sourceEvidence ?? [];
+    expect(captured.map((record) => record.evidence_id).sort()).toEqual(
+      [...links].sort(),
+    );
+    for (const record of captured)
+      expect(workflow.closedRecords()).toContainEqual(record);
+    if (!requested) {
+      expect(output).not.toHaveProperty("details.diagnostics.evidence_bundle");
+      expect(await readdir(root)).toEqual([]);
+      const detached = await publishCliAnalysisEvidence(
+        { ...complete, sourceEvidence: [] },
+        publication,
       );
-    };
-    const root = await createTestTempDirectory("rea-closure-direct-captured-");
-    const complete = await runDirectAnalysis(
-      workflow.dependencies,
-      workflow.path,
-      "binary_overview",
-      {},
-      { signal: controller.signal, includeEvidenceSources: true },
-    );
-    const { value: output } = await publishCliAnalysisEvidence(complete, {
-      ...delivery(root),
-      signal: controller.signal,
-    });
-    const failure = output as {
-      code: string;
-      details: { partial_observation: unknown };
-    };
-    expect(failure.code).toBe(
-      scenario === "interrupt" ? "cancelled" : "cleanup_incomplete",
-    );
-    const links = parseEvidence(
-      failure.details.partial_observation,
-    ).evidence_links;
-    expect(links.length).toBeGreaterThan(0);
+      expect(closureOf(detached.value)).toMatchObject({
+        publication: "not_published",
+        complete: false,
+        records: [],
+        omitted_count: links.length,
+        omitted: links.map((evidence_id) => ({
+          evidence_id,
+          reason: "not_captured",
+        })),
+      });
+      expect(await readdir(root)).toEqual([]);
+      return;
+    }
     if (scenario === "cleanup-failure") {
-      const path = join(root, "evidence.json");
+      const path = publication.evidenceOutput;
       expect(output).toMatchObject({
         details: { diagnostics: { evidence_bundle: { path } } },
       });

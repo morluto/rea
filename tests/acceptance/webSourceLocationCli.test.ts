@@ -1,3 +1,4 @@
+import { requireCliEvidence } from "../../scripts/lib/complete-evidence.mjs";
 import {
   connectLocalToolsMcp,
   lazyLocalToolsMcp,
@@ -429,6 +430,48 @@ cliTest(
     });
     expect(parseMcpToolError(response).error).toMatchObject(failure);
     expect(response.structuredContent).toBeUndefined();
+  },
+);
+
+cliTest(
+  "reports a missing capture only in CLI delivery and returns the same Evidence over MCP",
+  { tags: ["long-running"] },
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-source-location-capture-");
+    const fixture = webSourceLocationFixture();
+    await mkdir(join(root, "files", "modules"), { recursive: true });
+    await writeFile(join(root, "files", "modules", "main.js"), fixture.source);
+    const manifest = join(root, "manifest.json");
+    const captureId = `ev_${"a".repeat(64)}`;
+    await writeFile(
+      manifest,
+      JSON.stringify({ ...fixture.manifest, source_evidence_id: captureId }),
+    );
+    const map = join(root, "app.js.map");
+    await writeFile(map, fixture.sourceMap.text);
+    const url = fixture.sourceMap.url;
+    const result = await cli.run({
+      arguments: traceCliArgs(manifest, map, url),
+      environment: silentCliEnv,
+    });
+    expect(result.exitCode, result.stdout + result.stderr).toBe(0);
+    expect(result.json).toMatchObject({
+      source_closure: {
+        complete: false,
+        omitted: [{ evidence_id: captureId, reason: "not_captured" }],
+      },
+    });
+    const evidence = await requireCliEvidence(result.stdout);
+    expect(evidence.evidence_links).toEqual([captureId]);
+    const { call } = await defaultMcp();
+    const response = await call("trace_web_source_location", {
+      manifest_path: manifest,
+      script_index: 0,
+      source_map: { path: map, url },
+      generated_position: { line: 1, column: 0 },
+    });
+    expect(response.isError, JSON.stringify(response)).not.toBe(true);
+    expect(response.structuredContent).toEqual(evidence);
   },
 );
 

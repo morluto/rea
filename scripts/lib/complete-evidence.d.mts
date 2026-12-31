@@ -1,3 +1,5 @@
+import type { Evidence } from "../../src/domain/evidence.js";
+
 export function completeDetailCommands(): Promise<readonly string[]>;
 
 export function completeEvidenceCliArguments(
@@ -5,6 +7,8 @@ export function completeEvidenceCliArguments(
   cwd?: string,
   detailCommands?: readonly string[],
 ): Promise<readonly string[]>;
+
+export function requireCliEvidence(stdout: string): Promise<Evidence>;
 
 export function completeEvidenceToolArguments(
   name: string,
