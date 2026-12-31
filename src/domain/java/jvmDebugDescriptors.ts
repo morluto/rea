@@ -29,7 +29,10 @@ const isLegacyIdentifier = (name: string, className: boolean): boolean => {
     const ch = name[i]!;
     if (ch.charCodeAt(0) >= 0x80 || isAsciiLetter(ch)) continue;
     if (i > 0 && ch >= "0" && ch <= "9") continue;
-    if (className && ch === "/" && name[i - 1] !== "/") continue;
+    if (className && ch === "/") {
+      if (i === 0 || i === name.length - 1 || name[i - 1] === "/") return false;
+      continue;
+    }
     return false;
   }
   return true;

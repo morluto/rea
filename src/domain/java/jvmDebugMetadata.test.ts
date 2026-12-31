@@ -7,6 +7,7 @@ import {
   parseJvmClassMetadata,
   readJvmClassDebugMetadataSteps,
 } from "./jvmClassFile.js";
+import { isLegalFieldDescriptor } from "./jvmDebugDescriptors.js";
 import type { JvmDebugMetadataOptions } from "./jvmDebugMetadata.js";
 import * as modifiedUtf8 from "./jvmModifiedUtf8.js";
 
@@ -223,6 +224,24 @@ it("reports exhausted row delivery without returning a nonadvancing cursor", () 
     coverage: "complete",
     rows: [{ slot: 0 }],
     report_budget_exhausted: false,
+  });
+});
+
+it("accepts a legacy class descriptor only when its slashes separate names", () => {
+  expect(isLegalFieldDescriptor("Ljava/util/List;", 48)).toBe(true);
+  expect(isLegalFieldDescriptor("L/Example;", 48)).toBe(false);
+  expect(isLegalFieldDescriptor("LExample/;", 48)).toBe(false);
+  const bytes = jvmDebugClass({
+    majorVersion: 48,
+    locals: [{ slot: 0, descriptor: "L" }],
+  });
+  const descriptor = "Ljava/util/List;";
+  const at = bytes.indexOf(descriptor);
+  expect(at).toBeGreaterThan(0);
+  bytes.write("Ljava/util/Lis/;", at, "latin1");
+  expect(inspect(bytes).methods[0]).toMatchObject({
+    state: "malformed",
+    local_variable_table: { presence: "malformed" },
   });
 });
 
