@@ -10,6 +10,7 @@ import {
   presentAdvertisedOutputSchema,
 } from "./compactOutputSchema.js";
 import { COMPACT_OUTPUT_SCHEMA_BUDGET_BYTES } from "./mcpSchemaPresentation.js";
+import { presentOutputJsonSchema } from "./outputSchemaPresentation.js";
 import { advertisedOutputJsonSchema } from "./toolSchemaMetadata.js";
 import { toolContract } from "./toolContracts.js";
 
@@ -499,5 +500,45 @@ describe("compact object-union output schemas", () => {
       const validate = ajv.compile(schema);
       expect(validate({ x: 123, helper: "a" })).toBe(true);
     }
+  });
+
+  it("isolates relative child identities inside an embedded resource whose external relative $id is unknown", () => {
+    const canonical = {
+      type: "object",
+      properties: {
+        parent: {
+          $id: "../parent.json",
+          $defs: {
+            Child: {
+              $id: "child.json",
+              default: { type: "string", pattern: "(?=a)a" },
+            },
+          },
+          $ref: "child.json#/default",
+        },
+        fromRoot: { $ref: "child.json#/default" },
+      },
+    };
+    const { schema, presentation } = compactAdvertisedOutputSchema(
+      canonical,
+      4096,
+    );
+    expect(presentation).toBe("reduced");
+    expect(schema).toHaveProperty("properties.parent", {
+      type: "string",
+      pattern: "(?=a)a",
+    });
+    expect(schema).toHaveProperty("properties.fromRoot", {});
+    const presented = presentOutputJsonSchema({
+      type: "object",
+      properties: {
+        parent: canonical.properties.parent,
+      },
+    });
+    const parent = (
+      presented.properties as Record<string, Record<string, unknown>>
+    ).parent!;
+    expect(parent.$ref).toBeUndefined();
+    expect(parent.description).toEqual(expect.stringContaining("reduced form"));
   });
 });

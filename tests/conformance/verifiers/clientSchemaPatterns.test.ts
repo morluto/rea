@@ -165,3 +165,24 @@ it("resolves relative embedded resources when root declares an empty $id", () =>
     }),
   ).toThrow(SyntaxError);
 });
+
+it("resolves relative child resources inside an embedded resource whose own relative $id is unknown", () => {
+  for (const parentId of ["../parent.json", "//example.test/dir/parent.json"]) {
+    expect(() =>
+      assertClientSchemaPatterns({
+        $defs: {
+          parent: {
+            $id: parentId,
+            $defs: {
+              Child: {
+                $id: "child.json",
+                default: { pattern: "[" },
+              },
+            },
+            $ref: "child.json#/default",
+          },
+        },
+      }),
+    ).toThrow(SyntaxError);
+  }
+});

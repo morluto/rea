@@ -174,3 +174,28 @@ it("checks constraints reached through relative embedded resources when root dec
     reason: "empty-string",
   });
 });
+
+it("checks constraints in relative child resources beneath an embedded resource with an unknown relative $id", () => {
+  for (const parentId of ["../parent.json", "//example.test/dir/parent.json"]) {
+    expect(
+      geminiUnsupportedLiteral({
+        $defs: {
+          parent: {
+            $id: parentId,
+            $defs: {
+              Child: {
+                $id: "child.json",
+                default: { enum: ["named", ""] },
+              },
+            },
+            $ref: "child.json#/default",
+          },
+        },
+      }),
+    ).toEqual({
+      path: "$.$defs.parent.$defs.Child.default.enum",
+      keyword: "enum",
+      reason: "empty-string",
+    });
+  }
+});
