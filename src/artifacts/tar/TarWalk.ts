@@ -60,6 +60,11 @@ export interface TarMember {
   readonly limitations: readonly string[];
 }
 
+export interface TarWalkObserver {
+  extension(typeflag: number, data: Buffer): void;
+  entry(header: Buffer): void;
+}
+
 export type TarEndState = "end-marker" | "eof" | "malformed" | "truncated";
 
 export interface TarWalk {
@@ -315,7 +320,7 @@ export const walkTar = async (
   stream: TarByteStream,
   signal: AbortSignal | undefined,
   limits: TarReaderLimits,
-  admitEntry?: () => void,
+  observer?: TarWalkObserver,
 ): Promise<TarWalk> => {
   const members: TarMember[] = [];
   const omissions: { path: string; kind: ArtifactTraversalOmissionKind }[] = [];
@@ -512,6 +517,7 @@ export const walkTar = async (
           );
           break;
         }
+        observer?.extension(typeflag, data);
         if (
           typeflag === TAR_TYPEFLAGS.paxLocal ||
           typeflag === TAR_TYPEFLAGS.paxGlobal
@@ -549,7 +555,7 @@ export const walkTar = async (
         }
         continue;
       }
-      admitEntry?.();
+      observer?.entry(block);
       const warnings = local?.warnings;
       const memberLimitations = warnings?.map(({ text }) => text) ?? [];
       const storedName =

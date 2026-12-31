@@ -36,20 +36,29 @@ export const npmBundledPackageLocation = (
   return segments.join("/");
 };
 
-const INSTALL_INPUT = /(?:^|\/)(?:package\.json|binding\.gyp)$/iu;
+const foldedSegment = (segment: string): string =>
+  segment
+    .normalize("NFD")
+    .toUpperCase()
+    .toLowerCase()
+    .replace(/[. ]+$/u, "");
 
-export const npmInstallInputVariant = (
+export interface NpmInstallInput {
+  readonly packageKey: string;
+  readonly file: "package.json" | "binding.gyp";
+}
+
+export const npmInstallInput = (
   storedName: string,
-): string | undefined => {
+): NpmInstallInput | undefined => {
   const installed = npmInstalledPath(storedName.replaceAll("\\", "/"));
-  if (installed === null || !INSTALL_INPUT.test(installed)) return undefined;
-  const path = installed
-    .replace(/(?<=^|\/)node_modules(?=\/)/giu, "node_modules")
-    .replace(/[^/]+$/u, (name) => name.toLowerCase());
-  if (path === npmInstalledPath(storedName)) return undefined;
-  const directory = path.slice(0, path.lastIndexOf("/") + 1);
-  return directory === "" ||
-    npmBundledPackageLocation(`${directory}${PACKAGE_MANIFEST}`) !== undefined
-    ? path
+  if (installed === null) return undefined;
+  const segments = installed.split("/").map(foldedSegment);
+  const file = segments.pop();
+  if (file !== PACKAGE_MANIFEST && file !== "binding.gyp") return undefined;
+  const packageKey = segments.join("/");
+  return packageKey === "" ||
+    npmBundledPackageLocation(`${packageKey}/${PACKAGE_MANIFEST}`) !== undefined
+    ? { packageKey, file }
     : undefined;
 };

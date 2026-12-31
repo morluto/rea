@@ -15,9 +15,10 @@ import { Budget } from "../domain/budget.js";
 import type { PrefixedByteSource } from "../domain/byteSource.js";
 import { joinCoverageStatus } from "../domain/coverage.js";
 import {
-  npmInstallInputVariant,
   npmBundledPackageLocation,
   npmInstalledPath,
+  npmInstallInput,
+  type NpmInstallInput,
 } from "../domain/npm/npmInstallPaths.js";
 import {
   decodeNpmManifest,
@@ -42,6 +43,7 @@ import {
   tarHeaderDialect,
 } from "../domain/tarFormat.js";
 import { ArtifactReaderFailure } from "../resources/index.js";
+import { NpmTarHeaderCheck } from "./NpmTarHeaderCheck.js";
 
 export const NPM_PACKAGE_PREFIX_BYTES = TAR_BLOCK_BYTES;
 
@@ -70,11 +72,13 @@ export const NPM_PACKAGE_LIMITATIONS = {
   repeatedPaths: (count: number): string =>
     `${String(count)} other file entries install over an earlier entry with the same path; npm keeps the last one.`,
   installInputVariants: (count: number, name: string, path: string): string =>
-    `${String(count)} entries install as package.json or binding.gyp files only where file names ignore case or "\\" separates directories, as on macOS and Windows; for example ${quoted(name)} as ${quoted(path)}. The report does not use them, so commands may be missing.`,
+    `${String(count)} entries install as package.json or binding.gyp files only where different spellings name the same file, as with letter case on macOS and Windows; for example ${quoted(name)} as ${quoted(path)}. The report does not use them, so commands may be missing.`,
   refusedPaths: (count: number): string =>
     `${String(count)} file entries have no path because npm does not extract them: the stored name contains ".." or has nothing after its first directory.`,
   otherEntries: (count: number): string =>
-    `${String(count)} link or special-file entries are not in contents, and npm does not extract them. inspect_artifact lists them.`,
+    `${String(count)} link or special-file entries are not in contents; inspect_artifact lists them. npm does not extract links or special files.`,
+  differentHeaders: (count: number): string =>
+    `${String(count)} tar entries have headers that npm can read as a different name or size. npm may install a package.json or binding.gyp that this report does not show, so commands may be missing.`,
   unreadFields: (fields: readonly string[]): string =>
     `package.json field(s) ${fields.join(", ")} are missing or not in the form npm reads.`,
   unreadSpecs: (count: number): string =>
@@ -101,6 +105,36 @@ interface InstalledFile {
   readonly member: TarMember;
   readonly path: string;
 }
+
+interface InstallInputEntry extends NpmInstallInput {
+  readonly member: TarMember;
+  readonly path: string | null;
+}
+
+const unreadInstallInputs = (
+  inputs: readonly InstallInputEntry[],
+  installed: ReadonlyMap<string, InstalledFile>,
+): InstalledFile[] => {
+  const locations = new Map([["", ""]]);
+  for (const { packageKey, path } of inputs) {
+    const location =
+      path === null ? undefined : npmBundledPackageLocation(path);
+    if (location !== undefined) locations.set(packageKey, `${location}/`);
+  }
+  return inputs.flatMap(({ packageKey, file, member, path }) => {
+    const location = locations.get(packageKey);
+    if (location === undefined)
+      return file === "package.json"
+        ? [{ member, path: `${packageKey}/${file}` }]
+        : [];
+    const readPath = `${location}${file}`;
+    const read = installed.get(readPath);
+    const replaced =
+      read !== undefined &&
+      (file === "binding.gyp" || member.dataOffset < read.member.dataOffset);
+    return path === readPath || replaced ? [] : [{ member, path: readPath }];
+  });
+};
 
 const openTar = (
   source: PrefixedByteSource,
@@ -130,10 +164,10 @@ const listEntries = async (
   source: PrefixedByteSource,
   input: InspectNpmPackageInput,
   signal: AbortSignal | undefined,
-): Promise<TarWalk> => {
+): Promise<{ readonly walk: TarWalk; readonly differentHeaders: number }> => {
   const stream = openTar(source, input);
   const entries = new Budget(input.max_entries);
-  const admitEntry = () =>
+  const headers = new NpmTarHeaderCheck(() =>
     entries.charge(1, () =>
       decodeLimit(
         NPM_PACKAGE_FORMAT,
@@ -144,9 +178,10 @@ const listEntries = async (
           lowerBound: input.max_entries + 1,
         },
       ),
-    );
+    ),
+  );
   try {
-    return await walkTar(
+    const walk = await walkTar(
       stream,
       signal,
       {
@@ -156,8 +191,9 @@ const listEntries = async (
           input.max_entries * METADATA_BYTES_PER_ENTRY,
         ),
       },
-      admitEntry,
+      headers,
     );
+    return { walk, differentHeaders: headers.differences };
   } catch (cause: unknown) {
     const limit =
       cause instanceof ArtifactReaderFailure ? cause.readerLimit : undefined;
@@ -193,7 +229,7 @@ export const parseNpmPackage = async (
       NPM_PACKAGE_FORMAT,
       "Selected file is not a gzip-compressed or plain tar archive (npm package tarball).",
     );
-  const walk = await listEntries(source, input, signal);
+  const { walk, differentHeaders } = await listEntries(source, input, signal);
   const limitations: string[] = [...BASE_LIMITATIONS, ...walk.limitations];
 
   const contents: NpmPackage["contents"] = [];
@@ -202,14 +238,15 @@ export const parseNpmPackage = async (
   let refusedPaths = 0;
   let repeatedPaths = 0;
   let manifestEntries = 0;
-  const variants: InstalledFile[] = [];
+  const inputs: InstallInputEntry[] = [];
   for (const member of walk.members) {
     if (member.kind === "symlink") otherEntries += 1;
     if (member.kind !== "file") continue;
     const path = npmInstalledPath(member.sourcePath);
     contents.push({ name: member.sourcePath, path, bytes: member.size });
-    const variant = npmInstallInputVariant(member.sourcePath);
-    if (variant !== undefined) variants.push({ member, path: variant });
+    const installInput = npmInstallInput(member.sourcePath);
+    if (installInput !== undefined)
+      inputs.push({ ...installInput, member, path });
     if (path === null) {
       refusedPaths += 1;
       continue;
@@ -319,14 +356,7 @@ export const parseNpmPackage = async (
   if (root === undefined) limitations.push(NPM_PACKAGE_LIMITATIONS.noManifest);
   if (manifestEntries > 1)
     limitations.push(NPM_PACKAGE_LIMITATIONS.repeatedManifest(manifestEntries));
-  const unreadVariants = variants.filter(({ member, path }) => {
-    const used = installed.get(path);
-    return (
-      used === undefined ||
-      (!path.endsWith("binding.gyp") &&
-        member.dataOffset > used.member.dataOffset)
-    );
-  });
+  const unreadVariants = unreadInstallInputs(inputs, installed);
   const [unreadVariant] = unreadVariants;
   if (unreadVariant !== undefined)
     limitations.push(
@@ -335,6 +365,10 @@ export const parseNpmPackage = async (
         unreadVariant.member.sourcePath,
         unreadVariant.path,
       ),
+    );
+  if (differentHeaders > 0)
+    limitations.push(
+      NPM_PACKAGE_LIMITATIONS.differentHeaders(differentHeaders),
     );
   if (repeatedPaths > 0)
     limitations.push(NPM_PACKAGE_LIMITATIONS.repeatedPaths(repeatedPaths));
@@ -374,6 +408,7 @@ export const parseNpmPackage = async (
         tarWalkCoverageStatus(walk),
         manifest === null ||
         unreadVariant !== undefined ||
+        differentHeaders > 0 ||
         bundledSkipped + bundledUnreadable > 0
           ? "partial"
           : "complete",

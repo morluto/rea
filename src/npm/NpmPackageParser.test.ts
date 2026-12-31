@@ -5,6 +5,7 @@ import { expect, it } from "vitest";
 
 import {
   gzipTarFixture,
+  paxRecords,
   tarFixture,
   tarMembers,
   type TarFixtureMember,
@@ -224,6 +225,105 @@ it.each([
     expect(report.limitations).toContain(
       NPM_PACKAGE_LIMITATIONS.installInputVariants(1, name, path),
     );
+});
+
+it("notices a bundled binding.gyp whose folder differs only in case", async () => {
+  const dep = "package/node_modules/dep/package.json";
+  const build = { name: "package/node_modules/DEP/binding.gyp", data: "{}" };
+  const report = await inspect([manifest({}), manifest({}, dep), build]);
+  expect(report).toMatchObject({
+    install_scripts: [],
+    coverage: { status: "partial" },
+  });
+  expect(report.limitations).toContain(
+    NPM_PACKAGE_LIMITATIONS.installInputVariants(
+      1,
+      build.name,
+      "node_modules/dep/binding.gyp",
+    ),
+  );
+});
+
+const scripted = manifest(postinstall("node last.js"));
+const renamed = { ...scripted, name: "package/other.json" };
+const extension = (type: string, data: string | Buffer, name = "PaxHeader") =>
+  ({ name, type, data }) satisfies TarFixtureMember;
+const longName = (type: string): TarFixtureMember => ({
+  ...extension(type, "package/package.json\0", "././@LongLink"),
+  dialect: "gnu",
+});
+
+it.each<readonly [string, readonly TarFixtureMember[]]>([
+  [
+    "a sparse name",
+    [
+      {
+        ...scripted,
+        pax: {
+          "GNU.sparse.major": "1",
+          "GNU.sparse.name": "package/data.bin",
+        },
+      },
+    ],
+  ],
+  ["a sparse size", [{ ...scripted, pax: { "SCHILY.realsize": "9" } }]],
+  [
+    "a global path",
+    [
+      extension("g", paxRecords({ path: "package/other.json" })),
+      { name: "package/a", data: "a" },
+      scripted,
+    ],
+  ],
+  [
+    "a path inside another value",
+    [{ ...renamed, pax: { comment: "x\n29 path=package/package.json" } }],
+  ],
+  [
+    "a long name after a pax path",
+    [
+      extension("x", paxRecords({ path: "package/other.json" })),
+      longName("L"),
+      renamed,
+    ],
+  ],
+  ["an old GNU long name", [longName("N"), renamed]],
+])(
+  "does not trust a list after %s, which npm reads differently",
+  async (_, last) => {
+    const report = await inspect([manifest({}), ...last]);
+    expect(report).toMatchObject({
+      install_scripts: [],
+      coverage: { status: "partial" },
+    });
+    expect(report.limitations).toContain(
+      NPM_PACKAGE_LIMITATIONS.differentHeaders(
+        last.length === 3 && last[1]?.data === "a" ? 2 : 1,
+      ),
+    );
+  },
+);
+
+it.each<readonly [string, TarFixtureMember]>([
+  ["an empty pax path", { ...manifest({}), pax: { path: "" } }],
+  [
+    "a pax path that ends in a slash",
+    { ...manifest({}), pax: { path: "package/package.json/" } },
+  ],
+])("does not trust a package.json with %s", async (_, last) => {
+  const report = await inspect([scripted, last]);
+  expect(report.coverage.status).toBe("partial");
+});
+
+it("keeps coverage complete after headers that npm reads the same way", async () => {
+  const report = await inspect([
+    extension("g", paxRecords({ comment: "0123456789abcdef" })),
+    { name: "package/x", data: "x", pax: { path: "package/y", mtime: "1.5" } },
+    longName("L"),
+    renamed,
+  ]);
+  expect(report.install_scripts).toHaveLength(1);
+  expect(report.coverage.status).toBe("complete");
 });
 
 it("warns that npm reads past damage where this reader stops", async () => {

@@ -144,8 +144,9 @@ control to raise. The package's own `package.json` must also fit in
 
 - `complete`: the whole archive and every selected `package.json` was read.
 - `partial`: a `package.json` is missing, could not be read, or was skipped, or
-  another entry replaces it where file names ignore case, as on macOS and
-  Windows. A limitation says which.
+  another entry replaces it where different spellings name the same file, as
+  with letter case on macOS and Windows, or npm can read a tar header
+  differently from REA. A limitation says which.
 - `unknown`: the archive is damaged, cut off, or has bytes after its end. The
   entries before that point are reported. npm can continue past some damage that
   stops REA, so commands may be missing from the list.

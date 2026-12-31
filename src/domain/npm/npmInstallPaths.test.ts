@@ -3,7 +3,7 @@ import { expect, it } from "vitest";
 import {
   npmBundledPackageLocation,
   npmInstalledPath,
-  npmInstallInputVariant,
+  npmInstallInput,
 } from "./npmInstallPaths.js";
 
 it.each([
@@ -30,20 +30,32 @@ it.each([
 });
 
 it.each([
-  ["package/PACKAGE.JSON", "package.json"],
-  ["package\\package.json", "package.json"],
-  ["package/Binding.gyp", "binding.gyp"],
+  ["package/package.json", "", "package.json"],
+  ["package/PACKAGE.JSON", "", "package.json"],
+  ["package/package.j\u017fon", "", "package.json"],
+  ["package/package.json.", "", "package.json"],
+  ["package\\package.json", "", "package.json"],
+  ["package/Binding.gyp", "", "binding.gyp"],
   [
     "package/Node_Modules/JSONStream/package.json",
-    "node_modules/JSONStream/package.json",
+    "node_modules/jsonstream",
+    "package.json",
   ],
-  ["package/node_modules\\@s/a/BINDING.GYP", "node_modules/@s/a/binding.gyp"],
-  ["package/package.json", undefined],
-  ["package/node_modules/JSONStream/package.json", undefined],
-  ["package/lib/PACKAGE.JSON", undefined],
-  ["package/my-PACKAGE.JSON", undefined],
-])("reads %j as %j where names fold", (name, variant) => {
-  expect(npmInstallInputVariant(name)).toBe(variant);
+  [
+    "package/node_modules\\@s/A/BINDING.GYP",
+    "node_modules/@s/a",
+    "binding.gyp",
+  ],
+])("reads %j as an install input of %j", (name, packageKey, file) => {
+  expect(npmInstallInput(name)).toEqual({ packageKey, file });
+});
+
+it.each([
+  "package/lib/PACKAGE.JSON",
+  "package/my-PACKAGE.JSON",
+  "PACKAGE.JSON",
+])("does not read %j as an install input", (name) => {
+  expect(npmInstallInput(name)).toBeUndefined();
 });
 
 it.each([
