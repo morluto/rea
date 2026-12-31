@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { setImmediate as nextTurn } from "node:timers/promises";
 
 import { expect, it, vi } from "vitest";
 
@@ -228,6 +229,64 @@ it("retries a reader an earlier page failed to close before reading again", asyn
     expect(close).toHaveBeenCalledTimes(3);
   } finally {
     close.mockRestore();
+  }
+});
+
+it("cancels a page while an earlier failed reader close is still running", async () => {
+  const { path, sha256 } = await journal();
+  const close = vi
+    .spyOn(SystemdJournalArtifactReader.prototype, "close")
+    .mockRejectedValueOnce(new Error("descriptor close failed"));
+  const resources = new ArtifactResourceScope();
+  const controller = new AbortController();
+  const reason = new Error("caller stopped waiting for retained cleanup");
+  let releaseClose!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    releaseClose = resolve;
+  });
+  let closeStarted!: () => void;
+  const started = new Promise<void>((resolve) => {
+    closeStarted = resolve;
+  });
+  try {
+    await expect(
+      readFormatRecordHeaderPage({
+        path,
+        format: "systemd-journal",
+        sha256,
+        start: 32,
+        limit: 8,
+        resources,
+      }),
+    ).rejects.toMatchObject({ cleanup: { resources: [path] } });
+    close.mockImplementation(() => {
+      closeStarted();
+      return gate;
+    });
+    const page = readFormatRecordHeaderPage({
+      path,
+      format: "systemd-journal",
+      sha256,
+      start: 32,
+      limit: 8,
+      signal: controller.signal,
+      resources,
+    });
+    await started;
+    controller.abort(reason);
+    const outcome = await Promise.race([
+      page.then(
+        () => "resolved" as const,
+        (cause: unknown) => cause,
+      ),
+      nextTurn("waiting for retained cleanup" as const),
+    ]);
+    if (typeof outcome === "string") throw new Error(outcome);
+    expect(outcome).toMatchObject({ reason: "cancelled", cause: reason });
+  } finally {
+    releaseClose();
+    close.mockRestore();
+    await resources.retryCleanup().catch(() => undefined);
   }
 });
 
