@@ -602,7 +602,7 @@ function* projectArtifactInventoryViewSteps(
         )
       : selectViewRows(rows, single, matches, project, candidateIndices);
     if (interruptible) yield;
-    return inventoryPage(fallback, matchingTotal);
+    return inventoryPage({ ...fallback, byte_limited: true }, matchingTotal);
   };
   if (view.collection === "occurrences") {
     const selection = yield* occurrenceSelectionSteps(

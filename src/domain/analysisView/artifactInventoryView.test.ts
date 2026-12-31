@@ -673,3 +673,20 @@ it("includes hash status counts in a windows-prefetch summary", () => {
     available_hash_status_counts: expect.any(Object),
   });
 });
+
+it("marks a single retained oversized occurrence row as byte limited", () => {
+  const inventory = freshInventory();
+  inventory.occurrences[0]!.source_path =
+    "/" + "x".repeat(ANALYSIS_VIEW_PAGE_BYTES);
+  inventory.manifest = fixtureManifest(inventory);
+  const source = parent(freezeJsonSnapshot(inventory));
+  const first = page(source, {
+    kind: "inventory",
+    collection: "occurrences",
+    offset: 0,
+    limit: 64,
+  });
+  expect(first.items).toHaveLength(1);
+  expect(first.coverage).toMatchObject({ total: 2, next_offset: 1 });
+  expect(first.byte_limited).toBe(true);
+});
