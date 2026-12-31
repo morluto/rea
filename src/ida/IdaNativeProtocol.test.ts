@@ -407,12 +407,7 @@ describe("native IDA provider observations", () => {
           observations: expect.arrayContaining([
             expect.objectContaining({
               tool: "decompile",
-              result: {
-                addr: "0x1000",
-                ok: true,
-                pseudocode: producer.pseudocode,
-                lines: 1,
-              },
+              result: { addr: "0x1000", ok: true, lines: 1 },
             }),
           ]),
         });

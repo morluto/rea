@@ -264,6 +264,18 @@ describe("headless IDA producer pagination", () => {
     if (!result.ok) throw result.error;
     const dossier = functionDossierSchema.parse(result.value.result);
     expect(dossier.pseudocode).toBe("first line\nsecond line");
+    expect(
+      z
+        .object({
+          observations: z.array(
+            z.object({ tool: z.string(), result: z.unknown() }),
+          ),
+        })
+        .parse(result.value.rawResult)
+        .observations.filter(({ tool }) => tool === "decompile")
+        .map((observation) => observation.result),
+      "completed Evidence carries the decompiled text once, in its result",
+    ).toEqual([{ cursor: { next: 1 } }, { cursor: { done: true } }]);
     expect(dossier.assembly).toEqual(["0x1000: push rbp", "0x1001: ret"]);
     expect(dossier).toMatchObject({
       procedure: {

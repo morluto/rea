@@ -27,7 +27,7 @@ import {
   functionDossierSchema,
   functionInstructionWindowSchema,
 } from "../domain/native/functionDossier.js";
-import type { JsonValue } from "../domain/jsonValue.js";
+import { jsonObjectSchema, type JsonValue } from "../domain/jsonValue.js";
 import type { RelationshipCoverage } from "../domain/relationshipCoverage.js";
 import { combineFunctionRelationshipCoverage } from "../domain/functionCallCoverage.js";
 import {
@@ -98,6 +98,13 @@ const MISSING_PROCEDURE_ANSWERS: ReadonlySet<string> = new Set([
 const lines = (asm: IdaDisassembly) =>
   asm.lines.map(({ address, instruction }) => `${address}: ${instruction}`);
 
+const withoutField = (reply: JsonValue, field: string): JsonValue =>
+  Object.fromEntries(
+    Object.entries(jsonObjectSchema.parse(reply)).filter(
+      ([name]) => name !== field,
+    ),
+  );
+
 export class IdaDecompilePaginationRejection extends IdaToolRejection {}
 
 const rejectsDecompilePagination = (failure: IdaToolRejection): boolean => {
@@ -117,6 +124,7 @@ const rejectsDecompilePagination = (failure: IdaToolRejection): boolean => {
 
 export class IdaOperationRunner {
   readonly raw: IdaRawObservation[] = [];
+  readonly #decompileMetadata = new Map<JsonValue, JsonValue>();
   readonly locations: EvidenceLocation[] = [];
   readonly limitations: string[] = [];
   relationshipCoverage: RelationshipCoverage | undefined;
@@ -166,6 +174,14 @@ export class IdaOperationRunner {
     if (isAborted(this.options.signal))
       throw cancelledBy(tool, this.options.signal);
     return observation.result;
+  }
+
+  completedObservations(): IdaRawObservation[] {
+    return this.raw.map((observation) => ({
+      ...observation,
+      result:
+        this.#decompileMetadata.get(observation.result) ?? observation.result,
+    }));
   }
 
   private get isHexRaysBridge(): boolean {
@@ -446,9 +462,8 @@ export class IdaOperationRunner {
 
   async pseudocode(fn: IdaFunction): Promise<string | null> {
     if (this.protocol === "native") {
-      const page = nativeDecompileSchema.parse(
-        await this.call("decompile", { addr: fn.address }),
-      );
+      const reply = await this.call("decompile", { addr: fn.address });
+      const page = nativeDecompileSchema.parse(reply);
       if (page.addr !== fn.address)
         throw new AnalysisProtocolError(
           "Native IDA pseudocode identifies a different function than the resolved entry.",
@@ -460,6 +475,7 @@ export class IdaOperationRunner {
       this.limitations.push(
         "Native pseudocode is rendered GUI text; the upstream viewer traversal is bounded and does not establish complete source recovery.",
       );
+      this.#decompileMetadata.set(reply, withoutField(reply, "pseudocode"));
       return page.pseudocode;
     }
     const result: string[] = [];
@@ -492,6 +508,7 @@ export class IdaOperationRunner {
           `IDA decompilation failed: ${page.error ?? "missing code"}`,
         );
       result.push(page.code);
+      this.#decompileMetadata.set(reply, withoutField(reply, "code"));
       offset = nextOffset(page.cursor, offset);
     }
     return result.join("\n");
