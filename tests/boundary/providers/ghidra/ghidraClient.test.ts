@@ -733,6 +733,42 @@ it("preserves snapshot cancellation and completed hash while final close also fa
   expect(error.cleanupFailure?.cleanupIncomplete).toBe(false);
 });
 
+it("cancels a snapshot read waiting for a retained descriptor close", async () => {
+  const client = await startedClient();
+  const gate = phaseGate();
+  let holdClose = false;
+  interceptFileCloses(async ({ close }) => {
+    if (!holdClose) throw new Error("controlled snapshot close failure");
+    await gate.hold();
+    return close();
+  });
+  const denied = expectResultError(await client.hashTargetSnapshot());
+  expect(denied.cleanupFailure?.cleanupIncomplete).toBe(true);
+  holdClose = true;
+  const controller = new AbortController();
+  const reason = { phase: "snapshot-retained-cleanup" };
+  const pending = client.hashTargetSnapshot(controller.signal);
+  try {
+    await gate.reached(pending, "retained snapshot descriptor cleanup");
+    controller.abort(reason);
+    const outcome = await Promise.race([
+      pending.then((result) => ({ result })),
+      new Promise<undefined>((resolve) =>
+        setImmediate(() => resolve(undefined)),
+      ),
+    ]);
+    if (outcome === undefined)
+      throw new Error("Expected cancellation while retained cleanup waits");
+    const error = expectResultError(outcome.result);
+    expect(error.kind).toBe("cancelled");
+    expect(error.cancellation?.reason).toBe(reason);
+  } finally {
+    gate.release();
+    await pending;
+    expect((await client.close()).ok).toBe(true);
+  }
+});
+
 it.each(
   (["hash", "capture"] as const).flatMap((operation) =>
     [null, "caller stopped", new Error("caller stopped")].flatMap((reason) =>

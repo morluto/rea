@@ -844,7 +844,7 @@ export class GhidraClient {
             },
           ),
         );
-      });
+      }, signal);
     } catch (cause: unknown) {
       const cancellation =
         cause instanceof ArtifactReaderFailure && cause.reason === "cancelled"
