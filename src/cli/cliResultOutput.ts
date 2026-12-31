@@ -996,6 +996,8 @@ const unpagedTableMetadata = (
     (table === "catalogs" || table === "resource_key_matches")
   )
     return {};
+  if (operation === "search_android_classes" && table === "duplicate_names")
+    return {};
   if (
     operation !== "trace_native_values" ||
     (table !== "procedures" && table !== "unknowns")

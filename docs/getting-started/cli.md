@@ -1500,6 +1500,9 @@ still reports `pagination.truncated` on those tables.
 For `inspect-asset-catalog`, only `normalized_result.records` is paged.
 The `catalogs` and `resource_key_matches` tables span all record pages and
 have empty `pagination` metadata. Export each of those tables once.
+For `search-android-classes`, only `normalized_result.matches` is paged.
+Export `duplicate_names` once for each match page; the table itself has empty
+`pagination` metadata and its counts describe only that page.
 The following line is the header.
 CSV records use CRLF line endings; TSV records use LF. Cells containing the
 delimiter, quotes, or line breaks are quoted and embedded quotes are doubled.

@@ -1442,3 +1442,23 @@ it.each(["id,[1,4].name", "[1,4].name,id"])(
     ]);
   },
 );
+
+it.each(["csv", "tsv"] as const)(
+  "leaves the Android class match cursor off %s duplicate-name tables",
+  async (format) => {
+    const report = {
+      operation: "search_android_classes",
+      normalized_result: {
+        matches: ["fixture.Class"],
+        duplicate_names: [{ name: "fixture.Duplicate", occurrences: 2 }],
+        next_offset: 20,
+      },
+    };
+    expect(
+      await exportColumn(report, format, "duplicate_names", "name"),
+    ).toEqual({
+      rows: ["name", "fixture.Duplicate"],
+      pagination: {},
+    });
+  },
+);
