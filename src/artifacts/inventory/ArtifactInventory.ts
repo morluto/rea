@@ -49,8 +49,9 @@ export const inventoryArtifact = async (
   inputPath: string,
   options: ArtifactInventoryOptions,
 ): Promise<ArtifactInventoryResult> => {
-  const snapshot = await options.resourceScope.run(() =>
-    scanArtifactInventoryInScope(inputPath, options),
+  const snapshot = await options.resourceScope.run(
+    () => scanArtifactInventoryInScope(inputPath, options),
+    options.signal,
   );
   return artifactInventoryResultSchema.parse(
     inventoryResultInput(snapshot, options.readerLimits),
