@@ -126,6 +126,7 @@ def breadcrumb_list(source, url):
     def inactive(node):
         if (
             node.name in ("template", "script", "style")
+            or (node.name == "dialog" and not node.has_attr("open"))
             or node.has_attr("hidden")
             or (node.get("aria-hidden") or "").lower() == "true"
         ):

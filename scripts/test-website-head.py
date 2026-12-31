@@ -169,6 +169,16 @@ class SelfClosingStructureChecks(unittest.TestCase):
         hidden = '<nav hidden/><p class="breadcrumb"><a href="/">Home</a> / Guide</p>'
         self.assertIsNone(PREPARE.breadcrumb_list(hidden, url))
 
+    def test_breadcrumbs_in_dialogs_follow_the_open_attribute(self):
+        url = "https://rea.tools/guides/setup/"
+        trail = '<p class="breadcrumb"><a href="/old/">Old</a> / Draft</p>'
+        visible = '<p class="breadcrumb"><a href="/">Home</a> / Setup</p>'
+        closed = f"<dialog>{trail}</dialog>"
+        self.assertIsNone(PREPARE.breadcrumb_list(closed, url))
+        self.assertEqual(PREPARE.breadcrumb_list(closed + visible, url), PREPARE.breadcrumb_list(visible, url))
+        opened = PREPARE.breadcrumb_list(f"<dialog open>{trail}</dialog>", url)
+        self.assertEqual([item["name"] for item in opened["itemListElement"]], ["Old", "Draft"])
+
     def test_closed_disclosure_breadcrumbs_do_not_replace_the_visible_trail(self):
         url = "https://rea.tools/guides/setup/"
         visible = '<p class="breadcrumb"><a href="/">Home</a> / Setup</p>'
