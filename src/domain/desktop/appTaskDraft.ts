@@ -161,8 +161,9 @@ const textSuggestions = (
   const truncated = [baseline, final].some(
     (version) => isRecord(version.view) && version.view.truncated === true,
   );
+  const canListAdditions = added.length <= MAX_SUGGESTIONS;
   const gained =
-    added.length > 0 && added.length <= MAX_SUGGESTIONS
+    added.length > 0 && canListAdditions
       ? addedLineChecks(
           file,
           { before: beforeLines, after: afterLines },
@@ -207,10 +208,7 @@ const textSuggestions = (
     ...wholeLineChecks(file, gained.wholeLines, counts, slots),
   );
   if (!truncated && suggestions.length < limit) {
-    const unverifiedGrowth =
-      equals > beforeLines.length &&
-      added.length > MAX_SUGGESTIONS &&
-      suggestions.every(({ kind }) => kind === "lines_absent");
+    const unverifiedGrowth = !canListAdditions && equals > beforeLines.length;
     const bulkEdit =
       equals < beforeLines.length
         ? canListRemovals &&

@@ -113,9 +113,10 @@ operation `describe_desktop_application_task` and predicate type
   When more than ten distinct lines disappear and the file gets shorter,
   the draft also uses the empty string to count the remaining lines if
   both views are complete. This catches a leftover line or an extra deletion.
-  If a new or growing file gains more than ten distinct lines and no
-  check covers any final line, the draft uses the total from complete
-  views.
+  If a new or growing file gains more than ten distinct lines, the draft
+  checks the total when both views are complete and a check slot remains.
+  This catches an import that removes placeholders and repeats a shipping
+  fee but skips the new orders, even if the file grew by just one line.
   If the file grows or shrinks by more than ten lines, the draft also
   checks the total when both views are complete and a check slot remains.
   Unless the shorter view is empty, this rule requires at least one shared
@@ -557,8 +558,9 @@ did; drop the ones that only follow from how the app saves its file. Read
 `values` for what changed and its pointers, and `refers_to` for what a number
 stands for, before writing the prompt and any check of your own. A LibreCAD
 capture that added four holes to a drawing rewrote it from DXF R12 to DXF 2007,
-so most of its lines changed; the draft suggests counts of `SECTION`, `ENDSEC`
-and `CIRCLE`, and only `CIRCLE` going from 5 to 9 is the user's change.
+so most of its lines changed. The draft suggests counts of `SECTION`, `ENDSEC`
+and `CIRCLE` and may also suggest a file total. Keep the `CIRCLE` count going
+from 5 to 9 to check the user's change.
 
 ## The task file
 

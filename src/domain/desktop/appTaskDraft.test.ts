@@ -219,21 +219,34 @@ describe("draftTaskFiles for bulk text exports", () => {
       );
   });
 
-  it("rejects a replay that appends only the repeated fee from a batch", () => {
-    const file = "Documents/orders.csv";
-    const header = "Order,Total";
-    const fee = "Shipping,5";
-    const orders = Array.from({ length: 11 }, (_, i) => `A${String(i)},20`);
-    const before = text(header, fee);
-    const after = text(header, fee, ...orders, fee);
-    const { suggested } = draftFile(file, "text", before, after);
-    const passes = (view: JsonValue) =>
-      passingChecks(file, view, suggested, "text").every(Boolean);
+  it.each([0, 2, 11])(
+    "rejects a replay that removes %i placeholders and adds only the repeated fee",
+    (placeholders) => {
+      const file = "Documents/orders.csv";
+      const header = "Order,Total";
+      const fee = "Shipping,5";
+      const orders = Array.from({ length: 11 }, (_, i) => `A${String(i)},20`);
+      const before = text(
+        header,
+        fee,
+        ...Array<string>(placeholders).fill("pending"),
+      );
+      const after = text(header, fee, ...orders, fee);
+      const { suggested, guards } = draftFile(file, "text", before, after);
+      const passes = (view: JsonValue) =>
+        passingChecks(file, view, [...suggested, ...guards], "text").every(
+          Boolean,
+        );
 
-    expect(passes(after)).toBe(true);
-    expect(passes(text(header, fee, fee))).toBe(false);
-    expect(passes(text(header, fee, ...orders, "extra,20"))).toBe(false);
-  });
+      expect(passes(after)).toBe(true);
+      expect(passes(text(header, fee, fee))).toBe(false);
+      expect(passes(text(header, fee, ...orders, "extra,20"))).toBe(false);
+      if (placeholders > 0)
+        expect(
+          passes(text(header, fee, "pending", ...orders.slice(1), fee)),
+        ).toBe(false);
+    },
+  );
 
   it.each([null, 0, 1])(
     "rejects a shortened batch of identical readings with %s seed rows",
@@ -311,6 +324,16 @@ describe("draftTaskFiles for bulk text exports", () => {
     expect(draftFile(file, "text", null, after).suggested).toEqual([
       { kind: "file_present", file },
     ]);
+  });
+
+  it("does not infer growth from a truncated baseline", () => {
+    const file = "Documents/orders.csv";
+    const before = { lines: ["Shipping,5"], line_count: 250, truncated: true };
+    const orders = Array.from({ length: 11 }, (_, i) => `A${String(i)},20`);
+    const after = text("Shipping,5", ...orders, "Shipping,5");
+    expect(draftFile(file, "text", before, after).suggested).not.toContainEqual(
+      expect.objectContaining({ kind: "line_count", contains: "" }),
+    );
   });
 });
 
@@ -432,7 +455,8 @@ describe("draftTaskFiles", () => {
     expect(state?.final).not.toHaveProperty("view");
   });
 
-  it("suggests counts of worded lines when a rewrite adds too many lines to list", () => {
+  it("keeps the worded line count alongside the total for a large rewrite", () => {
+    const file = "Documents/plate.dxf";
     const before = ["0", "CIRCLE", "0", "CIRCLE"];
     const after = [
       ...Array.from({ length: 20 }, (_, index) => `  ${String(index)}`),
@@ -441,24 +465,18 @@ describe("draftTaskFiles", () => {
       "CIRCLE",
       "CIRCLE",
     ];
-    const [plate] = draft({
-      "Documents/plate.dxf": path(
-        "document",
-        "text",
-        text(...before),
-        text(...after),
-      ),
-    });
+    const plate = draftFile(file, "text", text(...before), text(...after));
+    const partial = text("0", "CIRCLE", "CIRCLE", "CIRCLE");
 
-    expect(plate?.suggested).toEqual([
-      {
-        kind: "line_count",
-        file: "Documents/plate.dxf",
-        exact: "CIRCLE",
-        equals: 3,
-      },
+    expect(plate.suggested).toEqual([
+      { kind: "line_count", file, contains: "", equals: after.length },
+      { kind: "line_count", file, exact: "CIRCLE", equals: 3 },
     ]);
-    expect(plate?.change).toMatchObject({
+    expect(passingChecks(file, partial, plate.suggested, "text")).toEqual([
+      false,
+      true,
+    ]);
+    expect(plate.change).toMatchObject({
       line_counts: [
         { line: "0", baseline: 2, final: 1 },
         { line: "CIRCLE", baseline: 2, final: 3 },
