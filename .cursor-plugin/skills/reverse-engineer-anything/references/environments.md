@@ -342,17 +342,20 @@ checks. Replace the draft's placeholder; the export refuses it.
 
 ### Pick the checks
 
-Checks must express only the observed change:
+Use checks for the observed change, with optional targeted guards:
 
 - Keep a suggestion only if it says what the user did. Drop those that follow
   from how the app saves: a format rewrite, renumbered lines, counters. A
   LibreCAD drawing gaining four holes was rewritten from DXF R12 to 2007, and
   the draft suggests counts of `SECTION`, `ENDSEC` and `CIRCLE`; only
   `CIRCLE` equals 9 is the user's change.
-- Never check unchanged content, whole files, or values the app stamps:
-  times, ids it assigns, window sizes. REA refuses ISO 8601 and `asctime`
-  date-times (`Thu Nov  5 09:20:31 2026`); the
-  rest is your judgment.
+- Copy one or two relevant `guards` into the checks where useful, as described
+  in [desktop-build.md](desktop-build.md#write-the-task). They may pass on the
+  seed; at least one check must still fail on the seed and pass on the captured
+  end state.
+- Otherwise, do not check unchanged content. Never check whole files or values
+  the app stamps: times, ids it assigns, window sizes. REA refuses ISO 8601 and
+  `asctime` date-times (`Thu Nov  5 09:20:31 2026`); the rest is your judgment.
 - Prefer a few robust checks: whole lines over positions, rows by meaningful
   columns over generated ids, `at_least` when the user may add more.
 
