@@ -1,3 +1,4 @@
+import { BinaryReader } from "./binaryContainer.js";
 import {
   elfHeaderTableBatches,
   type ElfDeclarationRead,
@@ -10,15 +11,17 @@ import type { RiscvRv64CodeCandidate } from "./binaryTargetTypes.js";
 const PT_LOAD = 1;
 const PF_X = 1;
 const READ_WINDOW_BYTES = 64 * 1024;
+const MAX_INSTRUCTION_BYTES = 4;
 const MAX_CANDIDATES = 8;
 const CANDIDATE_SCAN_MAX_BYTES = 1024 * 1024;
 
 const candidateAt = (
-  bytes: Buffer,
+  reader: BinaryReader,
   at: number,
 ): RiscvRv64CodeCandidate["mnemonic"] | undefined => {
-  const half = bytes.readUInt16LE(at);
+  const half = reader.u16(at);
   const quadrant = half & 0x3;
+  if (quadrant === 3) return undefined;
   const operation = (half >>> 13) & 0x7;
   if (quadrant === 0)
     return operation === 3 ? "c.ld" : operation === 7 ? "c.sd" : undefined;
@@ -33,12 +36,13 @@ function* inspectSegment(
   offset: bigint,
   virtualAddress: bigint,
   size: bigint,
+  maximumCandidates: number,
 ): Generator<ElfDeclarationRead, readonly RiscvRv64CodeCandidate[], Buffer> {
   const candidates: RiscvRv64CodeCandidate[] = [];
   for (
     let read = 0n;
-    read < size && candidates.length < MAX_CANDIDATES;
-    read += BigInt(READ_WINDOW_BYTES)
+    read < size && candidates.length < maximumCandidates;
+    read += BigInt(READ_WINDOW_BYTES - (MAX_INSTRUCTION_BYTES - 2))
   ) {
     const requested = Number(
       size - read < BigInt(READ_WINDOW_BYTES)
@@ -49,14 +53,13 @@ function* inspectSegment(
       offset: Number(offset + read),
       size: requested,
     };
+    const reader = BinaryReader.fromView(bytes, true, "elf");
     const available = Math.min(bytes.length, requested);
-    const whole = available - (available % 2);
-    for (
-      let at = 0;
-      at < whole && candidates.length < MAX_CANDIDATES;
-      at += 2
-    ) {
-      const mnemonic = candidateAt(bytes, at);
+    for (let at = 0; at < available && candidates.length < maximumCandidates;) {
+      const half = reader.u16(at);
+      if (at + 2 >= available && (half & 0x3) === 3) break;
+      const next = (half & 0x3) === 3 ? 4 : 2;
+      const mnemonic = candidateAt(reader, at);
       if (mnemonic !== undefined)
         candidates.push({
           address: hexLiteral(virtualAddress + read + BigInt(at)),
@@ -64,6 +67,7 @@ function* inspectSegment(
           bytes: bytes.toString("hex", at, at + 2),
           mnemonic,
         });
+      at += next;
     }
     if (bytes.length !== requested) return candidates;
   }
@@ -87,12 +91,13 @@ export function* readRiscvRv64CodeCandidates(
   }[] = [];
   let remaining = BigInt(CANDIDATE_SCAN_MAX_BYTES);
   const candidates: RiscvRv64CodeCandidate[] = [];
-  for (const { index, count, offset, size } of elfHeaderTableBatches(
+  for (const { count, offset, size } of elfHeaderTableBatches(
     tables.programs,
   )) {
+    if (remaining === 0n) break;
     const bytes = yield { offset, size };
     if (bytes.length !== size) return undefined;
-    for (let item = 0; item < count; item += 1) {
+    for (let item = 0; item < count && remaining > 0n; item += 1) {
       const parsed = readElfProgramHeader(
         bytes.subarray(
           item * tables.programs.width,
@@ -112,7 +117,7 @@ export function* readRiscvRv64CodeCandidates(
       const fileSize =
         remaining < segment.fileSize ? remaining : segment.fileSize;
       remaining -= fileSize;
-      if (fileSize < 2n) return candidates;
+      if (fileSize < 2n) break;
       segments.push({ ...segment, fileSize });
     }
   }
@@ -122,6 +127,7 @@ export function* readRiscvRv64CodeCandidates(
         segment.offset,
         segment.virtualAddress,
         segment.fileSize,
+        MAX_CANDIDATES - candidates.length,
       )),
     );
     if (candidates.length >= MAX_CANDIDATES) return candidates;

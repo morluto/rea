@@ -142,11 +142,11 @@ const issueRiscvElf = async (
   name: string,
   elfClass: 32 | 64,
   executable = true,
-) => {
-  const code = Buffer.from(
+  code = Buffer.from(
     "411106e4ef00c000a260050541018280aa87014591e3828098679c633a95ddbf",
     "hex",
-  );
+  ),
+) => {
   const headerSize = elfClass === 32 ? 52 : 64;
   const programSize = elfClass === 32 ? 32 : 56;
   const codeOffset = headerSize + programSize;
@@ -184,6 +184,49 @@ const issueRiscvElf = async (
     bytes.writeBigUInt64LE(4096n, headerSize + 48);
   }
   code.copy(bytes, codeOffset);
+  const path = join(installDir, name);
+  await writeFile(path, bytes);
+  return path;
+};
+
+const twoSegmentRiscvElf = async (
+  name: string,
+  firstCode: Buffer,
+  secondCode: Buffer,
+  firstSize = firstCode.length,
+) => {
+  const headerSize = 52;
+  const programSize = 32;
+  const firstOffset = headerSize + 2 * programSize;
+  const secondOffset = firstOffset + firstSize;
+  const bytes = Buffer.alloc(secondOffset + secondCode.length);
+  bytes.set([0x7f, 0x45, 0x4c, 0x46, 1, 1, 1]);
+  bytes.writeUInt16LE(2, 16);
+  bytes.writeUInt16LE(243, 18);
+  bytes.writeUInt32LE(1, 20);
+  bytes.writeUInt32LE(0x20000, 24);
+  bytes.writeUInt32LE(headerSize, 28);
+  bytes.writeUInt32LE(5, 36);
+  bytes.writeUInt16LE(headerSize, 40);
+  bytes.writeUInt16LE(programSize, 42);
+  bytes.writeUInt16LE(2, 44);
+  bytes.writeUInt16LE(40, 46);
+  for (const [index, offset, address, size] of [
+    [0, firstOffset, 0x10000, firstSize],
+    [1, secondOffset, 0x20000, secondCode.length],
+  ] as const) {
+    const at = headerSize + index * programSize;
+    bytes.writeUInt32LE(1, at);
+    bytes.writeUInt32LE(offset, at + 4);
+    bytes.writeUInt32LE(address, at + 8);
+    bytes.writeUInt32LE(address, at + 12);
+    bytes.writeUInt32LE(size, at + 16);
+    bytes.writeUInt32LE(size, at + 20);
+    bytes.writeUInt32LE(5, at + 24);
+    bytes.writeUInt32LE(4096, at + 28);
+  }
+  firstCode.copy(bytes, firstOffset);
+  secondCode.copy(bytes, secondOffset);
   const path = join(installDir, name);
   await writeFile(path, bytes);
   return path;
@@ -280,6 +323,83 @@ const registerRiscvLanguageCommitmentCases = () => {
     expect(profile.value.profile?.parameters.rv64_code_candidates).toEqual(
       value.riscv.rv64CodeCandidates,
     );
+  });
+
+  it("does not report the second halfword of a 32-bit instruction as compressed code", async () => {
+    const resolved = await parseBinaryTarget(
+      await issueRiscvElf(
+        "rv32-lui-continuation.elf",
+        32,
+        true,
+        Buffer.from("37050060", "hex"),
+      ),
+    );
+    if (!resolved.ok || resolved.value.architecture !== "riscv")
+      throw new Error("expected the RV32 LUI control");
+    expect(resolved.value.riscv.rv64CodeCandidates).toEqual([]);
+    expect(ghidraRiscvLimitations(resolved.value)).not.toContainEqual(
+      expect.stringContaining("looks like RV64"),
+    );
+  });
+
+  it("scans the collected segments when the next segment exceeds the byte budget", async () => {
+    const resolved = await parseBinaryTarget(
+      await twoSegmentRiscvElf(
+        "rv64-candidates-before-budget.elf",
+        Buffer.from("06e4", "hex"),
+        Buffer.alloc(2),
+        1024 * 1024,
+      ),
+    );
+    if (!resolved.ok || resolved.value.architecture !== "riscv")
+      throw new Error("expected the two-segment budget fixture");
+    expect(resolved.value.riscv.rv64CodeCandidates).toEqual([
+      {
+        address: "0x10000",
+        fileOffset: "0x74",
+        bytes: "06e4",
+        mnemonic: "c.sdsp",
+      },
+    ]);
+  });
+
+  it("caps the candidate count across all executable segments", async () => {
+    const resolved = await parseBinaryTarget(
+      await twoSegmentRiscvElf(
+        "rv64-candidates-across-segments.elf",
+        Buffer.from("06e4".repeat(7), "hex"),
+        Buffer.from("06e4".repeat(8), "hex"),
+      ),
+    );
+    if (!resolved.ok || resolved.value.architecture !== "riscv")
+      throw new Error("expected the two-segment candidate fixture");
+    const candidates = resolved.value.riscv.rv64CodeCandidates;
+    expect(candidates).toHaveLength(8);
+    expect(candidates?.[7]).toEqual({
+      address: "0x20000",
+      fileOffset: "0x82",
+      bytes: "06e4",
+      mnemonic: "c.sdsp",
+    });
+  });
+
+  it("continues decoding after a 32-bit instruction crosses a read-window boundary", async () => {
+    const code = Buffer.alloc(64 * 1024 + 4);
+    code.set([0x37, 0x05, 0x00, 0x60], 64 * 1024 - 2);
+    code.set([0x06, 0xe4], 64 * 1024 + 2);
+    const resolved = await parseBinaryTarget(
+      await issueRiscvElf("rv64-after-boundary-lui.elf", 32, true, code),
+    );
+    if (!resolved.ok || resolved.value.architecture !== "riscv")
+      throw new Error("expected the read-window boundary fixture");
+    expect(resolved.value.riscv.rv64CodeCandidates).toEqual([
+      {
+        address: "0x20056",
+        fileOffset: "0x10056",
+        bytes: "06e4",
+        mnemonic: "c.sdsp",
+      },
+    ]);
   });
 
   it("does not infer code from a non-executable segment", async () => {
@@ -988,6 +1108,24 @@ const session = async (
 };
 
 describe("RISC-V RV64 candidate session limitations", () => {
+  it("does not describe the provider-pinned language as caller-selected in health", async () => {
+    const resolved = await parseBinaryTarget(
+      await issueRiscvElf("rv64-in-elf32-pinned-session.elf", 32),
+    );
+    if (!resolved.ok || resolved.value.architecture !== "riscv")
+      throw new Error("expected the pinned RISC-V target");
+    const { client } = await session(resolved.value, undefined);
+    const health = await client.execute("health", {});
+    if (!health.ok) throw health.error;
+    expect(health.value.limitations).toContainEqual(
+      expect.stringContaining(
+        "REA pins the Ghidra generic `RISCV:LE:32:default` language with the `gcc`",
+      ),
+    );
+    expect(health.value.limitations).not.toContainEqual(
+      expect.stringContaining("caller-selected Ghidra generic"),
+    );
+  });
   it("carries the inference and caller-selected RV64 language through health", async () => {
     const resolved = await parseBinaryTarget(
       await issueRiscvElf("rv64-in-elf32-session.elf", 32),
