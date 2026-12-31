@@ -329,16 +329,16 @@ describe("Ghidra raw-binary loader", () => {
       "0x80001c4",
       "TMode=0x1",
       "-preScript",
-      "/package/bridge/ReaGhidraThumbFunctions.java",
+      join("/package/bridge", "ReaGhidraThumbFunctions.java"),
       "contiguous-functions",
     ]);
     const referenced = arguments_.indexOf("-postScript");
     expect(arguments_.slice(referenced, referenced + 5)).toEqual([
       "-postScript",
-      "/package/bridge/ReaGhidraThumbFunctions.java",
+      join("/package/bridge", "ReaGhidraThumbFunctions.java"),
       "thumb-referenced-code-v1",
       "-postScript",
-      "/package/bridge/ReaGhidraNoReturnFix.java",
+      join("/package/bridge", "ReaGhidraNoReturnFix.java"),
     ]);
   });
 });
