@@ -1058,6 +1058,23 @@ it.each([
   },
 );
 
+it("keeps a literal with a long zero-padded fraction without rescanning it", () => {
+  const literal = `1.${"0".repeat(250_000)}1`;
+  const text = JSON.stringify(historicalHar()).replace(
+    '"time":1.25',
+    `"time":${literal}`,
+  );
+  const started = performance.now();
+  const record = decodeHarCapture(text, []).records[0];
+  expect(performance.now() - started).toBeLessThan(4000);
+  expect(record?.numeric_literals).toContainEqual({
+    pointer: "/time",
+    producer_type: "json-number",
+    literal,
+  });
+  expect(reportedAt(record?.reported, "/time")).toBeNull();
+});
+
 it.each([
   "9007199254740993.5",
   "1e-400",

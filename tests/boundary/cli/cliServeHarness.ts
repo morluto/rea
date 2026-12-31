@@ -6,10 +6,18 @@ import {
   type ServedCli,
 } from "../../support/cli/serveInProcessCli.js";
 
-export const serveCli = async (
+type Environment = Readonly<Record<string, string | undefined>>;
+
+export const createCaseCli = (environment: Environment = {}) => {
+  const cli = createCli(environment);
+  return (argv: readonly string[]): Promise<ServedCli> =>
+    serveInProcessCli(cli, argv);
+};
+
+export const serveCli = (
   argv: readonly string[],
-  environment: Readonly<Record<string, string | undefined>> = {},
-): Promise<ServedCli> => serveInProcessCli(createCli(environment), argv);
+  environment: Environment = {},
+): Promise<ServedCli> => createCaseCli(environment)(argv);
 
 export const expectConfigurationRefusal = (
   result: ServedCli,

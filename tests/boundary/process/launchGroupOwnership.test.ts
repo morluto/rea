@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -28,12 +29,26 @@ afterEach(() => {
     } catch {}
 });
 
-const launch = async (script: string, sweepTokenOwnedProcesses: boolean) => {
+const fixture = fileURLToPath(
+  new URL("../../fixtures/launchGroup.mjs", import.meta.url),
+);
+
+const launch = async (
+  scenario: "held" | "other-token" | "exit",
+  sweepTokenOwnedProcesses = false,
+) => {
   const root = await createTestTempDirectory("rea-launch-group-");
   const child = join(root, "child.pid");
   const started = await spawnOwnedProviderProcess({
-    command: "/bin/sh",
-    arguments: ["-c", script, "launcher", child],
+    command: "/usr/bin/env",
+    arguments: [
+      "-i",
+      "REA_LAUNCH_FIXTURE=leader",
+      process.execPath,
+      fixture,
+      scenario,
+      child,
+    ],
     runId: randomUUID(),
     expectedCommand: null,
     sweepTokenOwnedProcesses,
@@ -51,18 +66,13 @@ const launch = async (script: string, sweepTokenOwnedProcesses: boolean) => {
   return { supervisor, leaderPid, childPid };
 };
 
-const CLEARED_CHILD = 'env -i /bin/sleep 60 & printf %s "$!" > "$1"; ';
-
 describe.skipIf(process.platform === "win32")(
   "a launched group whose environment lost the run token",
   () => {
     it.each([false, true])(
       "stops every member while the launcher is alive, sweep: %s",
       async (sweep) => {
-        const { supervisor, leaderPid, childPid } = await launch(
-          `${CLEARED_CHILD}exec env -i /bin/sleep 60`,
-          sweep,
-        );
+        const { supervisor, leaderPid, childPid } = await launch("held", sweep);
         await expect(supervisor.stop()).resolves.toEqual({
           status: "verified-cleanup",
         });
@@ -72,10 +82,7 @@ describe.skipIf(process.platform === "win32")(
     );
 
     it("leaves the group alone when a member carries another run's token", async () => {
-      const { supervisor, leaderPid, childPid } = await launch(
-        'env -i REA_PROCESS_RUN_ID=other /bin/sleep 60 & printf %s "$!" > "$1"; exec env -i /bin/sleep 60',
-        false,
-      );
+      const { supervisor, leaderPid, childPid } = await launch("other-token");
       await expect(supervisor.stop()).resolves.toMatchObject({
         status: "incomplete",
         reason: `process ownership token mismatch for PID(s): ${String(childPid)}`,
@@ -85,7 +92,7 @@ describe.skipIf(process.platform === "win32")(
     });
 
     it("does not claim a member once the launcher has exited", async () => {
-      const { supervisor, childPid } = await launch(CLEARED_CHILD, false);
+      const { supervisor, childPid } = await launch("exit");
       await expect(supervisor.waitForExit(5_000)).resolves.toBe(true);
       await expect(supervisor.stop()).resolves.toMatchObject({
         status: "incomplete",

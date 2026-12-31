@@ -29,6 +29,7 @@ import { mkdir, realpath } from "node:fs/promises";
 import { basename, dirname, join, posix, win32 } from "node:path";
 
 import { writeGhidraRuntimeFile } from "./GhidraRuntimeFile.js";
+import { xcodeSwiftDemangler } from "./GhidraSwiftDemangler.js";
 
 import { windowsPrivateRuntime } from "../windows/WindowsPrivateRuntime.js";
 import {
@@ -296,6 +297,7 @@ export interface GhidraHeadlessLauncherOptions {
   readonly riscvLoadPreparation?: GhidraRiscvLoadPreparation;
   readonly spawnProcess?: typeof spawnOwnedProviderProcess;
   readonly javaLaunch?: typeof ghidraJavaLaunch;
+  readonly swiftDemangler?: typeof xcodeSwiftDemangler;
   readonly launchPreparation?: GhidraLaunchPreparation;
   readonly bridgeBundles?: GhidraBridgeBundleCache;
 }
@@ -523,6 +525,18 @@ export class GhidraHeadlessLauncher implements GhidraLauncher {
           platform,
         );
       }
+      const swiftDemangler =
+        platform === "darwin" &&
+        existingProject === undefined &&
+        packedProgramPath === undefined &&
+        (this.options.environment.GHIDRA_SWIFT_DEMANGLER ?? "").trim() === ""
+          ? await (this.options.swiftDemangler ?? xcodeSwiftDemangler)({
+              environment: this.options.environment,
+              ...(options.signal === undefined
+                ? {}
+                : { signal: options.signal }),
+            })
+          : undefined;
       if (isAborted(options.signal))
         return err(cancelledBy("open_binary", options.signal));
       const headlessArguments = ghidraHeadlessArguments({
@@ -600,13 +614,18 @@ export class GhidraHeadlessLauncher implements GhidraLauncher {
           ? {}
           : { comSpec: this.options.comSpec }),
       });
-      const environment = ghidraLaunchEnvironment(
-        paths,
-        this.options.javaHome,
-        platform,
-        scriptCommand.command,
-        this.options.environment,
-      );
+      const environment = {
+        ...ghidraLaunchEnvironment(
+          paths,
+          this.options.javaHome,
+          platform,
+          scriptCommand.command,
+          this.options.environment,
+        ),
+        ...(swiftDemangler === undefined
+          ? {}
+          : { GHIDRA_SWIFT_DEMANGLER: swiftDemangler }),
+      };
       if (platform !== "win32" && this.options.javaHome === undefined)
         throw new GhidraLaunchError(
           "POSIX Ghidra requires its inspected JDK home",
@@ -674,8 +693,13 @@ export class GhidraHeadlessLauncher implements GhidraLauncher {
         command: command.command,
         arguments: command.arguments,
         runId: session.runId,
-        expectedCommand: platform !== "win32" ? command.command : null,
-        windowsVerbatimArguments: platform === "win32",
+        ...(platform === "win32"
+          ? { expectedCommand: null, windowsVerbatimArguments: true }
+          : {
+              expectedCommand: command.command,
+              windowsVerbatimArguments: false,
+              stdin: "pipe" as const,
+            }),
         platform,
         env: command.environment,
         hostEnvironment: {},
@@ -1044,8 +1068,8 @@ const validateExistingProjectOptions = (
 export const ghidraHeadlessArguments = (
   options: GhidraHeadlessArgumentOptions,
 ): readonly string[] => {
-  const scriptPath =
-    (options.platform ?? HOST_PLATFORM.platform) === "win32" ? win32 : posix;
+  const windows = (options.platform ?? HOST_PLATFORM.platform) === "win32";
+  const scriptPath = windows ? win32 : posix;
   const bridgeDirectory = scriptPath.dirname(options.bridgeScriptPath);
   const override = options.languageOverride;
   const rawBinary = options.rawBinary;
@@ -1237,6 +1261,12 @@ export const ghidraHeadlessArguments = (
     options.scriptLogPath,
     "-scriptPath",
     bridgeDirectory,
+    ...(windows
+      ? []
+      : [
+          "-preScript",
+          scriptPath.join(bridgeDirectory, GHIDRA_BRIDGE_SOURCES.ownerWatch),
+        ]),
     ...(options.dosCom !== undefined
       ? [
           "-preScript",
@@ -1326,7 +1356,7 @@ export const ghidraHeadlessArguments = (
         ]),
     ...(existing !== undefined ||
     options.packedProgramPath !== undefined ||
-    (options.platform ?? HOST_PLATFORM.platform) === "win32"
+    windows
       ? []
       : [
           "-postScript",

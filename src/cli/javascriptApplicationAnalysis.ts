@@ -1,3 +1,4 @@
+import { semanticPrecisionDefaultsText } from "../domain/javascript/javascriptSemanticPrecision.js";
 import { z } from "zod";
 import type { Logger } from "pino";
 import { JAVASCRIPT_APPLICATION_CONTRACT } from "../contracts/javascript/javascriptApplicationContract.js";
@@ -211,8 +212,7 @@ export const javaScriptApplicationCliProjection = (target: string) =>
           "Behavior when declared application integrity does not match",
       },
       semantic_precision: {
-        description:
-          "Inline JSON or JSON file with per-source semantic_precision evaluator budgets; independent of graph retention and worker memory.",
+        description: `Inline JSON or JSON file with per-source semantic_precision evaluator budgets; independent of graph retention and worker memory. Defaults: ${semanticPrecisionDefaultsText}.`,
       },
       semantic_analysis: {
         description:

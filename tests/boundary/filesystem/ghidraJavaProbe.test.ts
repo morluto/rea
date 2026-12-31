@@ -66,6 +66,60 @@ const probeHost =
           }),
       };
 
+const inspectReportedJava = async ({
+  properties,
+  reportedHome = "reported-jdk",
+  fullJdk = true,
+  outputBytes,
+}: {
+  readonly properties: string;
+  readonly reportedHome?: string;
+  readonly fullJdk?: boolean;
+  readonly outputBytes?: number;
+}) => {
+  const root = await createTestTempDirectory("rea-java-probe-");
+  const javaHome = join(root, "selected-jdk");
+  const reported = join(root, reportedHome);
+  const installDir = join(root, "ghidra");
+  await mkdir(join(installDir, "Ghidra"), { recursive: true });
+  await writeFile(
+    join(installDir, "Ghidra", "application.properties"),
+    `application.version=${SUPPORTED_GHIDRA_VERSION}\napplication.java.min=17\n`,
+  );
+  if (fullJdk) {
+    await mkdir(join(reported, "bin"), { recursive: true });
+    await writeFile(
+      join(
+        reported,
+        "bin",
+        process.platform === "win32" ? "javac.exe" : "javac",
+      ),
+      "compiler presence fixture",
+      { mode: 0o755 },
+    );
+  }
+  await writeJavaProbe(
+    javaHome,
+    `${properties}    java.home = ${reported}\n`,
+    outputBytes,
+  );
+  const inspection = await inspectGhidraInstallation(
+    {
+      resourceOwner: inspectionResources.owner,
+      environment: {},
+      installDir,
+      javaHome,
+    },
+    probeHost,
+  );
+  return {
+    inspection,
+    java: inspection.checks.find(({ name }) => name === "java"),
+    javaHome,
+    reported,
+  };
+};
+
 it.each([
   { major: 17, fullJdk: true, vmName: "Java HotSpot(TM) 64-Bit Server VM" },
   { major: 21, fullJdk: true, vmName: "Eclipse OpenJ9 VM" },
@@ -73,58 +127,26 @@ it.each([
 ])(
   "preserves the reported Unicode Java home and classifies JDK $major (full JDK: $fullJdk)",
   async ({ major, fullJdk, vmName }) => {
-    const root = await createTestTempDirectory("rea-java-probe-");
-    const configuredHome = join(root, "selected-jdk");
-    const reportedHome = join(root, "Réa逆向", `JDK ${String(major)}`);
-    const installDir = join(root, "ghidra");
-    await mkdir(join(installDir, "Ghidra"), { recursive: true });
-    await writeFile(
-      join(installDir, "Ghidra", "application.properties"),
-      `application.version=${SUPPORTED_GHIDRA_VERSION}\napplication.java.min=17\n`,
-    );
-    if (fullJdk) {
-      await mkdir(join(reportedHome, "bin"), { recursive: true });
-      await writeFile(
-        join(
-          reportedHome,
-          "bin",
-          process.platform === "win32" ? "javac.exe" : "javac",
-        ),
-        "compiler presence fixture",
-        { mode: 0o755 },
-      );
-    }
     const version = `${String(major)}.0.11`;
-    await writeJavaProbe(
-      configuredHome,
-      `    java.version = ${version}\n    java.home = ${reportedHome}\n    sun.arch.data.model = 64\n${vmName === undefined ? "" : `    java.vm.name = ${vmName}\n`}`,
-    );
+    const { inspection, java, javaHome, reported } = await inspectReportedJava({
+      properties: `    java.version = ${version}\n    sun.arch.data.model = 64\n${vmName === undefined ? "" : `    java.vm.name = ${vmName}\n`}`,
+      reportedHome: join("Réa逆向", `JDK ${String(major)}`),
+      fullJdk,
+    });
 
-    const inspection = await inspectGhidraInstallation(
-      {
-        resourceOwner: inspectionResources.owner,
-        environment: {},
-        installDir,
-        javaHome: configuredHome,
-      },
-      probeHost,
-    );
-
-    expect(inspection.javaHome).toBe(reportedHome);
+    expect(inspection.javaHome).toBe(reported);
     expect(inspection.javaVersion).toBe(version);
     expect(inspection.javaVmName).toBe(vmName);
     expect(ghidraInstallationDiagnostics(inspection).java_vm_name).toBe(
       vmName ?? null,
     );
-    expect(inspection.checks.find(({ name }) => name === "java")).toMatchObject(
-      {
-        status: fullJdk ? "passed" : "failed",
-        detail: expect.stringContaining(fullJdk ? "; JDK;" : "; runtime only;"),
-      },
-    );
+    expect(java).toMatchObject({
+      status: fullJdk ? "passed" : "failed",
+      detail: expect.stringContaining(fullJdk ? "; JDK;" : "; runtime only;"),
+    });
     expect(
       JSON.parse(
-        await readFile(join(configuredHome, "probe-arguments.json"), "utf8"),
+        await readFile(join(javaHome, "probe-arguments.json"), "utf8"),
       ),
     ).toEqual(
       expect.arrayContaining([
@@ -138,6 +160,12 @@ it.each([
 );
 
 it.each([
+  {
+    label: "known 32-bit",
+    property: "sun.arch.data.model = 32\n",
+    shown: "32-bit",
+    code: "unsupported_version",
+  },
   { label: "omitted", property: "", shown: "bitness unknown" },
   {
     label: "empty",
@@ -159,126 +187,31 @@ it.each([
     property: "sun.arch.data.model = 9007199254740993\n",
     shown: 'bitness unknown (sun.arch.data.model = "9007199254740993")',
   },
-])("keeps $label Java bitness unresolved", async ({ property, shown }) => {
-  const root = await createTestTempDirectory("rea-java-bitness-");
-  const configuredHome = join(root, "selected-jdk");
-  const reportedHome = join(root, "reported-jdk");
-  const installDir = join(root, "ghidra");
-  await mkdir(join(installDir, "Ghidra"), { recursive: true });
-  await mkdir(join(reportedHome, "bin"), { recursive: true });
-  await writeFile(
-    join(
-      reportedHome,
-      "bin",
-      process.platform === "win32" ? "javac.exe" : "javac",
-    ),
-    "fixture",
-    {
-      mode: 0o755,
-    },
-  );
-  await writeFile(
-    join(installDir, "Ghidra", "application.properties"),
-    `application.version=${SUPPORTED_GHIDRA_VERSION}\napplication.java.min=17\n`,
-  );
-  await writeJavaProbe(
-    configuredHome,
-    `    java.version = 21.0.11\n    java.home = ${reportedHome}\n${property}`,
-  );
-
-  const inspection = await inspectGhidraInstallation(
-    {
-      resourceOwner: inspectionResources.owner,
-      environment: {},
-      installDir,
-      javaHome: configuredHome,
-    },
-    probeHost,
-  );
-
-  expect(inspection.status).toBe("unavailable");
-  expect(inspection.checks.find(({ name }) => name === "java")).toMatchObject({
-    status: "failed",
-    code: "version_unresolved",
-    detail: expect.stringContaining(shown),
-  });
-  expect(
-    inspection.checks.find(({ name }) => name === "java")?.detail,
-  ).not.toMatch(/(?:0-bit|9007199254740992-bit)/);
-});
-
-it("keeps a known 32-bit Java report classified as unsupported", async () => {
-  const root = await createTestTempDirectory("rea-java-bitness-known-");
-  const configuredHome = join(root, "selected-jdk");
-  const reportedHome = join(root, "reported-jdk");
-  const installDir = join(root, "ghidra");
-  await mkdir(join(installDir, "Ghidra"), { recursive: true });
-  await mkdir(join(reportedHome, "bin"), { recursive: true });
-  await writeFile(
-    join(
-      reportedHome,
-      "bin",
-      process.platform === "win32" ? "javac.exe" : "javac",
-    ),
-    "fixture",
-    {
-      mode: 0o755,
-    },
-  );
-  await writeFile(
-    join(installDir, "Ghidra", "application.properties"),
-    `application.version=${SUPPORTED_GHIDRA_VERSION}\napplication.java.min=17\n`,
-  );
-  await writeJavaProbe(
-    configuredHome,
-    `    java.version = 21.0.11\n    java.home = ${reportedHome}\n    sun.arch.data.model = 32\n`,
-  );
-
-  const inspection = await inspectGhidraInstallation(
-    {
-      resourceOwner: inspectionResources.owner,
-      environment: {},
-      installDir,
-      javaHome: configuredHome,
-    },
-    probeHost,
-  );
-
-  expect(inspection.checks.find(({ name }) => name === "java")).toMatchObject({
-    status: "failed",
-    code: "unsupported_version",
-    detail: expect.stringContaining("32-bit"),
-  });
-});
+])(
+  "refuses $label Java bitness as $shown",
+  async ({ property, shown, code = "version_unresolved" }) => {
+    const { inspection, java } = await inspectReportedJava({
+      properties: `    java.version = 21.0.11\n${property}`,
+    });
+    expect(inspection.status).toBe("unavailable");
+    expect(java).toMatchObject({
+      status: "failed",
+      code,
+      detail: expect.stringContaining(shown),
+    });
+    expect(java?.detail).not.toMatch(/(?:0-bit|9007199254740992-bit)/);
+  },
+);
 
 it("bounds the Java version probe and reports an over-budget probe as a failed Java check", async () => {
-  const root = await createTestTempDirectory("rea-java-probe-bound-");
-  const configuredHome = join(root, "selected-jdk");
-  const installDir = join(root, "ghidra");
-  await mkdir(join(installDir, "Ghidra"), { recursive: true });
-  await writeFile(
-    join(installDir, "Ghidra", "application.properties"),
-    `application.version=${SUPPORTED_GHIDRA_VERSION}\napplication.java.min=17\n`,
-  );
-  await writeJavaProbe(
-    configuredHome,
-    "java.version = 21.0.11\n",
-    1024 * 1024 + 1,
-  );
-
-  const inspection = await inspectGhidraInstallation(
-    {
-      resourceOwner: inspectionResources.owner,
-      environment: {},
-      installDir,
-      javaHome: configuredHome,
-    },
-    probeHost,
-  );
+  const { inspection, java, javaHome } = await inspectReportedJava({
+    properties: "java.version = 21.0.11\n",
+    outputBytes: 1024 * 1024 + 1,
+  });
 
   expect(inspection.javaVersion).toBeNull();
-  expect(inspection.javaHome).toBe(configuredHome);
-  expect(inspection.checks.find(({ name }) => name === "java")).toMatchObject({
+  expect(inspection.javaHome).toBe(javaHome);
+  expect(java).toMatchObject({
     status: "failed",
     code: "runtime_unavailable",
   });

@@ -128,6 +128,7 @@ const malformedAt = (
 ): Result<never, RegionDecodeFailure> =>
   err({
     kind: "malformed",
+    offset,
     message: `byte offset ${String(offset)}: ${detail}`,
   });
 

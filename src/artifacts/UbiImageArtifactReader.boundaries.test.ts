@@ -1,3 +1,4 @@
+import { createDeferred } from "../../tests/fixtures/deferred.js";
 import { artifactPreparationRecoveryCases } from "../../tests/fixtures/artifactReaderLifecycle.js";
 import { truncate } from "node:fs/promises";
 import { buffer } from "node:stream/consumers";
@@ -486,10 +487,7 @@ it.each([
   const deadline = new AbortController();
   try {
     const [volume] = await collectEntries(reader);
-    let acknowledgeReadAhead!: () => void;
-    const readAhead = new Promise<void>((resolve) => {
-      acknowledgeReadAhead = resolve;
-    });
+    const readAhead = createDeferred<void>();
     const lastReadPosition = BigInt(
       (layouts.length + 1) * wide.pebSize + wide.dataOffset + 64 * 1024,
     );
@@ -508,7 +506,7 @@ it.each([
     ) => {
       const result = await Reflect.apply(nativeRead, admitted.handle, args);
       if (args[3] === lastReadPosition) {
-        acknowledgeReadAhead();
+        readAhead.resolve();
         if (held !== null) await heldRead;
       }
       return result;
@@ -523,7 +521,7 @@ it.each([
       volumeStream.once("data", () => volumeStream.pause());
       const failure = await Promise.race([
         (async () => {
-          await readAhead;
+          await readAhead.promise;
           await setImmediate(undefined, { signal: deadline.signal });
           expect(volumeStream.isPaused()).toBe(true);
           expect(volumeStream.readableLength).toBeGreaterThanOrEqual(

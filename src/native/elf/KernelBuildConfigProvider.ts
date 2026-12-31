@@ -6,7 +6,10 @@ import {
 } from "../../resources/index.js";
 import type { KernelBuildConfigPort } from "../../ports/binaryDiagnostics/KernelBuildConfigPort.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
-import { AnalysisResourceConstraintError } from "../../domain/analysisErrorCore.js";
+import {
+  AnalysisResourceConstraintError,
+  parameterFileSizeConstraint,
+} from "../../domain/analysisErrorCore.js";
 import { projectOfflineArtifactFailure } from "../../providers/classifyProviderFailure.js";
 import {
   kernelBuildConfigBudgetLimit,
@@ -112,12 +115,24 @@ const kernelBuildConfigFailure = (
           failure instanceof ArtifactReaderFailure &&
           failure.reason === "limit"
         ) {
+          const context = reportedBudgetContext(input);
+          if (failure.boundary === "file-size")
+            return parameterFileSizeConstraint(
+              OPERATION,
+              failure.message,
+              kernelBuildConfigBudgetLimit(
+                "max_file_bytes",
+                input.max_file_bytes,
+              ),
+              failure.observedBytes,
+              { cause: failure, reportedLimitContext: context },
+            );
           return new AnalysisResourceConstraintError(
             OPERATION,
             failure.boundary ?? "memory",
             failure.message,
-            reportedBudgetContext(input),
-            failure.boundary !== "capacity" && failure.boundary !== "file-size"
+            context,
+            failure.boundary !== "capacity"
               ? { cause: failure }
               : {
                   cause: failure,

@@ -2,6 +2,7 @@ import { err, ok, type Result } from "../domain/result.js";
 import { PRODUCT_IDENTITY } from "../identity.js";
 import { resolveClientConfigTransactionPath } from "./ClientConfigPath.js";
 import {
+  legacyClientServer,
   legacyClientServerPath,
   shadowedClientServers,
   withClientServers,
@@ -13,7 +14,7 @@ import type { SetupClient } from "./SupportedClients.js";
 import {
   aggregateUninstallStatus,
   item,
-  type UninstallAction,
+  uninstallItemActions,
   type UninstallFileSystem,
   type UninstallItem,
 } from "./UninstallShared.js";
@@ -107,14 +108,14 @@ export const ownedRegistrationRemoval = (
       : Object.hasOwn(parsed.servers, name)
         ? clientRegistrationOwnership(parsed.servers[name], client)
         : undefined;
-  const legacyPath = legacyClientServerPath(parsed, name);
+  const entry = legacyClientServer(parsed, name);
   const legacy =
-    legacyPath === undefined
+    entry === undefined
       ? undefined
-      : clientRegistrationOwnership(parsed.legacyServers[name], client);
+      : clientRegistrationOwnership(entry.value, client);
   return {
     removeNative: native === "owned",
-    legacyPath: legacy === "owned" ? legacyPath : undefined,
+    legacyPath: legacy === "owned" ? entry?.path : undefined,
     ownershipUnknown: native === "unknown" || legacy === "unknown",
   };
 };
@@ -201,20 +202,16 @@ export const registrationRemovalDocument = (
 export const collapseUninstallItems = (
   items: readonly UninstallItem[],
 ): UninstallItem[] => {
-  const grouped = new Map<string, UninstallAction[]>();
+  const grouped = new Map<string, UninstallItem[]>();
   for (const next of items) {
-    const { name, actions, ...action } = next;
-    const group = grouped.get(name) ?? [];
-    group.push(
-      ...(actions !== undefined && actions.length > 0 ? actions : [action]),
-    );
-    grouped.set(name, group);
+    const group = grouped.get(next.name);
+    if (group === undefined) grouped.set(next.name, [next]);
+    else group.push(next);
   }
-  return [...grouped].map(([name, actions]) => {
-    const first = actions[0];
-    if (first === undefined)
-      throw new Error("Uninstall outcome group has no actions.");
-    if (actions.length === 1) return { name, ...first };
+  return [...grouped].map(([name, group]) => {
+    const [first, ...others] = group;
+    if (first !== undefined && others.length === 0) return first;
+    const actions = group.flatMap(uninstallItemActions);
     const status = aggregateUninstallStatus(actions);
     return {
       name,

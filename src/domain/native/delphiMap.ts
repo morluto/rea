@@ -23,13 +23,13 @@ export const DELPHI_MAP_FILE_BYTES = {
 export const delphiMapFileLimit = (effective: number) =>
   parameterBudgetLimit("max_file_bytes", DELPHI_MAP_FILE_BYTES, effective);
 
-const address = z
-  .string()
-  .regex(/^[0-9A-Fa-f]+:[0-9A-Fa-f]+$/u)
-  .describe("Recorded hexadecimal segment:offset coordinate");
+const coordinate = z.string().regex(/^[0-9A-Fa-f]+:[0-9A-Fa-f]+$/u);
+const address = coordinate.describe(
+  "Recorded hexadecimal segment:offset coordinate",
+);
 const nonnegative = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 const line = nonnegative.positive();
-const collection = z.enum(["publics", "lines", "segments"]);
+const collection = z.enum(["publics", "lines", "segments", "segment_summary"]);
 const maximumPageRows = 128;
 
 export const inspectDelphiMapInputSchema = z
@@ -37,8 +37,12 @@ export const inspectDelphiMapInputSchema = z
     path: absoluteLocalPathStringSchema,
     collection: collection
       .default("publics")
-      .describe("Select public symbols, source lines, or detailed segments"),
-    address: address.optional().describe("Match an exact MAP segment:offset"),
+      .describe(
+        "Select public symbols, source lines, detailed segments, or the segment summary",
+      ),
+    address: coordinate
+      .optional()
+      .describe("Match an exact coordinate from the selected MAP table"),
     symbol: z
       .string()
       .min(1)
@@ -92,12 +96,23 @@ const sourceRow = z.strictObject({
   source_line: z.string().regex(/^[0-9]+$/u),
   map_line: line,
 });
-const segmentRow = z.strictObject({
-  kind: z.literal("segment"),
-  address,
+const segmentColumns = {
   length_hex: z.string().regex(/^[0-9a-f]+$/iu),
   segment_class: z.string(),
   segment_name: z.string(),
+};
+const segmentSummaryRow = z.strictObject({
+  kind: z.literal("segment_summary"),
+  address: coordinate.describe(
+    "Printed start coordinate with an unverified address space",
+  ),
+  ...segmentColumns,
+  map_line: line,
+});
+const segmentRow = z.strictObject({
+  kind: z.literal("segment"),
+  address,
+  ...segmentColumns,
   segment_group: z.string(),
   module: z.string(),
   attributes: z
@@ -117,6 +132,15 @@ const table = z.strictObject({
   first_malformed_line: line.nullable(),
 });
 
+const entryPointDeclaration = z.strictObject({ address, map_line: line });
+const programEntryPoint = z.strictObject({
+  first_declaration: entryPointDeclaration,
+  declarations: line,
+  conflicting_declaration: entryPointDeclaration
+    .exactOptional()
+    .describe("First later declaration with a different recorded coordinate"),
+});
+
 export const delphiMapSchema = z.strictObject({
   artifact: z.strictObject({
     path: localPathStringSchema,
@@ -126,15 +150,29 @@ export const delphiMapSchema = z.strictObject({
   format: z.literal("rad-studio-style-map"),
   compiler: z.null(),
   executable_association: z.literal("unverified"),
+  program_entry_point: programEntryPoint
+    .nullable()
+    .exactOptional()
+    .describe(
+      "Recorded entry declarations in the MAP, with no executable binding",
+    ),
   collection,
   tables: z.strictObject({
     by_name: table,
     by_value: table,
     lines: table,
     segments: table.optional(),
+    segment_summary: table.optional(),
   }),
   rows: z
-    .array(z.discriminatedUnion("kind", [publicRow, sourceRow, segmentRow]))
+    .array(
+      z.discriminatedUnion("kind", [
+        publicRow,
+        sourceRow,
+        segmentRow,
+        segmentSummaryRow,
+      ]),
+    )
     .max(maximumPageRows),
   source_tables: z.array(sourceTable).max(maximumPageRows),
   page: z.strictObject({

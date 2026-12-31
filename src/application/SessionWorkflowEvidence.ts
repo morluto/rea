@@ -5,7 +5,7 @@ import {
   composedLimitationBudget,
   createObservedWorkflowEvidence,
   executeComposedWorkflow,
-  recordWorkflowUnknowns,
+  recordWorkflowUnknownsForRequest,
   retainComposedWorkflowSources,
   retainPartialWorkflowEvidence,
   workflowSnapshotRecord,
@@ -120,13 +120,16 @@ export const executeSessionWorkflowEvidence = async (
       if (!snapshot.ok) return err(snapshot.error);
     }
   }
-  const unknowns = recordWorkflowUnknowns({
-    name,
-    result: result.value.result,
-    evidenceId: evidence.evidence_id,
-    recordUnknown: (unknown) => session.recordUnknown(unknown),
-    evidenceRetained: true,
-  });
+  const unknowns = await recordWorkflowUnknownsForRequest(
+    {
+      name,
+      result: result.value.result,
+      evidenceId: evidence.evidence_id,
+      recordUnknown: (unknown) => session.recordUnknown(unknown),
+      evidenceRetained: true,
+    },
+    signal,
+  );
   return unknowns.ok ? ok({ evidence, recorded }) : unknowns;
 };
 

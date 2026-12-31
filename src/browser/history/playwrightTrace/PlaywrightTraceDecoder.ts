@@ -42,7 +42,7 @@ import { readTraceStream } from "./TraceStream.js";
 import { traceFailure } from "./TraceFailure.js";
 import type { AnalysisSettingsReader } from "../../../domain/analysisSettings.js";
 import type { ArtifactMemberCount } from "../../../domain/artifactReaderLimits.js";
-import { operationZipMemberCount } from "../../../config/artifactMemberCount.js";
+import { runtimeArtifactMemberCount } from "../../../config/artifactMemberCount.js";
 
 const PLAYWRIGHT_TRACE_FORMAT = "playwright-trace";
 
@@ -95,7 +95,6 @@ const readStreams = async (
       profileKnown: false,
       ...(signal === undefined ? {} : { signal }),
     });
-    inventory.streams.push(stream);
     appendToMapList(profiles, member.path, stream);
   }
   for (const { entry, member } of selected.filter((row) =>
@@ -107,17 +106,15 @@ const readStreams = async (
       paired.length === 1 &&
       paired[0]?.version === 10 &&
       paired[0].state === "supported";
-    inventory.streams.push(
-      await readTraceStream({
-        inventory,
-        reader,
-        entry,
-        member,
-        budget,
-        profileKnown: known,
-        ...(signal === undefined ? {} : { signal }),
-      }),
-    );
+    await readTraceStream({
+      inventory,
+      reader,
+      entry,
+      member,
+      budget,
+      profileKnown: known,
+      ...(signal === undefined ? {} : { signal }),
+    });
   }
 };
 
@@ -212,7 +209,7 @@ class TraceArchiveRead {
     );
     this.inventory = facts;
     await assertTraceArchive(this.path, source, hash.bytes, this.signal);
-    const memberCount = operationZipMemberCount(
+    const memberCount = runtimeArtifactMemberCount(
       this.environment,
       this.settings,
     );

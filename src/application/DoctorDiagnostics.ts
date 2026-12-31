@@ -264,7 +264,9 @@ const observeHost = async (host: DoctorHost): Promise<HostObservation> => {
   const macosVersion =
     host.platform === "darwin" ? await host.macosVersion() : undefined;
   const linuxDistribution =
-    host.platform === "linux" ? await host.linuxDistribution() : undefined;
+    host.platform === "linux" || host.platform === "android"
+      ? await host.linuxDistribution()
+      : undefined;
   const hopper = hopperSetupSupport(host, macosVersion, linuxDistribution);
   const macosMajor = macosMajorVersion(macosVersion);
   if (host.platform === "darwin" && macosMajor === undefined)
@@ -285,7 +287,9 @@ const observeHost = async (host: DoctorHost): Promise<HostObservation> => {
     (host.platform === "darwin" &&
       macosMajor !== undefined &&
       macosMajor >= 12) ||
-    (host.platform === "linux" && supportsReaHost(linuxDistribution)) ||
+    ((host.platform === "linux" ||
+      (host.platform === "android" && linuxDistribution?.id === "termux")) &&
+      supportsReaHost(linuxDistribution)) ||
     windowsNativeHostSupported(host);
   const detail =
     macosVersion ??

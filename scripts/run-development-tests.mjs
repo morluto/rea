@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import {
   developmentTestPlan,
   parseDevelopmentTestRequest,
+  unrelatedTestBaseMessage,
 } from "./lib/development-tests.mjs";
 import { projectForTest } from "./lib/test-projects.mjs";
 
@@ -54,10 +55,14 @@ try {
         ["rev-parse", "--is-shallow-repository"],
         true,
       );
-      if (shallow.code === 0 && shallow.stdout.trim() === "true")
-        throw new Error(
-          `No merge base found for HEAD and ${request.base} in this shallow checkout. Deepen the history for both refs (for example, with git fetch --unshallow), then retry.`,
-        );
+      if (shallow.code === 0) {
+        if (shallow.stdout.trim() === "true")
+          throw new Error(
+            `No merge base found for HEAD and ${request.base} in this shallow checkout. Deepen the history for both refs (for example, with git fetch --unshallow), then retry.`,
+          );
+        if (shallow.stdout.trim() === "false")
+          throw new Error(unrelatedTestBaseMessage(request.base));
+      }
     }
     if (base.code !== 0)
       throw new Error(

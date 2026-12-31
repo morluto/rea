@@ -149,6 +149,12 @@ The observed mitmproxy 12.2.3/12.3.1 `SaveHar` profile can emit `postData.text: 
 for a missing request body. REA preserves that reported null, omitting the
 optional field only from its validation copy for this exact producer profile;
 it does not invent an empty string or body bytes.
+When a request has no response, such as after a refused connection or a failed
+DNS lookup, mitmproxy 12.2.3, 12.3.1 and 12.3.2 report `response.status` `0` with
+an empty `response.content` and any error in `response._error`. REA keeps the
+entry as recorded and fills in the required `size` and `mimeType` only in its
+validation copy. The record's `limitations` say that it holds no response. Other
+mitmproxy versions with such an entry stay validation failures.
 The observed Playwright 1.58.2, 1.64.1, 1.65.1 and 1.65.2 profiles can report a bracketed IPv6
 `serverIPAddress`, forwarded from Chromium's `remoteIPAddress` through
 [Playwright's HAR tracer](https://github.com/microsoft/playwright/blob/v1.64.1/packages/playwright-core/src/server/har/harTracer.ts).
@@ -174,6 +180,13 @@ without a lower bound. REA retains finite negative values in reported Evidence
 and replaces them only in its validation copy for this declared producer. The
 record's `limitations` say that a negative time is not a measurement. The rules
 for other timings and other producers stay the same.
+The same writer reports `null` for a page's `onContentLoad` or `onLoad` when it
+recorded no such event, for example when you save the log while the page is still
+loading:
+[it subtracts the page start from a time that was never set](https://github.com/ChromeDevTools/devtools-frontend/blob/63739e8ec45ca01b9e4be9b8b05946acdadd8f1f/front_end/models/har/Log.ts#L69-L75).
+REA retains the `null` in reported Evidence and omits the field only from
+its validation copy for this declared producer. The capture's `limitations` say
+that the time is unknown and that unfinished requests may be missing.
 Safari exports, declared as `WebKit Web Inspector` `605.1.15` or `1.0`, report
 `expires` as `""` for a response cookie without an expiry date:
 [the WebKit HAR writer](https://github.com/WebKit/WebKit/blob/35617c1d20f05dcbc0ebcbb326d29723edc30105/Source/WebInspectorUI/UserInterface/Controllers/HARBuilder.js)

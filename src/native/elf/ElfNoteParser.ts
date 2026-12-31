@@ -464,6 +464,12 @@ const decodeCoreFile = (
   const cachedScan = text.scans.get(scanKey);
   if (cachedScan === -1) return null;
   if (cachedScan === undefined) {
+    for (let at = headerSize; at < tableBytes; at += entrySize) {
+      if (reader.word(at, bits) >= reader.word(at + wordSize, bits)) {
+        text.scans.set(scanKey, -1);
+        return null;
+      }
+    }
     chargeText(text, descriptor.length - tableBytes, "scanned");
   }
 

@@ -46,6 +46,12 @@ export const registerProcessCommands = (
     },
     {
       operations: [{ name: "capture_process_scenario", flags: {} }],
+      source: {
+        kind: "host",
+        outputContracts: [
+          contractNamed(SESSION_TOOL_CONTRACTS, "capture_process_scenario"),
+        ],
+      },
     },
   );
   registerContractCommand(

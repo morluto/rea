@@ -15,7 +15,7 @@ import {
   stopProviderProcessFixture,
   waitForProviderProcessReady,
 } from "../../fixtures/providerProcess.js";
-import { createDeferred } from "../../fixtures/binarySession.js";
+import { createDeferred } from "../../fixtures/deferred.js";
 import { createSqliteDatabaseFixture } from "../../fixtures/sqlite/database.js";
 import {
   createTestWorkspace,
