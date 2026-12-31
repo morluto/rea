@@ -158,6 +158,17 @@ describe("DefineButton2 records without actions", () => {
     });
   });
 
+  it("rejects bytes after the terminator when it declares no actions", () => {
+    expect(decode(34, [...header, 0, 7, 0])).toMatchObject({
+      ok: false,
+      error: { kind: "malformed" },
+    });
+    expect(decode(34, [...header, ...record, 0, 0])).toMatchObject({
+      ok: false,
+      error: { kind: "malformed" },
+    });
+  });
+
   it("accepts terminated empty and nonempty record lists", () => {
     expect(decode(34, [...header, 0])).toMatchObject({ ok: true });
     expect(decode(34, [...header, ...record, 0])).toMatchObject({

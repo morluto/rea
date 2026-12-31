@@ -61,8 +61,10 @@ export const readButton = (
 
   if (bytes[2]! & 0xfe) return "malformed";
   const offset = reader.u16(3);
-  if (offset === 0)
-    return afterButtonRecords(code, bytes) < 0 ? "malformed" : "ok";
+  if (offset === 0) {
+    const end = afterButtonRecords(code, bytes);
+    return end < 0 || end !== bytes.length ? "malformed" : "ok";
+  }
   let at = 3 + offset;
   if (
     at > bytes.length ||
