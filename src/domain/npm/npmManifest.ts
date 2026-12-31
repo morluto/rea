@@ -48,28 +48,59 @@ export const decodeNpmManifest = (bytes: Uint8Array): NpmManifestDecoding => {
 };
 
 const GITHUB_SHORTHAND = /^[^\s@:/#.][^\s@:/#]*\/[^\s@:/#]+(?:#|$)/u;
-const SCP_ADDRESS =
-  /^(?:[^\s@:/#]+@[^\s@:/#]+|[^\s@:/#]+:[^\s/#]*@[^\s@:/#]+\.[^\s@:/#]+):/u;
+const PASSWORD_ADDRESS = /^[^\s@:/#]+:[^\s/#]*@[^\s@:/#]+\.[^\s@:/#]+:/u;
 const FOLDER = /^(?:file:|\.|~\/|\/|[a-z]:)/iu;
 const GIT_USER_INFO =
   /^((?:git|git\+[a-z]+|ssh|github|gitlab|bitbucket|gist|sourcehut):)?[^\s/#]+@/iu;
 
+const HOSTED_WEB_ADDRESS =
+  /^(https?):\/\/(?:[^/?#]*@)?(?:www\.)?([^/?#:]+)(?::[0-9]*)?\/([^?#]*)/iu;
+const HOSTED_USER_ADDRESS = /^[^/#]*@(?:www\.)?([^\s@:/#]+)[:/](?!\/)([^?#]*)/u;
+
+const HOSTED_REPOSITORY_PATHS: ReadonlyMap<string, RegExp> = new Map([
+  ["github.com", /^[^/]+\/[^/]+(?:\/|\/tree(?:\/.*)?)?$/u],
+  ["bitbucket.org", /^[^/]+\/[^/]+(?:\/(?!get(?:\/|$)).*)?$/u],
+  [
+    "gitlab.com",
+    /^(?!.*\/-\/)(?!.*\/archive\.tar\.gz)(?=.*[^/].*\/).+\/[^/]+$/u,
+  ],
+  ["gist.github.com", /^(?:[^/]+\/?|[^/]*\/[^/]+(?:\/(?!raw(?:\/|$)).*)?)$/u],
+  ["git.sr.ht", /^[^/]+\/[^/]+(?:\/(?!archive(?:\/|$)).*)?$/u],
+]);
+
+const isHostedRepository = (spec: string): boolean => {
+  const web = HOSTED_WEB_ADDRESS.exec(spec);
+  if (web !== null) {
+    const host = web[2]!.toLowerCase();
+    return (
+      (web[1]!.toLowerCase() === "https" || host === "github.com") &&
+      HOSTED_REPOSITORY_PATHS.get(host)?.test(web[3]!) === true
+    );
+  }
+  const address = HOSTED_USER_ADDRESS.exec(spec);
+  return (
+    address !== null &&
+    HOSTED_REPOSITORY_PATHS.get(address[1]!)?.test(address[2]!) === true
+  );
+};
+
 export const npmDependencySource = (spec: string): NpmDependencySource => {
   if (FOLDER.test(spec)) return "path";
   if (/^npm:/iu.test(spec)) return "alias";
-  if (/^https?:/iu.test(spec)) return "url";
   if (
     /^(?:git|git\+[a-z]+|ssh|github|gitlab|bitbucket|gist|sourcehut):/iu.test(
       spec,
     ) ||
-    SCP_ADDRESS.test(spec) ||
-    GITHUB_SHORTHAND.test(spec)
+    PASSWORD_ADDRESS.test(spec) ||
+    GITHUB_SHORTHAND.test(spec) ||
+    isHostedRepository(spec)
   )
     return "git";
-  if (/^[a-z][a-z0-9+.-]*:/iu.test(spec)) return "other";
-  return spec.includes("/") || /\.(?:tgz|tar\.gz|tar)$/iu.test(spec)
-    ? "path"
-    : "registry";
+  if (/^https?:/iu.test(spec)) return "url";
+  if (/^[a-z]+:/iu.test(spec)) return "other";
+  if (spec.includes("/") || /\.(?:tgz|tar\.gz|tar)$/iu.test(spec))
+    return "path";
+  return spec.includes(":") ? "other" : "registry";
 };
 
 const redactDependencySpec = (

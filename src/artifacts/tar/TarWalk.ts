@@ -60,9 +60,15 @@ export interface TarMember {
   readonly limitations: readonly string[];
 }
 
+export interface TarEntryReading {
+  readonly name: string;
+  readonly isFile: boolean;
+  readonly bodyBytes: number;
+}
+
 export interface TarWalkObserver {
-  extension(typeflag: number, data: Buffer): void;
-  entry(header: Buffer): void;
+  extension(header: Buffer, data: Buffer): void;
+  entry(header: Buffer, reading: TarEntryReading): void;
 }
 
 export type TarEndState = "end-marker" | "eof" | "malformed" | "truncated";
@@ -517,7 +523,7 @@ export const walkTar = async (
           );
           break;
         }
-        observer?.extension(typeflag, data);
+        observer?.extension(block, data);
         if (
           typeflag === TAR_TYPEFLAGS.paxLocal ||
           typeflag === TAR_TYPEFLAGS.paxGlobal
@@ -555,7 +561,6 @@ export const walkTar = async (
         }
         continue;
       }
-      observer?.entry(block);
       const warnings = local?.warnings;
       const memberLimitations = warnings?.map(({ text }) => text) ?? [];
       const storedName =
@@ -590,6 +595,14 @@ export const walkTar = async (
         }
       }
       const stored = tarStoredDataBytes(header.typeflag, storedName, size);
+      const sourcePath = name;
+      const path = withoutRedundantSegments(name);
+      const role = memberRole(typeflag, name, path, sparse);
+      observer?.entry(block, {
+        name,
+        isFile: "member" in role && role.member === "file",
+        bodyBytes: stream.position - dataOffset + stored,
+      });
       const skipped = await stream.skip(stored, signal);
       if (skipped < stored) {
         stop(
@@ -604,9 +617,6 @@ export const walkTar = async (
         paxValue(global, records, "GNU.dumpdir") !== undefined
       )
         unreportedDumpLists += 1;
-      const sourcePath = name;
-      const path = withoutRedundantSegments(name);
-      const role = memberRole(typeflag, name, path, sparse);
       const symlinkBytes =
         "member" in role && role.member === "symlink"
           ? paxLink === undefined

@@ -8,6 +8,7 @@ import {
   paxRecords,
   tarFixture,
   tarMembers,
+  writeTarChecksum,
   type TarFixtureMember,
 } from "../../tests/fixtures/tar.js";
 import { bufferByteSource } from "../domain/byteSource.js";
@@ -288,6 +289,26 @@ it.each<readonly [string, readonly TarFixtureMember[]]>([
     ],
   ],
   ["an old GNU long name", [longName("N"), renamed]],
+  [
+    "a file name that ends in a slash and hides an entry",
+    [{ name: "package/dir/", data: tarMembers([scripted]) }],
+  ],
+  [
+    "a long name that ends in a slash and hides an entry",
+    [
+      { ...longName("L"), data: "package/dir/\0" },
+      { name: "package/a", data: tarMembers([scripted]) },
+    ],
+  ],
+  [
+    "a link name on a file that hides an entry",
+    [{ name: "package/a", linkname: "x", data: tarMembers([scripted]) }],
+  ],
+  [
+    "a pax path with a NUL",
+    [{ ...renamed, pax: { path: "package/package.json\0x" } }],
+  ],
+  ["a pax path of digits", [{ ...scripted, pax: { path: "0" } }]],
 ])(
   "does not trust a list after %s, which npm reads differently",
   async (_, last) => {
@@ -310,8 +331,47 @@ it.each<readonly [string, TarFixtureMember]>([
     "a pax path that ends in a slash",
     { ...manifest({}), pax: { path: "package/package.json/" } },
   ],
+  ["a link name", { ...manifest({}), linkname: "x" }],
+  ["a pax entry type", { ...manifest({}), pax: { type: "Directory" } }],
+  ["a pax parser field", { ...manifest({}), pax: { ignore: "1" } }],
 ])("does not trust a package.json with %s", async (_, last) => {
   const report = await inspect([scripted, last]);
+  expect(report.coverage.status).toBe("partial");
+});
+
+const editedHeader = (edit: (header: Buffer) => void, signed = false) => {
+  const bytes = tarMembers([manifest({})]);
+  const header = bytes.subarray(0, 512);
+  edit(header);
+  writeTarChecksum(header);
+  if (signed) {
+    const declared = Number.parseInt(header.toString("latin1", 148, 154), 8);
+    const highBytes = header.filter((byte) => byte > 127).length;
+    header.write(
+      (declared - 256 * highBytes).toString(8).padStart(6, "0"),
+      148,
+    );
+  }
+  return bytes;
+};
+
+it.each<readonly [string, Buffer]>([
+  [
+    "a full-length prefix mark without a prefix",
+    editedHeader((header) => header.writeUInt8(65, 475)),
+  ],
+  [
+    "a signed checksum",
+    editedHeader((header) => header.write("é/package.json\0", 0), true),
+  ],
+  [
+    "a number form npm refuses",
+    editedHeader((header) => header.writeUInt8(0x81, 329)),
+  ],
+])("does not trust a package.json with %s", async (_, last) => {
+  const report = await inspectBytes(
+    Buffer.concat([tarMembers([scripted]), last, Buffer.alloc(1024)]),
+  );
   expect(report.coverage.status).toBe("partial");
 });
 

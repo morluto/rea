@@ -22,14 +22,54 @@ it.each([
       "git+ssh://git@example.com:u/r.git",
       "git@github.com:u/r.git",
       "user:token@github.com:u/r",
+      "alice@github.com:u/r",
+      "git@github.com/u/r",
+      "git@www.github.com:u/r/tree/main",
+      "git@gitlab.com:group/team/r",
+      "git@bitbucket.org:u/r",
+      "git@gist.github.com:abc123",
+      "git@git.sr.ht:u/r",
+      "https://github.com/u/r",
+      "https://user@GitLab.com/group/team/r.git#v1",
     ],
   ],
-  ["url", ["https://example.com/x.tgz", "HTTP://example.com/x"]],
+  [
+    "url",
+    [
+      "https://example.com/x.tgz",
+      "HTTP://example.com/x",
+      "https://github.com/u/r/archive/v1.tar.gz",
+      "https://gitlab.com/u/r/-/archive/v1/r.tar.gz",
+      "http://gitlab.com/u/r",
+    ],
+  ],
   [
     "path",
-    ["file:../x", "../x", "~/x", "/x", "C:\\x", "x.tgz", "a/b/c", "@s/x"],
+    [
+      "file:../x",
+      "../x",
+      "~/x",
+      "/x",
+      "C:\\x",
+      "x.tgz",
+      "a/b/c",
+      "@s/x",
+      "alice@git.example.com:org/repo",
+      "alice@git.example.com:org/sub/repo",
+      "git@github.com:org/sub/repo",
+      "git@gitlab.com:/org/repo",
+    ],
   ],
-  ["other", ["workspace:*", "link:../x", "catalog:", "ftp://example.com/x"]],
+  [
+    "other",
+    [
+      "workspace:*",
+      "link:../x",
+      "catalog:",
+      "ftp://example.com/x",
+      "git@host:x",
+    ],
+  ],
 ] as const)("classifies %s specs by their spelling", (source, specs) => {
   expect(specs.map(npmDependencySource)).toEqual(specs.map(() => source));
 });
@@ -116,7 +156,7 @@ it("removes credentials from addresses and keeps malformed siblings apart", () =
 });
 
 it.each([
-  ["alice@git.example.com:o/r.git", "git.example.com:o/r.git"],
+  ["alice@github.com:o/r.git", "github.com:o/r.git"],
   ["user:t@k:en@github.com:o/r#v1", "github.com:o/r#v1"],
   ["github:user:token@o/r", "github:o/r"],
   ["gist:user:token@abc123", "gist:abc123"],
@@ -131,6 +171,7 @@ it.each([
 
 it.each([
   "//vendor@cache/pkg",
+  "alice@git.example.com:org/sub/repo",
   "/srv/vendor:x@cache",
   "file://vendor@cache/pkg",
   "file:git@old:pkg",
