@@ -48,7 +48,8 @@ export const decodeNpmManifest = (bytes: Uint8Array): NpmManifestDecoding => {
 };
 
 const GITHUB_SHORTHAND = /^[^\s@:/#.][^\s@:/#]*\/[^\s@:/#]+(?:#|$)/u;
-const FOLDER = /^(?:file:|\.|~\/|\/|[a-z]:)/iu;
+const FOLDER = /^(?:file:|\.|~\/|[\\/]|[a-z]:)/iu;
+const URL_SCHEME = /^\s*[a-z][a-z0-9+.-]*:\/\//iu;
 const GIT_USER_INFO =
   /^((?:git|git\+[a-z]+|ssh|github|gitlab|bitbucket|gist|sourcehut):)?[^\s/#]+@/iu;
 
@@ -154,7 +155,8 @@ const redactDependencySpec = (
   spec: string,
   source: NpmDependencySource,
 ): Pick<NpmDependency, "spec" | "credentials_redacted"> => {
-  if (FOLDER.test(spec)) return { spec };
+  if (FOLDER.test(spec) || (source === "path" && !URL_SCHEME.test(spec)))
+    return { spec };
   const recorded = redactRecordedTransportUrl(spec);
   if (recorded.url_credentials_redacted)
     return { spec: recorded.url, credentials_redacted: true };

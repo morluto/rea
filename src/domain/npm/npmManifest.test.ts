@@ -171,6 +171,10 @@ it.each([
 
 it.each([
   "//vendor@cache/pkg",
+  " //vendor@cache/pkg",
+  "\\\\vendor@cache\\share\\pkg.tgz",
+  "\\\\vendor@cache\\share",
+  "\\/vendor@cache/pkg",
   "alice@git.example.com:org/sub/repo",
   "/srv/vendor:x@cache",
   "file://vendor@cache/pkg",
@@ -184,6 +188,15 @@ it.each([
   const { dependencies } = readNpmManifestFacts({ dependencies: { declared } });
   expect(dependencies[0]).toMatchObject({ spec: declared });
   expect(dependencies[0]).not.toHaveProperty("credentials_redacted");
+});
+
+it("removes a password from an address whose scheme npm reads as a folder", () => {
+  const { dependencies } = readNpmManifestFacts({
+    dependencies: { declared: "s3://user:token@host/x.tgz" },
+  });
+  expect(dependencies).toMatchObject([
+    { spec: "s3://host/x.tgz", credentials_redacted: true, source: "path" },
+  ]);
 });
 
 it("decodes package.json as npm does and refuses what it cannot hold", () => {
