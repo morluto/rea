@@ -119,6 +119,21 @@ cliTest(
 );
 
 cliTest(
+  "names only uncompressed ELF kernel modules in the path help",
+  async ({ cli }) => {
+    const help = await cli.run({
+      arguments: ["inspect-kernel-module", "--help"],
+    });
+    expect(help.exitCode, help.stderr).toBe(0);
+    const text = help.stdout.replace(/\s+/gu, " ");
+    expect(text).toContain(
+      "path Local ELF32/ELF64 relocatable kernel module (.ko)",
+    );
+    expect(text).not.toContain("compressed .ko container");
+  },
+);
+
+cliTest(
   "reports a compressed container without claiming the payload is a module",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-kernel-module-cli-xz-");

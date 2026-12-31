@@ -307,7 +307,7 @@ export const registerBinaryDiagnosticsCommands = (
     contract("inspect_kernel_module"),
     callerPathHelp(
       "Inspect Linux kernel module metadata without executing the module",
-      "Local ELF32/ELF64 kernel module or compressed .ko container",
+      "Local ELF32/ELF64 relocatable kernel module (.ko)",
     ),
     inspectWithService(
       async () =>

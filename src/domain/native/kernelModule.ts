@@ -336,7 +336,7 @@ const signatureSchema = z.strictObject({
 
 export const inspectKernelModuleInputSchema = z.strictObject({
   path: absoluteLocalPathStringSchema.describe(
-    "Absolute filesystem path to an ELF kernel module or a compressed .ko container",
+    "Absolute filesystem path to an ELF relocatable kernel module (.ko)",
   ),
   max_structure_bytes: maxStructureBytesSchema,
   max_file_bytes: parameterBudgetSchema(

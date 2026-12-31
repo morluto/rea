@@ -21,3 +21,9 @@ it("limits the external recovery probe to decompression", () => {
     }).success,
   ).toBe(false);
 });
+
+it("describes the accepted path as an uncompressed ELF kernel module", () => {
+  const description = inspectKernelModuleInputSchema.shape.path.description;
+  expect(description).toContain("ELF relocatable kernel module (.ko)");
+  expect(description).not.toContain("compressed");
+});
