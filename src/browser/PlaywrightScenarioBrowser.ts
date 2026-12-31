@@ -57,9 +57,18 @@ import {
 } from "./PlaywrightScenarioStartupProxy.js";
 import { CdpMalformedReply } from "./protocol/CdpCommands.js";
 import { errorMessage } from "../kernel/errorMessage.js";
+import {
+  reclaimStaleScenarioProfiles,
+  writeScenarioProfileOwner,
+  type FailedCloseOwner,
+} from "./ScenarioProfileReclamation.js";
 
 const OPERATION = "capture_browser_scenario" as const;
 export const SCENARIO_PROFILE_PREFIX = `rea-browser-scenario-${process.pid}-`;
+
+const SCENARIO_PROFILE_RECLAMATION_TIMEOUT_MS = 5_000;
+
+const SCENARIO_PROFILE_OWNER_TIMEOUT_MS = 5_000;
 
 const defaultRemoveDirectory = (path: string): Promise<void> =>
   rm(path, { recursive: true, force: true, maxRetries: 3 });
@@ -374,17 +383,18 @@ const androidTempDirectory = (
   return prefix === undefined ? undefined : `${prefix}/tmp`;
 };
 
-const createScenarioTempDirectory = async (
+const scenarioTempRoot = (
   environment: Readonly<Record<string, string | undefined>>,
   platform: NodeJS.Platform,
+): string =>
+  platform === "android"
+    ? (androidTempDirectory(environment) ?? tmpdir())
+    : tmpdir();
+
+const createScenarioTempDirectory = async (
+  root: string,
   prefix: string,
-): Promise<string> => {
-  const base =
-    platform === "android"
-      ? (androidTempDirectory(environment) ?? tmpdir())
-      : tmpdir();
-  return mkdtemp(join(base, prefix));
-};
+): Promise<string> => mkdtemp(join(root, prefix));
 
 const allowedBrowserEnvironment = (
   environment: Readonly<Record<string, string | undefined>>,
@@ -736,8 +746,7 @@ const openAttachedScenarioBrowser = async (
 
     if (platform === "android") {
       artifactsDir = await createScenarioTempDirectory(
-        hostEnvironment,
-        platform,
+        scenarioTempRoot(hostEnvironment, platform),
         "rea-browser-artifacts-",
       );
       await chmod(artifactsDir, 0o700);
@@ -1142,13 +1151,53 @@ export const openPlaywrightScenarioBrowser = async (
     );
 
   throwIfScenarioCancelled(options.signal);
+  const retainMarkerClose = (owner: FailedCloseOwner): void => {
+    options.retainCleanup?.(
+      AnalysisCleanupLease.forCloseOwner(
+        owner,
+        "scenario profile owner marker",
+      ),
+    );
+  };
+  const sweepSignal = AbortSignal.any([
+    ...(options.signal === undefined ? [] : [options.signal]),
+    AbortSignal.timeout(SCENARIO_PROFILE_RECLAMATION_TIMEOUT_MS),
+  ]);
+  const tempRoot = scenarioTempRoot(environment, platform);
+  await withPlaywrightExecutionBoundary(
+    () =>
+      reclaimStaleScenarioProfiles({
+        root: tempRoot,
+        platform,
+        signal: sweepSignal,
+        retainFailedClose: retainMarkerClose,
+        ...(options.retainCleanup === undefined
+          ? {}
+          : { retainCleanup: options.retainCleanup }),
+      }),
+    SCENARIO_PROFILE_RECLAMATION_TIMEOUT_MS,
+    sweepSignal,
+  ).catch(() => undefined);
   const profilePreparationStartedAt = performance.now();
   const profilePath = await createScenarioTempDirectory(
-    environment,
-    platform,
+    tempRoot,
     SCENARIO_PROFILE_PREFIX,
   );
   const artifactsDir = join(profilePath, "playwright-artifacts");
+  const markerSignal = AbortSignal.any([
+    ...(options.signal === undefined ? [] : [options.signal]),
+    AbortSignal.timeout(SCENARIO_PROFILE_OWNER_TIMEOUT_MS),
+  ]);
+  await withPlaywrightExecutionBoundary(
+    () =>
+      writeScenarioProfileOwner(profilePath, {
+        platform,
+        signal: markerSignal,
+        retainFailedClose: retainMarkerClose,
+      }),
+    SCENARIO_PROFILE_OWNER_TIMEOUT_MS,
+    markerSignal,
+  ).catch(() => undefined);
   const needsStorageCdp =
     scenario.storage.local_storage.length > 0 ||
     scenario.storage.session_storage.length > 0;
