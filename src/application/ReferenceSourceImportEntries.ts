@@ -1,4 +1,5 @@
 import { isRecord, ownField } from "../kernel/isRecord.js";
+import { isJavaScriptSourcePath } from "../domain/javascript/javascriptArtifactFiles.js";
 import type { JavaScriptMemberMutationAllowance } from "../domain/javascript/javascriptSemanticWorkAllowance.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { posix } from "node:path";
@@ -259,10 +260,17 @@ const selectDeclarationCandidate = (
   directoryReference: boolean,
   context: SpecifierContext,
 ): string | undefined => {
-  if (!isTypeScriptSourcePath(fromPath)) return undefined;
+  if (
+    !isTypeScriptSourcePath(fromPath) ||
+    (!directoryReference && isJavaScriptSourcePath(normalized))
+  )
+    return undefined;
+  const { dir, name, ext } = posix.parse(normalized);
   const selection = selectObservedCandidate(
     [
-      ...(directoryReference ? [] : [`${normalized}.d.ts`]),
+      ...(directoryReference
+        ? []
+        : [posix.join(dir, `${name}.d${ext}.ts`), `${normalized}.d.ts`]),
       ...(packageMainForDirectory(normalized, context) === undefined
         ? [posix.join(normalized, "index.d.ts")]
         : []),
