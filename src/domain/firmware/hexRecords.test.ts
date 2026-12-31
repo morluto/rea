@@ -58,6 +58,51 @@ const lineSwap = (text: string, left: number, right: number): string => {
   return rows.join("\n");
 };
 
+it.each([
+  ["intel-hex", ":0100000041BE", ":00000001FF"],
+  ["srec", "S104000041BA", "S9030000FC"],
+] as const)(
+  "recognizes and decodes %s with CR-only records",
+  (encoding, first, last) => {
+    const text = `${first}\r${last}\r`;
+    expect(detectHexRecordEncoding(Buffer.from(text))).toBe(encoding);
+    const decoded = image(text, encoding, 1);
+    expect(decoded).toMatchObject({
+      metadata: { line_count: 2, record_count: 2 },
+      terminated: true,
+      trailingLine: null,
+      regions: [
+        {
+          start: 0,
+          end: 0,
+          bytes: Uint8Array.of(0x41),
+          firstLine: 1,
+          lastLine: 1,
+        },
+      ],
+    });
+  },
+);
+
+it("coalesces CRLF across chunk boundaries and counts following content", () => {
+  const text = ":0100000041BE\r\n:00000001FF\r \t\r\ntrailing";
+  for (const chunkBytes of [1, 2, 7, text.length]) {
+    const decoded = image(text, "intel-hex", chunkBytes);
+    expect(decoded).toMatchObject({
+      metadata: { line_count: 4, record_count: 2 },
+      terminated: true,
+      trailingLine: 4,
+    });
+  }
+});
+
+it("reports a short record closed by CR as malformed, not cut off at EOF", () => {
+  expect(decode(":0100000041BE\r:02\r")).toMatchObject({
+    ok: false,
+    error: { kind: "malformed", message: expect.stringMatching(/^line 2:/u) },
+  });
+});
+
 describe("Intel HEX decoding", () => {
   it("decodes separate regions, a start linear address and EOF", () => {
     const decoded = image(INTEL_HEX_I32_GAP);
@@ -180,11 +225,6 @@ describe("Intel HEX malformed records", () => {
     ],
     ["first invalid digit", ":0G0000Z\n", /line 1.*invalid.*0x47.*column 3/iu],
     ["non-hex", ":00000001FG\n", /line 1.*invalid.*0x47.*column 11/iu],
-    [
-      "lone CR",
-      ":00000001FF\r:00000001FF\n",
-      /line 1.*invalid.*0x0d.*column 12/iu,
-    ],
     ["byte count", ":0200000001FD\n", /line 1.*00.*0x02.*2 data bytes.*1/iu],
     [
       "fixed length",
