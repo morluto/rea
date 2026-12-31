@@ -996,6 +996,8 @@ const unpagedTableMetadata = (
     (table === "catalogs" || table === "resource_key_matches")
   )
     return {};
+  if (operation === "inspect_keyed_archive" && table === "references")
+    return {};
   if (
     operation !== "trace_native_values" ||
     (table !== "procedures" && table !== "unknowns")

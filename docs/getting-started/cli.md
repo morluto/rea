@@ -1500,6 +1500,11 @@ still reports `pagination.truncated` on those tables.
 For `inspect-asset-catalog`, only `normalized_result.records` is paged.
 The `catalogs` and `resource_key_matches` tables span all record pages and
 have empty `pagination` metadata. Export each of those tables once.
+For `inspect-keyed-archive`, only `normalized_result.objects` carries the
+archive's object page metadata (`offset`, `next_offset`, `truncated`). The
+`references` table holds the root references plus references from the objects
+on the current page and has empty `pagination` metadata; `root` carries no
+object cursor.
 The following line is the header.
 CSV records use CRLF line endings; TSV records use LF. Cells containing the
 delimiter, quotes, or line breaks are quoted and embedded quotes are doubled.
