@@ -23,55 +23,57 @@ export const readGhidraExecutableHeader = async (
   let completedHeader: GhidraExecutableHeaderProbe | undefined;
   try {
     return ok(
-      await options.resourceOwner.run(() =>
-        withArtifactRegularFile(
-          path,
-          {
-            retain: (resource) =>
-              options.resourceOwner.retain(
-                { close: () => resource.lease.release() },
-                resource.resource,
-              ),
-          },
-          options.signal,
-          async ({ handle: file }) => {
-            const observed = await readStableFilePrefix(
-              file,
-              path,
-              GHIDRA_EXECUTABLE_HEADER_BYTES,
-              {
-                symlinks: "follow",
-                ...(options.signal === undefined
-                  ? {}
-                  : { signal: options.signal }),
-              },
-            );
-            if (observed.size > BigInt(Number.MAX_SAFE_INTEGER))
-              throw new AnalysisResourceConstraintError(
-                "ghidra:installation",
-                "file-size",
-                "Executable extent cannot be represented exactly by the header parser",
+      await options.resourceOwner.run(
+        () =>
+          withArtifactRegularFile(
+            path,
+            {
+              retain: (resource) =>
+                options.resourceOwner.retain(
+                  { close: () => resource.lease.release() },
+                  resource.resource,
+                ),
+            },
+            options.signal,
+            async ({ handle: file }) => {
+              const observed = await readStableFilePrefix(
+                file,
+                path,
+                GHIDRA_EXECUTABLE_HEADER_BYTES,
                 {
-                  maximum_bytes: Number.MAX_SAFE_INTEGER,
-                  observed_bytes: observed.size.toString(),
-                },
-                {
-                  diagnostics: { path, stage: "native_decompiler_header" },
-                  ...fixedAllowanceOptions(
-                    "The header parser's exactly representable executable extent",
-                    "parser",
-                    { limit: Number.MAX_SAFE_INTEGER, unit: "bytes" },
-                  ),
+                  symlinks: "follow",
+                  ...(options.signal === undefined
+                    ? {}
+                    : { signal: options.signal }),
                 },
               );
-            completedHeader = {
-              bytes: observed.bytes,
-              size: Number(observed.size),
-            };
-            return completedHeader;
-          },
-          "follow",
-        ),
+              if (observed.size > BigInt(Number.MAX_SAFE_INTEGER))
+                throw new AnalysisResourceConstraintError(
+                  "ghidra:installation",
+                  "file-size",
+                  "Executable extent cannot be represented exactly by the header parser",
+                  {
+                    maximum_bytes: Number.MAX_SAFE_INTEGER,
+                    observed_bytes: observed.size.toString(),
+                  },
+                  {
+                    diagnostics: { path, stage: "native_decompiler_header" },
+                    ...fixedAllowanceOptions(
+                      "The header parser's exactly representable executable extent",
+                      "parser",
+                      { limit: Number.MAX_SAFE_INTEGER, unit: "bytes" },
+                    ),
+                  },
+                );
+              completedHeader = {
+                bytes: observed.bytes,
+                size: Number(observed.size),
+              };
+              return completedHeader;
+            },
+            "follow",
+          ),
+        options.signal,
       ),
     );
   } catch (cause: unknown) {

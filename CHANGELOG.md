@@ -10,6 +10,8 @@
 
 - Report the path field and its byte offset in the containing file when a Godot pack member name is malformed. [#26868](https://github.com/morluto/rea/pull/26868) Thanks @2SinceJuly.
 
+- Let cancelled Ghidra installation property and native decompiler header reads return while a previous file close finishes.
+
 - Let cancelled binary target resolution return while REA retries an earlier file close. [#26896](https://github.com/morluto/rea/pull/26896) Thanks @XiaoBinGan.
 
 - Let a cancelled file read return while REA finishes closing an earlier file.

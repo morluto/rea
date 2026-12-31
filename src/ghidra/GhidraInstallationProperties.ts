@@ -25,33 +25,35 @@ export const readGhidraInstallationProperties = async (
   options: GhidraInstallationFileOptions,
 ): Promise<string | undefined> => {
   try {
-    return await options.resourceOwner.run(() =>
-      withArtifactRegularFile(
-        path,
-        {
-          retain: (resource) =>
-            options.resourceOwner.retain(
-              { close: () => resource.lease.release() },
-              resource.resource,
-            ),
-        },
-        options.signal,
-        async ({ handle: file }) =>
-          (
-            await readStableFileBytes(
-              file,
-              path,
-              MAX_GHIDRA_INSTALLATION_PROPERTIES_BYTES,
-              {
-                symlinks: "follow",
-                ...(options.signal === undefined
-                  ? {}
-                  : { signal: options.signal }),
-              },
-            )
-          ).toString("latin1"),
-        "follow",
-      ),
+    return await options.resourceOwner.run(
+      () =>
+        withArtifactRegularFile(
+          path,
+          {
+            retain: (resource) =>
+              options.resourceOwner.retain(
+                { close: () => resource.lease.release() },
+                resource.resource,
+              ),
+          },
+          options.signal,
+          async ({ handle: file }) =>
+            (
+              await readStableFileBytes(
+                file,
+                path,
+                MAX_GHIDRA_INSTALLATION_PROPERTIES_BYTES,
+                {
+                  symlinks: "follow",
+                  ...(options.signal === undefined
+                    ? {}
+                    : { signal: options.signal }),
+                },
+              )
+            ).toString("latin1"),
+          "follow",
+        ),
+      options.signal,
     );
   } catch (cause: unknown) {
     const { cause: physical } = artifactFilePrimaryFacts(cause);
