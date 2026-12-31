@@ -137,13 +137,15 @@ export const analyzeAppleAssetCatalogs = async (input: {
             DEFAULT_ASSETUTIL_OUTPUT_BYTES,
             MAX_ASSETUTIL_OUTPUT_BYTES,
           );
-    collected = await resources.run(() =>
-      collectAssetCatalogs({
-        ...input,
-        resources,
-        outputBytes: output.value.value,
-        outputLimit,
-      }),
+    collected = await resources.run(
+      () =>
+        collectAssetCatalogs({
+          ...input,
+          resources,
+          outputBytes: output.value.value,
+          outputLimit,
+        }),
+      input.signal,
     );
   } catch (cause: unknown) {
     interfaceBuilderCancel.abort(OwnerCancellation.noLongerNeeded);

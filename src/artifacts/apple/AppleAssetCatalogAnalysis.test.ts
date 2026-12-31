@@ -1,4 +1,5 @@
 import { createDeferred } from "../../../tests/fixtures/deferred.js";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { createHash } from "node:crypto";
 import { access, mkdir, symlink, truncate, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -6,12 +7,16 @@ import { join } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
 
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
+import { phaseGate } from "../../../tests/support/lifecycleHarness.js";
 import { spawnFailure } from "../../../tests/support/process/spawnFailure.js";
 import { processHasStopped } from "../../../tests/support/process/observePosixProcess.js";
 import { OwnedCommandFailure } from "../../process/OwnedCommand.js";
 import { spawnOwnedProviderProcess } from "../../process/ProviderProcess.js";
 import { cleanupOwnedProcessGroup } from "../../process/ProcessOwnership.js";
-import { ArtifactResourceScope } from "../../resources/ArtifactResourceScope.js";
+import {
+  ArtifactResourceScope,
+  type ArtifactResourceOwner,
+} from "../../resources/ArtifactResourceScope.js";
 import { encodeNibArchiveFixture } from "./NibArchive.fixture.js";
 import type { analyzeInterfaceBuilderBundle } from "./InterfaceBuilderAnalysis.js";
 import { ArtifactReaderFailure } from "../../resources/ArtifactReader.js";
@@ -1272,4 +1277,68 @@ describe("assetutil producer_limits.output_bytes", () => {
       });
     },
   );
+});
+
+it("cancels catalog collection while retained cleanup is retried", async () => {
+  const bundle = await createTestTempDirectory("rea-asset-catalog-signal-");
+  await mkdir(join(bundle, "Contents", "Resources"), { recursive: true });
+  await writeFile(
+    join(bundle, "Contents", "Resources", "Assets.car"),
+    "catalog",
+  );
+  const resources = new ArtifactResourceScope();
+  const gate = phaseGate();
+  let releases = 0;
+  const owner: ArtifactResourceOwner = {
+    kind: "lease",
+    resource: join(bundle, "Contents", "Resources", "Assets.car"),
+    lease: {
+      release: async () => {
+        releases += 1;
+        if (releases === 1) throw new Error("injected close failure");
+        await gate.hold();
+      },
+    },
+  };
+  resources.retain(owner);
+  const failed = await resources.release(owner);
+  expect(failed.kind).toBe("failed");
+  const caller = new AbortController();
+  const reason = { caller: "cancel while catalog cleanup is retained" };
+  const inspection = analyzeAppleAssetCatalogs({
+    bundlePath: bundle,
+    targetSha256: "a".repeat(64),
+    environment: {},
+    signal: caller.signal,
+    resources,
+    analyzeInterfaceBuilder: noInterfaceBuilder,
+    platform: "darwin",
+  });
+  try {
+    await gate.reached(inspection, "retained catalog cleanup");
+    caller.abort(reason);
+    const outcome = await Promise.race([
+      inspection.then(
+        () => "completed" as const,
+        (cause: unknown) => cause,
+      ),
+      nextTurn("still waiting" as const),
+    ]);
+    if (outcome === "still waiting")
+      throw new Error("Asset catalog inspection waited for retained cleanup");
+    expect(outcome).toBeInstanceOf(ArtifactReaderFailure);
+    if (!(outcome instanceof ArtifactReaderFailure))
+      throw new Error("Expected a cancellation failure");
+    expect(outcome).toMatchObject({
+      reason: "cancelled",
+      cancellation: { reason },
+    });
+    expect(resources.hasPending).toBe(true);
+    expect(releases).toBe(2);
+  } finally {
+    gate.release();
+    await inspection.catch(() => undefined);
+    await resources.close();
+  }
+  expect(resources.hasPending).toBe(false);
 });
