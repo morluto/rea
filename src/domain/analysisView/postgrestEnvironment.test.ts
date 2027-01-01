@@ -218,7 +218,7 @@ describe("postgrestQuery syntax parser and evaluator", () => {
         choices: lineChoices(
           queryValues,
           [{ id: "1", status: "neq.closed" }],
-          true,
+          new Set(["id", "status"]),
         ),
         entities: [
           { ...ordinaryEntities[0]!, collection: "/rest/v1/tickets" },
@@ -787,6 +787,61 @@ it.each<[string, JsonValue, JsonValue]>([
   },
 );
 
+it.each<[string, readonly string[] | undefined]>([
+  ["eq.{}", undefined],
+  ['eq.["sea"]', ["item-0002"]],
+])(
+  "keeps tags=%s a filter when its recorded page is empty",
+  (filter, expected) => {
+    const items = [
+      { id: "item-0001", tags: [] },
+      { id: "item-0002", tags: ["sea"] },
+    ];
+    const state = extractState([
+      {
+        method: "GET",
+        path: "/rest/v1/items?select=*",
+        responseBody: items,
+        startMs: 0,
+      },
+      {
+        method: "GET",
+        path: `/rest/v1/items?select=*&tags=${encodeURIComponent(filter)}&offset=2`,
+        responseBody: [],
+        startMs: 10,
+      },
+    ]);
+    const view = state.views.find((entry) => entry.tool === "get_rest_items");
+    if (view?.shape !== "list" || view.query === undefined)
+      throw new Error("Expected a list view with a query");
+    expect(view.query.parameters.tags).toMatchObject({
+      role: "filter",
+      field: "tags",
+      syntax: "postgrest",
+    });
+    expect(
+      evaluateQuery(
+        {
+          select: view.query.parameters.select!,
+          tags: view.query.parameters.tags!,
+        },
+        new Map([
+          ["select", "*"],
+          ["tags", filter],
+        ]),
+        items.map((fields) => ({
+          type: "/rest/v1/items",
+          collection: "/rest/v1/items",
+          id: fields.id,
+          fields,
+          view_fields: [],
+          record_ordinals: [0],
+        })),
+      )?.page.map((row) => row.id),
+    ).toEqual(expected);
+  },
+);
+
 it("refuses a terminal LIKE escape before evaluating a learned query", () => {
   expect(parsePostgrestFilter("like.a\\")).toBeUndefined();
   const fields = [
@@ -808,7 +863,7 @@ it("refuses a terminal LIKE escape before evaluating a learned query", () => {
       ordinal: 1,
       values,
       listed: fields.map((value) => value.id),
-      choices: lineChoices(values, fields, true),
+      choices: lineChoices(values, fields, new Set(["id", "name"])),
       entities,
     },
   ]);
