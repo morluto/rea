@@ -488,7 +488,7 @@ export const electronLaunchArguments = (
 ): readonly string[] => {
   if (!electron || argv.includes("--no-sandbox")) return argv;
   const wrapper = unwrapDesktopCommand(argv);
-  const at = wrapper.kind === "direct" ? wrapper.index + 1 : 1;
+  const at = wrapper.argumentIndex;
   return [...argv.slice(0, at), "--no-sandbox", ...argv.slice(at)];
 };
 

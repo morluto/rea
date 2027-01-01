@@ -637,6 +637,29 @@ describe("electronLaunchArguments", () => {
       "%U",
     ]);
   });
+
+  it("puts it after the application id a flatpak launch runs, not before run", () => {
+    expect(
+      electronLaunchArguments(
+        ["flatpak", "run", "org.example.App", "%U"],
+        true,
+      ),
+    ).toEqual(["flatpak", "run", "org.example.App", "--no-sandbox", "%U"]);
+    expect(
+      electronLaunchArguments(
+        ["env", "APP_MODE=desktop", "flatpak", "run", "org.example.App", "%U"],
+        true,
+      ),
+    ).toEqual([
+      "env",
+      "APP_MODE=desktop",
+      "flatpak",
+      "run",
+      "org.example.App",
+      "--no-sandbox",
+      "%U",
+    ]);
+  });
 });
 
 describe("adjustInstalledDesktopText", () => {
@@ -676,6 +699,14 @@ describe("adjustInstalledDesktopText", () => {
     expect(adjustInstalledDesktopText(text, false)).toEqual({
       ok: true,
       value: text,
+    });
+  });
+
+  it("puts the flag after the application id a flatpak launch runs", () => {
+    const text = entry("flatpak run org.example.App %U");
+    expect(adjustInstalledDesktopText(text, true)).toEqual({
+      ok: true,
+      value: entry("flatpak run org.example.App --no-sandbox %U"),
     });
   });
 
