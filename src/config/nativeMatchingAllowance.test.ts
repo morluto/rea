@@ -4,7 +4,6 @@ import { ConfigurationError } from "../domain/configurationErrors.js";
 import { parseEnvironment } from "./environment.js";
 import { runtimeNativeMatchingAllowance } from "./runtimeAnalysisSettings.js";
 import {
-  DEFAULT_NATIVE_MATCHING_ALLOWANCE,
   NATIVE_MATCHING_ALLOWANCE_SETTING,
   parseNativeMatchingAllowance,
 } from "./nativeMatchingAllowance.js";
@@ -12,36 +11,29 @@ import { launchAnalysisSetting } from "./analysisSettings.js";
 import { explicitSetupRegistrationEnvironment } from "../application/SetupRegistrationEnvironment.js";
 import { DEFAULT_NATIVE_MATCHING_REPRESENTATION_BYTES } from "../domain/analysisResourceLimits.js";
 
-it("keeps the shipped allowance when the launch setting is unset", () => {
-  expect(parseNativeMatchingAllowance({})).toEqual({
-    ok: true,
-    value: DEFAULT_NATIVE_MATCHING_ALLOWANCE,
-  });
-  expect(
-    launchAnalysisSetting("native.matching_representation_bytes", {}),
-  ).toEqual({
-    ok: true,
-    value: {
-      value: DEFAULT_NATIVE_MATCHING_REPRESENTATION_BYTES,
-      source: "default",
-    },
-  });
+const id = "native.matching_representation_bytes";
+const seed = (value: string) => ({
+  [NATIVE_MATCHING_ALLOWANCE_SETTING]: value,
 });
 
-it("accepts decimal byte counts from 1 byte to 1 GiB as a launch setting", () => {
-  for (const bytes of [1, 268_435_456, 1024 * 1024 * 1024]) {
-    const environment = { [NATIVE_MATCHING_ALLOWANCE_SETTING]: String(bytes) };
-    expect(parseNativeMatchingAllowance(environment)).toEqual({
+it.each([undefined, 1, 268_435_456, 1024 * 1024 * 1024])(
+  "resolves native matching bytes for %j",
+  (bytes) => {
+    const environment = bytes === undefined ? {} : seed(String(bytes));
+    const source = bytes === undefined ? "default" : "setting";
+    const value = bytes ?? 96 * 1024 * 1024;
+    expect(launchAnalysisSetting(id, environment)).toEqual({
       ok: true,
-      value: { maximumBytes: bytes, source: "setting" },
+      value: { value, source },
     });
-    expect(
-      launchAnalysisSetting(
-        "native.matching_representation_bytes",
-        environment,
-      ),
-    ).toEqual({ ok: true, value: { value: bytes, source: "setting" } });
-  }
+    expect(runtimeNativeMatchingAllowance(environment)()).toEqual({
+      ok: true,
+      value: { maximumBytes: value, source },
+    });
+  },
+);
+
+it("forwards only the selected allowance during setup", () => {
   expect(
     explicitSetupRegistrationEnvironment({
       [NATIVE_MATCHING_ALLOWANCE_SETTING]: "268435456",
@@ -52,7 +44,7 @@ it("accepts decimal byte counts from 1 byte to 1 GiB as a launch setting", () =>
 
 it("refuses invalid launch values instead of falling back to the default", () => {
   for (const value of ["0", "-1", "01", "1.5", "96MiB", "", "1073741825"]) {
-    const environment = { [NATIVE_MATCHING_ALLOWANCE_SETTING]: value };
+    const environment = seed(value);
     const parsed = parseNativeMatchingAllowance(environment);
     expect(parsed.ok).toBe(false);
     if (parsed.ok) continue;
@@ -70,29 +62,25 @@ it("refuses invalid launch values instead of falling back to the default", () =>
         constraint: parsed.error.message,
       },
     ]);
-    expect(
-      launchAnalysisSetting("native.matching_representation_bytes", environment)
-        .ok,
-    ).toBe(false);
+    expect(launchAnalysisSetting(id, environment).ok).toBe(false);
     expect(parseEnvironment(environment).ok).toBe(true);
     expect(runtimeNativeMatchingAllowance(environment)().ok).toBe(false);
-    const overridden = runtimeNativeMatchingAllowance(environment, () => ({
-      revision: 1,
-      overrides: { "native.matching_representation_bytes": 4096 },
-    }))();
-    expect(overridden).toEqual({
-      ok: true,
-      value: { maximumBytes: 4096, source: "runtime" },
-    });
   }
 });
 
-it("advertises current-session repair for an invalid native matching launch seed", () => {
-  const parsed = parseNativeMatchingAllowance({
-    [NATIVE_MATCHING_ALLOWANCE_SETTING]: "0",
-  });
-  if (parsed.ok) throw new Error("Invalid seed was accepted");
+it("preserves the launch error and supports repair in the current session", () => {
+  const environment = seed("0");
+  const parsed = parseNativeMatchingAllowance(environment);
+  const snapshot = launchAnalysisSetting(id, environment);
+  if (parsed.ok || snapshot.ok) throw new Error("Invalid seed was accepted");
+  expect(
+    runtimeNativeMatchingAllowance(environment, () => ({
+      revision: 1,
+      overrides: { [id]: 4096 },
+    }))(),
+  ).toEqual({ ok: true, value: { maximumBytes: 4096, source: "runtime" } });
   const projection = projectAnalysisError(parsed.error);
+  expect(projectAnalysisError(snapshot.error)).toEqual(projection);
   expect(projection.code).toBe("configuration_invalid");
   expect(projection.remediation.action).toContain("update_analysis_settings");
   expect(projection.remediation.action).toContain(
@@ -100,18 +88,5 @@ it("advertises current-session repair for an invalid native matching launch seed
   );
   expect(projection.remediation.action).toContain(
     NATIVE_MATCHING_ALLOWANCE_SETTING,
-  );
-});
-
-it("uses the native setting owner for the complete launch-snapshot error", () => {
-  const environment = { [NATIVE_MATCHING_ALLOWANCE_SETTING]: "0" };
-  const owned = parseNativeMatchingAllowance(environment);
-  const snapshot = launchAnalysisSetting(
-    "native.matching_representation_bytes",
-    environment,
-  );
-  if (owned.ok || snapshot.ok) throw new Error("Invalid seed was accepted");
-  expect(projectAnalysisError(snapshot.error)).toEqual(
-    projectAnalysisError(owned.error),
   );
 });

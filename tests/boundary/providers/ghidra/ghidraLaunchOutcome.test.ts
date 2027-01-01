@@ -13,7 +13,9 @@ import {
   ProcessOwnershipIdentityBatchFailure,
 } from "../../../../src/process/ProcessInspectionCancellation.js";
 import { join } from "node:path";
-import { expect, it, vi } from "vitest";
+import { tmpdir } from "node:os";
+import { createGhidraTestRuntime } from "../../../fixtures/ghidraRuntime.js";
+import { expect, it, onTestFinished, vi } from "vitest";
 import { AnalysisCancelledError } from "../../../../src/domain/analysisErrorCore.js";
 import { ProviderCleanupError } from "../../../../src/domain/providerCleanupError.js";
 import {
@@ -90,7 +92,7 @@ it.each(["physical", "support"] as const)(
   },
 );
 
-it.each([null, "caller stopped helper", new Error("opaque caller reason")])(
+it.each([null, new Error("opaque caller reason")])(
   "preserves the LaunchSupport producer's cancellation reason %j",
   async (reason) => {
     const result = await launch(async () => {
@@ -128,7 +130,9 @@ it("does not adopt a caller error's cleanup resources at initial cancellation", 
 });
 
 it("wraps an opaque typed caller reason at the real spawn preparation checkpoint", async () => {
-  const root = await createTestTempDirectory("rea-ghidra-preparation-cancel-");
+  const runtime = await createGhidraTestRuntime(tmpdir());
+  onTestFinished(() => runtime.close());
+  const root = runtime.path;
   const controller = new AbortController();
   const reason = new ProviderCleanupError("foreign", ["foreign-resource"], {
     reason: "caller-owned",

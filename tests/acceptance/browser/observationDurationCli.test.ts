@@ -1,5 +1,7 @@
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { expect } from "vitest";
+
+import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { startFakeCdpBrowser } from "../../fixtures/fakeCdpBrowser.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
@@ -30,28 +32,24 @@ cliTest(
 cliTest(
   "preserves the default capture window and explicit zero through CDP",
   async ({ cli }) => {
-    const browser = await startFakeCdpBrowser();
-    try {
-      for (const [selection, expected] of [
-        [[], 500],
-        [["--observation-ms=0"], 0],
-      ] as const) {
-        const result = await cli.run({
-          arguments: [
-            "inspect-web-page",
-            browser.endpoint,
-            "allowed-page",
-            ...selection,
-            "--json",
-          ],
-        });
-        expect(result.exitCode, result.stderr).toBe(0);
-        expect(result.json).toMatchObject({
-          normalized_result: { capture_window: { observation_ms: expected } },
-        });
-      }
-    } finally {
-      await browser.close();
+    const browser = closedAfterTest(await startFakeCdpBrowser());
+    for (const [selection, expected] of [
+      [[], 500],
+      [["--observation-ms=0"], 0],
+    ] as const) {
+      const result = await cli.run({
+        arguments: [
+          "inspect-web-page",
+          browser.endpoint,
+          "allowed-page",
+          ...selection,
+          "--json",
+        ],
+      });
+      expect(result.exitCode, result.stderr).toBe(0);
+      expect(result.json).toMatchObject({
+        normalized_result: { capture_window: { observation_ms: expected } },
+      });
     }
   },
 );

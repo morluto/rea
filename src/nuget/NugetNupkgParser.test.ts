@@ -3,10 +3,13 @@ import { expectZipEnumerationEntryLimit } from "../../tests/support/expectZipEnu
 import { expectXmlElementDepthRefusal } from "../../tests/support/expectXmlElementDepthRefusal.js";
 import { ParseFailureError } from "../domain/parseFailure.js";
 import { expect, it, vi } from "vitest";
-import { fixtureArtifact } from "../../tests/fixtures/artifactEvidence.js";
+
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+import { fixtureArtifact } from "../../tests/fixtures/artifactMetadata.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
+  type Entry,
   TextReader,
   Uint8ArrayReader,
   Uint8ArrayWriter,
@@ -52,6 +55,15 @@ const packageWithRelatedNuspec = (relationships: string, memberPath: string) =>
 
 const parseFixtureReport = async (bytes: Uint8Array) =>
   nugetNupkgSchema.parse(await parseFixture(bytes));
+
+const trackMemberReads = (entry: Entry, reads: string[]): void => {
+  if (entry.directory) return;
+  const read = entry.getData.bind(entry);
+  entry.getData = (writer, options) => {
+    reads.push(entry.filename);
+    return read(writer, options);
+  };
+};
 
 it("redacts an unfollowed authority manifest target before package-path normalization", async () => {
   const bytes = await nugetNupkgFixture({
@@ -157,6 +169,109 @@ it("reads identity, license, repository, dependency groups and folder roles", as
   );
 });
 
+it.each([
+  {
+    fields:
+      "<id>Demo</id><version>1.0</version><authors>Me</authors><description>Test</description>",
+    expected: {
+      id: "Demo",
+      version: "1.0",
+      authors: "Me",
+      description: "Test",
+    },
+    missing: [],
+  },
+  {
+    fields:
+      "<Id>Demo</Id><version>1.0</version><authors>Me</authors><description>Test</description>",
+    expected: { id: null, version: "1.0", authors: "Me", description: "Test" },
+    missing: ["id"],
+  },
+  {
+    fields: "<id>Demo</id><version> </version><description/>",
+    expected: { id: "Demo", version: null, authors: null, description: null },
+    missing: ["version", "authors", "description"],
+  },
+  {
+    fields: `<id>Lib</id><version>1.2.3</version><description>Demo</description>
+      <packageTypes><packageType name="SymbolsPackage" /></packageTypes>`,
+    expected: {
+      id: "Lib",
+      version: "1.2.3",
+      authors: null,
+      description: "Demo",
+    },
+    missing: [],
+  },
+  {
+    fields: `<packageTypes xmlns="urn:types">
+      <packageType name="Dependency" />
+      <packageType name=" symbolspackage " version="0.0" />
+    </packageTypes>`,
+    expected: { id: null, version: null, authors: null, description: null },
+    missing: ["id", "version", "description"],
+  },
+  {
+    fields: `<id>Lib</id><version>1.2.3</version><description>Demo</description>
+      <packageTypes><packageType name="SymbolsPackage" version="1.0" /></packageTypes>`,
+    expected: {
+      id: "Lib",
+      version: "1.2.3",
+      authors: null,
+      description: "Demo",
+    },
+    missing: ["authors"],
+  },
+  {
+    fields: "",
+    expected: { id: null, version: null, authors: null, description: null },
+    missing: ["id", "version", "authors", "description"],
+  },
+])(
+  "reports missing fields $missing for $expected.id and preserves dependencies and ZIP members",
+  async ({ fields, expected, missing }) => {
+    const report = await parseFixtureReport(
+      await nugetNupkgFixture({
+        nuspec: `<package><metadata>${fields}
+          <dependencies>
+            <group targetFramework="net8.0">
+              <dependency id="Demo.Support" version="[1.0,2.0)" exclude="Build" />
+            </group>
+          </dependencies>
+        </metadata></package>`,
+      }),
+    );
+    expect(report).toMatchObject({
+      identity: { ...expected, development_dependency: null },
+      nuspec: { path: "Demo.Package.nuspec", source: "opc-relationship" },
+      coverage: { status: "complete", entries: 5 },
+      dependency_groups: [
+        {
+          target_framework: "net8.0",
+          dependencies: [
+            { id: "Demo.Support", version: "[1.0,2.0)", exclude: "Build" },
+          ],
+        },
+      ],
+    });
+    expect(report.contents.map((entry) => entry.path)).toEqual([
+      "[Content_Types].xml",
+      "_rels/.rels",
+      "Demo.Package.nuspec",
+      "lib/net8.0/Demo.dll",
+      "runtimes/win-x64/native/demo.dll",
+    ]);
+    const warnings = report.limitations.filter((line) =>
+      line.includes("required metadata"),
+    );
+    expect(warnings).toEqual(
+      missing.length === 0
+        ? []
+        : [expect.stringContaining(`field(s) ${missing.join(", ")}.`)],
+    );
+  },
+);
+
 it("keeps the stored ZIP member name beside its logical path", async () => {
   const bytes = await nugetNupkgFixture({
     extraMembers: { "./lib/net8.0/Extra.txt": "x" },
@@ -236,6 +351,86 @@ it("reads developmentDependency from package metadata, where NuGet reads it", as
     include: "Compile",
     exclude: null,
   });
+});
+
+it.for([
+  { members: ["other/LICENSE.txt"], issue: "no matching" },
+  {
+    members: ["docs/LICENSE.txt", "./docs/LICENSE.txt"],
+    issue: "multiple matching",
+  },
+  { members: ["docs/license.txt"], issue: "only by ASCII case" },
+  { members: ["docs/LICENSE.txt"], issue: null },
+  { value: "/docs/LICENSE.txt", members: ["docs/LICENSE.txt"], issue: null },
+  {
+    value: "docs/License Text.txt",
+    members: ["docs/License%20Text.txt"],
+    issue: null,
+  },
+  {
+    value: "docs/License%20Text.txt",
+    members: ["docs/License%2520Text.txt"],
+    issue: null,
+  },
+  {
+    value: "docs/License%20Text.txt",
+    members: ["docs/License%20Text.txt"],
+    issue: "no matching",
+  },
+  {
+    value: "docs/License Text.txt",
+    members: ["docs/License%FF%20Text.txt"],
+    issue: "could not be percent-decoded",
+  },
+])(
+  "checks a file license against $members without reading its contents",
+  async ({ members, issue, value = ".\\docs\\LICENSE.txt" }) => {
+    const bytes = await nugetNupkgFixture({
+      nuspec: ungroupedNuspec.replace(
+        "</metadata>",
+        `<license type="FILE">${value}</license></metadata>`,
+      ),
+      extraMembers: Object.fromEntries(members.map((name) => [name, "text"])),
+    });
+    const reads: string[] = [];
+    const original = ZipReader.prototype.getEntriesGenerator;
+    const enumeration = vi
+      .spyOn(ZipReader.prototype, "getEntriesGenerator")
+      .mockImplementation(async function* (this: ZipReader<unknown>, options) {
+        for await (const entry of original.call(this, options)) {
+          trackMemberReads(entry, reads);
+          yield entry;
+        }
+        return true;
+      });
+    const report = await parseFixtureReport(bytes).finally(() =>
+      enumeration.mockRestore(),
+    );
+    expect(reads).toEqual(["_rels/.rels", "Demo.Package.nuspec"]);
+    expect(report.license).toEqual({ type: "file", value });
+    expect(report.identity?.id).toBe("Ungrouped.Package");
+    const warnings = report.limitations.filter((line) =>
+      line.includes("license file"),
+    );
+    expect(warnings).toEqual(
+      issue === null ? [] : [expect.stringContaining(issue)],
+    );
+  },
+);
+
+it("distinguishes a blank file license from an expression", async () => {
+  const report = await parseFixtureReport(
+    await nugetNupkgFixture({
+      nuspec: ungroupedNuspec.replace(
+        "</metadata>",
+        '<license type="file"> </license></metadata>',
+      ),
+    }),
+  );
+  expect(report.license).toEqual({ type: "file", value: null });
+  expect(report.limitations.join("\n")).toContain("license file path is empty");
+  const expression = await parseFixtureReport(await nugetNupkgFixture());
+  expect(expression.limitations.join("\n")).not.toContain("license file");
 });
 
 it("leaves developmentDependency unknown when the metadata does not declare it", async () => {
@@ -354,16 +549,12 @@ it.each([
     const root = await createTestTempDirectory("rea-nupkg-depth-");
     const path = join(root, "Demo.Package.nupkg");
     await writeFile(path, await nugetNupkgFixture(fixture));
-    const provider = new NugetNupkgProvider();
-    try {
-      const result = await provider.inspect(
-        inspectNugetNupkgInputSchema.parse({ path }),
-      );
-      if (result.ok) throw new Error("expected the XML depth ceiling");
-      expectXmlElementDepthRefusal(result.error);
-    } finally {
-      await provider.close();
-    }
+    const provider = closedAfterTest(new NugetNupkgProvider());
+    const result = await provider.inspect(
+      inspectNugetNupkgInputSchema.parse({ path }),
+    );
+    if (result.ok) throw new Error("expected the XML depth ceiling");
+    expectXmlElementDepthRefusal(result.error);
   },
 );
 
@@ -438,13 +629,7 @@ it.each(["before a visible row", "at enumeration completion"] as const)(
       .mockImplementation(async function* (this: ZipReader<unknown>, options) {
         for await (const entry of original.call(this, options)) {
           listed.push(entry.filename);
-          if (!entry.directory) {
-            const read = entry.getData.bind(entry);
-            entry.getData = (writer, readOptions) => {
-              reads.push(entry.filename);
-              return read(writer, readOptions);
-            };
-          }
+          trackMemberReads(entry, reads);
           if (phase === "before a visible row") controller.abort(reason);
           yield entry;
         }
@@ -733,6 +918,25 @@ it.for(["manifests/./Actual.nuspec", "/manifests/extra/../Actual.nuspec"])(
       source: "opc-relationship",
     });
     expect(report.identity?.id).toBe("Ungrouped.Package");
+  },
+);
+
+it.for(["/", "/.", "/child/.."])(
+  "keeps a directory suffix %s from selecting a nested nuspec file",
+  async (suffix) => {
+    const path = "manifests/Actual.nuspec";
+    const target = path + suffix;
+    const report = await parseFixtureReport(
+      await packageWithRelatedNuspec(manifestRels(target), path),
+    );
+    expect(report.nuspec).toMatchObject({
+      path: "Demo.Package.nuspec",
+      source: "root-nuspec",
+    });
+    expect(report.identity?.id).toBe("Demo.Package");
+    expect(report.limitations).toContain(
+      `OPC manifest relationship Target "${target}" is missing from the package; identity was not decoded from that path.`,
+    );
   },
 );
 
@@ -1042,22 +1246,37 @@ it("follows multiple relationship spellings of a single physical manifest", asyn
   );
 });
 
-it("keeps a foreign group from suppressing ungrouped NuGet dependencies", async () => {
+it("reads each nuspec field in the namespaces NuGet accepts for it", async () => {
   const bytes = await nugetNupkgFixture({
     nuspec: `<package xmlns="http://schemas.microsoft.com/packaging/2013/05/nuspec.xsd" xmlns:ext="urn:example">
-      <metadata>
-        <id>Demo.Package</id><version>1.0.0</version>
+      <ext:metadata>
+        <ext:id>Extension</ext:id><id>Demo.Package</id>
+        <ext:version>9.0.0</ext:version><version>1.2.3</version>
+        <ext:license type="expression">ISC</ext:license><license type="EXPRESSION">MIT</license>
+        <ext:repository type="git" url="https://example.invalid/extension" />
+        <repository type="git" url="https://example.invalid/declared" />
+        <ext:authors>Alice</ext:authors><authors>Second author</authors>
+        <ext:description>First description.</ext:description><description>Second description.</description>
         <dependencies>
           <ext:group targetFramework="net8.0"><ext:dependency id="Extension" /></ext:group>
           <dependency id="Declared" version="1.0" />
         </dependencies>
-      </metadata>
+      </ext:metadata>
     </package>`,
   });
-  const result = await parseFixture(bytes);
-  expect(result.dependency_groups).toMatchObject([
-    { target_framework: null, dependencies: [{ id: "Declared" }] },
-  ]);
+  expect(await parseFixture(bytes)).toMatchObject({
+    identity: {
+      id: "Demo.Package",
+      version: "1.2.3",
+      authors: "Alice",
+      description: "First description.",
+    },
+    license: { type: "expression", value: "MIT" },
+    repository: { url: "https://example.invalid/declared" },
+    dependency_groups: [
+      { target_framework: null, dependencies: [{ id: "Declared" }] },
+    ],
+  });
 });
 
 it("selects the first nonempty leaf for indexed publisher metadata", async () => {

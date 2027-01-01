@@ -1,10 +1,11 @@
+import { cancelledToolCall } from "../support/mcp/cancelledToolCall.js";
 import {
   OCI_IMAGE_LAYOUT_BUDGETS,
   ociImageLayoutSchema,
 } from "../../src/domain/oci/imageLayout.js";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterAll, expect } from "vitest";
+import { afterAll, expect, onTestFinished, vi } from "vitest";
 import { OCI_IMAGE_LAYOUT_TOOL_CONTRACTS } from "../../src/contracts/oci/ociImageLayoutToolContracts.js";
 import { toolContract } from "../../src/contracts/toolContracts.js";
 import { parseEvidenceBundle } from "../../src/domain/evidenceBundle.js";
@@ -15,7 +16,7 @@ import {
   writeOciImageLayoutFixture,
 } from "../../src/oci/OciImageLayout.fixture.js";
 import { OCI_IMAGE_LAYOUT_LIMITATIONS } from "../../src/oci/OciImageLayoutParser.js";
-import { connectLocalToolsMcp } from "../fixtures/localToolsMcp.js";
+import { lazyLocalToolsMcp } from "../fixtures/localToolsMcp.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { isRecord } from "../../src/kernel/isRecord.js";
 import { createServer } from "../../src/server/createServer.js";
@@ -30,6 +31,10 @@ import { expectInspectionHints } from "../support/mcp/fileInspection.js";
 import { mcpTest, type TestMcp } from "../support/mcp/mcpFixture.js";
 import { testDeliveryEnvironment } from "../support/completeEvidenceByDefault.js";
 import { cliTest, createSharedCliRunner } from "../support/cli/cliFixture.js";
+import { closedAfterTest } from "../support/closedAfterTest.js";
+import { parseEvidence } from "../../src/domain/evidence.js";
+
+const sharedMcp = lazyLocalToolsMcp();
 
 const layoutContract = contractNamed(
   OCI_IMAGE_LAYOUT_TOOL_CONTRACTS,
@@ -46,8 +51,13 @@ cliTest(
   "matches OCI image layout evidence before and after a layer change across CLI and stdio MCP",
   async ({ cli }) => {
     const path = await createTestTempDirectory("rea-oci-cli-");
-    const { layerDigest } = await writeOciImageLayoutFixture(path);
-    const { call } = await connectLocalToolsMcp();
+    const { layerDigest } = await writeOciImageLayoutFixture(path, {
+      config: {
+        author: "image owner",
+        history: [{ author: "layer builder", created_by: "add files" }],
+      },
+    });
+    const { call } = await sharedMcp();
     const result = await cli.run({
       arguments: ["inspect-oci-image-layout", path, "--json"],
     });
@@ -65,6 +75,8 @@ cliTest(
       architecture: "amd64",
       os: "linux",
       user: "nobody",
+      author: "image owner",
+      history: [{ author: "layer builder", created_by: "add files" }],
     });
     expect(evidence.normalized_result.images[0]?.env).toEqual(
       expect.arrayContaining([
@@ -128,7 +140,7 @@ cliTest(
       join(path, "index.json"),
       serializeIndex([image, { mediaType, digest, size: sbom.length }]),
     );
-    const { call } = await connectLocalToolsMcp();
+    const { call } = await sharedMcp();
     const result = await cli.run({
       arguments: ["inspect-oci-image-layout", path, "--json"],
     });
@@ -160,7 +172,7 @@ cliTest(
   async ({ cli }) => {
     const path = await createTestTempDirectory("rea-oci-cli-env-");
     await writeOciImageLayoutFixture(path);
-    const { call } = await connectLocalToolsMcp();
+    const { call } = await sharedMcp();
     const output = await cli.run({
       arguments: [
         "inspect-oci-image-layout",
@@ -429,5 +441,118 @@ mcpTest(
     } finally {
       await session.close();
     }
+  },
+);
+
+mcpTest.for([1, 515])(
+  "stops retained OCI summary publication after cancelling during finding %s",
+  async (cancelAt, { mcp }) => {
+    const { client, session } = await connect(mcp);
+    closedAfterTest(session);
+    const path = await createTestTempDirectory("rea-oci-summary-cancel-");
+    const layerBytes = Buffer.from("fixture layer");
+    const { manifestDigest, manifestSize, layerDigest } =
+      await writeOciImageLayoutFixture(path, { layerBytes });
+    await writeFile(
+      join(path, "index.json"),
+      serializeIndex([
+        {
+          mediaType: "application/vnd.oci.image.manifest.v1+json",
+          digest: manifestDigest,
+          size: manifestSize,
+        },
+        ...Array.from({ length: 520 }, (_, index) => ({
+          mediaType: `application/vnd.example.note.${index}`,
+          digest: layerDigest,
+          ...(index === 1 ? {} : { size: layerBytes.length }),
+        })),
+      ]),
+    );
+    const inspected = await client.callTool({
+      name: operation,
+      arguments: { path, detail: "complete" },
+    });
+    expect(inspected.isError).not.toBe(true);
+    const parent = completeLayoutEvidenceSchema.parse(
+      inspected.structuredContent,
+    );
+    const findings = parent.normalized_result.findings;
+    expect(findings).toHaveLength(521);
+    const recordIds = () =>
+      session.recordsForAnalysis().map(({ evidence_id }) => evidence_id);
+    const before = recordIds();
+    expect(before).toContain(parent.evidence_id);
+
+    const request = {
+      name: "inspect_analysis_view",
+      arguments: {
+        source: { kind: "retained-evidence", evidence_id: parent.evidence_id },
+        view: { kind: "summary" },
+      },
+    };
+    const cancelled = cancelledToolCall(client, request);
+    const isFindings = (rows: readonly unknown[]) =>
+      rows.length === findings.length &&
+      [0, findings.length - 1].every((index) => {
+        const row = rows[index];
+        return isRecord(row) && row.message === findings[index]?.message;
+      });
+    let visited = 0;
+    const visit = () => {
+      if (++visited !== cancelAt) return;
+      cancelled.cancelNextTurn();
+    };
+    const mapRows = Array.prototype.map;
+    const map = vi.spyOn(Array.prototype, "map").mockImplementation(function (
+      this: unknown[],
+      callback,
+      receiver,
+    ) {
+      if (!isFindings(this)) return mapRows.call(this, callback, receiver);
+      return mapRows.call(this, (row, index, rows) => {
+        visit();
+        return callback.call(receiver, row, index, rows);
+      });
+    });
+    const entriesOf = Array.prototype.entries;
+    const entries = vi
+      .spyOn(Array.prototype, "entries")
+      .mockImplementation(function (this: unknown[]) {
+        const iterator = entriesOf.call(this);
+        if (!isFindings(this)) return iterator;
+        const next = iterator.next.bind(iterator);
+        iterator.next = () => {
+          const step = next();
+          if (!step.done) visit();
+          return step;
+        };
+        return iterator;
+      });
+    onTestFinished(() => {
+      map.mockRestore();
+      entries.mockRestore();
+    });
+
+    await cancelled.run();
+    map.mockRestore();
+    entries.mockRestore();
+    if (cancelAt === 1) expect.soft(visited).toBeLessThan(findings.length);
+    expect.soft(cancelled.replies).toEqual([]);
+    expect(recordIds()).toEqual(before);
+
+    await expect(client.ping()).resolves.toEqual({});
+    const retry = await client.callTool(request);
+    expect(retry.isError).not.toBe(true);
+    expect(
+      parseEvidence(retry.structuredContent).normalized_result,
+    ).toMatchObject({
+      parent_evidence_id: parent.evidence_id,
+      summary: {
+        index_count: 1,
+        image_count: 1,
+        finding_count: 521,
+        finding_kinds: ["unknown_media_type", "malformed_blob_json"],
+      },
+    });
   },
 );

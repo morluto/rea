@@ -110,6 +110,10 @@ export function* readCudaInfo(
   }
 }
 
+const CUDA_ARGUMENT_ATTRIBUTES = new Set([
+  0x0a, 0x0b, 0x0c, 0x17, 0x18, 0x19, 0x45,
+]);
+
 export const readCudaParameters = (
   bytes: Buffer,
   little: boolean,
@@ -121,7 +125,10 @@ export const readCudaParameters = (
   const limitations: string[] = [];
   const reader = new BinaryReader(bytes, little, "cuda-nv-info");
   let complete = true;
+  let declaresArguments = false;
   for (const record of readCudaInfo(bytes, little, budget)) {
+    if (CUDA_ARGUMENT_ATTRIBUTES.has(record.attribute))
+      declaresArguments = true;
     if (record.format === 3 && record.attribute === 0x19)
       byteDeclarations.add(record.value);
     if (
@@ -152,7 +159,11 @@ export const readCudaParameters = (
   parameters.sort((a, b) => a.ordinal - b.ordinal);
   if (parameters.some((row, index) => row.ordinal !== index)) complete = false;
   const parameter_bytes =
-    byteDeclarations.size === 1 ? [...byteDeclarations][0]! : null;
+    byteDeclarations.size === 1
+      ? [...byteDeclarations][0]!
+      : declaresArguments
+        ? null
+        : 0;
   if (byteDeclarations.size > 1)
     limitations.push(
       `Conflicting CUDA argument-area byte declarations: ${[...byteDeclarations].join(", ")}; parameter_bytes remains unknown`,

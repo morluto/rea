@@ -1,3 +1,4 @@
+import { CliOutcome } from "../../../src/cliLogging.js";
 import { cliCommand } from "../../../src/cli/commandRegistry.js";
 import {
   createCommandCli,
@@ -36,7 +37,7 @@ it("admits a checked JSON input through its check only, and the rest through the
     },
     async (_input, { checked, parsed }) => {
       received.push({ checked, parsed });
-      return {};
+      return new CliOutcome({});
     },
   );
   const command = cliCommand(cli, "compare-checked-fixture")?.definition;

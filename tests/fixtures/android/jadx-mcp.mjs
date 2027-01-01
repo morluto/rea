@@ -35,16 +35,13 @@ const requestedCount = Number.parseInt(
 const generatedCount =
   Number.isInteger(requestedCount) && requestedCount >= 0
     ? requestedCount
-    : mode === "large-inventory"
-      ? 9000
-      : 400;
+    : 400;
 const classes = [
   "fixture.Target",
   ...Array.from(
     { length: generatedCount },
     (_, index) => `fixture.Class${index}`,
   ),
-  ...(mode === "duplicate-class-name" ? ["fixture.Target"] : []),
 ];
 const methods = [
   {
@@ -155,6 +152,7 @@ register("rea_native_declarations", ({ path }) => {
       mode === "partial-native-inventory"
         ? ["Controlled unreadable second DEX member"]
         : [],
+    jna_registrations: [],
     manifest_splits: {
       status: "observed",
       required_split_types: [],
@@ -196,7 +194,7 @@ register("list_classes", ({ offset, limit, query = "" }) => {
     next_offset: nextOffset,
     offset,
     limit,
-    items: mode === "empty-page" ? [] : matching,
+    items: matching,
     ...(mode === "search-audit-metadata"
       ? {
           fixture_metadata: {
@@ -220,17 +218,16 @@ register("list_classes", ({ offset, limit, query = "" }) => {
 });
 register("get_class_summary", () =>
   json({
-    full_name: mode === "wrong-class" ? "fixture.Other" : "fixture.Target",
-    raw_name: mode === "wrong-class" ? "fixture.Other" : "fixture.Target",
+    full_name: "fixture.Target",
+    raw_name: "fixture.Target",
     name: "Target",
-    method_count: mode === "summary-error" ? -1 : methods.length,
+    method_count: methods.length,
     field_count: 0,
     inner_class_count: 0,
-    methods: mode === "summary-error" ? [] : methods,
+    methods: methods,
     fields: [],
     inner_classes: [],
     inner_class_raw_names: [],
-    ...(mode === "summary-error" ? { error: "summary timed out" } : {}),
   }),
 );
 register("get_method_body", ({ method_name, overload_index }) => {
@@ -246,15 +243,11 @@ register("get_method_body", ({ method_name, overload_index }) => {
     class_name: "fixture.Target",
     method_name,
     full_name: `fixture.Target.${method_name}`,
-    overload_index:
-      mode === "wrong-method" ? overload_index + 1 : overload_index,
+    overload_index,
     overload_count: method_name === "choose" ? 2 : 1,
-    dex_descriptor:
-      mode === "wrong-descriptor" || mode === "unavailable-wrong-descriptor"
-        ? "()V"
-        : selected.dex_descriptor,
+    dex_descriptor: selected.dex_descriptor,
   };
-  if (mode === "unavailable-body" || mode === "unavailable-wrong-descriptor")
+  if (mode === "unavailable-body")
     return json({
       ...identity,
       mode: "unavailable",
@@ -262,23 +255,10 @@ register("get_method_body", ({ method_name, overload_index }) => {
     });
   return json({
     ...identity,
-    mode:
-      mode === "smali" || mode === "selected-overload-smali" ? "smali" : "java",
-    fell_back: mode === "smali" || mode === "selected-overload-smali",
-    markers:
-      mode === "smali" || mode === "selected-overload-smali"
-        ? ["Method not decompiled"]
-        : mode === "native-method"
-          ? ["native_method"]
-          : [],
-    body:
-      mode === "smali" || mode === "selected-overload-smali"
-        ? `.method public ${method_name}${selected.dex_descriptor}\n    .registers 2\n    return-void\n.end method`
-        : mode === "native-method"
-          ? ""
-          : mode === "truncated"
-            ? "void onCreate(){}\n\n... [truncated: exceeds 18 bytes, total 100 bytes]"
-            : `void ${method_name}() { /* overload ${overload_index} */ }`,
+    mode: "java",
+    fell_back: false,
+    markers: [],
+    body: `void ${method_name}() { /* overload ${overload_index} */ }`,
   });
 });
 for (const name of ["get_xrefs_to_class", "get_xrefs_to_method"])
@@ -294,7 +274,7 @@ for (const name of ["get_xrefs_to_class", "get_xrefs_to_method"])
               (method) => method.name === method_name,
             )[overload_index]?.signature,
           }),
-      total: mode === "partial-xrefs" ? 2 : 1,
+      total: 1,
       count: 1,
       resolve_line: false,
       items: [

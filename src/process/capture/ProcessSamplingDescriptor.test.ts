@@ -5,7 +5,7 @@ import {
 } from "./ProcessCaptureError.js";
 import { writeFile, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, it, onTestFinished, vi } from "vitest";
+import { assert, expect, it, onTestFinished, vi } from "vitest";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 import { readProcessInspectionFile } from "../ProcessInspectionFile.js";
 import { ProcessCaptureResourceScope } from "./ProcessCaptureLifecycle.js";
@@ -14,6 +14,11 @@ import {
   readSamplingSource,
   settleSamplingReads,
 } from "./ProcessSamplingObservation.js";
+import {
+  phaseGate,
+  type PhaseGate,
+  settledCause,
+} from "../../../tests/support/lifecycleHarness.js";
 
 const controls = vi.hoisted(
   () =>
@@ -22,8 +27,7 @@ const controls = vi.hoisted(
       {
         allow: boolean;
         handle?: FileHandle | undefined;
-        gate?: Promise<void>;
-        closing?: () => void;
+        gate?: PhaseGate;
       }
     >(),
 );
@@ -40,8 +44,7 @@ vi.mock("node:fs/promises", async (original) => {
         control.handle = handle;
         const close = handle.close.bind(handle);
         vi.spyOn(handle, "close").mockImplementation(async () => {
-          control.closing?.();
-          await control.gate;
+          await control.gate?.hold();
           if (!control.allow)
             throw new Error(
               "controlled real sampling descriptor close failure",
@@ -60,26 +63,18 @@ it("settles every admitted actual descriptor, retaining completed sibling values
   const secondPath = join(directory, "second");
   await writeFile(firstPath, "first observed bytes");
   await writeFile(secondPath, "second observed bytes");
-  let release!: () => void;
-  const gate = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  let closing!: () => void;
-  const secondClosing = new Promise<void>((resolve) => {
-    closing = resolve;
-  });
+  const gate = phaseGate();
   const first = { allow: false, handle: undefined as FileHandle | undefined };
   const second = {
     allow: false,
     handle: undefined as FileHandle | undefined,
     gate,
-    closing,
   };
   controls.set(firstPath, first);
   controls.set(secondPath, second);
   const scope = new ProcessCaptureResourceScope();
   onTestFinished(async () => {
-    release();
+    gate.release();
     first.allow = true;
     second.allow = true;
     await scope.close();
@@ -92,35 +87,38 @@ it("settles every admitted actual descriptor, retaining completed sibling values
     readSamplingSource(path, signal, () =>
       readProcessInspectionFile(path, signal),
     );
+  const firstRead = read(firstPath);
   let settled = false;
-  const running = settleSamplingReads([
-    read(firstPath),
-    Promise.resolve(completed),
-    read(secondPath),
-  ]).catch((cause: unknown) => {
+  const running = settledCause(
+    settleSamplingReads([
+      firstRead,
+      Promise.resolve(completed),
+      read(secondPath),
+    ]),
+  ).finally(() => {
     settled = true;
-    return cause;
   });
-  await secondClosing;
+  await expect(firstRead).rejects.toBeDefined();
+  await gate.reached(running, "second descriptor close");
   expect(settled).toBe(false);
   expect(first.handle?.fd).toBeGreaterThanOrEqual(0);
   expect(second.handle?.fd).toBeGreaterThanOrEqual(0);
-  release();
+  gate.release();
   const failure = await running;
-  expect(failure).toBeInstanceOf(SamplingReadBatchFailure);
-  if (!(failure instanceof SamplingReadBatchFailure))
-    throw new Error("Expected owned sampling batch");
+  assert.instanceOf(failure, SamplingReadBatchFailure);
   expect(failure.outcomes[1]).toEqual({
     status: "fulfilled",
     value: completed,
   });
   expect(failure.otherFailures).toEqual([]);
   const capture = normalizeCaptureFailure(failure);
-  if (!(capture instanceof ProcessCaptureSamplingFailure))
-    throw new Error("Expected capture-owned sampling presentation");
+  assert.instanceOf(capture, ProcessCaptureSamplingFailure);
   expect(capture.reason).toBe("capture_failed");
   const leaves = captureInspectionFailures(capture);
-  expect(leaves).toHaveLength(2);
+  expect(leaves.map((leaf) => leaf.cleanupResources)).toEqual([
+    [firstPath],
+    [secondPath],
+  ]);
   for (const leaf of leaves) scope.retainInspectionFailure(leaf);
   expect(capture.cleanupIncomplete).toBe(true);
   await expect(scope.retryCleanup()).rejects.toBeDefined();

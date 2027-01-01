@@ -3,11 +3,10 @@ import { BinaryTargetError } from "./configurationErrors.js";
 
 export type TargetFilesystemStage = "resolve" | "read";
 
-export const classifyBinaryTargetFilesystemFailure = (
-  path: string,
-  cause: unknown,
-): BinaryTargetError | undefined =>
-  classifyTargetFilesystemFailure(path, cause, "read");
+export interface TargetFilesystemContext {
+  readonly stage?: TargetFilesystemStage;
+  readonly windowsDrivePath?: string | undefined;
+}
 
 export const classifyBusyTargetRead = (
   path: string,
@@ -22,23 +21,35 @@ export const classifyBusyTargetRead = (
       })
     : undefined;
 
-export const classifyTargetFilesystemFailure = (
+export const classifyBinaryTargetFilesystemFailure = (
   path: string,
   cause: unknown,
-  stage: TargetFilesystemStage,
+  { stage = "read", windowsDrivePath }: TargetFilesystemContext = {},
 ): BinaryTargetError | undefined => {
   const busy =
     stage === "read" ? classifyBusyTargetRead(path, cause) : undefined;
   if (busy !== undefined) return busy;
   if (!(cause instanceof Error)) return undefined;
   const code = filesystemErrorCode(cause);
-  return code === undefined
-    ? undefined
-    : new BinaryTargetError(
-        path,
-        targetFailureReason(code, cause.message, stage),
-        { cause },
-      );
+  if (code === undefined) return undefined;
+  if (code === "ENOENT" || code === "ENOTDIR")
+    return new BinaryTargetError(
+      path,
+      `target does not exist or a path component is not a directory: ${cause.message}`,
+      {
+        cause,
+        ...(windowsDrivePath === undefined
+          ? {}
+          : {
+              remediationAction: `If you meant a Windows drive path, retry with ${JSON.stringify(windowsDrivePath)}. Otherwise check that the selected path exists and its parent is a directory.`,
+            }),
+      },
+    );
+  return new BinaryTargetError(
+    path,
+    targetFailureReason(code, cause.message, stage),
+    { cause },
+  );
 };
 
 const filesystemErrorCode = (cause: Error): string | undefined => {
@@ -52,9 +63,6 @@ const targetFailureReason = (
   stage: TargetFilesystemStage,
 ): string => {
   switch (code) {
-    case "ENOENT":
-    case "ENOTDIR":
-      return `target does not exist or a path component is not a directory: ${detail}`;
     case "EACCES":
     case "EPERM":
       return `permission denied while reading target: ${detail}`;

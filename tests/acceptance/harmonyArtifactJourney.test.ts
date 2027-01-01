@@ -1,11 +1,7 @@
 import { evidenceResult } from "../support/mcp/toolResult.js";
-import { artifactMcpCall } from "../../scripts/lib/artifact-e2e.mjs";
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
-import { resolve } from "node:path";
 
-import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { TextReader, Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js";
 import { expect } from "vitest";
 
@@ -17,7 +13,6 @@ import {
   type HarmonyApplicationProjectionResult,
 } from "../../src/domain/harmony/harmonyApplication.js";
 import { workspaceCliTest as test } from "../support/cli/workspaceCliFixture.js";
-import { createMcpSchemaValidation } from "../fixtures/mcpSchemaValidation.js";
 
 const expectProjectionParity = (
   graph: HarmonyApplicationProjectionResult,
@@ -110,130 +105,85 @@ test("preserves Harmony archive formats through the public CLI/MCP lifecycle", a
   workspace,
 }) => {
   const { bytes, javascriptPaths } = await harmonyFixture();
-  const environment = {
-    PATH: process.env.PATH ?? "",
-    HOME: workspace.root,
-    USERPROFILE: workspace.root,
-    XDG_CONFIG_HOME: workspace.path("config"),
-    XDG_CACHE_HOME: workspace.path("cache"),
-    XDG_STATE_HOME: workspace.path("state"),
-    NODE_OPTIONS: "--max-old-space-size=512",
-    REA_LOG_LEVEL: "silent",
-  };
-  const client = new Client(
-    { name: "rea-harmony-acceptance", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const transport = new StdioClientTransport({
-    command: process.execPath,
-    args: [resolve("scripts/rea.mjs"), "mcp"],
-    env: environment,
-    stderr: "pipe",
-  });
-  try {
-    await client.connect(transport);
-    await client.listTools();
-    for (const { suffix, format } of [
-      { suffix: "hap", format: "hap" },
-      { suffix: "hsp", format: "hsp" },
-      { suffix: "app", format: "app-pack" },
-    ]) {
-      const path = workspace.path(`fixture.${suffix}`);
-      await writeFile(path, bytes);
-      const sha256 = createHash("sha256").update(bytes).digest("hex");
-      const cliReply = await cli.run({
-        arguments: ["inspect-artifact", path, "--format", "json"],
-        environment,
-      });
-      expect(cliReply.exitCode, cliReply.stderr).toBe(0);
-      const cliEvidence = parseEvidence(cliReply.json);
-      const cliInventory = artifactInspectionResultSchema.parse(
-        cliEvidence.normalized_result,
-      );
-      expect(
-        cliInventory.substeps[0]?.evidence.normalized_result.occurrences,
-      ).toContainEqual(
-        expect.objectContaining({
-          logical_path: "ets/current",
-          entry_kind: "symlink",
-        }),
-      );
-      expect(cliInventory.subject).toMatchObject({
-        root_format: format,
-        root_sha256: sha256,
-      });
-      const opened = await artifactMcpCall(client, {
-        name: "open_binary",
-        arguments: { path },
-      });
-      expect(opened.isError, JSON.stringify(opened)).not.toBe(true);
-      expect(opened.structuredContent).toMatchObject({
-        result: { kind: "archive", format, sha256 },
-      });
-      const status = await artifactMcpCall(client, {
-        name: "binary_session",
-        arguments: {},
-      });
-      expect(status.isError, JSON.stringify(status)).not.toBe(true);
-      expect(status.structuredContent).toMatchObject({
-        result: { open: true, kind: "archive", format, sha256 },
-      });
-      const inspected = await artifactMcpCall(client, {
-        name: "inspect_artifact",
-        arguments: { detail: "complete" },
-      });
-      expect(inspected.isError, JSON.stringify(inspected)).not.toBe(true);
-      const inventoryEvidence = parseEvidence(inspected.structuredContent);
-      expect(
-        artifactInspectionResultSchema.parse(
-          inventoryEvidence.normalized_result,
-        ),
-      ).toEqual(cliInventory);
+  const call = await cli.sharedMcpCall!();
+  for (const { suffix, format } of [
+    { suffix: "hap", format: "hap" },
+    { suffix: "hsp", format: "hsp" },
+    { suffix: "app", format: "app-pack" },
+  ]) {
+    const path = workspace.path(`fixture.${suffix}`);
+    await writeFile(path, bytes);
+    const sha256 = createHash("sha256").update(bytes).digest("hex");
+    const cliReply = await cli.run({
+      arguments: ["inspect-artifact", path, "--format", "json"],
+    });
+    expect(cliReply.exitCode, cliReply.stderr).toBe(0);
+    const cliEvidence = parseEvidence(cliReply.json);
+    const cliInventory = artifactInspectionResultSchema.parse(
+      cliEvidence.normalized_result,
+    );
+    expect(
+      cliInventory.substeps[0]?.evidence.normalized_result.occurrences,
+    ).toContainEqual(
+      expect.objectContaining({
+        logical_path: "ets/current",
+        entry_kind: "symlink",
+      }),
+    );
+    expect(cliInventory.subject).toMatchObject({
+      root_format: format,
+      root_sha256: sha256,
+    });
+    const opened = await call("open_binary", { path });
+    expect(opened.isError, JSON.stringify(opened)).not.toBe(true);
+    expect(opened.structuredContent).toMatchObject({
+      result: { kind: "archive", format, sha256 },
+    });
+    const status = await call("binary_session", {});
+    expect(status.isError, JSON.stringify(status)).not.toBe(true);
+    expect(status.structuredContent).toMatchObject({
+      result: { open: true, kind: "archive", format, sha256 },
+    });
+    const inspected = await call("inspect_artifact", { detail: "complete" });
+    expect(inspected.isError, JSON.stringify(inspected)).not.toBe(true);
+    const inventoryEvidence = parseEvidence(inspected.structuredContent);
+    expect(
+      artifactInspectionResultSchema.parse(inventoryEvidence.normalized_result),
+    ).toEqual(cliInventory);
 
-      const projected = await artifactMcpCall(client, {
-        name: "project_harmony_application_graph",
-        arguments: { inventory_evidence: [inventoryEvidence] },
-      });
-      const graph = evidenceResult(
-        projected,
-        harmonyApplicationProjectionResultSchema,
-      );
-      expectHarmonyProjection(graph, format, sha256, javascriptPaths);
-      const projectionInput = workspace.path("projection-input.json");
-      await writeFile(
+    const projected = await call("project_harmony_application_graph", {
+      inventory_evidence: [inventoryEvidence],
+    });
+    const graph = evidenceResult(
+      projected,
+      harmonyApplicationProjectionResultSchema,
+    );
+    expectHarmonyProjection(graph, format, sha256, javascriptPaths);
+    const projectionInput = workspace.path("projection-input.json");
+    await writeFile(
+      projectionInput,
+      JSON.stringify({ inventory_evidence: [cliEvidence] }),
+    );
+    const cliProjection = await cli.run({
+      arguments: [
+        "project-harmony-application-graph",
         projectionInput,
-        JSON.stringify({ inventory_evidence: [cliEvidence] }),
-      );
-      const cliProjection = await cli.run({
-        arguments: [
-          "project-harmony-application-graph",
-          projectionInput,
-          "--format",
-          "json",
-        ],
-        environment,
-      });
-      expect(cliProjection.exitCode, cliProjection.stderr).toBe(0);
-      expectProjectionParity(graph, cliProjection.json, {
-        mcp: inventoryEvidence.evidence_id,
-        cli: cliEvidence.evidence_id,
-      });
-      const closed = await artifactMcpCall(client, {
-        name: "close_binary",
-        arguments: {},
-      });
-      expect(closed.isError, JSON.stringify(closed)).not.toBe(true);
-      const empty = await artifactMcpCall(client, {
-        name: "binary_session",
-        arguments: {},
-      });
-      expect(empty.isError, JSON.stringify(empty)).not.toBe(true);
-      expect(empty.structuredContent).toMatchObject({
-        result: { open: false },
-      });
-      expect(Buffer.compare(await readFile(path), Buffer.from(bytes))).toBe(0);
-    }
-  } finally {
-    await client.close();
+        "--format",
+        "json",
+      ],
+    });
+    expect(cliProjection.exitCode, cliProjection.stderr).toBe(0);
+    expectProjectionParity(graph, cliProjection.json, {
+      mcp: inventoryEvidence.evidence_id,
+      cli: cliEvidence.evidence_id,
+    });
+    const closed = await call("close_binary", {});
+    expect(closed.isError, JSON.stringify(closed)).not.toBe(true);
+    const empty = await call("binary_session", {});
+    expect(empty.isError, JSON.stringify(empty)).not.toBe(true);
+    expect(empty.structuredContent).toMatchObject({
+      result: { open: false },
+    });
+    expect(Buffer.compare(await readFile(path), Buffer.from(bytes))).toBe(0);
   }
 });

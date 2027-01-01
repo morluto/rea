@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 
+import { phaseGate } from "../../../tests/support/lifecycleHarness.js";
 import { ProviderCleanupError } from "../../domain/providerCleanupError.js";
 import { AnalysisCancelledError } from "../../domain/analysisErrorCore.js";
 import { PYTHON_READER_CLEANUP } from "../../domain/desktop/appTaskReaders.js";
@@ -19,64 +20,66 @@ const success = {
 };
 
 it("retains a completed view and retries an owned folder when cleanup fails", async () => {
-  let cleanups = 0;
-  const owner = new DesktopRemoteTaskReaders(async (argv) => {
-    if (argv[3] !== PYTHON_READER_CLEANUP) return success;
-    cleanups += 1;
-    return cleanups === 1
-      ? { ...success, exit_code: 1, stderr: "permission denied" }
-      : success;
-  });
+  const requests: string[] = [];
+  const owner = new DesktopRemoteTaskReaders(
+    async (argv, _timeout, _signal, id) => {
+      if (argv[3] !== PYTHON_READER_CLEANUP) return success;
+      if (!id) throw new Error("Missing cleanup request ID");
+      requests.push(id);
+      return requests.length === 1
+        ? { ...success, exit_code: 1, stderr: "permission denied" }
+        : success;
+    },
+  );
   const failure = await owner
     .read([reader], new AbortController().signal)
     .catch((error: unknown) => error);
-  expect(failure).toBeInstanceOf(ProviderCleanupError);
   if (!(failure instanceof ProviderCleanupError))
     throw new Error("expected cleanup failure");
   expect(failure.diagnostics).toMatchObject({
     completed_reader_views: { note: { format: "json", view: { value: 7 } } },
   });
   expect(owner.cleanupResources).toHaveLength(2);
+  expect(owner.hasRetryablePending()).toBe(true);
   expect(await owner.release()).toMatchObject({ verified: true });
+  expect(new Set(requests).size).toBe(2);
   expect(owner.cleanupResources).toEqual([]);
   expect(failure.cleanupIncomplete).toBe(false);
 });
 
 it("waits for an interrupted reader before removing its folder", async () => {
   const controller = new AbortController();
-  const calls: { requestId: string | undefined; cleanup: boolean }[] = [];
-  let finish: ((value: typeof success) => void) | undefined;
-  const owner = new DesktopRemoteTaskReaders(
-    async (argv, _timeout, _signal, requestId) => {
-      const cleanup = argv[3] === PYTHON_READER_CLEANUP;
-      calls.push({ requestId, cleanup });
-      return cleanup
-        ? success
-        : new Promise<typeof success>((resolve) => {
-            finish = resolve;
-          });
-    },
-  );
+  const running = phaseGate();
+  const events: string[] = [];
+  const owner = new DesktopRemoteTaskReaders(async (argv) => {
+    if (argv[3] === PYTHON_READER_CLEANUP) events.push("cleanup");
+    else {
+      await running.hold();
+      events.push("finished");
+    }
+    return success;
+  });
   const read = owner
     .read([reader], controller.signal)
     .catch((error: unknown) => error);
-  await Promise.resolve();
-  controller.abort(new Error("cancelled"));
-  const failure = await read;
-  expect(failure).toBeInstanceOf(ProviderCleanupError);
-  expect(owner.cleanupResources).toHaveLength(2);
-  const release = owner.release();
-  await Promise.resolve();
-  expect(calls.map(({ cleanup }) => cleanup)).toEqual([false]);
-  if (finish === undefined) throw new Error("reader did not start");
-  finish(success);
-  expect(await release).toMatchObject({ verified: true });
-  expect(calls.map(({ cleanup }) => cleanup)).toEqual([false, true]);
-  if (!(failure instanceof ProviderCleanupError))
-    throw new Error("expected cleanup failure");
-  expect(failure.diagnostics).toMatchObject({
-    completed_reader_views: { note: { view: { value: 7 } } },
-  });
+  try {
+    await running.reached(read, "remote reader started");
+    controller.abort(new Error("cancelled"));
+    const failure = await read;
+    if (!(failure instanceof ProviderCleanupError))
+      throw new Error("expected cleanup failure");
+    expect(owner.cleanupResources).toHaveLength(2);
+    const release = owner.release();
+    running.release();
+    expect(await release).toMatchObject({ verified: true });
+    expect(events).toEqual(["finished", "cleanup"]);
+    expect(failure.diagnostics).toMatchObject({
+      completed_reader_views: { note: { view: { value: 7 } } },
+    });
+  } finally {
+    running.release();
+    await read;
+  }
 });
 
 it("preserves a completed view when cancellation arrives during successful cleanup", async () => {
@@ -147,48 +150,28 @@ it("retains earlier views when a later reader's cleanup fails", async () => {
   expect(await owner.release()).toMatchObject({ verified: true });
 });
 
-it("retains an unknown transport outcome without starting the reader again", async () => {
-  let calls = 0;
-  const owner = new DesktopRemoteTaskReaders(async () => {
-    calls += 1;
-    throw new Error("connection lost");
-  });
-  await expect(
-    owner.read([reader], new AbortController().signal),
-  ).rejects.toBeInstanceOf(ProviderCleanupError);
-  expect(await owner.release()).toMatchObject({ verified: false });
-  expect(calls).toBe(1);
-  expect(owner.cleanupResources).toHaveLength(2);
-});
-
-it("retains a timed-out runner's folder because its separate reader session may still run", async () => {
-  let calls = 0;
-  const owner = new DesktopRemoteTaskReaders(async () => {
-    calls += 1;
-    return { ...success, exit_code: null, timed_out: true };
-  });
-  await expect(
-    owner.read([reader], new AbortController().signal),
-  ).rejects.toBeInstanceOf(ProviderCleanupError);
-  expect(await owner.release()).toMatchObject({ verified: false });
-  expect(calls).toBe(1);
-  expect(owner.cleanupResources).toHaveLength(2);
-});
-
-it("does not start a second cleanup while a timed-out cleanup may still be running", async () => {
-  let calls = 0;
-  const owner = new DesktopRemoteTaskReaders(async (argv) => {
-    if (argv[3] !== PYTHON_READER_CLEANUP) return success;
-    calls += 1;
-    return { ...success, exit_code: null, timed_out: true };
-  });
-  await expect(
-    owner.read([reader], new AbortController().signal),
-  ).rejects.toBeInstanceOf(ProviderCleanupError);
-  expect(await owner.release()).toMatchObject({ verified: false });
-  expect(calls).toBe(1);
-  expect(owner.cleanupResources).toHaveLength(2);
-});
+it.each(["lost reply", "runner timeout", "cleanup timeout"])(
+  "retains the folder without replaying uncertain commands after %s",
+  async (scenario) => {
+    const calls: string[] = [];
+    const owner = new DesktopRemoteTaskReaders(async (argv) => {
+      const cleanup = argv[3] === PYTHON_READER_CLEANUP;
+      calls.push(cleanup ? "cleanup" : "reader");
+      if (scenario === "lost reply") throw new Error("connection lost");
+      if (scenario === "cleanup timeout" && !cleanup) return success;
+      return { ...success, exit_code: null, timed_out: true };
+    });
+    await expect(
+      owner.read([reader], new AbortController().signal),
+    ).rejects.toBeInstanceOf(ProviderCleanupError);
+    expect(await owner.release()).toMatchObject({ verified: false });
+    expect(owner.hasRetryablePending()).toBe(false);
+    expect(calls).toEqual(
+      scenario === "cleanup timeout" ? ["reader", "cleanup"] : ["reader"],
+    );
+    expect(owner.cleanupResources).toHaveLength(2);
+  },
+);
 
 it.each([
   { ...success, exit_code: 4, stderr: "reader failed" },

@@ -29,7 +29,7 @@ import { sha256Hex } from "../kernel/sha256Hex.js";
 import { invariantViolation } from "../domain/internalInvariant.js";
 import type { AnalysisSettingsReader } from "../domain/analysisSettings.js";
 import {
-  operationZipMemberCount,
+  runtimeArtifactMemberCount,
   zipMemberCountReason,
   ZIP_MEMBER_COUNT_PARAMETER,
 } from "../config/artifactMemberCount.js";
@@ -74,6 +74,7 @@ export const readAndroidJniLibraries = async (input: {
   readonly snapshot: string;
   readonly apkSha256: string;
   readonly selection: AndroidJniSelection;
+  readonly jnaSymbols?: ReadonlySet<string>;
   readonly resources: ArtifactResourceScope;
   readonly signal: AbortSignal;
   readonly interruption: (reason: unknown) => AnalysisError;
@@ -83,18 +84,14 @@ export const readAndroidJniLibraries = async (input: {
 }): Promise<AndroidJniLibraries> =>
   input.resources
     .run(async () => {
-      const memberCount = operationZipMemberCount(
+      const memberCount = runtimeArtifactMemberCount(
         input.environment ?? process.env,
         input.settings,
       );
-      const reader = new ZipArtifactReader(
-        input.snapshot,
-        "apk",
-        ANDROID_JNI_LIBRARY_LIMITS.factsBytes,
-        undefined,
-        undefined,
-        memberCount.value,
-      );
+      const reader = new ZipArtifactReader(input.snapshot, "apk", {
+        maximumMetadataReadBytes: ANDROID_JNI_LIBRARY_LIMITS.factsBytes,
+        memberCount: memberCount.value,
+      });
       const owner = {
         kind: "reader" as const,
         resource: input.snapshot,
@@ -221,6 +218,9 @@ export const readAndroidJniLibraries = async (input: {
               };
               const parsed = await inspectAndroidJniLibrary(bytes, {
                 signal: input.signal,
+                ...(input.jnaSymbols === undefined
+                  ? {}
+                  : { jnaSymbols: input.jnaSymbols }),
                 pause: () => yieldArtifactRead(input.signal),
               });
               throwIfJadxInterrupted(input.signal);
@@ -268,12 +268,8 @@ export const readAndroidJniLibraries = async (input: {
             : undefined;
         if (readerLimit?.parameter === ZIP_MEMBER_COUNT_PARAMETER) {
           inventory.status = "partial";
-          const stopped =
-            readerLimit.effective_value === memberCount.value
-              ? memberCount.value
-              : readerLimit.effective_value;
           inventory.unknowns.push(
-            `${zipMemberCountReason(stopped)} Remaining libraries are unknown.`,
+            `${zipMemberCountReason(readerLimit.effective_value)} Remaining libraries are unknown.`,
           );
         } else {
           failed = true;
@@ -342,7 +338,7 @@ export const readAndroidJniLibraries = async (input: {
       if (failed) throw primary;
       throwIfJadxInterrupted(input.signal);
       return { libraries, inventory };
-    })
+    }, input.signal)
     .catch((cause: unknown) => {
       if (cause instanceof ArtifactReaderFailure && cause.cleanup !== undefined)
         throw analysisClientFailureForOperation(

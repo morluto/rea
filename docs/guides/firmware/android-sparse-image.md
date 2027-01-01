@@ -59,6 +59,10 @@ structures keeps the known fields. `undecoded_file_header_bytes` and
 limitation reports the omitted byte count when that extension is longer. Bytes
 after the declared chunks are counted in `trailing_bytes`.
 
+Undecoded file or chunk header bytes make coverage `unknown`. The expanded
+`image.raw` remains available. If the image has no chunks, `chunk_header_size`
+still records the declared width and `undecoded_chunk_header_bytes` is zero.
+
 ## Expansion
 
 The image has one child, `image.raw`, written in chunk order:
@@ -72,7 +76,8 @@ The image has one child, `image.raw`, written in chunk order:
 `image_checksum` and the CRC32 chunk values are recorded and not verified, so
 `checksums_verified` is always `false`. The expanded child is hashed and
 classified like any other member: a boot image becomes `android-boot-image`,
-and ext4 or EROFS partitions stay `file`.
+an ext4 partition becomes [`ext4`](ext4-images.md), and an EROFS partition
+becomes [`erofs`](erofs-images.md).
 
 ## Check a zero-byte expansion
 

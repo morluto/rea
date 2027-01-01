@@ -60,3 +60,14 @@ export const ipfsFileMultihash = (content: Uint8Array): Buffer | undefined => {
   ]);
   return multihash(Buffer.concat([...links, bytesField(1, unixfs)]));
 };
+
+const BASE58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+
+export const ipfsFileCid = (content: Uint8Array): string | undefined => {
+  const hash = ipfsFileMultihash(content);
+  if (hash === undefined) return undefined;
+  let value = BigInt(`0x${hash.toString("hex")}`);
+  let text = "";
+  for (; value > 0n; value /= 58n) text = BASE58[Number(value % 58n)]! + text;
+  return text;
+};

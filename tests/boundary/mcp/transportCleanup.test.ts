@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { JadxProvider } from "../../../src/android/JadxProvider.js";
-import { createManagedBinarySession } from "../../../src/composition/binary.js";
+import { createManagedBinarySession } from "../../../src/composition/managedSession.js";
 import { silentLogger } from "../../../src/logger.js";
 import { startMcpTransport } from "../../../src/main/transport.js";
 import { createServer } from "../../../src/server/createServer.js";

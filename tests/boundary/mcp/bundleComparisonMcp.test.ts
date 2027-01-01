@@ -4,8 +4,9 @@ import { ok as resultOk } from "../../../src/domain/result.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { describe, expect, it, vi } from "vitest";
+
+import { closedAfterTest } from "../../support/closedAfterTest.js";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
@@ -20,7 +21,7 @@ import {
 } from "../../../src/domain/evidenceBundle.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { observed } from "../../fixtures/analysisExecution.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const sourceEvidence = (label: string, resultKey = "label") =>
   createEvidence(
@@ -105,33 +106,29 @@ describe("bundle comparison MCP integration", () => {
         serializeEvidenceBundle(createEvidenceBundle([rightRecord])),
       ),
     ]);
-    const connected = await connect();
-    try {
-      const result = await connected.client.callTool({
-        name: "compare_bundles",
-        arguments: {
-          left_bundle_path: leftPath,
-          right_bundle_path: rightPath,
-          record_pairs: [],
-        },
-      });
-      expect(result.isError).not.toBe(true);
-      const evidence = toolContract("compare_bundles").outputSchema.parse(
-        result.structuredContent,
-      );
-      expect(evidence).toMatchObject({
-        normalized_result: { status: "unknown", summary: { unresolved: 2 } },
-        evidence_links: [leftRecord.evidence_id, rightRecord.evidence_id],
-        evidence_id: expect.stringMatching(/^ev_[a-f0-9]{64}$/u),
-      });
-      const retained = connected.session.exportEvidenceBundle().records;
-      expect(retained).toHaveLength(3);
-      expect(retained).toEqual(
-        expect.arrayContaining([leftRecord, rightRecord, evidence]),
-      );
-    } finally {
-      await connected.close();
-    }
+    const connected = closedAfterTest(await connect());
+    const result = await connected.client.callTool({
+      name: "compare_bundles",
+      arguments: {
+        left_bundle_path: leftPath,
+        right_bundle_path: rightPath,
+        record_pairs: [],
+      },
+    });
+    expect(result.isError).not.toBe(true);
+    const evidence = toolContract("compare_bundles").outputSchema.parse(
+      result.structuredContent,
+    );
+    expect(evidence).toMatchObject({
+      normalized_result: { status: "unknown", summary: { unresolved: 2 } },
+      evidence_links: [leftRecord.evidence_id, rightRecord.evidence_id],
+      evidence_id: expect.stringMatching(/^ev_[a-f0-9]{64}$/u),
+    });
+    const retained = connected.session.exportEvidenceBundle().records;
+    expect(retained).toHaveLength(3);
+    expect(retained).toEqual(
+      expect.arrayContaining([leftRecord, rightRecord, evidence]),
+    );
   });
 
   it("reads a bundle path outside any configured roots", async () => {
@@ -144,22 +141,18 @@ describe("bundle comparison MCP integration", () => {
       writeFile(leftPath, encoded),
       writeFile(rightPath, encoded),
     ]);
-    const connected = await connect();
-    try {
-      const result = await connected.client.callTool({
-        name: "compare_bundles",
-        arguments: {
-          left_bundle_path: leftPath,
-          right_bundle_path: rightPath,
-        },
-      });
-      expect(result.isError).not.toBe(true);
-      expect(result.structuredContent).toMatchObject({
-        normalized_result: { status: "unchanged" },
-      });
-    } finally {
-      await connected.close();
-    }
+    const connected = closedAfterTest(await connect());
+    const result = await connected.client.callTool({
+      name: "compare_bundles",
+      arguments: {
+        left_bundle_path: leftPath,
+        right_bundle_path: rightPath,
+      },
+    });
+    expect(result.isError).not.toBe(true);
+    expect(result.structuredContent).toMatchObject({
+      normalized_result: { status: "unchanged" },
+    });
   });
 
   it("explains that a single Evidence record is not a bundle", async () => {
@@ -174,26 +167,22 @@ describe("bundle comparison MCP integration", () => {
         serializeEvidenceBundle(createEvidenceBundle([record])),
       ),
     ]);
-    const connected = await connect();
-    try {
-      const result = await connected.client.callTool({
-        name: "compare_bundles",
-        arguments: {
-          left_bundle_path: recordPath,
-          right_bundle_path: bundlePath,
-        },
-      });
-      expect(parseMcpToolError(result)).toMatchObject({
-        error: {
-          code: "invalid_request",
-          category: "invalid_input",
-          details: { path: recordPath, detected_kind: "evidence-record" },
-          message: expect.stringContaining(record.evidence_id),
-        },
-      });
-    } finally {
-      await connected.close();
-    }
+    const connected = closedAfterTest(await connect());
+    const result = await connected.client.callTool({
+      name: "compare_bundles",
+      arguments: {
+        left_bundle_path: recordPath,
+        right_bundle_path: bundlePath,
+      },
+    });
+    expect(parseMcpToolError(result)).toMatchObject({
+      error: {
+        code: "invalid_request",
+        category: "invalid_input",
+        details: { path: recordPath, detected_kind: "evidence-record" },
+        message: expect.stringContaining(record.evidence_id),
+      },
+    });
   });
 });
 
@@ -283,28 +272,24 @@ describe("bundle comparison record selections", () => {
           serializeEvidenceBundle(createEvidenceBundle(right)),
         ),
       ]);
-      const connected = await connect();
-      try {
-        const result = await connected.client.callTool({
-          name: "compare_bundles",
-          arguments: {
-            left_bundle_path: leftPath,
-            right_bundle_path: rightPath,
-            record_pairs: pairs(left, right),
-          },
-        });
-        expect(parseMcpToolError(result).error).toMatchObject({
-          code: "invalid_request",
-          category: "invalid_input",
-          message: expect.stringContaining(message),
-          details: {
-            issues: [expect.objectContaining({ path })],
-          },
-        });
-        expect(connected.session.exportEvidenceBundle().records).toEqual([]);
-      } finally {
-        await connected.close();
-      }
+      const connected = closedAfterTest(await connect());
+      const result = await connected.client.callTool({
+        name: "compare_bundles",
+        arguments: {
+          left_bundle_path: leftPath,
+          right_bundle_path: rightPath,
+          record_pairs: pairs(left, right),
+        },
+      });
+      expect(parseMcpToolError(result).error).toMatchObject({
+        code: "invalid_request",
+        category: "invalid_input",
+        message: expect.stringContaining(message),
+        details: {
+          issues: [expect.objectContaining({ path })],
+        },
+      });
+      expect(connected.session.exportEvidenceBundle().records).toEqual([]);
     },
   );
 });
@@ -316,14 +301,10 @@ const connect = async () => {
     close: () => Promise.resolve(resultOk(null)),
   }));
   const server = createServer({ kind: "session", session });
-  const client = new Client(
-    { name: "bundle-comparison-test", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
+  const client = await linkFixtureClient(server, {
+    name: "bundle-comparison-test",
+    version: "1",
+  });
   return {
     client,
     session,

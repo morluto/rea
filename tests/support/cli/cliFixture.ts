@@ -12,6 +12,7 @@ import {
   createTestWorkspace,
   removeTestWorkspace,
 } from "../workspace/workspaceFixture.js";
+import { actionsCompileCache } from "../actionsCompileCache.js";
 import { processTest, type TestProcesses } from "../process/processFixture.js";
 import {
   createCliCommandSession,
@@ -107,10 +108,11 @@ export const definedCliEnvironment = (
 
 export const createSharedCliRunner = (
   registerCleanup: (cleanup: () => Promise<void>) => void,
+  overrides?: NodeJS.ProcessEnv,
 ) => {
   const session = createCliCommandSession();
   registerCleanup(() => session.close());
-  const environment = definedCliEnvironment(cliProcessEnvironment(undefined));
+  const environment = definedCliEnvironment(cliProcessEnvironment(overrides));
   return (arguments_: readonly string[]) =>
     session.run({ arguments: arguments_, cwd: process.cwd(), environment });
 };
@@ -194,6 +196,21 @@ export const createTestCli = (
   },
 });
 
+export const withCliCompileCache = async (
+  environment: NodeJS.ProcessEnv,
+  use: (cache: string) => Promise<void>,
+): Promise<void> => {
+  const cache = actionsCompileCache(environment);
+  if (cache !== undefined) return use(cache);
+
+  const workspace = await createTestWorkspace("rea-cli-compile-cache-");
+  try {
+    await use(workspace.path("node-compile"));
+  } finally {
+    await removeTestWorkspace(workspace.root);
+  }
+};
+
 export const cliTest = processTest.extend<{
   $test: { cli: TestCli };
   $file: {
@@ -205,14 +222,7 @@ export const cliTest = processTest.extend<{
 }>({
   cliCompileCache: [
     // oxlint-disable-next-line no-empty-pattern -- Vitest parses fixture dependencies from object destructuring.
-    async ({}, use) => {
-      const workspace = await createTestWorkspace("rea-cli-compile-cache-");
-      try {
-        await use(workspace.path("node-compile"));
-      } finally {
-        await removeTestWorkspace(workspace.root);
-      }
-    },
+    async ({}, use) => withCliCompileCache(process.env, use),
     { scope: "worker" },
   ],
   cliHome: [

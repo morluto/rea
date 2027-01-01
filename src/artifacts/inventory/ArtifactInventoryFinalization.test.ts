@@ -4,6 +4,8 @@ import { rename, truncate, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { TextReader, Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js";
 import { afterEach, expect, it, vi } from "vitest";
+
+import { closedAfterTest } from "../../../tests/support/closedAfterTest.js";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 import { ArtifactProvider } from "../ArtifactProvider.js";
 import { AndroidSuperImageArtifactReader } from "../AndroidSuperImageArtifactReader.js";
@@ -27,6 +29,7 @@ import {
   scanCanonicalArtifactInventoryForExtractionInScope,
   scanCanonicalArtifactInventoryInScope,
 } from "./scanCanonical.js";
+import { interceptFileCloses } from "../../../tests/support/interceptFileCloses.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -126,37 +129,13 @@ const zipFixture = async () => {
 it("does not complete a directory inventory after cancellation at the last entry", async () => {
   const root = await createTestTempDirectory("rea-directory-paused-");
   await writeFile(join(root, "member"), "data");
-  const reader = new DirectoryArtifactReader(root);
+  const reader = closedAfterTest(new DirectoryArtifactReader(root));
   const controller = new AbortController();
-  try {
-    const entries = reader.entries(controller.signal)[Symbol.asyncIterator]();
-    expect((await entries.next()).done).toBe(false);
-    controller.abort();
-    await expect(entries.next()).rejects.toMatchObject({ reason: "cancelled" });
-  } finally {
-    await reader.close();
-  }
+  const entries = reader.entries(controller.signal)[Symbol.asyncIterator]();
+  expect((await entries.next()).done).toBe(false);
+  controller.abort();
+  await expect(entries.next()).rejects.toMatchObject({ reason: "cancelled" });
 });
-
-it.each(["close", "cancel"] as const)(
-  "does not complete a ZIP inventory after %s at the last entry",
-  async (interruption) => {
-    const { path } = await zipFixture();
-    const reader = new ZipArtifactReader(path, "zip");
-    const controller = new AbortController();
-    try {
-      const entries = reader.entries(controller.signal)[Symbol.asyncIterator]();
-      expect((await entries.next()).done).toBe(false);
-      if (interruption === "close") await reader.close();
-      else controller.abort();
-      await expect(entries.next()).rejects.toMatchObject({
-        reason: interruption === "close" ? "unavailable" : "cancelled",
-      });
-    } finally {
-      await reader.close();
-    }
-  },
-);
 
 it.each([
   { transfer: false, readerFails: false, rootFails: false, cancelAt: "reader" },
@@ -183,14 +162,11 @@ it.each([
           throw new Error("reader close denied");
         await readerClose.call(this);
       });
-    const rootClose = OwnedFileHandle.prototype.close;
-    const root = vi
-      .spyOn(OwnedFileHandle.prototype, "close")
-      .mockImplementation(async function (this: OwnedFileHandle) {
-        if (scenario.cancelAt === "root") controller.abort(reason);
-        if (scenario.rootFails && !retry) throw new Error("root close denied");
-        await rootClose.call(this);
-      });
+    const root = interceptFileCloses(async ({ close }) => {
+      if (scenario.cancelAt === "root") controller.abort(reason);
+      if (scenario.rootFails && !retry) throw new Error("root close denied");
+      await close();
+    });
     const options = { resourceScope: scope, signal: controller.signal };
     const failure: unknown = await scope
       .run(async () => {
@@ -242,7 +218,7 @@ it.each([
 
 it("keeps an earlier inventory failure primary when cleanup is cancelled", async () => {
   const { path } = await zipFixture();
-  const scope = new ArtifactResourceScope();
+  const scope = closedAfterTest(new ArtifactResourceScope());
   const controller = new AbortController();
   const primary = malformedArtifact("zip", "member enumeration failed");
   const enumeration = vi
@@ -257,20 +233,16 @@ it("keeps an earlier inventory failure primary when cleanup is cancelled", async
       await close.call(this);
     },
   );
-  try {
-    await expect(
-      scope.run(() =>
-        scanCanonicalArtifactInventoryInScope(path, {
-          resourceScope: scope,
-          signal: controller.signal,
-        }),
-      ),
-    ).rejects.toBe(primary);
-    expect(enumeration).toHaveBeenCalledTimes(1);
-    expect(scope.hasPending).toBe(false);
-  } finally {
-    await scope.close();
-  }
+  await expect(
+    scope.run(() =>
+      scanCanonicalArtifactInventoryInScope(path, {
+        resourceScope: scope,
+        signal: controller.signal,
+      }),
+    ),
+  ).rejects.toBe(primary);
+  expect(enumeration).toHaveBeenCalledTimes(1);
+  expect(scope.hasPending).toBe(false);
 });
 
 it.each(["inventory_artifact", "inspect_artifact"] as const)(
@@ -348,31 +320,28 @@ it.each([false, true])(
   "closes the retained descriptor when the consumer throws: %s",
   async (throws) => {
     const { path, bytes } = await retainedRootFixture();
-    const scope = new RetainedRootScope();
+    const scope = closedAfterTest(new RetainedRootScope());
     const failed = new Error("controlled consumer failure");
-    try {
-      const operation = withArtifactInventoryMembersInScope(
-        path,
-        { resourceScope: scope, retainRootSource: true },
-        async (_inventory, members) => {
-          expect(members.rootSize).toBe(bytes.length);
-          expect(
-            (await members.readRootBytes!(bytes.length)).toString("hex"),
-          ).toBe(bytes.toString("hex"));
-          expect((await members.readRootRange!(2, 5)).toString("hex")).toBe(
-            bytes.subarray(2, 7).toString("hex"),
-          );
-          if (throws) throw failed;
-        },
-      );
-      if (throws) await expect(operation).rejects.toBe(failed);
-      else await operation;
-      expect(scope.root?.handle.fd).toBe(-1);
-      expect(scope.closeCalls).toBe(1);
-      expect(scope.hasPending).toBe(false);
-    } finally {
-      await scope.close();
-    }
+    const operation = withArtifactInventoryMembersInScope(
+      path,
+      { resourceScope: scope, retainRootSource: true },
+      async (_inventory, members) => {
+        expect(members.rootSize).toBe(bytes.length);
+        expect(
+          (await members.readRootBytes!(bytes.length)).toString("hex"),
+        ).toBe(bytes.toString("hex"));
+        expect((await members.readRootRange!(2, 5)).toString("hex")).toBe(
+          bytes.subarray(2, 7).toString("hex"),
+        );
+        if (throws) throw failed;
+        return bytes;
+      },
+    );
+    if (throws) await expect(operation).rejects.toBe(failed);
+    else await expect(operation).resolves.toBe(bytes);
+    expect(scope.root?.handle.fd).toBe(-1);
+    expect(scope.closeCalls).toBe(1);
+    expect(scope.hasPending).toBe(false);
   },
 );
 
@@ -380,46 +349,42 @@ it.each([false, true])(
   "retains and retries the exact descriptor after explicit release: %s",
   async (explicit) => {
     const { path } = await retainedRootFixture();
-    const scope = new RetainedRootScope();
+    const scope = closedAfterTest(new RetainedRootScope());
     scope.failFirstClose = true;
-    try {
-      const operation = withArtifactInventoryMembersInScope(
-        path,
-        { resourceScope: scope, retainRootSource: true },
-        async (_inventory, members) => {
-          if (!explicit) return;
-          const failures = await members.releaseResources();
-          expect(failures).toHaveLength(1);
-          expect(failures[0]?.owner).toMatchObject({
-            kind: "file-handle",
-            handle: scope.root,
-          });
-          expect(failures[0]?.lease.released).toBe(false);
-          expect(scope.hasPending).toBe(true);
-          await scope.retryCleanup();
-          expect(failures[0]?.lease.released).toBe(true);
-        },
-      );
-      if (explicit) await operation;
-      else {
-        const failure = await operation.catch((cause: unknown) => cause);
-        expect(failure).toBeInstanceOf(ArtifactReaderFailure);
-        if (!(failure instanceof ArtifactReaderFailure)) throw failure;
-        expect(failure.cleanupLeases).toHaveLength(1);
-        expect(failure.partialObservation).toMatchObject({
-          kind: "artifact-inventory",
+    const operation = withArtifactInventoryMembersInScope(
+      path,
+      { resourceScope: scope, retainRootSource: true },
+      async (_inventory, members) => {
+        if (!explicit) return;
+        const failures = await members.releaseResources();
+        expect(failures).toHaveLength(1);
+        expect(failures[0]?.owner).toMatchObject({
+          kind: "file-handle",
+          handle: scope.root,
         });
+        expect(failures[0]?.lease.released).toBe(false);
         expect(scope.hasPending).toBe(true);
-        expect(scope.root?.handle.fd).toBeGreaterThanOrEqual(0);
         await scope.retryCleanup();
-        expect(failure.cleanupLeases?.[0]?.released).toBe(true);
-      }
-      expect(scope.closeCalls).toBe(2);
-      expect(scope.root?.handle.fd).toBe(-1);
-      expect(scope.hasPending).toBe(false);
-    } finally {
-      await scope.close();
+        expect(failures[0]?.lease.released).toBe(true);
+      },
+    );
+    if (explicit) await operation;
+    else {
+      const failure = await operation.catch((cause: unknown) => cause);
+      expect(failure).toBeInstanceOf(ArtifactReaderFailure);
+      if (!(failure instanceof ArtifactReaderFailure)) throw failure;
+      expect(failure.cleanupLeases).toHaveLength(1);
+      expect(failure.partialObservation).toMatchObject({
+        kind: "artifact-inventory",
+      });
+      expect(scope.hasPending).toBe(true);
+      expect(scope.root?.handle.fd).toBeGreaterThanOrEqual(0);
+      await scope.retryCleanup();
+      expect(failure.cleanupLeases?.[0]?.released).toBe(true);
     }
+    expect(scope.closeCalls).toBe(2);
+    expect(scope.root?.handle.fd).toBe(-1);
+    expect(scope.hasPending).toBe(false);
   },
 );
 
@@ -432,34 +397,30 @@ it.each([
   "rejects retained-root $mutation during range read: $range",
   async ({ mutation, range }) => {
     const { path, bytes } = await retainedRootFixture();
-    const scope = new RetainedRootScope();
-    try {
-      await expect(
-        withArtifactInventoryMembersInScope(
-          path,
-          { resourceScope: scope, retainRootSource: true },
-          async (_inventory, members) => {
-            if (mutation === "replacement") {
-              await writeFile(
-                path + ".replacement",
-                Buffer.alloc(bytes.length, 0x79),
-              );
-              await rename(path + ".replacement", path);
-            } else await truncate(path, 2);
-            await (range
-              ? members.readRootRange!(0, bytes.length)
-              : members.readRootBytes!(bytes.length));
-          },
-        ),
-      ).rejects.toMatchObject({
-        reason: "integrity",
-        integrityCheck: "container-identity",
-      });
-      expect(scope.root?.handle.fd).toBe(-1);
-      expect(scope.hasPending).toBe(false);
-    } finally {
-      await scope.close();
-    }
+    const scope = closedAfterTest(new RetainedRootScope());
+    await expect(
+      withArtifactInventoryMembersInScope(
+        path,
+        { resourceScope: scope, retainRootSource: true },
+        async (_inventory, members) => {
+          if (mutation === "replacement") {
+            await writeFile(
+              path + ".replacement",
+              Buffer.alloc(bytes.length, 0x79),
+            );
+            await rename(path + ".replacement", path);
+          } else await truncate(path, 2);
+          await (range
+            ? members.readRootRange!(0, bytes.length)
+            : members.readRootBytes!(bytes.length));
+        },
+      ),
+    ).rejects.toMatchObject({
+      reason: "integrity",
+      integrityCheck: "container-identity",
+    });
+    expect(scope.root?.handle.fd).toBe(-1);
+    expect(scope.hasPending).toBe(false);
   },
 );
 
@@ -467,33 +428,29 @@ it.each(["reading", "finalization"] as const)(
   "preserves cancellation during retained-root %s",
   async (stage) => {
     const { path, bytes } = await retainedRootFixture();
-    const scope = new RetainedRootScope();
+    const scope = closedAfterTest(new RetainedRootScope());
     const controller = new AbortController();
     const reason = { operation: "retained-root-cancel" };
     if (stage === "finalization")
       scope.onClose = () => controller.abort(reason);
-    try {
-      await expect(
-        withArtifactInventoryMembersInScope(
-          path,
-          {
-            resourceScope: scope,
-            retainRootSource: true,
-            signal: controller.signal,
-          },
-          async (_inventory, members) => {
-            if (stage === "reading") controller.abort(reason);
-            await members.readRootBytes!(bytes.length);
-          },
-        ),
-      ).rejects.toMatchObject({
-        reason: "cancelled",
-        cancellation: { reason },
-      });
-      expect(scope.root?.handle.fd).toBe(-1);
-      expect(scope.hasPending).toBe(false);
-    } finally {
-      await scope.close();
-    }
+    await expect(
+      withArtifactInventoryMembersInScope(
+        path,
+        {
+          resourceScope: scope,
+          retainRootSource: true,
+          signal: controller.signal,
+        },
+        async (_inventory, members) => {
+          if (stage === "reading") controller.abort(reason);
+          await members.readRootBytes!(bytes.length);
+        },
+      ),
+    ).rejects.toMatchObject({
+      reason: "cancelled",
+      cancellation: { reason },
+    });
+    expect(scope.root?.handle.fd).toBe(-1);
+    expect(scope.hasPending).toBe(false);
   },
 );

@@ -633,6 +633,27 @@ class PageMetadata(HeadTitleParser):
             )
 
 
+class BodyStarted(Exception):
+    pass
+
+
+class HeadOnlyMetadata(PageMetadata):
+    """Read head fields and their insertion point without walking the body."""
+
+    def __init__(self, source, *, finalize):
+        super().__init__()
+        try:
+            self.feed(source)
+            if finalize:
+                self.close()
+        except BodyStarted:
+            pass
+
+    def _start_body(self):
+        super()._start_body()
+        raise BodyStarted
+
+
 def guide_edition(site, path, language):
     parts = path.parent.relative_to(site).parts
     language = (language or "").lower()
@@ -863,9 +884,35 @@ def new_page(root, route, title, description):
     return path
 
 
-def run_script(root, name, arguments=()):
+def script_command(root, name, arguments=()):
     """Use the active Python environment for the existing preparation and checks."""
-    subprocess.run([sys.executable, str(root / "scripts" / name), *arguments], cwd=root, check=True)
+    return [sys.executable, str(root / "scripts" / name), *arguments]
+
+
+def run_script(root, name, arguments=()):
+    subprocess.run(script_command(root, name, arguments), cwd=root, check=True)
+
+
+def check_prepared_site(root, *, install_chromium=False):
+    regressions = subprocess.Popen(script_command(root, "test-website.py"), cwd=root)
+    try:
+        verification = subprocess.run(script_command(root, "verify-website.py"), cwd=root)
+        browser = None
+        if install_chromium and not verification.returncode:
+            browser = subprocess.run(
+                ["./node_modules/.bin/playwright-core", "install", "--with-deps", "--only-shell", "chromium"],
+                cwd=root,
+            )
+        status = regressions.wait()
+    except BaseException:
+        regressions.kill()
+        regressions.wait()
+        raise
+    verification.check_returncode()
+    if status:
+        raise subprocess.CalledProcessError(status, regressions.args)
+    if browser is not None:
+        browser.check_returncode()
 
 
 def preview_handler(site, prefix):
@@ -891,7 +938,8 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True)
     sync = commands.add_parser("sync", help="Update shared HTML after editing templates or page metadata")
     sync.add_argument("--check", action="store_true", help="Report drift without rewriting pages")
-    commands.add_parser("check", help="Check shared HTML, prepare assets, verify links and run regression tests")
+    check = commands.add_parser("check", help="Check shared HTML, prepare assets, verify links and run regression tests")
+    check.add_argument("--install-chromium", action="store_true", help="Also install the Playwright Chromium headless shell and system dependencies for CI")
     commands.add_parser("contributors", help="Refresh the public contributor snapshot using GitHub CLI")
     links = commands.add_parser("links", help="Audit external targets using gh and HTTP; separate from offline checks")
     links.add_argument("--report", help="Write the full external-link JSON report")
@@ -905,6 +953,7 @@ def main():
     translations.add_argument("--strict", action="store_true", help="Fail on missing or fuzzy translations")
     serve = commands.add_parser("serve", help="Prepare and preview the static site")
     serve.add_argument("--port", type=int, default=4173)
+    serve.add_argument("--reuse-build", action="store_true", help="Serve the existing website/_site without rebuilding")
     serve.add_argument("--base-path", choices=("/", "/rea/"), default="/")
     args = parser.parse_args()
     root = Path(__file__).resolve().parent.parent
@@ -948,7 +997,9 @@ def main():
             refresh_contributors(root)
         elif args.command == "check":
             sync_pages(root, check=True)
-            for name in ("prepare-website.py", "verify-website.py", "test-website.py", "test-website-agents.py", "test-website-files.py", "test-website-head.py", "test-website-links.py"):
+            run_script(root, "prepare-website.py")
+            check_prepared_site(root, install_chromium=args.install_chromium)
+            for name in ("test-website-agents.py", "test-website-files.py", "test-website-head.py", "test-website-links.py"):
                 run_script(root, name)
             subprocess.run(
                 [
@@ -957,6 +1008,7 @@ def main():
                     "website/worker.test.mjs",
                     "website/home-art-theme.test.mjs",
                     "website/page-enhancements.test.mjs",
+                    "website/notes-commands.test.mjs",
                     "website/language-suggestion.test.mjs",
                     "website/guide-search-casing.test.mjs",
                 ],
@@ -968,13 +1020,20 @@ def main():
         else:
             if not 0 <= args.port <= 65535:
                 parser.error("--port must be between 0 and 65535")
+            site = root / "website/_site"
+            if args.reuse_build:
+                if not (site / "index.html").is_file():
+                    raise ValueError("No built website/_site/index.html. Run python3 scripts/website.py serve first.")
             prefix = args.base_path
-            handler = preview_handler(root / "website/_site", prefix)
+            handler = preview_handler(site, prefix)
             with ThreadingHTTPServer(("127.0.0.1", args.port), handler) as server:
-                preview_syncing = True
-                sync_pages(root)
-                preview_syncing = False
-                run_script(root, "prepare-website.py")
+                if args.reuse_build:
+                    print("Serving the existing website/_site; source changes are not rebuilt.", flush=True)
+                else:
+                    preview_syncing = True
+                    sync_pages(root)
+                    preview_syncing = False
+                    run_script(root, "prepare-website.py")
                 print(f"Preview: http://127.0.0.1:{server.server_port}{prefix}", flush=True)
                 try:
                     server.serve_forever()

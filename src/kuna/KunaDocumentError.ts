@@ -32,6 +32,8 @@ const KUNA_DOCUMENT_CODES = [
   "xref_function_hex",
   "xref_target",
   "span_short",
+  "source_offset",
+  "slot_size",
   "invalid_utf8",
 ] as const;
 

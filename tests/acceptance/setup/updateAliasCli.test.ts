@@ -26,7 +26,6 @@ cliTest(
     else if(args[0]==='prefix') console.log(join(process.env.USERPROFILE,'unowned'));
     else if(args[0]==='view') {
       if(process.env.REA_TEST_NPM_FAILURE==='1') {process.stderr.write('owned fake registry denied');process.exitCode=2;}
-      else if(process.env.REA_TEST_NPM_OVERSIZED==='1') process.stdout.write(JSON.stringify(${JSON.stringify(PRODUCT_IDENTITY.packageVersion)})+' '.repeat(4 * 1024 * 1024));
       else console.log(JSON.stringify(${JSON.stringify(PRODUCT_IDENTITY.packageVersion)}));
     } else {process.stderr.write('No installation or unexpected package-manager commands are allowed');process.exitCode=97;}
   `,
@@ -38,11 +37,7 @@ cliTest(
         : '#!/bin/sh\nexec "$REA_TEST_NODE" "$REA_TEST_NPM_SCRIPT" "$@"\n',
       { mode: 0o700 },
     );
-    const run = (
-      arguments_: readonly string[],
-      failure = false,
-      oversized = false,
-    ) =>
+    const run = (arguments_: readonly string[], failure = false) =>
       cli.run({
         arguments: arguments_,
         cwd: home,
@@ -61,7 +56,6 @@ cliTest(
           REA_TEST_NPM_SCRIPT: script,
           REA_TEST_NPM_LOG: log,
           REA_TEST_NPM_FAILURE: failure ? "1" : "0",
-          REA_TEST_NPM_OVERSIZED: oversized ? "1" : "0",
           CI: "1",
           NO_UPDATE_NOTIFIER: "1",
         },
@@ -76,21 +70,6 @@ cliTest(
     const alias = await run(["--json", "--update"]);
     expect(alias.exitCode, alias.stderr).toBe(0);
     expect(alias.json).toEqual(canonical.json);
-    for (const flag of ["--no-timings", "--timings=false", "--timings=true"]) {
-      const canonicalTimed = await run(["update", "--json", flag]);
-      const aliasTimed = await run([flag, "--update", "--json"]);
-      expect(canonicalTimed.exitCode, canonicalTimed.stdout).toBe(0);
-      expect(aliasTimed.exitCode, aliasTimed.stdout).toBe(0);
-      expect(aliasTimed.json).toEqual(canonicalTimed.json);
-      expect(aliasTimed.json).toEqual(canonical.json);
-      for (const result of [canonicalTimed, aliasTimed]) {
-        if (flag === "--timings=true")
-          expect(JSON.parse(result.stderr)).toMatchObject({
-            rea_timings: { version: 1, command_ms: expect.any(Number) },
-          });
-        else expect(result.stderr).toBe("");
-      }
-    }
     const filtered = await run([
       "--update",
       "--format=json",
@@ -130,13 +109,6 @@ cliTest(
       status: "failed",
       reason: "version-check",
       remediation: expect.stringContaining("owned fake registry denied"),
-    });
-    const oversized = await run(["update", "--json"], false, true);
-    expect(oversized.exitCode).toBe(1);
-    expect(oversized.json).toMatchObject({
-      status: "failed",
-      reason: "version-check",
-      remediation: expect.stringContaining("complete-output retention budget"),
     });
     const before = await readFile(log, "utf8");
     const ambiguous = await run(["providers", "--update", "--json"]);

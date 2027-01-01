@@ -222,7 +222,9 @@ export const TOOLCHAIN_MARKERS: readonly ToolchainMarkerDefinition[] = [
     "zig.cast_truncated",
     "zig",
     "strong",
-    exact("integer cast truncated bits"),
+    pattern(
+      /^integer (?:cast truncated bits|does not fit in destination type)$/,
+    ),
     "Zig safety-check panic message",
     "runtime_string",
   ),

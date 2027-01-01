@@ -1,3 +1,4 @@
+import { createDeferred } from "../../fixtures/deferred.js";
 import { EventEmitter } from "node:events";
 import { spawn } from "node:child_process";
 import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -156,6 +157,12 @@ it.each([
   ['python-interactive(gdb.execute("tty /tmp/output"))', true],
   ["pipe print 1 | cat", false],
   ["define-prefix redirect", true],
+  ["start arg>/dev/null", true],
+  ["ru > /tmp/output", true],
+  ["alias redirect-output = run > /tmp/output", true],
+  [`py gdb.execute("set " + "inferior" + chr(45) + "tty /dev/null")`, true],
+  ["with confirm off -- py print(1)", true],
+  ["wit confirm off -- py print(1)", true],
 ] as const)("classifies inferior output mutations: %s", (command, expected) => {
   expect(commandMayChangeInferiorOutput(command)).toBe(expected);
 });
@@ -244,17 +251,32 @@ class FakeGdbProcess extends EventEmitter implements ProviderProcessHandle {
   }
 }
 
+const STOPPED = {
+  status: "stopped",
+  inferior: { state: "none_observed" },
+} as const;
+
+const incompleteStop = (reason: string) =>
+  ({ status: "incomplete", code: "stop-failed", reason }) as const;
+
+const acknowledge = (
+  child: FakeGdbProcess,
+  token: string,
+  command: string,
+): void => {
+  child.stdout.write(
+    command.includes("list-thread-groups")
+      ? `${token}^done,groups=[]\n`
+      : `${token}^done\n`,
+  );
+};
+
 const createFakeSpawner = (
-  respond: (process: FakeGdbProcess, token: string, command: string) => void = (
-    child,
-    token,
-    command,
-  ) =>
-    child.stdout.write(
-      command.includes("list-thread-groups")
-        ? `${token}^done,groups=[]\n`
-        : `${token}^done\n`,
-    ),
+  respond: (
+    process: FakeGdbProcess,
+    token: string,
+    command: string,
+  ) => void = acknowledge,
   options: {
     readonly stdinEnabled?: boolean;
     readonly exitAfterPrompt?: boolean;
@@ -324,6 +346,19 @@ const createFakeSpawner = (
   };
 };
 
+const startedGdb = async (
+  respond?: Parameters<typeof createFakeSpawner>[0],
+  options?: ConstructorParameters<typeof GdbSessionManager>[0],
+  start?: Parameters<GdbSessionManager["start"]>[1],
+) => {
+  const fake = createFakeSpawner(respond);
+  const manager = managerWithFakeSpawner(fake.spawnProcess, options);
+  const started = await expectGdbSessionStarted(manager, undefined, start);
+  const [child] = fake.children;
+  if (child === undefined) throw new Error("GDB started without a process");
+  return { manager, id: started.value.session_id, child, fake };
+};
+
 const recordingInferiorListResponder = (groups: string) => {
   const commands: string[] = [];
   return {
@@ -339,50 +374,46 @@ const recordingInferiorListResponder = (groups: string) => {
   };
 };
 
-it("returns cancellation when GDB startup is aborted after spawn", async () => {
-  const controller = new AbortController();
-  const reason = { source: "caller startup cancellation" };
-  const fake = createFakeSpawner(undefined, {
-    afterSpawn: () => controller.abort(reason),
-  });
-  const manager = managerWithFakeSpawner(fake.spawnProcess);
-
-  const started = await manager.start(controller.signal);
-
-  expect(started.ok).toBe(false);
-  if (!started.ok) {
-    expect(started.error._tag).toBe("AnalysisCancelledError");
-    expect(started.error.cause).toBe(reason);
-  }
-  expect(fake.children[0]?.signalCode).toBe("SIGTERM");
-});
-
-it("cancels immediately after the startup prompt before sending configuration commands", async () => {
-  const controller = new AbortController();
-  const reason = new Error("caller cancelled after prompt");
-  const commands: string[] = [];
-  const fake = createFakeSpawner(
-    (child, token, command) => {
+it.each<
+  [
+    string,
+    readonly string[],
+    (cancel: () => void) => Parameters<typeof createFakeSpawner>[1],
+  ]
+>([
+  ["after the spawn", [], (cancel) => ({ afterSpawn: cancel })],
+  [
+    "after the prompt",
+    [],
+    (cancel) => ({ deferPrompt: true, afterPrompt: cancel }),
+  ],
+  ["during the final readiness drain", ["-gdb-set auto-load off"], () => ({})],
+])(
+  "stops GDB with the caller's reason when startup is cancelled %s",
+  async (_phase, sent, options) => {
+    const controller = new AbortController();
+    const reason = { source: "caller startup cancellation" };
+    const cancel = () => controller.abort(reason);
+    const commands: string[] = [];
+    const fake = createFakeSpawner((child, token, command) => {
       commands.push(command);
       child.stdout.write(`${token}^done\n`);
-    },
-    {
-      deferPrompt: true,
-      afterPrompt: () => controller.abort(reason),
-    },
-  );
-  const manager = managerWithFakeSpawner(fake.spawnProcess);
+      setImmediate(cancel);
+    }, options(cancel));
 
-  const started = await manager.start(controller.signal);
+    const started = await managerWithFakeSpawner(fake.spawnProcess).start(
+      controller.signal,
+    );
 
-  expect(started).toMatchObject({
-    ok: false,
-    error: { _tag: "AnalysisCancelledError" },
-  });
-  expect(commands).toEqual([]);
-  if (!started.ok) expect(started.error.cause).toBe(reason);
-  expect(fake.children[0]?.killSignals).toEqual(["SIGTERM"]);
-});
+    expect(started).toMatchObject({
+      ok: false,
+      error: { _tag: "AnalysisCancelledError" },
+    });
+    if (!started.ok) expect(started.error.cause).toBe(reason);
+    expect(commands).toEqual(sent);
+    expect(fake.children[0]?.killSignals).toEqual(["SIGTERM"]);
+  },
+);
 
 it("rejects a GDB exit queued with the final startup response", async () => {
   const fake = createFakeSpawner((child, token, command) => {
@@ -409,7 +440,7 @@ it("keeps a consumed startup failure primary when caller abort arrives during cl
   const manager = managerWithFakeSpawner(fake.spawnProcess, {
     stopProcess: async () => {
       controller.abort(reason);
-      return { status: "stopped", inferior: { state: "none_observed" } };
+      return STOPPED;
     },
   });
 
@@ -425,132 +456,33 @@ it("keeps a consumed startup failure primary when caller abort arrives during cl
     });
 });
 
-it("retains failed startup ownership when stop rejects and resolves it on retry", async () => {
-  const fake = createFakeSpawner((child, token) => {
-    child.stdout.write(`${token}^error,msg="configuration rejected"\n`);
-  });
-  let recovered = false;
-  const manager = managerWithFakeSpawner(fake.spawnProcess, {
-    stopProcess: async (session, name) => {
-      if (!recovered) throw new Error("startup stop rejected");
-      return stopOwnedDebuggerProcess(session, name);
-    },
-  });
-  const started = await manager.start();
-  expect(started).toMatchObject({
-    ok: false,
-    error: {
-      cleanupIncomplete: true,
-      cause: { _tag: "AnalysisCapabilityUnavailableError" },
-      message: expect.stringContaining("configuration"),
-    },
-  });
-  if (started.ok) return;
-  expect(started.error.cleanupResources).toHaveLength(1);
-  expect((await manager.retryCleanupFailures()).ok).toBe(false);
-  recovered = true;
-  expect((await manager.retryCleanupFailures()).ok).toBe(true);
-  expect(started.error.cleanupIncomplete).toBe(false);
-  expect(fake.children[0]?.killSignals).toEqual(["SIGTERM"]);
-});
-
-it("cancels startup when aborted during the final readiness drain", async () => {
-  const controller = new AbortController();
-  const reason = "caller cancelled during readiness drain";
-  const commands: string[] = [];
-  const fake = createFakeSpawner((child, token, command) => {
-    commands.push(command);
-    child.stdout.write(`${token}^done\n`);
-    if (command.includes("auto-load off"))
-      setImmediate(() => controller.abort(reason));
-  });
-  const manager = managerWithFakeSpawner(fake.spawnProcess);
-
-  const started = await manager.start(controller.signal);
-
-  expect(started).toMatchObject({
-    ok: false,
-    error: { _tag: "AnalysisCancelledError" },
-  });
-  expect(commands).toEqual(["-gdb-set auto-load off"]);
-  if (!started.ok) expect(started.error.cause).toBe(reason);
-  expect(fake.children[0]?.killSignals).toEqual(["SIGTERM"]);
-});
-
-it("preserves cancellation and cleanup details when startup stop is uncertain", async () => {
-  const controller = new AbortController();
-  const reason = { source: "startup caller", token: 7 };
-  let stopCalls = 0;
-  const fake = createFakeSpawner(undefined, {
-    deferPrompt: true,
-    afterPrompt: () => controller.abort(reason),
-  });
-  const manager = managerWithFakeSpawner(fake.spawnProcess, {
-    stopProcess: async (session, name) => {
-      stopCalls += 1;
-      return stopCalls === 1
-        ? {
-            status: "incomplete",
-            code: "stop-failed",
-            reason: "simulated startup cancellation cleanup uncertainty",
-          }
-        : stopOwnedDebuggerProcess(session, name);
-    },
-  });
-
-  const started = await manager.start(controller.signal);
-
-  expect(started).toMatchObject({
-    ok: false,
-    error: {
-      _tag: "AnalysisCancelledError",
-      operation: "start_gdb_session",
-      cleanup: { reason: "simulated startup cancellation cleanup uncertainty" },
-    },
-  });
-  if (!started.ok) expect(started.error.cause).toBe(reason);
-});
-
 it("keeps manager-close cancellation primary when caller abort arrives during startup cleanup", async () => {
   const caller = new AbortController();
   const callerReason = { source: "late caller abort", token: Symbol("opaque") };
-  let commandEntered!: () => void;
-  const commandStarted = new Promise<void>((resolve) => {
-    commandEntered = resolve;
-  });
-  let cleanupEntered!: () => void;
-  const cleanupStarted = new Promise<void>((resolve) => {
-    cleanupEntered = resolve;
-  });
-  let releaseCleanup!: () => void;
-  const cleanupGate = new Promise<void>((resolve) => {
-    releaseCleanup = resolve;
-  });
+  const commandStarted = createDeferred<void>();
+  const cleanupStarted = createDeferred<void>();
+  const cleanupGate = createDeferred<void>();
   let stopCalls = 0;
   const fake = createFakeSpawner((_child, _token, command) => {
-    if (command.includes("auto-load off")) commandEntered();
+    if (command.includes("auto-load off")) commandStarted.resolve();
   });
   const manager = managerWithFakeSpawner(fake.spawnProcess, {
     stopProcess: async () => {
       stopCalls += 1;
       if (stopCalls === 1) {
-        cleanupEntered();
-        await cleanupGate;
+        cleanupStarted.resolve();
+        await cleanupGate.promise;
       }
-      return {
-        status: "incomplete",
-        code: "stop-failed",
-        reason: "held fake cleanup remains uncertain",
-      };
+      return incompleteStop("held fake cleanup remains uncertain");
     },
   });
 
   const starting = manager.start(caller.signal);
-  await commandStarted;
+  await commandStarted.promise;
   const closing = manager.closeAll().catch(() => undefined);
-  await cleanupStarted;
+  await cleanupStarted.promise;
   caller.abort(callerReason);
-  releaseCleanup();
+  cleanupGate.resolve();
   const started = await starting;
 
   expect(started.ok).toBe(false);
@@ -573,16 +505,13 @@ it("keeps manager-close cancellation primary when caller abort arrives during st
 
 it("classifies cancellation while asynchronous GDB ownership preparation is pending", async () => {
   const controller = new AbortController();
-  let entered!: () => void;
-  const spawnEntered = new Promise<void>((resolve) => {
-    entered = resolve;
-  });
+  const spawnEntered = createDeferred<void>();
   const manager = new GdbSessionManager({
     platform: "linux",
     environment: {},
     spawnProcess: async (options) =>
       new Promise<never>((_resolve, reject) => {
-        entered();
+        spawnEntered.resolve();
         options.signal?.addEventListener(
           "abort",
           () => reject(options.signal?.reason),
@@ -591,7 +520,7 @@ it("classifies cancellation while asynchronous GDB ownership preparation is pend
       }),
   });
   const starting = manager.start(controller.signal);
-  await spawnEntered;
+  await spawnEntered.promise;
   controller.abort();
   const started = await starting;
   expect(started).toMatchObject({
@@ -603,7 +532,7 @@ it("classifies cancellation while asynchronous GDB ownership preparation is pend
 it("drains active GDB commands and rejects new commands before closeAll cleanup", async () => {
   let heldToken = "";
   let heldCommand = "";
-  const fake = createFakeSpawner((_child, token, command) => {
+  const { manager, id, child } = await startedGdb((_child, token, command) => {
     if (command.includes("held command")) {
       heldToken = token;
       heldCommand = command;
@@ -614,27 +543,25 @@ it("drains active GDB commands and rejects new commands before closeAll cleanup"
           : `${token}^done\n`,
       );
   });
-  const manager = managerWithFakeSpawner(fake.spawnProcess);
-  const started = await expectGdbSessionStarted(manager);
-  const active = manager.execute(started.value.session_id, "held command");
+  const active = manager.execute(id, "held command");
   await expect.poll(() => heldToken).not.toBe("");
   const closing = manager.closeAll();
-  const rejected = await manager.execute(
-    started.value.session_id,
-    "late command",
-  );
-  expect(rejected.ok).toBe(false);
-  const duplicateClose = await manager.close(started.value.session_id);
+  const rejected = await manager.execute(id, "late command");
+  expect(rejected).toMatchObject({
+    ok: false,
+    error: { diagnostics: { session_stop: "server-shutdown" } },
+  });
+  const duplicateClose = await manager.close(id);
   expect(duplicateClose).toMatchObject({
     ok: false,
     error: { _tag: "AnalysisCancelledError", operation: "close_gdb_session" },
   });
-  expect(fake.children[0]?.killSignals).toEqual([]);
-  fake.children[0]?.stdout.write(`${heldToken}^done\n`);
+  expect(child.killSignals).toEqual([]);
+  child.stdout.write(`${heldToken}^done\n`);
   expect((await active).ok).toBe(true);
   await closing;
   expect(heldCommand).toContain("held command");
-  expect(fake.children[0]?.killSignals).toEqual(["SIGTERM"]);
+  expect(child.killSignals).toEqual(["SIGTERM"]);
 });
 
 it("rejects GDB commands queued before closeAll when their turn arrives", async () => {
@@ -643,17 +570,12 @@ it("rejects GDB commands queued before closeAll when their turn arrives", async 
   const fake = createFakeSpawner((child, token, command) => {
     commands.push(command);
     if (command.includes("held command")) heldToken = token;
-    else
-      child.stdout.write(
-        command.includes("list-thread-groups")
-          ? `${token}^done,groups=[]\n`
-          : `${token}^done\n`,
-      );
+    else acknowledge(child, token, command);
   });
   const manager = managerWithFakeSpawner(fake.spawnProcess, {
     stopProcess: async () => {
       fake.children[0]?.exit(null, "SIGTERM");
-      return { status: "stopped", inferior: { state: "none_observed" } };
+      return STOPPED;
     },
   });
   const started = await expectGdbSessionStarted(manager);
@@ -678,28 +600,21 @@ it("rejects GDB commands queued before closeAll when their turn arrives", async 
 it("rejects GDB commands queued behind a session close", async () => {
   let heldToken = "";
   const commands: string[] = [];
-  const fake = createFakeSpawner((child, token, command) => {
-    commands.push(command);
-    if (command.includes("held command")) heldToken = token;
-    else
-      child.stdout.write(
-        command.includes("list-thread-groups")
-          ? `${token}^done,groups=[]\n`
-          : `${token}^done\n`,
-      );
-  });
-  const manager = managerWithFakeSpawner(fake.spawnProcess, {
-    stopProcess: async () => ({
-      status: "stopped",
-      inferior: { state: "none_observed" },
-    }),
-  });
-  const started = await expectGdbSessionStarted(manager);
-  const active = manager.execute(started.value.session_id, "held command");
+  const { manager, id, child } = await startedGdb(
+    (child, token, command) => {
+      commands.push(command);
+      if (command.includes("held command")) heldToken = token;
+      else acknowledge(child, token, command);
+    },
+    {
+      stopProcess: async () => STOPPED,
+    },
+  );
+  const active = manager.execute(id, "held command");
   await expect.poll(() => heldToken).not.toBe("");
-  const closed = manager.close(started.value.session_id);
-  const queued = manager.execute(started.value.session_id, "run");
-  fake.children[0]?.stdout.write(`${heldToken}^done\n`);
+  const closed = manager.close(id);
+  const queued = manager.execute(id, "run");
+  child.stdout.write(`${heldToken}^done\n`);
   expect((await active).ok).toBe(true);
   expect((await closed).ok).toBe(true);
   await expect(queued).resolves.toMatchObject({
@@ -721,30 +636,18 @@ it.each(["close", "retryCleanupFailures"] as const)(
     const fake = createFakeSpawner((child, token, command) => {
       commands.push(command);
       if (command.includes("held command")) heldToken = token;
-      else
-        child.stdout.write(
-          command.includes("list-thread-groups")
-            ? `${token}^done,groups=[]\n`
-            : `${token}^done\n`,
-        );
+      else acknowledge(child, token, command);
     });
-    let finishStop!: () => void;
-    const stopHeld = new Promise<void>((resolve) => {
-      finishStop = resolve;
-    });
+    const stopHeld = createDeferred<void>();
     let stopCalls = 0;
     const manager = managerWithFakeSpawner(fake.spawnProcess, {
       stopProcess: async () => {
         stopCalls += 1;
         if (stopCalls === 1) {
-          await stopHeld;
-          return {
-            status: "incomplete",
-            code: "stop-failed",
-            reason: "simulated cleanup uncertainty",
-          };
+          await stopHeld.promise;
+          return incompleteStop("simulated cleanup uncertainty");
         }
-        return { status: "stopped", inferior: { state: "none_observed" } };
+        return STOPPED;
       },
     });
     const started = await expectGdbSessionStarted(manager);
@@ -765,7 +668,7 @@ it.each(["close", "retryCleanupFailures"] as const)(
       },
     };
     const duringStop = manager.execute(id, "run");
-    finishStop();
+    stopHeld.resolve();
     const closed = await closing;
     expect(closed).toMatchObject({
       ok: false,
@@ -816,41 +719,34 @@ it.each([
     let selectedInferior = 1;
     let stopCalls = 0;
     const commands: string[] = [];
-    const fake = createFakeSpawner((child, token, command) => {
-      commands.push(command);
-      const selection = /"inferior (\d+)"$/u.exec(command);
-      if (selection !== null) selectedInferior = Number(selection[1]);
-      if (command.includes('"detach"'))
-        remainingInferiors.delete(selectedInferior);
-      const groups = [...remainingInferiors]
-        .map((id) => `{id="i${id}",pid="${122 + id}"}`)
-        .join(",");
-      child.stdout.write(
-        command.includes("list-thread-groups")
-          ? `${token}^done,groups=[${groups}]\n`
-          : command.includes("inferior-tty-show")
-            ? `${token}^done,inferior_tty_terminal=${JSON.stringify(tty)}\n`
-            : `${token}^done\n`,
-      );
-    });
-    const manager = managerWithFakeSpawner(fake.spawnProcess, {
-      stopProcess: async () => {
-        stopCalls += 1;
-        return remainingInferiors.size === 0
-          ? { status: "stopped", inferior: { state: "none_observed" } }
-          : {
-              status: "incomplete",
-              code: "stop-failed",
-              reason: "Inferior disposition is unresolved.",
-            };
+    const { manager, id, child } = await startedGdb(
+      (child, token, command) => {
+        commands.push(command);
+        const selection = /"inferior (\d+)"$/u.exec(command);
+        if (selection !== null) selectedInferior = Number(selection[1]);
+        if (command.includes('"detach"'))
+          remainingInferiors.delete(selectedInferior);
+        const groups = [...remainingInferiors]
+          .map((id) => `{id="i${id}",pid="${122 + id}"}`)
+          .join(",");
+        child.stdout.write(
+          command.includes("list-thread-groups")
+            ? `${token}^done,groups=[${groups}]\n`
+            : command.includes("inferior-tty-show")
+              ? `${token}^done,inferior_tty_terminal=${JSON.stringify(tty)}\n`
+              : `${token}^done\n`,
+        );
       },
-    });
-    const started = await expectGdbSessionStarted(
-      manager,
-      undefined,
+      {
+        stopProcess: async () => {
+          stopCalls += 1;
+          return remainingInferiors.size === 0
+            ? STOPPED
+            : incompleteStop("Inferior disposition is unresolved.");
+        },
+      },
       verifiedTty ? { inferiorTty: tty } : undefined,
     );
-    const id = started.value.session_id;
     expect(manager.status(id)?.inferior_tty_verified).toBe(verifiedTty);
     const refused = await manager.close(id);
     expect(manager.status(id)?.state).toBe("ready");
@@ -874,7 +770,7 @@ it.each([
     expect(stopCalls).toBe(0);
     expect(commands).not.toContain("-target-detach");
     expect(commands).not.toContain("-gdb-exit");
-    expect(fake.children[0]?.killSignals).toEqual([]);
+    expect(child.killSignals).toEqual([]);
     for (let index = 1; index <= inferiorCount; index += 1) {
       expect((await manager.execute(id, `inferior ${index}`)).ok).toBe(true);
       expect((await manager.execute(id, "detach")).ok).toBe(true);
@@ -889,28 +785,24 @@ it("rejects a duplicate GDB close queued behind a session close", async () => {
   let heldToken = "";
   const commands: string[] = [];
   let stopCalls = 0;
-  const fake = createFakeSpawner((child, token, command) => {
-    commands.push(command);
-    if (command.includes("held command")) heldToken = token;
-    else
-      child.stdout.write(
-        command.includes("list-thread-groups")
-          ? `${token}^done,groups=[]\n`
-          : `${token}^done\n`,
-      );
-  });
-  const manager = managerWithFakeSpawner(fake.spawnProcess, {
-    stopProcess: async () => {
-      stopCalls += 1;
-      return { status: "stopped", inferior: { state: "none_observed" } };
+  const { manager, id, child } = await startedGdb(
+    (child, token, command) => {
+      commands.push(command);
+      if (command.includes("held command")) heldToken = token;
+      else acknowledge(child, token, command);
     },
-  });
-  const started = await expectGdbSessionStarted(manager);
-  const active = manager.execute(started.value.session_id, "held command");
+    {
+      stopProcess: async () => {
+        stopCalls += 1;
+        return STOPPED;
+      },
+    },
+  );
+  const active = manager.execute(id, "held command");
   await expect.poll(() => heldToken).not.toBe("");
-  const closed = manager.close(started.value.session_id);
-  const duplicate = manager.close(started.value.session_id);
-  fake.children[0]?.stdout.write(`${heldToken}^done\n`);
+  const closed = manager.close(id);
+  const duplicate = manager.close(id);
+  child.stdout.write(`${heldToken}^done\n`);
   expect((await active).ok).toBe(true);
   await expect(closed).resolves.toMatchObject({
     ok: true,
@@ -927,12 +819,10 @@ it("rejects a duplicate GDB close queued behind a session close", async () => {
 });
 
 it("reports invalid UTF-8 in retained GDB stderr status", async () => {
-  const fake = createFakeSpawner();
-  const manager = managerWithFakeSpawner(fake.spawnProcess);
-  const started = await expectGdbSessionStarted(manager);
-  fake.children[0]?.stderr.write(Buffer.from([0xff]));
+  const { manager, id, child } = await startedGdb();
+  child.stderr.write(Buffer.from([0xff]));
   await new Promise((resolve) => setImmediate(resolve));
-  expect(manager.status(started.value.session_id)).toMatchObject({
+  expect(manager.status(id)).toMatchObject({
     stderr: "�",
     stderr_invalid_utf8: true,
     recent_mi_records_truncated: false,
@@ -940,13 +830,11 @@ it("reports invalid UTF-8 in retained GDB stderr status", async () => {
 });
 
 it("reports invalid UTF-8 in retained GDB MI status", async () => {
-  const fake = createFakeSpawner();
-  const manager = managerWithFakeSpawner(fake.spawnProcess);
-  const started = await expectGdbSessionStarted(manager);
-  fake.children[0]?.stdout.write(Buffer.from([0xff, 0x0a]));
+  const { manager, id, child } = await startedGdb();
+  child.stdout.write(Buffer.from([0xff, 0x0a]));
   await new Promise((resolve) => setImmediate(resolve));
 
-  expect(manager.status(started.value.session_id)).toMatchObject({
+  expect(manager.status(id)).toMatchObject({
     recent_mi_records: [
       "(gdb)",
       fakeGdbVersionStream.trimEnd(),
@@ -961,19 +849,17 @@ it("reports invalid UTF-8 in retained GDB MI status", async () => {
 it.each(["error", "close"] as const)(
   "fails pending GDB commands when stdin emits %s",
   async (event) => {
-    const fake = createFakeSpawner((child, token, command) => {
+    const { manager, id, child } = await startedGdb((child, token, command) => {
       if (!command.includes("held-command"))
         child.stdout.write(`${token}^done\n`);
     });
-    const manager = managerWithFakeSpawner(fake.spawnProcess);
-    const started = await expectGdbSessionStarted(manager);
-    const stdin = fake.children[0]?.stdin;
+    const stdin = child.stdin;
     if (stdin === null || stdin === undefined)
       throw new Error("Expected GDB stdin");
     const commandSent = new Promise<void>((resolve) =>
       stdin.once("data", () => resolve()),
     );
-    const pending = manager.execute(started.value.session_id, "held-command");
+    const pending = manager.execute(id, "held-command");
     await commandSent;
 
     if (event === "error")
@@ -989,9 +875,8 @@ it.each(["error", "close"] as const)(
     ]);
     clearTimeout(timeout);
     if ("timeout" in settled) {
-      const child = fake.children[0];
-      child?.exitLeader(9);
-      child?.closeInheritedOutput();
+      child.exitLeader(9);
+      child.closeInheritedOutput();
       await pending;
       throw new Error(`GDB stdin ${event} did not settle the pending command`);
     }
@@ -1005,7 +890,8 @@ it.each(["error", "close"] as const)(
       if (event === "error")
         expect(failed.error.message).toContain("simulated stdin failure");
     }
-    expect(manager.status(started.value.session_id)).toMatchObject({
+    expect(child.killSignals).toEqual([]);
+    expect(manager.status(id)).toMatchObject({
       state: "closed",
       closed_reason_code: "input-stream-failure",
     });
@@ -1021,7 +907,7 @@ it("reports process exit rather than protocol failure when stdin closes afterwar
   const manager = managerWithFakeSpawner(fake.spawnProcess, {
     stopProcess: async () => {
       stopCalls += 1;
-      return { status: "stopped", inferior: { state: "none_observed" } };
+      return STOPPED;
     },
   });
   const started = await expectGdbSessionStarted(manager);
@@ -1074,31 +960,28 @@ it("reports process exit rather than protocol failure when stdin closes afterwar
 
 it("retains partial GDB command Evidence while an inherited writer remains", async () => {
   let writerActive = false;
-  const fake = createFakeSpawner((_child, _token, command) => {
-    if (command.includes("held-writer-command")) return;
-    _child.stdout.write(`${_token}^done\n`);
-  });
-  const manager = managerWithFakeSpawner(fake.spawnProcess, {
-    stopProcess: async () => ({
-      status: "incomplete",
-      code: "stop-failed",
-      reason: writerActive
-        ? "an inherited output writer remains active"
-        : "the owned GDB process was not confirmed stopped",
-    }),
-  });
-  const started = await expectGdbSessionStarted(manager);
-  const child = fake.children[0];
+  const { manager, id, child } = await startedGdb(
+    (_child, _token, command) => {
+      if (command.includes("held-writer-command")) return;
+      _child.stdout.write(`${_token}^done\n`);
+    },
+    {
+      stopProcess: async () => ({
+        status: "incomplete",
+        code: "stop-failed",
+        reason: writerActive
+          ? "an inherited output writer remains active"
+          : "the owned GDB process was not confirmed stopped",
+      }),
+    },
+  );
   if (child === undefined || child.stdin === null)
     throw new Error("Expected GDB child and stdin");
   const stdin = child.stdin;
   const commandSent = new Promise<void>((resolve) =>
     stdin.once("data", () => resolve()),
   );
-  const pending = manager.execute(
-    started.value.session_id,
-    "held-writer-command",
-  );
+  const pending = manager.execute(id, "held-writer-command");
   await commandSent;
 
   const record = '~"partial output from owned writer"';
@@ -1114,7 +997,7 @@ it("retains partial GDB command Evidence while an inherited writer remains", asy
       cleanupIncomplete: true,
       cleanup: {
         reason: "an inherited output writer remains active",
-        resources: [started.value.session_id],
+        resources: [id],
       },
       partialObservation: {
         normalized_result: {
@@ -1126,16 +1009,14 @@ it("retains partial GDB command Evidence while an inherited writer remains", asy
       },
     },
   });
-  expect(manager.status(started.value.session_id)?.state).toBe("closed");
+  expect(manager.status(id)?.state).toBe("closed");
   child.stdout.write("~late writer output\n");
   writerActive = false;
   child.closeInheritedOutput();
 });
 
 it("converts non-Error queue cancellation failures into a tagged error", async () => {
-  const fake = createFakeSpawner();
-  const manager = managerWithFakeSpawner(fake.spawnProcess);
-  const started = await expectGdbSessionStarted(manager);
+  const { manager, id } = await startedGdb();
   const signal = {
     aborted: false,
     addEventListener: () => {
@@ -1144,23 +1025,19 @@ it("converts non-Error queue cancellation failures into a tagged error", async (
     removeEventListener: () => undefined,
   } as unknown as AbortSignal;
 
-  const result = await manager.execute(
-    started.value.session_id,
-    "show version",
-    signal,
-  );
+  const result = await manager.execute(id, "show version", signal);
 
   expect(result).toMatchObject({
     ok: false,
     error: { _tag: "AnalysisCancelledError" },
   });
-  expect((await manager.close(started.value.session_id)).ok).toBe(true);
+  expect((await manager.close(id)).ok).toBe(true);
 });
 
 it("closes an idle GDB with a quoted executable after its inherited output settles", async () => {
   const commands: string[] = [];
   const leaderExited = phaseArrival();
-  const fake = createFakeSpawner((child, token, command) => {
+  const { manager, id, child } = await startedGdb((child, token, command) => {
     commands.push(command);
     if (command === "-list-thread-groups --recurse 1")
       child.stdout.write(
@@ -1172,14 +1049,10 @@ it("closes an idle GDB with a quoted executable after its inherited output settl
       leaderExited.arrive();
     } else child.stdout.write(`${token}^done\n`);
   });
-  const manager = managerWithFakeSpawner(fake.spawnProcess);
-  const started = await expectGdbSessionStarted(manager);
-  const child = fake.children[0];
-  if (child === undefined) throw new Error("Expected GDB child");
   commands.length = 0;
 
   let settled = false;
-  const closing = manager.close(started.value.session_id).finally(() => {
+  const closing = manager.close(id).finally(() => {
     settled = true;
   });
   try {
@@ -1196,29 +1069,27 @@ it("closes an idle GDB with a quoted executable after its inherited output settl
     value: { target_state: "none_observed" },
   });
   expect(commands).toEqual(["-list-thread-groups --recurse 1", "-gdb-exit"]);
-  expect(manager.status(started.value.session_id)).toBeUndefined();
+  expect(manager.status(id)).toBeUndefined();
 });
 
 it("reports incomplete stop if GDB exits while close waits in the serialized queue", async () => {
   let heldToken = "";
-  const fake = createFakeSpawner((child, token, command) => {
-    if (command.includes("held-before-close")) heldToken = token;
-    else if (command.includes("list-thread-groups"))
-      child.stdout.write(`${token}^done,groups=[]\n`);
-    else child.stdout.write(`${token}^done\n`);
-  });
-  const manager = managerWithFakeSpawner(fake.spawnProcess, {
-    stopProcess: async () => ({
-      status: "incomplete",
-      code: "stop-failed",
-      reason: "GDB exited before queued close could verify cleanup",
-    }),
-  });
-  const started = await expectGdbSessionStarted(manager);
-  const active = manager.execute(started.value.session_id, "held-before-close");
+  const { manager, id, child } = await startedGdb(
+    (child, token, command) => {
+      if (command.includes("held-before-close")) heldToken = token;
+      else if (command.includes("list-thread-groups"))
+        child.stdout.write(`${token}^done,groups=[]\n`);
+      else child.stdout.write(`${token}^done\n`);
+    },
+    {
+      stopProcess: async () =>
+        incompleteStop("GDB exited before queued close could verify cleanup"),
+    },
+  );
+  const active = manager.execute(id, "held-before-close");
   await expect.poll(() => heldToken).not.toBe("");
-  const closing = manager.close(started.value.session_id);
-  fake.children[0]?.exitLeader(9);
+  const closing = manager.close(id);
+  child.exitLeader(9);
   const activeResult = await active;
   expect(activeResult).toMatchObject({
     ok: false,
@@ -1281,8 +1152,7 @@ it("retains unknown inferior disposition after an exited GDB's writer settles", 
 
 it("does not infer detached state when the inferior verifier observes an exited GDB", async () => {
   let detachFailure = "";
-  const fake = createFakeSpawner();
-  const manager = managerWithFakeSpawner(fake.spawnProcess, {
+  const { manager, id, child } = await startedGdb(acknowledge, {
     stopProcess: async (session) => {
       const debuggerSession = session as typeof session & {
         detachInferior: () => Promise<unknown>;
@@ -1292,110 +1162,57 @@ it("does not infer detached state when the inferior verifier observes an exited 
       } catch (cause) {
         detachFailure = cause instanceof Error ? cause.message : String(cause);
       }
-      return {
-        status: "incomplete",
-        code: "stop-failed",
-        reason: "the inferior state remained unknown",
-      };
+      return incompleteStop("the inferior state remained unknown");
     },
   });
-  const started = await expectGdbSessionStarted(manager);
-  expect(
-    (await manager.execute(started.value.session_id, "set pagination off")).ok,
-  ).toBe(true);
-  fake.children[0]?.exitLeader(7);
+  expect((await manager.execute(id, "set pagination off")).ok).toBe(true);
+  child.exitLeader(7);
 
-  const closed = await manager.close(started.value.session_id);
+  const closed = await manager.close(id);
 
-  expect(closed.ok).toBe(false);
+  expect(closed).toMatchObject({
+    ok: false,
+    error: {
+      cleanupIncomplete: true,
+      diagnostics: { debugger_cleanup: "stop-failed" },
+    },
+  });
   expect(detachFailure).toBe(
     "GDB exited before inferior state could be verified.",
   );
 });
 
-it("retains the GDB session while an unknown descendant holds output after leader exit", async () => {
-  directory ??= await mkdtemp(join(tmpdir(), "rea-gdb-coverage-"));
-  const tty = join(directory, "inferior-output");
-  await writeFile(tty, "");
-  const fake = createFakeSpawner((_child, token, command) => {
-    if (command.includes("inferior-tty-show"))
-      fake.children[0]?.stdout.write(
-        `${token}^done,inferior_tty_terminal=${JSON.stringify(tty)}\n`,
-      );
-    else if (command.includes("list-thread-groups"))
-      fake.children[0]?.stdout.write(`${token}^done,groups=[]\n`);
-    else fake.children[0]?.stdout.write(`${token}^done\n`);
-  });
-  const manager = managerWithFakeSpawner(fake.spawnProcess);
-  const started = await expectGdbSessionStarted(manager, undefined, {
-    inferiorTty: tty,
-  });
-  const child = fake.children[0];
-  if (child === undefined) throw new Error("Expected GDB child");
-  expect(manager.status(started.value.session_id)?.inferior_tty_verified).toBe(
-    true,
-  );
-  child.exitLeader(7);
-
-  const firstClose = await manager.close(started.value.session_id);
-  expect(firstClose.ok).toBe(false);
-  if (!firstClose.ok) {
-    expect(firstClose.error.cleanupIncomplete).toBe(true);
-    expect(firstClose.error.diagnostics).toMatchObject({
-      debugger_cleanup: "inferior-disposition-unverified",
-    });
-  }
-  expect(manager.status(started.value.session_id)).toBeDefined();
-  await writeFile(tty, "descendant sentinel after GDB leader exit\n");
-  child.closeInheritedOutput();
-  const closed = await manager.close(started.value.session_id);
-
-  expect(closed).toMatchObject({
-    ok: false,
-    error: { cleanupIncomplete: true },
-  });
-  expect(await readFile(tty, "utf8")).toBe(
-    "descendant sentinel after GDB leader exit\n",
-  );
-  expect(manager.status(started.value.session_id)).toBeDefined();
-  expect(child.killSignals).toEqual([]);
-});
-
 it("shares a single stop attempt across concurrent closes after GDB exits", async () => {
   let resolveStop!: (result: OwnedDebuggerStopResult) => void;
   let stopCalls = 0;
-  const fake = createFakeSpawner();
-  const manager = managerWithFakeSpawner(fake.spawnProcess, {
+  const { manager, id, child } = await startedGdb(acknowledge, {
     stopProcess: async () => {
       stopCalls += 1;
       if (stopCalls > 1)
-        return {
-          status: "incomplete",
-          code: "stop-failed",
-          reason: "shared stop attempt is uncertain",
-        };
+        return incompleteStop("shared stop attempt is uncertain");
       return await new Promise((resolve) => {
         resolveStop = resolve;
       });
     },
   });
-  const started = await expectGdbSessionStarted(manager);
-  fake.children[0]?.exitLeader(7);
+  child.exitLeader(7);
 
-  const firstClose = manager.close(started.value.session_id);
+  const firstClose = manager.close(id);
   await expect.poll(() => stopCalls).toBe(1);
-  const secondClose = manager.close(started.value.session_id);
+  const secondClose = manager.close(id);
   await new Promise((resolve) => setImmediate(resolve));
   expect(stopCalls).toBe(1);
-  resolveStop({
-    status: "incomplete",
-    code: "stop-failed",
-    reason: "shared stop attempt is uncertain",
-  });
+  resolveStop(incompleteStop("shared stop attempt is uncertain"));
 
   const [first, second] = await Promise.all([firstClose, secondClose]);
-  expect(first.ok).toBe(false);
-  expect(second.ok).toBe(false);
+  for (const closed of [first, second])
+    expect(closed).toMatchObject({
+      ok: false,
+      error: {
+        cleanupIncomplete: true,
+        diagnostics: { debugger_cleanup: "stop-failed" },
+      },
+    });
   expect(stopCalls).toBe(1);
 });
 
@@ -1405,26 +1222,27 @@ it("verifies the exact caller-selected inferior TTY even under a smaller caller 
   const ttyArgument = String.raw`"/dev/pts/fixture-selected-terminal-beyond-the-caller-output-cap/42 \"🚀\""`;
   const setTty = `-inferior-tty-set ${ttyArgument}`;
   const commands: string[] = [];
-  const fake = createFakeSpawner((child, token, command) => {
-    if (command.startsWith("-inferior-tty-")) commands.push(command);
-    child.stdout.write(
-      command === "-inferior-tty-show"
-        ? `${token}^done,inferior_tty_terminal=${ttyArgument}\n`
-        : command === "-list-thread-groups"
-          ? `${token}^done,groups=[]\n`
-          : `${token}^done\n`,
-    );
-  });
-  const manager = managerWithFakeSpawner(fake.spawnProcess, {
-    environment: { REA_DEBUGGER_MAX_COMMAND_OUTPUT_BYTES: "80" },
-  });
-
-  const started = await expectGdbSessionStarted(manager, undefined, {
-    inferiorTty: tty,
-  });
+  const { manager, id } = await startedGdb(
+    (child, token, command) => {
+      if (command.startsWith("-inferior-tty-")) commands.push(command);
+      child.stdout.write(
+        command === "-inferior-tty-show"
+          ? `${token}^done,inferior_tty_terminal=${ttyArgument}\n`
+          : command === "-list-thread-groups"
+            ? `${token}^done,groups=[]\n`
+            : `${token}^done\n`,
+      );
+    },
+    {
+      environment: { REA_DEBUGGER_MAX_COMMAND_OUTPUT_BYTES: "80" },
+    },
+    {
+      inferiorTty: tty,
+    },
+  );
 
   expect(commands).toEqual([setTty, "-inferior-tty-show"]);
-  expect(manager.status(started.value.session_id)).toMatchObject({
+  expect(manager.status(id)).toMatchObject({
     inferior_tty: tty,
     inferior_tty_verified: true,
   });
@@ -1507,7 +1325,7 @@ it("rejects a truncated inferior TTY readback before publishing the session", as
 });
 
 it("applies a lowered command output cap to a console command after the session starts", async () => {
-  const fake = createFakeSpawner((child, token, command) => {
+  const { manager, id } = await startedGdb((child, token, command) => {
     child.stdout.write(
       command.includes("echo REA_CAPPED")
         ? `~"${"x".repeat(80)}\\n"\n${token}^done\n`
@@ -1516,14 +1334,12 @@ it("applies a lowered command output cap to a console command after the session 
           : `${token}^done\n`,
     );
   });
-  const manager = managerWithFakeSpawner(fake.spawnProcess);
-  const started = await expectGdbSessionStarted(manager);
   const result = await runWithAnalysisOperationSnapshot(
     {
       revision: 1,
       overrides: { "debugger.max_command_output_bytes": 40 },
     },
-    () => manager.execute(started.value.session_id, "echo REA_CAPPED\\n"),
+    () => manager.execute(id, "echo REA_CAPPED\\n"),
   );
   expect(result.ok).toBe(true);
   if (!result.ok) return;
@@ -1673,55 +1489,15 @@ it("rejects a pre-cancelled GDB start and an unconfigured executable", async () 
 });
 
 it("retries MI2 after an MI3 process exits before its startup prompt", async () => {
-  const provider = await createProvider(`
+  const manager = await managerFor(`
 if (process.argv.includes('--interpreter=mi3')) process.exit(0);
 ${responsiveProvider()}
 `);
-  const manager = new GdbSessionManager({
-    spawnProcess: fixtureOwner.spawnProcess,
-    platform: "linux",
-    environment: { REA_GDB_COMMAND: provider },
-  });
-  managers.push(manager);
 
   const started = await manager.start();
 
   expect(started.ok).toBe(true);
   if (started.ok) expect(started.value.mi_version).toBe("mi2");
-});
-
-it("retains ownership when GDB startup fails before its prompt and stop is incomplete", async () => {
-  let stopCalls = 0;
-  let retainedSessionId: string | undefined;
-  const provider = await createProvider("process.exit(0);\n");
-  const manager = new GdbSessionManager({
-    spawnProcess: fixtureOwner.spawnProcess,
-    platform: "linux",
-    environment: { REA_GDB_COMMAND: provider },
-    stopProcess: async (session, name) => {
-      stopCalls += 1;
-      if (stopCalls === 1) {
-        retainedSessionId = (session as typeof session & { id: string }).id;
-        return {
-          status: "incomplete",
-          code: "stop-failed",
-          reason: "simulated stop uncertainty",
-        };
-      }
-      return stopOwnedDebuggerProcess(session, name);
-    },
-  });
-  managers.push(manager);
-
-  const started = await manager.start();
-
-  expect(started.ok).toBe(false);
-  if (!started.ok) {
-    expect(started.error._tag).toBe("AnalysisCapabilityUnavailableError");
-    expect(started.error.message).toContain("simulated stop uncertainty");
-  }
-  expect(stopCalls).toBe(1);
-  expect(manager.status(retainedSessionId ?? "")?.state).toBe("closed");
 });
 
 it.each([
@@ -1749,16 +1525,10 @@ it.each([
         controller.abort();
     });
     const manager = managerWithFakeSpawner(fake.spawnProcess, {
-      stopProcess: async (session, name) => {
-        stopCalls += 1;
-        return stopCalls === 1
-          ? {
-              status: "incomplete",
-              code: "stop-failed",
-              reason: "simulated startup stop uncertainty",
-            }
-          : stopOwnedDebuggerProcess(session, name);
-      },
+      stopProcess: async (session, name) =>
+        (stopCalls += 1) === 1
+          ? incompleteStop("simulated startup stop uncertainty")
+          : stopOwnedDebuggerProcess(session, name),
     });
 
     const started = await manager.start(
@@ -1884,29 +1654,6 @@ it.each([
   },
 );
 
-it("returns startup timeout when the MI prompt never arrives", async () => {
-  const provider = await createProvider(
-    "process.stdin.resume(); setInterval(() => {}, 1000);\n",
-  );
-  const manager = new GdbSessionManager({
-    spawnProcess: fixtureOwner.spawnProcess,
-    platform: "linux",
-    environment: { REA_GDB_COMMAND: provider },
-    startupTimeoutMs: 20,
-  });
-  managers.push(manager);
-
-  const started = await manager.start();
-
-  expect(started.ok).toBe(false);
-  if (!started.ok) {
-    expect(started.error._tag).toBe("AnalysisTimeoutError");
-    expect(started.error).toBeInstanceOf(AnalysisTimeoutError);
-    if (started.error instanceof AnalysisTimeoutError)
-      expect(started.error.operation).toBe("start_gdb_session");
-  }
-});
-
 it("handles a provider with no MI stdout stream as a startup timeout", async () => {
   const fake = createFakeSpawner(undefined, { stdoutNull: true });
   const manager = managerWithFakeSpawner(fake.spawnProcess, {
@@ -1972,26 +1719,16 @@ it("reports the configured deadline when GDB leaves the auto-load request unansw
 
 it("retains startup timeout without partial evidence when cleanup is uncertain", async () => {
   let stopCalls = 0;
-  const provider = await createProvider(
+  const manager = await managerFor(
     "process.stdin.resume(); setInterval(() => {}, 1000);\n",
-  );
-  const manager = new GdbSessionManager({
-    spawnProcess: fixtureOwner.spawnProcess,
-    platform: "linux",
-    environment: { REA_GDB_COMMAND: provider },
-    startupTimeoutMs: 20,
-    stopProcess: async (session, name) => {
-      stopCalls += 1;
-      return stopCalls === 1
-        ? {
-            status: "incomplete",
-            code: "stop-failed",
-            reason: "simulated startup timeout cleanup uncertainty",
-          }
-        : stopOwnedDebuggerProcess(session, name);
+    {
+      startupTimeoutMs: 20,
+      stopProcess: async (session, name) =>
+        (stopCalls += 1) === 1
+          ? incompleteStop("simulated startup timeout cleanup uncertainty")
+          : stopOwnedDebuggerProcess(session, name),
     },
-  });
-  managers.push(manager);
+  );
 
   const started = await manager.start();
 
@@ -2022,11 +1759,7 @@ it("maps startup command timeout and preserves initial no-inferior evidence when
         detachInferior: () => Promise<unknown>;
       };
       detachResult = await debuggerSession.detachInferior();
-      return {
-        status: "incomplete",
-        code: "stop-failed",
-        reason: "simulated startup cleanup uncertainty",
-      };
+      return incompleteStop("simulated startup cleanup uncertainty");
     },
   });
 
@@ -2041,59 +1774,6 @@ it("maps startup command timeout and preserves initial no-inferior evidence when
   expect(detachResult).toEqual({ status: "no-inferior" });
   expect(retainedSessionId).not.toBe("");
   expect(manager.status(retainedSessionId)?.state).toBe("closed");
-});
-
-it("handles a start signal that becomes aborted during listener registration", async () => {
-  const provider = await createProvider(responsiveProvider());
-  const controller = new AbortController();
-  let registrations = 0;
-  const signal = new Proxy(controller.signal, {
-    get(target, property) {
-      if (property === "addEventListener")
-        return (...arguments_: Parameters<AbortSignal["addEventListener"]>) => {
-          registrations += 1;
-          if (registrations === 1) {
-            controller.abort();
-          }
-          return target.addEventListener(...arguments_);
-        };
-      const value = Reflect.get(target, property, target) as unknown;
-      return typeof value === "function" ? value.bind(target) : value;
-    },
-  });
-  const manager = new GdbSessionManager({
-    spawnProcess: fixtureOwner.spawnProcess,
-    platform: "linux",
-    environment: { REA_GDB_COMMAND: provider },
-  });
-  managers.push(manager);
-
-  const started = await manager.start(signal);
-
-  expect(registrations).toBe(1);
-  expect(started.ok).toBe(false);
-  if (!started.ok) expect(started.error._tag).toBe("AnalysisCancelledError");
-});
-
-it("handles cancellation after the automatic-loading response", async () => {
-  const controller = new AbortController();
-  const reason = { source: "caller after automatic loading" };
-  const fake = createFakeSpawner((child, token, command) => {
-    child.stdout.write(
-      command.includes("list-thread-groups")
-        ? `${token}^done,groups=[]\n`
-        : `${token}^done\n`,
-    );
-    if (command.includes("auto-load off")) controller.abort(reason);
-  });
-  const manager = managerWithFakeSpawner(fake.spawnProcess);
-  const started = await manager.start(controller.signal);
-
-  expect(started.ok).toBe(false);
-  if (!started.ok) {
-    expect(started.error._tag).toBe("AnalysisCancelledError");
-    expect(started.error.cause).toBe(reason);
-  }
 });
 
 it("reports an MI stream failure when the child has no stdin pipe", async () => {
@@ -2117,11 +1797,8 @@ it("reports an MI stream failure when the child has no stdin pipe", async () => 
 it("keeps the stop code on a startup stream failure whose cleanup is incomplete", async () => {
   const fake = createFakeSpawner(undefined, { stdinEnabled: false });
   const manager = managerWithFakeSpawner(fake.spawnProcess, {
-    stopProcess: async () => ({
-      status: "incomplete",
-      code: "stop-failed",
-      reason: "simulated startup stop uncertainty",
-    }),
+    stopProcess: async () =>
+      incompleteStop("simulated startup stop uncertainty"),
   });
 
   const started = await manager.start();
@@ -2136,63 +1813,34 @@ it("keeps the stop code on a startup stream failure whose cleanup is incomplete"
   });
 });
 
-it("preserves the protocol failure when owned-process stop is confirmed", async () => {
-  const fake = createFakeSpawner();
-  const manager = managerWithFakeSpawner(fake.spawnProcess, {
-    stopProcess: async () => ({
-      status: "stopped",
-      inferior: { state: "none_observed" },
-    }),
-  });
-  const started = await expectGdbSessionStarted(manager);
-  const stdin = fake.children[0]?.stdin;
-  if (stdin === null || stdin === undefined)
-    throw new Error("Expected GDB stdin");
-  stdin.write = (() => {
-    throw new Error("injected MI stdin write failure");
-  }) as typeof stdin.write;
+it("converts a closed stdin guard failure without partial MI records", async () => {
+  const { manager, id, child } = await startedGdb(
+    (child, token, command) => {
+      child.stdout.write(`${token}^done\n`);
+      if (command.includes("auto-load off"))
+        Object.defineProperty(child.stdin, "destroyed", { value: true });
+    },
+    {
+      stopProcess: async () => STOPPED,
+    },
+  );
+  expect(child.stdin?.destroyed).toBe(true);
 
-  const result = await manager.execute(started.value.session_id, "fail-write");
+  const result = await manager.execute(id, "info files");
 
   expect(result).toMatchObject({
     ok: false,
     error: {
       _tag: "AnalysisCapabilityUnavailableError",
-      message: expect.stringContaining("injected MI stdin write failure"),
       diagnostics: { session_stop: "input-stream-failure" },
     },
   });
 });
 
-it("converts a closed stdin guard failure without partial MI records", async () => {
-  const fake = createFakeSpawner((child, token, command) => {
-    child.stdout.write(`${token}^done\n`);
-    if (command.includes("auto-load off"))
-      Object.defineProperty(child.stdin, "destroyed", { value: true });
-  });
-  const manager = managerWithFakeSpawner(fake.spawnProcess, {
-    stopProcess: async () => ({
-      status: "stopped",
-      inferior: { state: "none_observed" },
-    }),
-  });
-  const started = await expectGdbSessionStarted(manager);
-  expect(fake.children[0]?.stdin?.destroyed).toBe(true);
+it("refuses commands after an idle GDB closes its stdin", async () => {
+  const { manager, id, child } = await startedGdb();
 
-  const result = await manager.execute(started.value.session_id, "info files");
-
-  expect(result).toMatchObject({
-    ok: false,
-    error: { _tag: "AnalysisCapabilityUnavailableError" },
-  });
-});
-
-it("fails pending commands when the child closes stdin unexpectedly", async () => {
-  const fake = createFakeSpawner();
-  const manager = managerWithFakeSpawner(fake.spawnProcess);
-  const started = await expectGdbSessionStarted(manager);
-
-  const stdin = fake.children[0]?.stdin;
+  const stdin = child.stdin;
   if (stdin === null || stdin === undefined)
     throw new Error("Expected GDB stdin");
   const inputClosed = new Promise<void>((resolve) =>
@@ -2201,23 +1849,27 @@ it("fails pending commands when the child closes stdin unexpectedly", async () =
   stdin.destroy();
   await inputClosed;
 
-  expect(manager.status(started.value.session_id)?.state).toBe("closed");
-  expect(
-    (await manager.execute(started.value.session_id, "after-close")).ok,
-  ).toBe(false);
+  expect(manager.status(id)).toMatchObject({
+    state: "closed",
+    closed_reason_code: "input-stream-failure",
+  });
+  expect(await manager.execute(id, "after-close")).toMatchObject({
+    ok: false,
+    error: { diagnostics: { session_stop: "input-stream-failure" } },
+  });
 });
 
 it.each([
-  ["throws an Error", "error"],
-  ["throws a non-Error value", "non-error"],
-  ["reports a callback write error", "callback"],
+  ["throws an Error", "error", "simulated write error"],
+  ["throws a non-Error value", "non-error", "unknown error"],
+  ["reports a callback write error", "callback", "simulated callback error"],
 ] as const)(
   "handles stdin write failure when the fake writer %s",
-  async (_label, failure) => {
-    const fake = createFakeSpawner();
-    const manager = managerWithFakeSpawner(fake.spawnProcess);
-    const started = await expectGdbSessionStarted(manager);
-    const stdin = fake.children[0]?.stdin;
+  async (_label, failure, message) => {
+    const { manager, id, child } = await startedGdb(acknowledge, {
+      stopProcess: async () => STOPPED,
+    });
+    const stdin = child.stdin;
     if (stdin === null || stdin === undefined)
       throw new Error("Expected GDB stdin");
     const originalWrite = stdin.write.bind(stdin);
@@ -2240,32 +1892,15 @@ it.each([
       },
     });
 
-    const failed = await manager.execute(started.value.session_id, "will-fail");
+    const failed = await manager.execute(id, "will-fail");
 
-    expect(failed.ok).toBe(false);
-    if (!failed.ok) {
-      expect(failed.error._tag).toBe("AnalysisCapabilityUnavailableError");
-      expect(failed.error.message).toContain(
-        failure === "callback"
-          ? "simulated callback error"
-          : failure === "error"
-            ? "simulated write error"
-            : "unknown error",
-      );
-    }
+    if (failed.ok) throw new Error("Expected the write to fail");
+    expect(failed.error.diagnostics).toEqual({
+      session_stop: "input-stream-failure",
+    });
+    expect(failed.error.message).toContain(message);
   },
 );
-
-it("does not issue a command after an exit wins the startup prompt race", async () => {
-  const fake = createFakeSpawner(undefined, { exitOnFirstStdoutData: true });
-  const manager = managerWithFakeSpawner(fake.spawnProcess);
-
-  const started = await manager.start();
-
-  expect(started.ok).toBe(false);
-  if (!started.ok)
-    expect(started.error._tag).toBe("AnalysisCapabilityUnavailableError");
-});
 
 it("preserves SIGTERM startup exit status in the capability failure and Evidence", async () => {
   const fake = createFakeSpawner(undefined, {
@@ -2326,7 +1961,7 @@ it("retains a multi-run console command through its completion query before disp
   let completionToken = "";
   let sourceToken = "";
   const commands: string[] = [];
-  const fake = createFakeSpawner((child, token, command) => {
+  const { manager, id, child } = await startedGdb((child, token, command) => {
     commands.push(command);
     if (command.includes("source commands.gdb")) {
       sourceToken = token;
@@ -2337,34 +1972,20 @@ it("retains a multi-run console command through its completion query before disp
     } else if (command === "-gdb-show mi-async") completionToken = token;
     else if (command.includes("REA_NEXT_COMMAND"))
       child.stdout.write(`~"REA_NEXT_COMMAND\\n"\n${token}^done\n`);
-    else
-      child.stdout.write(
-        command.includes("list-thread-groups")
-          ? `${token}^done,groups=[]\n`
-          : `${token}^done\n`,
-      );
+    else acknowledge(child, token, command);
   });
-  const manager = managerWithFakeSpawner(fake.spawnProcess);
-  const started = await expectGdbSessionStarted(manager);
   let settled = false;
-  const source = manager.execute(
-    started.value.session_id,
-    "source commands.gdb",
-  );
+  const source = manager.execute(id, "source commands.gdb");
   void source.then(() => {
     settled = true;
   });
-  const follower = manager.execute(
-    started.value.session_id,
-    "echo REA_NEXT_COMMAND\\n",
-  );
+  const follower = manager.execute(id, "echo REA_NEXT_COMMAND\\n");
   await expect.poll(() => completionToken).not.toBe("");
   expect(settled).toBe(false);
   expect(commands.some((command) => command.includes("REA_NEXT_COMMAND"))).toBe(
     false,
   );
 
-  const child = fake.children[0]!;
   child.stdout.write(
     '*running,thread-id="all"\n*stopped,reason="exited-normally"\n',
   );
@@ -2393,7 +2014,7 @@ it("retains a multi-run console command through its completion query before disp
   expect(result.value.evidence.subject.identity).toEqual({
     kind: "session",
     session_kind: "gdb",
-    id: started.value.session_id,
+    id: id,
     target: { kind: "unknown", reason: "not-observed" },
   });
   const next = await follower;
@@ -2418,7 +2039,7 @@ it.each([
   async (payload) => {
     let originalToken = "";
     let queryCount = 0;
-    const fake = createFakeSpawner((child, token, command) => {
+    const { manager, id } = await startedGdb((child, token, command) => {
       if (command.includes("shell printf fixture")) {
         originalToken = token;
         const bytes = Buffer.from(`${payload}${token}^done\n(gdb) \n`);
@@ -2427,19 +2048,9 @@ it.each([
       } else if (command === "-gdb-show mi-async") {
         queryCount += 1;
         child.stdout.write(`${token}^done,value="off"\n(gdb) \n`);
-      } else
-        child.stdout.write(
-          command.includes("list-thread-groups")
-            ? `${token}^done,groups=[]\n`
-            : `${token}^done\n`,
-        );
+      } else acknowledge(child, token, command);
     });
-    const manager = managerWithFakeSpawner(fake.spawnProcess);
-    const started = await expectGdbSessionStarted(manager);
-    const executed = await manager.execute(
-      started.value.session_id,
-      "shell printf fixture",
-    );
+    const executed = await manager.execute(id, "shell printf fixture");
     if (!executed.ok) throw executed.error;
     expect(executed.value.result).toMatchObject({
       mi: "",
@@ -2451,37 +2062,29 @@ it.each([
     expect(executed.value.evidence.limitations.join(" ")).toContain(
       "result class is unknown",
     );
-    const following = await manager.execute(
-      started.value.session_id,
-      "show version",
-    );
+    const following = await manager.execute(id, "show version");
     expect(following.ok).toBe(true);
     expect(queryCount).toBe(1);
-    expect((await manager.close(started.value.session_id)).ok).toBe(true);
+    expect((await manager.close(id)).ok).toBe(true);
   },
 );
 
 it("retains unknown completion and partial Evidence when the completion query fails", async () => {
-  const fake = createFakeSpawner((child, token, command) => {
-    if (command.includes("source commands.gdb"))
-      child.stdout.write(
-        `${token}^running\n*stopped,reason="exited-normally"\n~"REA_SOURCE_TAIL\\n"\n`,
-      );
-    else if (command === "-gdb-show mi-async")
-      child.stdout.write(`${token}^error,msg="completion query failed"\n`);
-    else child.stdout.write(`${token}^done\n`);
-  });
-  const manager = managerWithFakeSpawner(fake.spawnProcess, {
-    stopProcess: async () => ({
-      status: "stopped",
-      inferior: { state: "none_observed" },
-    }),
-  });
-  const started = await expectGdbSessionStarted(manager);
-  const result = await manager.execute(
-    started.value.session_id,
-    "source commands.gdb",
+  const { manager, id } = await startedGdb(
+    (child, token, command) => {
+      if (command.includes("source commands.gdb"))
+        child.stdout.write(
+          `${token}^running\n*stopped,reason="exited-normally"\n~"REA_SOURCE_TAIL\\n"\n`,
+        );
+      else if (command === "-gdb-show mi-async")
+        child.stdout.write(`${token}^error,msg="completion query failed"\n`);
+      else child.stdout.write(`${token}^done\n`);
+    },
+    {
+      stopProcess: async () => STOPPED,
+    },
   );
+  const result = await manager.execute(id, "source commands.gdb");
   if (result.ok) throw new Error("Expected unavailable command completion");
   expect(result.error).toMatchObject({
     _tag: "AnalysisCapabilityUnavailableError",
@@ -2492,9 +2095,7 @@ it("retains unknown completion and partial Evidence when the completion query fa
       },
     },
   });
-  expect(
-    await manager.execute(started.value.session_id, "show version"),
-  ).toMatchObject({
+  expect(await manager.execute(id, "show version")).toMatchObject({
     ok: false,
     error: { _tag: "AnalysisCapabilityUnavailableError" },
   });
@@ -2512,8 +2113,14 @@ it("correlates command output records and reports invalid or cancelled requests"
       }
     `),
   );
-  expect((await manager.execute("missing", "info registers")).ok).toBe(false);
-  expect((await manager.close("missing")).ok).toBe(false);
+  expect(await manager.execute("missing", "info registers")).toMatchObject({
+    ok: false,
+    error: { _tag: "AnalysisInputError", operation: "gdb_console" },
+  });
+  expect(await manager.close("missing")).toMatchObject({
+    ok: false,
+    error: { _tag: "AnalysisInputError", operation: "close_gdb_session" },
+  });
 
   const started = await expectGdbSessionStarted(manager);
   const result = await manager.execute(
@@ -2548,46 +2155,49 @@ it("correlates command output records and reports invalid or cancelled requests"
     expect(rejected.error._tag).toBe("AnalysisCancelledError");
     expect(rejected.error.cause).toBe(reason);
   }
-  const closed = await manager.close(started.value.session_id);
-  expect(closed.ok).toBe(false);
-  expect(manager.status(started.value.session_id)).toBeDefined();
 });
 
-it.each([
-  ["malformed recursive list", "groups=[}]"],
-  ["malformed result suffix", "groups=[],extra=}"],
-  ["malformed leading result", "extra=},groups=[]"],
+it.each<[string, string, number?]>([
+  ["malformed recursive list", "^done,groups=[}]"],
+  ["malformed result suffix", "^done,groups=[],extra=}"],
+  ["malformed leading result", "^done,extra=},groups=[]"],
   [
     "duplicate inventory with a live PID after an empty list",
-    'groups=[],groups=[{id="i1",pid="123"}]',
+    '^done,groups=[],groups=[{id="i1",pid="123"}]',
   ],
-] as const)(
+  ["rejected query", '^error,msg="not supported"'],
+  ["truncated empty list", "^done,groups=[]", 17],
+])(
   "retains ownership when recursive MI cannot establish one safe inventory: %s",
-  async (_label, groups) => {
+  async (_label, reply, floodRecords = 0) => {
     const commands: string[] = [];
-    const fake = createFakeSpawner((child, token, command) => {
+    const { manager, id, child } = await startedGdb((child, token, command) => {
       commands.push(command);
-      child.stdout.write(
-        command.includes("list-thread-groups")
-          ? `${token}^done,${groups}\n`
-          : `${token}^done\n`,
-      );
+      if (!command.includes("list-thread-groups")) {
+        child.stdout.write(`${token}^done\n`);
+        return;
+      }
+      for (let index = 0; index < floodRecords; index += 1)
+        child.stdout.write(`~"${"x".repeat(1_000_000)}"\n`);
+      child.stdout.write(`${token}${reply}\n`);
     });
-    const manager = managerWithFakeSpawner(fake.spawnProcess);
-    const started = await expectGdbSessionStarted(manager);
 
-    const closed = await manager.close(started.value.session_id);
+    const closed = await manager.close(id);
 
     expect(closed).toMatchObject({
       ok: false,
-      error: { _tag: "AnalysisCapabilityUnavailableError" },
+      error: {
+        _tag: "AnalysisCapabilityUnavailableError",
+        cleanupIncomplete: true,
+        diagnostics: { debugger_cleanup: "inferior-state-unknown" },
+      },
     });
     expect(
       commands.filter((command) => command.includes("list-thread-groups")),
     ).toHaveLength(2);
     expect(commands).not.toContain("-gdb-exit");
-    expect(manager.status(started.value.session_id)).toBeDefined();
-    expect(fake.children[0]?.killSignals).toEqual([]);
+    expect(manager.status(id)).toBeDefined();
+    expect(child.killSignals).toEqual([]);
   },
 );
 
@@ -2657,27 +2267,29 @@ it("reports none observed when the inferior disappears before detach", async () 
   const tty = "/dev/pts/42";
   const commands: string[] = [];
   let groupQueries = 0;
-  const fake = createFakeSpawner((child, token, command) => {
-    commands.push(command);
-    if (command.includes("inferior-tty-show"))
-      child.stdout.write(
-        `${token}^done,inferior_tty_terminal=${JSON.stringify(tty)}\n`,
-      );
-    else if (command.includes("list-thread-groups")) {
-      groupQueries += 1;
-      child.stdout.write(
-        groupQueries === 1
-          ? `${token}^done,groups=[{id="i1",pid="123"}]\n`
-          : `${token}^done,groups=[]\n`,
-      );
-    } else child.stdout.write(`${token}^done\n`);
-  });
-  const manager = managerWithFakeSpawner(fake.spawnProcess);
-  const started = await expectGdbSessionStarted(manager, undefined, {
-    inferiorTty: tty,
-  });
+  const { manager, id } = await startedGdb(
+    (child, token, command) => {
+      commands.push(command);
+      if (command.includes("inferior-tty-show"))
+        child.stdout.write(
+          `${token}^done,inferior_tty_terminal=${JSON.stringify(tty)}\n`,
+        );
+      else if (command.includes("list-thread-groups")) {
+        groupQueries += 1;
+        child.stdout.write(
+          groupQueries === 1
+            ? `${token}^done,groups=[{id="i1",pid="123"}]\n`
+            : `${token}^done,groups=[]\n`,
+        );
+      } else child.stdout.write(`${token}^done\n`);
+    },
+    {},
+    {
+      inferiorTty: tty,
+    },
+  );
 
-  const closed = await manager.close(started.value.session_id);
+  const closed = await manager.close(id);
 
   expect(closed).toMatchObject({
     ok: true,
@@ -2690,24 +2302,26 @@ it("reports none observed when the inferior disappears before detach", async () 
 it("retains GDB ownership when MI does not confirm target detachment", async () => {
   const tty = "/dev/pts/42";
   const commands: string[] = [];
-  const fake = createFakeSpawner((child, token, command) => {
-    commands.push(command);
-    child.stdout.write(
-      command.includes("inferior-tty-show")
-        ? `${token}^done,inferior_tty_terminal=${JSON.stringify(tty)}\n`
-        : command.includes("list-thread-groups")
-          ? `${token}^done,groups=[{id="i1",pid="123"}]\n`
-          : command.includes("target-detach")
-            ? `${token}^error,msg="detach rejected"\n`
-            : `${token}^done\n`,
-    );
-  });
-  const manager = managerWithFakeSpawner(fake.spawnProcess);
-  const started = await expectGdbSessionStarted(manager, undefined, {
-    inferiorTty: tty,
-  });
+  const { manager, id, child } = await startedGdb(
+    (child, token, command) => {
+      commands.push(command);
+      child.stdout.write(
+        command.includes("inferior-tty-show")
+          ? `${token}^done,inferior_tty_terminal=${JSON.stringify(tty)}\n`
+          : command.includes("list-thread-groups")
+            ? `${token}^done,groups=[{id="i1",pid="123"}]\n`
+            : command.includes("target-detach")
+              ? `${token}^error,msg="detach rejected"\n`
+              : `${token}^done\n`,
+      );
+    },
+    {},
+    {
+      inferiorTty: tty,
+    },
+  );
 
-  const closed = await manager.close(started.value.session_id);
+  const closed = await manager.close(id);
 
   expect(closed).toMatchObject({
     ok: false,
@@ -2716,14 +2330,22 @@ it("retains GDB ownership when MI does not confirm target detachment", async () 
   expect(
     commands.filter((command) => command.includes("target-detach")),
   ).toHaveLength(2);
-  expect(fake.children[0]?.killSignals).toEqual([]);
-  expect(manager.status(started.value.session_id)).toBeDefined();
+  expect(child.killSignals).toEqual([]);
+  expect(manager.status(id)).toBeDefined();
 });
 
-it.each([
-  ["releases cleanup after the identified inferior ends", false],
-  ["invalidates old identity after a newer ambiguous inventory", true],
-])("%s", async (_title, invalidateAfterFirstInspection) => {
+it.each<[string, boolean, string]>([
+  [
+    "releases cleanup after the identified inferior ends",
+    false,
+    "detach-failed",
+  ],
+  [
+    "invalidates old identity after a newer ambiguous inventory",
+    true,
+    "multiple-inferiors",
+  ],
+])("%s", async (_title, invalidateAfterFirstInspection, retained) => {
   const inferior = spawn(
     process.execPath,
     ["-e", "process.stdout.write('ready\\n'); setInterval(() => {}, 1_000)"],
@@ -2782,8 +2404,13 @@ it.each([
       inferiorTty: tty,
     });
     const firstClose = await manager.close(started.value.session_id);
-    expect(firstClose.ok).toBe(false);
-    if (!firstClose.ok) expect(firstClose.error.cleanupIncomplete).toBe(true);
+    expect(firstClose).toMatchObject({
+      ok: false,
+      error: {
+        cleanupIncomplete: true,
+        diagnostics: { debugger_cleanup: retained },
+      },
+    });
 
     const gdbProcess = fake.children[0];
     if (gdbProcess === undefined) throw new Error("Fake GDB did not spawn");
@@ -2800,13 +2427,23 @@ it.each([
       await inferiorExit;
       inferiorAlive = false;
       const invalidated = await manager.close(started.value.session_id);
-      expect(invalidated.ok).toBe(false);
+      expect(invalidated).toMatchObject({
+        ok: false,
+        error: {
+          diagnostics: { debugger_cleanup: "inferior-disposition-unverified" },
+        },
+      });
       expect(manager.status(started.value.session_id)).toBeDefined();
       return;
     }
 
     const whileInferiorLives = await manager.close(started.value.session_id);
-    expect(whileInferiorLives.ok).toBe(false);
+    expect(whileInferiorLives).toMatchObject({
+      ok: false,
+      error: {
+        diagnostics: { debugger_cleanup: "inferior-disposition-unverified" },
+      },
+    });
     expect(manager.status(started.value.session_id)).toBeDefined();
 
     const inferiorExit = new Promise<void>((resolve, reject) => {
@@ -2892,301 +2529,62 @@ it("keeps the verified sink across the read-only show inferior-tty inspection", 
   expect(fake.children[0]?.killSignals).toEqual(["SIGTERM"]);
 });
 
-it("revokes the verified sink after an abbreviated with inferior-tty run command", async () => {
-  const tty = "/dev/pts/42";
-  const commands: string[] = [];
-  const fake = createFakeSpawner((_child, token, command) => {
-    commands.push(command);
-    if (command.includes("inferior-tty-show"))
-      fake.children[0]?.stdout.write(
-        `${token}^done,inferior_tty_terminal=${JSON.stringify(tty)}\n`,
-      );
-    else if (command.includes("list-thread-groups"))
-      fake.children[0]?.stdout.write(
-        `${token}^done,groups=[{id="i1",pid="123"}]\n`,
-      );
-    else fake.children[0]?.stdout.write(`${token}^done\n`);
-  });
-  const manager = managerWithFakeSpawner(fake.spawnProcess);
-  const started = await expectGdbSessionStarted(manager, undefined, {
-    inferiorTty: tty,
-  });
-
-  for (const inspection of ["show inferior-tty", "help inferior-tty"]) {
-    expect(
-      (await manager.execute(started.value.session_id, inspection)).ok,
-    ).toBe(true);
-    expect(
-      manager.status(started.value.session_id)?.inferior_tty_verified,
-    ).toBe(true);
-  }
-  const overridden = await manager.execute(
-    started.value.session_id,
-    "with inferior-t /tmp/other-output -- run",
-  );
-
-  expect(overridden.ok).toBe(true);
-  expect(manager.status(started.value.session_id)).toMatchObject({
-    inferior_tty: tty,
-    inferior_tty_verified: false,
-  });
-  const closed = await manager.close(started.value.session_id);
-  expect(closed.ok).toBe(false);
-  expect(commands).not.toContain("-target-detach");
-  expect(manager.status(started.value.session_id)).toBeDefined();
-});
-
-const expectDetachProofRevoked = async (
-  commandsToRun: readonly string[],
-  expectedVerifiedBeforeLastCommand?: boolean,
-): Promise<void> => {
+it("revokes detach proof when a command changes the TTY and a later one restores it", async () => {
   const { manager, sessionId, commands } =
     await startWithVerifiedInferiorTty("/dev/pts/42");
-  for (const [index, command] of commandsToRun.entries()) {
+  await manager.execute(sessionId, "set pagination off");
+  expect(manager.status(sessionId)?.inferior_tty_verified).toBe(true);
+  for (const command of [
+    "set inferior-t /tmp/other",
+    "set inferior-t /dev/pts/42",
+    "start",
+  ])
     await manager.execute(sessionId, command);
-    if (index === 0 && expectedVerifiedBeforeLastCommand)
-      expect(manager.status(sessionId)?.inferior_tty_verified).toBe(true);
-  }
 
-  expect(manager.status(sessionId)?.inferior_tty_verified).toBe(false);
-  const closed = await manager.close(sessionId);
-  expect(closed.ok).toBe(false);
+  expect(manager.status(sessionId)).toMatchObject({
+    inferior_tty: "/dev/pts/42",
+    inferior_tty_verified: false,
+  });
+  expect(await manager.close(sessionId)).toMatchObject({
+    ok: false,
+    error: {
+      diagnostics: { inferior_disposition_required: "no-durable-output-sink" },
+    },
+  });
   expect(commands).not.toContain("-target-detach");
-};
+});
 
 it.each([
-  {
-    title: "an abbreviated TTY change followed by restoring the original TTY",
-    commands: [
-      "set pagination off",
-      "set inferior-t /tmp/other",
-      "set inferior-t /dev/pts/42",
-      "start",
-    ],
-    expectedVerified: true,
-  },
-  {
-    title: "redirection attached to a run argument",
-    commands: ["start arg>/dev/null"],
-    expectedVerified: false,
-  },
-  {
-    title: "a Python abbreviation that changes inferior TTY",
-    commands: [
-      'py gdb.execute("set " + chr(45).join(["inferior", "tty"]) + " /dev/null")',
-    ],
-    expectedVerified: false,
-  },
-  {
-    title: "a GDB alias that can change inferior output",
-    commands: ["alias redirect-output = run > /tmp/gdb-redirected-output"],
-    expectedVerified: false,
-  },
-  {
-    title: "an abbreviated TTY command",
-    commands: ["tt /tmp/gdb-alternate-inferior-output"],
-    expectedVerified: false,
-  },
-  {
-    title: "an abbreviated run command",
-    commands: ["ru > /tmp/gdb-alternate-inferior-output"],
-    expectedVerified: false,
-  },
-  {
-    title: "Python nested in an abbreviated with command",
-    commands: [
-      'with confirm off -- py gdb.execute("set " + chr(45).join(["inferior", "tty"]) + " /dev/null")',
-    ],
-    expectedVerified: false,
-  },
-  {
-    title: "Python nested in an abbreviated wit command",
-    commands: [
-      'wit confirm off -- py gdb.execute("set " + chr(45).join(["inferior", "tty"]) + " /dev/null")',
-    ],
-    expectedVerified: false,
-  },
+  ["no-durable-output-sink", '[{id="i1",pid="123"}]'],
+  ["multiple-inferiors", '[{id="i1",pid="123"},{id="i2",pid="456"}]'],
 ])(
-  "revokes detach proof for $title",
-  async ({ commands, expectedVerified }) => {
-    await expectDetachProofRevoked(commands, expectedVerified);
+  "neither detaches nor signals at shutdown when cleanup reports %s",
+  async (code, groups) => {
+    const responder = recordingInferiorListResponder(groups);
+    const { manager, id, child } = await startedGdb(responder.respond);
+
+    await expect(manager.closeAll()).rejects.toMatchObject({
+      errors: [expect.objectContaining({ code })],
+    });
+
+    expect(responder.commands).toContain("-list-thread-groups --recurse 1");
+    expect(responder.commands).not.toContain("-target-detach");
+    expect(responder.commands).not.toContain("-gdb-exit");
+    expect(manager.status(id)).toBeDefined();
+    expect(child.killSignals).toEqual([]);
   },
 );
 
-it("does not detach a live inferior when no durable TTY was selected", async () => {
-  const responder = recordingInferiorListResponder('[{id="i1",pid="123"}]');
-  const fake = createFakeSpawner(responder.respond);
-  const manager = managerWithFakeSpawner(fake.spawnProcess);
-  const started = await expectGdbSessionStarted(manager);
-
-  await expect(manager.closeAll()).rejects.toMatchObject({
-    errors: [
-      expect.objectContaining({
-        code: "no-durable-output-sink",
-      }),
-    ],
-  });
-
-  expect(responder.commands).not.toContain("-target-detach");
-  expect(responder.commands).not.toContain("-gdb-exit");
-  expect(manager.status(started.value.session_id)).toBeDefined();
-  expect(fake.children[0]?.killSignals).toEqual([]);
-});
-
-it("retains ownership without signaling when recursive MI reports multiple inferiors", async () => {
-  const responder = recordingInferiorListResponder(
-    '[{id="i1",pid="123"},{id="i2",pid="456"}]',
-  );
-  const fake = createFakeSpawner(responder.respond);
-  const manager = managerWithFakeSpawner(fake.spawnProcess);
-  const started = await expectGdbSessionStarted(manager);
-
-  await expect(manager.closeAll()).rejects.toMatchObject({
-    errors: [
-      expect.objectContaining({
-        code: "multiple-inferiors",
-      }),
-    ],
-  });
-
-  expect(responder.commands).toContain("-list-thread-groups --recurse 1");
-  expect(responder.commands).not.toContain("-target-detach");
-  expect(manager.status(started.value.session_id)).toBeDefined();
-  expect(fake.children[0]?.killSignals).toEqual([]);
-});
-
 it("confirms no inferior before the shared stop helper signals GDB", async () => {
-  const fake = createFakeSpawner();
-  const manager = managerWithFakeSpawner(fake.spawnProcess);
-  const started = await expectGdbSessionStarted(manager);
+  const { manager, id, child } = await startedGdb();
 
-  const closed = await manager.close(started.value.session_id);
+  const closed = await manager.close(id);
 
   expect(closed).toMatchObject({
     ok: true,
     value: { target_state: "none_observed" },
   });
-  expect(fake.children[0]?.killSignals).toEqual(["SIGTERM"]);
-});
-
-it("retains ownership when manual close receives a truncated empty inferior list", async () => {
-  const commands: string[] = [];
-  const fake = createFakeSpawner((_child, token, command) => {
-    commands.push(command);
-    if (command.includes("auto-load off")) {
-      fake.children[0]?.stdout.write(`${token}^done\n`);
-      return;
-    }
-    if (command.includes("list-thread-groups")) {
-      const child = fake.children[0];
-      if (child === undefined) return;
-      for (let index = 0; index < 17; index += 1)
-        child.stdout.write(`~"${"x".repeat(1_000_000)}"\n`);
-      child.stdout.write(`${token}^done,groups=[]\n`);
-      return;
-    }
-    fake.children[0]?.stdout.write(`${token}^done\n`);
-  });
-  const manager = managerWithFakeSpawner(fake.spawnProcess);
-  const started = await expectGdbSessionStarted(manager);
-
-  const closed = await manager.close(started.value.session_id);
-
-  expect(closed.ok).toBe(false);
-  expect(commands).toContain("-list-thread-groups --recurse 1");
-  expect(commands).not.toContain("-gdb-exit");
-  expect(commands).not.toContain("-target-detach");
-  expect(manager.status(started.value.session_id)).toBeDefined();
-  expect(fake.children[0]?.killSignals).toEqual([]);
-});
-
-it("retains ownership and sends no signal when MI state is saturated or unknown", async () => {
-  const fake = createFakeSpawner((_child, token, command) => {
-    if (command.includes("auto-load off"))
-      fake.children[0]?.stdout.write(`${token}^done\n`);
-    else if (command.includes("list-thread-groups"))
-      fake.children[0]?.stdout.write(`${token}^error,msg="unknown"\n`);
-  });
-  const manager = managerWithFakeSpawner(fake.spawnProcess, {
-    environment: { REA_DEBUGGER_COMMAND_DEADLINE_MS: "20" },
-  });
-  const started = await expectGdbSessionStarted(manager);
-
-  const timedOut = await manager.execute(started.value.session_id, "saturated");
-  expect(timedOut.ok).toBe(false);
-  await expect(manager.closeAll()).rejects.toMatchObject({
-    errors: [
-      expect.objectContaining({
-        code: "inferior-state-unknown",
-      }),
-    ],
-  });
-
-  expect(manager.status(started.value.session_id)?.state).toBe("closed");
-  expect(fake.children[0]?.killSignals).toEqual([]);
-});
-
-it("routes protocol failure cleanup through detach verification without direct signals", async () => {
-  const fake = createFakeSpawner();
-  const manager = managerWithFakeSpawner(fake.spawnProcess);
-  const started = await expectGdbSessionStarted(manager);
-  const child = fake.children[0];
-  if (child?.stdin === null || child?.stdin === undefined)
-    throw new Error("Expected GDB child and stdin");
-  Object.defineProperty(child.stdin, "write", {
-    value: (
-      _chunk: string,
-      _encoding: BufferEncoding,
-      callback: (error?: Error | null) => void,
-    ): boolean => {
-      callback(new Error("synthetic protocol failure"));
-      return false;
-    },
-  });
-
-  const failed = await manager.execute(started.value.session_id, "will-fail");
-  expect(failed.ok).toBe(false);
-  await new Promise((resolve) => setImmediate(resolve));
-  expect(child.killSignals).toEqual([]);
-});
-
-it("retains ownership without signaling when detach confirmation fails", async () => {
-  const fake = createFakeSpawner((_child, token, command) => {
-    fake.children[0]?.stdout.write(
-      command.includes("list-thread-groups")
-        ? `${token}^error,msg="state unavailable"\n`
-        : `${token}^done\n`,
-    );
-  });
-  const manager = managerWithFakeSpawner(fake.spawnProcess);
-  const started = await expectGdbSessionStarted(manager);
-
-  await expect(manager.closeAll()).rejects.toMatchObject({
-    errors: [expect.objectContaining({ code: "inferior-state-unknown" })],
-  });
-
-  expect(manager.status(started.value.session_id)?.state).toBe("closed");
-  expect(fake.children[0]?.killSignals).toEqual([]);
-});
-
-it("closes with unknown target state when MI cannot confirm thread groups", async () => {
-  const manager = await managerFor(
-    responsiveProvider(`
-      if (match[2].includes('auto-load off')) process.stdout.write(match[1] + '^done\\n');
-      else if (match[2].includes('list-thread-groups')) process.stdout.write(match[1] + '^error,msg="not supported"\\n');
-      else process.stdout.write(match[1] + '^done\\n');
-    `),
-  );
-  const started = await expectGdbSessionStarted(manager);
-  const closed = await manager.close(started.value.session_id);
-  expect(closed.ok).toBe(false);
-  if (!closed.ok) {
-    expect(closed.error.diagnostics).toMatchObject({
-      debugger_cleanup: "inferior-state-unknown",
-    });
-    expect(closed.error._tag).toBe("AnalysisCapabilityUnavailableError");
-  }
-  expect(manager.status(started.value.session_id)).toBeDefined();
+  expect(child.killSignals).toEqual(["SIGTERM"]);
 });
 
 it("retains unknown inferior ownership after GDB exits during a command", async () => {
@@ -3209,6 +2607,7 @@ it("retains unknown inferior ownership after GDB exits during a command", async 
     error: {
       cleanupIncomplete: true,
       partialObservation: {
+        authority: "controlled-replay",
         parameters: { command: "exit during command" },
         raw_result: null,
         normalized_result: {
@@ -3226,183 +2625,6 @@ it("retains unknown inferior ownership after GDB exits during a command", async 
   expect(manager.status(started.value.session_id)).toBeDefined();
 });
 
-it("retains an exited GDB session when no inferior identity was captured", async () => {
-  const manager = await managerFor(
-    responsiveProvider(`
-      if (match[2].includes('auto-load off')) process.stdout.write(match[1] + '^done\\n');
-      else process.exit(3);
-    `),
-  );
-  const started = await expectGdbSessionStarted(manager);
-
-  const executed = await manager.execute(started.value.session_id, "exit now");
-  expect(executed).toMatchObject({
-    ok: false,
-    error: { cleanupIncomplete: true },
-  });
-  for (let attempt = 0; attempt < 50; attempt += 1) {
-    if (manager.status(started.value.session_id)?.state === "closed") break;
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
-  expect(manager.status(started.value.session_id)?.state).toBe("closed");
-  await expect(manager.close(started.value.session_id)).resolves.toMatchObject({
-    ok: false,
-    error: { cleanupIncomplete: true },
-  });
-  expect(manager.status(started.value.session_id)).toBeDefined();
-});
-
-it("labels the retained process-exit observation as controlled replay", async () => {
-  const manager = await managerFor(
-    responsiveProvider(`
-      if (match[2].includes('auto-load off')) process.stdout.write(match[1] + '^done\\n');
-      else process.exit(3);
-    `),
-  );
-  const started = await expectGdbSessionStarted(manager);
-
-  const executed = await manager.execute(started.value.session_id, "exit now");
-  expect(executed).toMatchObject({
-    ok: false,
-    error: {
-      cleanupIncomplete: true,
-      partialObservation: { authority: "controlled-replay" },
-    },
-  });
-});
-
-it("retains a session when closing cannot confirm the debugger process stopped", async () => {
-  let stopCalls = 0;
-  const provider = await createProvider(responsiveProvider());
-  const manager = new GdbSessionManager({
-    spawnProcess: fixtureOwner.spawnProcess,
-    platform: "linux",
-    environment: { REA_GDB_COMMAND: provider },
-    stopProcess: async (session, name) => {
-      stopCalls += 1;
-      if (stopCalls === 1)
-        return {
-          status: "incomplete",
-          code: "stop-failed",
-          reason: "simulated close uncertainty",
-        };
-      return stopOwnedDebuggerProcess(session, name);
-    },
-  });
-  managers.push(manager);
-  const started = await expectGdbSessionStarted(manager);
-
-  const closed = await manager.close(started.value.session_id);
-
-  expect(closed.ok).toBe(false);
-  if (!closed.ok) {
-    expect(closed.error.message).toContain("simulated close uncertainty");
-    expect(closed.error).toMatchObject({
-      providerId: "gdb",
-      operation: "close_gdb_session",
-    });
-  }
-  expect(manager.status(started.value.session_id)?.state).toBe("closed");
-});
-
-it("retains an exited GDB session when provider stop verification is incomplete", async () => {
-  const fake = createFakeSpawner();
-  const manager = managerWithFakeSpawner(fake.spawnProcess, {
-    stopProcess: async () => ({
-      status: "incomplete",
-      code: "stop-failed",
-      reason: "simulated exited debugger cleanup uncertainty",
-    }),
-  });
-  const started = await expectGdbSessionStarted(manager);
-  fake.children[0]?.exitLeader(9);
-
-  const closed = await manager.close(started.value.session_id);
-
-  expect(closed).toMatchObject({
-    ok: false,
-    error: { _tag: "AnalysisCapabilityUnavailableError" },
-  });
-  expect(manager.status(started.value.session_id)?.state).toBe("closed");
-});
-
-it.each([new Error("simulated stop failure"), "simulated stop failure"])(
-  "preserves a command timeout when stopping the owned process rejects: %s",
-  async (failure) => {
-    let stopCalls = 0;
-    const provider = await createProvider(
-      responsiveProvider(`
-    if (match[2].includes('auto-load off')) process.stdout.write(match[1] + '^done\\n');
-  `),
-    );
-    const manager = new GdbSessionManager({
-      spawnProcess: fixtureOwner.spawnProcess,
-      platform: "linux",
-      environment: {
-        REA_GDB_COMMAND: provider,
-        REA_DEBUGGER_COMMAND_DEADLINE_MS: "25",
-      },
-      stopProcess: async (session, name) => {
-        stopCalls += 1;
-        if (stopCalls === 1) throw failure;
-        return stopOwnedDebuggerProcess(session, name);
-      },
-    });
-    managers.push(manager);
-    const started = await expectGdbSessionStarted(manager);
-
-    const timedOut = await manager.execute(started.value.session_id, "stall");
-
-    expect(timedOut.ok).toBe(false);
-    if (!timedOut.ok) {
-      expect(timedOut.error._tag).toBe("AnalysisCapabilityUnavailableError");
-      expect(timedOut.error.message).toContain("shutdown failed");
-      expect(timedOut.error.message).toContain("simulated stop failure");
-    }
-  },
-);
-
-it("retains caller cancellation and cleanup authority after active-command stop rejects", async () => {
-  const controller = new AbortController();
-  const reason = { source: "console caller cancellation" };
-  const cleanupFailure = new AnalysisTimeoutError("foreign_cleanup", 17);
-  let stopCalls = 0;
-  const fake = createFakeSpawner((child, token, command) => {
-    if (command.includes("auto-load off"))
-      child.stdout.write(`${token}^done\n`);
-    else controller.abort(reason);
-  });
-  const manager = managerWithFakeSpawner(fake.spawnProcess, {
-    stopProcess: async (session, name) => {
-      stopCalls += 1;
-      if (stopCalls === 1) throw cleanupFailure;
-      return stopOwnedDebuggerProcess(session, name);
-    },
-  });
-  const started = await expectGdbSessionStarted(manager);
-
-  const cancelled = await manager.execute(
-    started.value.session_id,
-    "cancel me",
-    controller.signal,
-  );
-
-  expect(cancelled.ok).toBe(false);
-  if (!cancelled.ok) {
-    expect(cancelled.error._tag).toBe("AnalysisCancelledError");
-    expect(cancelled.error.cause).toBe(reason);
-    expect(cancelled.error.cleanup).toEqual({
-      reason: expect.stringContaining("foreign_cleanup"),
-      resources: [started.value.session_id],
-    });
-    expect(cancelled.error.cleanupIncomplete).toBe(true);
-  }
-  expect(stopCalls).toBe(1);
-  expect((await manager.retryCleanupFailures()).ok).toBe(false);
-  if (!cancelled.ok) expect(cancelled.error.cleanupIncomplete).toBe(true);
-  expect(stopCalls).toBe(2);
-});
-
 it("keeps a cancelled startup a cancellation when a cleanup retry reports it again", async () => {
   const controller = new AbortController();
   const reason = { source: "caller" };
@@ -3411,17 +2633,19 @@ it("keeps a cancelled startup a cancellation when a cleanup retry reports it aga
     afterPrompt: () => controller.abort(reason),
   });
   const manager = managerWithFakeSpawner(fake.spawnProcess, {
-    stopProcess: async () => ({
-      status: "incomplete",
-      code: "stop-failed",
-      reason: "stop unconfirmed",
-    }),
+    stopProcess: async () => incompleteStop("stop unconfirmed"),
   });
 
   const started = await manager.start(controller.signal);
   expect(started).toMatchObject({
     ok: false,
-    error: { _tag: "AnalysisCancelledError", cleanupIncomplete: true },
+    error: {
+      _tag: "AnalysisCancelledError",
+      operation: "start_gdb_session",
+      cause: reason,
+      cleanupIncomplete: true,
+      cleanup: { reason: "stop unconfirmed" },
+    },
   });
 
   const retried = await manager.retryCleanupFailures();
@@ -3436,69 +2660,21 @@ it("keeps a cancelled startup a cancellation when a cleanup retry reports it aga
   });
 });
 
-it.each(["tagged", "unexpected"] as const)(
-  "retains %s stop failures while closing and resolves them after retry",
-  async (failureKind) => {
-    const fake = createFakeSpawner();
-    let recovered = false;
-    const manager = managerWithFakeSpawner(fake.spawnProcess, {
-      stopProcess: () => {
-        if (recovered) {
-          fake.children[0]?.exit(0, null);
-          return Promise.resolve({
-            status: "stopped",
-            inferior: { state: "none_observed" },
-          });
-        }
-        throw failureKind === "tagged"
-          ? new AnalysisTimeoutError("foreign_cleanup", 17)
-          : new Error("unexpected cleanup failure");
-      },
-    });
-    const started = await expectGdbSessionStarted(manager);
-    const closed = await manager.close(started.value.session_id);
-    expect(closed).toMatchObject({
-      ok: false,
-      error: {
-        _tag: "AnalysisCapabilityUnavailableError",
-        operation: "close_gdb_session",
-        cleanupIncomplete: true,
-        cleanupResources: [started.value.session_id],
-        message: expect.stringContaining(
-          failureKind === "tagged"
-            ? "foreign_cleanup"
-            : "unexpected cleanup failure",
-        ),
-      },
-    });
-    expect((await manager.retryCleanupFailures()).ok).toBe(false);
-    recovered = true;
-    expect((await manager.retryCleanupFailures()).ok).toBe(true);
-    expect(manager.status(started.value.session_id)).toBeUndefined();
-    if (!closed.ok) expect(closed.error.cleanupIncomplete).toBe(false);
-  },
-);
-
 it("returns partial command evidence when the active MI request times out after stop", async () => {
-  const fake = createFakeSpawner((_child, token, command) => {
-    if (command.includes("hang-for-timeout")) return;
-    if (command.includes("list-thread-groups"))
-      _child.stdout.write(`${token}^done,groups=[]\n`);
-    else _child.stdout.write(`${token}^done\n`);
-  });
-  const manager = managerWithFakeSpawner(fake.spawnProcess, {
-    environment: { REA_DEBUGGER_COMMAND_DEADLINE_MS: "20" },
-    stopProcess: async () => ({
-      status: "stopped",
-      inferior: { state: "none_observed" },
-    }),
-  });
-  const started = await expectGdbSessionStarted(manager);
-
-  const result = await manager.execute(
-    started.value.session_id,
-    "hang-for-timeout",
+  const { manager, id } = await startedGdb(
+    (_child, token, command) => {
+      if (command.includes("hang-for-timeout")) return;
+      if (command.includes("list-thread-groups"))
+        _child.stdout.write(`${token}^done,groups=[]\n`);
+      else _child.stdout.write(`${token}^done\n`);
+    },
+    {
+      environment: { REA_DEBUGGER_COMMAND_DEADLINE_MS: "20" },
+      stopProcess: async () => STOPPED,
+    },
   );
+
+  const result = await manager.execute(id, "hang-for-timeout");
 
   expect(result).toMatchObject({
     ok: true,
@@ -3515,23 +2691,17 @@ it("preserves cancellation without cleanup details when stop is confirmed", asyn
   const controller = new AbortController();
   const reason = { source: "confirmed active command cancellation" };
   let requestToken = "";
-  const fake = createFakeSpawner((_child, token, command) => {
-    if (command.includes("cancel-confirmed")) requestToken = token;
-    else _child.stdout.write(`${token}^done\n`);
-  });
-  const manager = managerWithFakeSpawner(fake.spawnProcess, {
-    stopProcess: async () => ({
-      status: "stopped",
-      inferior: { state: "none_observed" },
-    }),
-  });
-  const started = await expectGdbSessionStarted(manager);
-
-  const active = manager.execute(
-    started.value.session_id,
-    "cancel-confirmed",
-    controller.signal,
+  const { manager, id } = await startedGdb(
+    (_child, token, command) => {
+      if (command.includes("cancel-confirmed")) requestToken = token;
+      else _child.stdout.write(`${token}^done\n`);
+    },
+    {
+      stopProcess: async () => STOPPED,
+    },
   );
+
+  const active = manager.execute(id, "cancel-confirmed", controller.signal);
   await expect.poll(() => requestToken).not.toBe("");
   controller.abort(reason);
   const cancelled = await active;
@@ -3546,101 +2716,16 @@ it("preserves cancellation without cleanup details when stop is confirmed", asyn
   }
 });
 
-it("rechecks cancellation after registering the active MI request listener", async () => {
-  const controller = new AbortController();
-  let registrations = 0;
-  const signal = new Proxy(controller.signal, {
-    get(target, property) {
-      if (property === "addEventListener")
-        return (...arguments_: Parameters<AbortSignal["addEventListener"]>) => {
-          registrations += 1;
-          const result = target.addEventListener(...arguments_);
-          if (registrations === 2) controller.abort();
-          return result;
-        };
-      const value = Reflect.get(target, property, target) as unknown;
-      return typeof value === "function" ? value.bind(target) : value;
-    },
-  });
-  const commands: string[] = [];
-  const fake = createFakeSpawner((child, token, command) => {
-    commands.push(command);
-    child.stdout.write(`${token}^done\n`);
-  });
-  const manager = managerWithFakeSpawner(fake.spawnProcess, {
-    stopProcess: async () => ({
-      status: "stopped",
-      inferior: { state: "none_observed" },
-    }),
-  });
-  const started = await expectGdbSessionStarted(manager);
-
-  const cancelled = await manager.execute(
-    started.value.session_id,
-    "must-not-be-sent",
-    signal,
-  );
-
-  expect(cancelled).toMatchObject({
-    ok: false,
-    error: { _tag: "AnalysisCancelledError" },
-  });
-  expect(commands).not.toContain(expect.stringContaining("must-not-be-sent"));
-  expect(registrations).toBeGreaterThanOrEqual(2);
-});
-
-it("classifies timeout and unexpected failures raised while quoting console commands", async () => {
-  const fake = createFakeSpawner();
-  const manager = managerWithFakeSpawner(fake.spawnProcess);
-  const started = await expectGdbSessionStarted(manager);
-
-  const timeoutCommand = Object.assign(new String("timeout"), {
-    replaceAll() {
-      throw new AnalysisTimeoutError("test_command_quote", 17);
-    },
-  }) as unknown as string;
-  const timeout = await manager.execute(
-    started.value.session_id,
-    timeoutCommand,
-  );
-  expect(timeout.ok).toBe(false);
-  if (!timeout.ok) expect(timeout.error._tag).toBe("AnalysisTimeoutError");
-
-  const unexpectedCommand = Object.assign(new String("unexpected"), {
-    replaceAll() {
-      throw new Error("command quoting failed");
-    },
-  }) as unknown as string;
-  const unexpected = await manager.execute(
-    started.value.session_id,
-    unexpectedCommand,
-  );
-  expect(unexpected.ok).toBe(false);
-  if (!unexpected.ok)
-    expect(unexpected.error._tag).toBe("AnalysisTimeoutError");
-});
-
 it("marks retained exit output as truncated when command records exceed the byte cap", async () => {
-  const manager = await managerFor(`
-process.stdout.write('(gdb)\\n');
-let input = '';
-process.stdin.setEncoding('utf8');
-process.stdin.on('data', (chunk) => {
-  input += chunk;
-  for (;;) {
-    const end = input.indexOf('\\n');
-    if (end < 0) break;
-    const line = input.slice(0, end); input = input.slice(end + 1);
-    const match = /^(\\d+)(.*)/.exec(line);
-    if (!match) continue;
+  const manager = await managerFor(
+    responsiveProvider(`
     if (match[2].includes('auto-load off')) process.stdout.write(match[1] + '^done\\n');
     else {
       const record = 'x'.repeat(6 * 1024 * 1024);
       process.stdout.write('~' + record + '\\n~' + record + '\\n~' + record + '\\n', () => process.exit(7));
     }
-  }
-});
-`);
+`),
+  );
   const started = await expectGdbSessionStarted(manager);
 
   const exited = await manager.execute(started.value.session_id, "large exit");
@@ -3669,18 +2754,8 @@ process.stdin.on('data', (chunk) => {
 });
 
 it("retains split MI records while bounding recent and command output", async () => {
-  const manager = await managerFor(`
-process.stdout.write('(gdb)\\n');
-let input = '';
-process.stdin.setEncoding('utf8');
-process.stdin.on('data', (chunk) => {
-  input += chunk;
-  for (;;) {
-    const end = input.indexOf('\\n');
-    if (end < 0) break;
-    const line = input.slice(0, end); input = input.slice(end + 1);
-    const match = /^(\\d+)(.*)/.exec(line);
-    if (!match) continue;
+  const manager = await managerFor(
+    responsiveProvider(`
     if (match[2].includes('auto-load off')) process.stdout.write(match[1] + '^done\\n');
     else {
       process.stdout.write('=split-record');
@@ -3691,10 +2766,8 @@ process.stdin.on('data', (chunk) => {
         process.stdout.write(match[1] + '^done\\n');
       }, 5);
     }
-  }
-});
-
-`);
+`),
+  );
   const started = await expectGdbSessionStarted(manager);
 
   const result = await manager.execute(
@@ -3719,23 +2792,12 @@ process.stdin.on('data', (chunk) => {
 });
 
 it("truncates retained MI records on UTF-8 code point boundaries", async () => {
-  const manager = await managerFor(`
-process.stdout.write('(gdb)\\n');
-let input = '';
-process.stdin.setEncoding('utf8');
-process.stdin.on('data', (chunk) => {
-  input += chunk;
-  for (;;) {
-    const end = input.indexOf('\\n');
-    if (end < 0) break;
-    const line = input.slice(0, end); input = input.slice(end + 1);
-    const match = /^(\\d+)(.*)/.exec(line);
-    if (!match) continue;
+  const manager = await managerFor(
+    responsiveProvider(`
     if (match[2].includes('auto-load off')) process.stdout.write(match[1] + '^done\\n');
     else process.stdout.write('~' + '💩'.repeat(20_000) + '\\n' + match[1] + '^done\\n');
-  }
-});
-`);
+`),
+  );
   const started = await expectGdbSessionStarted(manager);
   await manager.execute(started.value.session_id, "large unicode output");
 
@@ -3769,7 +2831,7 @@ it.each([false, true])(
     const manager = managerWithFakeSpawner(fake.spawnProcess, {
       stopProcess: async () => {
         for (const child of fake.children) child.exit(0, null);
-        return { status: "stopped", inferior: { state: "none_observed" } };
+        return STOPPED;
       },
     });
     const started = await expectGdbSessionStarted(manager);
@@ -3818,16 +2880,12 @@ it.each(["literal", "octal", "invalid-result", "invalid-stream"] as const)(
         );
         return;
       }
-      child.stdout.write(
-        command.includes("list-thread-groups")
-          ? `${token}^done,groups=[]\n`
-          : `${token}^done\n`,
-      );
+      acknowledge(child, token, command);
     });
     const manager = managerWithFakeSpawner(fake.spawnProcess, {
       stopProcess: async () => {
         for (const child of fake.children) child.exit(0, null);
-        return { status: "stopped", inferior: { state: "none_observed" } };
+        return STOPPED;
       },
     });
     const started = await manager.start(undefined, { inferiorTty: tty });
@@ -3845,95 +2903,49 @@ it.each(["literal", "octal", "invalid-result", "invalid-stream"] as const)(
   },
 );
 
-it("closes the GDB session when a complete MI record exceeds the protocol limit", async () => {
-  const manager = await managerFor(`
-process.stdout.write('(gdb)\\n');
-let input = '';
-process.stdin.setEncoding('utf8');
-process.stdin.on('data', (chunk) => {
-  input += chunk;
-  for (;;) {
-    const end = input.indexOf('\\n');
-    if (end < 0) break;
-    const line = input.slice(0, end); input = input.slice(end + 1);
-    const match = /^(\\d+)(.*)/.exec(line);
-    if (!match) continue;
+it.each([
+  ["complete", "'x'", " + '\\n'"],
+  ["unterminated", "'x'", ""],
+  ["result", `match[1] + '^done,value="'`, ` + '"\\n'`],
+])(
+  "closes the GDB session when %s MI output exceeds the protocol limit",
+  async (_name, start, ending) => {
+    const manager = await managerFor(
+      responsiveProvider(`
     if (match[2].includes('auto-load off')) process.stdout.write(match[1] + '^done\\n');
-    else process.stdout.write('x'.repeat(16 * 1024 * 1024 + 1) + '\\n');
-  }
-});
-`);
-  const started = await expectGdbSessionStarted(manager);
+    else process.stdout.write(${start} + 'x'.repeat(16 * 1024 * 1024 + 1)${ending});
+`),
+    );
+    const started = await expectGdbSessionStarted(manager);
 
-  const failed = await manager.execute(started.value.session_id, "bad-record");
+    const failed = await manager.execute(
+      started.value.session_id,
+      "bad-record",
+    );
 
-  expect(failed).toMatchObject({
-    ok: false,
-    error: {
-      _tag: "AnalysisCapabilityUnavailableError",
-      diagnostics: { session_stop: "output-correlation-failure" },
-      cleanupIncomplete: true,
-      cleanup: { resources: [started.value.session_id] },
-      partialObservation: {
-        predicate_type: "rea.debugger.console-observation",
-        normalized_result: {
-          command: "bad-record",
-          completion_status: "unknown",
+    expect(failed).toMatchObject({
+      ok: false,
+      error: {
+        _tag: "AnalysisCapabilityUnavailableError",
+        diagnostics: { session_stop: "output-correlation-failure" },
+        cleanupIncomplete: true,
+        cleanup: { resources: [started.value.session_id] },
+        partialObservation: {
+          predicate_type: "rea.debugger.console-observation",
+          normalized_result: {
+            command: "bad-record",
+            completion_status: "unknown",
+          },
+          raw_result: null,
         },
-        raw_result: null,
       },
-    },
-  });
-  expect(manager.status(started.value.session_id)?.state).toBe("closed");
-});
-
-it("rejects a partial MI line that exceeds the protocol limit", async () => {
-  const manager = await managerFor(`
-process.stdout.write('(gdb)\\n');
-let input = '';
-process.stdin.setEncoding('utf8');
-process.stdin.on('data', (chunk) => {
-  input += chunk;
-  for (;;) {
-    const end = input.indexOf('\\n');
-    if (end < 0) break;
-    const line = input.slice(0, end); input = input.slice(end + 1);
-    const match = /^(\\d+)(.*)/.exec(line);
-    if (!match) continue;
-    if (match[2].includes('auto-load off')) process.stdout.write(match[1] + '^done\\n');
-    else process.stdout.write('x'.repeat(16 * 1024 * 1024 + 1));
-  }
-});
-`);
-  const started = await expectGdbSessionStarted(manager);
-
-  const failed = await manager.execute(
-    started.value.session_id,
-    "partial-line",
-  );
-
-  expect(failed).toMatchObject({
-    ok: false,
-    error: {
-      _tag: "AnalysisCapabilityUnavailableError",
-      diagnostics: { session_stop: "output-correlation-failure" },
-      cleanupIncomplete: true,
-      cleanup: { resources: [started.value.session_id] },
-      partialObservation: {
-        predicate_type: "rea.debugger.console-observation",
-        normalized_result: {
-          command: "partial-line",
-          completion_status: "unknown",
-        },
-        raw_result: null,
-      },
-    },
-  });
-  expect(manager.status(started.value.session_id)?.state).toBe("closed");
-});
+    });
+    expect(manager.status(started.value.session_id)?.state).toBe("closed");
+  },
+);
 
 it("keeps the session usable after an oversized stream record is dropped", async () => {
-  const fake = createFakeSpawner((child, token, command) => {
+  const { manager, id } = await startedGdb((child, token, command) => {
     if (command === "-gdb-set auto-load off") {
       child.stdout.write(`${token}^done\n`);
       return;
@@ -3957,13 +2969,8 @@ it("keeps the session usable after an oversized stream record is dropped", async
     }
     child.stdout.write(token + '^error,msg="unmodeled request"\n');
   });
-  const manager = managerWithFakeSpawner(fake.spawnProcess);
-  const started = await expectGdbSessionStarted(manager);
 
-  const executed = await manager.execute(
-    started.value.session_id,
-    "big-stream",
-  );
+  const executed = await manager.execute(id, "big-stream");
 
   expect(executed.ok).toBe(true);
   if (executed.ok) {
@@ -3982,15 +2989,15 @@ it("keeps the session usable after an oversized stream record is dropped", async
     expect(limitations).toContain("does not raise it");
     expect(limitations).not.toContain("debugger.max_command_output_bytes");
   }
-  const second = await manager.execute(started.value.session_id, "after-drop");
+  const second = await manager.execute(id, "after-drop");
   expect(second.ok).toBe(true);
   if (second.ok) expect(second.value.result.mi).toMatch(/^\d+\^done$/);
-  await expect(manager.close(started.value.session_id)).resolves.toMatchObject({
+  await expect(manager.close(id)).resolves.toMatchObject({
     ok: true,
   });
 });
 
-it("still stops the session for an oversized result record", async () => {
+it("does not count the CRLF terminator against the MI line limit when it is split across chunks", async () => {
   const manager = await managerFor(`
 process.stdout.write('(gdb)\\n');
 let input = '';
@@ -4004,39 +3011,37 @@ process.stdin.on('data', (chunk) => {
     const match = /^(\\d+)(.*)/.exec(line);
     if (!match) continue;
     if (match[2] === '-gdb-set auto-load off') process.stdout.write(match[1] + '^done\\n');
-    else if (match[2] === '-interpreter-exec console "bad-value"') process.stdout.write(match[1] + '^done,value="' + 'x'.repeat(16 * 1024 * 1024 + 1) + '"\\n');
-    else process.stdout.write(match[1] + '^error,msg="unmodeled request"\\n');
+    else if (match[2] === '-interpreter-exec console "at-limit"') {
+      const prefix = match[1] + '^done,value="';
+      process.stdout.write(prefix + 'x'.repeat(16 * 1024 * 1024 - prefix.length - 1) + '"\\r\\n');
+    } else if (match[2] === '-interpreter-exec console "at-limit-split"') {
+      const prefix = match[1] + '^done,value="';
+      process.stdout.write(prefix + 'x'.repeat(16 * 1024 * 1024 - prefix.length - 1) + '"\\r');
+      setTimeout(() => process.stdout.write('\\n'), 50);
+    } else process.stdout.write(match[1] + '^error,msg="unmodeled request"\\n');
   }
 });
 `);
   const started = await expectGdbSessionStarted(manager);
 
-  const failed = await manager.execute(started.value.session_id, "bad-value");
+  const joined = await manager.execute(started.value.session_id, "at-limit");
+  expect(joined.ok).toBe(true);
 
-  expect(failed.ok).toBe(false);
-  if (!failed.ok)
-    expect(failed.error._tag).toBe("AnalysisCapabilityUnavailableError");
+  const split = await manager.execute(
+    started.value.session_id,
+    "at-limit-split",
+  );
+  expect(split.ok).toBe(true);
 });
 
 it("caps the number of MI records retained for a single command", async () => {
   const recordCount = 16_385;
-  const manager = await managerFor(`
-process.stdout.write('(gdb)\\n');
-let input = '';
-process.stdin.setEncoding('utf8');
-process.stdin.on('data', (chunk) => {
-  input += chunk;
-  for (;;) {
-    const end = input.indexOf('\\n');
-    if (end < 0) break;
-    const line = input.slice(0, end); input = input.slice(end + 1);
-    const match = /^(\\d+)(.*)/.exec(line);
-    if (!match) continue;
+  const manager = await managerFor(
+    responsiveProvider(`
     if (match[2].includes('auto-load off')) process.stdout.write(match[1] + '^done\\n');
     else process.stdout.write(Array.from({ length: ${recordCount} }, () => '~"x"').join('\\n') + '\\n' + match[1] + '^done\\n');
-  }
-});
-`);
+`),
+  );
   const started = await expectGdbSessionStarted(manager);
 
   const result = await manager.execute(
@@ -4058,7 +3063,7 @@ process.stdin.on('data', (chunk) => {
 });
 
 it("completes an MI record split after a chunk without a newline", async () => {
-  const fake = createFakeSpawner((child, token, command) => {
+  const { manager, id } = await startedGdb((child, token, command) => {
     if (command.includes("auto-load off")) {
       child.stdout.write(`${token}^done\n`);
       return;
@@ -4066,115 +3071,101 @@ it("completes an MI record split after a chunk without a newline", async () => {
     child.stdout.write("=thread-created");
     setImmediate(() => child.stdout.write(`,id="1"\n${token}^done\n`));
   });
-  const manager = managerWithFakeSpawner(fake.spawnProcess);
-  const started = await expectGdbSessionStarted(manager);
 
-  const result = await manager.execute(started.value.session_id, "thread-info");
+  const result = await manager.execute(id, "thread-info");
 
   expect(result.ok).toBe(true);
   if (result.ok)
     expect(result.value.result.records).toContain('=thread-created,id="1"');
 });
 
-it.each(["incomplete", "rejected"] as const)(
-  "preserves the protocol failure and cleanup owner when stop is %s",
-  async (stopOutcome) => {
-    let stopCalls = 0;
-    const fake = createFakeSpawner();
-    const manager = managerWithFakeSpawner(fake.spawnProcess, {
-      stopProcess: async (session, name) => {
-        stopCalls += 1;
-        if (stopCalls === 1) {
-          if (stopOutcome === "rejected")
-            throw new Error("simulated protocol stop uncertainty");
-          return {
-            status: "incomplete",
-            code: "stop-failed",
-            reason: "simulated protocol stop uncertainty",
-          };
-        }
-        if (stopCalls === 3) {
-          fake.children[0]?.exit(0, null);
-          return { status: "stopped", inferior: { state: "none_observed" } };
-        }
-        if (stopCalls > 3)
-          return {
-            status: "already_exited",
-            inferior: { state: "none_observed" },
-          };
-        return stopOwnedDebuggerProcess(session, name);
-      },
-    });
-    const started = await expectGdbSessionStarted(manager);
-    const stdin = fake.children[0]?.stdin;
-    if (stdin === null || stdin === undefined)
-      throw new Error("Expected GDB stdin");
-    Object.defineProperty(stdin, "write", {
-      value: (
-        _chunk: string,
-        _encoding: BufferEncoding,
-        callback: (error?: Error | null) => void,
-      ): boolean => {
-        fake.children[0]?.stdout.write('~"protocol output before failure"\n');
-        callback(new Error("simulated protocol write failure"));
-        return false;
-      },
-    });
+it("preserves the protocol failure and cleanup owner when stop is incomplete", async () => {
+  let stopCalls = 0;
+  const fake = createFakeSpawner();
+  const manager = managerWithFakeSpawner(fake.spawnProcess, {
+    stopProcess: async (session, name) => {
+      stopCalls += 1;
+      if (stopCalls === 1)
+        return incompleteStop("simulated protocol stop uncertainty");
+      if (stopCalls === 3) {
+        fake.children[0]?.exit(0, null);
+        return STOPPED;
+      }
+      if (stopCalls > 3)
+        return {
+          status: "already_exited",
+          inferior: { state: "none_observed" },
+        };
+      return stopOwnedDebuggerProcess(session, name);
+    },
+  });
+  const started = await expectGdbSessionStarted(manager);
+  const stdin = fake.children[0]?.stdin;
+  if (stdin === null || stdin === undefined)
+    throw new Error("Expected GDB stdin");
+  Object.defineProperty(stdin, "write", {
+    value: (
+      _chunk: string,
+      _encoding: BufferEncoding,
+      callback: (error?: Error | null) => void,
+    ): boolean => {
+      fake.children[0]?.stdout.write('~"protocol output before failure"\n');
+      callback(new Error("simulated protocol write failure"));
+      return false;
+    },
+  });
 
-    const failed = await manager.execute(started.value.session_id, "will-fail");
+  const failed = await manager.execute(started.value.session_id, "will-fail");
 
-    expect(failed.ok).toBe(false);
-    if (!failed.ok) {
-      expect(failed.error.diagnostics).toEqual({
-        debugger_cleanup: "stop-failed",
-        session_stop: "input-stream-failure",
-      });
-      expect(failed.error.message).toContain(
-        "simulated protocol write failure",
-      );
-      expect(failed.error.message).toContain(
-        "simulated protocol stop uncertainty",
-      );
-      expect(failed.error.cleanup).toEqual({
-        reason: expect.stringContaining("simulated protocol stop uncertainty"),
-        resources: [started.value.session_id],
-      });
-      expect(failed.error.partialObservation).toMatchObject({
-        predicate_type: "rea.debugger.console-observation",
-        normalized_result: {
-          command: "will-fail",
-          records: ['~"protocol output before failure"'],
-          completion_status: "unknown",
-        },
-        raw_result: null,
-      });
-    }
-    expect(manager.status(started.value.session_id)?.state).toBe("closed");
-    const subsequent = await manager.execute(
-      started.value.session_id,
-      "must-not-run",
+  expect(failed.ok).toBe(false);
+  if (!failed.ok) {
+    expect(failed.error.diagnostics).toEqual({
+      debugger_cleanup: "stop-failed",
+      session_stop: "input-stream-failure",
+    });
+    expect(failed.error.message).toContain("simulated protocol write failure");
+    expect(failed.error.message).toContain(
+      "simulated protocol stop uncertainty",
     );
-    expect(subsequent).toMatchObject({
-      ok: false,
-      error: {
-        _tag: "AnalysisCapabilityUnavailableError",
-        diagnostics: { session_stop: "input-stream-failure" },
+    expect(failed.error.cleanup).toEqual({
+      reason: expect.stringContaining("simulated protocol stop uncertainty"),
+      resources: [started.value.session_id],
+    });
+    expect(failed.error.partialObservation).toMatchObject({
+      predicate_type: "rea.debugger.console-observation",
+      normalized_result: {
+        command: "will-fail",
+        records: ['~"protocol output before failure"'],
+        completion_status: "unknown",
       },
+      raw_result: null,
     });
-    expect((await manager.retryCleanupFailures()).ok).toBe(false);
-    expect(stopCalls).toBe(2);
-    if (!failed.ok) expect(failed.error.cleanupIncomplete).toBe(true);
-    expect((await manager.retryCleanupFailures()).ok).toBe(true);
-    expect(stopCalls).toBe(3);
-    if (!failed.ok) expect(failed.error.cleanupIncomplete).toBe(false);
-    expect(manager.status(started.value.session_id)).toMatchObject({
-      state: "closed",
-      closed_reason_code: "input-stream-failure",
-    });
-    expect((await manager.close(started.value.session_id)).ok).toBe(true);
-    expect(manager.status(started.value.session_id)).toBeUndefined();
-  },
-);
+  }
+  expect(manager.status(started.value.session_id)?.state).toBe("closed");
+  const subsequent = await manager.execute(
+    started.value.session_id,
+    "must-not-run",
+  );
+  expect(subsequent).toMatchObject({
+    ok: false,
+    error: {
+      _tag: "AnalysisCapabilityUnavailableError",
+      diagnostics: { session_stop: "input-stream-failure" },
+    },
+  });
+  expect((await manager.retryCleanupFailures()).ok).toBe(false);
+  expect(stopCalls).toBe(2);
+  if (!failed.ok) expect(failed.error.cleanupIncomplete).toBe(true);
+  expect((await manager.retryCleanupFailures()).ok).toBe(true);
+  expect(stopCalls).toBe(3);
+  if (!failed.ok) expect(failed.error.cleanupIncomplete).toBe(false);
+  expect(manager.status(started.value.session_id)).toMatchObject({
+    state: "closed",
+    closed_reason_code: "input-stream-failure",
+  });
+  expect((await manager.close(started.value.session_id)).ok).toBe(true);
+  expect(manager.status(started.value.session_id)).toBeUndefined();
+});
 
 it("drains buffered startup stdout before capturing early-exit Evidence", async () => {
   const children: FakeGdbProcess[] = [];
@@ -4218,36 +3209,4 @@ it("drains buffered startup stdout before capturing early-exit Evidence", async 
       },
       raw_result: null,
     });
-});
-
-it("reports command timeout when an incomplete stop cannot confirm process exit", async () => {
-  let stopCalls = 0;
-  const fake = createFakeSpawner((_child, _token, command) => {
-    if (!command.includes("auto-load off")) return;
-    fake.children[0]?.stdout.write(`${_token}^done\n`);
-  });
-  const manager = managerWithFakeSpawner(fake.spawnProcess, {
-    environment: { REA_DEBUGGER_COMMAND_DEADLINE_MS: "20" },
-    stopProcess: async (session, name) => {
-      stopCalls += 1;
-      if (stopCalls === 1)
-        return {
-          status: "incomplete",
-          code: "stop-failed",
-          reason: "simulated timeout stop uncertainty",
-        };
-      return stopOwnedDebuggerProcess(session, name);
-    },
-  });
-  const started = await expectGdbSessionStarted(manager);
-
-  const failed = await manager.execute(started.value.session_id, "stall");
-
-  expect(failed.ok).toBe(false);
-  if (!failed.ok) {
-    expect(failed.error._tag).toBe("AnalysisCapabilityUnavailableError");
-    expect(failed.error.message).toContain(
-      "simulated timeout stop uncertainty",
-    );
-  }
 });

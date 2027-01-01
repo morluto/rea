@@ -1,5 +1,5 @@
 import { sha256 } from "../../support/sha256.js";
-import { writeFile, open } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { createModelArtifactService } from "../../../src/composition/model.js";
@@ -9,7 +9,19 @@ import {
   pickleSchema,
 } from "../../../src/domain/model/modelArtifact.js";
 import { ModelArtifactProvider } from "../../../src/model/ModelArtifactProvider.js";
-import { PickleWalker, PickleWork } from "../../../src/model/PickleWalker.js";
+import {
+  PickleWalker,
+  PickleWork,
+} from "../../../src/domain/pickle/PickleWalker.js";
+import {
+  MODEL_FORMAT,
+  ModelReportBudget,
+} from "../../../src/model/ModelFormat.js";
+import * as expansion from "../../../src/domain/artifactExpansionBudget.js";
+import {
+  zstandardWindowFrameFixture,
+  zstandardZipFixture,
+} from "../../fixtures/zipZstandard.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { ggufFixture } from "../../fixtures/model/model.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
@@ -24,11 +36,13 @@ import {
   storedZip,
   tensorRebuild,
 } from "../../fixtures/model/pytorch.js";
+import { interceptFileHandles } from "../../support/interceptFileHandles.js";
 
 const inspect = async (
   bytes: Buffer,
   options: {
     readonly hash?: "header" | "full";
+    readonly max_report_bytes?: number;
     readonly max_pickle_opcodes?: number;
     readonly max_pickle_memo_entries?: number;
   } = {},
@@ -257,7 +271,7 @@ it("bounds constructor expansion when many OrderedDicts reuse a memoized pair li
     code: "resource_constraint",
     details: {
       resource: "memory",
-      reported_limits: { maximum_representation_bytes: 32 * 1024 * 1024 },
+      reported_limits: { max_report_bytes: 32 * 1024 * 1024 },
     },
   });
 });
@@ -304,10 +318,14 @@ it("reuses a failed constructor shape check without rescanning its pair list", (
   );
   const walker = new PickleWalker(
     { fileOffset: 0, member: null },
-    new PickleWork({
-      max_pickle_opcodes: 10000,
-      max_pickle_memo_entries: 10000,
-    }),
+    new PickleWork(
+      {
+        max_pickle_opcodes: 10000,
+        max_pickle_memo_entries: 10000,
+      },
+      MODEL_FORMAT,
+      new ModelReportBudget(),
+    ),
   );
   expect(walker.feed(prefix, false)).toBe(false);
   const id = walker.persistent[0];
@@ -728,6 +746,41 @@ it("reads a legacy torch.save checkpoint and locates each storage in the file", 
   ]);
 });
 
+it.each([
+  ["without tensors", [], "empty legacy storage key list"],
+  ["with tensors", SAMPLE_TENSORS, "last legacy storage"],
+] as const)(
+  "reports a second torch.save appended to a legacy file %s",
+  async (_name, tensors, owner) => {
+    const { bytes: first } = legacyCheckpointFixture({ tensors });
+    const { bytes: second } = legacyCheckpointFixture();
+    const alone = await inspected(first);
+    expect(alone.tensors).toHaveLength(tensors.length);
+    expect(alone.limitations.join()).not.toContain("follow the");
+
+    const report = await inspected(Buffer.concat([first, second]));
+    expect(report.tensors).toEqual(alone.tensors);
+    expect(report.limitations).toEqual([
+      ...alone.limitations,
+      `${String(second.length)} byte(s) follow the ${owner} and were not interpreted.`,
+    ]);
+  },
+);
+
+it("does not count bytes after legacy storages it cannot locate", async () => {
+  const { bytes } = legacyCheckpointFixture();
+  const storage = Buffer.from("FloatStorage");
+  const storageOffset = bytes.indexOf(storage);
+  expect(storageOffset).toBeGreaterThanOrEqual(0);
+  bytes.write("OtherStorage", storageOffset);
+
+  const { limitations } = await inspected(bytes);
+  expect(limitations).toContain(
+    "Legacy storage 0 has unknown element size; file offsets of it and 1 later storage(s) are unknown.",
+  );
+  expect(limitations.join()).not.toContain("follow the");
+});
+
 it("reads little-endian legacy storage counts when sys_info declares a big-endian host", async () => {
   const { bytes, dataStart } = legacyCheckpointFixture();
   const key = Buffer.from("little_endian");
@@ -922,59 +975,249 @@ it("leaves a _rebuild_tensor_v3 tensor of an unknown dtype unchecked against its
   });
 });
 
-it("reports tensors PyTorch rebuilds with functions REA does not read, keeping tensors stored inside them", async () => {
+const quantizedRebuild = (
+  storageType: string,
+  elements = 6,
+  offset = 0,
+  quantizer?: Buffer,
+  shape = pickle(op.int(2), op.int(3), op.tuple2),
+) => {
   const binfloat = (value: number) => {
     const bytes = Buffer.alloc(9);
     bytes.write("G");
     bytes.writeDoubleBE(value, 1);
     return bytes;
   };
+  return pickle(
+    op.global("torch._utils", "_rebuild_qtensor"),
+    op.mark,
+    op.mark,
+    op.unicode("storage"),
+    op.global("torch", storageType),
+    op.unicode("0"),
+    op.unicode("cpu"),
+    op.int(elements),
+    op.tuple,
+    op.binpersid,
+    op.int(offset),
+    shape,
+    pickle(op.int(3), op.int(1), op.tuple2),
+    quantizer ??
+      pickle(
+        op.global("torch", "per_tensor_affine"),
+        binfloat(0.5),
+        op.int(1),
+        Buffer.of(0x87),
+      ),
+    op.newFalse,
+    op.global("collections", "OrderedDict"),
+    op.emptyTuple,
+    op.reduce,
+    op.tuple,
+    op.reduce,
+  );
+};
+
+const quantizedPickle = (tensor: Buffer) =>
+  pickle(
+    op.proto(2),
+    op.emptyDict,
+    op.unicode("weight"),
+    tensor,
+    op.setitem,
+    op.stop,
+  );
+
+it.each([
+  ["QInt8Storage", "qint8", 1],
+  ["QUInt8Storage", "quint8", 1],
+  ["QInt32Storage", "qint32", 4],
+] as const)(
+  "reads quantized tensor offsets and spans in %s",
+  async (storage, type, bytes) => {
+    const report = await inspected(
+      storedZip([
+        ["archive/data.pkl", quantizedPickle(quantizedRebuild(storage, 8, 2))],
+        ["archive/data/0", Buffer.alloc(8 * bytes)],
+        ["archive/version", Buffer.from("3\n")],
+      ]),
+    );
+    expect(report.tensors).toMatchObject([
+      {
+        name: "weight",
+        json_pointer: "/weight",
+        type,
+        shape: ["2", "3"],
+        data_offset: 2 * bytes,
+        byte_length: 6 * bytes,
+        parameter_count: "6",
+        storage_validation: "consistent",
+      },
+    ]);
+    expect(report.coverage.tensor_ranges).toBe("complete");
+  },
+);
+
+const perChannelQuantizer = () =>
+  pickle(
+    op.mark,
+    op.global("torch", "per_channel_affine"),
+    tensorRebuild({
+      name: "scales",
+      storage: "1",
+      storageType: "DoubleStorage",
+      elements: 2,
+      shape: [2],
+      stride: [1],
+    }),
+    tensorRebuild({
+      name: "zeros",
+      storage: "2",
+      storageType: "LongStorage",
+      elements: 2,
+      shape: [2],
+      stride: [1],
+    }),
+    op.int(0),
+    op.tuple,
+  );
+
+it("keeps scales and zero points inside a per-channel quantized tensor", async () => {
+  const report = await inspected(
+    quantizedPickle(
+      quantizedRebuild("QInt8Storage", 6, 0, perChannelQuantizer()),
+    ),
+  );
+  expect(report.tensors).toMatchObject([
+    { type: "float64", json_pointer: null },
+    { type: "int64", json_pointer: null },
+    { name: "weight", type: "qint8", json_pointer: "/weight" },
+  ]);
+});
+
+const quantizedParameter = (tensor: Buffer) =>
+  pickle(
+    op.global("torch._utils", "_rebuild_parameter"),
+    op.mark,
+    tensor,
+    op.newFalse,
+    op.none,
+    op.tuple,
+    op.reduce,
+  );
+
+it.each([
+  ["direct tensor", (tensor: Buffer) => tensor],
+  ["parameter", quantizedParameter],
+] as const)(
+  "keeps readable quantizer tensors for an unreadable %s",
+  async (_, wrap) => {
+    const report = await inspected(
+      quantizedPickle(
+        wrap(
+          quantizedRebuild(
+            "QInt8Storage",
+            6,
+            0,
+            perChannelQuantizer(),
+            op.none,
+          ),
+        ),
+      ),
+    );
+    expect(report.tensors).toMatchObject([
+      { type: "float64", json_pointer: null },
+      { type: "int64", json_pointer: null },
+    ]);
+    expect(report.coverage.tensor_ranges).toBe("partial");
+  },
+);
+
+it("does not name quantizer tensors through a shared parameters tuple", async () => {
+  const report = await inspected(
+    pickle(
+      op.proto(2),
+      op.emptyDict,
+      op.mark,
+      op.unicode("params"),
+      perChannelQuantizer(),
+      op.binput(9),
+      op.unicode("weight"),
+      quantizedParameter(quantizedRebuild("QInt8Storage", 6, 0, op.binget(9))),
+      op.setitems,
+      op.stop,
+    ),
+  );
+  expect(report.tensors).toMatchObject([
+    { type: "float64", json_pointer: null },
+    { type: "int64", json_pointer: null },
+    { name: "weight", type: "qint8", json_pointer: "/weight" },
+  ]);
+});
+
+it("leaves an incomplete quantizer tuple unread", async () => {
+  const params = pickle(op.global("torch", "per_tensor_affine"), op.tuple1);
+  const report = await inspected(
+    quantizedPickle(quantizedRebuild("QInt8Storage", 6, 0, params)),
+  );
+  expect(report.tensors).toEqual([]);
+  expect(report.coverage.tensor_ranges).toBe("partial");
+});
+
+it("refuses a quantized tensor whose slice exceeds storage", async () => {
+  const error = await refusal(
+    quantizedPickle(quantizedRebuild("QInt32Storage", 6, 1)),
+  );
+  expect(error).toMatchObject({
+    details: {
+      failure_kind: "malformed",
+      reason: "PyTorch tensor weight extends past its 6-element storage 0",
+    },
+  });
+});
+
+it.each(["QUInt4x2Storage", "QUInt2x4Storage", "FloatStorage"])(
+  "leaves %s quantized tensor layout unknown",
+  async (storage) => {
+    const report = await inspected(quantizedPickle(quantizedRebuild(storage)));
+    expect(report.tensors).toEqual([]);
+    expect(report.coverage.tensor_ranges).toBe("partial");
+    expect(report.limitations).toContainEqual(
+      expect.stringContaining("_rebuild_qtensor"),
+    );
+  },
+);
+
+const sparseTensor = () =>
+  pickle(
+    op.global("torch._utils", "_rebuild_sparse_tensor"),
+    op.global("torch.serialization", "_get_layout"),
+    op.unicode("torch.sparse_coo"),
+    op.tuple1,
+    op.reduce,
+    op.mark,
+    tensorRebuild({
+      name: "values",
+      storage: "1",
+      elements: 2,
+      shape: [2],
+      stride: [1],
+    }),
+    op.tuple,
+    op.tuple2,
+    op.reduce,
+  );
+
+it("reports tensors PyTorch rebuilds with functions REA does not read, keeping tensors stored inside them", async () => {
   const report = await inspected(
     pickle(
       op.proto(2),
       op.emptyDict,
       op.mark,
       op.unicode("q"),
-      op.global("torch._utils", "_rebuild_qtensor"),
-      op.mark,
-      op.mark,
-      op.unicode("storage"),
-      op.global("torch", "QInt8Storage"),
-      op.unicode("0"),
-      op.unicode("cpu"),
-      op.int(6),
-      op.tuple,
-      op.binpersid,
-      op.int(0),
-      pickle(op.int(2), op.int(3), op.tuple2),
-      pickle(op.int(3), op.int(1), op.tuple2),
-      op.global("torch", "per_tensor_affine"),
-      binfloat(0.5),
-      op.int(1),
-      Buffer.of(0x87),
-      op.newFalse,
-      op.global("collections", "OrderedDict"),
-      op.emptyTuple,
-      op.reduce,
-      op.tuple,
-      op.reduce,
+      quantizedRebuild("QUInt4x2Storage"),
       op.unicode("s"),
-      op.global("torch._utils", "_rebuild_sparse_tensor"),
-      op.global("torch.serialization", "_get_layout"),
-      op.unicode("torch.sparse_coo"),
-      op.tuple1,
-      op.reduce,
-      op.mark,
-      tensorRebuild({
-        name: "values",
-        storage: "1",
-        elements: 2,
-        shape: [2],
-        stride: [1],
-      }),
-      op.tuple,
-      op.tuple2,
-      op.reduce,
+      sparseTensor(),
       op.setitems,
       op.stop,
     ),
@@ -993,6 +1236,129 @@ it("reports tensors PyTorch rebuilds with functions REA does not read, keeping t
     report.pickle?.callables.filter(({ allow_listed }) => !allow_listed),
   ).toEqual([]);
 });
+
+const fromTypeV2 = (
+  type: Buffer,
+  rebuilder: string,
+  args: Buffer,
+  state: Buffer,
+) =>
+  pickle(
+    op.global("torch._tensor", "_rebuild_from_type_v2"),
+    op.mark,
+    op.global("torch._utils", rebuilder),
+    type,
+    args,
+    state,
+    op.tuple,
+    op.reduce,
+  );
+
+const fromTypeV2StateDict = (type: Buffer, rebuilder: string) =>
+  pytorchZipFixture({
+    dataPickle: pickle(
+      op.proto(2),
+      op.global("collections", "OrderedDict"),
+      op.emptyTuple,
+      op.reduce,
+      op.mark,
+      ...SAMPLE_TENSORS.flatMap((tensor) => [
+        op.unicode(tensor.name),
+        fromTypeV2(
+          type,
+          rebuilder,
+          tensorRebuild(tensor, { rebuild: Buffer.alloc(0) }).subarray(0, -1),
+          pickle(
+            op.emptyDict,
+            op.unicode("_has_been_cloned"),
+            op.newTrue,
+            op.setitem,
+          ),
+        ),
+      ]),
+      op.setitems,
+      op.stop,
+    ),
+  });
+
+it("reads plain tensors torch.save writes with Python attributes through _rebuild_from_type_v2", async () => {
+  const report = await inspected(
+    fromTypeV2StateDict(op.global("torch", "Tensor"), "_rebuild_tensor_v2"),
+  );
+  expect(report.tensors).toMatchObject(SAMPLE_ROWS);
+  expect(report).toMatchObject({
+    totals: { parameter_count: "9", tensor_bytes: 30 },
+    coverage: { storage_sizes: "complete", tensor_ranges: "complete" },
+  });
+  expect(
+    report.limitations.filter((text) => text.includes("_rebuild_from_type_v2")),
+  ).toEqual([]);
+});
+
+it.each([
+  ["_rebuild_tensor_v2", "float32", tensorRebuild(SAMPLE_TENSORS[0]!)],
+  ["_rebuild_qtensor", "qint8", quantizedRebuild("QInt8Storage")],
+] as const)(
+  "keeps tensors stored in the attributes of a %s tensor",
+  async (rebuilder, type, rebuild) => {
+    const callable = op.global("torch._utils", rebuilder);
+    const report = await inspected(
+      quantizedPickle(
+        fromTypeV2(
+          op.global("torch", "Tensor"),
+          rebuilder,
+          rebuild.subarray(callable.length, -1),
+          pickle(
+            op.emptyDict,
+            op.mark,
+            op.unicode("extra"),
+            tensorRebuild({
+              name: "extra",
+              storage: "2",
+              elements: 3,
+              shape: [3],
+              stride: [1],
+            }),
+            op.unicode("mask"),
+            sparseTensor(),
+            op.setitems,
+          ),
+        ),
+      ),
+    );
+    expect(report.tensors).toMatchObject([
+      { json_pointer: null, type: "float32", shape: ["3"] },
+      { json_pointer: null, type: "float32", shape: ["2"] },
+      { json_pointer: "/weight", type, shape: ["2", "3"] },
+    ]);
+    expect(report.coverage.tensor_ranges).toBe("partial");
+    expect(
+      report.limitations.filter((text) => text.includes("PyTorch rebuilds")),
+    ).toEqual([expect.stringContaining("torch._utils._rebuild_sparse_tensor")]);
+  },
+);
+
+it.each([
+  ["a tensor subclass", op.global("__main__", "Masked"), "_rebuild_tensor_v2"],
+  [
+    "an unread inner rebuilder",
+    op.global("torch", "Tensor"),
+    "_rebuild_sparse_tensor",
+  ],
+] as const)(
+  "keeps _rebuild_from_type_v2 unread for %s",
+  async (_label, type, rebuilder) => {
+    const report = await inspected(fromTypeV2StateDict(type, rebuilder));
+    expect(report.tensors).toEqual([]);
+    expect(report.coverage).toMatchObject({
+      storage_sizes: "partial",
+      tensor_ranges: "partial",
+    });
+    expect(report.limitations).toContain(
+      "PyTorch rebuilds 2 tensor(s) with torch._tensor._rebuild_from_type_v2; REA does not read these tensors, so they have no tensor rows. Tensors stored inside them have their own rows.",
+    );
+  },
+);
 
 it("reports a non-allow-listed GLOBAL with its offset as an observation of what loading would call", async () => {
   const bytes = pickle(
@@ -1582,33 +1948,17 @@ it("classifies a model whose first positional read returns fewer bytes", async (
   const root = await createTestTempDirectory("rea-model-short-peek-");
   const path = join(root, "model.bin");
   await writeFile(path, ggufFixture().bytes);
-  const sample = await open(path, "r");
-  const prototype = Object.getPrototypeOf(sample) as {
-    read: (
-      buffer: Buffer,
-      offset: number,
-      length: number,
-      position: number,
-    ) => Promise<{ bytesRead: number }>;
-  };
-  await sample.close();
-  const originalRead = prototype.read;
-  const spy = vi.spyOn(prototype, "read").mockImplementation(function (
-    this: unknown,
-    buffer: Buffer,
-    offset: number,
-    length: number,
-    position: number,
-  ) {
-    return originalRead.call(
-      this,
-      buffer,
-      offset,
-      position === 0 ? Math.min(length, 3) : length,
-      position,
-    );
-  });
-  onTestFinished(() => spy.mockRestore());
+  interceptFileHandles(
+    "read",
+    ({ args: [buffer, offset, length, position], run }) => {
+      return run(
+        buffer,
+        offset,
+        position === 0 ? Math.min(length, 3) : length,
+        position,
+      );
+    },
+  );
   const provider = new ModelArtifactProvider();
   onTestFinished(() => provider.close());
   const result = await provider.inspect({ path, hash: "header" });
@@ -1625,21 +1975,11 @@ it("retains completed pickle facts when full-file hashing is cancelled", async (
   );
   const controller = new AbortController();
   const reason = { marker: "cancel-during-full-hash" };
-  const sample = await open(path, "r");
-  const prototype = Object.getPrototypeOf(sample) as {
-    read: (...args: unknown[]) => Promise<{ bytesRead: number }>;
-  };
-  await sample.close();
-  const originalRead = prototype.read;
-  const spy = vi.spyOn(prototype, "read").mockImplementation(async function (
-    this: unknown,
-    ...args: unknown[]
-  ) {
-    const result = await originalRead.apply(this, args);
+  interceptFileHandles("read", async ({ args, run }) => {
+    const result = await run(...args);
     if ((args[3] as number) > tail / 2) controller.abort(reason);
     return result;
   });
-  onTestFinished(() => spy.mockRestore());
   const provider = new ModelArtifactProvider();
   onTestFinished(() => provider.close());
   const result = await provider.inspect(
@@ -1656,6 +1996,76 @@ it("retains completed pickle facts when full-file hashing is cancelled", async (
     coverage: { header: "complete", tensors: "complete" },
     tensors: [{ name: "encoder.weight" }, { name: "encoder.bias" }],
     pickle: { streams: [{ role: "data" }] },
+  });
+});
+
+it.each([false, true])(
+  "keeps the declared PyTorch ZIP expansion measurement (remaining entries: %s)",
+  async (more) => {
+    const size = vi
+      .spyOn(expansion, "artifactExpansionBudgetBytes")
+      .mockReturnValue(4);
+    onTestFinished(() => {
+      size.mockRestore();
+    });
+    const files: [string, Buffer][] = [
+      ["archive/data.pkl", Buffer.alloc(2)],
+      ["archive/version", Buffer.alloc(3)],
+    ];
+    if (more) files.push(["archive/extra", Buffer.alloc(2)]);
+    const error = await refusal(storedZip(files));
+    expect(error).toMatchObject({
+      code: "resource_constraint",
+      retryable: false,
+      details: {
+        resource: "capacity",
+        refusal: {
+          kind: "fixed_ceiling",
+          allowance_kind: "parser",
+          limit: 4,
+          unit: "bytes",
+        },
+      },
+    });
+    expect(error.details?.reported_limits).toEqual({
+      max_expanded_bytes: 4,
+      ...(more
+        ? { expanded_bytes_lower_bound: 5 }
+        : { required_expanded_bytes: 5 }),
+    });
+    expect(error.message).not.toContain("artifact_limits");
+    expect(error.message.includes("at least")).toBe(more);
+    expect(error.details).not.toHaveProperty("limit");
+  },
+);
+
+it("bounds the PyTorch ZIP directory read with max_report_bytes", async () => {
+  const error = await refusal(pytorchZipFixture(), { max_report_bytes: 4 });
+  expect(error).toMatchObject({
+    code: "resource_constraint",
+    message: expect.stringContaining("The PyTorch ZIP directory"),
+    details: {
+      reported_limits: { max_report_bytes: 4 },
+      limit: { parameter: "max_report_bytes", effective_value: 4 },
+    },
+  });
+});
+
+it("keeps the ZIP decoder window refusal for PyTorch records", async () => {
+  const { content, compressed } = zstandardWindowFrameFixture(0x90);
+  const error = await refusal(
+    zstandardZipFixture(content, { compressed, name: "archive/data.pkl" }),
+  );
+  expect(error).toMatchObject({
+    code: "resource_constraint",
+    retryable: false,
+    details: {
+      refusal: {
+        kind: "fixed_ceiling",
+        allowance: "The ZIP Zstandard decoder window allowance",
+        limit: 2 ** 27,
+      },
+    },
   });
 });
 
@@ -1993,9 +2403,167 @@ it("refuses a referenced storage record the archive lacks, naming the record", a
   });
 });
 
+it.each([
+  ["shorter", 20],
+  ["longer", 28],
+] as const)(
+  "refuses a storage record %s than the bytes its persistent ID declares",
+  async (_case, recordBytes) => {
+    const archive = (bytes: number) =>
+      storedZip([
+        ["archive/data.pkl", stateDictPickle(SAMPLE_TENSORS)],
+        ["archive/data/0", Buffer.alloc(bytes)],
+        ["archive/data/1", Buffer.alloc(8)],
+        ["archive/version", Buffer.from("3\n")],
+      ]);
+    const control = await inspected(archive(24));
+    expect(control.pytorch?.storages[0]).toMatchObject({
+      key: "0",
+      byte_length: 24,
+      record_bytes: 24,
+      validation: "consistent",
+    });
+    const error = await refusal(archive(recordBytes));
+    expect(error).toMatchObject({
+      details: { failure_kind: "malformed", field: "archive/data/0" },
+    });
+    expect(error.message).toContain(
+      `archive/data/0 has ${String(recordBytes)} bytes; its persistent ID declares 24 bytes`,
+    );
+  },
+);
+
 it("scans a long backslash run in UNICODE text once", async () => {
   const report = await inspected(
     pickle(op.proto(2), Buffer.from(`V${"\\".repeat(200_000)}x\n`), op.stop),
   );
   expect(report.format).toBe("pickle");
 });
+
+it.each([
+  ["BININT", Buffer.of(0x4a, 1, 2), 5],
+  ["BINUNICODE length", Buffer.of(0x58, 5, 0), 5],
+  ["BINUNICODE payload", Buffer.of(0x58, 5, 0, 0, 0, 97, 98), 10],
+  ["FRAME payload", Buffer.of(0x95, 4, 0, 0, 0, 0, 0, 0, 0, 0x4e), 13],
+] as const)(
+  "measures a short %s from the opcode start",
+  async (_, operand, required) => {
+    const error = await refusal(pickle(op.proto(4), operand));
+    expect(error).toMatchObject({
+      details: {
+        failure_kind: "truncated",
+        offset: 2,
+        available_bytes: operand.length,
+        required_bytes: required,
+      },
+    });
+  },
+);
+
+it.each([
+  [0, 0, 8, "storage_count"],
+  [0, 7, 8, "storage_count"],
+  [0, 8, 32, "storage_record"],
+  [0, 31, 32, "storage_record"],
+  [32, 7, 8, "storage_count"],
+] as const)(
+  "bounds a legacy storage at relative offset %i with %i bytes available",
+  async (relative, available, required, field) => {
+    const { bytes, dataStart } = legacyCheckpointFixture();
+    const offset = dataStart + relative;
+    const error = await refusal(bytes.subarray(0, offset + available));
+    expect(error).toMatchObject({
+      details: {
+        failure_kind: "truncated",
+        format: "model",
+        offset,
+        field,
+        available_bytes: available,
+        required_bytes: required,
+      },
+    });
+  },
+);
+
+it("omits unsafe legacy record byte counts while retaining the storage offset", async () => {
+  const elements = BigInt(Number.MAX_SAFE_INTEGER) - 6n;
+  const dataPickle = pickle(
+    op.proto(2),
+    op.mark,
+    op.unicode("storage"),
+    op.global("torch", "ByteStorage"),
+    op.unicode("0"),
+    op.unicode("cpu"),
+    op.long1(elements),
+    op.none,
+    op.tuple,
+    op.binpersid,
+    op.stop,
+  );
+  const { bytes, dataStart } = legacyCheckpointFixture({
+    dataPickle,
+    tensors: [
+      {
+        name: "weight",
+        storage: "0",
+        storageType: "ByteStorage",
+        elements: 0,
+        shape: [0],
+        stride: [1],
+      },
+    ],
+  });
+  bytes.writeBigUInt64LE(elements, dataStart);
+  const { details } = await refusal(bytes);
+  expect(details).toMatchObject({
+    failure_kind: "truncated",
+    format: "model",
+    field: "storage_record",
+    offset: dataStart,
+  });
+  expect(details).not.toHaveProperty("available_bytes");
+  expect(details).not.toHaveProperty("required_bytes");
+});
+
+it.each([
+  ["byteorder", "little", "big"],
+  ["data/0", "0", "01"],
+] as const)(
+  "keeps distinct archive members named %s from replacing each other after path normalization",
+  async (name, first, second) => {
+    const original = `archive/${name}`;
+    const alias = `archive/./${name}`;
+    const checkpoint = [
+      "archive/data.pkl",
+      pickle(op.proto(2), op.emptyDict, op.stop),
+    ] as const;
+    expect(
+      await inspected(storedZip([checkpoint, [alias, Buffer.from(second)]])),
+    ).toMatchObject({
+      format: "pytorch-zip",
+      pytorch: {
+        records: expect.arrayContaining([
+          expect.objectContaining({ name: original, bytes: second.length }),
+        ]),
+      },
+      ...(name === "byteorder" ? { byte_order: "big" } : {}),
+    });
+    const duplicate = await refusal(
+      storedZip([
+        checkpoint,
+        [original, Buffer.from(first)],
+        [alias, Buffer.from(second)],
+      ]),
+    );
+    expect(duplicate).toMatchObject({
+      code: "unsupported_target",
+      category: "unsupported_target",
+      details: {
+        operation: "inspect_model_artifact",
+        failure_kind: "malformed",
+        field: original,
+      },
+    });
+    expect(JSON.stringify(duplicate)).toContain(alias);
+  },
+);

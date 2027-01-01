@@ -3,9 +3,12 @@ import { join } from "node:path";
 
 import { afterAll, expect, it } from "vitest";
 
+import { closedAfterTest } from "../../support/closedAfterTest.js";
+
 import { DEB_PACKAGE_TOOL_CONTRACTS } from "../../../src/contracts/deb/debPackageToolContracts.js";
 import { debPackageSchema } from "../../../src/domain/deb/debPackage.js";
 import { debPackageFixture } from "../../../src/deb/DebPackage.fixture.js";
+import { isRecord } from "../../../src/kernel/isRecord.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { canonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { budgetedSummaryOf } from "../../fixtures/mcpClientProjection.js";
@@ -16,6 +19,11 @@ import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import {
+  cancelledViewScan,
+  watchOwnKeys,
+  watchRows,
+} from "../../support/mcp/cancelledViewScan.js";
 
 // distinct-adapter: Acceptance checks packaged CLI/MCP parity. This suite checks schemas, absolute paths, partial results, and retained paging.
 const debContract = DEB_PACKAGE_TOOL_CONTRACTS.find(
@@ -26,6 +34,15 @@ if (debContract === undefined)
 const completeDebEvidenceSchema = debContract.outputSchema.safeExtend({
   normalized_result: debPackageSchema,
 });
+
+const manyFilesPackage = () =>
+  debPackageFixture({
+    dataEntries: Array.from({ length: 400 }, (_, index) => ({
+      name: `./usr/share/many-files/file-${String(index).padStart(4, "0")}.txt`,
+      content: "x",
+      mode: 0o644,
+    })),
+  });
 
 const schemaValidation = createMcpSchemaValidation();
 afterAll(() => schemaValidation.clear());
@@ -45,6 +62,62 @@ const connect = () =>
     },
     schemaValidator: schemaValidation,
   });
+
+mcpTest(
+  "stops scanning retained Debian package entries on MCP cancellation",
+  async ({ mcp }) => {
+    const session = closedAfterTest(
+      createTestBinarySession(() => {
+        throw new Error(
+          "Debian package inspection must not start a deep provider",
+        );
+      }),
+    );
+    const client = await mcp.connect(
+      createServer({ kind: "session", session }),
+    );
+    const path = join(
+      await createTestTempDirectory("rea-deb-summary-cancel-"),
+      "many-files.deb",
+    );
+    await writeFile(path, manyFilesPackage());
+    const complete = await client.callTool({
+      name: "inspect_deb_package",
+      arguments: { path, detail: "complete" },
+    });
+    expect(complete.isError, JSON.stringify(complete.content)).not.toBe(true);
+    const parent = completeDebEvidenceSchema.parse(complete.structuredContent);
+    const paths = new Set(
+      parent.normalized_result.data_entries.map((entry) => entry.path),
+    );
+    expect(paths.size).toBe(400);
+    const entryPath = (value: unknown) =>
+      isRecord(value) && typeof value.path === "string" && paths.has(value.path)
+        ? value.path
+        : undefined;
+    const retry = await cancelledViewScan({
+      client,
+      session,
+      parent,
+      total: paths.size,
+      watch: (visit) => [
+        watchOwnKeys(entryPath, visit),
+        watchRows(
+          parent.normalized_result.data_entries,
+          "entries",
+          entryPath,
+          visit,
+        ),
+      ],
+    });
+    expect(
+      debContract.outputSchema.parse(retry).normalized_result,
+    ).toMatchObject({
+      parent_evidence_id: parent.evidence_id,
+      summary: { package: "hello", data_entry_count: paths.size },
+    });
+  },
+);
 
 it("advertises inspect_deb_package and reads package identity", async () => {
   const { client, close } = await connect();
@@ -154,11 +227,13 @@ it("delivers the parsed control facts when data.tar is refused", async () => {
 mcpTest(
   "summarizes a package over the agent result budget and keeps complete Evidence retained",
   async ({ mcp }) => {
-    const session = createTestBinarySession(() => {
-      throw new Error(
-        "Debian package inspection must not start a deep provider",
-      );
-    });
+    const session = closedAfterTest(
+      createTestBinarySession(() => {
+        throw new Error(
+          "Debian package inspection must not start a deep provider",
+        );
+      }),
+    );
     const environment = testDeliveryEnvironment(process.env, "budgeted");
     const client = await mcp.connect(
       createServer({ kind: "session", session }, { environment }),
@@ -166,88 +241,77 @@ mcpTest(
       undefined,
       "budgeted",
     );
-    try {
-      const root = await createTestTempDirectory("rea-deb-mcp-budget-");
-      const small = join(root, "hello_2.03-1_all.deb");
-      await writeFile(small, debPackageFixture());
-      const inline = await client.callTool({
-        name: "inspect_deb_package",
-        arguments: { path: small },
-      });
-      expect(inline.isError, JSON.stringify(inline.content)).not.toBe(true);
-      expect(
-        completeDebEvidenceSchema.parse(inline.structuredContent).operation,
-      ).toBe("inspect_deb_package");
+    const root = await createTestTempDirectory("rea-deb-mcp-budget-");
+    const small = join(root, "hello_2.03-1_all.deb");
+    await writeFile(small, debPackageFixture());
+    const inline = await client.callTool({
+      name: "inspect_deb_package",
+      arguments: { path: small },
+    });
+    expect(inline.isError, JSON.stringify(inline.content)).not.toBe(true);
+    expect(
+      completeDebEvidenceSchema.parse(inline.structuredContent).operation,
+    ).toBe("inspect_deb_package");
 
-      const large = join(root, "many-files_1.0_all.deb");
-      await writeFile(
-        large,
-        debPackageFixture({
-          dataEntries: Array.from({ length: 400 }, (_, index) => ({
-            name: `./usr/share/many-files/file-${String(index).padStart(4, "0")}.txt`,
-            content: "x",
-            mode: 0o644,
-          })),
-        }),
-      );
-      const summarized = await client.callTool({
-        name: "inspect_deb_package",
-        arguments: { path: large },
-      });
-      expect(summarized.isError, JSON.stringify(summarized.content)).not.toBe(
-        true,
-      );
-      const summary = debContract.outputSchema.parse(
-        budgetedSummaryOf(summarized),
-      );
-      expect(summary).toMatchObject({
-        operation: "inspect_analysis_view",
-        normalized_result: {
-          kind: "summary",
-          parent_operation: "inspect_deb_package",
-          summary: { package: "hello", data_entry_count: 400 },
-        },
-      });
-      const { parent_evidence_id: parentId } = summary.normalized_result as {
-        readonly parent_evidence_id: string;
-      };
-      const moved = `${large}.moved`;
-      await rename(large, moved);
-      const retained = await client.callTool({
-        name: "inspect_analysis_view",
-        arguments: {
-          source: { kind: "retained-evidence", evidence_id: parentId },
-          view: { kind: "evidence-json", offset: 0 },
-        },
-      });
-      expect(retained.isError, JSON.stringify(retained.content)).not.toBe(true);
-      expect(JSON.stringify(retained.structuredContent)).toContain(
-        "file-0000.txt",
-      );
-      await rename(moved, large);
-      const complete = await client.callTool({
-        name: "inspect_deb_package",
-        arguments: { path: large, detail: "complete" },
-      });
-      const evidence = completeDebEvidenceSchema.parse(
-        complete.structuredContent,
-      );
-      expect(evidence.evidence_id).toBe(parentId);
-      expect(evidence.normalized_result.data_entries).toHaveLength(400);
-    } finally {
-      await session.close();
-    }
+    const large = join(root, "many-files_1.0_all.deb");
+    await writeFile(large, manyFilesPackage());
+    const summarized = await client.callTool({
+      name: "inspect_deb_package",
+      arguments: { path: large },
+    });
+    expect(summarized.isError, JSON.stringify(summarized.content)).not.toBe(
+      true,
+    );
+    const summary = debContract.outputSchema.parse(
+      budgetedSummaryOf(summarized),
+    );
+    expect(summary).toMatchObject({
+      operation: "inspect_analysis_view",
+      normalized_result: {
+        kind: "summary",
+        parent_operation: "inspect_deb_package",
+        summary: { package: "hello", data_entry_count: 400 },
+      },
+    });
+    const { parent_evidence_id: parentId } = summary.normalized_result as {
+      readonly parent_evidence_id: string;
+    };
+    const moved = `${large}.moved`;
+    await rename(large, moved);
+    const retained = await client.callTool({
+      name: "inspect_analysis_view",
+      arguments: {
+        source: { kind: "retained-evidence", evidence_id: parentId },
+        view: { kind: "evidence-json", offset: 0 },
+      },
+    });
+    expect(retained.isError, JSON.stringify(retained.content)).not.toBe(true);
+    expect(JSON.stringify(retained.structuredContent)).toContain(
+      "file-0000.txt",
+    );
+    await rename(moved, large);
+    const complete = await client.callTool({
+      name: "inspect_deb_package",
+      arguments: { path: large, detail: "complete" },
+    });
+    const evidence = completeDebEvidenceSchema.parse(
+      complete.structuredContent,
+    );
+    expect(evidence.evidence_id).toBe(parentId);
+    expect(evidence.normalized_result.data_entries).toHaveLength(400);
   },
 );
 
 mcpTest(
   "refuses with paging facts when the summary itself is over the agent result budget",
   async ({ mcp }) => {
-    const session = createTestBinarySession(() => {
-      throw new Error(
-        "Debian package inspection must not start a deep provider",
-      );
-    });
+    const session = closedAfterTest(
+      createTestBinarySession(() => {
+        throw new Error(
+          "Debian package inspection must not start a deep provider",
+        );
+      }),
+    );
     const environment = {
       ...testDeliveryEnvironment(process.env, "budgeted"),
       REA_AGENT_RESULT_BUDGET_BYTES: "4096",
@@ -258,54 +322,50 @@ mcpTest(
       undefined,
       "budgeted",
     );
-    try {
-      const root = await createTestTempDirectory("rea-deb-summary-budget-");
-      const path = join(root, "many-members_1.0_all.deb");
-      await writeFile(
-        path,
-        debPackageFixture({
-          extraMembers: Array.from({ length: 29 }, (_, index) => ({
-            name: `_extra-member${String(index).padStart(2, "0")}`,
-            data: Buffer.from("x"),
-          })),
-        }),
-      );
-      const refused = await client.callTool({
-        name: "inspect_deb_package",
-        arguments: { path },
-      });
-      const { error } = parseMcpToolError(refused);
-      expect(error).toMatchObject({
-        code: "resource_constraint",
-        details: {
-          reported_limits: {
-            agent_budget: {
-              kind: "agent-budget-summary",
-              budget_bytes: 4096,
-              retained: "session",
-              next: { operation: "inspect_analysis_view" },
-              note: expect.stringContaining("so neither was delivered"),
-            },
+    const root = await createTestTempDirectory("rea-deb-summary-budget-");
+    const path = join(root, "many-members_1.0_all.deb");
+    await writeFile(
+      path,
+      debPackageFixture({
+        extraMembers: Array.from({ length: 29 }, (_, index) => ({
+          name: `_extra-member${String(index).padStart(2, "0")}`,
+          data: Buffer.from("x"),
+        })),
+      }),
+    );
+    const refused = await client.callTool({
+      name: "inspect_deb_package",
+      arguments: { path },
+    });
+    const { error } = parseMcpToolError(refused);
+    expect(error).toMatchObject({
+      code: "resource_constraint",
+      details: {
+        reported_limits: {
+          agent_budget: {
+            kind: "agent-budget-summary",
+            budget_bytes: 4096,
+            retained: "session",
+            next: { operation: "inspect_analysis_view" },
+            note: expect.stringContaining("so neither was delivered"),
           },
         },
-        remediation: { action: expect.stringContaining("detail complete") },
-      });
-      const next = (
-        error.details as {
-          reported_limits: {
-            agent_budget: { next: { arguments: Record<string, unknown> } };
-          };
-        }
-      ).reported_limits.agent_budget.next.arguments;
-      const page = await client.callTool({
-        name: "inspect_analysis_view",
-        arguments: next,
-      });
-      expect(page.isError, JSON.stringify(page.content)).not.toBe(true);
-      const [text] = page.content as { type: string; text?: string }[];
-      expect(Buffer.byteLength(String(text?.text))).toBeLessThanOrEqual(4096);
-    } finally {
-      await session.close();
-    }
+      },
+      remediation: { action: expect.stringContaining("detail complete") },
+    });
+    const next = (
+      error.details as {
+        reported_limits: {
+          agent_budget: { next: { arguments: Record<string, unknown> } };
+        };
+      }
+    ).reported_limits.agent_budget.next.arguments;
+    const page = await client.callTool({
+      name: "inspect_analysis_view",
+      arguments: next,
+    });
+    expect(page.isError, JSON.stringify(page.content)).not.toBe(true);
+    const [text] = page.content as { type: string; text?: string }[];
+    expect(Buffer.byteLength(String(text?.text))).toBeLessThanOrEqual(4096);
   },
 );

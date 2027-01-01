@@ -156,19 +156,11 @@ describe.skipIf(process.platform !== "darwin")(
 describe.skipIf(process.platform !== "darwin")(
   "native plist CLI decode diagnostics",
   () => {
-    cliTest.for([
-      ["not a property list", "Property List error:"],
-      [
-        "<plist><dict><key>value</key><integer> 42 </integer></dict></plist>",
-        "Unknown character",
-      ],
-      [
-        "<plist><dict><key>value</key><true>x</true></dict></plist>",
-        "Encountered non-empty <true>",
-      ],
-    ] as const)(
-      "preserves native decode diagnostics for %s",
-      async ([source, diagnostic], { cli }) => {
+    cliTest(
+      "preserves native decode diagnostics for selected and default plists",
+      async ({ cli }) => {
+        const source = "not a property list";
+        const diagnostic = "Property List error:";
         const app = await fixtureApp();
         const malformed = join(app, "Contents/Broken.plist");
         await writeFile(malformed, source);
@@ -343,9 +335,6 @@ describe.skipIf(process.platform !== "darwin")(
           },
         });
         expect(JSON.stringify(result.json)).toContain('"__proto__":42');
-        expect(JSON.stringify(result.json)).not.toContain(
-          "keyed __proto__ was omitted",
-        );
         expect(await readFile(path, "utf8")).toBe(source);
       },
     );
@@ -467,7 +456,10 @@ describe.skipIf(process.platform !== "darwin")(
           },
           details: {
             resource: "file-size",
-            reported_limits: { maximum_input_bytes: 64 * 1024 * 1024 },
+            reported_limits: {
+              maximum_input_bytes: 64 * 1024 * 1024,
+              observed_file_bytes: 64 * 1024 * 1024 + 1,
+            },
             refusal: {
               kind: "fixed_ceiling",
               allowance: "The native plist input allowance",

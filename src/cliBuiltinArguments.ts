@@ -13,11 +13,10 @@ const spacedOutputValue = (
   next: string | undefined,
 ): string | undefined => (VALUED_OUTPUT_FLAGS.has(flag) ? next : undefined);
 
-export const OUTPUT_SWITCHES: ReadonlySet<string> = new Set([
+const OUTPUT_SWITCHES: ReadonlySet<string> = new Set([
   "--json",
   "--full-output",
   "--token-count",
-  "--timings",
   "--no-retain",
 ]);
 
@@ -46,8 +45,12 @@ const cliTimingFlagValue = (token: string): boolean | undefined =>
         ? token.slice("--timings=".length) === "true"
         : undefined;
 
+export const isCliOutputSwitch = (token: string): boolean =>
+  OUTPUT_SWITCHES.has(token) || cliTimingFlagValue(token) !== undefined;
+
 export interface CliGlobalArguments {
   readonly arguments: readonly string[];
+  readonly globalsEnd: number;
   readonly command: readonly string[];
   readonly commandIndices: readonly number[];
   readonly flags: ReadonlySet<string>;
@@ -81,6 +84,7 @@ const optionValuePositions = (
   let commandFound = false;
   for (let index = 0; index < arguments_.length; index += 1) {
     const argument = arguments_[index]!;
+    if (argument === "--") break;
     if (VALUED_OUTPUT_FLAGS.has(argument)) {
       index += 1;
       continue;
@@ -119,6 +123,11 @@ const normalizeCliArguments = (
       normalized.push(argument);
       continue;
     }
+    if (argument === "--")
+      return {
+        arguments: normalized.concat(arguments_.slice(index)),
+        optionValues: values,
+      };
     const outputValue = spacedOutputValue(argument, arguments_[index + 1]);
     if (outputValue !== undefined) {
       normalized.push(argument, outputValue);
@@ -132,9 +141,8 @@ const normalizeCliArguments = (
     else {
       if (argument === "--update") updates.add(normalized.length);
       else if (
-        !OUTPUT_SWITCHES.has(argument) &&
-        !VALUED_OUTPUT_FLAGS.has(argument) &&
-        cliTimingFlagValue(argument) === undefined
+        !isCliOutputSwitch(argument) &&
+        !VALUED_OUTPUT_FLAGS.has(argument)
       )
         rootUpdate = false;
       normalized.push(argument);
@@ -163,54 +171,44 @@ export const parseCliGlobalArguments = (
   const commandIndices: number[] = [];
   const flags = new Set<string>();
   const outputValues: { readonly flag: string; readonly index: number }[] = [];
+  const timingIndices: number[] = [];
+  let timings = false;
+  let globalsEnd = normalized.length;
   for (let index = 0; index < normalized.length; index += 1) {
     const argument = normalized[index]!;
     const next = normalized[index + 1];
-    if (optionValues.has(index)) {
-      command.push(argument);
-      commandIndices.push(index);
-      continue;
-    }
-    if (
-      (CLI_BUILTIN_FLAGS.has(argument) && argument !== "--timings") ||
-      (argument === "--version" && (next === undefined || next.startsWith("-")))
-    ) {
-      flags.add(argument);
-      continue;
-    }
-    if (spacedOutputValue(argument, next) !== undefined) {
-      outputValues.push({ flag: argument, index: index + 1 });
-      index += 1;
-      continue;
+    if (index < globalsEnd && argument === "--" && !optionValues.has(index))
+      globalsEnd = index;
+    if (index < globalsEnd && !optionValues.has(index)) {
+      const timing = cliTimingFlagValue(argument);
+      if (timing !== undefined) {
+        flags.add(argument);
+        timings = timing;
+        timingIndices.push(index);
+        continue;
+      }
+      if (
+        CLI_BUILTIN_FLAGS.has(argument) ||
+        (argument === "--version" &&
+          (next === undefined || next.startsWith("-")))
+      ) {
+        flags.add(argument);
+        continue;
+      }
+      if (spacedOutputValue(argument, next) !== undefined) {
+        outputValues.push({ flag: argument, index: index + 1 });
+        index += 1;
+        continue;
+      }
     }
     command.push(argument);
     commandIndices.push(index);
   }
-  let globalsEnded = false;
-  let timings = false;
-  const remaining: string[] = [];
-  const remainingIndices: number[] = [];
-  const timingIndices: number[] = [];
-  command.forEach((token, position) => {
-    const index = commandIndices[position]!;
-    if (token === "--" && !optionValues.has(index)) globalsEnded = true;
-    const value =
-      globalsEnded || optionValues.has(index)
-        ? undefined
-        : cliTimingFlagValue(token);
-    if (value === undefined) {
-      remaining.push(token);
-      remainingIndices.push(index);
-      return;
-    }
-    flags.add(token);
-    timings = value;
-    timingIndices.push(index);
-  });
   return {
     arguments: normalized,
-    command: remaining,
-    commandIndices: remainingIndices,
+    globalsEnd,
+    command,
+    commandIndices,
     flags,
     optionValueIndices: optionValues,
     outputValues,
@@ -228,7 +226,8 @@ type McpAddArgumentError =
   | { readonly kind: "unexpected_argument"; readonly token: string };
 
 export const readMcpAddArguments = (
-  command: CliGlobalArguments["command"],
+  { command, commandIndices }: CliGlobalArguments,
+  start: number,
 ): {
   readonly agents: readonly string[];
   readonly commandText: string | undefined;
@@ -240,24 +239,31 @@ export const readMcpAddArguments = (
   let global = true;
   let missing: McpAddArgumentError | undefined;
   let unexpected: McpAddArgumentError | undefined;
-  for (let index = 0; index < command.length; index += 1) {
+  for (let index = start; index < command.length; index += 1) {
     const token = command[index]!;
     const flag = token.split("=", 1)[0]!;
     if (flag === "--agent" || flag === "--command" || flag === "-c") {
       const equals = token.indexOf("=");
-      const value = equals < 0 ? command[++index] : token.slice(equals + 1);
+      const value =
+        equals >= 0
+          ? token.slice(equals + 1)
+          : commandIndices[index + 1] === commandIndices[index]! + 1
+            ? command[++index]
+            : undefined;
       if (
         value === undefined ||
         value === "" ||
         (equals < 0 && value.startsWith("-"))
-      )
+      ) {
         missing ??= {
           kind: "missing_value",
           flag,
           field: flag === "--agent" ? "agent" : "command",
         };
-      if (flag === "--agent" && value) agents.push(value);
-      if (flag === "--command" || flag === "-c") commandText = value;
+        continue;
+      }
+      if (flag === "--agent") agents.push(value);
+      else commandText = value;
     } else if (token === "--no-global") global = false;
     else unexpected ??= { kind: "unexpected_argument", token };
   }
@@ -290,14 +296,13 @@ export const classifyMcpAddDiscovery = (
   return undefined;
 };
 
-export const isProjectScopedAmpRegistration = ({
-  command,
-  flags,
-}: CliGlobalArguments): boolean => {
+export const isProjectScopedAmpRegistration = (
+  parsed: CliGlobalArguments,
+): boolean => {
+  const { command, flags } = parsed;
   if (command[0] !== "mcp" || command[1] !== "add") return false;
   if (classifyMcpAddDiscovery(flags) !== undefined) return false;
-  const rest = command.slice(2);
-  const { agents, global, validation } = readMcpAddArguments(rest);
+  const { agents, global, validation } = readMcpAddArguments(parsed, 2);
   return (
     validation.ok && !global && (agents.length === 0 || agents.includes("amp"))
   );

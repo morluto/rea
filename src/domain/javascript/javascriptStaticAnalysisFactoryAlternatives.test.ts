@@ -1,26 +1,6 @@
-import { createRequire } from "node:module";
-import { dirname, resolve } from "node:path";
-import { runInNewContext } from "node:vm";
 import { expect, it } from "vitest";
 
 import { analyzeJavaScriptStaticSource } from "../../../tests/fixtures/javascriptStaticAnalysis.js";
-
-it("observes an authored factory returning a loader from another directory", () => {
-  const source = resolve("factory-oracle-source/main.cjs");
-  const alternate = resolve("factory-oracle-other/main.cjs");
-  for (const flag of [false, true]) {
-    const actual = runInNewContext(
-      "const make=flag?native:getFactory();const load=make(source);load.resolve.paths('./window.cjs')[0];",
-      {
-        native: createRequire,
-        getFactory: () => () => createRequire(alternate),
-        source,
-        flag,
-      },
-    );
-    expect(actual).toBe(dirname(flag ? source : alternate));
-  }
-});
 
 it.each([
   ["conditional opaque factory", "flag?native:getFactory()", null],

@@ -121,6 +121,8 @@ const envelope = z.discriminatedUnion("success", [
   failure,
 ]);
 
+type JebEngineTool = (typeof JEB_ENGINE_TOOLS)[JebOperation];
+
 const JEB_JVM: ExternalJvm = {
   program: "JEB's",
   role: "engine",
@@ -159,6 +161,7 @@ const parseJebEnvelope = (
   payload: JsonValue,
   operation: JebOperation,
   endpoint: string,
+  engineTool: JebEngineTool,
   input?: Readonly<Record<string, JsonValue | undefined>>,
 ): Result<JsonValue, AnalysisError> => {
   const diagnostics = {
@@ -191,10 +194,20 @@ const parseJebEnvelope = (
     refusal.message,
     refusal.error?.code,
   ].find((value) => value !== undefined && value.trim().length > 0);
+  const projectCloseRequired =
+    engineTool === JEB_ENGINE_TOOLS.open_jeb_project &&
+    refusal.error?.recovery_required_before_retry === true &&
+    refusal.error.recovery_tool === "close_project";
   return err(
     new ProviderAdapterError("jeb", operation, {
       userMessage: reason ?? "The engine refused the request",
       diagnostics,
+      ...(projectCloseRequired
+        ? {
+            remediationAction:
+              "Ask the project owner to close the active project in their JEB client. Then retry open_jeb_project with the same path.",
+          }
+        : {}),
     }),
   );
 };
@@ -404,15 +417,13 @@ export class JebProvider implements JebAnalysisPort {
     signal: AbortSignal | undefined,
   ) {
     if (signal?.aborted === true) throw cancelledBy(operation, signal);
-    const payload = await this.#connection.call(
-      "get_client_information",
-      {},
-      signal,
-    );
+    const tool = JEB_ENGINE_TOOLS.inspect_jeb_client;
+    const payload = await this.#connection.call(tool, {}, signal);
     const information = clientInformation.parse(
       this.#requireSuccess(
         payload,
         operation,
+        tool,
         operation === "inspect_jeb_client" ? {} : undefined,
       ),
     );
@@ -454,15 +465,16 @@ export class JebProvider implements JebAnalysisPort {
     request: Extract<JebRequest, { operation: "open_jeb_project" }>,
     signal?: AbortSignal,
   ) {
+    const tool = JEB_ENGINE_TOOLS.open_jeb_project;
     const payload = await this.#connection.call(
-      "open_project",
+      tool,
       {
         file_path: request.input.path,
       },
       signal,
     );
     const opened = openProject.parse(
-      this.#requireSuccess(payload, request.operation, request.input),
+      this.#requireSuccess(payload, request.operation, tool, request.input),
     );
     const engine = await this.#engineForObservation(
       request,
@@ -492,8 +504,9 @@ export class JebProvider implements JebAnalysisPort {
     signal?: AbortSignal,
   ) {
     const { count, index, filter, parent_unit_path } = request.input;
+    const tool = JEB_ENGINE_TOOLS.list_jeb_units;
     const payload = await this.#connection.call(
-      "list_units",
+      tool,
       {
         count,
         index,
@@ -503,7 +516,7 @@ export class JebProvider implements JebAnalysisPort {
       signal,
     );
     const listed = listUnits.parse(
-      this.#requireSuccess(payload, request.operation, request.input),
+      this.#requireSuccess(payload, request.operation, tool, request.input),
     );
     const units = listed.units;
     const engine = await this.#engineForObservation(
@@ -541,8 +554,9 @@ export class JebProvider implements JebAnalysisPort {
     signal?: AbortSignal,
   ) {
     const { item_address, item_kind, unit_path } = request.input;
+    const tool = JEB_ENGINE_TOOLS.decompile_jeb_item;
     const payload = await this.#connection.call(
-      "decompile_code_item",
+      tool,
       {
         item_address,
         item_kind,
@@ -551,7 +565,7 @@ export class JebProvider implements JebAnalysisPort {
       signal,
     );
     const decompiled = decompiledItem.parse(
-      this.#requireSuccess(payload, request.operation, request.input),
+      this.#requireSuccess(payload, request.operation, tool, request.input),
     );
     const engine = await this.#engineForObservation(
       request,
@@ -582,12 +596,14 @@ export class JebProvider implements JebAnalysisPort {
   #requireSuccess(
     payload: JsonValue,
     operation: JebOperation,
+    engineTool: JebEngineTool,
     input?: Readonly<Record<string, JsonValue | undefined>>,
   ): JsonValue {
     const parsed = parseJebEnvelope(
       payload,
       operation,
       this.#selectedEndpoint,
+      engineTool,
       input,
     );
     if (!parsed.ok) throw parsed.error;

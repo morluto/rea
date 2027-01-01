@@ -1,4 +1,6 @@
 import { noProviderEffects } from "../../../tests/fixtures/analysisExecution.js";
+import { phaseGate } from "../../../tests/support/lifecycleHarness.js";
+import { setImmediate } from "node:timers/promises";
 import { expect, it, vi } from "vitest";
 
 import {
@@ -48,7 +50,6 @@ const failingProvider = (
     [resource],
     {
       reason: `${id} cleanup is unresolved`,
-      child_marker: `${id}-detail`,
     },
     { remediationAction: `Resolve ${resource} before retrying ${id}.` },
   );
@@ -75,6 +76,15 @@ const executableTarget = {
   architecture: "x86_64",
   availableArchitectures: ["x86_64"],
 } as const;
+
+const openPair = async (left: AnalysisProvider, right: AnalysisProvider) => {
+  const client = new CompositeProvider([left, right]).createClient(
+    executableTarget,
+  );
+  expect((await client.execute("address_name", {})).ok).toBe(true);
+  expect((await client.execute("procedure_info", {})).ok).toBe(true);
+  return client;
+};
 
 it("reads pending commands only from children which own a client", async () => {
   const child = (
@@ -151,13 +161,7 @@ it("does not create a previously unused child after the composite closes", async
 it("retains child diagnostics across retries and returns the last typed failure unchanged", async () => {
   const left = failingProvider("provider-left", "address_name", "left-db");
   const right = failingProvider("provider-right", "procedure_info", "right-db");
-  const client = new CompositeProvider([
-    left.provider,
-    right.provider,
-  ]).createClient(executableTarget);
-
-  expect((await client.execute("address_name", {})).ok).toBe(true);
-  expect((await client.execute("procedure_info", {})).ok).toBe(true);
+  const client = await openPair(left.provider, right.provider);
 
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const closed = await client.close();
@@ -219,12 +223,7 @@ it.each(["live", "released", "unknown"] as const)(
         err(new ProviderAdapterError("right", "close_binary", {})),
       );
     if (outcome === "released") rightRelease.confirm();
-    const client = new CompositeProvider([
-      left.provider,
-      right.provider,
-    ]).createClient(executableTarget);
-    await client.execute("address_name", {});
-    await client.execute("procedure_info", {});
+    const client = await openPair(left.provider, right.provider);
     const closed = await client.close();
     if (closed.ok) throw new Error("Expected both child closes to fail");
     expect(closed.error.cleanupIncomplete).toBe(true);
@@ -251,12 +250,7 @@ it("waits for each unconfirmed child to close on retry", async () => {
         new ProviderAdapterError(child.provider.identity().id, "close_binary"),
       ),
     );
-  const client = new CompositeProvider([
-    left.provider,
-    right.provider,
-  ]).createClient(executableTarget);
-  await client.execute("address_name", {});
-  await client.execute("procedure_info", {});
+  const client = await openPair(left.provider, right.provider);
   const first = await client.close();
   if (first.ok) throw new Error("Expected both child closes to fail");
   expect(first.error.cleanupIncomplete).toBe(true);
@@ -286,12 +280,7 @@ it.each(["opaque", "already released", "still owned"] as const)(
       .mockRejectedValueOnce(physical)
       .mockRejectedValueOnce(physical)
       .mockResolvedValue(ok(null));
-    const client = new CompositeProvider([
-      left.provider,
-      right.provider,
-    ]).createClient(executableTarget);
-    await client.execute("address_name", {});
-    await client.execute("procedure_info", {});
+    const client = await openPair(left.provider, right.provider);
     const initial = await client.close();
     if (initial.ok || !(initial.error.cause instanceof AggregateError))
       throw new Error("expected both failed children");
@@ -327,12 +316,7 @@ it("does not close an already released child again when retry options change", a
   second.close
     .mockResolvedValueOnce(err(second.cleanupError))
     .mockResolvedValue(ok(null));
-  const client = new CompositeProvider([
-    first.provider,
-    second.provider,
-  ]).createClient(executableTarget);
-  await client.execute("address_name", {});
-  await client.execute("procedure_info", {});
+  const client = await openPair(first.provider, second.provider);
 
   expect((await client.close({ retainDocument: true })).ok).toBe(false);
   expect((await client.close()).ok).toBe(true);
@@ -383,11 +367,7 @@ it.each(["busy", "unknown", "idle", undefined] as const)(
         close: async () => ok(null),
       }),
     };
-    const client = new CompositeProvider([observed, unobserved]).createClient(
-      executableTarget,
-    );
-    await client.execute("address_name", {});
-    await client.execute("procedure_info", {});
+    const client = await openPair(observed, unobserved);
 
     if (state === "idle" || state === undefined)
       expect(client.operationHealthSnapshot?.()).toBeUndefined();
@@ -399,24 +379,22 @@ it.each(["busy", "unknown", "idle", undefined] as const)(
 it.each([1, 2])(
   "reports early cleanup failures once across a deferred %s-child composite and retries",
   async (childCount) => {
-    let release!: () => void;
-    const finalization = new Promise<void>((resolve) => {
-      release = resolve;
-    });
     const children = [
       failingProvider("provider-left", "address_name", "left-db"),
       failingProvider("provider-right", "procedure_info", "right-db"),
     ].slice(0, childCount);
-    for (const child of children) {
+    const gates = children.map((child) => {
+      const gate = phaseGate();
       let attempts = 0;
       child.close.mockImplementation(async (options) => {
         attempts += 1;
         if (attempts > 2) return ok(null);
         options?.onCleanupFailure?.(child.cleanupError);
-        await finalization;
+        await gate.hold();
         return err(child.cleanupError);
       });
-    }
+      return gate;
+    });
     const client = new CompositeProvider(
       children.map((child) => child.provider),
     ).createClient(executableTarget);
@@ -426,6 +404,7 @@ it.each([1, 2])(
     const options = {
       onCleanupFailure: (failure: AnalysisError) => notifications.push(failure),
     };
+    const failures = children.map((child) => child.cleanupError);
     let settled = false;
     const closing = closeAnalysisClient(client, "composite", options).then(
       (result) => {
@@ -434,18 +413,18 @@ it.each([1, 2])(
       },
     );
     try {
-      await Promise.resolve();
+      for (const gate of gates) await gate.reached(closing, "child close");
+      await setImmediate();
       expect(settled).toBe(false);
-      expect(notifications).toEqual(
-        children.map((child) => child.cleanupError),
-      );
+      expect(notifications).toEqual(failures);
     } finally {
-      release();
+      for (const gate of gates) gate.release();
+      await Promise.allSettled([closing]);
     }
     const first = await closing;
     if (first.ok) throw new Error("Expected retained child cleanup");
     expect(notifications).toEqual([
-      ...children.map((child) => child.cleanupError),
+      ...failures,
       ...(childCount === 2 ? [first.error] : []),
     ]);
     expect(first.error.cleanupResources).toEqual(
@@ -456,7 +435,7 @@ it.each([1, 2])(
     const retried = await closeAnalysisClient(client, "composite", options);
     if (retried.ok) throw new Error("Expected failed cleanup retry");
     expect(notifications).toEqual([
-      ...children.map((child) => child.cleanupError),
+      ...failures,
       ...(childCount === 2 ? [retried.error] : []),
     ]);
     if (childCount === 2) expect(retried.error).not.toBe(first.error);

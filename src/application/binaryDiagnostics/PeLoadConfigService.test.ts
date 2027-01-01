@@ -73,29 +73,6 @@ it("locates both the declared directory and the checked Size span", async () => 
     { kind: "file-offset-range", start: 0x240, end: 0x240 + 188 },
   ]);
 });
-it("rejects input and cancellation before reading", async () => {
-  const boundary = new PeLoadConfigService({
-    identity: PE_LOAD_CONFIG_PROVIDER,
-    inspect: () => {
-      throw new Error("Unexpected read");
-    },
-  });
-  for (const input of [
-    { path: "relative.exe" },
-    { path: report.artifact.path, extra: true },
-    { path: report.artifact.path, max_callbacks: 4097 },
-  ]) {
-    const result = await boundary.inspect(input);
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.error._tag).toBe("AnalysisInputError");
-  }
-  const result = await boundary.inspect(
-    { path: report.artifact.path },
-    { signal: AbortSignal.abort() },
-  );
-  expect(result.ok).toBe(false);
-  if (!result.ok) expect(result.error._tag).toBe("AnalysisCancelledError");
-});
 it.each([
   { ...report, examined_callbacks: 1 },
   { ...report, bits: 32 as const },

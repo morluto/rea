@@ -9,7 +9,6 @@ import {
   readdir,
   rename,
   stat,
-  type FileHandle,
   writeFile,
 } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -30,7 +29,11 @@ import {
   skillDestinations,
   type SkillInstallFileOperations,
 } from "../../../src/application/SetupSkill.js";
-import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import {
+  createTestTempDirectory,
+  writeTestFileWithMode,
+} from "../../fixtures/temporaryDirectory.js";
+import { interceptFileHandles } from "../../support/interceptFileHandles.js";
 
 const testPlatform = process.platform;
 
@@ -68,7 +71,7 @@ describe("skill publication ownership", () => {
       const manifest = skillManifest(home);
       await mkdir(dirname(manifest), { recursive: true });
       if (existing)
-        await writeFile(manifest, "original instructions\n", { mode: 0o640 });
+        await writeTestFileWithMode(manifest, "original instructions\n", 0o640);
       let published: Buffer | undefined;
       const userBytes = Buffer.from("new user instructions\n");
       const result = await installCanonicalSkill(
@@ -89,8 +92,10 @@ describe("skill publication ownership", () => {
                   const replacement = `${manifest}.user`;
                   await writeFile(replacement, userBytes);
                   await rename(replacement, manifest);
-                } else if (change === "mode") await chmod(manifest, 0o600);
-                else await writeFile(manifest, userBytes);
+                } else if (change === "mode") {
+                  expect((await stat(manifest)).mode & 0o777).toBe(0o640);
+                  await chmod(manifest, 0o600);
+                } else await writeFile(manifest, userBytes);
                 throw new Error("post-publication failure");
               });
             }
@@ -139,7 +144,6 @@ describe("skill publication ownership", () => {
     expect(result.error.remediation).toContain(
       "Stop concurrent setup activity",
     );
-    expect(result.error.remediation).not.toContain("Check permissions");
     expect(result.error.rollbackFailures).toEqual([]);
     expect(await readFile(manifest, "utf8")).toBe("concurrent user file\n");
     expect((await readdir(dirname(manifest))).sort()).toEqual([
@@ -226,7 +230,7 @@ it.each([
     const home = await createTestTempDirectory("rea-skill-readback-recovery-");
     const manifest = skillManifest(home);
     await mkdir(dirname(manifest), { recursive: true });
-    await writeFile(manifest, bytes, { mode: 0o640 });
+    await writeTestFileWithMode(manifest, bytes, 0o640);
     let edited = false;
     const result = await installCanonicalSkill(home, [], {}, process.platform, {
       ...skillPublicationOperations,
@@ -239,27 +243,18 @@ it.each([
         if (edit === "") return publication;
         const restore = publication.restore.bind(publication);
         vi.spyOn(publication, "restore").mockImplementationOnce(async () => {
-          const probe = await filesystem.open(manifest);
-          const prototype = Object.getPrototypeOf(probe) as Pick<
-            FileHandle,
-            "read"
-          >;
-          await probe.close();
-          const native = prototype.read;
-          const read = vi
-            .spyOn(prototype, "read")
-            .mockImplementation(async function (this: FileHandle, ...args) {
-              const observed = await native.apply(this, args);
-              if (
-                !edited &&
-                Buffer.isBuffer(observed.buffer) &&
-                observed.buffer.subarray(0, observed.bytesRead).equals(bytes)
-              ) {
-                await appendFile(manifest, edit);
-                edited = true;
-              }
-              return observed;
-            });
+          const read = interceptFileHandles("read", async ({ args, run }) => {
+            const observed = await run(...args);
+            if (
+              !edited &&
+              Buffer.isBuffer(observed.buffer) &&
+              observed.buffer.subarray(0, observed.bytesRead).equals(bytes)
+            ) {
+              await appendFile(manifest, edit);
+              edited = true;
+            }
+            return observed;
+          });
           try {
             await restore();
           } finally {

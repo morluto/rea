@@ -1,18 +1,34 @@
 import { access, readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
 import { parse } from "yaml";
 import { z } from "zod";
-import { conditionValue } from "../support/workflowSteps.js";
+import {
+  conditionValue,
+  stepConditionValue,
+} from "../support/workflowSteps.js";
 
+const PORTABLE_PACKAGE_TESTS = [
+  "tests/boundary/filesystem/mcpRegistryPublication.test.ts",
+  "tests/boundary/filesystem/npmRelease.test.ts",
+  "tests/boundary/filesystem/releaseAttempt.test.ts",
+  "tests/boundary/filesystem/releaseRecovery.test.ts",
+  "tests/boundary/mcp/packageCatalogVerification.test.ts",
+  "tests/boundary/process/releaseArtifactCanary.test.ts",
+  "tests/boundary/process/windowsNativeArtifactVerifier.test.ts",
+  "tests/boundary/process/windowsNativeInspectionWorkspace.test.ts",
+  "tests/process-global/curatedWindowsLane.test.ts",
+];
 const WORKFLOW = join(".github", "workflows", "ci.yml");
 
 const workflowSchema = z.object({
   jobs: z.record(
     z.string(),
     z.object({
+      outputs: z.object({ windows_suites: z.string().optional() }).optional(),
       strategy: z.unknown().optional(),
       steps: z
         .array(
@@ -20,7 +36,12 @@ const workflowSchema = z.object({
             id: z.string().optional(),
             name: z.string().optional(),
             env: z
-              .object({ REA_CI_WINDOWS_CURATED: z.string().optional() })
+              .object({
+                REA_CI_WINDOWS_CURATED: z.string().optional(),
+                REA_WINDOWS_TYPECHECK_CACHE: z.string().optional(),
+                CI_CURATED_WINDOWS_SELECTION: z.string().optional(),
+                NODE_COMPILE_CACHE: z.string().optional(),
+              })
               .optional(),
             if: z.unknown().optional(),
             run: z.string().optional(),
@@ -32,6 +53,10 @@ const workflowSchema = z.object({
   ),
 });
 
+const curatedCommand = "node scripts/run-exact-tests.mjs ci-windows-curated ";
+const isWindowsTestRun = (run: string | undefined) =>
+  run?.startsWith(curatedCommand) || run?.startsWith("npx vitest run ");
+
 const explicitPaths = async (
   lane: "windows" | "focused",
 ): Promise<string[]> => {
@@ -42,12 +67,14 @@ const explicitPaths = async (
     lane === "windows"
       ? (workflow.jobs["windows-curated"]?.steps
           ?.map((step) => step.run)
-          .filter((value) => value?.includes("npx vitest run")) ?? [])
+          .filter(isWindowsTestRun) ?? [])
       : Object.values(workflow.jobs)
           .flatMap((job) => job.steps ?? [])
           .map((step) => step.run)
           .filter((value) =>
-            value?.trim().startsWith("npm run test:focused -- "),
+            /^(?:npm run|node --run) test:focused -- /u.test(
+              value?.trim() ?? "",
+            ),
           );
   expect(
     runs.length,
@@ -79,93 +106,36 @@ describe("curated Windows test lane", () => {
     expect(missing.filter((path) => path !== undefined)).toEqual([]);
   });
 
-  it("keeps the native multi-megabyte output regression in the lane", async () => {
-    expect(await explicitPaths("windows")).toContain(
-      "tests/boundary/process/windowsOutputCapture.test.ts",
-    );
-  });
-
-  it("keeps generated npm CMD shim ownership in the Windows lane", async () => {
-    expect(await explicitPaths("windows")).toContain(
-      "tests/boundary/filesystem/clientCmdShimOwnership.test.ts",
-    );
-  });
-
-  it("keeps the adjacent npm fallback regression in the lane", async () => {
-    expect(await explicitPaths("windows")).toContain(
-      "tests/boundary/process/packageNpmInvocation.test.ts",
-    );
-  });
-
-  it("keeps real Git dependency-patch admission in the Windows lane", async () => {
-    expect(await explicitPaths("windows")).toContain(
-      "tests/boundary/filesystem/releaseProposal.test.ts",
-    );
-  });
-
-  it("keeps Ghidra transport and MCP regressions in the Windows lane", async () => {
-    const paths = [
-      "tests/boundary/providers/ghidra/ghidraClientTransport.test.ts",
-      "tests/boundary/mcp/ghidraInventoryMcp.test.ts",
-      "tests/boundary/mcp/ghidraStartupCancellationMcp.test.ts",
-    ];
-    expect(await explicitPaths("windows")).toEqual(
-      expect.arrayContaining(paths),
-    );
-  });
-
-  it("keeps Windows environment identity and layered setup regressions in the lane", async () => {
-    expect(await explicitPaths("windows")).toEqual(
+  it("runs every test the package lane names, except portable release checks", async () => {
+    const { CI_LANES } = z
+      .object({
+        CI_LANES: z.object({
+          package: z.object({
+            paths: z.array(z.string()),
+            earlyInputs: z.array(z.string()),
+          }),
+        }),
+      })
+      .parse(await import(pathToFileURL("scripts/ci/lanes.mjs").href));
+    const named = [
+      ...CI_LANES.package.paths,
+      ...CI_LANES.package.earlyInputs,
+    ].filter((path) => path.endsWith(".test.ts") && !path.includes("*"));
+    const run = new Set(await explicitPaths("windows"));
+    expect(run).toContain("src/process/WindowsBatchCommand.test.ts");
+    expect([...run]).toEqual(
       expect.arrayContaining([
-        "tests/boundary/filesystem/clientConfigurationEnvironment.test.ts",
-        "tests/boundary/filesystem/clientConfigurationLayeredEnvironment.test.ts",
-        "tests/acceptance/setup/registrationRuntimeEnvironmentCli.test.ts",
+        "tests/boundary/providers/ghidra/ghidraClient.test.ts",
+        "tests/boundary/providers/startupCloseWaiters.test.ts",
+        "tests/boundary/filesystem/ghidraExecutableHeader.test.ts",
+        "tests/boundary/filesystem/ghidraInstallationProperties.test.ts",
+        "tests/boundary/providers/ghidra/ghidraLaunchOutcome.test.ts",
+        "tests/boundary/mcp/ghidraInventoryMcp.test.ts",
+        "tests/boundary/mcp/ghidraStartupCancellationMcp.test.ts",
       ]),
     );
-  });
-
-  it("keeps packed bridge verification under the retained native runtime lease in the lane", async () => {
-    expect(await explicitPaths("windows")).toContain(
-      "tests/boundary/process/packedBridgeVerification.test.ts",
-    );
-  });
-
-  it("keeps Windows-only path and snapshot admission cases in the lane", async () => {
-    expect(await explicitPaths("windows")).toEqual(
-      expect.arrayContaining([
-        "src/contracts/sessionPathInputs.test.ts",
-        "tests/boundary/filesystem/directAnalysisSnapshotReplay.test.ts",
-        "tests/boundary/mcp/rawBinaryMcp.test.ts",
-        "tests/boundary/filesystem/windowsTargetSeparators.test.ts",
-        "tests/acceptance/windowsProcessModulePathsCli.test.ts",
-        "tests/boundary/mcp/serverIdentity.test.ts",
-        "src/process/WindowsBatchCommand.test.ts",
-      ]),
-    );
-  });
-
-  it("keeps advertised schema checks in the lane", async () => {
-    expect(await explicitPaths("windows")).toEqual(
-      expect.arrayContaining([
-        "tests/boundary/mcp/advertisedDialect.test.ts",
-        "tests/boundary/mcp/absoluteLocalPathSchema.test.ts",
-        "tests/boundary/mcp/toolSchemaValidity.test.ts",
-      ]),
-    );
-  });
-
-  it("keeps Windows runner cancellation coverage in the lane", async () => {
-    expect(await explicitPaths("windows")).toEqual(
-      expect.arrayContaining([
-        "tests/process-global/runnerCancellation.test.ts",
-        "tests/process-global/windowsOwnedCommand.test.ts",
-      ]),
-    );
-  });
-
-  it("keeps ADB snapshot cleanup ownership coverage in the lane", async () => {
-    expect(await explicitPaths("windows")).toContain(
-      "tests/boundary/providers/adb/adbInputSnapshotOwnership.test.ts",
+    expect([...new Set(named)].filter((path) => !run.has(path)).sort()).toEqual(
+      PORTABLE_PACKAGE_TESTS,
     );
   });
 
@@ -178,10 +148,10 @@ describe("curated Windows test lane", () => {
       (step) => step.with?.name === "windows-native-controls",
     );
     const verify = steps.findIndex(
-      (step) => step.run === "npm run verify:windows-native:artifact",
+      (step) => step.run === "node --run verify:windows-native:artifact",
     );
     const build = steps.findIndex(
-      (step) => step.run === "npm run build:cached",
+      (step) => step.run === "node --run build:cached",
     );
     expect(download).toBeGreaterThanOrEqual(0);
     expect(verify).toBeGreaterThan(download);
@@ -194,7 +164,7 @@ describe("curated Windows test lane", () => {
     );
     const steps = workflow.jobs["windows-curated"]?.steps ?? [];
     const build = steps.findIndex(
-      (step) => step.run === "npm run build:cached",
+      (step) => step.run === "node --run build:cached",
     );
     const boundary = steps.findIndex(
       (step) => step.with?.name === "windows-process-boundary-fixture",
@@ -212,7 +182,7 @@ describe("curated Windows test lane", () => {
     const curated = steps.findIndex(
       (step) =>
         step.run?.includes("src/windows/WindowsNativeLoader.test.ts") &&
-        step.run.includes("npx vitest run"),
+        step.run.startsWith(curatedCommand),
     );
     expect(build).toBeGreaterThanOrEqual(0);
     expect(boundary).toBeGreaterThan(build);
@@ -251,8 +221,8 @@ it("checks Windows source independently of the built runtime and native fixtures
     );
   }
   for (const command of [
-    "npm run verify:windows-native:artifact",
-    "npm run build:cached",
+    "node --run verify:windows-native:artifact",
+    "node --run build:cached",
   ]) {
     expect(steps.find((step) => step.run === command)?.if).toBe(runtimeRows);
   }
@@ -264,16 +234,17 @@ it("checks Windows source independently of the built runtime and native fixtures
       (step) =>
         step.run ===
         "node scripts/run-turbo.mjs run typecheck --cache-dir=.turbo/windows-typecheck",
-    )?.if,
-  ).toBe(compilerRow);
+    ),
+  ).toMatchObject({
+    if: compilerRow,
+    env: { REA_WINDOWS_TYPECHECK_CACHE: ".turbo/windows-typecheck" },
+  });
   expect(
     steps.find((step) => step.name === "Save Windows typecheck cache")?.if,
   ).toContain(
     "success() && matrix.suite == 'typecheck' && steps.npm-cache.outputs.can-save == 'true'",
   );
-  const vitestRuns = steps
-    .map((step) => step.run)
-    .filter((value) => value?.includes("npx vitest run"));
+  const vitestRuns = steps.map((step) => step.run).filter(isWindowsTestRun);
   expect(vitestRuns).toHaveLength(2);
   for (const run of vitestRuns) {
     expect(run).toContain(
@@ -299,14 +270,20 @@ it("schedules Windows capability, compiler, installed package, and portable chec
       matrix: z.object({ suite: z.string() }),
     })
     .parse(job?.strategy);
-  for (const [packageLane, suites] of [
-    ["true", ["capabilities", "package", "portable", "typecheck"]],
-    ["false", ["capabilities"]],
+  expect(workflow.jobs.changes?.outputs?.windows_suites).toBe(
+    "${{ steps.plan.outputs.windows_suites }}",
+  );
+  for (const suites of [
+    ["capabilities", "package", "portable", "typecheck"],
+    ["capabilities", "package", "typecheck"],
+    ["capabilities"],
   ] as const) {
     expect(
       conditionValue(strategy.matrix.suite, {
         fromJSON: JSON.parse,
-        needs: { changes: { outputs: { package: packageLane } } },
+        needs: {
+          changes: { outputs: { windows_suites: JSON.stringify(suites) } },
+        },
       }),
     ).toEqual(suites);
   }
@@ -318,11 +295,25 @@ it("schedules Windows capability, compiler, installed package, and portable chec
   expect(conditionOf("tests/process-global/runnerCancellation.test.ts")).toBe(
     curatedCapabilities,
   );
-  expect(
-    conditionOf("node scripts/ci/test-group.mjs windows-selected 1/1"),
-  ).toBe(
-    "matrix.suite == 'capabilities' && needs.build.outputs.windows_test_selection != ''",
-  );
+  const affected = z
+    .string()
+    .parse(conditionOf("node scripts/ci/test-group.mjs windows-selected 1/1"));
+  for (const [suite, selection, outcome, passed, run] of [
+    ["capabilities", "selected", "success", "true", false],
+    ["capabilities", "selected", "success", "", true],
+    ["capabilities", "selected", "skipped", "", true],
+    ["capabilities", "selected", "skipped", "true", true],
+    ["capabilities", "", "success", "", false],
+    ["portable", "selected", "skipped", "", false],
+  ] as const) {
+    expect(
+      stepConditionValue(affected, {
+        matrix: { suite },
+        needs: { build: { outputs: { windows_test_selection: selection } } },
+        steps: { curated: { outcome, outputs: { selection_passed: passed } } },
+      }),
+    ).toBe(run);
+  }
   const portableCommandSteps = steps.filter((step) =>
     step.run?.includes("tests/process-global/portableCommand.test.ts"),
   );
@@ -332,11 +323,27 @@ it("schedules Windows capability, compiler, installed package, and portable chec
   expect(
     steps.filter((step) => step.env?.REA_CI_WINDOWS_CURATED === "1"),
   ).toEqual(portableCommandSteps);
-  expect(portableCommandSteps[0]?.name).toBe(
-    "Run curated Windows capability tests",
+  expect(
+    steps.filter((step) => step.env?.NODE_COMPILE_CACHE !== undefined),
+  ).toEqual(portableCommandSteps);
+  expect(portableCommandSteps[0]).toMatchObject({
+    id: "curated",
+    name: "Run curated Windows capability tests",
+    env: {
+      NODE_COMPILE_CACHE: "${{ runner.temp }}/vitest-bytecode",
+      CI_CURATED_WINDOWS_SELECTION:
+        "${{ needs.build.outputs.windows_test_selection }}",
+    },
+  });
+  expect(portableCommandSteps[0]?.run).toContain(
+    "--reporter=./scripts/ci/test-timing-reporter.mjs",
   );
   expect(portableCommandSteps[0]?.run).toMatch(
-    /^npx vitest run .*\btests\/process-global\/portableCommand\.test\.ts\b/u,
+    /\nif \(\$LASTEXITCODE -ne 0\) \{ exit \$LASTEXITCODE \}.*\$report\.selectionPassed -is \[bool\] -and \$report\.selectionPassed.*'selection_passed=true' >> \$env:GITHUB_OUTPUT/su,
+  );
+  expect(portableCommandSteps[0]?.run?.startsWith(curatedCommand)).toBe(true);
+  expect(portableCommandSteps[0]?.run).toMatch(
+    /\btests\/process-global\/portableCommand\.test\.ts\b/u,
   );
   expect(portableCommandSteps[0]?.run).not.toMatch(
     /(?:^|\s)(?:-t|--testNamePattern|--tagsFilter)(?:[=\s]|$)/u,
@@ -349,16 +356,18 @@ it("schedules Windows capability, compiler, installed package, and portable chec
   expect(conditionOf("node scripts/verify-windows-package.mjs")).toBe(
     "matrix.suite == 'package'",
   );
-  expect(
-    steps
-      .filter((step) => step.if === "matrix.suite == 'portable'")
-      .map((step) => step.name),
-  ).toEqual([
+  const portableSteps = steps.filter(
+    (step) => step.if === "matrix.suite == 'portable'",
+  );
+  expect(portableSteps.map((step) => step.name)).toEqual([
     "Prepare portable runtime",
     "Verify portable runtime with Windows PowerShell 5.1",
     "Verify portable runtime with PowerShell 7",
     "Verify portable runtime from a UNC share",
   ]);
+  expect(portableSteps.some((step) => step.run?.includes(".test.ts"))).toBe(
+    false,
+  );
   expect(conditionOf("tests/boundary/process/sourceMapUncHosts.test.ts")).toBe(
     "matrix.suite == 'package'",
   );

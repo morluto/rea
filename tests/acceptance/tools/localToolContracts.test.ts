@@ -4,10 +4,14 @@ import { join } from "node:path";
 import { afterAll, expect, it } from "vitest";
 import { z } from "zod";
 
-import { toolContract } from "../../../src/contracts/toolContracts.js";
+import { contractNamed } from "../../../src/cli/contractCliDescription.js";
+import { SESSION_TOOL_CONTRACTS } from "../../../src/contracts/sessionToolContracts.js";
 import { createEvidence, parseEvidence } from "../../../src/domain/evidence.js";
 import { EMPTY_PROCESS_CAPTURE_EXAMPLE } from "../../../src/domain/process/processCaptureExample.js";
-import { processCaptureResult } from "../../support/process/processCaptureResult.js";
+import {
+  captureOutput,
+  processCaptureResult,
+} from "../../support/process/processCaptureResult.js";
 import { PROCESS_PROVIDER } from "../../../src/domain/process/processEvidenceProvider.js";
 import { itWithCaptureCapability as captureTest } from "../../boundary/process/processCaptureCapability.js";
 import {
@@ -17,6 +21,11 @@ import {
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { createSharedCliRunner } from "../../support/cli/cliFixture.js";
+
+const processComparisonOutput = contractNamed(
+  SESSION_TOOL_CONTRACTS,
+  "compare_process_captures",
+).outputSchema;
 
 const sharedMcp = lazyLocalToolsMcp();
 const runSharedCli = createSharedCliRunner(afterAll);
@@ -67,9 +76,7 @@ it("keeps overall replay verification unknown when capture divergence is unknown
   const compare = async (left: unknown, right: unknown) => {
     const response = await call("compare_process_captures", { left, right });
     expect(response.isError, JSON.stringify(response)).not.toBe(true);
-    return toolContract("compare_process_captures").outputSchema.parse(
-      response.structuredContent,
-    );
+    return processComparisonOutput.parse(response.structuredContent);
   };
   const verify = async (
     comparison: { readonly evidence_id: string },
@@ -90,9 +97,10 @@ it("keeps overall replay verification unknown when capture divergence is unknown
       },
     });
     expect(response.isError, JSON.stringify(response)).not.toBe(true);
-    return toolContract("verify_reconstruction").outputSchema.parse(
-      response.structuredContent,
-    ).normalized_result;
+    return contractNamed(
+      SESSION_TOOL_CONTRACTS,
+      "verify_reconstruction",
+    ).outputSchema.parse(response.structuredContent).normalized_result;
   };
 
   const complete = await compare(
@@ -231,6 +239,7 @@ const pathRequests: readonly [string, Record<string, unknown>][] = [
     { capture_path: nul, output_directory: "/tmp/exported-scripts" },
   ],
   ["inspect_pe_resources", { path: nul }],
+  ["inspect_windows_minidump", { path: nul }],
   ["inspect_pe_certificates", { path: nul }],
   ["inspect_pe_imports", { path: nul }],
   ["inspect_windows_shortcut", { path: nul }],
@@ -244,6 +253,8 @@ const pathRequests: readonly [string, Record<string, unknown>][] = [
   ["inspect_elf_unwind_ranges", { path: nul }],
   ["inspect_macho_function_starts", { path: nul }],
   ["inspect_apple_ips", { path: nul }],
+  ["inspect_provisioning_profile", { path: nul }],
+  ["inspect_privacy_manifests", { path: nul }],
   ["inspect_devicetree", { path: nul }],
   ["inspect_kernel_module", { path: nul }],
   ["inspect_elf_dependencies", { path: nul }],
@@ -259,6 +270,7 @@ const pathRequests: readonly [string, Record<string, unknown>][] = [
   ["inspect_vsix_package", { path: nul }],
   ["inspect_baml", { path: nul }],
   ["inspect_uniffi_library", { path: nul }],
+  ["inspect_cpp_classes", { path: nul }],
   ["recover_protobuf_descriptors", { path: nul }],
   ["inventory_managed_features", { path: nul }],
   ["inspect_oci_image_layout", { path: nul }],
@@ -614,9 +626,7 @@ captureTest.each(["untruncated", "truncated"] as const)(
       limits: captureState === "truncated" ? { output_bytes: 128 } : {},
     });
     expect(captured.isError, JSON.stringify(captured)).not.toBe(true);
-    const source = toolContract("capture_process_scenario").outputSchema.parse(
-      captured.structuredContent,
-    );
+    const source = captureOutput.parse(captured.structuredContent);
     const capture = processCaptureResult(source);
     if (captureState === "untruncated") {
       expect(capture.frames.map((frame) => frame.data).join("")).toContain(
@@ -627,9 +637,9 @@ captureTest.each(["untruncated", "truncated"] as const)(
         arguments: ["1"],
         environment: { "1": "numbered" },
       });
-      const environmentEnvelope = toolContract(
-        "capture_process_scenario",
-      ).outputSchema.parse(environment.structuredContent);
+      const environmentEnvelope = captureOutput.parse(
+        environment.structuredContent,
+      );
       const received = processCaptureResult(environmentEnvelope)
         .frames.map((frame) => frame.data)
         .join("");
@@ -645,14 +655,16 @@ captureTest.each(["untruncated", "truncated"] as const)(
       owned_process_group: "verified",
       temporary_root: "removed",
     });
-    const compared = await call("compare_process_captures", {
-      left: source,
-      right: source,
-    });
+    const retained = {
+      kind: "retained-evidence",
+      evidence_id: source.evidence_id,
+    } as const;
+    const pair = { left: retained, right: retained };
+    const compared = await call("compare_process_captures", pair);
     expect(compared.isError, JSON.stringify(compared)).not.toBe(true);
-    const comparison = toolContract(
-      "compare_process_captures",
-    ).outputSchema.parse(compared.structuredContent);
+    const comparison = processComparisonOutput.parse(
+      compared.structuredContent,
+    );
     expect(comparison.normalized_result).toMatchObject({
       status: "unknown",
       terminal: captureState === "truncated" ? "unknown" : "unchanged",
@@ -714,10 +726,9 @@ captureTest.each(["untruncated", "truncated"] as const)(
       },
     });
     const bundle = await call("get_evidence_bundle", {});
-    expect(
-      (await call("compare_process_captures", { left: source, right: source }))
-        .isError,
-    ).not.toBe(true);
+    expect((await call("compare_process_captures", pair)).isError).not.toBe(
+      true,
+    );
     expect((await call("get_evidence_bundle", {})).structuredContent).toEqual(
       bundle.structuredContent,
     );

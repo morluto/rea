@@ -33,6 +33,5 @@ export const lz4DistanceFixture = async () => {
   return {
     source,
     encoded: Buffer.from(oracle.encoded_hex, "hex"),
-    sha256: oracle.decoded_sha256,
   };
 };

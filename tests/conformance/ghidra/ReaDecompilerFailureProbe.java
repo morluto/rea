@@ -70,6 +70,10 @@ public class ReaDecompilerFailureProbe extends GhidraScript {
     }
 
     private static DecompInterface failing(Function expected, DisposeState disposition) {
+        return failing(expected, disposition, INJECTED);
+    }
+
+    private static DecompInterface failing(Function expected, DisposeState disposition, String diagnostic) {
         return new DecompInterface() {
             {
                 setOptions(new DecompileOptions());
@@ -80,7 +84,7 @@ public class ReaDecompilerFailureProbe extends GhidraScript {
                 if (!function.equals(expected))
                     throw new IllegalStateException("Unexpected decompilation of " + function.getName());
                 return new DecompileResults(function, function.getProgram().getLanguage(),
-                    function.getProgram().getCompilerSpec(), null, INJECTED, null, disposition);
+                    function.getProgram().getCompilerSpec(), null, diagnostic, null, disposition);
             }
         };
     }
@@ -90,6 +94,16 @@ public class ReaDecompilerFailureProbe extends GhidraScript {
         Field code = failure.getClass().getDeclaredField("code");
         code.setAccessible(true);
         return (String) code.get(failure);
+    }
+
+    private static String decompileFailure(Method pseudocode, Object bridge, JsonObject query) throws Exception {
+        try {
+            pseudocode.invoke(bridge, query);
+        } catch (InvocationTargetException failure) {
+            if (failureCode(failure.getCause()).equals("decompile_failed")) return failure.getCause().getMessage();
+            throw failure;
+        }
+        throw new IllegalStateException("Injected decompiler failure unexpectedly succeeded");
     }
 
     private static boolean startsWith(String value, String prefix) {
@@ -479,7 +493,7 @@ public class ReaDecompilerFailureProbe extends GhidraScript {
         Method parse = bridge.getClass().getDeclaredMethod("parseRequest", String.class, String.class);
         parse.setAccessible(true);
         JsonArray selectors = new JsonArray();
-        for (int index = 0; index < 40; index++) selectors.add("0x" + Integer.toHexString(0x1000 + index * 0x10));
+        for (int index = 0; index < 300; index++) selectors.add("0x" + Integer.toHexString(0x1000 + index * 0x10));
         JsonObject line = new JsonObject();
         line.addProperty("id", 3);
         line.addProperty("token", "probe");
@@ -491,8 +505,8 @@ public class ReaDecompilerFailureProbe extends GhidraScript {
         readAheadOf.setAccessible(true);
         List<?> kept = (List<?>) readAheadOf.invoke(parsed);
         List<String> expected = new ArrayList<>();
-        for (int index = 0; index < 32; index++) expected.add(selectors.get(index).getAsString());
-        require("read_ahead_hint_clamped_to_window", kept.equals(expected));
+        for (int index = 0; index < 256; index++) expected.add(selectors.get(index).getAsString());
+        require("read_ahead_hint_clamped", kept.equals(expected));
     }
 
     private static JsonObject pseudocodeFor(JsonObject query, Function function) {
@@ -637,13 +651,13 @@ public class ReaDecompilerFailureProbe extends GhidraScript {
             degraded = (JsonObject) analyze.invoke(bridge, request, null);
             JsonObject dossier = degraded.getAsJsonObject("value");
             require("decompiler_failure_is_live", degraded.get("cache_policy").getAsString().equals("live"));
-            String expected = "Ghidra decompilation failed: " + INJECTED + ". ";
+            String expected = "Ghidra decompilation failed: " + INJECTED + ".";
             require("dossier_returned", dossier.getAsJsonObject("procedure").get("address").getAsString()
                 .equals(value.getAsJsonObject("procedure").get("address").getAsString()));
             JsonObject facets = dossier.getAsJsonObject("facet_availability");
             require("pseudocode_unavailable_with_failure", dossier.get("pseudocode").getAsString().isEmpty() &&
                 !facets.getAsJsonObject("pseudocode").get("available").getAsBoolean() &&
-                startsWith(reason(facets.getAsJsonObject("pseudocode")), expected));
+                expected.equals(reason(facets.getAsJsonObject("pseudocode"))));
             require("native_api_unavailable_with_failure",
                 !dossier.getAsJsonObject("native_api").get("available").getAsBoolean() &&
                 startsWith(reason(dossier.getAsJsonObject("native_api")), expected));
@@ -670,8 +684,26 @@ public class ReaDecompilerFailureProbe extends GhidraScript {
             } catch (InvocationTargetException failure) {
                 require("pseudocode_request_still_fails",
                     failureCode(failure.getCause()).equals("decompile_failed") &&
-                    failure.getCause().getMessage().startsWith(expected));
+                    failure.getCause().getMessage().equals(expected));
             }
+
+            String exhausted = "Exception while decompiling 00000414: Response buffer size exceeded for: target";
+            ((Map<?, ?>) completed.get(bridge)).clear();
+            decompiler.set(bridge, failing(target, DisposeState.NOT_DISPOSED, exhausted));
+            String exhaustedMessage = decompileFailure(pseudocode, bridge, pseudocodeQuery);
+            require("payload_exhaustion_names_payload_setting",
+                exhaustedMessage.startsWith("Ghidra decompilation failed: " + exhausted + ". The effective native decompiler payload allowance is ") &&
+                exhaustedMessage.contains("raise ghidra.decompile_max_payload_mib"));
+
+            String unstructured = "Low-level Error: PTRSUB off of non structured pointer type";
+            ((Map<?, ?>) completed.get(bridge)).clear();
+            decompiler.set(bridge, failing(target, DisposeState.NOT_DISPOSED, unstructured));
+            String unstructuredMessage = decompileFailure(pseudocode, bridge, pseudocodeQuery);
+            require("unstructured_ptrsub_names_ghidra_defect",
+                unstructuredMessage.startsWith("Ghidra decompilation failed: " + unstructured + ". ") &&
+                unstructuredMessage.contains("NationalSecurityAgency/ghidra#10375") &&
+                unstructuredMessage.contains("annotate_native_function") &&
+                !unstructuredMessage.contains("payload"));
 
             ((Map<?, ?>) completed.get(bridge)).clear();
             decompiler.set(bridge, failing(target, DisposeState.DISPOSED_ON_CANCEL));

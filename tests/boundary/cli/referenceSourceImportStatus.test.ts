@@ -75,6 +75,43 @@ describe("compiled Windows reference-source import", () => {
   }
 });
 
+cliTest(
+  "reports a rejected analysis setting before opening the source tree",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-reference-setting-");
+    const setting = "REA_JAVASCRIPT_MEMBER_MUTATION_ALIAS_STATES";
+    const result = await cli.run({
+      arguments: [
+        "import-reference-source",
+        join(root, "missing"),
+        "--json",
+        "--full-output",
+      ],
+      cwd: root,
+      environment: {
+        HOME: root,
+        USERPROFILE: root,
+        XDG_CONFIG_HOME: root,
+        XDG_CACHE_HOME: root,
+        [setting]: "0",
+        REA_LOG_LEVEL: "info",
+      },
+    });
+    expect(result.exitCode).toBe(1);
+    expect(result.json).toMatchObject({
+      ok: false,
+      error: {
+        code: "configuration_invalid",
+        details: { settings: [{ setting }] },
+      },
+    });
+    expect(JSON.parse(result.stderr.trim())).toMatchObject({
+      command: "import-reference-source",
+      status: "error",
+    });
+  },
+);
+
 describe("compiled reference-source import preflight failures", () => {
   for (const scenario of [
     { rootKind: "missing", fullOutput: false, logging: false },

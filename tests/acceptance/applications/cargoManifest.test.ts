@@ -1,12 +1,26 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect } from "vitest";
+import { expect, vi } from "vitest";
 import { cliTest } from "../../support/cli/cliFixture.js";
-import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
+import {
+  connectLocalToolsMcp,
+  lazyLocalToolsMcp,
+} from "../../fixtures/localToolsMcp.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { parseMcpEvidenceBundle } from "../../fixtures/mcpEvidenceBundle.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
+import { settledCause } from "../../support/lifecycleHarness.js";
+import { fileInspectionTest } from "../../support/mcp/fileInspection.js";
+import { observeToolCall } from "../../support/mcpToolCallObserver.js";
+import { AnalysisCancelledError } from "../../../src/domain/analysisErrorCore.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
+import * as recordedUrl from "../../../src/domain/recordedTransportUrl.js";
+import { ToolResultDelivery } from "../../../src/server/ToolResultDelivery.js";
 import { cargoManifestSchema } from "../../../src/domain/cargoManifest/cargoManifest.js";
+
+const sharedMcp = lazyLocalToolsMcp({
+  REA_MCP_TOOL_FAMILIES: "application,session",
+});
 
 const fixture = new URL(
   "../../fixtures/cargo/workspace-member.toml",
@@ -20,9 +34,7 @@ cliTest(
     const path = join(root, "Cargo.toml");
     const text = await readFile(fixture, "utf8");
     await writeFile(path, text);
-    const { call } = await connectLocalToolsMcp({
-      REA_MCP_TOOL_FAMILIES: "application,session",
-    });
+    const { call } = await sharedMcp();
 
     const response = await call("inspect_cargo_manifest", { path });
     expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
@@ -92,195 +104,111 @@ cliTest(
   },
 );
 
-cliTest(
-  "reports the alternate registry of a dependency in a packaged manifest",
-  async () => {
-    const root = await createTestTempDirectory("rea-cargo-packaged-");
+fileInspectionTest(
+  "reports conflicting Cargo resolver declarations without hiding the workspace value",
+  async ({ client }) => {
+    const root = await createTestTempDirectory("rea-cargo-invalid-resolver-");
     const path = join(root, "Cargo.toml");
     await writeFile(
       path,
-      `[package]
-edition = "2021"
-name = "demo"
-version = "0.1.0"
-
-[dependencies.helper]
-version = "1"
-registry-index = "https://example.test/index"
-`,
+      '[package]\nname = "demo"\nresolver = "2"\n[workspace]\nresolver = "3"\n',
     );
-    const { call } = await connectLocalToolsMcp({
-      REA_MCP_TOOL_FAMILIES: "application,session",
+    const response = await client.callTool({
+      name: "inspect_cargo_manifest",
+      arguments: { path },
     });
-    const response = await call("inspect_cargo_manifest", { path });
     expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
-    const report = cargoManifestSchema.parse(
-      parseEvidence(response.structuredContent).normalized_result,
-    );
-    expect(report.dependencies).toMatchObject([
-      {
-        name: "helper",
-        source: "registry",
-        registry: "https://example.test/index",
-      },
-    ]);
-    expect(report.diagnostics).toEqual([]);
-  },
-);
+    const evidence = parseEvidence(response.structuredContent);
+    const report = cargoManifestSchema.parse(evidence.normalized_result);
 
-cliTest(
-  "reports optional workspace dependencies without rejecting member opt-ins",
-  async () => {
-    const root = await createTestTempDirectory("rea-cargo-optional-");
-    const path = join(root, "Cargo.toml");
-    await writeFile(
-      path,
-      `[workspace.dependencies]
-serde = { version = "1", optional = true }
-regex = { version = "1", optional = false }
-
-[package]
-name = "demo"
-version = "1.0.0"
-edition = "2021"
-
-[dependencies]
-serde = { workspace = true, optional = true }
-`,
-    );
-    const { call } = await connectLocalToolsMcp({
-      REA_MCP_TOOL_FAMILIES: "application,session",
-    });
-    const response = await call("inspect_cargo_manifest", { path });
-    expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
-    const report = cargoManifestSchema.parse(
-      parseEvidence(response.structuredContent).normalized_result,
-    );
-    expect(report.dependencies).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          source_pointer: "/workspace/dependencies/serde",
-          optional: true,
-        }),
-        expect.objectContaining({
-          source_pointer: "/dependencies/serde",
-          source: "workspace",
-          optional: true,
-        }),
-      ]),
-    );
+    expect(report.workspace.resolver).toBe("3");
     expect(report.diagnostics).toMatchObject([
       {
-        code: "invalid-dependency-declaration",
-        source_pointer: "/workspace/dependencies/serde",
-        message: expect.stringContaining("optional"),
+        code: "invalid-manifest-form",
+        source_pointer: "/workspace/resolver",
       },
     ]);
     expect(report.source_coverage.status).toBe("partial");
   },
 );
 
-cliTest(
-  "preserves legacy Cargo default-feature declarations in MCP Evidence",
-  async () => {
-    const root = await createTestTempDirectory("rea-cargo-legacy-features-");
+fileInspectionTest(
+  "stops dependency inventory when the MCP caller cancels",
+  async ({ client }) => {
+    const root = await createTestTempDirectory("rea-cargo-inventory-cancel-");
     const path = join(root, "Cargo.toml");
-    await writeFile(
-      path,
-      `[package]\nname = "demo"\nedition = "2021"\n[dependencies]\nserde = { version = "1", default_features = false }\n`,
+    const registry = "https://example.invalid/cargo-cancel/";
+    const rows = Array.from(
+      { length: 768 },
+      (_, index) =>
+        `fixture${index} = { version = "1", registry-index = "${registry}${index}" }`,
     );
-    const { call } = await connectLocalToolsMcp({
-      REA_MCP_TOOL_FAMILIES: "application,session",
-    });
-    const response = await call("inspect_cargo_manifest", { path });
-    expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
-    const report = cargoManifestSchema.parse(
-      parseEvidence(response.structuredContent).normalized_result,
+    const manifest = [
+      "[package]",
+      'name = "demo"',
+      "[dependencies]",
+      ...rows,
+    ].join("\n");
+    await writeFile(path, manifest);
+    const request = { name: "inspect_cargo_manifest", arguments: { path } };
+    const controller = new AbortController();
+    const reason = new Error("stop Cargo dependency inventory");
+    const serverSide = new Promise<never>(() => undefined);
+    const { parseRecordedTransportUrl } = recordedUrl;
+    let visited = 0;
+    const classify = vi
+      .spyOn(recordedUrl, "parseRecordedTransportUrl")
+      .mockImplementation((value) => {
+        if (value.startsWith(registry) && ++visited === 1)
+          queueMicrotask(() => controller.abort(reason));
+        return parseRecordedTransportUrl(value);
+      });
+    const delivery = vi.spyOn(
+      ToolResultDelivery.prototype,
+      "toPartialErrorToolResult",
     );
-    expect(report.dependencies).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          name: "serde",
-          default_features: false,
-          source_pointer: "/dependencies/serde",
-        }),
-      ]),
-    );
-    expect(report.diagnostics).toEqual([]);
-    await writeFile(
-      path,
-      `[package]\nname = "demo"\nedition.workspace = true\n[dependencies]\nserde = { version = "1", default-features = false, default_features = true }\n`,
-    );
-    const inherited = await call("inspect_cargo_manifest", { path });
-    expect(inherited.isError, JSON.stringify(inherited.content)).not.toBe(true);
-    const inheritedReport = cargoManifestSchema.parse(
-      parseEvidence(inherited.structuredContent).normalized_result,
-    );
-    expect(inheritedReport.dependencies).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ name: "serde", default_features: false }),
-      ]),
-    );
-  },
-);
-
-cliTest(
-  "reports legacy dependency table names only where the Cargo edition disallows them",
-  async () => {
-    const root = await createTestTempDirectory("rea-cargo-legacy-table-");
-    const path = join(root, "Cargo.toml");
-    const { call } = await connectLocalToolsMcp({
-      REA_MCP_TOOL_FAMILIES: "application,session",
-    });
-    for (const edition of ["2024", "2021"]) {
-      await writeFile(
+    const observed = observeToolCall(request.name, { kind: "none" });
+    try {
+      const cancelled = settledCause(
+        client.callTool(request, { signal: controller.signal }),
+      );
+      await observed.cancelled(serverSide, request.name);
+      expect(await cancelled).toMatchObject({
+        code: "REQUEST_TIMEOUT",
+        message: expect.stringContaining(reason.message),
+      });
+      await observed.settled(serverSide, request.name);
+      expect(observed.replies).toEqual([]);
+      expect(visited).toBeGreaterThan(0);
+      expect(visited).toBeLessThan(rows.length);
+      expect(delivery.mock.calls[0]?.[0]).toBeInstanceOf(
+        AnalysisCancelledError,
+      );
+      expect(delivery.mock.calls[0]?.[0].partialObservation).toMatchObject({
+        kind: "file-snapshot-hash",
         path,
-        `[package]
-name = "demo"
-version = "1.0.0"
-edition = "${edition}"
-
-[dev_dependencies]
-scope = "1"
-
-[target.'cfg(unix)'.build_dependencies]
-tool = "1"
-
-[build-dependencies]
-helper = "1"
-`,
+        bytes: Buffer.byteLength(manifest),
+        sha256: expect.stringMatching(/^[a-f0-9]{64}$/u),
+      });
+      const retained = parseMcpEvidenceBundle(
+        await client.callTool({ name: "get_evidence_bundle", arguments: {} }),
       );
-      const response = await call("inspect_cargo_manifest", { path });
-      expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
-      const report = cargoManifestSchema.parse(
-        parseEvidence(response.structuredContent).normalized_result,
+      expect(retained.records.map(({ operation }) => operation)).not.toContain(
+        request.name,
       );
+
+      const retried = await client.callTool(request);
+      expect(retried.isError, JSON.stringify(retried.content)).not.toBe(true);
       expect(
-        report.dependencies.map(({ source_pointer }) => source_pointer),
-      ).toEqual([
-        "/dev_dependencies/scope",
-        "/build-dependencies/helper",
-        "/target/cfg(unix)/build_dependencies/tool",
-      ]);
-      expect(
-        report.diagnostics.map(({ code, source_pointer }) => [
-          code,
-          source_pointer,
-        ]),
-      ).toEqual(
-        edition === "2024"
-          ? [
-              ["invalid-dependency-table", "/dev_dependencies"],
-              [
-                "invalid-dependency-table",
-                "/target/cfg(unix)/build_dependencies",
-              ],
-            ]
-          : [],
-      );
-      expect(report.source_coverage.status).toBe(
-        edition === "2024" ? "partial" : "complete-within-scope",
-      );
+        parseEvidence(retried.structuredContent).normalized_result,
+      ).toMatchObject({
+        summary: { dependencies: rows.length, diagnostics: 0 },
+      });
+    } finally {
+      controller.abort();
+      observed.restore();
+      delivery.mockRestore();
+      classify.mockRestore();
     }
   },
 );

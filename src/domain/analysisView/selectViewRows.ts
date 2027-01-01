@@ -53,6 +53,25 @@ export const selectViewRows = <Source, Row>(
   project: (row: Source, index: number) => Row,
   candidateIndices?: ReadonlySet<number> | readonly number[],
 ): { rows: Row[]; total: number } => {
+  const result = selectViewRowsSteps(
+    rows,
+    view,
+    matches,
+    project,
+    candidateIndices,
+  ).next();
+  if (!result.done) throw new Error("Synchronous row selection yielded");
+  return result.value;
+};
+
+export function* selectViewRowsSteps<Source, Row>(
+  rows: ArrayLike<Source>,
+  view: { readonly offset: number; readonly limit: number },
+  matches: ((row: Source, index: number) => boolean) | undefined,
+  project: (row: Source, index: number) => Row,
+  candidateIndices?: ReadonlySet<number> | readonly number[],
+  rowsPerStep = Infinity,
+): Generator<void, { rows: Row[]; total: number }> {
   const ordered =
     candidateIndices !== undefined && "has" in candidateIndices
       ? orderedViewRowIndices(rows.length, candidateIndices)
@@ -69,7 +88,12 @@ export const selectViewRows = <Source, Row>(
     return { rows: selected, total: count };
   }
   let total = 0;
+  let nextCheckpoint = rowsPerStep;
   for (let position = 0; position < count; position += 1) {
+    if (position === nextCheckpoint) {
+      nextCheckpoint += rowsPerStep;
+      yield;
+    }
     const index = ordered?.[position] ?? position;
     const row = rows[index]!;
     if (!matches(row, index)) continue;
@@ -78,7 +102,7 @@ export const selectViewRows = <Source, Row>(
     total++;
   }
   return { rows: selected, total };
-};
+}
 
 export const pickFields = <Row extends Record<string, unknown>>(
   row: Row,

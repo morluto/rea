@@ -69,12 +69,27 @@ it.each([
   { ns: "flash.default" },
   { name: "class" },
   { kind: 8 },
-  { kind: 5 },
   { parameter: "flash" },
 ])("does not manufacture a package reference for %j", (options) => {
   expect(infer([0x60, 1, 0x48], options)).toEqual({
     status: "unsupported",
     offset: 0,
+  });
+});
+
+it("keeps private lexical names separate from package paths", () => {
+  expect(infer([0x60, 1, 0x48], { kind: 5 })).toEqual({
+    status: "inferred",
+    source: 'return AVM2.getlex(AVM2.privateName(1, 2, "Lib"));',
+  });
+});
+
+it("keeps a private keyword separate from a public member", () => {
+  expect(
+    infer([0xd0, 0x66, 1, 0x48], { ns: "", name: "each", kind: 5 }),
+  ).toEqual({
+    status: "inferred",
+    source: 'return AVM2.getproperty(this, AVM2.privateName(1, 2, "each"));',
   });
 });
 
@@ -112,7 +127,6 @@ it.each([
 it.each([
   { ns: "flash", name: "each" },
   { ns: "", name: "class", kind: 8 },
-  { ns: "", name: "each", kind: 5 },
   { ns: "", name: "bad-name" },
   { ns: "", name: 'a"]()' },
 ])("keeps nonpublic or ambiguous names opaque in case %#", (options) => {

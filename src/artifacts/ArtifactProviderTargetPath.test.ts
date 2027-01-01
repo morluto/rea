@@ -3,6 +3,8 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { zipArchive } from "../domain/desktop/zipArchive.fixture.js";
 
@@ -47,21 +49,19 @@ it("names the spelling the caller selected for an opened target, not the resolve
   const central = bytes.indexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]));
   bytes.writeUInt32LE(bytes.length + 1024, central + 42);
   await writeFile(path, bytes);
-  const client = new ArtifactProvider({}, "darwin").createClient({
-    path,
-    sourcePath: path,
-    callerInputPath: join(root, "selected.zip"),
-    sha256: createHash("sha256").update(bytes).digest("hex"),
-    kind: "archive",
-    format: "zip",
+  const client = closedAfterTest(
+    new ArtifactProvider({}, "darwin").createClient({
+      path,
+      sourcePath: path,
+      callerInputPath: join(root, "selected.zip"),
+      sha256: createHash("sha256").update(bytes).digest("hex"),
+      kind: "archive",
+      format: "zip",
+    }),
+  );
+  const result = await client.execute("inventory_artifact", {});
+  if (result.ok) throw new Error("Expected a target failure");
+  expect(projectAnalysisError(result.error)).toMatchObject({
+    details: { path: join(root, "selected.zip"), failure_kind: "malformed" },
   });
-  try {
-    const result = await client.execute("inventory_artifact", {});
-    if (result.ok) throw new Error("Expected a target failure");
-    expect(projectAnalysisError(result.error)).toMatchObject({
-      details: { path: join(root, "selected.zip"), failure_kind: "malformed" },
-    });
-  } finally {
-    await client.close();
-  }
 });

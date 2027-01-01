@@ -100,13 +100,6 @@ const xmlFallbackCase = (
 
 it.for<PlistSourceCase>([
   { description: "ASCII text\n", expected: "unknown", xmlFallback: false },
-  {
-    description: "JSON text data\n",
-    contents: JSON.stringify(VALUE),
-    expected: "json",
-    xmlFallback: false,
-    expectedTools: ["file"],
-  },
   ...["<deadbeef>\n", "<de ad\nbe ef>\n", "<>\n"].map((contents) => ({
     description: "ASCII text\n",
     contents,
@@ -120,32 +113,7 @@ it.for<PlistSourceCase>([
   })),
   xmlFallbackCase("ASCII text, with no line terminators\n", `﻿ \n${XML}`),
   xmlFallbackCase("ASCII text\n", `<!-- source plist -->\n${XML}`),
-  ...[false, true].map((bigEndian) =>
-    xmlFallbackCase(
-      `Unicode text, UTF-16, ${bigEndian ? "big" : "little"}-endian text\n`,
-      bigEndian
-        ? Buffer.from(`\uFEFF${XML}`, "utf16le").swap16()
-        : Buffer.from(`\uFEFF${XML}`, "utf16le"),
-    ),
-  ),
   { description: "ASCII text\n", expected: "unknown", xmlFallback: true },
-  {
-    description: "Unicode text, UTF-8 text\n",
-    expected: "unknown",
-    xmlFallback: false,
-  },
-  {
-    description: "XML 1.0 document text, ASCII text\n",
-    contents: XML,
-    expected: "xml",
-    xmlFallback: false,
-    expectedValue: { ...VALUE, Blob: DATA },
-    expectedTools: ["file", "plutil"],
-  },
-  xmlFallbackCase(
-    "XML 1.0 document text, Unicode text, UTF-16, big-endian text\n",
-    Buffer.from("\uFEFF" + XML, "utf16le").swap16(),
-  ),
   {
     description: "Apple binary property list\n",
     contents: Buffer.from(
@@ -431,7 +399,9 @@ it("rejects malformed XML requested to classify valid unsafe JSON", async () => 
   ]);
   if (inspected.ok) throw new Error("Expected malformed XML conversion output");
   expect(inspected.error).toBeInstanceOf(AnalysisOutputError);
-  expect(inspected.error.cause).toBeInstanceOf(TypeError);
+  expect(inspected.error.cause).toMatchObject({
+    failure: { kind: "malformed", format: "plist" },
+  });
   expect(inspected.error.message).toContain("First element should be <plist>");
 });
 

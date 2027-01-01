@@ -1,6 +1,6 @@
 import type { ArtifactInventoryPartialObservation } from "../../domain/artifactPartialObservation.js";
 import type { AsarHeaderAdmission } from "../../config/asarHeaderAdmission.js";
-import { isAbsolute } from "node:path";
+import { isAbsolute, posix } from "node:path";
 import type { Readable } from "node:stream";
 import { setImmediate } from "node:timers/promises";
 
@@ -62,6 +62,8 @@ interface ReadContext {
   readonly signal: AbortSignal | undefined;
   readonly asarHeaderAdmission: AsarHeaderAdmission | undefined;
   readonly selectedPaths: ReadonlyMap<string, number> | undefined;
+  readonly moduleTypeManifestPaths: ReadonlySet<string>;
+  readonly moduleTypeManifests: JavaScriptArtifactFile[];
   readonly verifiedAsarReaders: ReadonlySet<AsarArtifactReader>;
   textBytes: number;
   invalidUtf8: number;
@@ -174,6 +176,11 @@ export const readJavaScriptArtifactFiles = async (
     signal,
     asarHeaderAdmission,
     selectedPaths,
+    moduleTypeManifestPaths: unselectedModuleTypeManifests(
+      selectedPaths,
+      inventory,
+    ),
+    moduleTypeManifests: [],
     verifiedAsarReaders,
     textBytes: 0,
     invalidUtf8: 0,
@@ -217,7 +224,42 @@ export const readJavaScriptArtifactFiles = async (
             ).length,
           },
         }),
+    ...(context.moduleTypeManifests.length === 0
+      ? {}
+      : { module_type_manifests: context.moduleTypeManifests }),
   };
+};
+
+const unselectedModuleTypeManifests = (
+  selectedPaths: ReadonlyMap<string, number> | undefined,
+  inventory: {
+    readonly files: ReadonlyMap<string, ExpectedFile>;
+    readonly unavailableFiles: ReadonlySet<string>;
+    readonly containers: ReadonlyMap<string, ExpectedContainer>;
+  },
+): ReadonlySet<string> => {
+  const manifests = new Set<string>();
+  for (const path of selectedPaths?.keys() ?? []) {
+    if (inventory.files.get(path)?.kind !== "javascript") continue;
+    for (
+      let directory = posix.dirname(path);
+      posix.basename(directory) !== "node_modules";
+      directory = posix.dirname(directory)
+    ) {
+      const manifest = posix.join(directory, "package.json");
+      if (inventory.files.has(manifest)) {
+        if (selectedPaths?.has(manifest) !== true) manifests.add(manifest);
+        break;
+      }
+      if (
+        directory === "." ||
+        inventory.unavailableFiles.has(manifest) ||
+        inventory.containers.has(directory)
+      )
+        break;
+    }
+  }
+  return manifests;
 };
 
 const visitReader = async (
@@ -314,12 +356,8 @@ const visitReader = async (
       }
       const expected = context.expected.get(path);
       if (expected === undefined) continue;
-      const text = await readText(context, {
-        reader: frame.reader,
-        entry,
-        expected,
-      });
-      context.files.push({
+      const input = { reader: frame.reader, entry, expected };
+      const file = {
         path,
         container_sha256: frame.containerSha256,
         sha256: expected.sha256,
@@ -327,8 +365,18 @@ const visitReader = async (
         inventory_artifact_id: expected.inventoryArtifactId,
         kind: expected.kind,
         unpacked: entry.unpacked,
-        text,
-      });
+      };
+      if (context.moduleTypeManifestPaths.has(path)) {
+        context.moduleTypeManifests.push({
+          ...file,
+          text: await readIncludedText(context, input),
+        });
+        context.files.push({
+          ...file,
+          text: { included: false, reason: "outside-analysis-scope" },
+        });
+      } else
+        context.files.push({ ...file, text: await readText(context, input) });
     }
   } catch (cause: unknown) {
     failure = { cause };
@@ -389,6 +437,15 @@ const readText = async (
     await verifyUnselectedOrBinaryEntry(context, input);
     return { included: false, reason: "not-applicable" };
   }
+  const text = await readIncludedText(context, input);
+  if (!text.included) context.invalidUtf8 += 1;
+  return text;
+};
+
+const readIncludedText = async (
+  context: ReadContext,
+  input: ReadTextInput,
+): Promise<JavaScriptArtifactFile["text"]> => {
   const bytes = await readAll(
     await input.reader.open(input.entry, context.signal),
     context.signal,
@@ -413,7 +470,6 @@ const readText = async (
     };
   } catch (cause: unknown) {
     void cause;
-    context.invalidUtf8 += 1;
     return { included: false, reason: "invalid-utf8" };
   }
 };

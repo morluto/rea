@@ -80,6 +80,15 @@ reported. If a virtual table cannot be resolved, possible backing tables have
 ordinary tables remain selectable. Schema inventory does not execute views,
 triggers or arbitrary SQL.
 
+Some applications attach their database under a fixed schema name and store
+views or triggers that use that name. GNOME's Tracker index files are an
+example. SQLite refuses to open such a file on its own with `malformed database
+schema (...) - view ... cannot reference objects in database ...`. REA then
+attaches its private copy under that name, as the application does, and SQLite
+checks the complete schema. If it loads, REA reads the tables, indexes, rows
+and stored statements, and a limitation repeats SQLite's message. If SQLite
+rejects any entry, the file is still a `malformed` refusal.
+
 The schema catalog is also a supported read-only row source. SQLite's
 [`table_list`](https://www.sqlite.org/pragma.html#pragma_table_list) and
 `table_xinfo` pragmas establish its row-source type and columns. Both the
@@ -313,10 +322,15 @@ For example, `rea inspect-sqlite-database ./application.sqlite
 --worker-timeout-ms 60000 --json` selects 60 seconds; equivalent MCP input is
 `{"path":"/artifacts/application.sqlite","worker_timeout_ms":60000}`.
 
-SQLite native allocations are separate from the JavaScript heap;
-overall native heap and total resident memory are not capped. Row limits do not
-override these byte and resource limits. Resource-limit failures do not return
-an incomplete schema as successful complete evidence.
+SQLite allocates memory separately from the worker's JavaScript heap. REA
+does not cap the native heap or total resident memory. When SQLite returns
+`SQLITE_NOMEM`, the error includes `diagnostics.sqlite_primary_code` 7 and
+`reported_limits` is null. Check available memory before retrying. Raising
+`worker_timeout_ms` cannot provide more memory. A JavaScript heap failure
+still reports `javascript_heap_bytes`.
+
+Row limits do not override these byte and resource limits. Resource-limit
+failures do not return an incomplete schema as successful complete evidence.
 
 If the combined database and WAL exceed the snapshot budget, the refusal is a
 `resource_constraint` and reports both the effective byte limit and the exact

@@ -300,102 +300,84 @@ describe("mcuboot domain parser", () => {
     expect(parsed.value.signatures).toEqual([]);
   });
 
-  it("refuses malformed or truncated TLV info headers and records", () => {
-    expect(
-      parseMcubootTlvInfo(Buffer.from([0x07, 0x69]), MCUBOOT_TLV_MAGIC, 64),
-    ).toMatchObject({
-      ok: false,
-      error: {
-        failure: {
-          kind: "truncated",
-          offset: 64,
-          field: "image_tlv_info",
-          extent: {
-            availableBytes: 66,
-            requiredBytes: 68,
-          },
-        },
+  it.each([
+    {
+      name: "a cut info header",
+      parse: () =>
+        parseMcubootTlvInfo(Buffer.from([0x07, 0x69]), MCUBOOT_TLV_MAGIC, 64),
+      failure: {
+        kind: "truncated",
+        offset: 64,
+        field: "image_tlv_info",
+        extent: { availableBytes: 66, requiredBytes: 68 },
       },
-    });
-
-    expect(
-      parseMcubootTlvInfo(
-        Buffer.from([0x07, 0x69, 0x02, 0x00]),
-        MCUBOOT_TLV_MAGIC,
-        64,
-      ),
-    ).toMatchObject({
-      ok: false,
-      error: {
-        failure: {
-          kind: "malformed",
-          offset: 66,
-          field: "it_tlv_tot",
-        },
+    },
+    {
+      name: "a total below the info header",
+      parse: () =>
+        parseMcubootTlvInfo(
+          Buffer.from([0x07, 0x69, 0x02, 0x00]),
+          MCUBOOT_TLV_MAGIC,
+          64,
+        ),
+      failure: { kind: "malformed", offset: 66, field: "it_tlv_tot" },
+    },
+    {
+      name: "an area past the available bytes",
+      parse: () =>
+        parseMcubootTlvArea(
+          Buffer.from([0x07, 0x69, 12, 0, 0x10, 0x00]),
+          "unprotected",
+          100,
+        ),
+      failure: {
+        kind: "truncated",
+        offset: 100,
+        extent: { availableBytes: 106, requiredBytes: 112 },
       },
-    });
+    },
+    {
+      name: "an area that ends inside a record header",
+      parse: () =>
+        parseMcubootTlvArea(
+          Buffer.from([0x07, 0x69, 6, 0, 0x10, 0x00]),
+          "unprotected",
+          100,
+        ),
+      failure: { kind: "malformed", offset: 104 },
+    },
+    {
+      name: "a record longer than its area",
+      parse: () =>
+        parseMcubootTlvArea(
+          Buffer.from([0x07, 0x69, 8, 0, 0x99, 0x00, 20, 0]),
+          "unprotected",
+          100,
+        ),
+      failure: { kind: "malformed", offset: 104, field: "it_len" },
+    },
+  ])("refuses $name", ({ parse, failure }) => {
+    expect(parse()).toMatchObject({ ok: false, error: { failure } });
+  });
 
+  it.each([
+    [0x10, 16],
+    [0x11, 32],
+    [0x12, 32],
+    [0x01, 8],
+    [0x40, 4],
+    [0x50, 2],
+  ])("refuses TLV type %i with a %i-byte value", (type, length) => {
+    const image = buildMcubootImage({
+      includeSha256: false,
+      unprotectedTlvs: [{ type, value: Buffer.alloc(length) }],
+    });
+    const offset = 32 + 8;
     expect(
-      parseMcubootTlvArea(
-        Buffer.from([0x07, 0x69, 12, 0, 0x10, 0x00]),
-        "unprotected",
-        100,
-      ),
+      parseMcubootTlvArea(image.subarray(offset), "unprotected", offset),
     ).toMatchObject({
       ok: false,
-      error: {
-        failure: {
-          kind: "truncated",
-          offset: 100,
-          extent: {
-            availableBytes: 106,
-            requiredBytes: 112,
-          },
-        },
-      },
+      error: { failure: { kind: "malformed", offset: offset + 4 } },
     });
-
-    expect(
-      parseMcubootTlvArea(
-        Buffer.from([0x07, 0x69, 6, 0, 0x10, 0x00]),
-        "unprotected",
-        100,
-      ),
-    ).toMatchObject({
-      ok: false,
-      error: { failure: { kind: "malformed", offset: 104 } },
-    });
-
-    expect(
-      parseMcubootTlvArea(
-        Buffer.from([0x07, 0x69, 8, 0, 0x99, 0x00, 20, 0]),
-        "unprotected",
-        100,
-      ),
-    ).toMatchObject({
-      ok: false,
-      error: { failure: { kind: "malformed", offset: 104, field: "it_len" } },
-    });
-
-    for (const [type, badLen] of [
-      [0x10, 16],
-      [0x11, 32],
-      [0x12, 32],
-      [0x01, 8],
-      [0x40, 4],
-      [0x50, 2],
-    ] as const) {
-      const image = buildMcubootImage({
-        includeSha256: false,
-        unprotectedTlvs: [{ type, value: Buffer.alloc(badLen) }],
-      });
-      const offset = 32 + 8;
-      expect(
-        parseMcubootTlvArea(image.subarray(offset), "unprotected", offset),
-      ).toMatchObject({
-        ok: false,
-        error: { failure: { kind: "malformed", offset: offset + 4 } },
-      });
-    }
   });
 });

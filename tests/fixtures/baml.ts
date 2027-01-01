@@ -42,7 +42,15 @@ export const baml = {
     variable(6, i16(attributeId), i16(serializerId), data),
   complexStart: (attributeId: number) => fixed(7, i16(attributeId)),
   complexEnd: () => fixed(8),
+  literalContent: (value: string, coordinates: Buffer) =>
+    variable(15, text(value), coordinates),
   text: (value: string) => variable(16, text(value)),
+  textWithConverter: (value: string, converterId: Buffer) =>
+    variable(17, text(value), converterId),
+  routedEvent: (attributeId: number, handler: string) =>
+    variable(18, i16(attributeId), text(handler)),
+  clrEvent: (attributeId: number, handler: string) =>
+    variable(19, i16(attributeId), text(handler)),
   xmlns: (prefix: string, namespace: string, assemblyIds: number[]) =>
     variable(
       20,
@@ -85,9 +93,15 @@ export const baml = {
     variable(38, i16(valueId), int32LE(valuePosition), u8(1), u8(0)),
   keyType: (typeId: number, valuePosition: number) =>
     fixed(39, i16(typeId), u8(0), int32LE(valuePosition), u8(1), u8(0)),
+  keyElementStart: (typeId: number, valuePosition: number) =>
+    fixed(40, i16(typeId), u8(0), int32LE(valuePosition), u8(1), u8(0)),
+  keyElementEnd: () => fixed(41),
   constructorParametersStart: () => fixed(42),
   constructorParametersEnd: () => fixed(43),
   connectionId: (id: number) => fixed(45, int32LE(id)),
+  staticResourceStart: (typeId: number) => fixed(48, i16(typeId), u8(0)),
+  staticResourceEnd: () => fixed(49),
+  staticResourceId: (index: number) => fixed(50, i16(index)),
   optimizedStaticResource: (flags: number, valueId: number) =>
     fixed(55, u8(flags), i16(valueId)),
   propertyWithStaticResourceId: (attributeId: number, index: number) =>

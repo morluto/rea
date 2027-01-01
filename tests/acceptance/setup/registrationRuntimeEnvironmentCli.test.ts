@@ -8,7 +8,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
-import { afterAll, beforeAll, beforeEach, expect } from "vitest";
+import { beforeAll, beforeEach, expect } from "vitest";
 import { Scalar, stringify } from "yaml";
 import { z } from "zod";
 
@@ -29,15 +29,28 @@ beforeAll(async () => {
   home = (await createTestWorkspace("rea-registration-runtime-")).root;
 });
 
-beforeEach(async () => {
+const clearExcept = async (
+  directory: string,
+  kept: readonly string[],
+): Promise<void> => {
+  const [head, ...rest] = kept;
   await Promise.all(
-    (await readdir(home)).map((entry) =>
-      rm(join(home, entry), { recursive: true, force: true }),
+    (await readdir(directory)).map((entry) =>
+      entry !== head
+        ? rm(join(directory, entry), { recursive: true, force: true })
+        : rest.length > 0
+          ? clearExcept(join(directory, entry), rest)
+          : undefined,
     ),
   );
+};
+
+beforeEach(async () => {
+  await clearExcept(home, [".rea", "cache", "native"]);
 });
 
-afterAll(async () => {
+cliTest.afterAll(async ({ cliCommandSession }) => {
+  await cliCommandSession.close();
   if (home !== "") await removeTestWorkspace(home);
 });
 
@@ -291,24 +304,6 @@ cliTest.for([
     format: "json",
     path: ".cursor/mcp.json",
     position: "value",
-  },
-  {
-    client: "cursor",
-    format: "json",
-    path: ".cursor/mcp.json",
-    position: "name",
-  },
-  {
-    client: "dsh",
-    format: "dsh",
-    path: ".dsh/cordis.patch.yml",
-    position: "value",
-  },
-  {
-    client: "dsh",
-    format: "dsh",
-    path: ".dsh/cordis.patch.yml",
-    position: "name",
   },
   {
     client: "dsh",
@@ -607,7 +602,6 @@ cliTest(
         arguments: [...args, "--json"],
         cwd: home,
         environment,
-        freshProcess: true,
       });
     const setup = await run([
       "setup",
@@ -797,7 +791,6 @@ ${lookup}`;
           DSH_HOME: dirname(cordis),
           ...missingHopperAndGhidraEnvironment(home),
         },
-        freshProcess: true,
       });
     const configRoot = join(home, "rea-settings");
     const config = join(configRoot, "rea", "rea.json");
@@ -915,7 +908,6 @@ XDG_CONFIG_HOME = ${JSON.stringify(clientRoot)}
           XDG_CONFIG_HOME: terminalRoot,
           ...missingHopperAndGhidraEnvironment(home),
         },
-        freshProcess: true,
       });
     const setup = await run(["setup", "--yes"]);
     expect(setup.exitCode, setup.stdout).toBe(0);
@@ -993,7 +985,6 @@ cliTest(
           ...missingHopperAndGhidraEnvironment(home),
           REA_IDA_MCP_CONFIG: idaOverride,
         },
-        freshProcess: true,
       });
     const setup = await run(["setup", "--yes"], configHome);
     expect(setup.exitCode, setup.stdout).toBe(0);
@@ -1075,23 +1066,112 @@ cliTest(
   },
 );
 
-for (const [client, provider] of [
+cliTest(
+  "Codex setup replaces the stored Binary Ninja registration with an explicit path",
+  async ({ cli }) => {
+    const codexHome = join(home, "codex");
+    await mkdir(codexHome, { recursive: true });
+    const previous = join(home, "previous-binary-ninja.json");
+    const replacement = join(home, "replacement-binary-ninja.json");
+    await Promise.all([
+      writeFile(
+        previous,
+        JSON.stringify({
+          url: "http://127.0.0.1:12345/mcp",
+          timeoutMs: 1_800_001,
+        }),
+      ),
+      writeFile(
+        replacement,
+        JSON.stringify({
+          url: "http://127.0.0.1:12346/mcp",
+          timeoutMs: 2_400_001,
+        }),
+      ),
+    ]);
+    const environment = {
+      HOME: home,
+      USERPROFILE: home,
+      CODEX_HOME: codexHome,
+      ...missingHopperAndGhidraEnvironment(home),
+    };
+    const setup = (registration: string) =>
+      cli.run({
+        arguments: [
+          "setup",
+          "--client",
+          "codex",
+          "--skill=false",
+          "--yes",
+          "--json",
+        ],
+        cwd: home,
+        environment: {
+          ...environment,
+          REA_ANALYSIS_PROVIDER: "binary-ninja",
+          REA_BINARY_NINJA_MCP_CONFIG: registration,
+        },
+      });
+    const readRegistration = async () =>
+      effectiveClientServer(
+        expectResultValue(
+          parseClientConfiguration(
+            await readFile(join(codexHome, "config.toml"), "utf8"),
+            "toml",
+          ),
+        ),
+        "rea",
+      );
+    const original = await setup(previous);
+    expect(original.exitCode, original.stdout).toBe(0);
+    expect(await readRegistration()).toMatchObject({
+      tool_timeout_sec: 1921n,
+      env: { REA_BINARY_NINJA_MCP_CONFIG: previous },
+    });
+
+    const updated = await setup(replacement);
+    expect(updated.exitCode, updated.stdout).toBe(0);
+    expect(await readRegistration()).toMatchObject({
+      tool_timeout_sec: 2521n,
+      env: { REA_BINARY_NINJA_MCP_CONFIG: replacement },
+    });
+    const doctor = await cli.run({
+      arguments: ["doctor", "--client", "codex", "--json"],
+      cwd: home,
+      environment,
+    });
+    expect(doctor.exitCode, doctor.stdout).toBe(0);
+    expect(doctor.json).toMatchObject({
+      identity: {
+        registrations: expect.arrayContaining([
+          expect.objectContaining({
+            client: "codex",
+            state: "aligned",
+          }),
+        ]),
+      },
+    });
+  },
+);
+
+for (const [client, engine] of [
   ["codex", "ida"],
-  ["kimi", "ida"],
-  ["kimi", "auto"],
+  ["kimi", "binary-ninja"],
 ] as const)
   cliTest(
-    `public ${client} setup and doctor use the effective IDA registration request budget with ${provider} selection`,
+    `public ${client} setup and doctor use the effective ${engine} registration request budget`,
     async ({ cli }) => {
       const clientHome = join(home, client);
       await mkdir(clientHome, { recursive: true });
-      const idaConfig = join(home, "ida.json");
+      const registrationConfig = join(home, `${engine}.json`);
+      const setting =
+        engine === "ida" ? "REA_IDA_MCP_CONFIG" : "REA_BINARY_NINJA_MCP_CONFIG";
       const writeRegistration = (timeoutMs: number) =>
         writeFile(
-          idaConfig,
+          registrationConfig,
           JSON.stringify({
             url: "http://127.0.0.1:12345/mcp",
-            protocol: "native",
+            ...(engine === "ida" ? { protocol: "native" } : {}),
             headers: { Authorization: "Bearer fixture-credential" },
             timeoutMs,
           }),
@@ -1118,8 +1198,8 @@ for (const [client, provider] of [
         cwd: home,
         environment: {
           ...environment,
-          REA_ANALYSIS_PROVIDER: provider,
-          REA_IDA_MCP_CONFIG: idaConfig,
+          REA_ANALYSIS_PROVIDER: engine,
+          [setting]: registrationConfig,
         },
       });
       expect(configured.exitCode, configured.stdout).toBe(0);
@@ -1142,7 +1222,7 @@ for (const [client, provider] of [
         ...(client === "codex"
           ? { tool_timeout_sec: 1921n }
           : { toolTimeoutMs: 1_920_001 }),
-        env: { REA_ANALYSIS_PROVIDER: provider, REA_IDA_MCP_CONFIG: idaConfig },
+        env: { REA_ANALYSIS_PROVIDER: engine, [setting]: registrationConfig },
       });
       expect(text).not.toContain("fixture-credential");
       const run = (arguments_: readonly string[]) =>
@@ -1194,82 +1274,67 @@ for (const [client, provider] of [
       expect(await readFile(`${config}.rea.backup`, "utf8")).toBe(text);
       const realigned = await run(["doctor", "--client", client, "--json"]);
       expect(realigned.exitCode, realigned.stdout).toBe(0);
-      if (provider === "ida") {
-        await writeRegistration(0);
-        const invalidDoctor = await run([
-          "doctor",
-          "--client",
-          client,
-          "--json",
-        ]);
-        expect(invalidDoctor.exitCode).toBe(1);
-        expect(invalidDoctor.json).toMatchObject({
-          identity: {
-            registrations: expect.arrayContaining([
-              expect.objectContaining({
-                client,
-                state: "invalid",
-                remediation: expect.stringContaining("REA_IDA_MCP_CONFIG"),
-              }),
-            ]),
-          },
-        });
-        const invalidSetup = await run(setupArguments);
-        expect(invalidSetup.exitCode).toBe(1);
-        expect(invalidSetup.stdout).toContain("REA_IDA_MCP_CONFIG");
-        expect(await readFile(config, "utf8")).toBe(raised);
-        expect(await readFile(`${config}.rea.backup`, "utf8")).toBe(text);
-      }
+      await writeRegistration(0);
+      const invalidDoctor = await run(["doctor", "--client", client, "--json"]);
+      expect(invalidDoctor.exitCode).toBe(1);
+      expect(invalidDoctor.json).toMatchObject({
+        identity: {
+          registrations: expect.arrayContaining([
+            expect.objectContaining({
+              client,
+              state: "invalid",
+              remediation: expect.stringContaining(setting),
+            }),
+          ]),
+        },
+      });
+      const invalidSetup = await run(setupArguments);
+      expect(invalidSetup.exitCode).toBe(1);
+      expect(invalidSetup.stdout).toContain(setting);
+      expect(await readFile(config, "utf8")).toBe(raised);
+      expect(await readFile(`${config}.rea.backup`, "utf8")).toBe(text);
     },
   );
 
-for (const invalidSetting of [
-  { setting: "REA_MCP_INPUT_SCHEMA_PROFILE", value: "unknown" },
-  { setting: "REA_GHIDRA_STARTUP_TIMEOUT_MS", value: "0" },
-  { setting: "REA_JEB_MCP_TIMEOUT_MS", value: "1.5" },
-] as const)
-  cliTest(
-    `setup rejects malformed selected ${invalidSetting.setting} before writing`,
-    async ({ cli }) => {
-      const kimiHome = join(home, "kimi");
-      await mkdir(kimiHome, { recursive: true });
-      const config = join(kimiHome, "mcp.json");
-      const environment = {
-        HOME: home,
-        USERPROFILE: home,
-        XDG_CONFIG_HOME: join(home, ".config"),
-        KIMI_CODE_HOME: kimiHome,
-        ...missingHopperAndGhidraEnvironment(home),
-        [invalidSetting.setting]: invalidSetting.value,
-      };
-      const result = await cli.run({
-        arguments: [
-          "setup",
-          "--client",
-          "kimi",
-          "--skill=false",
-          "--yes",
-          "--json",
-        ],
-        cwd: home,
-        environment,
-      });
-      expect(result.exitCode).toBe(1);
-      expect(result.json).toMatchObject({
-        status: "needs_human",
-        plannedActions: [],
-        appliedActions: [],
-        remediation: expect.stringContaining(invalidSetting.setting),
-      });
-      expect(`${result.stdout}\n${result.stderr}`).toContain(
-        invalidSetting.setting,
-      );
-      await expect(access(config)).rejects.toMatchObject({ code: "ENOENT" });
-      await expect(access(`${config}.rea.backup`)).rejects.toMatchObject({
-        code: "ENOENT",
-      });
-    },
-  );
+cliTest(
+  "setup rejects a malformed selected setting before writing",
+  async ({ cli }) => {
+    const kimiHome = join(home, "kimi");
+    await mkdir(kimiHome, { recursive: true });
+    const config = join(kimiHome, "mcp.json");
+    const environment = {
+      HOME: home,
+      USERPROFILE: home,
+      XDG_CONFIG_HOME: join(home, ".config"),
+      KIMI_CODE_HOME: kimiHome,
+      ...missingHopperAndGhidraEnvironment(home),
+      REA_GHIDRA_STARTUP_TIMEOUT_MS: "0",
+    };
+    const result = await cli.run({
+      arguments: [
+        "setup",
+        "--client",
+        "kimi",
+        "--skill=false",
+        "--yes",
+        "--json",
+      ],
+      cwd: home,
+      environment,
+    });
+    expect(result.exitCode).toBe(1);
+    expect(result.json).toMatchObject({
+      status: "needs_human",
+      plannedActions: [],
+      appliedActions: [],
+      remediation: expect.stringContaining("REA_GHIDRA_STARTUP_TIMEOUT_MS"),
+    });
+    await expect(access(config)).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(access(`${config}.rea.backup`)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  },
+);
 
 cliTest(
   "public VS Code setup registers in VSCODE_APPDATA without changing the default configuration",

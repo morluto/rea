@@ -99,6 +99,31 @@ it("derives interval unions per trace/direction while retaining event source ord
   expect(Reflect.get(Object.prototype, "ordinary")).toBeUndefined();
 });
 
+it("merges reordered data while keeping the encounter order of final sizes", () => {
+  const { traces } = facts(
+    capture([
+      event([frame(20, 2, true), frame(24, 0, true), frame(10, 8, true)]),
+      event([frame(0, 9), frame(9, 11), frame(22, 0, true)]),
+    ]),
+  );
+  const stream = traces[0]?.streams[0];
+  expect(stream).toMatchObject({
+    frame_length_sum: "30",
+    unique_bytes: "22",
+    repeated_bytes: "8",
+    covered_ranges: [{ start: "0", end: "22" }],
+    reported_final_sizes: ["22", "24", "18"],
+  });
+  expect(stream?.contributions.map(({ offset }) => offset)).toEqual([
+    "20",
+    "24",
+    "10",
+    "0",
+    "9",
+    "22",
+  ]);
+});
+
 it("keeps exact 62-bit integers and source numeric lexemes", () => {
   const text = capture([event([frame(0, 0, true)])])
     .replace('"stream_id":0', '"stream_id":4611686018427387903')

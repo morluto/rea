@@ -78,7 +78,7 @@ export const createExternalMutationToolHandler =
   async (input: unknown, context: ServerContext): Promise<CallToolResult> => {
     const { name } = contract;
     const { signal } = context.mcpReq;
-    const failed = (error: AnalysisError): CallToolResult =>
+    const failed = (error: AnalysisError): Promise<CallToolResult> =>
       server.delivery.toPartialErrorToolResult(
         error,
         contract.returnsTargetContent,

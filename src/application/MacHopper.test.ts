@@ -8,7 +8,9 @@ import {
 } from "node:fs/promises";
 import { join } from "node:path";
 
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
+
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
 import { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
 
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
@@ -27,6 +29,7 @@ import {
   type MacHopperBundleInstallResult,
   type MacHopperInstallHost,
 } from "./MacHopper.js";
+import { interceptFileCloses } from "../../tests/support/interceptFileCloses.js";
 
 it("bounds the system host's Hopper minimum-version plist read", async () => {
   const root = await createTestTempDirectory("rea-hopper-plist-input-");
@@ -66,27 +69,25 @@ it.skipIf(process.platform === "win32")(
       "<plist><dict><key>CFBundleExecutable</key><string>Hopper</string><key>LSMinimumSystemVersion</key><string>13.0</string></dict></plist>";
     await writeFile(selected, plistSource);
     await symlink(selected, plist);
-    const host = systemMacHopperInstallHost(root, {}, async () => "15.0");
-    try {
-      await expect(resolveAppleBundleExecutable(app)).resolves.toEqual({
-        ok: true,
-        value: {
-          executable: await realpath(executable),
-          infoPlist: plist,
-          bundleExecutableSelection: {
-            canonical_path: app,
-            layout: "contents",
-            declared_executable: "Hopper",
-            info_plist_sha256: createHash("sha256")
-              .update(plistSource)
-              .digest("hex"),
-          },
+    const host = closedAfterTest(
+      systemMacHopperInstallHost(root, {}, async () => "15.0"),
+    );
+    await expect(resolveAppleBundleExecutable(app)).resolves.toEqual({
+      ok: true,
+      value: {
+        executable: await realpath(executable),
+        infoPlist: plist,
+        bundleExecutableSelection: {
+          canonical_path: app,
+          layout: "contents",
+          declared_executable: "Hopper",
+          info_plist_sha256: createHash("sha256")
+            .update(plistSource)
+            .digest("hex"),
         },
-      });
-      await expect(host.minimumSystemVersion(app)).resolves.toBe("13.0");
-    } finally {
-      await host.close();
-    }
+      },
+    });
+    await expect(host.minimumSystemVersion(app)).resolves.toBe("13.0");
   },
 );
 
@@ -103,13 +104,11 @@ it("retains the system host's minimum-version plist descriptor until close can r
   const closeHandle = OwnedFileHandle.prototype.close;
   const attempts: OwnedFileHandle[] = [];
   let denied = true;
-  const close = vi
-    .spyOn(OwnedFileHandle.prototype, "close")
-    .mockImplementation(async function (this: OwnedFileHandle) {
-      attempts.push(this);
-      if (denied) throw new Error("controlled Info.plist close denial");
-      await closeHandle.call(this);
-    });
+  interceptFileCloses(async ({ owner, close }) => {
+    attempts.push(owner);
+    if (denied) throw new Error("controlled Info.plist close denial");
+    await close();
+  });
   try {
     await expect(host.minimumSystemVersion(app)).rejects.toBeDefined();
     await expect(host.close?.()).resolves.toMatchObject({ resources: [plist] });
@@ -123,7 +122,6 @@ it("retains the system host's minimum-version plist descriptor until close can r
     denied = false;
     await host.close?.();
     await Promise.all(attempts.map((owner) => closeHandle.call(owner)));
-    close.mockRestore();
   }
 });
 

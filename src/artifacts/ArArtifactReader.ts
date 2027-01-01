@@ -11,6 +11,7 @@ import {
   AR_BSD_SYMBOL_NAMES,
   COFF_EC_INDEX,
   ArNameTable,
+  type ArMember,
   type ArMetadata,
 } from "../domain/arFormat.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
@@ -21,7 +22,7 @@ import {
   malformedArtifact,
   truncatedArtifact,
   normalizeArtifactPath,
-  withoutCurrentDirectoryPrefix,
+  withoutRedundantSegments,
   type ArtifactEntry,
 } from "../resources/index.js";
 import {
@@ -36,7 +37,7 @@ import {
 const logicalMemberPath = (name: string): string | null => {
   try {
     return normalizeArtifactPath(
-      absoluteArtifactPathBasename(name) ?? withoutCurrentDirectoryPrefix(name),
+      absoluteArtifactPathBasename(name) ?? withoutRedundantSegments(name),
     );
   } catch (cause: unknown) {
     if (!(cause instanceof ArtifactReaderFailure) || cause.reason !== "path")
@@ -47,6 +48,46 @@ const logicalMemberPath = (name: string): string | null => {
 
 const AR_HEADER_WINDOW_BYTES = 16 * 1024;
 const AR_HEADER_PREFETCH_GAP_BYTES = 2 * 1024;
+
+type ArTablePrefix =
+  | "start"
+  | "first-linker"
+  | "linker-pair"
+  | "coff-names"
+  | "closed";
+
+const afterSymbolTable = (
+  prefix: ArTablePrefix,
+  archiveKind: "regular" | "thin",
+  member: ArMember,
+): ArTablePrefix | undefined => {
+  const name = member.header.name;
+  if (prefix === "first-linker")
+    return name.kind === "symbol-table" && name.value === "/"
+      ? "linker-pair"
+      : undefined;
+  if (prefix !== "start") return undefined;
+  if (
+    name.kind === "symbol-table" &&
+    (name.value === "/" || name.value === "/SYM64/")
+  )
+    return "first-linker";
+  if (
+    archiveKind === "regular" &&
+    (name.kind === "symbol-table" || name.kind === "bsd-inline") &&
+    member.name.ok &&
+    AR_BSD_SYMBOL_NAMES.has(member.name.value)
+  )
+    return "closed";
+  return undefined;
+};
+
+type CoffIndex =
+  | { readonly kind: "ec-symbols" }
+  | {
+      readonly kind: "xfg";
+      readonly range: NonNullable<ArMetadata["coff_xfg_hash_map"]>;
+    };
 
 export class ArArtifactReader extends PositionalArtifactReader<
   ArMetadata,
@@ -100,7 +141,6 @@ export class ArArtifactReader extends PositionalArtifactReader<
     let unexpectedPadding = false;
     let headers = 0;
     let symbolTables = 0;
-    let leadingCoffLinkerMembers = 0;
     const retainedNames = new Budget(this.limits.retained_name_bytes);
     let terminalFailure: ArtifactReaderFailure | undefined;
     const limit = (field: keyof ArReaderLimits, required: number) => {
@@ -116,9 +156,8 @@ export class ArArtifactReader extends PositionalArtifactReader<
     let absoluteNames = 0;
     let misplacedNameTables = 0;
     let thinSecondLinkers = 0;
-    let seenOrdinaryMember = false;
-    let firstSymbolName: string | undefined;
-    let seenEcIndex = false;
+    let prefix: ArTablePrefix = "start";
+    let coffIndex: CoffIndex | undefined;
     let nameTable: ArNameTable | undefined;
     if (archiveKind === "thin")
       limitations.push(
@@ -139,34 +178,35 @@ export class ArArtifactReader extends PositionalArtifactReader<
           offset,
           bytes: await readPrefix(offset, AR_HEADER_WINDOW_BYTES),
         };
-      const allowCoffEcIndex =
-        archiveKind === "regular" &&
-        leadingCoffLinkerMembers === 2 &&
-        (headers === 2 || (headers === 3 && nameTable !== undefined));
+      const allowCoffIndex =
+        prefix === "linker-pair" || prefix === "coff-names";
       const step = await readArMember(readBuffered, fileSize, offset, {
         archiveKind,
-        allowCoffEcIndex,
+        allowCoffIndex,
         nameTable,
         maxNameBytes: this.limits.name_bytes,
       });
       if (!step.ok) {
         if (step.error.kind === "name-limit")
           limit("name_bytes", step.error.required);
-        else if (
-          step.error.kind === "inline-name-bounds" &&
-          step.error.length <= step.error.available
-        )
-          limit("name_bytes", step.error.length);
-        else if (step.error.kind === "truncated-header") {
+        else if (step.error.kind === "inline-name-bounds") {
+          const {
+            offset: nameOffset,
+            availableBytes,
+            requiredBytes,
+          } = step.error.range;
+          if (requiredBytes <= availableBytes)
+            limit("name_bytes", requiredBytes);
+          else
+            limitations.push(
+              `Truncated ar member name at byte ${String(nameOffset)}: the header declares ${String(requiredBytes)} byte(s) of inline name, but only ${String(availableBytes)} byte(s) are available in the ${String(fileSize)}-byte file.`,
+            );
+        } else if (step.error.kind === "truncated-header") {
+          const { range } = step.error;
           terminalFailure = truncatedArtifact(
             this.format,
-            `ar member header at byte ${String(offset)} needs ${String(AR_HEADER_BYTES)} bytes; the file holds ${String(fileSize - offset)}.`,
-            {
-              offset,
-              field: "header",
-              availableBytes: fileSize - offset,
-              requiredBytes: AR_HEADER_BYTES,
-            },
+            `ar member header at byte ${String(range.offset)} needs ${String(range.requiredBytes)} bytes; the file holds ${String(range.availableBytes)}.`,
+            { field: "header", ...range },
           );
           limitations.push(terminalFailure.message);
         } else
@@ -184,29 +224,20 @@ export class ArArtifactReader extends PositionalArtifactReader<
       const isNameTable = name.kind === "gnu-table";
       const sourcePath = step.value.name.ok ? step.value.name.value : null;
 
-      const symbolName =
-        name.kind === "symbol-table"
-          ? name.value
-          : name.kind === "bsd-inline" &&
-              sourcePath !== null &&
-              AR_BSD_SYMBOL_NAMES.has(sourcePath)
-            ? sourcePath
-            : undefined;
-      const isSymbolTable =
-        symbolName !== undefined &&
-        !(archiveKind === "thin" && AR_BSD_SYMBOL_NAMES.has(symbolName)) &&
-        !seenOrdinaryMember &&
-        (symbolName === COFF_EC_INDEX ||
-          (nameTable === undefined &&
-            (symbolTables === 0 ||
-              (symbolTables === 1 &&
-                symbolName === "/" &&
-                (firstSymbolName === "/" || firstSymbolName === "/SYM64/")))));
-      const external = archiveKind === "thin" && !isNameTable && !isSymbolTable;
+      const symbolPrefix: ArTablePrefix | undefined = afterSymbolTable(
+        prefix,
+        archiveKind,
+        step.value,
+      );
+      const external =
+        archiveKind === "thin" && !isNameTable && symbolPrefix === undefined;
       const storedBytes = external ? 0 : size;
       const memberEnd = offset + AR_HEADER_BYTES + storedBytes;
       if (memberEnd > fileSize) {
-        limitations.push(`Truncated ar member at byte ${String(offset)}.`);
+        const available = fileSize - (offset + AR_HEADER_BYTES);
+        limitations.push(
+          `Truncated ar member at byte ${String(offset)}: the header declares ${String(storedBytes)} byte(s) of member data, but only ${String(available)} byte(s) are available in the ${String(fileSize)}-byte file.`,
+        );
         break;
       }
       if (isNameTable) {
@@ -214,29 +245,26 @@ export class ArArtifactReader extends PositionalArtifactReader<
           limit("name_table_bytes", size);
           break;
         }
-        if (
-          seenOrdinaryMember ||
-          seenEcIndex ||
-          nameTable !== undefined ||
-          (firstSymbolName !== undefined &&
-            AR_BSD_SYMBOL_NAMES.has(firstSymbolName))
-        )
+        if (prefix === "closed" || prefix === "coff-names")
           misplacedNameTables += 1;
+        prefix = prefix === "linker-pair" ? "coff-names" : "closed";
         nameTable = new ArNameTable(await read(dataOffset, size));
-      } else if (isSymbolTable) {
-        if (archiveKind === "thin" && symbolTables === 1)
+      } else if (name.kind === "coff-index") {
+        prefix = "closed";
+        coffIndex =
+          name.value === COFF_EC_INDEX
+            ? { kind: "ec-symbols" }
+            : {
+                kind: "xfg",
+                range: { header_offset: offset, member_bytes: size },
+              };
+      } else if (symbolPrefix !== undefined) {
+        if (archiveKind === "thin" && symbolPrefix === "linker-pair")
           thinSecondLinkers += 1;
-        if (symbolName === COFF_EC_INDEX) seenEcIndex = true;
-        firstSymbolName ??= symbolName;
+        prefix = symbolPrefix;
         symbolTables += 1;
-        if (
-          headers <= 2 &&
-          name.kind === "symbol-table" &&
-          (name.value === "/" || (headers === 1 && name.value === "/SYM64/"))
-        )
-          leadingCoffLinkerMembers += 1;
       } else {
-        seenOrdinaryMember = true;
+        prefix = "closed";
         const path =
           sourcePath === null
             ? null
@@ -341,7 +369,11 @@ export class ArArtifactReader extends PositionalArtifactReader<
       formatMetadata: {
         kind: "ar",
         archive_kind: archiveKind,
-        symbol_tables: symbolTables,
+        symbol_tables:
+          symbolTables + (coffIndex?.kind === "ec-symbols" ? 1 : 0),
+        ...(coffIndex?.kind === "xfg"
+          ? { coff_xfg_hash_map: coffIndex.range }
+          : {}),
       },
     };
   }

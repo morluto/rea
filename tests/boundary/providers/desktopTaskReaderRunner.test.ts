@@ -15,7 +15,10 @@ import {
 import { parseExactJson } from "../../../src/domain/exactJsonNumber.js";
 import { runReaderHere } from "../../../src/desktop/TaskReaderProcess.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { processHasStopped } from "../../support/process/observePosixProcess.js";
+import {
+  processHasStopped,
+  waitForPosixProcessStopped,
+} from "../../support/process/observePosixProcess.js";
 
 const execute = promisify(execFile);
 const NOTE = "Documents/today.txt";
@@ -377,7 +380,9 @@ it("stops a reader past its timeout, with the processes it started", async () =>
       argv: [
         "sh",
         "-c",
-        `(sleep 3; touch "${home}/late") & echo 'REA x'; sleep 30; : {file}`,
+        '(sleep 3; : > "$1/late") & echo "$!" > "$1/child"; echo "REA x"; sleep 30; : {file}',
+        "sh",
+        home,
       ],
       output: "lines",
       timeout_s: 1,
@@ -385,7 +390,9 @@ it("stops a reader past its timeout, with the processes it started", async () =>
   );
   expect(view?.error).toContain("ran past its 1 s");
   expect(Date.now() - started).toBeLessThan(10_000);
-  await new Promise((resolve) => setTimeout(resolve, 3500));
+  const child = Number(await readFile(join(home, "child"), "utf8"));
+  expect(child).toBeGreaterThan(0);
+  await waitForPosixProcessStopped(child);
   await expect(access(join(home, "late"))).rejects.toMatchObject({
     code: "ENOENT",
   });

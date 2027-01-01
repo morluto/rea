@@ -161,10 +161,11 @@ second block adds no new bytes.
 | An invalid block                                              | Excluded; coverage is unknown and a limitation names the first one and its offset              |
 | A partial final block                                         | Excluded; coverage is unknown and the file may be truncated                                    |
 | Block numbers at or above the block count                     | Payloads are kept; coverage is unknown                                                         |
+| Undefined flag bits                                           | Coverage is unknown; the limitation names the bits, first affected block, and byte offset      |
 | Not-main-flash blocks (`0x1`)                                 | Excluded from regions; count and bytes are reported; their numbering can still change coverage |
 | File-container blocks (`0x1000`)                              | Excluded from regions; their files are not reconstructed, so coverage is unknown               |
 | MD5 (`0x4000`) and extension-tag (`0x8000`) blocks            | Counted and reported as a limitation; neither is decoded or verified                           |
-| Nonzero bytes after the payload of an ordinary block (below)  | Not examined; coverage is unknown and a limitation names the byte count and the first offset   |
+| Nonzero bytes in the padding described below                  | Not examined; coverage is unknown and a limitation names the byte count and the first offset   |
 
 After recognition, REA excludes and reports individual blocks with invalid
 framing. Each block carries its own framing and address, so its neighbours
@@ -181,10 +182,13 @@ data area, while esptool v4.12.0 and v5.6.0 write it right after a shorter final
 payload, so those 24 bytes hold zeros or part of that structure.
 
 The specification pads the rest of the 476-byte data area with zeros.
-File-container blocks store their file name there, and MD5 and extension-tag
-blocks store their structures there. In every other block, not-main-flash
-blocks included, a nonzero byte after the payload is data that REA does not
-read.
+REA skips this check for file containers and extension tags, which can
+use space after the payload. For an MD5-flagged block, REA excludes both
+possible 24-byte metadata locations and checks only the gap between them.
+With an 88-byte payload, that gap covers block offsets 144 through 483.
+For other blocks, including not-main-flash blocks, the check covers the
+whole data area after the payload. Nonzero padding makes coverage unknown
+and leaves the declared payload intact.
 
 ## DfuSe regions and metadata
 
@@ -206,6 +210,9 @@ Element `format_metadata` (`dfuse-element`) records `target_index`,
 `alternate_setting`, `target_name`, `element_index`, `start_address`,
 `end_address` and `length`. `target_name` is `null` when `bTargetNamed` is 0;
 otherwise it is `szTargetName` up to its first NUL, one character per byte.
+If nonzero data follows that NUL inside a named target’s name field, REA
+reports its first file offset and marks coverage `unknown`. The displayed
+name, element bytes and CRC result are unchanged.
 `compare_artifacts` treats an element's alternate setting and target name as
 its declaration, so the same bytes moved to another device memory are
 `changed` in `metadata`.

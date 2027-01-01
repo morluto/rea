@@ -1,7 +1,5 @@
-import { createRequire } from "node:module";
 import { createInterface } from "node:readline";
 
-const require = createRequire(import.meta.url);
 let loadedPath;
 let addon;
 
@@ -14,9 +12,21 @@ const run = async () => {
     for await (const line of lines) {
       if (line.length === 0) continue;
       const payload = JSON.parse(line);
-      const { addonPath, request } = payload;
+      const { addonPath, addonIdentity, request } = payload;
       if (addon === undefined) {
-        addon = require(addonPath);
+        const module = { exports: {} };
+        process.dlopen(module, addonPath);
+        const image = await module.exports.call("loaded_image_verify", [
+          addonPath,
+        ]);
+        if (
+          image.volumeSerial !== addonIdentity.volumeSerial ||
+          image.fileId !== addonIdentity.fileId
+        )
+          throw new Error(
+            "Worker loaded a native image other than the verified one",
+          );
+        addon = module.exports;
         loadedPath = addonPath;
       } else if (loadedPath !== addonPath) {
         throw new Error("Worker received a mismatched native addon path");

@@ -1,3 +1,4 @@
+import { listenOnLoopback } from "../../support/listenOnLoopback.js";
 import { createServer } from "node:http";
 import type { RequestListener, Server } from "node:http";
 
@@ -233,12 +234,6 @@ const startServer = async (
 ): Promise<{ readonly url: URL }> => {
   const server = createServer(handler);
   servers.push(server);
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", resolve);
-  });
-  const address = server.address();
-  if (address === null || typeof address === "string")
-    throw new TypeError("Expected a TCP listener address");
+  const address = await listenOnLoopback(server);
   return { url: new URL(`http://127.0.0.1:${String(address.port)}`) };
 };

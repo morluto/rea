@@ -13,6 +13,7 @@ import {
   cdpCommandDeadlineRecovery,
   selectedCdpCommandTimeoutMs,
 } from "../../domain/browserDeadline.js";
+import { isCdpSessionNotFoundRejection } from "../CdpCommandRejection.js";
 import { CdpTargetSessionOwner } from "../CdpTargetSessionOwner.js";
 import { classifyCdpFrameUrl } from "../CdpCaptureDocuments.js";
 import type { CdpFrameTree } from "../protocol/CdpFrameTree.js";
@@ -32,7 +33,6 @@ import { authorizedMainFrame } from "../CdpAuthorizedMainFrame.js";
 import { cdpOriginScopeRefusal } from "../CdpOriginScopeError.js";
 import type { CdpEndpointDiscovery } from "../CdpEndpoint.js";
 import {
-  attachCdpTargetSession,
   cdpRootDocument,
   failCdpOpenAfterCleanup,
   openCdpEndpoint,
@@ -250,11 +250,13 @@ export class CdpRuntimeSession {
       WEB_RUNTIME_LIMITS.cleanupTimeoutMs,
     );
     const failures: string[] = [];
+    let sessionGone = false;
     let transportFailure: AnalysisError | undefined;
     const send = async (
       method: CdpCommand,
       params: Readonly<Record<string, unknown>> = {},
     ): Promise<void> => {
+      if (sessionGone) return;
       try {
         await this.transport.connection.send(
           method,
@@ -263,6 +265,11 @@ export class CdpRuntimeSession {
           controller.signal,
         );
       } catch (cause: unknown) {
+        if (
+          this.transport.sessionId !== undefined &&
+          isCdpSessionNotFoundRejection(cause)
+        )
+          sessionGone = true;
         failures.push(
           `${method}: ${cause instanceof AnalysisError ? (cause.userMessage ?? cause.message) : errorMessage(cause)}`,
         );
@@ -275,7 +282,7 @@ export class CdpRuntimeSession {
         await send("Runtime.releaseObjectGroup", { objectGroup });
       for (const command of [...this.transport.domainCleanup].reverse())
         await send(command);
-      if (this.transport.sessionId !== undefined) {
+      if (!sessionGone && this.transport.sessionId !== undefined) {
         try {
           await this.transport.connection.send(
             "Target.detachFromTarget",
@@ -284,9 +291,10 @@ export class CdpRuntimeSession {
             controller.signal,
           );
         } catch (cause: unknown) {
-          failures.push(
-            `Target.detachFromTarget: ${cause instanceof AnalysisError ? (cause.userMessage ?? cause.message) : errorMessage(cause)}`,
-          );
+          if (!isCdpSessionNotFoundRejection(cause))
+            failures.push(
+              `Target.detachFromTarget: ${cause instanceof AnalysisError ? (cause.userMessage ?? cause.message) : errorMessage(cause)}`,
+            );
         }
       }
     } finally {
@@ -348,36 +356,24 @@ const openRuntimeTarget = async (
 > => {
   const { discovery, connection } = endpoint;
   const { signal, owner, commandTimeoutMs } = setup;
-  if (connection === undefined) {
-    const authorized = authorizeCdpTarget(discovery, input, operation);
-    return {
-      ...authorized,
-      transport: await openCdpTargetSession(
-        discovery,
-        authorized.target,
-        operation,
-        signal,
-        {
-          maxPayloadBytes: WEB_RUNTIME_LIMITS.protocolBytes,
-          commandTimeoutMs,
-        },
-        owner,
-      ),
-    };
-  }
   try {
     const authorized = authorizeCdpTarget(discovery, input, operation);
     return {
       ...authorized,
-      transport: await attachCdpTargetSession(
-        connection,
+      transport: await openCdpTargetSession(
+        endpoint,
         authorized.target,
         operation,
-        signal,
-        owner,
+        {
+          signal,
+          owner,
+          commandTimeoutMs,
+          maxPayloadBytes: WEB_RUNTIME_LIMITS.protocolBytes,
+        },
       ),
     };
   } catch (cause: unknown) {
+    if (connection === undefined) throw cause;
     return await failCdpOpenAfterCleanup(connection, cause, operation, owner);
   }
 };

@@ -1,4 +1,4 @@
-import { isGregorianCalendarDay } from "../../domain/gregorianCalendar.js";
+import { decodeAsn1Time, isAsn1TimeTag } from "../../domain/asn1Time.js";
 import { decodeAsn1Oid } from "../../domain/asn1Oid.js";
 import {
   Asn1BerFailure,
@@ -362,42 +362,16 @@ const decodeName = (
   };
 };
 
-// RFC 5280 4.1.2.5 and X.690 11.7-11.8: UTC with seconds, a final "Z", and
-// no fractional seconds. UTCTime years 50-99 are 1950-1999, 00-49 are 2000-2049.
-const VALIDITY_TIMES = {
-  0x17: {
-    label: "UTCTime",
-    layout: "YYMMDDHHMMSSZ",
-    form: /^(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})Z$/u,
-  },
-  0x18: {
-    label: "GeneralizedTime",
-    layout: "YYYYMMDDHHMMSSZ",
-    form: /^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})Z$/u,
-  },
-} as const;
-
-const isCalendarInstant = (
-  year: number,
-  [month = 0, day = 0, hour = 24, minute = 60, second = 60]: number[],
-): boolean =>
-  isGregorianCalendarDay(year, month, day) &&
-  hour <= 23 &&
-  minute <= 59 &&
-  second <= 59;
-
 const validityTime = (node: Asn1BerNode, budget: DecodedNameBudget): string => {
-  if (node.tag !== 0x17 && node.tag !== 0x18)
+  if (!isAsn1TimeTag(node.tag))
     return fail("Validity instant is not UTCTime or GeneralizedTime.");
   chargeDecodedName(budget, node.content.length * 6);
-  const { label, layout, form } = VALIDITY_TIMES[node.tag];
   const text = node.content.toString("latin1");
-  const [year = 0, ...rest] = form.exec(text)?.slice(1).map(Number) ?? [];
-  if (rest.length === 0)
-    return fail(`${label} validity instant is not ${layout}.`);
-  const fullYear = node.tag === 0x17 ? year + (year < 50 ? 2000 : 1900) : year;
-  if (!isCalendarInstant(fullYear, rest))
-    return fail(`${label} validity instant is not a calendar time.`);
+  const time = decodeAsn1Time(node.tag, text);
+  if (time.status === "invalid-form")
+    return fail(`${time.label} validity instant is not ${time.layout}.`);
+  if (time.status === "invalid-calendar")
+    return fail(`${time.label} validity instant is not a calendar time.`);
   return text;
 };
 

@@ -6,23 +6,6 @@ Use a native provider to discover functions, inspect instructions and pseudocode
 follow references, and examine database types. Static resources and runtime
 observation complement that analysis when they answer a specific question.
 
-`inspect_macho` reports build platforms from the selected slice. Legacy
-`LC_VERSION_MIN_IPHONEOS`, `LC_VERSION_MIN_TVOS` and
-`LC_VERSION_MIN_WATCHOS` commands are interpreted with the Mach-O CPU type, so
-Intel slices report simulator platforms while device CPU slices keep the
-device platform. A chained-import row ending in `+0x...` is ambiguous in
-dyld's text output: it may be an addend or part of a literal symbol name. REA
-settles it with the name the slice's chained-fixup import table holds at the
-row's ordinal: a row that is that name plus the suffix reports the name and
-the suffix as `addend`, and a row equal to that name keeps the suffix in
-`name`. When the table is unusable or names something else, REA keeps the full
-expression in `raw_name`, sets `name` and `addend` to null, and marks
-`name_status: "ambiguous"`; it does not synthesize a symbol identity.
-Each import and export `name` is the exact symbol-table spelling, such as
-`_main`; `runtime_name` is the derived name LLDB and `dlsym` use, such as `main`,
-and is null when `name` is null. See [native call observation](#native-call-observation) for
-breakpoint names.
-
 ## Start with a function
 
 Set up [Ghidra](../../getting-started/installation.md#ghidra) for these examples.
@@ -168,6 +151,17 @@ body are excluded. `procedure_references` returns internal and external edges;
 The reference collector's semantics participate in the analysis profile, so
 older snapshots cannot replay the former incomplete results under this profile.
 
+To find the code that uses any part of a table, structure or string, pass its
+address with `direction: "incoming"` and `size` in bytes (Ghidra only). A plain
+address lookup covers only that one address, so it misses code that reads the
+middle of a table or points past the start of a string. With `size`, `range`
+gives the first and last byte covered, and each edge's `target_address` is the
+exact byte referenced. Include the terminator in `size` if a reference to it
+matters to you. The CLI equivalent is
+`rea procedure-references ./program 0x402000 --direction incoming --size 256 --provider ghidra`.
+An index computed at run time is usually recorded only at the start of the table,
+or not at all, so an empty range is not proof that nothing uses it.
+
 For a bounded handoff, request `procedure_references` with `detail: "summary"`.
 The summary retains the complete observation and reports the selected procedure,
 direction and counts. Page it with `inspect_analysis_view`, using the summary's
@@ -242,9 +236,12 @@ annotations. It does not make those edits eligible for an immutable snapshot.
 Snapshot closes drain earlier provider requests before saving and keep later
 requests waiting until the save and close finish. A concurrent successful edit
 therefore rejects the snapshot save and leaves the edited session open.
-After metadata edits, snapshot saves and imports remain unavailable in that
-session. Use `export_evidence_bundle` to retain the observations, close without
-`snapshot_path`, and reopen the target before importing or saving a snapshot.
+After metadata edits, call `export_evidence_bundle` with an absolute
+destination `path` to save the observations. To save or replay an analysis
+snapshot again, call `close_binary` without `snapshot_path` and reopen the
+target. To add historical Evidence from a snapshot to the current
+investigation, call `import_evidence_bundle` with the snapshot's absolute
+`path` and `snapshot: true`. The import keeps the edited database open.
 
 Hopper executable opens use an owned private image verified against the digest
 selected by `open_binary`. The ordinary ELF/PE path and configured loader overrides
@@ -327,11 +324,12 @@ Other terminal or trap flows retain the provider's classification, and this
 inspection does not change function extents or prove a calling convention.
 The analysis profile commits this decoder behavior. Snapshots from the earlier
 profile produce a profile mismatch rather than replaying the former generic
-terminal result. The old snapshot's `evidence_bundle` remains valid retained
-Evidence: copy that object to a separate JSON file and use `rea evidence-import`
-to validate it. Run analysis without the old snapshot and save a fresh one
-under the current profile. Other providers may omit the classification
-evidence field.
+terminal result. Call `import_evidence_bundle` with the old snapshot path and
+`snapshot: true` to validate the snapshot and import its historical Evidence.
+On the CLI, `rea evidence-import /absolute/path/to/analysis.json --snapshot`
+validates the snapshot and counts its records. Run analysis without the old
+snapshot and save a fresh one under the current profile. Other providers may
+omit the classification evidence field.
 
 Call resolution reports direct, resolved indirect, ambiguous, unresolved and
 non-call outcomes from static call references. A `direct` result describes
@@ -983,6 +981,24 @@ cannot be represented as safe JSON integers retain an exact hexadecimal field;
 the corresponding numeric field is null. A section alignment too large to
 represent in bytes retains `alignment_exponent` instead.
 
+Read build platforms for the selected slice. For legacy
+`LC_VERSION_MIN_IPHONEOS`, `LC_VERSION_MIN_TVOS`, and
+`LC_VERSION_MIN_WATCHOS` commands, REA uses the slice's CPU type. Intel
+slices report simulator platforms. Device slices report device platforms.
+
+Use `name` for the exact import or export spelling. A chained-import row from
+`dyld_info` that ends in `+0x...` can describe an addend or a literal symbol
+name. REA looks up the row's ordinal in the slice's chained-fixup import
+table. If the row matches the table name plus the suffix, the suffix becomes
+`addend`. If the row matches the full table name, `name` keeps the suffix.
+When the table is unusable or neither name matches, REA preserves the full
+expression in `raw_name`, leaves `name` and `addend` null, and reports
+`name_status: "ambiguous"`.
+
+Use the derived `runtime_name` for LLDB or `dlsym` when it is available.
+It is null when `name` is null. See
+[native call observation](#native-call-observation) for breakpoint names.
+
 With `detail` omitted, `inspect_macho` returns complete Evidence inline when it
 fits the
 [agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
@@ -1355,7 +1371,8 @@ complete observation.
   metaclass objects and successfully decoded objects.
   A class whose `class_ro_t` sets `RO_HAS_SWIFT_INITIALIZER` gets its field
   layout from the Swift metadata initializer at load. In such a class, an ivar
-  with a stored offset of 0 has a null `offset`. An ivar with a stored size of 0
+  whose offset is stored as 0, or is held in zero-fill memory such as
+  `__DATA,__common`, has a null `offset`. An ivar with a stored size of 0
   has a null `size`, `alignment` and `type_encoding`. Either row is partial with
   `ivar_layout_assigned_at_load`. A field of a zero-size type, such as `Void`,
   has the same stored bytes as a placeholder, and the ivar list does not record
@@ -1618,6 +1635,32 @@ without abandoning host resources. REA does not
 launch or own the selected application. UI actions may change application data
 or trigger network activity.
 
+Read a saved `capture_native_ui_scenario` Evidence record without interacting
+with the application. Pass either request to `inspect_analysis_view` over MCP
+or save it as `request.json` and run `rea inspect-analysis-view request.json --json`.
+
+```json
+{
+  "source": { "kind": "evidence-file", "path": "/absolute/scenario.json" },
+  "view": { "kind": "summary" }
+}
+```
+
+For step pages, replace `view` with
+`{"kind":"native-ui-scenario","offset":0,"limit":10}`. Follow
+`coverage.next_offset` through recorded order. Each item keeps the original
+index, recognized action (otherwise null), outcome and before/after counts.
+A null `after` means no snapshot was recorded. A zero node count describes
+only retained nodes. Check the capture flags, which are null if unrecorded.
+
+The summary separates the first failed or cancelled step from the first
+step with a missing after snapshot, truncation, a reported gap or a missing
+requested screenshot. It reports the initial snapshot separately and counts
+after snapshots once, since each can recur as the next step's before snapshot.
+Both views keep the original file identity and its display path when available.
+Use the parent Evidence for window details, input text, images and gap reasons.
+A standalone `partial_observation` needs an Evidence envelope to be a source.
+
 ## Windows read-only process sampling
 
 `sample_windows_process` / `rea sample-windows-process <pe-executable> --pid <pid>`
@@ -1663,7 +1706,10 @@ Caller controls bound every dimension: `duration_ms` (`0` for a single
 snapshot, up to 180000 ms, default 2000), `interval_ms` (50..60000, default
 250), `max_samples` (1..1000, default 100), `max_threads` (1..4096, default
 256), `max_modules` (1..4096, default 512), `include_threads`, and
-`include_modules`, alongside the fixed 64 MiB output budget. Cancelling
+`include_modules`, alongside a cumulative output budget (default 64 MiB,
+overridable on this call with `producer_limits.output_bytes` / CLI
+`--producer-limits` up to 256 MiB; budget refusals report `adjustable_budget`
+and do not raise the fixed 64 MiB per-reply worker protocol limit). Cancelling
 mid-window returns `AnalysisCancelledError` with all already-collected samples
 in `partial_observation`; if the target exits mid-window, collected samples are
 returned cleanly with `exited_during_sampling: true` and `coverage: "partial"`.
@@ -1898,6 +1944,7 @@ changes nothing:
 | Unnamed enum; unnamed struct or union other than `typedef struct { } name`                                                                                                     | refused            | refused                                                                                                                                                                 |
 | Repeated parameter or member name; struct, union or enum without members (Ghidra invents one for an undefined tag)                                                             | refused            | refused                                                                                                                                                                 |
 | Array parameter (Ghidra stores a pointer)                                                                                                                                      | refused            | not applicable                                                                                                                                                          |
+| Array of functions, such as `int f[2](void)`; function that returns a function, such as `int f(int)(void)` (Ghidra stores `int f(void)`)                                       | refused            | not applicable                                                                                                                                                          |
 | A type name the database holds as different types                                                                                                                              | refused            | refused                                                                                                                                                                 |
 | Anything Ghidra's parser reports a diagnostic for, such as a repeated enumerator name                                                                                          | refused            | refused                                                                                                                                                                 |
 | An enum value, array size or bit-field width other than one decimal or hex integer literal, optionally negated, without suffixes; a value or implicit enumerator outside `int` | not applicable     | refused                                                                                                                                                                 |
@@ -2211,6 +2258,34 @@ Inspect `searched` for page coverage and skipped uninitialized blocks. A
 missing match does not establish absence from uninitialized or excluded memory.
 See [Ghidra byte search](../../providers/ghidra-provider.md#masked-byte-search) for mask and coverage
 semantics. This query never executes or modifies target bytes.
+
+## Find a function in another build
+
+After an update, a function you already know usually has a new address. To find
+it with Ghidra:
+
+1. Open the old build and call `derive_byte_signature` with the function's entry
+   address. Bytes that encode addresses are left open, so the signature still
+   matches after code moves.
+2. If `status` is `ambiguous`, the function looks like the places in
+   `competing`. Raise `max_length` if `limited_by` is `max_length`, or use a more
+   distinctive address inside the function.
+3. Open the new build and pass `pattern` to `search_bytes`, with `mask` if it is
+   not null.
+
+One match is the function's new address. Several matches are candidates to check
+by hand. No match means that these instructions changed, or are outside searched
+memory; it does not show that the function was removed. The search result lists
+skipped blocks.
+
+A match shows that the first instructions are the same, not the whole function.
+Compare both versions with `analyze_function` and `compare_functions` before you
+carry a finding over. REA does not copy names to the new build; use
+`set_addresses_names` for that.
+
+In the CLI, run `rea derive-byte-signature ./old 0x401000 --provider ghidra`,
+then `rea search-bytes ./new PATTERN --provider ghidra`. Add `--mask MASK` if
+the signature has a mask.
 
 ## Find code that uses a constant
 

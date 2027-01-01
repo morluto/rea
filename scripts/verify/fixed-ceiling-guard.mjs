@@ -1,4 +1,5 @@
 import ts from "typescript6";
+import { mayContainStringText } from "./string-literal-guard.mjs";
 
 const FIXED_CEILING_HELPERS = new Map([
   ["fixedAllowanceOptions", 0],
@@ -8,7 +9,7 @@ const FIXED_CEILING_HELPERS = new Map([
 ]);
 
 const FIXED_ALLOWANCE = "fixedAllowance";
-const DECLARATION_NAMES = [FIXED_ALLOWANCE, ...FIXED_CEILING_HELPERS.keys()];
+const HELPER_NAMES = [...FIXED_CEILING_HELPERS.keys()];
 
 const OWNER_KEYS = new Set([
   "limit",
@@ -127,8 +128,8 @@ export const fixedCeilingFacts = (content, path) => {
   let authoredOnlyRefusals = 0;
   if (
     !countAuthored &&
-    !content.includes("\\") &&
-    !DECLARATION_NAMES.some((name) => content.includes(name))
+    !mayContainStringText(content, FIXED_ALLOWANCE) &&
+    !HELPER_NAMES.some((name) => content.includes(name))
   )
     return { declarations, authoredOnlyRefusals };
   const source = ts.createSourceFile(

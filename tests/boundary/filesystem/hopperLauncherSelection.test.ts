@@ -2,7 +2,7 @@ import { accessSync, constants, statSync } from "node:fs";
 import { mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 
 import {
   runDoctor,
@@ -10,6 +10,12 @@ import {
 } from "../../../src/application/Doctor.js";
 import { defaultHopperLauncherPath } from "../../../src/hopperPaths/HopperLauncherDiscovery.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+
+vi.mock(
+  import("../../../src/contracts/catalog/defaultCatalogIdentity.js"),
+  () =>
+    import("../../../src/contracts/catalog/defaultCatalogIdentity.fixture.js"),
+);
 
 const installedSystemHopper = (home: string): boolean => {
   try {

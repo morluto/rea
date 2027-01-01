@@ -23,8 +23,15 @@ it("reads unsigned COFF fields inside the supplied 40-byte view", () => {
     },
   });
   for (let size = 0; size < header.length; size++)
-    expect(readPeSectionHeader(header.subarray(0, size))).toMatchObject({
+    expect(readPeSectionHeader(header.subarray(0, size))).toEqual({
       ok: false,
-      error: { kind: "malformed" },
+      error: expect.objectContaining({
+        kind: "truncated",
+        failure: expect.objectContaining({
+          format: "pe",
+          field: "section header",
+          extent: { availableBytes: size, requiredBytes: 40 },
+        }),
+      }),
     });
 });

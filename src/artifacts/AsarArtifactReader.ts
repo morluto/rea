@@ -1,3 +1,4 @@
+import { asarUnpackedPath } from "../domain/artifactNameSelection.js";
 import { reportedSystemCode } from "../kernel/reportedSystemCode.js";
 import { appendCallerPath } from "../filesystem/callerPath.js";
 import { localPathStringSchema } from "../domain/localPath.js";
@@ -614,7 +615,9 @@ export class AsarArtifactReader implements ArtifactReader {
         `ASAR unpacked member path cannot be represented without replacement: ${JSON.stringify(entry.path)}`,
         "ASAR unpacked member path cannot be represented without replacement on the local filesystem; companion bytes were not read and no content hash or child artifact was produced.",
       );
-    const unpackedRoot = `${this.options.selectedPath ?? this.path}.unpacked`;
+    const unpackedRoot = asarUnpackedPath(
+      this.options.selectedPath ?? this.path,
+    );
     let handle: SharedAsarFileHandle | undefined;
     try {
       await this.#validateSelectedArchive();
@@ -859,17 +862,21 @@ const asarCoverage = (
       limitations: ["ASAR header extents were not established."],
     };
   const dataStart = 8 + extents.headerBytes;
-  const members = listed.flatMap((facts) => {
-    if (facts.kind !== "file" || facts.unpacked || facts.size === null)
-      return [];
+  const members: { offset: number; size: number }[] = [];
+  let unreadableMembers = 0;
+  for (const facts of listed) {
+    if (facts.kind !== "file" || facts.unpacked) continue;
     const offset = packedStart(facts, extents);
-    return offset !== undefined &&
-      Number.isSafeInteger(offset) &&
-      offset <= extents.archiveBytes &&
-      facts.size <= extents.archiveBytes - offset
-      ? [{ offset, size: facts.size }]
-      : [];
-  });
+    if (
+      facts.size === null ||
+      offset === undefined ||
+      !Number.isSafeInteger(offset) ||
+      offset > extents.archiveBytes ||
+      facts.size > extents.archiveBytes - offset
+    )
+      unreadableMembers += 1;
+    else members.push({ offset, size: facts.size });
+  }
   const unaccounted = unaccountedBytes(
     dataStart,
     extents.archiveBytes,
@@ -891,6 +898,11 @@ const asarCoverage = (
       ? []
       : [
           `${String(unaccounted.bytes)} byte(s) in ${String(unaccounted.ranges)} range(s), the first at offset ${String(unaccounted.firstOffset)}, lie after the ASAR header outside every readable packed member and were not exposed as entries.`,
+        ]),
+    ...(unreadableMembers === 0
+      ? []
+      : [
+          `${String(unreadableMembers)} packed ASAR member(s) could not be read because the declared offset is missing or invalid, the declared size is unreadable, or the declared range extends outside the archive.`,
         ]),
   ];
   return {

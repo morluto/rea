@@ -1,4 +1,4 @@
-import { firmwareInputFileSizeConstraint } from "../FirmwareFailures.js";
+import { artifactFileSizeConstraintFor } from "../../providers/offlineArtifactFailure.js";
 import {
   isParseLimit,
   parseLimitConstraint,
@@ -48,23 +48,25 @@ export class FirmwareMmioProvider implements FirmwareMmioPort {
     const progress: MmioInspectionProgress = {};
     const { architecture } = input;
     try {
-      return await this.#resources.run(async () =>
-        ok(
-          isLiteralPoolArchitecture(architecture)
-            ? await inspectLiteralPools(
-                { ...input, architecture },
-                options,
-                this.#resources,
-                progress,
-              )
-            : await inspectSplitImmediate(
-                { ...input, architecture },
-                options,
-                this.#resources,
-                this.#fileSystem,
-                progress,
-              ),
-        ),
+      return await this.#resources.run(
+        async () =>
+          ok(
+            isLiteralPoolArchitecture(architecture)
+              ? await inspectLiteralPools(
+                  { ...input, architecture },
+                  options,
+                  this.#resources,
+                  progress,
+                )
+              : await inspectSplitImmediate(
+                  { ...input, architecture },
+                  options,
+                  this.#resources,
+                  this.#fileSystem,
+                  progress,
+                ),
+          ),
+        options?.signal,
       );
     } catch (cause) {
       return err(mmioFailure(cause, input, progress));
@@ -133,14 +135,9 @@ const mmioFailure = (
         }
         return undefined;
       },
-      fileSize: (failure) =>
-        firmwareInputFileSizeConstraint(
-          OPERATION,
-          FORMAT,
-          failure,
-          firmwareMmioBudgetLimit("max_file_bytes", input.max_file_bytes),
-          FIRMWARE_MMIO_BUDGETS.max_file_bytes.maximum,
-        ),
+      fileSize: artifactFileSizeConstraintFor(OPERATION, FORMAT, () =>
+        firmwareMmioBudgetLimit("max_file_bytes", input.max_file_bytes),
+      ),
     },
     progress.observed,
     progress.completed,

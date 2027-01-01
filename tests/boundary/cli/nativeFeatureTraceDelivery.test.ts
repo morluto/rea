@@ -1,3 +1,5 @@
+import { directAnalysisDependencies } from "../../fixtures/directAnalysisDependencies.js";
+import { serveInProcessCli } from "../../support/cli/serveInProcessCli.js";
 import { noProviderEffects } from "../../fixtures/analysisExecution.js";
 import { createCommandCli } from "../../support/cli/commandCli.js";
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
@@ -10,9 +12,7 @@ import {
   type AnalysisProvider,
 } from "../../../src/ports/AnalysisProvider.js";
 import { runDirectAnalysis } from "../../../src/application/DirectAnalysis.js";
-import type { DirectAnalysisDependencies } from "../../../src/application/DirectAnalysisDependencies.js";
 import { registerCoreBinaryCommands } from "../../../src/cli/coreBinaryCommands.js";
-import { parseConfig } from "../../../src/config/parseConfig.js";
 import { createAnalysisProfile } from "../../../src/domain/analysisProfile.js";
 import { createEvidence } from "../../../src/domain/evidence.js";
 import { parseEvidenceBundle } from "../../../src/domain/evidenceBundle.js";
@@ -32,30 +32,20 @@ const verifyReplay = async (
   traceId: string | undefined,
 ) => {
   const output = join(root, "replay-evidence.json");
-  let stdout = "";
-  await cli.serve(
-    [
-      "trace",
-      path,
-      "goal",
-      "--provider",
-      "fixture",
-      "--snapshot",
-      snapshot,
-      "--detail",
-      "summary",
-      "--evidence_output",
-      output,
-      "--json",
-    ],
-    {
-      env: {},
-      stdout: (text) => {
-        stdout += text;
-      },
-      exit: () => undefined,
-    },
-  );
+  const { stdout } = await serveInProcessCli(cli, [
+    "trace",
+    path,
+    "goal",
+    "--provider",
+    "fixture",
+    "--snapshot",
+    snapshot,
+    "--detail",
+    "summary",
+    "--evidence_output",
+    output,
+    "--json",
+  ]);
   const response = JSON.parse(stdout);
   expect(response, JSON.stringify(response)).toHaveProperty("summary");
   const bundle = parseEvidenceBundle(
@@ -140,14 +130,7 @@ it.each([
       },
     };
     const createSession = () => createTestBinarySession(provider);
-    const dependencies: DirectAnalysisDependencies = {
-      readConfiguration: () => parseConfig({}),
-      createBinarySession: createSession,
-      createNativeDispatchBinarySession: createSession,
-      createArtifactBinarySession: createSession,
-      createNativeBinarySession: createSession,
-      createManagedBinarySession: createSession,
-    };
+    const dependencies = directAnalysisDependencies(createSession);
     const cli = createCommandCli();
     registerCoreBinaryCommands(
       cli,
@@ -156,29 +139,19 @@ it.each([
         runDirectAnalysis(dependencies, target, tool, args, options),
       {},
     );
-    let stdout = "";
-    await cli.serve(
-      [
-        "trace",
-        path,
-        "goal",
-        "--provider",
-        "fixture",
-        ...(replay ? ["--snapshot", snapshot] : []),
-        "--detail",
-        detail,
-        "--evidence_output",
-        output,
-        "--json",
-      ],
-      {
-        env: {},
-        stdout: (text) => {
-          stdout += text;
-        },
-        exit: () => undefined,
-      },
-    );
+    const { stdout } = await serveInProcessCli(cli, [
+      "trace",
+      path,
+      "goal",
+      "--provider",
+      "fixture",
+      ...(replay ? ["--snapshot", snapshot] : []),
+      "--detail",
+      detail,
+      "--evidence_output",
+      output,
+      "--json",
+    ]);
     const response = JSON.parse(stdout);
     if (missing) {
       expect(response).toMatchObject({

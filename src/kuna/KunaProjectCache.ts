@@ -76,6 +76,8 @@ import type { KunaProcessLauncher } from "./KunaCommand.js";
 import { KUNA_PROVIDER_ID } from "./KunaRelease.js";
 import { releaseProducerIdentity } from "../filesystem/ProducerIdentity.js";
 import { errorMessage } from "../kernel/errorMessage.js";
+import type { TargetFunctionBounds } from "../domain/functionBounds.js";
+import { kunaFunctionBoundsParameter } from "./KunaFunctionBounds.js";
 import {
   KEY_PATTERN,
   MANIFEST_MAX_BYTES,
@@ -118,6 +120,7 @@ export interface KunaProjectRequest {
   readonly installation: KunaInstallation;
   readonly targetPath: string;
   readonly targetSha256: string;
+  readonly functionBounds?: TargetFunctionBounds;
   readonly signal?: AbortSignal;
   readonly onStatus?: (status: KunaExportStatus) => void;
   readonly deadline: KunaDeadline;
@@ -426,6 +429,9 @@ export class KunaProjectCache {
       kunaVersion: installation.version,
       jobs: installation.configuration.jobs,
       externalSpecs: installation.externalSpecIdentities,
+      functionBounds:
+        request.functionBounds &&
+        kunaFunctionBoundsParameter(request.functionBounds),
     });
     const running = this.#inflight.get(key);
     if (running !== undefined && !running.controller.signal.aborted)
@@ -873,6 +879,7 @@ export class KunaProjectCache {
       installation: request.installation,
       targetPath: request.targetPath,
       targetSha256: request.targetSha256,
+      functionBounds: request.functionBounds,
       workspace: staging,
       output: join(staging, "entry", "project"),
       signal,
@@ -934,6 +941,13 @@ export class KunaProjectCache {
         kuna_version: request.installation.version,
         jobs: request.installation.configuration.jobs,
         external_specs: [...request.installation.externalSpecIdentities],
+        ...(request.functionBounds === undefined
+          ? {}
+          : {
+              function_bounds: kunaFunctionBoundsParameter(
+                request.functionBounds,
+              ),
+            }),
       },
       files: exported.files,
       summary: exported.summary,

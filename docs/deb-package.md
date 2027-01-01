@@ -29,6 +29,10 @@ that are neither `debian-binary`, `control.tar*`, nor `data.tar*` stay in
 with the same role is also listed in `extra_member_names`, is not decoded, and
 keeps coverage partial.
 
+Sparse files in either inner tar return `unsupported`. This includes GNU
+sparse entries and pax records with `SCHILY.realsize` or `SUN.holesdata`.
+The stored payload alone cannot establish the file's logical contents.
+
 If `coverage.status` is `partial` while `issues` and
 `ar.extra_member_names` are both empty, check `limitations` for bytes
 after the end marker inside `control.tar` or `data.tar`. For example,
@@ -38,14 +42,40 @@ the entry list and `coverage.examined_data_bytes` unchanged but makes
 coverage partial. The limitation names the affected tar and counts the
 two nonzero bytes, even though the entire block was examined.
 
+A separate limitation counts nonzero bytes left after a compressed stream. For
+gzip, these are the bytes after the last gzip member. For Zstandard, they
+are the bytes after the last complete frame, including any one to three bytes
+that start another frame marker. A full marker followed by a cut frame is a
+truncated stream. REA inventories the archive and reports `partial` coverage
+when nonzero bytes follow a stream. `dpkg-deb` can still list and extract a
+package with a few such bytes after gzip. Zero bytes in that place do not
+affect coverage.
+
 REA reads only the first paragraph of the `control` file. The resulting
 `control` holds Package, Version (epoch, upstream, revision), Architecture,
 Maintainer, Installed-Size, Section, Priority, Homepage, the Description
 synopsis, Source, Multi-Arch, and Essential. Relationship fields
 Depends, Pre-Depends, Recommends, Suggests, Conflicts, Breaks, Replaces,
 Provides, and Enhances are parsed into groups of alternatives with version
-operators and architecture qualifiers. Missing optional fields stay `null`,
-not empty lists or empty strings.
+operators and architecture qualifiers. The obsolete operators `<` and `>` are
+reported as `<=` and `>=`, which is how `dpkg` reads them, and
+`obsolete_operator` holds the operator the package declares. Missing optional
+fields stay `null`, not empty lists or empty strings.
+
+Relationship versions and `Version` use the same checks for epochs, empty
+version parts, and internal whitespace. For example, `Depends: libold (>= 1:) | libnew (>= 1:2.0-3)`
+retains `libnew` and reports an unreadable alternative for `libold` because
+its upstream version is empty. Coverage is `partial`.
+
+REA checks `Package`, `Version`, and `Architecture` in the first paragraph.
+Each missing or empty identity field produces a `malformed` issue and makes
+coverage `partial`. Values in later paragraphs cannot fill these gaps.
+
+A repeated field in the first paragraph makes coverage `partial`.
+For example, `Depends: libc6` followed by `depends: zlib1g` leaves
+`control.relationships.depends` as `null`. Neither line takes precedence.
+One malformed issue counts the repeated field names, ignoring case.
+Other fields and the file inventory remain available.
 
 If an expected dependency is missing, check for a blank line before
 `Depends`. For example, placing `Depends: libc6` directly after
@@ -62,9 +92,14 @@ never executed. The `triggers` file is a dpkg directive list, not a maintainer
 script, so it is not counted here.
 
 `data_entries` inventories data.tar paths with type, mode, size, owner, and
-symlink or hardlink target. `md5sums_cross_check` compares listed md5sums
-paths to regular files and hard links in that inventory. It skips symbolic
-links and does not hash file contents.
+symlink or hardlink target. PAX `uid` and `gid` records override the numeric
+owner IDs in the tar header. An empty value restores the header ID. A
+nonempty value outside the decimal range 0 through 9007199254740991 or
+with nondecimal characters gives `null` for that ID.
+
+`md5sums_cross_check` compares listed md5sums paths to regular files and
+hard links in that inventory. It skips symbolic links and does not hash
+file contents.
 
 For example, suppose `md5sums` lists `usr/bin/tool` and `usr/bin/alias`.
 The data archive contains the regular file `tool` and an alias pointing
@@ -87,6 +122,12 @@ interpreting the result. A missing file has `present: false` and
 An empty, readable `md5sums` has `count: 0` and still produces a cross-check.
 For example, with two regular files in the data inventory, `listed` is 0
 and `missing_from_md5sums` is 2 even when coverage is `complete`.
+
+Debian packaging tools leave conffiles out of `md5sums`, because the
+administrator may edit them. `conffiles_missing_from_md5sums` says how many of
+`missing_from_md5sums` the package declares in `conffiles`. When the two counts
+are equal, no other file is missing from `md5sums`. The field is absent when
+`conffiles` is not valid UTF-8, and in Evidence saved before the field existed.
 
 gzip, Zstandard, xz, and uncompressed control/data members are decoded
 in-process. xz uses `@napi-rs/lzma` under the same `max_control_bytes` and
@@ -160,7 +201,10 @@ parsed control archive remain available on that refusal.
 Caller-selected budgets (`max_file_bytes`, `max_ar_members`,
 `max_control_entries`, `max_data_entries`, `max_control_bytes`,
 `max_data_bytes`) fail as `resource_constraint` when exceeded and name the
-option that may move.
+option that may move. When the measured package size fits the 512 MiB
+file ceiling, `details.limit.required_value` gives the byte count needed for
+`max_file_bytes`. Larger files report `fixed_ceiling` without a parameter
+retry. This check takes place before the ar archive is parsed.
 
 For `max_data_bytes`, budget for the entire decompressed tar stream,
 including headers and padding. Neither the compressed ar member size nor

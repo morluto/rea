@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 
+import { expectResultValue } from "../../../tests/support/expectResultValue.js";
 import {
   hasRomfsMagic,
   inventoryRomfsImage,
-  parseRomfsImage,
   ROMFS_DIRECTORY_DEPTH_LIMIT,
   ROMFS_NAME_BYTES_LIMIT,
   ROMFS_PATH_BYTES_LIMIT,
@@ -14,10 +14,42 @@ import {
 } from "./romfs.js";
 import { buildRomfsImage, type RomfsFixtureNode } from "./romfs.fixture.js";
 
+const parseRomfsImage = async (
+  ...args: Parameters<typeof inventoryRomfsImage>
+) => {
+  const result = await inventoryRomfsImage(...args);
+  if (result.ok) expect(result.value.stoppedBy).toBeUndefined();
+  return result;
+};
+
+type Inventory = Awaited<ReturnType<typeof inventoryRomfsImage>>;
+
+const walkStop = (result: Inventory) => {
+  const image = expectResultValue(result);
+  expect(image.complete).toBe(false);
+  return image.stoppedBy;
+};
+
+const expectWalkLimit = (result: Inventory, name: string) => {
+  expect(walkStop(result)).toMatchObject({
+    kind: "limit",
+    failure: { kind: "limit", limit: { name } },
+  });
+};
+
 const bufferReader = (bytes: Buffer) => ({
   read: async (offset: number, length: number): Promise<Buffer> =>
     Buffer.from(bytes.subarray(offset, offset + length)),
 });
+
+const parseVolume = (bytes: Buffer) =>
+  parseRomfsImage(bytes.length, bufferReader(bytes));
+
+const parsedVolume = async (bytes: Buffer) => {
+  const result = await parseVolume(bytes);
+  if (!result.ok) throw result.error;
+  return result.value;
+};
 
 describe("romfs domain parser", () => {
   it("recognizes -rom1fs- magic independently of the 16-byte superblock", () => {
@@ -42,23 +74,83 @@ describe("romfs domain parser", () => {
     expect(romfsPaddedStringBytes(32)).toBe(48);
   });
 
+  it.each([18, 127])(
+    "reports nonzero name padding at byte %i with valid checksums",
+    async (offset) => {
+      const { bytes } = buildRomfsImage({
+        volumeName: "v",
+        entries: [{ kind: "file", name: "a", content: "abc" }],
+      });
+      expect(bytes[offset]).toBe(0);
+      bytes[offset] = 0x41;
+      if (offset === 127)
+        bytes.writeUInt32BE(bytes.readUInt32BE(108) - 0x41, 108);
+      else bytes.writeUInt32BE(bytes.readUInt32BE(12) - 0x4100, 12);
+      const result = await parseRomfsImage(bytes.length, bufferReader(bytes));
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      expect(result.value.entries.map((entry) => entry.path)).toEqual(["a"]);
+      expect(result.value.complete).toBe(false);
+      expect(result.value.limitations).toEqual([
+        `Nonzero romfs name padding at file offset ${String(offset)} was not exposed as an entry.`,
+      ]);
+    },
+  );
+
+  it("reports nonzero spec_info on entries whose type requires it to be zero", async () => {
+    const built = buildRomfsImage({
+      entries: [
+        { kind: "file", name: "a", content: "abc" },
+        { kind: "socket", name: "s" },
+        { kind: "symlink", name: "l", target: "a" },
+        { kind: "fifo", name: "f" },
+      ],
+    });
+    const clean = await parseVolume(built.bytes);
+    const setSpecInfo = (name: string, value: number) => {
+      const offset = built.headerOffsets.get(name)!;
+      const end = offset + 16 + romfsPaddedStringBytes(Buffer.byteLength(name));
+      built.bytes.writeUInt32BE(value, offset + 4);
+      built.bytes.writeUInt32BE(0, offset + 12);
+      built.bytes.writeUInt32BE(
+        (0 - romfsWordSum(built.bytes.subarray(offset, end))) >>> 0,
+        offset + 12,
+      );
+      return offset + 4;
+    };
+    const first = setSpecInfo("a", 0x100);
+    setSpecInfo("s", 1);
+    setSpecInfo("l", 1);
+    setSpecInfo("f", 1);
+    const result = await parseVolume(built.bytes);
+    expect(clean).toMatchObject({ ok: true, value: { complete: true } });
+    expect(result).toMatchObject({
+      ok: true,
+      value: {
+        complete: false,
+        entries: [
+          { path: "a", entryType: "file", size: 3, specInfo: 0x100 },
+          { path: "l", entryType: "symlink", size: 1, specInfo: 1 },
+        ],
+        limitations: [
+          `romfs contains 4 file headers with nonzero spec_info where the field must be zero; the first observed field is at offset 0x${first.toString(16).padStart(8, "0")} and was not interpreted.`,
+        ],
+      },
+    });
+  });
+
   it("parses an empty romfs volume cleanly", async () => {
     const built = buildRomfsImage({
       volumeName: "empty-vol",
       entries: [],
       includeRootDotEntries: false,
     });
-    const result = await parseRomfsImage(
-      built.bytes.length,
-      bufferReader(built.bytes),
-    );
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
-    expect(result.value.complete).toBe(true);
-    expect(result.value.limitations).toEqual([]);
-    expect(result.value.entries).toEqual([]);
-    expect(result.value.omissions).toEqual([]);
-    expect(result.value.metadata).toEqual({
+    const volume = await parsedVolume(built.bytes);
+    expect(volume.complete).toBe(true);
+    expect(volume.limitations).toEqual([]);
+    expect(volume.entries).toEqual([]);
+    expect(volume.omissions).toEqual([]);
+    expect(volume.metadata).toEqual({
       kind: "romfs",
       volume_name: "empty-vol",
       volume_name_hex: null,
@@ -126,7 +218,7 @@ describe("romfs domain parser", () => {
     },
   );
 
-  it("rejects a cycle in root hardlinks", async () => {
+  it("stops the walk on a cycle in root hardlinks", async () => {
     const built = buildRomfsImage({
       includeRootDotEntries: false,
       entries: [
@@ -134,13 +226,13 @@ describe("romfs domain parser", () => {
         { kind: "hardlink", name: "alias", targetPath: "." },
       ],
     });
-    const result = await parseRomfsImage(
+    const result = await inventoryRomfsImage(
       built.bytes.length,
       bufferReader(built.bytes),
     );
-    expect(result).toMatchObject({
-      ok: false,
-      error: { kind: "malformed", message: expect.stringContaining("cycle") },
+    expect(walkStop(result)).toMatchObject({
+      kind: "malformed",
+      message: expect.stringContaining("cycle"),
     });
   });
 
@@ -209,14 +301,7 @@ describe("romfs domain parser", () => {
     expect(built.bytes.readUInt32BE(built.firstHeaderOffset + 4)).toBe(
       built.firstHeaderOffset,
     );
-    const result = await parseRomfsImage(
-      built.bytes.length,
-      bufferReader(built.bytes),
-    );
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
-
-    const image = result.value;
+    const image = await parsedVolume(built.bytes);
     expect(image.complete).toBe(true);
     expect(image.limitations).toEqual([]);
     expect(image.metadata).toMatchObject({
@@ -310,14 +395,9 @@ describe("romfs domain parser", () => {
     const special = fixtureFor();
     const dotOffset = special.firstHeaderOffset;
     for (const built of [special, fixtureFor(dotOffset)]) {
-      const result = await parseRomfsImage(
-        built.bytes.length,
-        bufferReader(built.bytes),
-      );
-      expect(result.ok).toBe(true);
-      if (!result.ok) return;
-      expect(result.value.complete).toBe(true);
-      const alias = result.value.entries.find((e) => e.path === "alias");
+      const volume = await parsedVolume(built.bytes);
+      expect(volume.complete).toBe(true);
+      const alias = volume.entries.find((e) => e.path === "alias");
       expect(alias?.metadata.hardlink_target).toBeNull();
       expect(alias?.limitations).toContainEqual(
         expect.stringMatching(
@@ -337,28 +417,21 @@ describe("romfs domain parser", () => {
           { kind: "file", name: "later", content: "y" },
         ],
       });
-      const result = await parseRomfsImage(
-        built.bytes.length,
-        bufferReader(built.bytes),
-      );
-      expect(result.ok).toBe(true);
-      if (!result.ok) throw result.error;
-      expect(result.value.complete).toBe(false);
-      expect(result.value.entries.map((entry) => entry.path)).toEqual([
+      const volume = await parsedVolume(built.bytes);
+      expect(volume.complete).toBe(false);
+      expect(volume.entries.map((entry) => entry.path)).toEqual([
         "target",
         "alias",
         "later",
       ]);
-      const alias = result.value.entries.find(
-        (entry) => entry.path === "alias",
-      );
+      const alias = volume.entries.find((entry) => entry.path === "alias");
       expect(alias?.specInfo).toBe(targetOffset);
       expect(alias?.metadata.hardlink_target).toBeNull();
       expect(
         alias?.limitations.some((line) => line.includes("spec_info pointer")),
       ).toBe(true);
       expect(
-        result.value.limitations.some((line) =>
+        volume.limitations.some((line) =>
           line.includes("invalid hardlink target"),
         ),
       ).toBe(true);
@@ -375,21 +448,9 @@ describe("romfs domain parser", () => {
     });
     const reader = { ...bufferReader(built.bytes), maxPathBytes: 16 };
 
-    const refused = await parseRomfsImage(built.bytes.length, reader);
-    expect(refused.ok).toBe(false);
-    if (!refused.ok) {
-      expect(
-        refused.error.failure.kind === "limit"
-          ? refused.error.failure.limit.name
-          : null,
-      ).toBe(ROMFS_PATH_BYTES_LIMIT);
-    }
-
     const partial = await inventoryRomfsImage(built.bytes.length, reader);
-    expect(partial.ok).toBe(true);
-    if (!partial.ok) return;
-    expect(partial.value.complete).toBe(false);
-    expect(partial.value.stoppedBy?.kind).toBe("limit");
+    expectWalkLimit(partial, ROMFS_PATH_BYTES_LIMIT);
+    if (!partial.ok) throw partial.error;
     const byPath = new Map(partial.value.entries.map((e) => [e.path, e]));
     expect(byPath.get("b")?.metadata.hardlink_target).toBe("aaaa");
     expect(byPath.get("c")?.metadata.hardlink_target).toBeNull();
@@ -444,9 +505,6 @@ describe("romfs domain parser", () => {
     expect(byPath.get("c")?.limitations).toContainEqual(
       expect.stringMatching(/path budget; hardlink_target is unknown/u),
     );
-
-    const refused = await parseRomfsImage(cyclicDir.length, reader);
-    expect(refused).toMatchObject({ ok: false, error: { kind: "malformed" } });
   });
 
   it("records superblock checksum mismatch as a limitation and drops completeness", async () => {
@@ -455,17 +513,12 @@ describe("romfs domain parser", () => {
       corruptSuperblockChecksum: true,
       entries: [{ kind: "file", name: "a.txt", content: "hello" }],
     });
-    const result = await parseRomfsImage(
-      built.bytes.length,
-      bufferReader(built.bytes),
-    );
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
-    expect(result.value.complete).toBe(false);
-    expect(result.value.metadata.superblock_checksum.valid).toBe(false);
-    expect(result.value.metadata.superblock_checksum.computed_sum).not.toBe(0);
+    const volume = await parsedVolume(built.bytes);
+    expect(volume.complete).toBe(false);
+    expect(volume.metadata.superblock_checksum.valid).toBe(false);
+    expect(volume.metadata.superblock_checksum.computed_sum).not.toBe(0);
     expect(
-      result.value.limitations.some((line) =>
+      volume.limitations.some((line) =>
         line.includes("superblock checksum mismatch"),
       ),
     ).toBe(true);
@@ -482,17 +535,12 @@ describe("romfs domain parser", () => {
         },
       ],
     });
-    const result = await parseRomfsImage(
-      built.bytes.length,
-      bufferReader(built.bytes),
-    );
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
-    expect(result.value.complete).toBe(false);
-    expect(result.value.metadata.invalid_header_checksum_count).toBe(1);
-    expect(result.value.entries[0]?.headerChecksumValid).toBe(false);
+    const volume = await parsedVolume(built.bytes);
+    expect(volume.complete).toBe(false);
+    expect(volume.metadata.invalid_header_checksum_count).toBe(1);
+    expect(volume.entries[0]?.headerChecksumValid).toBe(false);
     expect(
-      result.value.entries[0]?.limitations.some((line) =>
+      volume.entries[0]?.limitations.some((line) =>
         line.includes("header checksum"),
       ),
     ).toBe(true);
@@ -507,20 +555,15 @@ describe("romfs domain parser", () => {
         { kind: "file", name: "dup.txt", content: "three" },
       ],
     });
-    const result = await parseRomfsImage(
-      built.bytes.length,
-      bufferReader(built.bytes),
-    );
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
-    expect(result.value.metadata.volume_name).toBeNull();
-    expect(result.value.metadata.volume_name_hex).toBe("80ff41");
-    expect(result.value.entries.map((entry) => entry.path)).toEqual([
+    const volume = await parsedVolume(built.bytes);
+    expect(volume.metadata.volume_name).toBeNull();
+    expect(volume.metadata.volume_name_hex).toBe("80ff41");
+    expect(volume.entries.map((entry) => entry.path)).toEqual([
       "entry-0",
       "dup.txt",
       "dup.txt-2",
     ]);
-    expect(result.value.entries[0]?.sourceName).toBe("bad/name");
+    expect(volume.entries[0]?.sourceName).toBe("bad/name");
   });
 
   it("keeps filenames whose percent escapes are ordinary name characters", async () => {
@@ -533,23 +576,18 @@ describe("romfs domain parser", () => {
         { kind: "directory", name: "C:", children: [] },
       ],
     });
-    const result = await parseRomfsImage(
-      built.bytes.length,
-      bufferReader(built.bytes),
-    );
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
-    expect(result.value.entries.map((entry) => entry.path)).toEqual([
+    const volume = await parsedVolume(built.bytes);
+    expect(volume.entries.map((entry) => entry.path)).toEqual([
       "report%2F2024.txt",
       "v1%2e0.txt",
       "a%5Cb",
       "entry-3",
       "entry-4",
     ]);
-    expect(
-      result.value.entries.map((entry) => entry.limitations.length),
-    ).toEqual([0, 0, 0, 1, 1]);
-    expect(result.value.entries[3]?.sourceName).toBe("a\\b");
+    expect(volume.entries.map((entry) => entry.limitations.length)).toEqual([
+      0, 0, 0, 1, 1,
+    ]);
+    expect(volume.entries[3]?.sourceName).toBe("a\\b");
   });
 
   it("keeps non-UTF-8 filename bytes as a structured fact", async () => {
@@ -559,13 +597,8 @@ describe("romfs domain parser", () => {
         { kind: "file", name: "\u00e9", content: "one" },
       ],
     });
-    const result = await parseRomfsImage(
-      built.bytes.length,
-      bufferReader(built.bytes),
-    );
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
-    const [latin1, utf8] = result.value.entries;
+    const volume = await parsedVolume(built.bytes);
+    const [latin1, utf8] = volume.entries;
     expect(latin1?.sourceName).toBe("\u00e9");
     expect(latin1?.metadata.source_name_bytes_hex).toBe("e9");
     expect(utf8?.sourceName).toBe("\u00e9");
@@ -756,7 +789,7 @@ describe("romfs domain parser", () => {
     expect(entry?.limitations).toContain(entry?.truncation?.message);
   });
 
-  it("rejects cyclic next_filehdr and spec_info pointers as malformed", async () => {
+  it("stops the walk on cyclic next_filehdr and spec_info pointers", async () => {
     const built = buildRomfsImage({
       entries: [
         {
@@ -770,15 +803,14 @@ describe("romfs domain parser", () => {
     const loopHeader = built.headerOffsets.get("loop")!;
     const cyclicDir = Buffer.from(built.bytes);
     cyclicDir.writeUInt32BE(loopHeader, loopHeader + 4);
-    const dirRes = await parseRomfsImage(
+    const dirRes = await inventoryRomfsImage(
       cyclicDir.length,
       bufferReader(cyclicDir),
     );
-    expect(dirRes.ok).toBe(false);
-    if (!dirRes.ok) {
-      expect(dirRes.error.kind).toBe("malformed");
-      expect(dirRes.error.message).toContain("cycle");
-    }
+    expect(walkStop(dirRes)).toMatchObject({
+      kind: "malformed",
+      message: expect.stringContaining("cycle"),
+    });
 
     const cyclicSibling = Buffer.from(built.bytes);
     const origNext = cyclicSibling.readUInt32BE(loopHeader);
@@ -786,15 +818,14 @@ describe("romfs domain parser", () => {
       ((loopHeader & 0xfffffff0) | (origNext & 0x0f)) >>> 0,
       loopHeader,
     );
-    const sibRes = await parseRomfsImage(
+    const sibRes = await inventoryRomfsImage(
       cyclicSibling.length,
       bufferReader(cyclicSibling),
     );
-    expect(sibRes.ok).toBe(false);
-    if (!sibRes.ok) {
-      expect(sibRes.error.kind).toBe("malformed");
-      expect(sibRes.error.message).toContain("cycle");
-    }
+    expect(walkStop(sibRes)).toMatchObject({
+      kind: "malformed",
+      message: expect.stringContaining("cycle"),
+    });
   });
 
   it("keeps entries read before a walk failure when inventorying", async () => {
@@ -841,7 +872,7 @@ describe("romfs domain parser", () => {
     ]);
   });
 
-  it("rejects out-of-range and unaligned header pointers", async () => {
+  it("stops the walk on out-of-range and unaligned header pointers", async () => {
     const built = buildRomfsImage({
       includeRootDotEntries: false,
       entries: [{ kind: "file", name: "a.txt", content: "hi" }],
@@ -849,12 +880,11 @@ describe("romfs domain parser", () => {
     const offset = built.headerOffsets.get("a.txt")!;
     const outOfRange = Buffer.from(built.bytes);
     outOfRange.writeUInt32BE(((built.fullSize + 64) | 0x02) >>> 0, offset);
-    const rangeRes = await parseRomfsImage(
+    const rangeRes = await inventoryRomfsImage(
       outOfRange.length,
       bufferReader(outOfRange),
     );
-    expect(rangeRes.ok).toBe(false);
-    if (!rangeRes.ok) expect(rangeRes.error.kind).toBe("malformed");
+    expect(walkStop(rangeRes)).toMatchObject({ kind: "malformed" });
 
     const dirBuilt = buildRomfsImage({
       includeRootDotEntries: false,
@@ -863,16 +893,13 @@ describe("romfs domain parser", () => {
     const dirOffset = dirBuilt.headerOffsets.get("d")!;
     const unaligned = Buffer.from(dirBuilt.bytes);
     unaligned.writeUInt32BE(dirOffset + 4, dirOffset + 4);
-    const alignRes = await parseRomfsImage(
+    const alignRes = await inventoryRomfsImage(
       unaligned.length,
       bufferReader(unaligned),
     );
-    expect(alignRes).toMatchObject({
-      ok: false,
-      error: {
-        kind: "malformed",
-        message: expect.stringContaining("spec_info pointer"),
-      },
+    expect(walkStop(alignRes)).toMatchObject({
+      kind: "malformed",
+      message: expect.stringContaining("spec_info pointer"),
     });
   });
 
@@ -890,19 +917,11 @@ describe("romfs domain parser", () => {
     const deep = buildRomfsImage({
       entries: [makeNested(4)],
     });
-    const depthRes = await parseRomfsImage(deep.bytes.length, {
+    const depthRes = await inventoryRomfsImage(deep.bytes.length, {
       ...bufferReader(deep.bytes),
       maxDirectoryDepth: 3,
     });
-    expect(depthRes.ok).toBe(false);
-    if (!depthRes.ok) {
-      expect(depthRes.error.kind).toBe("limit");
-      expect(
-        depthRes.error.failure.kind === "limit"
-          ? depthRes.error.failure.limit.name
-          : null,
-      ).toBe(ROMFS_DIRECTORY_DEPTH_LIMIT);
-    }
+    expectWalkLimit(depthRes, ROMFS_DIRECTORY_DEPTH_LIMIT);
 
     const manyEntries = buildRomfsImage({
       includeRootDotEntries: false,
@@ -912,51 +931,27 @@ describe("romfs domain parser", () => {
         { kind: "file", name: "f3", content: "3" },
       ],
     });
-    const countRes = await parseRomfsImage(manyEntries.bytes.length, {
+    const countRes = await inventoryRomfsImage(manyEntries.bytes.length, {
       ...bufferReader(manyEntries.bytes),
       maxVisitedEntries: 2,
     });
-    expect(countRes.ok).toBe(false);
-    if (!countRes.ok) {
-      expect(countRes.error.kind).toBe("limit");
-      expect(
-        countRes.error.failure.kind === "limit"
-          ? countRes.error.failure.limit.name
-          : null,
-      ).toBe(ROMFS_VISITED_ENTRIES_LIMIT);
-    }
+    expectWalkLimit(countRes, ROMFS_VISITED_ENTRIES_LIMIT);
 
     const longName = buildRomfsImage({
       includeRootDotEntries: false,
       entries: [{ kind: "file", name: "x".repeat(40), content: "1" }],
     });
-    const nameRes = await parseRomfsImage(longName.bytes.length, {
+    const nameRes = await inventoryRomfsImage(longName.bytes.length, {
       ...bufferReader(longName.bytes),
       maxNameBytes: 16,
     });
-    expect(nameRes.ok).toBe(false);
-    if (!nameRes.ok) {
-      expect(nameRes.error.kind).toBe("limit");
-      expect(
-        nameRes.error.failure.kind === "limit"
-          ? nameRes.error.failure.limit.name
-          : null,
-      ).toBe(ROMFS_NAME_BYTES_LIMIT);
-    }
+    expectWalkLimit(nameRes, ROMFS_NAME_BYTES_LIMIT);
 
-    const pathRes = await parseRomfsImage(deep.bytes.length, {
+    const pathRes = await inventoryRomfsImage(deep.bytes.length, {
       ...bufferReader(deep.bytes),
       maxPathBytes: 24,
     });
-    expect(pathRes.ok).toBe(false);
-    if (!pathRes.ok) {
-      expect(pathRes.error.kind).toBe("limit");
-      expect(
-        pathRes.error.failure.kind === "limit"
-          ? pathRes.error.failure.limit.name
-          : null,
-      ).toBe(ROMFS_PATH_BYTES_LIMIT);
-    }
+    expectWalkLimit(pathRes, ROMFS_PATH_BYTES_LIMIT);
   });
 
   it("bounds aggregate retained symlink targets", async () => {
@@ -968,21 +963,18 @@ describe("romfs domain parser", () => {
       ],
     });
     const reader = bufferReader(bytes);
-    const refused = await parseRomfsImage(bytes.length, {
+    const refused = await inventoryRomfsImage(bytes.length, {
       ...reader,
       maxSymlinkTargetBytes: 11,
     });
-    expect(refused).toMatchObject({
-      ok: false,
-      error: {
-        kind: "limit",
-        failure: {
-          field: "symlink_target",
-          limit: {
-            name: ROMFS_SYMLINK_TARGET_BYTES_LIMIT,
-            maximum: 11,
-            required: 12,
-          },
+    expect(walkStop(refused)).toMatchObject({
+      kind: "limit",
+      failure: {
+        field: "symlink_target",
+        limit: {
+          name: ROMFS_SYMLINK_TARGET_BYTES_LIMIT,
+          maximum: 11,
+          required: 12,
         },
       },
     });
