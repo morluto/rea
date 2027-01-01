@@ -12,6 +12,8 @@ import {
   clientConfigurationForWrite,
   clientWriteDialect,
   effectiveClientConfiguration,
+  mergeMimoCodeEntryLayers,
+  mimoCodeBaselineWriteClient,
   mimoCodeNativeRegistration,
   mimoCodePostProjectWriteBlocker,
   readApplicableMimoCodeClaudeImport,
@@ -180,6 +182,29 @@ export const configureClientConfiguration = async (
       detail:
         "The running REA entrypoint could not be identified; run setup from an installed REA command.",
     };
+  const baselineClient = await mimoCodeBaselineWriteClient(
+    client,
+    environment,
+    platform,
+    (entry) => clientRegistrationOwnership(entry, client) === "owned",
+  );
+  if (!baselineClient.ok) {
+    throwCleanupFailure(baselineClient.error);
+    return {
+      status: "failed",
+      reason: "invalid_configuration",
+      detail: baselineClient.error.detail,
+    };
+  }
+  if (baselineClient.value !== client)
+    return configureClientConfiguration(
+      baselineClient.value,
+      environment,
+      command,
+      resolveProviderRequestBudget,
+      platform,
+      launcherEnvironment,
+    );
   if (client.configPathError !== undefined)
     return { status: "failed", reason: "path" };
   const transactionPath = await resolveClientConfigTransactionPath(
@@ -265,18 +290,25 @@ const mimoCodeImportForSetup = async (
 };
 
 const withMimoCodeImport = (
+  client: SetupClient,
   parsed: ClientConfigurationDocument | undefined,
   imported: MimoCodeClaudeImport | undefined,
+  platform: NodeJS.Platform,
 ): ClientConfigurationDocument | undefined => {
   if (imported === undefined) return parsed;
   if (parsed === undefined) return mimoCodeClaudeImportDocument(imported);
   const fragment = parsed.servers[PRODUCT_IDENTITY.mcpServerKey];
+  const importAboveTarget =
+    !(client.claudeImportPaths ?? []).includes(imported.path) &&
+    !(client.openCodeUserOverridePaths ?? []).includes(client.configPath);
   return {
     ...parsed,
     servers: {
       ...parsed.servers,
       [PRODUCT_IDENTITY.mcpServerKey]: isRecord(fragment)
-        ? { ...imported.entry, ...fragment }
+        ? importAboveTarget
+          ? mergeMimoCodeEntryLayers(fragment, imported.entry, platform)
+          : mergeMimoCodeEntryLayers(imported.entry, fragment, platform)
         : (fragment ?? imported.entry),
     },
   };
@@ -365,7 +397,12 @@ const configureClientDocument = async (
       reason: "registration_ownership",
       detail: mimoImport.error,
     };
-  const inherited = withMimoCodeImport(parsed, mimoImport.value);
+  const inherited = withMimoCodeImport(
+    client,
+    parsed,
+    mimoImport.value,
+    platform,
+  );
   const ownershipBlocker = registrationOwnershipBlocker(
     client,
     inherited ?? parsed,
@@ -693,7 +730,7 @@ interface ClientRefresh {
 }
 
 const readClientRefresh = async (
-  client: SetupClient,
+  selectedClient: SetupClient,
   providerEnvironment: SetupProviderEnvironment,
   command: readonly string[],
   {
@@ -710,6 +747,18 @@ const readClientRefresh = async (
     readonly currentCommandPath?: string;
   },
 ): Promise<Result<ClientRefresh, ClientConfigurationFileError>> => {
+  const baselineClient = await mimoCodeBaselineWriteClient(
+    selectedClient,
+    providerEnvironment,
+    platform,
+    (entry) => clientRegistrationOwnership(entry, selectedClient) === "owned",
+    resources,
+  );
+  if (!baselineClient.ok) {
+    throwCleanupFailure(baselineClient.error, resources);
+    return baselineClient;
+  }
+  const client = baselineClient.value;
   const files = await readClientConfigurationFiles(
     client,
     resources,
@@ -760,11 +809,14 @@ const readClientRefresh = async (
     client,
     providerEnvironment,
     command,
-    mimoImport.ok ? withMimoCodeImport(parsed, mimoImport.value) : parsed,
+    mimoImport.ok
+      ? withMimoCodeImport(client, parsed, mimoImport.value, platform)
+      : parsed,
     files.value,
     platform,
     launcherEnvironment,
     resolveProviderRequestBudget,
+    resources,
   );
   if (!desiredResult.ok)
     return err({
@@ -780,7 +832,9 @@ const readClientRefresh = async (
     writeTargetOwnershipBlocker(
       client,
       files.value,
-      mimoImport.ok ? withMimoCodeImport(parsed, mimoImport.value) : parsed,
+      mimoImport.ok
+        ? withMimoCodeImport(client, parsed, mimoImport.value, platform)
+        : parsed,
       original,
       platform,
       currentCommandPath,
@@ -894,6 +948,7 @@ export const clientRefreshRefusal = async (
       refresh.value,
       platform,
       launcherEnvironment,
+      resources,
     );
     if (!discoveredResult.ok)
       return refused(configurationRemediation(discoveredResult.error));
@@ -921,6 +976,7 @@ const discoveredInlineSettings = async (
   refresh: ClientRefresh,
   platform: NodeJS.Platform,
   launcherEnvironment: Readonly<NodeJS.ProcessEnv>,
+  resources?: ArtifactResourceScope,
 ): Promise<
   Result<
     | {
@@ -959,6 +1015,8 @@ const discoveredInlineSettings = async (
     refresh.sources,
     platform,
     launcherEnvironment,
+    undefined,
+    resources,
   );
   if (!desired.ok) return desired;
   return ok(
@@ -985,7 +1043,18 @@ export const inspectClientConfiguration = async (
   const registrationClient = await kiroRegistrationClient(client, platform);
   if (!registrationClient.ok)
     return { status: "invalid", remediation: registrationClient.error };
-  const resolvedClient = registrationClient.value;
+  const baselineClient = await mimoCodeBaselineWriteClient(
+    registrationClient.value,
+    providerEnvironment,
+    platform,
+    (entry) =>
+      clientRegistrationOwnership(entry, registrationClient.value) === "owned",
+  );
+  if (!baselineClient.ok) {
+    throwCleanupFailure(baselineClient.error);
+    return { status: "invalid", remediation: baselineClient.error.detail };
+  }
+  const resolvedClient = baselineClient.value;
   const inspection = await inspectClientDocument(
     resolvedClient,
     providerEnvironment,
@@ -1065,7 +1134,7 @@ const inspectClientDocument = async (
     const ownershipBlocker = writeTargetOwnershipBlocker(
       client,
       files.value,
-      withMimoCodeImport(parsed, mimoImport.value),
+      withMimoCodeImport(client, parsed, mimoImport.value, platform),
       original,
       platform,
     );
@@ -1074,7 +1143,7 @@ const inspectClientDocument = async (
       client,
       providerEnvironment,
       command,
-      withMimoCodeImport(parsed, mimoImport.value),
+      withMimoCodeImport(client, parsed, mimoImport.value, platform),
       files.value,
       platform,
       launcherEnvironment,
@@ -1504,6 +1573,7 @@ const clientConfigurationDesired = async (
   platform: NodeJS.Platform,
   launcherEnvironment: Readonly<NodeJS.ProcessEnv>,
   resolveProviderRequestBudget?: ProviderRequestBudgetResolver,
+  resources?: ArtifactResourceScope,
 ): Promise<Result<unknown, ConfigurationError>> => {
   const effective = effectiveClientConfiguration(
     sources,
@@ -1593,9 +1663,10 @@ const clientConfigurationDesired = async (
       client,
       process.cwd(),
       platform,
+      resources,
     );
     if (!project.ok) {
-      throwCleanupFailure(project.error);
+      throwCleanupFailure(project.error, resources);
       return err(new ConfigurationError(project.error.detail));
     }
     if (project.value !== undefined) {

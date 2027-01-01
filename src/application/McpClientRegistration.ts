@@ -41,6 +41,8 @@ import {
   ClientConfigurationPublication,
 } from "./ClientConfigurationPublication.js";
 import { withClientConfigurationTransaction } from "./ClientConfigurationTransaction.js";
+import { mimoCodeBaselineWriteClient } from "./ClientConfigurationFiles.js";
+import { clientRegistrationOwnership } from "./ClientRegistration.js";
 import {
   prepareRegistration,
   type PreparedRegistration,
@@ -167,7 +169,7 @@ const projectWriteRefusal = async (
 };
 
 export const registerMcpClient = async (
-  client: McpRegistrationClient,
+  selectedClient: McpRegistrationClient,
   launcher: ClientRegistrationCommand,
   signal: AbortSignal | undefined,
   resources: ArtifactResourceScope,
@@ -176,6 +178,34 @@ export const registerMcpClient = async (
 ): Promise<
   Result<McpClientRegistrationReceipt, McpClientRegistrationFailure>
 > => {
+  let client = selectedClient;
+  if (
+    client.id === "mimo-code" &&
+    client.scope === "global" &&
+    client.setupClient !== undefined
+  ) {
+    const setupClient = client.setupClient;
+    const baselineClient = await mimoCodeBaselineWriteClient(
+      setupClient,
+      {},
+      platform,
+      (entry) => clientRegistrationOwnership(entry, setupClient) === "owned",
+      resources,
+    );
+    if (!baselineClient.ok)
+      return err(
+        new ConfigurationError(
+          `${baselineClient.error.detail} No settings were written.`,
+          { diagnostics: { settings_path: client.configPath } },
+        ),
+      );
+    if (baselineClient.value !== client.setupClient)
+      client = {
+        ...client,
+        configPath: baselineClient.value.configPath,
+        setupClient: baselineClient.value,
+      };
+  }
   const settingsPath = client.configPath;
   let backupPath: string | undefined;
   let configured = false;

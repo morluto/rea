@@ -24,6 +24,7 @@ import {
   admitClientConfigurationCandidate,
   clientConfigurationForWrite,
   mergeClientConfigurationDocuments,
+  mergeMimoCodeEntryLayers,
   mimoCodeEntryDocument,
   mimoCodeNativeRegistration,
   mimoCodePostProjectWriteBlocker,
@@ -358,7 +359,7 @@ export const prepareRegistration = async (
   const desiredEntry =
     mimoImportEntry === undefined
       ? replaced.value
-      : { ...mimoImportEntry, ...replaced.value };
+      : mergeMimoCodeEntryLayers(mimoImportEntry, replaced.value, platform);
   const desiredValue =
     mimoProjectEntry === undefined
       ? desiredEntry
