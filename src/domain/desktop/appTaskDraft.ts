@@ -147,6 +147,16 @@ const bulkEditKeepsSharedLines = (
   return shorter.length === 0 || next > 0;
 };
 
+const rewriteSample = (added: readonly string[]): string[] => {
+  const lines = added.filter(
+    (line) => line.length <= MAX_CHARS && line.trim() !== "",
+  );
+  const slots = MAX_SUGGESTIONS - 1;
+  if (lines.length <= slots) return lines;
+  const step = (lines.length - 1) / (slots - 1);
+  return Array.from({ length: slots }, (_, i) => lines[Math.round(i * step)]!);
+};
+
 const textSuggestions = (
   file: string,
   baseline: Version,
@@ -161,13 +171,25 @@ const textSuggestions = (
   const truncated = [baseline, final].some(
     (version) => isRecord(version.view) && version.view.truncated === true,
   );
+  const empty = isRecord(final.view) && final.view.line_count === 0;
+  const equals = afterLines.length;
+  const canListRemovals = !empty && gone.length <= MAX_SUGGESTIONS;
   const canListAdditions = added.length <= MAX_SUGGESTIONS;
+  const shared = truncated
+    ? []
+    : sharedLineCounts(before, after).filter(({ line }) => /\p{L}/u.test(line));
+  const sampleRewrite = !truncated && !canListRemovals && shared.length === 0;
+  const listed = canListAdditions
+    ? added
+    : sampleRewrite
+      ? rewriteSample(added)
+      : [];
   const gained =
-    added.length > 0 && canListAdditions
+    listed.length > 0
       ? addedLineChecks(
           file,
           { before: beforeLines, after: afterLines },
-          { added, counted: !truncated },
+          { added: listed, counted: !truncated },
         )
       : { wholeLines: [], checks: [], notes: [] };
   const suggestions: Suggestion[] = [...gained.checks];
@@ -188,17 +210,12 @@ const textSuggestions = (
               },
         )),
   ];
-  const empty = isRecord(final.view) && final.view.line_count === 0;
-  const equals = afterLines.length;
-  const canListRemovals = !empty && gone.length <= MAX_SUGGESTIONS;
   const shorter = equals < beforeLines.length;
   const countRemovals = shorter && !canListRemovals;
   if (!truncated || empty) {
     if (canListRemovals && gone.length > 0)
       suggestions.push({ kind: "lines_absent", file, lines: gone });
-    for (const { line, final: n } of sharedLineCounts(before, after).filter(
-      ({ line }) => /\p{L}/u.test(line),
-    ))
+    for (const { line, final: n } of shared)
       suggestions.push({ kind: "line_count", file, exact: line, equals: n });
     if (countRemovals)
       suggestions.unshift({ kind: "line_count", file, contains: "", equals });

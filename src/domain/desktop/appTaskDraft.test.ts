@@ -194,18 +194,95 @@ it("does not infer a bulk insertion when the retained rows changed order", () =>
   );
 });
 
-it("omits an unchanged total when it would be the only check for a rewrite", () => {
+it.each([
+  [11, 11],
+  [250, 250],
+  [250, 251],
+  [250, 249],
+])("checks the new prices when replacing %i rows with %i", (before, count) => {
+  const file = "Documents/prices.csv";
+  const rows = (price: number, length = count) =>
+    Array.from({ length }, (_, i) => `R${i},${price}`);
+  const table = (items: string[]) => text("Product,Price", ...items);
+  const old = rows(10, before);
+  const updated = rows(20);
+  const { suggested } = draftFile(file, "text", table(old), table(updated));
+  const accepts = (items: string[]) =>
+    passingChecks(file, table(items), suggested, "text").every(Boolean);
+  expect(accepts(updated)).toBe(true);
+  expect(accepts(old)).toBe(false);
+  expect(accepts(rows(25))).toBe(false);
+  expect(accepts(["R0,10", ...updated.slice(1)])).toBe(false);
+  expect(accepts([...updated.slice(0, -1), old.at(-1)!])).toBe(false);
+  expect(accepts([...updated, "extra,10"])).toBe(false);
+  expect(suggested.length).toBeLessThanOrEqual(10);
+  const sample = suggested.find((check) => check.kind === "lines_present");
+  expect(sample?.lines).toHaveLength(9);
+  const omitted = updated.find((line) => !sample?.lines.includes(line));
+  expect(accepts(updated.filter((line) => line !== omitted))).toBe(false);
+});
+
+it("leaves room for the total when every sampled price repeats", () => {
+  const items = (price: number) =>
+    Array.from({ length: 30 }, (_, i) => `R${i},${price}`);
+  const file = "Documents/prices.csv";
+  const old = items(10);
+  const updated = items(20);
+  const after = text(...updated, ...updated);
+  const { suggested } = draftFile(file, "text", text(...old), after);
+  expect(suggested.length).toBeLessThanOrEqual(10);
+  expect(passingChecks(file, after, suggested, "text").every(Boolean)).toBe(
+    true,
+  );
+  expect(
+    passingChecks(file, text(...after.lines, "extra,10"), suggested, "text"),
+  ).toContain(false);
+});
+
+it("omits an unchanged total if no short new line can distinguish the rewrite", () => {
   const batch = (prefix: string) =>
-    text(...Array.from({ length: 11 }, (_, i) => `${prefix}${String(i)},20`));
+    text(...Array.from({ length: 11 }, (_, i) => `${prefix.repeat(2001)}${i}`));
   const { suggested } = draftFile(
     "Documents/orders.csv",
     "text",
     batch("A"),
     batch("B"),
   );
-  expect(suggested).not.toContainEqual(
-    expect.objectContaining({ kind: "line_count", contains: "" }),
+  expect(suggested).toEqual([]);
+});
+
+it("does not sample a partial rewrite or replace an existing count", () => {
+  const file = "Documents/orders.csv";
+  const batch = (prefix: string) =>
+    Array.from({ length: 11 }, (_, i) => `${prefix}${i},20`);
+  const seed = text(...batch("A"), "Fee", "old");
+  const end = text(...batch("B"), "Fee", "Fee");
+  expect(draftFile(file, "text", seed, end).suggested).toEqual([
+    { kind: "line_count", file, contains: "", equals: 13 },
+    { kind: "line_count", file, exact: "Fee", equals: 2 },
+  ]);
+  const cut = { ...end, truncated: true, line_count: 100 };
+  expect(draftFile(file, "text", seed, cut).suggested).toEqual([]);
+});
+
+it("does not freeze generated IDs when sampling an XML text fallback", () => {
+  const map = (prefix: string) =>
+    text(
+      '<!DOCTYPE map [<!ENTITY label "Trip">]>',
+      "<map>",
+      ...Array.from(
+        { length: 12 },
+        (_, i) => `<node TEXT="Trip" ID="ID_${prefix}${i}"/>`,
+      ),
+      "</map>",
+    );
+  const { suggested } = draftFile(
+    "Documents/trip.mm",
+    "text",
+    map("123456"),
+    map("654321"),
   );
+  expect(suggested).toEqual([]);
 });
 
 describe("draftTaskFiles for bulk text exports", () => {
