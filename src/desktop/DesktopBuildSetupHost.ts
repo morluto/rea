@@ -9,6 +9,7 @@ import {
   AnalysisCleanupLease,
 } from "../resources/index.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
+import { cancelledBy, carriedReason } from "../domain/analysisErrorCore.js";
 import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { assertSetupActive } from "../domain/setupCancellation.js";
@@ -56,6 +57,15 @@ const exists = (path: string): Promise<boolean> =>
     () => false,
   );
 
+const runSetupOperation = <Value>(
+  resources: ArtifactResourceScope,
+  signal: AbortSignal | undefined,
+  operation: () => Promise<Value>,
+): Promise<Value> =>
+  resources.run(operation, signal, (reason) => {
+    throw cancelledBy("setup", carriedReason(reason));
+  });
+
 export const systemDesktopBuildSetupHost = (
   environment: Readonly<NodeJS.ProcessEnv>,
   platform: NodeJS.Platform,
@@ -86,7 +96,7 @@ export const systemDesktopBuildSetupHost = (
     async packRuntime(archive, signal) {
       const partial = join(dirname(archive), `.rea-${randomUUID()}.tar.xz`);
       let commandFinished = false;
-      return resources.run(async () => {
+      return runSetupOperation(resources, signal, async () => {
         try {
           assertSetupActive(signal);
           await mkdir(dirname(archive), { recursive: true });
@@ -161,7 +171,7 @@ export const systemDesktopBuildSetupHost = (
       });
     },
     async installAgentenv(uv, signal) {
-      return resources.run(async () => {
+      return runSetupOperation(resources, signal, async () => {
         try {
           assertSetupActive(signal);
           await runDesktopBuildOwnedCommand({

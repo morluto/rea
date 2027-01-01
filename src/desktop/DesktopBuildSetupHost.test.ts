@@ -1,4 +1,5 @@
 import { once } from "node:events";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -156,6 +157,50 @@ it("retains installer cancellation, command outcome and output", async () => {
     }
   }
 });
+
+it.each(["installAgentenv", "packRuntime"] as const)(
+  "cancels %s while an earlier retained setup cleanup is pending",
+  async (operation) => {
+    const resources = new ArtifactResourceScope();
+    const gate = phaseGate();
+    resources.retain({
+      kind: "lease",
+      resource: "retained setup cleanup",
+      lease: { release: () => gate.hold() },
+    });
+    const controller = new AbortController();
+    const reason = new Error("cancelled while retained cleanup is pending");
+    const host = systemDesktopBuildSetupHost(
+      {},
+      process.platform,
+      undefined,
+      resources,
+    );
+    const pending =
+      operation === "installAgentenv"
+        ? host.installAgentenv("/recorded/uv", controller.signal)
+        : host.packRuntime("/recorded/archive.tar.xz", controller.signal);
+    try {
+      await gate.reached(pending, "pending setup cleanup");
+      controller.abort(reason);
+      const outcome = await Promise.race([
+        pending.then(
+          () => undefined,
+          (cause: unknown) => cause,
+        ),
+        nextTurn("waiting for retained cleanup" as const),
+      ]);
+      if (typeof outcome === "string") throw new Error(outcome);
+      if (!(outcome instanceof AnalysisCancelledError)) throw outcome;
+      expect(outcome.cause).toBe(reason);
+    } finally {
+      controller.abort();
+      gate.release();
+      await pending.catch(() => undefined);
+      await resources.close();
+    }
+  },
+);
 
 it.skipIf(process.platform === "win32")(
   "runs the requested pinned installer as an owned command",
