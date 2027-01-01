@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 
 import { completeSteps } from "../../../tests/support/completeSteps.js";
 import {
+  HTML_EVENT_HANDLER_LOCATION_LIMIT,
   htmlArtifactReferences,
   htmlArtifactReferenceSteps,
 } from "./htmlArtifactReferences.js";
@@ -57,11 +58,72 @@ it.each([
   ).toEqual(expected);
 });
 
+it("retains HTML and SVG event handler attribute names and exact ranges", () => {
+  const text =
+    '<!doctype html>\n<button ONCLICK=save() data-onclick="ignored">Save</button>\n' +
+    '<svg><animate onbegin\n = "start()"/></svg>';
+  const expected = {
+    attributeName: "onclick",
+    location: { start: { line: 2, column: 8 }, end: { line: 2, column: 22 } },
+  };
+  const result = htmlArtifactReferences(text);
+  expect(result.eventHandlerCount).toBe(2);
+  expect(result.eventHandlers).toEqual([
+    expected,
+    {
+      attributeName: "onbegin",
+      location: {
+        start: { line: 3, column: 14 },
+        end: { line: 4, column: 12 },
+      },
+    },
+  ]);
+  expect(completeSteps(htmlArtifactReferenceSteps(text))).toEqual(result);
+});
+
+it.each([
+  '<button onclick="">Empty</button>',
+  '<button onclick=" \n\t ">Blank</button>',
+  "<button onclick>Missing value</button>",
+  '<button data-onclick="ignored" on="ignored" only="not a handler">Other attributes</button>',
+  '<svg><a xlink:onclick="ignored()">Namespace</a></svg>',
+  '<math onclick="ignored()">MathML</math>',
+  '<template><button onclick="inert()"></button></template>',
+  '<textarea><button onclick="inert()"></button></textarea>',
+  '<!-- <button onclick="inert()"></button> -->',
+])("does not report inactive event handler markup in %s", (text) => {
+  expect(htmlArtifactReferences(text).eventHandlerCount).toBe(0);
+});
+
+it("counts every event handler while retaining bounded source locations", () => {
+  const text = '<div onclick="run()"></div>'.repeat(
+    HTML_EVENT_HANDLER_LOCATION_LIMIT + 2,
+  );
+  const result = htmlArtifactReferences(text);
+  expect(result.eventHandlerCount).toBe(HTML_EVENT_HANDLER_LOCATION_LIMIT + 2);
+  expect(result.eventHandlers).toHaveLength(HTML_EVENT_HANDLER_LOCATION_LIMIT);
+  expect(result.eventHandlers.at(-1)).toEqual({
+    attributeName: "onclick",
+    location: {
+      start: {
+        line: 1,
+        column: 5 + 27 * (HTML_EVENT_HANDLER_LOCATION_LIMIT - 1),
+      },
+      end: {
+        line: 1,
+        column: 20 + 27 * (HTML_EVENT_HANDLER_LOCATION_LIMIT - 1),
+      },
+    },
+  });
+});
+
 it("retains exact opening-tag coordinates rather than the script body", () => {
   const opening = '<script\n title=">" src=actual.js>';
   const prefix = "<!doctype html>\n\n";
   const text = `${prefix}${opening}ignored body</script>`;
   expect(htmlArtifactReferences(text)).toEqual({
+    eventHandlerCount: 0,
+    eventHandlers: [],
     inlineScripts: [],
     inlineScriptCount: 0,
     scripts: [

@@ -28,6 +28,137 @@ export interface HtmlInlineScript {
 }
 
 export const HTML_INLINE_SCRIPT_LOCATION_LIMIT = 100;
+export const HTML_EVENT_HANDLER_LOCATION_LIMIT = 100;
+
+export interface HtmlEventHandler {
+  readonly attributeName: string;
+  readonly location: JavaScriptSourceRange;
+}
+
+const HTML_EVENT_HANDLER_ATTRIBUTES = new Set([
+  "onabort",
+  "onafterprint",
+  "onanimationcancel",
+  "onanimationend",
+  "onanimationiteration",
+  "onanimationstart",
+  "onauxclick",
+  "onbeforeinput",
+  "onbeforematch",
+  "onbeforeprint",
+  "onbeforetoggle",
+  "onbeforeunload",
+  "onbegin",
+  "onblur",
+  "oncancel",
+  "oncanplay",
+  "oncanplaythrough",
+  "onchange",
+  "onclick",
+  "onclose",
+  "oncommand",
+  "oncontextlost",
+  "oncontextmenu",
+  "oncontextrestored",
+  "oncopy",
+  "oncuechange",
+  "oncut",
+  "ondblclick",
+  "ondrag",
+  "ondragend",
+  "ondragenter",
+  "ondragleave",
+  "ondragover",
+  "ondragstart",
+  "ondrop",
+  "ondurationchange",
+  "onemptied",
+  "onend",
+  "onended",
+  "onerror",
+  "onfocus",
+  "onfocusin",
+  "onfocusout",
+  "onformdata",
+  "ongamepadconnected",
+  "ongamepaddisconnected",
+  "ongotpointercapture",
+  "onhashchange",
+  "oninput",
+  "oninvalid",
+  "onkeydown",
+  "onkeypress",
+  "onkeyup",
+  "onlanguagechange",
+  "onload",
+  "onloadeddata",
+  "onloadedmetadata",
+  "onloadstart",
+  "onlostpointercapture",
+  "onmessage",
+  "onmessageerror",
+  "onmousedown",
+  "onmouseenter",
+  "onmouseleave",
+  "onmousemove",
+  "onmouseout",
+  "onmouseover",
+  "onmouseup",
+  "onoffline",
+  "ononline",
+  "onpagehide",
+  "onpagereveal",
+  "onpageshow",
+  "onpageswap",
+  "onpaste",
+  "onpause",
+  "onplay",
+  "onplaying",
+  "onpointercancel",
+  "onpointerdown",
+  "onpointerenter",
+  "onpointerleave",
+  "onpointermove",
+  "onpointerout",
+  "onpointerover",
+  "onpointerrawupdate",
+  "onpointerup",
+  "onpopstate",
+  "onprogress",
+  "onratechange",
+  "onrejectionhandled",
+  "onrepeat",
+  "onreset",
+  "onresize",
+  "onscroll",
+  "onscrollend",
+  "onsecuritypolicyviolation",
+  "onseeked",
+  "onseeking",
+  "onselect",
+  "onselectionchange",
+  "onselectstart",
+  "onslotchange",
+  "onstalled",
+  "onstorage",
+  "onsubmit",
+  "onsuspend",
+  "ontimeupdate",
+  "ontoggle",
+  "ontransitioncancel",
+  "ontransitionend",
+  "ontransitionrun",
+  "ontransitionstart",
+  "onunhandledrejection",
+  "onunload",
+  "onvolumechange",
+  "onwaiting",
+  "onwebkitanimationend",
+  "onwebkitanimationiteration",
+  "onwebkitanimationstart",
+  "onwebkittransitionend",
+  "onwheel",
+]);
 
 const JAVASCRIPT_MIME_TYPES = new Set([
   "application/ecmascript",
@@ -122,6 +253,8 @@ interface HtmlArtifactReferences {
   readonly scripts: readonly HtmlScriptReference[];
   readonly inlineScripts: readonly HtmlInlineScript[];
   readonly inlineScriptCount: number;
+  readonly eventHandlers: readonly HtmlEventHandler[];
+  readonly eventHandlerCount: number;
 }
 
 export const htmlArtifactReferences = (
@@ -168,6 +301,8 @@ function* collectHtmlArtifactReferences(
   })[] = [];
   const inlineScripts: HtmlInlineScript[] = [];
   let inlineScriptCount = 0;
+  const eventHandlers: HtmlEventHandler[] = [];
+  let eventHandlerCount = 0;
   const bases: LocatedBaseHref[] = [];
   let remainingBatch = HTML_TRAVERSAL_BATCH_SIZE;
   while (pending.length > 0) {
@@ -186,6 +321,26 @@ function* collectHtmlArtifactReferences(
       (node.namespaceURI === "http://www.w3.org/1999/xhtml" ||
         node.namespaceURI === "http://www.w3.org/2000/svg")
     ) {
+      for (const attribute of node.attrs) {
+        if (
+          attribute.namespace !== undefined ||
+          !HTML_EVENT_HANDLER_ATTRIBUTES.has(attribute.name) ||
+          !/\S/u.test(attribute.value)
+        )
+          continue;
+        const location = node.sourceCodeLocation?.attrs?.[attribute.name];
+        if (location === undefined) continue;
+        eventHandlerCount += 1;
+        if (eventHandlers.length < HTML_EVENT_HANDLER_LOCATION_LIMIT)
+          eventHandlers.push({
+            attributeName: attribute.name,
+            location: {
+              start: sourcePoint(location.startLine, location.startCol),
+              end: sourcePoint(location.endLine, location.endCol),
+            },
+          });
+        if (eventHandlerCount % HTML_TRAVERSAL_BATCH_SIZE === 0) yield;
+      }
       if (
         node.namespaceURI === "http://www.w3.org/1999/xhtml" &&
         node.tagName === "base"
@@ -240,6 +395,8 @@ function* collectHtmlArtifactReferences(
     scripts: resolvedScripts,
     inlineScripts,
     inlineScriptCount,
+    eventHandlers,
+    eventHandlerCount,
   };
 }
 

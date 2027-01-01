@@ -14,6 +14,7 @@ import type { ApplicationNode } from "../../domain/javascript/javascriptApplicat
 import type { JavaScriptSourceRange } from "../../domain/javascript/javascriptStaticAnalysisTypes.js";
 import type {
   JavaScriptHtmlInlineScriptsObservation,
+  JavaScriptHtmlEventHandlersObservation,
   JavaScriptArtifactAnalysis,
   JavaScriptArtifactAnalysisScope,
 } from "./JavaScriptArtifactAnalysisTypes.js";
@@ -23,7 +24,10 @@ import type {
   JavaScriptArtifactFileSet,
   JavaScriptArtifactFileKind,
 } from "../../domain/javascript/javascriptArtifactFiles.js";
-import { HTML_INLINE_SCRIPT_LOCATION_LIMIT } from "../../domain/javascript/htmlArtifactReferences.js";
+import {
+  HTML_EVENT_HANDLER_LOCATION_LIMIT,
+  HTML_INLINE_SCRIPT_LOCATION_LIMIT,
+} from "../../domain/javascript/htmlArtifactReferences.js";
 import { JavaScriptArtifactGraphAccumulator } from "./JavaScriptArtifactGraphAccumulator.js";
 import {
   artifactObservationEvidence,
@@ -226,6 +230,21 @@ export const HTML_INLINE_SCRIPT_LOCATION_COVERAGE_LIMIT = {
   value: HTML_INLINE_SCRIPT_LOCATION_LIMIT,
   unit: "items",
 } as const;
+
+export const HTML_EVENT_HANDLER_LOCATION_COVERAGE_LIMIT = {
+  name: "html_event_handler_locations_per_file",
+  value: HTML_EVENT_HANDLER_LOCATION_LIMIT,
+  unit: "items",
+} as const;
+
+export const omittedHtmlEventHandlerLocations = (
+  files: readonly JavaScriptHtmlEventHandlersObservation[],
+): number =>
+  files.reduce(
+    (omitted, { event_handler_count, event_handlers }) =>
+      omitted + event_handler_count - event_handlers.length,
+    0,
+  );
 
 export const omittedHtmlInlineScriptLocations = (
   files: readonly JavaScriptHtmlInlineScriptsObservation[],

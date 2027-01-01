@@ -279,3 +279,86 @@ cliTest(
     ).toBe(false);
   },
 );
+
+cliTest(
+  "reports unread HTML and SVG event handler attributes through the CLI",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-handler-html-cli-");
+    const handlerUrl = "https://example.test/handler-only";
+    const html = [
+      "<!doctype html><html><body>",
+      `<button onclick="fetch('${handlerUrl}')">Pay</button>`,
+      '<svg onload="save()"></svg>',
+      '<math onclick="ignored()"></math>',
+      '<template><button onclick="inert()"></button></template>',
+      '<button onclick="" data-onclick="ignored()" on="ignored()">Empty</button>',
+      "</body></html>",
+    ].join("\n");
+    await writeFile(join(root, "index.html"), html);
+    const response = await cli.run({
+      arguments: [
+        "analyze-javascript-application",
+        root,
+        "--source-path",
+        "index.html",
+        "--format",
+        "json",
+      ],
+    });
+    expect(response.exitCode, response.stderr).toBe(0);
+    const { graph } = javascriptApplicationAnalysisResultSchema.parse(
+      parseEvidence(response.json).normalized_result,
+    );
+    expect(graph.coverage).toMatchObject({
+      status: "partial",
+      truncated: false,
+    });
+    const scopes = graph.nodes
+      .filter(({ kind }) => kind === "unknown")
+      .flatMap(({ observations }) => observations)
+      .filter(
+        ({ properties }) =>
+          properties.operation === "parse-html-event-handlers",
+      );
+    expect(scopes).toHaveLength(1);
+    expect(scopes[0]).toMatchObject({
+      properties: {
+        path: "index.html",
+        event_handler_count: 2,
+        event_handlers: [
+          {
+            attribute_name: "onclick",
+            location: {
+              start: { line: 2, column: 8 },
+              end: { line: 2, column: 60 },
+            },
+          },
+          {
+            attribute_name: "onload",
+            location: {
+              start: { line: 3, column: 5 },
+              end: { line: 3, column: 20 },
+            },
+          },
+        ],
+      },
+      evidence: {
+        state: "unavailable",
+        confidence: "unknown",
+        coverage: { status: "partial" },
+      },
+    });
+    expect(graph.limitations).toContain(
+      "index.html has 2 event handler attributes starting at lines 2, 3 that were not analyzed; endpoints, storage, imports and other facts in them are absent from the evidence.",
+    );
+    expect(
+      graph.nodes.some(
+        ({ kind, observations }) =>
+          kind === "endpoint" &&
+          observations.some(
+            ({ properties }) => properties.value === handlerUrl,
+          ),
+      ),
+    ).toBe(false);
+  },
+);

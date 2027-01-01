@@ -1603,6 +1603,16 @@ scope's evidence counts the omitted locations. The graph names the
 file and up to 10 starting lines in its limitations, and coverage is partial. Import maps, speculation rules, data blocks, and blank
 bodies are not JavaScript and are not reported.
 
+JavaScript in event handler attributes on HTML and SVG elements, such as
+`onclick`, `onload` and SVG's `onbegin`, is not analyzed. Each HTML file with a
+non-blank value for a recognized event handler attribute gets a separate unknown
+`parse-html-event-handlers` scope. Its `event_handler_count` and
+`event_handlers` properties retain the total count, attribute names and source
+ranges for the first 100 attributes; further locations are truncated under the
+`html_event_handler_locations_per_file` limit. The graph limitation names the
+file and up to 10 starting lines, and coverage is partial. MathML, namespaced,
+unrecognized, blank and inert-template attributes are not reported.
+
 For static source relationships, an explicitly requested declaration filename
 (`.d.ts`, `.d.mts`, or `.d.cts`) retains its inventoried identity through both
 `import` and `require`. A declaration found only as an emitted-extension fallback

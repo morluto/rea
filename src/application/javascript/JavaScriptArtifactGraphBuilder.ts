@@ -23,6 +23,8 @@ import {
 import { JavaScriptArtifactGraphAccumulator } from "./JavaScriptArtifactGraphAccumulator.js";
 import {
   HTML_INLINE_SCRIPT_LOCATION_COVERAGE_LIMIT,
+  HTML_EVENT_HANDLER_LOCATION_COVERAGE_LIMIT,
+  omittedHtmlEventHandlerLocations,
   omittedHtmlInlineScriptLocations,
   selfReferenceOmissions,
   dependencyManifest,
@@ -251,6 +253,7 @@ function* buildJavaScriptArtifactGraphInputSteps(
     snapshot.coverage.status === "complete" &&
       !ipcSourceGap &&
       analysis.html_inline_scripts.length === 0 &&
+      analysis.html_event_handlers.length === 0 &&
       !fileSet.unavailable_relevant_files.some(
         ({ kind }) => kind === undefined,
       ),
@@ -322,6 +325,7 @@ const graphCoverage = (
     context.analysis.parse_failures > 0 ||
     context.fileSet.invalid_utf8_files > 0 ||
     context.analysis.html_inline_scripts.length > 0 ||
+    context.analysis.html_event_handlers.length > 0 ||
     sourceMapPolicyGap ||
     malformedStructuredData ||
     partialJavaScript;
@@ -335,10 +339,13 @@ const graphCoverage = (
   );
   const inlineScriptsTruncated =
     omittedHtmlInlineScriptLocations(context.analysis.html_inline_scripts) > 0;
+  const eventHandlersTruncated =
+    omittedHtmlEventHandlerLocations(context.analysis.html_event_handlers) > 0;
   if (
     resourceBounds.length > 0 ||
     executionLimits.length > 0 ||
-    inlineScriptsTruncated
+    inlineScriptsTruncated ||
+    eventHandlersTruncated
   ) {
     const limits = [
       ...new Map(
@@ -350,10 +357,13 @@ const graphCoverage = (
           ...(inlineScriptsTruncated
             ? [HTML_INLINE_SCRIPT_LOCATION_COVERAGE_LIMIT]
             : []),
+          ...(eventHandlersTruncated
+            ? [HTML_EVENT_HANDLER_LOCATION_COVERAGE_LIMIT]
+            : []),
         ].map((limit) => [JSON.stringify(limit), limit]),
       ).values(),
     ];
-    return inlineScriptsTruncated
+    return inlineScriptsTruncated || eventHandlersTruncated
       ? truncatedApplicationCoverage(limits, null)
       : partialApplicationCoverage(limits, null);
   }
