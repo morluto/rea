@@ -142,6 +142,11 @@ it.each([
     "var r=require('./runtime.js'),c={ids:[1],modules:{1(){}}};r.C(c);c=load();r.C(c);",
     [["1", "1"]],
   ],
+  [
+    "overridden by a later spread",
+    "var r=require('./runtime.js'),c={ids:[1],modules:{1(){}},...{ids:[2],modules:{2(){}}}};r.C(c);",
+    [["2", "2"]],
+  ],
 ])(
   "reads each installed chunk as it was passed: %s",
   (_change, source, expected) => {
@@ -177,6 +182,8 @@ it.each([
   "const data={ids:[1],modules:{run(){}}};sink.C(data);",
   "function f(sink){const data={ids:[1],modules:{run(){}}};sink.C(data)}",
   "const {sink}=require('./sink.js'),data={ids:[1],modules:{run(){}}};sink.C(data);",
+  "const r=require('./runtime.js'),c={ids:[1],modules:{1(){}},...{modules:null}};r.C(c);",
+  "const r=require('./runtime.js'),c={ids:[1],modules:{1(){}},...load()};r.C(c);",
 ])("does not treat other objects as chunk files: %s", (source) => {
   expect(registrations(source)).toEqual([]);
 });

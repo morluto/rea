@@ -4,6 +4,7 @@ import * as t from "@babel/types";
 import {
   runtimeFunctionParameters,
   semanticStaticPropertyName,
+  staticObjectPropertyReader,
 } from "./javascriptAstValues.js";
 import {
   javascriptBootstrapAt,
@@ -267,16 +268,13 @@ const commonJsChunkObjects = (
   return chunks;
 };
 
-const objectFields = ({
-  properties,
-}: t.ObjectExpression): Map<string, t.Node> => {
+const objectFields = (object: t.ObjectExpression): Map<string, t.Node> => {
+  const read = staticObjectPropertyReader(object);
   const fields = new Map<string, t.Node>();
-  for (const property of properties)
-    if (t.isObjectProperty(property))
-      fields.set(
-        semanticStaticPropertyName(property.key, property.computed),
-        property.value,
-      );
+  for (const name of ["ids", "modules", "runtime"]) {
+    const property = read(name);
+    if (property.status === "explicit") fields.set(name, property.value);
+  }
   return fields;
 };
 
