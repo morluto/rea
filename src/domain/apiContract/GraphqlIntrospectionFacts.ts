@@ -31,8 +31,12 @@ const pointerSource = (
   source_pointer: pointer,
 });
 
+const graphqlName = /^[_A-Za-z][_0-9A-Za-z]*$/;
+
 const nameOf = (value: unknown): string | undefined =>
-  isRecord(value) && typeof value.name === "string" && value.name !== ""
+  isRecord(value) &&
+  typeof value.name === "string" &&
+  graphqlName.test(value.name)
     ? value.name
     : undefined;
 

@@ -548,6 +548,43 @@ it("keeps canonical fields model-only when the retained declaration is an input 
   });
 });
 
+it("does not resolve canonical fields when the retained named type is not a GraphQL name", () => {
+  const document = introspection();
+  const type = document.__schema.types.find((row) => row.name === "__Type")!;
+  const kind = (type.fields as Record<string, unknown>[]).find(
+    (field) => field.name === "kind",
+  )!;
+  kind.type = { kind: "SCALAR", name: "__TypeKind!", ofType: null };
+  const report = successful(
+    document,
+    'query Q { __type(name: "Query") { kind } }',
+  );
+  expect(
+    report.fields.find((row) => row.field_key === "__Type.kind"),
+  ).toBeUndefined();
+  expect(report.diagnostics.map((row) => row.code)).toContain(
+    "introspection-field-malformed",
+  );
+  expect(report.source_coverage.status).toBe("partial");
+  expect(
+    report.references.map((row) => [
+      row.field_name,
+      row.parent_type_name,
+      row.state,
+      row.reason,
+      row.schema_field_id,
+      row.result_type,
+    ]),
+  ).toEqual([
+    ["__type", "Root", "model-only", "no-schema-source", null, "__Type"],
+    ["kind", "__Type", "unknown", "ambiguous-field-declaration", null, null],
+  ]);
+  expect(report.summary).toMatchObject({
+    unknown_references: 1,
+    model_only_references: 1,
+  });
+});
+
 it("refuses JSON without a __schema object and retains partial provenance", () => {
   const result = parse({ data: { viewer: { name: "x" } } });
   if (result.ok) throw new Error("Expected an input refusal");
