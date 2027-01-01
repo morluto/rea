@@ -262,13 +262,11 @@ const parseApplications = (
   return ok(applications);
 };
 
-const CAPABILITY_ELEMENT_KINDS: Readonly<
-  Record<string, AppxCapability["kind"]>
-> = {
-  Capability: "capability",
-  DeviceCapability: "deviceCapability",
-  CustomCapability: "customCapability",
-};
+const CAPABILITY_ELEMENT_KINDS = new Map<string, AppxCapability["kind"]>([
+  ["Capability", "capability"],
+  ["DeviceCapability", "deviceCapability"],
+  ["CustomCapability", "customCapability"],
+]);
 
 const parseCapabilities = (
   root: Element,
@@ -279,7 +277,7 @@ const parseCapabilities = (
   const capabilities: AppxCapability[] = [];
   for (const child of iterateXmlChildElements(container)) {
     const local = child.localName;
-    const kind = local ? CAPABILITY_ELEMENT_KINDS[local] : undefined;
+    const kind = local ? CAPABILITY_ELEMENT_KINDS.get(local) : undefined;
     if (!kind) continue;
     const name = xmlTrimmedAttribute(child, "Name");
     if (!name) {

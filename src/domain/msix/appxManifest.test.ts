@@ -165,6 +165,30 @@ describe("parseAppxManifest", () => {
     expect(result.value.capabilities).toEqual([]);
   });
 
+  it("ignores unknown and prototype-named elements under Capabilities", () => {
+    const manifest = `<?xml version="1.0" encoding="utf-8"?>
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10" xmlns:extra="https://example.com/extra">
+  <Identity Name="Real.App" Publisher="CN=Real" Version="1.0.0.0" />
+  <Capabilities>
+    <extra:constructor Name="extra" />
+    <extra:toString />
+    <Capability Name="internetClient" />
+  </Capabilities>
+</Package>`;
+    const result = parseAppxManifest(manifest);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.capabilities).toEqual([
+      {
+        kind: "capability",
+        name: "internetClient",
+        namespacePrefix: null,
+        namespaceUri:
+          "http://schemas.microsoft.com/appx/manifest/foundation/windows10",
+      },
+    ]);
+  });
+
   it("ignores foreign-namespace Identity elements", () => {
     const foreign = `<?xml version="1.0" encoding="utf-8"?>
 <Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10" xmlns:other="https://example.com/other">
