@@ -139,9 +139,9 @@ $stage = (New-Item -ItemType Directory -ErrorAction Stop -Path (
   Join-Path ([IO.Path]::GetTempPath()) "rea-windows-$([guid]::NewGuid())"
 )).FullName
 try {
-  $expected = npm view $package dist.integrity
+  $expected = npm.cmd view $package dist.integrity
   if ($LASTEXITCODE -ne 0) { throw 'Could not read the npm registry digest.' }
-  npm pack $package --ignore-scripts --pack-destination $stage
+  npm.cmd pack $package --ignore-scripts --pack-destination $stage
   if ($LASTEXITCODE -ne 0) { throw 'Could not download the matching archive.' }
   $archive = Join-Path $stage "rea-agents-$version.tgz"
   $actual = node -e "const { createHash } = require('node:crypto'); const bytes = require('node:fs').readFileSync(process.argv[1]); console.log('sha512-' + createHash('sha512').update(bytes).digest('base64'))" $archive
@@ -154,7 +154,7 @@ try {
   New-Item -ItemType Directory -Force -Path $destination -ErrorAction Stop | Out-Null
   $files = (Join-Path $stage $manifest), (Join-Path $stage $addon)
   Copy-Item -LiteralPath $files -Destination $destination -Force -ErrorAction Stop
-  npm run verify:windows-native:artifact
+  npm.cmd run verify:windows-native:artifact
   if ($LASTEXITCODE -ne 0) { throw 'The restored Windows artifact did not pass verification.' }
 } finally {
   Remove-Item -LiteralPath $stage -Recurse -Force
@@ -330,8 +330,8 @@ requested and final handle coordinates rather than treating them as one identity
 ## Real verification
 
 ```powershell
-npm run verify:windows-native
-npm run verify:ghidra:windows
+npm.cmd run verify:windows-native
+npm.cmd run verify:ghidra:windows
 ```
 
 An unpublished runtime retains its directory and parent handles if validation,
