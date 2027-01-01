@@ -186,6 +186,43 @@ it.each(["json", "zip", "xml"] as const)(
   },
 );
 
+it.each(["type", "kind", "shape"])(
+  "keeps the XML tag total when retained cards lack %s",
+  (key) => {
+    const file = "Documents/board.xml";
+    const board = (n: number, other: number) => {
+      const notes = Array.from(
+        { length: n },
+        (_, i) => `<card id="n${i}" ${key}="note"/>`,
+      );
+      const untyped = Array.from(
+        { length: other },
+        (_, i) => `<card id="u${i}"/>`,
+      );
+      return xml(`<board>${untyped.join("")}${notes.join("")}</board>`);
+    };
+    for (const [from, to] of [
+      [1, 13],
+      [13, 1],
+    ] as const) {
+      const after = board(to, 1);
+      const { suggested, guards } = draftFile(
+        file,
+        "xml",
+        board(from, 1),
+        after,
+      );
+      const accepts = (view: typeof after) =>
+        passing(file, view, [...suggested, ...guards]).every(Boolean);
+      expect(accepts(after)).toBe(true);
+      expect(accepts(board(to, 2))).toBe(false);
+      expect(accepts(board(to, 0))).toBe(false);
+      expect(accepts(board(to - 1, 2))).toBe(false);
+      expect(suggested.length).toBeLessThanOrEqual(10);
+    }
+  },
+);
+
 describe("counts across kinds of records", () => {
   it.each(["json", "zip"] as const)(
     "checks a new %s kind after another kind fills the displayed paths",

@@ -112,7 +112,7 @@ interface ViewCounts {
   readonly view: JsonValue | null;
   readonly lists: Map<string, JsonValue[]>;
   readonly members: Map<string, number>;
-  readonly owned: Map<string, boolean>;
+  readonly columns: Map<string, { unique: boolean; partial: boolean }>;
 }
 
 interface CountCache {
@@ -128,7 +128,7 @@ const countsFor = (cache: CountCache, view: JsonValue | null): ViewCounts => {
       view,
       lists: new Map(),
       members: new Map(),
-      owned: new Map(),
+      columns: new Map(),
     };
     cache.views.set(view, counts);
   }
@@ -159,21 +159,25 @@ const memberCount = (counts: ViewCounts, { list, tag, kind }: Counted) => {
   return count;
 };
 
-const eachOwn = (
+const kindColumn = (
   counts: ViewCounts,
   list: string,
   tag: string,
   key: string,
 ) => {
   const id = `${list}\u0000${tag}\u0000${key}`;
-  const cached = counts.owned.get(id);
+  const cached = counts.columns.get(id);
   if (cached !== undefined) return cached;
   const values = listAt(counts, list).flatMap((item) =>
     isXmlElement(item) && item.name === tag ? [item.attributes[key]] : [],
   );
-  const owned = values.length > 1 && new Set(values).size === values.length;
-  counts.owned.set(id, owned);
-  return owned;
+  const distinct = new Set(values);
+  const column = {
+    unique: values.length > 1 && distinct.size === values.length,
+    partial: distinct.has(undefined),
+  };
+  counts.columns.set(id, column);
+  return column;
 };
 
 const kindOf = (
@@ -184,7 +188,8 @@ const kindOf = (
 ) => {
   if (!isXmlElement(member)) return undefined;
   const kind = xmlCountKind(member.attributes);
-  if (!kind || eachOwn(counts, list, member.name, kind.key)) return undefined;
+  if (!kind || kindColumn(counts, list, member.name, kind.key).unique)
+    return undefined;
   if (
     before !== undefined &&
     (!isXmlElement(before) || before.attributes[kind.key] !== kind.value)
@@ -297,7 +302,11 @@ export const draftCounts = (
   };
   const note = (pointer: string, view: JsonValue | null) => {
     const counted = candidate(pointer, view);
-    if (counted) changed.set(keyOf(counted), counted);
+    if (!counted) return;
+    changed.set(keyOf(counted), counted);
+    const { list, tag, kind } = counted;
+    if (kind && kindColumn(countsFor(cache, view), list, tag, kind.key).partial)
+      changed.set(keyOf({ list, tag }), { list, tag });
   };
   for (const pointer of change.added) note(pointer, ends.final);
   for (const pointer of change.removed) note(pointer, ends.baseline);

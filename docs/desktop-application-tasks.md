@@ -109,9 +109,11 @@ operation `describe_desktop_application_task` and predicate type
   fails the total even if the individual card checks all pass.
   If a sampled addition or removal has no usable kind, the draft
   prefers a changed total even when the other counts explain the change
-  in size. For example, adding 12 notes and replacing an untyped card
-  should increase the list size by 12. The note count alone would accept
-  a list missing that card. The total can take the place of a second
+  in size. For XML, this also applies when an unchanged element of
+  the same tag lacks the attribute used to count a kind. For example,
+  importing 12 notes alongside an untyped card should increase the
+  number of cards by 12. The note count alone would accept a missing
+  or duplicate untyped card. The total can take the place of a second
   kind’s count, so replacing a task with an extra untyped card can still
   pass when the size and note count are correct.
   When one list fills the 100 displayed paths, the draft can still check
