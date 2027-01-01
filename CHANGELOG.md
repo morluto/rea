@@ -6,6 +6,8 @@
 
 - Read Safari HAR exports that contain a negative time, such as a `send` of `-0.41`.
 
+- Read Safari HAR exports from IPv6 servers. Safari writes the port after the address, as in `2606:2800:220:1:248:1893:25c8:1946.80`.
+
 - Read Charles HAR exports that report a cookie expiry as the date from its `Set-Cookie` header.
 
 - Name the HAR entry whose response body is not valid base64.

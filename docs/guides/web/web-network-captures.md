@@ -205,6 +205,12 @@ so a request that starts before its connection is recorded as complete has a
 negative `send`. REA retains finite negative values in reported Evidence and
 replaces them only in its validation copy for these declared producers. The
 record's `limitations` say that a negative time is not a measurement.
+For an IPv6 server, the same Safari exports report `serverIPAddress` with a dot
+and the port at the end, such as `2606:2800:220:1:248:1893:25c8:1946.80`. The
+writer removes a port only after a colon, and its `_serverPort` is then the last
+group of the address, here `1946`. REA retains both values in reported Evidence
+and removes the port only from its validation copy for these declared producers.
+Other malformed addresses remain validation failures.
 The observed Playwright 1.64.1, 1.65.1, 1.65.2, 1.66.0 and 1.66.1 profiles report `-1` for an entry's `time` and
 for mandatory timings that they did not measure:
 [their HAR writer](https://github.com/microsoft/playwright/blob/v1.65.2/packages/playwright-core/src/server/har/harTracer.ts)

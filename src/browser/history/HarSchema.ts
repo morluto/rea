@@ -35,6 +35,7 @@ interface HarProducerProfile {
   readonly version: string | { readonly minimumMajor: number };
   readonly label?: string;
   readonly bracketedIpv6?: true;
+  readonly ipv6WithPort?: true;
   readonly emptyServerAddress?: true;
   readonly unmeasuredTimings?: true;
   readonly nullPostDataText?: true;
@@ -73,6 +74,8 @@ const OBSERVED_REQABLE_VERSIONS = ["2.8.2", "2.33.12", "3.0.38", "3.2.23"];
 
 const COOKIE_DATE =
   /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]{0,6}, \d{2}([- ])(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\1(?:\d{2}|\d{4}) \d{2}:\d{2}:\d{2} (?:GMT|UTC|[+-]0000)$/u;
+
+const ADDRESS_WITH_PORT = /^([^%]+)\.(\d{1,5})$/u;
 
 const HAR_PRODUCER_PROFILES: readonly HarProducerProfile[] = [
   {
@@ -122,12 +125,14 @@ const HAR_PRODUCER_PROFILES: readonly HarProducerProfile[] = [
   {
     name: "WebKit Web Inspector",
     version: "605.1.15",
+    ipv6WithPort: true,
     emptyCookieExpiry: true,
     signedTimings: true,
   },
   {
     name: "WebKit Web Inspector",
     version: "1.0",
+    ipv6WithPort: true,
     emptyCookieExpiry: true,
     signedTimings: true,
   },
@@ -184,6 +189,7 @@ interface HarProducerAdaptations {
   readonly emptyServerAddress: HarEntryAdaptation | null;
   readonly unmeasuredTimings: HarEntryAdaptation | null;
   readonly emptyCookieExpiry: HarEntryAdaptation | null;
+  readonly ipv6WithPort?: HarEntryAdaptation;
   readonly nullStrings?: HarEntryAdaptation;
   readonly cookieHeaderDates?: HarEntryAdaptation;
   readonly nullPageTimings?: { readonly producer: string };
@@ -468,6 +474,16 @@ const adaptServerIpAddress = (
   }
 };
 
+const removeIpv6Port = (candidate: Record<string, unknown>): boolean => {
+  const { serverIPAddress } = candidate;
+  if (typeof serverIPAddress !== "string") return false;
+  const [, address, port] = ADDRESS_WITH_PORT.exec(serverIPAddress) ?? [];
+  if (address === undefined || isIP(address) !== 6 || Number(port) > 65_535)
+    return false;
+  candidate.serverIPAddress = address;
+  return true;
+};
+
 const omitEmptyCookieExpiry = (candidate: Record<string, unknown>): boolean => {
   const response = candidate.response;
   if (!captureObject(response) || !Array.isArray(response.cookies))
@@ -560,6 +576,7 @@ const allowObservedProducerRepresentations = (
   const unmeasuredTimingEntries: number[] = [];
   const adaptedEntries: number[] = [];
   const emptyAddressEntries: number[] = [];
+  const ipv6WithPortEntries: number[] = [];
   const emptyExpiryEntries: number[] = [];
   const nullPageTimings =
     profile.nullPageTimings === true && omitNullPageTimings(log.pages);
@@ -585,6 +602,8 @@ const allowObservedProducerRepresentations = (
     if (profile.failedRequests && fillFailedRequestContent(candidate))
       failedRequestEntries.push(ordinal);
     adaptServerIpAddress(profile, candidate, ordinal, addressSets);
+    if (profile.ipv6WithPort && removeIpv6Port(candidate))
+      ipv6WithPortEntries.push(ordinal);
     if (profile.emptyCookieExpiry && omitEmptyCookieExpiry(candidate))
       emptyExpiryEntries.push(ordinal);
     if (profile.nullStrings && adaptNullStrings(candidate))
@@ -623,6 +642,9 @@ const allowObservedProducerRepresentations = (
       emptyExpiryEntries.length === 0
         ? null
         : { producer, entries: emptyExpiryEntries },
+    ...(ipv6WithPortEntries.length === 0
+      ? {}
+      : { ipv6WithPort: { producer, entries: ipv6WithPortEntries } }),
     ...(nullPageTimings ? { nullPageTimings: { producer } } : {}),
     ...(nullStringEntries.length === 0
       ? {}

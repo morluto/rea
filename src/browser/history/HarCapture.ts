@@ -48,6 +48,7 @@ export const decodeHarCapture = (
   const nullStringAdaptation = adaptations.nullStrings;
   const nullStringEntries = new Set(nullStringAdaptation?.entries);
   const {
+    ipv6WithPort,
     cookieHeaderDates,
     firefoxOmissions,
     negativeTimings,
@@ -56,6 +57,7 @@ export const decodeHarCapture = (
     reqableOmissions,
     failedRequests,
   } = adaptations;
+  const ipv6WithPortEntries = new Set(ipv6WithPort?.entries);
   const cookieHeaderDateEntries = new Set(cookieHeaderDates?.entries);
   const firefoxOmissionEntries = new Set(firefoxOmissions?.entries);
   const negativeTimingEntries = new Set(negativeTimings?.entries);
@@ -114,6 +116,11 @@ export const decodeHarCapture = (
       limitations: [
         "HAR text without an encoding declaration is producer-decoded Unicode. Unsupported declared body encodings remain opaque; original body bytes remain unknown unless content explicitly uses valid base64. Declared sizes are preserved independently of retained bytes. mitmproxy 12.2.3/12.3.1 SaveHar may report null optional postData.text; that null is retained and omitted only from the upstream validation copy.",
         ...(adaptedIpv6Entries.has(ordinal) ? ipv6Limitations : []),
+        ...(ipv6WithPort !== undefined && ipv6WithPortEntries.has(ordinal)
+          ? [
+              `This capture declares ${ipv6WithPort.producer} and reports an IPv6 serverIPAddress that ends with a dot and the port. The recorded value is retained; the port was removed only in the validation copy. _serverPort can hold the last group of the address instead of the port. Producer declarations are not authenticated.`,
+            ]
+          : []),
         ...(emptyAddressAdaptation !== null && emptyAddressEntries.has(ordinal)
           ? [
               `This capture declares ${emptyAddressAdaptation.producer} and reports an empty serverIPAddress. The empty value is retained; only the validation copy omits the optional field. The server address is unknown. Producer declarations are not authenticated.`,
