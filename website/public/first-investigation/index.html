@@ -417,8 +417,8 @@
               </div>
               <pre><code>ipcMain.handle("notes:export", () =&gt; {
   const destination = path.join(app.getPath("downloads"), "notes.csv");
-  writeFileSync(destination, toCsv(notes), "utf8");
-  return destination;
+  const csv = toCsv(notes);
+  return writeNewFile(destination, csv);
 });</code></pre>
             </div>
             <p>

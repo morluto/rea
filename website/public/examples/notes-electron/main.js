@@ -7,9 +7,23 @@ const notes = [{ id: 1, title: "First note" }];
 
 ipcMain.handle("notes:export", () => {
   const destination = path.join(app.getPath("downloads"), "notes.csv");
-  writeFileSync(destination, toCsv(notes), "utf8");
-  return destination;
+  const csv = toCsv(notes);
+  return writeNewFile(destination, csv);
 });
+
+function writeNewFile(destination, csv) {
+  const { dir, name, ext } = path.parse(destination);
+  let candidate = destination;
+  for (let copy = 1; ; copy++) {
+    try {
+      writeFileSync(candidate, csv, { flag: "wx" });
+      return candidate;
+    } catch (error) {
+      if (error.code !== "EEXIST") throw error;
+      candidate = path.join(dir, `${name} (${copy})${ext}`);
+    }
+  }
+}
 
 app.whenReady().then(() => {
   const window = new BrowserWindow({

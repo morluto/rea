@@ -358,7 +358,8 @@
   document.querySelector(&quot;#status&quot;).textContent = `Saved to ${destination}`;
 }
 
-document.querySelector(&quot;#export&quot;).addEventListener(&quot;click&quot;, () =&gt; {
+document.querySelector(&quot;#export&quot;).addEventListener(&quot;click&quot;, (event) =&gt; {
+  if (event.defaultPrevented) return;
   exportNotes().catch((cause) =&gt; {
     document.querySelector(&quot;#status&quot;).textContent = &quot;Export failed&quot;;
     console.error(&quot;Notes export failed&quot;, cause);
@@ -392,8 +393,8 @@ document.querySelector(&quot;#export&quot;).addEventListener(&quot;click&quot;, 
               </div>
               <pre><code>ipcMain.handle(&quot;notes:export&quot;, () =&gt; {
   const destination = path.join(app.getPath(&quot;downloads&quot;), &quot;notes.csv&quot;);
-  writeFileSync(destination, toCsv(notes), &quot;utf8&quot;);
-  return destination;
+  const csv = toCsv(notes);
+  return writeNewFile(destination, csv);
 });</code></pre>
             </div>
             <p>
