@@ -122,6 +122,123 @@ tool = { git = "https://example.test/tool", tag = "v1" }
   });
 });
 
+describe("parseCargoManifest virtual workspaces", () => {
+  it.each([
+    "dev-dependencies",
+    "dev_dependencies",
+    "build-dependencies",
+    "build_dependencies",
+    "lib",
+    "badges",
+    "lints",
+    "hints",
+  ])("diagnoses [%s] even when the table is empty", (name) => {
+    const report = read(`[workspace]\n[${name}]`);
+    expect(report.diagnostics).toMatchObject([
+      { code: "invalid-manifest-form", source_pointer: `/${name}` },
+    ]);
+  });
+
+  it.each(["bin", "example", "test", "bench"])(
+    "reports one diagnostic for multiple [[%s]] targets",
+    (name) => {
+      const report = read(`[workspace]
+[[${name}]]
+name = "one"
+[[${name}]]
+name = "two"`);
+      expect(report.diagnostics).toMatchObject([
+        {
+          code: "invalid-manifest-form",
+          source_pointer: `/${name}`,
+          message: expect.stringContaining(`[[${name}]]`),
+        },
+      ]);
+      expect(report.source_coverage.status).toBe("partial");
+    },
+  );
+
+  it.each(["bin", "example", "test", "bench"])(
+    "flags a single [%s] table and suggests the array form in a package",
+    (name) => {
+      const report = read(`[workspace.dependencies]
+serde = "1"
+[${name}]
+name = "demo"`);
+      expect(report.diagnostics).toMatchObject([
+        {
+          code: "invalid-manifest-form",
+          source_pointer: `/${name}`,
+          message: expect.stringContaining(`[[${name}]]`),
+        },
+      ]);
+      expect(report.summary.workspace_dependencies).toBe(1);
+      expect(report.source_coverage.status).toBe("partial");
+    },
+  );
+
+  it.each([
+    "lib",
+    "badges",
+    "lints",
+    "hints",
+    "bin",
+    "example",
+    "test",
+    "bench",
+  ])("reports a scalar %s instead of treating it as absent", (name) => {
+    const report = read(`${name} = 1\n[workspace.dependencies]\nserde = "1"`);
+    expect(report.diagnostics).toMatchObject([
+      { code: "invalid-manifest-form", source_pointer: `/${name}` },
+    ]);
+    expect(report.summary.workspace_dependencies).toBe(1);
+    expect(report.source_coverage.status).toBe("partial");
+  });
+
+  it("keeps the existing diagnostics for malformed inventoried tables", () => {
+    const report = read(
+      "dependencies = 42\ntarget = false\nfeatures = []\n[workspace]",
+    );
+    expect(report.diagnostics).toMatchObject([
+      { code: "invalid-dependency-table", source_pointer: "/dependencies" },
+      { code: "invalid-dependency-table", source_pointer: "/target" },
+      { code: "invalid-feature-table", source_pointer: "/features" },
+    ]);
+  });
+
+  it("allows shared dependencies and lints without a root package", () => {
+    const report = read(`[workspace.dependencies]
+serde = "1"
+[workspace.lints.rust]
+unsafe_code = "forbid"`);
+    expect(report.summary.workspace_dependencies).toBe(1);
+    expect(report.diagnostics).toEqual([]);
+    expect(report.source_coverage.status).toBe("complete-within-scope");
+  });
+
+  it.each(["package", "project"])("accepts a root [%s]", (key) => {
+    const report = read(`[workspace]
+[${key}]
+name = "demo"
+edition = "2021"
+[features]
+default = []
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+[lints.rust]
+unsafe_code = "forbid"
+[[bin]]
+name = "demo"`);
+    expect(report.summary.target_dependencies).toBe(1);
+    expect(report.diagnostics).toEqual([]);
+  });
+
+  it("charges virtual workspace diagnostics to the fact budget", () => {
+    expectFactRefusal({ workspace: {}, features: {} }, 1);
+    expectFactRefusal({ workspace: {}, bin: [{}] }, 1);
+  });
+});
+
 describe("parseCargoManifest workspace and target declarations", () => {
   it("keeps workspace inheritance distinct from a resolved dependency", () => {
     const value = read(`

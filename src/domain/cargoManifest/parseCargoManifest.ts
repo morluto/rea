@@ -41,6 +41,38 @@ const DEPENDENCY_TABLES = [
   "build_dependencies",
 ] as const;
 
+const INVENTORIED_TABLES = [...DEPENDENCY_TABLES, "target", "features"];
+const PACKAGE_TARGET_ARRAYS = ["bin", "example", "test", "bench"];
+const PACKAGE_ONLY_SECTIONS = [
+  ...INVENTORIED_TABLES,
+  "lib",
+  "badges",
+  "lints",
+  "hints",
+  ...PACKAGE_TARGET_ARRAYS,
+];
+
+const virtualWorkspaceDiagnostic = (
+  name: string,
+  value: unknown,
+): string | undefined => {
+  if (value === undefined) return undefined;
+  const arrayTarget = PACKAGE_TARGET_ARRAYS.includes(name);
+  if (arrayTarget) {
+    if (isRecord(value))
+      return `[${name}] is a single table. Declare [[${name}]] in a package manifest instead.`;
+    if (!Array.isArray(value))
+      return `${name} must be an array of tables. Declare [[${name}]] in a package manifest.`;
+  } else if (!isRecord(value)) {
+    if (INVENTORIED_TABLES.includes(name)) return undefined;
+    return `${name} must be a table. Declare [${name}] in a package manifest.`;
+  }
+  if (name === "lints")
+    return "[lints] requires a root package. Use [workspace.lints] for shared lints or move [lints] to a package manifest.";
+  const section = arrayTarget ? `[[${name}]]` : `[${name}]`;
+  return `${section} requires a root package. Move it to a package manifest or declare a root [package].`;
+};
+
 interface DependencyTable {
   readonly pointer: string;
   readonly target: string | null;
@@ -737,6 +769,17 @@ export function* parseCargoManifestSteps(
       source_pointer: `/${packageKey}`,
       is_workspace_root: workspace !== undefined,
     });
+  } else {
+    for (const name of PACKAGE_ONLY_SECTIONS) {
+      const message = virtualWorkspaceDiagnostic(name, table[name]);
+      if (message === undefined) continue;
+      const recorded = inventory.diagnostic(
+        "invalid-manifest-form",
+        `/${name}`,
+        message,
+      );
+      if (!recorded.ok) return recorded;
+    }
   }
 
   for (const dependencyTable of dependencyTables) {
