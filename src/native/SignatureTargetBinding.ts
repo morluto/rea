@@ -1,5 +1,6 @@
 import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
 import { createHash } from "node:crypto";
+import { addAbortListener } from "node:events";
 import { constants, type BigIntStats } from "node:fs";
 import { lstat, open, type FileHandle } from "node:fs/promises";
 import { basename, join } from "node:path";
@@ -109,6 +110,17 @@ export const withSignatureTarget = async (
   createRoot: () => Promise<Pick<PrivateRuntimeRoot, "path" | "close">> = () =>
     PrivateRuntimeRoot.create({ prefix: "rea-signature-" }),
 ): Promise<Result<InspectSignature, AnalysisError>> => {
+  if (isAborted(signal))
+    return err(cancelledBy("inspect_signature", carriedReason(signal.reason)));
+  const admission = signal === undefined ? undefined : new AbortController();
+  let scheduledAbort: ReturnType<typeof setImmediate> | undefined;
+  const abortSubscription =
+    signal === undefined || admission === undefined
+      ? undefined
+      : addAbortListener(signal, () => {
+          const reason = signal.reason;
+          scheduledAbort = setImmediate(() => admission.abort(reason));
+        });
   try {
     return await resources.run(async () => {
       let root: Pick<PrivateRuntimeRoot, "path" | "close">;
@@ -192,15 +204,23 @@ export const withSignatureTarget = async (
         },
       );
       return finalizedResult(finalized);
-    });
+    }, admission?.signal);
   } catch (cause: unknown) {
+    const cancelled =
+      cause instanceof ArtifactReaderFailure &&
+      cause.reason === "cancelled" &&
+      cause.cleanup === undefined
+        ? cancelledBy("inspect_signature", carriedReason(cause.cause))
+        : undefined;
     const primary = signatureReadFailure(target, cause);
-    const outcome = isAborted(signal)
-      ? analysisErrorWithCancellation(
-          cause === signal.reason ? undefined : primary,
-          cancelledBy("inspect_signature", signal),
-        )
-      : primary;
+    const outcome =
+      cancelled ??
+      (isAborted(signal)
+        ? analysisErrorWithCancellation(
+            cause === signal.reason ? undefined : primary,
+            cancelledBy("inspect_signature", signal),
+          )
+        : primary);
     const retained =
       cause instanceof ArtifactReaderFailure && cause.cleanup !== undefined
         ? cause.cleanup
@@ -221,7 +241,35 @@ export const withSignatureTarget = async (
         ),
       );
     }
+    if (cancelled !== undefined && resources.hasPending) {
+      const failure = signatureCleanupFailure(
+        target,
+        resources.cleanupResources,
+        cause,
+        "retry",
+      );
+      failure.bindCleanupResourceOwner({
+        get cleanupResources() {
+          return resources.cleanupResources;
+        },
+      });
+      failure.bindCleanupReleaseClaim({
+        get cleanupReleased() {
+          return !resources.hasPending;
+        },
+      });
+      return err(
+        analysisErrorWithCleanupDependencies(
+          outcome,
+          failure,
+          "inspect_signature",
+        ),
+      );
+    }
     return err(outcome);
+  } finally {
+    abortSubscription?.[Symbol.dispose]();
+    if (scheduledAbort !== undefined) clearImmediate(scheduledAbort);
   }
 };
 

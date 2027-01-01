@@ -11,6 +11,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { afterEach, describe, expect, it, vi, onTestFinished } from "vitest";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { withVerifierCleanup } from "../../scripts/lib/verifier-cleanup.mjs";
@@ -1015,6 +1016,67 @@ it.each(["unchanged", "cancelled", "changed"] as const)(
     expect(result.error.cleanupResources).toEqual([]);
   },
 );
+
+it("cancels signature inspection waiting for retained root cleanup", async () => {
+  const target = await createTarget("registered bytes");
+  const resources = new ArtifactResourceScope();
+  onTestFinished(() => resources.close());
+  const gate = phaseGate();
+  let attempts = 0;
+  const owner = {
+    kind: "private-runtime-root" as const,
+    resource: "retained signature root",
+    root: {
+      path: "retained signature root",
+      close: async () => {
+        attempts += 1;
+        if (attempts === 1) throw new Error("injected root close failure");
+        await gate.hold();
+      },
+    },
+  };
+  resources.retain(owner);
+  const first = await resources.release(owner);
+  expect(first.kind).toBe("failed");
+  const controller = new AbortController();
+  const reason = new Error("Cancelled while retained signature root closes");
+  const inspection = withSignatureTarget(
+    target,
+    resources,
+    unusedInspection,
+    controller.signal,
+  );
+  let outcome: Awaited<typeof inspection> | "waiting for retained cleanup";
+  try {
+    await gate.reached(inspection, "retained signature root cleanup");
+    controller.abort(reason);
+    outcome = await Promise.race([
+      inspection,
+      nextTurn("waiting for retained cleanup" as const),
+    ]);
+  } finally {
+    gate.release();
+  }
+  if (typeof outcome === "string") throw new Error(outcome);
+  if (outcome.ok)
+    throw new Error("Expected cancellation during retained cleanup");
+  expect(outcome.error.cleanupIncomplete).toBe(true);
+  expect(outcome.error.cleanupResources).toContain("retained signature root");
+  expect(outcome.error.cleanupPrimary).toMatchObject({
+    _tag: "AnalysisCancelledError",
+    cause: reason,
+  });
+  expect(resources.hasPending).toBe(true);
+  expect(attempts).toBe(2);
+  await resources.retryCleanup();
+  expect(resources.hasPending).toBe(false);
+  expect(outcome.error.cleanupIncomplete).toBe(false);
+  expect(resolvedAnalysisError(outcome.error)).toMatchObject({
+    _tag: "AnalysisCancelledError",
+    cause: reason,
+  });
+  expect(attempts).toBe(2);
+});
 
 describe("chunked signature copy", () => {
   it("copies and verifies a multi-chunk target larger than 1 MiB and retries short writes", async () => {
