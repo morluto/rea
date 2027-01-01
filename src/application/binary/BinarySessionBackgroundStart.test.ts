@@ -401,6 +401,44 @@ describe("background analysis start", () => {
     expect((await analysisStart(session))?.state).toBe("ready");
   });
 
+  it("does not report ready in session status after a provider Program reset", async () => {
+    const { session, clients } = createSession();
+    const target = await createSessionExecutable();
+    expect(
+      (await session.open(target, { analysisMode: "background" })).ok,
+    ).toBe(true);
+    await settle();
+    clients[0]?.releaseStart();
+    await settle();
+    expect((await analysisStart(session))?.state).toBe("ready");
+    clients[0]?.resetProgram();
+    expect(await analysisStart(session)).toBeUndefined();
+    let releaseExecute: (() => void) | undefined;
+    let signalExecuteEntered: (() => void) | undefined;
+    const executeEntered = new Promise<void>((resolve) => {
+      signalExecuteEntered = resolve;
+    });
+    if (clients[0] !== undefined) {
+      clients[0].executeGate = new Promise<void>((resolve) => {
+        releaseExecute = resolve;
+      });
+      clients[0].onExecuteEntered = () => signalExecuteEntered?.();
+    }
+    const executing = session.execute("address_name", {});
+    try {
+      await settle();
+      expect(clients[0]?.starts).toBe(2);
+      expect(await analysisStart(session)).toBeUndefined();
+      clients[0]?.releaseStart();
+      await awaitAcknowledgement(executeEntered, executing, "gated execution");
+      expect(await analysisStart(session)).toBeUndefined();
+    } finally {
+      releaseExecute?.();
+    }
+    expect((await executing).ok).toBe(true);
+    expect((await analysisStart(session))?.state).toBe("ready");
+  });
+
   it("retains a preparing startup on a lazy same-target reopen", async () => {
     const { session, clients } = createSession();
     const target = await createSessionExecutable();

@@ -451,6 +451,19 @@ export class BinarySession
     );
   }
 
+  #currentAnalysisStart(): AnalysisStartState | undefined {
+    const active = this.#active;
+    const analysisStart = active?.analysisStart;
+    if (active === undefined || analysisStart === undefined) return undefined;
+    if (
+      analysisStart.state === "ready" &&
+      this.#sessionResetCount(active.client) !==
+        (analysisStart.sessionResetCount ?? 0)
+    )
+      return undefined;
+    return analysisStart;
+  }
+
   #startBackgroundAnalysis(binding: SessionBinding): void {
     const providerId = binding.route.binding?.identity.id ?? "ghidra";
     const sessionResetCount = this.#sessionResetCount(binding.client);
@@ -624,7 +637,7 @@ export class BinarySession
       };
       const result = await attempt();
       if (result.ok) {
-        const analysisStart = this.#active?.analysisStart;
+        const analysisStart = this.#currentAnalysisStart();
         return options.analysisMode === "background" &&
           analysisStart !== undefined
           ? { ...result, analysisStart }
@@ -1453,6 +1466,7 @@ export class BinarySession
       this.#pendingBundleResourceCleanup[0] ??
       this.#pendingCleanup?.run;
     const client = run?.client;
+    const analysisStart = this.#currentAnalysisStart();
     return binarySessionStatus({
       ...options,
       investigation: this.investigationStatistics(),
@@ -1471,9 +1485,7 @@ export class BinarySession
       runtimeLineageSnapshots: client?.runtimeLineageSnapshots?.() ?? [],
       requestActivitySnapshots: client?.requestActivitySnapshots?.() ?? [],
       providerOperationHealth: client?.operationHealthSnapshot?.() ?? null,
-      ...(this.#active?.analysisStart === undefined
-        ? {}
-        : { analysisStart: this.#active.analysisStart }),
+      ...(analysisStart === undefined ? {} : { analysisStart }),
       cleanup: this.#statusCleanup(),
     });
   }
