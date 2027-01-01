@@ -367,6 +367,25 @@ class AgentPublishingChecks(unittest.TestCase):
                 ])
                 self.assertEqual(rendered.select_one("pre code").text, "  x\n")
 
+    def test_inline_code_line_breaks_do_not_start_markdown_blocks(self):
+        from website_references import parse_markdown, render_markdown
+
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "guides/demo/index.html"
+            page.parent.mkdir(parents=True)
+            page.write_text('<html><head></head><body><main><section class="article-section" id="demo">'
+                            '<h2>Run</h2><p>Run <code>echo ok\n# done</code> with <kbd>Ctrl+P\n> Tasks</kbd>.</p>'
+                            '<p>Expect <samp>one\r\n\r\ntwo</samp>.</p><pre><code>one\n\ntwo</code></pre>'
+                            '</section></main></body></html>')
+            prepare_markdown(site)
+            payload = BeautifulSoup(page.read_text(), "html.parser").find(id="section-markdown")
+            for content in (page.with_suffix(".md").read_text(), json.loads(payload.string)["demo"]):
+                rendered = BeautifulSoup(render_markdown(parse_markdown(content)), "html5lib")
+                self.assertEqual([node.text for node in rendered.select("p code")],
+                                 ["echo ok # done", "Ctrl+P > Tasks", "one  two"])
+                self.assertEqual(rendered.select_one("pre code").text, "one\n\ntwo\n")
+
     def test_table_spans_preserve_columns_without_integer_conversion_failures(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
