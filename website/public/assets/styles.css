@@ -2867,6 +2867,7 @@ html[dir="rtl"] .showcase-progress {
     margin: -7px -1.25rem;
     padding: 7px 1.25rem;
     overflow-x: auto;
+    scroll-padding-inline: 8px;
     font-size: 0.875rem;
     scrollbar-width: none;
   }

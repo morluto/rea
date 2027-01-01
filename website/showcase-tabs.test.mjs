@@ -541,22 +541,45 @@ await test("reasoning tails point toward the illustration in narrow home pages",
 
 await test("the mobile header keeps the keyboard focus outline inside its scroll area", async (t) => {
   closePagesAfter(t, browser);
-  const page = await openShowcase(browser);
-  await page.setViewportSize({ width: 320, height: 720 });
-  await page.locator(".brand").focus();
-  await page.keyboard.press("Tab");
-  const link = page.locator(".navigation a:focus-visible");
-  const [above, below, outline] = await link.evaluate((element) => {
-    const clip = element.closest(".navigation").getBoundingClientRect();
-    const box = element.getBoundingClientRect();
-    const style = getComputedStyle(element);
-    return [
-      box.top - clip.top,
-      clip.bottom - box.bottom,
-      parseFloat(style.outlineOffset) + parseFloat(style.outlineWidth),
-    ];
-  });
-  assert.ok(above >= outline && below >= outline);
+  for (const route of ["/", "/ar/"]) {
+    await t.test(route, async (t) => {
+      const page = await openShowcase(browser, route);
+      t.after(() => page.close());
+      await page.setViewportSize({ width: 320, height: 720 });
+      await page.addScriptTag({
+        path: fileURLToPath(new URL("public/assets/main.js", import.meta.url)),
+      });
+      await page.locator(".brand").focus();
+      for (const link of await page.locator(".navigation a").all()) {
+        await page.keyboard.press("Tab");
+        const { focused, space, outline, label } = await link.evaluate(
+          (element) => {
+            const clip = element.closest(".navigation").getBoundingClientRect();
+            const box = element.getBoundingClientRect();
+            const style = getComputedStyle(element);
+            return {
+              focused: element.matches(":focus-visible"),
+              space: Math.min(
+                box.top - clip.top,
+                clip.bottom - box.bottom,
+                box.left - clip.left,
+                clip.right - box.right,
+              ),
+              outline:
+                parseFloat(style.outlineOffset) +
+                parseFloat(style.outlineWidth),
+              label: element.textContent.trim(),
+            };
+          },
+        );
+        assert.ok(focused, label);
+        assert.ok(
+          space >= outline,
+          `${label} has ${space}px for a ${outline}px outline`,
+        );
+      }
+    });
+  }
 });
 
 await test("reasoning captions align with the reading edge in narrow home pages", async (t) => {
