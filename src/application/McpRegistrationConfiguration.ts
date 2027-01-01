@@ -49,6 +49,7 @@ import { admitClientStdioConnection } from "./ClientRegistrationConnection.js";
 import type { McpRegistrationClient } from "./McpRegistrationCatalog.js";
 import { readRegularFileTextSnapshot } from "../process/RegularFileRead.js";
 import { mimoCodeImportScopeConflict } from "./MimoCodeClaudeImport.js";
+import { isRecord } from "../kernel/isRecord.js";
 
 const registrationLocation = (client: McpRegistrationClient) => ({
   ...client.setupClient,
@@ -153,6 +154,7 @@ export const prepareRegistration = async (
   launcher: ClientRegistrationCommand,
   platform: NodeJS.Platform,
   launcherEnvironment: Readonly<NodeJS.ProcessEnv> = process.env,
+  plannedLauncherReplacementPath?: string,
 ) => {
   if (client.id === "mastracode") {
     const disabled = mastracodeMcpDisabledPolicy(launcherEnvironment);
@@ -479,7 +481,17 @@ export const prepareRegistration = async (
     platform,
   );
   if (!effective.ok) return configurationLayerFailure(effective.error);
-  const admitted = admitEffectiveLauncher(client, effective.value, launcher);
+  const admitted = admitEffectiveLauncherOrPlannedReplacement(
+    client,
+    effective.value,
+    launcher,
+    layers.map((source) =>
+      source.sourcePath === client.configPath
+        ? { ...candidate.value, sourcePath: client.configPath }
+        : source,
+    ),
+    plannedLauncherReplacementPath,
+  );
   if (!admitted.ok) return admitted;
   const project = await verifyProjectLauncher(
     client,
@@ -508,7 +520,72 @@ export const prepareRegistration = async (
     parsed,
     updated,
     contents: serialized.value,
+    plannedLauncherReplacementPath,
   });
+};
+
+const plannedLauncherReplacement = (
+  client: McpRegistrationClient,
+  effective: ClientConfigurationDocument | undefined,
+  layers: readonly {
+    readonly sourcePath?: string | undefined;
+    readonly servers: ClientConfigurationDocument["servers"];
+  }[],
+  plannedPath: string | undefined,
+): boolean => {
+  if (
+    plannedPath === undefined ||
+    plannedPath === client.configPath ||
+    client.setupClient === undefined
+  )
+    return false;
+  const commandLayers = layers.filter((source) => {
+    const entry = effectiveClientServer(
+      source as ClientConfigurationDocument,
+      PRODUCT_IDENTITY.mcpServerKey,
+    );
+    return (
+      isRecord(entry) &&
+      (Object.hasOwn(entry, "command") || Object.hasOwn(entry, "url"))
+    );
+  });
+  const winning = commandLayers.at(-1);
+  if (winning?.sourcePath !== plannedPath) return false;
+  const entry = effectiveClientServer(
+    winning as ClientConfigurationDocument,
+    PRODUCT_IDENTITY.mcpServerKey,
+  );
+  const effectiveEntry =
+    effective === undefined
+      ? undefined
+      : effectiveClientServer(effective, PRODUCT_IDENTITY.mcpServerKey);
+  return (
+    isRecord(entry) &&
+    isRecord(effectiveEntry) &&
+    (entry.type === undefined || entry.type === "local") &&
+    (effectiveEntry.type === undefined || effectiveEntry.type === "local") &&
+    !Object.hasOwn(entry, "url") &&
+    !Object.hasOwn(effectiveEntry, "url") &&
+    clientConfigurationValuesEqual(effectiveEntry.command, entry.command) &&
+    clientRegistrationOwnership(entry, client.setupClient) === "owned"
+  );
+};
+
+const admitEffectiveLauncherOrPlannedReplacement = (
+  client: McpRegistrationClient,
+  effective: ClientConfigurationDocument | undefined,
+  launcher: ClientRegistrationCommand,
+  layers: readonly {
+    readonly sourcePath?: string | undefined;
+    readonly servers: ClientConfigurationDocument["servers"];
+  }[],
+  plannedPath: string | undefined,
+): Result<void, ConfigurationError> => {
+  const admitted = admitEffectiveLauncher(client, effective, launcher);
+  return admitted.ok ||
+    plannedLauncherReplacement(client, effective, layers, plannedPath)
+    ? ok(undefined)
+    : admitted;
 };
 
 const admitEffectiveLauncher = (
@@ -620,10 +697,12 @@ export const verifyEffectiveRegistration = async (
     { targetDocument: parsed.value },
   );
   if (!layers.ok) return configurationLayerFailure(layers.error);
-  const admitted = admitEffectiveLauncher(
+  const admitted = admitEffectiveLauncherOrPlannedReplacement(
     client,
     mergeClientConfigurationDocuments(layers.value, platform),
     launcher,
+    layers.value,
+    prepared.plannedLauncherReplacementPath,
   );
   return admitted.ok
     ? verifyProjectLauncher(client, launcher, platform, prepared.path)

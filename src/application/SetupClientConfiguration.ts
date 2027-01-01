@@ -96,6 +96,7 @@ import {
 import { preservePrivateRecoveryBackup } from "./ClientRegistrationBackup.js";
 import type {
   ClientConfigurationInspection,
+  ClientConfigurationPartialWrite,
   ClientConfigurationResult,
   SetupActionTarget,
   SetupProviderEnvironment,
@@ -114,6 +115,19 @@ import {
 import type { McpToolTimeoutInputs } from "../config/mcpStartupPolicy.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import { isRecord } from "../kernel/isRecord.js";
+
+export class ClientConfigurationPartialWriteFailure extends RegularFileCleanupFailure<unknown> {
+  readonly cleanupOwner: unknown;
+  readonly cleanupLease: unknown;
+  constructor(
+    failure: RegularFileCleanupFailure,
+    readonly partialWrite: ClientConfigurationPartialWrite,
+  ) {
+    super({ ...failure });
+    this.cleanupOwner = Reflect.get(failure, "cleanupOwner");
+    this.cleanupLease = Reflect.get(failure, "cleanupLease");
+  }
+}
 
 export class ClientConfigurationCleanupRollbackFailure extends RegularFileCleanupFailure<string> {
   constructor(
@@ -220,27 +234,45 @@ export const configureClientConfiguration = async (
     if (baseline.status === "failed") return baseline;
     const refreshClient = baselineClient.value.refreshClient;
     if (refreshClient === undefined) return baseline;
-    const refreshed = await configureClientConfiguration(
-      refreshClient,
-      environment,
-      command,
-      resolveProviderRequestBudget,
-      platform,
-      launcherEnvironment,
-      true,
-    );
-    if (refreshed.status === "failed")
-      return baseline.status === "configured"
+    const partialWrite =
+      baseline.status === "configured"
         ? {
-            ...refreshed,
-            partialWrite: {
-              path: baselineClient.value.client.configPath,
-              ...(baseline.backupPath === undefined
-                ? {}
-                : { backupPath: baseline.backupPath }),
-            },
+            path: baselineClient.value.client.configPath,
+            ...(baseline.backupPath === undefined
+              ? {}
+              : { backupPath: baseline.backupPath }),
           }
-        : refreshed;
+        : undefined;
+    let refreshed: ClientConfigurationResult;
+    try {
+      refreshed = await configureClientConfiguration(
+        refreshClient,
+        environment,
+        command,
+        resolveProviderRequestBudget,
+        platform,
+        launcherEnvironment,
+        true,
+      );
+    } catch (cause: unknown) {
+      if (partialWrite === undefined) throw cause;
+      if (cause instanceof RegularFileCleanupFailure)
+        throw new ClientConfigurationPartialWriteFailure(cause, partialWrite);
+      if (
+        cause !== null &&
+        (typeof cause === "object" || typeof cause === "function")
+      ) {
+        Reflect.set(cause, "partialWrite", partialWrite);
+        throw cause;
+      }
+      throw Object.assign(new Error(errorMessage(cause), { cause }), {
+        partialWrite,
+      });
+    }
+    if (refreshed.status === "failed")
+      return partialWrite === undefined
+        ? refreshed
+        : { ...refreshed, partialWrite };
     return {
       status:
         baseline.status === "configured" || refreshed.status === "configured"

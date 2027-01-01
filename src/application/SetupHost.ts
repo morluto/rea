@@ -51,7 +51,11 @@ import {
   configureClientConfiguration,
   inspectClientConfiguration,
 } from "./SetupClientConfiguration.js";
-import { failedConfigurationMessage } from "./SetupClients.js";
+import {
+  clientConfigurationPartialWrite,
+  failedConfigurationMessage,
+  partialWriteDetail,
+} from "./SetupClients.js";
 import {
   setupInstallFailure,
   setupInstallerDiagnostic,
@@ -472,17 +476,33 @@ const runClientConfigurationOperation = async <Value>(
           rollback instanceof ClientConfigurationCleanupRollbackFailure
             ? ` ${failedConfigurationMessage(rollback.configurationFailure)}`
             : "";
+        const partialWrite = clientConfigurationPartialWrite(cause);
+        const partialMessage =
+          partialWrite === undefined
+            ? ""
+            : ` ${partialWriteDetail(partialWrite)}`;
         throw configurationCleanupError(
-          `Could not safely access client configuration at ${cause.path}: ${errorMessage(cleanup.primary)}.${rollbackMessage}`,
+          `Could not safely access client configuration at ${cause.path}: ${errorMessage(cleanup.primary)}.${rollbackMessage}${partialMessage}`,
           cause,
           cleanup.cleanup,
           cleanup.cleanupLeases,
+          partialWrite,
         );
       }
     });
   } catch (cause: unknown) {
-    if (cause instanceof ArtifactReaderFailure)
-      throw configurationCleanupError(cause.message, cause, cause.cleanup);
+    if (cause instanceof ArtifactReaderFailure) {
+      const partialWrite = clientConfigurationPartialWrite(cause);
+      throw configurationCleanupError(
+        partialWrite === undefined || cause.message.includes(partialWrite.path)
+          ? cause.message
+          : `${cause.message} ${partialWriteDetail(partialWrite)}`,
+        cause,
+        cause.cleanup,
+        undefined,
+        partialWrite,
+      );
+    }
     throw cause;
   }
 };
@@ -494,12 +514,15 @@ const configurationCleanupError = (
     | { readonly reason: string; readonly resources: readonly string[] }
     | undefined,
   leases?: readonly AnalysisCleanupLease[],
+  partialWrite?: ReturnType<typeof clientConfigurationPartialWrite>,
 ): ConfigurationError => {
   const error = new ConfigurationError(message, {
     cause,
     settings: [{ setting: "client configuration", constraint: message }],
     ...(cleanup === undefined ? {} : { cleanup }),
   });
+  if (partialWrite !== undefined)
+    Reflect.set(error, "partialWrite", partialWrite);
   if (leases !== undefined) new AnalysisCleanupLeaseGroup(error, leases);
   else bindRegularFileCleanup(cause, error);
   return error;

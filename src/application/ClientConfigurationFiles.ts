@@ -37,6 +37,7 @@ import { canonicalCallerPath } from "../filesystem/canonicalCallerPath.js";
 import { isMissingPathError } from "../filesystem/isMissingPathError.js";
 import { isEnoentError } from "./ClientConfigPath.js";
 import { gitWorktreeRootOrCwd } from "./McpRegistrationGit.js";
+import { mergeRegistrationEnvironment } from "./UserConfigurationLocation.js";
 import {
   mimoCodeClaudeImportDocument,
   mimoCodeClaudeImportPaths,
@@ -2030,24 +2031,18 @@ export const mimoCodeBaselineWriteClient = async (
     merged === undefined
       ? undefined
       : effectiveClientServer(merged, PRODUCT_IDENTITY.mcpServerKey);
-  const explicit = Object.fromEntries(
-    Object.entries(explicitEnvironment).filter(
-      ([name]) => name !== "XDG_CONFIG_HOME",
-    ),
-  );
+  const baselineEnvironment = mergeRegistrationEnvironment(
+    isRecord(mergedEntry) && isRecord(mergedEntry.environment)
+      ? (mergedEntry.environment as Record<string, string>)
+      : {},
+    explicitEnvironment,
+    platform,
+  ).values;
   const baseline: Record<string, unknown> = {
     ...(isRecord(mergedEntry) ? mergedEntry : {}),
-    ...(Object.keys(explicit).length === 0
+    ...(Object.keys(baselineEnvironment).length === 0
       ? {}
-      : {
-          environment: mergeEnvironmentOverrides(
-            isRecord(mergedEntry) && isRecord(mergedEntry.environment)
-              ? (mergedEntry.environment as Record<string, string>)
-              : {},
-            explicit,
-            platform,
-          ),
-        }),
+      : { environment: baselineEnvironment }),
   };
   if (Object.keys(baseline).length === 0) return ok({ client });
   const targetEntry =

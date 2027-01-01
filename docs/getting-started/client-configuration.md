@@ -1245,8 +1245,11 @@ environment values, timeout, or activation, setup and `rea mcp add` keep those
 project settings in force inside the project: values that would otherwise be
 lost are saved in the last global file that loads before project files, and a
 stale entry in a later-loading user file is refreshed without copying the
-project-overridden values above it. If that later-loading user file instead
-defines a remote or otherwise non-REA-owned `rea` registration, setup and
+project-overridden values above it. That includes a recorded
+`XDG_CONFIG_HOME` fallback when the project entry overrides that variable, so
+the fallback still identifies the saved REA settings outside the project. If
+that later-loading user file instead defines a remote or otherwise
+non-REA-owned `rea` registration, setup and
 `rea mcp add` stop and name that file rather than saving a local entry below
 it that MiMo Code would not use. The same applies when an earlier
 later-loading user file defines such a registration and no project entry

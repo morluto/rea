@@ -182,6 +182,7 @@ export const registerMcpClient = async (
   platform: NodeJS.Platform,
   launcherEnvironment: Readonly<NodeJS.ProcessEnv> = process.env,
   baselineRefreshed = false,
+  plannedLauncherReplacementPath?: string,
 ): Promise<
   Result<McpClientRegistrationReceipt, McpClientRegistrationFailure>
 > => {
@@ -227,6 +228,7 @@ export const registerMcpClient = async (
         platform,
         launcherEnvironment,
         true,
+        baselineClient.value.refreshClient?.configPath,
       );
       if (!baseline.ok) return baseline;
       if (baselineClient.value.refreshClient === undefined) return baseline;
@@ -307,6 +309,7 @@ export const registerMcpClient = async (
         launcher,
         platform,
         launcherEnvironment,
+        plannedLauncherReplacementPath,
       );
       if (!preparation.ok) return retainFailure(preparation.error);
       const prepared = preparation.value;
