@@ -873,6 +873,11 @@ const resolveDelimitedRows = (
 };
 
 const countedPageRows = new Map([
+  ["list_adb_packages", "packages"],
+  ["list_adb_processes", "processes"],
+  ["list_adb_directory", "entries"],
+  ["list_adb_features", "features"],
+  ["list_adb_services", "services"],
   ["inspect_evtx_archive", "events"],
   ["inspect_nettrace", "events"],
   ["inspect_elf_unwind_ranges", "ranges"],

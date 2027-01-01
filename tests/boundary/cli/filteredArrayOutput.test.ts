@@ -498,6 +498,11 @@ it.each(["csv", "tsv"] as const)(
 );
 
 it.each([
+  ["list_adb_packages", "packages", { returned: 1, total: 2 }],
+  ["list_adb_processes", "processes", { returned: 1, total: 2 }],
+  ["list_adb_directory", "entries", { returned: 1, total: 2 }],
+  ["list_adb_features", "features", { returned: 1, total: 2 }],
+  ["list_adb_services", "services", { returned: 1, total: 2 }],
   ["inspect_elf_unwind_ranges", "ranges", { returned: 1, total: 2 }],
   [
     "inspect_pe_unwind_ranges",

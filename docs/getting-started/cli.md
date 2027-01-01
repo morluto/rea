@@ -1475,6 +1475,11 @@ For DWARF units, `pagination.returned` counts the units in this export and
 `pagination.total` gives the report's `total_units` across all pages.
 For a Delphi MAP, check `pagination.status` and `pagination.table_present`
 before interpreting `pagination.observed_matches`.
+For [ADB listings](../guides/android/adb-device-analysis.md#interpret-the-result),
+check `pagination.next_offset` even when `coverage` is `complete`. Coverage
+describes parsing. More packages, processes, directory entries, features or
+services may still be available. Pass the offset to `--offset` until it is
+`null`. Each call reads the listing again, so rows may shift between pages.
 For `inspect-macho-function-starts`, the `pagination` fields `returned`, `total`
 and `next_offset` refer to the selected table, either `normalized_result.starts`
 or `normalized_result.data_in_code_entries`. Check `kind` to see which tables
