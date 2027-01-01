@@ -480,6 +480,21 @@ const searchFields = (items: readonly JsonObject[], term: string): string[] => {
   return [...fields].sort(compare);
 };
 
+const undecidedPostgrestFilter = (
+  items: readonly JsonObject[],
+  name: string,
+  value: string,
+): boolean => {
+  const filter = parsePostgrestFilter(value);
+  return (
+    filter !== undefined &&
+    items.some(
+      (item) =>
+        evaluatePostgrestFilter(filter, ownMember(item, name)) === undefined,
+    )
+  );
+};
+
 const choicesFor = (
   name: string,
   value: string,
@@ -505,6 +520,8 @@ const choicesFor = (
         : [{ role: "sort", syntax: "postgrest" }];
     return [{ role: order }];
   }
+  if (preferPostgrest && undecidedPostgrestFilter(items, name, value))
+    return [];
   if (paging === "limit" || paging === "offset") choices.push({ role: paging });
   else if (paging === "page")
     choices.push({ role: "page", first: 1 }, { role: "page", first: 0 });

@@ -732,6 +732,61 @@ it.each<[string, readonly JsonValue[], readonly string[] | undefined]>([
   ).toEqual(expected);
 });
 
+it.each<[string, JsonValue, JsonValue]>([
+  ["in.({},[])", [], ["sea"]],
+  ["neq.{}", [], {}],
+  ["eq.{sea}", ["sea"], ["lake"]],
+])(
+  "does not learn the undecided filter tags=%s as inert",
+  (filter, recorded, written) => {
+    const items = ["item-0001", "item-0002"].map((id) => ({
+      id,
+      tags: recorded,
+    }));
+    const state = extractState([
+      {
+        method: "GET",
+        path: "/rest/v1/items?select=*",
+        responseBody: items,
+        startMs: 0,
+      },
+      {
+        method: "GET",
+        path: `/rest/v1/items?select=*&tags=${filter}`,
+        responseBody: items,
+        startMs: 10,
+      },
+    ]);
+    const view = state.views.find((entry) => entry.tool === "get_rest_items");
+    if (view?.shape !== "list" || view.query === undefined)
+      throw new Error("Expected a list view with a query");
+    expect(view.query.parameters.tags).toEqual({
+      role: "filter",
+      field: "tags",
+      syntax: "postgrest",
+      observed_types: ["array"],
+    });
+    const rows = [recorded, written].map((tags, index) => ({
+      type: "/rest/v1/items",
+      collection: "/rest/v1/items",
+      id: items[index]!.id,
+      fields: { id: items[index]!.id, tags },
+      view_fields: [],
+      record_ordinals: [0],
+    }));
+    expect(
+      evaluateQuery(
+        view.query.parameters,
+        new Map([
+          ["select", "*"],
+          ["tags", filter],
+        ]),
+        rows,
+      ),
+    ).toBeUndefined();
+  },
+);
+
 it("refuses a terminal LIKE escape before evaluating a learned query", () => {
   expect(parsePostgrestFilter("like.a\\")).toBeUndefined();
   const fields = [
