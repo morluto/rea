@@ -1,4 +1,4 @@
-import { readGoFixture } from "../../tests/fixtures/go/image.js";
+import { readGoFixture } from "../../tests/fixtures/go/readImage.js";
 import type { FileMapping } from "../domain/virtualFileMapping.js";
 import { expect, it } from "vitest";
 import { GO_ANALYSIS_BUDGET_DEFAULTS } from "../domain/go/goBinary.js";

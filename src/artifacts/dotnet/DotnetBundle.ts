@@ -7,6 +7,7 @@ import {
 } from "../../domain/artifactReaderLimits.js";
 
 import {
+  ArtifactExpansionBudget,
   ArtifactPathRegistry,
   normalizeArtifactPath,
   ArtifactReaderFailure,
@@ -162,71 +163,8 @@ export const readDotnetBundle = async (
         `Unsupported .NET bundle flags: ${flags}`,
       );
   }
-  const files: DotnetBundleFile[] = [];
-  const paths = new ArtifactPathRegistry({
-    group: "dotnet_bundle",
-    maxParts: limits.path_parts,
-    maxNodes: limits.path_nodes,
-  });
-  let expandedBytes = 0n;
-  for (let index = 0; index < count; index++) {
-    abortIfNeeded(signal);
-    const declaredOffset = await cursor.nonnegativeI64();
-    const declaredSize = await cursor.nonnegativeI64();
-    const declaredCompressedSize =
-      majorVersion === 6 ? await cursor.nonnegativeI64() : 0n;
-    const declaredStoredSize = declaredCompressedSize || declaredSize;
-    if (!fitsBeforeManifest(declaredOffset, declaredStoredSize, manifestStart))
-      fail(
-        `.NET bundle entry crosses the manifest or file boundary (entry ${index + 1}, offset ${declaredOffset}, stored size ${declaredStoredSize})`,
-      );
-    const fileType = await cursor.readNumber("u8");
-    const path = await cursor.string((count - index - 1) * minimumEntry);
-    const offset = Number(declaredOffset);
-    const storedSize = Number(declaredStoredSize);
-    const compressedSize = Number(declaredCompressedSize);
-    const fileSize = exactManifestInteger(declaredSize);
-    const normalized = normalizeArtifactPath(path);
-    paths.add(normalized, "file");
-    if (fileSize > limits.member_bytes || compressedSize > limits.member_bytes)
-      throw artifactReaderLimitFailure(
-        "artifact_limits.dotnet_bundle.member_bytes",
-        limits.member_bytes,
-        "bytes",
-        Math.max(fileSize, compressedSize),
-      );
-    expandedBytes += BigInt(fileSize);
-    if (expandedBytes > BigInt(limits.expanded_bytes))
-      throw artifactReaderLimitFailure(
-        "artifact_limits.dotnet_bundle.expanded_bytes",
-        limits.expanded_bytes,
-        "bytes",
-        expandedBytes,
-      );
-    files.push({
-      path,
-      offset,
-      size: fileSize,
-      compressedSize,
-      storedSize,
-      fileType,
-    });
-  }
-  const ranges = files
-    .filter((file) => file.storedSize > 0)
-    .toSorted((a, b) => a.offset - b.offset);
-  const interiorGaps: DotnetBundleGap[] = [];
-  let end = ranges[0]?.offset ?? headerOffset;
-  const gapUntil = (offset: number): void => {
-    if (offset > end) interiorGaps.push({ offset: end, size: offset - end });
-  };
-  for (const file of ranges) {
-    if (file.offset < end)
-      fail(`Overlapping .NET bundle entries: ${file.path}`);
-    gapUntil(file.offset);
-    end = file.offset + file.storedSize;
-  }
-  gapUntil(headerOffset);
+  const files = await cursor.readFiles(majorVersion, count, minimumEntry);
+  const interiorGaps = bundleInteriorGaps(files, headerOffset);
   for (const item of configuration) {
     if (item.offset === 0 && item.size === 0) continue;
     if (
@@ -250,6 +188,28 @@ export const readDotnetBundle = async (
   };
 };
 
+const bundleInteriorGaps = (
+  files: readonly DotnetBundleFile[],
+  headerOffset: number,
+): DotnetBundleGap[] => {
+  const ranges = files
+    .filter((file) => file.storedSize > 0)
+    .toSorted((a, b) => a.offset - b.offset);
+  const interiorGaps: DotnetBundleGap[] = [];
+  let end = ranges[0]?.offset ?? headerOffset;
+  const gapUntil = (offset: number): void => {
+    if (offset > end) interiorGaps.push({ offset: end, size: offset - end });
+  };
+  for (const file of ranges) {
+    if (file.offset < end)
+      fail(`Overlapping .NET bundle entries: ${file.path}`);
+    gapUntil(file.offset);
+    end = file.offset + file.storedSize;
+  }
+  gapUntil(headerOffset);
+  return interiorGaps;
+};
+
 class BundleCursor {
   #position: number;
   #cache = new BinaryReader(Buffer.alloc(0), true, "dotnet-bundle");
@@ -262,6 +222,72 @@ class BundleCursor {
     private readonly signal?: AbortSignal,
   ) {
     this.#position = start;
+  }
+
+  async readFiles(
+    majorVersion: number,
+    count: number,
+    minimumEntry: number,
+  ): Promise<DotnetBundleFile[]> {
+    const manifestStart = BigInt(this.start);
+    const { limits, signal } = this;
+    const files: DotnetBundleFile[] = [];
+    const paths = new ArtifactPathRegistry({
+      group: "dotnet_bundle",
+      maxParts: limits.path_parts,
+      maxNodes: limits.path_nodes,
+    });
+    const expansion = new ArtifactExpansionBudget(
+      limits.expanded_bytes,
+      "capacity",
+      "artifact_limits.dotnet_bundle.expanded_bytes",
+    );
+    for (let index = 0; index < count; index++) {
+      abortIfNeeded(signal);
+      const declaredOffset = await this.nonnegativeI64();
+      const declaredSize = await this.nonnegativeI64();
+      const declaredCompressedSize =
+        majorVersion === 6 ? await this.nonnegativeI64() : 0n;
+      const declaredStoredSize = declaredCompressedSize || declaredSize;
+      if (
+        !fitsBeforeManifest(declaredOffset, declaredStoredSize, manifestStart)
+      )
+        fail(
+          `.NET bundle entry crosses the manifest or file boundary (entry ${index + 1}, offset ${declaredOffset}, stored size ${declaredStoredSize})`,
+        );
+      const fileType = await this.readNumber("u8");
+      const path = await this.string((count - index - 1) * minimumEntry);
+      const offset = Number(declaredOffset);
+      const storedSize = Number(declaredStoredSize);
+      const compressedSize = Number(declaredCompressedSize);
+      const fileSize = exactManifestInteger(declaredSize);
+      const normalized = normalizeArtifactPath(path);
+      paths.add(normalized, "file");
+      if (
+        fileSize > limits.member_bytes ||
+        compressedSize > limits.member_bytes
+      )
+        throw artifactReaderLimitFailure(
+          "artifact_limits.dotnet_bundle.member_bytes",
+          limits.member_bytes,
+          "bytes",
+          Math.max(fileSize, compressedSize),
+        );
+      const refusal = expansion.charge(
+        fileSize,
+        index + 1 === count ? "exact" : "lower-bound",
+      );
+      if (refusal !== undefined) throw refusal;
+      files.push({
+        path,
+        offset,
+        size: fileSize,
+        compressedSize,
+        storedSize,
+        fileType,
+      });
+    }
+    return files;
   }
 
   get position(): number {

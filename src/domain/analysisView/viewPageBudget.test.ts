@@ -13,6 +13,10 @@ import {
   readProjectedPages,
   viewPageRows,
 } from "../../../tests/support/viewPages.js";
+import {
+  GRAPHQL_CONTRACT_PROFILE,
+  type GraphqlContract,
+} from "../apiContract/graphqlContract.js";
 import { evidenceSubject } from "../evidence.js";
 import { parseSvdInterruptMap } from "../firmware/firmwareSvdInterrupts.js";
 import { parseFirmwareVectorTable } from "../firmware/firmwareVectorTableParser.js";
@@ -650,6 +654,81 @@ const sourceToBundle = (collection: "mappings" | "candidates"): PagedView => {
   };
 };
 
+const graphqlFields = (): PagedView => {
+  const fields = withSkipped.map((name, index) => {
+    const owner_type_name = index === 0 ? "Other" : "Query";
+    return {
+      field_id: id("graphql_field", index),
+      field_key: `${owner_type_name}.${name}`,
+      owner_type_id: id("graphql_type"),
+      owner_type_name,
+      kind: "output" as const,
+      name,
+      type_ref: "String",
+      named_type: "String",
+      source: {
+        role: "schema" as const,
+        sha256: digest,
+        start_utf16: 0,
+        end_utf16: 1,
+        line: 1,
+        column: 1,
+      },
+    };
+  });
+  return {
+    name: "GraphQL field",
+    operation: "inspect_api_contract",
+    report: {
+      kind: "graphql-contract",
+      format: "graphql-sdl",
+      contract_id: `graphql_contract_${digest}`,
+      decoder_profile: GRAPHQL_CONTRACT_PROFILE,
+      interpreter: { id: "graphql-js", version: "16" },
+      artifact: { path: "/schema.graphql", sha256: digest, bytes: 64 },
+      operations_artifact: null,
+      offset_units: "utf16-code-units",
+      model_roots: { query: "Query", mutation: null, subscription: null },
+      types: [],
+      fields,
+      definitions: [],
+      references: [],
+      fragment_spreads: [],
+      diagnostics: [],
+      summary: {
+        types: 0,
+        fields: fields.length,
+        definitions: 0,
+        references: 0,
+        unknown_references: 0,
+        model_only_references: 0,
+        fragment_spreads: 0,
+        unresolved_spreads: 0,
+        diagnostics: 0,
+      },
+      source_coverage: {
+        status: "complete-within-scope",
+        schema_declarations: "complete",
+        schema_model: "constructed",
+        operations: "not-supplied",
+        operation_validation: "field-resolution-only",
+        endpoint_behavior: "unknown",
+      },
+      limitations: [],
+    } satisfies GraphqlContract,
+    view: {
+      kind: "graphql-contract",
+      collection: "fields",
+      owner_type_names: ["Query"],
+      fields: ["name", "field_key"],
+    },
+    rowsAt: "items",
+    expected: fields
+      .slice(1)
+      .map(({ field_id, field_key, name }) => ({ field_id, field_key, name })),
+  };
+};
+
 const playwrightEvents = (sealed: boolean): PagedView => {
   const events = withSkipped.map((text, ordinal) => ({
     event_id: id("trace_event", ordinal),
@@ -969,6 +1048,7 @@ it.each([
   },
   sourceToBundle("mappings"),
   sourceToBundle("candidates"),
+  graphqlFields(),
   playwrightEvents(false),
   playwrightEvents(true),
   desktopFiles(),

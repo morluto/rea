@@ -45,13 +45,27 @@ jobs:
             /.npmrc
             /.nvmrc
             /package.json
-            /.github/actions/
+            /.github/actions/windows-cross-compiler/action.yml
+            /.github/actions/ubuntu-archive/action.yml
+            /.github/actions/host-apt-packages/action.yml
             /native/windows/
             /scripts/build-windows-native.mjs
             /scripts/verify-windows-native-artifact.mjs
             /scripts/lib/verifier-source-loader.mjs
-            /src/domain/*.ts
-            /src/kernel/
+            /src/domain/binaryContainer.ts
+            /src/domain/dosMz*.ts
+            /src/domain/keyedCollection.ts
+            /src/domain/parseFailure.ts
+            /src/domain/peCoffHeader*.ts
+            /src/domain/peOptionalHeader*.ts
+            /src/domain/peSectionHeader*.ts
+            /src/domain/result.ts
+            /src/domain/virtualFileMapping.ts
+            /src/domain/windowsNativeArtifact*.ts
+            /src/kernel/isSafeByteRange.ts
+            /src/kernel/partitionPoint.ts
+            /src/kernel/reportedSystemCode.ts
+            /src/kernel/sha256Hex.ts
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           package-manager-cache: false
@@ -96,14 +110,56 @@ jobs:
     timeout-minutes: ${{ ((inputs.verify_arm && matrix.architecture == 'arm64') || (inputs.verify_x64 && matrix.architecture == 'x64')) && 30 || 10 }}
     steps: &android-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: env.VERIFY_REA != 'true'
         with:
+          sparse-checkout-cone-mode: false
           sparse-checkout: |
-            bridge/android
-            scripts/fixtures/android
-            scripts/lib
-            src/android
-            tests/conformance/android
-            tests/fixtures/android
+            /.gitattributes
+            /.nvmrc
+            /package.json
+            /bridge/android/
+            /scripts/fixtures/android/
+            /scripts/lib/fixture-download.mjs
+            /scripts/lib/verifier-file-sha256.mjs
+            /src/android/JadxRelease.ts
+            /tests/conformance/android/
+            /tests/fixtures/android/
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: &verify-rea env.VERIFY_REA == 'true'
+        with:
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/docs/
+            /docs/apk-signature.md
+            !/website/
+            !/.cursor-plugin/
+            !/.github/workflows/
+            !/CHANGELOG.md
+            !/assets/rea-plugin.png
+            !/licenses/
+            !/scripts/*website*.py
+            !/scripts/*/
+            /scripts/lib/
+            !/scripts/verify-*.mjs
+            /scripts/verify-windows-native-artifact.mjs
+            /scripts/ci/portable-build-cache.mjs
+            /scripts/ci/static-task-context.mjs
+            /scripts/ci/require-provider-tests.mjs
+            /scripts/fixtures/managed/
+            /scripts/verify/managed/
+            /scripts/fixtures/android/
+            /scripts/verify/android/
+            !/src/**/*.test.ts
+            !/tests/*/
+            /tests/support/
+            !/tests/support/analysis-efficiency/
+            /tests/fixtures/*.ts
+            /tests/conformance/android/
+            /tests/fixtures/android/
+            /tests/fixtures/apkSignature/
+            !/tests/**/*.test.ts
+            /tests/acceptance/apkSignatureViewsCliMcp.test.ts
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           package-manager-cache: false
@@ -168,11 +224,9 @@ jobs:
             | tee "$android_root/external-references.log"
           grep -F 'EXTERNAL_REFERENCE_REGRESSION_PASS prototypes=2 using_nodes=3 sites=4' \
             "$android_root/external-references.log"
-      - name: Prepare REA for the selected hosts
-        if: env.VERIFY_REA == 'true'
-        run: |
-          git sparse-checkout disable
-          npm ci
+      - name: Install dependencies
+        if: *verify-rea
+        run: npm ci
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: env.VERIFY_REA == 'true' && runner.os == 'Windows' && matrix.architecture == 'x64'
         with:

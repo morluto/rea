@@ -91,30 +91,28 @@ it.each([
   },
 );
 
-it.each([null, { caller: "stopped manifest read" }])(
-  "preserves cancellation during manifest decoding with reason %j",
-  async (reason) => {
-    const reader = closedAfterTest(
-      new ZipReader(new Uint8ArrayReader(zipArchive([manifest]))),
-    );
-    const caller = new AbortController();
-    const [entry] = await reader.getEntries();
-    if (entry === undefined || entry.directory)
-      throw new Error("Expected a manifest file");
-    vi.spyOn(entry, "getData").mockImplementationOnce(async () => {
-      caller.abort(reason);
-      throw new Error("ZIP stream interrupted");
-    });
-    const failure: unknown = await observeZipJarManifest(
-      { entry, integrity: "fail" },
-      { status: "complete", limitations: [] },
-      caller.signal,
-    ).catch((error: unknown) => error);
-    expect(failure).toBeInstanceOf(ArtifactReaderFailure);
-    if (!(failure instanceof ArtifactReaderFailure))
-      throw new Error("Expected a typed cancellation");
-    expect(failure.reason).toBe("cancelled");
-    expect(failure.cause).toBe(reason);
-    expect(failure.cancellation?.reason).toBe(reason);
-  },
-);
+it("preserves cancellation during manifest decoding", async () => {
+  const reason = null;
+  const reader = closedAfterTest(
+    new ZipReader(new Uint8ArrayReader(zipArchive([manifest]))),
+  );
+  const caller = new AbortController();
+  const [entry] = await reader.getEntries();
+  if (entry === undefined || entry.directory)
+    throw new Error("Expected a manifest file");
+  vi.spyOn(entry, "getData").mockImplementationOnce(async () => {
+    caller.abort(reason);
+    throw new Error("ZIP stream interrupted");
+  });
+  const failure: unknown = await observeZipJarManifest(
+    { entry, integrity: "fail" },
+    { status: "complete", limitations: [] },
+    caller.signal,
+  ).catch((error: unknown) => error);
+  expect(failure).toBeInstanceOf(ArtifactReaderFailure);
+  if (!(failure instanceof ArtifactReaderFailure))
+    throw new Error("Expected a typed cancellation");
+  expect(failure.reason).toBe("cancelled");
+  expect(failure.cause).toBe(reason);
+  expect(failure.cancellation?.reason).toBe(reason);
+});

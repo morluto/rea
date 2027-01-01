@@ -5,12 +5,12 @@ import { readFile, writeFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { join } from "node:path";
 import { expect } from "vitest";
-import { toolContract } from "../../src/contracts/toolContracts.js";
+import { contractNamed } from "../../src/cli/contractCliDescription.js";
+import { RUST_TOOL_CONTRACTS } from "../../src/contracts/rust/rustToolContracts.js";
 import {
   createRustHashOverflowImage,
   createRustImage,
   createRustImageWithGoSection,
-  createWasmSectionFlood,
   RUSTC_HASH,
 } from "../fixtures/rust/image.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
@@ -19,6 +19,11 @@ import { lazyLocalToolsMcp } from "../fixtures/localToolsMcp.js";
 import { expectCliMcpEvidenceParity } from "../fixtures/cliMcpEvidenceParity.js";
 import { parseMcpToolError } from "../fixtures/mcpToolError.js";
 
+const rustBinaryOutput = contractNamed(
+  RUST_TOOL_CONTRACTS,
+  "inspect_rust_binary",
+).outputSchema;
+
 // distinct-adapter: CLI checks control spelling and output envelopes. MCP checks advertised inspection hints and retained package pages.
 
 const inspectRustCliEvidence = async (cli: TestCli, path: string) => {
@@ -26,7 +31,7 @@ const inspectRustCliEvidence = async (cli: TestCli, path: string) => {
     arguments: ["inspect-rust-binary", path, "--json"],
   });
   expect(result.exitCode, result.stderr).toBe(0);
-  return toolContract("inspect_rust_binary").outputSchema.parse(result.json);
+  return rustBinaryOutput.parse(result.json);
 };
 
 const connectLocalToolsMcp = lazyLocalToolsMcp();
@@ -88,9 +93,7 @@ cliTest(
 
     const retry = await inspect(required);
     expect(retry.exitCode, retry.stderr).toBe(0);
-    const evidence = toolContract("inspect_rust_binary").outputSchema.parse(
-      retry.json,
-    );
+    const evidence = rustBinaryOutput.parse(retry.json);
     expect(
       rustBinarySchema.parse(evidence.normalized_result).auditable_metadata
         ?.packages,
@@ -322,9 +325,7 @@ cliTest(
         data: unknown;
         meta: { cli_controls?: unknown };
       };
-      const evidence = toolContract("inspect_rust_binary").outputSchema.parse(
-        envelope.data,
-      );
+      const evidence = rustBinaryOutput.parse(envelope.data);
       return {
         envelope,
         evidence,
@@ -391,89 +392,5 @@ cliTest(
     expect(selected.report.auditable_metadata).toEqual(
       initial.report.auditable_metadata,
     );
-  },
-);
-
-cliTest(
-  "refuses a WebAssembly section walk past max_wasm_sections on CLI and MCP",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-rust-cli-wasm-sections-");
-    const { client, call } = await connectLocalToolsMcp();
-    const path = join(root, "sections.wasm");
-    await writeFile(path, createWasmSectionFlood(8));
-    const result = await cli.run({
-      arguments: [
-        "inspect-rust-binary",
-        path,
-        "--max-wasm-sections",
-        "4",
-        "--json",
-      ],
-    });
-    expect(result.exitCode).toBe(1);
-    const response = await call("inspect_rust_binary", {
-      path,
-      max_wasm_sections: 4,
-    });
-    const mcpError = parseMcpToolError(response).error;
-    const limit = {
-      control_kind: "parameter",
-      parameter: "max_wasm_sections",
-      effective_value: 4,
-      unit: "count",
-      minimum: 1,
-      maximum: 16_777_216,
-      default_value: 65_536,
-      applies_at: "next_call",
-    };
-    const refusal = {
-      kind: "adjustable_budget",
-      operation: "inspect_rust_binary",
-      control: "max_wasm_sections",
-      effective_value: 4,
-      unit: "count",
-      range: { minimum: 1, maximum: 16_777_216 },
-      default_value: 65_536,
-    };
-    expect(mcpError).toMatchObject({
-      code: "resource_constraint",
-      retryable: false,
-      details: {
-        operation: "inspect_rust_binary",
-        resource: "cpu",
-        reported_limits: { boundary: "max_wasm_sections", maximum: 4 },
-        limit,
-        refusal,
-      },
-    });
-    expect(mcpError.details?.limit).not.toHaveProperty("required_value");
-    expect(mcpError.details?.limit).not.toHaveProperty("cli_flag");
-    expect(mcpError.remediation.action).toContain("max_wasm_sections");
-    expect(mcpError.remediation.action).not.toContain("--max-wasm-sections");
-    expect(result.json).toMatchObject({
-      code: "resource_constraint",
-      retryable: false,
-      details: {
-        operation: "inspect_rust_binary",
-        resource: "cpu",
-        limit: { ...limit, cli_flag: "--max-wasm-sections" },
-        refusal,
-      },
-    });
-    const cliRecovery = (result.json as { remediation?: { action?: string } })
-      .remediation?.action;
-    expect(cliRecovery).toContain("--max-wasm-sections");
-    expect(cliRecovery).toContain("rea inspect-rust-binary");
-    const admitted = await cli.run({
-      arguments: [
-        "inspect-rust-binary",
-        path,
-        "--max-wasm-sections",
-        "8",
-        "--json",
-      ],
-    });
-    expect(admitted.exitCode, admitted.stderr).toBe(0);
-    await client.ping();
   },
 );

@@ -37,8 +37,11 @@ header declares:
 - `checks`: whether `LUAC_DATA`, `LUAC_INT` and `LUAC_NUM` matched. The three
   are `null` for a version that writes no such check.
 - `integral_numbers` is `false` for accepted 5.1 and 5.2 chunks and `null`
-  for later versions and LuaJIT. A nonzero flag at offset 11 declares integral
-  `lua_Number` values and is refused as unsupported.
+  for later versions and LuaJIT. A `1` at offset 11 declares integral
+  `lua_Number` values, which REA does not support. OpenWrt's Lua 5.1 compiler
+  can instead write `4` or `8` there to declare the byte width of a separate
+  integer type. REA reports the width in `sizes.integer` and uses it to step
+  over each integer constant (tag `0x09`).
 - `main_upvalues`: the main chunk's declared upvalue count, 5.3 and 5.4 only.
 - `prototype_count`, `max_depth` and `source`. LuaJIT leaves `max_depth` as
   `null` and takes the source name from the unstripped chunk header. PUC-Rio
@@ -49,10 +52,10 @@ header declares:
   `stripped`, `ffi`, and `fr2`. Unknown flag bits (outside `0x07` for 2.0 or
   `0x0f` for 2.1) are refused as unsupported.
 
-A declared size the reader cannot honour is a refusal that names the field and
-its header byte, not a silent guess: `instruction` other than 4, `int` other
-than 4, `integer` other than 8, `number` other than 8, and `size_t` other than
-4 or 8. The declared sizes are settled before `LUAC_INT` and `LUAC_NUM` are
+If a width is unsupported, REA names the field and its header byte.
+`instruction` and `int` must be 4 bytes, `number` must be 8 and `size_t` can be
+4 or 8. Where present, `integer` can be 4 or 8 bytes in Lua 5.1 and must
+be 8 bytes in Lua 5.3 and 5.4. The declared sizes are settled before `LUAC_INT` and `LUAC_NUM` are
 read, because a 32-bit build writes four-byte checks and reading eight bytes
 of them would call a valid chunk malformed.
 

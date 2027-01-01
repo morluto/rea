@@ -98,6 +98,7 @@ export class SoliditySourceMapProvider implements SoliditySourceMapPort {
   }
 
   async inspect(input: MapSoliditySourceInput, options?: ExecutionOptions) {
+    const signal = options?.signal;
     const artifactFile: SelectedFile = {
       path: input.path,
       field: ["path"],
@@ -107,7 +108,7 @@ export class SoliditySourceMapProvider implements SoliditySourceMapPort {
     let current = artifactFile;
     let observed: { sha256: string; bytes: number } | undefined;
     const completed: CompletedRead[] = [];
-    const checkpoint = () => yieldArtifactRead(options?.signal);
+    const checkpoint = () => yieldArtifactRead(signal);
     const parseJson = async (
       json: Uint8Array,
     ): Promise<ParsedJsonWithPolicy> => {
@@ -128,7 +129,7 @@ export class SoliditySourceMapProvider implements SoliditySourceMapPort {
       const snapshot = await readStableArtifact(
         file.path,
         file.maximum,
-        options?.signal,
+        signal,
         undefined,
         this.#resources,
       );
@@ -137,7 +138,7 @@ export class SoliditySourceMapProvider implements SoliditySourceMapPort {
         bytes: snapshot.bytes.length,
       };
       observed = identity;
-      assertArtifactReadActive(options?.signal);
+      assertArtifactReadActive(signal);
       completed.push({ file, identity });
       return { bytes: snapshot.bytes, identity };
     };
@@ -205,7 +206,7 @@ export class SoliditySourceMapProvider implements SoliditySourceMapPort {
             return parsed.ok ? parsed.value : undefined;
           },
         });
-        assertArtifactReadActive(options?.signal);
+        assertArtifactReadActive(signal);
         if (!decoded.ok) throw decodingFailure(input, decoded.error);
         return ok({
           artifact: { path: input.path, ...artifact.identity },
@@ -229,7 +230,7 @@ export class SoliditySourceMapProvider implements SoliditySourceMapPort {
               : []),
           ],
         });
-      });
+      }, signal);
     } catch (cause) {
       const facts = artifactFilePrimaryFacts(cause);
       const primary = classifyProviderFailure(

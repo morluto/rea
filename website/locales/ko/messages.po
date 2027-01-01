@@ -9242,17 +9242,17 @@ msgctxt "page:showcase/th04/index.html"
 msgid "Back to top"
 msgstr "맨 위로"
 
-#: website/public/assets/main.js:319
+#: website/public/assets/main.js:331
 msgctxt "runtime"
 msgid "Copy section as Markdown"
 msgstr "섹션을 Markdown으로 복사"
 
-#: website/public/assets/main.js:346
+#: website/public/assets/main.js:358
 msgctxt "runtime"
 msgid "Copy manually"
 msgstr "직접 복사"
 
-#: website/public/assets/main.js:121 website/public/assets/main.js:331
+#: website/public/assets/main.js:121 website/public/assets/main.js:343
 msgctxt "runtime"
 msgid "Copied"
 msgstr "복사됨"
@@ -14601,17 +14601,6 @@ msgctxt "shared"
 msgid "{ph0}MIT license{ph1}"
 msgstr "{ph0}MIT 라이선스{ph1}"
 
-#: website/public/get-started/index.html:1623
-msgctxt "page:get-started/index.html"
-msgid ""
-"On macOS or Linux, prepare Node.js first. Review an installer from a release"
-" tag before running it. This example uses 6.10.1. The default-branch script "
-"tracks main and is not a pinned release."
-msgstr ""
-"macOS 또는 Linux에서는 먼저 Node.js를 준비하세요. 릴리스 태그에서 가져온 설치 프로그램을 실행하기 전에 내용을 "
-"검토하세요. 이 예제에서는 6.10.1을 사용합니다. 기본 브랜치의 스크립트는 main의 변경 사항을 따라가며 특정 릴리스에 고정되어 "
-"있지 않습니다."
-
 #: website/public/first-investigation/index.html:6
 msgctxt "page:first-investigation/index.html"
 msgid "How to Reverse Engineer an App with AI: Your First Try — REA"
@@ -17181,17 +17170,17 @@ msgctxt "runtime"
 msgid "Search guides"
 msgstr "가이드 검색"
 
-#: website/public/assets/guide-search.js:105
+#: website/public/assets/guide-search.js:110
 msgctxt "runtime"
 msgid "No matching guides"
 msgstr "일치하는 가이드 없음"
 
-#: website/public/assets/guide-search.js:112
+#: website/public/assets/guide-search.js:117
 msgctxt "runtime"
 msgid "Guide search unavailable"
 msgstr "가이드를 검색할 수 없습니다"
 
-#: website/public/assets/guide-search.js:100
+#: website/public/assets/guide-search.js:105
 #, python-brace-format
 msgctxt "runtime"
 msgid "Results ({count})"
@@ -17291,6 +17280,29 @@ msgstr ""
 msgctxt "page:guides/javascript/index.html"
 msgid "Trace the export channel"
 msgstr "내보내기 채널 추적"
+
+#. {ph0}: <code>latest</code>
+#: website/public/get-started/index.html:1623
+#, python-brace-format
+msgctxt "page:get-started/index.html"
+msgid ""
+"On macOS or Linux, prepare Node.js first. Review an installer from a release"
+" tag before running it. This example uses {ph0}. The default-branch script "
+"tracks main and is not a pinned release."
+msgstr ""
+"macOS 또는 Linux에서는 먼저 Node.js를 준비하세요. 릴리스 태그에서 가져온 설치 프로그램을 실행하기 전에 내용을 "
+"검토하세요. 이 예제에서는 {ph0}를 사용합니다. 기본 브랜치의 스크립트는 main의 변경 사항을 따라가며 특정 릴리스에 고정되어 있지"
+" 않습니다."
+
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "On macOS or Linux, prepare Node.js first. Review an installer from a release"
+#~ " tag before running it. This example uses 6.10.1. The default-branch script "
+#~ "tracks main and is not a pinned release."
+#~ msgstr ""
+#~ "macOS 또는 Linux에서는 먼저 Node.js를 준비하세요. 릴리스 태그에서 가져온 설치 프로그램을 실행하기 전에 내용을 "
+#~ "검토하세요. 이 예제에서는 6.10.1을 사용합니다. 기본 브랜치의 스크립트는 main의 변경 사항을 따라가며 특정 릴리스에 고정되어 "
+#~ "있지 않습니다."
 
 #~ msgctxt "page:get-started/index.html"
 #~ msgid "Client"

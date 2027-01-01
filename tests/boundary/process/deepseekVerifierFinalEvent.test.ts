@@ -37,10 +37,10 @@ processTest.skipIf(process.platform === "win32").for([
       `#!/usr/bin/env node
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { TOOL_CONTRACTS } from ${JSON.stringify(contracts)};
 if (process.argv.includes("--version")) {
   console.log("transcript fixture");
 } else {
+  const { TOOL_CONTRACTS } = await import(${JSON.stringify(contracts)});
   const config = readFileSync(join(process.env.DSH_HOME, "cordis.patch.yml"), "utf8");
   const base = /^ *baseURL: (.+)$/mu.exec(config)?.[1];
   const response = await fetch(base + "/chat/completions", {
@@ -75,6 +75,7 @@ if (process.argv.includes("--version")) {
     });
     const receipt = JSON.parse(result.stdout);
     expect(receipt, result.stderr).toMatchObject({
+      clientVersion: "transcript fixture",
       finalSeen: true,
       clientFinalSeen: scenario.passed || scenario.code === 7,
       lifecycle: expect.arrayContaining(["doctor"]),

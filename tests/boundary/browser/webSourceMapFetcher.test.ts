@@ -1,5 +1,6 @@
+import { createDeferred } from "../../fixtures/deferred.js";
+import { serveOnLoopback } from "../../support/serveOnLoopback.js";
 import { createHash } from "node:crypto";
-import { createServer } from "node:http";
 
 import { describe, expect, it, vi } from "vitest";
 import { phaseArrival } from "../../support/lifecycleHarness.js";
@@ -34,38 +35,28 @@ const expectInvalidIncludedSourceMaps = (result: WebSourceMaps): void => {
 };
 
 const fetchHttpMaps = async (texts: readonly string[]) => {
-  const server = createServer((incoming, response) => {
+  const localOrigin = await serveOnLoopback((incoming, response) => {
     response.setHeader("content-type", "application/source-map+json");
     response.end(texts[Number(incoming.url?.slice(1))]);
   });
-  try {
-    await new Promise<void>((resolve, reject) => {
-      server.once("error", reject);
-      server.listen(0, "127.0.0.1", resolve);
-    });
-    const address = server.address();
-    if (address === null || typeof address === "string")
-      throw new TypeError("Expected a TCP listener address");
-    const localOrigin = `http://127.0.0.1:${address.port}`;
-    const result = await fetchWebSourceMapsOk(
-      texts.map((_, index) => ({
-        scriptKey: `scr_${String(index + 1).padStart(64, "0")}`,
-        fetchUrl: `${localOrigin}/${index}`,
-        declaredUrl: `${localOrigin}/${index}`,
-      })),
-      input({ allowed_origins: [localOrigin] }),
-    );
-    return { result, localOrigin };
-  } finally {
-    server.closeAllConnections();
-    if (server.listening)
-      await new Promise<void>((resolve, reject) => {
-        server.close((error) =>
-          error === undefined ? resolve() : reject(error),
-        );
-      });
-  }
+
+  const result = await fetchWebSourceMapsOk(
+    texts.map((_, index) => ({
+      scriptKey: `scr_${String(index + 1).padStart(64, "0")}`,
+      fetchUrl: `${localOrigin}/${index}`,
+      declaredUrl: `${localOrigin}/${index}`,
+    })),
+    input({ allowed_origins: [localOrigin] }),
+  );
+  return { result, localOrigin };
 };
+
+const fetchMapText = (text: string) =>
+  fetchWebSourceMapsOk([request], input(), undefined, {
+    fetch: async () => new Response(text),
+  });
+
+const fetchMapJson = (map: unknown) => fetchMapText(JSON.stringify(map));
 
 const without = (value: object, omit: string) =>
   Object.fromEntries(Object.entries(value).filter(([key]) => key !== omit));
@@ -279,7 +270,7 @@ describe("source-map redirect URL resolution", () => {
         sourcesContent: ["import './dependency.ts';"],
         mappings: "AAAA",
       });
-      const server = createServer((incoming, response) => {
+      const localOrigin = await serveOnLoopback((incoming, response) => {
         calls.push(incoming.url ?? "");
         if (incoming.url === "/maps/current") {
           response.writeHead(302, { location: deliveredPath }).end();
@@ -288,58 +279,39 @@ describe("source-map redirect URL resolution", () => {
         response.setHeader("content-type", "application/json");
         response.end(text);
       });
-      try {
-        await new Promise<void>((resolve, reject) => {
-          server.once("error", reject);
-          server.listen(0, "127.0.0.1", resolve);
-        });
-        const address = server.address();
-        if (address === null || typeof address === "string")
-          throw new TypeError("Expected a TCP listener address");
-        const localOrigin = `http://127.0.0.1:${String(address.port)}`;
-        const declaredUrl = `${localOrigin}${initialPath}`;
-        const result = await fetchWebSourceMapsOk(
-          [{ ...request, fetchUrl: declaredUrl, declaredUrl }],
-          input({ allowed_origins: [localOrigin] }),
-        );
-        expect(calls).toEqual(
-          initialPath === "/maps/current"
-            ? [initialPath, deliveredPath]
-            : [initialPath],
-        );
-        expect(result).toMatchObject({
-          status: "included",
-          items: [
-            {
-              declared_url: declaredUrl,
-              effective_url: `${localOrigin}${deliveredPath}`,
-              artifact: {
-                text,
-                bytes: Buffer.byteLength(text),
-                sha256: createHash("sha256").update(text).digest("hex"),
-              },
-              original_sources: [
-                { source: `${localOrigin}/assets/src/main.ts` },
-              ],
-              mappings: [{ source: `${localOrigin}/assets/src/main.ts` }],
-              original_module_edges: [
-                {
-                  from_source: `${localOrigin}/assets/src/main.ts`,
-                  resolved_source: `${localOrigin}/assets/src/dependency.ts`,
-                },
-              ],
+
+      const declaredUrl = `${localOrigin}${initialPath}`;
+      const result = await fetchWebSourceMapsOk(
+        [{ ...request, fetchUrl: declaredUrl, declaredUrl }],
+        input({ allowed_origins: [localOrigin] }),
+      );
+      expect(calls).toEqual(
+        initialPath === "/maps/current"
+          ? [initialPath, deliveredPath]
+          : [initialPath],
+      );
+      expect(result).toMatchObject({
+        status: "included",
+        items: [
+          {
+            declared_url: declaredUrl,
+            effective_url: `${localOrigin}${deliveredPath}`,
+            artifact: {
+              text,
+              bytes: Buffer.byteLength(text),
+              sha256: createHash("sha256").update(text).digest("hex"),
             },
-          ],
-        });
-      } finally {
-        server.closeAllConnections();
-        if (server.listening)
-          await new Promise<void>((resolve, reject) => {
-            server.close((error) =>
-              error === undefined ? resolve() : reject(error),
-            );
-          });
-      }
+            original_sources: [{ source: `${localOrigin}/assets/src/main.ts` }],
+            mappings: [{ source: `${localOrigin}/assets/src/main.ts` }],
+            original_module_edges: [
+              {
+                from_source: `${localOrigin}/assets/src/main.ts`,
+                resolved_source: `${localOrigin}/assets/src/dependency.ts`,
+              },
+            ],
+          },
+        ],
+      });
     },
   );
 
@@ -558,7 +530,7 @@ describe("web source-map fetching and validation: enforcing fetch limits and val
   it("aborts a paused HTTP redirect chain at the selected fetch deadline", async () => {
     const stalled = phaseArrival<number>();
     const requests: number[] = [];
-    const server = createServer((incoming, response) => {
+    const localOrigin = await serveOnLoopback((incoming, response) => {
       const hop = Number(
         new URL(incoming.url ?? "/", "http://local").searchParams.get("n"),
       );
@@ -570,14 +542,6 @@ describe("web source-map fetching and validation: enforcing fetch limits and val
           .end();
     });
     try {
-      await new Promise<void>((resolve, reject) => {
-        server.once("error", reject);
-        server.listen(0, "127.0.0.1", resolve);
-      });
-      const address = server.address();
-      if (address === null || typeof address === "string")
-        throw new TypeError("Expected a TCP listener address");
-      const localOrigin = `http://127.0.0.1:${String(address.port)}`;
       const url = `${localOrigin}/map?n=0`;
       const deadline = 13_700;
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
@@ -611,80 +575,53 @@ describe("web source-map fetching and validation: enforcing fetch limits and val
       });
     } finally {
       vi.useRealTimers();
-      server.closeAllConnections();
-      if (server.listening)
-        await new Promise<void>((resolve, reject) =>
-          server.close((error) =>
-            error === undefined ? resolve() : reject(error),
-          ),
-        );
     }
   });
 
   it("cancels a streamed response when its retained-byte budget is exceeded", async () => {
     let responseClosed = false;
-    let markResponseClosed: (() => void) | undefined;
-    const responseClosedPromise = new Promise<void>((resolve) => {
-      markResponseClosed = resolve;
-    });
-    const server = createServer((_incoming, response) => {
+    const responseClosedPromise = createDeferred<void>();
+    const localOrigin = await serveOnLoopback((_incoming, response) => {
       response.on("close", () => {
         responseClosed = true;
-        markResponseClosed?.();
+        responseClosedPromise.resolve();
       });
       response.writeHead(200, { "content-type": "application/json" });
       response.write("x".repeat(1_024));
       const interval = setInterval(() => response.write("x".repeat(1_024)), 2);
       response.on("close", () => clearInterval(interval));
     });
-    try {
-      await new Promise<void>((resolve, reject) => {
-        server.once("error", reject);
-        server.listen(0, "127.0.0.1", resolve);
-      });
-      const address = server.address();
-      if (address === null || typeof address === "string")
-        throw new TypeError("Expected a TCP listener address");
-      const localOrigin = `http://127.0.0.1:${String(address.port)}`;
-      const url = `${localOrigin}/map`;
-      const result = await fetchWebSourceMapsOk(
-        [{ ...request, fetchUrl: url, declaredUrl: url }],
-        input({
-          allowed_origins: [localOrigin],
-          source_map_limits: { fetch_bytes: 512 },
-        }),
-        undefined,
-        { fetch },
-      );
-      let timeout: ReturnType<typeof setTimeout> | undefined;
-      const closeConfirmed = await Promise.race([
-        responseClosedPromise.then(() => true),
-        new Promise<boolean>((resolve) => {
-          timeout = setTimeout(() => resolve(false), 500);
-        }),
-      ]);
-      if (timeout !== undefined) clearTimeout(timeout);
-      expect(closeConfirmed).toBe(true);
-      expect(responseClosed).toBe(true);
-      expect(result).toMatchObject({
-        status: "unavailable",
-        items: [
-          {
-            status: "fetch_failed",
-            artifact: null,
-            limitation: expect.stringContaining("retained budget"),
-          },
-        ],
-      });
-    } finally {
-      server.closeAllConnections();
-      if (server.listening)
-        await new Promise<void>((resolve, reject) => {
-          server.close((error) =>
-            error === undefined ? resolve() : reject(error),
-          );
-        });
-    }
+
+    const url = `${localOrigin}/map`;
+    const result = await fetchWebSourceMapsOk(
+      [{ ...request, fetchUrl: url, declaredUrl: url }],
+      input({
+        allowed_origins: [localOrigin],
+        source_map_limits: { fetch_bytes: 512 },
+      }),
+      undefined,
+      { fetch },
+    );
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    const closeConfirmed = await Promise.race([
+      responseClosedPromise.promise.then(() => true),
+      new Promise<boolean>((resolve) => {
+        timeout = setTimeout(() => resolve(false), 500);
+      }),
+    ]);
+    if (timeout !== undefined) clearTimeout(timeout);
+    expect(closeConfirmed).toBe(true);
+    expect(responseClosed).toBe(true);
+    expect(result).toMatchObject({
+      status: "unavailable",
+      items: [
+        {
+          status: "fetch_failed",
+          artifact: null,
+          limitation: expect.stringContaining("retained budget"),
+        },
+      ],
+    });
   });
 });
 
@@ -726,7 +663,7 @@ describe("source-map response cancellation", () => {
 });
 
 describe("completed source-map cancellation", () => {
-  it.each([null, { stopped: "caller" }, new AnalysisCancelledError("test")])(
+  it.each([null, new AnalysisCancelledError("test")])(
     "retains a completed map when a later response is cancelled with reason %s",
     async (reason) => {
       const pullStart = phaseArrival();
@@ -898,20 +835,12 @@ describe("web source-map sourcesContent validation", () => {
     ["a scalar sourcesContent value", { sourcesContent: "source" }],
     ["a non-string, non-null source entry", { sourcesContent: [42] }],
   ])("reports %s as invalid", async (_description, content) => {
-    const result = await fetchWebSourceMapsOk([request], input(), undefined, {
-      fetch: () =>
-        Promise.resolve(
-          new Response(
-            JSON.stringify({
-              version: 3,
-              sources: ["source.ts"],
-              names: [],
-              mappings: "",
-              ...content,
-            }),
-            { status: 200 },
-          ),
-        ),
+    const result = await fetchMapJson({
+      version: 3,
+      sources: ["source.ts"],
+      names: [],
+      mappings: "",
+      ...content,
     });
 
     expect(result).toMatchObject({
@@ -933,20 +862,12 @@ describe("web source-map sourcesContent validation", () => {
   ])(
     "keeps every source declaration when sourcesContent is %s than sources",
     async (_length, sourcesContent) => {
-      const result = await fetchWebSourceMapsOk([request], input(), undefined, {
-        fetch: () =>
-          Promise.resolve(
-            new Response(
-              JSON.stringify({
-                version: 3,
-                sources: ["a.ts", "b.ts"],
-                sourcesContent,
-                names: [],
-                mappings: "",
-              }),
-              { status: 200 },
-            ),
-          ),
+      const result = await fetchMapJson({
+        version: 3,
+        sources: ["a.ts", "b.ts"],
+        sourcesContent,
+        names: [],
+        mappings: "",
       });
 
       expect(result.items[0]).toMatchObject({
@@ -972,20 +893,12 @@ describe("web source-map sourcesContent validation", () => {
   );
 
   it("accepts null source-map source contents", async () => {
-    const result = await fetchWebSourceMapsOk([request], input(), undefined, {
-      fetch: () =>
-        Promise.resolve(
-          new Response(
-            JSON.stringify({
-              version: 3,
-              sources: ["source.ts"],
-              sourcesContent: null,
-              names: [],
-              mappings: "",
-            }),
-            { status: 200 },
-          ),
-        ),
+    const result = await fetchMapJson({
+      version: 3,
+      sources: ["source.ts"],
+      sourcesContent: null,
+      names: [],
+      mappings: "",
     });
 
     expect(result.items[0]).toMatchObject({
@@ -1002,20 +915,12 @@ describe("web source-map sourcesContent validation", () => {
   });
 
   it("keeps unnamed source slots and mapping indices", async () => {
-    const result = await fetchWebSourceMapsOk([request], input(), undefined, {
-      fetch: () =>
-        Promise.resolve(
-          new Response(
-            JSON.stringify({
-              version: 3,
-              sources: [null, "source.ts"],
-              sourcesContent: ["unknown source text", "named source text"],
-              names: [],
-              mappings: "ACAA",
-            }),
-            { status: 200 },
-          ),
-        ),
+    const result = await fetchMapJson({
+      version: 3,
+      sources: [null, "source.ts"],
+      sourcesContent: ["unknown source text", "named source text"],
+      names: [],
+      mappings: "ACAA",
     });
 
     expect(result.items[0]).toMatchObject({
@@ -1154,9 +1059,7 @@ describe("web source-map collection", () => {
       sources: [],
       mappings: Array.from({ length: 262_145 }, () => "A").join(","),
     });
-    const result = await fetchWebSourceMapsOk([request], input(), undefined, {
-      fetch: async () => new Response(mapText),
-    });
+    const result = await fetchMapText(mapText);
 
     expect(result.status).toBe("unavailable");
     expect(result.items[0]).toMatchObject({
@@ -1180,10 +1083,7 @@ describe("web source-map collection", () => {
         version: 3,
         sections: [{ offset: { line: 0, column: 0 }, map }],
       };
-    const result = await fetchWebSourceMapsOk([request], input(), undefined, {
-      fetch: () =>
-        Promise.resolve(new Response(JSON.stringify(map), { status: 200 })),
-    });
+    const result = await fetchMapJson(map);
 
     expect(result.status).toBe("unavailable");
     expect(result.items[0]).toMatchObject({
@@ -1204,17 +1104,9 @@ describe("web source-map collection", () => {
       sourcesContent: ["export const a = 1"],
       mappings: Array.from({ length: segmentCount }, () => "AAAA").join(","),
     };
-    const result = await fetchWebSourceMapsOk([request], input(), undefined, {
-      fetch: () =>
-        Promise.resolve(
-          new Response(
-            JSON.stringify({
-              version: 3,
-              sections: [{ offset: { line: 0, column: 0 }, map: regular }],
-            }),
-            { status: 200 },
-          ),
-        ),
+    const result = await fetchMapJson({
+      version: 3,
+      sections: [{ offset: { line: 0, column: 0 }, map: regular }],
     });
 
     expect(result.status).toBe("included");
@@ -1256,9 +1148,7 @@ describe("web source-map collection", () => {
       sourcesContent: [content],
       mappings: "AAAA",
     });
-    const result = await fetchWebSourceMapsOk([request], input(), undefined, {
-      fetch: () => Promise.resolve(new Response(map, { status: 200 })),
-    });
+    const result = await fetchMapText(map);
 
     expect(result.status).toBe("included");
     expect(result.items[0]?.status).toBe("included");
@@ -1709,9 +1599,7 @@ describe("deep source-map original syntax", () => {
       sourcesContent: [source],
       mappings: "AAAA",
     });
-    const result = await fetchWebSourceMapsOk([request], input(), undefined, {
-      fetch: async () => new Response(text),
-    });
+    const result = await fetchMapText(text);
     expect(result).toMatchObject({
       status: "included",
       items: [

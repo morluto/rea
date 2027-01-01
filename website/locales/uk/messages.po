@@ -9852,17 +9852,17 @@ msgctxt "page:showcase/th04/index.html"
 msgid "Back to top"
 msgstr "Нагору"
 
-#: website/public/assets/main.js:319
+#: website/public/assets/main.js:331
 msgctxt "runtime"
 msgid "Copy section as Markdown"
 msgstr "Копіювати розділ у форматі Markdown"
 
-#: website/public/assets/main.js:346
+#: website/public/assets/main.js:358
 msgctxt "runtime"
 msgid "Copy manually"
 msgstr "Копіювати вручну"
 
-#: website/public/assets/main.js:121 website/public/assets/main.js:331
+#: website/public/assets/main.js:121 website/public/assets/main.js:343
 msgctxt "runtime"
 msgid "Copied"
 msgstr "Скопійовано"
@@ -15589,18 +15589,6 @@ msgctxt "shared"
 msgid "{ph0}MIT license{ph1}"
 msgstr "{ph0}Ліцензія MIT{ph1}"
 
-#: website/public/get-started/index.html:1623
-msgctxt "page:get-started/index.html"
-msgid ""
-"On macOS or Linux, prepare Node.js first. Review an installer from a release"
-" tag before running it. This example uses 6.10.1. The default-branch script "
-"tracks main and is not a pinned release."
-msgstr ""
-"У macOS або Linux спочатку підготуйте Node.js. Перш ніж запускати "
-"інсталятор, перегляньте його версію з тегу випуску. У цьому прикладі "
-"використовується 6.10.1. Скрипт із типової гілки відстежує main і не "
-"прив’язаний до конкретного випуску."
-
 #: website/public/first-investigation/index.html:6
 msgctxt "page:first-investigation/index.html"
 msgid "How to Reverse Engineer an App with AI: Your First Try — REA"
@@ -18367,17 +18355,17 @@ msgctxt "runtime"
 msgid "Search guides"
 msgstr "Пошук у посібниках"
 
-#: website/public/assets/guide-search.js:105
+#: website/public/assets/guide-search.js:110
 msgctxt "runtime"
 msgid "No matching guides"
 msgstr "Посібників не знайдено"
 
-#: website/public/assets/guide-search.js:112
+#: website/public/assets/guide-search.js:117
 msgctxt "runtime"
 msgid "Guide search unavailable"
 msgstr "Пошук у посібниках недоступний"
 
-#: website/public/assets/guide-search.js:100
+#: website/public/assets/guide-search.js:105
 #, python-brace-format
 msgctxt "runtime"
 msgid "Results ({count})"
@@ -18481,6 +18469,31 @@ msgstr ""
 msgctxt "page:guides/javascript/index.html"
 msgid "Trace the export channel"
 msgstr "Трасування каналу експорту"
+
+#. {ph0}: <code>latest</code>
+#: website/public/get-started/index.html:1623
+#, python-brace-format
+msgctxt "page:get-started/index.html"
+msgid ""
+"On macOS or Linux, prepare Node.js first. Review an installer from a release"
+" tag before running it. This example uses {ph0}. The default-branch script "
+"tracks main and is not a pinned release."
+msgstr ""
+"У macOS або Linux спочатку підготуйте Node.js. Перш ніж запускати "
+"інсталятор, перегляньте його версію з тегу випуску. У цьому прикладі "
+"використовується {ph0}. Скрипт із типової гілки відстежує main і не "
+"прив’язаний до конкретного випуску."
+
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "On macOS or Linux, prepare Node.js first. Review an installer from a release"
+#~ " tag before running it. This example uses 6.10.1. The default-branch script "
+#~ "tracks main and is not a pinned release."
+#~ msgstr ""
+#~ "У macOS або Linux спочатку підготуйте Node.js. Перш ніж запускати "
+#~ "інсталятор, перегляньте його версію з тегу випуску. У цьому прикладі "
+#~ "використовується 6.10.1. Скрипт із типової гілки відстежує main і не "
+#~ "прив’язаний до конкретного випуску."
 
 #~ msgctxt "page:get-started/index.html"
 #~ msgid "Client"

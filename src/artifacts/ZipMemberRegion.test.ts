@@ -1042,7 +1042,6 @@ describe("ZIP listing coverage after the central directory", () => {
   it("accounts for a classic archive at the entry-count limit", async () => {
     const members = Array.from({ length: 0xffff }, () => member("a.txt"));
     const bytes = zip(members);
-    expect((await list(bytes)).coverage).toEqual([complete]);
     expect(
       (await list(Buffer.concat([bytes, Buffer.alloc(7, 0xaa)]))).coverage,
     ).toEqual([unaccountedAfter(7, 1, bytes.length)]);

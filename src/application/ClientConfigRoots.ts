@@ -6,7 +6,7 @@ import {
   isQualifiedCallerPath,
 } from "../filesystem/callerPath.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
-import { windowsAppDataRoots } from "./MsixPackageStorage.js";
+import { windowsAppDataRoots } from "../filesystem/MsixPackageStorage.js";
 
 export interface ClientRootContext {
   readonly home: string;

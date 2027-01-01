@@ -21,6 +21,7 @@ it("checks the same imports again after the missing build outputs appear", async
   for await (const script of glob([
     "scripts/*knip*.mjs",
     "scripts/ci/coverage-*.mjs",
+    "scripts/ci/test-blob-reporter.mjs",
   ]))
     await copyFile(script, join(cwd, script));
   await writeFile(

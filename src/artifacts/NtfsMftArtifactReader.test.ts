@@ -1,3 +1,4 @@
+import { createDeferred } from "../../tests/fixtures/deferred.js";
 import { truncate, writeFile } from "node:fs/promises";
 
 import { expect, it, vi } from "vitest";
@@ -229,15 +230,12 @@ it("retries a shared preparation cancelled by another traversal", async () => {
     await writeMft("$MFT", recordBytes({})),
   );
   const controller = new AbortController();
-  let entered: () => void = () => {};
-  const started = new Promise<void>((resolve) => {
-    entered = resolve;
-  });
+  const started = createDeferred<void>();
   const read = ArtifactFileSource.prototype.read;
   const spy = vi
     .spyOn(ArtifactFileSource.prototype, "read")
     .mockImplementationOnce(async function (this: ArtifactFileSource, signal) {
-      entered();
+      started.resolve();
       await new Promise<void>((resolve) => {
         signal?.addEventListener("abort", () => resolve(), { once: true });
       });
@@ -252,7 +250,11 @@ it("retries a shared preparation cancelled by another traversal", async () => {
     const cancelledResult = expect(cancelled).rejects.toMatchObject({
       reason: "cancelled",
     });
-    await awaitAcknowledgement(started, cancelled, "NTFS traversal read");
+    await awaitAcknowledgement(
+      started.promise,
+      cancelled,
+      "NTFS traversal read",
+    );
     const other = reader.entries()[Symbol.asyncIterator]().next();
     controller.abort("cancelled first traversal");
     await cancelledResult;

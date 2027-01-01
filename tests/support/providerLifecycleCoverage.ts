@@ -119,16 +119,43 @@ const historicalCapture = (
 const UEFI_PROVIDER = "src/uefi/UefiAnalysisProvider.test.ts";
 const FIRMWARE_INTEGRATION =
   "tests/boundary/firmware/firmwareIntegration.test.ts";
+const FIRMWARE_LIFETIME = "tests/process-global/firmwareFileLifetime.test.ts";
+const FIRMWARE_FILE_RETRY = test(
+  "tests/boundary/firmware/firmwareFileCleanupCancellation.test.ts",
+  "honors cancellation while retrying a retained firmware close (%s)",
+);
+const FIRMWARE_ADMISSION_RETRIES = [
+  test(
+    FIRMWARE_LIFETIME,
+    "cancels a firmware request while retained descriptor cleanup retries",
+  ),
+  test(
+    FIRMWARE_LIFETIME,
+    "retains workspace ownership after cancellation during cleanup retry (retry refused: %s)",
+  ),
+] as const;
+const FIRMWARE_OUTPUT_RETRY = test(
+  FIRMWARE_INTEGRATION,
+  "retains a setup-failed publication tree for provider cleanup retry",
+);
 const REVERSE_LAUNCH_ERRORS =
   "tests/composition/reverseProviderLaunchErrors.test.ts";
 const REVERSE_EDGE_CASES =
   "tests/composition/reverseEngineeringEdgeCases.test.ts";
 const SOURCE_MAP_DECODER_BOUNDARY =
   "tests/boundary/javascript/sourceMapDecoder.test.ts";
+const GHIDRA_ENDPOINT_CLEANUP = test(
+  "src/ghidra/GhidraTransport.test.ts",
+  "cancels endpoint observation while retained cleanup waits",
+);
 const CDP_BROWSER_SOCKET =
   "tests/boundary/browser/cdpBrowserProvider.browserSocket.test.ts";
 const CDP_CLEANUP_CANCELLATION =
   "tests/boundary/browser/cdpCleanupCancellation.test.ts";
+const GHIDRA_LANGUAGE_CLEANUP = test(
+  "tests/boundary/filesystem/ghidraLanguageCatalogCleanup.test.ts",
+  "cancels a read waiting for retained definition cleanup without dropping the owner",
+);
 const BINARY_NINJA_SESSION = "src/binaryNinja/BinaryNinjaSessionClient.test.ts";
 
 export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
@@ -162,8 +189,8 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       ),
       cleanup: covered(
         test(
-          "src/adb/AdbProvider.test.ts",
-          "retains failed snapshot cleanup with completed push Evidence until close retries",
+          "tests/boundary/providers/adb/adbInputSnapshotOwnership.test.ts",
+          "retains failed snapshot cleanup ownership and retries it on close",
         ),
         test(
           "tests/boundary/providers/adb/adbServerLifetime.test.ts",
@@ -176,8 +203,8 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       ),
       retry: covered(
         test(
-          "src/adb/AdbProvider.test.ts",
-          "retains failed snapshot cleanup with completed push Evidence until close retries",
+          "tests/boundary/providers/adb/adbInputSnapshotOwnership.test.ts",
+          "retains failed snapshot cleanup ownership and retries it on close",
         ),
       ),
     },
@@ -201,6 +228,10 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       test(
         "tests/process-global/apkSignatureLifecycle.test.ts",
         "keeps the abort reason itself as the cancellation cause",
+      ),
+      test(
+        "tests/boundary/filesystem/apkSignatureCancellation.test.ts",
+        "cancels APK signature inspection while a retained descriptor closes",
       ),
     ),
   ),
@@ -305,11 +336,19 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
           FIRMWARE_INTEGRATION,
           "cancels an owned active process and permits the next queued operation",
         ),
+        FIRMWARE_FILE_RETRY,
+        ...FIRMWARE_ADMISSION_RETRIES,
       ),
       cleanup: covered(
         test(
           FIRMWARE_INTEGRATION,
           "retains an uncertain worker's workspace and blocks later launches",
+        ),
+        FIRMWARE_FILE_RETRY,
+        ...FIRMWARE_ADMISSION_RETRIES,
+        test(
+          FIRMWARE_LIFETIME,
+          "shares one workspace cleanup attempt across concurrent shutdown callers",
         ),
       ),
       retry: covered(
@@ -317,6 +356,8 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
           "tests/boundary/firmware/firmwareReportFiles.test.ts",
           "retains the analysis timeout and command output while report cleanup is pending and after retry",
         ),
+        FIRMWARE_FILE_RETRY,
+        ...FIRMWARE_ADMISSION_RETRIES,
       ),
     },
   },
@@ -420,6 +461,20 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       ),
     },
   },
+  "file-bytes": inProcess(
+    covered(
+      test(
+        "src/application/binaryDiagnostics/FileBytesService.test.ts",
+        "renders hex, ascii and the whole-file hash for a window spanning short reads",
+      ),
+    ),
+    covered(
+      test(
+        "src/application/binaryDiagnostics/FileBytesService.test.ts",
+        "closes the descriptor when cancelled during streaming",
+      ),
+    ),
+  ),
   "file-strings": inProcess(
     covered(
       test(
@@ -524,6 +579,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
         ),
       ),
       cancel: covered(
+        GHIDRA_LANGUAGE_CLEANUP,
         test(
           "tests/boundary/providers/ghidra/ghidraClient.test.ts",
           "retains cancellation reasons before admission, in the queue, and on the wire (%j)",
@@ -536,14 +592,18 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
           "tests/boundary/mcp/ghidraReopen.test.ts",
           "keeps reopen lazy after a caller cancels the first query during Ghidra startup",
         ),
+        GHIDRA_ENDPOINT_CLEANUP,
       ),
       cleanup: covered(
+        GHIDRA_LANGUAGE_CLEANUP,
         test(
           "tests/boundary/mcp/ghidraReopen.test.ts",
           "retains failed cleanup and refuses replacement until cleanup can be retried",
         ),
+        GHIDRA_ENDPOINT_CLEANUP,
       ),
       retry: covered(
+        GHIDRA_LANGUAGE_CLEANUP,
         test(
           "src/ghidra/GhidraProvider.behavior.test.ts",
           "reports rejection cleanup that failed and retries it on close",
@@ -556,6 +616,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
           "tests/boundary/mcp/ghidraReopen.test.ts",
           "restores the current checkpoint on reopen after another session superseded the selected one",
         ),
+        GHIDRA_ENDPOINT_CLEANUP,
       ),
     },
   },
@@ -565,13 +626,13 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       launch: covered(
         test(
           "tests/boundary/providers/GdbSessionManagerCoverage.test.ts",
-          "retains ownership when GDB startup fails before its prompt and stop is incomplete",
+          "keeps the stop code on a startup stream failure whose cleanup is incomplete",
         ),
       ),
       handshake: covered(
         test(
           "tests/boundary/providers/GdbSessionManagerCoverage.test.ts",
-          "returns startup timeout when the MI prompt never arrives",
+          "retains startup timeout without partial evidence when cleanup is uncertain",
         ),
         test(
           "tests/boundary/providers/GdbSessionManagerCoverage.test.ts",
@@ -603,7 +664,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
         ),
         test(
           "tests/boundary/providers/GdbSessionManagerCoverage.test.ts",
-          "retains failed startup ownership when stop rejects and resolves it on retry",
+          "keeps an incompletely stopped failed startup unavailable and retriable after %s",
         ),
       ),
     },
@@ -671,7 +732,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       cancel: covered(
         test(
           "tests/boundary/providers/hopper/hopperClient.progress.test.ts",
-          "cancels and ignores late responses without corrupting the session",
+          "retains cancelled bridge activity until the reply releases the queue",
         ),
       ),
       cleanup: covered(
@@ -777,7 +838,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       cleanup: covered(
         test(
           "tests/boundary/process/jadxIntegration.test.ts",
-          "retains an uncertain workspace and blocks later launches after cleanup cannot be verified",
+          "blocks only its own provider while cleanup is pending and keeps the execution failure",
         ),
       ),
       retry: covered(
@@ -974,7 +1035,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
         ),
         test(
           "src/native/NativeWindowsUiHelperRuntime.test.ts",
-          "cancels an in-flight Windows UI session and preserves the caller abort reason",
+          "stops waiting on abort and preserves the caller reason when the worker %s",
         ),
       ),
       cleanup: covered(
@@ -1182,7 +1243,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
     covered(
       test(
         "tests/boundary/mcp/androidPackageSummaryMcp.test.ts",
-        "rejects unavailable retention, invalid selectors and cancellation before provider execution",
+        "rejects invalid selectors and cancellation before provider execution",
       ),
     ),
   ),
@@ -1411,8 +1472,8 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
   "rea-dotnet-static": inProcess(
     covered(
       test(
-        "tests/acceptance/dotnetBundleJourney.test.ts",
-        "inspects and extracts ${format} through public CLI and stdio MCP",
+        "tests/acceptance/managedMetadataDelta.test.ts",
+        "keeps EnC baseline-dependent metadata unknown through CLI and stdio MCP, then compares retained sources after deletion",
       ),
     ),
     covered(
@@ -1493,7 +1554,13 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
         "resolves section note names from a compressed string table through CLI and MCP",
       ),
     ),
-    SHARED_INSPECTION_CANCEL,
+    covered(
+      SHARED_INSPECTION_CANCEL_TEST,
+      test(
+        "tests/boundary/filesystem/elfNotesCancellation.test.ts",
+        "cancels ELF note inspection while a retained descriptor closes",
+      ),
+    ),
   ),
   "rea-elf-unwind-ranges": inProcess(
     covered(
@@ -1826,7 +1893,13 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
         "reads x64 exception-directory ranges identically over CLI and MCP",
       ),
     ),
-    SHARED_INSPECTION_CANCEL,
+    covered(
+      SHARED_INSPECTION_CANCEL_TEST,
+      test(
+        "tests/boundary/filesystem/peUnwindRangesCancellation.test.ts",
+        "cancels PE unwind inspection while a retained descriptor closes",
+      ),
+    ),
   ),
   "rea-macho-function-starts": inProcess(
     covered(
@@ -2276,7 +2349,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       launch: covered(
         test(
           "tests/boundary/providers/RizinDebugSessionCoverage.part2.test.ts",
-          "maps injected spawn errors and startup protocol failure",
+          "refuses to start after %s",
         ),
       ),
       handshake: covered(
@@ -2291,8 +2364,8 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       ),
       operation: covered(
         test(
-          "tests/boundary/providers/RizinDebugSessionCoverage.part3.test.ts",
-          "correlates an injected command frame with its generated marker",
+          "tests/boundary/providers/RizinDebugSessionManagers.test.ts",
+          "uses an absolute target path and waits for Rizin's completion marker",
         ),
       ),
       cancel: covered(
@@ -2310,7 +2383,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       retry: covered(
         test(
           "tests/boundary/providers/RizinDebugSessionCoverage.part1.test.ts",
-          "retains close failures and resolves their owner after cleanup retry",
+          "retains a Rizin close owner until inherited output writers close",
         ),
       ),
     },
@@ -2342,20 +2415,20 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       ),
       cancel: covered(
         test(
-          "tests/boundary/signals/recordingProvider.test.ts",
-          "retains a completed observation when cancellation arrives at the service boundary",
+          "tests/boundary/captures/recordingProducers.test.ts",
+          "preserves complete Evidence when aborted during post-run integrity checks",
         ),
       ),
       cleanup: covered(
         test(
-          "tests/boundary/signals/recordingProvider.test.ts",
+          "tests/boundary/captures/recordingProducers.test.ts",
           "retains a completed observation and cleanup ownership for retry",
         ),
       ),
       retry: covered(
         test(
-          "tests/boundary/signals/recordingProvider.test.ts",
-          "releases a retained decoder process cleanup before the next decode completes",
+          "tests/boundary/captures/recordingProducers.test.ts",
+          "releases a retained decoder process cleanup before the next run completes",
         ),
       ),
     },
@@ -2416,20 +2489,20 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       ),
       cancel: covered(
         test(
-          "tests/boundary/captures/captureProvider.test.ts",
-          "retains a completed observation when cancellation arrives at the service boundary",
+          "tests/boundary/captures/recordingProducers.test.ts",
+          "preserves complete Evidence when aborted during post-run integrity checks",
         ),
       ),
       cleanup: covered(
         test(
-          "tests/boundary/captures/captureProvider.test.ts",
+          "tests/boundary/captures/recordingProducers.test.ts",
           "retains a completed observation and cleanup ownership for retry",
         ),
       ),
       retry: covered(
         test(
-          "tests/boundary/captures/captureProvider.test.ts",
-          "releases a retained decoder process cleanup before the next inspection completes",
+          "tests/boundary/captures/recordingProducers.test.ts",
+          "releases a retained decoder process cleanup before the next run completes",
         ),
       ),
     },
@@ -2456,6 +2529,10 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
         test(
           UEFI_PROVIDER,
           "waits for committed output finalization during late cancellation and retries retained cleanup",
+        ),
+        test(
+          "tests/boundary/uefi/retainedCleanupCancellation.test.ts",
+          "cancels UEFI inspection while a retained descriptor closes",
         ),
       ),
       cleanup: covered(
@@ -2490,22 +2567,21 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       ),
       cancel: covered(
         test(
-          "tests/process-global/firmwareFileLifetime.test.ts",
+          FIRMWARE_LIFETIME,
           "preserves primitive cancellation before publication commit and rolls back the output",
         ),
+        FIRMWARE_FILE_RETRY,
+        FIRMWARE_OUTPUT_RETRY,
       ),
       cleanup: covered(
         test(
           FIRMWARE_INTEGRATION,
           "retains the complete firmware result when published output cleanup stays uncertain",
         ),
+        FIRMWARE_FILE_RETRY,
+        FIRMWARE_OUTPUT_RETRY,
       ),
-      retry: covered(
-        test(
-          FIRMWARE_INTEGRATION,
-          "retains a setup-failed publication tree for provider cleanup retry",
-        ),
-      ),
+      retry: covered(FIRMWARE_OUTPUT_RETRY, FIRMWARE_FILE_RETRY),
     },
   },
   vineflower: {

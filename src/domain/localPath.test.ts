@@ -128,6 +128,29 @@ it("keeps the Windows absolute-path pattern valid in every client mode", () => {
   );
 });
 
+it("distinguishes drive roots from drive-relative and non-drive prefixes", () => {
+  const drives = Array.from({ length: 128 }, (_, code) =>
+    String.fromCharCode(code),
+  );
+  for (const drive of [...drives, "", "é", "Δ", "AB", "Ａ", "😀"]) {
+    for (const tail of [
+      ":",
+      ":/",
+      "/",
+      "::/",
+      "relative",
+      ":relative",
+      ":\\dir",
+      "\\dir",
+    ]) {
+      const path = drive + tail;
+      expect(windowsAbsolutePathPattern.test(path), JSON.stringify(path)).toBe(
+        win32.isAbsolute(path),
+      );
+    }
+  }
+});
+
 it("rejects unpaired surrogates while preserving representable Unicode paths", () => {
   for (const path of ["/tmp/\ud800", "/tmp/\udc00", "/tmp/\ud800x"]) {
     expect(absoluteLocalPathStringSchema.safeParse(path).success, path).toBe(

@@ -89,7 +89,7 @@ export const createGhidraTargetSnapshot = async (
   }
   const resources = options.resourceScope ?? new ArtifactResourceScope();
   try {
-    const snapshot = await resources.run(() =>
+    const copySnapshot = () =>
       withArtifactRegularFile(
         sourcePath,
         resources,
@@ -166,8 +166,8 @@ export const createGhidraTargetSnapshot = async (
           );
         },
         "follow",
-      ),
-    );
+      );
+    const snapshot = await resources.run(copySnapshot, options.signal);
     const companionDsymSha256 =
       options.skipCompanionDsym === true
         ? null

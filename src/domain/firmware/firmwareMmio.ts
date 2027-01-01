@@ -46,14 +46,6 @@ export const isLiteralPoolArchitecture = (
 export const formatHexAddress = (value: bigint | number): string =>
   `0x${(typeof value === "number" ? value >>> 0 : value).toString(16)}`;
 
-export const stripSvdLeadingZeros = (digits: string): string => {
-  let idx = 0;
-  while (idx < digits.length - 1 && digits.charCodeAt(idx) === 0x30) {
-    idx += 1;
-  }
-  return digits.slice(idx);
-};
-
 export const MAX_MMIO_FILE_BYTES = 64 * 1024 * 1024;
 const DEFAULT_MMIO_FILE_BYTES = 32 * 1024 * 1024;
 const MAX_MMIO_SCAN_BYTES = 16 * 1024 * 1024;
@@ -108,7 +100,7 @@ export const inspectFirmwareMmioInputSchema = z.strictObject({
   base_address: z
     .string()
     .regex(
-      /^0x[0-9a-fA-F]{1,16}$/u,
+      /^0[xX][0-9a-fA-F]{1,16}$/u,
       "base_address must be a hex load address such as 0x08000000 or 0xbfc00000",
     )
     .describe(

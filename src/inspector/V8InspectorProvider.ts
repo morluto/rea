@@ -70,78 +70,63 @@ export class V8InspectorAdmission {
   readonly files = new ElectronFileScope();
   readonly connections = new CdpTargetSessionOwner();
   #activeOperations = 0;
-  #closing = false;
-  #closePromise: Promise<void> | undefined;
-  readonly #idleWaiters = new Set<() => void>();
+  #closing: Promise<void> | undefined;
+  #resolveIdle: (() => void) | undefined;
 
-  async run<Value>(
-    operation: BrowserObservationOperation,
-    work: () => Promise<Value>,
-  ): Promise<Value> {
-    while (this.#closing && this.#closePromise !== undefined)
-      await this.#closePromise;
-    if (this.#closing)
-      throw new ProviderAdapterError(
-        V8_INSPECTOR_PROVIDER_IDENTITY.id,
-        operation,
-        {
-          diagnostics: { reason: "provider_closing" },
-          userMessage: "Inspector provider cleanup is in progress.",
-        },
-      );
+  async run<Value>(work: () => Promise<Value>): Promise<Value> {
+    while (this.#closing !== undefined) await this.#closing;
     this.#activeOperations += 1;
     try {
       return await work();
     } finally {
       this.#activeOperations -= 1;
       if (this.#activeOperations === 0) {
-        for (const resolve of this.#idleWaiters) resolve();
-        this.#idleWaiters.clear();
+        this.#resolveIdle?.();
+        this.#resolveIdle = undefined;
       }
     }
   }
 
-  async close(): Promise<void> {
-    if (this.#closePromise !== undefined) return await this.#closePromise;
-    const attempt = this.#closeResources();
-    this.#closePromise = attempt;
-    try {
-      await attempt;
-    } finally {
-      if (this.#closePromise === attempt) this.#closePromise = undefined;
-    }
+  close(): Promise<void> {
+    if (this.#closing !== undefined) return this.#closing;
+    const idle =
+      this.#activeOperations === 0
+        ? Promise.resolve()
+        : new Promise<void>((resolve) => {
+            this.#resolveIdle = resolve;
+          });
+    this.#closing = idle
+      .then(() => this.#closeResources())
+      .finally(() => {
+        this.#closing = undefined;
+      });
+    return this.#closing;
   }
 
   async #closeResources(): Promise<void> {
-    this.#closing = true;
+    const failures: AnalysisError[] = [];
     try {
-      while (this.#activeOperations > 0)
-        await new Promise<void>((resolve) => this.#idleWaiters.add(resolve));
-      const failures: AnalysisError[] = [];
-      try {
-        await this.connections.retryPending();
-      } catch (cause: unknown) {
-        failures.push(providerError(cause, "observe_javascript_runtime"));
-      }
-      try {
-        await this.files.retryCleanup();
-      } catch (cause: unknown) {
-        failures.push(providerError(cause, "observe_javascript_runtime"));
-      }
-      if (failures.length === 0) return;
-      if (failures.length === 1) throw failures[0]!;
-      throw providerCleanupErrorFromFailures(
-        V8_INSPECTOR_PROVIDER_IDENTITY.id,
-        failures,
-        "Inspector provider cleanup remains incomplete.",
-        {
-          operation: "observe_javascript_runtime",
-          message: "Inspector provider cleanup owners remain unresolved.",
-        },
-      );
-    } finally {
-      this.#closing = false;
+      await this.connections.retryPending();
+    } catch (cause: unknown) {
+      failures.push(providerError(cause, "observe_javascript_runtime"));
     }
+    try {
+      await this.files.retryCleanup();
+    } catch (cause: unknown) {
+      failures.push(providerError(cause, "observe_javascript_runtime"));
+    }
+    const [failure] = failures;
+    if (failure === undefined) return;
+    if (failures.length === 1) throw failure;
+    throw providerCleanupErrorFromFailures(
+      V8_INSPECTOR_PROVIDER_IDENTITY.id,
+      failures,
+      "Inspector provider cleanup remains incomplete.",
+      {
+        operation: "observe_javascript_runtime",
+        message: "Inspector provider cleanup owners remain unresolved.",
+      },
+    );
   }
 }
 
@@ -207,9 +192,7 @@ export class V8InspectorProvider implements JavaScriptRuntimeObservationPort {
     options: ExecutionOptions = {},
   ): Promise<Result<JavaScriptRuntimeTargetList, AnalysisError>> {
     try {
-      return await this.#admission.run("list_javascript_runtime_targets", () =>
-        this.#listTargets(input, options),
-      );
+      return await this.#admission.run(() => this.#listTargets(input, options));
     } catch (cause: unknown) {
       return err(providerError(cause, "list_javascript_runtime_targets"));
     }
@@ -340,9 +323,7 @@ export class V8InspectorProvider implements JavaScriptRuntimeObservationPort {
     options: ExecutionOptions = {},
   ): Promise<Result<JavaScriptRuntimeObservation, AnalysisError>> {
     try {
-      return await this.#admission.run("observe_javascript_runtime", () =>
-        this.#observe(input, options),
-      );
+      return await this.#admission.run(() => this.#observe(input, options));
     } catch (cause: unknown) {
       return err(providerError(cause, "observe_javascript_runtime"));
     }

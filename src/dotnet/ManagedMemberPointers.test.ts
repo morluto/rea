@@ -9,6 +9,53 @@ import {
 import { readManagedFixtureMetadataLayout } from "./ManagedPeMetadata.fixture.js";
 
 describe("managed member pointer ownership", () => {
+  it("retains physical member identities through reordered pointers", () => {
+    const bytes = buildManagedMemberPointerFixture();
+    const target = managedPeFixtureTarget(bytes);
+    const members = inspectManagedMembersBytes(bytes, target);
+    const artifact = inspectManagedArtifactBytes(bytes, target);
+    const owners = [
+      {
+        declaring_type: "Fixture.B",
+        declaring_type_token: "0x02000003",
+      },
+      {
+        declaring_type: "Fixture.A",
+        declaring_type_token: "0x02000002",
+      },
+    ];
+
+    expect(members.coverage).toEqual({ state: "complete", issues: [] });
+    expect(members.types.map(({ full_name }) => full_name)).toEqual([
+      "<Module>",
+      "Fixture.A",
+      "Fixture.B",
+    ]);
+    expect(members.fields).toMatchObject([
+      { token: "0x04000001", ...owners[0] },
+      { token: "0x04000002", ...owners[1] },
+    ]);
+    expect(members.methods).toMatchObject([
+      { token: "0x06000001", ...owners[0] },
+      { token: "0x06000002", ...owners[1] },
+    ]);
+    expect(artifact).toMatchObject({
+      coverage: { state: "complete", issues: [] },
+      metadata: {
+        status: "complete",
+        stream_names: expect.arrayContaining(["#-"]),
+        table_row_counts: { Module: 1, MethodDef: 2 },
+      },
+      attributes: [
+        {
+          parent_token: "0x20000001",
+          constructor_token: "0x06000001",
+          type_name: "Fixture.B",
+        },
+      ],
+    });
+  });
+
   it.each([
     {
       label: "identity pointer tables",

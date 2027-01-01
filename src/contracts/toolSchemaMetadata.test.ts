@@ -6,9 +6,13 @@ import {
   analysisSettingDefinition,
   analysisSettingIds,
 } from "../domain/analysisSettingDefinitions.js";
+import { artifactReaderLimitsInputSchema } from "../domain/artifactReaderLimits.js";
+import { JAVASCRIPT_SEMANTIC_PRECISION_DEFAULTS } from "../domain/javascript/javascriptSemanticPrecision.js";
+import { JAVASCRIPT_APPLICATION_CONTRACT } from "./javascript/javascriptApplicationContract.js";
 import { ADVERTISED_INPUT_SCHEMA_MAX_BYTES } from "./advertisedDialect.js";
 import { ANALYSIS_SETTINGS_TOOL_CONTRACTS } from "./analysisSettingsContracts.js";
 import { APPLICATION_TOOL_CONTRACTS } from "./applicationToolContracts.js";
+import { ARTIFACT_TOOL_CONTRACTS } from "./artifactToolContracts.js";
 import { BROWSER_TOOL_CONTRACTS } from "./browserToolContracts.js";
 import { compactAdvertisedInputSchema } from "./compactInputSchema.js";
 import { ENHANCED_TOOL_CONTRACTS } from "./enhancedToolContracts.js";
@@ -22,6 +26,45 @@ import {
   toolInputSchemaWithMetadata,
   toolOutputSchemaWithMetadata,
 } from "./toolSchemaMetadata.js";
+
+it("exposes the same semantic precision keys and defaults for captured and local scripts", () => {
+  const bundle = BROWSER_TOOL_CONTRACTS.find(
+    ({ name }) => name === "analyze_web_bundle",
+  );
+  if (bundle === undefined) throw new Error("Missing web bundle contract");
+  for (const contract of [bundle, JAVASCRIPT_APPLICATION_CONTRACT]) {
+    const { schema } = compactAdvertisedInputSchema(
+      advertisedInputJsonSchema(contract),
+      ADVERTISED_INPUT_SCHEMA_MAX_BYTES,
+    );
+    for (const [key, value] of Object.entries(
+      JAVASCRIPT_SEMANTIC_PRECISION_DEFAULTS,
+    ))
+      expect(schema, contract.name).toHaveProperty(
+        "properties.semantic_precision.description",
+        expect.stringContaining(`${key} ${String(value)}`),
+      );
+  }
+});
+
+it.each(["inspect_artifact", "extract_artifact"])(
+  "names the accepted artifact limit keys in the compact %s input",
+  (name) => {
+    const tool = ARTIFACT_TOOL_CONTRACTS.find(
+      (contract) => contract.name === name,
+    );
+    if (tool === undefined) throw new Error(`Missing ${name} contract`);
+    const { schema } = compactAdvertisedInputSchema(
+      advertisedInputJsonSchema(tool),
+      ADVERTISED_INPUT_SCHEMA_MAX_BYTES,
+    );
+    for (const key of Object.keys(artifactReaderLimitsInputSchema.shape))
+      expect(schema).toHaveProperty(
+        "properties.artifact_limits.description",
+        expect.stringMatching(new RegExp(`\\b${key}\\b`, "u")),
+      );
+  },
+);
 
 it("keeps target selection guidance on the schemas that accept those selectors", () => {
   const page = BROWSER_TOOL_CONTRACTS.find(
