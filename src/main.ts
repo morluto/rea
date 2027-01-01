@@ -199,16 +199,23 @@ export const runMcpHttpEntrypoint = async (
     io.setExitCode(1);
     return;
   }
-  const endpoint = parseMcpHttpEndpoint(
+  const { loadUserConfiguration } =
+    await import("./application/UserConfigurationStore.js");
+  const configuration = await loadUserConfiguration(
     snapshotEnvironment(process.env, HOST_PLATFORM.platform),
-    {
-      ...(parsed.host === undefined ? {} : { host: parsed.host }),
-      ...(parsed.port === undefined ? {} : { port: parsed.port }),
-      ...(parsed.allowedHosts === undefined
-        ? {}
-        : { allowedHosts: [...parsed.allowedHosts] }),
-    },
   );
+  if (!configuration.ok) {
+    io.writeStderr(`${configuration.error.message}\n`);
+    io.setExitCode(1);
+    return;
+  }
+  const endpoint = parseMcpHttpEndpoint(configuration.value.environment, {
+    ...(parsed.host === undefined ? {} : { host: parsed.host }),
+    ...(parsed.port === undefined ? {} : { port: parsed.port }),
+    ...(parsed.allowedHosts === undefined
+      ? {}
+      : { allowedHosts: [...parsed.allowedHosts] }),
+  });
   if (!endpoint.ok) {
     io.writeStderr(`${projectAnalysisError(endpoint.error).message}\n`);
     io.setExitCode(1);
@@ -219,9 +226,10 @@ export const runMcpHttpEntrypoint = async (
   try {
     await runEntrypoint(
       () =>
-        runWithUserConfiguration(
-          httpRuntimeDependencies(endpoint.value, latch, exit),
-        ),
+        run({
+          ...httpRuntimeDependencies(endpoint.value, latch, exit),
+          env: configuration.value.environment,
+        }),
       io.writeStderr,
       exit.set,
     );
