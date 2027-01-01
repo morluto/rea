@@ -4,16 +4,19 @@ import { setImmediate as nextTurn } from "node:timers/promises";
 
 import { afterEach, expect, it, vi } from "vitest";
 
-import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
-import { phaseGate } from "../../../tests/support/lifecycleHarness.js";
-import { AnalysisError } from "../../domain/analysisErrorBase.js";
-import { AnalysisCancelledError } from "../../domain/analysisErrorCore.js";
-import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
-import type { AgentEnvComputer } from "../../desktop/AgentEnvComputer.js";
-import { ComputerHelper } from "../../desktop/AgentEnvComputerHelper.js";
-import { readHostFile } from "../../desktop/HostFileRead.js";
-import { DesktopBuildComputers } from "./DesktopBuildComputers.js";
-import { DesktopBuildSecrets, typeSecret } from "./DesktopBuildSecrets.js";
+import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
+import { phaseGate } from "../../tests/support/lifecycleHarness.js";
+import { AnalysisError } from "../domain/analysisErrorBase.js";
+import { AnalysisCancelledError } from "../domain/analysisErrorCore.js";
+import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
+import type { AgentEnvComputer } from "./AgentEnvComputer.js";
+import { ComputerHelper } from "./AgentEnvComputerHelper.js";
+import { readHostFile } from "./HostFileRead.js";
+import { DesktopBuildComputers } from "../application/desktop/DesktopBuildComputers.js";
+import {
+  DesktopBuildSecrets,
+  typeSecret,
+} from "../application/desktop/DesktopBuildSecrets.js";
 
 const FIRST = "e-Plum7-Kite-Throwaway-42";
 
