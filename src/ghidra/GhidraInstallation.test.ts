@@ -334,6 +334,39 @@ it.skipIf(process.platform !== "darwin")(
     expect(
       discoverGhidraInstallationOnPath(environment, process.platform),
     ).toBe(secondRoot);
+
+    await unlink(join(pathDirectory, "ghidra"));
+    await unlink(optAlias);
+    await symlink(secondKeg, optAlias);
+    const kegBin = join(secondKeg, "bin");
+    await mkdir(kegBin, { recursive: true });
+    await writeFile(
+      join(kegBin, "ghidraRun"),
+      "#!/bin/bash\nexec libexec/ghidraRun\n",
+      {
+        mode: 0o700,
+      },
+    );
+    await symlink(join(kegBin, "ghidraRun"), join(pathDirectory, "ghidraRun"));
+    expect(
+      discoverGhidraInstallationOnPath(environment, process.platform),
+    ).toBe(registeredRoot);
+
+    await mkdir(join(kegBin, "Ghidra"), { recursive: true });
+    await mkdir(join(kegBin, "support"), { recursive: true });
+    await writeFile(
+      join(kegBin, "Ghidra", "application.properties"),
+      `application.version=${SUPPORTED_GHIDRA_VERSION}\napplication.java.min=${String(SUPPORTED_GHIDRA_JAVA_MAJOR)}\n`,
+    );
+    const directHeadless = join(kegBin, "support", "analyzeHeadless");
+    await writeFile(directHeadless, "headless\n", { mode: 0o600 });
+    expect(
+      discoverGhidraInstallationOnPath(environment, process.platform),
+    ).toBe(registeredRoot);
+    await chmod(directHeadless, 0o700);
+    expect(
+      discoverGhidraInstallationOnPath(environment, process.platform),
+    ).toBe(kegBin);
   },
 );
 

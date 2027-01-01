@@ -40,18 +40,24 @@ export const discoverGhidraInstallationOnPath = (
       void cause;
       continue;
     }
-    const root = dirname(resolved);
-    const properties = path.join(root, "Ghidra", "application.properties");
-    const headless = path.join(
-      root,
-      "support",
-      platform === "win32" ? "analyzeHeadless.bat" : "analyzeHeadless",
-    );
-    try {
-      if (statSync(properties).isFile() && isExecutableFileSync(headless))
-        return stableGhidraInstallationRoot(root, platform);
-    } catch (cause: unknown) {
-      void cause;
+    const directRoot = dirname(resolved);
+    const candidateRoots =
+      platform !== "win32" && path.basename(directRoot) === "bin"
+        ? [directRoot, path.join(dirname(directRoot), "libexec")]
+        : [directRoot];
+    for (const root of candidateRoots) {
+      const properties = path.join(root, "Ghidra", "application.properties");
+      const headless = path.join(
+        root,
+        "support",
+        platform === "win32" ? "analyzeHeadless.bat" : "analyzeHeadless",
+      );
+      try {
+        if (statSync(properties).isFile() && isExecutableFileSync(headless))
+          return stableGhidraInstallationRoot(root, platform);
+      } catch (cause: unknown) {
+        void cause;
+      }
     }
   }
   return undefined;
