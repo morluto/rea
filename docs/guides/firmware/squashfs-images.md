@@ -78,7 +78,9 @@ limitation, and names are told apart by their stored bytes, so `ff` and `c3 bf`
 (both `ÿ`) in one directory are two entries at the same display path rather
 than a duplicate. Extracting both refuses the colliding destination before
 creating output. Select either occurrence by its inventory identity to extract
-it separately.
+it separately. When two different names become the same path after Unicode NFC
+normalization, or a directory shares its display path with another entry, the
+later entry is listed with its index appended and keeps its stored path bytes.
 
 Every metadata block must declare 1 to 8192 stored bytes and decode to 1 to
 8192 bytes. A data block may not declare more stored bytes than the

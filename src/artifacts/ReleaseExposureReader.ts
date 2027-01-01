@@ -947,7 +947,6 @@ interface MemberView {
   readonly declaredSize: number | null;
   readonly location: string;
   readonly packageFormat: PackageFormat | null;
-  /** Set for a file in a SquashFS image, which is no package but has only its bound reader. */
   readonly insideSquashfs?: boolean;
   readonly read: ReadMember;
 }

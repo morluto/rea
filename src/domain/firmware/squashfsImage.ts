@@ -136,29 +136,35 @@ const squashfsLogicalPathRejected = (path: string): boolean => {
   return NONCANONICAL_ARTIFACT_SEGMENT.test(normalized);
 };
 
+const SQUASHFS_DIRECTORY_TYPE = 1;
+
 const squashfsPathSegment = (
   name: string,
+  typeCode: number,
   frame: WalkFrame,
   joinedPath: string,
 ): { readonly segment: string; readonly renamed: boolean } => {
-  const renamed =
+  const rejected =
     (frame.path.length === 0 && win32.isAbsolute(`${name}/`)) ||
     squashfsLogicalPathRejected(joinedPath);
-  let segment = name;
-  if (renamed || frame.renamedLogical.has(name)) {
-    const base = renamed ? `entry-${String(frame.nextIndex)}` : name;
-    segment = frame.used.has(base)
-      ? `${base}-${String(frame.nextIndex)}`
-      : base;
-    let extra = 2;
-    while (frame.used.has(segment)) {
-      segment = `${base}-${String(frame.nextIndex)}-${String(extra)}`;
-      extra += 1;
-    }
-    frame.renamedLogical.add(segment);
-  }
-  frame.used.add(segment);
-  return { segment, renamed: renamed || segment !== name };
+  const owner =
+    rejected || typeCode === SQUASHFS_DIRECTORY_TYPE
+      ? null
+      : `${String(typeCode)}:${name}`;
+  const taken = (candidate: string): boolean => {
+    const holder = frame.used.get(logicalPathNfc(candidate));
+    return holder !== undefined && (holder === null || holder !== owner);
+  };
+  const base = rejected ? `entry-${String(frame.nextIndex)}` : name;
+  let segment = base;
+  for (let extra = 1; taken(segment); extra += 1)
+    segment =
+      extra === 1
+        ? `${base}-${String(frame.nextIndex)}`
+        : `${base}-${String(frame.nextIndex)}-${String(extra)}`;
+  const renamed = segment !== name;
+  frame.used.set(logicalPathNfc(segment), renamed ? null : owner);
+  return { segment, renamed };
 };
 
 export interface SquashfsFileContent {
@@ -427,8 +433,8 @@ interface WalkFrame {
   readonly depth: number;
   readonly inode: number;
   readonly items: AsyncIterator<DirectoryItem>;
-  readonly used: Set<string>;
-  readonly renamedLogical: Set<string>;
+  readonly used: Map<string, string | null>;
+  readonly storedNames: Set<string>;
   nextIndex: number;
 }
 
@@ -649,7 +655,6 @@ class SquashfsParser {
     if (inodeTable === null || root.directory === null)
       this.#malformed("SquashFS root directory is absent");
     const emitted: MutableEntry[] = [];
-    const paths = new Set<string>();
     const rootLocation = inodeLocation(
       superblock.rootInodeBlock,
       superblock.rootInodeOffset,
@@ -667,8 +672,8 @@ class SquashfsParser {
         depth: 0,
         inode: root.inode,
         items: this.#directory(superblock, root.directory),
-        used: new Set(),
-        renamedLogical: new Set(),
+        used: new Map(),
+        storedNames: new Set(),
         nextIndex: 0,
       },
     ];
@@ -692,7 +697,16 @@ class SquashfsParser {
         );
       const { text: name, utf8 } = this.#name(item.name);
       const joined = frame.path.length === 0 ? name : `${frame.path}/${name}`;
-      const { segment, renamed } = squashfsPathSegment(name, frame, joined);
+      const storedName = item.name.toString("latin1");
+      if (frame.storedNames.has(storedName))
+        this.#malformed(`SquashFS duplicate directory entry ${joined}`);
+      frame.storedNames.add(storedName);
+      const { segment, renamed } = squashfsPathSegment(
+        name,
+        item.typeCode,
+        frame,
+        joined,
+      );
       frame.nextIndex += 1;
       const storedPathHex =
         frame.storedPathHex === null && utf8 && !renamed
@@ -718,10 +732,6 @@ class SquashfsParser {
         );
       const path =
         frame.path.length === 0 ? segment : `${frame.path}/${segment}`;
-      const identity = storedPathHex === null ? path : `/${storedPathHex}`;
-      if (paths.has(identity))
-        this.#malformed(`SquashFS duplicate directory entry ${path}`);
-      paths.add(identity);
       if (active.has(item.inode))
         this.#malformed(`SquashFS directory cycle at ${path}`);
       const location = inodeLocation(item.startBlock, item.offset);
@@ -769,8 +779,8 @@ class SquashfsParser {
           depth: frame.depth + 1,
           inode: item.inode,
           items: this.#directory(superblock, parsed.directory),
-          used: new Set(),
-          renamedLogical: new Set(),
+          used: new Map(),
+          storedNames: new Set(),
           nextIndex: 0,
         });
       } else {

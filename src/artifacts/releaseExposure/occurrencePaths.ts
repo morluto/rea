@@ -35,7 +35,6 @@ export const packageAncestor = (
   return undefined;
 };
 
-/** Whether the occurrence is a file inside a SquashFS image, which only its bound reader can open. */
 export const isInsideSquashfs = (
   occurrence: InventoryOccurrence,
   byId: Map<string, InventoryOccurrence>,

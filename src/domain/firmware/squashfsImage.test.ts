@@ -320,6 +320,50 @@ it("keeps names that are not UTF-8 distinct by their stored bytes", async () => 
   expect(parsed.entries).toHaveLength(4);
 });
 
+it("gives names that normalize to one path distinct logical segments", async () => {
+  const parsed = await image(
+    buildSquashfsImage([
+      {
+        kind: "directory",
+        name: "e\u0301",
+        children: [{ kind: "file", name: "a", data: Buffer.from("inner") }],
+      },
+      { kind: "file", name: "\u00e9", data: Buffer.from("outer") },
+    ]),
+  );
+  expect(
+    parsed.entries.map(({ kind, path, storedPathHex }) => [
+      kind,
+      path,
+      storedPathHex,
+    ]),
+  ).toEqual([
+    ["directory", "e\u0301", null],
+    ["file", "e\u0301/a", null],
+    ["file", "\u00e9-1", "c3a9"],
+  ]);
+});
+
+it("separates a directory from a file that shares its Latin-1 spelling", async () => {
+  const parsed = await image(
+    buildSquashfsImage([
+      {
+        kind: "directory",
+        name: "\u00ff",
+        children: [{ kind: "file", name: "a", data: Buffer.from("utf") }],
+      },
+      { kind: "file", name: Buffer.from([0xff]), data: Buffer.from("latin") },
+    ]),
+  );
+  expect(
+    parsed.entries.map(({ path, storedPathHex }) => [path, storedPathHex]),
+  ).toEqual([
+    ["\u00ff", null],
+    ["\u00ff/a", null],
+    ["\u00ff-1", "ff"],
+  ]);
+});
+
 it("refuses a repeated stored name that is not UTF-8", async () => {
   const name = Buffer.from([0xfe]);
   expect(

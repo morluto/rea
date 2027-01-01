@@ -456,7 +456,7 @@ const entryFor = (inode: SquashfsEntry): SquashfsArtifactEntry => {
               `SquashFS path is not UTF-8; names that are not UTF-8 are shown as Latin-1; stored path bytes (hex): ${inode.storedPathHex}.`,
             ]
           : [
-              `SquashFS path is not a safe logical path and is listed as ${inode.path}; stored path bytes (hex): ${inode.storedPathHex}.`,
+              `SquashFS path is unsafe or taken by another entry and is listed as ${inode.path}; stored path bytes (hex): ${inode.storedPathHex}.`,
             ],
     adapterKey:
       inode.storedPathHex === null

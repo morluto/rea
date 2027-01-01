@@ -323,6 +323,30 @@ it("inventories a Windows-absolute root directory under a safe logical path", as
   ).toBe(false);
 });
 
+it("inventories a file and a directory whose names normalize to one path", async () => {
+  const snapshot = await scanCanonicalArtifactInventory(
+    await writeCarrier(
+      "unicode.sqfs",
+      buildSquashfsImage([
+        {
+          kind: "directory",
+          name: "e\u0301",
+          children: [{ kind: "file", name: "a", data: Buffer.from("inner") }],
+        },
+        { kind: "file", name: "\u00e9", data: Buffer.from("outer") },
+      ]),
+    ),
+  );
+  expect(snapshot.coverage.status).toBe("complete");
+  expect(snapshot.occurrences.map((row) => row.logical_path)).toEqual(
+    expect.arrayContaining(["\u00e9", "\u00e9/a", "\u00e9-1"]),
+  );
+  expect(
+    snapshot.occurrences.find((row) => row.logical_path === "\u00e9-1")
+      ?.format_metadata,
+  ).toMatchObject({ kind: "squashfs-entry", stored_path_hex: "c3a9" });
+});
+
 it("distinguishes non-UTF-8 ff from UTF-8 c3bf in compare_artifacts with identical bytes and permissions", async () => {
   const data = Buffer.from("same payload bytes");
   const mode = 0o644;
