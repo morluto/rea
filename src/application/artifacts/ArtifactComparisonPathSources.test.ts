@@ -1,6 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, it, onTestFinished } from "vitest";
+import { setImmediate as nextTurn } from "node:timers/promises";
+import { expect, it, onTestFinished, vi } from "vitest";
 
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 import { inventoryArtifact } from "../../../tests/fixtures/artifactInventory.js";
@@ -17,6 +18,8 @@ import { ARTIFACT_GRAPH_PROVIDER } from "../../domain/investigationProviders.js"
 import { unknownTarget } from "../../domain/targetIdentity.js";
 import { createEvidenceBundle } from "../../domain/evidenceBundle.js";
 import { verifyReconstruction } from "../../../tests/support/verifyReconstruction.js";
+import { createTestBinarySession } from "../../../tests/fixtures/binarySession.js";
+import { phaseGate } from "../../../tests/support/lifecycleHarness.js";
 import { err, ok } from "../../domain/result.js";
 import { ArtifactResourceScope } from "../../resources/ArtifactResourceScope.js";
 import { inspectAnalysisView } from "../analysisView/AnalysisViewService.js";
@@ -377,4 +380,62 @@ it("retries retained cleanup before starting later path inspections and blocks w
   expect(recovered.ok).toBe(true);
   expect(closeAttempts).toBe(2);
   expect(inspectCalls).toBe(2);
+});
+
+it("cancels a path inspection waiting for retained cleanup", async () => {
+  const base = await createTestTempDirectory("rea-path-cleanup-cancel-");
+  const dir = join(base, "dir");
+  await build(dir, ["a.txt"]);
+  const session = createTestBinarySession(() => {
+    throw new Error("unexpected artifact session request");
+  });
+  const gate = phaseGate();
+  const controller = new AbortController();
+  const reason = { caller: "during retained directory cleanup" };
+  const inspect = vi.fn(async () =>
+    ok(createAnalysisExecution(null, ARTIFACT_GRAPH_PROVIDER)),
+  );
+  try {
+    session.resourceScope.retain(
+      {
+        close: async () => {
+          await gate.hold();
+        },
+      },
+      "directory reader",
+    );
+    const pending = executeArtifactPathInspection(
+      {
+        inspectArtifactDirectory: inspect,
+        createArtifactBinarySession: async () => {
+          throw new Error("unexpected binary session");
+        },
+      },
+      dir,
+      {},
+      { signal: controller.signal },
+      session.resourceScope,
+    );
+    const outcome = await gate.reached(pending, "retained cleanup retry");
+    controller.abort(reason);
+    const settled = await Promise.race([
+      pending,
+      nextTurn("waiting for retained cleanup" as const),
+    ]);
+    if (typeof settled === "string") throw new Error(settled);
+    expect(settled.ok).toBe(false);
+    if (settled.ok) return;
+    expect(settled.error).toMatchObject({
+      _tag: "AnalysisCancelledError",
+      operation: "inspect_artifact",
+      cause: reason,
+    });
+    expect(projectAnalysisError(settled.error)).toMatchObject({
+      code: "cancelled",
+    });
+    expect(inspect).not.toHaveBeenCalled();
+  } finally {
+    gate.release();
+    await session.close();
+  }
 });

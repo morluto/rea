@@ -426,6 +426,7 @@ const runAnalysis = async (
             { signal },
             session.resourceScope,
           ),
+        signal,
       );
       if (!execution.ok) return execution;
       const evidence = withEvidenceCallerInputPath(
