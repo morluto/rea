@@ -166,6 +166,29 @@ describe("titleMatcher with many titles and changes", () => {
     expect(named("/home/ada/Photos/Photo (63).jpg")).toBe(true);
   });
 
+  it("narrows saved and modified titles for the same numbered photos", () => {
+    const titles = Array.from({ length: 64 }, (_, i) => [
+      `~/Photos/Photo (${i}).jpg - Editor`,
+      `*~/Photos/Photo (${i}).jpg - Editor`,
+    ]).flat();
+    titles.push(
+      "~/Other/Photo (0).jpg - Editor",
+      "~/Other/Photo (64).jpg - Editor",
+      "~/Photos/Photo (64).jpg - Editor",
+    );
+    const named = titleMatcher("/home/ada", titles, [
+      { path: "/home/ada/Photos", physical: "/home/ada/work" },
+    ]);
+    const paths = Array.from(
+      { length: 128 },
+      (_, i) => `/home/ada/Archive/${i}/Photo (${i % 64}).jpg`,
+    );
+    expectBoundedMisses(named, paths, titles.length);
+    expect(named("/home/ada/work/Photo (64).jpg")).toBe(true);
+    expect(named("/home/ada/Other/Photo (0).jpg")).toBe(true);
+    expect(named("/home/ada/Archive/Photo (64).jpg")).toBe(false);
+  });
+
   it("narrows repeated filenames by their folders without losing bare names", () => {
     const titles = [
       ...Array.from(

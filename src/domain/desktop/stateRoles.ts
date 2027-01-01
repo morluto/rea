@@ -169,16 +169,18 @@ const SIMPLE_FILENAME = new RegExp(`^${FILENAME_RUNS.source}$`, "u");
 const MIN_INDEXED_TITLES = 32;
 const MIN_INDEXED_PATHS = 32;
 const MAX_INDEXED_PARTS = 16_384;
+const MAX_TITLES_PER_PART = 2;
 
 interface TitleIndex {
-  readonly parts: ReadonlyMap<string, string | null>;
-  readonly bareTitles: ReadonlyMap<string, string>;
+  readonly parts: ReadonlyMap<string, readonly string[] | null>;
+  readonly bareTitles: ReadonlyMap<string, readonly string[]>;
 }
 
 const indexTitles = (titles: readonly string[]): TitleIndex | undefined => {
-  const parts = new Map<string, string | null>();
-  const bareTitles = new Map<string, string>();
+  const parts = new Map<string, readonly string[] | null>();
+  const bareTitles = new Map<string, readonly string[]>();
   for (const title of titles) {
+    const single = [title];
     for (const match of title.matchAll(FILENAME_RUNS)) {
       const part = match[0];
       if (
@@ -186,12 +188,15 @@ const indexTitles = (titles: readonly string[]): TitleIndex | undefined => {
         title[match.index - 1] !== "/" &&
         title[match.index + part.length] !== "/"
       )
-        bareTitles.set(part, title);
+        bareTitles.set(part, single);
       const previous = parts.get(part);
-      parts.set(
-        part,
-        previous === undefined || previous === title ? title : null,
-      );
+      if (previous === null || previous?.at(-1) === title) continue;
+      if (previous === undefined) parts.set(part, single);
+      else
+        parts.set(
+          part,
+          previous.length < MAX_TITLES_PER_PART ? [...previous, title] : null,
+        );
       if (parts.size > MAX_INDEXED_PARTS) return undefined;
     }
   }
@@ -220,22 +225,22 @@ const spelledIn = (title: string, spelling: string): boolean => {
   return false;
 };
 
-const singleCandidate = (
+const candidateTitles = (
   name: string,
   path: string,
   { parts, bareTitles }: TitleIndex,
 ) => {
   let spelling = name;
   if (SIMPLE_FILENAME.test(name)) {
-    const title = parts.get(name);
-    if (title !== null) return title;
+    const matches = parts.get(name);
+    if (matches === undefined || matches?.length === 1) return matches;
     const bare = bareTitles.get(name);
     if (bare !== undefined) return bare;
     spelling = path;
   }
   for (const part of spelling.match(FILENAME_RUNS) ?? []) {
-    const title = parts.get(part);
-    if (title !== null) return title;
+    const matches = parts.get(part);
+    if (matches !== null) return matches;
   }
   return null;
 };
@@ -249,15 +254,15 @@ const namedInTitles = (
   const relative = relativeHomePath(path, home);
   if (relative !== null && isWithinAny(relative, NEVER_NAMED)) return false;
   const name = path.slice(path.lastIndexOf("/") + 1);
-  const only =
-    index === undefined ? null : singleCandidate(name, relative ?? path, index);
-  if (only === undefined) return false;
+  const candidates =
+    index === undefined ? null : candidateTitles(name, relative ?? path, index);
+  if (candidates === undefined) return false;
   const matches = (title: string) =>
     title.includes(name) &&
     ((name.length >= 3 && spelledIn(title, name)) ||
       (relative !== null && spelledIn(title, `~/${relative}`)) ||
       spelledIn(title, path));
-  return only === null ? titles.some(matches) : matches(only);
+  return (candidates ?? titles).some(matches);
 };
 
 const selectedSpelling = (
