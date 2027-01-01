@@ -340,7 +340,9 @@ stay separate. When dimensions differ, REA validates both sets of scanlines
 without building RGBA frames.
 When a palette has fewer entries than its bit depth allows, REA still
 reverses the row filters and checks each index against the palette,
-ignoring row padding.
+ignoring row padding. If both images use the same short palette, transparency,
+bit depth and dimensions, equal reconstructed index bytes let REA skip
+both RGBA frames even when the filters differ.
 
 The decoder reads a single
 IDAT chunk directly from its input buffer. For split IDAT chunks, the

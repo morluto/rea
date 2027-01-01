@@ -484,21 +484,14 @@ const validatePngPixels = (plan: ParsedPng): void => {
   unfilter(readScanlines(plan), undefined, plan);
 };
 
-const decodePng = (
-  plan: ParsedPng,
-  lifetime: "retained" | "temporary",
-  raw?: Buffer,
-): DecodedPng => {
-  const samples = readSamples(plan, lifetime, raw);
-  return {
-    width: plan.width,
-    height: plan.height,
-    rgba:
-      plan.indexed === undefined
-        ? expandRgba(samples, plan.channels, plan.transparentColor)
-        : expandPalette(samples, plan, plan.indexed),
-  };
-};
+const expandPng = (plan: ParsedPng, samples: Buffer): DecodedPng => ({
+  width: plan.width,
+  height: plan.height,
+  rgba:
+    plan.indexed === undefined
+      ? expandRgba(samples, plan.channels, plan.transparentColor)
+      : expandPalette(samples, plan, plan.indexed),
+});
 
 const decodePngPair = (
   before: ParsedPng,
@@ -512,19 +505,26 @@ const decodePngPair = (
   }
   let first: Buffer | undefined;
   let second: Buffer | undefined;
-  if (
-    sameFormat &&
-    canRetainScanlines &&
-    partialPalette(before) === undefined
-  ) {
+  if (sameFormat && canRetainScanlines) {
+    const indexed = partialPalette(before);
+    if (indexed !== undefined) {
+      const left = readSamples(before, "temporary");
+      inspectPaletteSamples(left, before, indexed);
+      const right = readSamples(after, "temporary");
+      if (left.equals(right)) return undefined;
+      return {
+        before: expandPng(before, left),
+        after: expandPng(after, right),
+      };
+    }
     first = readScanlines(before);
     unfilter(first, undefined, before);
     second = readScanlines(after);
     if (first.equals(second)) return undefined;
   }
   return {
-    before: decodePng(before, "retained", first),
-    after: decodePng(after, "temporary", second),
+    before: expandPng(before, readSamples(before, "retained", first)),
+    after: expandPng(after, readSamples(after, "temporary", second)),
   };
 };
 

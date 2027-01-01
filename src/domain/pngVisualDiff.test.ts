@@ -268,6 +268,43 @@ describe("PNG visual diff", () => {
     });
   });
 
+  it("compares refiltered short palettes before expanding the frames", () => {
+    const width = 512;
+    const height = 256;
+    const palette = Buffer.of(0, 0, 0, 200, 0, 0);
+    const frame = (rows: Buffer) =>
+      createWebScreenshotArtifact(
+        pngFromIdat(width, height, 3, deflateSync(rows), undefined, 8, palette),
+      );
+    const plain = Buffer.alloc((width + 1) * height, 1);
+    const sub = Buffer.alloc(plain.length);
+    for (let i = 0; i < plain.length; i += width + 1) {
+      plain[i] = 0;
+      sub[i] = 1;
+      sub[i + 1] = 1;
+    }
+    const before = frame(plain);
+    const pixels = vi.spyOn(globalThis, "Uint32Array");
+    onTestFinished(() => pixels.mockRestore());
+    expect(compareFixture({ before, after: frame(sub) }).status).toBe(
+      "identical",
+    );
+    expect(pixels).not.toHaveBeenCalledWith(width * height);
+
+    sub[sub.length - 1] = 1;
+    expect(() => compareFixture({ before, after: frame(sub) })).toThrow(
+      expect.objectContaining({
+        field: "after",
+        message: "Invalid PNG palette index",
+      }),
+    );
+    sub[sub.length - 1] = 255;
+    expect(compareFixture({ before, after: frame(sub) })).toMatchObject({
+      changed_pixels: 1,
+      maximum_channel_delta: 200,
+    });
+  });
+
   it("distinguishes palette, transparency and sample depth with identical IDAT bytes", () => {
     const data = deflateSync(Buffer.of(0, 0x40));
     const palette = Buffer.of(20, 0, 0, 90, 0, 0);
