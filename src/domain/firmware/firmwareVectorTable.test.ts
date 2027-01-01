@@ -492,6 +492,29 @@ describe("parseFirmwareVectorTable variant rules", () => {
     ).toHaveLength(6);
   });
 
+  it("binds CMSIS-SVD interrupt values only as decimal or vendor hex", () => {
+    const svd = parseSvdInterruptMap(`<device><peripherals>
+      <peripheral><name>UART0</name>
+        <interrupt><name>IRQ_DEC</name><value>+12</value></interrupt>
+        <interrupt><name>IRQ_HEX</name><value>0x1A</value></interrupt>
+        <interrupt><name>IRQ_BIN</name><value>#10</value></interrupt>
+        <interrupt><name>IRQ_K</name><value>1k</value></interrupt>
+        <interrupt><name>IRQ_KU</name><value>+1K</value></interrupt>
+        <interrupt><name>IRQ_M</name><value>+0X1M</value></interrupt>
+        <interrupt><name>IRQ_OVER</name><value>9007199254740992</value></interrupt>
+      </peripheral>
+    </peripherals></device>`);
+    if (!svd.ok) throw new Error(svd.error.message);
+    expect([...svd.value.byIrq.keys()]).toEqual([12, 26]);
+    expect(svd.value.skipped).toEqual([
+      'CMSIS-SVD interrupt IRQ_BIN of peripheral UART0 has value "#10", which is not a non-negative integer; it was not bound.',
+      'CMSIS-SVD interrupt IRQ_K of peripheral UART0 has value "1k", which is not a non-negative integer; it was not bound.',
+      'CMSIS-SVD interrupt IRQ_KU of peripheral UART0 has value "+1K", which is not a non-negative integer; it was not bound.',
+      'CMSIS-SVD interrupt IRQ_M of peripheral UART0 has value "+0X1M", which is not a non-negative integer; it was not bound.',
+      'CMSIS-SVD interrupt IRQ_OVER of peripheral UART0 has value "9007199254740992", which is not a non-negative integer; it was not bound.',
+    ]);
+  });
+
   it("states RISC-V dispatch, CLIC and SVD numbering assumptions", () => {
     const table = Buffer.alloc(32 * 4);
     const limitations = parse(table, "riscv", "0x40000000", {

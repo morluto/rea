@@ -15,6 +15,7 @@ import { cliTest } from "../../support/cli/cliFixture.js";
 import { managedComparisonCommand } from "../../fixtures/managedComparisonCommand.js";
 import { createDirectAnalysis } from "../../../src/composition/directAnalysis.js";
 import { OwnedFileHandle } from "../../../src/filesystem/OwnedFileHandle.js";
+import { interceptFileCloses } from "../../support/interceptFileCloses.js";
 
 cliTest(
   "names the malformed managed comparison input by its path and retains completed peer Evidence",
@@ -315,17 +316,14 @@ const comparisonFixture = async () => {
 it("retains the left Evidence when the right target's cleanup fails", async () => {
   const { leftPath, rightPath } = await comparisonFixture();
   const rightIdentity = await stat(rightPath);
-  const nativeClose = OwnedFileHandle.prototype.close;
   const owners = new Set<OwnedFileHandle>();
-  const close = vi
-    .spyOn(OwnedFileHandle.prototype, "close")
-    .mockImplementation(async function (this: OwnedFileHandle) {
-      if ((await this.handle.stat()).ino === rightIdentity.ino) {
-        owners.add(this);
-        throw new Error("right close denied");
-      }
-      await nativeClose.call(this);
-    });
+  const close = interceptFileCloses(async ({ owner, close }) => {
+    if ((await owner.handle.stat()).ino === rightIdentity.ino) {
+      owners.add(owner);
+      throw new Error("right close denied");
+    }
+    await close();
+  });
   try {
     const result = await managedComparisonCommand()(leftPath, rightPath);
     expect(result).toMatchObject({

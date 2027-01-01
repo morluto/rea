@@ -12,7 +12,10 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { expect, it } from "vitest";
 
-import { assertPackagedSkillRecoveryPinned } from "../../../scripts/lib/packaged-skill.mjs";
+import {
+  assertPackagedSkillAligned,
+  assertPackagedSkillRecoveryPinned,
+} from "../../../scripts/lib/packaged-skill.mjs";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { copyScriptsWithImports } from "../../support/scriptImportClosure.js";
 
@@ -172,6 +175,26 @@ it("keeps the setup update command current and pins recovery on the same line", 
   await expect(f.generate("--check")).rejects.toMatchObject({
     stderr: expect.stringContaining("missing or stale"),
   });
+});
+
+it("requires the installed skill to match a valid verified tool count", () => {
+  const doctor = (installed_tool_count: number | undefined) => ({
+    status: 0,
+    stdout: JSON.stringify({
+      healthy: true,
+      identity: { skill: { state: "aligned", installed_tool_count } },
+    }),
+  });
+  const failure = "packaged doctor did not report the upgraded skill aligned";
+  assertPackagedSkillAligned(doctor(3), 3);
+  expect(() => assertPackagedSkillAligned(doctor(2), 3)).toThrow(failure);
+  expect(() => assertPackagedSkillAligned(doctor(undefined), 3)).toThrow(
+    failure,
+  );
+  for (const count of [undefined, -1, 1.5, Number.MAX_SAFE_INTEGER + 1])
+    expect(() => assertPackagedSkillAligned(doctor(count), count)).toThrow(
+      failure,
+    );
 });
 
 const updateCommand = "`npx rea-agents@latest setup`";

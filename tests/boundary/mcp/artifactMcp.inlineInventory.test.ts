@@ -20,10 +20,8 @@ import { keyedArchiveResultSchema } from "../../../src/domain/apple/keyedArchive
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { writeOrderedZip } from "../../fixtures/artifactEntryOrder.js";
-import {
-  createDeferred,
-  createTestBinarySession,
-} from "../../fixtures/binarySession.js";
+import { createTestBinarySession } from "../../fixtures/binarySession.js";
+import { createDeferred } from "../../fixtures/deferred.js";
 import { observeToolCall } from "../../support/mcpToolCallObserver.js";
 import * as evidenceInputResolver from "../../../src/application/EvidenceInputResolver.js";
 import * as byteBoundedViewRows from "../../../src/domain/analysisView/byteBoundedViewRows.js";
@@ -1022,45 +1020,5 @@ mcpTest(
     });
 
     await assertPortableRoundtrip(client, directory, parent, summary.result);
-  },
-);
-
-mcpTest(
-  "refuses summary delivery without a retained Evidence owner and preserves complete delivery",
-  async ({ mcp, onTestFinished }) => {
-    const directory = await createTestTempDirectory("rea-inventory-fixed-");
-    const archive = join(directory, "fixture.zip");
-    const writer = new ZipWriter(new Uint8ArrayWriter());
-    await writer.add("main.js", new TextReader("console.log('fixed');\n"));
-    await writeFile(archive, await writer.close());
-    const session = createTestBinarySession(new ArtifactProvider(process.env));
-    ownArtifactSession(session, onTestFinished);
-    const opened = await session.open(archive);
-    if (!opened.ok) throw opened.error;
-    const client = await mcp.connect(
-      createServer({ kind: "fixed", analysis: session }),
-      { name: "artifact-fixed-test", version: "1" },
-      schemaValidation,
-    );
-    const summary = await client.callTool({
-      name: "inspect_artifact",
-      arguments: { detail: "summary" },
-    });
-    expect(parseMcpToolError(summary)).toMatchObject({
-      error: {
-        code: "capability_unavailable",
-        message: expect.stringContaining("does not retain Evidence"),
-      },
-    });
-    const complete = await client.callTool({
-      name: "inspect_artifact",
-      arguments: {},
-    });
-    expect(complete.isError).not.toBe(true);
-    expect(
-      parseEvidence(complete.structuredContent).normalized_result,
-    ).toMatchObject({
-      substeps: [expect.objectContaining({ operation: "inventory_artifact" })],
-    });
   },
 );

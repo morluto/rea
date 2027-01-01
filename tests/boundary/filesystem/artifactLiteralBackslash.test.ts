@@ -11,10 +11,8 @@ import { expect, it } from "vitest";
 
 import { extractArtifact } from "../../../src/artifacts/extraction/ArtifactExtraction.js";
 import { SafeOutputTree } from "../../../src/resources/SafeOutputTree.js";
-import {
-  inventoryArtifact,
-  withArtifactResourceScope,
-} from "../../fixtures/artifactInventory.js";
+import { inventoryArtifact } from "../../fixtures/artifactInventory.js";
+import { withArtifactResourceScope } from "../../fixtures/artifactResourceScope.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { analyzeJavaScriptApplication } from "../../support/javascriptApplicationScope.js";
 import { javascriptApplicationAnalysisResultSchema } from "../../../src/domain/javascript/javascriptApplicationAnalysis.js";

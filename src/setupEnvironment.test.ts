@@ -20,6 +20,11 @@ import { createSystemDoctorHost } from "./doctorRuntime.js";
 import { PRODUCT_IDENTITY } from "./identity.js";
 import { snapshotEnvironment } from "./process/snapshotEnvironment.js";
 
+vi.mock(
+  import("./contracts/catalog/defaultCatalogIdentity.js"),
+  () => import("./contracts/catalog/defaultCatalogIdentity.fixture.js"),
+);
+
 afterEach(() => vi.unstubAllEnvs());
 
 it.each([undefined, "/caller/tools with spaces/ilspycmd"])(

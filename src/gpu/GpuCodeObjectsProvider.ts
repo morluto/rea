@@ -171,16 +171,18 @@ export class GpuCodeObjectsProvider implements GpuCodeObjectsPort {
     let progress: { inventory: GpuInventory; size: number } | undefined;
     try {
       return ok(
-        await this.#resources.run(() =>
-          withArtifactRegularFile(
-            input.path,
-            this.#resources,
-            options?.signal,
-            ({ handle: file }) =>
-              this.#read(file, input, budgets, options?.signal, (value) => {
-                progress = value;
-              }),
-          ),
+        await this.#resources.run(
+          () =>
+            withArtifactRegularFile(
+              input.path,
+              this.#resources,
+              options?.signal,
+              ({ handle: file }) =>
+                this.#read(file, input, budgets, options?.signal, (value) => {
+                  progress = value;
+                }),
+            ),
+          options?.signal,
         ),
       );
     } catch (cause) {

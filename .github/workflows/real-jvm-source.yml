@@ -47,13 +47,27 @@ jobs:
             /.npmrc
             /.nvmrc
             /package.json
-            /.github/actions/
+            /.github/actions/windows-cross-compiler/action.yml
+            /.github/actions/ubuntu-archive/action.yml
+            /.github/actions/host-apt-packages/action.yml
             /native/windows/
             /scripts/build-windows-native.mjs
             /scripts/verify-windows-native-artifact.mjs
             /scripts/lib/verifier-source-loader.mjs
-            /src/domain/*.ts
-            /src/kernel/
+            /src/domain/binaryContainer.ts
+            /src/domain/dosMz*.ts
+            /src/domain/keyedCollection.ts
+            /src/domain/parseFailure.ts
+            /src/domain/peCoffHeader*.ts
+            /src/domain/peOptionalHeader*.ts
+            /src/domain/peSectionHeader*.ts
+            /src/domain/result.ts
+            /src/domain/virtualFileMapping.ts
+            /src/domain/windowsNativeArtifact*.ts
+            /src/kernel/isSafeByteRange.ts
+            /src/kernel/partitionPoint.ts
+            /src/kernel/reportedSystemCode.ts
+            /src/kernel/sha256Hex.ts
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           package-manager-cache: false
@@ -112,6 +126,19 @@ jobs:
             /*
             !/docs/
             !/website/
+            !/.cursor-plugin/
+            !/.github/workflows/
+            !/CHANGELOG.md
+            !/assets/rea-plugin.png
+            !/licenses/
+            !/scripts/*website*.py
+            !/scripts/*/
+            /scripts/lib/
+            !/scripts/verify-*.mjs
+            /scripts/verify-jvm.mjs
+            /scripts/verify-windows-native-artifact.mjs
+            /scripts/verify/jvm/
+            !/src/**/*.fixture.ts
             !/src/**/*.test.ts
             !/tests/
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0

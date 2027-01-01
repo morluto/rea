@@ -242,9 +242,10 @@ it.each([
   "reports the total for every present compressed segment with $truncateBy missing bytes",
   async ({ truncateBy, required }) => {
     const data = Buffer.alloc(8, 3);
+    const segments = [defaultText(), Buffer.alloc(64, 2), data] as const;
     const path = await fixture(
       buildNso({
-        segments: [defaultText(), Buffer.alloc(64, 2), data],
+        segments,
         compress: [true, true, true],
         truncateBy,
       }),
@@ -282,6 +283,25 @@ it.each([
           },
         },
       });
+    }
+    const retry = closedAfterTest(
+      new SwitchExecutableArtifactReader(path, "nso", undefined, required),
+    );
+    const { entries: retried, coverage: retryCoverage } = await collect(retry);
+    expect(retryCoverage?.status).toBe(
+      truncateBy === 0 ? "complete" : "unknown",
+    );
+    expect(retried.map((entry) => entry.path)).toEqual(
+      entries.map((entry) => entry.path),
+    );
+    for (const [index, entry] of retried.entries()) {
+      if (truncateBy !== 0 && entry.path === "data.bin") {
+        await expect(retry.open(entry)).rejects.toMatchObject({
+          cause: { reason: "truncated" },
+        });
+      } else {
+        expect(await buffer(await retry.open(entry))).toEqual(segments[index]);
+      }
     }
   },
 );

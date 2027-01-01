@@ -162,8 +162,16 @@ export const readAndroidMapping = async (
   const read = { path, operation, signal, deadline, limits };
   let snapshot: Awaited<ReturnType<typeof readStableArtifact>>;
   try {
-    snapshot = await resources.run(() =>
-      readStableArtifact(path, limits.file_bytes, signal, undefined, resources),
+    snapshot = await resources.run(
+      () =>
+        readStableArtifact(
+          path,
+          limits.file_bytes,
+          signal,
+          undefined,
+          resources,
+        ),
+      signal,
     );
   } catch (cause: unknown) {
     return err(readFailure(cause, read));

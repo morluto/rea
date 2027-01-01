@@ -14,10 +14,11 @@ import { sha256Hex } from "../../src/kernel/sha256Hex.js";
 import { ZipArtifactReader } from "../../src/resources/index.js";
 import * as stableRoot from "../../src/resources/StableRootArtifact.js";
 import { jvmDebugClass } from "../fixtures/jvmDebugClass.js";
-import { createDeferred } from "../fixtures/binarySession.js";
+import { createDeferred } from "../fixtures/deferred.js";
 import { createTestTempFile } from "../fixtures/temporaryDirectory.js";
 import { awaitAcknowledgement } from "../fixtures/lifecycleAcknowledgement.js";
 import { phaseGate } from "../support/lifecycleHarness.js";
+import { interceptFileCloses } from "../support/interceptFileCloses.js";
 
 const fixture = async (environment: NodeJS.ProcessEnv = {}) => {
   const writer = new ZipWriter(new Uint8ArrayWriter());
@@ -61,13 +62,13 @@ it("retains the selected artifact identity on cancellation during final close", 
   const controller = new AbortController();
   const started = createDeferred<void>();
   const release = createDeferred<void>();
-  const close = OwnedFileHandle.prototype.close;
-  vi.spyOn(OwnedFileHandle.prototype, "close").mockImplementationOnce(
-    async function (this: OwnedFileHandle) {
+  interceptFileCloses(
+    async ({ close }) => {
       started.resolve(undefined);
       await release.promise;
-      await close.call(this);
+      await close();
     },
+    { once: true },
   );
   const read = service.inspect(input, { signal: controller.signal });
   try {

@@ -113,6 +113,7 @@ const storageType = (name: string | null): ElementType | undefined => {
 
 const REBUILD_QTENSOR = "torch._utils._rebuild_qtensor";
 const REBUILD_TENSOR_V3 = "torch._utils._rebuild_tensor_v3";
+const REBUILD_FROM_TYPE_V2 = "torch._tensor._rebuild_from_type_v2";
 const TENSOR_REBUILDERS = new Set([
   REBUILD_TENSOR_V3,
   "torch._utils._rebuild_tensor_v2",
@@ -130,7 +131,7 @@ const UNREAD_REBUILDERS = new Set([
   "torch._utils._rebuild_wrapper_subclass",
   "torch._utils._rebuild_device_tensor_from_cpu_tensor",
   "torch._utils._rebuild_device_tensor_from_numpy",
-  "torch._tensor._rebuild_from_type_v2",
+  REBUILD_FROM_TYPE_V2,
 ]);
 const REBUILD_ARGUMENTS = new Set([
   "torch.Tensor",
@@ -336,15 +337,17 @@ interface TensorCall {
   readonly dtype: string | null;
 }
 
-interface TensorReading {
-  readonly tensor: TensorCall | null;
-  readonly quantizer?: {
-    readonly owner: PickleCall;
-    readonly child: PickleNode;
-  };
+interface NestedPart {
+  readonly owner: PickleCall;
+  readonly child: PickleNode;
 }
 
-const UNINTERPRETABLE_TENSOR: TensorReading = { tensor: null };
+interface TensorReading {
+  readonly tensor: TensorCall | null;
+  readonly nested: readonly NestedPart[];
+}
+
+const UNINTERPRETABLE_TENSOR: TensorReading = { tensor: null, nested: [] };
 
 const readQuantizer = (
   args: readonly PickleNode[] | undefined,
@@ -367,6 +370,19 @@ const readQuantizer = (
   )
     return quantizer;
   return undefined;
+};
+
+const readsRebuilder = (name: string | null): name is string =>
+  name !== null && (name === REBUILD_QTENSOR || TENSOR_REBUILDERS.has(name));
+
+const plainTensorRebuild = (args: PickleNode[] | undefined) => {
+  const [callable, type, rebuildArgs, attributes] = args ?? [];
+  const rebuilder = callable === undefined ? null : calleeName(callable);
+  return type !== undefined &&
+    calleeName(type) === "torch.Tensor" &&
+    readsRebuilder(rebuilder)
+    ? { rebuilder, args: tupleItems(rebuildArgs), attributes }
+    : undefined;
 };
 
 const readTensor = (
@@ -392,14 +408,19 @@ const readTensor = (
       current = data;
       continue;
     }
-    if (
-      name === null ||
-      (name !== REBUILD_QTENSOR && !TENSOR_REBUILDERS.has(name))
-    ) {
+    const plain =
+      name === REBUILD_FROM_TYPE_V2 ? plainTensorRebuild(args) : undefined;
+    const rebuilder = plain?.rebuilder ?? name;
+    if (!readsRebuilder(rebuilder)) {
       memo.set(current, undefined);
       break;
     }
-    reading = rebuildCall(current, args, name);
+    reading = rebuildCall(
+      current,
+      plain === undefined ? args : plain.args,
+      rebuilder,
+      plain?.attributes,
+    );
     memo.set(current, reading);
     break;
   }
@@ -417,6 +438,7 @@ const rebuildCall = (
   call: PickleCall,
   args: PickleNode[] | undefined,
   rebuilder: string,
+  attributes: PickleNode | undefined,
 ): TensorReading | undefined => {
   const storage =
     args?.[0] === undefined ? undefined : storageReference(args[0]);
@@ -443,12 +465,10 @@ const rebuildCall = (
     dtype === undefined
       ? null
       : { call, storage, storageOffset, shape, stride, dtype };
-  return {
-    tensor,
-    ...(quantizer === undefined
-      ? {}
-      : { quantizer: { owner: call, child: quantizer } }),
-  };
+  const nested = [quantizer, attributes].flatMap((child) =>
+    child === undefined ? [] : [{ owner: call, child }],
+  );
+  return { tensor, nested };
 };
 
 type Edge = { readonly parent: PickleNode; readonly label: string | null };
@@ -517,7 +537,7 @@ export const placeTensors = (
   let uninterpretable = 0;
   const unread = new Map<string, number>();
   const expanded = new Set<PickleNode>();
-  const quantizerOwners = new Set<PickleCall>();
+  const visitedParts = new Set<NestedPart>();
   const pending: PickleNode[] = [];
   const keyRoots = new Set<PickleNode>();
   const enqueue = (node: PickleNode): void => {
@@ -553,10 +573,11 @@ export const placeTensors = (
       const node = pending.pop()!;
       const reading = readTensor(node, readings);
       if (reading !== undefined) {
-        const { tensor, quantizer } = reading;
-        if (quantizer !== undefined && !quantizerOwners.has(quantizer.owner)) {
-          quantizerOwners.add(quantizer.owner);
-          visitChild(quantizer.owner, quantizer.child, null, recordPlacement);
+        const { tensor, nested } = reading;
+        for (const part of nested) {
+          if (visitedParts.has(part)) continue;
+          visitedParts.add(part);
+          visitChild(part.owner, part.child, null, recordPlacement);
         }
         if (tensor === null) uninterpretable++;
         else found.push(tensor);
@@ -660,6 +681,16 @@ export const storageRows = (
         ? null
         : safe(elementCount * BigInt(known.itemsize), "storage length");
     const recordBytes = source?.recordBytes ?? null;
+    if (
+      source?.record != null &&
+      recordBytes !== null &&
+      byteLength !== null &&
+      recordBytes !== byteLength
+    )
+      rejectModel(
+        `PyTorch storage ${key} record ${source.record} has ${String(recordBytes)} bytes; its persistent ID declares ${String(byteLength)} bytes`,
+        { field: source.record },
+      );
     const consistent =
       byteLength !== null &&
       ((recordBytes !== null && recordBytes === byteLength) ||

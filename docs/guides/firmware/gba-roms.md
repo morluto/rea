@@ -72,6 +72,9 @@ Coverage is `complete` only when nothing below applies. Otherwise coverage is
 `unknown` and a limitation names the cause:
 
 - The entry branch points before the start of the ROM.
+- Fewer than four bytes remain at the cartridge entry branch target. The
+  decoded target offset and stored ROM bytes are retained. The same check
+  applies to the RAM and Joybus entry targets in a complete multiboot header.
 - The logo differs from the boot logo the BIOS compares.
 - The declared complement check differs from the computed one.
 - Reserved bytes at `0xB5..0xBC` or `0xBE..0xC0` are not zero.

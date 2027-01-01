@@ -148,7 +148,7 @@ export class SqliteDatabaseProvider implements SqliteDatabasePort {
         ),
       );
     const inspection = this.#artifactResources
-      .run(() => this.#inspect(input, options))
+      .run(() => this.#inspect(input, options), options?.signal)
       .catch((cause: unknown) =>
         err(
           classifyProviderFailure(

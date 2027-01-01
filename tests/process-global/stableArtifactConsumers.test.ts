@@ -18,6 +18,7 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ZipReader } from "@zip.js/zip.js";
+import { z } from "zod";
 
 const fault = vi.hoisted(() => ({
   path: "",
@@ -112,7 +113,8 @@ import { ArtifactResourceScope } from "../../src/resources/ArtifactResourceScope
 import { readStableArtifact } from "../../src/resources/readStableArtifact.js";
 import { readLinuxResourceLimits } from "../../src/process/LinuxResourceLimits.js";
 import { LocalWebSourceLocationArtifacts } from "../../src/browser/assets/WebSourceLocationArtifacts.js";
-import { ok } from "../../src/domain/result.js";
+import { ok, type Result } from "../../src/domain/result.js";
+import type { ExecutionOptions } from "../../src/ports/AnalysisProvider.js";
 import {
   webSourceLocationArgs,
   webSourceLocationFixture,
@@ -1416,172 +1418,109 @@ it.each([
   },
 );
 
+const fileProvider = <Input>(
+  Provider: new () => {
+    readonly inspect: (
+      input: Input,
+      options?: ExecutionOptions,
+    ) => Promise<Result<unknown, AnalysisError>>;
+    readonly close: () => Promise<void>;
+  },
+  input: { readonly parse: (value: unknown) => Input },
+) => ({
+  name: Provider.name,
+  open: () => {
+    const provider = new Provider();
+    return {
+      inspect: (path: string, options?: ExecutionOptions) =>
+        provider.inspect(input.parse({ path }), options),
+      close: () => provider.close(),
+    };
+  },
+});
+
+const pathInput = z.strictObject({ path: z.string() });
+
 const stableArtifactProviders = [
-  ...staticProviders,
-  ["ELF notes", () => new ElfNotesProvider()],
-  ["DWARF units", () => new DwarfUnitsProvider()],
-  ["native toolchain", () => new NativeToolchainProvider()],
-  ["native initializers", () => new NativeInitializersProvider()],
-  ["ELF unwind ranges", () => new ElfUnwindRangesProvider()],
-  ["Apple IPS", () => new AppleIpsProvider()],
-  ["provisioning profile", () => new ProvisioningProfileProvider()],
-  ["kernel module", () => new KernelModuleProvider()],
-  ["ELF debug link", () => new ElfDebugLinkProvider()],
-  ["ELF dependencies", () => new ElfDependenciesProvider()],
-  ["kernel build config", () => new KernelBuildConfigProvider()],
-  ["PE certificates", () => new PeCertificatesProvider()],
-  ["PE load configuration", () => new PeLoadConfigProvider()],
-  ["PE overlay", () => new PeOverlayProvider()],
-  ["release exposure", () => new ReleaseExposureReader()],
-  ["binary hardening", () => new BinaryHardeningProvider()],
-  ["PE imports", () => new PeImportsProvider()],
-  ["Windows shortcut", () => new WindowsShortcutProvider()],
-  ["native exports", () => new NativeExportsProvider()],
-  ["Python pyc", () => new PythonPycProvider()],
-  ["NuGet nupkg", () => new NugetNupkgProvider()],
-  ["Python wheel", () => new PythonWheelProvider()],
-  ["Maven/Gradle metadata", () => new MavenGradleMetadataProvider()],
-] as const;
+  ...[
+    fileProvider(PeResourcesProvider, inspectPeResourcesInputSchema),
+    fileProvider(ElfNotesProvider, inspectElfNotesInputSchema),
+    fileProvider(DwarfUnitsProvider, inspectDwarfUnitsInputSchema),
+    fileProvider(NativeToolchainProvider, identifyNativeToolchainInputSchema),
+    fileProvider(ElfUnwindRangesProvider, inspectElfUnwindRangesInputSchema),
+    fileProvider(KernelModuleProvider, inspectKernelModuleInputSchema),
+    fileProvider(ElfDebugLinkProvider, inspectElfDebugLinkInputSchema),
+    fileProvider(ElfDependenciesProvider, inspectElfDependenciesInputSchema),
+    fileProvider(
+      KernelBuildConfigProvider,
+      inspectKernelBuildConfigInputSchema,
+    ),
+    fileProvider(PeCertificatesProvider, inspectPeCertificatesInputSchema),
+    fileProvider(NugetNupkgProvider, inspectNugetNupkgInputSchema),
+    fileProvider(PythonWheelProvider, inspectPythonWheelInputSchema),
+    fileProvider(
+      MavenGradleMetadataProvider,
+      inspectMavenGradleMetadataInputSchema,
+    ),
+  ].map((provider) => ({
+    ...provider,
+    readFailureTag: "ArtifactOperationError",
+  })),
+  ...[
+    fileProvider(RustBinaryProvider, pathInput),
+    fileProvider(GoBinaryProvider, pathInput),
+    fileProvider(Il2cppMetadataProvider, pathInput),
+    fileProvider(
+      NativeInitializersProvider,
+      inspectNativeInitializersInputSchema,
+    ),
+    fileProvider(AppleIpsProvider, inspectAppleIpsInputSchema),
+    {
+      name: "ProvisioningProfileProvider",
+      open: () => {
+        const provider = new ProvisioningProfileProvider();
+        return {
+          inspect: (path: string, options?: ExecutionOptions) =>
+            provider.inspect(
+              inspectProvisioningProfileInputSchema.parse({ path }),
+              undefined,
+              options,
+            ),
+          close: () => provider.close(),
+        };
+      },
+    },
+    fileProvider(PeLoadConfigProvider, inspectPeLoadConfigInputSchema),
+    fileProvider(PeOverlayProvider, inspectPeOverlayInputSchema),
+    {
+      name: "ReleaseExposureReader",
+      open: () => {
+        const provider = new ReleaseExposureReader();
+        return {
+          inspect: (path: string, options?: ExecutionOptions) =>
+            provider.inspect({ path }, options, () => undefined),
+          close: () => provider.close(),
+        };
+      },
+    },
+    fileProvider(BinaryHardeningProvider, inspectBinaryHardeningInputSchema),
+    fileProvider(PeImportsProvider, inspectPeImportsInputSchema),
+    fileProvider(WindowsShortcutProvider, inspectWindowsShortcutInputSchema),
+    fileProvider(NativeExportsProvider, inspectNativeExportsInputSchema),
+    fileProvider(PythonPycProvider, inspectPythonPycInputSchema),
+  ].map((provider) => ({
+    ...provider,
+    readFailureTag: "ProviderAdapterError",
+  })),
+];
 
 const fileFailureProviders = [
   ...stableArtifactProviders,
-  ["BEAM", () => new BeamProvider()],
-] as const;
-
-const inspectFileFailure = (
-  provider: ReturnType<(typeof fileFailureProviders)[number][1]>,
-  path: string,
-  signal?: AbortSignal,
-) => {
-  const options = signal === undefined ? undefined : { signal };
-  if (provider instanceof MavenGradleMetadataProvider)
-    return provider.inspect(
-      inspectMavenGradleMetadataInputSchema.parse({ path }),
-      options,
-    );
-  if (provider instanceof NugetNupkgProvider)
-    return provider.inspect(
-      inspectNugetNupkgInputSchema.parse({ path }),
-      options,
-    );
-  if (provider instanceof PythonWheelProvider)
-    return provider.inspect(
-      inspectPythonWheelInputSchema.parse({ path }),
-      options,
-    );
-  if (provider instanceof PythonPycProvider)
-    return provider.inspect(
-      inspectPythonPycInputSchema.parse({ path }),
-      options,
-    );
-  if (provider instanceof ElfNotesProvider)
-    return provider.inspect(
-      inspectElfNotesInputSchema.parse({ path }),
-      options,
-    );
-  if (provider instanceof DwarfUnitsProvider)
-    return provider.inspect(
-      inspectDwarfUnitsInputSchema.parse({ path }),
-      options,
-    );
-  if (provider instanceof NativeToolchainProvider)
-    return provider.inspect(
-      identifyNativeToolchainInputSchema.parse({ path }),
-      options,
-    );
-  if (provider instanceof NativeInitializersProvider)
-    return provider.inspect(
-      inspectNativeInitializersInputSchema.parse({ path }),
-      options,
-    );
-  if (provider instanceof ElfUnwindRangesProvider)
-    return provider.inspect(
-      inspectElfUnwindRangesInputSchema.parse({ path }),
-      options,
-    );
-  if (provider instanceof AppleIpsProvider)
-    return provider.inspect(
-      inspectAppleIpsInputSchema.parse({ path }),
-      options,
-    );
-  if (provider instanceof ProvisioningProfileProvider)
-    return provider.inspect(
-      inspectProvisioningProfileInputSchema.parse({ path }),
-      undefined,
-      options,
-    );
-  if (provider instanceof KernelModuleProvider)
-    return provider.inspect(
-      inspectKernelModuleInputSchema.parse({ path }),
-      options,
-    );
-  if (provider instanceof ElfDebugLinkProvider)
-    return provider.inspect(
-      inspectElfDebugLinkInputSchema.parse({ path }),
-      options,
-    );
-  if (provider instanceof ElfDependenciesProvider)
-    return provider.inspect(
-      inspectElfDependenciesInputSchema.parse({ path }),
-      options,
-    );
-  if (provider instanceof KernelBuildConfigProvider)
-    return provider.inspect(
-      inspectKernelBuildConfigInputSchema.parse({ path }),
-      options,
-    );
-  if (provider instanceof PeCertificatesProvider)
-    return provider.inspect(
-      inspectPeCertificatesInputSchema.parse({ path }),
-      options,
-    );
-  if (provider instanceof PeLoadConfigProvider)
-    return provider.inspect(
-      inspectPeLoadConfigInputSchema.parse({ path }),
-      options,
-    );
-  if (provider instanceof PeOverlayProvider)
-    return provider.inspect(
-      inspectPeOverlayInputSchema.parse({ path }),
-      options,
-    );
-  if (provider instanceof BinaryHardeningProvider)
-    return provider.inspect(
-      inspectBinaryHardeningInputSchema.parse({ path }),
-      options,
-    );
-  if (provider instanceof PeImportsProvider)
-    return provider.inspect(
-      inspectPeImportsInputSchema.parse({ path }),
-      options,
-    );
-  if (provider instanceof WindowsShortcutProvider)
-    return provider.inspect(
-      inspectWindowsShortcutInputSchema.parse({ path }),
-      options,
-    );
-  if (provider instanceof NativeExportsProvider)
-    return provider.inspect(
-      inspectNativeExportsInputSchema.parse({ path }),
-      options,
-    );
-  if (provider instanceof BeamProvider)
-    return provider.inspect(
-      inspectErlangBeamInputSchema.parse({ path }),
-      options,
-    );
-  if (provider instanceof PeResourcesProvider)
-    return provider.inspect(
-      inspectPeResourcesInputSchema.parse({ path }),
-      options,
-    );
-  if (provider instanceof ReleaseExposureReader)
-    return provider.inspect({ path }, options, () => undefined);
-  return provider.inspect({ path }, options);
-};
+  fileProvider(BeamProvider, inspectErlangBeamInputSchema),
+];
 
 it.each(
-  stableArtifactProviders.flatMap(([name, makeProvider]) =>
+  stableArtifactProviders.flatMap((provider) =>
     [
       ["ESTALE", "AnalysisInputError"],
       ["ENOTFILE", "AnalysisInputError"],
@@ -1589,40 +1528,23 @@ it.each(
       ["ELOOP", "AnalysisInputError"],
       ["EACCES", "AnalysisAccessDeniedError"],
       ["EIO", undefined],
-    ].map(([code, expectedTag]) => ({ name, makeProvider, code, expectedTag })),
+    ].map(([code, expectedTag]) => ({ ...provider, code, expectedTag })),
   ),
 )(
   "preserves $name descriptor failure classification for $code",
-  async ({ makeProvider, code, expectedTag }) => {
+  async ({ open: openProvider, readFailureTag, code, expectedTag }) => {
     const path = await selectedImage();
-    const provider = makeProvider();
+    const provider = openProvider();
     const physical = Object.assign(new Error("descriptor metadata failed"), {
       code,
     });
     fault.blockNew = false;
     fault.readFailure = { cause: physical };
     try {
-      const result = await inspectFileFailure(provider, path);
+      const result = await provider.inspect(path);
       if (result.ok) throw new Error("Expected physical read failure");
       expect(result.error.cause).toBe(physical);
-      expect(result.error._tag).toBe(
-        expectedTag ??
-          (provider instanceof ElfNotesProvider ||
-          provider instanceof DwarfUnitsProvider ||
-          provider instanceof NativeToolchainProvider ||
-          provider instanceof ElfUnwindRangesProvider ||
-          provider instanceof KernelModuleProvider ||
-          provider instanceof ElfDebugLinkProvider ||
-          provider instanceof ElfDependenciesProvider ||
-          provider instanceof KernelBuildConfigProvider ||
-          provider instanceof PeCertificatesProvider ||
-          provider instanceof PeResourcesProvider ||
-          provider instanceof NugetNupkgProvider ||
-          provider instanceof PythonWheelProvider ||
-          provider instanceof MavenGradleMetadataProvider
-            ? "ArtifactOperationError"
-            : "ProviderAdapterError"),
-      );
+      expect(result.error._tag).toBe(expectedTag ?? readFailureTag);
       if (result.error instanceof AnalysisInputError)
         expect(result.error.issues).toEqual([
           {
@@ -1640,11 +1562,11 @@ it.each(
 );
 
 it.each(fileFailureProviders)(
-  "uses the original %s physical failure across nested descriptor owners",
-  async (_name, makeProvider) => {
+  "uses the original $name physical failure across nested descriptor owners",
+  async ({ open: openProvider }) => {
     const path = await selectedImage();
     const scope = new ArtifactResourceScope();
-    const provider = makeProvider();
+    const provider = openProvider();
     const primary = new ArtifactReaderFailure(
       "integrity",
       "original source replacement",
@@ -1660,7 +1582,7 @@ it.each(fileFailureProviders)(
         .catch((cause: unknown) => cause);
       expect(nested).toBeInstanceOf(ArtifactFileCleanupFailure);
       fault.readFailure = { cause: nested };
-      const result = await inspectFileFailure(provider, path);
+      const result = await provider.inspect(path);
       if (result.ok) throw new Error("Expected nested physical failure");
       expect(result.error.cleanupPrimary).toBeInstanceOf(
         AnalysisArtifactChangedError,
@@ -1685,15 +1607,15 @@ it.each(fileFailureProviders)(
 );
 
 it.each(
-  fileFailureProviders.flatMap(([name, makeProvider]) =>
-    ["recorded", "later"].map((timing) => ({ name, makeProvider, timing })),
+  fileFailureProviders.flatMap((provider) =>
+    ["recorded", "later"].map((timing) => ({ ...provider, timing })),
   ),
 )(
   "classifies $name finalization using the owner with $timing cancellation",
-  async ({ makeProvider, timing }) => {
+  async ({ open: openProvider, timing }) => {
     const path = await selectedImage();
     const scope = new ArtifactResourceScope();
-    const provider = makeProvider();
+    const provider = openProvider();
     const controller = new AbortController();
     const reason = new Error("file owner cancellation");
     if (timing === "recorded") fault.onClose = () => controller.abort(reason);
@@ -1717,10 +1639,9 @@ it.each(
           if (timing === "later") controller.abort(reason);
           throw failure;
         });
-      const result = await inspectFileFailure(
-        provider,
+      const result = await provider.inspect(
         path,
-        timing === "later" ? controller.signal : undefined,
+        timing === "later" ? { signal: controller.signal } : undefined,
       );
       run.mockRestore();
       run = undefined;

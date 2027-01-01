@@ -67,116 +67,111 @@ const completeBootloaderSchema = z.object({
   }),
 });
 
-it.each(["compact"] as const)(
-  "reads a flash dump at the caller's origin and keeps inputs in its identity (%s)",
-  async (profile) => {
-    const root = await createTestTempDirectory("rea-esp-flash-mcp-");
-    const path = join(root, "from-0x1000.bin");
-    const esp32 = espImage({
-      segments: ESP32C3_BOOTLOADER_SEGMENTS,
-      chipId: 0x0000,
+it("reads a flash dump at the caller's origin and keeps inputs in its identity", async () => {
+  const root = await createTestTempDirectory("rea-esp-flash-mcp-");
+  const path = join(root, "from-0x1000.bin");
+  const esp32 = espImage({
+    segments: ESP32C3_BOOTLOADER_SEGMENTS,
+    chipId: 0x0000,
+  });
+  const dump = espFlashDump({ bootloader: { at: 0x1000, bytes: esp32 } });
+  await writeFile(path, dump.subarray(0x1000));
+  const { call } = await connectLocalToolsMcp({});
+  let outputRoot: string | undefined;
+  try {
+    const rejected = await call("open_binary", {
+      path,
+      flash_offset: "0x1000",
     });
-    const dump = espFlashDump({ bootloader: { at: 0x1000, bytes: esp32 } });
-    await writeFile(path, dump.subarray(0x1000));
-    const { call } = await connectLocalToolsMcp({
-      REA_MCP_INPUT_SCHEMA_PROFILE: profile,
+    expect(rejected.isError).toBe(true);
+    const selectionError = espFlashSelectionError({ flashOffset: 0x1000 });
+    if (selectionError === undefined)
+      throw new Error("Expected selection error");
+    expect(selectionError).toContain("flash_offset");
+    expect(selectionError).toContain("esp-flash-image");
+    expect(JSON.stringify(rejected)).toContain(selectionError);
+    const opened = await call("open_binary", {
+      path,
+      format: "esp-flash-image",
+      flash_offset: "0x1000",
     });
-    let outputRoot: string | undefined;
-    try {
-      const rejected = await call("open_binary", {
-        path,
-        flash_offset: "0x1000",
-      });
-      expect(rejected.isError).toBe(true);
-      const selectionError = espFlashSelectionError({ flashOffset: 0x1000 });
-      if (selectionError === undefined)
-        throw new Error("Expected selection error");
-      expect(selectionError).toContain("flash_offset");
-      expect(selectionError).toContain("esp-flash-image");
-      expect(JSON.stringify(rejected)).toContain(selectionError);
-      const opened = await call("open_binary", {
-        path,
-        format: "esp-flash-image",
-        flash_offset: "0x1000",
-      });
-      expect(opened.isError, JSON.stringify(opened)).not.toBe(true);
-      expect(JSON.stringify(opened.structuredContent)).toContain(
-        '"partition_table_offset":null',
-      );
-      const reply = await call("inspect_artifact", { detail: "summary" });
-      expect(reply.isError, JSON.stringify(reply)).not.toBe(true);
-      const summaryRoot = summarySchema.parse(
-        parseEvidence(reply.structuredContent).normalized_result,
-      ).summary.root_format_metadata;
-      expect(summaryRoot).toMatchObject({
-        kind: "esp-flash-image-summary",
-        flash_offset: { value: 0x1000, source: "caller" },
-        chip: { target: "esp32" },
-        partition_table: { flash_address: 0x8000, method: "default" },
-      });
-      const complete = await call("inspect_artifact", {});
-      expect(complete.isError, JSON.stringify(complete)).not.toBe(true);
-      const { facts } = completeBootloaderSchema.parse(
-        artifactInventoryResultSchema
-          .parse(
-            artifactInspectionResultSchema.parse(
-              parseEvidence(complete.structuredContent).normalized_result,
-            ).substeps[0]?.evidence.normalized_result,
-          )
-          .occurrences.find(({ logical_path }) => logical_path === ".")
-          ?.format_metadata,
-      ).bootloader;
-      expect(facts.segments).toHaveLength(ESP32C3_BOOTLOADER_SEGMENTS.length);
-      expect(summaryRoot).toMatchObject({
-        bootloader: {
-          path: "bootloader.bin",
-          flash_address: 0x1000,
-          summary: {
-            status: "esp-image",
-            chip: "esp32",
-            segment_count: ESP32C3_BOOTLOADER_SEGMENTS.length,
-            load_ranges: facts.segments
-              .filter(({ classification }) => classification !== "not-loaded")
-              .map(({ load_addr, data_len, classification }) => ({
-                address: load_addr,
-                length: data_len,
-                classification,
-              })),
-            signature_block_count: 0,
-            descriptor: { kind: "bootloader" },
-            checksum: "valid",
-          },
+    expect(opened.isError, JSON.stringify(opened)).not.toBe(true);
+    expect(JSON.stringify(opened.structuredContent)).toContain(
+      '"partition_table_offset":null',
+    );
+    const reply = await call("inspect_artifact", { detail: "summary" });
+    expect(reply.isError, JSON.stringify(reply)).not.toBe(true);
+    const summaryRoot = summarySchema.parse(
+      parseEvidence(reply.structuredContent).normalized_result,
+    ).summary.root_format_metadata;
+    expect(summaryRoot).toMatchObject({
+      kind: "esp-flash-image-summary",
+      flash_offset: { value: 0x1000, source: "caller" },
+      chip: { target: "esp32" },
+      partition_table: { flash_address: 0x8000, method: "default" },
+    });
+    const complete = await call("inspect_artifact", {});
+    expect(complete.isError, JSON.stringify(complete)).not.toBe(true);
+    const { facts } = completeBootloaderSchema.parse(
+      artifactInventoryResultSchema
+        .parse(
+          artifactInspectionResultSchema.parse(
+            parseEvidence(complete.structuredContent).normalized_result,
+          ).substeps[0]?.evidence.normalized_result,
+        )
+        .occurrences.find(({ logical_path }) => logical_path === ".")
+        ?.format_metadata,
+    ).bootloader;
+    expect(facts.segments).toHaveLength(ESP32C3_BOOTLOADER_SEGMENTS.length);
+    expect(summaryRoot).toMatchObject({
+      bootloader: {
+        path: "bootloader.bin",
+        flash_address: 0x1000,
+        summary: {
+          status: "esp-image",
+          chip: "esp32",
+          segment_count: ESP32C3_BOOTLOADER_SEGMENTS.length,
+          load_ranges: facts.segments
+            .filter(({ classification }) => classification !== "not-loaded")
+            .map(({ load_addr, data_len, classification }) => ({
+              address: load_addr,
+              length: data_len,
+              classification,
+            })),
+          signature_block_count: 0,
+          descriptor: { kind: "bootloader" },
+          checksum: "valid",
         },
-      });
-      expect(JSON.stringify(summaryRoot)).not.toContain('"segments"');
-      const extracted = await call("extract_artifact", {});
-      const result = evidenceResult(extracted, artifactExtractionResultSchema);
-      outputRoot = result.output_root;
-      expect(
-        Buffer.compare(
-          await readFile(join(result.output_root, "partitions/nvs.bin")),
-          dump.subarray(0x9000, 0xd000),
-        ),
-      ).toBe(0);
-      const reopened = await call("open_binary", {
-        path,
-        format: "esp-flash-image",
-        flash_offset: "0x1000",
-        partition_table_offset: "0x8000",
-      });
-      expect(reopened.isError, JSON.stringify(reopened)).not.toBe(true);
-      const again = await call("inspect_artifact", { detail: "summary" });
-      expect(
-        summarySchema.parse(
-          parseEvidence(again.structuredContent).normalized_result,
-        ).summary.root_format_metadata,
-      ).toMatchObject({ partition_table: { method: "caller" } });
-    } finally {
-      if (outputRoot !== undefined)
-        await rm(outputRoot, { recursive: true, force: true });
-    }
-  },
-);
+      },
+    });
+    expect(JSON.stringify(summaryRoot)).not.toContain('"segments"');
+    const extracted = await call("extract_artifact", {});
+    const result = evidenceResult(extracted, artifactExtractionResultSchema);
+    outputRoot = result.output_root;
+    expect(
+      Buffer.compare(
+        await readFile(join(result.output_root, "partitions/nvs.bin")),
+        dump.subarray(0x9000, 0xd000),
+      ),
+    ).toBe(0);
+    const reopened = await call("open_binary", {
+      path,
+      format: "esp-flash-image",
+      flash_offset: "0x1000",
+      partition_table_offset: "0x8000",
+    });
+    expect(reopened.isError, JSON.stringify(reopened)).not.toBe(true);
+    const again = await call("inspect_artifact", { detail: "summary" });
+    expect(
+      summarySchema.parse(
+        parseEvidence(again.structuredContent).normalized_result,
+      ).summary.root_format_metadata,
+    ).toMatchObject({ partition_table: { method: "caller" } });
+  } finally {
+    if (outputRoot !== undefined)
+      await rm(outputRoot, { recursive: true, force: true });
+  }
+});
 
 it("summarizes a populated app slot and an erased one, and retains their full facts", async () => {
   const root = await createTestTempDirectory("rea-esp-flash-mcp-apps-");

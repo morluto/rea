@@ -2,7 +2,7 @@ import { importReferenceSource as importOwned } from "../../src/application/Refe
 import type { ReferenceSourceImportOptions } from "../../src/application/ReferenceSourceImportTypes.js";
 import { readReferenceSource as readOwned } from "../../src/reference/ReferenceSourceReader.js";
 import type { ReferenceSourceReaderOptions } from "../../src/reference/ReferenceSourceReaderTypes.js";
-import { withArtifactResourceScope } from "../fixtures/artifactInventory.js";
+import { withArtifactResourceScope } from "../fixtures/artifactResourceScope.js";
 
 export const importReferenceSource = (options: ReferenceSourceImportOptions) =>
   withArtifactResourceScope((resources) => importOwned(options, resources));

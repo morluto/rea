@@ -1,7 +1,7 @@
 import { createInspectionResources } from "../../tests/fixtures/inspectionResources.js";
 
 import { missingJavaProbe } from "./GhidraInstallation.fixture.js";
-import { ok as javaProbeOk } from "../domain/result.js";
+import { err, ok as javaProbeOk } from "../domain/result.js";
 import type { GhidraJavaObservation } from "./GhidraJavaProbe.js";
 import {
   afterEach,
@@ -36,6 +36,11 @@ import {
 } from "./GhidraReleasePolicy.js";
 import { parseConfig } from "../config/parseConfig.js";
 import { silentLogger } from "../logger.js";
+
+vi.mock(
+  import("../contracts/catalog/defaultCatalogIdentity.js"),
+  () => import("../contracts/catalog/defaultCatalogIdentity.fixture.js"),
+);
 
 let inspectionResources = createInspectionResources();
 afterEach(async () => {
@@ -791,4 +796,39 @@ describe("projectGhidraDoctorInspection Java remediation candidates", () => {
       ],
     });
   });
+});
+
+it("reports a Java probe deadline with its process error and output", async () => {
+  const output = {
+    stdout: "",
+    stderr: "still starting\n",
+    truncated: false,
+    exit_code: null,
+    signal: "SIGTERM",
+  } as const;
+  const projected = projectGhidraDoctorInspection(
+    await inspection(
+      { installDir: INSTALL, platform: "linux" },
+      {
+        probeJava: () =>
+          err({
+            _tag: "GhidraJavaProbeFailure",
+            code: "runtime_unavailable",
+            detail: "Java did not answer",
+            processErrorCode: "ETIMEDOUT",
+            timeoutMs: 15_000,
+            output,
+          }),
+      },
+    ),
+  );
+  expect(projected.available).toBe(false);
+  expect(projected.checks).toContainEqual(
+    expect.objectContaining({
+      name: "java",
+      ok: false,
+      code: "runtime_unavailable",
+      details: { output, process_error_code: "ETIMEDOUT" },
+    }),
+  );
 });

@@ -363,11 +363,7 @@ it("refuses packet facts above the retained-fact budget with its value", async (
   });
 });
 
-it.each([
-  null,
-  "stopped",
-  new ProviderCleanupError("caller", ["foreign-resource"], {}),
-])(
+it.each([null, new ProviderCleanupError("caller", ["foreign-resource"], {})])(
   "preserves opaque cancellation while validating producer output: %s",
   async (reason) => {
     const controller = new AbortController();

@@ -186,6 +186,52 @@ it.each([2n, 2n ** 63n])(
   },
 );
 
+it.each([1, 2, 6])(
+  "keeps unread v%i bundle entries out of exact expansion totals",
+  async (version) => {
+    for (const tail of [0, 13]) {
+      const sizes = [5, 7, tail];
+      const fixture = dotnetBundleFixture(
+        sizes.map((size, index) => ({
+          path: String(index),
+          bytes: Buffer.alloc(size),
+          compressed: version === 6 && index === 1,
+        })),
+        version,
+      );
+      const prefix = 12;
+      const total = prefix + tail;
+      const partial = await read(fixture, { expanded_bytes: 10 }).catch(
+        (cause: unknown) => cause,
+      );
+      expect(partial).toMatchObject({
+        reason: "limit",
+        boundary: "capacity",
+        readerLimit: {
+          parameter: "artifact_limits.dotnet_bundle.expanded_bytes",
+          effective_value: 10,
+          lower_bound: prefix,
+        },
+      });
+      expect(partial).not.toHaveProperty("readerLimit.required_value");
+      if (tail > 0) {
+        const final = await read(fixture, { expanded_bytes: prefix }).catch(
+          (cause: unknown) => cause,
+        );
+        expect(final).toMatchObject({
+          readerLimit: { effective_value: prefix, required_value: total },
+        });
+        expect(final).not.toHaveProperty("readerLimit.lower_bound");
+      }
+      expect(
+        (await read(fixture, { expanded_bytes: total })).files.map(
+          (file) => file.size,
+        ),
+      ).toEqual(sizes);
+    }
+  },
+);
+
 it.each([
   { field: "entry_count", maximum: 1, retryAt: 2 },
   { field: "string_bytes", maximum: 13, retryAt: 14 },

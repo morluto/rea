@@ -6,7 +6,7 @@ import { finished } from "node:stream/promises";
 import type { Readable } from "node:stream";
 import { setImmediate } from "node:timers/promises";
 import { OwnedFileHandle } from "../../../src/filesystem/OwnedFileHandle.js";
-import { createDeferred } from "../../fixtures/binarySession.js";
+import { createDeferred } from "../../fixtures/deferred.js";
 import { awaitAcknowledgement } from "../../fixtures/lifecycleAcknowledgement.js";
 import { parseBinaryTarget } from "../../../src/application/BinaryTargetResolver.js";
 import { InesArtifactReader } from "../../../src/artifacts/InesArtifactReader.js";

@@ -5,12 +5,15 @@ import {
 import { z } from "zod";
 
 import { hasMachoMagic } from "../apple/machoContainer.js";
-import { BinaryReader } from "../binaryContainer.js";
+import { hasElfMagic, matchesMagic } from "../binaryContainer.js";
+import { hasDosMzMagic } from "../dosMz.js";
+import { hasGzipMagic } from "../tarFormat.js";
 import { isJvmClassFile } from "../java/jvmClassFile.js";
 import { artifactReportSourceSchema } from "../artifactReportSource.js";
 import { digestSchema } from "../digests.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
 import { coverageStatusSchema } from "../coverage.js";
+import { hasZipSignature } from "../zipPackageFormat.js";
 import { zipLogicalPath } from "../zipLogicalPath.js";
 
 export const VSIX_PACKAGE_FORMAT = "vsix-package";
@@ -163,26 +166,27 @@ export const vsixPackagePathKind = (name: string): VsixMemberKind => {
   return "unknown";
 };
 
+const WASM_MAGIC = Uint8Array.of(0, 0x61, 0x73, 0x6d);
+const SEVEN_ZIP_MAGIC = Uint8Array.of(0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c);
+
 export const vsixMemberMagicKind = (
   bytes: Uint8Array,
 ): VsixMemberKind | undefined => {
   if (bytes.length >= 2 && bytes[0] === 0x23 && bytes[1] === 0x21)
     return "shell_script";
   if (bytes.length < 4) return undefined;
-  const reader = BinaryReader.fromView(bytes, true, "vsix-member");
-  const b0 = reader.u8(0);
-  const b1 = reader.u8(1);
-  const b2 = reader.u8(2);
-  const b3 = reader.u8(3);
-  if (b0 === 0x00 && b1 === 0x61 && b2 === 0x73 && b3 === 0x6d) return "wasm";
-  if (b0 === 0x7f && b1 === 0x45 && b2 === 0x4c && b3 === 0x46)
+  if (matchesMagic(bytes, WASM_MAGIC)) return "wasm";
+  if (
+    hasElfMagic(bytes) ||
+    hasDosMzMagic(bytes) ||
+    (hasMachoMagic(bytes) && !isJvmClassFile(bytes))
+  )
     return "executable";
-  if (b0 === 0x4d && b1 === 0x5a) return "executable";
-  if (hasMachoMagic(bytes) && !isJvmClassFile(bytes)) return "executable";
-  if (b0 === 0x50 && b1 === 0x4b && (b2 === 0x03 || b2 === 0x05 || b2 === 0x07))
-    return "nested_archive";
-  if (b0 === 0x1f && b1 === 0x8b) return "nested_archive";
-  if (b0 === 0x37 && b1 === 0x7a && b2 === 0xbc && b3 === 0xaf)
+  if (
+    hasZipSignature(bytes) ||
+    hasGzipMagic(bytes) ||
+    matchesMagic(bytes, SEVEN_ZIP_MAGIC)
+  )
     return "nested_archive";
   return undefined;
 };

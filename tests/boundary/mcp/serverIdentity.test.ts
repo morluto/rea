@@ -1,4 +1,5 @@
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
+import { fixtureClient } from "../../support/mcp/mcpFixture.js";
 import { callOk } from "../../support/mcp/toolResult.js";
 import { ok as resultOk } from "../../../src/domain/result.js";
 import { mkdir, readFile, symlink, writeFile } from "node:fs/promises";
@@ -143,62 +144,8 @@ describe("server and catalog identity", () => {
   });
 });
 
-it.skipIf(process.platform === "win32")(
-  "compares the selected entrypoint through symlink and parent traversal",
-  async () => {
-    const root = await createTestTempDirectory("server-identity-path-");
-    const scripts = join(root, "package", "scripts");
-    const scratch = join(root, "scratch");
-    await mkdir(scripts, { recursive: true });
-    await mkdir(scratch);
-    const canonical = join(scripts, "rea.mjs");
-    const other = join(root, "other.mjs");
-    await writeFile(canonical, "entrypoint");
-    await writeFile(other, "other entrypoint");
-    await symlink(scripts, join(scratch, "link"));
-    const selected = `${scratch}/link/../scripts/rea.mjs`;
-    const identity = (server_path: string) =>
-      createServerIdentity({
-        catalog: DEFAULT_CATALOG_IDENTITY,
-        startedAt: "2026-07-13T00:00:00.000Z",
-        commandPath: canonical,
-        expected: { server_path },
-        runtime: "bun",
-      });
-
-    expect(identity(selected).alignment).toMatchObject({
-      state: "aligned",
-      reasons: [],
-    });
-    expect(identity(other).alignment).toMatchObject({
-      state: "mcp_server_restart_required",
-      reasons: ["registration_path_mismatch"],
-    });
-    expect(identity(join(root, "missing.mjs")).alignment).toMatchObject({
-      state: "unknown",
-      reasons: [],
-    });
-    const lexical = join(scratch, "rea.mjs");
-    await writeFile(lexical, "lexical entrypoint");
-    await writeFile(join(root, "package", "rea.mjs"), "traversed entrypoint");
-    const crossing = (runtime: "node" | "bun") =>
-      createServerIdentity({
-        catalog: DEFAULT_CATALOG_IDENTITY,
-        startedAt: "2026-07-13T00:00:00.000Z",
-        commandPath: lexical,
-        expected: { server_path: `${scratch}/link/../rea.mjs` },
-        runtime,
-      }).alignment;
-    expect(crossing("node")).toMatchObject({ state: "aligned", reasons: [] });
-    expect(crossing("bun")).toMatchObject({
-      state: "mcp_server_restart_required",
-      reasons: ["registration_path_mismatch"],
-    });
-  },
-);
-
-it("compares Windows server paths by native realpath identity", async () => {
-  const root = await createTestTempDirectory("server-identity-windows-path-");
+const linkedServerPaths = async () => {
+  const root = await createTestTempDirectory("server-identity-path-");
   const scripts = join(root, "package", "scripts");
   const scratch = join(root, "scratch");
   await mkdir(scripts, { recursive: true });
@@ -208,69 +155,90 @@ it("compares Windows server paths by native realpath identity", async () => {
   await writeFile(canonical, "entrypoint");
   await writeFile(other, "other entrypoint");
   await symlink(scripts, join(scratch, "link"), "junction");
-  const identity = (server_path: string) =>
+  return {
+    root,
+    scratch,
+    canonical,
+    other,
+    missing: join(root, "missing.mjs"),
+  };
+};
+
+const expectAlignment = (
+  commandPath: string,
+  serverPath: string,
+  state: "aligned" | "mcp_server_restart_required" | "unknown",
+  selection: Pick<
+    Parameters<typeof createServerIdentity>[0],
+    "runtime" | "platform"
+  >,
+) =>
+  expect(
     createServerIdentity({
       catalog: DEFAULT_CATALOG_IDENTITY,
       startedAt: "2026-07-13T00:00:00.000Z",
-      commandPath: canonical,
-      expected: { server_path },
-      runtime: "node",
-      platform: "win32",
-    });
+      commandPath,
+      expected: { server_path: serverPath },
+      ...selection,
+    }).alignment,
+    serverPath,
+  ).toMatchObject({
+    state,
+    reasons:
+      state === "mcp_server_restart_required"
+        ? ["registration_path_mismatch"]
+        : [],
+  });
 
-  expect(identity(join(scratch, "link", "rea.mjs")).alignment).toMatchObject({
-    state: "aligned",
-    reasons: [],
-  });
-  expect(identity(other).alignment).toMatchObject({
-    state: "mcp_server_restart_required",
-    reasons: ["registration_path_mismatch"],
-  });
-  expect(identity(join(root, "missing.mjs")).alignment).toMatchObject({
-    state: "unknown",
-    reasons: [],
-  });
-});
-
-it.skipIf(process.platform !== "win32")(
-  "compares Windows server path spellings by native identity",
+it.skipIf(process.platform === "win32")(
+  "compares the selected entrypoint through symlink and parent traversal",
   async () => {
-    const root = await createTestTempDirectory(
-      "server-identity-windows-spelling-",
+    const { root, scratch, canonical, other, missing } =
+      await linkedServerPaths();
+    const bun = { runtime: "bun" } as const;
+    expectAlignment(
+      canonical,
+      `${scratch}/link/../scripts/rea.mjs`,
+      "aligned",
+      bun,
     );
-    const scripts = join(root, "package", "scripts");
-    const scratch = join(root, "scratch");
-    await mkdir(scripts, { recursive: true });
-    await mkdir(scratch);
-    const canonical = join(scripts, "rea.mjs");
-    const other = join(root, "other.mjs");
-    await writeFile(canonical, "entrypoint");
-    await writeFile(other, "other entrypoint");
-    await symlink(scripts, join(scratch, "link"), "junction");
-    const identity = (server_path: string) =>
-      createServerIdentity({
-        catalog: DEFAULT_CATALOG_IDENTITY,
-        startedAt: "2026-07-13T00:00:00.000Z",
-        commandPath: canonical,
-        expected: { server_path },
-        runtime: "node",
-        platform: "win32",
-      });
+    expectAlignment(canonical, other, "mcp_server_restart_required", bun);
+    expectAlignment(canonical, missing, "unknown", bun);
 
-    expect(identity(join(scratch, "LINK", "REA.MJS")).alignment).toMatchObject({
-      state: "aligned",
-      reasons: [],
-    });
-    expect(identity(canonical.split("\\").join("/")).alignment).toMatchObject({
-      state: "aligned",
-      reasons: [],
-    });
-    expect(identity(other).alignment).toMatchObject({
-      state: "mcp_server_restart_required",
-      reasons: ["registration_path_mismatch"],
-    });
+    const lexical = join(scratch, "rea.mjs");
+    const crossing = `${scratch}/link/../rea.mjs`;
+    await writeFile(lexical, "lexical entrypoint");
+    await writeFile(join(root, "package", "rea.mjs"), "traversed entrypoint");
+    expectAlignment(lexical, crossing, "aligned", { runtime: "node" });
+    expectAlignment(lexical, crossing, "mcp_server_restart_required", bun);
   },
 );
+
+it("compares Windows server paths by native realpath identity", async () => {
+  const { scratch, canonical, other, missing } = await linkedServerPaths();
+  const windows = { runtime: "node", platform: "win32" } as const;
+  expectAlignment(
+    canonical,
+    join(scratch, "link", "rea.mjs"),
+    "aligned",
+    windows,
+  );
+  expectAlignment(canonical, other, "mcp_server_restart_required", windows);
+  expectAlignment(canonical, missing, "unknown", windows);
+  if (process.platform !== "win32") return;
+  expectAlignment(
+    canonical,
+    join(scratch, "LINK", "REA.MJS"),
+    "aligned",
+    windows,
+  );
+  expectAlignment(
+    canonical,
+    canonical.split("\\").join("/"),
+    "aligned",
+    windows,
+  );
+});
 
 it("reports the connected client and compares caller expectations against the live catalog", async () => {
   const session = createTestBinarySession(availabilityProvider());
@@ -314,111 +282,93 @@ it("reports the connected client and compares caller expectations against the li
 
 describe("active-target availability over MCP", () => {
   it("changes availability with the target while keeping the advertised catalog stable", async () => {
+    const directory = await createTestTempDirectory("rea-target-availability-");
     const session = createTestBinarySession(
       availabilityProvider(["inspect_macho", "inspect_artifact"]),
     );
-    const server = createServer(
-      { kind: "session", session },
-      { environment: { REA_MCP_OUTPUT_SCHEMA_PROFILE: "off" } },
+    const client = await fixtureClient(
+      createServer(
+        { kind: "session", session },
+        { environment: { REA_MCP_OUTPUT_SCHEMA_PROFILE: "off" } },
+      ),
+      session,
     );
-    const client = new Client(
-      { name: "availability-test", version: "1" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
-    );
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
-    const directory = await createTestTempDirectory("rea-target-availability-");
     const executable = join(directory, "tool");
     const plist = join(directory, "Info.plist");
     await writeFile(executable, machoImage({}));
     await writeFile(plist, PLIST_XML);
-    try {
-      await server.connect(serverTransport);
-      await client.connect(clientTransport);
-      const listed = await client.listTools();
-      const before = await readStatus(client);
-      expect(activeTargetReasons(before)).toEqual({
-        inspect_macho: "target_required",
-        inspect_artifact: "available",
-        inspect_managed_artifact: "available",
-      });
-      const call = await client.callTool({
-        name: "inspect_macho",
-        arguments: {},
-      });
-      expect(parseMcpToolError(call)).toMatchObject({
-        error: { code: "target_unavailable" },
-      });
-      await openTarget(client, plist);
-      const artifact = await readStatus(client);
-      expect(activeTargetReasons(artifact)).toEqual({
-        inspect_macho: "target_unsupported",
-        inspect_artifact: "available",
-        inspect_managed_artifact: "available",
-      });
-      await callOk(client, "close_binary");
-      await openTarget(client, executable);
-      const native = await readStatus(client);
-      expect(activeTargetReasons(native)).toEqual({
-        inspect_macho: "available",
-        inspect_artifact: "available",
-        inspect_managed_artifact: "available",
-      });
-      expect(await client.listTools()).toEqual(listed);
-      await callOk(client, "close_binary");
-      const closed = await readStatus(client);
-      expect(activeTargetReasons(closed).inspect_macho).toBe("target_required");
-      for (const status of [artifact, native, closed])
-        expect(status.server_identity.catalog).toEqual(
-          before.server_identity.catalog,
-        );
-    } finally {
-      await Promise.allSettled([
-        client.close(),
-        server.close(),
-        session.close(),
-      ]);
-    }
+
+    const listed = await client.listTools();
+    const before = await readStatus(client);
+    expect(activeTargetReasons(before)).toEqual({
+      inspect_macho: "target_required",
+      inspect_artifact: "available",
+      inspect_managed_artifact: "available",
+    });
+    const call = await client.callTool({
+      name: "inspect_macho",
+      arguments: {},
+    });
+    expect(parseMcpToolError(call)).toMatchObject({
+      error: { code: "target_unavailable" },
+    });
+    await openTarget(client, plist);
+    const artifact = await readStatus(client);
+    expect(activeTargetReasons(artifact)).toEqual({
+      inspect_macho: "target_unsupported",
+      inspect_artifact: "available",
+      inspect_managed_artifact: "available",
+    });
+    await callOk(client, "close_binary");
+    await openTarget(client, executable);
+    const native = await readStatus(client);
+    expect(activeTargetReasons(native)).toEqual({
+      inspect_macho: "available",
+      inspect_artifact: "available",
+      inspect_managed_artifact: "available",
+    });
+    expect(await client.listTools()).toEqual(listed);
+    await callOk(client, "close_binary");
+    const closed = await readStatus(client);
+    expect(activeTargetReasons(closed).inspect_macho).toBe("target_required");
+    for (const status of [artifact, native, closed])
+      expect(status.server_identity.catalog).toEqual(
+        before.server_identity.catalog,
+      );
   });
 });
 
 describe("active-target first contact over MCP", () => {
   it("advertises the open-target prerequisite and names open_binary when arguments fail with no target", async () => {
-    const session = createTestBinarySession(availabilityProvider());
-    const server = createServer(
-      { kind: "session", session },
-      { environment: { REA_MCP_OUTPUT_SCHEMA_PROFILE: "off" } },
-    );
-    const client = new Client(
-      { name: "first-contact-test", version: "1" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
-    );
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
     const directory = await createTestTempDirectory("rea-first-contact-");
+    const session = createTestBinarySession(availabilityProvider());
+    const client = await fixtureClient(
+      createServer(
+        { kind: "session", session },
+        { environment: { REA_MCP_OUTPUT_SCHEMA_PROFILE: "off" } },
+      ),
+      session,
+    );
     const executable = join(directory, "tool");
     await writeFile(executable, machoImage({}));
-    try {
-      await server.connect(serverTransport);
-      await client.connect(clientTransport);
-      const { tools } = await client.listTools();
-      const described = (name: string) =>
-        tools.find((tool) => tool.name === name)?.description ?? "";
-      expect(described("search_strings")).toContain(ACTIVE_TARGET_PREREQUISITE);
-      expect(described("inspect_go_binary")).not.toContain(
-        ACTIVE_TARGET_PREREQUISITE,
-      );
-      const misdirected = {
-        name: "search_strings",
-        arguments: { path: executable },
-      };
-      const schemaRemediation = renderInputSchemaRemediation(
-        "search_strings",
-        MCP_INPUT_SCHEMA_SPELLING,
-      );
-      expect(
-        parseMcpToolError(await client.callTool(misdirected)),
-      ).toMatchObject({
+
+    const { tools } = await client.listTools();
+    const described = (name: string) =>
+      tools.find((tool) => tool.name === name)?.description ?? "";
+    expect(described("search_strings")).toContain(ACTIVE_TARGET_PREREQUISITE);
+    expect(described("inspect_go_binary")).not.toContain(
+      ACTIVE_TARGET_PREREQUISITE,
+    );
+    const misdirected = {
+      name: "search_strings",
+      arguments: { path: executable },
+    };
+    const schemaRemediation = renderInputSchemaRemediation(
+      "search_strings",
+      MCP_INPUT_SCHEMA_SPELLING,
+    );
+    expect(parseMcpToolError(await client.callTool(misdirected))).toMatchObject(
+      {
         error: {
           code: "invalid_request",
           remediation: {
@@ -433,33 +383,27 @@ describe("active-target first contact over MCP", () => {
             ]),
           },
         },
-      });
-      expect(
-        parseMcpToolError(
-          await client.callTool({
-            name: "batch_decompile",
-            arguments: { addresses: ["0x1000"] },
-          }),
-        ),
-      ).toMatchObject({
-        error: {
-          code: "target_unavailable",
-          remediation: { action: NO_TARGET_RECOVERY },
-        },
-      });
-      await openTarget(client, executable);
-      expect(
-        parseMcpToolError(await client.callTool(misdirected)),
-      ).toMatchObject({
+      },
+    );
+    expect(
+      parseMcpToolError(
+        await client.callTool({
+          name: "batch_decompile",
+          arguments: { addresses: ["0x1000"] },
+        }),
+      ),
+    ).toMatchObject({
+      error: {
+        code: "target_unavailable",
+        remediation: { action: NO_TARGET_RECOVERY },
+      },
+    });
+    await openTarget(client, executable);
+    expect(parseMcpToolError(await client.callTool(misdirected))).toMatchObject(
+      {
         error: { remediation: { action: schemaRemediation } },
-      });
-    } finally {
-      await Promise.allSettled([
-        client.close(),
-        server.close(),
-        session.close(),
-      ]);
-    }
+      },
+    );
   });
 });
 

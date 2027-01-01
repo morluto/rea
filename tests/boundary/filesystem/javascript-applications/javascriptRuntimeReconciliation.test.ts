@@ -31,9 +31,9 @@ import { createElectronActiveObservationFixtureResult } from "../../../../src/do
 import {
   SOURCE,
   applicationFixture,
-  analyzeFixture,
   electronRuntimeEvidence,
 } from "../../../fixtures/javascriptRuntimeReconciliation.js";
+import { analyzeJavaScriptFixture as analyzeFixture } from "../../../support/javascriptApplicationScope.js";
 
 const readInput = (input: unknown) => {
   const result = readRuntimeReconciliationInput(

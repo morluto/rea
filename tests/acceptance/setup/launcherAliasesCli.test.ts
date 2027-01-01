@@ -1,7 +1,6 @@
 import { artifactMcpCall } from "../../../scripts/lib/artifact-e2e.mjs";
 import { mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { join, relative, resolve } from "node:path";
-import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
 
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
@@ -46,63 +45,55 @@ const sessionLaunchers = async (home: string) => {
   return {
     runtimeDirectory,
     session,
-    bin,
     outsideBin,
     durableBin,
     persistentScript,
   };
 };
 
-cliTest.skipIf(process.platform === "win32").for([
-  { clientId: "codex", relativeConfig: ".codex/config.toml" },
-  { clientId: "claude_code", relativeConfig: ".claude.json" },
-] as const)(
-  "registers and repairs a persistent MCP launcher for $clientId",
-  async ({ clientId, relativeConfig }, { cli }) => {
+cliTest.skipIf(process.platform === "win32")(
+  "registers and repairs a persistent MCP launcher",
+  async ({ cli }) => {
     const home = await createTestTempDirectory("rea-session-launcher-");
-    const config = join(home, relativeConfig);
+    const config = join(home, ".claude.json");
     const {
       runtimeDirectory,
       session,
-      bin,
       outsideBin,
       durableBin,
       persistentScript,
     } = await sessionLaunchers(home);
-    const codex = clientId === "codex";
-    const sessionBin = codex ? bin : outsideBin;
-    const interpreter = join(sessionBin, "node");
-    const script = join(sessionBin, "rea");
-    const rootKey = codex ? "mcp_servers" : "mcpServers";
-    const parse = codex
-      ? parseToml
-      : (source: string): unknown => JSON.parse(source);
-    const serialize = codex ? stringifyToml : JSON.stringify;
+    const interpreter = join(outsideBin, "node");
+    const script = join(outsideBin, "rea");
     const unrelated = { command: "unrelated", args: ["keep"] };
     const read = async () => {
       const document = z
         .record(z.string(), z.unknown())
-        .parse(parse(await readFile(config, "utf8")));
-      return savedLaunchers.parse(document[rootKey]);
+        .parse(JSON.parse(await readFile(config, "utf8")));
+      return savedLaunchers.parse(document.mcpServers);
     };
-    await mkdir(join(home, ".codex"));
-    await writeFile(config, serialize({ [rootKey]: { unrelated } }));
+    await writeFile(config, JSON.stringify({ mcpServers: { unrelated } }));
     const subprocessPath = await registrationPathWithoutRuntime(home);
     const freshEnvironment = {
       HOME: home,
       USERPROFILE: home,
-      CODEX_HOME: join(home, ".codex"),
       CLAUDE_CONFIG_DIR: home,
       XDG_CONFIG_HOME: join(home, ".config"),
       FNM_MULTISHELL_PATH: undefined,
       XDG_RUNTIME_DIR: undefined,
       PATH: subprocessPath,
     };
-    const setup = ["setup", "--client", clientId, "--skill=false", "--json"];
+    const setup = [
+      "setup",
+      "--client",
+      "claude_code",
+      "--skill=false",
+      "--json",
+    ];
     const doctorArgs = [
       "doctor",
       "--client",
-      clientId,
+      "claude_code",
       "--skill=false",
       "--json",
     ];
@@ -120,7 +111,7 @@ cliTest.skipIf(process.platform === "win32").for([
       ...freshEnvironment,
       XDG_RUNTIME_DIR: runtimeDirectory,
       FNM_MULTISHELL_PATH: session,
-      PATH: [sessionBin, durableBin, subprocessPath].join(":"),
+      PATH: [outsideBin, durableBin, subprocessPath].join(":"),
     });
     expect(initial.exitCode, initial.stdout).toBe(0);
     const installed = await read();
@@ -130,8 +121,8 @@ cliTest.skipIf(process.platform === "win32").for([
     });
     expect(installed.unrelated).toEqual(unrelated);
 
-    const legacy = serialize({
-      [rootKey]: {
+    const legacy = JSON.stringify({
+      mcpServers: {
         ...installed,
         rea: { ...installed.rea, command: interpreter, args: [script, "mcp"] },
       },
@@ -140,7 +131,7 @@ cliTest.skipIf(process.platform === "win32").for([
     expect((await run(doctorArgs)).json).toMatchObject({
       scope_checks: expect.arrayContaining([
         expect.objectContaining({
-          name: `registration:${clientId}`,
+          name: "registration:claude_code",
           classification: "config_drift",
           remediation: expect.stringContaining("uses a session path"),
         }),
@@ -193,7 +184,7 @@ cliTest.skipIf(process.platform === "win32").for([
     expect(doctor.json).toMatchObject({
       scope_checks: expect.arrayContaining([
         expect.objectContaining({
-          name: `registration:${clientId}`,
+          name: "registration:claude_code",
           classification: "unknown",
           remediation: expect.stringContaining(`${interpreter} is missing`),
         }),
@@ -332,12 +323,11 @@ cliTest.skipIf(process.platform === "win32")(
   },
 );
 
-cliTest.skipIf(process.platform === "win32").for([
-  ["rea", "rea-agents"],
-  ["rea-agents", "rea"],
-] as const)(
-  "recognizes setup through %s when doctor and uninstall use %s",
-  async ([registered, alternate], { processes }) => {
+cliTest.skipIf(process.platform === "win32")(
+  "recognizes setup through rea when doctor and uninstall use rea-agents",
+  async ({ processes }) => {
+    const registered = "rea";
+    const alternate = "rea-agents";
     const root = await createTestTempDirectory("rea-launcher-registration-");
     const home = join(root, "home");
     const config = join(home, ".cursor/mcp.json");

@@ -158,18 +158,26 @@ describe("setup recovery and readiness guidance", () => {
     });
   });
 
-  it("delegates remaining unhealthy checks to doctor remediation", async () => {
-    const host = new FakeSetupHost();
-    host.hopper = "/Applications/Hopper";
-    host.doctorHealthy = false;
-    const result = await runSetup(
-      { ...options(true), readinessScope: { providers: ["hopper"] } },
-      host,
-    );
-    expect(result.remediation).toBe(
-      "Run rea doctor and apply each reported remediation.",
-    );
-  });
+  it.each(["rea", "npx rea-agents@latest", "bunx rea-agents@latest"])(
+    "keeps the %s command when directing remaining checks to doctor",
+    async (invocation) => {
+      const host = new FakeSetupHost();
+      host.cliInvocation = invocation;
+      host.hopper = "/Applications/Hopper";
+      host.doctorHealthy = false;
+      const result = await runSetup(
+        {
+          ...options(true),
+          installSkill: true,
+          readinessScope: { providers: ["hopper"] },
+        },
+        host,
+      );
+      expect(result.remediation).toBe(
+        `Run ${host.cliInvocation} doctor and follow the steps it shows. You can ask your agent to help.`,
+      );
+    },
+  );
 
   it("uses requested readiness scope without hiding environment drift", async () => {
     const host = new FakeSetupHost();
@@ -370,7 +378,7 @@ describe("setup next step", () => {
         scope,
       );
     const result = await runSetup(
-      { ...options(true), installSkill: false },
+      { ...options(true), installSkill: true },
       host,
     );
     expect(result.status).toBe("ready");
@@ -434,7 +442,10 @@ describe("setup next step", () => {
       }
       const host = new Host();
       host.hopper = "/Applications/Hopper";
-      const result = await runSetup(options(true), host);
+      const result = await runSetup(
+        { ...options(true), installSkill: true },
+        host,
+      );
       expect(result.status).toBe(status);
       expect(result.nextStep !== undefined).toBe(nextStep);
     },
@@ -567,7 +578,12 @@ describe("setup scoped readiness", () => {
 
     const macHost = new FakeSetupHost();
     macHost.version = "11.7";
-    expect((await runSetup(options(true), macHost)).status).toBe("ready");
+    macHost.scopedDoctorHealthy = true;
+    macHost.clients = [setupClientAt("codex", "/codex.toml")];
+    expect(
+      (await runSetup({ ...options(true), clientIds: ["codex"] }, macHost))
+        .status,
+    ).toBe("ready");
     expect((await runSetup(options(true, true), macHost)).remediation).toBe(
       "Upgrade to macOS 12 or newer.",
     );
@@ -693,13 +709,10 @@ const unhealthyManualClientHost = (
   host.distribution = facts.distribution;
   host.doctorHealthy = false;
   host.clients = [
-    {
-      name: "grok_bot",
-      registrationProfile: supportedClientRegistrationProfile("grok_bot"),
+    setupClientAt("grok_bot", "/fixture/home/.grokbot", {
       displayName: "Grok Bot",
-      configPath: "/fixture/home/.grokbot",
       format: "unsupported",
-    },
+    }),
   ];
   return host;
 };
@@ -780,7 +793,7 @@ describe("setup Hopper install eligibility", () => {
       expect(advised.status).toBe("needs_human");
       expect(advised.remediation).not.toContain("--install-hopper");
       expect(advised.remediation).toContain(
-        "Run rea doctor and apply each reported remediation.",
+        `Run ${host.cliInvocation} doctor and follow the steps it shows. You can ask your agent to help.`,
       );
       expect(advised.remediation).toContain("hosted computer");
       expect(await proposesHopper(host)).toBe(false);
@@ -823,7 +836,7 @@ describe("setup Hopper install eligibility", () => {
       const advised = await runSetup(manualClientSetup, host);
       expect(advised.status).toBe("needs_human");
       expect(advised.remediation).toContain(
-        "Rerun with --yes --install-hopper",
+        `repeat your ${host.cliInvocation} setup command with --yes --install-hopper.`,
       );
       expect(advised.remediation).toContain("hosted computer");
       expect(await proposesHopper(host)).toBe(true);
@@ -834,6 +847,10 @@ describe("setup Hopper install eligibility", () => {
       );
       expect(followed.appliedActions).toContain("installed_hopper");
       expect(host.hopperInstalls).toBe(1);
+      if (platform === "darwin")
+        expect(followed.remediation).toContain(
+          `Then run ${host.cliInvocation} doctor.`,
+        );
     },
   );
 

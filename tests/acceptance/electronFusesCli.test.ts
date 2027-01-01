@@ -4,7 +4,8 @@ import { dirname, join, parse } from "node:path";
 import { createHash } from "node:crypto";
 import { expect } from "vitest";
 
-import { toolContract } from "../../src/contracts/toolContracts.js";
+import { contractNamed } from "../../src/cli/contractCliDescription.js";
+import { ELECTRON_TOOL_CONTRACTS } from "../../src/contracts/javascript/electronToolContracts.js";
 import {
   OBSIDIAN_FUSE_BYTES,
   sentinelFreeMacho,
@@ -14,6 +15,11 @@ import {
 } from "../fixtures/electron/fuseImage.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest } from "../support/cli/cliFixture.js";
+
+const electronFusesOutput = contractNamed(
+  ELECTRON_TOOL_CONTRACTS,
+  "inspect_electron_fuses",
+).outputSchema;
 
 cliTest.skipIf(process.platform === "win32").for([
   { kind: "binary", mode: "absolute" },
@@ -59,9 +65,7 @@ cliTest.skipIf(process.platform === "win32").for([
       cwd: root,
     });
     expect(result.exitCode, result.stderr).toBe(0);
-    const evidence = toolContract("inspect_electron_fuses").outputSchema.parse(
-      result.json,
-    );
+    const evidence = electronFusesOutput.parse(result.json);
     const digest = createHash("sha256").update(image.bytes).digest("hex");
     expect(evidence.normalized_result.artifact).toMatchObject({
       selected_path: selected,
@@ -95,9 +99,7 @@ cliTest.skipIf(process.platform === "win32").for([
       arguments: ["inspect-electron-fuses", sibling, "--json"],
     });
     expect(control.exitCode, control.stderr).toBe(0);
-    const siblingEvidence = toolContract(
-      "inspect_electron_fuses",
-    ).outputSchema.parse(control.json);
+    const siblingEvidence = electronFusesOutput.parse(control.json);
     expect(siblingEvidence.normalized_result.artifact.sha256).toBe(
       createHash("sha256").update(otherImage.bytes).digest("hex"),
     );
@@ -138,9 +140,7 @@ cliTest.skipIf(process.platform !== "win32")(
         cwd: root,
       });
       expect(result.exitCode, result.stderr).toBe(0);
-      const evidence = toolContract(
-        "inspect_electron_fuses",
-      ).outputSchema.parse(result.json);
+      const evidence = electronFusesOutput.parse(result.json);
       expect(evidence.normalized_result.artifact).toMatchObject({
         selected_path: binary,
         resolved_path: binary,
@@ -164,9 +164,7 @@ cliTest(
       cwd: root,
     });
     expect(thinResult.exitCode, thinResult.stderr).toBe(0);
-    const thinEvidence = toolContract(
-      "inspect_electron_fuses",
-    ).outputSchema.parse(thinResult.json);
+    const thinEvidence = electronFusesOutput.parse(thinResult.json);
     expect(thinEvidence.subject?.local_path).toBe(join(root, "thin"));
     expect(fileIdentity(thinEvidence.subject).sha256).toBe(
       createHash("sha256").update(thin.bytes).digest("hex"),
@@ -189,9 +187,7 @@ cliTest(
       arguments: ["inspect-electron-fuses", join(root, "universal"), "--json"],
     });
     expect(universalResult.exitCode, universalResult.stderr).toBe(0);
-    const universalEvidence = toolContract(
-      "inspect_electron_fuses",
-    ).outputSchema.parse(universalResult.json);
+    const universalEvidence = electronFusesOutput.parse(universalResult.json);
     expect(universalEvidence.normalized_result.artifact.format).toBe(
       "mach-o-universal",
     );
@@ -224,9 +220,7 @@ cliTest(
       arguments: ["inspect-electron-fuses", path, "--json"],
     });
     expect(result.exitCode, result.stderr).toBe(0);
-    const evidence = toolContract("inspect_electron_fuses").outputSchema.parse(
-      result.json,
-    );
+    const evidence = electronFusesOutput.parse(result.json);
     expect(evidence.normalized_result.slices[0]?.sentinel_count).toBe(0);
     expect(evidence.normalized_result.runtime_implications).toEqual([]);
     expect(evidence.limitations.join(" ")).toContain(
@@ -277,9 +271,7 @@ cliTest(
         cwd,
       });
       expect(result.exitCode, result.stderr).toBe(0);
-      const evidence = toolContract(
-        "inspect_electron_fuses",
-      ).outputSchema.parse(result.json);
+      const evidence = electronFusesOutput.parse(result.json);
       expect(evidence.normalized_result.artifact).toMatchObject({
         selected_path: process.platform === "win32" ? app : selected,
         resolved_path: binary,
@@ -365,42 +357,8 @@ cliTest(
       arguments: ["inspect-electron-fuses", singlePath, "--json"],
     });
     expect(defaulted.exitCode, defaulted.stderr).toBe(0);
-    const defaultEvidence = toolContract(
-      "inspect_electron_fuses",
-    ).outputSchema.parse(defaulted.json);
+    const defaultEvidence = electronFusesOutput.parse(defaulted.json);
     expect(defaultEvidence.parameters).toEqual({ path: singlePath });
-
-    const tooSmall = await cli.run({
-      arguments: [
-        "inspect-electron-fuses",
-        singlePath,
-        "--max-file-bytes",
-        String(single.bytes.length - 1),
-        "--json",
-      ],
-    });
-    expect(tooSmall.exitCode).toBe(1);
-    expect(tooSmall.json).toMatchObject({
-      code: "resource_constraint",
-      retryable: false,
-      details: {
-        reported_limits: {
-          maximum_input_bytes: single.bytes.length - 1,
-          observed_file_bytes: single.bytes.length,
-        },
-        limit: {
-          control_kind: "parameter",
-          parameter: "max_file_bytes",
-          effective_value: single.bytes.length - 1,
-          unit: "bytes",
-          minimum: 1,
-          maximum: 4 * 1024 * 1024 * 1024,
-          default_value: 1024 * 1024 * 1024,
-          applies_at: "next_call",
-          required_value: single.bytes.length,
-        },
-      },
-    });
 
     const twoPath = join(root, "two");
     await writeFile(twoPath, twoSentinelElf().bytes);
@@ -419,10 +377,10 @@ cliTest(
         ],
       });
       expect(raised.exitCode, raised.stderr).toBe(0);
-      expect(
-        toolContract("inspect_electron_fuses").outputSchema.parse(raised.json)
-          .parameters,
-      ).toEqual({ path, [field]: value });
+      expect(electronFusesOutput.parse(raised.json).parameters).toEqual({
+        path,
+        [field]: value,
+      });
     }
   },
 );

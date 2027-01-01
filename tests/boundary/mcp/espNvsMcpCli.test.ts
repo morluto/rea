@@ -18,7 +18,7 @@ import {
 } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
-import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
+import { fixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const buildActiveNvsPage = (
   namespaceName: string,
@@ -67,10 +67,7 @@ const buildActiveNvsPage = (
   return page;
 };
 
-const connectNvsClient = async (
-  name: string,
-  environment: NodeJS.ProcessEnv = {},
-) => {
+const connectNvsClient = async (environment: NodeJS.ProcessEnv = {}) => {
   const session = createTestBinarySession(() => {
     throw new Error("No deep provider should start");
   });
@@ -78,12 +75,7 @@ const connectNvsClient = async (
     { kind: "session", session },
     { environment, logger: silentLogger },
   );
-  const client = await linkFixtureClient(server, { name, version: "1" });
-  onTestFinished(async () => {
-    await client.close();
-    await server.close();
-    await session.close();
-  });
+  const client = await fixtureClient(server, session);
   return client;
 };
 
@@ -93,7 +85,7 @@ cliTest(
     const dir = await createTestTempDirectory("rea-esp-nvs-short-");
     const path = join(dir, "short.bin");
     await writeFile(path, buildActiveNvsPage("cfg", []).subarray(0, 20));
-    const client = await connectNvsClient("esp-nvs-short");
+    const client = await connectNvsClient();
     const reply = await client.callTool({
       name: "inspect_esp_nvs",
       arguments: { path },
@@ -126,7 +118,7 @@ describe("inspect_esp_nvs CLI and MCP parity", () => {
 
     await writeFile(flashPath, Buffer.concat([prefix, page]));
 
-    const client = await connectNvsClient("esp-nvs-test");
+    const client = await connectNvsClient();
 
     const mcpRes = await client.callTool({
       name: "inspect_esp_nvs",
@@ -202,7 +194,7 @@ describe("inspect_esp_nvs CLI and MCP parity", () => {
       value: index,
     }));
     await writeFile(path, buildActiveNvsPage("sys", entries));
-    const client = await connectNvsClient("esp-nvs-budget-test", {
+    const client = await connectNvsClient({
       REA_AGENT_RESULT_BUDGET_BYTES: "8192",
     });
     const result = await client.callTool({
@@ -270,7 +262,7 @@ describe("inspect_esp_nvs CLI and MCP parity", () => {
     ]);
     await writeFile(nvsPath, page);
 
-    const client = await connectNvsClient("esp-nvs-retained-test");
+    const client = await connectNvsClient();
 
     const exact = await client.callTool({
       name: "inspect_esp_nvs",
