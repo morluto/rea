@@ -769,29 +769,52 @@ it("leaves .eh_frame datarel pointers unresolved when no GOT is declared", async
   );
 });
 
-it("caps symbol lookup across .symtab and .dynsym together", async () => {
+it("finds symbols after 65536 entries across .symtab and .dynsym", async () => {
   const report = await parse(
-    elfUnwindFixture({ header: "match", symbolCap: true }),
+    elfUnwindFixture({ header: "match", largeSymbolTables: true }),
   );
   expect(report.ranges).toHaveLength(2);
+  expect(report.ranges[0]?.symbol?.text).toBe("alpha");
   expect(report.coverage).toMatchObject({
-    status: "partial",
-    ranges_with_symbols: 0,
+    status: "complete",
+    ranges_with_symbols: 1,
   });
-  expect(report.limitations).toContain(
-    "Symbol tables were capped at 65536 combined entries.",
-  );
+  expect(
+    report.limitations.some((limitation) =>
+      limitation.startsWith("Symbol tables were capped"),
+    ),
+  ).toBe(false);
 });
 
-it("keeps the symbol scan allowance for later tables when an earlier table has no string table", async () => {
-  const bytes = elfUnwindFixture({ header: "match", symbolCap: true });
+it("skips a symbol table without a valid string table and scans later tables", async () => {
+  const bytes = elfUnwindFixture({ header: "match", largeSymbolTables: true });
   const section = findSection(bytes, ".symtab");
   bytes.writeUInt32LE(0, section.headerOffset + 40);
   const report = await parse(bytes);
   expect(report.ranges[0]?.symbol?.text).toBe("alpha");
   expect(report.coverage.status).toBe("partial");
-  expect(report.limitations).not.toContain(
-    "Symbol tables were capped at 65536 combined entries.",
+  expect(report.limitations).toContain(
+    "A symbol table does not link to a file-backed SHT_STRTAB section.",
+  );
+});
+
+it("bounds overlapping symbol-table declarations by the admitted file size", async () => {
+  const bytes = elfUnwindFixture({
+    header: "match",
+    largeSymbolTables: true,
+  });
+  const symtab = findSection(bytes, ".symtab");
+  const dynsym = findSection(bytes, ".dynsym");
+  const symtabSize = bytes.readBigUInt64LE(symtab.headerOffset + 32);
+  bytes.writeBigUInt64LE(BigInt(symtab.offset), dynsym.headerOffset + 24);
+  bytes.writeBigUInt64LE(symtabSize, dynsym.headerOffset + 32);
+  const report = await parse(bytes);
+  const maximum = Math.floor(bytes.length / 24);
+
+  expect(report.coverage.status).toBe("partial");
+  expect(report.limitations).toContain(
+    `Symbol tables were capped at ${String(maximum)} combined entries ` +
+      "based on the admitted file size.",
   );
 });
 

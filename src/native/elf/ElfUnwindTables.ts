@@ -28,7 +28,6 @@ import { elfObjectTypeName } from "../../domain/native/elfNotes.js";
 import {
   ELF_UNWIND_LIMITATIONS,
   elfEhPointerEncodingName,
-  MAX_ELF_UNWIND_SYMBOLS,
   type ElfUnwindLimitationCode,
   type ElfUnwindRanges,
   type elfUnwindRangesSchema,
@@ -1062,10 +1061,13 @@ function* elfUnwindRangesSteps(
 
   const wantedStarts = new Set<bigint>();
   for (const range of ranges) wantedStarts.add(range.startValue);
-  const symbols = yield* scanSymbols(directory, wantedStarts, signal, {
-    fail,
-    note,
-  });
+  const symbols = yield* scanSymbols(
+    directory,
+    wantedStarts,
+    fileBytes,
+    signal,
+    { fail, note },
+  );
   if (relocatable) fail("Relocations are not applied.");
   const pageRanges = ranges.slice(input.offset, input.offset + input.limit);
   const containingSection = containingSectionIndex(
@@ -1816,6 +1818,7 @@ interface MatchedSymbol {
 function* scanSymbols(
   directory: ElfSectionDirectory,
   wanted: ReadonlySet<bigint>,
+  fileBytes: number,
   signal: AbortSignal | undefined,
   report: {
     readonly fail: (text: string) => void;
@@ -1832,7 +1835,8 @@ function* scanSymbols(
   const byIndex = new Map<number, NativeSection>();
   for (const section of directory.sections)
     if (!byIndex.has(section.index)) byIndex.set(section.index, section);
-  let remaining = MAX_ELF_UNWIND_SYMBOLS;
+  const maximum = Math.floor(fileBytes / standard);
+  let remaining = maximum;
   for (const table of tables) {
     assertArtifactReadActive(signal);
     if (table.compressed) {
@@ -1866,7 +1870,7 @@ function* scanSymbols(
     let count = Math.floor(size / width);
     if (count > remaining) {
       fail(
-        `Symbol tables were capped at ${String(MAX_ELF_UNWIND_SYMBOLS)} combined entries.`,
+        `Symbol tables were capped at ${String(maximum)} combined entries based on the admitted file size.`,
       );
       count = remaining;
     }
