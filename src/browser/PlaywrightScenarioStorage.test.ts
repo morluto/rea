@@ -216,7 +216,8 @@ const createInitializedStorage = async (
     resolveScenarioSecrets(input, {}),
     options,
   );
-  await owner?.initialize(page as never, context as never);
+  if (owner === undefined) throw new Error("Expected storage owner");
+  await owner.initialize(page as never, context as never);
   return owner;
 };
 
@@ -279,7 +280,6 @@ it("seeds each local partition and each top-level session before resuming its sc
     },
   });
   const owner = await createInitializedStorage(contextApi, page, input);
-  if (owner === undefined) throw new Error("Expected storage owner");
   const attach = (type: string, sessionId = type): void => {
     cdp.emit("Target.attachedToTarget", {
       sessionId,
@@ -426,7 +426,6 @@ it.each([
   if ("frameTree" in row) cdp.frameTree = row.frameTree;
   const { page, contextApi } = fixture(cdp);
   const owner = await createInitializedStorage(contextApi, page);
-  if (owner === undefined) throw new Error("Expected storage owner");
   const beforePause = cdp.calls.length;
   emitSeedPause(cdp, "origin" in row ? row.origin : "");
   if ("fails" in row) {
@@ -448,16 +447,16 @@ it("retains unknown popup seed coverage in connect mode without claiming root fa
   const { page, contextApi } = fixture(cdp);
   const owner = await createInitializedStorage(contextApi, page, scenario());
   emitSeedPause(cdp);
-  await owner?.settle();
-  expect(owner?.limitations()).toEqual([]);
+  await owner.settle();
+  expect(owner.limitations()).toEqual([]);
   contextApi.emit("page", new EventEmitter());
-  expect(owner?.limitations()).toEqual([]);
+  expect(owner.limitations()).toEqual([]);
   page.emit("popup", new EventEmitter());
-  expect(owner?.limitations()).toEqual([
+  expect(owner.limitations()).toEqual([
     expect.stringContaining("unknown for discovered popup top-level contexts"),
   ]);
-  await owner?.close();
-  expect(owner?.limitations()).toHaveLength(1);
+  await owner.close();
+  expect(owner.limitations()).toHaveLength(1);
   expect(contextApi.listenerCount("page")).toBe(0);
   expect(page.listenerCount("popup")).toBe(0);
 });
@@ -466,20 +465,20 @@ it("retries the owning CDP detach after a failed attempt", async () => {
   const { page, contextApi } = fixture(cdp);
   const owner = await createInitializedStorage(contextApi, page);
   cdp.failDetachCount = 1;
-  expect(owner?.loadingStopped).toBe(false);
+  expect(owner.loadingStopped).toBe(false);
 
-  await expect(owner?.close(true)).rejects.toMatchObject({
+  await expect(owner.close(true)).rejects.toMatchObject({
     _tag: "BrowserObservationError",
     reason: "cleanup_failed",
   });
   expect(cdp.detachCalls).toBe(1);
-  expect(owner?.loadingStopped).toBe(true);
+  expect(owner.loadingStopped).toBe(true);
   expect(cdp.listenerCount("Debugger.paused")).toBe(1);
 
-  await expect(owner?.close(true)).resolves.toEqual({
+  await expect(owner.close(true)).resolves.toEqual({
     loadingStopped: true,
   });
-  await expect(owner?.close(true)).resolves.toEqual({ loadingStopped: true });
+  await expect(owner.close(true)).resolves.toEqual({ loadingStopped: true });
   expect(cdp.detachCalls).toBe(2);
   expect(cdp.listenerCount("Debugger.paused")).toBe(0);
   expect(
@@ -570,7 +569,7 @@ it("cancels a pending storage-key reply and still releases its CDP owner", async
   });
   cdp.holdMethod = "Storage.getStorageKey";
   emitSeedPause(cdp);
-  const settling = owner?.settle();
+  const settling = owner.settle();
   await waitForCall(cdp, "Storage.getStorageKey");
   controller.abort();
   await expect(settling).rejects.toMatchObject({
@@ -578,7 +577,7 @@ it("cancels a pending storage-key reply and still releases its CDP owner", async
   });
 
   cdp.releaseHeldReply();
-  await owner?.close();
+  await owner.close();
   expect(cdp.detachCalls).toBe(1);
 });
 
@@ -592,7 +591,6 @@ it.each(["command", "cleanup"] as const)(
       ...(phase === "command" ? { command_timeout_ms: 40 } : {}),
     });
     const owner = await createInitializedStorage(contextApi, page, input);
-    if (owner === undefined) throw new Error("Expected storage owner");
     useStorageClock();
     cdp.emit("Target.attachedToTarget", {
       sessionId: "iframe-session",
@@ -637,7 +635,7 @@ it("retains the exact in-flight detach after the bounded wait expires", async ()
   cdp.holdDetach = true;
 
   useStorageClock();
-  const first = owner?.close().catch((error: unknown) => error);
+  const first = owner.close().catch((error: unknown) => error);
   await vi.advanceTimersByTimeAsync(0);
   expect(cdp.detachCalls).toBe(1);
   await vi.advanceTimersByTimeAsync(storageCleanupDeadlineMs);
@@ -647,7 +645,7 @@ it("retains the exact in-flight detach after the bounded wait expires", async ()
     _tag: "BrowserObservationError",
     reason: "cleanup_failed",
   });
-  const retry = owner?.close();
+  const retry = owner.close();
   await vi.advanceTimersByTimeAsync(0);
   expect(cdp.detachCalls).toBe(1);
   cdp.releaseDetach();
@@ -744,14 +742,8 @@ class FakeBrowserCdp implements StorageBrowserConnection {
       sessionId === undefined &&
       !this.skipInitialAttach
     ) {
-      this.emitEvent("Target.attachedToTarget", {
-        sessionId: "root-session",
+      attachTarget(this, "root-session", "root-target", {
         waitingForDebugger: false,
-        targetInfo: {
-          targetId: "root-target",
-          type: "page",
-          browserContextId: "ctx-1",
-        },
       });
     }
     if (
@@ -921,9 +913,41 @@ const createLaunchedStorage = async (
       connectBrowserCdp: async () => browserCdp,
     },
   );
-  await owner?.initialize(page as never, contextApi as never);
+  if (owner === undefined) throw new Error("Expected storage owner");
+  await owner.initialize(page as never, contextApi as never);
   return { owner, page, contextApi };
 };
+
+const attachTarget = (
+  browserCdp: FakeBrowserCdp,
+  sessionId: string,
+  targetId: string,
+  {
+    waitingForDebugger = true,
+    parent,
+    ...info
+  }: {
+    readonly waitingForDebugger?: boolean;
+    readonly parent?: string;
+    readonly type?: "page" | "iframe";
+    readonly browserContextId?: string;
+    readonly canAccessOpener?: boolean;
+  } = {},
+): void =>
+  browserCdp.emitEvent(
+    "Target.attachedToTarget",
+    {
+      sessionId,
+      waitingForDebugger,
+      targetInfo: {
+        targetId,
+        type: "page",
+        browserContextId: "ctx-1",
+        ...info,
+      },
+    },
+    parent,
+  );
 
 const emitFlatSeedPause = (
   browserCdp: FakeBrowserCdp,
@@ -1018,7 +1042,6 @@ it("seeds launch-mode popups and their OOPIFs before their first script with pip
     },
   });
   const { owner, contextApi } = await createLaunchedStorage(browserCdp, input);
-  if (owner === undefined) throw new Error("Expected storage owner");
 
   expect(
     browserCdp.calls.some((c) => c.method === "Debugger.setBreakpointByUrl"),
@@ -1029,15 +1052,7 @@ it("seeds launch-mode popups and their OOPIFs before their first script with pip
   await owner.settle();
 
   browserCdp.holdMethod = "Page.enable";
-  browserCdp.emitEvent("Target.attachedToTarget", {
-    sessionId: "cross-popup-session",
-    waitingForDebugger: true,
-    targetInfo: {
-      targetId: "cross-popup-target",
-      type: "page",
-      browserContextId: "ctx-1",
-    },
-  });
+  attachTarget(browserCdp, "cross-popup-session", "cross-popup-target");
   contextApi.emit("page", new FakePage("cross-popup-target"));
   expect(
     browserCdp.calls.some(
@@ -1056,34 +1071,17 @@ it("seeds launch-mode popups and their OOPIFs before their first script with pip
   emitFlatSeedPause(browserCdp, "cross-popup-session", crossOrigin);
   await owner.settle();
 
-  browserCdp.emitEvent("Target.attachedToTarget", {
-    sessionId: "same-popup-session",
-    waitingForDebugger: true,
-    targetInfo: {
-      targetId: "same-popup-target",
-      type: "page",
-      browserContextId: "ctx-1",
-    },
-  });
+  attachTarget(browserCdp, "same-popup-session", "same-popup-target");
   contextApi.emit("page", new FakePage("same-popup-target"));
   await owner.settle();
   browserCdp.storageKey = rootOrigin;
   emitFlatSeedPause(browserCdp, "same-popup-session", rootOrigin);
   await owner.settle();
 
-  browserCdp.emitEvent(
-    "Target.attachedToTarget",
-    {
-      sessionId: "popup-oopif-session",
-      waitingForDebugger: true,
-      targetInfo: {
-        targetId: "popup-oopif-target",
-        type: "iframe",
-        browserContextId: "ctx-1",
-      },
-    },
-    "same-popup-session",
-  );
+  attachTarget(browserCdp, "popup-oopif-session", "popup-oopif-target", {
+    type: "iframe",
+    parent: "same-popup-session",
+  });
   await owner.settle();
   browserCdp.storageKey = `${crossOrigin}/^0${rootOrigin}`;
   emitFlatSeedPause(browserCdp, "popup-oopif-session", crossOrigin);
@@ -1133,16 +1131,9 @@ it("seeds launch-mode popups and their OOPIFs before their first script with pip
 it("reports unknown popup coverage in launch mode when a popup is unintercepted and ignores foreign contexts", async () => {
   const browserCdp = new FakeBrowserCdp();
   const { owner, contextApi } = await createLaunchedStorage(browserCdp);
-  if (owner === undefined) throw new Error("Expected storage owner");
 
-  browserCdp.emitEvent("Target.attachedToTarget", {
-    sessionId: "foreign-session",
-    waitingForDebugger: true,
-    targetInfo: {
-      targetId: "foreign-target",
-      type: "page",
-      browserContextId: "other-ctx",
-    },
+  attachTarget(browserCdp, "foreign-session", "foreign-target", {
+    browserContextId: "other-ctx",
   });
   await owner.settle();
   expect(
@@ -1156,14 +1147,8 @@ it("reports unknown popup coverage in launch mode when a popup is unintercepted 
   ]);
   expect(owner.limitations()).toEqual([]);
 
-  browserCdp.emitEvent("Target.attachedToTarget", {
-    sessionId: "late-popup-session",
+  attachTarget(browserCdp, "late-popup-session", "late-popup-target", {
     waitingForDebugger: false,
-    targetInfo: {
-      targetId: "late-popup-target",
-      type: "page",
-      browserContextId: "ctx-1",
-    },
   });
   contextApi.emit("page", new EventEmitter());
   await owner.settle();
@@ -1177,10 +1162,10 @@ it("marks launch storage coverage unknown when context.page fires without an int
   const browserCdp = new FakeBrowserCdp();
   const { owner, contextApi } = await createLaunchedStorage(browserCdp);
   contextApi.emit("page", new EventEmitter());
-  expect(owner?.limitations()).toEqual([
+  expect(owner.limitations()).toEqual([
     expect.stringContaining("unknown for at least one discovered popup"),
   ]);
-  await owner?.close();
+  await owner.close();
 });
 
 it.each([false, true])(
@@ -1188,16 +1173,7 @@ it.each([false, true])(
   async (covered) => {
     const browserCdp = new FakeBrowserCdp();
     const { owner, contextApi } = await createLaunchedStorage(browserCdp);
-    if (owner === undefined) throw new Error("Expected storage owner");
-    browserCdp.emitEvent("Target.attachedToTarget", {
-      sessionId: "unseen-session",
-      waitingForDebugger: true,
-      targetInfo: {
-        targetId: "unseen-target",
-        type: "page",
-        browserContextId: "ctx-1",
-      },
-    });
+    attachTarget(browserCdp, "unseen-session", "unseen-target");
     await owner.settle();
     browserCdp.emitEvent("Target.detachedFromTarget", {
       sessionId: "unseen-session",
@@ -1205,15 +1181,7 @@ it.each([false, true])(
     const popup = new FakePage("discovered-target");
     contextApi.emit("page", popup);
     if (covered)
-      browserCdp.emitEvent("Target.attachedToTarget", {
-        sessionId: "discovered-session",
-        waitingForDebugger: true,
-        targetInfo: {
-          targetId: "discovered-target",
-          type: "page",
-          browserContextId: "ctx-1",
-        },
-      });
+      attachTarget(browserCdp, "discovered-session", "discovered-target");
     await owner.settle();
     expect(owner.limitations()).toHaveLength(covered ? 0 : 1);
     expect(popup.cdp.detachCalls).toBe(1);
@@ -1236,7 +1204,6 @@ it("retains a failed popup identity detach and retries the same session", async 
       },
     },
   );
-  if (owner === undefined) throw new Error("Expected storage owner");
   contextApi.emit("page", popup);
   await owner.settle();
   await expect(owner.close()).rejects.toMatchObject({
@@ -1268,7 +1235,6 @@ it("owns popup identity acquisition that arrives after cancellation and close", 
       },
     },
   );
-  if (owner === undefined) throw new Error("Expected storage owner");
   contextApi.emit("page", popup);
   await vi.advanceTimersByTimeAsync(0);
   expect(acquisitions).toBe(1);
@@ -1290,21 +1256,21 @@ it("fails launch storage explicitly when storage access is denied or transport f
   browserCdp.evaluateException = { text: "SecurityError: storage denied" };
   const { owner } = await createLaunchedStorage(browserCdp);
   emitFlatSeedPause(browserCdp, "root-session", "https://storage.example.test");
-  await expect(owner?.settle()).rejects.toMatchObject({
+  await expect(owner.settle()).rejects.toMatchObject({
     _tag: "BrowserObservationError",
     reason: "protocol_error",
   });
-  await owner?.close();
+  await owner.close();
 
   const failingTransport = new FakeBrowserCdp();
   const { owner: disconnectedOwner } =
     await createLaunchedStorage(failingTransport);
   failingTransport.emitDisconnect();
-  await expect(disconnectedOwner?.settle()).rejects.toMatchObject({
+  await expect(disconnectedOwner.settle()).rejects.toMatchObject({
     _tag: "BrowserObservationError",
     reason: "disconnected",
   });
-  await disconnectedOwner?.close();
+  await disconnectedOwner.close();
 });
 
 it("ignores gone-session errors on short-lived popups and retries launch close/stopLoading cleanly", async () => {
@@ -1320,23 +1286,15 @@ it("ignores gone-session errors on short-lived popups and retries launch close/s
       "Session with given id not found.",
     ),
   };
-  browserCdp.emitEvent("Target.attachedToTarget", {
-    sessionId: "ephemeral-popup",
-    waitingForDebugger: true,
-    targetInfo: {
-      targetId: "ephemeral-target",
-      type: "page",
-      browserContextId: "ctx-1",
-    },
-  });
-  await expect(owner?.settle()).resolves.toBeUndefined();
+  attachTarget(browserCdp, "ephemeral-popup", "ephemeral-target");
+  await expect(owner.settle()).resolves.toBeUndefined();
 
   browserCdp.failCloseCount = 1;
-  await expect(owner?.close(true)).rejects.toMatchObject({
+  await expect(owner.close(true)).rejects.toMatchObject({
     _tag: "BrowserObservationError",
     reason: "cleanup_failed",
   });
-  await expect(owner?.close(true)).resolves.toEqual({ loadingStopped: true });
+  await expect(owner.close(true)).resolves.toEqual({ loadingStopped: true });
   expect(
     browserCdp.calls.filter(
       (c) => c.method === "Page.stopLoading" && c.sessionId === "root-session",
@@ -1403,38 +1361,32 @@ it.each([false, true])(
     browserCdp.frameTree = {
       frame: { id: "wopen-popup-session-frame", securityOrigin: origin },
     };
-    const eventsOrder: string[] = [];
+    const methodsAtRelease: string[][] = [];
+    const popupMethodsSoFar = () =>
+      browserCdp.calls
+        .filter((c) => c.sessionId === "wopen-popup-session")
+        .map((c) => c.method);
     const coordinator: BrowserStartupCoordinator = {
-      enable: vi.fn(() => eventsOrder.push("enable")),
-      releaseTarget: vi.fn((targetId) => {
-        eventsOrder.push(`releaseTarget:${targetId}`);
+      enable: vi.fn(),
+      releaseTarget: vi.fn(() => {
+        methodsAtRelease.push(popupMethodsSoFar());
       }),
-      releaseAll: vi.fn(() => eventsOrder.push("releaseAll")),
+      releaseAll: vi.fn(),
     };
     const { owner, contextApi } = await createLaunchedStorage(
       browserCdp,
       launchScenario(),
       { coordinator },
     );
-    if (owner === undefined) throw new Error("Expected storage owner");
     expect(coordinator.enable).toHaveBeenCalledOnce();
 
-    browserCdp.emitEvent("Target.attachedToTarget", {
-      sessionId: "wopen-popup-session",
-      waitingForDebugger: true,
-      targetInfo: {
-        targetId: "wopen-popup-target",
-        type: "page",
-        browserContextId: "ctx-1",
-        canAccessOpener: true,
-      },
+    attachTarget(browserCdp, "wopen-popup-session", "wopen-popup-target", {
+      canAccessOpener: true,
     });
     contextApi.emit("page", new FakePage("wopen-popup-target"));
     await owner.settle();
 
-    const popupMethods = browserCdp.calls
-      .filter((c) => c.sessionId === "wopen-popup-session")
-      .map((c) => c.method);
+    const popupMethods = popupMethodsSoFar();
     expect(popupMethods).toContain("Page.createIsolatedWorld");
     expect(popupMethods).toContain("Runtime.evaluate");
     expect(popupMethods.indexOf("Page.createIsolatedWorld")).toBeLessThan(
@@ -1462,6 +1414,12 @@ it.each([false, true])(
     );
     expect(coordinator.releaseTarget).toHaveBeenCalledWith(
       "wopen-popup-target",
+    );
+    expect(methodsAtRelease[0]).toContain(
+      "Page.addScriptToEvaluateOnNewDocument",
+    );
+    expect(methodsAtRelease[0]).not.toContain(
+      "Runtime.runIfWaitingForDebugger",
     );
     expect(owner.limitations()).toEqual([]);
 
@@ -1492,20 +1450,13 @@ it.each([false, true])(
       reusedCdp,
       reusedInput,
     );
-    reusedCdp.emitEvent("Target.attachedToTarget", {
-      sessionId: "reused-popup",
-      waitingForDebugger: true,
-      targetInfo: {
-        targetId: "reused-popup-target",
-        type: "page",
-        browserContextId: "ctx-1",
-        canAccessOpener: true,
-      },
+    attachTarget(reusedCdp, "reused-popup", "reused-popup-target", {
+      canAccessOpener: true,
     });
-    await reusedOwner?.settle();
+    await reusedOwner.settle();
     reusedCdp.storageKey = secondOrigin;
     emitFlatSeedPause(reusedCdp, "reused-popup", secondOrigin);
-    await reusedOwner?.settle();
+    await reusedOwner.settle();
     expect(
       reusedCdp.calls.some(
         (c) =>
@@ -1513,7 +1464,7 @@ it.each([false, true])(
           c.method === "Debugger.evaluateOnCallFrame",
       ),
     ).toBe(true);
-    await reusedOwner?.close();
+    await reusedOwner.close();
     await owner.close();
 
     const deniedCdp = new FakeBrowserCdp();
@@ -1533,17 +1484,10 @@ it.each([false, true])(
       launchScenario(),
       { coordinator: deniedCoordinator },
     );
-    deniedCdp.emitEvent("Target.attachedToTarget", {
-      sessionId: "denied-wopen-session",
-      waitingForDebugger: true,
-      targetInfo: {
-        targetId: "denied-wopen-target",
-        type: "page",
-        browserContextId: "ctx-1",
-        canAccessOpener: true,
-      },
+    attachTarget(deniedCdp, "denied-wopen-session", "denied-wopen-target", {
+      canAccessOpener: true,
     });
-    const denied = await deniedOwner?.settle().catch((cause: unknown) => cause);
+    const denied = await deniedOwner.settle().catch((cause: unknown) => cause);
     expect(denied).toMatchObject({
       _tag: "BrowserObservationError",
       reason: "protocol_error",
@@ -1570,7 +1514,7 @@ it.each([false, true])(
           c.method === "Runtime.runIfWaitingForDebugger",
       ),
     ).toBe(true);
-    await deniedOwner?.close();
+    await deniedOwner.close();
     expect(deniedCoordinator.releaseAll).toHaveBeenCalled();
   },
 );
@@ -1579,7 +1523,6 @@ it("keeps popup coverage marked unknown when a popup is discovered after close b
   const browserCdp = new FakeBrowserCdp();
   browserCdp.holdClose = true;
   const { owner } = await createLaunchedStorage(browserCdp);
-  if (owner === undefined) throw new Error("Expected storage owner");
   const closing = owner.close();
   owner.recordDiscoveredPopup(new FakePage("late-drain-popup") as never);
   browserCdp.releaseClose();
@@ -1592,18 +1535,8 @@ it("keeps popup coverage marked unknown when a popup is discovered after close b
 it("does not count an intercepted popup as covered when close begins before it is instrumented", async () => {
   const browserCdp = new FakeBrowserCdp();
   const { owner, contextApi } = await createLaunchedStorage(browserCdp);
-  if (owner === undefined) throw new Error("Expected storage owner");
   browserCdp.holdMethod = "Page.enable";
-  browserCdp.emitEvent("Target.attachedToTarget", {
-    sessionId: "held-popup-session",
-    waitingForDebugger: true,
-    targetInfo: {
-      targetId: "held-popup-target",
-      type: "page",
-      browserContextId: "ctx-1",
-      canAccessOpener: false,
-    },
-  });
+  attachTarget(browserCdp, "held-popup-session", "held-popup-target");
   const popup = new FakePage("held-popup-target");
   contextApi.emit("page", popup);
   await waitFor(() => expect(popup.cdp.detachCalls).toBe(1));
@@ -1630,7 +1563,6 @@ it("keeps a popup identity resolved after close begins as uncovered evidence", a
         }),
     },
   );
-  if (owner === undefined) throw new Error("Expected storage owner");
   contextApi.emit("page", popup);
   await waitFor(() => expect(resolveAcquisition).toBeDefined());
   const closing = owner.close();
@@ -1651,7 +1583,6 @@ it("releases a popup identity session that closes itself during lookup", async (
     throw new Error("identity lookup ended with target closure");
   });
   const { owner, contextApi } = await createLaunchedStorage(browserCdp);
-  if (owner === undefined) throw new Error("Expected storage owner");
   contextApi.emit("page", popup);
   await owner.settle();
   expect(owner.limitations()).toHaveLength(1);
@@ -1673,18 +1604,9 @@ it("retains safe command identity without replacing a typed CDP rejection", asyn
     method: "Page.enable",
     error: rejection,
   };
-  browserCdp.emitEvent("Target.attachedToTarget", {
-    sessionId: "rejected-popup-session",
-    waitingForDebugger: true,
-    targetInfo: {
-      targetId: "rejected-popup-target",
-      type: "page",
-      browserContextId: "ctx-1",
-      canAccessOpener: false,
-    },
-  });
+  attachTarget(browserCdp, "rejected-popup-session", "rejected-popup-target");
   try {
-    const failure = await owner?.settle().catch((cause: unknown) => cause);
+    const failure = await owner.settle().catch((cause: unknown) => cause);
     expect(failure).toBe(rejection);
     expect(projectAnalysisError(rejection).details?.diagnostics).toEqual({
       browser_storage: {
@@ -1695,6 +1617,6 @@ it("retains safe command identity without replacing a typed CDP rejection", asyn
       },
     });
   } finally {
-    await owner?.close();
+    await owner.close();
   }
 });

@@ -50,7 +50,8 @@ const sampledIt = it.runIf(
 );
 const observedIt = it.skipIf(probe.state !== "listening");
 
-type Mode = "tree" | "extra" | "empty" | "burst" | "hold";
+type AdoptionMode = "direct" | "via" | "stay";
+type Mode = AdoptionMode | "tree" | "extra" | "empty" | "burst" | "hold";
 interface Fact {
   readonly name: string;
   readonly pid: number;
@@ -311,6 +312,104 @@ sampledIt.each(["cli", "mcp"] as const)(
             })
           ).normalized_result,
         ).toEqual(fromCli.normalized_result);
+    }
+  },
+);
+
+const expectAdoption = (recorded: readonly Fact[], mode: AdoptionMode) => {
+  expect(recorded.map((f) => f.name)).toEqual([
+    "root",
+    "middle",
+    "worker",
+    "born",
+    "adopted",
+    "final",
+  ]);
+  const [root, middle, worker, born, adopted, final] = recorded;
+  expect(recorded.slice(1).map((f) => f.parent)).toEqual([
+    root?.pid,
+    middle?.pid,
+    worker?.pid,
+    mode === "direct" ? root?.pid : middle?.pid,
+    mode === "stay" ? middle?.pid : root?.pid,
+  ]);
+  expect([adopted?.pid, final?.pid]).toEqual([born?.pid, born?.pid]);
+  return { middle, worker, born };
+};
+
+observedIt(
+  "compares parent endpoints without claiming an intermediate adoption history",
+  async () => {
+    const fixture = await createFixture();
+    const call = await connect();
+    const capture = async (mode: AdoptionMode) => {
+      await fixture.reset();
+      const evidence = await call(
+        "capture_process_scenario",
+        fixture.scenario(mode, false),
+      );
+      const { capture: result, tree } = captureWithTree(evidence);
+      expect(result.exit).toMatchObject({ code: 0, reason: "exited" });
+      const { middle, worker, born } = expectAdoption(
+        await fixture.facts(),
+        mode,
+      );
+      expect(tree.coverage).toMatchObject({
+        state: "observed",
+        completeness: "complete",
+        lost_records: 0,
+        omitted_records: 0,
+        parent_history: {
+          scope: "endpoints_only",
+          unresolved_endpoints: mode === "stay",
+        },
+      });
+      const spawns = tree.events.filter((event) => event.kind === "spawn");
+      expect(spawns).toMatchObject([
+        { pid: middle?.pid, creator: 1 },
+        { pid: worker?.pid, creator: spawns[0]?.process },
+        { pid: born?.pid, creator: spawns[1]?.process },
+      ]);
+      expect(tree.events.filter((e) => e.kind === "exit")).toHaveLength(3);
+      const exit = tree.events.find(
+        (row) => row.kind === "exit" && row.process === spawns[2]?.process,
+      );
+      expect(exit).toMatchObject({
+        basis: "reported",
+        parent: mode === "stay" ? spawns[0]?.process : 1,
+      });
+      if (mode === "stay")
+        expect(exit).not.toHaveProperty("parent_endpoint_difference");
+      else
+        expect(exit).toMatchObject({
+          parent_endpoint_difference: {
+            basis: "derived",
+            creator: spawns[1]?.process,
+          },
+        });
+      return evidence;
+    };
+    const direct = await capture("direct");
+    const via = await capture("via");
+    const stay = await capture("stay");
+    for (const [right, verdict] of [
+      [via, "unchanged"],
+      [stay, "changed"],
+    ] as const) {
+      const comparison = await call("compare_process_captures", {
+        left: direct,
+        right,
+      });
+      expect(comparison.evidence_links).toEqual([
+        direct.evidence_id,
+        right.evidence_id,
+      ]);
+      expect(comparisonOf(comparison)).toMatchObject({
+        process_events: verdict,
+        limitations: expect.arrayContaining([
+          expect.stringContaining("Intermediate adoptions are unknown"),
+        ]),
+      });
     }
   },
 );

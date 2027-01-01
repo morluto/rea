@@ -1,3 +1,5 @@
+import { safeParseBase64UrlJson } from "../domain/safeJson.js";
+import { isRecord } from "../kernel/isRecord.js";
 import {
   fileStatStamp,
   sameFileStatStamp,
@@ -812,42 +814,42 @@ const encodeGuidanceCursor = (cursor: GuidanceCursor): string =>
 
 const decodeGuidanceToken = (token: string, prefix: string) => {
   if (!token.startsWith(prefix)) return undefined;
-  try {
-    const value: unknown = JSON.parse(
-      Buffer.from(token.slice(prefix.length), "base64url").toString("utf8"),
-    );
-    if (typeof value !== "object" || value === null) return undefined;
-    const item = value as Partial<GuidanceCursor & LocatorIdentity>;
-    return item.v === 1 && isDigest(item.bundle) ? item : undefined;
-  } catch {
-    return undefined;
-  }
+  const parsed = safeParseBase64UrlJson(token.slice(prefix.length));
+  if (!parsed.ok || !isRecord(parsed.value)) return undefined;
+  const { v, bundle } = parsed.value;
+  return v === 1 && isDigest(bundle)
+    ? { bundle, value: parsed.value }
+    : undefined;
 };
 
 const decodeGuidanceCursor = (cursor: string): GuidanceCursor | undefined => {
   const item = decodeGuidanceToken(cursor, GUIDANCE_CURSOR_PREFIX);
+  if (item === undefined) return undefined;
+  const { query, offset } = item.value;
   if (
-    item === undefined ||
-    !isDigest(item.query) ||
-    typeof item.offset !== "number" ||
-    !Number.isInteger(item.offset) ||
-    item.offset < 1
+    !isDigest(query) ||
+    typeof offset !== "number" ||
+    !Number.isSafeInteger(offset) ||
+    offset < 1
   )
     return undefined;
-  return item as GuidanceCursor;
+  return { v: 1, bundle: item.bundle, query, offset };
 };
 
 const decodeLocator = (locator: string): LocatorIdentity | undefined => {
   const item = decodeGuidanceToken(locator, GUIDANCE_LOCATOR_PREFIX);
+  if (item === undefined) return undefined;
+  const { guide, ordinal, section } = item.value;
   if (
-    item === undefined ||
-    typeof item.guide !== "string" ||
-    !(MANAGED_SKILL_FILES as readonly string[]).includes(item.guide) ||
-    !Number.isInteger(item.ordinal) ||
-    !isDigest(item.section)
+    typeof guide !== "string" ||
+    !MANAGED_SKILL_FILES.some((file) => file === guide) ||
+    typeof ordinal !== "number" ||
+    !Number.isSafeInteger(ordinal) ||
+    ordinal < 0 ||
+    !isDigest(section)
   )
     return undefined;
-  return item as LocatorIdentity;
+  return { v: 1, bundle: item.bundle, guide, ordinal, section };
 };
 
 const originalOffset = (text: string, remaining: number): number => {

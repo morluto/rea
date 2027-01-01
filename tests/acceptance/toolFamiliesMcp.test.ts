@@ -20,6 +20,7 @@ import { parseMcpToolError } from "../fixtures/mcpToolError.js";
 import { connectLocalToolsMcp } from "../fixtures/localToolsMcp.js";
 import { evidenceSchema } from "../../src/domain/evidence.js";
 import { agentBudgetSummaryResultOf } from "../../src/domain/agentResultBudget.js";
+import { byteEntropySummaryViewResultSchema } from "../../src/domain/analysisView/summarySchemas/byteEntropySummarySchema.js";
 import { managedMemberSummaryViewResultSchema } from "../../src/domain/analysisView/summarySchemas/managedSummarySchemas.js";
 import { buildManagedPeFixture } from "../../src/dotnet/ManagedPe.fixture.js";
 import {
@@ -108,6 +109,83 @@ it.each([
   },
 );
 
+it.each([
+  { families: "native,session", reader: "get_evidence_bundle" },
+  { families: "native", reader: "resources/read" },
+])(
+  "reads the full result via $reader when $families excludes views",
+  async ({ families, reader }) => {
+    const { client, call } = await connectLocalToolsMcp({
+      REA_MCP_TOOL_FAMILIES: families,
+    });
+    const tools = (await client.listTools()).tools;
+    const names = tools.map(({ name }) => name);
+    expect(names).not.toContain("inspect_analysis_view");
+    const path = await createTestTempFile(
+      "rea-summary-parent-",
+      "sample.bin",
+      Buffer.alloc(512),
+    );
+    const result = await call("inspect_byte_entropy", {
+      path,
+      detail: "summary",
+      block_size: 256,
+    });
+    expect(result.isError).not.toBe(true);
+    const { parent_evidence_id: parent } =
+      byteEntropySummaryViewResultSchema.parse(
+        evidenceSchema.parse(result.structuredContent).normalized_result,
+      );
+    await unlink(path);
+    const instructions = client.getInstructions();
+    expect(instructions).toContain("include views for paging before analysis");
+    const expected = {
+      evidence_id: parent,
+      normalized_result: {
+        block_size: 256,
+        blocks: [expect.any(Object), expect.any(Object)],
+      },
+    };
+    expect(names.includes("get_evidence_bundle")).toBe(
+      reader === "get_evidence_bundle",
+    );
+    if (reader === "get_evidence_bundle") {
+      expect(instructions).toContain(
+        "get_evidence_bundle using detail=records and filters.evidence_id=normalized_result.parent_evidence_id",
+      );
+      const record = await call("get_evidence_bundle", {
+        detail: "records",
+        filters: { evidence_id: parent },
+      });
+      expect(record.isError).not.toBe(true);
+      expect(record.structuredContent).toMatchObject({
+        result: { matching_records: 1, records: [expected] },
+      });
+    } else {
+      expect(instructions).not.toContain("get_evidence_bundle");
+      expect(instructions).toContain(
+        "resources/read at rea://evidence/{evidence_id}",
+      );
+      const { contents } = await client.readResource({
+        uri: `rea://evidence/${parent}`,
+      });
+      expect(contents).toHaveLength(1);
+      const [record] = contents;
+      if (record === undefined || !("text" in record))
+        throw new Error("Expected text Evidence");
+      expect(evidenceSchema.parse(JSON.parse(record.text))).toMatchObject(
+        expected,
+      );
+    }
+    expect(
+      tools.find(({ name }) => name === "inspect_byte_entropy")?.inputSchema
+        .properties?.detail,
+    ).toMatchObject({
+      description: expect.stringContaining("inspect_analysis_view if enabled"),
+    });
+  },
+);
+
 it("adds only the view reader and pages a budgeted managed summary without the application family", async () => {
   const families = "managed,session";
   const { client, call } = await connectLocalToolsMcp(
@@ -122,6 +200,9 @@ it("adds only the view reader and pages a budgeted managed summary without the a
   );
   const before = contractsForToolFamilies(new Set(families.split(","))).map(
     ({ name }) => name,
+  );
+  expect(client.getInstructions()).not.toContain(
+    "include views for paging before analysis",
   );
   const listed = (await client.listTools()).tools;
   expect(listed.map(({ name }) => name).sort()).toEqual(

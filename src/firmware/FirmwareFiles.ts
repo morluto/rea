@@ -83,7 +83,7 @@ export class FirmwareFileAccess {
   }
 
   async fileSizeCeiling(signal?: AbortSignal): Promise<number> {
-    return this.resources.run(async () => {
+    const read = async () => {
       assertArtifactReadActive(signal);
       const limits = await readLinuxResourceLimits(
         {
@@ -95,11 +95,12 @@ export class FirmwareFileAccess {
       );
       assertArtifactReadActive(signal);
       return limits.file_bytes;
-    });
+    };
+    return this.resources.run(read, signal);
   }
 
   hash(path: string, signal?: AbortSignal): Promise<string> {
-    return this.resources.run(() => this.#hash(path, signal));
+    return this.resources.run(() => this.#hash(path, signal), signal);
   }
 
   async #hash(path: string, signal?: AbortSignal): Promise<string> {
@@ -120,7 +121,8 @@ export class FirmwareFileAccess {
   }
 
   snapshot(request: FirmwareRequest, root: string, signal: AbortSignal) {
-    return this.resources.run(() => this.#snapshot(request, root, signal));
+    const read = () => this.#snapshot(request, root, signal);
+    return this.resources.run(read, signal);
   }
 
   async #snapshot(request: FirmwareRequest, root: string, signal: AbortSignal) {
@@ -225,7 +227,7 @@ export class FirmwareFileAccess {
     tree: SafeOutputTree,
     signal: AbortSignal,
   ) {
-    return this.resources.run(() =>
+    const read = () =>
       withArtifactRegularFile(
         entry.path,
         this.resources,
@@ -245,8 +247,8 @@ export class FirmwareFileAccess {
             },
             signal,
           ),
-      ),
-    );
+      );
+    return this.resources.run(read, signal);
   }
 
   async report(
@@ -255,7 +257,7 @@ export class FirmwareFileAccess {
     signal?: AbortSignal,
     reportBytes: number = FIRMWARE_LIMITS.reportBytes,
   ): Promise<unknown> {
-    return this.resources.run(() =>
+    const read = () =>
       withArtifactRegularFile(
         path,
         this.resources,
@@ -316,8 +318,8 @@ export class FirmwareFileAccess {
                 )
               : primary,
         );
-      }),
-    );
+      });
+    return this.resources.run(read, signal);
   }
 }
 

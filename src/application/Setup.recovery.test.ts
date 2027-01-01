@@ -709,13 +709,10 @@ const unhealthyManualClientHost = (
   host.distribution = facts.distribution;
   host.doctorHealthy = false;
   host.clients = [
-    {
-      name: "grok_bot",
-      registrationProfile: supportedClientRegistrationProfile("grok_bot"),
+    setupClientAt("grok_bot", "/fixture/home/.grokbot", {
       displayName: "Grok Bot",
-      configPath: "/fixture/home/.grokbot",
       format: "unsupported",
-    },
+    }),
   ];
   return host;
 };

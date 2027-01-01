@@ -361,7 +361,7 @@ export const prepareReferenceSourceImport = async (
           cause: causeValue,
         });
       }
-    });
+    }, options.signal);
   } catch (cause: unknown) {
     if (!(cause instanceof ArtifactReaderFailure)) throw cause;
     return err({

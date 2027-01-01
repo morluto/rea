@@ -211,7 +211,7 @@ export const registerBinaryDiagnosticsCommands = (
     contract("inspect_cpp_classes"),
     callerPathHelp(
       "List the C++ classes, base classes and virtual functions in a Windows or ELF program",
-      "Local x86, x64 or ARM64 PE image",
+      "Local Windows PE (x86, x64, ARM64) or ELF program or library, such as an Android .so",
     ),
     inspectWithService(
       async () =>

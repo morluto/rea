@@ -70,6 +70,10 @@ it.each([
   "rows.find(([name]) => wanted === name)",
   "rows.filter(([tag]) => tag === wanted)[0]",
   "rows.filter(([type]) => wanted === type).at(0)",
+  "rows\n  .find(\n    (row): row is Row => row.name === wanted,\n  )",
+  "rows.findLast(({ name }): name is string => wanted === name)",
+  "rows.filter((row): boolean => row.name === wanted).shift()",
+  "rows\n  .filter(\n    (row) =>\n      row.name === wanted,\n  )\n  .map((row) => row.value)\n  .at(0);",
 ])("counts the first-match lookup %j", (source) => {
   expect(countKeyedFirstMatches(source)).toBe(1);
 });
@@ -120,45 +124,6 @@ it.each([
   "rows.find(([...name]) => name === wanted)",
 ])("does not count %j", (source) => {
   expect(countKeyedFirstMatches(source)).toBe(0);
-});
-
-it("counts predicates with explicit return types", () => {
-  expect(
-    countKeyedFirstMatches(
-      [
-        "rows",
-        "  .find(",
-        "    (row): row is Row => row.name === wanted,",
-        "  )",
-      ].join("\n"),
-    ),
-  ).toBe(1);
-  expect(
-    countKeyedFirstMatches(
-      "rows.findLast(({ name }): name is string => wanted === name)",
-    ),
-  ).toBe(1);
-  expect(
-    countKeyedFirstMatches(
-      "rows.filter((row): boolean => row.name === wanted).shift()",
-    ),
-  ).toBe(1);
-});
-
-it("counts .at(0) after a multiline filter and mapping step", () => {
-  expect(
-    countKeyedFirstMatches(
-      [
-        "rows",
-        "  .filter(",
-        "    (row) =>",
-        "      row.name === wanted,",
-        "  )",
-        "  .map((row) => row.value)",
-        "  .at(0);",
-      ].join("\n"),
-    ),
-  ).toBe(1);
 });
 
 it("counts each lookup in a file", () => {

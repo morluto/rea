@@ -338,7 +338,7 @@ export const readAndroidJniLibraries = async (input: {
       if (failed) throw primary;
       throwIfJadxInterrupted(input.signal);
       return { libraries, inventory };
-    })
+    }, input.signal)
     .catch((cause: unknown) => {
       if (cause instanceof ArtifactReaderFailure && cause.cleanup !== undefined)
         throw analysisClientFailureForOperation(
