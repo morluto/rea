@@ -179,7 +179,8 @@ export const readCliOutputArguments = (
     if (
       argument !== "--version" &&
       argument !== "--json" &&
-      argument !== "--format"
+      argument !== "--format" &&
+      argument !== "--no-retain"
     )
       versionEligible = false;
     if (argument === "--json") {

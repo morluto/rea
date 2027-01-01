@@ -106,3 +106,52 @@ it.each([
     expect(written.stderr).toContain("REA_LOG_LEVEL");
   },
 );
+
+it.each([
+  [["--version", "--json", "--no-retain"]],
+  [["--no-retain", "--version", "--json"]],
+  [["--version", "--no-retain", "--json"]],
+] as [string[]][])("keeps the JSON version report for %j", async (args) => {
+  const written = { stdout: "", stderr: "" };
+  let exitCode = 0;
+  await runOneShotCli(args, {
+    environment: {},
+    runtime: {
+      packageName: "rea-fixture",
+      packageVersion: "1.0.0",
+      versions: process.versions,
+      platform: process.platform,
+      architecture: process.arch,
+    },
+    stdoutIsTerminal: false,
+    resultDestination: new PassThrough(),
+    closedStdoutStatus: 141,
+    writeStdout: (text) => {
+      written.stdout += text;
+    },
+    writeStderr: (text) => {
+      written.stderr += text;
+    },
+    stdoutClosed: () => false,
+    exitCode: () => exitCode,
+    setExitCode: (code) => {
+      exitCode = code;
+    },
+    ownCliResources: () => {
+      throw new Error("The command runtime was loaded");
+    },
+    exit: (code) => {
+      exitCode = code;
+    },
+    exitRequested: () => false,
+  });
+  expect(exitCode).toBe(0);
+  expect(written.stderr).toBe("");
+  expect(JSON.parse(written.stdout)).toMatchObject({
+    name: "rea-fixture",
+    version: "1.0.0",
+    runtime: { id: "node", version: process.versions.node },
+    platform: process.platform,
+    architecture: process.arch,
+  });
+});
