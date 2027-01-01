@@ -14,6 +14,7 @@ import {
   effectiveClientConfiguration,
   mimoCodePostProjectWriteBlocker,
   readApplicableMimoCodeClaudeImport,
+  readShadowedMimoCodeHomeClaudeImport,
   readConfigurationText,
   type ClientConfigurationSource,
   type ClientConfigurationFileError,
@@ -243,6 +244,22 @@ const mimoCodeImportForSetup = async (
   )
     return err(
       `MiMo Code imports the "${PRODUCT_IDENTITY.mcpServerKey}" registration from Claude Code settings in ${imported.value.path}, and that registration is not REA-owned, so setup did not shadow it with a native entry. Rename or remove that registration in ${imported.value.path}, then rerun setup.`,
+    );
+  const home = await readShadowedMimoCodeHomeClaudeImport(
+    client,
+    imported.value,
+    resources,
+  );
+  if (!home.ok) {
+    throwCleanupFailure(home.error, resources);
+    return err(home.error.detail);
+  }
+  if (
+    home.value !== undefined &&
+    clientRegistrationOwnership(home.value.entry, client) !== "owned"
+  )
+    return err(
+      `MiMo Code imports the "${PRODUCT_IDENTITY.mcpServerKey}" registration from Claude Code settings in ${home.value.path}, and that registration is not REA-owned, so setup did not shadow it with a native entry. Rename or remove that registration in ${home.value.path}, then rerun setup.`,
     );
   return ok(imported.value);
 };

@@ -26,6 +26,7 @@ import {
   mergeClientConfigurationDocuments,
   mimoCodePostProjectWriteBlocker,
   readApplicableMimoCodeClaudeImport,
+  readShadowedMimoCodeHomeClaudeImport,
   readClientConfigurationFiles,
   readEffectiveClientRegistrationConfiguration,
   type ClientConfigurationFileError,
@@ -244,6 +245,30 @@ export const prepareRegistration = async (
           ),
         );
       mimoImportEntry = imported.value.entry;
+    }
+    if (client.scope !== "project") {
+      const home = await readShadowedMimoCodeHomeClaudeImport(
+        client.setupClient,
+        imported.value,
+      );
+      if (!home.ok) {
+        throwCleanupFailure(home.error);
+        return err(
+          new ConfigurationError(
+            `${home.error.detail} No settings were written.`,
+          ),
+        );
+      }
+      if (
+        home.value !== undefined &&
+        clientRegistrationOwnership(home.value.entry, client.setupClient) !==
+          "owned"
+      )
+        return err(
+          new ConfigurationError(
+            `MiMo Code imports the "${PRODUCT_IDENTITY.mcpServerKey}" registration from Claude Code settings in ${home.value.path}, and that registration is not REA-owned, so registration did not shadow it with a native entry. Rename or remove that registration in ${home.value.path}, then rerun. No settings were written.`,
+          ),
+        );
     }
   }
   const writeDocument = clientConfigurationForWrite(target.value, layers);

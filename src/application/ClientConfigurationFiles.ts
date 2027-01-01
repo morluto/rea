@@ -1089,15 +1089,24 @@ export const readEffectiveClientRegistrationConfiguration = async (
     const nativeProject = nativeDeclarations.some(
       ({ source }) => source.scope === "project",
     );
-    const imported = await readMimoCodeClaudeImport(
-      nativeProject
-        ? (client.claudeImportPaths ?? [])
-        : [
-            ...(client.claudeImportPaths ?? []),
-            paths.join(project.projectDirectory, ".claude.json"),
-          ],
-      resources,
+    const nativeUser = nativeDeclarations.some(
+      ({ source }) => source.scope !== "project",
     );
+    const projectImportPath = paths.join(
+      project.projectDirectory,
+      ".claude.json",
+    );
+    const importPaths = [
+      ...(nativeUser ? [] : (client.claudeImportPaths ?? [])),
+      ...(nativeProject ||
+      (client.claudeImportPaths ?? []).includes(projectImportPath)
+        ? []
+        : [projectImportPath]),
+    ];
+    const imported =
+      importPaths.length === 0
+        ? ok(undefined)
+        : await readMimoCodeClaudeImport(importPaths, resources);
     if (!imported.ok)
       return err({
         kind: "unreadable",
@@ -1377,13 +1386,17 @@ const readEffectiveUserConfiguration = async (
   ) {
     const importScope = (path: string): ClientRegistrationScope =>
       client.claudeImportPaths?.includes(path) === true ? "user" : "project";
-    const imported = await readMimoCodeClaudeImport(
-      [
-        ...(client.claudeImportPaths ?? []),
-        ...(mimoProjectImportPath === undefined ? [] : [mimoProjectImportPath]),
-      ],
-      resources,
-    );
+    const importPaths = [
+      ...(declarations.length === 0 ? (client.claudeImportPaths ?? []) : []),
+      ...(mimoProjectImportPath === undefined ||
+      (client.claudeImportPaths ?? []).includes(mimoProjectImportPath)
+        ? []
+        : [mimoProjectImportPath]),
+    ];
+    const imported =
+      importPaths.length === 0
+        ? ok(undefined)
+        : await readMimoCodeClaudeImport(importPaths, resources);
     if (!imported.ok)
       return err({
         kind: "unreadable",
@@ -1806,8 +1819,51 @@ export const mimoCodePostProjectWriteBlocker = async ({
     resources,
   );
   if (!project.ok) return project;
-  if (project.value === undefined || owned(project.value.entry))
-    return ok(undefined);
+  if (project.value === undefined) return ok(undefined);
+  const overrides = new Set(client.openCodeUserOverridePaths);
+  const lower = sources.filter(
+    ({ sourcePath }) => sourcePath !== undefined && !overrides.has(sourcePath),
+  );
+  const projectDocument: ClientConfigurationDocument = {
+    document: { mcp: { [PRODUCT_IDENTITY.mcpServerKey]: project.value.entry } },
+    servers: { [PRODUCT_IDENTITY.mcpServerKey]: project.value.entry },
+    serversPath: ["mcp"],
+    dialect: "mimo_code",
+    environmentKey: "environment",
+    legacyServers: {},
+  };
+  const merged = mergeClientConfigurationDocuments(
+    [...lower, projectDocument],
+    platform,
+  );
+  const entry =
+    merged === undefined
+      ? undefined
+      : effectiveClientServer(merged, PRODUCT_IDENTITY.mcpServerKey);
+  if (owned(entry)) return ok(undefined);
+  if (
+    isRecord(entry) &&
+    !Object.hasOwn(entry, "command") &&
+    !Object.hasOwn(entry, "url") &&
+    !sources.some(
+      (source) =>
+        effectiveClientServer(source, PRODUCT_IDENTITY.mcpServerKey) !==
+        undefined,
+    )
+  ) {
+    const home = await readMimoCodeClaudeImport(
+      client.claudeImportPaths ?? [],
+      resources,
+    );
+    if (!home.ok)
+      return err({ kind: "unreadable", scope: "user", ...home.error });
+    if (home.value !== undefined) {
+      if (owned(home.value.entry)) return ok(undefined);
+      return ok(
+        `MiMo Code imports the "${PRODUCT_IDENTITY.mcpServerKey}" registration from Claude Code settings in ${home.value.path}, and that registration is not REA-owned, so writing ${writePath} would shadow it with a native entry. Rename or remove that registration in ${home.value.path}, then rerun.`,
+      );
+    }
+  }
   return ok(
     `MiMo Code project configuration in ${project.value.paths.join(", ")} defines the "${PRODUCT_IDENTITY.mcpServerKey}" registration, and ${writePath} loads after project configuration, so writing it would override that registration. Rename or remove the "${PRODUCT_IDENTITY.mcpServerKey}" registration in ${project.value.paths.join(", ")}, then rerun.`,
   );
@@ -1855,6 +1911,27 @@ export const readApplicableMimoCodeClaudeImport = async (
       ? "user"
       : "project",
   });
+};
+
+export const readShadowedMimoCodeHomeClaudeImport = async (
+  client: SetupClient,
+  imported: MimoCodeClaudeImport | undefined,
+  resources?: ArtifactResourceScope,
+): Promise<
+  Result<MimoCodeClaudeImport | undefined, ClientConfigurationFileError>
+> => {
+  if (
+    imported === undefined ||
+    (client.claudeImportPaths ?? []).includes(imported.path)
+  )
+    return ok(undefined);
+  const home = await readMimoCodeClaudeImport(
+    client.claudeImportPaths ?? [],
+    resources,
+  );
+  return home.ok
+    ? home
+    : err({ kind: "unreadable", scope: "user", ...home.error });
 };
 
 const readPiTrustDocument = async (
