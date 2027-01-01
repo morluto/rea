@@ -15,6 +15,7 @@ import {
   type JavaScriptBindingIndex,
 } from "./javascriptSemanticState.js";
 import { semanticFactoryLoaderMemberAt } from "./javascriptSemanticRequireOrigin.js";
+import { commonJsChunkObjectsSteps } from "./javascriptCommonJsChunkObjects.js";
 
 import { traverseJavaScriptAst } from "./javascriptSemanticTraversal.js";
 
@@ -47,7 +48,7 @@ import { sha256Hex } from "../../kernel/sha256Hex.js";
 
 const retainRegistration = (
   accumulator: AnalysisAccumulator,
-  call: t.CallExpression,
+  node: t.Node,
   modules: JavaScriptBundlerModule[],
   facts: Omit<JavaScriptBundlerRegistration, "modules" | "location">,
 ): void => {
@@ -56,7 +57,7 @@ const retainRegistration = (
     modules: modules.sort((left, right) =>
       compareUnicodeCodePoints(left.module_key, right.module_key),
     ),
-    location: range(call),
+    location: range(node),
   };
   addFindingOnce(
     accumulator,
@@ -65,18 +66,11 @@ const retainRegistration = (
   );
 };
 
-export const inspectBundlerRegistration = (
-  source: string,
-  call: t.CallExpression,
-  accumulator: AnalysisAccumulator,
+const chunkModuleTableEntries = (
+  table: t.Node | null | undefined,
   bindings: JavaScriptSemanticAnalysisState,
-): void => {
-  const runtime = chunkRuntime(call);
-  const entry = call.arguments[0];
-  if (runtime === undefined || !t.isArrayExpression(entry)) return;
-  const chunkIds = entry.elements[0];
-  const table = entry.elements[1];
-  const tableEntries = moduleTableEntries(table, (expression) => {
+): readonly ModuleTableEntry[] | undefined =>
+  moduleTableEntries(table, (expression) => {
     const member = expression.callee;
     return (
       t.isMemberExpression(member) &&
@@ -96,17 +90,30 @@ export const inspectBundlerRegistration = (
       )
     );
   });
-  if (!t.isArrayExpression(chunkIds) || tableEntries === undefined) return;
-  const runtimeValue = runtimeMetadata(
-    entry.elements[2],
-    bindings,
+
+interface BundlerChunk {
+  readonly node: t.Node;
+  readonly bundler: "webpack" | "rspack";
+  readonly runtime: string;
+  readonly chunkIds: t.ArrayExpression;
+  readonly tableEntries: readonly ModuleTableEntry[];
+  readonly runtimeValue: RuntimeMetadata;
+}
+
+const retainBundlerChunk = (
+  source: string,
+  chunk: BundlerChunk,
+  accumulator: AnalysisAccumulator,
+  bindings: JavaScriptSemanticAnalysisState,
+): void => {
+  const { runtime, runtimeValue } = chunk;
+  const recovered = recoverBundlerModules(
+    source,
+    chunk.tableEntries,
     accumulator,
+    { runtime, bindings },
   );
-  const recovered = recoverBundlerModules(source, tableEntries, accumulator, {
-    runtime,
-    bindings,
-  });
-  const chunkKeys = staticArrayValues(chunkIds);
+  const chunkKeys = staticArrayValues(chunk.chunkIds);
   accumulator.unknownFindings += chunkKeys.unknown;
   accumulator.unknownFindings +=
     runtimeValue.unknownEntryModuleKeys +
@@ -116,10 +123,8 @@ export const inspectBundlerRegistration = (
     ...runtimeValue.asyncChunkKeys,
     ...recovered.asyncChunkKeys,
   ]);
-  retainRegistration(accumulator, call, recovered.modules, {
-    bundler: runtime.toLowerCase().includes("rspack")
-      ? ("rspack" as const)
-      : ("webpack" as const),
+  retainRegistration(accumulator, chunk.node, recovered.modules, {
+    bundler: chunk.bundler,
     runtime,
     chunk_keys: chunkKeys.values,
     unknown_chunk_keys: chunkKeys.unknown,
@@ -132,6 +137,82 @@ export const inspectBundlerRegistration = (
       runtimeValue.unknownAsyncChunkKeys + recovered.unknownAsyncChunkKeys,
   });
 };
+
+export const inspectBundlerRegistration = (
+  source: string,
+  call: t.CallExpression,
+  accumulator: AnalysisAccumulator,
+  bindings: JavaScriptSemanticAnalysisState,
+): void => {
+  const runtime = chunkRuntime(call);
+  const entry = call.arguments[0];
+  if (runtime === undefined || !t.isArrayExpression(entry)) return;
+  const chunkIds = entry.elements[0];
+  const tableEntries = chunkModuleTableEntries(entry.elements[1], bindings);
+  if (!t.isArrayExpression(chunkIds) || tableEntries === undefined) return;
+  retainBundlerChunk(
+    source,
+    {
+      node: call,
+      bundler: runtime.toLowerCase().includes("rspack") ? "rspack" : "webpack",
+      runtime,
+      chunkIds,
+      tableEntries,
+      runtimeValue: runtimeMetadata(entry.elements[2], bindings, accumulator),
+    },
+    accumulator,
+    bindings,
+  );
+};
+
+const COMMONJS_CHUNK_RUNTIME = "webpack-commonjs-chunk";
+
+export function* inspectCommonJsChunksSteps(
+  source: string,
+  program: t.Program,
+  accumulator: AnalysisAccumulator,
+  index: JavaScriptBindingIndex,
+): Generator<void, void> {
+  const { bindings } = index;
+  for (const chunk of yield* commonJsChunkObjectsSteps(program, index)) {
+    const chunkIds = chunk.ids.find((value) => t.isArrayExpression(value));
+    const [table] = chunk.modules.flatMap((node) => {
+      const entries = chunkModuleTableEntries(node, bindings);
+      return entries === undefined ||
+        entries.some(({ factory }) => factory === undefined)
+        ? []
+        : [{ node, entries }];
+    });
+    if (chunkIds === undefined || table === undefined) continue;
+    if (!chunk.certain) {
+      accumulator.unknownFindings += 1;
+      continue;
+    }
+    const runtimeValue = runtimeMetadata(
+      chunk.runtime[0],
+      bindings,
+      accumulator,
+    );
+    retainBundlerChunk(
+      source,
+      {
+        node: table.node,
+        bundler: "webpack",
+        runtime: COMMONJS_CHUNK_RUNTIME,
+        chunkIds,
+        tableEntries: table.entries,
+        runtimeValue: chunk.installed
+          ? {
+              ...runtimeValue,
+              unknownEntryModuleKeys: runtimeValue.unknownEntryModuleKeys + 1,
+            }
+          : runtimeValue,
+      },
+      accumulator,
+      bindings,
+    );
+  }
+}
 
 export const inspectBundlerBootstrap = (
   source: string,

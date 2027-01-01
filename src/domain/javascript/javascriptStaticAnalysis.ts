@@ -64,6 +64,7 @@ import {
 import {
   finishBundlerExports,
   inspectBundlerRegistration,
+  inspectCommonJsChunksSteps,
   inspectBundlerBootstrap,
   inspectEsbuildWrapper,
 } from "./javascriptStaticAnalysisBundler.js";
@@ -224,6 +225,7 @@ export function* analyzeParsedJavaScriptStaticSourceSteps(
     index,
     (fact) => addEndpoint(findings, { ...fact, kind: "route" }),
   );
+  yield* inspectCommonJsChunksSteps(source, file.program, accumulator, index);
   yield* traverseStaticSourceSteps(file, findings, bindings, routeScan);
   const routes = yield* routeScan.finishSteps();
   if (accumulator.bundlerExportHelpersObserved)

@@ -519,6 +519,29 @@ export const ambientPathWriteSites = (
 ): readonly (t.Node | undefined)[] =>
   ambientPathEffects(state, path).writes.map(({ node }) => node);
 
+export const commonJsExportFieldEffects = (
+  state: JavaScriptSemanticAnalysisState,
+  field: string,
+): readonly AmbientEffect[] => {
+  const targets = [
+    ["global", "exports", field],
+    ["commonjs-module", "exports", field],
+  ];
+  return [...state.ambientWriteEffects, ...state.ambientEscapeEffects].filter(
+    ({ path }) =>
+      targets.some(
+        (target) =>
+          path[0] === target[0] &&
+          (path[0] !== "global" || path[1] === "exports") &&
+          path
+            .slice(0, target.length)
+            .every((key, index) =>
+              semanticPropertyPathKeyMatches(key, target[index]!),
+            ),
+      ),
+  );
+};
+
 export const bindingMemberEffectMayPrecede = (
   state: JavaScriptSemanticAnalysisState,
   binding: JavaScriptSemanticBindingState,
