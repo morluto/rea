@@ -1055,6 +1055,26 @@ await test("arrow navigation starts at the linked showcase tab", async (t) => {
   assert.ok(await page.locator("#showcase-panel-notion").isVisible());
 });
 
+await test("switching a linked showcase keeps the selected example on reload", async (t) => {
+  closePagesAfter(t, browser);
+  const page = await openShowcase(browser);
+  await page.goto(origin + "/?from=guide#showcase-panel-dino");
+  await page.locator("#showcase-tab-aegis").click();
+  assert.equal(page.url(), origin + "/?from=guide#showcase-panel-aegis");
+  await page.reload();
+  assert.ok(await page.locator("#showcase-panel-aegis").isVisible());
+
+  await page.goto(origin + "/?from=guide#showcase-tab-aegis");
+  await page.locator("#showcase-tab-aegis").press("ArrowRight");
+  assert.equal(page.url(), origin + "/?from=guide#showcase-tab-notion");
+  await page.reload();
+  assert.ok(await page.locator("#showcase-panel-notion").isVisible());
+
+  await page.goto(origin + "/?from=guide#setup");
+  await page.locator("#showcase-tab-dino").click();
+  assert.equal(page.url(), origin + "/?from=guide#setup");
+});
+
 await test("a restored Aegis clock supersedes a pending slider update even when the displayed time matches", async (t) => {
   closePagesAfter(t, browser);
   const page = await openAegis(
