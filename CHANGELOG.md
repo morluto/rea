@@ -91,6 +91,8 @@
 
 - Accept either `0x` or `0X` for ESP flash and partition table offsets in `open_binary`. [#26719](https://github.com/morluto/rea/pull/26719)
 
+- Inventory a DMG that holds a folder macOS cannot list, such as `.Trashes`, and name the folder as omitted. `inspect-artifact` used to fail for the whole image.
+
 - Accept either `0x` or `0X` for the `base_address` of firmware MMIO and vector-table inspection.
 
 - List both Windows PE and ELF files in the path help for `inspect-cpp-classes`. [#26907](https://github.com/morluto/rea/pull/26907) Thanks @Anurag-5ingh.
