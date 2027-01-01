@@ -1,7 +1,12 @@
 import { getEventListeners } from "node:events";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { ResponseBodyCleanup } from "../../providers/ResponseBodyCleanup.js";
 import { expect, it, onTestFinished, vi } from "vitest";
 
+import { createDeferred } from "../../../tests/fixtures/deferred.js";
+import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 import { phaseArrival } from "../../../tests/support/lifecycleHarness.js";
 import { testWaitDeadline, waitFor } from "../../../tests/support/testWait.js";
 
@@ -259,3 +264,51 @@ it.each([
     expect(body.locked).toBe(false);
   },
 );
+
+it("cancels a local state file read while an earlier retained close is pending", async () => {
+  const root = await createTestTempDirectory("rea-state-intake-cancel-");
+  const path = join(root, "state.json");
+  await writeFile(path, "{}");
+  const files = new ArtifactResourceScope();
+  const responses = new ResponseBodyCleanup("state response body");
+  const cleanup = createDeferred<void>();
+  const started = phaseArrival();
+  files.retain({
+    kind: "lease",
+    resource: "earlier state file",
+    lease: {
+      release: () => {
+        started.arrive();
+        return cleanup.promise;
+      },
+    },
+  });
+  const caller = new AbortController();
+  const operation = partDocument(
+    { kind: "file", file: { uri: pathToFileURL(path).href } },
+    DEFAULT_STATE_INTAKE,
+    caller.signal,
+    files,
+    responses,
+  );
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await started.reached(operation, "retained state file close");
+    caller.abort();
+    const outcome = await Promise.race([
+      operation,
+      new Promise<"pending">((resolve) => {
+        timer = setTimeout(() => resolve("pending"), testWaitDeadline());
+      }),
+    ]);
+    expect(outcome).toMatchObject({
+      ok: false,
+      error: { code: -32000, data: { reason: "cancelled" } },
+    });
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+    cleanup.resolve();
+    await files.close();
+    await responses.close();
+  }
+});

@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 
 import { mediaTypeEssence } from "../../domain/analysisView/recordedMediaType.js";
 import {
+  ArtifactReaderFailure,
   ArtifactResourceRetryFailure,
   type ArtifactResourceScope,
 } from "../../resources/index.js";
@@ -19,6 +20,7 @@ import {
 } from "../../filesystem/readStableFileBytes.js";
 import {
   RegularFileCleanupFailure,
+  regularFileCancellation,
   withOwnedRegularFile,
 } from "../../filesystem/OwnedRegularFile.js";
 import { decodeStrictUtf8 } from "../../domain/strictUtf8.js";
@@ -151,32 +153,38 @@ const STILL_OPEN: RpcError = {
 
 const readStateFile = async (
   path: string,
+  cancel: AbortSignal,
   files: ArtifactResourceScope,
 ): Promise<Result<Buffer, RpcError>> => {
   try {
-    return ok(
-      await files.run(() =>
-        withOwnedRegularFile(
-          path,
-          {
-            symlinks: "follow",
-            retainFailedClose: (owner) =>
-              files.retain({
-                kind: "file-handle",
-                resource: path,
-                handle: owner,
-              }),
-          },
-          ({ handle }) =>
-            readStableFileBytes(handle, path, STATE_INTAKE_LIMIT_BYTES, {
-              symlinks: "follow",
+    const read = () =>
+      withOwnedRegularFile(
+        path,
+        {
+          symlinks: "follow",
+          signal: cancel,
+          retainFailedClose: (owner) =>
+            files.retain({
+              kind: "file-handle",
+              resource: path,
+              handle: owner,
             }),
-        ),
-      ),
-    );
+        },
+        ({ handle }) =>
+          readStableFileBytes(handle, path, STATE_INTAKE_LIMIT_BYTES, {
+            symlinks: "follow",
+            signal: cancel,
+          }),
+      );
+    return ok(await files.run(read, cancel));
   } catch (cause: unknown) {
     if (cause instanceof RegularFileCleanupFailure) return err(CLOSE_FAILED);
     if (cause instanceof ArtifactResourceRetryFailure) return err(STILL_OPEN);
+    if (
+      regularFileCancellation(cause) !== undefined ||
+      (cause instanceof ArtifactReaderFailure && cause.reason === "cancelled")
+    )
+      return err(CANCELLED);
     return err(
       cause instanceof RegularFileCapacityError
         ? TOO_LARGE
@@ -354,7 +362,7 @@ const fileBytes = async (
   if (url.protocol !== "file:")
     return err(invalidParams("a file uri is a file:// or https:// URL"));
   const path = localFilePath(url);
-  return path.ok ? readStateFile(path.value, files) : path;
+  return path.ok ? readStateFile(path.value, cancel, files) : path;
 };
 
 export const partDocument = async (
