@@ -924,16 +924,8 @@ export const systemUninstallHost = (
                 const projectEntry = project.value?.entry;
                 const projectLauncherSupersedes =
                   isRecord(projectEntry) &&
-                  ((Object.hasOwn(projectEntry, "command") &&
-                    !isDeepStrictEqual(
-                      projectEntry.command,
-                      candidate.entry.command,
-                    )) ||
-                    (Object.hasOwn(projectEntry, "url") &&
-                      !isDeepStrictEqual(
-                        projectEntry.url,
-                        candidate.entry.url,
-                      )));
+                  (Object.hasOwn(projectEntry, "command") ||
+                    Object.hasOwn(projectEntry, "url"));
                 if (!importIsHome)
                   return (
                     !projectLauncherSupersedes &&

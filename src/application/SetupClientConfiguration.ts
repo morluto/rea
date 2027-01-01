@@ -96,6 +96,7 @@ import { preservePrivateRecoveryBackup } from "./ClientRegistrationBackup.js";
 import type {
   ClientConfigurationInspection,
   ClientConfigurationResult,
+  SetupActionTarget,
   SetupProviderEnvironment,
 } from "./SetupTypes.js";
 import {
@@ -106,6 +107,7 @@ import {
 import { planClientDeadlines } from "./ClientDeadlines.js";
 import {
   mimoCodeClaudeImportDocument,
+  mimoCodeImportScopeConflict,
   type MimoCodeClaudeImport,
 } from "./MimoCodeClaudeImport.js";
 import type { McpToolTimeoutInputs } from "../config/mcpStartupPolicy.js";
@@ -259,6 +261,7 @@ const mimoCodeImportForSetup = async (
   sources: readonly ClientConfigurationSource[],
   platform: NodeJS.Platform,
   resources?: ArtifactResourceScope,
+  explicitEnvironment: Readonly<Record<string, string | undefined>> = {},
 ): Promise<Result<MimoCodeClaudeImport | undefined, string>> => {
   if (client.format !== "mimo_code") return ok(undefined);
   const projectBlocker = await mimoCodePostProjectWriteBlocker({
@@ -312,6 +315,19 @@ const mimoCodeImportForSetup = async (
   )
     return err(
       `MiMo Code imports the "${PRODUCT_IDENTITY.mcpServerKey}" registration from Claude Code settings in ${home.value.path}, and that registration is not REA-owned, so setup did not shadow it with a native entry. Rename or remove that registration in ${home.value.path}, then rerun setup.`,
+    );
+  if (
+    home.value !== undefined &&
+    imported.value !== undefined &&
+    mimoCodeImportScopeConflict(
+      home.value.entry,
+      imported.value.entry,
+      explicitEnvironment,
+      platform,
+    )
+  )
+    return err(
+      `MiMo Code imports the "${PRODUCT_IDENTITY.mcpServerKey}" registration from Claude Code settings in ${home.value.path} and in ${imported.value.path}, with different environment or timeout settings for each scope. One global native registration cannot preserve both, so setup did not shadow either import. Align the settings in those files, or remove one registration, then rerun setup.`,
     );
   return ok(imported.value);
 };
@@ -417,6 +433,8 @@ const configureClientDocument = async (
     client,
     files.value,
     platform,
+    undefined,
+    environment,
   );
   if (!mimoImport.ok)
     return {
@@ -838,6 +856,7 @@ const readClientRefresh = async (
     files.value,
     platform,
     resources,
+    providerEnvironment,
   );
   const desiredResult = await clientConfigurationDesired(
     client,
@@ -1162,18 +1181,38 @@ export const inspectClientConfiguration = async (
           ? "create"
           : "already_current";
     const backupPath =
-      (inspection.status === "already_current"
-        ? undefined
-        : inspection.backupPath) ??
-      (refreshed.status === "already_current"
-        ? undefined
-        : refreshed.backupPath);
+      refreshed.status === "already_current" ? undefined : refreshed.backupPath;
+    const targets: readonly SetupActionTarget[] = [
+      ...(inspection.status === "already_current"
+        ? []
+        : [
+            {
+              path: resolvedClient.configPath,
+              operation: inspection.status,
+              ...(inspection.backupPath === undefined
+                ? {}
+                : { backupPath: inspection.backupPath }),
+            },
+          ]),
+      ...(refreshed.status === "already_current"
+        ? []
+        : [
+            {
+              path: refreshClient.configPath,
+              operation: refreshed.status,
+              ...(refreshed.backupPath === undefined
+                ? {}
+                : { backupPath: refreshed.backupPath }),
+            },
+          ]),
+    ];
     combined =
       status === "already_current"
-        ? { status }
+        ? { status, targets }
         : {
             status,
             ...(backupPath === undefined ? {} : { backupPath }),
+            targets,
           };
   }
   const withTarget: ClientConfigurationInspection =
@@ -1243,6 +1282,8 @@ const inspectClientDocument = async (
       client,
       files.value,
       platform,
+      undefined,
+      providerEnvironment,
     );
     if (!mimoImport.ok) return err(mimoImport.error);
     const ownershipBlocker = writeTargetOwnershipBlocker(

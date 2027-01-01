@@ -13,6 +13,7 @@ import {
   SYSTEM_PACKAGE_MANAGER_TARGET,
   type ClientConfigurationInspection,
   type SetupAction,
+  type SetupActionTarget,
   type SetupClientState,
   type SetupHost,
   type SetupProviderEnvironment,
@@ -394,6 +395,24 @@ const plannedClientWrites = (
             ...(inspection.additionalTargetPath === undefined
               ? {}
               : { additionalTargetPath: inspection.additionalTargetPath }),
+            ...(inspection.targets === undefined ||
+            inspection.targets.length === 0
+              ? inspection.additionalTargetPath === undefined ||
+                inspection.status !== "already_current"
+                ? {}
+                : {
+                    targets: [
+                      {
+                        path: inspection.additionalTargetPath,
+                        operation: "update" as const,
+                      },
+                      {
+                        path: (inspection.targetClient ?? client).configPath,
+                        operation: "update" as const,
+                      },
+                    ],
+                  }
+              : { targets: inspection.targets }),
           },
         ]
       : [],
@@ -411,6 +430,7 @@ const setupPlan = (input: {
     readonly operation: "create" | "update";
     readonly backupPath?: string;
     readonly additionalTargetPath?: string;
+    readonly targets?: readonly SetupActionTarget[];
   }[];
   readonly providerEnvironment: SetupProviderEnvironment;
   readonly clientEnvironments?:
@@ -454,6 +474,7 @@ const setupPlan = (input: {
         operation,
         backupPath,
         additionalTargetPath,
+        targets,
       }): SetupAction => {
         const prerequisite = quitBeforeSetupPrerequisite(client);
         const environment = clientEnvironment(input, client);
@@ -473,6 +494,7 @@ const setupPlan = (input: {
           external: false,
           operation,
           ...(backupPath === undefined ? {} : { backupPath }),
+          ...(targets === undefined ? {} : { targets }),
           ...(prerequisite === undefined ? {} : { prerequisite }),
         };
       },

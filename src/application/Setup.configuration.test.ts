@@ -240,8 +240,17 @@ describe("setup workflow", () => {
     host.clients = [client];
     host.clientInspections.set("mimo_code", {
       status: "update",
+      backupPath: `${client.configPath}.bak`,
       targetClient: client,
       additionalTargetPath: baselinePath,
+      targets: [
+        { path: baselinePath, operation: "create" },
+        {
+          path: client.configPath,
+          operation: "update",
+          backupPath: `${client.configPath}.bak`,
+        },
+      ],
     });
     const configure = vi.spyOn(host, "configureClient");
     const confirm = vi.fn<SetupConfirmation>((actions) => {
@@ -250,6 +259,14 @@ describe("setup workflow", () => {
       );
       expect(action?.target).toBe(client.configPath);
       expect(action?.detail).toContain(baselinePath);
+      expect(action?.targets).toEqual([
+        { path: baselinePath, operation: "create" },
+        {
+          path: client.configPath,
+          operation: "update",
+          backupPath: `${client.configPath}.bak`,
+        },
+      ]);
       expect(configure).not.toHaveBeenCalled();
       return Promise.resolve(true);
     });

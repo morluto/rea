@@ -94,17 +94,25 @@ export type ClientConfigurationResult =
       };
     };
 
+export interface SetupActionTarget {
+  readonly path: string;
+  readonly operation: "create" | "update";
+  readonly backupPath?: string;
+}
+
 export type ClientConfigurationInspection =
   | {
       readonly status: "already_current";
       readonly targetClient?: SetupClient;
       readonly additionalTargetPath?: string;
+      readonly targets?: readonly SetupActionTarget[];
     }
   | {
       readonly status: "create" | "update";
       readonly backupPath?: string;
       readonly targetClient?: SetupClient;
       readonly additionalTargetPath?: string;
+      readonly targets?: readonly SetupActionTarget[];
     }
   | {
       readonly status: "invalid";
@@ -236,6 +244,7 @@ export interface SetupAction {
   readonly external: boolean;
   readonly operation: "create" | "update" | "install";
   readonly backupPath?: string;
+  readonly targets?: readonly SetupActionTarget[];
   readonly networkOrigins?: readonly string[];
   readonly commands?: readonly string[];
   readonly toolFamilies?: string;

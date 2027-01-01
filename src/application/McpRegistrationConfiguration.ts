@@ -47,6 +47,7 @@ import { readOpenCodePolicyBlock } from "./OpenCodePolicy.js";
 import { admitClientStdioConnection } from "./ClientRegistrationConnection.js";
 import type { McpRegistrationClient } from "./McpRegistrationCatalog.js";
 import { readRegularFileTextSnapshot } from "../process/RegularFileRead.js";
+import { mimoCodeImportScopeConflict } from "./MimoCodeClaudeImport.js";
 
 const registrationLocation = (client: McpRegistrationClient) => ({
   ...client.setupClient,
@@ -217,6 +218,7 @@ export const prepareRegistration = async (
       ? mimoCodeNativeRegistration(layers)
       : undefined;
   let mimoImportEntry: Record<string, unknown> | undefined;
+  let mimoImportPath: string | undefined;
   let mimoImportHome = false;
   if (
     client.id === "mimo-code" &&
@@ -259,6 +261,7 @@ export const prepareRegistration = async (
           ),
         );
       mimoImportEntry = imported.value.entry;
+      mimoImportPath = imported.value.path;
       mimoImportHome = (client.setupClient.claudeImportPaths ?? []).includes(
         imported.value.path,
       );
@@ -284,6 +287,21 @@ export const prepareRegistration = async (
         return err(
           new ConfigurationError(
             `MiMo Code imports the "${PRODUCT_IDENTITY.mcpServerKey}" registration from Claude Code settings in ${home.value.path}, and that registration is not REA-owned, so registration did not shadow it with a native entry. Rename or remove that registration in ${home.value.path}, then rerun. No settings were written.`,
+          ),
+        );
+      if (
+        home.value !== undefined &&
+        mimoImportEntry !== undefined &&
+        mimoCodeImportScopeConflict(
+          home.value.entry,
+          mimoImportEntry,
+          {},
+          platform,
+        )
+      )
+        return err(
+          new ConfigurationError(
+            `MiMo Code imports the "${PRODUCT_IDENTITY.mcpServerKey}" registration from Claude Code settings in ${home.value.path} and in ${mimoImportPath}, with different environment or timeout settings for each scope. One global native registration cannot preserve both, so registration did not shadow either import. Align the settings in those files, or remove one registration, then rerun. No settings were written.`,
           ),
         );
     }
@@ -356,14 +374,30 @@ export const prepareRegistration = async (
       mimoImportEntry,
   );
   if (!replaced.ok) return replaced;
+  const importAboveTarget =
+    mimoImportEntry !== undefined &&
+    !mimoImportHome &&
+    !(client.setupClient?.openCodeUserOverridePaths ?? []).includes(
+      client.configPath,
+    );
   const desiredEntry =
     mimoImportEntry === undefined
       ? replaced.value
-      : mergeMimoCodeNativeEntryLayers(
-          mimoImportEntry,
-          replaced.value,
-          platform,
-        );
+      : importAboveTarget
+        ? mergeMimoCodeNativeEntryLayers(
+            replaced.value,
+            Object.fromEntries(
+              Object.entries(mimoImportEntry).filter(([key]) =>
+                ["environment", "timeout", "enabled"].includes(key),
+              ),
+            ),
+            platform,
+          )
+        : mergeMimoCodeNativeEntryLayers(
+            mimoImportEntry,
+            replaced.value,
+            platform,
+          );
   const desiredValue =
     mimoProjectEntry === undefined
       ? desiredEntry

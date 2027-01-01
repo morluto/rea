@@ -9,6 +9,7 @@ import { errorMessage } from "../kernel/errorMessage.js";
 import { readRegularFileText } from "../process/RegularFileRead.js";
 import { RegularFileCleanupFailure } from "../filesystem/OwnedRegularFile.js";
 import type { ArtifactResourceScope } from "../resources/index.js";
+import { environmentKey } from "../process/snapshotEnvironment.js";
 
 export interface MimoCodeClaudeImport {
   readonly path: string;
@@ -152,3 +153,38 @@ export const mimoCodeClaudeImportDocument = (
   environmentKey: "environment",
   legacyServers: {},
 });
+
+export const mimoCodeImportScopeConflict = (
+  homeEntry: Record<string, unknown>,
+  projectEntry: Record<string, unknown>,
+  explicitEnvironment: Readonly<Record<string, string | undefined>>,
+  platform: NodeJS.Platform,
+): boolean => {
+  if (
+    homeEntry.timeout !== undefined &&
+    projectEntry.timeout !== undefined &&
+    homeEntry.timeout !== projectEntry.timeout
+  )
+    return true;
+  const homeEnvironment = stringRecord(homeEntry.environment) ?? {};
+  const projectEnvironment = stringRecord(projectEntry.environment) ?? {};
+  const explicit = new Set(
+    Object.keys(explicitEnvironment).map((key) =>
+      environmentKey(key, platform),
+    ),
+  );
+  const projectByKey = new Map(
+    Object.entries(projectEnvironment).map(([key, value]) => [
+      environmentKey(key, platform),
+      value,
+    ]),
+  );
+  return Object.entries(homeEnvironment).some(([key, value]) => {
+    const identity = environmentKey(key, platform);
+    return (
+      !explicit.has(identity) &&
+      projectByKey.has(identity) &&
+      projectByKey.get(identity) !== value
+    );
+  });
+};

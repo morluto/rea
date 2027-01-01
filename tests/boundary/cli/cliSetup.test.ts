@@ -1026,6 +1026,41 @@ describe("setup review", () => {
     expect(stderr).not.toContain("Install REA build-computer runtime");
   });
 
+  it("shows every file a two-file client repair changes with its own backup", () => {
+    const plan: readonly SetupAction[] = [
+      {
+        id: "configure_client:mimo_code",
+        kind: "configure_client",
+        label: "MiMo Code",
+        target: "/fixture/home/.mimocode/mimocode.jsonc",
+        detail: "Add the REA MCP registration for MiMo Code.",
+        external: false,
+        operation: "update",
+        backupPath: "/fixture/home/.mimocode/mimocode.jsonc.bak",
+        targets: [
+          {
+            path: "/fixture/home/.config/mimocode/mimocode.jsonc",
+            operation: "create",
+          },
+          {
+            path: "/fixture/home/.mimocode/mimocode.jsonc",
+            operation: "update",
+            backupPath: "/fixture/home/.mimocode/mimocode.jsonc.bak",
+          },
+        ],
+      },
+    ];
+    const stderr = rendered(() =>
+      renderSetupPlan({ plannedActions: plan }, "Dry run complete."),
+    );
+    expect(stderr).toContain(
+      "Adds /fixture/home/.config/mimocode/mimocode.jsonc",
+    );
+    expect(stderr).toContain(
+      "Changes /fixture/home/.mimocode/mimocode.jsonc (a backup is kept at /fixture/home/.mimocode/mimocode.jsonc.bak)",
+    );
+  });
+
   it("does not announce changes for an empty plan", () => {
     const unchanged = rendered(() =>
       renderSetupPlan({ plannedActions: [] }, "Dry run complete."),
