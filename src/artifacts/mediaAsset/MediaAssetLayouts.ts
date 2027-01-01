@@ -66,6 +66,7 @@ export const admitMediaAssetRegions = (
 };
 const MAX_VENDOR_BYTES = 4096;
 const XMA2_FMT_READ_BYTES = 52;
+const XMA2_SEEK_ENTRY_BYTES = 4;
 const XMA2WAVEFORMATEX_EXTRA_BYTES = 34;
 const WAVEFORMATEX_BYTES = 18;
 
@@ -696,6 +697,29 @@ const chunkFileSuffix = (id: string): string => {
 const chunkLabel = (id: string): string =>
   JSON.stringify(id).slice(1, -1) || "chunk";
 
+const xma2BlockLimitations = (
+  xma2: NonNullable<RiffXma2Metadata["xma2"]>,
+  dataBytes: number | undefined,
+  seekBytes: number | undefined,
+): string[] => {
+  const limitations: string[] = [];
+  if (xma2.block_count === 0) return limitations;
+  if (
+    dataBytes !== undefined &&
+    xma2.bytes_per_block > 0 &&
+    Math.ceil(dataBytes / xma2.bytes_per_block) !== xma2.block_count
+  )
+    limitations.push(
+      `The data chunk declares ${String(dataBytes)} bytes, inconsistent with an XMA2 block count of ${String(xma2.block_count)} at ${String(xma2.bytes_per_block)} bytes per block. Only the last block may be shorter.`,
+    );
+  const expectedSeekBytes = xma2.block_count * XMA2_SEEK_ENTRY_BYTES;
+  if (seekBytes !== undefined && seekBytes !== expectedSeekBytes)
+    limitations.push(
+      `The seek chunk declares ${String(seekBytes)} bytes, but an XMA2 block count of ${String(xma2.block_count)} requires ${String(expectedSeekBytes)} bytes in the seek table.`,
+    );
+  return limitations;
+};
+
 export const riffXma2Layout = async (
   header: Buffer,
   fileSize: number,
@@ -757,8 +781,12 @@ export const riffXma2Layout = async (
   const regions: MediaAssetRegion[] = [];
   let fmt: RiffXma2Metadata["chunks"][number] | undefined;
   let laterFmt = 0;
+  let dataChunks = 0;
+  let dataBytes = 0;
+  let seekChunks = 0;
+  let seekBytes = 0;
   let at = 12;
-  let incompleteFraming = false;
+  let incompleteFraming = declaredEnd > fileSize;
   let nonzeroPadBytes = 0;
   let firstNonzeroPadOffset: number | undefined;
   const limitations: string[] = [];
@@ -794,6 +822,12 @@ export const riffXma2Layout = async (
     if (id === "fmt ") {
       if (fmt === undefined) fmt = chunk;
       else laterFmt++;
+    } else if (id === "data") {
+      dataChunks++;
+      dataBytes = size;
+    } else if (id === "seek") {
+      seekChunks++;
+      seekBytes = size;
     }
     chunks.push(chunk);
     if (payloadEnd > containerEnd) {
@@ -913,6 +947,16 @@ export const riffXma2Layout = async (
       }
     : null;
 
+  const blockLimitations =
+    !incompleteFraming && laterFmt === 0 && xma2 !== null
+      ? xma2BlockLimitations(
+          xma2,
+          dataChunks === 1 ? dataBytes : undefined,
+          seekChunks === 1 ? seekBytes : undefined,
+        )
+      : [];
+  limitations.push(...blockLimitations);
+
   // Keep the original fmt fields and byte coverage independent of whether
   // the declared stream geometry and playback interval are usable.
   if (channels === 0) limitations.push("WAVE fmt declares zero channels.");
@@ -953,7 +997,9 @@ export const riffXma2Layout = async (
     regions: fitted.regions,
     limitations: allLimitations,
     regionsExamined:
-      incompleteFraming || nonzeroPadBytes > 0 ? "unknown" : "complete",
+      incompleteFraming || nonzeroPadBytes > 0 || blockLimitations.length > 0
+        ? "unknown"
+        : "complete",
   };
 };
 

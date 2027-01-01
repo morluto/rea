@@ -1041,6 +1041,119 @@ describe("RIFF XMA2 headers", () => {
 
 const fmt = (): Buffer => riffXma2Fixture().subarray(12, 12 + 8 + 52);
 
+describe("XMA2 block counts", () => {
+  const twoBlocks = () => {
+    const format = fmt();
+    format.writeUInt32LE(4096, 8 + 28);
+    format.writeUInt16LE(2, 8 + 50);
+    return format;
+  };
+
+  it.each([
+    [4096, "unknown"],
+    [6144, "complete"],
+    [8192, "complete"],
+    [10_240, "unknown"],
+  ] as const)(
+    "checks two 4096-byte XMA2 blocks against %i data bytes",
+    async (length, status) => {
+      const data = Buffer.alloc(length, 2);
+      const result = await read(
+        "riff-xma2",
+        riff([twoBlocks(), chunk("data", data)]),
+      );
+      expect(result.metadata).toMatchObject({
+        extent_check: "consistent",
+        xma2: { bytes_per_block: 4096, block_count: 2 },
+      });
+      expect(result.coverage[0]?.status).toBe(status);
+      if (status === "unknown")
+        expectCoverageLimitation(result, "XMA2 block count of 2");
+      else expect(result.coverage[0]?.limitations).toEqual([]);
+      expect(result.contents.get("chunks/1.data")?.equals(data)).toBe(true);
+    },
+  );
+
+  it.each([
+    [0, "unknown"],
+    [4, "unknown"],
+    [7, "unknown"],
+    [8, "complete"],
+    [12, "unknown"],
+  ] as const)(
+    "checks two XMA2 blocks against %i seek bytes excluding RIFF padding",
+    async (length, status) => {
+      const seek = Buffer.alloc(length, 1);
+      const bytes = riff([
+        twoBlocks(),
+        chunk("seek", seek),
+        Buffer.alloc(length % 2),
+        chunk("data", Buffer.alloc(6144)),
+      ]);
+      const result = await read("riff-xma2", bytes);
+      expect(result.metadata).toMatchObject({ extent_check: "consistent" });
+      expect(result.coverage[0]?.status).toBe(status);
+      if (status === "unknown")
+        expectCoverageLimitation(result, "requires 8 bytes in the seek table");
+      else expect(result.coverage[0]?.limitations).toEqual([]);
+      expect(result.contents.get("chunks/1.seek")?.equals(seek)).toBe(true);
+    },
+  );
+
+  it("checks the seek length independently of the data block size", async () => {
+    const bytes = riff([
+      fmt(),
+      chunk("data", Buffer.alloc(2048)),
+      chunk("seek", Buffer.alloc(8)),
+    ]);
+    const result = await read("riff-xma2", bytes);
+    expect(result.coverage[0]?.status).toBe("unknown");
+    expectCoverageLimitation(result, "requires 4 bytes in the seek table");
+  });
+
+  it.each(["data", "seek"])(
+    "does not assume a unique %s chunk when the next header is missing",
+    async (id) => {
+      const payload = Buffer.alloc(id === "data" ? 4096 : 4, 1);
+      const other =
+        id === "data"
+          ? chunk("seek", Buffer.alloc(8))
+          : chunk("data", Buffer.alloc(8192));
+      const part = chunk(id, payload);
+      const whole = riff([twoBlocks(), other, part, part]);
+      const result = await read("riff-xma2", whole.subarray(0, -part.length));
+      expect(result.metadata).toMatchObject({
+        extent_check: "truncated",
+        xma2: { block_count: 2 },
+      });
+      expect(result.coverage).toEqual([
+        {
+          status: "unknown",
+          limitations: [expect.stringContaining("the file is truncated")],
+        },
+      ]);
+      expect(result.contents.get(`chunks/2.${id}`)?.equals(payload)).toBe(true);
+    },
+  );
+
+  it("checks a complete RIFF form even when another data chunk follows it", async () => {
+    const data = chunk("data", Buffer.alloc(4096));
+    const bytes = Buffer.concat([riff([twoBlocks(), data]), data]);
+    const result = await read("riff-xma2", bytes);
+    expect(result.metadata).toMatchObject({ extent_check: "trailing-bytes" });
+    expectCoverageLimitation(result, "XMA2 block count of 2");
+  });
+
+  it("does not treat either of two seek chunks as the entire table", async () => {
+    const seek = chunk("seek", Buffer.alloc(4));
+    const result = await read(
+      "riff-xma2",
+      riff([twoBlocks(), seek, seek, chunk("data", Buffer.alloc(8192))]),
+    );
+    expect(result.coverage).toEqual([{ status: "complete", limitations: [] }]);
+  });
+});
+
 describe("RIFF chunks preceding the WAVE format", () => {
   const leading = () => [
     chunk("JUNK", Buffer.of(1, 2, 3)),

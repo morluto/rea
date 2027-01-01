@@ -182,6 +182,19 @@ disagreement is reported as a fact, not a refusal:
 - A RIFF `fmt ` chunk whose `cbSize` extends past its own body has a
   truncated extent and unknown coverage. Verified fields and in-bounds
   chunks remain available.
+- For a single XMA2 `fmt ` and `data` chunk with nonzero `block_count`
+  and `bytes_per_block`, the declared data length must fit that many
+  [XMA2 blocks](https://docs.xbox.com/reference/audio/xma2defs/structs/xma2waveformatex).
+  Only the final block can be shorter. For example, two 4096-byte blocks
+  can occupy 6144 bytes, but 4096 bytes leave no room for the second block.
+- A single `seek` chunk must hold one four-byte entry per declared XMA2
+  block when there is one `fmt ` chunk and `block_count` is nonzero.
+  The reader checks the length excluding RIFF padding. It does not require
+  a seek table or interpret the entries. Either a data or a seek length
+  mismatch makes coverage unknown even when the RIFF extent is consistent.
+  Both length checks require complete RIFF framing. A file cut between
+  chunks can hide another `data` or `seek` chunk. In-bounds chunks remain
+  available for extraction.
 - A Bink frame-offset table that ends past the file is not listed. A region
   is never clipped.
 
