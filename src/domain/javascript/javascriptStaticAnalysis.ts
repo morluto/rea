@@ -64,7 +64,7 @@ import {
 import {
   finishBundlerExports,
   inspectBundlerRegistration,
-  inspectCommonJsChunk,
+  inspectCommonJsChunksSteps,
   inspectBundlerBootstrap,
   inspectEsbuildWrapper,
 } from "./javascriptStaticAnalysisBundler.js";
@@ -225,6 +225,7 @@ export function* analyzeParsedJavaScriptStaticSourceSteps(
     index,
     (fact) => addEndpoint(findings, { ...fact, kind: "route" }),
   );
+  yield* inspectCommonJsChunksSteps(source, file.program, accumulator, index);
   yield* traverseStaticSourceSteps(file, findings, bindings, routeScan);
   const routes = yield* routeScan.finishSteps();
   if (accumulator.bundlerExportHelpersObserved)
@@ -491,8 +492,6 @@ const inspectNode = (
 ): void => {
   const { source, accumulator } = findings;
   inspectElectronStaticNode(node, findings);
-  if (t.isProgram(node) || t.isBlockStatement(node))
-    inspectCommonJsChunk(source, node, accumulator, bindings);
   if (t.isCallExpression(node)) {
     inspectBundlerBootstrap(source, node, accumulator, bindings);
     inspectBundlerRegistration(source, node, accumulator, bindings);

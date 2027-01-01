@@ -98,6 +98,26 @@ it.each([
     '(()=>{var e={ids:[792]};e.modules={44(e,t,r){r(7)},7(e){e.exports=1}};var t=require("./runtime.js");t.C(e),t(44)})();',
     ["792"],
   ],
+  [
+    "unminified",
+    `"use strict";
+(() => {
+var exports = {};
+exports.id = 792;
+exports.ids = [792];
+exports.modules = {
+/***/ 44: /***/ ((module, exports, __webpack_require__) => { __webpack_require__(7); }),
+/***/ 7: /***/ ((module) => { module.exports = 1; })
+};
+// load runtime
+var __webpack_require__ = require("./runtime.js");
+__webpack_require__.C(exports);
+var __webpack_exec__ = (moduleId) => (__webpack_require__(__webpack_require__.s = moduleId))
+var __webpack_exports__ = (__webpack_exec__(44));
+module.exports = __webpack_exports__;
+})();`,
+    ["792"],
+  ],
 ])(
   "recovers an entry chunk handed to an external runtime: %s",
   (_form, source, chunk_keys) => {
@@ -117,20 +137,9 @@ it.each([
 
 it.each([
   [
-    "redeclared",
-    "var r=require('./runtime.js');var c={ids:[1],modules:{1(){}}};r.C(c);var c={ids:[2],modules:{2(){}}};r.C(c);",
-    [
-      ["1", "1"],
-      ["2", "2"],
-    ],
-  ],
-  [
-    "reassigned",
-    "var r=require('./runtime.js'),c={ids:[1],modules:{1(){}}};r.C(c),c={ids:[2],modules:{2(){}}},r.C(c);",
-    [
-      ["1", "1"],
-      ["2", "2"],
-    ],
+    "assigned after its declaration",
+    "var r=require('./runtime.js'),c;c={ids:[1],modules:{1(){}}};r.C(c);",
+    [["1", "1"]],
   ],
   [
     "changed after the call",
@@ -138,8 +147,8 @@ it.each([
     [["1", "1"]],
   ],
   [
-    "replaced by an unknown value",
-    "var r=require('./runtime.js'),c={ids:[1],modules:{1(){}}};r.C(c);c=load();r.C(c);",
+    "replaced after the call",
+    "var r=require('./runtime.js'),c={ids:[1],modules:{1(){}}};r.C(c);c=load();",
     [["1", "1"]],
   ],
   [
@@ -147,8 +156,13 @@ it.each([
     "var r=require('./runtime.js'),c={ids:[1],modules:{1(){}},...{ids:[2],modules:{2(){}}}};r.C(c);",
     [["2", "2"]],
   ],
+  [
+    "changed through an alias",
+    "var r=require('./runtime.js'),c={ids:[1],modules:{1(){}}},d=c;d.modules={2(){}};r.C(c);",
+    [["1", "2"]],
+  ],
 ])(
-  "reads each installed chunk as it was passed: %s",
+  "reads an installed chunk as it was passed: %s",
   (_change, source, expected) => {
     expect(
       registrations(source).flatMap(({ chunk_keys, modules }) =>
@@ -158,12 +172,81 @@ it.each([
   },
 );
 
-it("reports an installed exports object once", () => {
+const unresolved = (source: string) => {
+  const { bundler_registrations, analysis_coverage } =
+    analyzeJavaScriptStaticSource(source);
+  return {
+    registrations: bundler_registrations.length,
+    unknown: analysis_coverage.semantics.unknown_findings,
+  };
+};
+
+it.each([
+  "delete c.modules;",
+  "delete c.modules[2];",
+  "c[key]=null;",
+  "c.modules[2]=null;",
+  "c.ids.push(3);",
+  "log(c.modules);",
+  "if(key)c.modules=null;",
+  "for(const name in other)c[name]=null;",
+  "Object.assign(c,{modules:null});",
+  "log(c);",
+  "const d=c;delete d.modules;",
+  "const clear=()=>{c.modules=null};clear();",
+  "const replace=()=>{c=load()};replace();",
+])(
+  "keeps an installed chunk unknown after an unresolved change: %s",
+  (change) => {
+    expect(
+      unresolved(
+        `const r=require('./runtime.js');let c={ids:[1],modules:{2(){}}};${change}r.C(c);`,
+      ),
+    ).toEqual({ registrations: 0, unknown: 2 });
+  },
+);
+
+it.each([
+  "exports[key]=null;",
+  "exports.modules[2]=null;",
+  "exports.ids.push(3);",
+  "log(exports.modules);",
+  "for(const name in other)exports[name]=null;",
+  "for(const name of ['modules'])exports[name]=null;",
+  "Object.assign(exports,{modules:null});",
+  "log(exports);",
+  "const e=exports;delete e.modules;",
+  "module.exports=load();",
+  "module.exports.modules=null;",
+  "module.exports.modules[2]=null;",
+  "const e=module.exports;e[key]=null;",
+  "log(module);",
+])(
+  "keeps an exported chunk unknown after an unresolved change: %s",
+  (change) => {
+    expect(
+      unresolved(`exports.ids=[1];exports.modules={2(){}};${change}`),
+    ).toEqual({ registrations: 0, unknown: 1 });
+  },
+);
+
+it.each([
+  "globalThis[key]=load();",
+  "const g=globalThis;g[key]??=load();",
+  "log(globalThis);",
+  "function store(){return globalThis[Symbol.for('store')]??=load()}",
+  "module.exports.runtimes=load();",
+])("keeps an exported chunk after an unrelated change: %s", (change) => {
   expect(
-    registrations(
-      "exports.ids=[0];exports.modules={1(){}};var r=require('./runtime.js');r.C(exports);module.exports=r(1);",
-    ),
-  ).toEqual([
+    unresolved(`exports.ids=[1];exports.modules={2(){}};${change}`),
+  ).toEqual({ registrations: 1, unknown: 0 });
+});
+
+const installedExports =
+  "exports.ids=[0];exports.modules={1(){}};var r=require('./runtime.js');r.C(exports);";
+
+it("reports an installed exports object once", () => {
+  expect(registrations(`${installedExports}module.exports=r(1);`)).toEqual([
     {
       ...chunk,
       chunk_keys: ["0"],
@@ -173,8 +256,18 @@ it("reports an installed exports object once", () => {
   ]);
 });
 
+it("keeps installed exports unknown when a later loop may have run", () => {
+  expect(
+    unresolved(
+      `${installedExports}var o=exports,m=r(1);for(var k in m)o[k]=m[k];`,
+    ),
+  ).toEqual({ registrations: 0, unknown: 2 });
+});
+
 it.each([
   "exports.modules={1(){}};",
+  "module.exports={};exports.ids=[1];exports.modules={2(m,e,cb){cb(7)}};",
+  "exports.ids=[1];exports.modules={2(){}};delete exports.modules;",
   "exports.ids=[1];exports.modules={a:1,b(){}};",
   "var a={};a.ids=[1];a.modules={b(){}};",
   "function f(exports){exports.ids=[1];exports.modules={b(){}}}",
