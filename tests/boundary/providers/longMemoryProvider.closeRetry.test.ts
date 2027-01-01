@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createDeferred } from "../../fixtures/deferred.js";
+import { awaitAcknowledgement } from "../../fixtures/lifecycleAcknowledgement.js";
 import { waitFor } from "../../support/testWait.js";
 
 const mocks = vi.hoisted(() => {
@@ -32,12 +33,14 @@ describe("LongMemoryProvider lifecycle", () => {
       provider.ingest({ user_id: "alice", text: "I prefer TypeScript" }),
     ).resolves.toMatchObject({ ok: true });
 
-    await expect(provider.close()).rejects.toMatchObject({
+    const failure = await provider.close().catch((cause: unknown) => cause);
+    expect(failure).toMatchObject({
       providerId: "longmemory",
       operation: "close_memory",
       cleanupIncomplete: true,
     });
     await expect(provider.close()).resolves.toBeUndefined();
+    expect(failure).toMatchObject({ cleanupIncomplete: false });
     expect(mocks.close).toHaveBeenCalledTimes(2);
   });
 
@@ -63,8 +66,10 @@ describe("LongMemoryProvider lifecycle", () => {
   it("waits for a started ingest before closing its store", async () => {
     const events: string[] = [];
     const ingestGate = createDeferred<void>();
+    const started = createDeferred<void>();
     mocks.ingest.mockImplementationOnce(async () => {
       events.push("ingest started");
+      started.resolve();
       await ingestGate.promise;
       events.push("ingest finished");
       return { node: { content: { raw: "hello" } } };
@@ -80,7 +85,11 @@ describe("LongMemoryProvider lifecycle", () => {
     });
     let close: Promise<void> | undefined;
     try {
-      await waitFor(() => expect(events).toContain("ingest started"));
+      await awaitAcknowledgement(
+        started.promise,
+        ingest,
+        "memory ingest start",
+      );
       close = provider.close();
       expect(events).not.toContain("memory closed");
     } finally {

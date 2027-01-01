@@ -3,6 +3,7 @@ import {
   AnalysisCapabilityUnavailableError,
   AnalysisOutputError,
 } from "../domain/analysisErrorCore.js";
+import { AnalysisCleanupRelease } from "../domain/analysisCleanupRelease.js";
 import {
   jsonValueValidationIssue,
   type JsonValue,
@@ -120,6 +121,7 @@ const recallResult = (
 export class LongMemoryProvider implements MemoryProvider {
   readonly #options: LongMemoryProviderOptions;
   readonly #closeState = new QueuedProviderClose();
+  readonly #cleanupRelease = new AnalysisCleanupRelease();
   #instance: Promise<LongMemoryInstance> | undefined;
 
   constructor(options: LongMemoryProviderOptions = {}) {
@@ -220,24 +222,28 @@ export class LongMemoryProvider implements MemoryProvider {
     const memory = await pending.catch(() => undefined);
     if (memory === undefined) {
       this.#instance = undefined;
+      this.#cleanupRelease.confirm();
       return undefined;
     }
     try {
       await memory.close();
     } catch (cause) {
-      return new ProviderCleanupError(
-        PROVIDER_ID,
-        [
-          this.#options.db_path ??
-            (this.#options.store === "sqlite"
-              ? "longmemory sqlite store"
-              : "in-memory store"),
-        ],
-        { reason: errorMessage(cause) },
-        { operation: CLOSE_OPERATION, cause },
+      return this.#cleanupRelease.bind(
+        new ProviderCleanupError(
+          PROVIDER_ID,
+          [
+            this.#options.db_path ??
+              (this.#options.store === "sqlite"
+                ? "longmemory sqlite store"
+                : "in-memory store"),
+          ],
+          { reason: errorMessage(cause) },
+          { operation: CLOSE_OPERATION, cause },
+        ),
       );
     }
     this.#instance = undefined;
+    this.#cleanupRelease.confirm();
     return undefined;
   }
 }

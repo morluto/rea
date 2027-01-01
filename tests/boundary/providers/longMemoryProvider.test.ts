@@ -1,9 +1,12 @@
+import { join } from "node:path";
+
 import { afterEach, describe, expect, it } from "vitest";
 
 import {
   createLongMemoryProvider,
   type LongMemoryProvider,
 } from "../../../src/providers/LongMemoryProvider.js";
+import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 describe("LongMemoryProvider", () => {
   const providers: LongMemoryProvider[] = [];
@@ -14,7 +17,12 @@ describe("LongMemoryProvider", () => {
   });
 
   it("recalls an ingested preference without leaking another store", async () => {
-    const provider = createLongMemoryProvider({ user_id: "alice" });
+    const directory = await createTestTempDirectory("rea-longmemory-");
+    const provider = createLongMemoryProvider({
+      store: "sqlite",
+      db_path: join(directory, "primary.db"),
+      user_id: "alice",
+    });
     providers.push(provider);
 
     const ingested = await provider.ingest({
@@ -34,7 +42,11 @@ describe("LongMemoryProvider", () => {
       "I prefer TypeScript",
     );
 
-    const unrelated = createLongMemoryProvider({ user_id: "alice" });
+    const unrelated = createLongMemoryProvider({
+      store: "sqlite",
+      db_path: join(directory, "unrelated.db"),
+      user_id: "alice",
+    });
     providers.push(unrelated);
 
     const unrelatedRecall = await unrelated.recall({
