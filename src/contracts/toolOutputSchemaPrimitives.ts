@@ -659,7 +659,7 @@ export const sessionProviderFacts = z
     analysis_start: analysisStartSchema
       .optional()
       .describe(
-        "Present only after open_binary analysis_mode=background: whether the session-owned Ghidra startup attempt is preparing, ready or failed. Absence means no background attempt was requested and opens stayed lazy.",
+        "Present after open_binary analysis_mode=background while the session-owned Ghidra startup attempt is preparing, ready or failed. Absence means no background attempt is currently established: either none was requested and opens stayed lazy, or a previously ready attempt was invalidated by a provider reset or lost transport. Call open_binary with analysis_mode=background again to start analysis again.",
       ),
     analysis_provider_candidates_observed: z
       .enum(["status_request", "target_selection", "not_applicable"])

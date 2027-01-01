@@ -455,12 +455,17 @@ export class BinarySession
     const active = this.#active;
     const analysisStart = active?.analysisStart;
     if (active === undefined || analysisStart === undefined) return undefined;
-    if (
-      analysisStart.state === "ready" &&
-      this.#sessionResetCount(active.client) !==
-        (analysisStart.sessionResetCount ?? 0)
-    )
-      return undefined;
+    if (analysisStart.state === "ready") {
+      const health = active.client.operationHealthSnapshot?.();
+      if (
+        this.#sessionResetCount(active.client) !==
+          (analysisStart.sessionResetCount ?? 0) ||
+        (health !== undefined &&
+          health.state !== "idle" &&
+          health.state !== "busy")
+      )
+        return undefined;
+    }
     return analysisStart;
   }
 

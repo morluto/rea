@@ -40,6 +40,7 @@ class FakeGhidraClient implements AnalysisClient {
   #fail: ((error: Error) => void) | undefined;
   failNextStart = false;
   dead = false;
+  healthState: "idle" | "busy" | "exited" | "unreachable" | undefined;
   healthProbes = 0;
   reuseBlocked = false;
   executeGate: Promise<void> | undefined;
@@ -74,6 +75,25 @@ class FakeGhidraClient implements AnalysisClient {
   failStart(): void {
     this.#fail?.(new Error("analysis exploded"));
   }
+
+  operationHealthSnapshot: NonNullable<
+    AnalysisClient["operationHealthSnapshot"]
+  > = () =>
+    this.healthState === undefined
+      ? undefined
+      : {
+          state: this.healthState,
+          stage: null,
+          retryAction:
+            this.healthState === "exited" ||
+            this.healthState === "unreachable"
+              ? "restart_provider"
+              : this.healthState === "busy"
+                ? "wait"
+                : null,
+          exitCode: this.healthState === "exited" ? 1 : null,
+          requests: [],
+        };
 
   async #start(
     signal: AbortSignal | undefined,
@@ -425,6 +445,7 @@ describe("background analysis start", () => {
       clients[0].onExecuteEntered = () => signalExecuteEntered?.();
     }
     const executing = session.execute("address_name", {});
+    let executed: Awaited<typeof executing> | undefined;
     try {
       await settle();
       expect(clients[0]?.starts).toBe(2);
@@ -433,9 +454,46 @@ describe("background analysis start", () => {
       await awaitAcknowledgement(executeEntered, executing, "gated execution");
       expect(await analysisStart(session)).toBeUndefined();
     } finally {
+      clients[0]?.releaseStart();
       releaseExecute?.();
+      executed = await executing;
     }
-    expect((await executing).ok).toBe(true);
+    expect(executed?.ok).toBe(true);
+    expect((await analysisStart(session))?.state).toBe("ready");
+  });
+
+  it("does not report ready in session status after the transport dies", async () => {
+    const { session, clients } = createSession();
+    const target = await createSessionExecutable();
+    expect(
+      (await session.open(target, { analysisMode: "background" })).ok,
+    ).toBe(true);
+    await settle();
+    clients[0]?.releaseStart();
+    await settle();
+    expect((await analysisStart(session))?.state).toBe("ready");
+    if (clients[0] !== undefined) clients[0].healthState = "busy";
+    expect((await analysisStart(session))?.state).toBe("ready");
+    if (clients[0] !== undefined) {
+      clients[0].healthState = "exited";
+      clients[0].dead = true;
+    }
+    const status = (await session.status()) as Record<string, unknown>;
+    expect(status["analysis_start"]).toBeUndefined();
+    expect(status["provider_operation_health"]).toMatchObject({
+      state: "exited",
+    });
+    const reopened = await session.open(target, {
+      analysisMode: "background",
+    });
+    expect(reopened.ok).toBe(true);
+    if (reopened.ok) expect(reopened.analysisStart?.state).toBe("preparing");
+    await settle();
+    expect(clients).toHaveLength(2);
+    expect(clients[0]?.closed).toBe(1);
+    expect(clients[1]?.starts).toBe(1);
+    clients[1]?.releaseStart();
+    await settle();
     expect((await analysisStart(session))?.state).toBe("ready");
   });
 

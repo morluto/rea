@@ -1750,6 +1750,10 @@ switching may discard provider session edits, and retained Evidence does not res
 analysis for the selected target and returns once the binary session owns that
 one startup attempt; the open result and `binary_session` report
 `analysis_start` as `preparing`, `ready` or `failed`. Default opens stay lazy.
+Absence of `analysis_start` means no background attempt is currently
+established, either because none was requested or because a previously ready
+attempt was invalidated by a provider reset or lost transport; call
+`open_binary` with `analysis_mode: "background"` again to start analysis again.
 A later analysis call joins the same attempt, and cancelling that call releases
 only its own wait. `close_binary`, switching target and server shutdown stop
 and clean up the attempt through the existing provider lifecycle. Background
