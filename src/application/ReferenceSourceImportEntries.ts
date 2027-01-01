@@ -1,9 +1,13 @@
 import { isRecord, ownField } from "../kernel/isRecord.js";
+import { isJavaScriptSourcePath } from "../domain/javascript/javascriptArtifactFiles.js";
 import type { JavaScriptMemberMutationAllowance } from "../domain/javascript/javascriptSemanticWorkAllowance.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { posix } from "node:path";
 
-import type { JavaScriptPackageType } from "../domain/javascript/javascriptSourceParser.js";
+import {
+  isTypeScriptSourcePath,
+  type JavaScriptPackageType,
+} from "../domain/javascript/javascriptSourceParser.js";
 import { logicalPathEscapesRoot } from "../domain/artifactIdentity.js";
 import { isDirectoryPathForm } from "../domain/artifactPathSyntax.js";
 import {
@@ -250,6 +254,35 @@ const selectObservedCandidate = (
   return ok(selected);
 };
 
+const selectDeclarationCandidate = (
+  fromPath: string,
+  normalized: string,
+  directoryReference: boolean,
+  context: SpecifierContext,
+): string | undefined => {
+  if (
+    !isTypeScriptSourcePath(fromPath) ||
+    (!directoryReference && isJavaScriptSourcePath(normalized))
+  )
+    return undefined;
+  const extensionDeclaration = normalized.replace(
+    /(?:\.[^./]*)?$/u,
+    (extension) => `.d${extension}.ts`,
+  );
+  const selection = selectObservedCandidate(
+    [
+      ...(directoryReference
+        ? []
+        : [extensionDeclaration, `${normalized}.d.ts`]),
+      ...(packageMainForDirectory(normalized, context) === undefined
+        ? [posix.join(normalized, "index.d.ts")]
+        : []),
+    ],
+    context,
+  );
+  return selection.ok ? selection.value : undefined;
+};
+
 const unobservedReferencePath = (
   read: ReferenceSourceRead,
   exclusions: HistoricalSourceGraphInput["exclusions"],
@@ -466,10 +499,18 @@ const resolveInternalSpecifier = (
     return { to: normalized, resolution: "unresolved" };
   }
   const match = selection.value;
-  if (match === undefined)
-    return packageMainForDirectory(normalized, context) !== undefined
-      ? selectPackageMain(normalized, undefined, context, mode)
-      : { to: normalized, resolution: "unresolved" };
+  if (match === undefined) {
+    const declaration =
+      mode === "runtime-require"
+        ? undefined
+        : selectDeclarationCandidate(
+            fromPath,
+            normalized,
+            directoryReference,
+            context,
+          );
+    return selectPackageMain(normalized, declaration, context, mode);
+  }
   const directory = posix.join(normalized, ".");
   const resolvedThroughIndex =
     posix.basename(match).startsWith("index.") &&
