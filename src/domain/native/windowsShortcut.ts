@@ -140,6 +140,7 @@ const idListFileSchema = z.strictObject({
   entry_class: z.enum(["file", "directory"]),
   file_size: uint,
   short_name: z.string(),
+  long_name: z.string().min(1).exactOptional(),
 });
 
 const idListRawSchema = z.strictObject({

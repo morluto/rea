@@ -82,7 +82,11 @@ decoded as `normal`, as specified.
 `id_list` is present when `HasLinkTargetIDList` is set. Each item keeps its
 file offset, size, and type byte. Root-folder, volume, and file-entry items
 are decoded when those layouts match documented shell-item headers, including
-the 8.3 short name on a file entry. Every other item is `raw` with a SHA-256
+the stored name on a file entry as `short_name`, often an 8.3 name such as
+`REPORT~1.HTM`. When the entry carries a readable `0xbeef0004` extension block,
+`long_name` holds the full name, such as `report.html`, and `target_extension`
+uses it. Without that block, an extension taken from an 8.3 name can be cut to
+three characters. Every other item is `raw` with a SHA-256
 of its payload. An invalid item extent, missing TerminalID, or bytes after the
 TerminalID make coverage partial. Earlier items remain available, and parsing
 resumes at the declared end of the list when that extent fits the file.

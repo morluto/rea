@@ -50,6 +50,10 @@ type FixtureIdListItem =
       readonly classType?: number;
       readonly fileSize?: number;
       readonly shortName: string;
+      readonly longName?: string;
+      readonly localizedName?: string;
+      readonly extensionVersion?: 3 | 7 | 8 | 9;
+      readonly leadingExtension?: Buffer;
     }
   | { readonly kind: "raw"; readonly data: Buffer };
 
@@ -174,6 +178,36 @@ const defaultTrackerGuid = (clockSeq: number): Buffer =>
 const sizedIdListItem = (data: Buffer): Buffer =>
   Buffer.concat([uint16LE(data.length + 2), data]);
 
+const FILE_ENTRY_EXTENSION_HEADER_BYTES = { 3: 20, 7: 38, 8: 42, 9: 46 };
+
+const fileEntryExtensionBytes = (
+  longName: string,
+  version: 3 | 7 | 8 | 9,
+  firstExtensionOffset: number,
+  localizedName?: string,
+): Buffer => {
+  const header = Buffer.alloc(FILE_ENTRY_EXTENSION_HEADER_BYTES[version]);
+  const name = utf16z(longName);
+  const localized =
+    localizedName === undefined
+      ? Buffer.alloc(0)
+      : version === 3
+        ? ansiZ(localizedName)
+        : utf16z(localizedName);
+  header.writeUInt16LE(header.length + name.length + localized.length + 2, 0);
+  header.writeUInt16LE(version, 2);
+  header.writeUInt32LE(0xbeef0004, 4);
+  header.writeUInt16LE(header.length, 16);
+  if (localizedName !== undefined)
+    header.writeUInt16LE(header.length + name.length, version === 3 ? 18 : 36);
+  return Buffer.concat([
+    header,
+    name,
+    localized,
+    uint16LE(firstExtensionOffset),
+  ]);
+};
+
 const itemBytes = (item: FixtureIdListItem): Buffer => {
   if (item.kind === "raw") return sizedIdListItem(item.data);
   if (item.kind === "root") {
@@ -197,7 +231,19 @@ const itemBytes = (item: FixtureIdListItem): Buffer => {
   data[0] = item.classType ?? 0x32;
   data.writeUInt32LE(item.fileSize ?? 0, 2);
   padded.copy(data, 12);
-  return sizedIdListItem(data);
+  if (item.longName === undefined) return sizedIdListItem(data);
+  return sizedIdListItem(
+    Buffer.concat([
+      data,
+      item.leadingExtension ?? Buffer.alloc(0),
+      fileEntryExtensionBytes(
+        item.longName,
+        item.extensionVersion ?? 9,
+        2 + data.length,
+        item.localizedName,
+      ),
+    ]),
+  );
 };
 
 const idListBytes = (items: readonly FixtureIdListItem[]): Buffer => {
