@@ -56,7 +56,7 @@ export const liveBinaryTargetSummaryVariants = [
   z.object({
     ...executable,
     format: z.literal("mach-o-universal"),
-    architecture: headerArchitectureSchema,
+    architecture: z.enum([...headerArchitectureSchema.options, "arm64_32"]),
     debug_companion: debugCompanionSchema,
   }),
   z.object({

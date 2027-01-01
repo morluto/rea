@@ -242,6 +242,40 @@ describe("FAT Mach-O slice selection", () => {
     });
   });
 
+  it("recognizes a FAT table whose only slice is arm64_32", () => {
+    expect(parseExecutableHeader(fat([0x0200000c]), "arm64")).toMatchObject({
+      ok: true,
+      value: {
+        format: "mach-o-universal",
+        architecture: "arm64_32",
+        availableArchitectures: ["arm64_32"],
+      },
+    });
+  });
+
+  it("reports arm and arm64_32 slices of a FAT table", () => {
+    const result = parseExecutableHeader(fat([12, 0x0200000c]), "arm64");
+    expect(result).toMatchObject({
+      ok: true,
+      value: {
+        format: "mach-o-universal",
+        availableArchitectures: ["arm", "arm64_32"],
+      },
+    });
+  });
+
+  it.each([28, 29, 30, 31])(
+    "rejects an arm64_32 FAT slice of %i bytes as shorter than its header",
+    (size) => {
+      const bytes = fat([0x0200000c]);
+      bytes.writeUInt32BE(size, 8 + 12);
+      expect(parseExecutableHeader(bytes, "arm64")).toEqual({
+        ok: false,
+        error: "FAT slice for arm64_32 is shorter than its Mach-O header",
+      });
+    },
+  );
+
   it("selects the first valid declared slice when none matches the host", () => {
     const bytes = fat([0x01000007, 0x0100000c]);
     expect(parseExecutableHeader(fat([0x01000007]), "arm64")).toMatchObject({

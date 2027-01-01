@@ -11,6 +11,7 @@ import {
   type BinaryArchitecture,
   type ElfFamilyMetadata,
   type HeaderArchitecture,
+  type MachOArchitecture,
   type MipsElfMetadata,
   type PeCodeViewPath,
   type PeCodeViewRecord,
@@ -121,8 +122,8 @@ export type ExecutableMetadata =
     }
   | {
       readonly format: "mach-o-universal";
-      readonly architecture: HeaderArchitecture;
-      readonly availableArchitectures: readonly HeaderArchitecture[];
+      readonly architecture: MachOArchitecture;
+      readonly availableArchitectures: readonly MachOArchitecture[];
       readonly universalSlice: UniversalMachOSlice;
       readonly universalSlices: readonly UniversalMachOSliceIdentity[];
       readonly universalContainerKind: "fat32" | "fat64";
@@ -260,7 +261,7 @@ const parseThinMachO = (
 };
 
 interface FatDeclaration {
-  readonly architecture: HeaderArchitecture;
+  readonly architecture: MachOArchitecture;
   readonly offset: number;
   readonly size: number;
   readonly cpuType: number;
@@ -290,7 +291,7 @@ const validatedFatDeclarations = (
   if (overlap !== null) return err(fatSliceOverlapReason(overlap));
   return ok(
     header.slices.flatMap((declaration) => {
-      const architecture = machArchitecture(declaration.cpuType);
+      const architecture = machoBinaryArchitecture(declaration.cpuType);
       return architecture === undefined
         ? []
         : [
@@ -309,14 +310,14 @@ const validatedFatDeclarations = (
 
 const declaredFamilies = (
   declarations: readonly FatDeclaration[],
-): HeaderArchitecture[] => [
+): MachOArchitecture[] => [
   ...new Set(declarations.map(({ architecture }) => architecture)),
 ];
 
 export const readFatArchitectureFamilies = (
   bytes: Buffer,
   fileSize = bytes.length,
-): Result<readonly HeaderArchitecture[], string> | null => {
+): Result<readonly MachOArchitecture[], string> | null => {
   const header = readFatContainerHeader(bytes, fileSize);
   if (header.state === "not-fat") return null;
   const declarations = validatedFatDeclarations(bytes, header);
@@ -352,7 +353,12 @@ const parseFatMachO = (
   const candidates = hostSlice === undefined ? unambiguous : [hostSlice];
   const selected = candidates.find(
     ({ architecture, size }) =>
-      size >= (architecture === "arm64" || architecture === "x86_64" ? 32 : 28),
+      size >=
+        (architecture === "arm64" ||
+        architecture === "arm64_32" ||
+        architecture === "x86_64"
+          ? 32
+          : 28),
   );
   if (selected === undefined) {
     const first = candidates[0];
@@ -1022,7 +1028,7 @@ export const inspectPeCodeViewFromReader = async (
 
 export const machoBinaryArchitecture = (
   cpu: number,
-): HeaderArchitecture | "arm64_32" | undefined =>
+): MachOArchitecture | undefined =>
   cpu === CPU_TYPE_ARM64_32 ? "arm64_32" : machArchitecture(cpu);
 
 const machArchitecture = (cpu: number): HeaderArchitecture | undefined => {
