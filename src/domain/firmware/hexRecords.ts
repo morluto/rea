@@ -66,8 +66,16 @@ export const detectHexRecordEncoding = (
   const max = maxLineChars(encoding);
   const window = prefix.subarray(0, max + 2);
   const lf = window.indexOf(LF);
-  let length = lf < 0 ? window.length : lf;
-  if (lf >= 0 && window[length - 1] === CR) length -= 1;
+  const cr = window.indexOf(CR);
+  let length: number;
+  if (cr >= 0 && (lf < 0 || cr < lf)) {
+    length = cr;
+  } else if (lf >= 0) {
+    length = lf;
+    if (length > 0 && window[length - 1] === CR) length -= 1;
+  } else {
+    length = window.length;
+  }
   if (length > max) return undefined;
   const line = window.subarray(0, trimTrailingBlanks(window, length));
   return parseRecord(encoding, line).ok ? encoding : undefined;
@@ -109,6 +117,7 @@ class StreamingHexRecordDecoder implements RegionDecoder<HexRecordImage> {
   #header: DeclaredValue<Uint8Array> | undefined;
   #declaredCount: DeclaredValue<number> | undefined;
   #trailingLine: number | undefined;
+  #pendingCr = false;
   readonly #dataTypes = new Set<string>();
 
   constructor(encoding: HexRecordEncoding, fileBytes: number) {
@@ -121,9 +130,67 @@ class StreamingHexRecordDecoder implements RegionDecoder<HexRecordImage> {
 
   write(chunk: Uint8Array): Result<void, RegionDecodeFailure> {
     let from = 0;
+    if (this.#pendingCr) {
+      this.#pendingCr = false;
+      if (chunk.length === 0) return ok(undefined);
+      if (chunk[0] === LF) {
+        const ended = this.#endLine(true);
+        if (!ended.ok) return ended;
+        from = 1;
+      } else {
+        const ended = this.#endLine(true);
+        if (!ended.ok) return ended;
+      }
+    }
     while (from < chunk.length) {
-      const lf = chunk.indexOf(LF, from);
-      const piece = chunk.subarray(from, lf < 0 ? chunk.length : lf);
+      let terminator = -1;
+      let terminatorLength = 1;
+      for (let index = from; index < chunk.length; index += 1) {
+        const byte = chunk[index]!;
+        if (byte === LF) {
+          terminator = index;
+          terminatorLength = 1;
+          break;
+        }
+        if (byte === CR) {
+          if (index + 1 < chunk.length && chunk[index + 1] === LF) {
+            terminator = index;
+            terminatorLength = 2;
+            break;
+          }
+          if (index + 1 < chunk.length) {
+            terminator = index;
+            terminatorLength = 1;
+            break;
+          }
+          const piece = chunk.subarray(from, index);
+          if (this.#termination !== undefined) {
+            if (this.#trailingLine === undefined && !piece.every(isBlankByte))
+              this.#trailingLine = this.#lineNumber + 1;
+          } else {
+            if (this.#lineLength + piece.length > this.#line.length)
+              return err(this.#overlong(this.#lineNumber + 1));
+            this.#line.set(piece, this.#lineLength);
+          }
+          this.#lineLength += piece.length;
+          this.#pendingCr = true;
+          return ok(undefined);
+        }
+      }
+      if (terminator < 0) {
+        const piece = chunk.subarray(from);
+        if (this.#termination !== undefined) {
+          if (this.#trailingLine === undefined && !piece.every(isBlankByte))
+            this.#trailingLine = this.#lineNumber + 1;
+        } else {
+          if (this.#lineLength + piece.length > this.#line.length)
+            return err(this.#overlong(this.#lineNumber + 1));
+          this.#line.set(piece, this.#lineLength);
+        }
+        this.#lineLength += piece.length;
+        break;
+      }
+      const piece = chunk.subarray(from, terminator);
       if (this.#termination !== undefined) {
         if (this.#trailingLine === undefined && !piece.every(isBlankByte))
           this.#trailingLine = this.#lineNumber + 1;
@@ -133,16 +200,19 @@ class StreamingHexRecordDecoder implements RegionDecoder<HexRecordImage> {
         this.#line.set(piece, this.#lineLength);
       }
       this.#lineLength += piece.length;
-      if (lf < 0) break;
       const ended = this.#endLine(true);
       if (!ended.ok) return ended;
-      from = lf + 1;
+      from = terminator + terminatorLength;
     }
     return ok(undefined);
   }
 
   finish(): Result<HexRecordImage, RegionDecodeFailure> {
-    if (this.#lineLength > 0) {
+    if (this.#pendingCr) {
+      this.#pendingCr = false;
+      const ended = this.#endLine(true);
+      if (!ended.ok) return ended;
+    } else if (this.#lineLength > 0) {
       const ended = this.#endLine(false);
       if (!ended.ok) return ended;
     }

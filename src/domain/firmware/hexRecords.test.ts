@@ -334,6 +334,24 @@ describe("Intel HEX lines, termination and limits", () => {
     expect(image(":00000001FF").terminated).toBe(true);
   });
 
+  it("accepts CR-only line endings", () => {
+    expect(image(INTEL_HEX_I8.replaceAll("\n", "\r"))).toMatchObject({
+      metadata: { line_count: 2, record_count: 2 },
+      regions: [{ start: 0x30, firstLine: 1, lastLine: 1 }],
+      terminated: true,
+    });
+    expect(image(":0100000041BE\r:00000001FF\r")).toMatchObject({
+      metadata: {
+        encoding: "intel-hex",
+        data_bytes: 1,
+        lowest_address: 0,
+        highest_address: 1,
+      },
+      regions: [{ start: 0, end: 1, bytes: Uint8Array.of(0x41) }],
+      terminated: true,
+    });
+  });
+
   it.each([
     ["a leftover tail", "0001FF\n3D4F0D\n:00000001FF\n", 3, 5],
     ["a second image after a blank line", ` \t\r\n${INTEL_HEX_I8}`, 4, 5],
@@ -421,6 +439,24 @@ describe("S-record decoding", () => {
       start_address: 0,
       start_address_record: "S9",
       termination: "present",
+    });
+  });
+
+  it("accepts CR-only line endings", () => {
+    expect(image(SREC_S19.replaceAll("\n", "\r"), "srec")).toMatchObject({
+      metadata: { variant: "S19", record_count: 5, data_record_count: 2 },
+      regions: [{ start: 0, end: 0x1f }],
+      terminated: true,
+    });
+    expect(image("S104000041BA\rS9030000FC\r", "srec")).toMatchObject({
+      metadata: {
+        encoding: "srec",
+        data_bytes: 1,
+        lowest_address: 0,
+        highest_address: 1,
+      },
+      regions: [{ start: 0, end: 1, bytes: Uint8Array.of(0x41) }],
+      terminated: true,
     });
   });
 
