@@ -416,13 +416,15 @@ export class HopperProvider implements AnalysisProviderCandidate {
       machoTargetSliceOffset(target) === undefined
         ? undefined
         : new MachoEncryptionObservation((signal) =>
-            encryptionReads.run(() =>
-              readMachoTargetEncryptionLimitations(
-                target,
-                machoProgram,
-                encryptionReads,
-                signal,
-              ),
+            encryptionReads.run(
+              () =>
+                readMachoTargetEncryptionLimitations(
+                  target,
+                  machoProgram,
+                  encryptionReads,
+                  signal,
+                ),
+              signal,
             ),
           );
     const projectExecution = (
@@ -641,7 +643,7 @@ export class HopperProvider implements AnalysisProviderCandidate {
                 searchMode: usesRegex ? "regex" : "literal",
               }),
             );
-          });
+          }, options?.signal);
         } catch (cause: unknown) {
           if (!(cause instanceof ArtifactReaderFailure)) throw cause;
           if (cause.cleanup !== undefined || cause.reason === "cancelled")

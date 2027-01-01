@@ -734,6 +734,14 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
           "tests/boundary/providers/hopper/hopperClient.progress.test.ts",
           "retains cancelled bridge activity until the reply releases the queue",
         ),
+        test(
+          "tests/boundary/providers/hopper/hopperRetainedCleanupCancellation.test.ts",
+          "cancels a Hopper source offset read while a retained descriptor closes",
+        ),
+        test(
+          "tests/boundary/providers/hopper/hopperRetainedCleanupCancellation.test.ts",
+          "cancels a Hopper operation waiting for its encryption read cleanup",
+        ),
       ),
       cleanup: covered(
         test(
