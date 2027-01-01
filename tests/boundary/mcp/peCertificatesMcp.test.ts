@@ -76,7 +76,7 @@ mcpTest(
 
 mcpTest.for([
   { count: 350, reported_limits: { max_decoded_text_bytes: 65_536 } },
-  { count: 600, reported_limits: { max_asn1_values: 16_384 } },
+  { count: 2_400, reported_limits: { max_asn1_values: 65_536 } },
 ])(
   "reports decoder capacity as a nonretryable resource failure for $count certificates",
   async ({ count, reported_limits }, { mcp }) => {

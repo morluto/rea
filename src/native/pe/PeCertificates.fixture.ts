@@ -163,7 +163,9 @@ const SIGNING_CERTIFICATE_V2 = oid([1, 2, 840, 113549, 1, 9, 16, 2, 47]);
  * attributes embed an RFC 3161 timestamp. The timestamp's signed ESS
  * signingCertificateV2 issuer name is the deepest branch.
  */
-export const pkcs7DualSignedTimestampedFixture = (): Buffer => {
+export const pkcs7DualSignedTimestampedFixture = (
+  nestedSignatures = 1,
+): Buffer => {
   const issuerSerial = seq(
     seq(context(4, name("REA Timestamp CA", "REA Tests"))),
     integer(Buffer.from([0x11, 0x22, 0x33, 0x44])),
@@ -183,7 +185,10 @@ export const pkcs7DualSignedTimestampedFixture = (): Buffer => {
     attribute(RFC3161_TIMESTAMP, set(timestamp)),
   ]);
   return pkcs7SignedDataFixture(undefined, undefined, undefined, [
-    attribute(NESTED_SIGNATURE, set(nested)),
+    attribute(
+      NESTED_SIGNATURE,
+      set(...Array.from({ length: nestedSignatures }, () => nested)),
+    ),
   ]);
 };
 

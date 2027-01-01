@@ -168,11 +168,12 @@ and exactly two fields (type and value) in each attribute, as defined in
 Malformed name structures fail before their text is reported. Decoded
 certificate name text, serials, validity spellings, and subject key identifiers
 share a 64 KiB budget per PKCS#7 payload, and each payload decodes at most
-16,384 ASN.1 values nested at most 64 levels deep. Dual-signed Windows binaries
+65,536 ASN.1 values nested at most 64 levels deep. Dual-signed Windows binaries
 embed a nested signature and its RFC 3161 timestamp in unsigned attributes, and
-each embedding adds eight levels. Exhausting a fixed allowance returns a nonretryable
-`resource_constraint` error naming it, not an invalid-input error; this release
-has no runtime override, and `max_file_bytes` and `max_entries` do not raise
+each embedding adds eight levels. Drivers signed again for each Windows release
+append every signature there, about 650 values each. Exhausting a fixed
+allowance returns a nonretryable `resource_constraint` error naming it, not an
+invalid-input error; this release has no runtime override, and `max_file_bytes` and `max_entries` do not raise
 it. Unsupported certificate name
 encodings, including GeneralString, fail explicitly. TeletexString (T.61)
 values are rendered with the ISO-8859-1 compatibility mapping used by OpenSSL;
