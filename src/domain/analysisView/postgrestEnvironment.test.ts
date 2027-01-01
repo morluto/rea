@@ -130,6 +130,16 @@ describe("postgrestQuery syntax parser and evaluator", () => {
     ['eq.["sea"]', ["sea"], true],
     ['eq.["sea"]', ["other"], false],
     ["eq.sea", ["sea"], undefined],
+    ["eq.{}", [], undefined],
+    ["neq.{}", [], undefined],
+    ["not.eq.{}", [], undefined],
+    ["in.({})", [], undefined],
+    ["eq.{ }", [], undefined],
+    ["eq.{}", ["sea"], false],
+    ["neq.{}", ["sea"], true],
+    ["eq.[]", [], true],
+    ["eq.{}", {}, true],
+    ["eq.{}", { name: "sea" }, false],
     ["eq.sea", { name: "sea" }, undefined],
     ['in.(a,"b,c","d""e")', "b,c", true],
     ['in.(a,"b,c","d""e")', 'd"e', true],
@@ -695,6 +705,32 @@ it.each([
     expect(evaluatePostgrestFilter(filter!, value)).toBe(expected);
   },
 );
+
+it.each<[string, readonly JsonValue[], readonly string[] | undefined]>([
+  ["eq.{}", [[], ["sea"], null], undefined],
+  ["neq.{}", [[], ["sea"], null], undefined],
+  ["eq.{}", [["sea"], null], []],
+  ["neq.{}", [["sea"], null], ["0"]],
+  ['eq.["sea"]', [[], ["sea"], null], ["1"]],
+  ["not.is.null", [[], ["sea"], null], ["0", "1"]],
+  ["eq.{}", [{}, { name: "sea" }], ["0"]],
+])("lists the rows selected by tags=%s from %j", (filter, tags, expected) => {
+  const rows = tags.map((value, index) => ({
+    type: "items",
+    collection: "/rest/v1/items",
+    id: String(index),
+    fields: { tags: value },
+    view_fields: [],
+    record_ordinals: [0],
+  }));
+  expect(
+    evaluateQuery(
+      { tags: { role: "filter", field: "tags", syntax: "postgrest" } },
+      new Map([["tags", filter]]),
+      rows,
+    )?.page.map((row) => row.id),
+  ).toEqual(expected);
+});
 
 it("refuses a terminal LIKE escape before evaluating a learned query", () => {
   expect(parsePostgrestFilter("like.a\\")).toBeUndefined();

@@ -261,6 +261,8 @@ const postgrestValueEquals = (
   if (isScalar(field)) return String(field) === rawTarget;
   const trimmed = rawTarget.trim();
   if (!trimmed.startsWith("[") && !trimmed.startsWith("{")) return undefined;
+  if (Array.isArray(field) && field.length === 0 && /^\{\s*\}$/u.test(trimmed))
+    return undefined;
   try {
     const parsed = JSON.parse(trimmed) as JsonValue;
     return equalJsonValues(field, parsed);
@@ -365,7 +367,7 @@ const POSTGREST_TYPE_REPRESENTATIVES: Record<PostgrestObservedType, JsonValue> =
     integer: 0,
     decimal: 0.5,
     boolean: false,
-    array: [],
+    array: [null],
     object: {},
   };
 
@@ -398,7 +400,9 @@ export const supportsPostgrestFilter = (
   }
   return (
     known.length > 0 &&
-    known.every((value) => evaluatePostgrestFilter(filter, value) !== undefined)
+    [...known, ...fields].every(
+      (value) => evaluatePostgrestFilter(filter, value) !== undefined,
+    )
   );
 };
 
