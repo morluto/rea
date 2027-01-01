@@ -3,7 +3,10 @@
 `inspect-artifact` and `extract-artifact` recognize an Image4 DER container
 (`.im4p`, `.img4`, `.im4m` and the same bytes under any name) when the file
 is a DER SEQUENCE whose first element is the IA5String `IM4P`, `IMG4` or
-`IM4M`.
+`IM4M`. A file that ends inside that magic, after one to three bytes matching
+a known magic, is also claimed as `apple-img4`; inspection then reports it as
+`truncated` at the magic offset. Shorter prefixes, a mismatched magic byte, or
+a cut magic followed by more file bytes stay unrecognized.
 
 REA reads the container offline. It reports the payload type and description,
 whether a keybag is present, and the manifest properties it can decode. It
@@ -35,7 +38,7 @@ and `payload` records:
 
 | Field               | Meaning                                                                                 |
 | ------------------- | --------------------------------------------------------------------------------------- |
-| `type`              | Four-character payload type, such as `krnl`, `ibot` or `sepi`                           |
+| `type`              | Stored type, normally four characters such as `krnl` or `ibot`                          |
 | `description`       | Description string, or null when absent or not decodable as its string type             |
 | `offset`, `length`  | Stored payload bytes inside the file                                                    |
 | `compression`       | `none`, `unknown`, an LZFSE block magic (`bvx2`, `bvx1`, `bvxn`, `bvx-`), or `complzss` |
@@ -44,6 +47,24 @@ and `payload` records:
 | `encrypted`         | True when the payload carries a keybag, decoded or not                                  |
 | `keybag_count`      | Number of keybag entries; 0 with no keybag, null when the keybag isn't decoded          |
 | `keybag_types`      | Entry types that fit in 32 bits; null when the keybag isn't decoded                     |
+
+### Check the type before locating a missing payload
+
+An IM4P can have `payload: null` even when the container holds an OCTET
+STRING. Check the text fields before it. For example, keep the same seven
+payload bytes and change only the strings after `IM4P`.
+
+| Type         | Description  | Inventory result                                                |
+| ------------ | ------------ | --------------------------------------------------------------- |
+| `krnl`       | Empty string | The member is listed with `description: ""`.                    |
+| `krnl`       | Omitted      | The member is listed with `description: null` and a limitation. |
+| `k`          | `demo`       | The member is listed with `type: "k"` and a length limitation.  |
+| Empty string | `demo`       | The root reports `payload: null`. No payload member is listed.  |
+
+For the last case, check `limitations` for the absent type before
+concluding that the original file contains no payload bytes.
+
+### Optional payload fields
 
 Fields are read by position. After the type, description and payload, an
 optional keybag OCTET STRING comes first, then an optional compression
@@ -110,11 +131,18 @@ lists the four-character names, such as `BNCN`. `restore_info.values` is
 | `manifest.der`     | IM4M SEQUENCE, without the IMG4 `[0]` wrapper |
 | `restore-info.der` | IM4R SEQUENCE, without the IMG4 `[1]` wrapper |
 
-An encrypted payload is listed and `open` refuses it. `decoded` is false on
-every entry. `unpacked` is false. A compressed payload reports
-`compressedSize` equal to the stored length and `open` returns those stored
-bytes. Extract the payload and pass an uncompressed image to the Mach-O
-tools. Pass `manifest.der` back to `inspect-artifact` to read it as `IM4M`.
+In `inspect-artifact --detail complete --json`, check the `payload` row's
+`format_metadata.compression` before interpreting `compressed_size`.
+For example, take a 12-byte payload with no compression field or recognizable
+compression magic. Without a keybag, compression is `none` and
+`compressed_size` is null. Add a keybag and `compressed_size` becomes 12
+even though compression is `unknown`. The number gives the stored length.
+
+The encrypted payload stays in the inventory with `hash_status: "unavailable"`.
+REA refuses to open it. For an unencrypted compressed payload, extraction
+returns the stored bytes. Every entry has `decoded: false`. Pass an
+uncompressed image to the Mach-O tools or pass `manifest.der` back to
+`inspect-artifact` to read it as `IM4M`.
 
 Indefinite length, a non-minimal length, a constructed string, trailing
 bytes, and an unknown tag are limitations. `trailing_bytes` counts bytes

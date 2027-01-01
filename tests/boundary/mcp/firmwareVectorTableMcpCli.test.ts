@@ -74,8 +74,12 @@ describe("inspect_firmware_vector_table CLI and MCP parity", () => {
     img.writeUInt32LE(0x080000a1, 16 * 4); // IRQ 0
     await writeFile(fwPath, img);
 
-    const svdXml =
-      "<device><peripherals><peripheral><name>WWDG</name><interrupt><name>WWDG_IRQ</name><value>0</value></interrupt></peripheral></peripherals></device>";
+    const interrupt =
+      "<interrupt><name>WWDG_IRQ</name><value>0</value></interrupt>";
+    const svdXml = `<device><peripherals>
+      <peripheral><name>WWDG</name>${interrupt}</peripheral>
+      <peripheral><name>WWDG_RESET</name>${interrupt}</peripheral>
+    </peripherals></device>`;
 
     const client = await connectFirmwareInspectionClient("fw-vt-test");
 
@@ -120,6 +124,9 @@ describe("inspect_firmware_vector_table CLI and MCP parity", () => {
     expect(mcpStructured.normalized_result.arm_entries[16]).toMatchObject({
       irq_number: 0,
       name: "WWDG_IRQ",
+      name_basis: "explicit_profile",
+      peripheral_name: null,
+      ambiguous_profile_names: [],
     });
 
     const oversizedRes = await client.callTool({
@@ -293,6 +300,9 @@ describe("inspect_firmware_vector_table CLI and MCP parity", () => {
       slot_index: 16,
       irq_number: 0,
       name: "WWDG_IRQ",
+      name_basis: "explicit_profile",
+      peripheral_name: null,
+      ambiguous_profile_names: [],
       source_index: 16,
     });
 

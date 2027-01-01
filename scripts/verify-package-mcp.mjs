@@ -9,13 +9,13 @@ import { dirname, join } from "node:path";
 import { readFile, realpath, rm } from "node:fs/promises";
 
 import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { PRODUCT_IDENTITY } from "../dist/identity.js";
 import { resolveMcpStartupBudgets } from "../dist/config/mcpStartupBudgets.js";
 import { parseEvidence } from "../dist/domain/evidence.js";
 import * as prompts from "./verify-package-prompts.mjs";
 import { verifyCompleteToolCatalog } from "./lib/verify-package-core.mjs";
 import { withVerifierCleanup } from "./lib/verifier-cleanup.mjs";
+import { createOwnedMcpStdioTransport } from "./lib/owned-mcp-stdio.mjs";
 import { completeEvidenceClient } from "./lib/complete-evidence.mjs";
 
 const verifyMcpToolsAndPrompts = async (client, mcpOptions) => {
@@ -262,20 +262,15 @@ export async function verifyPackageMcp({
   )
     throw new Error("packaged production MCP doctor failed");
   const scriptsDirectory = dirname(await realpath(cli));
-  const transport = new StdioClientTransport({
+  const transport = await createOwnedMcpStdioTransport({
     command: process.execPath,
-    args: [
+    arguments: [
       join(scriptsDirectory, "plugin-mcp-launcher.mjs"),
       PRODUCT_IDENTITY.packageVersion,
     ],
-    env: {
-      ...environment,
-    },
-    stderr: "pipe",
-  });
-  let mcpStderr = "";
-  transport.stderr?.on("data", (chunk) => {
-    mcpStderr += chunk.toString();
+    hostEnvironment: environment,
+    expectedCommand: null,
+    sweepTokenOwnedProcesses: true,
   });
   const client = completeEvidenceClient(
     new Client({ name: "package-smoke", version: "1.0.0" }),
@@ -295,7 +290,8 @@ export async function verifyPackageMcp({
       );
       await verifyMcpEvidenceBundle(client, mcpOptions, evidenceRoot);
     } catch (cause) {
-      throw new Error(`packaged MCP smoke failed: ${mcpStderr}`, { cause });
+      const stderr = transport.diagnostics()?.stderr ?? "";
+      throw new Error(`packaged MCP smoke failed: ${stderr}`, { cause });
     }
   }, [
     async () => {

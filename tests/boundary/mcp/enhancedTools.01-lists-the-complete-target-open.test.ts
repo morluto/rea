@@ -329,6 +329,7 @@ describe("enhanced MCP tools", () => {
       total: 2,
       succeeded: 2,
       failed: 0,
+      remaining: 0,
     });
     const expectedUnreportedCalleeCoverage = () => ({
       status: "unknown",

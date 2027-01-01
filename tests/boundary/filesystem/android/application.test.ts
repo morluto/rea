@@ -110,6 +110,62 @@ describe("Android application projection", () => {
     expect(JSON.stringify(left)).not.toContain("opaque signing");
   });
 
+  it("reports the APK's native library directory without inferring a binary ABI", async () => {
+    const root = await createTestTempDirectory("rea-android-abi-");
+    const path = join(root, "Fixture.apk");
+    const writer = new ZipWriter(new Uint8ArrayWriter());
+    const elf = () => new Uint8ArrayReader(Uint8Array.from(minimalElfImage()));
+    await writer.add("AndroidManifest.xml", new TextReader("fixture manifest"));
+    await writer.add("lib/arm64-v8a/", undefined, { directory: true });
+    await writer.add("lib/arm64-v8a/libsample.so", elf());
+    await writer.add(
+      "lib/Fixture-ABI/libunverified.so",
+      new TextReader("fixture"),
+    );
+    await writer.add("assets/lib/arm64-v8a/libnested.so", elf());
+    await writer.add("assets/libextra.so", elf());
+    await writer.add("./lib/arm64-v8a/libprefixed.so", elf());
+    await writer.add("lib/Fixture-e\u0301/libdecomposed.so", elf());
+    await writeFile(path, await writer.close());
+
+    const inventory = await inventoryApplicationPackage(path);
+    const projection = androidApplicationProjectionResultSchema.parse(
+      requireSuccessfulProjection(
+        projectAndroidApplicationEvidence({ inventory_evidence: [inventory] }),
+      ).normalized_result,
+    );
+    expect(projection.components.native_libraries).toHaveLength(6);
+    expect(projection.components.native_libraries).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          path: "lib/arm64-v8a/libsample.so",
+          abi_directory: "arm64-v8a",
+        }),
+        expect.objectContaining({
+          path: "lib/Fixture-ABI/libunverified.so",
+          abi_directory: "Fixture-ABI",
+          format: "file",
+        }),
+        expect.objectContaining({
+          path: "assets/lib/arm64-v8a/libnested.so",
+          abi_directory: null,
+        }),
+        expect.objectContaining({
+          path: "assets/libextra.so",
+          abi_directory: null,
+        }),
+        expect.objectContaining({
+          path: "lib/arm64-v8a/libprefixed.so",
+          abi_directory: null,
+        }),
+        expect.objectContaining({
+          path: "lib/Fixture-\u00e9/libdecomposed.so",
+          abi_directory: "Fixture-e\u0301",
+        }),
+      ]),
+    );
+  });
+
   it("rejects non-APK inventory Evidence", async () => {
     const inventory = await createNonApplicationZipInventory(
       "rea-android-invalid-",

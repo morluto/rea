@@ -46,6 +46,11 @@ const LOADERS = [
   "json5",
   "md",
   "xml",
+  "binary",
+  "empty",
+  "copy",
+  "local-css",
+  "global-css",
 ] as const;
 
 const MODULE_FORMATS = ["none", "esm", "cjs"] as const;
@@ -70,7 +75,7 @@ export interface BunDecodedModule {
   readonly moduleInfo: BunByteRange | null;
   readonly bytecodeOrigin: BunTextFact | null;
   readonly encoding: number;
-  readonly encodingName: "binary" | "latin1" | "utf8" | null;
+  readonly encodingName: "binary" | "latin1" | "utf8" | "utf16" | null;
   readonly loader: number;
   readonly loaderName: string | null;
   readonly moduleFormat: number;
@@ -293,7 +298,7 @@ const decodeRecord = async (
   const encodingName =
     encoding === 2
       ? wide
-        ? null
+        ? "utf16"
         : "utf8"
       : named(["binary", "latin1"] as const, encoding);
   return {

@@ -1,3 +1,4 @@
+import { serveInProcessCli } from "../../support/cli/serveInProcessCli.js";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { parseCliArgv } from "../../../src/cli/argvParser.js";
 import { isRecord } from "../../../src/kernel/isRecord.js";
@@ -252,17 +253,11 @@ describe("decimal integer CLI admission", () => {
 
 describe("decimal integer CLI advertisement", () => {
   const schemaOf = async (command: string): Promise<unknown> => {
-    let stdout = "";
-    let exitCode = 0;
-    await createCli({}).serve([command, "--schema", "--json"], {
-      env: {},
-      exit: (code) => {
-        exitCode = code;
-      },
-      stdout: (text) => {
-        stdout += text;
-      },
-    });
+    const { stdout, exitCode } = await serveInProcessCli(createCli({}), [
+      command,
+      "--schema",
+      "--json",
+    ]);
     expect(exitCode, command).toBe(0);
     return JSON.parse(stdout) as unknown;
   };

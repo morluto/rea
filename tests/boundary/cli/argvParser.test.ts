@@ -36,6 +36,25 @@ const failure = (
 };
 
 describe("parseCliArgv", () => {
+  it("preserves option values and treats only a bare -- as the terminator", () => {
+    expect(
+      bound([
+        "--column",
+        "--",
+        "--block-size",
+        "512",
+        "--",
+        "-y",
+        "--",
+        "--help",
+      ]),
+    ).toEqual({
+      args: { path: "-y", rest: ["--", "--help"] },
+      options: { blockSize: 512, global: true, column: ["--"] },
+    });
+    expect(bound(["file", "--"]).args).toEqual({ path: "file" });
+  });
+
   it("binds kebab-case spellings, values and negations", () => {
     expect(
       bound([
@@ -73,6 +92,33 @@ describe("parseCliArgv", () => {
     expect(failure(["file", "--block-size="])).toMatchObject({
       kind: "validation",
       fieldErrors: [{ path: "blockSize", expected: "number" }],
+    });
+  });
+
+  it.each([
+    ["--no-block-size", "--block-size=8", "blockSize"],
+    ["--no-column", "--column=a", "column"],
+    ["--no-mode", "-m", "mode"],
+  ])("keeps the invalid negation %s when repeated", (flag, next, path) => {
+    const repeat = next === "-m" ? [next, "a"] : [next];
+    expect(failure(["file", flag, ...repeat])).toEqual(failure(["file", flag]));
+    expect(failure(["file", flag])).toMatchObject({
+      kind: "validation",
+      fieldErrors: [{ path }],
+    });
+  });
+
+  it("keeps an invalid enum literal across long and short repeats", () => {
+    const invalid = failure(["file", "--mode=unknown"]);
+    expect(failure(["file", "--mode=unknown", "-m", "a"])).toEqual(invalid);
+    expect(failure(["file", "-m", "unknown", "--mode=b"])).toEqual(invalid);
+    expect(bound(["file", "--mode=a", "-m", "b"]).options.mode).toBe("b");
+  });
+
+  it("allows a later value when the schema accepts false", () => {
+    const options = z.object({ mode: z.union([z.literal(false), z.string()]) });
+    expect(bound(["--no-mode", "--mode=a"], { options }).options).toEqual({
+      mode: "a",
     });
   });
 
@@ -258,7 +304,6 @@ describe("parseCliArgv", () => {
     [["file", "--no-nope"], "Unknown flag: --no-nope"],
     [["file", "--no-blockSize=1"], "Unknown flag: --no-blockSize=1"],
     [["file", "-z"], "Unknown flag: -z"],
-    [["file", "--"], "Unknown flag: --"],
     [["file", "--block-size"], "Missing value for flag: --block-size"],
     [["file", "-m"], "Missing value for flag: -m"],
   ])("refuses %j with the message REA prints", (argv, message) => {
@@ -358,5 +403,41 @@ describe("parseCliArgv", () => {
     expect(
       bound(["--verbosity", "--verbosity=5", "-v"], counted).options,
     ).toEqual({ verbosity: 6 });
+  });
+
+  it.each([
+    ["firmware.bin", "--", "\\"],
+    ["firmware.bin", "\\", "--yes"],
+    ["firmware.bin", "\\", "--column", "\\"],
+  ])(
+    "keeps literal or nonfinal backslashes out of continuation advice %#",
+    (...args) => {
+      const onePath = {
+        args: z.object({ path: z.string() }),
+        options: schemas.options,
+      };
+      expect(failure(args, onePath)).toEqual({
+        kind: "surplus",
+        message: 'Unexpected positional arguments: "\\\\".',
+      });
+    },
+  );
+
+  it("keeps a backslash as a declared path or variadic value", () => {
+    expect(
+      bound(["\\"], { args: z.object({ path: z.string() }) }).args,
+    ).toEqual({ path: "\\" });
+    expect(bound(["firmware.bin", "\\"]).args).toEqual({
+      path: "firmware.bin",
+      rest: ["\\"],
+    });
+  });
+
+  it("explains a command that was split with a backslash", () => {
+    const onePath = { args: z.object({ path: z.string() }) };
+    const split = failure(["firmware.bin", "\\"], onePath);
+    expect(split.message).toContain("Rewrite your command in one line");
+    const nosplit = failure(["firmware.bin", "extra"], onePath);
+    expect(nosplit.message).not.toContain("Rewrite your command in one line");
   });
 });

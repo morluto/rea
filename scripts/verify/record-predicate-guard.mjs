@@ -7,6 +7,8 @@ import {
 const matches = (tokens, start, pattern) =>
   pattern.every((text, offset) => tokens[start + offset]?.text === text);
 
+const objectLiterals = ['"object"', "'object'"];
+
 const recordTestEnd = (source, tokens, start) => {
   const first = tokens[start + 1];
   if (first?.kind !== "id") return undefined;
@@ -20,9 +22,8 @@ const recordTestEnd = (source, tokens, start) => {
   if (
     tokens[end]?.text !== "===" ||
     comparison?.kind !== "string" ||
-    !(
-      source.startsWith('"object"', comparison.start) ||
-      source.startsWith("'object'", comparison.start)
+    !objectLiterals.some((literal) =>
+      source.startsWith(literal, comparison.start),
     )
   )
     return undefined;
@@ -123,12 +124,17 @@ const helperTest = (source, tokens, index) => {
   return { test, requiresClosingBrace: arrow && block };
 };
 
+const mayContainRecordPredicate = (source) =>
+  source.includes("isRecord") ||
+  (source.includes("isArray") &&
+    source.includes("typeof") &&
+    objectLiterals.some((literal) => source.includes(literal)));
+
 export const recordPredicateCounts = (source) => {
   let named = 0;
   let bodies = 0;
   let inline = 0;
-  if (!source.includes("typeof") && !source.includes("isRecord"))
-    return { named, bodies, inline };
+  if (!mayContainRecordPredicate(source)) return { named, bodies, inline };
 
   const { tokens } = tokenize(source);
   const helpers = new Map();

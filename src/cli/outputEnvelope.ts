@@ -98,8 +98,10 @@ export const renderFailure = (
   stdoutIsTerminal: boolean,
 ): string => {
   const { format } = presentation;
-  const encode = (value: unknown): string =>
-    renderCliDocument(value, format, stdoutIsTerminal).replace(/\n$/u, "");
+  const encode = (value: unknown): string => {
+    const text = renderCliDocument(value, format, stdoutIsTerminal);
+    return format === "yaml" ? text : text.replace(/\n$/u, "");
+  };
   const meta = { command, ...(cta === undefined ? {} : { cta }), duration };
   const envelope = (error: CliFailure | string, nextOffset?: number) => ({
     ok: false,

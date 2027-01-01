@@ -3,7 +3,7 @@ set -euo pipefail
 
 version=$(<.nvmrc)
 if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ || "$RUNNER_OS" != Linux || "$RUNNER_ARCH" != X64 ]]; then
-  echo "The final CI gate requires an exact Node version and a Linux x64 runner." >&2
+  echo "This installation requires an exact Node version and a Linux x64 runner." >&2
   exit 1
 fi
 
@@ -46,7 +46,11 @@ if [[ "${actual%% *}" != "$checksum" ]]; then
   exit 1
 fi
 mkdir "$work/bin"
-tar -xJf "$work/$archive" -C "$work/bin" --strip-components=2 "$archive_root/bin/node"
+extract=(-xJf "$work/$archive" -C "$work/bin" --strip-components=2)
+if [[ $(tar --version) == *"GNU tar"* ]]; then
+  extract+=(--occurrence=1)
+fi
+tar "${extract[@]}" "$archive_root/bin/node"
 if [[ "$("$work/bin/node" --version)" != "v$version" ]]; then
   echo "The installed Node version does not match .nvmrc." >&2
   exit 1

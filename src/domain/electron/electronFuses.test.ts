@@ -1,13 +1,18 @@
 import { describe, expect, it } from "vitest";
 
+import { refusedAt } from "../../../tests/support/issueFacts.js";
+
 import {
   describeElectronFuseFindings,
+  ELECTRON_FUSE_BUDGETS,
+  electronFuseBudgetLimit,
   electronFuseName,
   electronFuseReportSchema,
   electronFuseState,
   ELECTRON_FUSE_SENTINEL,
   ELECTRON_FUSE_STATE_BYTES,
   ELECTRON_FUSE_V1_NAMES,
+  inspectElectronFusesInputSchema,
   type ElectronFuseSlice,
 } from "./electronFuses.js";
 
@@ -74,15 +79,15 @@ it("validates implications across repeated FAT slices and rejects a false claim"
     slices,
     ...describeElectronFuseFindings(slices, "mach-o-universal"),
   };
-  expect(electronFuseReportSchema.safeParse(report).success).toBe(true);
+  expect(refusedAt(electronFuseReportSchema, report)).toEqual([]);
   const last = report.runtime_implications.at(-1);
   expect(last).toBeDefined();
   expect(
-    electronFuseReportSchema.safeParse({
+    refusedAt(electronFuseReportSchema, {
       ...report,
       runtime_implications: [{ ...last, outcome: "unknown" }],
-    }).success,
-  ).toBe(false);
+    }),
+  ).toEqual(["runtime_implications.0"]);
 });
 
 describe("Electron fuse wire decoding", () => {
@@ -253,25 +258,25 @@ it("rejects claimed wire bytes outside their slice and unsupported derivations",
   const slices = [slice([sentinel(4, [ELECTRON_FUSE_STATE_BYTES.disabled])])];
   const findings = describeElectronFuseFindings(slices, "mach-o");
   const report = { artifact, slices, ...findings };
-  expect(electronFuseReportSchema.safeParse(report).success).toBe(true);
+  expect(refusedAt(electronFuseReportSchema, report)).toEqual([]);
   expect(
-    electronFuseReportSchema.safeParse({
+    refusedAt(electronFuseReportSchema, {
       ...report,
       artifact: { ...artifact, bytes: 36 },
       slices: [{ ...slices[0], size: 36 }],
-    }).success,
-  ).toBe(false);
+    }),
+  ).toEqual(["slices.0.sentinels.0"]);
   expect(
-    electronFuseReportSchema.safeParse({
+    refusedAt(electronFuseReportSchema, {
       ...report,
       runtime_implications: findings.runtime_implications.map((fact) => ({
         ...fact,
         outcome: "honored",
       })),
-    }).success,
-  ).toBe(false);
+    }),
+  ).toEqual(["runtime_implications.0"]);
   expect(
-    electronFuseReportSchema.safeParse({
+    refusedAt(electronFuseReportSchema, {
       ...report,
       runtime_implications: [
         {
@@ -283,8 +288,8 @@ it("rejects claimed wire bytes outside their slice and unsupported derivations",
           sentinel_offset: 4,
         },
       ],
-    }).success,
-  ).toBe(false);
+    }),
+  ).toEqual(["runtime_implications.0"]);
 });
 
 it("accepts incomplete sentinel prefixes only within a slice ending at EOF", () => {
@@ -312,4 +317,115 @@ it("accepts incomplete sentinel prefixes only within a slice ending at EOF", () 
   expect(accepts(128, 128)).toBe(false);
   expect(accepts(129, 128)).toBe(false);
   expect(accepts(120, 124)).toBe(false);
+});
+
+describe("Electron fuse per-call budgets", () => {
+  it("defaults and bounds max_file_bytes and max_sentinels_per_slice", () => {
+    expect(
+      inspectElectronFusesInputSchema.parse({ path: "/artifacts/Electron" }),
+    ).toEqual({
+      path: "/artifacts/Electron",
+      max_file_bytes: ELECTRON_FUSE_BUDGETS.max_file_bytes.default_value,
+      max_sentinels_per_slice:
+        ELECTRON_FUSE_BUDGETS.max_sentinels_per_slice.default_value,
+      max_fuses: ELECTRON_FUSE_BUDGETS.max_fuses.default_value,
+    });
+    expect(
+      refusedAt(inspectElectronFusesInputSchema, {
+        path: "/artifacts/Electron",
+        max_file_bytes: 1,
+        max_sentinels_per_slice: 1,
+        max_fuses: 1,
+      }),
+    ).toEqual([]);
+    expect(
+      refusedAt(inspectElectronFusesInputSchema, {
+        path: "/artifacts/Electron",
+        max_file_bytes: ELECTRON_FUSE_BUDGETS.max_file_bytes.maximum,
+        max_sentinels_per_slice:
+          ELECTRON_FUSE_BUDGETS.max_sentinels_per_slice.maximum,
+        max_fuses: ELECTRON_FUSE_BUDGETS.max_fuses.maximum,
+      }),
+    ).toEqual([]);
+    for (const field of [
+      "max_file_bytes",
+      "max_sentinels_per_slice",
+      "max_fuses",
+    ] as const)
+      for (const value of [0, 1.5, ELECTRON_FUSE_BUDGETS[field].maximum + 1])
+        expect(
+          refusedAt(inspectElectronFusesInputSchema, {
+            path: "/artifacts/Electron",
+            [field]: value,
+          }),
+        ).toEqual([field]);
+  });
+
+  it("builds typed parameter limits with required_value only when supplied", () => {
+    expect(electronFuseBudgetLimit("max_file_bytes", 64, 65)).toEqual({
+      control_kind: "parameter",
+      parameter: "max_file_bytes",
+      effective_value: 64,
+      unit: "bytes",
+      minimum: 1,
+      maximum: 4 * 1024 * 1024 * 1024,
+      default_value: 1024 * 1024 * 1024,
+      applies_at: "next_call",
+      required_value: 65,
+    });
+    const sentinelLimit = electronFuseBudgetLimit("max_sentinels_per_slice", 1);
+    expect(sentinelLimit).toEqual({
+      control_kind: "parameter",
+      parameter: "max_sentinels_per_slice",
+      effective_value: 1,
+      unit: "count",
+      minimum: 1,
+      maximum: 4096,
+      default_value: 32,
+      applies_at: "next_call",
+    });
+    expect("required_value" in sentinelLimit).toBe(false);
+    const fuseLimit = electronFuseBudgetLimit("max_fuses", 64);
+    expect(fuseLimit).toEqual({
+      control_kind: "parameter",
+      parameter: "max_fuses",
+      effective_value: 64,
+      unit: "count",
+      minimum: 1,
+      maximum: 262_144,
+      default_value: 65_536,
+      applies_at: "next_call",
+    });
+    expect("required_value" in fuseLimit).toBe(false);
+  });
+
+  it("validates a raised sentinel-count report with indexed sentinel offsets", () => {
+    const count = 4096;
+    const sentinels = Array.from({ length: count }, (_, index) =>
+      sentinel(
+        index * 64,
+        Array.from({ length: 6 }, () => ELECTRON_FUSE_STATE_BYTES.enabled),
+      ),
+    );
+    const size = count * 64;
+    const slices = [{ ...slice(sentinels, 0), size }];
+    const report = {
+      artifact: { ...artifact, bytes: size },
+      slices,
+      ...describeElectronFuseFindings(slices, "mach-o"),
+    };
+    expect(report.runtime_implications).toHaveLength(count * 4);
+    expect(refusedAt(electronFuseReportSchema, report)).toEqual([]);
+    const last = report.runtime_implications.at(-1);
+    if (last === undefined) throw new Error("Expected runtime implication");
+    expect(
+      refusedAt(electronFuseReportSchema, {
+        ...report,
+        runtime_implications: [
+          ...report.runtime_implications.slice(0, -1),
+          { ...last, sentinel_offset: size + 64 },
+        ],
+      }),
+    ).toEqual(["runtime_implications.16383", "runtime_implications.16383"]);
+  });
 });

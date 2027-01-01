@@ -1,4 +1,7 @@
-import { McpServer } from "@modelcontextprotocol/server";
+import {
+  McpServer,
+  type StandardSchemaWithJSON,
+} from "@modelcontextprotocol/server";
 import { expect, it } from "vitest";
 import { z } from "zod";
 import { createServer } from "../../../src/server/createServer.js";
@@ -7,6 +10,7 @@ import { createToolResultDelivery } from "../../../src/server/toolResult.js";
 import { observed } from "../../fixtures/analysisExecution.js";
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
+import { phaseGate } from "../../support/lifecycleHarness.js";
 import { mcpTest } from "../../support/mcp/mcpFixture.js";
 
 const malformedRead = { address: 123, length: 0, document: false };
@@ -17,7 +21,7 @@ const readIssues = [
 ];
 
 mcpTest(
-  "keeps concurrent SDK validation issues attached to their own tool call",
+  "keeps concurrent validation issues attached to their own tool call",
   async ({ mcp }) => {
     let calls = 0;
     const server = createServer({
@@ -96,7 +100,7 @@ it("preserves field diagnostics over production stdio and keeps serving", async 
 });
 
 mcpTest(
-  "retains mixed SDK field diagnostics without repeating custom guidance",
+  "retains mixed field diagnostics without repeating custom guidance",
   async ({ mcp }) => {
     const info = { name: "custom-issues", version: "1" };
     const server = new EvidenceMcpServer(
@@ -192,6 +196,168 @@ mcpTest(
     ]);
     expect(error.message).not.toContain("literal field");
     expect(error.message).not.toContain("nested field");
+  },
+);
+
+mcpTest(
+  "counts asynchronous input validation as an in-flight request and dispatches only parsed arguments",
+  async ({ mcp }) => {
+    const server = new EvidenceMcpServer(
+      { name: "input-drain", version: "1" },
+      { capabilities: {} },
+      undefined,
+      createToolResultDelivery(4096),
+    );
+    server.enableRequestTracking();
+    const parsing = phaseGate();
+    const inputSchema = z
+      .strictObject({ label: z.string().trim() })
+      .refine(async () => {
+        await parsing.hold();
+        return true;
+      });
+    const labels: string[] = [];
+    server.registerTool("read_label", { inputSchema }, ({ label }) => {
+      labels.push(label);
+      return { content: [{ type: "text", text: label }] };
+    });
+    const client = await mcp.connect(server);
+    const pending = client.callTool({
+      name: "read_label",
+      arguments: { label: "  ready  " },
+    });
+    try {
+      await parsing.reached(pending, "held input validation");
+      expect(labels).toEqual([]);
+      expect(await server.drainRequests(0)).toBe(false);
+    } finally {
+      parsing.release();
+      await pending;
+    }
+    expect(labels).toEqual(["ready"]);
+    expect(await server.drainRequests(0)).toBe(true);
+  },
+);
+
+mcpTest(
+  "honors a Standard Schema validator and preserves its issue paths",
+  async ({ mcp }) => {
+    const server = new EvidenceMcpServer(
+      { name: "standard-schema", version: "1" },
+      { capabilities: {} },
+      undefined,
+      createToolResultDelivery(4096),
+    );
+    const projection = () => ({
+      type: "object",
+      properties: { name: { type: "string" } },
+    });
+    const received: unknown[] = [];
+    const inputSchema: StandardSchemaWithJSON = {
+      "~standard": {
+        version: 1,
+        vendor: "fixture",
+        jsonSchema: { input: projection, output: projection },
+        validate: (value) => {
+          received.push(value);
+          if (
+            typeof value === "object" &&
+            value !== null &&
+            "name" in value &&
+            typeof value.name === "string"
+          )
+            return { value: { name: value.name.trim() } };
+          return {
+            issues: [{ message: "Enter a name", path: [{ key: "name" }] }],
+          };
+        },
+      },
+    };
+    const dispatched: unknown[] = [];
+    server.registerTool("read_label", { inputSchema }, (args) => {
+      dispatched.push(args);
+      return { content: [{ type: "text", text: "read" }] };
+    });
+    const client = await mcp.connect(server);
+    const result = await client.callTool({
+      name: "read_label",
+      arguments: { name: false },
+    });
+    expect(parseMcpToolError(result).error.details?.issues).toEqual([
+      { path: [], reason: "invalid_value", message: "name: Enter a name" },
+    ]);
+    const valid = await client.callTool({
+      name: "read_label",
+      arguments: { name: "  label " },
+    });
+    expect(valid.isError).not.toBe(true);
+    expect(dispatched).toEqual([{ name: "label" }]);
+    expect(received).toEqual([{ name: false }, { name: "  label " }]);
+  },
+);
+
+mcpTest(
+  "does not dispatch a cancelled request after validation completes",
+  async ({ mcp }) => {
+    const server = new EvidenceMcpServer(
+      { name: "cancel-validation", version: "1" },
+      { capabilities: {} },
+      undefined,
+      createToolResultDelivery(4096),
+    );
+    server.enableRequestTracking();
+    const parsing = phaseGate();
+    const inputSchema = z.strictObject({}).refine(async () => {
+      await parsing.hold();
+      return true;
+    });
+    const calls: string[] = [];
+    server.registerTool("read_label", { inputSchema }, () => {
+      calls.push("executed");
+      return { content: [] };
+    });
+    const client = await mcp.connect(server);
+    const pending = client
+      .callTool({ name: "read_label", arguments: {} })
+      .catch(() => undefined);
+    try {
+      await parsing.reached(pending, "input validation before disconnect");
+      await client.close();
+      await pending;
+      expect(await server.drainRequests(0)).toBe(false);
+    } finally {
+      parsing.release();
+      await pending;
+    }
+    expect(await server.drainRequests()).toBe(true);
+    expect(calls).toEqual([]);
+  },
+);
+
+mcpTest(
+  "does not classify a thrown validator failure by its wording",
+  async ({ mcp }) => {
+    const server = new EvidenceMcpServer(
+      { name: "validation-error", version: "1" },
+      { capabilities: {} },
+      undefined,
+      createToolResultDelivery(4096),
+    );
+    const text =
+      "Input validation error: Invalid arguments for tool read_label: upstream failure";
+    const inputSchema = z.strictObject({ label: z.string() }).refine(() => {
+      throw new Error(text);
+    });
+    server.registerTool("read_label", { inputSchema }, () => {
+      throw new Error("Unexpected dispatch");
+    });
+    const client = await mcp.connect(server);
+    const result = await client.callTool({
+      name: "read_label",
+      arguments: { label: "ready" },
+    });
+    expect(result.isError).toBe(true);
+    expect(result.content).toEqual([{ type: "text", text }]);
   },
 );
 

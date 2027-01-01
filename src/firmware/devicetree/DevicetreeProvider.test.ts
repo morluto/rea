@@ -50,15 +50,20 @@ it.each([
     Buffer.concat([Buffer.from([0xd0, 0x0e]), Buffer.alloc(38)]),
   ],
   ["an empty file", Buffer.alloc(0)],
+  ["a 27-byte zero file", Buffer.alloc(27)],
+  ["a 28-byte zero file", Buffer.alloc(28)],
 ])(
-  "does not report %s that differs from the FDT magic as truncated",
+  "reports %s that differs from the FDT magic as unsupported, not truncated",
   async (_label, bytes) => {
     const result = await inspect("other.dtb", bytes);
     expect(result.ok).toBe(false);
     if (result.ok) return;
     expect(result.error).toMatchObject({
       _tag: "AnalysisTargetFailureError",
-      failure: { kind: bytes.length < 28 ? "malformed" : "unsupported" },
+      failure: {
+        kind: "unsupported",
+        detail: "Not a flattened devicetree blob",
+      },
     });
   },
 );

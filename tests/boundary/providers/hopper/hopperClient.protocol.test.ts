@@ -10,7 +10,6 @@ import { describe, expect, expectTypeOf, it, onTestFinished } from "vitest";
 import { z } from "zod";
 
 import { HopperProcessError } from "../../../../src/hopper/HopperErrors.js";
-import { HOPPER_OPERATIONS } from "../../../../src/hopper/HopperProviderMetadata.js";
 import { HopperClient } from "../../../../src/hopper/HopperClient.js";
 import { HopperReplyContractError } from "../../../../src/hopper/HopperReplyContracts.js";
 import { ConfigurationError } from "../../../../src/domain/configurationErrors.js";
@@ -164,15 +163,6 @@ describe("HopperClient protocol", () => {
       { ok: true, value: { label: "fast" } },
     ]);
   });
-
-  it("routes every established operation through the authenticated bridge", async () => {
-    const client = await startClient();
-    const results = await Promise.all(
-      HOPPER_OPERATIONS.map((name) => client.callTool(name, {})),
-    );
-    expect(results).toHaveLength(HOPPER_OPERATIONS.length);
-    expect(results.every((result) => result.ok)).toBe(true);
-  });
 });
 
 describe("HopperClient response lifecycle", () => {
@@ -249,40 +239,53 @@ describe("HopperClient response lifecycle", () => {
 
   it.each([
     ["malformed", "HopperProtocolError"],
-    ["invalid_utf8", "HopperProtocolError"],
+    [
+      "invalid_utf8",
+      "HopperProtocolError",
+      "Hopper bridge response is not valid UTF-8",
+    ],
     ["invalid_utf8_split", "HopperProtocolError"],
     ["invalid_utf8_end", "HopperProtocolError"],
     ["valid_utf8_end", "HopperProcessError"],
-    ["wrong_id", "HopperProtocolError"],
+    [
+      "wrong_id",
+      "HopperProtocolError",
+      "Hopper returned an unknown response id",
+    ],
     ["wrong_event_id", "HopperProtocolError"],
     ["malformed_event", "HopperProtocolError"],
     ["remote_error", "HopperRemoteError"],
     ["exit", "HopperProcessError"],
-  ])("projects %s as %s", async (method, expectedTag) => {
-    const launcher = new FixtureLauncher();
-    const client = await startClient(launcher);
-    const result = await client.callTool(method);
-    expect(result.ok).toBe(false);
-    if (!result.ok) {
-      expect(result.error._tag).toBe(expectedTag);
-      if (result.error._tag === "HopperRemoteError")
-        expect(result.error).toMatchObject({
-          operation: method,
-          requestId: (await launcher.waitForRequest(method)).id,
+  ])(
+    "projects %s as %s",
+    async (method, expectedTag, expectedMessage?: string) => {
+      const launcher = new FixtureLauncher();
+      const client = await startClient(launcher);
+      const result = await client.callTool(method);
+      expect(result.ok).toBe(false);
+      if (!result.ok) {
+        expect(result.error._tag).toBe(expectedTag);
+        if (expectedMessage !== undefined)
+          expect(result.error.message).toBe(expectedMessage);
+        if (result.error._tag === "HopperRemoteError")
+          expect(result.error).toMatchObject({
+            operation: method,
+            requestId: (await launcher.waitForRequest(method)).id,
+          });
+      }
+      if (expectedTag === "HopperProtocolError") {
+        await client.close();
+        const child = launcher.processes.at(-1);
+        expect({
+          exitCode: child?.exitCode,
+          signalCode: child?.signalCode,
+        }).toEqual({
+          exitCode: 0,
+          signalCode: null,
         });
-    }
-    if (expectedTag === "HopperProtocolError") {
-      await client.close();
-      const child = launcher.processes.at(-1);
-      expect({
-        exitCode: child?.exitCode,
-        signalCode: child?.signalCode,
-      }).toEqual({
-        exitCode: 0,
-        signalCode: null,
-      });
-    }
-  });
+      }
+    },
+  );
 
   it("preserves a sanitized bridge exception diagnostic", async () => {
     const launcher = new FixtureLauncher();

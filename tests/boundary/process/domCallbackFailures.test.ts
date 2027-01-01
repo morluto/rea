@@ -177,7 +177,7 @@ for (const [directory, fails] of ${JSON.stringify([
   assert.equal(meta.content, "#0b0e11");
   const labelPrefix = fails ? "" : "translated:";
   assert.equal(button["aria-label"], labelPrefix + "Switch to light mode");
-  clicks.get("click")();
+  clicks.get("click")(new Event("click", { cancelable: true }));
   assert.equal(root.dataset.theme, "light");
   assert.equal(meta.content, "#ffffff");
   assert.equal(button["aria-label"], labelPrefix + "Switch to dark mode");

@@ -1,10 +1,10 @@
+import { providerlessMcp } from "../../support/mcp/providerlessMcp.js";
 import { withCanonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import {
   webSourceLocationArgs as args,
   webSourceLocationFixture,
   webSourceMapDecoderFixture,
 } from "../../fixtures/webSourceLocation.js";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { expect, it, onTestFinished, vi } from "vitest";
@@ -12,13 +12,10 @@ import { WebSourceLocationService } from "../../../src/application/WebSourceLoca
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { ok } from "../../../src/domain/result.js";
-import { createServer } from "../../../src/server/createServer.js";
-import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { SourceMapDecoder } from "../../../src/javascript/sourceMaps/SourceMapDecoder.js";
 import { createSystemProcessOwnershipHost } from "../../../src/process/ProcessOwnershipObservation.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 
 it("validates source-location delivery and retains Evidence without a binary target", async () => {
   const data = webSourceLocationFixture();
@@ -27,26 +24,9 @@ it("validates source-location delivery and retains Evidence without a binary tar
     { load },
     webSourceMapDecoderFixture,
   );
-  const session = createTestBinarySession(() => {
-    throw new Error("binary provider must not start");
+  const { client, session } = await providerlessMcp({
+    webSourceLocation: service,
   });
-  const server = createServer(
-    { kind: "session", session },
-    { webSourceLocation: service },
-  );
-  const client = new Client(
-    { name: "source-location-contract", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  onTestFinished(async () => {
-    await client.close();
-    await server.close();
-    await session.close();
-  });
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
   const advertised = (await client.listTools()).tools.find(
     (tool) => tool.name === "trace_web_source_location",
   );

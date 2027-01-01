@@ -13,6 +13,7 @@ export interface McpServeOptions {
   readonly onerror?: (error: Error) => void;
   readonly logger?: Logger;
   readonly signal?: AbortSignal;
+  readonly bufferedStdin?: readonly Buffer[] | undefined;
 }
 
 export type McpServe = (

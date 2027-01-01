@@ -1,6 +1,7 @@
 import { contractNamed } from "./contractCliDescription.js";
 import { z } from "zod";
 import { realpath, stat } from "node:fs/promises";
+import { selectsAsarArchive } from "../domain/artifactNameSelection.js";
 import { findAppBundleResourceRoot } from "../application/AppBundleExecutable.js";
 
 import {
@@ -270,8 +271,9 @@ export const isJavaScriptApplicationPath = async (
 ): Promise<boolean> => {
   try {
     const canonical = await realpath(path);
-    if (canonical.toLowerCase().endsWith(".asar")) return true;
-    if (!(await stat(canonical)).isDirectory()) return false;
+    const metadata = await stat(canonical);
+    if (!metadata.isDirectory())
+      return metadata.isFile() && selectsAsarArchive(path, canonical);
     const bundle = await findAppBundleResourceRoot(canonical);
     return bundle.ok && bundle.value === undefined;
   } catch (cause: unknown) {

@@ -11,8 +11,11 @@ import {
 import { dirname, isAbsolute, join } from "node:path";
 import { parse as parseToml } from "smol-toml";
 
-import { TOOL_CONTRACTS } from "../dist/contracts/toolContracts.js";
-import { pathExists } from "./lib/verify-package-core.mjs";
+import { assertPackagedSkillAligned } from "./lib/packaged-skill.mjs";
+import {
+  pathExists,
+  runSettledConcurrent,
+} from "./lib/verify-package-core.mjs";
 import { parse as parseJsonc } from "jsonc-parser";
 import { skillReferenceIssues } from "./lib/docs-facts.mjs";
 import {
@@ -225,21 +228,49 @@ const verifyAbsentClaudeCodeSetup = async ({
   await rm(freshHome, { recursive: true, force: true });
 };
 
-const verifySetupApply = async ({
-  commands,
-  cli,
-  environment,
-  supportedSetupHost,
-  hopperSetupSupported,
-}) => {
-  const hopperStatus =
-    hopperSetupSupported === true ? "needs_confirmation" : "needs_human";
+const verifySetupApply = async (options) => {
+  const { commands, cli, environment } = options;
   const firstExecution = await commands.runWithStatus(
     cli,
     ["setup", "--yes", "--all-detected", "--json"],
     environment,
   );
   const first = JSON.parse(firstExecution.stdout);
+  const verifyPlans = () =>
+    verifyPostApplyPlans({ ...options, firstExecution, first });
+  if (!options.supportedSetupHost) return verifyPlans();
+
+  let doctorExecution;
+  await runSettledConcurrent(
+    [
+      verifyPlans,
+      () => verifyAbsentClaudeCodeSetup(options),
+      () => verifyAbsentOpenCodeSetup(options),
+      async () => {
+        doctorExecution = await commands.runWithStatus(
+          cli,
+          ["doctor", "--json"],
+          environment,
+        );
+      },
+    ],
+    2,
+    (verify) => verify(),
+  );
+  return doctorExecution;
+};
+
+const verifyPostApplyPlans = async ({
+  commands,
+  cli,
+  environment,
+  supportedSetupHost,
+  hopperSetupSupported,
+  firstExecution,
+  first,
+}) => {
+  const hopperStatus =
+    hopperSetupSupported === true ? "needs_confirmation" : "needs_human";
   const alignedExecution = await commands.runWithStatus(
     cli,
     ["setup", "--all-detected", "--json"],
@@ -381,29 +412,8 @@ const assertSkill = async ({ skillPath, siblingSkillPath, root }) => {
     throw new Error("packaged skill installation modified a sibling skill");
 };
 
-const assertAlignedDoctor = async (commands, cli, environment) => {
-  const alignedDoctorExecution = await commands.runWithStatus(
-    cli,
-    ["doctor", "--json"],
-    environment,
-  );
-  const alignedDoctor = JSON.parse(alignedDoctorExecution.stdout);
-  if (
-    alignedDoctorExecution.status !== (alignedDoctor.healthy ? 0 : 1) ||
-    alignedDoctor.identity?.skill?.state !== "aligned" ||
-    alignedDoctor.identity?.skill?.installed_tool_count !==
-      TOOL_CONTRACTS.length ||
-    alignedDoctor.checks?.some(({ name }) => name === "skill:identity")
-  )
-    throw new Error(
-      "packaged doctor did not report the upgraded skill aligned",
-    );
-};
-
 const verifyConfigReadback = async ({
-  commands,
   cli,
-  environment,
   claudeConfig,
   cursorConfig,
   codexConfig,
@@ -437,7 +447,6 @@ const verifyConfigReadback = async ({
     throw new Error(
       "packaged OpenCode backup did not preserve the original JSONC",
     );
-  await assertAlignedDoctor(commands, cli, environment);
 };
 
 const verifySetupFailureRecovery = async ({
@@ -578,6 +587,7 @@ export async function verifyPackageSetup({
   commands,
   cli,
   packageRunnerCli,
+  expectedToolCount,
   environment,
   home,
   npxLog,
@@ -629,24 +639,30 @@ export async function verifyPackageSetup({
     unchangedPaths,
   };
   await verifyInteractiveSetup(terminalOptions);
-  await verifyRedirectedStdoutSetup(terminalOptions);
-  await verifySetupPlan({
+  await runSettledConcurrent(
+    [
+      () => verifyRedirectedStdoutSetup(terminalOptions),
+      () =>
+        verifySetupPlan({
+          ...cliOptions,
+          claudeConfig,
+          cursorConfig,
+          codexTarget,
+          opencodeConfig,
+          opencodeOriginal: OPENCODE_ORIGINAL,
+          supportedSetupHost,
+        }),
+    ],
+    2,
+    (verify) => verify(),
+  );
+  const doctorExecution = await verifySetupApply({
     ...cliOptions,
-    claudeConfig,
-    cursorConfig,
-    codexTarget,
-    opencodeConfig,
-    opencodeOriginal: OPENCODE_ORIGINAL,
-    supportedSetupHost,
-  });
-  await verifySetupApply({
-    ...cliOptions,
+    home,
     supportedSetupHost,
     hopperSetupSupported,
   });
   if (supportedSetupHost) {
-    await verifyAbsentOpenCodeSetup({ ...cliOptions, home });
-    await verifyAbsentClaudeCodeSetup({ ...cliOptions, home });
     await verifyConfigReadback({
       ...cliOptions,
       claudeConfig,
@@ -661,6 +677,7 @@ export async function verifyPackageSetup({
       claudeOriginal,
       cursorOriginal,
     });
+    assertPackagedSkillAligned(doctorExecution, expectedToolCount);
     await verifySetupFailureRecovery({
       ...cliOptions,
       claudeConfig,

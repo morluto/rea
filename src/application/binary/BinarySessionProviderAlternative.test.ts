@@ -2,6 +2,7 @@ import { describe, expect, it, onTestFinished } from "vitest";
 
 import {
   availableFixtureProvider,
+  noProviderEffects,
   observed,
   supportedFixtureTarget,
 } from "../../../tests/fixtures/analysisExecution.js";
@@ -42,15 +43,7 @@ const deepProvider = (
             reason: `${operation} is not verified for ${id}`,
           } as const)),
       cachePolicy: "live",
-      effects: {
-        mutatesArtifact: false,
-        launchesProcess: false,
-        mayShowUi: false,
-        mayAccessNetwork: false,
-        mayWriteFilesystem: false,
-        changesPermissions: false,
-        requiresRoot: false,
-      },
+      effects: noProviderEffects(),
       limitations: [],
     }));
   return {
@@ -92,9 +85,11 @@ const openWithSibling = async (
   return session;
 };
 
-const refusal = async (session: BinarySession, operation: "search_bytes") => {
-  const result = await session.execute(operation, { pattern: "48 89 5C 24" });
-  if (result.ok) throw new Error(`${operation} unexpectedly succeeded`);
+const refusal = async (session: BinarySession) => {
+  const result = await session.execute("search_bytes", {
+    pattern: "48 89 5C 24",
+  });
+  if (result.ok) throw new Error("search_bytes unexpectedly succeeded");
   return projectAnalysisError(result.error);
 };
 
@@ -113,14 +108,17 @@ describe("capability refusal names a configured provider that offers it", () => 
         { operation: "list_procedures", available: true },
       ]);
       const session = await openWithSibling(selected, sibling);
-      const failure = await refusal(session, "search_bytes");
+      const failure = await refusal(session);
       expect(failure).toMatchObject({
         code: "capability_unavailable",
         details: { provider_id: "hopper", operation: "search_bytes" },
       });
-      expect(failure.remediation.action).toContain("ghidra");
-      expect(failure.remediation.action).toContain('provider_id "ghidra"');
-      expect(failure.remediation.action).toContain("open_binary");
+      const action = failure.remediation.action;
+      const path = JSON.stringify(session.activeTarget()?.path);
+      expect(action).toContain(path);
+      expect(action.replace(path, "")).not.toMatch(/\bformat\b/u);
+      expect(action).toContain('provider_id "ghidra"');
+      expect(action).toContain("open_binary");
     },
   );
 
@@ -132,7 +130,7 @@ describe("capability refusal names a configured provider that offers it", () => 
       { operation: "search_bytes", available: false },
     ]);
     const session = await openWithSibling(selected, sibling);
-    const failure = await refusal(session, "search_bytes");
+    const failure = await refusal(session);
     expect(failure.remediation.action).toContain("details.reason");
     expect(failure.remediation.action).not.toContain("ghidra");
   });
@@ -144,10 +142,7 @@ describe("capability refusal names a configured provider that offers it", () => 
     const sibling = deepProvider("ghidra", [
       { operation: "search_bytes", available: false },
     ]);
-    const failure = await refusal(
-      await openWithSibling(selected, sibling),
-      "search_bytes",
-    );
+    const failure = await refusal(await openWithSibling(selected, sibling));
     expect(failure.remediation.action).toContain("binary_session");
     expect(failure.remediation.action).not.toContain('provider_id "ghidra"');
   });
@@ -162,21 +157,9 @@ describe("capability refusal names a configured provider that offers it", () => 
     const session = await openWithSibling(selected, sibling, {
       format: "dos-com",
     });
-    const failure = await refusal(session, "search_bytes");
+    const failure = await refusal(session);
     const action = failure.remediation.action ?? "";
     expect(action).toContain('provider_id "ghidra"');
     expect(action).toContain('format "dos-com"');
-  });
-
-  it("omits selection inputs for a target whose format was detected", async () => {
-    const selected = deepProvider("hopper", [
-      { operation: "search_bytes", available: false },
-    ]);
-    const sibling = deepProvider("ghidra", [
-      { operation: "search_bytes", available: true },
-    ]);
-    const session = await openWithSibling(selected, sibling);
-    const failure = await refusal(session, "search_bytes");
-    expect(failure.remediation.action).not.toContain("format: ");
   });
 });

@@ -679,6 +679,19 @@ export const launchedRegistrationEntry = (
   };
 };
 
+const effectiveServerEntries = (source: ClientConfigurationDocument) =>
+  [
+    ...new Set([
+      ...Object.keys(source.legacyServers),
+      ...Object.keys(source.servers),
+    ]),
+  ].flatMap((name) => {
+    const entry = effectiveClientServer(source, name);
+    return entry === undefined && source.dialect === "copilot_cli_project"
+      ? []
+      : [[name, entry] as const];
+  });
+
 export const mergeClientConfigurationDocuments = (
   documents: readonly ClientConfigurationDocument[],
   platform: NodeJS.Platform,
@@ -692,13 +705,8 @@ export const mergeClientConfigurationDocuments = (
     return replacedServerConfiguration(documents);
   const servers: Record<string, unknown> = Object.create(null);
   for (const document of documents) {
-    const names = new Set([
-      ...Object.keys(document.legacyServers),
-      ...Object.keys(document.servers),
-    ]);
-    for (const name of names) {
+    for (const [name, next] of effectiveServerEntries(document)) {
       const previous = servers[name];
-      const next = effectiveClientServer(document, name);
       const goose = document.dialect === "goose";
       const merged = goose
         ? isRecord(previous) && isRecord(next)
@@ -918,8 +926,16 @@ export const readEffectiveClientRegistrationConfiguration = async (
       if (aliasesWriteTarget && userPath === undefined)
         candidates.set(path, publication);
     }
-  if (layers.length === 0 && userAliasPaths.size === 0)
-    return readEffectiveUserConfiguration(client, resources, platform);
+  if (layers.length === 0 && userAliasPaths.size === 0) {
+    const user = await readEffectiveUserConfiguration(
+      client,
+      resources,
+      platform,
+    );
+    return user.ok && client.format === "pi" && paths.value.length > 0
+      ? ok(projectViewOfUserRegistration(user.value, "evaluated"))
+      : user;
+  }
 
   if (client.format === "pi" && layers.length > 0) {
     const trust = await isPiProjectTrusted(
@@ -1634,16 +1650,7 @@ const replacedServerConfiguration = (
 ): ClientConfigurationDocument | undefined => {
   const last = sources.at(-1);
   if (last === undefined) return undefined;
-  const servers = Object.fromEntries(
-    sources.flatMap((source) =>
-      [
-        ...new Set([
-          ...Object.keys(source.legacyServers),
-          ...Object.keys(source.servers),
-        ]),
-      ].map((name) => [name, effectiveClientServer(source, name)]),
-    ),
-  );
+  const servers = Object.fromEntries(sources.flatMap(effectiveServerEntries));
   return {
     ...last,
     dialect: clientWriteDialect(last.dialect, sources),

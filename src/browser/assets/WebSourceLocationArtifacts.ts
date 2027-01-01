@@ -39,8 +39,9 @@ export class LocalWebSourceLocationArtifacts implements WebSourceLocationArtifac
   async load(input: WebSourceLocationInput, options?: ExecutionOptions) {
     const acquisition = new WebArtifactAcquisition();
     try {
-      return await this.#cleanup.resources.run(() =>
-        this.#load(input, acquisition, options),
+      return await this.#cleanup.resources.run(
+        () => this.#load(input, acquisition, options),
+        options?.signal,
       );
     } catch (cause: unknown) {
       const { mapBytes } = selectedSourceMapLimits(input.source_map_limits);

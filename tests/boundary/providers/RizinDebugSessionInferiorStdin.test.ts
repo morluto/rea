@@ -8,22 +8,21 @@ import { chmod, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { spawn } from "@lydell/node-pty";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import pino from "pino";
 import { expect, it, onTestFinished } from "vitest";
+
+import { closedAfterTest } from "../../support/closedAfterTest.js";
 
 import { registerReverseEngineeringCommands } from "../../../src/cli/reverseEngineeringCommands.js";
 import { CLI_COMMANDS } from "../../../src/contracts/cliCommandNames.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import type { AnalysisError } from "../../../src/domain/analysisErrorBase.js";
 import type { Result } from "../../../src/domain/result.js";
-import { silentLogger } from "../../../src/logger.js";
 import { spawnOwnedProviderProcess } from "../../../src/process/ProviderProcess.js";
 import { RizinDebugSessionManager } from "../../../src/rizin/RizinDebugSessionManager.js";
-import { createToolResultDelivery } from "../../../src/server/toolResult.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { rizinTestTtyPathPattern } from "./RizinTestInferiorTty.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 // Real Rizin is not exercised here. These launchers apply `-R` keys the way the
 // #8642 report observed on Rizin 0.9.1, and the target is a real process, so the
@@ -324,49 +323,42 @@ linuxIt.each([
   async ({ target, staysRunning }) => {
     const current = await createFixture({ target, reportsInferior: true });
     const manager = createManager(current);
-    const server = rizinDebugMcpServer("rizin-stdin", manager);
-    const client = new Client(
-      { name: "rizin-stdin", version: "1" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
+    const server = closedAfterTest(rizinDebugMcpServer("rizin-stdin", manager));
+    const client = closedAfterTest(
+      await linkFixtureClient(server, {
+        name: "rizin-stdin",
+        version: "1",
+      }),
     );
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
-    await server.connect(serverTransport);
-    await client.connect(clientTransport);
-    try {
-      const started = await client.callTool({
-        name: "start_rizin_debug_session",
-        arguments: {
-          path: "/usr/bin/cat",
-          inferior_tty: current.terminal.path,
-        },
-      });
-      expect(started.isError, JSON.stringify(started)).not.toBe(true);
-      const { session_id: sessionId } = toolContract(
-        "start_rizin_debug_session",
-      ).outputSchema.parse(started.structuredContent);
+    const started = await client.callTool({
+      name: "start_rizin_debug_session",
+      arguments: {
+        path: "/usr/bin/cat",
+        inferior_tty: current.terminal.path,
+      },
+    });
+    expect(started.isError, JSON.stringify(started)).not.toBe(true);
+    const { session_id: sessionId } = toolContract(
+      "start_rizin_debug_session",
+    ).outputSchema.parse(started.structuredContent);
 
-      const closed = await client.callTool({
-        name: "close_rizin_debug_session",
-        arguments: { session_id: sessionId },
-      });
+    const closed = await client.callTool({
+      name: "close_rizin_debug_session",
+      arguments: { session_id: sessionId },
+    });
 
-      expect(closed.isError, JSON.stringify(closed)).not.toBe(true);
-      expect(closed.structuredContent).toEqual({
-        target_state: staysRunning ? "detached" : "exited",
-      });
-      expect(manager.status(sessionId)).toBeUndefined();
-      expect(await current.commands()).toEqual(DETACH_COMMANDS);
-      expect(current.terminal.output()).not.toContain("__REA_");
-      if (staysRunning)
-        await expectRunningOnTerminal(
-          await current.targetPid(),
-          current.terminal,
-        );
-    } finally {
-      await client.close();
-      await server.close();
-    }
+    expect(closed.isError, JSON.stringify(closed)).not.toBe(true);
+    expect(closed.structuredContent).toEqual({
+      target_state: staysRunning ? "detached" : "exited",
+    });
+    expect(manager.status(sessionId)).toBeUndefined();
+    expect(await current.commands()).toEqual(DETACH_COMMANDS);
+    expect(current.terminal.output()).not.toContain("__REA_");
+    if (staysRunning)
+      await expectRunningOnTerminal(
+        await current.targetPid(),
+        current.terminal,
+      );
   },
 );
 

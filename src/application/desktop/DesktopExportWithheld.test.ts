@@ -12,7 +12,6 @@ import {
 import type { DesktopApplicationCapture } from "../../domain/desktop/desktopCapture.js";
 import * as selection from "../../domain/desktop/appWithheld.js";
 import type { Evidence } from "../../domain/evidence.js";
-import { OwnedFileHandle } from "../../filesystem/OwnedFileHandle.js";
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
 import { AnalysisCancelledError } from "../../domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
@@ -28,6 +27,7 @@ import {
   writeCaptureFolder,
   exists,
 } from "./desktopCapture.fixture.js";
+import { interceptFileCloses } from "../../../tests/support/interceptFileCloses.js";
 
 const SETTINGS = ".config/notes/settings.ini";
 const VARIABLE = "REA_NOTES_CONFIG_NOTES_SETTINGS_INI";
@@ -86,6 +86,19 @@ const exportWithheld = async (
 afterEach(() => {
   vi.restoreAllMocks();
 });
+
+const observeFailedReleases = () => {
+  const release = ArtifactResourceScope.prototype.release;
+  const failures: Extract<ArtifactCleanupAttempt, { kind: "failed" }>[] = [];
+  vi.spyOn(ArtifactResourceScope.prototype, "release").mockImplementation(
+    async function (this: ArtifactResourceScope, owner) {
+      const outcome = await release.call(this, owner);
+      if (outcome.kind === "failed") failures.push(outcome);
+      return outcome;
+    },
+  );
+  return failures;
+};
 
 const withSettings = (text: string): DesktopApplicationCapture => {
   const base = capture();
@@ -186,15 +199,7 @@ it("retains the bundle cleanup owner when a later withheld copy fails", async ()
     },
   );
   const original = SafeOutputTree.prototype.closeHandles;
-  const release = ArtifactResourceScope.prototype.release;
-  const failures: Extract<ArtifactCleanupAttempt, { kind: "failed" }>[] = [];
-  vi.spyOn(ArtifactResourceScope.prototype, "release").mockImplementation(
-    async function (this: ArtifactResourceScope, owner) {
-      const outcome = await release.call(this, owner);
-      if (outcome.kind === "failed") failures.push(outcome);
-      return outcome;
-    },
-  );
+  const failures = observeFailedReleases();
   vi.spyOn(SafeOutputTree.prototype, "closeHandles")
     .mockImplementationOnce(async () => {
       throw new Error("bundle close failed");
@@ -253,7 +258,7 @@ it.skipIf(process.platform === "win32")(
     const reason = new Error("cancel after bundle publication");
     const closeFailure = new Error("bundle descriptor cannot close");
     let isPublished = () => false;
-    const failures: Extract<ArtifactCleanupAttempt, { kind: "failed" }>[] = [];
+    const failures = observeFailedReleases();
     const commit = SafeOutputTree.prototype.commit;
     vi.spyOn(SafeOutputTree.prototype, "commit").mockImplementation(
       async function (this: SafeOutputTree, ...args) {
@@ -261,22 +266,11 @@ it.skipIf(process.platform === "win32")(
         return commit.apply(this, args);
       },
     );
-    const close = OwnedFileHandle.prototype.close;
-    const closing = vi
-      .spyOn(OwnedFileHandle.prototype, "close")
-      .mockImplementation(async function (this: OwnedFileHandle) {
-        if (!isPublished()) return close.call(this);
-        controller.abort(reason);
-        throw closeFailure;
-      });
-    const release = ArtifactResourceScope.prototype.release;
-    vi.spyOn(ArtifactResourceScope.prototype, "release").mockImplementation(
-      async function (this: ArtifactResourceScope, owner) {
-        const result = await release.call(this, owner);
-        if (result.kind === "failed") failures.push(result);
-        return result;
-      },
-    );
+    const closing = interceptFileCloses(async ({ close }) => {
+      if (!isPublished()) return close();
+      controller.abort(reason);
+      throw closeFailure;
+    });
     try {
       const result = await exportDesktopApplication(
         {
@@ -353,14 +347,11 @@ it.skipIf(process.platform === "win32")(
         }
       },
     );
-    const close = OwnedFileHandle.prototype.close;
-    const closing = vi
-      .spyOn(OwnedFileHandle.prototype, "close")
-      .mockImplementation(async function (this: OwnedFileHandle) {
-        if (!closingPublished || !isPublished()) return close.call(this);
-        if (output === 2) controller.abort(reason);
-        throw output === 1 ? bundleClose : copyClose;
-      });
+    const closing = interceptFileCloses(async ({ close }) => {
+      if (!closingPublished || !isPublished()) return close();
+      if (output === 2) controller.abort(reason);
+      throw output === 1 ? bundleClose : copyClose;
+    });
     const release = ArtifactResourceScope.prototype.release;
     vi.spyOn(ArtifactResourceScope.prototype, "release").mockImplementation(
       async function (this: ArtifactResourceScope, owner) {
@@ -460,15 +451,7 @@ it.skipIf(process.platform === "win32")(
 it.each(["bundle", "copy"] as const)(
   "retains both published output owners when %s closes first",
   async (first) => {
-    const release = ArtifactResourceScope.prototype.release;
-    const failures: Extract<ArtifactCleanupAttempt, { kind: "failed" }>[] = [];
-    vi.spyOn(ArtifactResourceScope.prototype, "release").mockImplementation(
-      async function (this: ArtifactResourceScope, owner) {
-        const outcome = await release.call(this, owner);
-        if (outcome.kind === "failed") failures.push(outcome);
-        return outcome;
-      },
-    );
+    const failures = observeFailedReleases();
     const original = SafeOutputTree.prototype.closeHandles;
     vi.spyOn(SafeOutputTree.prototype, "closeHandles")
       .mockRejectedValueOnce(new Error("bundle close failed"))
@@ -610,7 +593,9 @@ describe("exportDesktopApplication of withheld sign-in state", () => {
       String((result as Error & { userMessage?: string }).userMessage),
     ).toContain("withholds");
   });
+});
 
+describe("draft and export agreement on withheld state", () => {
   it("withholds an exact file and a folder's children but keeps a sibling with the same prefix in both plans", async () => {
     const file = "Documents/e-test.kdbx";
     const backup = file + ".bak";
@@ -788,6 +773,7 @@ describe("exportDesktopApplication of withheld paths and copies", () => {
       ".config//notes/settings.ini",
       `${HOME}/.config/notes/settings.ini`,
       "~/.config/notes/settings.ini",
+      ".config/notes",
     ]) {
       const { result } = await exportWithheld({
         withhold: { paths: [spelling] },
@@ -797,12 +783,6 @@ describe("exportDesktopApplication of withheld paths and copies", () => {
         withheld_files: [{ file: SETTINGS }],
       });
     }
-    const folder = await exportWithheld({
-      withhold: { paths: [".config/notes"] },
-    });
-    expect(evidence(folder.result).normalized_result).toMatchObject({
-      withheld_files: [{ file: SETTINGS }],
-    });
     for (const path of [
       ".config/notes/absent.ini",
       ".config/notes/../../.bashrc",
@@ -831,16 +811,22 @@ describe("exportDesktopApplication of withheld paths and copies", () => {
 });
 
 describe("exportDesktopApplication withheld copy destinations", () => {
-  it("refuses a withheld copy inside the bundle, also through a link, and writes neither", async () => {
+  it("refuses overlapping bundle and withheld copy destinations, including links, before publication", async () => {
     const root = await createTestTempDirectory("desktop-withheld-inside-");
     const directory = join(root, "bundle");
-    const inside = await exportWithheld({
-      withhold: { paths: [SETTINGS] },
-      directory,
-      withheldCopy: join(directory, "private"),
-    });
-    expect(inside.result).toBeInstanceOf(Error);
-    expect(await exists(directory)).toBe(false);
+    const nested = join(directory, "private");
+    for (const [bundle, withheldCopy] of [
+      [directory, nested],
+      [nested, directory],
+    ] as const) {
+      const { result } = await exportWithheld({
+        withhold: { paths: [SETTINGS] },
+        directory: bundle,
+        withheldCopy,
+      });
+      expect(result).toMatchObject({ issues: [{ path: ["withheld_copy"] }] });
+      expect(await exists(directory)).toBe(false);
+    }
     await mkdir(directory);
     await symlink(directory, join(root, "alias"));
     const linked = await exportWithheld({
@@ -885,29 +871,27 @@ describe("exportDesktopApplication withheld copy destinations", () => {
   });
 
   it("reports a written copy whose handles cannot be closed, with the export's Evidence", async () => {
-    const original = Object.getOwnPropertyDescriptor(
-      SafeOutputTree.prototype,
-      "closeHandles",
-    )?.value as SafeOutputTree["closeHandles"];
-    const bundleTree = new Set<SafeOutputTree>();
-    vi.spyOn(SafeOutputTree.prototype, "closeHandles").mockImplementation(
-      async function (this: SafeOutputTree) {
-        if (bundleTree.size === 0) bundleTree.add(this);
-        if (bundleTree.has(this)) return original.apply(this);
-        throw new Error("close failed");
-      },
-    );
+    const failures = observeFailedReleases();
+    const original = SafeOutputTree.prototype.closeHandles;
+    vi.spyOn(SafeOutputTree.prototype, "closeHandles")
+      .mockImplementationOnce(original)
+      .mockRejectedValueOnce(new Error("close failed"))
+      .mockImplementation(original);
     const { result, withheldCopy } = await exportWithheld({
       withhold: { paths: [SETTINGS] },
     });
-    expect(result).toMatchObject({
-      _tag: "ProviderAdapterError",
-      cleanup: { resources: [withheldCopy] },
-      partialObservation: { operation: "export_desktop_application" },
-    });
-    expect(await readFile(join(withheldCopy, SETTINGS), "utf8")).toBe(
-      "[ui]\nwrap=false\n",
-    );
+    try {
+      expect(result).toMatchObject({
+        _tag: "ProviderAdapterError",
+        cleanup: { resources: [withheldCopy] },
+        partialObservation: { operation: "export_desktop_application" },
+      });
+      expect(await readFile(join(withheldCopy, SETTINGS), "utf8")).toBe(
+        "[ui]\nwrap=false\n",
+      );
+    } finally {
+      for (const failure of failures) await failure.lease.release();
+    }
   });
 
   it("refuses a seed file holding a withheld file's bytes under another name, naming both, and seeds a backup that differs", async () => {

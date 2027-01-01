@@ -16,6 +16,14 @@ export const BINARY_SESSION_SUMMARY_OMITTED_FIELDS = [
   "tool_availability.groups.annotations",
 ] as const;
 
+export const providerSessionResetSchema = z.strictObject({
+  provider_id: z.string().min(1),
+  reason: z.literal("active_request_cancelled"),
+  count: z.int().positive(),
+  remediation: z.string().min(1),
+});
+export type ProviderSessionReset = z.output<typeof providerSessionResetSchema>;
+
 export const binarySessionInputSchema = z.strictObject({
   detail: z
     .enum(BINARY_SESSION_DETAILS)

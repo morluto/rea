@@ -42,6 +42,7 @@ export const suggestCommand = (
   input: string,
   candidates: Iterable<string>,
 ): string | undefined => {
+  if (input === "") return undefined;
   const threshold = input.length <= 4 ? 2 : Math.floor(input.length / 2);
   const lower = input.toLowerCase();
   let best: string | undefined;
@@ -51,7 +52,7 @@ export const suggestCommand = (
     const gap = Math.abs(name.length - lower.length);
     let score: number;
     if (name.includes(lower)) {
-      score = name !== lower && name.startsWith(lower) ? gap : 100 + gap;
+      score = name.startsWith(lower) ? gap : 100 + gap;
     } else {
       if (gap > threshold || 200 + gap >= bestScore) continue;
       const distance = editDistance(lower, name);

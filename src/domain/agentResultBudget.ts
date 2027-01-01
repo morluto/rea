@@ -9,7 +9,10 @@ import {
 } from "./analysisResourceLimits.js";
 import { currentAnalysisSettingOverride } from "./analysisOperationSnapshot.js";
 import type { JsonValue } from "./jsonValue.js";
-import { jsonValueByteLength } from "./jsonValueByteLength.js";
+import {
+  jsonValueByteLength,
+  jsonValueByteLengthSteps,
+} from "./jsonValueByteLength.js";
 
 export const AGENT_RESULT_BUDGET_SETTING =
   "delivery.agent_result_budget_bytes" as const;
@@ -76,14 +79,21 @@ export const currentAgentResultBudget = (
 export const estimatedJsonTokens = (bytes: number): number =>
   Math.ceil(bytes / ESTIMATED_JSON_BYTES_PER_TOKEN);
 
-export const budgetedSummaryBytes = (input: {
+interface BudgetedSummaryInput {
   readonly detail: unknown;
   readonly evidence: JsonValue;
   readonly budget: AgentResultBudget | undefined;
   readonly retained: boolean;
   readonly pageable: boolean;
-  readonly envelopeBytes?: number;
-}): number | undefined => {
+  readonly envelope?:
+    | number
+    | { readonly value: JsonValue; readonly framingBytes: number };
+}
+
+export function* budgetedSummaryBytesSteps(
+  input: BudgetedSummaryInput,
+  cooperative = false,
+): Generator<void, number | undefined> {
   const { budget, evidence } = input;
   if (
     input.detail !== undefined ||
@@ -92,28 +102,51 @@ export const budgetedSummaryBytes = (input: {
     !input.pageable
   )
     return undefined;
-  const remaining = Math.max(0, budget.bytes - (input.envelopeBytes ?? 0));
-  const completeBytes = jsonValueByteLength(evidence);
+  const envelope = input.envelope ?? 0;
+  const envelopeBytes =
+    typeof envelope === "number"
+      ? envelope
+      : envelope.framingBytes +
+        (cooperative
+          ? yield* jsonValueByteLengthSteps(envelope.value)
+          : jsonValueByteLength(envelope.value));
+  const remaining = Math.max(0, budget.bytes - envelopeBytes);
+  const completeBytes = cooperative
+    ? yield* jsonValueByteLengthSteps(evidence)
+    : jsonValueByteLength(evidence);
   return completeBytes > remaining ? completeBytes : undefined;
+}
+
+export const budgetedSummaryBytes = (
+  input: BudgetedSummaryInput,
+): number | undefined => {
+  const step = budgetedSummaryBytesSteps(input).next();
+  if (!step.done) throw new Error("Synchronous Evidence sizing yielded");
+  return step.value;
 };
 
 export const PARTIAL_OBSERVATION_DELIVERY = "partial_observation_delivery";
 
-export const failureEnvelopeBytes = (failure: {
+interface FailureEnvelopeInput {
   readonly [key: string]: JsonValue | undefined;
   readonly details?: JsonValue | undefined;
-}): number => {
+}
+
+export const failureEnvelope = (failure: FailureEnvelopeInput): JsonValue => {
   const details =
     failure.details !== null &&
     typeof failure.details === "object" &&
     !Array.isArray(failure.details)
       ? { ...failure.details, partial_observation: null }
       : failure.details;
-  return jsonValueByteLength({
+  return {
     ...failure,
     ...(details === undefined ? {} : { details }),
-  } as JsonValue);
+  } as JsonValue;
 };
+
+export const failureEnvelopeBytes = (failure: FailureEnvelopeInput): number =>
+  jsonValueByteLength(failureEnvelope(failure));
 
 const sizeAndBudget = (
   completeBytes: number,
@@ -132,6 +165,7 @@ export type AgentBudgetRecovery =
       readonly kind: "cache-file";
       readonly path: string | undefined;
       readonly reason?: string;
+      readonly withoutDeliveryOptions?: true;
     }
   | { readonly kind: "not-retained"; readonly reason?: string };
 
@@ -205,7 +239,7 @@ const recoveryNote = (recovery: AgentBudgetRecovery): string => {
     return "It is in the --evidence_output bundle: rea inspect-analysis-view with next.arguments pages its exact JSON. Pass --detail complete for all of it inline.";
   if (recovery.kind === "cache-file")
     return recovery.reason === undefined
-      ? `It was saved to REA's private retained-Evidence cache, named by its Evidence ID: rea inspect-analysis-view with next.arguments pages its exact JSON. The cache keeps at most ${CLI_RETAINED_EVIDENCE_SETTING} bytes in total and removes records unused for 7 days. Pass --detail complete for all of it inline, --evidence_output <path> to save it elsewhere, or --no-retain to write nothing.`
+      ? `It was saved to REA's private retained-Evidence cache, named by its Evidence ID: rea inspect-analysis-view with next.arguments pages its exact JSON. The cache keeps at most ${CLI_RETAINED_EVIDENCE_SETTING} bytes in total and removes records unused for 7 days. ${recovery.withoutDeliveryOptions === true ? "Add --no-retain to print all of it inline and write nothing." : "Pass --detail complete for all of it inline, --evidence_output <path> to save it elsewhere, or --no-retain to write nothing."}`
       : `The saved bundle exceeded ${CLI_RETAINED_EVIDENCE_SETTING} and could not be removed (see retention_failure), so it remains in REA's private retained-Evidence cache: rea inspect-analysis-view with next.arguments pages its exact JSON.`;
   return `This invocation retained nothing and wrote nothing (no --evidence_output, and --no-retain, ${CLI_RETAINED_EVIDENCE_SETTING} 0, or a failed save named by retention_failure): rerun the same command with rerun.complete (--detail complete) for all of it inline, or with rerun.retained (--evidence_output ${EVIDENCE_OUTPUT_PLACEHOLDER}) to save it for inspect-analysis-view.`;
 };

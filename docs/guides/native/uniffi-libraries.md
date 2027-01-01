@@ -23,6 +23,18 @@ The report groups the exports by namespace. Each namespace lists:
 - the count of RustBuffer, future and other runtime helpers, and any
   namespace symbol that follows none of these shapes.
 
+Legacy UDL-contract assignments take precedence. Otherwise REA uses the
+decoded crate name, or the decoded module path if there is no crate name.
+When neither field is available, REA derives the owner from the metadata
+symbol. A `NAMESPACE` or `UDL_FILE` buffer can therefore appear under the
+crate namespace that carries its scaffolding exports even when its own decoded
+`name` or `namespace` differs.
+
+If the selected owner has no reported export namespace, or a competing legacy
+contract leaves the assignment ambiguous, the buffer remains unassigned. The
+report adds a limitation and coverage omission. Read `symbol` and `fields` on
+each listed buffer for its own namespace declaration.
+
 Contract versions and checksums are read from function bodies that only
 return that constant:
 
@@ -34,6 +46,23 @@ return that constant:
 Any other body leaves the value null and adds a limitation. Argument and
 return types are not recovered: a UDL-based library embeds no type metadata,
 and other metadata kinds are not decoded.
+
+A null checksum can also mean that the library exports no checksum
+function for that API. For example, compare three PE libraries with
+the same contract version export and `uniffi_engine_fn_func_version`.
+Run `rea inspect-uniffi-library engine.dll --detail complete --json`
+and check the `version` function in the `engine` namespace.
+
+| `uniffi_engine_checksum_func_version` | `checksum` | `coverage.status` |
+| ------------------------------------- | ---------- | ----------------- |
+| No such export                        | `null`     | `complete`        |
+| Returns constant zero                 | `0`        | `complete`        |
+| Only a `ret` instruction              | `null`     | `partial`         |
+
+Preserve zero when comparing APIs. For a null value, check
+`limitations` for undecoded constant returns and the export list for
+the specific checksum symbol. A report-wide count of undecoded
+functions cannot identify which symbol failed.
 
 Symbol names alone cannot always tell which object owns a method:
 `uniffi_ns_fn_method_engine_session_open` may be object `engine` method
@@ -59,31 +88,19 @@ to raise.
 
 ## Delivery when detail is omitted
 
-`inspect_uniffi_library` uses the
+`inspect_uniffi_library` uses the shared
 [agent result budget](../../reference/limits-and-recovery.md#agent-result-budget)
-when you omit `detail`. The CLI returns complete Evidence inline when it fits.
-A larger result can return a summary with `delivery` facts about the budget
-and complete size. The summary keeps the artifact identity, format and
-architecture, coverage, per-namespace counts and namespace total, but omits
-the full objects, methods, functions, checksums and metadata. If the summary
-also exceeds the budget, the CLI returns the delivery facts without the
-summary.
+for automatic delivery and recovery. The summary keeps the artifact identity,
+format and architecture, coverage, per-namespace counts and namespace total,
+but omits the full objects, methods, functions, checksums and metadata. On a
+server that retains Evidence and offers `inspect_analysis_view`, page the
+complete record with kind `evidence-json`. Without retention, an omitted
+`detail` returns the complete report and an explicit summary is refused before
+scanning.
 
-When the CLI retains the complete record, `evidence_bundle.path` gives the
-bundle path and `delivery.next` pages it with `rea inspect-analysis-view`
-without rerunning the analysis. With `--no-retain` or an unavailable cache,
-`delivery.retained` is `"not-retained"`. Follow `delivery.rerun` to request
-the full report inline or save it with a new `--evidence_output` path.
-
-An MCP server that retains Evidence and offers `inspect_analysis_view` can
-return the retained summary and page the complete record with kind
-`evidence-json`. A server without retention returns the complete report when
-`detail` is omitted and refuses explicit summary before scanning.
-
-`--detail complete` / `detail: "complete"` requests the full report inline.
-With `--detail summary`, the CLI requires
-`--evidence_output /absolute/path/engine.evidence.json` to save the complete
-report at a path you choose. MCP's transport limit still applies to complete
+On the CLI, `--detail summary` requires a selected `--evidence_output` path,
+for example `--evidence_output /absolute/path/engine.evidence.json`; that file
+holds the complete report. MCP's transport limit still applies to complete
 inline delivery.
 
 Mach-O libraries are not supported; inspect their exports with

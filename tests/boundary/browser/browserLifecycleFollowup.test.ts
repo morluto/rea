@@ -105,9 +105,7 @@ it("classifies failures by their admitted document request and retires completed
   });
   const result = await provider.observeSession(
     observeWebSessionInputSchema.parse({
-      cdp_endpoint: browser.endpoint,
-      allowed_origins: [browser.allowedOrigin],
-      target_id: "allowed-page",
+      ...browser.approvedPage,
       observation_ms: 20,
     }),
     {

@@ -27,6 +27,7 @@ process.argv[1] = resolve(packageRoot, "scripts/rea.mjs");
 const runtimeFiles = [
   "dist/cli-runtime/cli.js",
   "dist/cli-runtime/cliOneShot.js",
+  "dist/cli-runtime/cliResources.js",
 ];
 
 prepareCliProcessEnvironment(
@@ -39,7 +40,8 @@ if (!(await compiledRuntimeExists(packageRoot, runtimeFiles))) {
   process.exit(1);
 }
 
-const { closeCliResources } = await import("../../../dist/cli-runtime/cli.js");
+const { closeCliResources } =
+  await import("../../../dist/cli-runtime/cliResources.js");
 const { runOneShotCli } =
   await import("../../../dist/cli-runtime/cliOneShot.js");
 /** @type {Array<() => unknown>} */
@@ -109,30 +111,8 @@ process.exit(0);
 
 async function handle(value) {
   const request = value;
-  const savedEnv = { ...process.env };
-  const savedCwd = process.cwd();
   try {
-    if (
-      request === null ||
-      typeof request !== "object" ||
-      !Array.isArray(request.arguments) ||
-      typeof request.cwd !== "string" ||
-      request.env === null ||
-      typeof request.env !== "object"
-    ) {
-      throw new Error(
-        "CLI session command is missing its arguments, cwd, or environment",
-      );
-    }
-    for (const key of Object.keys(process.env)) delete process.env[key];
-    Object.assign(process.env, request.env);
-    prepareCliProcessEnvironment(
-      process.env,
-      process.platform,
-      packageJson.version,
-    );
-    process.chdir(request.cwd);
-    const result = await runOneShot(request.arguments);
+    const result = await runInCommandContext(request);
     await writeFrame({
       id: request.id,
       pid: process.pid,
@@ -152,6 +132,37 @@ async function handle(value) {
         error instanceof Error ? (error.stack ?? error.message) : String(error),
       fatal: true,
     });
+  }
+}
+
+async function runInCommandContext(request) {
+  if (
+    request === null ||
+    typeof request !== "object" ||
+    !Array.isArray(request.arguments) ||
+    typeof request.cwd !== "string" ||
+    request.env === null ||
+    typeof request.env !== "object"
+  ) {
+    throw new Error(
+      "CLI session command is missing its arguments, cwd, or environment",
+    );
+  }
+  const savedEnv = { ...process.env };
+  const savedCwd = process.cwd();
+  try {
+    for (const key of Object.keys(process.env)) delete process.env[key];
+    Object.assign(process.env, request.env);
+    prepareCliProcessEnvironment(
+      process.env,
+      process.platform,
+      packageJson.version,
+    );
+    process.chdir(request.cwd);
+    return await runOneShot(
+      request.arguments,
+      request.persistentUserConfig === true,
+    );
   } finally {
     for (const key of Object.keys(process.env)) delete process.env[key];
     Object.assign(process.env, savedEnv);
@@ -159,7 +170,7 @@ async function handle(value) {
   }
 }
 
-async function runOneShot(args) {
+async function runOneShot(args, persistentUserConfig) {
   const stdoutChunks = [];
   const stderrChunks = [];
   const originalStdoutWrite = process.stdout.write.bind(process.stdout);
@@ -186,6 +197,7 @@ async function runOneShot(args) {
   try {
     await runOneShotCli(args, {
       environment: process.env,
+      ...(persistentUserConfig ? { persistentUserConfig: true } : {}),
       runtime: {
         packageName: packageJson.name,
         packageVersion: packageJson.version,

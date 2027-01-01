@@ -24,6 +24,7 @@ export const registerSourceToBundleCommand = (
     logger,
     COMPARE_SOURCE_TO_BUNDLE_TOOL_CONTRACT,
     {
+      result: "contract",
       description:
         "Compare historical source (inline graph or reference {kind:file,path}) with authenticated application Evidence. Save the complete JSON to query with inspect-analysis-view.",
       document: "Inline workflow JSON or JSON file path",
@@ -33,11 +34,11 @@ export const registerSourceToBundleCommand = (
       },
       cliOptions: { evidenceBundle: evidenceBundleOption },
     },
-    async (document, { signal, operation, spelled, frame, cliOptions }) => {
-      const requestedReferencePath = spelledReferencePath(spelled);
-      const result = await runEvidenceInputCommand(
+    (document, context) => {
+      const requestedReferencePath = spelledReferencePath(context.spelled);
+      return runEvidenceInputCommand(
         document,
-        { operation, signal, frame, cliOptions },
+        context,
         async (lookup, resources) => {
           const { executeSourceToBundleComparison } =
             await import("../application/javascript/JavaScriptApplicationWorkflowService.js");
@@ -46,7 +47,7 @@ export const registerSourceToBundleCommand = (
             lookup,
             resources,
             {
-              signal,
+              signal: context.signal,
               ...(requestedReferencePath === undefined
                 ? {}
                 : { requestedReferencePath }),
@@ -56,9 +57,7 @@ export const registerSourceToBundleCommand = (
             ? { ok: true, value: compared.value.evidence }
             : compared;
         },
+        "Application workflow failed",
       );
-      return result.ok
-        ? result.value
-        : { error: "Application workflow failed", ...result.error };
     },
   );

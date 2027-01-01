@@ -37,10 +37,42 @@ general summary from either tool, request summary detail and omit the view.
 On MCP, use the returned `normalized_result.parent_evidence_id` with
 `inspect_analysis_view` on the same connection. The CLI's exported bundle can be
 reopened with `inspect-evidence-bundle`. Its `records` contain the complete
-Evidence. The `evidence-file` source for `inspect_analysis_view` accepts either
+Evidence. This command requires an absolute path even when the export used
+`--evidence_output routes.json`. Passing `{"path":"routes.json"}` returns
+`invalid_request`. If you saved the CLI reply as `reply.json`, use the
+absolute path in the receipt.
+
+```sh
+rea inspect-evidence-bundle "$(jq -c '{path: .evidence_bundle.path}' reply.json)" --json
+```
+
+For a selected page, the CLI's `inspect-analysis-view` accepts the relative
+path `routes.json` from the export directory. Its `evidence-file` source accepts either
 one Evidence record or an exported bundle with the selected `evidence_id`.
 Views read retained or exported Evidence. A parent without `route_inventory`
 has unmeasured routes.
+
+## Select a route and its descendants
+
+The `path_prefix` in the example above also matches `/reports-old`.
+To restrict the results to `/reports` and paths below it, query the
+saved bundle twice. Use `{"paths":["/reports"]}` for the route itself
+and `{"path_prefix":"/reports/"}` for its descendants.
+
+For example, replace `PARENT_ID` with the parent Evidence ID from the
+summary to list just the descendants.
+
+```sh
+rea inspect-analysis-view '{
+  "source": {"kind":"evidence-file","path":"routes.json","evidence_id":"PARENT_ID"},
+  "view": {"kind":"javascript-routes","collection":"routes",
+           "where":{"path_prefix":"/reports/"},"fields":["path"]}
+}' --json
+```
+
+If the returned paths include `/reports/:id`, use that exact pattern
+in `where.paths` to retrieve it again. A filter for `/reports/42` can
+return no rows even when the parameterized route is present.
 
 ## Delivery when detail is omitted
 

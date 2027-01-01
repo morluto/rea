@@ -77,6 +77,13 @@ duplicate or reserved step IDs, duplicate secret identities and
 environment-variable names, undeclared secret references, request-step
 violations, and unknown fields.
 
+Use a unique `step_id` for each action. REA reserves `scenario_start` for
+the initial state at `normalized_result.steps[0]`. If the second action
+uses that ID, both validation and capture report the input path
+`["actions", 1, "step_id"]`. Rename it to an unused ID such as
+`scenario_start_2`. The two actions then occupy step indices 1 and 2 in
+the capture, while validation reports `"actions": 2`.
+
 Validation performs no browser discovery, launch, attachment, or navigation and
 constructs no provider. It does not read secret environment variables, so a
 scenario whose declared variables are unset still validates; the missing-value
@@ -86,6 +93,21 @@ executable or target is available on the host.
 For a locator with `kind: "role"`, set `name` to the element's exact full
 accessible name. Use the name shown in accessibility evidence, which can include
 text beyond the visible label. A partial name does not match.
+
+For example, a button displaying `Search` can have
+`aria-label="Search the archive"`. Both names pass scenario validation.
+With the shorter name, the click can time out and the capture command
+can still exit 0 with a record of the failed step. To require a completed
+click with `step_id: "search"`, check the saved `--detail complete --json`
+reply with `jq`:
+
+```bash
+jq -e '.normalized_result.steps[] | select(.step_id == "search")
+  | .status == "completed"' capture.json
+```
+
+If the step reports `failed`, inspect its `error` and check the accessible
+name before increasing the timeout.
 
 ## Minimal launch example
 
@@ -191,11 +213,19 @@ Choose captures by the question being asked:
 - `history` or `storage`: navigation history, or cookies and web storage the
   interaction wrote. Request them only when that state is the question; they
   are never captured implicitly.
-- `after_each_step` instead of `at_end`: intermediate state between actions in
-  a multi-step scenario.
+- `after_each_step`: capture the initial state and the result of each
+  action. The final step also includes the artifacts selected by `at_end`.
 - `events` (`console`, `page-errors`, `network`, and so on): how the page
   reached its result, such as the request a search issued or an error it
   logged. Select only the event families you need.
+
+For example, with two successful actions and
+`"capture": {"after_each_step": ["dom"]}`, check
+`normalized_result.steps[].artifacts`. The DOM appears three times,
+including `scenario_start`, and the last step also captures the default
+URL. Adding `"at_end": ["accessibility"]` replaces that default. The last
+step now captures both DOM and accessibility, while `artifacts.url.state`
+is `not_requested`. The step's `after_url` is still recorded separately.
 
 Capture states are reported per artifact. An artifact you did not request is
 `not_requested`, which means REA did not look, not that the page had nothing
@@ -278,9 +308,19 @@ token. Other literal values are ordinary evidence; secrecy is not inferred from
 names.
 A secret may be declared solely to
 redact matching observed content; every secret reference in an action, URL,
-storage value still needs a declaration. Ordinary query values
-and fragments remain intact. Durable results replace resolved secret values
-with their secret references.
+storage value still needs a declaration. Durable results replace resolved
+secret values with their secret references.
+
+When the server compares raw query strings, check how the step appends
+structured `query` entries. Adding an entry named `tag` with value `x y`
+to `/items?flag&q=a%20b` produces different request targets:
+
+- A `start_url` or `goto` destination with structured entries uses form
+  encoding for the entire query: `/items?flag=&q=a+b&tag=x+y`.
+- A `request` step keeps the query in `path` and appends the encoded entry:
+  `/items?flag&q=a%20b&tag=x%20y`.
+
+A URL fragment stays in the navigation URL and is never sent to the server.
 
 The exact `start_url`, navigation destinations, and storage-seed origins define
 the inputs to a scenario; ordinary page requests are handled by the browser.
@@ -383,7 +423,7 @@ Later events remain available; no initial navigation is synthesized from the
 popup's current URL.
 
 Each request names the exact launch executable or loopback CDP endpoint, target,
-actions, and capture behavior. Origin filters and environment-variable names
+actions, and capture behavior. environment-variable names
 are included when the scenario needs them.
 Launch owns a temporary profile; connect mode disconnects from the selected
 external browser without closing it. The request itself defines the operation;
@@ -699,8 +739,8 @@ ends, so each `request-finished` or `request-failed` event carries `started_at`,
 the browser's wall-clock start, and `elapsed_ms`, its time from that start to
 the end of the response, when the browser reports them. The environment views
 time scenario records from these, as HAR entries are timed: the browser's start
-where it reported one, else `observed_at`, which trails it by up to tens of
-milliseconds while REA reads other responses. A duration is retained only from a
+where reported, or `observed_at` when the browser start is unavailable.
+`observed_at` records when REA saw the request event. A duration is retained only from a
 unique terminal event that reports it; missing or ambiguous durations stay
 omitted, while an explicitly reported zero remains zero. Captures made before these fields existed lack them and
 are read in record order. REA versions before them refuse captures that carry
@@ -738,6 +778,15 @@ Selecting a body allows that lookup even when full header values are omitted
 from Evidence. Views use any retained type declarations to interpret captures
 that predate `media_type_source`. Earlier REA versions can reject captures
 that include the new field.
+
+A captured body can have `media_type: null` even when the response has
+a single `Content-Type` field. For example, a combined value of
+`application/json; charset=utf-8, application/octet-stream` leaves the
+type unknown. A comma inside a quoted parameter is different. Two
+identical fields with `application/json; note="one,two"` retain that value.
+Check `body.state` and `body.bytes` separately to determine whether REA
+captured the body.
+
 Headers preserve producer order and duplicates. Authorization,
 Proxy-Authorization, Cookie, and Set-Cookie values are null with
 `redacted: true`; ordinary values remain intact. Declared UTF-8 secret values
@@ -766,8 +815,17 @@ is not a five-second total capture cutoff. Cancellation interrupts active reads
 and queued jobs produce cancelled states without calling their provider APIs.
 This drain does not wait for long-lived unfinished streaming connections and
 does not refetch unfinished response bodies. Failed or unexposed reads retain
-per-content states and make selected event coverage incomplete. Body events can
-arrive during later steps or final drain; event bounds describe receipt during
+per-content states and make selected event coverage incomplete.
+
+A failed request can still have complete event coverage. For example, if
+Chromium aborts a script request after a 404 response, look for a
+`request-failed` event and a `network-content` event with the same
+`transaction_id`. With response bodies selected, the latter can report
+`body.state: "unavailable"` and `body.reason: "request-failed"`. No body
+read was attempted for that failed request. Two captures of this failure
+can remain eligible for equality and compare as `unchanged`.
+
+Body events can arrive during later steps or final drain. Event bounds describe receipt during
 the step, while the source event reference establishes the transaction phase.
 Comparison attributes content, like every other event of its transaction, to
 the step that sent the request (the receipt step when that request was not
@@ -799,10 +857,43 @@ and their completeness records are not rewritten.
 browser scenario captures. Over MCP, each may instead be a retained Evidence
 reference to the capture or its summary; see
 [comparison input shapes](../../reference/mcp-contracts.md#comparison-input-shapes).
+
+For the CLI, extract `normalized_result` from each complete
+`capture-browser-scenario` reply. Passing the whole Evidence record to
+`compare-web-captures` returns `invalid_request`. For example, if you ran
+the [minimal launch example](#minimal-launch-example) twice with
+`--detail complete --json`, compare the saved replies with `jq`:
+
+```bash
+jq -e '.normalized_result' before-capture.json > before-scenario.json &&
+  jq -e '.normalized_result' after-capture.json > after-scenario.json &&
+  rea compare-web-captures before-scenario.json after-scenario.json --json
+```
+
+You can run this comparison after both browser processes have exited.
+The reply can still show `provider.id: "rea-cdp-browser"` and
+`mode: "launch"` in `parameters.before_browser` and
+`parameters.after_browser`. The two modes describe the saved captures.
+Check `operation: "compare_web_captures"` and
+`parameters.comparison_kind: "browser_scenario"` to identify the local
+comparison. It neither connects to a live target nor replays the actions.
+
+Read `normalized_result.overall_status` in the comparison reply.
 Steps align only by exact, unique `step_id`.
 Duplicate IDs, missing counterparts, changed action kinds, and incompatible
 browser/origin capture context are returned as alignment failures. They prevent
 an unchanged claim; observed differences may still prove a changed result.
+
+An `unchanged` comparison does not establish that the two scenario inputs
+were identical. For example, change the minimal example's `duration_ms` from
+100 to 400 while keeping `step_id: "settle"`. If the page stays stable,
+the comparison can still report `unchanged`. The `action_state` comparison
+uses the action kind, status, before and after URLs, and error. To check
+the requested wait, compare the original action definitions.
+
+Renaming only that step to `later` instead leaves `settle` in
+`alignment.before_only` and `later` in `alignment.after_only`. With no
+other changes, `overall_status` becomes `unknown`.
 
 The comparison records its full normalization commitment and SHA-256 digest.
 Built-in rules exclude step elapsed time and event sequence/index fields,
@@ -827,6 +918,34 @@ replacements over named artifact kinds. Rules and artifact-kind lists are
 sorted canonically before application, making the same policy reproducible
 regardless of input order. Rules operate only on already-redacted durable
 capture fields and are preserved in the result.
+
+Rules run in ascending `rule_id` order. A later rule can match text inserted
+by an earlier one. For example, pass this policy with `--normalization-json`
+when comparing two DOM captures that differ only in their build label:
+
+```json
+{
+  "rules": [
+    {
+      "rule_id": "a",
+      "artifacts": ["dom"],
+      "match": "build-before",
+      "replacement": "build-after"
+    },
+    {
+      "rule_id": "b",
+      "artifacts": ["dom"],
+      "match": "build-after",
+      "replacement": "build"
+    }
+  ]
+}
+```
+
+Both labels become `build`, even if you reverse the array. Swapping the IDs
+instead runs the second replacement first. The labels then become
+`build-after` and `build`, so the comparison reports a change. Check
+`normalized_result.normalization.rules` for the applied order.
 
 Cookies, local storage, and session storage are compared as unordered inventories
 after caller literal rules apply. Enumeration order alone does not establish a
@@ -893,10 +1012,10 @@ For the one-shot CLI, save the complete Evidence before selecting a summary:
 rea capture-browser-scenario scenario.json --detail summary --evidence_output /absolute/path/scenario-evidence.json --json
 ```
 
-Use the returned `normalized_result.parent_evidence_id` with
-`inspect_analysis_view` source `{kind: "retained-evidence", evidence_id: "..."}`.
-For a CLI bundle, use an `evidence-file` source with its absolute path and the
-parent Evidence ID. Views read the recorded capture; they never replay actions.
+The CLI reply gives the parent ID in `summary.normalized_result.parent_evidence_id`.
+Use an `evidence-file` source with the bundle's absolute path and that ID.
+In MCP, read `normalized_result.parent_evidence_id` from the summary and use a
+`retained-evidence` source. Views read the saved capture without replaying actions.
 
 - `{kind: "summary"}` returns the same overview.
 - `{kind: "browser-scenario", collection: "steps", step_indices: [2], artifacts: ["accessibility"], offset: 0, limit: 1}` returns selected recorded steps and artifacts.

@@ -1,4 +1,4 @@
-import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -6,6 +6,7 @@ import { expect, it } from "vitest";
 import { parse } from "yaml";
 import { z } from "zod";
 
+import { writeCommandStub } from "../../fixtures/shellStub.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { conditionValue } from "../../support/workflowSteps.js";
 import {
@@ -71,50 +72,57 @@ async function admissionFixture(
   const directory = await createTestTempDirectory("rea-ci-qualification-");
   const bin = join(directory, "bin");
   await mkdir(bin);
-  const fixturePath = join(directory, "api.json");
-  await writeFile(
-    fixturePath,
-    options.malformed
-      ? "not-json"
-      : JSON.stringify({
-          artifacts: options.missingFirstRun
-            ? [
-                {
-                  ...artifact(),
-                  workflow_run: { ...artifact().workflow_run, id: 8 },
-                },
-                candidate,
-              ]
-            : [candidate],
-          artifactPages: options.artifactPages,
-          run: candidateRun,
-        }),
-  );
-  const gh = join(bin, "gh");
-  await writeFile(
-    gh,
+  if (options.malformed) {
+    await writeFile(join(directory, "artifacts.json"), "not-json");
+  } else if (options.artifactPages) {
+    for (const [index, page] of options.artifactPages.entries())
+      await writeFile(
+        join(directory, `artifacts-${index + 1}.json`),
+        JSON.stringify(page),
+      );
+  } else {
+    const artifacts = options.missingFirstRun
+      ? [
+          {
+            ...artifact(),
+            workflow_run: { ...artifact().workflow_run, id: 8 },
+          },
+          candidate,
+        ]
+      : [candidate];
+    await writeFile(
+      join(directory, "artifacts.json"),
+      JSON.stringify({ artifacts, run: candidateRun }),
+    );
+  }
+  await writeFile(join(directory, "run.json"), JSON.stringify(candidateRun));
+  await writeCommandStub(
+    join(bin, "gh"),
     [
       "#!/bin/sh",
       'echo "$4" >> requests.log',
       'if [ "$GH_API_ERROR" = "true" ]; then exit 1; fi',
       'case "$*" in',
-      '  *actions/artifacts*) if [ "$GH_ARTIFACT_PAGES" = "true" ]; then page=1; for argument in "$@"; do case "$argument" in page=*) page="${argument#page=}";; esac; done; node -e \'const x=require(process.env.GH_FIXTURE_RESPONSE); const out=x.artifactPages ? x.artifactPages[Number(process.argv[1])-1] : {artifacts:x.artifacts,total_count:x.artifacts.length}; process.stdout.write(JSON.stringify(out));\' "$page"; else cat "$GH_FIXTURE_RESPONSE"; fi ;;',
-      "  *actions/runs/7*) node -e 'const x=require(process.env.GH_FIXTURE_RESPONSE); process.stdout.write(JSON.stringify(x.run))' ;;",
+      "  *actions/artifacts*)",
+      "    if [ -f artifacts.json ]; then exec cat artifacts.json; fi",
+      "    page=1",
+      '    for argument in "$@"; do',
+      '      case "$argument" in page=*) page="${argument#page=}" ;; esac',
+      "    done",
+      '    cat "artifacts-$page.json" ;;',
+      "  *actions/runs/7*) cat run.json ;;",
       '  *actions/runs/8*) echo "$GH_FIRST_RUN_ERROR" >&2; exit 1 ;;',
       "  *) exit 2 ;;",
       "esac",
       "",
     ].join("\n"),
   );
-  await chmod(gh, 0o755);
   const output = join(directory, "github-output");
   await writeFile(output, "");
   const env = {
     ...workflowFixtureEnvironment(),
     PATH: `${bin}:${process.env.PATH ?? ""}`,
-    GH_FIXTURE_RESPONSE: fixturePath,
     GH_API_ERROR: String(options.apiError ?? false),
-    GH_ARTIFACT_PAGES: String(options.artifactPages !== undefined),
     CI_REPOSITORY: repository,
     CI_REPOSITORY_ID: "1",
     CI_DEFAULT_BRANCH: "main",
@@ -448,7 +456,13 @@ it("keeps the forced daily qualification out of the routine pending slot", async
   });
 });
 
-async function workflowContract() {
+let workflow: ReturnType<typeof readWorkflowContract> | undefined;
+
+function workflowContract() {
+  return (workflow ??= readWorkflowContract());
+}
+
+async function readWorkflowContract() {
   const workflowPath = new URL(
     "../../../.github/workflows/ci.yml",
     import.meta.url,
@@ -524,7 +538,7 @@ async function requiredRun(
 }
 
 it("writes a full receipt only after every canonical flag and workflow need pass", async () => {
-  const scopesPath = new URL("../../../scripts/ci/scopes.mjs", import.meta.url);
+  const scopesPath = new URL("../../../scripts/ci/lanes.mjs", import.meta.url);
   const { CI_FLAGS } = await import(scopesPath.href);
   const changes = Object.fromEntries(
     CI_FLAGS.map((flag: string) => [flag, "true"]),
@@ -556,7 +570,7 @@ it.each([
   "does not issue a receipt after %s",
   async (caseName, overrides) => {
     const scopesPath = new URL(
-      "../../../scripts/ci/scopes.mjs",
+      "../../../scripts/ci/lanes.mjs",
       import.meta.url,
     );
     const { CI_FLAGS } = await import(scopesPath.href);
@@ -575,7 +589,7 @@ it.each([
 );
 
 it("never writes a fresh receipt for a reused scheduled qualification", async () => {
-  const scopesPath = new URL("../../../scripts/ci/scopes.mjs", import.meta.url);
+  const scopesPath = new URL("../../../scripts/ci/lanes.mjs", import.meta.url);
   const { CI_FLAGS } = await import(scopesPath.href);
   const changes = Object.fromEntries(
     CI_FLAGS.map((flag: string) => [flag, "false"]),
@@ -604,7 +618,7 @@ it.each([
   "rejects qualification reuse with %s",
   async (_name, override, event) => {
     const { CI_FLAGS } = await import(
-      new URL("../../../scripts/ci/scopes.mjs", import.meta.url).href
+      new URL("../../../scripts/ci/lanes.mjs", import.meta.url).href
     );
     const changes: Record<string, string> = {
       ...Object.fromEntries(CI_FLAGS.map((flag: string) => [flag, "false"])),
@@ -623,7 +637,7 @@ it.each([
 
 it("allows warm main-push tier only on push with code-only cache warming and requires static and build", async () => {
   const { CI_FLAGS } = await import(
-    new URL("../../../scripts/ci/scopes.mjs", import.meta.url).href
+    new URL("../../../scripts/ci/lanes.mjs", import.meta.url).href
   );
   const warmChanges: Record<string, string> = {
     ...Object.fromEntries(CI_FLAGS.map((flag: string) => [flag, "false"])),
@@ -662,7 +676,7 @@ it("allows warm main-push tier only on push with code-only cache warming and req
 
 it("records a fast-sweep receipt on scheduled fast runs without letting it satisfy full qualification", async () => {
   const { CI_FLAGS } = await import(
-    new URL("../../../scripts/ci/scopes.mjs", import.meta.url).href
+    new URL("../../../scripts/ci/lanes.mjs", import.meta.url).href
   );
   const fastChanges: Record<string, string> = {
     ...Object.fromEntries(CI_FLAGS.map((flag: string) => [flag, "false"])),
@@ -702,7 +716,7 @@ it("plans scheduled fast sweeps with code always enabled and all lanes on missin
     new URL("../../../scripts/ci/change-plan.mjs", import.meta.url).href
   );
   const { CI_FLAGS } = await import(
-    new URL("../../../scripts/ci/scopes.mjs", import.meta.url).href
+    new URL("../../../scripts/ci/lanes.mjs", import.meta.url).href
   );
   const head = "b".repeat(40);
   const base = "a".repeat(40);
@@ -811,7 +825,7 @@ it.each(["", "007"])(
   "rejects reused receipts when the current workflow identity is ambiguous (%s)",
   async (runId) => {
     const { CI_FLAGS } = await import(
-      new URL("../../../scripts/ci/scopes.mjs", import.meta.url).href
+      new URL("../../../scripts/ci/lanes.mjs", import.meta.url).href
     );
     const outcome = await requiredRun(
       {

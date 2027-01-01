@@ -30,10 +30,7 @@ python -m venv /tmp/rea-protobuf-oracle
 To regenerate intentionally, omit `--check` and inspect the changed oracle.
 The fixture qualifies scalar interpretation and occurrence provenance; it does
 not qualify a real network transport, schema authentication, unsupported maps or
-extensions. Current production decoding is correct for these samples.
+extensions.
 
-Mutation qualification at main `54906fdb1`: changing the `sint64` annotation to
-read ordinary `int64` left all 89 tests in the nine existing Protobuf suites
-passing. This public-boundary regression failed on the signed values (for
-example, ZigZag `1` became `1` instead of `-1`). The mutation was restored and
-the original production file's SHA-256 verified before final qualification.
+The public regression distinguishes signed ZigZag values from ordinary
+integer decoding.

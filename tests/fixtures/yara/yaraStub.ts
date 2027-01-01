@@ -119,7 +119,7 @@ export const yaraStubService = (
   );
 
 export const YARA_X_STUB = String.raw`
-const fs = require("node:fs");
+const fs = process.getBuiltinModule("node:fs");
 const args = process.argv.slice(2);
 if (process.env.YARA_STUB_ARGS) fs.writeFileSync(process.env.YARA_STUB_ARGS, JSON.stringify({ args, cwd: process.cwd() }));
 const recording = JSON.parse(process.env.YR_STUB_RECORDING);

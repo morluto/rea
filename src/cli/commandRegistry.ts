@@ -1,9 +1,12 @@
+import type { CliRecordOutput } from "./cliResultOutput.js";
+import type { OutputSchemaContract } from "../contracts/toolSchemaMetadata.js";
 import type { CliOutcome } from "../cliLogging.js";
 import type { z } from "zod";
 
 import { cliCommandFor } from "../contracts/cliCommandNames.js";
 import type { ContractCliDocumentDescription } from "./contractCliDocumentDescription.js";
 import type { ContractCliDescription } from "./contractCliDescriptionTypes.js";
+import type { CliOutputFormat } from "./cliOutput.js";
 import type { CliInstance } from "./types.js";
 import { optionFlagName } from "./optionFields.js";
 
@@ -25,6 +28,8 @@ export interface CliCommandRunContext<
   readonly options: Inputs<Options>;
   readonly structuredOutput: boolean;
   readonly stdoutIsTerminal: boolean;
+  readonly presentInTerminal?: (text: string) => void;
+  readonly records?: CliRecordOutput;
 }
 
 export interface CliCommandDefinition<
@@ -35,23 +40,34 @@ export interface CliCommandDefinition<
   readonly args?: Args;
   readonly options?: Options;
   readonly alias?: Readonly<Record<string, string>> | undefined;
-  readonly outputPolicy?: "all" | "agent-only" | undefined;
+  readonly outputPolicy?: "all" | "agent-only" | "jsonl-stream" | undefined;
+  readonly reportFormats?:
+    | readonly CliOutputFormat[]
+    | ((options: Inputs<Options>) => readonly CliOutputFormat[] | undefined);
   readonly run: (
     context: CliCommandRunContext<Args, Options>,
   ) => CliOutcome | Promise<CliOutcome>;
 }
 
 export type CliCommandSource =
-  | { readonly kind: "contract"; readonly description: ContractCliDescription }
+  | {
+      readonly kind: "contract";
+      readonly description: ContractCliDescription;
+      readonly choices?: readonly ContractCliDescription[] | undefined;
+    }
   | {
       readonly kind: "routed";
       readonly descriptions: readonly ContractCliDescription[];
     }
   | {
       readonly kind: "document";
+      readonly result: "contract" | "local";
       readonly description: ContractCliDocumentDescription;
     }
-  | { readonly kind: "host" };
+  | {
+      readonly kind: "host";
+      readonly outputContracts?: readonly OutputSchemaContract[] | undefined;
+    };
 
 export interface CliCommandEntry {
   readonly name: string;
@@ -62,6 +78,14 @@ export interface CliCommandEntry {
   readonly operations: readonly CliCommandOperation[];
   readonly source: CliCommandSource;
 }
+
+export const reportFormatsFor = (
+  { reportFormats }: CliCommandEntry["definition"],
+  options?: Record<string, unknown>,
+) => {
+  if (typeof reportFormats !== "function") return reportFormats;
+  return options === undefined ? undefined : reportFormats(options);
+};
 
 interface CliRegistry {
   readonly entries: CliCommandEntry[];
@@ -170,11 +194,16 @@ export const commandOwnOperations = (
   );
 };
 
+interface RegisteredCommand {
+  readonly entry: CliCommandEntry;
+  readonly operation: CliCommandOperation;
+}
+
 interface OperationCommandIndex {
-  readonly canonical: ReadonlyMap<string, string>;
-  readonly contractPrimary: ReadonlyMap<string, string>;
-  readonly contractSecondary: ReadonlyMap<string, string>;
-  readonly otherMatch: ReadonlyMap<string, string>;
+  readonly canonical: ReadonlyMap<string, RegisteredCommand>;
+  readonly contractPrimary: ReadonlyMap<string, RegisteredCommand>;
+  readonly contractSecondary: ReadonlyMap<string, RegisteredCommand>;
+  readonly otherMatch: ReadonlyMap<string, RegisteredCommand>;
 }
 
 const operationCommandIndexes = new WeakMap<
@@ -187,16 +216,16 @@ const getOperationCommandIndex = (
 ): OperationCommandIndex => {
   let cached = operationCommandIndexes.get(entries);
   if (cached !== undefined) return cached;
-  const canonical = new Map<string, string>();
-  const contractPrimary = new Map<string, string>();
-  const contractSecondary = new Map<string, string>();
-  const otherMatch = new Map<string, string>();
+  const canonical = new Map<string, RegisteredCommand>();
+  const contractPrimary = new Map<string, RegisteredCommand>();
+  const contractSecondary = new Map<string, RegisteredCommand>();
+  const otherMatch = new Map<string, RegisteredCommand>();
   for (const entry of entries) {
     const own = commandOwnOperations(entry);
     const primaryName = own[0]?.name;
-    for (const { name: opName, selector } of own) {
-      const command =
-        selector === undefined ? entry.name : `${entry.name} ${selector}`;
+    for (const operation of own) {
+      const { name: opName } = operation;
+      const command = { entry, operation };
       if (entry.name === cliCommandFor(opName) && !canonical.has(opName))
         canonical.set(opName, command);
       const tier =
@@ -213,24 +242,43 @@ const getOperationCommandIndex = (
   return cached;
 };
 
+export const cliRegistrationForOperation = (
+  operation: string,
+  entries: readonly CliCommandEntry[],
+  recordedCommands?: Readonly<Record<string, string>>,
+): RegisteredCommand | string | undefined => {
+  const index = getOperationCommandIndex(entries);
+  const direct = index.canonical.get(operation);
+  if (direct !== undefined) return direct;
+  const canonical = cliCommandFor(operation);
+  if (
+    recordedCommands !== undefined &&
+    Object.hasOwn(recordedCommands, canonical)
+  )
+    return canonical;
+  return (
+    index.contractPrimary.get(operation) ??
+    index.contractSecondary.get(operation) ??
+    index.otherMatch.get(operation)
+  );
+};
+
 export const cliCommandForOperation = (
   operation: string,
   entries: readonly CliCommandEntry[],
   cliName: string,
   recordedCommands?: Readonly<Record<string, string>>,
 ): string | undefined => {
-  const index = getOperationCommandIndex(entries);
-  const direct = index.canonical.get(operation);
-  if (direct !== undefined) return `${cliName} ${direct}`;
-  const canonical = cliCommandFor(operation);
-  if (
-    recordedCommands !== undefined &&
-    Object.hasOwn(recordedCommands, canonical)
-  )
-    return `${cliName} ${canonical}`;
-  const selected =
-    index.contractPrimary.get(operation) ??
-    index.contractSecondary.get(operation) ??
-    index.otherMatch.get(operation);
-  return selected === undefined ? undefined : `${cliName} ${selected}`;
+  const registration = cliRegistrationForOperation(
+    operation,
+    entries,
+    recordedCommands,
+  );
+  if (registration === undefined) return undefined;
+  if (typeof registration === "string") return `${cliName} ${registration}`;
+  const {
+    entry,
+    operation: { selector },
+  } = registration;
+  return `${cliName} ${entry.name}${selector === undefined ? "" : ` ${selector}`}`;
 };

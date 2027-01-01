@@ -3,12 +3,11 @@ import { fileURLToPath } from "node:url";
 
 import { z } from "zod";
 
+import { selectedHomeDirectory } from "../../../src/config/homeDirectory.js";
 import { withParsedStdout, type CliResult } from "./cliResult.js";
 import { waitForExit } from "../process/processFixture.js";
-import {
-  completeEvidenceCliArguments,
-  type TestDelivery,
-} from "../completeEvidenceByDefault.js";
+import type { TestDelivery } from "../completeEvidenceByDefault.js";
+import { completeEvidenceCliArguments } from "./completeEvidenceCliArguments.js";
 import {
   createCliSessionFrameReader,
   encodeCliSessionFrame,
@@ -312,6 +311,12 @@ class SharedCliProcess implements CliCommandSession {
           arguments: request.arguments,
           cwd: request.cwd,
           env: request.environment,
+          ...(selectedHomeDirectory(
+            process.platform,
+            (name) => request.environment[name],
+          ) !== undefined
+            ? { persistentUserConfig: true }
+            : {}),
         }),
       ).catch((error: unknown) => {
         this.#failTransport(owner, error);

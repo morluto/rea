@@ -4,6 +4,8 @@ import { join } from "node:path";
 
 import { afterAll, expect, it, vi } from "vitest";
 
+import { closedAfterTest } from "../../support/closedAfterTest.js";
+
 const MIB = 1024 * 1024;
 const TRANSFER_RESERVE = 24 * 8 * MIB;
 const parentHeap = vi.hoisted(() => ({ remainingBytes: 0 }));
@@ -93,45 +95,43 @@ it("admits application relationships up to the shared parent budget and keeps st
   const root = await createTestTempDirectory("rea-shared-projection-budget-");
   const checkpointPath = join(root, "checkpoint.json");
   await writeFile(checkpointPath, checkpoint);
-  const worker = new JavaScriptAnalysisWorker(
-    { heapMb: 128, timeoutMs: 30_000 },
-    replayingAnalyzer(checkpointPath),
-    paths.length,
+  const worker = closedAfterTest(
+    new JavaScriptAnalysisWorker(
+      { heapMb: 128, timeoutMs: 30_000 },
+      replayingAnalyzer(checkpointPath),
+      paths.length,
+    ),
   );
-  try {
-    const outcomes = [];
-    for (const path of paths) {
-      const result = await worker.analyze(sourceFile(path), {
-        nodes: 100,
-        unknowns: 100,
-      });
-      if (!result.ok) throw result.error.error;
-      outcomes.push(result.value);
-    }
-
-    expect(projection).toBeGreaterThan(staticCharge);
-    expect(outcomes.map(({ javascript }) => javascript.storage.length)).toEqual(
-      paths.map(() => facts.storage.length),
-    );
-    expect(
-      outcomes.map(
-        ({ applicationProjectionFailure }) =>
-          applicationProjectionFailure !== undefined,
-      ),
-    ).toEqual([false, false, false, true, false]);
-    expect(outcomes[3]?.applicationProjectionFailure).toMatchObject({
-      _tag: "AnalysisResourceConstraintError",
-      reason: expect.stringContaining(
-        "Expanded application relationships for d.mjs exceed the parent's result budget",
-      ),
-      reportedLimits: {
-        parent_result_budget_bytes: budget,
-        application_projection_required_bytes: projection,
-      },
+  const outcomes = [];
+  for (const path of paths) {
+    const result = await worker.analyze(sourceFile(path), {
+      nodes: 100,
+      unknowns: 100,
     });
-  } finally {
-    await worker.close();
+    if (!result.ok) throw result.error.error;
+    outcomes.push(result.value);
   }
+
+  expect(projection).toBeGreaterThan(staticCharge);
+  expect(outcomes.map(({ javascript }) => javascript.storage.length)).toEqual(
+    paths.map(() => facts.storage.length),
+  );
+  expect(
+    outcomes.map(
+      ({ applicationProjectionFailure }) =>
+        applicationProjectionFailure !== undefined,
+    ),
+  ).toEqual([false, false, false, true, false]);
+  expect(outcomes[3]?.applicationProjectionFailure).toMatchObject({
+    _tag: "AnalysisResourceConstraintError",
+    reason: expect.stringContaining(
+      "Expanded application relationships for d.mjs exceed the parent's result budget",
+    ),
+    reportedLimits: {
+      parent_result_budget_bytes: budget,
+      application_projection_required_bytes: projection,
+    },
+  });
 });
 
 it("charges nothing for a large rejected checkpoint before a valid source", async () => {
@@ -156,34 +156,31 @@ it("charges nothing for a large rejected checkpoint before a valid source", asyn
   const malformedPath = join(root, "malformed.json");
   await writeFile(checkpointPath, checkpoint);
   await writeFile(malformedPath, malformed);
-  const worker = new JavaScriptAnalysisWorker(
-    { heapMb: 128, timeoutMs: 30_000 },
-    replayingAnalyzer(checkpointPath, { "a.mjs": malformedPath }),
-    2,
+  const worker = closedAfterTest(
+    new JavaScriptAnalysisWorker(
+      { heapMb: 128, timeoutMs: 30_000 },
+      replayingAnalyzer(checkpointPath, { "a.mjs": malformedPath }),
+      2,
+    ),
   );
-  try {
-    const rejected = await worker.analyze(sourceFile("a.mjs"), {
-      nodes: 100,
-      unknowns: 100,
-    });
-    if (rejected.ok)
-      throw new Error("Expected the malformed checkpoint to fail");
-    expect(rejected.error.javascript).toBeNull();
-    expect(rejected.error.error).toMatchObject({
-      _tag: "AnalysisOutputError",
-    });
-    expect(projectAnalysisError(rejected.error.error).code).toBe(
-      "unreadable_output",
-    );
+  const rejected = await worker.analyze(sourceFile("a.mjs"), {
+    nodes: 100,
+    unknowns: 100,
+  });
+  if (rejected.ok) throw new Error("Expected the malformed checkpoint to fail");
+  expect(rejected.error.javascript).toBeNull();
+  expect(rejected.error.error).toMatchObject({
+    _tag: "AnalysisOutputError",
+  });
+  expect(projectAnalysisError(rejected.error.error).code).toBe(
+    "unreadable_output",
+  );
 
-    const valid = await worker.analyze(sourceFile("b.mjs"), {
-      nodes: 100,
-      unknowns: 100,
-    });
-    if (!valid.ok) throw valid.error.error;
-    expect(valid.value.javascript.storage).toEqual(facts.storage);
-    expect(valid.value.applicationProjectionFailure).toBeUndefined();
-  } finally {
-    await worker.close();
-  }
+  const valid = await worker.analyze(sourceFile("b.mjs"), {
+    nodes: 100,
+    unknowns: 100,
+  });
+  if (!valid.ok) throw valid.error.error;
+  expect(valid.value.javascript.storage).toEqual(facts.storage);
+  expect(valid.value.applicationProjectionFailure).toBeUndefined();
 });

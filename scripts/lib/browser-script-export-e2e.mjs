@@ -127,7 +127,18 @@ export async function verifyBrowserScriptExport(
   ]);
 }
 
-const verifyPassiveExport = async (attachment, { cli, call, save }) => {
+const verifyPassiveExport = async (
+  { sourceSha256, ...attachment },
+  { cli, call, save },
+) => {
+  const assertPageExport = async (evidence, capture) => {
+    const result = await assertWebScriptExport(evidence, capture);
+    assert.ok(
+      result.scripts.some(({ content }) => content.sha256 === sourceSha256),
+      "Passive export omitted the verified page script",
+    );
+    return result;
+  };
   const input = {
     ...attachment,
     observation_ms: 100,
@@ -135,7 +146,7 @@ const verifyPassiveExport = async (attachment, { cli, call, save }) => {
   };
   const page = await call("inspect_web_page", input);
   const pageInput = await save("passive", page);
-  const exported = await assertWebScriptExport(
+  const exported = await assertPageExport(
     await call("export_web_scripts", pageInput),
     page,
   );
@@ -156,7 +167,7 @@ const verifyPassiveExport = async (attachment, { cli, call, save }) => {
     "100",
   );
   const pageCliInput = await save("passive-cli", pageCli);
-  const pageCliResult = await assertWebScriptExport(
+  const pageCliResult = await assertPageExport(
     await cli(
       "export-web-scripts",
       pageCliInput.capture_path,

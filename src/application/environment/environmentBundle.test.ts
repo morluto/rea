@@ -1,12 +1,10 @@
 import { describe, expect, it } from "vitest";
 
 import { timedCaptureEvidence } from "../../../tests/fixtures/analysisView.js";
-import {
-  scenarioHeaderOnlyCaptureEvidence,
-  scenarioServeFixture,
-} from "../../../tests/fixtures/browserScenarioCapture.js";
+import { scenarioHeaderOnlyCaptureEvidence } from "../../../tests/fixtures/browserScenarioCapture.js";
 import {
   environmentServeFixture,
+  environmentServeFromCapture,
   environmentServeServed,
   environmentStateServeFixture,
 } from "../../../tests/fixtures/environmentServe.js";
@@ -77,9 +75,9 @@ const file = (
   return found.content;
 };
 
-describe("planEnvironmentBundle", () => {
-  it("plans the echo-shaped file set under the manifest name with byte-exact copies beside the Dockerfile", async () => {
-    const planned = await plan();
+describe("planEnvironmentBundle", async () => {
+  const planned = await plan();
+  it("plans the echo-shaped file set under the manifest name with byte-exact copies beside the Dockerfile", () => {
     expect(planned.name).toBe("grafana-example");
     expect(planned.toolCount).toBe(14);
     expect(planned.state).toEqual({
@@ -104,9 +102,9 @@ describe("planEnvironmentBundle", () => {
   });
 
   it("copies and installs the tarball instead of the registry package when one is given", async () => {
-    const planned = await plan({ tarball: "/packed/rea-agents-1.2.3.tgz" });
-    expect(planned.copies.tarball).toBe("envs/grafana-example/rea-agents.tgz");
-    const dockerfile = file(planned, "envs/grafana-example/Dockerfile");
+    const packed = await plan({ tarball: "/packed/rea-agents-1.2.3.tgz" });
+    expect(packed.copies.tarball).toBe("envs/grafana-example/rea-agents.tgz");
+    const dockerfile = file(packed, "envs/grafana-example/Dockerfile");
     expect(dockerfile).toContain("COPY rea-agents.tgz /tmp/\n");
     expect(dockerfile).toContain(
       "RUN npm install -g --ignore-scripts --no-fund --no-audit /tmp/rea-agents.tgz && rm /tmp/rea-agents.tgz\n",
@@ -114,8 +112,7 @@ describe("planEnvironmentBundle", () => {
     expect(dockerfile).not.toContain(`rea-agents@${PACKAGE_METADATA.version}`);
   });
 
-  it("writes a verifier that checks the served tool count and the status the server answers the first parameterless GET tool with", async () => {
-    const planned = await plan();
+  it("writes a verifier that checks the served tool count and the status the server answers the first parameterless GET tool with", () => {
     expect(planned.check).toEqual({
       tool: "get_annotations",
       recordOrdinal: 25,
@@ -141,8 +138,8 @@ describe("planEnvironmentBundle", () => {
     );
   });
 
-  it("writes the smoke task deploying the env locally before the verifier", async () => {
-    expect(JSON.parse(file(await plan(), "tasks/smoke.json"))).toEqual([
+  it("writes the smoke task deploying the env locally before the verifier", () => {
+    expect(JSON.parse(file(planned, "tasks/smoke.json"))).toEqual([
       {
         id: "env",
         type: "deploy_env",
@@ -159,9 +156,9 @@ describe("planEnvironmentBundle", () => {
     ]);
   });
 
-  it("records provenance, what the environment serves, the run command and the rights note in the README", async () => {
+  it("records provenance, what the environment serves, the run command and the rights note in the README", () => {
     const source = servedSource;
-    const readme = file(await plan(), "README.md");
+    const readme = file(planned, "README.md");
     expect(readme).toContain(
       `- Capture Evidence (the manifest's parent): \`${source.evidenceId}\``,
     );
@@ -231,7 +228,7 @@ describe("planEnvironmentBundle portable names", () => {
       env_id: "replay-2",
       file_artifact_id: "check_replay-2",
     });
-    for (const name of ["Grafana", "a_b", "-a", "a--b", "", "a".repeat(65)])
+    for (const name of ["Grafana", "a_b", "-a", "a--b", "", "a".repeat(64)])
       expect(await nameRefusal(name)).toMatchObject({
         code: "invalid_request",
         details: {
@@ -253,23 +250,24 @@ describe("planEnvironmentBundle portable names", () => {
       "lpt0",
       "lpt1",
       "lpt9",
-    ])
-      expect(await nameRefusal(name)).toMatchObject({
+    ]) {
+      const refusal = await nameRefusal(name);
+      expect(refusal).toMatchObject({
         code: "invalid_request",
         details: {
           operation: "environment-export",
           issues: [{ path: ["name"], reason: "invalid_value" }],
         },
       });
-    for (const [name, range] of [
-      ["com0", "com0-com9"],
-      ["lpt0", "lpt0-lpt9"],
-    ] as const)
-      expect(await nameRefusal(name)).toMatchObject({
-        details: {
-          issues: [{ message: expect.stringContaining(range) }],
-        },
-      });
+      if (name === "com0" || name === "lpt0")
+        expect(refusal.details?.issues).toMatchObject([
+          {
+            message: expect.stringContaining(
+              name === "com0" ? "com0-com9" : "lpt0-lpt9",
+            ),
+          },
+        ]);
+    }
     for (const name of ["console", "com10", "nul-check"])
       expect((await planBundle({ name })).ok).toBe(true);
   });
@@ -344,7 +342,7 @@ describe("planEnvironmentBundle served check", () => {
 describe("planEnvironmentBundle without a state", () => {
   it("predicts replay, with every manifest tool and a replayed status, when the export cannot derive the state", async () => {
     const fallback = await environmentServeServed(
-      scenarioServeFixture(scenarioHeaderOnlyCaptureEvidence()),
+      environmentServeFromCapture(scenarioHeaderOnlyCaptureEvidence()),
     );
     expect(fallback.served.report).toMatchObject({
       served: false,

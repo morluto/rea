@@ -1,7 +1,8 @@
 import { join } from "node:path";
 
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { expect, it, vi } from "vitest";
+
+import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { z } from "zod";
 
 import { expandToolAvailability } from "../../../src/contracts/toolOutputSchemaPrimitives.js";
@@ -17,7 +18,7 @@ import { createServer } from "../../../src/server/createServer.js";
 import { windowsObservationAuthority } from "../../fixtures/windowsNativeObservation.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const HOST_RESTRICTED_TOOLS = [
   ["inspect_packet_capture", "linux"],
@@ -69,17 +70,10 @@ const connect = async (
       ...options,
     },
   );
-  const client = new Client(
-    {
-      name: "host-restricted-availability",
-      version: "1",
-    },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
+  const client = await linkFixtureClient(server, {
+    name: "host-restricted-availability",
+    version: "1",
+  });
   const call = async (name: string, args: Record<string, unknown>) => {
     const response = await client.callTool({ name, arguments: args });
     const text = z
@@ -116,27 +110,23 @@ it.each([
 ] as const)(
   "reports host-restricted integrations on %s %s by host before configuration",
   async (platform, arch) => {
-    const harness = await connect(platform, arch);
-    try {
-      const availability = await harness.availability();
-      for (const [name, requirement] of HOST_RESTRICTED_TOOLS) {
-        const supported =
-          platform === "linux" && (requirement === "linux" || arch === "x64");
-        const entry = availability.find((tool) => tool.name === name);
-        if (!supported)
-          expect(entry, name).toMatchObject({
-            available: false,
-            reason: "unsupported_host",
-          });
-        else if (name === "inspect_evm_interface")
-          expect(entry, name).toMatchObject({
-            available: false,
-            reason: "provider_missing",
-          });
-        else expect(entry, name).toMatchObject({ available: true });
-      }
-    } finally {
-      await harness.close();
+    const harness = closedAfterTest(await connect(platform, arch));
+    const availability = await harness.availability();
+    for (const [name, requirement] of HOST_RESTRICTED_TOOLS) {
+      const supported =
+        platform === "linux" && (requirement === "linux" || arch === "x64");
+      const entry = availability.find((tool) => tool.name === name);
+      if (!supported)
+        expect(entry, name).toMatchObject({
+          available: false,
+          reason: "unsupported_host",
+        });
+      else if (name === "inspect_evm_interface")
+        expect(entry, name).toMatchObject({
+          available: false,
+          reason: "provider_missing",
+        });
+      else expect(entry, name).toMatchObject({ available: true });
     }
   },
 );
@@ -152,42 +142,36 @@ it.each([
 ] as const)(
   "keeps a host restriction from %s under a configured availability policy",
   async (_source, platform, arch, restriction) => {
-    const harness = await connect(platform, arch, {
-      availabilityPolicy: () => ({
-        processCaptureEnabled: true,
-        signalRecordingEnabled: true,
-        ...restriction,
+    const harness = closedAfterTest(
+      await connect(platform, arch, {
+        availabilityPolicy: () => ({
+          processCaptureEnabled: true,
+          signalRecordingEnabled: true,
+          ...restriction,
+        }),
       }),
-    });
-    try {
-      expect(
-        (await harness.availability()).find(
-          (tool) => tool.name === "decode_signal_recording",
-        ),
-      ).toMatchObject({ available: false, reason: "unsupported_host" });
-    } finally {
-      await harness.close();
-    }
+    );
+    expect(
+      (await harness.availability()).find(
+        (tool) => tool.name === "decode_signal_recording",
+      ),
+    ).toMatchObject({ available: false, reason: "unsupported_host" });
   },
 );
 
 it("refuses execution on the hosts that discovery reports unsupported", async () => {
-  const harness = await connect("darwin", "arm64");
-  try {
-    for (const [name, args] of [
-      ["inspect_signal_decoders", {}],
-      ["inspect_binary_layout", { path: harness.path("runtime.hex") }],
-      [
-        "inspect_evm_interface",
-        { path: harness.path("runtime.hex"), encoding: "hex" },
-      ],
-    ] as const)
-      expect(await harness.call(name, args), name).toMatchObject({
-        error: { code: "capability_unavailable", retryable: false },
-      });
-  } finally {
-    await harness.close();
-  }
+  const harness = closedAfterTest(await connect("darwin", "arm64"));
+  for (const [name, args] of [
+    ["inspect_signal_decoders", {}],
+    ["inspect_binary_layout", { path: harness.path("runtime.hex") }],
+    [
+      "inspect_evm_interface",
+      { path: harness.path("runtime.hex"), encoding: "hex" },
+    ],
+  ] as const)
+    expect(await harness.call(name, args), name).toMatchObject({
+      error: { code: "capability_unavailable", retryable: false },
+    });
 });
 
 it("gates execution of the default providers by the server's selected host", async () => {
@@ -425,25 +409,23 @@ it("reports a missing native PTY in discovery and live capture while allowing dr
 });
 
 it("respects the native worker architecture on Windows even under a custom policy", async () => {
-  const harness = await connect("win32", "arm64", {
-    ...processOptions,
-    availabilityPolicy: () => ({ processCaptureEnabled: true }),
+  const harness = closedAfterTest(
+    await connect("win32", "arm64", {
+      ...processOptions,
+      availabilityPolicy: () => ({ processCaptureEnabled: true }),
+    }),
+  );
+  const entries = await harness.availability();
+  expect(
+    entries.find((entry) => entry.name === "analyze_javascript_application"),
+  ).toMatchObject({
+    available: false,
+    reason: "unsupported_host",
+    remediation: expect.stringContaining("Windows x64"),
   });
-  try {
-    const entries = await harness.availability();
-    expect(
-      entries.find((entry) => entry.name === "analyze_javascript_application"),
-    ).toMatchObject({
-      available: false,
-      reason: "unsupported_host",
-      remediation: expect.stringContaining("Windows x64"),
-    });
-    expect(
-      entries.find((entry) => entry.name === "inspect_artifact")?.available,
-    ).toBe(true);
-  } finally {
-    await harness.close();
-  }
+  expect(
+    entries.find((entry) => entry.name === "inspect_artifact")?.available,
+  ).toBe(true);
 });
 
 it.each([

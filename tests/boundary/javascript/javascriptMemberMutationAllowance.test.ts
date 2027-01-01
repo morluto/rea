@@ -5,6 +5,7 @@ import { expect, it } from "vitest";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { MAXIMUM_JAVASCRIPT_MEMBER_MUTATION_ALIAS_STATES } from "../../../src/domain/analysisResourceLimits.js";
 import { javaScriptMemberMutationRefusal } from "../../../src/domain/javascript/javascriptSemanticWorkAllowance.js";
+import { metroContext } from "../../fixtures/javascriptMetroContext.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { analyzeJavaScriptApplication } from "../../support/javascriptApplicationScope.js";
 
@@ -18,11 +19,11 @@ const SOURCE = [
   "m[1] = input.length; return m; } module.exports = probe;",
 ].join(" ");
 
-const createApplication = async (): Promise<string> => {
+const createApplication = async (source = SOURCE): Promise<string> => {
   const root = await createTestTempDirectory("rea-member-mutation-setting-");
   const app = join(root, "app");
   await mkdir(app);
-  await writeFile(join(app, "main.js"), `${SOURCE}\n`);
+  await writeFile(join(app, "main.js"), `${source}\n`);
   await writeFile(
     join(app, "package.json"),
     JSON.stringify({ name: "fixture", main: "main.js" }),
@@ -135,6 +136,48 @@ it("applies the selected member-mutation allowance and reports it on refusal", a
   expect(sourceFailure(raised.value)).toBeUndefined();
   expect(refusedCoverage(raised.value)).toBeUndefined();
 });
+
+it.each([
+  { objectBinding: "", paths: ["/", "/account"] },
+  { objectBinding: "const Object = { defineProperties() {} };", paths: [] },
+])(
+  "keeps only independently recovered Expo routes when member mutations are refused ($objectBinding)",
+  async ({ objectBinding, paths }) => {
+    const context = metroContext([
+      "./_layout.tsx",
+      "./index.tsx",
+      "./account.tsx",
+    ]);
+    const app = await createApplication(
+      `${objectBinding}\n${context}\n${SOURCE}`,
+    );
+    const result = await analyzeJavaScriptApplication(
+      { input_path: app },
+      { environment: { REA_JAVASCRIPT_MEMBER_MUTATION_ALIAS_STATES: "8" } },
+    );
+    if (!result.ok) throw result.error;
+    expect(sourceFailure(result.value)).toMatchObject({
+      code: "resource_constraint",
+      details: {
+        limit: { setting: "javascript.member_mutation_alias_states" },
+      },
+    });
+    expect(result.value.normalized_result).toMatchObject({
+      route_inventory: {
+        coverage: {
+          source_parsing: "complete",
+          candidate_enumeration: "partial",
+          application_routes: "unknown",
+        },
+        routes: paths.map((path) => ({
+          path,
+          confidence: "low",
+          mechanisms: ["expo-router-context-key"],
+        })),
+      },
+    });
+  },
+);
 
 it("refuses a malformed launch seed before analysis", async () => {
   const app = await createApplication();

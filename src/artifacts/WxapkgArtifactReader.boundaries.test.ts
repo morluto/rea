@@ -2,17 +2,18 @@ import { collectEntries } from "../../tests/fixtures/artifactEntries.js";
 import {
   artifactPreparationRecoveryCases,
   artifactSourcePreparationBoundaryCases,
+  pendingMemberReadCase,
   boundedArchiveStreamCases,
 } from "../../tests/fixtures/artifactReaderLifecycle.js";
-import { once } from "node:events";
 import { buffer, text } from "node:stream/consumers";
-import { setImmediate } from "node:timers/promises";
 import { describe, expect, it, vi } from "vitest";
+
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
 import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
-import { createDeferred } from "../../tests/fixtures/binarySession.js";
-import { awaitAcknowledgement } from "../../tests/fixtures/lifecycleAcknowledgement.js";
+import { phaseGate } from "../../tests/support/lifecycleHarness.js";
 import { buildWxapkg } from "../../tests/fixtures/wxapkg.js";
 import { openRegularFile } from "../filesystem/RegularFile.js";
+import { admitWxapkgMemberExtents } from "../domain/wxapkgFormat.js";
 import { WxapkgArtifactReader } from "./WxapkgArtifactReader.js";
 import { ArtifactFileSource } from "../resources/index.js";
 
@@ -71,20 +72,18 @@ describe("wxapkg allocation and malformed-input boundaries", () => {
       file.writeUInt32BE(18 + tableBytes, row + 5);
       file.writeUInt32BE(0, row + 9);
     }
-    const reader = new WxapkgArtifactReader(await fixture(file));
-    try {
-      await expect(collectEntries(reader)).rejects.toMatchObject({
-        reason: "limit",
-        boundary: "capacity",
-        readerLimit: {
-          parameter: "artifact_limits.wxapkg.directory_bytes",
-          effective_value: 64 * 1024 * 1024,
-          unit: "bytes",
-        },
-      });
-    } finally {
-      await reader.close();
-    }
+    const reader = closedAfterTest(
+      new WxapkgArtifactReader(await fixture(file)),
+    );
+    await expect(collectEntries(reader)).rejects.toMatchObject({
+      reason: "limit",
+      boundary: "capacity",
+      readerLimit: {
+        parameter: "artifact_limits.wxapkg.directory_bytes",
+        effective_value: 64 * 1024 * 1024,
+        unit: "bytes",
+      },
+    });
   });
 
   it("charges overlapping readable members, not only their unique range", async () => {
@@ -94,21 +93,20 @@ describe("wxapkg allocation and malformed-input boundaries", () => {
       data: index === 0 ? Buffer.alloc(size, 0x61) : Buffer.alloc(0),
       size,
     }));
-    const reader = new WxapkgArtifactReader(
-      await fixture(buildWxapkg(members, { aliasOffsets: true })),
+    const reader = closedAfterTest(
+      new WxapkgArtifactReader(
+        await fixture(buildWxapkg(members, { aliasOffsets: true })),
+      ),
     );
-    try {
-      await expect(collectEntries(reader)).rejects.toMatchObject({
-        reason: "limit",
-        readerLimit: {
-          parameter: "artifact_limits.expanded_bytes",
-          effective_value: expect.any(Number),
-          can_increase: true,
-        },
-      });
-    } finally {
-      await reader.close();
-    }
+    await expect(collectEntries(reader)).rejects.toMatchObject({
+      reason: "limit",
+      readerLimit: {
+        parameter: "artifact_limits.expanded_bytes",
+        required_value: size * members.length,
+        effective_value: expect.any(Number),
+        can_increase: true,
+      },
+    });
   });
 
   it("types a short later row after an overstated first name consumes its bytes", async () => {
@@ -120,15 +118,39 @@ describe("wxapkg allocation and malformed-input boundaries", () => {
     const dataStart = 18 + bytes.readUInt32BE(5);
     bytes.writeUInt32BE(dataStart, 18 + 4 + 50);
     bytes.writeUInt32BE(1, 18 + 4 + 50 + 4);
-    const reader = new WxapkgArtifactReader(await fixture(bytes));
-    try {
-      await expect(collectEntries(reader)).rejects.toMatchObject({
-        reason: "truncated",
-        message: expect.stringContaining("truncated"),
-      });
-    } finally {
-      await reader.close();
-    }
+    const reader = closedAfterTest(
+      new WxapkgArtifactReader(await fixture(bytes)),
+    );
+    await expect(collectEntries(reader)).rejects.toMatchObject({
+      reason: "truncated",
+      parseFailure: {
+        kind: "truncated",
+        format: "wxapkg",
+        offset: 80,
+        field: "member_row",
+        extent: {
+          availableBytes: 3,
+          requiredBytes: 4,
+        },
+      },
+    });
+  });
+
+  it("reports required and available table bytes when rows overrun all declared index layouts", () => {
+    expect(
+      admitWxapkgMemberExtents(
+        [{ tableStart: 18, tableBytes: 20, dataStart: 38, dataEnd: 40 }],
+        26,
+        [],
+      ),
+    ).toEqual({
+      ok: false,
+      error: {
+        _tag: "TruncatedRows",
+        availableBytes: 20,
+        requiredBytes: 26,
+      },
+    });
   });
 });
 
@@ -138,8 +160,7 @@ describe("wxapkg pending read cancellation", () => {
       await fixture(buildWxapkg([{ path: "x", data: "bytes" }])),
     );
     const [entry] = await collectEntries(reader);
-    const reached = createDeferred<void>();
-    const release = createDeferred<void>();
+    const gate = phaseGate();
     const failure = new Error("final source verification failed");
     const controller = new AbortController();
     const read = ArtifactFileSource.prototype.read;
@@ -148,8 +169,7 @@ describe("wxapkg pending read cancellation", () => {
       .spyOn(ArtifactFileSource.prototype, "read")
       .mockImplementation(async function (this: ArtifactFileSource, signal) {
         if (++count === 2) {
-          reached.resolve();
-          await release.promise;
+          await gate.hold();
           throw failure;
         }
         return read.call(this, signal);
@@ -157,16 +177,12 @@ describe("wxapkg pending read cancellation", () => {
     let consumed: Promise<Buffer> | undefined;
     try {
       consumed = buffer(await reader.open(entry!, controller.signal));
-      await awaitAcknowledgement(
-        reached.promise,
-        consumed,
-        "final verification",
-      );
+      await gate.reached(consumed, "final verification");
       controller.abort(new Error("caller cancelled"));
-      release.resolve();
+      gate.release();
       await expect(consumed).rejects.toBe(failure);
     } finally {
-      release.resolve();
+      gate.release();
       await consumed?.catch(() => undefined);
       observer.mockRestore();
       await reader.close();
@@ -177,8 +193,7 @@ describe("wxapkg pending read cancellation", () => {
     const path = await fixture(buildWxapkg([{ path: "x", data: "bytes" }]));
     const admitted = await openRegularFile(path, { symlinks: "reject" });
     const reader = new WxapkgArtifactReader(path, admitted);
-    const reached = createDeferred<void>();
-    const release = createDeferred<void>();
+    const gate = phaseGate();
     const controller = new AbortController();
     const reason = new Error("caller cancelled");
     const nativeRead = admitted.handle.read.bind(admitted.handle);
@@ -186,23 +201,22 @@ describe("wxapkg pending read cancellation", () => {
     const reads = vi.spyOn(admitted.handle, "read").mockImplementation((async (
       ...args: unknown[]
     ) => {
-      reached.resolve();
-      await release.promise;
+      await gate.hold();
       return Reflect.apply(nativeRead, admitted.handle, args);
     }) as typeof admitted.handle.read);
     let consumed: Promise<Buffer> | undefined;
     try {
       consumed = buffer(await reader.open(entry!, controller.signal));
-      await awaitAcknowledgement(reached.promise, consumed, "member read");
+      await gate.reached(consumed, "member read");
       controller.abort(reason);
-      release.resolve();
+      gate.release();
       await expect(consumed).rejects.toMatchObject({
         reason: "cancelled",
         message: "wxapkg member read cancelled",
         cause: reason,
       });
     } finally {
-      release.resolve();
+      gate.release();
       await consumed?.catch(() => undefined);
       reads.mockRestore();
       await reader.close();
@@ -212,45 +226,14 @@ describe("wxapkg pending read cancellation", () => {
 });
 
 describe("wxapkg stream ownership", () => {
-  it("joins an outstanding positional read before close completes", async () => {
-    const path = await fixture(buildWxapkg([{ path: "x", data: "bytes" }]));
-    const admitted = await openRegularFile(path, { symlinks: "reject" });
-    const reader = new WxapkgArtifactReader(path, admitted);
-    const reached = createDeferred<void>(),
-      release = createDeferred<void>();
-    const nativeRead = admitted.handle.read.bind(admitted.handle);
-    const [entry] = await collectEntries(reader);
-    const reads = vi.spyOn(admitted.handle, "read").mockImplementation((async (
-      ...args: unknown[]
-    ) => {
-      reached.resolve();
-      await release.promise;
-      return Reflect.apply(nativeRead, admitted.handle, args);
-    }) as typeof admitted.handle.read);
-    try {
-      const stream = await reader.open(entry!);
-      stream.read(0);
-      await awaitAcknowledgement(
-        reached.promise,
-        once(stream, "close"),
-        "positional member read",
-      );
-      let closed = false;
-      const closing = reader.close().then(() => {
-        closed = true;
-      });
-      await setImmediate();
-      expect(closed).toBe(false);
-      release.resolve();
-      await closing;
-      expect(stream.closed).toBe(true);
-    } finally {
-      release.resolve();
-      await reader.close();
-      reads.mockRestore();
-      await admitted.handle.close();
-    }
-  });
+  pendingMemberReadCase(
+    {
+      image: () => buildWxapkg([{ path: "x", data: "bytes" }]),
+      createReader: (path, admitted) =>
+        new WxapkgArtifactReader(path, admitted),
+    },
+    "paused",
+  );
 
   it("preserves cancellation inside a member read", async () => {
     const data = Buffer.alloc(256 * 1024, 0x61);
@@ -287,29 +270,25 @@ describe("wxapkg stream capacity and freshness", () => {
     { path: "x", data: "b" },
     { path: "empty.wxss", data: "" },
   ])("bounds repeated I/O operations for $path", async (member) => {
-    const reader = new WxapkgArtifactReader(
-      await fixture(buildWxapkg([member])),
+    const reader = closedAfterTest(
+      new WxapkgArtifactReader(await fixture(buildWxapkg([member]))),
     );
-    try {
-      const [entry] = await collectEntries(reader);
-      await expect(
-        (async () => {
-          for (let index = 0; index < 5000; index++)
-            await buffer(await reader.open(entry!));
-        })(),
-      ).rejects.toMatchObject({
-        reason: "limit",
-        boundary: "capacity",
-        fixedAllowance: {
-          name: "The wxapkg directory-and-chunk I/O work allowance",
-          kind: "parser",
-          limit: 4096,
-          unit: "operations",
-        },
-      });
-    } finally {
-      await reader.close();
-    }
+    const [entry] = await collectEntries(reader);
+    await expect(
+      (async () => {
+        for (let index = 0; index < 5000; index++)
+          await buffer(await reader.open(entry!));
+      })(),
+    ).rejects.toMatchObject({
+      reason: "limit",
+      boundary: "capacity",
+      fixedAllowance: {
+        name: "The wxapkg directory-and-chunk I/O work allowance",
+        kind: "parser",
+        limit: 4096,
+        unit: "operations",
+      },
+    });
   });
 });
 
@@ -324,8 +303,10 @@ boundedArchiveStreamCases(
 );
 
 it("reclaims idle member capacity when an earlier listener stops abort propagation", async () => {
-  const reader = new WxapkgArtifactReader(
-    await fixture(buildWxapkg([{ path: "x", data: "bytes" }])),
+  const reader = closedAfterTest(
+    new WxapkgArtifactReader(
+      await fixture(buildWxapkg([{ path: "x", data: "bytes" }])),
+    ),
   );
   const controller = new AbortController();
   controller.signal.addEventListener(
@@ -333,31 +314,27 @@ it("reclaims idle member capacity when an earlier listener stops abort propagati
     (event) => event.stopImmediatePropagation(),
     { once: true },
   );
-  try {
-    const [entry] = await collectEntries(reader);
-    const streams = [];
-    for (let i = 0; i < 4; i++)
-      streams.push(await reader.open(entry!, controller.signal));
-    await expect(reader.open(entry!)).rejects.toMatchObject({
-      boundary: "capacity",
+  const [entry] = await collectEntries(reader);
+  const streams = [];
+  for (let i = 0; i < 4; i++)
+    streams.push(await reader.open(entry!, controller.signal));
+  await expect(reader.open(entry!)).rejects.toMatchObject({
+    boundary: "capacity",
+  });
+  const closed = streams.map(
+    (stream) =>
+      new Promise<void>((resolve) => {
+        stream.once("close", resolve);
+      }),
+  );
+  controller.abort(new Error("caller stopped"));
+  await Promise.all(closed);
+  await expect(
+    reader.open(entry!).then((stream) => text(stream)),
+  ).resolves.toBe("bytes");
+  for (const stream of streams)
+    expect(stream.errored).toMatchObject({
+      reason: "cancelled",
+      cause: controller.signal.reason,
     });
-    const closed = streams.map(
-      (stream) =>
-        new Promise<void>((resolve) => {
-          stream.once("close", resolve);
-        }),
-    );
-    controller.abort(new Error("caller stopped"));
-    await Promise.all(closed);
-    await expect(
-      reader.open(entry!).then((stream) => text(stream)),
-    ).resolves.toBe("bytes");
-    for (const stream of streams)
-      expect(stream.errored).toMatchObject({
-        reason: "cancelled",
-        cause: controller.signal.reason,
-      });
-  } finally {
-    await reader.close();
-  }
 });

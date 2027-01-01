@@ -7,6 +7,7 @@ import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 
+import { mutationRanges } from "../../../scripts/lib/reverse-tools-mutation-targets.mjs";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
@@ -119,25 +120,55 @@ describe("reverse-tools mutation configuration", () => {
       ),
     });
   });
+});
+
+describe("mutation target selection", () => {
+  it("restores the enclosing method after nested classes and respects direct guards", async () => {
+    const directory = await createTestTempDirectory("rea-mutation-selector-");
+    const source = join(directory, "source.ts");
+    await writeFile(
+      source,
+      `class Outer {
+  run() {
+    class Inner {
+      constructor() {
+        if (ready) return;
+      }
+      run() {
+        if (ready) return;
+      }
+    }
+    const nested = () => { if (ready) return; };
+    if (ready) return;
+  }
+}`,
+    );
+
+    const guard = {
+      kind: "guard",
+      method: "run",
+      condition: "ready",
+      direct: true,
+    };
+    expect(
+      mutationRanges(source, [
+        { ...guard, owner: "Outer" },
+        { ...guard, owner: "Inner", method: "constructor" },
+        { ...guard, owner: "Inner" },
+      ]),
+    ).toEqual([`${source}:12-12`, `${source}:5-5`, `${source}:8-8`]);
+  });
 
   it("fails closed when an owned mutation method is missing", async () => {
     const directory = await createTestTempDirectory("rea-mutation-selector-");
     const source = join(directory, "source.ts");
     await writeFile(source, "class Present { run() {} }\n");
 
-    const result = runNode(
-      `import { mutationRanges } from "./scripts/lib/reverse-tools-mutation-targets.mjs";
-       const [source] = process.argv.slice(1);
-       try {
-         mutationRanges(source, [{ kind: "method", owner: "Missing", name: "run" }]);
-         throw new Error("missing owner unexpectedly selected");
-       } catch (error) {
-         if (!(error instanceof Error) || !error.message.includes("found 0")) throw error;
-         process.stdout.write(error.message);
-       }`,
-      source,
-    );
-    expect(result).toMatch(/found 0/u);
+    expect(() =>
+      mutationRanges(source, [
+        { kind: "method", owner: "Missing", name: "run" },
+      ]),
+    ).toThrow(/found 0/u);
   });
 
   it("fails closed when an owned mutation method is ambiguous", async () => {
@@ -145,18 +176,8 @@ describe("reverse-tools mutation configuration", () => {
     const source = join(directory, "source.ts");
     await writeFile(source, "class Owner { run() {} run(value: string) {} }\n");
 
-    const result = runNode(
-      `import { mutationRanges } from "./scripts/lib/reverse-tools-mutation-targets.mjs";
-       const [source] = process.argv.slice(1);
-       try {
-         mutationRanges(source, [{ kind: "method", owner: "Owner", name: "run" }]);
-         throw new Error("ambiguous target unexpectedly selected");
-       } catch (error) {
-         if (!(error instanceof Error) || !error.message.includes("found 2")) throw error;
-         process.stdout.write(error.message);
-       }`,
-      source,
-    );
-    expect(result).toMatch(/found 2/u);
+    expect(() =>
+      mutationRanges(source, [{ kind: "method", owner: "Owner", name: "run" }]),
+    ).toThrow(/found 2/u);
   });
 });

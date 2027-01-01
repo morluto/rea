@@ -7,8 +7,6 @@ import { inspectEvtxArchiveEvidence } from "../../../src/application/evtxArchive
 import { projectCliAnalysisResult } from "../../../src/cli/projectCliAnalysisResult.js";
 import { createDirectAnalysis } from "../../../src/composition/directAnalysis.js";
 import { recognizeArtifactFormat } from "../../../src/domain/artifactFormatRecognition.js";
-import { artifactInspectionResultSchema } from "../../../src/domain/artifactInspection.js";
-import { parseEvidence } from "../../../src/domain/evidence.js";
 import { evtxArchiveSchema } from "../../../src/domain/evtxArchive/evtxArchive.js";
 import { createTestArtifactResourceScope } from "../../fixtures/artifactResourceScope.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -27,19 +25,10 @@ const write = async (bytes: Buffer): Promise<string> => {
   return path;
 };
 
-const inventory = async (path: string) => {
-  const evidence = parseEvidence(
-    await runProviderAnalysis(path, "inspect_artifact", {}).then(
-      projectCliAnalysisResult,
-    ),
-  );
-  const inspection = artifactInspectionResultSchema.parse(
-    evidence.normalized_result,
-  );
-  return {
-    format: inspection.subject.root_format,
-    probes: inspection.next_probes.map(({ operation }) => operation),
-  };
+const inventoryFailure = async (path: string) => {
+  const result = await runProviderAnalysis(path, "inspect_artifact", {});
+  if (result.ok) throw new Error("Expected truncated EVTX target refusal");
+  return projectCliAnalysisResult(result);
 };
 
 const diagnostics = async (path: string) => {
@@ -54,15 +43,24 @@ const diagnostics = async (path: string) => {
   return archive.diagnostics.map(({ code, message }) => ({ code, message }));
 };
 
-it.each([4, 5, 6, 7])(
-  "routes an EVTX log cut to %i signature bytes to a truncated header",
+it.each([4, 5, 6, 7, 8, 127])(
+  "reports an EVTX file cut to %i bytes as a truncated header",
   async (length) => {
-    const bytes = SIGNATURE.subarray(0, length);
+    const bytes = Buffer.alloc(length);
+    SIGNATURE.copy(bytes);
     expect(recognizedFormat(bytes, length)).toBe("evtx");
     const path = await write(bytes);
-    expect(await inventory(path)).toEqual({
-      format: "evtx",
-      probes: ["inspect_evtx_archive"],
+    expect(await inventoryFailure(path)).toMatchObject({
+      code: "unsupported_target",
+      category: "unsupported_target",
+      details: {
+        operation: "inspect_artifact",
+        path,
+        failure_kind: "truncated",
+        format: "evtx",
+        available_bytes: length,
+        required_bytes: 128,
+      },
     });
     expect(await diagnostics(path)).toEqual([
       {

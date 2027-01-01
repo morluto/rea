@@ -14,9 +14,7 @@ it("marks a missing resource frame tree incomplete through CDP", async () => {
 
   const result = await new CdpBrowserProvider().inspectPage(
     inspectWebPageInputSchema.parse({
-      cdp_endpoint: browser.endpoint,
-      allowed_origins: [browser.allowedOrigin],
-      target_id: "allowed-page",
+      ...browser.approvedPage,
       observation_ms: 0,
     }),
   );
@@ -63,9 +61,7 @@ const startAccessibilityCapture = async (childCount = 0) => {
   const capture = (includeText?: boolean) =>
     provider.inspectPage(
       inspectWebPageInputSchema.parse({
-        cdp_endpoint: browser.endpoint,
-        allowed_origins: [browser.allowedOrigin],
-        target_id: "allowed-page",
+        ...browser.approvedPage,
         observation_ms: 0,
         include_accessibility_text: includeText,
       }),

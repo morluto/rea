@@ -2,6 +2,7 @@ import { appendAll } from "../domain/appendAll.js";
 import { isIPv4, isIPv6 } from "node:net";
 import { BinaryReader } from "../domain/binaryContainer.js";
 import { err, ok, type Result } from "../domain/result.js";
+import { isSafeNonNegativeInteger } from "../domain/safeNonNegativeInteger.js";
 import { byteToHex } from "../kernel/byteToHex.js";
 import { isRecord as object } from "../kernel/isRecord.js";
 
@@ -161,6 +162,15 @@ const canonicalAddress = (value: string, type: number): string | null => {
     : null;
 };
 
+const hasRawFieldTupleLayout = (tuple: readonly unknown[]): boolean => {
+  if (tuple.length === 5) return true;
+  const dataSourceIndex = tuple[5];
+  return (
+    tuple.length === 6 &&
+    (dataSourceIndex === null || isSafeNonNegativeInteger(dataSourceIndex))
+  );
+};
+
 const decodeMessage = (
   raw: unknown,
   ids: readonly unknown[],
@@ -170,7 +180,7 @@ const decodeMessage = (
 > => {
   if (
     !Array.isArray(raw) ||
-    raw.length !== 5 ||
+    !hasRawFieldTupleLayout(raw) ||
     typeof raw[0] !== "string" ||
     !/^(?:[0-9a-f]{2})*$/iu.test(raw[0]) ||
     !Number.isSafeInteger(raw[1]) ||

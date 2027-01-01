@@ -10,7 +10,6 @@ import type { FieldRule, WriteCall } from "./environmentStateWriteRules.js";
 import {
   integerOf,
   readClock,
-  slugSpellings,
   sortedStrings,
   type Ampersand,
 } from "../environment/environmentStateWriteValues.js";
@@ -31,12 +30,30 @@ export interface SlugSource {
   readonly ampersand?: Ampersand;
 }
 
+export interface SlugIndex {
+  readonly unique: Map<string, SlugSource>;
+  readonly ambiguous: Map<string, Set<string>>;
+}
+
+type InferredRule = FieldRule | "ambiguous-slug";
+
 export const slugRule = (field: string, source: SlugSource): FieldRule => ({
   field,
   rule: "slug",
   from: source.from,
   ...(source.ampersand === undefined ? {} : { ampersand: source.ampersand }),
 });
+
+const updateSlugRule = (
+  field: string,
+  value: JsonValue | undefined,
+  slugs: SlugIndex,
+): InferredRule | undefined => {
+  if (typeof value !== "string") return undefined;
+  if (slugs.ambiguous.has(value)) return "ambiguous-slug";
+  const source = slugs.unique.get(value);
+  return source === undefined ? undefined : slugRule(field, source);
+};
 
 export interface UpdateEvidence extends ChangeEvidence {
   readonly call: WriteCall & { readonly body: JsonObject };
@@ -54,15 +71,15 @@ export interface UpdateEvidence extends ChangeEvidence {
 export const changeRule = (
   evidence: UpdateEvidence,
   field: string,
-  slugs: ReadonlyMap<string, SlugSource>,
-): FieldRule | undefined => {
+  slugs: SlugIndex,
+): InferredRule | undefined => {
   const before = ownMember(evidence.before, field);
   const after = ownMember(evidence.after, field)!;
   if (readClock(after) !== undefined && isClockNear(after, evidence.startMs))
     return { field, rule: "clock", format: readClock(after)!.format };
   if (freshUuid(evidence, field)) return { field, rule: "unique" };
-  const source = typeof after === "string" ? slugs.get(after) : undefined;
-  if (source !== undefined) return slugRule(field, source);
+  const slug = updateSlugRule(field, after, slugs);
+  if (slug !== undefined) return slug;
   if (freshToken(evidence, field)) return { field, rule: "unique" };
   const nested = nestedClockRule(field, { before, after }, evidence);
   if (nested !== undefined) return nested;
@@ -137,27 +154,6 @@ export const sameSecondClocks = (evidence: UpdateEvidence): string[] =>
       inCallSecond(evidence.after[field], evidence.startMs),
   );
 
-const sentSlugSource = (
-  evidence: UpdateEvidence,
-  member: string,
-): SlugSource | undefined => {
-  const stored = ownMember(evidence.after, member);
-  if (typeof stored !== "string") return undefined;
-  for (const [other, value] of Object.entries(evidence.call.body))
-    if (
-      other !== member &&
-      typeof value === "string" &&
-      same(ownMember(evidence.after, other), value)
-    )
-      for (const { slug, ampersand } of slugSpellings(value))
-        if (slug === stored)
-          return {
-            from: other,
-            ...(ampersand === undefined ? {} : { ampersand }),
-          };
-  return undefined;
-};
-
 const restampedClock = (
   evidence: UpdateEvidence,
   member: string,
@@ -173,7 +169,8 @@ export const sentRule = (
   evidence: UpdateEvidence,
   member: string,
   held: readonly string[],
-): FieldRule => {
+  slugs: SlugIndex,
+): InferredRule => {
   const sent = ownMember(evidence.call.body, member)!;
   if (held.length === 1 && held[0] === member && !CREATION_CLOCK.test(member))
     return {
@@ -191,8 +188,8 @@ export const sentRule = (
       rule: "clock",
       format: readClock(ownMember(evidence.after, member))!.format,
     };
-  const source = sentSlugSource(evidence, member);
-  if (source !== undefined) return slugRule(member, source);
+  const slug = updateSlugRule(member, ownMember(evidence.after, member), slugs);
+  if (slug !== undefined) return slug;
   return freshUuid(evidence, member)
     ? { field: member, rule: "unique" }
     : {

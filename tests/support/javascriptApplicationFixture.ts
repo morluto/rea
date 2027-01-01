@@ -1,4 +1,3 @@
-import { reconstructJavaScriptArtifact } from "./javascriptApplicationScope.js";
 import type {
   ApplicationEdge,
   ApplicationNode,
@@ -6,11 +5,6 @@ import type {
 import type { JavaScriptApplicationGraph } from "../../src/domain/javascript/javascriptApplicationGraph.js";
 
 export { writeFixtureFiles } from "./workspace/writeFixtureFiles.js";
-
-export const reconstructJavaScriptFixture = (
-  inputPath: string,
-): Promise<Awaited<ReturnType<typeof reconstructJavaScriptArtifact>>> =>
-  reconstructJavaScriptArtifact({ input_path: inputPath });
 
 export const findChunkNode = (
   graph: JavaScriptApplicationGraph,

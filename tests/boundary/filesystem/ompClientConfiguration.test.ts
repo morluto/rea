@@ -1,16 +1,14 @@
-import { HOST_PLATFORM } from "../../../src/platform/HostPlatform.js";
+import { inspectClientConfiguration } from "../../../src/application/SetupClientConfiguration.js";
 import { currentClientRegistrationCommand } from "../../../src/application/ClientRegistrationIdentity.js";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parse as parseJsonc } from "jsonc-parser";
 
-import { readClientRegistrationStatuses } from "../../../src/application/ClientRegistrationStatus.js";
-import { configureClientConfiguration } from "../../../src/application/SetupClientConfiguration.js";
 import { supportedClients } from "../../../src/application/SupportedClients.js";
-import { systemUninstallHost } from "../../../src/application/Uninstall.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { clientConfigurationFile } from "../../support/clientConfigurationFile.js";
 import { clearClientLocationEnvironment } from "../../fixtures/clientEnvironment.js";
 
 const command = currentClientRegistrationCommand();
@@ -59,6 +57,33 @@ describe("OMP configuration paths", () => {
   });
 });
 
+it.each([
+  ["OMP_PROFILE", "Bad Name"],
+  ["OMP_PROFILE", "../escape"],
+  ["OMP_PROFILE", "trailing."],
+  ["OMP_PROFILE", "con.txt"],
+  ["OMP_PROFILE", "com0"],
+  ["OMP_PROFILE", "lpt0"],
+  ["OMP_PROFILE", "a".repeat(65)],
+  ["PI_PROFILE", "Bad Name"],
+])("refuses the OMP profile %s=%s", async (name, profile) => {
+  const client = ompPath({ [name]: profile });
+  if (client === undefined) throw new Error("missing OMP client");
+  expect(client.configPathError).toContain(
+    `Invalid OMP profile ${JSON.stringify(profile)}`,
+  );
+  expect(await inspectClientConfiguration(client, {}, command)).toEqual({
+    status: "invalid",
+    remediation: client.configPathError,
+  });
+});
+
+it("ignores an invalid legacy profile when OMP selects its default", () => {
+  const client = ompPath({ OMP_PROFILE: " ", PI_PROFILE: "Bad Name" });
+  expect(client?.configPathError).toBeUndefined();
+  expect(client?.configPath).toBe("/home/a/.omp/agent/mcp.json");
+});
+
 describe("OMP disabledServers denylist", () => {
   const ompClient = async () => {
     const home = await createTestTempDirectory("rea-omp-");
@@ -67,24 +92,19 @@ describe("OMP disabledServers denylist", () => {
     );
     if (client?.markerPath === undefined) throw new Error("missing OMP client");
     await mkdir(client.markerPath, { recursive: true });
-    return { home, client };
+    return clientConfigurationFile(home, client, command);
   };
 
   it("removes rea from disabledServers while keeping other names and comments", async () => {
-    const { home, client } = await ompClient();
-    await writeFile(
-      client.configPath,
-      `{
+    const file = await ompClient();
+    await file.write(`{
   // Keep this note.
   "mcpServers": { "other": { "command": "other-server" } },
   "disabledServers": ["other", "rea"]
 }
-`,
-    );
-    expect(
-      (await configureClientConfiguration(client, {}, command)).status,
-    ).toBe("configured");
-    const text = await readFile(client.configPath, "utf8");
+`);
+    expect((await file.setup()).status).toBe("configured");
+    const text = await file.read();
     expect(text).toContain("// Keep this note.");
     expect(parseJsonc(text)).toEqual({
       mcpServers: {
@@ -93,75 +113,59 @@ describe("OMP disabledServers denylist", () => {
       },
       disabledServers: ["other"],
     });
-    expect(await configureClientConfiguration(client, {}, command)).toEqual({
+    expect(await file.setup()).toEqual({
       status: "unchanged",
     });
-    expect((await systemUninstallHost(home).removeClient(client)).status).toBe(
-      "removed",
-    );
-    expect(parseJsonc(await readFile(client.configPath, "utf8"))).toEqual({
+    expect((await file.uninstall()).status).toBe("removed");
+    expect(parseJsonc(await file.read())).toEqual({
       mcpServers: { other: { command: "other-server" } },
       disabledServers: ["other"],
     });
   });
 
   it("reports a registration hidden by disabledServers as stale", async () => {
-    const { home, client } = await ompClient();
+    const file = await ompClient();
     const entry = command[1];
     const registration = {
       command: process.execPath,
       args: [entry, "mcp"],
     };
-    await writeFile(
-      client.configPath,
-      JSON.stringify({
+
+    const stateOf = async (document: object) => {
+      await file.write(JSON.stringify(document));
+      return (await file.status())?.state;
+    };
+    expect(
+      await stateOf({
         mcpServers: { rea: registration },
         disabledServers: ["rea"],
       }),
-    );
-    const status = async () =>
-      (
-        await readClientRegistrationStatuses(home, entry, {
-          platform: HOST_PLATFORM.platform,
-          environment: {},
-        })
-      ).find(({ client: name }) => name === "omp");
-    expect(await status()).toMatchObject({ state: "stale" });
+    ).toBe("stale");
     const disabledEntry = { ...registration, enabled: false };
-    await writeFile(
-      client.configPath,
-      JSON.stringify({ mcpServers: { rea: disabledEntry } }),
-    );
-    expect(await status()).toMatchObject({ state: "stale" });
-    await writeFile(
-      client.configPath,
-      JSON.stringify({
+    expect(await stateOf({ mcpServers: { rea: disabledEntry } })).toBe("stale");
+    expect(
+      await stateOf({
         mcpServers: { rea: disabledEntry },
         enabledServers: ["rea"],
       }),
-    );
-    expect(await status()).toMatchObject({ state: "aligned" });
-    await writeFile(
-      client.configPath,
-      JSON.stringify({
+    ).toBe("aligned");
+    expect(
+      await stateOf({
         mcpServers: { rea: disabledEntry },
         enabledServers: ["rea"],
         disabledServers: ["rea"],
       }),
+    ).toBe("stale");
+    expect(await stateOf({ mcpServers: { rea: registration } })).toBe(
+      "aligned",
     );
-    expect(await status()).toMatchObject({ state: "stale" });
-    await writeFile(
-      client.configPath,
-      JSON.stringify({ mcpServers: { rea: registration } }),
-    );
-    expect(await status()).toMatchObject({ state: "aligned" });
-    await writeFile(
-      client.configPath,
-      JSON.stringify({
+    expect(
+      await stateOf({
         mcpServers: { rea: { ...registration, type: "http" } },
       }),
+    ).toBe("invalid");
+    expect(file.client.configPath).toBe(
+      join(file.home, ".omp", "agent", "mcp.json"),
     );
-    expect(await status()).toMatchObject({ state: "invalid" });
-    expect(join(home, ".omp", "agent", "mcp.json")).toBe(client.configPath);
   });
 });

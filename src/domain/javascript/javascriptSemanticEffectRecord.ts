@@ -7,6 +7,7 @@ import type {
 export const createSemanticOpaqueEffects =
   (): JavaScriptOpaqueScopeEffects => ({
     mayReferenceGlobalCode: false,
+    evalCalls: [],
     sites: new WeakSet(),
     sloppySites: new WeakSet(),
     byScope: new Map(),

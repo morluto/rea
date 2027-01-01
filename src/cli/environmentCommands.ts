@@ -16,7 +16,7 @@ import {
   DEFAULT_INFO_LOGGING_COMMANDS,
 } from "../contracts/cliCommandNames.js";
 import { parseCliJsonInput } from "./cliJsonInput.js";
-import { logProjected } from "../cliLogging.js";
+import { type CliCommandFailure, logCliResult } from "../cliLogging.js";
 import { parseEnvironmentName } from "../config/environmentName.js";
 import {
   mcpHttpHostSchema,
@@ -33,12 +33,14 @@ import {
   cancelledBy,
   isAborted,
 } from "../domain/analysisErrorCore.js";
-import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
+import type { CompareReport } from "../application/environment/environmentCompare.js";
+import type { EnvironmentBuildReport } from "../domain/environmentBundleExport.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { AbortedWait, waitForAbortable } from "../process/AbortablePromise.js";
 import { createLogger } from "../logger.js";
 import { TEMPLATE_RULES } from "../domain/analysisView/environmentManifestRules.js";
+import { webNetworkProjectionBytesSchema } from "../domain/analysisView/webNetworkProjectionBudget.js";
 import { inspectWebNetworkCaptureInputSchema } from "../domain/webNetworkCapture.js";
 import { withCommandCancellation } from "./commandCancellation.js";
 import { finishCliEvidenceCommand } from "./cliEvidenceCallerPath.js";
@@ -46,10 +48,8 @@ import { registerCliCommand } from "./commandRegistry.js";
 import type { CliInstance } from "./types.js";
 import { cliDecimalField, publishArgvInput } from "./options.js";
 
-const cliError = (error: AnalysisError): JsonValue => ({
-  error: "Application workflow failed",
-  ...projectAnalysisError(error),
-});
+const WORKFLOW_FAILURE = "Application workflow failed";
+type CommandResult<T> = Result<T, CliCommandFailure>;
 
 const infoLogger = (
   command: string,
@@ -108,8 +108,8 @@ interface ServeInputs {
   readonly served: ServedState;
 }
 
-const cancelledServe = (signal: AbortSignal): JsonValue =>
-  cliError(cancelledBy(CLI_COMMANDS.environmentServe, signal));
+const cancelledServe = (signal: AbortSignal) =>
+  err(cancelledBy(CLI_COMMANDS.environmentServe, signal));
 
 const REPLAY_ONLY: ServedState = {
   state: undefined,
@@ -120,7 +120,7 @@ const loadServeInputs = async (
   input: ServeArguments,
   environmentName: string | undefined,
   signal: AbortSignal,
-): Promise<Result<ServeInputs, JsonValue>> => {
+): Promise<CommandResult<ServeInputs>> => {
   const read = (path: string) =>
     parseCliJsonInput(path, CLI_COMMANDS.environmentServe, signal, {
       snapshot: true,
@@ -131,18 +131,18 @@ const loadServeInputs = async (
   if (!evidence.ok) return evidence;
   const { loadEnvironmentSource } =
     await import("../application/environment/environmentSource.js");
-  if (isAborted(signal)) return err(cancelledServe(signal));
+  if (isAborted(signal)) return cancelledServe(signal);
   const source = loadEnvironmentSource(manifest.value, evidence.value);
-  if (!source.ok) return err(cliError(source.error));
+  if (!source.ok) return source;
   if (input.replayOnly)
     return ok({ source: source.value, served: REPLAY_ONLY });
   const { prepareServedState } =
     await import("../application/environment/environmentState.js");
-  if (isAborted(signal)) return err(cancelledServe(signal));
+  if (isAborted(signal)) return cancelledServe(signal);
   const served = await prepareServedState(source.value, evidence.value, {
     name: environmentName,
   });
-  if (isAborted(signal)) return err(cancelledServe(signal));
+  if (isAborted(signal)) return cancelledServe(signal);
   return ok({
     source: source.value,
     served,
@@ -154,17 +154,17 @@ const serveEnvironmentCommand = async (
   environment: Readonly<NodeJS.ProcessEnv>,
   logger: Logger,
   signal: AbortSignal,
-): Promise<JsonValue> => {
+): Promise<CommandResult<JsonValue>> => {
   if (isAborted(signal)) return cancelledServe(signal);
   const endpoint = parseMcpHttpEndpoint(environment, {
     ...(input.host === undefined ? {} : { host: input.host }),
     ...(input.port === undefined ? {} : { port: input.port }),
   });
-  if (!endpoint.ok) return cliError(endpoint.error);
+  if (!endpoint.ok) return endpoint;
   const environmentName = parseEnvironmentName(environment);
-  if (!environmentName.ok) return cliError(environmentName.error);
+  if (!environmentName.ok) return environmentName;
   const inputs = await loadServeInputs(input, environmentName.value, signal);
-  if (!inputs.ok) return inputs.error;
+  if (!inputs.ok) return inputs;
   const {
     source,
     served: { state, report },
@@ -203,13 +203,13 @@ const serveEnvironmentCommand = async (
       logger: commandLogger,
       onerror: failListener,
     });
-    if (!started.ok) return cliError(started.error);
+    if (!started.ok) return started;
     served = started.value;
   } catch (cause: unknown) {
     if (isAborted(signal) && cause === signal.reason)
       return cancelledServe(signal);
     if (!(cause instanceof StreamableHttpListenError)) throw cause;
-    return cliError(transportError(endpoint.value, cause));
+    return err(transportError(endpoint.value, cause));
   }
   const failure = await waitForAbortable(listenerFailed, signal);
   const listenerError =
@@ -229,7 +229,7 @@ const serveEnvironmentCommand = async (
   } catch (cause: unknown) {
     if (!(cause instanceof AnalysisError)) throw cause;
     if (listenerError !== undefined)
-      return cliError(
+      return err(
         analysisErrorWithCleanupDependencies(
           listenerError,
           cause,
@@ -239,10 +239,10 @@ const serveEnvironmentCommand = async (
     cause.retainDiagnostics({
       shutdown_observation: { status: "shutdown_requested", ...observation },
     });
-    return cliError(cause);
+    return err(cause);
   }
-  if (listenerError !== undefined) return cliError(listenerError);
-  return { status: "stopped", ...observation };
+  if (listenerError !== undefined) return err(listenerError);
+  return ok({ status: "stopped", ...observation });
 };
 
 interface ExportArguments {
@@ -267,14 +267,14 @@ const exportDocument = (result: EnvironmentExportResult): JsonValue => ({
 
 const exportEnvironmentCommand = async (
   input: ExportArguments,
-): Promise<JsonValue> => {
+): Promise<CommandResult<JsonValue>> => {
   const { readEnvironmentExportInputs, exportEnvironmentBundle } =
     await import("../application/environment/environmentExport.js");
   const inputs = await readEnvironmentExportInputs(
     input.manifest,
     input.evidence,
   );
-  if (!inputs.ok) return cliError(inputs.error);
+  if (!inputs.ok) return inputs;
   const { loadEnvironmentSource } =
     await import("../application/environment/environmentSource.js");
   const source = loadEnvironmentSource(
@@ -282,7 +282,7 @@ const exportEnvironmentCommand = async (
     inputs.value.evidence.value,
     CLI_COMMANDS.environmentExport,
   );
-  if (!source.ok) return cliError(source.error);
+  if (!source.ok) return source;
   const exported = await exportEnvironmentBundle({
     ...inputs.value,
     source: source.value,
@@ -293,9 +293,7 @@ const exportEnvironmentCommand = async (
         ? undefined
         : absoluteCallerPath(input.packageTarball),
   });
-  return exported.ok
-    ? exportDocument(exported.value)
-    : cliError(exported.error);
+  return exported.ok ? ok(exportDocument(exported.value)) : exported;
 };
 
 interface BuildArguments {
@@ -309,10 +307,11 @@ interface BuildArguments {
   readonly packageTarball?: string | undefined;
   readonly dryRun: boolean;
   readonly captureTimeoutMs?: number | undefined;
+  readonly maxProjectionBytes?: number | undefined;
 }
 
-const conflictingRules = (): JsonValue =>
-  cliError(
+const conflictingRules = () =>
+  err(
     new AnalysisInputError(CLI_COMMANDS.environmentBuild, undefined, [
       {
         path: ["format_rules_only"],
@@ -329,7 +328,7 @@ const inspectBuildHar = async (
   captureTimeoutMs: number | undefined,
   environment: Readonly<NodeJS.ProcessEnv>,
   signal: AbortSignal,
-): Promise<Result<EnvironmentExportFile, JsonValue>> => {
+): Promise<CommandResult<EnvironmentExportFile>> => {
   const { createWebNetworkCaptureService } =
     await import("../composition/webNetworkCaptures.js");
   const { environmentExportEvidenceFile } =
@@ -355,18 +354,13 @@ const inspectBuildHar = async (
     "inspect_web_network_capture",
     signal,
   );
-  if (!inspected.ok)
-    return err({
-      error: "Application workflow failed",
-      ...inspected.error,
-    });
-  const file = await environmentExportEvidenceFile(
+  if (!inspected.ok) return inspected;
+  return environmentExportEvidenceFile(
     "evidence",
     capturePath,
     inspected.value,
     ENVIRONMENT_BUILD_OPERATION,
   );
-  return file.ok ? file : err(cliError(file.error));
 };
 
 const buildEnvironmentCommand = async (
@@ -374,7 +368,7 @@ const buildEnvironmentCommand = async (
   environment: Readonly<NodeJS.ProcessEnv>,
   logger: Logger,
   signal: AbortSignal,
-): Promise<JsonValue> => {
+): Promise<CommandResult<EnvironmentBuildReport>> => {
   if (input.formatRulesOnly && input.templateRule !== undefined)
     return conflictingRules();
   const {
@@ -385,9 +379,9 @@ const buildEnvironmentCommand = async (
   } = await import("../application/environment/environmentBuild.js");
   const capturePath = absoluteCallerPath(input.capture);
   const kind = classifyBuildCapture(capturePath);
-  if (!kind.ok) return cliError(kind.error);
+  if (!kind.ok) return kind;
   if (input.directory === undefined && !input.dryRun)
-    return cliError(
+    return err(
       new AnalysisInputError(
         CLI_COMMANDS.environmentBuild,
         { userMessage: "Name the bundle directory, or pass --dry-run." },
@@ -418,7 +412,7 @@ const buildEnvironmentCommand = async (
       environment,
       signal,
     );
-    if (!inspected.ok) return inspected.error;
+    if (!inspected.ok) return inspected;
     capture = inspected.value;
   } else {
     const { readEnvironmentExportFile } =
@@ -429,13 +423,13 @@ const buildEnvironmentCommand = async (
       ENVIRONMENT_BUILD_OPERATION,
       ["capture"],
     );
-    if (!read.ok) return cliError(read.error);
+    if (!read.ok) return read;
     capture = read.value;
   }
   if (isAborted(signal))
-    return cliError(cancelledBy(CLI_COMMANDS.environmentBuild, signal));
+    return err(cancelledBy(CLI_COMMANDS.environmentBuild, signal));
   const captureInput: EnvironmentBuildCaptureInput = kind.value;
-  const built = await buildEnvironment({
+  return buildEnvironment({
     capture,
     captureInput,
     capturePath,
@@ -451,13 +445,11 @@ const buildEnvironmentCommand = async (
       input.packageTarball === undefined
         ? undefined
         : absoluteCallerPath(input.packageTarball),
+    maxProjectionBytes: input.maxProjectionBytes,
     dryRun: input.dryRun,
     progress,
     signal,
   });
-  return built.ok
-    ? (built.value as unknown as JsonValue)
-    : cliError(built.error);
 };
 
 const registerBuildCommand = (
@@ -510,25 +502,31 @@ const registerBuildCommand = (
         captureTimeoutMs: cliDecimalField(
           inspectWebNetworkCaptureInputSchema.shape.capture_timeout_ms,
         ),
+        maxProjectionBytes: cliDecimalField(webNetworkProjectionBytesSchema),
       }),
       run: ({ args, options }) =>
         withCommandCancellation((signal) =>
-          logProjected(logger, CLI_COMMANDS.environmentBuild, () =>
-            buildEnvironmentCommand(
-              {
-                capture: args.capture,
-                directory: args.directory,
-                name: options.name,
-                templateRule: options.templateRule,
-                formatRulesOnly: options.formatRulesOnly,
-                packageTarball: options.packageTarball,
-                dryRun: options.dryRun,
-                captureTimeoutMs: options.captureTimeoutMs,
-              },
-              environment,
-              logger,
-              signal,
-            ),
+          logCliResult(
+            logger,
+            CLI_COMMANDS.environmentBuild,
+            WORKFLOW_FAILURE,
+            () =>
+              buildEnvironmentCommand(
+                {
+                  capture: args.capture,
+                  directory: args.directory,
+                  name: options.name,
+                  templateRule: options.templateRule,
+                  formatRulesOnly: options.formatRulesOnly,
+                  packageTarball: options.packageTarball,
+                  dryRun: options.dryRun,
+                  captureTimeoutMs: options.captureTimeoutMs,
+                  maxProjectionBytes: options.maxProjectionBytes,
+                },
+                environment,
+                logger,
+                signal,
+              ),
           ),
         ),
     },
@@ -540,6 +538,7 @@ const registerBuildCommand = (
             name: "--name",
             template_rules: "--template-rule",
             package_tarball: "--package-tarball",
+            max_projection_bytes: "--max-projection-bytes",
             dry_run: "--dry-run",
           },
         },
@@ -573,19 +572,19 @@ interface CompareArguments {
 
 const compareEnvironmentCommand = async (
   input: CompareArguments,
-): Promise<JsonValue> => {
+): Promise<CommandResult<CompareReport>> => {
   const read = (path: string) =>
     parseCliJsonInput(path, CLI_COMMANDS.environmentCompare, undefined, {
       snapshot: true,
     });
   const manifest = await read(input.manifest);
-  if (!manifest.ok) return manifest.error;
+  if (!manifest.ok) return manifest;
   const evidence = await read(input.evidence);
-  if (!evidence.ok) return evidence.error;
+  if (!evidence.ok) return evidence;
   const probes = [];
   for (const path of input.probes) {
     const probe = await read(path);
-    if (!probe.ok) return probe.error;
+    if (!probe.ok) return probe;
     probes.push({ label: basename(path), value: probe.value });
   }
   const { loadEnvironmentSource } =
@@ -595,18 +594,15 @@ const compareEnvironmentCommand = async (
     evidence.value,
     CLI_COMMANDS.environmentCompare,
   );
-  if (!source.ok) return cliError(source.error);
+  if (!source.ok) return source;
   const { compareEnvironment } =
     await import("../application/environment/environmentCompare.js");
-  const report = await compareEnvironment({
+  return compareEnvironment({
     source: source.value,
     captureValue: evidence.value,
     probes,
     operation: CLI_COMMANDS.environmentCompare,
   });
-  return report.ok
-    ? (report.value as unknown as JsonValue)
-    : cliError(report.error);
 };
 
 const registerCompareCommand = (cli: CliInstance, logger: Logger): void => {
@@ -624,12 +620,16 @@ const registerCompareCommand = (cli: CliInstance, logger: Logger): void => {
         ),
     }),
     run: ({ args, options }) =>
-      logProjected(logger, CLI_COMMANDS.environmentCompare, () =>
-        compareEnvironmentCommand({
-          manifest: args.manifest,
-          evidence: options.evidence,
-          probes: options.probe,
-        }),
+      logCliResult(
+        logger,
+        CLI_COMMANDS.environmentCompare,
+        WORKFLOW_FAILURE,
+        () =>
+          compareEnvironmentCommand({
+            manifest: args.manifest,
+            evidence: options.evidence,
+            probes: options.probe,
+          }),
       ),
   });
 };
@@ -659,14 +659,18 @@ const registerExportCommand = (cli: CliInstance, logger: Logger): void => {
         ),
     }),
     run: ({ args, options }) =>
-      logProjected(logger, CLI_COMMANDS.environmentExport, () =>
-        exportEnvironmentCommand({
-          manifest: args.manifest,
-          evidence: options.evidence,
-          directory: args.directory,
-          packageTarball: options.packageTarball,
-          name: options.name,
-        }),
+      logCliResult(
+        logger,
+        CLI_COMMANDS.environmentExport,
+        WORKFLOW_FAILURE,
+        () =>
+          exportEnvironmentCommand({
+            manifest: args.manifest,
+            evidence: options.evidence,
+            directory: args.directory,
+            packageTarball: options.packageTarball,
+            name: options.name,
+          }),
       ),
   });
 };
@@ -704,19 +708,23 @@ export const registerEnvironmentCommands = (
     }),
     run: ({ args, options }) =>
       withCommandCancellation((signal) =>
-        logProjected(logger, CLI_COMMANDS.environmentServe, () =>
-          serveEnvironmentCommand(
-            {
-              manifest: args.manifest,
-              evidence: options.evidence,
-              replayOnly: options.replayOnly,
-              host: options.host,
-              port: options.port,
-            },
-            environment,
-            logger,
-            signal,
-          ),
+        logCliResult(
+          logger,
+          CLI_COMMANDS.environmentServe,
+          WORKFLOW_FAILURE,
+          () =>
+            serveEnvironmentCommand(
+              {
+                manifest: args.manifest,
+                evidence: options.evidence,
+                replayOnly: options.replayOnly,
+                host: options.host,
+                port: options.port,
+              },
+              environment,
+              logger,
+              signal,
+            ),
         ),
       ),
   });

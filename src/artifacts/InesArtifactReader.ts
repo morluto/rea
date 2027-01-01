@@ -4,6 +4,7 @@ import {
   artifactOperationCause,
   ArtifactReaderFailure,
   artifactParseFailure,
+  assertArtifactReadLength,
   copyArtifactEntry,
   assertProducedEntry,
   type ArtifactEntry,
@@ -71,11 +72,15 @@ export class InesArtifactReader implements ArtifactReader {
   ): AsyncIterable<ArtifactEntry> {
     const layout = await this.#scope.run(async () => {
       await this.#verifySource(signal);
-      const prefix = await readFileHandleRange(this.source.handle, 0, 16, () =>
-        abortIfNeeded(signal),
+      const length = Math.min(16, this.source.initial.size);
+      const prefix = await readFileHandleRange(
+        this.source.handle,
+        0,
+        length,
+        () => abortIfNeeded(signal),
       );
-      abortIfNeeded(signal);
       await this.#verifySource(signal);
+      assertArtifactReadLength("iNES header", 0, length, prefix.length);
       const parsed = parseInesLayout(prefix, this.source.initial.size);
       if (!parsed.ok)
         throw artifactParseFailure(new ParseFailureError(parsed.error), signal);

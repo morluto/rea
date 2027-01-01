@@ -35,6 +35,27 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/.cursor-plugin/
+            !/.github/workflows/
+            !/assets/
+            !/docs/
+            !/licenses/
+            !/website/
+            !/CHANGELOG.md
+            !/scripts/*website*.py
+            !/scripts/lint/
+            !/scripts/verify/
+            /scripts/verify/javascript/
+            /scripts/verify/managed/
+            !/src/**/*.fixture.ts
+            !/tests/
+            /tests/conformance/
+            /tests/fixtures/historicalHar.ts
+            !/**/*.test.ts
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           package-manager-cache: false
@@ -45,12 +66,8 @@ jobs:
       - name: Use pinned package manager
         shell: bash
         run: |
-          npm_spec=$(node -p 'require("./package.json").packageManager')
-          if [[ ! $npm_spec =~ ^npm@[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "Expected packageManager to pin npm to an exact version." >&2
-            exit 1
-          fi
-          npm install --global "$npm_spec"
+          npm_bin=$(node scripts/ci/install-npm-toolchain.mjs "$RUNNER_TEMP")
+          echo "$npm_bin" >> "$GITHUB_PATH"
       - run: npm ci
       - uses: ./.github/actions/portable-build-cache
         with:

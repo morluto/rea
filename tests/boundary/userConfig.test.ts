@@ -189,7 +189,7 @@ describe("applyUserConfigurationDefaults", () => {
   });
 });
 
-describe("UTF-8 signature in REA user settings", () => {
+describe("Unicode in REA user settings", () => {
   const signature = Buffer.from([0xef, 0xbb, 0xbf]);
   const writeConfig = async (bytes: Buffer) => {
     const xdg = tempHome();
@@ -199,6 +199,46 @@ describe("UTF-8 signature in REA user settings", () => {
     await writeFile(path, bytes);
     return { environment, path };
   };
+
+  it("rejects a provider path with a lone surrogate escaped in valid JSON", async () => {
+    const raw = Buffer.from(
+      JSON.stringify({ JAVA_HOME: join(tempHome(), "jdk\uD800") }),
+    );
+    const { environment, path } = await writeConfig(raw);
+    expect(await loadUserConfigurationDefaults(environment)).toMatchObject({
+      ok: false,
+      error: { message: expect.stringContaining("JAVA_HOME") },
+    });
+    expect((await readFile(path)).equals(raw)).toBe(true);
+  });
+
+  it("rejects a malformed provider path before replacing a valid Unicode setting", async () => {
+    const command = join(tempHome(), "kuna-😀");
+    const raw = Buffer.from(JSON.stringify({ REA_KUNA_COMMAND: command }));
+    const { environment, path } = await writeConfig(raw);
+    expect(await loadUserConfigurationDefaults(environment)).toEqual({
+      ok: true,
+      value: { REA_KUNA_COMMAND: command },
+    });
+    await expect(
+      updateUserConfig(
+        environment,
+        { REA_KUNA_COMMAND: command + "\uDC00" },
+        [],
+      ),
+    ).rejects.toMatchObject({
+      settings: [
+        {
+          setting: "REA_KUNA_COMMAND",
+          constraint: expect.stringContaining("Unicode"),
+        },
+      ],
+    });
+    expect((await readFile(path)).equals(raw)).toBe(true);
+    await expect(readFile(`${path}.rea.backup`)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  });
 
   it.each([
     ["without a signature", Buffer.alloc(0)],
@@ -404,6 +444,59 @@ it
     ).toEqual(settings);
     expect(await readdir(selectedDirectory)).toEqual(["rea.json"]);
     expect(await readdir(lexical)).toEqual(nested ? ["alias"] : []);
+  },
+);
+
+it.each([
+  { edit: "set", key: "JAVA_HOME", previousBackup: true },
+  { edit: "unset", key: "JAVA_\\u0048OME", previousBackup: false },
+])(
+  "protects duplicate rea.json declarations before an unrelated $edit",
+  async ({ edit, key, previousBackup }) => {
+    const root = tempHome();
+    const environment = { XDG_CONFIG_HOME: root };
+    const directory = join(root, "rea");
+    const path = join(directory, "rea.json");
+    const backup = path + ".rea.backup";
+    const first = join(root, "manual-jdk");
+    const second = join(root, "effective-jdk");
+    const existing = join(root, "previous-ghidra");
+    const source = Buffer.from(
+      `\uFEFF{"JAVA_HOME":${JSON.stringify(first)},"${key}":${JSON.stringify(second)},"GHIDRA_INSTALL_DIR":${JSON.stringify(existing)}}\r\n`,
+    );
+    await mkdir(directory);
+    await writeFile(path, source);
+    if (previousBackup) await writeFile(backup, "{}\n");
+    const settings = { JAVA_HOME: second, GHIDRA_INSTALL_DIR: existing };
+    expect(await loadUserConfigurationDefaults(environment)).toEqual({
+      ok: true,
+      value: settings,
+    });
+    expect(
+      await updateUserConfig(environment, { JAVA_HOME: second }, []),
+    ).toEqual({ settings, removed: [] });
+
+    const change = () =>
+      edit === "set"
+        ? updateUserConfig(
+            environment,
+            { GHIDRA_INSTALL_DIR: join(root, "new-ghidra") },
+            [],
+          )
+        : updateUserConfig(environment, {}, ["GHIDRA_INSTALL_DIR"]);
+    await expect(change()).rejects.toThrow(/duplicate.*JAVA_HOME/iu);
+    expect((await readFile(path)).equals(source)).toBe(true);
+    expect((await readdir(directory)).sort()).toEqual(
+      previousBackup ? ["rea.json", "rea.json.rea.backup"] : ["rea.json"],
+    );
+    if (previousBackup) expect(await readFile(backup, "utf8")).toBe("{}\n");
+
+    await writeFile(path, JSON.stringify(settings));
+    const result = await change();
+    expect(result.settings.JAVA_HOME).toBe(second);
+    expect(result.settings.GHIDRA_INSTALL_DIR).toBe(
+      edit === "set" ? join(root, "new-ghidra") : undefined,
+    );
   },
 );
 

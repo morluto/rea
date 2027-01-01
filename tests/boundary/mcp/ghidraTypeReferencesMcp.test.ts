@@ -267,7 +267,14 @@ it.each([
       (requested, input) =>
         Promise.resolve(
           requested === "find_native_type_references"
-            ? err(new GhidraSessionError("remote", message, {}, { remoteCode }))
+            ? err(
+                GhidraSessionError.create(
+                  "remote",
+                  message,
+                  {},
+                  { remoteCode },
+                ),
+              )
             : ok(ghidraFixtureResult(requested, input)),
         ),
     );
@@ -331,7 +338,7 @@ it("delivers interrupted type-reference observations without claiming complete c
       Promise.resolve(
         requested === "find_native_type_references"
           ? err(
-              new GhidraSessionError(
+              GhidraSessionError.create(
                 "remote",
                 "Stopped after one candidate",
                 {},
@@ -386,7 +393,7 @@ it.each([
       Promise.resolve(
         requested === "find_native_type_references"
           ? err(
-              new GhidraSessionError(
+              GhidraSessionError.create(
                 "remote",
                 "Controlled query change",
                 {},

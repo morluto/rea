@@ -1,4 +1,5 @@
-import { cp, mkdir, readFile, writeFile } from "node:fs/promises";
+import { cpSync } from "node:fs";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, expect, it } from "vitest";
@@ -19,11 +20,6 @@ import {
 const verifier = fileURLToPath(
   new URL("../../../scripts/verify-release-checkpoint.mjs", import.meta.url),
 );
-
-const pluginManifestPaths = [
-  ".claude-plugin/plugin.json",
-  ".codex-plugin/plugin.json",
-] as const;
 
 const pluginManifest = (version: string, launch = version) => ({
   version,
@@ -46,16 +42,12 @@ const codexServerConfig = (version: string, launch = version) => ({
   },
 });
 
-async function metadata(
-  directory: string,
+const metadataFiles = (
   version: string,
   notes: string,
   versioning?: string,
-) {
-  await mkdir(join(directory, "src"), { recursive: true });
-  for (const path of [...pluginManifestPaths, ".cursor-plugin/plugin.json"])
-    await mkdir(join(directory, dirname(path)), { recursive: true });
-  const files = {
+): Record<string, string> => {
+  const documents = {
     ".claude-plugin/plugin.json": pluginManifest(version),
     ".codex-plugin/plugin.json": {
       version,
@@ -94,22 +86,135 @@ async function metadata(
       ],
     },
   };
-  for (const [name, value] of Object.entries(files)) {
-    await writeFile(join(directory, name), JSON.stringify(value));
+  return {
+    ...Object.fromEntries(
+      Object.entries(documents).map(([name, value]) => [
+        name,
+        JSON.stringify(value),
+      ]),
+    ),
+    "src/generatedPackageMetadata.ts": `export const METADATA = {\n  version: "${version}",\n};\n`,
+    "CHANGELOG.md": `# Changelog\n\n## [${version}]\n\n${notes}\n`,
+  };
+};
+
+async function metadata(
+  directory: string,
+  version: string,
+  notes: string,
+  versioning?: string,
+) {
+  for (const [name, content] of Object.entries(
+    metadataFiles(version, notes, versioning),
+  )) {
+    await mkdir(dirname(join(directory, name)), { recursive: true });
+    await writeFile(join(directory, name), content);
   }
-  await writeFile(
-    join(directory, "src/generatedPackageMetadata.ts"),
-    `export const METADATA = {\n  version: "${version}",\n};\n`,
-  );
-  await writeFile(
-    join(directory, "CHANGELOG.md"),
-    `# Changelog\n\n## [${version}]\n\n${notes}\n`,
-  );
 }
+
+const RELEASED = "b1".repeat(20);
+const CHANGED = "3f1c9a7e5b2d8046c1e7f3a9b5d204681ce7f3a9";
+const SOURCE = "5e".repeat(20);
+const CANDIDATE = "ca".repeat(20);
+const breakingHeading = "### ⚠ BREAKING CHANGES\n\n";
+const omittedMigration = "migration notes omit unreleased breaking changes";
+
+interface RecordedRelease {
+  readonly commits?: readonly {
+    readonly sha: string;
+    readonly subject: string;
+    readonly footer?: string;
+  }[];
+  readonly version?: string;
+  readonly notes?: string;
+  readonly versioning?: string;
+  readonly main?: boolean;
+  readonly sourceFiles?: Readonly<Record<string, string>>;
+  readonly files?: Readonly<Record<string, string>>;
+}
+
+const inspectRecorded = ({
+  commits = [
+    { sha: CHANGED, subject: "fix(contracts)!: require absolute paths (#948)" },
+  ],
+  version = "6.0.0",
+  notes = `${breakingHeading}* Use absolute paths. See #948.`,
+  versioning,
+  main = false,
+  sourceFiles,
+  files,
+}: RecordedRelease) => {
+  const snapshots: Record<string, Record<string, string>> = {
+    [SOURCE]: {
+      ...metadataFiles("5.0.0", "Previous release", versioning),
+      ...sourceFiles,
+    },
+    [CANDIDATE]: { ...metadataFiles(version, notes, versioning), ...files },
+  };
+  const recordedGit = async (args: readonly string[]) => {
+    const target = args.at(-1) ?? "";
+    switch (args[0]) {
+      case "show": {
+        const [sha = "", path = ""] = target.split(":");
+        const content = snapshots[sha]?.[path];
+        if (content === undefined) throw new Error(`Missing ${target}`);
+        return content;
+      }
+      case "merge-base":
+        return "";
+      case "rev-parse":
+        if (target === `${CANDIDATE}^1`) return SOURCE;
+        if (target === "refs/tags/rea-agents-5.0.0^{commit}") return RELEASED;
+        break;
+      case "log":
+        return commits
+          .map(
+            ({ sha, subject, footer }) =>
+              `${sha}\0${subject}\0${[subject, footer].filter(Boolean).join("\n\n")}\n\0`,
+          )
+          .join("");
+      default:
+    }
+    throw new Error(`Unexpected git ${args.join(" ")}`);
+  };
+  return inspectReleaseCheckpoint(
+    recordedGit,
+    main
+      ? {
+          phase: "publish",
+          stage: "source",
+          releaseBranch: "main",
+          sourceSha: CANDIDATE,
+        }
+      : {
+          phase: "prepare",
+          stage: "candidate",
+          releaseBranch: `release/${version}`,
+          sourceSha: SOURCE,
+          candidateSha: CANDIDATE,
+        },
+  );
+};
+
+const expectMigration = async (release: RecordedRelease, accepted: boolean) => {
+  const result = inspectRecorded(release);
+  if (accepted) await expect(result).resolves.toHaveProperty("missingNotes");
+  else await expect(result).rejects.toThrow(omittedMigration);
+};
+
+const breakingFooter = (footer: string) => [
+  {
+    sha: CHANGED,
+    subject: "fix(contracts)!: change path inputs",
+    footer: `BREAKING CHANGE: ${footer}`,
+  },
+];
 
 interface ReleaseSeed {
   readonly directory: string;
   readonly releasedSha: string;
+  readonly ancestryDirectory: string;
+  defaultAncestry?: ReturnType<typeof commitAncestry>;
 }
 
 const seedWorkspaces: TestWorkspace[] = [];
@@ -123,7 +228,7 @@ const releaseSeed = (versioning?: string): Promise<ReleaseSeed> => {
   const pending = (async (): Promise<ReleaseSeed> => {
     const workspace = await createTestWorkspace("rea-release-checkpoint-seed-");
     seedWorkspaces.push(workspace);
-    const directory = workspace.path(key);
+    const directory = workspace.path("baseline");
     await mkdir(directory, { recursive: true });
     await git(directory, ["init", "--initial-branch=main"]);
     await metadata(directory, "4.0.0", "Initial release", versioning);
@@ -148,14 +253,23 @@ const releaseSeed = (versioning?: string): Promise<ReleaseSeed> => {
       await git(directory, ["cat-file", "-t", "refs/tags/rea-agents-5.0.0"]),
     ).toBe("commit");
     await git(directory, ["switch", "main"]);
-    return { directory, releasedSha };
+    return {
+      directory,
+      releasedSha,
+      ancestryDirectory: workspace.path("ancestry"),
+    };
   })();
   seedPromises.set(key, pending);
   return pending;
 };
 
 afterAll(async () => {
-  await Promise.allSettled(seedPromises.values());
+  await Promise.allSettled(
+    Array.from(
+      seedPromises.values(),
+      async (seed) => (await seed).defaultAncestry,
+    ),
+  );
   const cleanup = await Promise.allSettled(
     seedWorkspaces.map(({ root }) => removeTestWorkspace(root)),
   );
@@ -169,15 +283,15 @@ afterAll(async () => {
     );
 });
 
-async function fixture(
-  subject = "fix(contracts)!: require absolute paths (#948)",
-  footer = "",
-  options: { mergePullRequest?: boolean; versioning?: string } = {},
+const defaultSubject = "fix(contracts)!: require absolute paths (#948)";
+
+async function commitAncestry(
+  directory: string,
+  subject: string,
+  footer: string,
+  mergePullRequest = false,
 ) {
-  const seed = await releaseSeed(options.versioning);
-  const directory = await createTestTempDirectory("rea-release-ancestry-");
-  await cp(seed.directory, directory, { recursive: true, dereference: true });
-  if (options.mergePullRequest) {
+  if (mergePullRequest) {
     await git(directory, ["switch", "-c", "change/contracts"]);
   }
   await writeFile(
@@ -190,7 +304,7 @@ async function fixture(
     ["commit", "-m", subject, "-m", footer],
     "2026-01-02T00:00:00Z",
   );
-  if (options.mergePullRequest) {
+  if (mergePullRequest) {
     await git(directory, ["switch", "main"]);
     await git(
       directory,
@@ -215,10 +329,34 @@ async function fixture(
     "chore: sync published baseline",
   ]);
   const sourceSha = await git(directory, ["rev-parse", "HEAD"]);
+  return { sourceSha, changedSha };
+}
+
+async function fixture(
+  subject = defaultSubject,
+  footer = "",
+  options: { mergePullRequest?: boolean; versioning?: string } = {},
+) {
+  const seed = await releaseSeed(options.versioning);
+  const directory = await createTestTempDirectory("rea-release-ancestry-");
+  const prepare = (target: string) => {
+    cpSync(seed.directory, target, { recursive: true, dereference: true });
+    return commitAncestry(target, subject, footer, options.mergePullRequest);
+  };
+  let ancestry;
+  if (subject === defaultSubject && !footer && !options.mergePullRequest) {
+    seed.defaultAncestry ??= prepare(seed.ancestryDirectory);
+    ancestry = await seed.defaultAncestry;
+    cpSync(seed.ancestryDirectory, directory, {
+      recursive: true,
+      dereference: true,
+    });
+  } else {
+    ancestry = await prepare(directory);
+  }
   return {
+    ...ancestry,
     directory,
-    sourceSha,
-    changedSha,
     releasedSha: seed.releasedSha,
     versioning: options.versioning,
   };
@@ -230,11 +368,8 @@ async function candidate(
   f: Fixture,
   version: string,
   notes = "### ⚠ BREAKING CHANGES\n\n* MCP callers must use absolute paths; CLI paths remain compatible. See #948.",
-  overrides: Readonly<Record<string, string>> = {},
 ) {
   await metadata(f.directory, version, notes, f.versioning);
-  for (const [path, content] of Object.entries(overrides))
-    await writeFile(join(f.directory, path), content);
   await git(f.directory, ["add", "."]);
   await git(
     f.directory,
@@ -372,18 +507,14 @@ it.each([
   },
 );
 
-const missingMigrationNotes = () => ({
-  code: 1,
-  stderr: expect.stringContaining(
-    "migration notes omit unreleased breaking changes",
-  ),
-});
-
 it("still requires migration notes for breaking minor releases", async () => {
-  const f = await fixture(undefined, "", { versioning: "always-bump-minor" });
-  await candidate(f, "5.1.0", "### Bug Fixes\n\nSee #948.");
-  await expect(verify(f, "5.1.0")).rejects.toMatchObject(
-    missingMigrationNotes(),
+  await expectMigration(
+    {
+      version: "5.1.0",
+      versioning: "always-bump-minor",
+      notes: "### Bug Fixes\n\nSee #948.",
+    },
+    false,
   );
 });
 
@@ -411,38 +542,35 @@ it.each([
     notes:
       "### ⚠ BREAKING CHANGES\n\n* Use absolute MCP paths. Relative paths are rejected.",
     footer:
-      "BREAKING CHANGE: Use absolute MCP paths. Relative paths are rejected.\n\nBREAKING CHANGE: Rename the old CLI option.",
+      "Use absolute MCP paths. Relative paths are rejected.\n\nBREAKING CHANGE: Rename the old CLI option.",
     accepted: false,
   },
   {
     notes:
       "### ⚠ BREAKING CHANGES\n\n* Use absolute MCP paths. Relative paths are rejected.\n* Rename the old CLI option.",
     footer:
-      "BREAKING CHANGE: Use absolute MCP paths.\r\nRelative paths are rejected.\r\n\r\nBREAKING CHANGE: Rename the old CLI option.",
+      "Use absolute MCP paths.\r\nRelative paths are rejected.\r\n\r\nBREAKING CHANGE: Rename the old CLI option.",
     accepted: true,
   },
 ])(
   "validates generated migration text on a main release merge ($accepted): $notes",
   async ({ notes, accepted, footer }) => {
-    const f = await fixture(
-      "fix(contracts)!: change path inputs",
-      footer ??
-        "BREAKING CHANGE: Use absolute MCP paths.\nRelative paths are rejected.",
-      { versioning: "always-bump-minor" },
-    );
-    const sourceSha = await candidate(f, "5.1.0", notes);
-    const result = verify({ ...f, sourceSha }, "main", "publish", "source");
-    if (!accepted) {
-      await expect(result).rejects.toMatchObject(missingMigrationNotes());
-      return;
-    }
-    expect(reportSchema.parse(JSON.parse((await result).stdout))).toMatchObject(
-      {
+    const release: RecordedRelease = {
+      commits: breakingFooter(
+        footer ?? "Use absolute MCP paths.\nRelative paths are rejected.",
+      ),
+      version: "5.1.0",
+      versioning: "always-bump-minor",
+      notes,
+      main: true,
+    };
+    await expectMigration(release, accepted);
+    if (accepted)
+      expect(await inspectRecorded(release)).toMatchObject({
         expectedVersion: "5.1.0",
         baselineVersion: "5.0.0",
-        applicationSha: f.sourceSha,
-      },
-    );
+        applicationSha: SOURCE,
+      });
   },
 );
 
@@ -453,29 +581,17 @@ it.each([
 ])(
   "validates $spacing list migration with restart step $includeRestart",
   async ({ separator, includeRestart }) => {
-    const steps =
-      "- Set `--new-path` to an absolute path.\n- Restart the client.";
-    const f = await fixture(
-      "fix(contracts)!: change path inputs",
-      "BREAKING CHANGE: Migrate configuration:" +
-        separator +
-        steps +
-        "\n\nReviewed-by: Fixture Reviewer",
+    const path = "- Set `--new-path` to an absolute path.";
+    const restart = "\n- Restart the client.";
+    await expectMigration(
+      {
+        commits: breakingFooter(
+          `Migrate configuration:${separator}${path}${restart}\n\nReviewed-by: Fixture Reviewer`,
+        ),
+        notes: `${breakingHeading}Migrate configuration:\n\n${path}${includeRestart ? restart : ""}`,
+      },
+      includeRestart,
     );
-    const notes = includeRestart ? steps : steps.split("\n")[0];
-    await candidate(
-      f,
-      "6.0.0",
-      "### ⚠ BREAKING CHANGES\n\nMigrate configuration:\n\n" + notes,
-    );
-    const result = verify(f);
-    if (includeRestart) {
-      await expect(result).resolves.toMatchObject({
-        stdout: expect.stringContaining('"expectedVersion": "6.0.0"'),
-      });
-    } else {
-      await expect(result).rejects.toMatchObject(missingMigrationNotes());
-    }
   },
 );
 
@@ -557,50 +673,31 @@ it.each([
 ])(
   "validates breaking note identity using $label",
   async ({ reference, accepted, candidateRepository, legacySource }) => {
-    const f = await fixture();
-    let source = f;
-    if (legacySource === true) {
-      await writeFile(
-        join(f.directory, "package.json"),
-        '{"name":"rea-agents","version":"5.0.0"}',
-      );
-      await git(f.directory, ["add", "package.json"]);
-      await git(f.directory, [
-        "commit",
-        "-m",
-        "chore: record historical package metadata",
-      ]);
-      source = {
-        ...f,
-        sourceSha: await git(f.directory, ["rev-parse", "HEAD"]),
-      };
-    }
-    await candidate(
-      f,
-      "6.0.0",
-      `### ⚠ BREAKING CHANGES\n\n* Changes to path inputs ${reference(f.changedSha)}.`,
-      candidateRepository === undefined
+    const result = inspectRecorded({
+      notes: `${breakingHeading}* Changes to path inputs ${reference(CHANGED)}.`,
+      ...(legacySource === true
+        ? {
+            sourceFiles: {
+              "package.json": '{"name":"rea-agents","version":"5.0.0"}',
+            },
+          }
+        : {}),
+      ...(candidateRepository === undefined
         ? {}
         : {
-            "package.json": JSON.stringify({
-              name: "rea-agents",
-              version: "6.0.0",
-              repository: { url: candidateRepository },
-            }),
-          },
-    );
-    const result = verify(source);
+            files: {
+              "package.json": JSON.stringify({
+                name: "rea-agents",
+                version: "6.0.0",
+                repository: { url: candidateRepository },
+              }),
+            },
+          }),
+    });
     if (accepted)
-      expect(
-        reportSchema.parse(JSON.parse((await result).stdout)).missingNotes,
-      ).toEqual([]);
+      await expect(result).resolves.toMatchObject({ missingNotes: [] });
     else
-      await expect(result).rejects.toMatchObject({
-        code: 1,
-        stderr: expect.stringContaining(
-          `migration notes omit unreleased breaking changes: ${f.changedSha}`,
-        ),
-      });
+      await expect(result).rejects.toThrow(`${omittedMigration}: ${CHANGED}`);
   },
 );
 
@@ -610,75 +707,50 @@ it.each([
 ])(
   "refuses a breaking SHA abbreviation shared by a $peer commit",
   async ({ peer, secondSubject }) => {
-    const f = await fixture();
     const prefix = "9a310de";
     const first = prefix + "1".repeat(33);
     const second = prefix + "2".repeat(33);
     const firstSubject = "fix!: require an absolute path";
-    await candidate(
-      f,
-      "6.0.0",
-      `### ⚠ BREAKING CHANGES\n\n* Migration ${prefix}.`,
-    );
     await expect(
-      inspectReleaseCheckpoint(
-        async (args: string[]) =>
-          args[0] === "log"
-            ? [
-                first,
-                firstSubject,
-                firstSubject,
-                second,
-                secondSubject,
-                secondSubject,
-                "",
-              ].join("\0")
-            : git(f.directory, args),
-        {
-          phase: "prepare",
-          stage: "candidate",
-          releaseBranch: "release/6.0.0",
-          sourceSha: f.sourceSha,
-          candidateSha: await git(f.directory, ["rev-parse", "HEAD"]),
-        },
-      ),
+      inspectRecorded({
+        commits: [
+          { sha: first, subject: firstSubject },
+          { sha: second, subject: secondSubject },
+        ],
+        notes: `${breakingHeading}* Migration ${prefix}.`,
+      }),
     ).rejects.toThrow(
-      `migration notes omit unreleased breaking changes: ${first} ${firstSubject}` +
+      `${omittedMigration}: ${first} ${firstSubject}` +
         (peer === "reportable" ? `; ${second} ${secondSubject}` : ""),
     );
   },
 );
 
 it("does not treat an ordinary body example as a merge title or breaking declaration", async () => {
-  const f = await fixture(
-    "fix: improve diagnostics",
-    "Example subject:\n\nfix(contracts)!: example only\n\n~~~text\nBREAKING CHANGE: example only\n~~~",
-  );
-  await candidate(f, "5.0.1", `### Bug Fixes\n\n${f.changedSha}`);
-  await expect(verify(f, "5.0.1")).resolves.toMatchObject({ stderr: "" });
-});
-
-it("cannot satisfy migration references with notes retained from an older release", async () => {
-  const f = await fixture();
-  await candidate(
-    f,
-    "6.0.0",
-    "### Features\n\nNew tool\n\n## [5.0.0]\n\n### ⚠ BREAKING CHANGES\n\nSee #948.",
-  );
-  await expect(verify(f)).rejects.toMatchObject(missingMigrationNotes());
-});
-
-it("allows release examples with a release heading before genuine migration notes", async () => {
-  const f = await fixture();
-  await candidate(
-    f,
-    "6.0.0",
-    "- ~~~markdown\n  ## [5.0.0]\n  ~~~\n\n### ⚠ BREAKING CHANGES\n\nSee #948.",
-  );
-  await expect(verify(f)).resolves.toMatchObject({ stderr: "" });
+  await expect(
+    inspectRecorded({
+      commits: [
+        {
+          sha: CHANGED,
+          subject: "fix: improve diagnostics",
+          footer:
+            "Example subject:\n\nfix(contracts)!: example only\n\n~~~text\nBREAKING CHANGE: example only\n~~~",
+        },
+      ],
+      version: "5.0.1",
+      notes: `### Bug Fixes\n\n${CHANGED}`,
+    }),
+  ).resolves.toMatchObject({
+    commits: [{ sha: CHANGED, breaking: false }],
+    missingNotes: [],
+  });
 });
 
 it.each([
+  {
+    form: "an older release's notes",
+    notes: `### Features\n\nNew tool\n\n## [5.0.0]\n\n${breakingHeading}See #948.`,
+  },
   {
     form: "a fenced example",
     notes:
@@ -689,9 +761,16 @@ it.each([
     notes: "### ⚠ BREAKING CHANGES\n\n- Syntax: `See #948\n  for details.`",
   },
 ])("requires genuine migration notes outside $form", async ({ notes }) => {
-  const f = await fixture();
-  await candidate(f, "6.0.0", notes);
-  await expect(verify(f)).rejects.toMatchObject(missingMigrationNotes());
+  await expectMigration({ notes }, false);
+});
+
+it("allows release examples with a release heading before genuine migration notes", async () => {
+  await expectMigration(
+    {
+      notes: `- ~~~markdown\n  ## [5.0.0]\n  ~~~\n\n${breakingHeading}See #948.`,
+    },
+    true,
+  );
 });
 
 it.each([
@@ -818,121 +897,93 @@ it.each([
 ])(
   "validates migration wording from $form",
   async ({ footer, notes, accepted }) => {
-    const f = await fixture(
-      "fix(contracts)!: change path inputs",
-      `BREAKING CHANGE: ${footer}`,
+    await expectMigration(
+      {
+        commits: breakingFooter(footer),
+        notes: `${breakingHeading}- ${notes}`,
+      },
+      accepted,
     );
-    await candidate(f, "6.0.0", `### ⚠ BREAKING CHANGES\n\n- ${notes}`);
-    const result = verify(f);
-    if (accepted) {
-      await expect(result).resolves.toHaveProperty("stdout");
-    } else {
-      await expect(result).rejects.toMatchObject(missingMigrationNotes());
-    }
   },
 );
 
 const migrationCommand = 'mv "old config.json" "new config.json"';
 const fencedMigrationCommand = `~~~sh\n${migrationCommand}\n~~~`;
 
+const htmlMigrationBlock = "<pre>\nHeader: exact value\n</pre>";
+const trailerBlock = "~~~text\nHeader: exact value\n~~~";
+
 it.each([
-  { form: "missing command", command: "", accepted: false },
+  { form: "a missing command", required: fencedMigrationCommand, given: "" },
   {
-    form: "different command",
-    command: fencedMigrationCommand.replace("new config", "other config"),
-    accepted: false,
+    form: "a different command",
+    required: fencedMigrationCommand,
+    given: fencedMigrationCommand.replace("new config", "other config"),
   },
-  { form: "inline code", command: `\`${migrationCommand}\``, accepted: false },
   {
-    form: "exact fenced command",
-    command: fencedMigrationCommand,
+    form: "an inline command",
+    required: fencedMigrationCommand,
+    given: `\`${migrationCommand}\``,
+  },
+  {
+    form: "the exact fenced command",
+    required: fencedMigrationCommand,
+    given: fencedMigrationCommand,
     accepted: true,
   },
   {
-    form: "exact indented command",
-    command: `    ${migrationCommand}`,
+    form: "the exact indented command",
+    required: fencedMigrationCommand,
+    given: `    ${migrationCommand}`,
     accepted: true,
+  },
+  {
+    form: "a preserved HTML block",
+    required: htmlMigrationBlock,
+    given: htmlMigrationBlock,
+    accepted: true,
+  },
+  { form: "an omitted HTML block", required: htmlMigrationBlock, given: "" },
+  {
+    form: "preserved trailer-shaped code",
+    required: trailerBlock,
+    given: trailerBlock,
+    accepted: true,
+  },
+  {
+    form: "changed trailer-shaped code",
+    required: trailerBlock,
+    given: trailerBlock.replace("exact", "another"),
   },
 ])(
   "requires a literal migration block: $form",
-  async ({ command, accepted }) => {
-    const f = await fixture(
-      "fix(contracts)!: rename the configuration file",
-      `BREAKING CHANGE: Rename the configuration file.\n\n${fencedMigrationCommand}\n\nReviewed-by: Fixture Reviewer`,
+  async ({ required, given, accepted = false }) => {
+    const wording = "Rename the configuration file.";
+    await expectMigration(
+      {
+        commits: breakingFooter(
+          `${wording}\n\n${required}\n\nReviewed-by: Fixture Reviewer`,
+        ),
+        notes: `${breakingHeading}${wording}\n\n${given}`,
+      },
+      accepted,
     );
-    await candidate(
-      f,
-      "6.0.0",
-      `### ⚠ BREAKING CHANGES\n\nRename the configuration file.\n\n${command}`,
-    );
-    const result = verify(f);
-    if (accepted) {
-      await expect(result).resolves.toHaveProperty("stdout");
-    } else {
-      await expect(result).rejects.toMatchObject(missingMigrationNotes());
-    }
-  },
-);
-
-const htmlMigrationBlock = "<pre>\nHeader: exact value\n</pre>";
-
-it.each([
-  { form: "preserved", block: htmlMigrationBlock, accepted: true },
-  { form: "omitted", block: "", accepted: false },
-])("keeps raw HTML migration blocks: $form", async ({ block, accepted }) => {
-  const f = await fixture(
-    "fix(contracts)!: migrate configuration",
-    `BREAKING CHANGE: Write the new configuration.\n\n${htmlMigrationBlock}\n\nReviewed-by: Fixture Reviewer`,
-  );
-  await candidate(
-    f,
-    "6.0.0",
-    `### ⚠ BREAKING CHANGES\n\nWrite the new configuration.\n\n${block}`,
-  );
-  const result = verify(f);
-  if (accepted) {
-    await expect(result).resolves.toHaveProperty("stdout");
-  } else {
-    await expect(result).rejects.toMatchObject(missingMigrationNotes());
-  }
-});
-
-it.each([
-  { form: "preserved", command: "Header: exact value", accepted: true },
-  { form: "changed", command: "Header: another value", accepted: false },
-])(
-  "keeps trailer-shaped text in code blocks: $form",
-  async ({ command, accepted }) => {
-    const f = await fixture(
-      "fix(contracts)!: migrate configuration",
-      "BREAKING CHANGE: Write the new configuration.\n\n~~~text\nHeader: exact value\n~~~\n\nReviewed-by: Fixture Reviewer",
-    );
-    await candidate(
-      f,
-      "6.0.0",
-      `### ⚠ BREAKING CHANGES\n\nWrite the new configuration.\n\n~~~text\n${command}\n~~~`,
-    );
-    const result = verify(f);
-    if (accepted) {
-      await expect(result).resolves.toHaveProperty("stdout");
-    } else {
-      await expect(result).rejects.toMatchObject(missingMigrationNotes());
-    }
   },
 );
 
 it("accepts a code-only migration when its fence starts on the footer line", async () => {
-  const f = await fixture(
-    "fix(contracts): rename configuration",
-    `BREAKING CHANGE: ${fencedMigrationCommand}\n\nReviewed-by: Fixture Reviewer`,
-  );
-  await candidate(
-    f,
-    "6.0.0",
-    `### ⚠ BREAKING CHANGES\n\n${fencedMigrationCommand}`,
-  );
-  const report = reportSchema.parse(JSON.parse((await verify(f)).stdout));
-  expect(report.commits).toMatchObject([{ sha: f.changedSha, breaking: true }]);
+  expect(
+    await inspectRecorded({
+      commits: [
+        {
+          sha: CHANGED,
+          subject: "fix(contracts): rename configuration",
+          footer: `BREAKING CHANGE: ${fencedMigrationCommand}\n\nReviewed-by: Fixture Reviewer`,
+        },
+      ],
+      notes: breakingHeading + fencedMigrationCommand,
+    }),
+  ).toMatchObject({ commits: [{ sha: CHANGED, breaking: true }] });
 });
 
 it.each([
@@ -941,42 +992,33 @@ it.each([
 ])(
   "accepts compatible $version without a major increment",
   async ({ subject, version }) => {
-    const f = await fixture(subject);
-    await candidate(f, version, `### Changes\n\n${f.changedSha} ${subject}`);
-    const report = reportSchema.parse(
-      JSON.parse((await verify(f, version)).stdout),
-    );
-    expect(report).toMatchObject({
+    expect(
+      await inspectRecorded({
+        commits: [{ sha: CHANGED, subject }],
+        version,
+        notes: `### Changes\n\n${CHANGED} ${subject}`,
+      }),
+    ).toMatchObject({
       expectedVersion: version,
-      commits: [{ sha: f.changedSha, subject, breaking: false }],
+      commits: [{ sha: CHANGED, subject, breaking: false }],
       missingNotes: [],
     });
   },
 );
 
 it("accepts an exact prerelease version", async () => {
-  const f = await fixture();
-  await candidate(f, "6.0.0-rc.1");
-  await expect(verify(f, "6.0.0-rc.1")).resolves.toMatchObject({ stderr: "" });
+  expect(await inspectRecorded({ version: "6.0.0-rc.1" })).toMatchObject({
+    expectedVersion: "6.0.0-rc.1",
+    missingNotes: [],
+  });
 });
 
 it.each(["6.01.0", "6.0", "not-a-version", "6.0.0+build"])(
   "rejects invalid release version %s",
   async (version) => {
-    const directory = await createTestTempDirectory(
-      "rea-release-invalid-version-",
+    await expect(inspectRecorded({ version })).rejects.toThrow(
+      "must contain an exact SemVer",
     );
-    await expect(
-      verify(
-        { directory, sourceSha: "1".repeat(40) },
-        version,
-        "prepare",
-        version === "not-a-version" ? "candidate" : "source",
-      ),
-    ).rejects.toMatchObject({
-      code: 1,
-      stderr: expect.stringContaining("must contain an exact SemVer"),
-    });
   },
 );
 
@@ -1012,14 +1054,11 @@ it.each([
 ])(
   "rejects inconsistent version metadata in $location",
   async ({ path, content, location }) => {
-    const f = await fixture();
-    const sha = await candidate(f, "6.0.0", undefined, { [path]: content });
-    await expect(verify(f)).rejects.toMatchObject({
-      code: 1,
-      stderr: expect.stringContaining(
-        `${location}@${sha} declares 5.1.0; release branch requires 6.0.0`,
-      ),
-    });
+    await expect(
+      inspectRecorded({ files: { [path]: content } }),
+    ).rejects.toThrow(
+      `${location}@${CANDIDATE} declares 5.1.0; release branch requires 6.0.0`,
+    );
   },
 );
 
@@ -1038,14 +1077,11 @@ it.each([
     ],
   },
 ])("refuses invalid MCP package entries: $label", async ({ packages }) => {
-  const f = await fixture();
-  const sha = await candidate(f, "6.0.0", undefined, {
-    "server.json": JSON.stringify({ version: "6.0.0", packages }),
-  });
-  await expect(verify(f)).rejects.toMatchObject({
-    code: 1,
-    stderr: expect.stringContaining(`server.json@${sha} is malformed`),
-  });
+  await expect(
+    inspectRecorded({
+      files: { "server.json": JSON.stringify({ version: "6.0.0", packages }) },
+    }),
+  ).rejects.toThrow(`server.json@${CANDIDATE} is malformed`);
 });
 
 it.each([
@@ -1059,16 +1095,11 @@ it.each([
   },
   { path: ".cursor-plugin/plugin.json", manifest: { version: "5.1.0" } },
 ])("rejects a stale manifest version in $path", async ({ path, manifest }) => {
-  const f = await fixture();
-  const sha = await candidate(f, "6.0.0", undefined, {
-    [path]: JSON.stringify(manifest),
-  });
-  await expect(verify(f)).rejects.toMatchObject({
-    code: 1,
-    stderr: expect.stringContaining(
-      `${path}@${sha} declares 5.1.0; release branch requires 6.0.0`,
-    ),
-  });
+  await expect(
+    inspectRecorded({ files: { [path]: JSON.stringify(manifest) } }),
+  ).rejects.toThrow(
+    `${path}@${CANDIDATE} declares 5.1.0; release branch requires 6.0.0`,
+  );
 });
 
 it.each([
@@ -1095,16 +1126,11 @@ it.each([
 ])(
   "rejects a stale release pin in $path",
   async ({ path, manifest, failure }) => {
-    const f = await fixture();
-    const sha = await candidate(f, "6.0.0", undefined, {
-      [path]: JSON.stringify(manifest),
-    });
     const location =
       path === ".codex-plugin/mcp.json" ? ".codex-plugin/plugin.json" : path;
-    await expect(verify(f)).rejects.toMatchObject({
-      code: 1,
-      stderr: expect.stringContaining(`${location}@${sha} ${failure}`),
-    });
+    await expect(
+      inspectRecorded({ files: { [path]: JSON.stringify(manifest) } }),
+    ).rejects.toThrow(`${location}@${CANDIDATE} ${failure}`);
   },
 );
 

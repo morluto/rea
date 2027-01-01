@@ -76,14 +76,18 @@ Equivalent MCP input:
 }
 ```
 
-Each selected regular file is read through the existing stable artifact reader;
-symlinks, changing files and files over the selected `max_input_bytes` (default
-8 MiB) fail closed. An oversized input returns `resource_constraint` with
-resource `file-size` and the effective allowance in
-`reported_limits.maximum_input_bytes`. Its recovery names `max_input_bytes`;
-raise that per-call value before retrying the same complete file. WASM bytes are copied
-into a private workspace as read-only `module.wasm`; its digest is rechecked
-before and after each tool. WABT validates with
+The stable artifact reader rejects symlinks, changing files and files over
+`max_input_bytes` (default 8 MiB). An oversized module, candidate or glue file
+returns `resource_constraint` with resource `file-size` and the effective
+allowance in `reported_limits.maximum_input_bytes`. When the reader knows the
+file size, it reports `reported_limits.observed_file_bytes`. If that size fits
+the runtime maximum, `details.limit.required_value` gives the budget for that
+file. A later file can require more. A measured size above the maximum returns
+`fixed_ceiling` without a parameter retry. A file that grows during the read
+can exceed the budget without a known final size.
+
+REA copies WASM bytes into a private workspace as read-only `module.wasm` and
+rechecks its digest before and after each tool. WABT validates with
 `wasm-validate --enable-all --ignore-custom-section-errors`, reports sections
 through `wasm-objdump -h -x`, and decodes through
 `wasm2wat --enable-all --ignore-custom-section-errors`. The result retains
@@ -146,10 +150,10 @@ omitted arguments into Evidence parameters. See the
 [analysis settings and recovery](../../reference/limits-and-recovery.md#precedence-and-lifetime).
 
 For example, `rea inspect-wasm-artifact /artifacts/module.wasm
---command-timeout-ms 60000 --format json` uses a 60-second per-command deadline;
-the equivalent MCP input is `{"path":"/artifacts/module.wasm",
-"command_timeout_ms":60000,"detail":"summary"}`. Summary delivery retains the
-complete Evidence but does not reduce WABT analysis work.
+--command-timeout-ms 60000 --format json` uses a 60-second deadline for each
+WABT command. Set MCP `command_timeout_ms: 60000` for the same deadline.
+The CLI returns complete Evidence. With MCP `detail: "summary"`, the server
+retains complete Evidence and returns a summary after the same analysis.
 
 The default input, executable, and combined command-output allowances remain
 8 MiB, 64 MiB, and 32 MiB respectively. Select `max_input_bytes`,
@@ -177,17 +181,10 @@ Output past the budget fails with `resource_constraint`, including a `--version`
 probe; no truncated output is claimed as a successful inspection. Both streams share the
 budget, so a stream that starts after the other has filled it retains nothing.
 The captured output keeps up to the first 4,096 bytes that each stream retained,
-each stream's retained byte count, and the exit code and signal. Retained text
+each stream's observed byte count, including bytes omitted by the output budget,
+and the exit code and signal. Retained text
 can end in U+FFFD where the budget cut a multi-byte character.
 
-These excerpts bound the returned diagnostic text.
-[PR #2117](https://github.com/morluto/rea/pull/2117) reports elapsed time, CPU
-time, and peak process-family memory, including WABT children, for warm Linux
-x64 WABT 1.0.42 CLI workflows; those costs did not change outside measurement
-noise. Agent token usage and truly cold workflows remain
-unmeasured. The underlying error cause still retains the full captured
-subprocess snapshot, so the excerpt does not establish lower retained memory
-or faster analysis.
 All commands use existing owned-process cancellation and cleanup. Workspace
 cleanup failures remain explicit errors with resource paths.
 

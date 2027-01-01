@@ -1,4 +1,5 @@
 import ts from "typescript6";
+import { mayContainStringText } from "./string-literal-guard.mjs";
 
 const FIXED_CEILING_HELPERS = new Map([
   ["fixedAllowanceOptions", 0],
@@ -7,9 +8,12 @@ const FIXED_CEILING_HELPERS = new Map([
   ["artifactFixedLimitFailure", 0],
 ]);
 
+const FIXED_ALLOWANCE = "fixedAllowance";
+const HELPER_NAMES = [...FIXED_CEILING_HELPERS.keys()];
+
 const OWNER_KEYS = new Set([
   "limit",
-  "fixedAllowance",
+  FIXED_ALLOWANCE,
   "hostCapacity",
   "measuredExhaustion",
 ]);
@@ -117,17 +121,23 @@ const authoredOnly = (options) => {
  * @param {string} path
  */
 export const fixedCeilingFacts = (content, path) => {
+  const countAuthored =
+    content.includes("AnalysisResourceConstraintError") ||
+    content.includes("parseLimitConstraint");
+  const declarations = new Map();
+  let authoredOnlyRefusals = 0;
+  if (
+    !countAuthored &&
+    !mayContainStringText(content, FIXED_ALLOWANCE) &&
+    !HELPER_NAMES.some((name) => content.includes(name))
+  )
+    return { declarations, authoredOnlyRefusals };
   const source = ts.createSourceFile(
     path,
     content,
     ts.ScriptTarget.Latest,
     true,
   );
-  const countAuthored =
-    content.includes("AnalysisResourceConstraintError") ||
-    content.includes("parseLimitConstraint");
-  const declarations = new Map();
-  let authoredOnlyRefusals = 0;
   const record = (allowance, node) => {
     const text = allowanceText(allowance, source);
     if (!declarations.has(text))
@@ -155,7 +165,7 @@ export const fixedCeilingFacts = (content, path) => {
         authoredOnlyRefusals += authoredOnly(options);
     } else if (
       ts.isPropertyAssignment(node) &&
-      propertyName(node) === "fixedAllowance" &&
+      propertyName(node) === FIXED_ALLOWANCE &&
       ts.isObjectLiteralExpression(node.initializer)
     ) {
       record(node.initializer, node);

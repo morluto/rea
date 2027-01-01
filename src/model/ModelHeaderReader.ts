@@ -170,7 +170,10 @@ export class ModelHeaderReader {
     }
   }
 
-  async finish(full: boolean): Promise<{
+  async finish(
+    full: boolean,
+    observer?: { observe(bytes: Uint8Array, offset: number): void },
+  ): Promise<{
     header_sha256: string;
     sha256: string | null;
     bytes_read: number;
@@ -196,7 +199,9 @@ export class ModelHeaderReader {
           "Model ended before its admitted extent during full-file hashing",
           { integrityCheck: "read-coverage" },
         );
-      this.#hash.update(buffer.subarray(0, bytesRead));
+      const chunk = buffer.subarray(0, bytesRead);
+      this.#hash.update(chunk);
+      observer?.observe(chunk, position);
       position += bytesRead;
     }
     return {

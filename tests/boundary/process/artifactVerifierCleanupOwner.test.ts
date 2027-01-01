@@ -1,12 +1,17 @@
 import { EventEmitter } from "node:events";
-import { access, rm } from "node:fs/promises";
+import { access, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { expect, it } from "vitest";
 import { createPackageVerifierCommands } from "../../../scripts/lib/verify-package-commands.mjs";
 import { OwnedMcpStdioTransport } from "../../../src/process/OwnedMcpStdioTransport.js";
 import { resolveSwiftcCompileTimeoutMs } from "../../../src/process/DarwinProcessRunTokenReader.js";
-import { processHasStopped } from "../../support/process/observePosixProcess.js";
+import {
+  expectProcessRunning,
+  processHasStopped,
+} from "../../support/process/observePosixProcess.js";
+import { waitForTestPidFile } from "../../support/process/pidFile.js";
+import { runningTestDeadline } from "../../support/runningTestDeadline.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 it("retains the workspace until an owned protocol cleanup can be retried", async () => {
@@ -65,23 +70,24 @@ it("retains the workspace until an owned protocol cleanup can be retried", async
 it(
   "joins an owned protocol process and its descendant before closing",
   async () => {
-    const { writeFile, readFile } = await import("node:fs/promises");
     const { createOwnedMcpStdioTransport } =
       await import("../../../scripts/lib/owned-mcp-stdio.mjs");
     const path = await createTestTempDirectory("rea-verifier-real-transport-");
     const fixture = join(path, "child.cjs");
-    const marker = join(path, "pids.json");
+    const markers = [join(path, "parent.pid"), join(path, "descendant.pid")];
     await writeFile(
       fixture,
-      `const {spawn}=require('node:child_process');
-process.on('SIGTERM',()=>{});
-const child=spawn(process.execPath,['-e',"process.on('SIGTERM',()=>{});setInterval(()=>{},1000)"],{stdio:'ignore'});
-require('node:fs').writeFileSync(process.argv[2],JSON.stringify([process.pid,child.pid]));
-setInterval(()=>{},1000);`,
+      `const { spawn } = require("node:child_process");
+const { writeFileSync } = require("node:fs");
+const [, , marker, descendant] = process.argv;
+process.on("SIGTERM", () => {});
+if (descendant) spawn(process.execPath, [__filename, descendant], { stdio: "ignore" });
+writeFileSync(marker, String(process.pid));
+setInterval(() => {}, 1000);`,
     );
     const transport = await createOwnedMcpStdioTransport({
       command: process.execPath,
-      arguments: [fixture, marker],
+      arguments: [fixture, ...markers],
       hostEnvironment: process.env,
       cwd: process.cwd(),
       expectedCommand: null,
@@ -89,18 +95,13 @@ setInterval(()=>{},1000);`,
     });
     try {
       await transport.start();
-      const deadline = Date.now() + 10_000;
-      let pids: number[] | undefined;
-      while (pids === undefined) {
-        try {
-          pids = JSON.parse(await readFile(marker, "utf8")) as number[];
-        } catch (cause) {
-          if ((cause as NodeJS.ErrnoException).code !== "ENOENT") throw cause;
-          if (Date.now() >= deadline) throw new Error("Child did not start");
-          await new Promise((resolve) => setTimeout(resolve, 10));
-        }
-      }
-      expect(pids).toHaveLength(2);
+      const deadline = runningTestDeadline();
+      if (deadline === undefined) throw new Error("Expected a test deadline");
+      const pids = await Promise.all(
+        markers.map((marker) => waitForTestPidFile(marker, deadline)),
+      );
+      expect(pids[0]).not.toBe(pids[1]);
+      for (const pid of pids) await expectProcessRunning(pid);
       await transport.close();
       for (const pid of pids) expect(await processHasStopped(pid)).toBe(true);
     } finally {

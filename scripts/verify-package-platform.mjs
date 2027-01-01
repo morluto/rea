@@ -32,17 +32,12 @@ export async function verifyPackagePlatform({
     );
     if (!hasPositiveProcedureCount(inspected))
       throw new Error("packaged inspect CLI failed");
+    const commandTarget =
+      platform === "darwin" ? "/usr/bin/true" : process.execPath;
     const functionResult = JSON.parse(
       await commands.run(
         cli,
-        [
-          "function",
-          process.execPath,
-          "0x1000",
-          "--provider",
-          "hopper",
-          "--json",
-        ],
+        ["function", commandTarget, "0x1000", "--provider", "hopper", "--json"],
         environment,
       ),
     );
@@ -57,7 +52,7 @@ export async function verifyPackagePlatform({
     const xrefs = JSON.parse(
       await commands.run(
         cli,
-        ["xrefs", process.execPath, "0x1000", "--provider", "hopper", "--json"],
+        ["xrefs", commandTarget, "0x1000", "--provider", "hopper", "--json"],
         environment,
       ),
     );
@@ -66,22 +61,28 @@ export async function verifyPackagePlatform({
       JSON.stringify(xrefs.normalized_result) !== JSON.stringify(["0x1000"])
     )
       throw new Error(`packaged xrefs CLI failed: ${JSON.stringify(xrefs)}`);
+    const fixtureArgs = [
+      commandTarget,
+      "fixture",
+      "--provider",
+      "hopper",
+      "--json",
+    ];
     const trace = JSON.parse(
-      await commands.run(
-        cli,
-        [
-          "trace",
-          process.execPath,
-          "fixture",
-          "--provider",
-          "hopper",
-          "--json",
-        ],
-        environment,
-      ),
+      await commands.run(cli, ["trace", ...fixtureArgs], environment),
     );
     if (trace.operation !== "trace_feature")
       throw new Error(`packaged trace CLI failed: ${JSON.stringify(trace)}`);
+    const searchResult = JSON.parse(
+      await commands.run(cli, ["search", ...fixtureArgs], environment),
+    );
+    if (
+      searchResult.operation !== "search_strings" ||
+      !Array.isArray(searchResult.normalized_result)
+    )
+      throw new Error(
+        `packaged search CLI failed: ${JSON.stringify(searchResult)}`,
+      );
   }
 }
 

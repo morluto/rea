@@ -87,10 +87,20 @@ const emptyScan = (): {
 
 type ScanEntries = ReturnType<typeof emptyScan>;
 
+export interface ArtifactExtractionScan {
+  readonly kind: "extraction";
+  readonly readFailures: Map<ArtifactOccurrence, string>;
+}
+
+export interface ArtifactMemberScan {
+  readonly kind: "members";
+  readonly boundEntries: Map<ArtifactOccurrence, ArtifactInventoryBoundEntry>;
+}
+
+type ScanBinding = ArtifactExtractionScan | ArtifactMemberScan;
+
 interface ScanContext extends ScanEntries {
-  readonly boundEntries:
-    | Map<ArtifactOccurrence, ArtifactInventoryBoundEntry>
-    | undefined;
+  readonly binding: ScanBinding | undefined;
   readonly acquisitionLimits: ArtifactInventoryOptions["acquisitionLimits"];
   entriesExamined: number;
   bytesRead: number;
@@ -127,7 +137,7 @@ export const scanReader = async (
   integrity: ArtifactIntegrityPolicyName = "fail",
   asarHeaderAdmission?: AsarHeaderAdmission,
   acquisitionLimits?: ArtifactInventoryOptions["acquisitionLimits"],
-  boundEntries?: Map<ArtifactOccurrence, ArtifactInventoryBoundEntry>,
+  binding?: ScanBinding,
 ): Promise<
   ScanEntries & {
     readonly caseCollisionLimitation: string | undefined;
@@ -163,7 +173,7 @@ export const scanReader = async (
       "Artifact inventory maximumEntries must be a nonnegative safe integer",
     );
   const context: ScanContext = {
-    boundEntries,
+    binding,
     acquisitionLimits,
     entriesExamined: 0,
     bytesRead: 0,
@@ -230,10 +240,16 @@ const containerContradiction = (
 };
 
 class InventoryAcquisitionLimit extends ArtifactReaderFailure {
-  constructor() {
+  constructor(
+    name: "maximumEntries" | "maximumBytes",
+    {
+      [name]: maximum,
+    }: NonNullable<ArtifactInventoryOptions["acquisitionLimits"]>,
+  ) {
     super(
       "limit",
       "Artifact inventory acquisition allowance exhausted; member coverage is incomplete.",
+      { parserLimit: { name, maximum } },
     );
   }
 }
@@ -241,7 +257,10 @@ class InventoryAcquisitionLimit extends ArtifactReaderFailure {
 const admitExaminedEntry = (context: ScanContext): void => {
   if (context.acquisitionLimits === undefined) return;
   if (context.entriesExamined >= context.acquisitionLimits.maximumEntries)
-    throw new InventoryAcquisitionLimit();
+    throw new InventoryAcquisitionLimit(
+      "maximumEntries",
+      context.acquisitionLimits,
+    );
   context.entriesExamined += 1;
 };
 
@@ -390,6 +409,8 @@ const visitArtifactEntries = async (
         occurrence.hash_status = "unavailable";
         if (!occurrence.limitations.includes(limitation))
           occurrence.limitations.push(limitation);
+        if (context.binding?.kind === "extraction")
+          context.binding.readFailures.set(occurrence, limitation);
       }
       if (digested === undefined) noteUnreadContainerSuffix(occurrence);
       else {
@@ -419,8 +440,14 @@ const visitArtifactEntries = async (
           );
       }
       context.occurrences.push(occurrence);
-      if (entry.kind === "file" || entry.kind === "slice")
-        context.boundEntries?.set(occurrence, { reader: frame.reader, entry });
+      if (
+        context.binding?.kind === "members" &&
+        (entry.kind === "file" || entry.kind === "slice")
+      )
+        context.binding.boundEntries.set(occurrence, {
+          reader: frame.reader,
+          entry,
+        });
       if (frame.reader === context.reader && context.tree !== undefined)
         recordTreeMember(context.tree, entry, entry.path, digested?.node);
       if (
@@ -448,7 +475,10 @@ const visitArtifactEntries = async (
       }
     }
   } catch (cause: unknown) {
-    if (cause instanceof InventoryAcquisitionLimit) {
+    if (
+      cause instanceof InventoryAcquisitionLimit &&
+      context.acquisitionLimits?.whenExceeded !== "fail"
+    ) {
       context.traversal.record({
         status: "unknown",
         limitations: [cause.message],
@@ -518,7 +548,10 @@ const digestArtifactEntry = async (
     entry.declaredSize >
       context.acquisitionLimits.maximumBytes - context.bytesRead
   )
-    throw new InventoryAcquisitionLimit();
+    throw new InventoryAcquisitionLimit(
+      "maximumBytes",
+      context.acquisitionLimits,
+    );
   const reconstruction =
     currentReader === context.reader ? context.reconstruction : undefined;
   if (reconstruction !== undefined && entry.byteOffset !== reconstruction.bytes)
@@ -536,7 +569,10 @@ const digestArtifactEntry = async (
         chunk.length >
           context.acquisitionLimits.maximumBytes - context.bytesRead
       )
-        throw new InventoryAcquisitionLimit();
+        throw new InventoryAcquisitionLimit(
+          "maximumBytes",
+          context.acquisitionLimits,
+        );
       context.bytesRead += chunk.length;
       if (reconstruction !== undefined) {
         reconstruction.hash.update(chunk);
@@ -546,7 +582,7 @@ const digestArtifactEntry = async (
   );
   reconstruction?.regionOrder.push(entry.path);
   const claim = entry.declaredIntegrity;
-  const observed = claim?.algorithm === "md5" ? digest.md5 : digest.sha256;
+  const observed = digest[claim?.algorithm ?? "sha256"];
   if (claim !== null && observed === undefined)
     throw new ArtifactReaderFailure(
       "integrity",

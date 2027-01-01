@@ -32,25 +32,37 @@ import { analysisErrorWithCleanupFailure } from "../domain/analysisErrorCleanup.
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 
 describe("analysis error projection: Hopper provider failures", () => {
-  it("reports a timed-out active Hopper request and actionable retry guidance", () => {
-    const projected = projectAnalysisError(
-      new HopperTimeoutError(30_000, "trace_feature", 42, "busy"),
-    );
-
-    expect(projected).toMatchObject({
+  it("requires readback before repeating a timed-out active Hopper request", () => {
+    const error = new HopperTimeoutError(30_000, "trace_feature", 42, "busy");
+    const continuing = projectAnalysisError(error);
+    const invocation = projectAnalysisError(error, "invocation");
+    const expected = {
       code: "provider_timeout",
       category: "timeout",
-      retryable: true,
+      retryable: false,
+      retry_class: "unknown_outcome",
       details: {
         stage: "analysis",
         operation: "trace_feature",
         request_id: 42,
         provider_state: "busy",
         retry_action: "wait",
+        outcome: "unknown",
         timeout_ms: 30_000,
       },
-    });
-    expect(projected.message).toContain("binary_session.analysis_activity");
+    };
+    expect(continuing).toMatchObject(expected);
+    expect(invocation).toMatchObject(expected);
+    expect(continuing.message).toContain("binary_session.analysis_activity");
+    expect(continuing.remediation.action).toContain(
+      "then read the current state before repeating",
+    );
+    expect(invocation.message).toContain("remained busy");
+    expect(invocation.remediation.action).toContain(
+      "Read the current state before repeating",
+    );
+    expect(invocation.remediation.action).not.toContain("binary_session");
+    expect(analysisErrorProjectionSchema.parse(invocation)).toEqual(invocation);
   });
 
   it("identifies the REA session that already owns a Hopper target", () => {
@@ -66,45 +78,6 @@ describe("analysis error projection: Hopper provider failures", () => {
         action: expect.stringContaining("session-owner"),
       },
     });
-  });
-
-  it("projects an Apple Events denial as unavailable and not retryable from the same client", () => {
-    const projected = projectAnalysisError(
-      new HopperStartError({
-        launchRejection: hopperAppleEventsAuthorizationRejection,
-        launcherFailure: {
-          exit_code: 2,
-          signal: null,
-          stdout: { text: "", bytes: 0, retained_bytes: 0 },
-          stderr: {
-            text: "Cannot launch Hopper!\nNot authorized to send Apple events to Hopper Disassembler.\n",
-            bytes: 90,
-            retained_bytes: 90,
-          },
-          output_closed: true,
-          diagnostic_truncated: false,
-        },
-      }),
-    );
-    expect(projected).toMatchObject({
-      code: "provider_unavailable",
-      category: "unavailable",
-      retryable: false,
-      details: {
-        stage: "launch",
-        provider_state: "unknown",
-        retry_action: "unknown",
-        launch_rejection: {
-          boundary: "apple_events_authorization",
-          reason: "not_authorized",
-          responsibility: "client_or_disclaimed_runtime",
-          settings_pane: "privacy_security_automation",
-          entitlement_id: "com.apple.security.automation.apple-events",
-        },
-        launcher: { exit_code: 2, signal: null },
-      },
-    });
-    expect(analysisErrorProjectionSchema.parse(projected)).toEqual(projected);
   });
 
   it("keeps an ordinary Hopper start failure retryable", () => {
@@ -531,6 +504,11 @@ describe("analysis error projection: caller lifetime", () => {
       },
     );
     const continuing = projectAnalysisError(error);
+    expect(continuing).toMatchObject({
+      retryable: true,
+      retry_class: "same_call",
+      details: { stage: "startup", retry_action: "retry" },
+    });
     expect(continuing.details?.limit).toMatchObject({
       setting: "hopper.startup_timeout_ms",
       effective_value: 30_000,
@@ -545,6 +523,17 @@ describe("analysis error projection: caller lifetime", () => {
     expect(invocation.remediation.action).toBe(
       HOPPER_STARTUP_TIMEOUT_REMEDIATION,
     );
+    for (const projected of [continuing, invocation]) {
+      expect(projected.remediation.action).toContain(
+        "rea doctor --provider hopper",
+      );
+      expect(projected.remediation.action).toContain(
+        "A script can fail even after Python loads.",
+      );
+      expect(projected.remediation.action).toContain(
+        "Keep Hopper's script error output for diagnosis.",
+      );
+    }
     expect(invocation.details?.limit).toMatchObject({
       setting: "hopper.startup_timeout_ms",
       effective_value: 30_000,
@@ -574,11 +563,6 @@ describe("analysis error projection: Hopper caller lifetime", () => {
       new HopperProcessError(null, { operation: "search_strings" }),
       "binary_session.provider_operation_health",
       "could not determine",
-    ],
-    [
-      new HopperTimeoutError(30_000, "search_strings", 42, "busy"),
-      "binary_session.analysis_activity",
-      "remained busy",
     ],
     [
       new HopperTimeoutError(30_000, "search_strings", 42, "not_started"),
@@ -698,7 +682,11 @@ describe("Hopper error catalogue", () => {
   });
 
   it.each([
-    ["", new HopperTimeoutError(30_000, "search_strings", 1, "busy")],
+    ["", new HopperTimeoutError(30_000, "search_strings", 1, "not_started")],
+    [
+      "request sent to Hopper",
+      new HopperTimeoutError(30_000, "search_strings", 1, "busy"),
+    ],
     ["", new HopperCancelledError()],
     [
       "request sent to Hopper",

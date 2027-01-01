@@ -204,16 +204,25 @@ const processSampleIdentifiers = (
 export const createProcessIdentifierLookup = (
   samples: readonly ProcessSample[],
   rootPid: () => number,
+  eventPids: readonly number[] = [],
 ): (() => readonly number[]) => {
   let count = -1;
+  let eventCount = -1;
   let root = -1;
   let identifiers: readonly number[] = [];
   return () => {
     const currentRoot = rootPid();
-    if (currentRoot !== root || count !== samples.length) {
+    if (
+      currentRoot !== root ||
+      count !== samples.length ||
+      eventCount !== eventPids.length
+    ) {
       root = currentRoot;
       count = samples.length;
-      identifiers = processSampleIdentifiers(samples, root);
+      eventCount = eventPids.length;
+      identifiers = [
+        ...new Set([...processSampleIdentifiers(samples, root), ...eventPids]),
+      ];
     }
     return identifiers;
   };
@@ -265,7 +274,7 @@ const createProcessTextRules = (
   };
 };
 
-const createProcessTextNormalizer = (
+export const createProcessTextNormalizer = (
   scenario: ProcessScenario,
   temporaryRoot: string | undefined,
   pid: ProcessIdentifierSource,
@@ -380,16 +389,18 @@ const createPathRule = (
 };
 
 const PORT_ENDPOINT_MATCHER =
-  /(\b[a-z][a-z0-9+.-]*:\/\/[^\s/?#"'<>]+|\blocalhost|\b(?:\d{1,3}\.){3}\d{1,3}|\[[\da-f:.%]+\]):(\d{1,5})(?![\p{L}\p{N}_@:]|\.(?:[\p{L}\p{N}_]|$))/giu;
+  /(\b[a-z][a-z0-9+.-]*:\/\/[^\s/?#"'<>]+|\blocalhost|\b(?:\d{1,3}\.){3}\d{1,3}|\[[\da-f:.]+(?:%[\w.:-]+)?\]):(\d{1,5})(?![\p{L}\p{N}_@:]|\.(?:[\p{L}\p{N}_]|$))/giu;
+const IPV6_ZONE_MATCHER = /(\[[\da-f.]*:[\da-f:.]*)%[\w.:-]+(?=\]$)/iu;
 const PORT_FIELD_MATCHER =
   /(\b(?:port|tcp_port|udp_port|listen)\b["']?\s*[:=]\s*)(\d{1,5})(?![\p{L}\p{N}_]|\.(?:[\p{L}\p{N}_]|$))/giu;
 
 const portEndpointReplacement: RegexReplacement = (match, endpoint, port) => {
   if (Number(port) > 65_535) return match;
-  const isEndpoint = endpoint.includes("://")
-    ? URL.canParse(`${endpoint}:${port}`)
-    : endpoint.toLowerCase() === "localhost" ||
-      isIP(endpoint.replace(/^\[|\]$/gu, "")) !== 0;
+  const unscoped = endpoint.replace(IPV6_ZONE_MATCHER, "$1");
+  const isEndpoint = unscoped.includes("://")
+    ? URL.canParse(`${unscoped}:${port}`)
+    : unscoped.toLowerCase() === "localhost" ||
+      isIP(unscoped.replace(/^\[|\]$/gu, "")) !== 0;
   return isEndpoint ? `${endpoint}:<port>` : match;
 };
 
@@ -400,16 +411,16 @@ export const normalizeProcessSamples = (
   samples: readonly ProcessSample[],
   scenario: ProcessScenario,
   rootPid: number,
+  eventPids: readonly number[] = [],
 ): readonly ProcessSample[] => {
   const identifiers = processSampleIdentifiers(samples, rootPid);
   const mapping = new Map(
     identifiers.map((identifier, index) => [identifier, index + 1]),
   );
-  const normalizeText = createProcessTextNormalizer(
-    scenario,
-    undefined,
-    identifiers,
-  );
+  const normalizeText = createProcessTextNormalizer(scenario, undefined, [
+    ...identifiers,
+    ...eventPids,
+  ]);
   const normalizeCommand = (command: string): string =>
     normalizeText(command).trim();
   return samples.map((sample) => ({

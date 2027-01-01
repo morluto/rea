@@ -304,6 +304,7 @@ export function* decodeAppleDispatchMetadataSteps(
       targetLocation,
       evidence,
       offset,
+      isZeroFill: layout.isZeroFill,
     };
     const {
       failures,

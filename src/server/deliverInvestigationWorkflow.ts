@@ -20,10 +20,12 @@ export const deliverInvestigationWorkflow = (
   signal: AbortSignal,
 ) => {
   const record = session.recordEvidence.bind(session);
+  const evidenceForAnalysis = session.evidenceForAnalysis.bind(session);
   const completed = retainAnalysisResultSources(
     contract.name,
     record,
     computed,
+    { evidenceForAnalysis },
   );
   if (!completed.ok)
     return server.delivery.toPartialErrorToolResult(
@@ -34,7 +36,7 @@ export const deliverInvestigationWorkflow = (
   const { evidence, sources, unknown } = completed.value;
   const retained = recordEvidenceSources(record, sources, {
     evidence,
-    evidenceForAnalysis: session.evidenceForAnalysis.bind(session),
+    evidenceForAnalysis,
   });
   if (!retained.ok) return server.delivery.toCallToolResult(retained, contract);
   const recorded =
@@ -47,7 +49,7 @@ export const deliverInvestigationWorkflow = (
     return deliverApplicationExecution(
       server.delivery,
       {
-        evidenceById: session.evidenceForAnalysis.bind(session),
+        evidenceById: evidenceForAnalysis,
         recordEvidence: record,
       },
       contract,
@@ -56,7 +58,7 @@ export const deliverInvestigationWorkflow = (
       signal,
     );
   }
-  return server.delivery.toEvidenceToolResult(
+  return server.delivery.toSummarizableEvidenceToolResult(
     evidence,
     contract,
     recorded.ok ? ok(evidence) : recorded,

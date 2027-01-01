@@ -33,17 +33,16 @@ export interface ElfFixedHeader extends Omit<ElfHeaderFacts, "version"> {
 export const elfFixedHeaderWidth = (bits: 32 | 64): 52 | 64 =>
   bits === 32 ? 52 : 64;
 
-const elfMagicMismatch = (bytes: Buffer): string | undefined =>
-  bytes.length >= 4 && !hasElfMagic(bytes) ? "not an ELF image" : undefined;
+const ELF_MAGIC = [0x7f, 0x45, 0x4c, 0x46] as const;
 
-export const requireElfMagic = (
-  bytes: Buffer,
-  format = "native-binary",
-): void => {
-  const mismatch = elfMagicMismatch(bytes);
-  if (mismatch !== undefined)
-    throw new BinaryFormatFailure("unrecognized", mismatch, { format });
-};
+const elfMagicMismatch = (bytes: Buffer): string | undefined =>
+  (
+    bytes.length >= ELF_MAGIC.length
+      ? !hasElfMagic(bytes)
+      : bytes.some((byte, index) => byte !== ELF_MAGIC[index])
+  )
+    ? "not an ELF image"
+    : undefined;
 
 export const ELF_IDENTIFICATION_BYTES = 16;
 
@@ -134,12 +133,26 @@ export const readElfHeaderLayout = (
 export const readElfHeaderFacts = (
   bytes: Buffer,
   totalBytes = bytes.length,
-): Result<ElfHeaderFacts, string> => {
+): Result<ElfHeaderFacts, BinaryFormatFailure> => {
   const layout = readElfHeaderLayout(bytes, totalBytes);
-  if (!layout.ok) return err(layout.error.message);
+  if (!layout.ok) return layout;
   const { elfClass, littleEndian, minimumSize } = layout.value;
   if (bytes.length < minimumSize)
-    return err(truncatedHeaderMessage(elfClass, minimumSize, totalBytes));
+    return err(
+      new BinaryFormatFailure(
+        "truncated",
+        truncatedHeaderMessage(elfClass, minimumSize, totalBytes),
+        {
+          format: "elf",
+          field: "header",
+          offset: 0,
+          extent: {
+            availableBytes: bytes.length,
+            requiredBytes: minimumSize,
+          },
+        },
+      ),
+    );
   const reader = new BinaryReader(bytes, littleEndian, "elf");
   const machine = reader.u16(18);
   const headerSize = reader.u16(elfClass === 32 ? 40 : 52);
@@ -163,7 +176,7 @@ export const readElfFixedHeader = (
   const parsed = readElfHeaderFacts(bytes, totalBytes);
   return parsed.ok
     ? admitElfFixedHeaderFacts(parsed.value, totalBytes)
-    : parsed;
+    : err(parsed.error.message);
 };
 
 export const admitElfFixedHeaderFacts = (

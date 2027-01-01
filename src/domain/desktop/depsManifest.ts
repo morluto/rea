@@ -53,28 +53,33 @@ const parseRuntimeTargetValue = (
 ): DotnetDepsParseError | undefined => {
   const prevBytes =
     state.runtimeTarget === null ? 0 : 2 * state.runtimeTarget.length;
-  if (scanner.peek() !== 0x7b) {
+  const token = scanner.peek();
+  if (token !== 0x7b && token !== 0x22) {
     state.retainedBytes -= prevBytes;
     state.runtimeTarget = null;
     return scanner.skipValue(1);
   }
   let nameValue: string | null = null;
-  const errObj = scanner.readObjectEntries(2, () => {
+  const readName = (depth: number): DotnetDepsParseError | undefined => {
+    if (scanner.peek() !== 0x22) {
+      nameValue = null;
+      return scanner.skipValue(depth);
+    }
+    const valRes = scanner.readString(depth, prevBytes);
+    if (!valRes.ok) return valRes.error;
+    nameValue = valRes.value;
+    return undefined;
+  };
+  const readProperty = () => {
     const keyRes = scanner.readKnownKeyOrSkip(4);
     if (!keyRes.ok) return keyRes.error;
     const colErr = scanner.expectColon();
     if (colErr !== undefined) return colErr;
-    if (keyRes.value !== "name") return scanner.skipValue(2);
-    if (scanner.peek() !== 0x22) {
-      nameValue = null;
-      return scanner.skipValue(2);
-    }
-    const valRes = scanner.readString(2, prevBytes);
-    if (!valRes.ok) return valRes.error;
-    nameValue = valRes.value;
-    return undefined;
-  });
-  if (errObj !== undefined) return errObj;
+    return keyRes.value === "name" ? readName(2) : scanner.skipValue(2);
+  };
+  const readError =
+    token === 0x22 ? readName(1) : scanner.readObjectEntries(2, readProperty);
+  if (readError !== undefined) return readError;
   state.retainedBytes -= prevBytes;
   if (nameValue !== null) {
     const nextStr: string = nameValue;
@@ -180,6 +185,12 @@ const recordSectionEntry = (
   }
   const fileName = fileNameOf(entry.assetPath);
   if (fileName.length === 0) return undefined;
+  if (
+    ctx.assetKind === "runtimeTargets" &&
+    fileName === "_._" &&
+    (entry.kind === "runtime" || entry.kind === "native")
+  )
+    return undefined;
   const growth = estimateAssetBytes({
     target: ctx.targetName,
     library: ctx.libraryKey,
@@ -447,23 +458,4 @@ export const parseDotnetDepsJson = (
     diagnostics: flattened.diagnostics,
     diagnosticsBytes: flattened.diagnosticsBytes,
   });
-};
-
-/**
- * Look up a deployed DLL (or asset filename) in a parsed `.deps.json`
- * manifest, returning every matching target, library key (`Name/Version`), and
- * asset path.
- */
-export const lookupDotnetDepsDll = (
-  manifest: DotnetDepsManifest,
-  dllName: string,
-  target?: string,
-): readonly DotnetDepsAsset[] => {
-  const needle = fileNameOf(dllName).toLowerCase();
-  if (needle.length === 0) return [];
-  return manifest.assets.filter(
-    (asset) =>
-      asset.file_name.toLowerCase() === needle &&
-      (target === undefined || asset.target === target),
-  );
 };

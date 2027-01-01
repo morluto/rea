@@ -8,6 +8,7 @@ import {
   type ProcessRunTokenObservation,
   type ProcessTableEntry,
 } from "./ProcessOwnership.js";
+import { byPid } from "./ProcessOwnership.fixture.js";
 import { ProcessOwnershipEvidenceOwner } from "./ProcessOwnershipEvidence.js";
 
 const row = (pid: number, parentPid: number): ProcessTableEntry => ({
@@ -75,56 +76,45 @@ it.each([
       environment: async (pid) =>
         pid === parent.pid ? { REA_PROCESS_RUN_ID: "run" } : {},
       runTokens: async (selected) =>
-        new Map<number, ProcessRunTokenObservation>(
-          selected.map((process) => [
-            process.pid,
-            process.pid === parent.pid
-              ? mode === "retained-parent-esrch"
-                ? {
-                    state: "unavailable",
-                    reason: "opaque failure",
-                    code: "ESRCH",
-                  }
-                : mode === "retained-parent"
-                  ? { state: "unavailable", reason: "EACCES" }
-                  : { state: "readable", runId: "run" }
-              : ++childTokenReads === 1 && mode !== "readable"
+        byPid(selected, ({ pid }): ProcessRunTokenObservation =>
+          pid === parent.pid
+            ? mode === "retained-parent-esrch"
+              ? {
+                  state: "unavailable",
+                  reason: "opaque failure",
+                  code: "ESRCH",
+                }
+              : mode === "retained-parent"
                 ? { state: "unavailable", reason: "EACCES" }
-                : { state: "readable", runId: undefined },
-          ]),
+                : { state: "readable", runId: "run" }
+            : ++childTokenReads === 1 && mode !== "readable"
+              ? { state: "unavailable", reason: "EACCES" }
+              : { state: "readable", runId: undefined },
         ),
       processIdentities: async (selected) =>
-        new Map<number, ProcessIdentityObservation>(
-          selected.map(({ pid }) => {
-            const process = [parent, child].find((entry) => entry.pid === pid);
-            if (process === undefined)
-              return [pid, { state: "absent", reason: "not-in-snapshot" }];
-            if (process.pid === parent.pid && ++parentReads > 2) {
-              reparented = true;
-              return [
-                process.pid,
-                { state: "absent", reason: "not-in-snapshot" },
-              ];
-            }
-            const observed =
-              process.pid === child.pid && reparented
-                ? { ...process, parentPid: 1 }
-                : process;
-            const current = identity(
-              observed,
-              process.pid === parent.pid && parentReads === 2,
-            );
-            return [
-              process.pid,
-              process.pid === child.pid &&
-              reparented &&
-              mode === "reused" &&
-              current.state === "readable"
-                ? { ...current, identity: "start:replacement" }
-                : current,
-            ];
-          }),
-        ),
+        byPid(selected, ({ pid }): ProcessIdentityObservation => {
+          const process = [parent, child].find((entry) => entry.pid === pid);
+          if (process === undefined)
+            return { state: "absent", reason: "not-in-snapshot" };
+          if (process.pid === parent.pid && ++parentReads > 2) {
+            reparented = true;
+            return { state: "absent", reason: "not-in-snapshot" };
+          }
+          const observed =
+            process.pid === child.pid && reparented
+              ? { ...process, parentPid: 1 }
+              : process;
+          const current = identity(
+            observed,
+            process.pid === parent.pid && parentReads === 2,
+          );
+          return process.pid === child.pid &&
+            reparented &&
+            mode === "reused" &&
+            current.state === "readable"
+            ? { ...current, identity: "start:replacement" }
+            : current;
+        }),
       signalGroup: vi.fn(),
     };
     const result = await verifyNoTokenOwnedProcesses("run", host, undefined, {
@@ -160,35 +150,22 @@ it("shares native exit waiting before signaling healthy groups in one cleanup at
     row(300, root.pid),
     row(400, root.pid),
   ];
-  let clock = 0;
-  let firstSignalAt: number | undefined;
-  const nativeClock = vi
-    .spyOn(performance, "now")
-    .mockImplementation(() => clock);
+  vi.useFakeTimers({ now: 0, toFake: ["Date", "setTimeout", "clearTimeout"] });
+  const nativeClock = vi.spyOn(performance, "now").mockImplementation(Date.now);
   const host: ProcessOwnershipHost = {
     listProcesses: async () => rows,
     environment: async () => ({ REA_PROCESS_RUN_ID: "run" }),
-    processIdentities: async (selected) => {
-      clock += 25;
-      return new Map<number, ProcessIdentityObservation>(
-        selected.map(({ pid }) => {
-          const process = rows.find((entry) => entry.pid === pid);
-          return [
-            pid,
-            process === undefined
-              ? { state: "absent", reason: "not-in-snapshot" }
-              : identity(process, process.pid !== root.pid),
-          ];
-        }),
-      );
-    },
-    signalGroup: vi.fn((group) => {
-      expect(group).toBe(root.pid);
-      firstSignalAt ??= clock;
-    }),
+    processIdentities: async (selected) =>
+      byPid(selected, ({ pid }): ProcessIdentityObservation => {
+        const process = rows.find((entry) => entry.pid === pid);
+        return process === undefined
+          ? { state: "absent", reason: "not-in-snapshot" }
+          : identity(process, pid !== root.pid);
+      }),
+    signalGroup: vi.fn(),
   };
   try {
-    const result = await cleanupOwnedProcessGroup(
+    const pending = cleanupOwnedProcessGroup(
       {
         runId: "run",
         leaderPid: root.pid,
@@ -198,10 +175,19 @@ it("shares native exit waiting before signaling healthy groups in one cleanup at
       },
       host,
     );
-    expect(result.cleaned).toBe(false);
-    expect(firstSignalAt).toBeDefined();
-    expect(firstSignalAt).toBeLessThan(2_000);
+    await vi.advanceTimersByTimeAsync(999);
+    expect(host.signalGroup).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(host.signalGroup).toHaveBeenCalledExactlyOnceWith(
+      root.pid,
+      "SIGKILL",
+    );
+    await expect(pending).resolves.toMatchObject({
+      cleaned: false,
+      signaled: true,
+    });
   } finally {
     nativeClock.mockRestore();
+    vi.useRealTimers();
   }
 });

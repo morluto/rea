@@ -6,7 +6,7 @@ export const analysisDetailSchema = z
   .enum(["complete", "summary"])
   .optional()
   .describe(
-    "Omitted detail returns complete Evidence within the agent result budget when the session retains Evidence and offers inspect_analysis_view. An over-budget result returns a retained summary if it fits. If the summary exceeds the budget or cannot be retained, follow details.reported_limits.agent_budget.next to page complete Evidence. Other sessions return complete Evidence within the transport limit. complete requests full inline Evidence within that limit. summary requests a retained summary. Page its parent through normalized_result.parent_evidence_id.",
+    "complete (default) requests inline Evidence within transport limits. summary retains it. Page normalized_result.parent_evidence_id via inspect_analysis_view if enabled. Over budget with paging, expect summary or details.reported_limits.agent_budget.next.",
   );
 
 export const analysisDetailCompleteDefaultSchema = analysisDetailSchema.meta({
@@ -17,7 +17,7 @@ export const analysisDetailSummaryDefaultSchema = z
   .enum(["complete", "summary"])
   .default("summary")
   .describe(
-    "summary (default) returns a compact dossier and retains the complete analyze_function Evidence in this session; page pseudocode, references and value-flow through normalized_result.parent_evidence_id with inspect_analysis_view. complete returns the full dossier inline.",
+    "summary (default) returns a compact dossier and retains the complete analyze_function Evidence in this session; page pseudocode, references and value-flow through normalized_result.parent_evidence_id with inspect_analysis_view if enabled. complete returns the full dossier inline.",
   );
 
 export const analysisDetailOutputSchemaOf = <

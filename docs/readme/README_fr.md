@@ -156,6 +156,9 @@ que l'activité d'exécution et réseau enregistrée. Consultez les
 [cibles prises en charge et prérequis](../reference/supported-targets.md) et les
 [guides](https://rea.tools/fr/guides/).
 
+Votre agent peut aussi examiner un programme pendant son exécution, par exemple
+pour lire sa mémoire, avec Frida ou, sous Linux, avec GDB ou Rizin.
+
 <a id="choosing-a-deep-analysis-provider"></a>
 
 Pour la décompilation native, choisissez un moteur compatible avec le format de

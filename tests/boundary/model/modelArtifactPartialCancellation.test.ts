@@ -1,45 +1,25 @@
-import { open, writeFile } from "node:fs/promises";
+import { appendFileSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, it, vi } from "vitest";
+import { expect, it } from "vitest";
 import { ModelArtifactProvider } from "../../../src/model/ModelArtifactProvider.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { ggufFixture, safetensorsFixture } from "../../fixtures/model/model.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { interceptFileHandles } from "../../support/interceptFileHandles.js";
 
-const spyOnModelReads = async (
-  path: string,
+const spyOnModelReads = (
   afterRead: (position: number, bytesRead: number) => void,
-) => {
-  const sample = await open(path, "r");
-  const prototype = Object.getPrototypeOf(sample) as {
-    read: (
-      buffer: Buffer,
-      offset: number,
-      length: number,
-      position: number,
-    ) => Promise<{ bytesRead: number }>;
-  };
-  await sample.close();
-  const originalRead = prototype.read;
-  return vi.spyOn(prototype, "read").mockImplementation(async function (
-    this: unknown,
-    buffer: Buffer,
-    offset: number,
-    length: number,
-    position: number,
-  ) {
-    const result = await originalRead.call(
-      this,
-      buffer,
-      offset,
-      length,
-      position,
-    );
-    afterRead(position, result.bytesRead);
-    return result;
-  });
-};
+) =>
+  interceptFileHandles(
+    "read",
+    async ({ args: [buffer, offset, length, position], run }) => {
+      const result = await run(buffer, offset, length, position);
+      afterRead(Number(position), result.bytesRead);
+      return result;
+    },
+  );
 
 const cancelledArrayFixture = (alignment?: number) => {
   const seed = ggufFixture();
@@ -79,7 +59,7 @@ it.each([undefined, 64])(
     const controller = new AbortController();
     const reason = { marker: "caller-selected-parser-cancel" };
     let arrayBytesObserved = 0;
-    const readSpy = await spyOnModelReads(path, (position, bytesRead) => {
+    const readSpy = spyOnModelReads((position, bytesRead) => {
       if (position === arrayStart && bytesRead > 0) {
         arrayBytesObserved = bytesRead;
         controller.abort(reason);
@@ -162,7 +142,7 @@ it("retains GGUF tensor declarations and layout limitations before later tensor 
   const controller = new AbortController();
   const reason = { marker: "cancel-after-completed-tensor-declarations" };
   let laterHeaderChunkSeen = false;
-  const readSpy = await spyOnModelReads(path, (position, bytesRead) => {
+  const readSpy = spyOnModelReads((position, bytesRead) => {
     if (position >= 24 + 65536 && bytesRead > 0) {
       laterHeaderChunkSeen = true;
       controller.abort(reason);
@@ -258,7 +238,7 @@ it.each([
     const controller = new AbortController();
     const reason = { marker: "cancel-during-full-model-hash" };
     let payloadRead = false;
-    const readSpy = await spyOnModelReads(path, (position, bytesRead) => {
+    const readSpy = spyOnModelReads((position, bytesRead) => {
       if (position >= fixture.header.length && bytesRead > 0) {
         payloadRead = true;
         controller.abort(reason);
@@ -302,6 +282,59 @@ it.each([
             "Unknown tensor types prevent storage-size validation: FUTURE_F32",
           ),
         );
+    } finally {
+      readSpy.mockRestore();
+      await provider.close();
+    }
+  },
+);
+
+it.each([
+  { outcome: "a cancelled", changed: false, count: "At least 1" },
+  { outcome: "a completed", changed: true, count: "2" },
+])(
+  "retains nonzero GGUF padding found by $outcome scan in partial Evidence",
+  async ({ changed, count }) => {
+    const root = await createTestTempDirectory("rea-model-padding-partial-");
+    const path = join(root, "model.gguf");
+    const length = 2 * 1024 * 1024 + 16;
+    const fixture = ggufFixture({
+      tensors: [
+        {
+          name: "weight",
+          type: 0,
+          shape: [BigInt(length / 4)],
+          offset: 0n,
+          bytes: length,
+        },
+      ],
+    });
+    const bytes = Buffer.concat([fixture.bytes, Buffer.alloc(16)]);
+    bytes[fixture.header.length] = 1;
+    bytes[bytes.length - 1] = 1;
+    expect(fixture.dataOffset).toBeGreaterThan(fixture.header.length);
+    await writeFile(path, bytes);
+    const controller = new AbortController();
+    const readSpy = spyOnModelReads((position, bytesRead) => {
+      if (position < fixture.header.length || bytesRead === 0) return;
+      if (!changed) controller.abort();
+      else if (position + bytesRead === bytes.length)
+        appendFileSync(path, "changed");
+    });
+    const provider = new ModelArtifactProvider();
+    try {
+      const result = await provider.inspect(
+        { path, hash: "full" },
+        { signal: controller.signal },
+      );
+      if (result.ok) throw new Error("Expected an interrupted inspection");
+      expect(
+        parseEvidence(result.error.partialObservation).limitations.filter(
+          (line) => line.includes("alignment padding"),
+        ),
+      ).toEqual([
+        `${count} nonzero byte(s) in GGUF alignment padding, the first at offset ${String(fixture.header.length)}, were not decoded. GGUF pads with zero bytes.`,
+      ]);
     } finally {
       readSpy.mockRestore();
       await provider.close();

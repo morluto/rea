@@ -6,14 +6,31 @@ export const DOS_MZ_FIXED_HEADER_BYTES = 28;
 export const hasDosMzMagic = (bytes: Uint8Array): boolean =>
   bytes[0] === 0x4d && bytes[1] === 0x5a;
 
-export const dosMzFixedHeaderTruncation = (
+const dosMzMagic = (bytes: Uint8Array): MzHeaderEvidence["magic"] =>
+  bytes.length >= 2
+    ? hasDosMzMagic(bytes)
+      ? "mz"
+      : "other"
+    : bytes.length === 1 && bytes[0] !== 0x4d
+      ? "other"
+      : "incomplete";
+
+export interface DosMzHeaderTruncation {
+  readonly offset: 0;
+  readonly field: "header";
+  readonly availableBytes: number;
+  readonly requiredBytes: typeof DOS_MZ_FIXED_HEADER_BYTES;
+}
+
+const fixedHeaderTruncation = (
   bytes: Uint8Array,
   fileSize: number,
-) =>
+  magicPrefix: boolean,
+): DosMzHeaderTruncation | undefined =>
   Number.isSafeInteger(fileSize) &&
   fileSize >= bytes.length &&
   fileSize < DOS_MZ_FIXED_HEADER_BYTES &&
-  hasDosMzMagic(bytes)
+  (magicPrefix ? dosMzMagic(bytes) !== "other" : hasDosMzMagic(bytes))
     ? {
         offset: 0,
         field: "header",
@@ -22,8 +39,11 @@ export const dosMzFixedHeaderTruncation = (
       }
     : undefined;
 
-const dosMzMagic = (bytes: Buffer): MzHeaderEvidence["magic"] =>
-  bytes.length < 2 ? "incomplete" : hasDosMzMagic(bytes) ? "mz" : "other";
+export const dosMzFixedHeaderTruncation = (
+  bytes: Uint8Array,
+  fileSize: number,
+): DosMzHeaderTruncation | undefined =>
+  fixedHeaderTruncation(bytes, fileSize, false);
 
 export interface DosMzDeclarations {
   readonly lastPageBytes: number;
@@ -58,7 +78,7 @@ export const readDosMzDeclarations = (
   const extent =
     fileSize === undefined
       ? undefined
-      : dosMzFixedHeaderTruncation(bytes, fileSize);
+      : fixedHeaderTruncation(bytes, fileSize, true);
   if (extent !== undefined)
     return err(
       `truncated DOS MZ header: ${String(extent.availableBytes)} bytes available, at least ${String(extent.requiredBytes)} required`,
@@ -76,6 +96,14 @@ export const dosMzDeclaredImageByteLength = ({
     return err("invalid DOS MZ page count or final-page size");
   return ok((pages - 1) * 512 + (lastPageBytes === 0 ? 512 : lastPageBytes));
 };
+
+export const dosMzImageExtentIssue = (
+  imageBytes: number,
+  fileSize: number,
+): string | undefined =>
+  imageBytes > fileSize
+    ? `truncated DOS MZ load module: the image ends at byte ${String(imageBytes)} but the file has ${String(fileSize)} bytes`
+    : undefined;
 
 const dosModuleOffset = (segment: number, offset: number): number =>
   (segment * 16 + offset) % 0x100000;
@@ -252,7 +280,8 @@ const parseDeclaredDosMzHeader = (
   } = declarations.value;
   if (headerBytes < DOS_MZ_FIXED_HEADER_BYTES || headerBytes >= imageBytes)
     return err("invalid DOS MZ header size or empty load module");
-  if (imageBytes > fileSize) return err("truncated DOS MZ load module");
+  const extentIssue = dosMzImageExtentIssue(imageBytes, fileSize);
+  if (extentIssue !== undefined) return err(extentIssue);
   if (
     relocationCount > 0 &&
     (relocationTableOffset < DOS_MZ_FIXED_HEADER_BYTES ||
@@ -260,7 +289,9 @@ const parseDeclaredDosMzHeader = (
   )
     return err("DOS MZ relocation table lies outside its header");
   if (relocationCount > 0 && tableEnd > bytes.length)
-    return err("truncated DOS MZ relocation table");
+    return err(
+      `truncated DOS MZ relocation table: the table ends at byte ${String(tableEnd)} but only ${String(bytes.length)} bytes were read`,
+    );
   const moduleBytes = imageBytes - headerBytes;
   const relocations = readRelocations(
     bytes,
@@ -288,6 +319,7 @@ const parseDeclaredDosMzHeader = (
 export interface MzHeaderEvidence {
   readonly magic: "mz" | "other" | "incomplete";
   readonly declarations: Result<DosMzDeclarations, string>;
+  readonly headerTruncation?: DosMzHeaderTruncation;
   readonly relocationTableRead?: {
     readonly offset: 0;
     readonly byteLength: number;
@@ -316,6 +348,9 @@ export const parseDeclaredMzHeaderEvidence = (
 ): MzHeaderEvidence => {
   const magic = dosMzMagic(bytes);
   const fields = declarations.ok ? declarations.value : undefined;
+  const headerTruncation = fields
+    ? undefined
+    : fixedHeaderTruncation(bytes, fileSize, true);
   const needed =
     fields !== undefined &&
     Number.isSafeInteger(fileSize) &&
@@ -327,6 +362,7 @@ export const parseDeclaredMzHeaderEvidence = (
   return {
     magic,
     declarations,
+    ...(headerTruncation === undefined ? {} : { headerTruncation }),
     ...(needed
       ? {
           relocationTableRead: {

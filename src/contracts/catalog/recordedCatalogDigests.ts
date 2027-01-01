@@ -1,3 +1,4 @@
+import type { ToolFamilyId } from "../toolFamilyIds.js";
 import type { McpOutputSchemaProfile } from "../mcpSchemaPresentation.js";
 
 export type CatalogDigests = {
@@ -23,6 +24,13 @@ export type CatalogIdentitySnapshot = {
 
 export const RECORDED_CATALOG_DIGEST_PROFILES:
   | CatalogDigestProfiles
+  | undefined = undefined;
+
+export const RECORDED_TOOL_PACK_DIGESTS:
+  | readonly {
+      readonly families: readonly ToolFamilyId[];
+      readonly profiles: CatalogDigestProfiles;
+    }[]
   | undefined = undefined;
 
 export const RECORDED_DEFAULT_CATALOG_IDENTITY:

@@ -1,6 +1,7 @@
 import { DEFAULT_NATIVE_STRUCTURE_BYTES } from "./binaryContainer.js";
 import type { XtensaInfoDeclarations } from "./binaryTargetTypes.js";
 import {
+  elfDeclarationFailureMessage,
   readElfTableDeclarations,
   type ElfDeclarationRead,
 } from "./elfDeclaredRanges.js";
@@ -100,7 +101,8 @@ function* findXtensaInfoSection(
     reason,
   });
   const declarations = yield* readElfTableDeclarations(prefix, fileSize);
-  if (!declarations.ok) return unavailableLookup(declarations.error);
+  if (!declarations.ok)
+    return unavailableLookup(elfDeclarationFailureMessage(declarations.error));
   const { header: fixed, sections } = declarations.value;
   if (sections.count === 0)
     return unavailableLookup(

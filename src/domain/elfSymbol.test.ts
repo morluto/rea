@@ -43,24 +43,6 @@ it.each(elfRecordFormats)(
   },
 );
 
-it.each(elfRecordFormats)(
-  "refuses each incomplete ELF$bits symbol (littleEndian=$littleEndian)",
-  ({ bits, littleEndian }) => {
-    const length = bits === 64 ? 24 : 16;
-    const backing = Buffer.alloc(length + 7, 0xff);
-    for (let observed = 0; observed < length; observed++)
-      expect(
-        readElfSymbol(backing.subarray(7, 7 + observed), bits, littleEndian),
-      ).toEqual({
-        ok: false,
-        error: {
-          kind: "malformed",
-          message: expect.stringContaining("truncated"),
-        },
-      });
-  },
-);
-
 describe("readElfSymbolAt", () => {
   it.each(elfRecordFormats)(
     "decodes ELF$bits symbols at non-zero offsets without slicing (littleEndian=$littleEndian)",

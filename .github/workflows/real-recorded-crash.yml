@@ -101,6 +101,25 @@ jobs:
           apt-get "${archive_options[@]}" --no-download install "${packages[@]}"
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/docs/
+            !/website/
+            /website/README.md
+            /website/public/assets/licenses/
+            !/CHANGELOG.md
+            !/scripts/*website*.py
+            !/scripts/lint/
+            !/scripts/verify/
+            /scripts/verify/managed/
+            /scripts/verify/recorded-crash/
+            !/src/**/*.fixture.ts
+            !/tests/
+            /tests/conformance/
+            /tests/fixtures/historicalHar.ts
+            !/**/*.test.ts
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           package-manager-cache: false
@@ -143,13 +162,15 @@ jobs:
           echo "REA_PWNDBG_GDBINIT=${core_pwndbg_root}/gdbinit.py" >> "${GITHUB_ENV}"
           echo "REA_PWNDBG_VENV_PATH=${core_pwndbg_venv}" >> "${GITHUB_ENV}"
           echo "REA_VERIFY_STRACE_COMMAND=$(command -v strace)" >> "${GITHUB_ENV}"
-      - name: Build and install the exact package in isolated runner storage
-        shell: bash
-        run: |
-          npm run build:cached
-          npm pack --ignore-scripts --json --pack-destination "${RUNNER_TEMP}" > "${RUNNER_TEMP}/rea-core-pack.json"
-          core_package_name=$(node -p 'JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"))[0].filename' "${RUNNER_TEMP}/rea-core-pack.json")
-          npm install --prefix "${RUNNER_TEMP}/rea-core-installed" --ignore-scripts --no-fund --no-audit "${RUNNER_TEMP}/${core_package_name}"
+      - name: Build the exact package
+        run: npm run build:cached
+      - name: Install the exact package with locked runtime dependencies
+        id: installed
+        uses: ./.github/actions/install-verifier-package
+        with:
+          pack-scripts: "false"
       - name: Verify installed CLI and MCP against the source-owned recording
         shell: bash
-        run: node scripts/verify-recorded-crash.mjs "${RUNNER_TEMP}/rea-core-installed/node_modules/rea-agents/scripts/rea.mjs"
+        env:
+          REA_VERIFY_SERVER_COMMAND: ${{ steps.installed.outputs.command }}
+        run: node scripts/verify-recorded-crash.mjs "$REA_VERIFY_SERVER_COMMAND"

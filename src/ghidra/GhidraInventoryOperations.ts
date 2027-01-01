@@ -4,6 +4,7 @@ export const GHIDRA_INVENTORY_OPERATIONS = [
   "read_bytes",
   "search_bytes",
   "search_instructions",
+  "derive_byte_signature",
   "address_to_file_offset",
   "address_name",
   "list_documents",

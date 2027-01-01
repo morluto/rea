@@ -1,3 +1,4 @@
+import type { McpToolPackId } from "../contracts/mcpToolPacks.js";
 import type { HostPlatform } from "../platform/HostPlatform.js";
 import type { SetupNextStep } from "./SetupNextStep.js";
 import type { ClientConfigurationWriteProblem } from "./ClientConfigurationPublication.js";
@@ -113,6 +114,8 @@ export interface SetupHost extends HostPlatform {
   skillDestinations(clientIds: readonly string[]): readonly SkillDestination[];
   readonly registrationCommand: readonly string[];
   readonly registrationCommandBlocker?: string;
+  readonly cliInvocation: string;
+  readonly elevatedSetupNotice?: string;
   readonly nodeVersion: string;
   macosVersion(): Promise<string | undefined>;
   linuxDistribution(): Promise<LinuxDistribution | undefined>;
@@ -122,7 +125,9 @@ export interface SetupHost extends HostPlatform {
     signal?: AbortSignal,
   ): Promise<SetupHopperInstallResult>;
   close?(): Promise<AnalysisError | undefined>;
-  detectedClients(): Promise<readonly SetupClient[]>;
+  detectedClients(
+    clients: readonly SetupClient[],
+  ): Promise<readonly SetupClient[]>;
   supportedClients(): Promise<readonly SetupClient[]>;
   configureClient(
     client: SetupClient,
@@ -159,6 +164,7 @@ export interface SetupResult {
   readonly clients: Readonly<Record<string, ClientConfigurationResult>>;
   readonly doctor: SetupDoctorSummary;
   readonly clientStates: readonly SetupClientState[];
+  readonly notice?: string;
   readonly remediation?: string;
   readonly nextStep?: SetupNextStep;
   readonly code?: SetupFailureCode;
@@ -209,6 +215,7 @@ export interface SetupClientState {
     | "foreign"
     | "invalid"
     | "unknown";
+  readonly remediation?: string;
 }
 
 export const SYSTEM_PACKAGE_MANAGER_TARGET = "system package manager";
@@ -229,6 +236,7 @@ export interface SetupAction {
   readonly backupPath?: string;
   readonly networkOrigins?: readonly string[];
   readonly commands?: readonly string[];
+  readonly toolFamilies?: string;
   readonly integrity?: string;
   readonly prerequisite?: string;
 }
@@ -243,6 +251,11 @@ export interface SetupOptions {
   readonly skillClientIds?: readonly string[];
   readonly installSkill?: boolean;
   readonly toolFamilies?: string;
+  readonly toolPack?: McpToolPackId | "choose";
+  readonly chooseToolPack?: (
+    signal?: AbortSignal,
+  ) => Promise<McpToolPackId | "keep" | "cancel">;
+  readonly dshToolLoading?: SetupClient["dshToolLoading"];
   readonly toolCatalogProfile?: McpToolCatalogProfile;
   readonly readinessScope?: DoctorScope;
   readonly dryRun?: boolean;
@@ -271,6 +284,7 @@ export interface SetupConfirmationContext {
   readonly selectedClientIds: readonly string[];
   readonly clientSelectionAllowed: boolean;
   readonly remediation?: string;
+  readonly notice?: string;
 }
 
 export type SetupConfirmation = (

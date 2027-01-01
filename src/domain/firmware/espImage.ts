@@ -252,6 +252,7 @@ class StreamingEspImageDecoder<
   #segmentCount = 0;
   #checksum = CHECKSUM_SEED;
   #descriptorBytes = 0;
+  #firstNonzeroPadding: number | undefined;
   #checksumOffset: number | undefined;
   #storedChecksum: number | undefined;
   #imageSha256: string | undefined;
@@ -328,6 +329,7 @@ class StreamingEspImageDecoder<
         segments: this.#segments,
         descriptorBytes: this.#descriptor.subarray(0, this.#descriptorBytes),
         checksum: this.#checksum,
+        firstNonzeroPadding: this.#firstNonzeroPadding,
         checksumOffset: this.#checksumOffset,
         storedChecksum: this.#storedChecksum,
         imageSha256: this.#imageSha256,
@@ -389,6 +391,10 @@ class StreamingEspImageDecoder<
         this.#restFirstUnerased ??= firstUnerased(bytes, this.#position);
         break;
       case "padding":
+        if (this.#firstNonzeroPadding === undefined) {
+          const index = bytes.findIndex((byte) => byte !== 0);
+          if (index !== -1) this.#firstNonzeroPadding = this.#position + index;
+        }
         break;
     }
     if (

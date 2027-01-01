@@ -51,7 +51,7 @@ const compiledValidator = (key: string): JsonSchemaValidator<unknown> => {
 export const createMcpSchemaValidation = () => {
   const sdkValidators = new Map<string, JsonSchemaValidator<unknown>>();
   const assertionValidators = new Map<string, ValidateFunction>();
-  const meta = new Ajv2020({ strict: false, validateFormats: false });
+  let meta: Ajv2020 | undefined;
   let errors: unknown = null;
   return {
     getValidator<T>(
@@ -72,6 +72,11 @@ export const createMcpSchemaValidation = () => {
         return errors;
       },
       validateSchema(schema: Record<string, unknown>) {
+        meta ??= new Ajv2020({
+          strict: false,
+          validateFormats: false,
+          code: { optimize: false },
+        });
         const valid = meta.validateSchema(schema);
         errors = meta.errors;
         return valid;
@@ -96,7 +101,7 @@ export const createMcpSchemaValidation = () => {
     clear() {
       sdkValidators.clear();
       assertionValidators.clear();
-      meta.removeSchema();
+      meta?.removeSchema();
       errors = null;
     },
   };

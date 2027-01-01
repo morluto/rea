@@ -1,3 +1,4 @@
+import { deferredToolExample } from "../deferredToolExample.js";
 import { javascriptApplicationExampleCounts } from "./javascriptApplicationExampleCounts.js";
 import { createEvidence } from "../../domain/evidence.js";
 import { createWebTextArtifact } from "../../domain/webContentArtifact.js";
@@ -230,11 +231,14 @@ const exampleEvidence = (property: "count" | "total") => {
   );
 };
 
-export const JAVASCRIPT_EXPORT_SHAPE_COMPARISON_EXAMPLE = {
-  left: exampleEvidence("count"),
-  right: exampleEvidence("total"),
-  left_module_path: modulePath,
-  left_export_name: "default",
-  right_module_path: modulePath,
-  right_export_name: "default",
-};
+export const JAVASCRIPT_EXPORT_SHAPE_COMPARISON_EXAMPLE = deferredToolExample(
+  "Report observed return-property presence when static values stay unknown",
+  () => ({
+    left: exampleEvidence("count"),
+    right: exampleEvidence("total"),
+    left_module_path: modulePath,
+    left_export_name: "default",
+    right_module_path: modulePath,
+    right_export_name: "default",
+  }),
+);

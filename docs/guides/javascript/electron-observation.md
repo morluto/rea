@@ -130,9 +130,11 @@ attribution but do not prove which static module started a worker or that its
 work completed.
 Missing opener and parent relationships leave worker ownership unknown. Such
 targets are withheld with an `unattributed_target` exclusion and unavailable
-`workers` coverage, even when their URL names a local file. Explicit foreign
-relationships remain `out_of_target_scope`; malformed supplied relationship IDs
-are `invalid_protocol_value`.
+`workers` coverage, even when their URL names a local file. A worker whose
+URL does not resolve to an authorized local file is `out_of_target_scope`
+whether or not its ownership is known. Explicit foreign relationships remain
+`out_of_target_scope`; malformed supplied relationship IDs are
+`invalid_protocol_value`.
 
 Inspection does not retain DOM values, execute renderer code, navigate, click,
 invoke Electron IPC, close a target, or terminate the application.
@@ -197,8 +199,12 @@ Renderer crash/restart and deep-link actions are synthetic
 scenario controls; their attempted and observed outcomes remain in the
 timeline. The active hook blocks and records the shell methods listed below
 and selected navigation, permission, download, popup, updater, and
-OS-integration APIs. These method patches do not contain direct filesystem,
-network, native-addon, or other unpatched target effects. The timeline
+OS-integration APIs. The hook denies session permission requests and checks.
+On macOS, `systemPreferences.askForMediaAccess` resolves `false` for microphone
+and camera without prompting the OS and rejects unsupported media types.
+`getMediaAccessStatus` continues to report the OS consent state.
+These method patches do not contain direct filesystem, network, native-addon,
+or other unpatched target effects. The timeline
 is explicitly partial when attachment starts after application activity. The
 startup, including the initial state snapshot, has a 60-second deadline.
 Actions wait until completion or request cancellation; a click whose target
@@ -352,3 +358,26 @@ An oversized header is
 not parsed; selecting a member path does not bypass admission, and the page
 stays unauthorized. The header cache separately retains at most that many bytes
 of already-admitted encoded headers across eight archives. Evicting that cache does not raise admission.
+
+ASAR inventory coverage is unknown when archive bytes are not explained. That
+includes header bytes after the JSON header and its padding to a 4-byte
+boundary, and data bytes outside every readable packed member. A limitation
+gives the byte count and first offset. The listed members are unchanged.
+
+In a complete `inspect-artifact` reply, look for this `unknown` status
+inside the `inventory_artifact` substep. For example, appending four bytes
+after the only packed file, `main.js`, leaves that file listed but makes
+the outer `normalized_result.coverage.status` report `partial`. To read
+the inventory coverage and locate the extra bytes, use this filter.
+
+```sh
+rea inspect-artifact app.asar --detail complete --json |
+  jq '.normalized_result.substeps[].evidence
+      | select(.operation == "inventory_artifact")
+      | .normalized_result | {coverage, limitations}'
+```
+
+For the same archive, `analyze-javascript-application` can report
+`normalized_result.graph.coverage.status: "partial"` with an empty
+`integrity_contradictions` list. Bytes outside the member can leave its
+declared digest intact.

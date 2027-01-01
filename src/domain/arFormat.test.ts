@@ -1,6 +1,13 @@
 import { expect, it } from "vitest";
-import { readArHeader, arInlineName, ArNameTable } from "./arFormat.js";
-import { hasDebPackageHeader } from "./deb/debPackage.js";
+import {
+  AR_HEADER_BYTES,
+  AR_MAGIC,
+  readArHeader,
+  readArMember,
+  arInlineName,
+  ArNameTable,
+  recognizeArPrefix,
+} from "./arFormat.js";
 
 const header = (name: string) =>
   Buffer.from(
@@ -35,12 +42,108 @@ it.each([
   },
 );
 
-it.each(["/12junk", "/-1", "#1/+1", "#1/2x"])(
-  "refuses malformed ar name descriptor %s",
-  (name) => {
-    expect(readArHeader(header(name))).toEqual({ ok: false, error: "name" });
-  },
-);
+it.each([
+  "/12junk",
+  "/-1",
+  "#1/+1",
+  "#1/2x",
+  "/<HYBRIDMAP>/",
+  "/<XFGHASHMAP>",
+  "/<XFGHASHMAP>/x",
+  "/<UNKNOWN>/",
+])("refuses malformed ar name descriptor %s", (name) => {
+  expect(readArHeader(header(name))).toEqual({ ok: false, error: "name" });
+  expect(readArHeader(header(name), "regular", true)).toEqual({
+    ok: false,
+    error: "name",
+  });
+  expect(readArHeader(header(name), "thin")).toEqual({
+    ok: false,
+    error: "name",
+  });
+});
+
+it("classifies /<XFGHASHMAP>/ by position and walks following members", async () => {
+  const xfgHeader = header("/<XFGHASHMAP>/");
+  for (const [kind, allowCoffIndex, expectedKind] of [
+    ["regular", false, "short"],
+    ["regular", true, "coff-index"],
+    ["thin", false, "short"],
+    ["thin", true, "short"],
+  ] as const) {
+    expect(readArHeader(xfgHeader, kind, allowCoffIndex)).toMatchObject({
+      ok: true,
+      value: {
+        name: { kind: expectedKind, value: "/<XFGHASHMAP>/" },
+        size: 4,
+      },
+    });
+  }
+
+  const member = (name: string, body: string): Buffer => {
+    const data = Buffer.from(body);
+    const bytes = Buffer.from(
+      `${name.padEnd(16)}${"0".padEnd(12)}${"0".padEnd(6)}${"0".padEnd(6)}${"100644".padEnd(8)}${String(data.length).padEnd(10)}\u0060\n`,
+    );
+    return Buffer.concat([
+      bytes,
+      data,
+      data.length % 2 === 0 ? Buffer.alloc(0) : Buffer.from("\n"),
+    ]);
+  };
+
+  const archive = Buffer.concat([
+    AR_MAGIC,
+    member("/", "first"),
+    member("/", "second"),
+    member("//", "long-object-name.obj\0"),
+    member("/<XFGHASHMAP>/", "xfg"),
+    member("/0", "one"),
+    member("b.obj/", "two"),
+  ]);
+
+  const walked: Array<{ kind: string; name: string; body: string }> = [];
+  let offset = AR_MAGIC.length;
+  let nameTable: ArNameTable | undefined;
+  let index = 0;
+  while (offset < archive.length) {
+    const step = await readArMember(
+      (start, length) => archive.subarray(start, start + length),
+      archive.length,
+      offset,
+      {
+        archiveKind: "regular",
+        allowCoffIndex: index === 3,
+        nameTable,
+        maxNameBytes: 256,
+      },
+    );
+    expect(step.ok).toBe(true);
+    if (!step.ok) break;
+    const { header: parsed, name, dataOffset, dataSize } = step.value;
+    expect(name.ok).toBe(true);
+    if (!name.ok) break;
+    const body = archive.subarray(dataOffset, dataOffset + dataSize);
+    if (parsed.name.kind === "gnu-table") nameTable = new ArNameTable(body);
+    walked.push({
+      kind: parsed.name.kind,
+      name: name.value,
+      body: body.toString("latin1"),
+    });
+    offset = offset + AR_HEADER_BYTES + parsed.size + (parsed.size % 2);
+    index += 1;
+  }
+
+  expect(offset).toBe(archive.length);
+  expect(walked).toEqual([
+    { kind: "symbol-table", name: "/", body: "first" },
+    { kind: "symbol-table", name: "/", body: "second" },
+    { kind: "gnu-table", name: "//", body: "long-object-name.obj\0" },
+    { kind: "coff-index", name: "/<XFGHASHMAP>/", body: "xfg" },
+    { kind: "gnu-reference", name: "long-object-name.obj", body: "one" },
+    { kind: "short", name: "b.obj", body: "two" },
+  ]);
+});
 
 it("keeps unsigned ar fields separate from signed modification times", () => {
   const bytes = header("x.o/");
@@ -83,13 +186,19 @@ it("keeps invalid optional numeric fields unknown and accepts space-padded value
 it("shares precise Debian recognition for plain and BSD names", () => {
   const prefix = (name: string, data = "2.0\n") =>
     Buffer.concat([Buffer.from("!<arch>\n"), header(name), Buffer.from(data)]);
-  expect(hasDebPackageHeader(prefix("debian-binary/"))).toBe(true);
-  expect(hasDebPackageHeader(prefix(" debian-binary/"))).toBe(false);
+  const deb = { format: "deb", hasMemberHeader: true };
+  const ar = { format: "ar", hasMemberHeader: true };
+  expect(recognizeArPrefix(prefix("debian-binary/"))).toEqual(deb);
+  expect(recognizeArPrefix(prefix(" debian-binary/"))).toEqual(ar);
   const bsd = prefix("#1/13", "debian-binary\0");
   bsd.write("13        ", 8 + 48, "ascii");
-  expect(hasDebPackageHeader(bsd)).toBe(true);
+  expect(recognizeArPrefix(bsd)).toEqual(deb);
+  expect(recognizeArPrefix(bsd.subarray(0, 68))).toEqual(ar);
   bsd[8 + 58] = 0;
-  expect(hasDebPackageHeader(bsd)).toBe(false);
+  expect(recognizeArPrefix(bsd)).toEqual({
+    format: "ar",
+    hasMemberHeader: false,
+  });
 });
 
 it("preserves GNU whitespace and rejects missing delimiters and interior BSD NULs", () => {

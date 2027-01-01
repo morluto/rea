@@ -1,7 +1,6 @@
-import { mkdir, open, rm, writeFile } from "node:fs/promises";
+import { mkdir, open, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { expect, it, vi } from "vitest";
 
 const injected = vi.hoisted(() => ({
@@ -40,7 +39,7 @@ import { createServer } from "../../src/server/createServer.js";
 import { silentLogger } from "../../src/logger.js";
 import { ToolResultDelivery } from "../../src/server/ToolResultDelivery.js";
 import { ok } from "../../src/domain/result.js";
-import { createMcpSchemaValidation } from "../fixtures/mcpSchemaValidation.js";
+import { linkFixtureClient } from "../support/mcp/mcpFixture.js";
 
 const connectSession = async () => {
   const session = createTestBinarySession(
@@ -54,14 +53,10 @@ const connectSession = async () => {
     { kind: "session", session },
     { logger: silentLogger },
   );
-  const client = new Client(
-    { name: "process-snapshot-cleanup", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
+  const client = await linkFixtureClient(server, {
+    name: "process-snapshot-cleanup",
+    version: "1",
+  });
   return { client, server, session };
 };
 
@@ -174,7 +169,6 @@ it("retains and retries the exact snapshot file handle through public MCP captur
     await resources.server.close();
     const closed = await resources.session.close();
     expect(closed.ok).toBe(true);
-    await rm(root, { recursive: true, force: true });
     injected.path = "";
     injected.handle = undefined;
   }

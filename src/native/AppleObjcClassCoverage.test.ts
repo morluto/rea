@@ -26,7 +26,24 @@ const classWithMetaclass = (options: { duplicateRoot?: boolean } = {}) => {
   return bytes;
 };
 
-describe("Objective-C class-object coverage units", () => {
+const inspect = (bytes: Buffer, maxRecords = 100) => {
+  const result = decodeAppleDispatchMetadata(bytes, maxRecords, provenance);
+  const facet = (name: string) =>
+    result.coverage.find(({ facet }) => facet === name);
+  return {
+    classes: result.objc_classes,
+    objects: facet("objc_class_method_ivar_metadata"),
+    list: facet("objc_class_list"),
+  };
+};
+
+const classObject = (is_meta_class: boolean, decode: object) => ({
+  name: "FixtureClass",
+  is_meta_class,
+  decode,
+});
+
+describe("Objective-C class coverage", () => {
   it("decodes deep protocol adoption in child-first order", () => {
     const count = 5_000;
     const bytes = Buffer.alloc(0x1000 + count * 128);
@@ -67,130 +84,72 @@ describe("Objective-C class-object coverage units", () => {
       decode: { status: "decoded", reason: null },
     });
   });
+
   it("counts both admitted class and metaclass records", () => {
-    const result = decodeAppleDispatchMetadata(
-      classWithMetaclass(),
-      100,
-      provenance,
-    );
-
-    expect(result.objc_classes).toMatchObject([
-      {
-        name: "FixtureClass",
-        is_meta_class: false,
-        decode: { status: "decoded" },
-      },
-      {
-        name: "FixtureClass",
-        is_meta_class: true,
-        decode: { status: "decoded" },
-      },
+    const { classes, objects } = inspect(classWithMetaclass());
+    expect(classes).toMatchObject([
+      classObject(false, { status: "decoded" }),
+      classObject(true, { status: "decoded" }),
     ]);
-    expect(
-      result.coverage.find(
-        ({ facet }) => facet === "objc_class_method_ivar_metadata",
-      ),
-    ).toMatchObject({ status: "complete", examined: 2, decoded: 2 });
+    expect(objects).toMatchObject({
+      status: "complete",
+      examined: 2,
+      decoded: 2,
+    });
   });
 
-  it("counts a duplicate class-list identity once while retaining the two class objects", () => {
-    const result = decodeAppleDispatchMetadata(
+  it("counts a duplicate class-list slot without repeating its class objects", () => {
+    const { classes, objects, list } = inspect(
       classWithMetaclass({ duplicateRoot: true }),
-      100,
-      provenance,
     );
-
-    expect(result.objc_classes).toHaveLength(2);
-    expect(
-      result.coverage.find(
-        ({ facet }) => facet === "objc_class_method_ivar_metadata",
-      ),
-    ).toMatchObject({ status: "complete", examined: 2, decoded: 2 });
+    expect(classes).toHaveLength(2);
+    expect(objects).toMatchObject({
+      status: "complete",
+      examined: 2,
+      decoded: 2,
+    });
+    expect(list).toMatchObject({ status: "complete", examined: 2, decoded: 1 });
   });
 
-  it("keeps an admitted malformed class in examined and preserves its failure", () => {
+  it("keeps an unreadable listed class examined and preserves its failure", () => {
     const bytes = classWithMetaclass();
     bytes.writeUInt8(0, 0x900);
-    const result = decodeAppleDispatchMetadata(bytes, 100, provenance);
-
-    expect(result.objc_classes).toEqual([]);
-    expect(
-      result.coverage.find(
-        ({ facet }) => facet === "objc_class_method_ivar_metadata",
-      ),
-    ).toMatchObject({
+    const { classes, objects, list } = inspect(bytes);
+    expect(classes).toEqual([]);
+    expect(objects).toMatchObject({
       status: "partial",
       examined: 1,
       decoded: 0,
       reason: expect.stringContaining("empty name"),
     });
-  });
-
-  it("preserves unknown-root partial facts for both admitted objects", () => {
-    const bytes = classWithMetaclass();
-    bytes.writeUInt32LE(0, 0x300);
-    bytes.writeUInt32LE(1, 0xa40);
-    const result = decodeAppleDispatchMetadata(bytes, 100, provenance);
-
-    expect(result.objc_classes).toMatchObject([
-      {
-        name: "FixtureClass",
-        is_meta_class: false,
-        super_class: null,
-        decode: { status: "partial", reason: "superclass_binding_unresolved" },
-      },
-      {
-        name: "FixtureClass",
-        is_meta_class: true,
-        super_class: null,
-        decode: { status: "partial", reason: "superclass_binding_unresolved" },
-      },
-    ]);
-    expect(
-      result.coverage.find(
-        ({ facet }) => facet === "objc_class_method_ivar_metadata",
-      ),
-    ).toMatchObject({ status: "partial", examined: 2, decoded: 0 });
-  });
-
-  it("keeps object counts and truncation separate when the metaclass exceeds the budget", () => {
-    const result = decodeAppleDispatchMetadata(
-      classWithMetaclass(),
-      2,
-      provenance,
-    );
-
-    expect(result.objc_classes).toMatchObject([
-      {
-        name: "FixtureClass",
-        is_meta_class: false,
-        decode: { status: "decoded" },
-      },
-    ]);
-    expect(
-      result.coverage.find(
-        ({ facet }) => facet === "objc_class_method_ivar_metadata",
-      ),
-    ).toMatchObject({
+    expect(list).toEqual({
+      facet: "objc_class_list",
       status: "partial",
+      reason: "class_objects_unreadable: 1",
       examined: 1,
-      decoded: 1,
-      reason: expect.stringContaining("max_records_reached"),
+      decoded: 0,
     });
   });
-});
 
-describe("Objective-C class-list discovery coverage", () => {
-  const classList = (result: ReturnType<typeof decodeAppleDispatchMetadata>) =>
-    result.coverage.find(({ facet }) => facet === "objc_class_list");
-
-  it("is complete when every listed class is found, however fully it decodes", () => {
+  it("finds every listed class while both objects keep an unresolved superclass", () => {
     const bytes = classWithMetaclass();
     bytes.writeUInt32LE(0, 0x300);
     bytes.writeUInt32LE(1, 0xa40);
-    const result = decodeAppleDispatchMetadata(bytes, 100, provenance);
-
-    expect(classList(result)).toEqual({
+    const { classes, objects, list } = inspect(bytes);
+    const decode = {
+      status: "partial",
+      reason: "superclass_binding_unresolved",
+    };
+    expect(classes).toMatchObject([
+      { ...classObject(false, decode), super_class: null },
+      { ...classObject(true, decode), super_class: null },
+    ]);
+    expect(objects).toMatchObject({
+      status: "partial",
+      examined: 2,
+      decoded: 0,
+    });
+    expect(list).toEqual({
       facet: "objc_class_list",
       status: "complete",
       reason: null,
@@ -199,31 +158,21 @@ describe("Objective-C class-list discovery coverage", () => {
     });
   });
 
-  it("counts list slots, not class identities", () => {
-    const result = decodeAppleDispatchMetadata(
-      classWithMetaclass({ duplicateRoot: true }),
-      100,
-      provenance,
-    );
-
-    expect(classList(result)).toMatchObject({
-      status: "complete",
-      examined: 2,
-      decoded: 1,
-    });
-  });
-
-  it("is partial when a listed class object cannot be read", () => {
-    const bytes = classWithMetaclass();
-    bytes.writeUInt8(0, 0x900);
-    const result = decodeAppleDispatchMetadata(bytes, 100, provenance);
-
-    expect(classList(result)).toEqual({
-      facet: "objc_class_list",
+  it("keeps the class list complete when the budget refuses only the metaclass", () => {
+    const { classes, objects, list } = inspect(classWithMetaclass(), 2);
+    expect(classes).toMatchObject([classObject(false, { status: "decoded" })]);
+    expect(objects).toMatchObject({
       status: "partial",
-      reason: "class_objects_unreadable: 1",
       examined: 1,
-      decoded: 0,
+      decoded: 1,
+      reason: expect.stringContaining("max_records_reached"),
+    });
+    expect(list).toEqual({
+      facet: "objc_class_list",
+      status: "complete",
+      reason: null,
+      examined: 1,
+      decoded: 1,
     });
   });
 
@@ -232,42 +181,17 @@ describe("Objective-C class-list discovery coverage", () => {
     bytes.writeUInt8(0, 0xb00);
     bytes.writeBigUInt64LE(16n, 144);
     bytes.writeBigUInt64LE(base + 0xa00n, 0x188);
-    const result = decodeAppleDispatchMetadata(bytes, 100, provenance);
-
-    expect(classList(result)).toMatchObject({
+    expect(inspect(bytes).list).toMatchObject({
       status: "partial",
       reason: "class_objects_unreadable: 1",
       examined: 2,
     });
   });
 
-  it("is complete when the budget refuses only a listed class's metaclass", () => {
-    const result = decodeAppleDispatchMetadata(
-      classWithMetaclass(),
-      2,
-      provenance,
-    );
-
-    expect(result.objc_classes).toMatchObject([
-      { name: "FixtureClass", is_meta_class: false },
-    ]);
-    expect(classList(result)).toEqual({
-      facet: "objc_class_list",
-      status: "complete",
-      reason: null,
-      examined: 1,
-      decoded: 1,
-    });
-  });
-
-  it("is partial when the record budget stops before the list ends", () => {
-    const result = decodeAppleDispatchMetadata(
-      classWithMetaclass({ duplicateRoot: true }),
-      1,
-      provenance,
-    );
-
-    expect(classList(result)).toEqual({
+  it("is partial when the record budget stops before the class list ends", () => {
+    expect(
+      inspect(classWithMetaclass({ duplicateRoot: true }), 1).list,
+    ).toEqual({
       facet: "objc_class_list",
       status: "partial",
       reason: "max_records_reached",

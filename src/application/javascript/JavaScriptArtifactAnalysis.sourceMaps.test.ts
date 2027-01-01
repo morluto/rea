@@ -1,8 +1,7 @@
 import { expect, it } from "vitest";
 
 import { analyzeArtifactFiles } from "../../../tests/fixtures/javascriptArtifactAnalysis.js";
-
-const HASH = "a".repeat(64);
+import { inventorySource } from "../../../tests/fixtures/javascriptWorkerSource.js";
 
 it("retains resolved source declarations, Unicode spelling and null source positions", async () => {
   const sourceMapText = JSON.stringify({
@@ -17,13 +16,9 @@ it("retains resolved source declarations, Unicode spelling and null source posit
   const { analysis } = await analyzeArtifactFiles({
     files: [
       {
-        path: "dist/main.js.map",
-        container_sha256: HASH,
-        sha256: HASH,
+        ...inventorySource("dist/main.js.map"),
         bytes: Buffer.byteLength(sourceMapText),
-        inventory_artifact_id: "artifact_test",
         kind: "source-map",
-        unpacked: false,
         text: { included: true, value: sourceMapText },
       },
     ],
@@ -32,20 +27,22 @@ it("retains resolved source declarations, Unicode spelling and null source posit
     text_bytes_read: Buffer.byteLength(sourceMapText),
     invalid_utf8_files: 0,
   });
-  const originals = analysis.source_maps[0]?.sources;
-  const original = originals?.[0];
-  expect(originals?.[1]?.reference).toBeNull();
-  expect(originals?.[2]?.reference?.resolution).toEqual({
-    kind: "artifact-relative",
-    path: "src/other.ts",
-  });
-  expect(original?.reference).toMatchObject({
-    source_name: "cafe\u0301.ts",
-    source_root: "../src/",
-    map_path: "dist/main.js.map",
-    resolution: {
-      kind: "artifact-relative",
-      path: "src/cafe\u0301.ts",
+  expect(analysis.source_maps[0]?.sources).toMatchObject([
+    {
+      source_index: 0,
+      reference: {
+        source_name: "cafe\u0301.ts",
+        source_root: "../src/",
+        map_path: "dist/main.js.map",
+        resolution: { kind: "artifact-relative", path: "src/cafe\u0301.ts" },
+      },
     },
-  });
+    { source_index: 1, reference: null, content: null },
+    {
+      source_index: 2,
+      reference: {
+        resolution: { kind: "artifact-relative", path: "src/other.ts" },
+      },
+    },
+  ]);
 });

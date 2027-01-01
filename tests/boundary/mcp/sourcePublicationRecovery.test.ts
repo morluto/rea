@@ -1,7 +1,6 @@
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
-import type { Client } from "@modelcontextprotocol/client";
 import { STDIO_DEFAULT_MAX_BUFFER_SIZE } from "@modelcontextprotocol/server";
-import { expect, it } from "vitest";
+import { expect, it, onTestFinished } from "vitest";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createTestProviderRouter } from "../../fixtures/binarySession.js";
@@ -18,41 +17,81 @@ import { ok } from "../../../src/domain/result.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { connectFixtureClient } from "../../support/mcp/mcpFixture.js";
 
-const withOpenComFixture = async (
-  {
-    server,
-    session,
-    name,
-    path,
-  }: {
-    server: ReturnType<typeof createServer>;
-    session: BinarySession;
-    name: string;
-    path: string;
-  },
-  check: (client: Client) => Promise<void>,
-): Promise<void> => {
+const IDENTITY = { id: "fixture", name: "Fixture", version: "1" };
+const CALL = {
+  name: "address_name",
+  arguments: { document: "fixture", address: "0x100" },
+};
+
+const sourceEvidence = (result: string) =>
+  createEvidence(
+    unknownTarget("not-observed"),
+    IDENTITY,
+    { operation: "health", parameters: {}, result },
+    { immutable: true },
+  );
+
+const openPublicationSession = async (
+  result: string,
+  sources: readonly Evidence[],
+  limits: ConstructorParameters<typeof InvestigationRecords>[0],
+  environment: NodeJS.ProcessEnv = process.env,
+) => {
+  const path = join(
+    await createTestTempDirectory("rea-source-publication-"),
+    "fixture.com",
+  );
+  await writeFile(path, Buffer.from([0xb8, 0, 0x4c, 0xcd, 0x21]));
+  const execution = createAnalysisExecution(result, IDENTITY, {
+    sourceEvidence: sources,
+  });
+  const router = createTestProviderRouter(() => ({
+    execute: async () => ok(execution),
+    close: async () => ok(null),
+  }));
+  const records = new InvestigationRecords(limits);
+  const session = new BinarySession(router, records);
   const resources: Array<{ close(): Promise<void> }> = [];
-  try {
-    const client = await connectFixtureClient(
-      server,
-      { name, version: "1" },
-      resources,
-    );
-    expect(
-      (
-        await client.callTool({
-          name: "open_binary",
-          arguments: { path, format: "dos-com" },
-        })
-      ).isError,
-    ).not.toBe(true);
-    await check(client);
-  } finally {
+  onTestFinished(async () => {
     for (const resource of resources) await resource.close();
     await session.close();
-  }
+  });
+  const client = await connectFixtureClient(
+    createServer({ kind: "session", session }, { environment }),
+    { name: "source-publication", version: "1" },
+    resources,
+  );
+  const opened = await client.callTool({
+    name: "open_binary",
+    arguments: { path, format: "dos-com" },
+  });
+  expect(opened.isError).not.toBe(true);
+  const refusedCall = async () => {
+    const response = await client.callTool(CALL, { timeout: 120_000 });
+    expect(response.isError).toBe(true);
+    return parseMcpToolError(response).error;
+  };
+  return { client, execution, path, records, refusedCall, session };
 };
+
+const HEADROOM_OMISSION = {
+  code: "resource_constraint",
+  details: {
+    completed_observation_omitted: {
+      reason: "insufficient-authentication-headroom",
+      source_closure: "not-established",
+    },
+  },
+};
+
+type SourceKind =
+  | "small"
+  | "invalid"
+  | "invalid-id"
+  | "invalid-json"
+  | "invalid-null"
+  | "large"
+  | "large-limited";
 
 const assertPublication = ({
   error,
@@ -68,14 +107,7 @@ const assertPublication = ({
   error: ReturnType<typeof parseMcpToolError>["error"];
   source: Evidence;
   primary: Evidence | undefined;
-  sourceKind:
-    | "small"
-    | "invalid"
-    | "invalid-id"
-    | "invalid-json"
-    | "invalid-null"
-    | "large"
-    | "large-limited";
+  sourceKind: SourceKind;
   primaryKind: "small" | "large";
   preexisting: boolean;
   differentPath: boolean;
@@ -83,10 +115,7 @@ const assertPublication = ({
   session: BinarySession;
 }): void => {
   expect(error.code).toBe(
-    sourceKind === "invalid" ||
-      sourceKind === "invalid-id" ||
-      sourceKind === "invalid-json" ||
-      sourceKind === "invalid-null"
+    sourceKind.startsWith("invalid")
       ? "evidence_integrity_mismatch"
       : "resource_constraint",
   );
@@ -109,12 +138,7 @@ const assertPublication = ({
         evidence_id: source.evidence_id,
       },
     });
-  if (
-    sourceKind === "invalid" ||
-    sourceKind === "invalid-id" ||
-    sourceKind === "invalid-json" ||
-    sourceKind === "invalid-null"
-  )
+  if (sourceKind.startsWith("invalid"))
     expect(error.details).not.toHaveProperty("partial_observation");
   if (preexisting && differentPath)
     expect(error.details).toMatchObject({
@@ -174,88 +198,34 @@ const assertPublication = ({
 };
 
 it.each([
-  {
-    source: "small",
-    primary: "small",
-    preexisting: false,
-    differentPath: false,
-  },
-  {
-    source: "invalid",
-    primary: "small",
-    preexisting: false,
-    differentPath: false,
-  },
-  {
-    source: "invalid-id",
-    primary: "small",
-    preexisting: false,
-    differentPath: false,
-  },
-  {
-    source: "invalid-json",
-    primary: "small",
-    preexisting: false,
-    differentPath: false,
-  },
-  {
-    source: "invalid-null",
-    primary: "small",
-    preexisting: false,
-    differentPath: false,
-  },
-  {
-    source: "large",
-    primary: "small",
-    preexisting: false,
-    differentPath: false,
-  },
-  {
-    source: "large-limited",
-    primary: "small",
-    preexisting: false,
-    differentPath: false,
-  },
-  {
-    source: "small",
-    primary: "large",
-    preexisting: false,
-    differentPath: false,
-  },
-  {
-    source: "large",
-    primary: "large",
-    preexisting: false,
-    differentPath: false,
-  },
-  {
-    source: "large",
-    primary: "small",
-    preexisting: true,
-    differentPath: false,
-  },
+  { source: "small", primary: "small" },
+  { source: "invalid", primary: "small" },
+  { source: "invalid-id", primary: "small" },
+  { source: "invalid-json", primary: "small" },
+  { source: "invalid-null", primary: "small" },
+  { source: "large", primary: "small" },
+  { source: "large-limited", primary: "small" },
+  { source: "small", primary: "large" },
+  { source: "large", primary: "large" },
+  { source: "large", primary: "small", preexisting: true },
   { source: "large", primary: "small", preexisting: true, differentPath: true },
-] as const)(
+] satisfies readonly {
+  source: SourceKind;
+  primary: "small" | "large";
+  preexisting?: boolean;
+  differentPath?: boolean;
+}[])(
   "retains independently bounded primary and source failure ($source source, $primary primary, preexisting: $preexisting, different path: $differentPath)",
   async ({
     source: sourceKind,
     primary: primaryKind,
-    preexisting,
-    differentPath,
+    preexisting = false,
+    differentPath = false,
   }) => {
-    const identity = { id: "fixture", name: "Fixture", version: "1" };
-    const base = createEvidence(
-      unknownTarget("not-observed"),
-      identity,
-      {
-        operation: "health",
-        parameters: {},
-        result:
-          sourceKind === "large" || sourceKind === "large-limited"
-            ? "s".repeat(STDIO_DEFAULT_MAX_BUFFER_SIZE + 65536)
-            : "source fact",
-      },
-      { immutable: true },
+    const base = sourceEvidence(
+      sourceKind.startsWith("large")
+        ? "s".repeat(STDIO_DEFAULT_MAX_BUFFER_SIZE + 65536)
+        : "source fact",
     );
     const source =
       sourceKind === "invalid"
@@ -274,303 +244,113 @@ it.each([
       primaryKind === "large"
         ? "p".repeat(STDIO_DEFAULT_MAX_BUFFER_SIZE + 65536)
         : "completed primary";
-    const path = join(
-      await createTestTempDirectory("rea-source-publication-"),
-      "fixture.com",
-    );
-    await writeFile(path, Buffer.from([0xb8, 0, 0x4c, 0xcd, 0x21]));
-    const router = createTestProviderRouter(() => ({
-      execute: async () =>
-        ok(
-          createAnalysisExecution(result, identity, {
-            sourceEvidence: [source],
-          }),
-        ),
-      close: async () => ok(null),
-    }));
-    const records = new InvestigationRecords({
-      maximumRepresentationBytes: preexisting ? 20000 : 0,
-      ...(sourceKind === "large-limited"
-        ? { availableAuthenticationBytes: () => 200000 }
-        : {}),
-    });
-    const session = new BinarySession(router, records);
-    const server = createServer({ kind: "session", session });
-    await withOpenComFixture(
-      { server, session, name: "source-publication", path },
-      async (client) => {
-        const target = session.activeTarget();
-        if (target === undefined) throw new Error("Expected open target");
-        const primary = preexisting
-          ? createAnalysisExecutionEvidence(
-              "address_name",
-              { document: "fixture", address: "0x100" },
-              {
-                ...createAnalysisExecution(result, identity, {
-                  sourceEvidence: [source],
-                }),
-                subject: differentPath
-                  ? { ...target, path: `${path}.old` }
-                  : target,
-              },
-              "observed",
-            )
-          : undefined;
-        if (primary !== undefined)
-          expect(session.recordEvidence(primary).ok).toBe(true);
-        const response = await client.callTool(
+    const { client, execution, path, records, refusedCall, session } =
+      await openPublicationSession(result, [source], {
+        maximumRepresentationBytes: preexisting ? 20000 : 0,
+        ...(sourceKind === "large-limited"
+          ? { availableAuthenticationBytes: () => 200000 }
+          : {}),
+      });
+    const target = session.activeTarget();
+    if (target === undefined) throw new Error("Expected open target");
+    const primary = preexisting
+      ? createAnalysisExecutionEvidence(
+          CALL.name,
+          CALL.arguments,
           {
-            name: "address_name",
-            arguments: { document: "fixture", address: "0x100" },
+            ...execution,
+            subject: differentPath
+              ? { ...target, path: `${path}.old` }
+              : target,
           },
-          { timeout: 120000 },
-        );
-        expect(response.isError).toBe(true);
-        const error = parseMcpToolError(response).error;
-        assertPublication({
-          error,
-          source,
-          primary,
-          sourceKind,
-          primaryKind,
-          preexisting,
-          differentPath,
-          selectedPath: path,
-          session,
-        });
-        expect(records.statistics().evidenceRecords).toBe(preexisting ? 1 : 0);
-        expect(
-          (
-            await client.callTool({
-              name: "get_evidence_bundle",
-              arguments: { detail: "summary" },
-            })
-          ).isError,
-        ).not.toBe(true);
-      },
-    );
+          "observed",
+        )
+      : undefined;
+    if (primary !== undefined)
+      expect(session.recordEvidence(primary).ok).toBe(true);
+    assertPublication({
+      error: await refusedCall(),
+      source,
+      primary,
+      sourceKind,
+      primaryKind,
+      preexisting,
+      differentPath,
+      selectedPath: path,
+      session,
+    });
+    expect(records.statistics().evidenceRecords).toBe(preexisting ? 1 : 0);
+    const summary = await client.callTool({
+      name: "get_evidence_bundle",
+      arguments: { detail: "summary" },
+    });
+    expect(summary.isError).not.toBe(true);
   },
 );
 
 it("reports omission when the primary cannot be safely authenticated", async () => {
-  const identity = { id: "fixture", name: "Fixture", version: "1" };
-  const source = createEvidence(
-    unknownTarget("not-observed"),
-    identity,
-    { operation: "health", parameters: {}, result: "source" },
-    { immutable: true },
-  );
-  const path = join(
-    await createTestTempDirectory("rea-recovery-headroom-"),
-    "fixture.com",
-  );
-  await writeFile(path, Buffer.from([0xb8, 0, 0x4c, 0xcd, 0x21]));
-  const router = createTestProviderRouter(() => ({
-    execute: async () =>
-      ok(
-        createAnalysisExecution("primary", identity, {
-          sourceEvidence: [source],
-        }),
-      ),
-    close: async () => ok(null),
-  }));
-  const records = new InvestigationRecords({
+  const source = sourceEvidence("source");
+  const { refusedCall } = await openPublicationSession("primary", [source], {
     maximumRepresentationBytes: 0,
     availableAuthenticationBytes: () => 0,
   });
-  const session = new BinarySession(router, records);
-  const server = createServer({ kind: "session", session });
-  await withOpenComFixture(
-    { server, session, name: "recovery-headroom", path },
-    async (client) => {
-      const response = await client.callTool({
-        name: "address_name",
-        arguments: { document: "fixture", address: "0x100" },
-      });
-      const error = parseMcpToolError(response).error;
-      expect(error).toMatchObject({
-        code: "resource_constraint",
-        details: {
-          partial_observation: {
-            kind: "unretained-evidence",
-            evidence: { evidence_id: source.evidence_id },
-          },
-          completed_observation_omitted: {
-            reason: "insufficient-authentication-headroom",
-            source_closure: "not-established",
-          },
-        },
-      });
-      expect(error.details).not.toHaveProperty("completed_observation");
+  const error = await refusedCall();
+  expect(error).toMatchObject(HEADROOM_OMISSION);
+  expect(error.details).toMatchObject({
+    partial_observation: {
+      kind: "unretained-evidence",
+      evidence: { evidence_id: source.evidence_id },
     },
-  );
+  });
+  expect(error.details).not.toHaveProperty("completed_observation");
 });
 
 it("accounts for a wide source ID list before constructing recovery Evidence", async () => {
-  const identity = { id: "fixture", name: "Fixture", version: "1" };
-  const source = createEvidence(
-    unknownTarget("not-observed"),
-    identity,
-    { operation: "health", parameters: {}, result: "source" },
-    { immutable: true },
-  );
-  const path = join(
-    await createTestTempDirectory("rea-wide-recovery-"),
-    "fixture.com",
-  );
-  await writeFile(path, Buffer.from([0xb8, 0, 0x4c, 0xcd, 0x21]));
-  const sources = Array.from({ length: 5000 }, () => source);
-  const router = createTestProviderRouter(() => ({
-    execute: async () =>
-      ok(
-        createAnalysisExecution("primary", identity, {
-          sourceEvidence: sources,
-        }),
-      ),
-    close: async () => ok(null),
-  }));
-  const records = new InvestigationRecords({
+  const sources = Array<Evidence>(5000).fill(sourceEvidence("source"));
+  const { refusedCall } = await openPublicationSession("primary", sources, {
     maximumRepresentationBytes: 0,
     availableAuthenticationBytes: () => 100000,
   });
-  const session = new BinarySession(router, records);
-  const server = createServer({ kind: "session", session });
-  await withOpenComFixture(
-    { server, session, name: "wide-recovery", path },
-    async (client) => {
-      const response = await client.callTool({
-        name: "address_name",
-        arguments: { document: "fixture", address: "0x100" },
-      });
-      const error = parseMcpToolError(response).error;
-      expect(error).toMatchObject({
-        code: "resource_constraint",
-        details: {
-          completed_observation_omitted: {
-            reason: "insufficient-authentication-headroom",
-            source_closure: "not-established",
-          },
-        },
-      });
-      expect(error.details).not.toHaveProperty("completed_observation");
-    },
-  );
+  const error = await refusedCall();
+  expect(error).toMatchObject(HEADROOM_OMISSION);
+  expect(error.details).not.toHaveProperty("completed_observation");
 });
 
-it.each(["compact"] as const)(
-  "reports omitted primary when a retained provider source precedes an authentication refusal (%s)",
-  async (profile) => {
-    const identity = { id: "fixture", name: "Fixture", version: "1" };
-    const source = createEvidence(
-      unknownTarget("not-observed"),
-      identity,
-      { operation: "health", parameters: {}, result: "historical source" },
-      { immutable: true },
-    );
-    const path = join(
-      await createTestTempDirectory("rea-source-primary-headroom-"),
-      "fixture.com",
-    );
-    await writeFile(path, Buffer.from([0xb8, 0, 0x4c, 0xcd, 0x21]));
-    const router = createTestProviderRouter(() => ({
-      execute: async () =>
-        ok(
-          createAnalysisExecution("completed primary", identity, {
-            sourceEvidence: [source],
-          }),
-        ),
-      close: async () => ok(null),
-    }));
-    const records = new InvestigationRecords({
+it("reports omitted primary when a retained provider source precedes an authentication refusal", async () => {
+  const source = sourceEvidence("historical source");
+  const { records, refusedCall, session } = await openPublicationSession(
+    "completed primary",
+    [source],
+    {
       maximumRepresentationBytes: 1000000,
       availableAuthenticationBytes: () => 0,
-    });
-    const session = new BinarySession(router, records);
-    const server = createServer(
-      { kind: "session", session },
-      {
-        environment: { ...process.env, REA_MCP_OUTPUT_SCHEMA_PROFILE: profile },
-      },
-    );
-    await withOpenComFixture(
-      { server, session, name: "source-primary-headroom", path },
-      async (client) => {
-        const response = await client.callTool({
-          name: "address_name",
-          arguments: { document: "fixture", address: "0x100" },
-        });
-        expect(response.isError).toBe(true);
-        expect(parseMcpToolError(response).error).toMatchObject({
-          code: "resource_constraint",
-          details: {
-            completed_observation_omitted: {
-              reason: "insufficient-authentication-headroom",
-              source_closure: "not-established",
-            },
-          },
-        });
-        expect(records.statistics().evidenceRecords).toBe(1);
-        expect(session.hasEvidence(source.evidence_id)).toBe(true);
-      },
-    );
-  },
-);
+    },
+    { ...process.env, REA_MCP_OUTPUT_SCHEMA_PROFILE: "compact" },
+  );
+  expect(await refusedCall()).toMatchObject(HEADROOM_OMISSION);
+  expect(records.statistics().evidenceRecords).toBe(1);
+  expect(session.hasEvidence(source.evidence_id)).toBe(true);
+});
 
 it("accounts for source links before admitting a completed direct observation", async () => {
-  const identity = { id: "fixture", name: "Fixture", version: "1" };
-  const source = createEvidence(
-    unknownTarget("not-observed"),
-    identity,
-    { operation: "health", parameters: {}, result: "source" },
-    { immutable: true },
-  );
-  const path = join(
-    await createTestTempDirectory("rea-wide-primary-admission-"),
-    "fixture.com",
-  );
-  await writeFile(path, Buffer.from([0xb8, 0, 0x4c, 0xcd, 0x21]));
-  const router = createTestProviderRouter(() => ({
-    execute: async () =>
-      ok(
-        createAnalysisExecution("primary", identity, {
-          sourceEvidence: Array.from({ length: 5000 }, () => source),
-        }),
-      ),
-    close: async () => ok(null),
-  }));
-  const records = new InvestigationRecords({
-    maximumRepresentationBytes: 1000000,
-    availableAuthenticationBytes: () => 100000,
-  });
-  const session = new BinarySession(router, records);
-  const server = createServer({ kind: "session", session });
-  await withOpenComFixture(
-    { server, session, name: "wide-primary-admission", path },
-    async (client) => {
-      const response = await client.callTool({
-        name: "address_name",
-        arguments: { document: "fixture", address: "0x100" },
-      });
-      expect(response.isError).toBe(true);
-      const error = parseMcpToolError(response).error;
-      expect(error).toMatchObject({
-        code: "resource_constraint",
-        details: {
-          completed_observation_omitted: {
-            reason: "insufficient-authentication-headroom",
-            source_closure: "not-established",
-          },
-        },
-      });
-      expect(error.details?.reported_limits).toMatchObject({
-        available_heap_bytes: 100000,
-      });
-      const reported = error.details?.reported_limits as
-        | { projected_value_bytes: number }
-        | undefined;
-      expect(reported?.projected_value_bytes).toBeGreaterThan(100000);
-      expect(records.statistics().evidenceRecords).toBe(1);
-      expect(session.hasEvidence(source.evidence_id)).toBe(true);
+  const source = sourceEvidence("source");
+  const { records, refusedCall, session } = await openPublicationSession(
+    "primary",
+    Array<Evidence>(5000).fill(source),
+    {
+      maximumRepresentationBytes: 1000000,
+      availableAuthenticationBytes: () => 100000,
     },
   );
+  const error = await refusedCall();
+  expect(error).toMatchObject(HEADROOM_OMISSION);
+  expect(error.details?.reported_limits).toMatchObject({
+    available_heap_bytes: 100000,
+  });
+  const reported = error.details?.reported_limits as
+    | { projected_value_bytes: number }
+    | undefined;
+  expect(reported?.projected_value_bytes).toBeGreaterThan(100000);
+  expect(records.statistics().evidenceRecords).toBe(1);
+  expect(session.hasEvidence(source.evidence_id)).toBe(true);
 });

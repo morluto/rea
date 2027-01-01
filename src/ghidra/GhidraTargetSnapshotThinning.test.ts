@@ -158,52 +158,37 @@ describe("Ghidra universal Mach-O import thinning", () => {
   });
 
   it.each([
-    { name: "a middle slice", selected: 1 },
-    { name: "the first slice", selected: 0 },
-  ])(
-    "copies exactly $name when later slices follow it across read boundaries",
-    async ({ selected }) => {
-      const arm64 = { cpu: 0x0100000c, size: 33464 };
-      const x86_64 = { cpu: 0x01000007, size: 8480 };
-      const layout =
-        selected === 1
-          ? [
-              { ...x86_64, offset: 4096 },
-              { ...arm64, offset: 16384 },
-              { cpu: 0x00000007, offset: 65536, size: 33464 },
-            ]
-          : [
-              { ...arm64, offset: 16384 },
-              { ...x86_64, offset: 98304 },
-            ];
-      const bytes = largeUniversal(layout);
-      const { directory, target, slice } = await universalTarget(
-        bytes,
-        "arm64",
-      );
-      const snapshot = await createGhidraTargetSnapshot(
-        target.path,
-        directory,
-        target.sha256,
-        { platform: "linux", slice: target.universalSlice },
-      );
-      const copied = await readFile(snapshot.path);
-      expect(copied.length, "no byte after the slice is copied").toBe(
-        arm64.size,
-      );
-      expect(copied.equals(slice)).toBe(true);
-      expect(snapshot.sha256).toBe(sha256(slice));
+    {
+      name: "a middle slice",
+      size: 33464,
+      layout: [
+        { cpu: 0x01000007, offset: 4096, size: 8480 },
+        { cpu: 0x0100000c, offset: 16384, size: 33464 },
+        { cpu: 0x00000007, offset: 65536, size: 33464 },
+      ],
     },
-  );
-
-  it("copies a selected slice spanning several read chunks exactly", async () => {
-    const arm64 = { cpu: 0x0100000c, offset: 61440, size: 139267 };
-    const bytes = largeUniversal([
-      { cpu: 0x01000007, offset: 4096, size: 8480 },
-      arm64,
-      { cpu: 0x00000007, offset: 204800, size: 33464 },
-    ]);
-    const { directory, target, slice } = await universalTarget(bytes, "arm64");
+    {
+      name: "the first slice",
+      size: 33464,
+      layout: [
+        { cpu: 0x0100000c, offset: 16384, size: 33464 },
+        { cpu: 0x01000007, offset: 98304, size: 8480 },
+      ],
+    },
+    {
+      name: "a slice spanning several read chunks",
+      size: 139267,
+      layout: [
+        { cpu: 0x01000007, offset: 4096, size: 8480 },
+        { cpu: 0x0100000c, offset: 61440, size: 139267 },
+        { cpu: 0x00000007, offset: 204800, size: 33464 },
+      ],
+    },
+  ])("copies exactly $name", async ({ size, layout }) => {
+    const { directory, target, slice } = await universalTarget(
+      largeUniversal(layout),
+      "arm64",
+    );
     const snapshot = await createGhidraTargetSnapshot(
       target.path,
       directory,
@@ -211,9 +196,7 @@ describe("Ghidra universal Mach-O import thinning", () => {
       { platform: "linux", slice: target.universalSlice },
     );
     const copied = await readFile(snapshot.path);
-    expect(copied.length, "no byte before or after the slice is copied").toBe(
-      arm64.size,
-    );
+    expect(copied.length, "no byte outside the slice is copied").toBe(size);
     expect(copied.equals(slice)).toBe(true);
     expect(snapshot.sha256).toBe(sha256(slice));
   });

@@ -1,3 +1,4 @@
+import { yamlStringTag } from "../domain/yamlString.js";
 import { isWordCharacter } from "../domain/wordCharacter.js";
 import { hasUnpairedSurrogate } from "../kernel/hasUnpairedSurrogate.js";
 /*
@@ -26,8 +27,6 @@ import { hasUnpairedSurrogate } from "../kernel/hasUnpairedSurrogate.js";
 import { createRequire } from "node:module";
 import { edgeSpan } from "../kernel/trimEdges.js";
 
-import { encode as encodeToon } from "@toon-format/toon";
-
 import type { CliOutputFormat } from "./cliOutput.js";
 import type { AnalysisInputError } from "../domain/analysisErrorCore.js";
 import { invalidAnalysisInputValue } from "../domain/inputIssueProjection.js";
@@ -36,6 +35,7 @@ import { err, ok, type Result } from "../domain/result.js";
 import { isRecord } from "../kernel/isRecord.js";
 
 type Yaml = typeof import("yaml");
+type Toon = typeof import("@toon-format/toon");
 
 export interface CliDelimitedOutputOptions {
   readonly fields: readonly string[];
@@ -44,19 +44,15 @@ export interface CliDelimitedOutputOptions {
 
 type DelimitedScalar = string | number | boolean | null | undefined;
 
-export const containsUnpairedSurrogate = (value: unknown): boolean => {
-  return containsText(value, hasUnpairedSurrogate);
-};
+export const containsUnpairedSurrogate = (value: unknown): boolean =>
+  containsUnrepresentableText(value, "toon");
 
 export const containsUnrepresentableMarkdown = (value: unknown): boolean =>
-  containsText(
-    value,
-    (text) => text.includes("\u0000") || hasUnpairedSurrogate(text),
-  );
+  containsUnrepresentableText(value, "md");
 
-const containsText = (
+const containsUnrepresentableText = (
   value: unknown,
-  predicate: (text: string) => boolean,
+  format: "toon" | "md",
 ): boolean => {
   const pending: Iterator<unknown>[] = [[value][Symbol.iterator]()];
   const seen = new WeakSet<object>();
@@ -68,25 +64,37 @@ const containsText = (
     }
     const current: unknown = next.value;
     if (typeof current === "string") {
-      if (predicate(current)) return true;
+      if (
+        (format === "md" && current.includes("\u0000")) ||
+        hasUnpairedSurrogate(current)
+      )
+        return true;
       continue;
     }
     if (typeof current !== "object" || current === null || seen.has(current))
       continue;
     seen.add(current);
-    pending.push(outputValues(current));
+    pending.push(outputValues(current, format));
   }
   return false;
 };
 
-function* outputValues(value: object): Generator<unknown> {
+function* outputValues(
+  value: object,
+  format: "toon" | "md",
+): Generator<unknown> {
   if (Array.isArray(value)) {
     yield* value;
     return;
   }
-  for (const key of Object.keys(value)) {
+  const record = value as Record<string, unknown>;
+  if (format === "md") {
+    for (const entry of markdownFields(record)) yield* entry;
+    return;
+  }
+  for (const key of Object.keys(record)) {
     yield key;
-    yield (value as Record<string, unknown>)[key];
+    yield record[key];
   }
 }
 
@@ -122,6 +130,11 @@ export const formatCliOutput = (
     : formatDocument(value, format);
 };
 
+export const terminateCliOutput = (
+  text: string,
+  format: CliOutputFormat,
+): string => (format === "yaml" ? text : `${text}\n`);
+
 const stringifyJson = (value: unknown, indent?: number): string =>
   JSON.stringify(
     value,
@@ -134,6 +147,32 @@ let yaml: Yaml | undefined;
 const loadYaml = (): Yaml =>
   (yaml ??= createRequire(import.meta.url)("yaml") as Yaml);
 
+let toon: Toon | undefined;
+export const loadToonEncoder = (): Toon =>
+  (toon ??= createRequire(import.meta.url)("@toon-format/toon") as Toon);
+
+const formatYaml = (value: unknown): string => {
+  const { Document, isMap, isScalar, Scalar } = loadYaml();
+  const document = new Document(value, {
+    customTags: (tags) => tags.map(yamlStringTag),
+    aliasDuplicateObjects: false,
+    compat: "yaml-1.1",
+  });
+  const root = document.contents;
+  const first = isMap(root) ? root.items[0]?.key : root;
+  if (
+    isScalar(first) &&
+    typeof first.value === "string" &&
+    (first.value.startsWith("\ufeff") || first.value.includes("\n"))
+  )
+    first.type = Scalar.QUOTE_DOUBLE;
+  return document.toString({
+    blockQuote: "literal",
+    doubleQuotedAsJSON: true,
+    ...(isScalar(root) ? { lineWidth: 0 } : {}),
+  });
+};
+
 const formatDocument = (
   value: unknown,
   format: "toon" | "json" | "yaml" | "jsonl",
@@ -143,13 +182,17 @@ const formatDocument = (
     case "json":
       return stringifyJson(value, 2);
     case "yaml":
-      return loadYaml().stringify(value);
+      return formatYaml(value);
     case "jsonl":
       return Array.isArray(value)
         ? value.map((item) => stringifyJson(item)).join("\n")
         : stringifyJson(value);
     case "toon":
-      return isScalar(value) ? String(value) : encodeToon(value);
+      return typeof value !== "string" &&
+        typeof value !== "bigint" &&
+        isScalar(value)
+        ? String(value)
+        : loadToonEncoder().encode(value);
   }
 };
 
@@ -167,7 +210,7 @@ export const prepareDelimitedOutput = (
     typeof metadata.command === "string" ? metadata.command : undefined;
   const invalid = (path: readonly string[], message: string) =>
     err(delimitedOutputInputError(path, message, operation));
-  if (!isPlainObjectArray(rows))
+  if (!isRecordArray(rows, "plain"))
     return invalid(
       ["--filter-output"],
       Array.isArray(rows)
@@ -262,28 +305,26 @@ const encodeDelimitedScalar = (
 const isSpreadsheetFormula = (value: string): boolean =>
   /^[\u0000-\u0020]*[=+\-@]/u.test(value) || /^[\t\r]/u.test(value);
 
-const isPlainObjectArray = (
+const isRecordArray = (
   value: unknown,
-): value is readonly Readonly<Record<string, unknown>>[] =>
-  Array.isArray(value) &&
-  value.every(
-    (row: unknown) =>
-      isRecord(row) &&
-      (Object.getPrototypeOf(row) === Object.prototype ||
-        Object.getPrototypeOf(row) === null),
-  );
+  kind: "plain" | "any",
+): value is Record<string, unknown>[] => {
+  if (!Array.isArray(value)) return false;
+  for (const row of value) {
+    if (!isRecord(row)) return false;
+    if (kind === "plain") {
+      const prototype: unknown = Object.getPrototypeOf(row);
+      if (prototype !== Object.prototype && prototype !== null) return false;
+    }
+  }
+  return true;
+};
 
 const isScalar = (value: unknown): boolean =>
   value === null || value === undefined || typeof value !== "object";
 
 const isFlatObject = (value: Record<string, unknown>): boolean =>
   Object.values(value).every(isScalar);
-
-const isObjectArray = (value: unknown): value is Record<string, unknown>[] =>
-  Array.isArray(value) &&
-  value.length > 0 &&
-  value.every((item) => isRecord(item)) &&
-  value.some((item) => Object.keys(item).length > 0);
 
 const escapeInlineSyntax = (
   match: string,
@@ -350,9 +391,9 @@ const markdownHeadingKey = (key: string): string =>
 const markdownHeading = (path: readonly string[]): string =>
   `## ${escapeMarkdownText(path.join("."))}\n\n`;
 
-const markdownEdgeWhitespace = /[\t\f \p{Z}\ufeff]/u;
+const markdownEdgeWhitespace = /\s/u;
 
-const encodeMarkdownTableCell = (value: string): string =>
+export const encodeMarkdownTableCell = (value: string): string =>
   encodeMarkdownEdges(escapeTableCell(value));
 
 const MAX_TABLE_EXPANSION = 4;
@@ -393,10 +434,22 @@ const markdownCell = (value: unknown): string =>
       ? ""
       : String(value);
 
+function* markdownFields(
+  value: Record<string, unknown>,
+): Generator<[string, unknown]> {
+  for (const name of Object.keys(value)) {
+    const child = value[name];
+    if (child !== undefined) yield [name, child];
+  }
+}
+
 const formatKeyValueTable = (value: Record<string, unknown>): string =>
   renderTable(
     ["Key", "Value"],
-    Object.entries(value).map(([key, child]) => [key, markdownCell(child)]),
+    Array.from(markdownFields(value), ([key, child]) => [
+      key,
+      markdownCell(child),
+    ]),
   );
 
 const formatObjectTable = (
@@ -405,9 +458,10 @@ const formatObjectTable = (
   const keys = new Set<string>();
   let fields = 0;
   for (const item of items) {
-    const names = Object.keys(item);
-    fields += names.length;
-    for (const name of names) keys.add(name);
+    for (const [name] of markdownFields(item)) {
+      fields++;
+      keys.add(name);
+    }
   }
   if (keys.size * items.length > MAX_TABLE_EXPANSION * fields)
     return renderTable(
@@ -415,7 +469,7 @@ const formatObjectTable = (
       items.map((item) => [stringifyJson(item)]),
     );
   const headers = [...keys];
-  if (headers.length === 0) return markdownCell(items);
+  if (headers.length === 0) return escapeMarkdownText(markdownCell(items));
   return renderTable(
     headers,
     items.map((item) =>
@@ -440,7 +494,7 @@ const formatMarkdown = (value: unknown): string => {
     let text: string;
     if (isScalar(current)) text = escapeMarkdownText(String(current));
     else if (Array.isArray(current))
-      text = isObjectArray(current)
+      text = isRecordArray(current, "any")
         ? formatObjectTable(current)
         : escapeMarkdownText(markdownCell(current));
     else {
@@ -449,7 +503,7 @@ const formatMarkdown = (value: unknown): string => {
         if (ancestors.has(object))
           throw new TypeError("Cannot render a circular Markdown section");
         ancestors.add(object);
-        frames.push({ object, entries: Object.entries(object).values() });
+        frames.push({ object, entries: markdownFields(object) });
         return;
       }
       text = formatKeyValueTable(object);

@@ -2,10 +2,86 @@ import { digestSchema } from "../digests.js";
 import { z } from "zod";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
 import {
+  parameterBudgetDefaultsFor,
+  parameterBudgetLimitFor,
+  parameterBudgetSchema,
+  type ParameterBudget,
+} from "../parameterBudget.js";
+import {
   apkSignerSchema,
   apkSignerV3Schema,
   apkSignatureResultSchema,
 } from "./apkSignatureReport.js";
+import {
+  APK_SCHEME_MAX_ELEMENTS,
+  APK_SCHEME_MAX_LINEAGE_NODES,
+  APK_SCHEME_MAX_SIGNERS,
+} from "./apkSignatureSchemes.js";
+import { APK_SIGNING_BLOCK_MAX_PAIRS } from "./apkSigningBlock.js";
+import { MAX_V1_SIGNATURE_ENTRIES, MAX_V1_SIGNERS } from "./apkV1Signature.js";
+
+export const APK_SIGNATURE_BUDGETS = {
+  max_file_bytes: {
+    minimum: 1,
+    maximum: 4 * 1024 * 1024 * 1024,
+    default_value: 512 * 1024 * 1024,
+    unit: "bytes",
+  },
+  max_output_bytes: {
+    minimum: 1,
+    maximum: 128 * 1024 * 1024,
+    default_value: 8 * 1024 * 1024,
+    unit: "bytes",
+  },
+  max_signing_block_pairs: {
+    minimum: 1,
+    maximum: 65_536,
+    default_value: APK_SIGNING_BLOCK_MAX_PAIRS,
+    unit: "count",
+  },
+  max_v1_signature_entries: {
+    minimum: 1,
+    maximum: 65_536,
+    default_value: MAX_V1_SIGNATURE_ENTRIES,
+    unit: "count",
+  },
+  max_v1_signers: {
+    minimum: 1,
+    maximum: 512,
+    default_value: MAX_V1_SIGNERS,
+    unit: "count",
+  },
+  max_signers: {
+    minimum: 1,
+    maximum: 512,
+    default_value: APK_SCHEME_MAX_SIGNERS,
+    unit: "count",
+  },
+  max_lineage_nodes: {
+    minimum: 1,
+    maximum: 512,
+    default_value: APK_SCHEME_MAX_LINEAGE_NODES,
+    unit: "count",
+  },
+  max_scheme_elements: {
+    minimum: 1,
+    maximum: 65_536,
+    default_value: APK_SCHEME_MAX_ELEMENTS,
+    unit: "count",
+  },
+} as const satisfies Record<string, ParameterBudget>;
+
+export type ApkSignatureBudget = keyof typeof APK_SIGNATURE_BUDGETS;
+
+export type ApkSignatureBudgetValues = Readonly<
+  Record<ApkSignatureBudget, number>
+>;
+
+export const apkSignatureBudgetLimit =
+  parameterBudgetLimitFor<ApkSignatureBudget>(APK_SIGNATURE_BUDGETS);
+
+export const resolveApkSignatureBudgets =
+  parameterBudgetDefaultsFor<ApkSignatureBudget>(APK_SIGNATURE_BUDGETS);
 
 export const apkSignatureSchemeSchema = z.enum(["v1", "v2", "v3", "v3.1"]);
 const position = z.int().nonnegative();
@@ -112,6 +188,46 @@ export const inspectApkSignatureInputSchema = z
   .strictObject({
     path: absoluteLocalPathStringSchema.describe(
       "Selected local APK/ZIP/AAB; static inspection only",
+    ),
+    max_file_bytes: parameterBudgetSchema(
+      APK_SIGNATURE_BUDGETS.max_file_bytes,
+    ).describe(
+      "Maximum regular-file bytes admitted for reading (default 512 MiB, up to 4 GiB)",
+    ),
+    max_output_bytes: parameterBudgetSchema(
+      APK_SIGNATURE_BUDGETS.max_output_bytes,
+    ).describe(
+      "Maximum projected or serialized signing report bytes including limitations (default 8 MiB, up to 128 MiB)",
+    ),
+    max_signing_block_pairs: parameterBudgetSchema(
+      APK_SIGNATURE_BUDGETS.max_signing_block_pairs,
+    ).describe(
+      "Maximum ID/value pairs decoded from the APK Signing Block (default 4096, up to 65536)",
+    ),
+    max_v1_signature_entries: parameterBudgetSchema(
+      APK_SIGNATURE_BUDGETS.max_v1_signature_entries,
+    ).describe(
+      "Maximum META-INF v1 signing entries retained from the central directory (default 4096, up to 65536)",
+    ),
+    max_v1_signers: parameterBudgetSchema(
+      APK_SIGNATURE_BUDGETS.max_v1_signers,
+    ).describe(
+      "Maximum paired v1 signature blocks accepted (default 32, up to 512)",
+    ),
+    max_signers: parameterBudgetSchema(
+      APK_SIGNATURE_BUDGETS.max_signers,
+    ).describe(
+      "Maximum signers decoded per v2/v3/v3.1 scheme (default 32, up to 512)",
+    ),
+    max_lineage_nodes: parameterBudgetSchema(
+      APK_SIGNATURE_BUDGETS.max_lineage_nodes,
+    ).describe(
+      "Maximum rotation-lineage nodes decoded per v3/v3.1 signer (default 32, up to 512)",
+    ),
+    max_scheme_elements: parameterBudgetSchema(
+      APK_SIGNATURE_BUDGETS.max_scheme_elements,
+    ).describe(
+      "Maximum digests, certificates, attributes, or signatures decoded per v2/v3/v3.1 signer (default 4096, up to 65536)",
     ),
     detail: z.enum(["summary", "complete"]).default("summary"),
     view: apkSignatureSelectionSchema.optional(),

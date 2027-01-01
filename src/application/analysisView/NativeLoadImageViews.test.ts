@@ -8,6 +8,7 @@ import type { NativeLoadImage } from "../../domain/native/nativeLoadImage.js";
 import {
   nativeDosLoadImageFixture,
   nativeLoadImageObservationFixture,
+  nativeRawLoadImageFixture,
 } from "../../../tests/fixtures/nativeLoadImage.js";
 import { inspectAnalysisView } from "./AnalysisViewService.js";
 
@@ -71,23 +72,20 @@ const view = async (report: NativeLoadImage, request: unknown) => {
 it("pages recorded and absent relocation symbols", async () => {
   const report = source();
   report.observations.relocations[0]!.symbol = "external_symbol";
-  report.observations.relocations[1]!.symbol = null;
   const request = { kind: "native-load-image", collection: "relocations" };
-  const current = await view(report, request);
-  if (current.kind !== "native-load-image") throw new Error("Expected page");
-  if (current.items.collection !== "relocations")
-    throw new Error("Expected relocations");
-  expect(current.items.rows).toMatchObject([
-    { record: { symbol: "external_symbol" } },
-    { record: { symbol: null } },
-  ]);
-
-  report.observations.relocations[1]!.symbol = "";
-  const emptyName = await view(report, request);
-  if (emptyName.kind !== "native-load-image") throw new Error("Expected page");
-  if (emptyName.items.collection !== "relocations")
-    throw new Error("Expected relocations");
-  expect(emptyName.items.rows?.[1]?.record).toMatchObject({ symbol: "" });
+  for (const symbol of [null, ""]) {
+    report.observations.relocations[1]!.symbol = symbol;
+    expect(await view(report, request)).toMatchObject({
+      kind: "native-load-image",
+      items: {
+        collection: "relocations",
+        rows: [
+          { record: { symbol: "external_symbol" } },
+          { record: { symbol } },
+        ],
+      },
+    });
+  }
 
   delete (report.observations.relocations[0] as { symbol?: unknown }).symbol;
   await expect(view(report, request)).rejects.toMatchObject({
@@ -179,30 +177,34 @@ it("filters indices before paging and projects only selected fields", async () =
     fields: ["address", "status", "status"],
     limit: 1,
   });
-  expect(page).toMatchObject({
-    items: {
-      collection: "relocations",
-      rows: [
-        {
-          source_index: 1,
-          record: { address: "ram:0x0010", status: "UNSUPPORTED" },
-        },
-      ],
-    },
-    coverage: { examined: 1, total: 2, next_offset: null, exhausted: true },
-  });
   if (page.kind !== "native-load-image") throw new Error("Expected page");
-  expect(page.items.rows?.[0]?.record).toEqual({
-    address: "ram:0x0010",
-    status: "UNSUPPORTED",
+  expect(page.items).toEqual({
+    collection: "relocations",
+    rows: [
+      {
+        source_index: 1,
+        record: { address: "ram:0x0010", status: "UNSUPPORTED" },
+      },
+    ],
+  });
+  expect(page.coverage).toMatchObject({
+    examined: 1,
+    total: 2,
+    next_offset: null,
+    exhausted: true,
   });
 });
 
-it.each(["checks", "sections"])(
-  "keeps unrecorded or inapplicable %s null rather than inventing empty observations",
-  async (collection) => {
+it.each([
+  { collection: "checks" },
+  { collection: "sections" },
+  { collection: "sections", offset: 5, indices: [] },
+])(
+  "keeps unrecorded or inapplicable rows null rather than inventing empty observations for $collection, offset $offset",
+  async (request) => {
+    const { collection } = request;
     expect(
-      await view(source(), { kind: "native-load-image", collection }),
+      await view(source(), { kind: "native-load-image", ...request }),
     ).toMatchObject({
       items: { collection, rows: null },
       coverage: {
@@ -225,16 +227,23 @@ it("distinguishes an explicitly recorded empty metadata collection and exhausted
   expect(await view(report, { kind: "summary" })).toMatchObject({
     summary: { counts: { metadata_recovery: 0 } },
   });
-  for (const request of [
-    { collection: "entry_context" },
-    { collection: "relocations", indices: [] },
-    { collection: "relocations", offset: 400 },
-  ])
+  for (const [recorded, request, total] of [
+    [report, { collection: "entry_context" }, 0],
+    [nativeRawLoadImageFixture(), { collection: "checks" }, 0],
+    [report, { collection: "relocations", indices: [] }, 0],
+    [report, { collection: "relocations", offset: 400 }, 2],
+  ] as const)
     expect(
-      await view(report, { kind: "native-load-image", ...request }),
+      await view(recorded, { kind: "native-load-image", ...request }),
     ).toMatchObject({
       items: { rows: [] },
-      coverage: { status: "empty", exhausted: true, next_offset: null },
+      coverage: {
+        status: "empty",
+        examined: 0,
+        total,
+        exhausted: true,
+        next_offset: null,
+      },
     });
 });
 
