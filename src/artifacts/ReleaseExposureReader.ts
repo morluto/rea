@@ -273,7 +273,7 @@ export class ReleaseExposureReader implements ReleaseExposurePort {
         if (info.isDirectory())
           return ok(await scanDirectory(input.path, context));
         return ok(await scanFile(input.path, context));
-      });
+      }, options?.signal);
     } catch (cause) {
       return err(releaseExposureFailure(cause, input.path, maxFileBytes));
     }

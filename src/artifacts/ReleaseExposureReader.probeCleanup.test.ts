@@ -1,5 +1,6 @@
 import { access, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { describe, expect, it, vi } from "vitest";
 
 import { asarHeaderBytes } from "../../tests/fixtures/asarHeader.js";
@@ -118,6 +119,64 @@ describe("ReleaseExposureReader probe directory cleanup", () => {
       await expect(access(directory)).rejects.toMatchObject({ code: "ENOENT" });
     } finally {
       removal.release();
+      await pending;
+      vi.mocked(rm).mockImplementation(actual.rm);
+      await reader.close();
+    }
+  });
+  it("cancels an inspection waiting for retained probe cleanup", async () => {
+    const root = await createTestTempDirectory(
+      "rea-release-exposure-probe-retained-",
+    );
+    await writeFile(
+      join(root, "app.asar"),
+      asarWith("tool.node", nodeSeaElf()),
+    );
+    const actual =
+      await vi.importActual<typeof import("node:fs/promises")>(
+        "node:fs/promises",
+      );
+    const retry = phaseGate<string>();
+    let removals = 0;
+    vi.mocked(rm).mockImplementation(async (path, options) => {
+      if (String(path).includes("rea-release-member-")) {
+        removals += 1;
+        if (removals === 1)
+          throw Object.assign(new Error("busy"), { code: "EBUSY" });
+        await retry.hold(String(path));
+      }
+      await actual.rm(path, options);
+    });
+
+    const reader = new ReleaseExposureReader();
+    const first = await reader.inspect(
+      { path: root },
+      undefined,
+      () => undefined,
+    );
+    expect(first.ok).toBe(false);
+    const controller = new AbortController();
+    const reason = new Error("cancelled while retained cleanup retried");
+    const pending = reader.inspect(
+      { path: root },
+      { signal: controller.signal },
+      () => undefined,
+    );
+    try {
+      await retry.reached(pending, "retained probe cleanup");
+      controller.abort(reason);
+      const outcome = await Promise.race([
+        pending,
+        nextTurn("waiting for retained cleanup" as const),
+      ]);
+      if (typeof outcome === "string") throw new Error(outcome);
+      if (outcome.ok) throw new Error("Expected cancellation");
+      expect(outcome.error).toBeInstanceOf(AnalysisCancelledError);
+      expect(outcome.error.cause).toBe(reason);
+      expect(removals).toBe(2);
+    } finally {
+      controller.abort();
+      retry.release();
       await pending;
       vi.mocked(rm).mockImplementation(actual.rm);
       await reader.close();
