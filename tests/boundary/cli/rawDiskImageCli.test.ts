@@ -1,4 +1,4 @@
-import { mkdir, realpath, writeFile } from "node:fs/promises";
+import { chmod, mkdir, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { describe, expect } from "vitest";
@@ -106,6 +106,75 @@ describe.skipIf(process.platform !== "darwin")(
         const attached = await hdiutil("info");
         expect(attached.stdout).not.toContain(raw);
         expect(attached.stdout).not.toContain(compressed);
+      },
+    );
+
+    cliTest.skipIf(process.getuid?.() === 0)(
+      "lists the readable files of an image whose .Trashes cannot be listed",
+      async ({ cli }) => {
+        const root = await realpath(
+          await createTestTempDirectory("rea-dmg-trashes-cli-"),
+        );
+        const source = join(root, "source");
+        await mkdir(source);
+        await writeFile(join(source, "hello.txt"), "readable\n");
+        const image = join(root, "trashes.dmg");
+        await hdiutil(
+          "create",
+          "-quiet",
+          "-volname",
+          "Fixture",
+          "-srcfolder",
+          source,
+          "-format",
+          "UDRW",
+          "-fs",
+          "HFS+",
+          image,
+        );
+        const mountPoint = join(root, "mount");
+        await hdiutil(
+          "attach",
+          "-quiet",
+          "-nobrowse",
+          "-mountpoint",
+          mountPoint,
+          image,
+        );
+        try {
+          const trashes = join(mountPoint, ".Trashes");
+          await mkdir(trashes, { recursive: true });
+          await chmod(trashes, 0o1333);
+        } finally {
+          await hdiutil("detach", "-quiet", mountPoint);
+        }
+
+        const result = await cli.run({
+          arguments: ["inspect-artifact", image, "--json", "--full-output"],
+          environment: { REA_LOG_LEVEL: "silent" },
+        });
+        expect(result.exitCode, result.stdout + result.stderr).toBe(0);
+        const inventory = artifactInspectionResultSchema.parse(
+          parseEvidence(envelope.parse(result.json).data).normalized_result,
+        ).substeps[0]?.evidence.normalized_result;
+        if (inventory === undefined)
+          throw new Error("Expected inventory Evidence");
+        expect(
+          inventory.occurrences.map(({ logical_path }) => logical_path),
+        ).toEqual(
+          expect.arrayContaining([
+            "trashes.dmg/Fixture/.Trashes",
+            "trashes.dmg/Fixture/hello.txt",
+          ]),
+        );
+        expect(inventory.coverage).toEqual({
+          scope: "container-entries",
+          status: "unknown",
+        });
+        expect(inventory.limitations).toContain(
+          'Artifact traversal omitted directory-descendants at "trashes.dmg/Fixture/.Trashes".',
+        );
+        expect((await hdiutil("info")).stdout).not.toContain(image);
       },
     );
 
