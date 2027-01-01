@@ -56,9 +56,9 @@ it.each([
   },
   {
     name: "nodes",
-    payload: () => repeatedCertificateSignedData(600),
-    limits: { max_asn1_values: 16_384 },
-    ceiling: { limit: 16_384, unit: "values per PKCS#7 payload" },
+    payload: () => repeatedCertificateSignedData(2_400),
+    limits: { max_asn1_values: 65_536 },
+    ceiling: { limit: 65_536, unit: "values per PKCS#7 payload" },
   },
   {
     name: "text",

@@ -68,7 +68,7 @@ const fail = (message: string): never => {
   throw new PeCertificateAsn1Failure(message);
 };
 
-const ASN1_NODE_BUDGET = 16_384;
+const ASN1_NODE_BUDGET = 65_536;
 
 // Windows dual signing embeds whole SignedData values in unsigned attributes:
 // a nested signature (1.3.6.1.4.1.311.2.4.1) holding an RFC 3161 timestamp

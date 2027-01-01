@@ -23,7 +23,7 @@ import {
 } from "./PeCertificateAsn1.js";
 import { parsePeCertificatesFromHandle } from "./PeCertificateParser.js";
 
-const ASN1_NODE_BUDGET = 16_384;
+const ASN1_NODE_BUDGET = 65_536;
 const ASN1_DEPTH_BUDGET = 64;
 const MAX_OID_BYTES = 256;
 const MAX_OID_ARC_BYTES = 32;
@@ -1121,6 +1121,22 @@ it("reads a dual-signed, timestamped signature as deep as signed Windows binarie
   );
 });
 
+it("reads a signature with as many appended signatures as signed drivers", async () => {
+  const payload = pkcs7DualSignedTimestampedFixture(200);
+  expect(derShape(payload).values).toBeGreaterThan(33_729);
+  const report = await parse(peCertificateFixture(true, payload));
+  expect(report.entries[0]?.pkcs7?.signers).toEqual([
+    expect.objectContaining({
+      serial_hex: "11223344",
+      unsigned_attribute_oids: ["1.3.6.1.4.1.311.2.4.1"],
+    }),
+  ]);
+  expect(report.coverage).toMatchObject({
+    status: "partial",
+    certificates: 1,
+  });
+});
+
 it("stops decoding a certificate payload at the ASN.1 depth budget", () => {
   let nested: Buffer = Buffer.from([0x05, 0x00]);
   for (let level = 0; level <= ASN1_DEPTH_BUDGET; level += 1)
@@ -1130,8 +1146,12 @@ it("stops decoding a certificate payload at the ASN.1 depth budget", () => {
   );
 });
 
-const derDepth = (bytes: Buffer, level = 0): number => {
+const derShape = (
+  bytes: Buffer,
+  level = 0,
+): { deepest: number; values: number } => {
   let deepest = level;
+  let values = 0;
   let at = 0;
   while (at < bytes.length) {
     const constructed = ((bytes[at] ?? 0) & 0x20) !== 0;
@@ -1143,14 +1163,19 @@ const derDepth = (bytes: Buffer, level = 0): number => {
       at + 2 + lengthBytes,
       at + 2 + lengthBytes + length,
     );
-    if (constructed) deepest = Math.max(deepest, derDepth(content, level + 1));
+    values += 1;
+    if (constructed) {
+      const inner = derShape(content, level + 1);
+      deepest = Math.max(deepest, inner.deepest);
+      values += inner.values;
+    }
     at += 2 + lengthBytes + length;
   }
-  return deepest;
+  return { deepest, values };
 };
 
 it("builds the dual-signed fixture one level past the shared reader's default", () => {
-  expect(derDepth(pkcs7DualSignedTimestampedFixture())).toBe(33);
+  expect(derShape(pkcs7DualSignedTimestampedFixture()).deepest).toBe(33);
 });
 
 it("admits ASN.1 nesting at the depth budget and refuses one level more", () => {
@@ -1159,7 +1184,7 @@ it("admits ASN.1 nesting at the depth budget and refuses one level more", () => 
     for (let level = 0; level < depth; level += 1) node = der(0x30, node);
     return node;
   };
-  expect(derDepth(nestedTo(ASN1_DEPTH_BUDGET))).toBe(ASN1_DEPTH_BUDGET);
+  expect(derShape(nestedTo(ASN1_DEPTH_BUDGET)).deepest).toBe(ASN1_DEPTH_BUDGET);
   expect(() => readAsn1(nestedTo(ASN1_DEPTH_BUDGET))).not.toThrow();
   let refusal: unknown;
   try {
