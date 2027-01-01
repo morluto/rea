@@ -42,6 +42,7 @@ export const planDesktopBuild = async (
   host: DesktopBuildSetupHost | undefined,
   options: Pick<SetupOptions, "desktopBuild" | "installAgentenv">,
   clientIds: readonly string[],
+  cliInvocation: string,
 ): Promise<DesktopBuildSetup> => {
   if (options.desktopBuild !== true) return inert();
   if (host === undefined)
@@ -101,7 +102,7 @@ export const planDesktopBuild = async (
     readinessRemediation: (healthy) =>
       healthy
         ? undefined
-        : `Run rea doctor --provider ${DESKTOP_BUILD_PROVIDER_ID} and apply each reported fix.`,
+        : `Run ${cliInvocation} doctor --provider ${DESKTOP_BUILD_PROVIDER_ID} and apply each reported fix.`,
   };
 };
 

@@ -186,6 +186,18 @@ describe("rea setup --desktop-build", () => {
     expect(host.configurations).toBe(0);
   });
 
+  it("names the active invocation when desktop build readiness needs doctor", async () => {
+    const { host } = desktopHost();
+    host.doctorHealthy = false;
+
+    const result = await runSetup(desktopOptions(true), host);
+
+    expect(result.status).toBe("needs_human");
+    expect(result.remediation).toContain(
+      `Run ${host.cliInvocation} doctor --provider desktop_build and apply each reported fix.`,
+    );
+  });
+
   it("packs, then records the build settings, then checks the build host", async () => {
     const { host, calls } = desktopHost();
 

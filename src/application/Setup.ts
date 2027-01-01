@@ -417,6 +417,7 @@ const runSetupWorkflow = async (
     host.desktopBuild,
     options,
     selectedClientIds,
+    host.cliInvocation,
   );
   if (desktop.blocker !== undefined) return fail(desktop.blocker);
   const planned = await planSetupActions({
