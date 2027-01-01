@@ -61,6 +61,7 @@ export class ElectronFileScope {
             asarHeaderAdmission,
             this.#resources,
           ),
+        signal,
       );
     } catch (cause: unknown) {
       if (cause instanceof ArtifactReaderFailure && cause.cleanup !== undefined)
