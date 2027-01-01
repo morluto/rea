@@ -181,7 +181,7 @@ is refused as malformed.
 
 Exceeding a prototype allowance returns `resource_constraint` with
 `details.refusal.kind` set to `fixed_ceiling`. For PUC-Rio Lua, a chain
-reaching depth 64 fits the nesting allowance, while depth 65 exceeds it.
+reaching depth 200 fits the nesting allowance, while depth 201 exceeds it.
 Raising `artifact_limits.expanded_bytes` cannot change these ceilings. Select
 another complete chunk within the allowance if it can answer the same question.
 
@@ -192,8 +192,11 @@ chunk is one unit: its prototype tree cannot be addressed without walking it
 from the first byte, so the whole chunk is read in one pass. Both formats
 allow up to 65,536 prototype records (`The Lua chunk prototype allowance`)
 and 8 MiB of generated prototype paths in total (`The Lua chunk prototype
-path allowance`). PUC-Rio Lua also limits nesting to 64 levels
-(`The Lua chunk prototype nesting allowance`). These ceilings have no
+path allowance`). PUC-Rio Lua chunks can nest prototypes 200 levels deep
+(`The Lua chunk prototype nesting allowance`). That is the parser limit
+(`LUAI_MAXCCALLS`) of Lua 5.1 to 5.4, so it covers every chunk their compilers
+write: about 197 levels of `local function` and 98 of nested anonymous
+functions. These ceilings have no
 runtime override. The aggregate instruction bytes also count toward
 `artifact_limits.expanded_bytes`.
 

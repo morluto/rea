@@ -1213,7 +1213,7 @@ runtime override. See
 
 Lua precompiled chunk inventory admits a file of at most 32 MiB
 (`The Lua bytecode chunk byte ceiling`) and refuses a prototype tree beyond
-65,536 prototypes (`The Lua chunk prototype allowance`), 64 levels of nesting
+65,536 prototypes (`The Lua chunk prototype allowance`), 200 levels of nesting
 (`The Lua chunk prototype nesting allowance`) or 8 MiB of generated prototype
 paths (`The Lua chunk prototype path allowance`). All four are fixed format or
 representation ceilings with no runtime override. The aggregate instruction

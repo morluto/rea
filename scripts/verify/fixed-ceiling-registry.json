@@ -671,7 +671,7 @@
     },
     "\"The Lua chunk prototype nesting allowance\"": {
       "class": "representation",
-      "reason": "Bounds prototype nesting (64 levels) so a crafted tree cannot drive the parser's recursion deeper."
+      "reason": "Bounds prototype nesting at 200 levels, the LUAI_MAXCCALLS parser bound of Lua 5.1 to 5.4, so every chunk the reference compilers write fits while a crafted tree cannot drive the parser's recursion deeper."
     },
     "\"The Lua chunk prototype path allowance\"": {
       "class": "representation",

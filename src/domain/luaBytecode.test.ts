@@ -344,16 +344,27 @@ describe("parseLuaBytecode refusals", () => {
     expect(layout.limitations).toHaveLength(1);
   });
 
+  type Prototype = NonNullable<
+    NonNullable<Parameters<typeof luaBytecodeChunk>[0]>["main"]
+  >;
+  const nested = (levels: number): Prototype => {
+    let prototype: Prototype = { instructions: 1 };
+    for (let level = 0; level < levels; level += 1)
+      prototype = { instructions: 1, children: [prototype] };
+    return prototype;
+  };
+
+  it.each(["5.1", "5.2", "5.3", "5.4"] as const)(
+    "admits Lua %s nesting as deep as its compiler writes",
+    (version) => {
+      expect(
+        parseLuaBytecode(luaBytecodeChunk({ version, main: nested(197) }))
+          .metadata.max_depth,
+      ).toBe(197);
+    },
+  );
+
   it("refuses nesting past the depth allowance", () => {
-    type Prototype = NonNullable<
-      NonNullable<Parameters<typeof luaBytecodeChunk>[0]>["main"]
-    >;
-    const nested = (levels: number): Prototype => {
-      let prototype: Prototype = { instructions: 1 };
-      for (let level = 0; level < levels; level += 1)
-        prototype = { instructions: 1, children: [prototype] };
-      return prototype;
-    };
     expect(
       parseLuaBytecode(
         luaBytecodeChunk({
