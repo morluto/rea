@@ -265,12 +265,16 @@ const selectDeclarationCandidate = (
     (!directoryReference && isJavaScriptSourcePath(normalized))
   )
     return undefined;
-  const { dir, name, ext } = posix.parse(normalized);
+  // TypeScript splits at the last dot of the file name, also in ".env".
+  const extensionDeclaration = normalized.replace(
+    /(?:\.[^./]*)?$/u,
+    (extension) => `.d${extension}.ts`,
+  );
   const selection = selectObservedCandidate(
     [
       ...(directoryReference
         ? []
-        : [posix.join(dir, `${name}.d${ext}.ts`), `${normalized}.d.ts`]),
+        : [extensionDeclaration, `${normalized}.d.ts`]),
       ...(packageMainForDirectory(normalized, context) === undefined
         ? [posix.join(normalized, "index.d.ts")]
         : []),

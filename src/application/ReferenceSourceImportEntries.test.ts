@@ -368,7 +368,7 @@ it("resolves extensionless TypeScript imports to declaration files and directory
   const read = readSourceFiles([
     [
       "src/main.ts",
-      'import type { User } from "./types";\nimport type { Post } from "./api";\nimport type { Tag } from "./api/";\nimport type { Role } from "./user.model";\nimport theme from "./theme.css";\nimport legacy = require("./legacy");\n',
+      'import type { User } from "./types";\nimport type { Post } from "./api";\nimport type { Tag } from "./api/";\nimport type { Role } from "./user.model";\nimport theme from "./theme.css";\nimport type { Env } from "./.env";\nimport legacy = require("./legacy");\n',
     ],
     ["src/types.d.ts", "export interface User { id: string }\n"],
     ["src/api.d.ts", "export interface Post { id: string }\n"],
@@ -376,6 +376,8 @@ it("resolves extensionless TypeScript imports to declaration files and directory
     ["src/user.model.d.ts", "export type Role = 1;\n"],
     ["src/theme.d.css.ts", "declare const theme: 1;\nexport default theme;\n"],
     ["src/theme.css.d.ts", "declare const theme: 2;\nexport default theme;\n"],
+    ["src/.d.env.ts", "export type Env = 1;\n"],
+    ["src/.env.d.ts", "export type Env = 2;\n"],
     ["src/legacy.d.ts", "declare const legacy: 1;\nexport = legacy;\n"],
   ]);
 
@@ -385,6 +387,7 @@ it("resolves extensionless TypeScript imports to declaration files and directory
     expectedInternalEdge("src/main.ts", "src/api/index.d.ts", "imports"),
     expectedInternalEdge("src/main.ts", "src/user.model.d.ts", "imports"),
     expectedInternalEdge("src/main.ts", "src/theme.d.css.ts", "imports"),
+    expectedInternalEdge("src/main.ts", "src/.d.env.ts", "imports"),
     expectedInternalEdge("src/main.ts", "src/legacy.d.ts", "requires"),
   ]);
 });
