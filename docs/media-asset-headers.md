@@ -192,7 +192,9 @@ disagreement is reported as a fact, not a refusal:
   The reader checks the length excluding RIFF padding. It does not require
   a seek table or interpret the entries. Either a data or a seek length
   mismatch makes coverage unknown even when the RIFF extent is consistent.
-  In-bounds chunks remain available for extraction.
+  Both length checks require complete RIFF framing. A file cut between
+  chunks can hide another `data` or `seek` chunk. In-bounds chunks remain
+  available for extraction.
 - A Bink frame-offset table that ends past the file is not listed. A region
   is never clipped.
 

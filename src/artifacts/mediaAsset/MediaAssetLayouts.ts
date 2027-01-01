@@ -786,7 +786,7 @@ export const riffXma2Layout = async (
   let seekChunks = 0;
   let seekBytes = 0;
   let at = 12;
-  let incompleteFraming = false;
+  let incompleteFraming = declaredEnd > fileSize;
   let nonzeroPadBytes = 0;
   let firstNonzeroPadOffset: number | undefined;
   const limitations: string[] = [];

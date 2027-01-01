@@ -1238,6 +1238,39 @@ describe("XMA2 block counts", () => {
     expectCoverageLimitation(result, "requires 4 bytes in the seek table");
   });
 
+  it.each(["data", "seek"])(
+    "does not assume a unique %s chunk when the next header is missing",
+    async (id) => {
+      const payload = Buffer.alloc(id === "data" ? 4096 : 4, 1);
+      const other =
+        id === "data"
+          ? chunk("seek", Buffer.alloc(8))
+          : chunk("data", Buffer.alloc(8192));
+      const part = chunk(id, payload);
+      const whole = riff([twoBlocks(), other, part, part]);
+      const result = await read("riff-xma2", whole.subarray(0, -part.length));
+      expect(result.metadata).toMatchObject({
+        extent_check: "truncated",
+        xma2: { block_count: 2 },
+      });
+      expect(result.coverage).toEqual([
+        {
+          status: "unknown",
+          limitations: [expect.stringContaining("the file is truncated")],
+        },
+      ]);
+      expect(result.contents.get(`chunks/2.${id}`)?.equals(payload)).toBe(true);
+    },
+  );
+
+  it("checks a complete RIFF form even when another data chunk follows it", async () => {
+    const data = chunk("data", Buffer.alloc(4096));
+    const bytes = Buffer.concat([riff([twoBlocks(), data]), data]);
+    const result = await read("riff-xma2", bytes);
+    expect(result.metadata).toMatchObject({ extent_check: "trailing-bytes" });
+    expectCoverageLimitation(result, "XMA2 block count of 2");
+  });
+
   it("does not treat either of two seek chunks as the entire table", async () => {
     const seek = chunk("seek", Buffer.alloc(4));
     const result = await read(
