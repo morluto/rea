@@ -58,16 +58,44 @@ export type LuaVersion = (typeof VERSIONS)[keyof typeof VERSIONS];
 export type LuaJitVersion =
   (typeof LUAJIT_VERSIONS)[keyof typeof LUAJIT_VERSIONS];
 
-const hasPucLuaHeader = (prefix: Uint8Array): boolean =>
-  prefix.length >= SIGNATURE.length &&
-  SIGNATURE.every((byte, index) => prefix[index] === byte);
+const UTF8_BOM = [0xef, 0xbb, 0xbf] as const;
+
+const matchesAt = (
+  bytes: Uint8Array,
+  offset: number,
+  signature: readonly number[],
+): boolean =>
+  bytes.length >= offset + signature.length &&
+  signature.every((byte, index) => bytes[offset + index] === byte);
 
 const hasLuaJitHeader = (prefix: Uint8Array): boolean =>
-  prefix.length >= LUAJIT_SIGNATURE.length &&
-  LUAJIT_SIGNATURE.every((byte, index) => prefix[index] === byte);
+  matchesAt(prefix, 0, LUAJIT_SIGNATURE);
+
+interface LuaChunkPrefix {
+  readonly offset: number;
+  readonly bom: boolean;
+}
+
+const luaChunkPrefix = (bytes: Uint8Array): LuaChunkPrefix | null => {
+  let offset = 0;
+  const bom = matchesAt(bytes, 0, UTF8_BOM);
+  if (bom) offset = UTF8_BOM.length;
+  if (bytes[offset] === 0x23) {
+    const newline = bytes.indexOf(0x0a, offset);
+    if (newline === -1) return null;
+    offset = newline + 1;
+  }
+  if (!matchesAt(bytes, offset, SIGNATURE)) return null;
+  if (bom) {
+    const versionByte = bytes[offset + SIGNATURE.length];
+    if (versionByte === undefined || versionByte < 0x52 || versionByte > 0x54)
+      return null;
+  }
+  return { offset, bom };
+};
 
 export const hasLuaBytecodeHeader = (prefix: Uint8Array): boolean =>
-  hasPucLuaHeader(prefix) || hasLuaJitHeader(prefix);
+  hasLuaJitHeader(prefix) || luaChunkPrefix(prefix) !== null;
 
 const sizesSchema = z.strictObject({
   int: uint8.nullable(),
@@ -360,14 +388,14 @@ const assertDeclaredSizes = (
     );
 };
 
-const parseHeader = (bytes: Uint8Array): HeaderFacts => {
-  if (!hasPucLuaHeader(bytes))
+const parseHeader = (bytes: Uint8Array, base: number): HeaderFacts => {
+  if (!matchesAt(bytes, base, SIGNATURE))
     throw unrecognizedInput(
       LUA_BYTECODE_FORMAT,
       "the bytes do not start with the Lua signature",
       { offset: 0, field: "signature" },
     );
-  const versionOffset = SIGNATURE.length;
+  const versionOffset = base + SIGNATURE.length;
   const versionByte = bytes[versionOffset];
   if (versionByte === undefined)
     throw truncatedInput(
@@ -391,43 +419,43 @@ const parseHeader = (bytes: Uint8Array): HeaderFacts => {
       `Lua bytecode version byte ${hex(versionByte)} is not 5.1-5.4`,
       { offset: versionOffset, field: "version" },
     );
-  const formatByte = bytes[5];
+  const formatByte = bytes[base + 5];
   if (formatByte === undefined)
     throw truncatedInput(
       LUA_BYTECODE_FORMAT,
       "Lua chunk format byte is missing",
       {
-        offset: 5,
+        offset: base + 5,
         field: "format",
-        extent: { availableBytes: bytes.length, requiredBytes: 6 },
+        extent: { availableBytes: bytes.length, requiredBytes: base + 6 },
       },
     );
   if (formatByte !== 0)
     throw malformedInput(
       LUA_BYTECODE_FORMAT,
       `Lua chunk format ${hex(formatByte)} is not the official format 0x00`,
-      { offset: 5, field: "format" },
+      { offset: base + 5, field: "format" },
     );
   const early = version === "5.1" || version === "5.2";
-  const declared = early ? bytes[6] : undefined;
+  const declared = early ? bytes[base + 6] : undefined;
   if (declared === undefined && early)
     throw truncatedInput(
       LUA_BYTECODE_FORMAT,
       "Lua chunk endianness byte is missing",
       {
-        offset: 6,
+        offset: base + 6,
         field: "endianness",
-        extent: { availableBytes: bytes.length, requiredBytes: 7 },
+        extent: { availableBytes: bytes.length, requiredBytes: base + 7 },
       },
     );
   if (declared !== undefined && declared !== 0 && declared !== 1)
     throw malformedInput(
       LUA_BYTECODE_FORMAT,
       `Lua chunk endianness byte ${hex(declared)} is not 0 or 1`,
-      { offset: 6, field: "endianness" },
+      { offset: base + 6, field: "endianness" },
     );
   const cursor = new ChunkCursor(bytes, declared !== 0);
-  cursor.at = early ? 7 : 6;
+  cursor.at = base + (early ? 7 : 6);
 
   const sizeOffsets = new Map<SizeField, number>();
   const readSize = (field: keyof LuaBytecodeSizes): number => {
@@ -512,7 +540,7 @@ const parseHeader = (bytes: Uint8Array): HeaderFacts => {
     throw malformedInput(
       LUA_BYTECODE_FORMAT,
       "Lua chunk LUAC_DATA does not match the six conversion-check bytes",
-      { offset: early ? 12 : 6, field: "LUAC_DATA" },
+      { offset: base + (early ? 12 : 6), field: "LUAC_DATA" },
     );
 
   return {
@@ -1062,7 +1090,7 @@ export const parseLuaBytecode = (bytes: Uint8Array): LuaBytecodeLayout => {
       { field: "header" },
     );
   if (hasLuaJitHeader(bytes)) return parseLuaJitBytecode(bytes);
-  const header = parseHeader(bytes);
+  const header = parseHeader(bytes, luaChunkPrefix(bytes)?.offset ?? 0);
   const context: ParseContext = {
     cursor: new ChunkCursor(bytes, header.endianness === "little"),
     version: header.version,

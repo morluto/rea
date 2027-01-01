@@ -84,6 +84,103 @@ describe("hasLuaBytecodeHeader", () => {
   });
 });
 
+describe("Lua chunk loader prefixes", () => {
+  const bom = Buffer.from([0xef, 0xbb, 0xbf]);
+  const hashLine = Buffer.from("#!/usr/bin/lua\n");
+  const prefixed = (prefix: Buffer, version: LuaVersion) =>
+    Buffer.concat([prefix, chunk(version)]);
+
+  it.each(["5.2", "5.3", "5.4"] as const)(
+    "recognizes a %s chunk after a UTF-8 BOM with absolute offsets",
+    (version) => {
+      const plain = parseLuaBytecode(chunk(version));
+      const bytes = prefixed(bom, version);
+      expect(hasLuaBytecodeHeader(bytes)).toBe(true);
+      const layout = parseLuaBytecode(bytes);
+      expect(layout.metadata.version).toBe(version);
+      expect(layout.metadata.header_bytes).toBe(
+        plain.metadata.header_bytes + bom.length,
+      );
+      expect(layout.regions.map((region) => region.offset)).toEqual(
+        plain.regions.map((region) => region.offset + bom.length),
+      );
+      expect(
+        layout.regions.map((region) => region.metadata.code.offset),
+      ).toEqual(
+        plain.regions.map((region) => region.metadata.code.offset + bom.length),
+      );
+      expect(layout.complete).toBe(true);
+    },
+  );
+
+  it.each(versions)(
+    "recognizes a %s chunk after a hash first line with absolute offsets",
+    (version) => {
+      const plain = parseLuaBytecode(chunk(version));
+      const bytes = prefixed(hashLine, version);
+      expect(hasLuaBytecodeHeader(bytes)).toBe(true);
+      const layout = parseLuaBytecode(bytes);
+      expect(layout.metadata.header_bytes).toBe(
+        plain.metadata.header_bytes + hashLine.length,
+      );
+      expect(layout.regions.map((region) => region.offset)).toEqual(
+        plain.regions.map((region) => region.offset + hashLine.length),
+      );
+    },
+  );
+
+  it.each(["5.2", "5.3", "5.4"] as const)(
+    "recognizes a %s chunk after a BOM and a hash first line",
+    (version) => {
+      const prefix = Buffer.concat([bom, hashLine]);
+      const bytes = prefixed(prefix, version);
+      expect(hasLuaBytecodeHeader(bytes)).toBe(true);
+      const layout = parseLuaBytecode(bytes);
+      expect(layout.metadata.version).toBe(version);
+      expect(layout.metadata.header_bytes).toBe(
+        headerBytes[version] + prefix.length,
+      );
+    },
+  );
+
+  it("does not recognize a Lua 5.1 chunk after a BOM", () => {
+    const bytes = prefixed(bom, "5.1");
+    expect(hasLuaBytecodeHeader(bytes)).toBe(false);
+    expect(refusal(bytes).failure).toMatchObject({
+      kind: "unrecognized",
+      format: "lua-bytecode",
+      field: "signature",
+    });
+    const withHashLine = Buffer.concat([bom, hashLine, chunk("5.1")]);
+    expect(hasLuaBytecodeHeader(withHashLine)).toBe(false);
+    expect(refusal(withHashLine).failure).toMatchObject({
+      kind: "unrecognized",
+    });
+  });
+
+  it("does not recognize a LuaJIT chunk after a BOM or a hash line", () => {
+    for (const prefix of [bom, hashLine, Buffer.concat([bom, hashLine])]) {
+      const bytes = Buffer.concat([
+        prefix,
+        luajitBytecodeChunk({ version: "2.1", flags: 0x02 }),
+      ]);
+      expect(hasLuaBytecodeHeader(bytes)).toBe(false);
+      expect(refusal(bytes).failure).toMatchObject({
+        kind: "unrecognized",
+        format: "lua-bytecode",
+      });
+    }
+  });
+
+  it("does not recognize a hash line without a following chunk", () => {
+    expect(hasLuaBytecodeHeader(Buffer.from("#!/usr/bin/lua"))).toBe(false);
+    expect(hasLuaBytecodeHeader(Buffer.from("# comment\nprint(7)\n"))).toBe(
+      false,
+    );
+    expect(hasLuaBytecodeHeader(bom)).toBe(false);
+  });
+});
+
 describe.each(versions)("parseLuaBytecode %s", (version) => {
   it("reports the header facts and the prototype tree", () => {
     const layout = parseLuaBytecode(chunk(version));
