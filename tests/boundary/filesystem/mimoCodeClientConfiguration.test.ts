@@ -1442,3 +1442,156 @@ it("uninstall checks the home import independently of a disabled project import"
   };
   expect(retained.mcp).toHaveProperty("rea");
 });
+
+it("keeps the home import launcher under a native project disable in doctor", async () => {
+  const home = await createTestTempDirectory(
+    "rea-mimo-import-project-disable-",
+  );
+  const project = join(home, "project");
+  await mkdir(join(project, ".mimocode"), { recursive: true });
+  await writeFile(join(project, ".git"), "gitdir: elsewhere\n");
+  const homeImport = join(home, ".claude.json");
+  await writeFile(
+    homeImport,
+    JSON.stringify({
+      mcpServers: {
+        rea: {
+          command: command[0],
+          args: command.slice(1),
+          env: { REA_MCP_INPUT_SCHEMA_PROFILE: "compact" },
+          timeout: 12345,
+        },
+      },
+    }),
+  );
+  const projectFile = join(project, ".mimocode", "mimocode.jsonc");
+  await writeFile(
+    projectFile,
+    JSON.stringify({ mcp: { rea: { enabled: false } } }),
+  );
+  await writeFile(join(project, ".claude.json"), "{ malformed");
+  const row = await mimoRow(home);
+  if (row === undefined) throw new Error("MiMo Code row is missing");
+  const effective = await readEffectiveClientRegistrationConfiguration(
+    row,
+    undefined,
+    platform,
+    { projectDirectory: project },
+  );
+  if (!effective.ok) throw new Error(effective.error.detail);
+  expect(effective.value).toMatchObject({
+    configPath: projectFile,
+    scope: "project",
+    launcherScope: "user",
+    launcherConfigPath: homeImport,
+    activationScope: "project",
+    activationConfigPath: projectFile,
+    importedRegistration: true,
+  });
+  const document = effective.value.document;
+  if (document === undefined) throw new Error("MiMo Code entry is missing");
+  expect(effectiveClientServer(document, "rea")).toMatchObject({
+    command,
+    disabled: true,
+    environment: { REA_MCP_INPUT_SCHEMA_PROFILE: "compact" },
+    timeout: 12345,
+  });
+  const cwd = vi.spyOn(process, "cwd").mockReturnValue(project);
+  try {
+    const status = (
+      await readClientRegistrationStatuses(home, undefined, {
+        platform,
+        environment: {},
+        selectedClientIds: ["mimo_code"],
+      })
+    ).find(({ client }) => client === "mimo_code");
+    expect(status).toMatchObject({
+      state: "stale",
+      scope: "project",
+      config_path: projectFile,
+      launcher_scope: "user",
+    });
+    expect(status?.remediation).toContain(projectFile);
+  } finally {
+    cwd.mockRestore();
+  }
+});
+
+it("refuses a post-project write that would shadow a foreign project row", async () => {
+  const writeProject = async (home: string) => {
+    const project = join(home, "project");
+    await mkdir(join(project, ".mimocode"), { recursive: true });
+    await writeFile(join(project, ".git"), "gitdir: elsewhere\n");
+    const projectFile = join(project, ".mimocode", "mimocode.jsonc");
+    await writeFile(
+      projectFile,
+      JSON.stringify({
+        mcp: { rea: { type: "local", command: ["mine"], enabled: true } },
+      }),
+    );
+    const override = join(home, ".mimocode", "mimocode.jsonc");
+    await mkdir(join(home, ".mimocode"), { recursive: true });
+    const original = JSON.stringify({ theme: "dark" });
+    await writeFile(override, original);
+    return { project, projectFile, override, original };
+  };
+
+  const home = await createTestTempDirectory("rea-mimo-post-project-");
+  const { project, projectFile, override, original } = await writeProject(home);
+  const cwd = vi.spyOn(process, "cwd").mockReturnValue(project);
+  try {
+    const row = await mimoRow(home);
+    if (row === undefined) throw new Error("MiMo Code row is missing");
+    expect(row.configPath).toBe(override);
+    const configured = await configureClientConfiguration(row, {}, command);
+    expect(configured).toMatchObject({
+      status: "failed",
+      reason: "registration_ownership",
+    });
+    if (
+      configured.status === "failed" &&
+      configured.reason === "registration_ownership"
+    )
+      expect(configured.detail).toContain(projectFile);
+    expect(await inspectClientConfiguration(row, {}, command)).toMatchObject({
+      status: "invalid",
+    });
+  } finally {
+    cwd.mockRestore();
+  }
+  expect(await readFile(override, "utf8")).toBe(original);
+
+  const addHome = await createTestTempDirectory("rea-mimo-post-project-add-");
+  const add = await writeProject(addHome);
+  const selected = await resolveMcpRegistrationClients(
+    {
+      agents: ["mimo-code"],
+      global: true,
+      cwd: add.project,
+      home: addHome,
+      platform,
+      environment: {},
+    },
+    new ArtifactResourceScope(),
+  );
+  if (!selected.ok) throw selected.error;
+  const client = selected.value[0];
+  if (client === undefined) throw new Error("MiMo Code client is missing");
+  expect(client.configPath).toBe(add.override);
+  const addCwd = vi.spyOn(process, "cwd").mockReturnValue(add.project);
+  let prepared;
+  try {
+    prepared = await prepareRegistration(
+      client.configPath,
+      client,
+      { command: command[0] ?? "", args: command.slice(1) },
+      platform,
+      {},
+    );
+  } finally {
+    addCwd.mockRestore();
+  }
+  expect(prepared.ok).toBe(false);
+  if (!prepared.ok) expect(prepared.error.message).toContain(add.projectFile);
+  expect(await readFile(add.override, "utf8")).toBe(add.original);
+});

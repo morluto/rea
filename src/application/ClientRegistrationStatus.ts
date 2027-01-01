@@ -1091,7 +1091,11 @@ const configuredStatus = (input: {
       ? remediation(
           client,
           activationConfigPath ?? configPath,
-          setupRepairableImport ? undefined : (activationScope ?? scope),
+          setupRepairableImport &&
+            (activationConfigPath ?? configPath) ===
+              (launcherConfigPath ?? configPath)
+            ? undefined
+            : (activationScope ?? scope),
           setupCommand,
         )
       : undefined);

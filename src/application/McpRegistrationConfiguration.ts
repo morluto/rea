@@ -24,6 +24,7 @@ import {
   admitClientConfigurationCandidate,
   clientConfigurationForWrite,
   mergeClientConfigurationDocuments,
+  mimoCodePostProjectWriteBlocker,
   readApplicableMimoCodeClaudeImport,
   readClientConfigurationFiles,
   readEffectiveClientRegistrationConfiguration,
@@ -182,6 +183,29 @@ export const prepareRegistration = async (
   );
   if (!read.ok) return configurationLayerFailure(read.error);
   const layers = read.value;
+  if (client.id === "mimo-code" && client.setupClient !== undefined) {
+    const setupClient = client.setupClient;
+    const projectBlocker = await mimoCodePostProjectWriteBlocker({
+      client: setupClient,
+      writePath: client.configPath,
+      sources: layers,
+      projectDirectory:
+        client.scope === "project"
+          ? (client.projectConfiguration?.directory ?? client.projectRoot)
+          : process.cwd(),
+      platform,
+      owned: (entry) =>
+        clientRegistrationOwnership(entry, setupClient) === "owned",
+    });
+    if (!projectBlocker.ok)
+      return configurationLayerFailure(projectBlocker.error);
+    if (projectBlocker.value !== undefined)
+      return err(
+        new ConfigurationError(
+          `${projectBlocker.value} No settings were written.`,
+        ),
+      );
+  }
   let mimoImportEntry: Record<string, unknown> | undefined;
   if (
     client.id === "mimo-code" &&

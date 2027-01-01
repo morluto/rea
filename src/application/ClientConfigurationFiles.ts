@@ -1079,30 +1079,67 @@ export const readEffectiveClientRegistrationConfiguration = async (
   sources.push(...upper);
 
   let importedRegistration = false;
+  const nativeDeclarations = serverDeclarations(sources);
   if (
     client.format === "mimo_code" &&
     (client.claudeImportPaths?.length ?? 0) > 0 &&
-    serverDeclarations(sources).length === 0
+    !nativeDeclarations.some(declaresLauncher)
   ) {
     const paths = platform === "win32" ? win32 : posix;
+    const nativeProject = nativeDeclarations.some(
+      ({ source }) => source.scope === "project",
+    );
     const imported = await readMimoCodeClaudeImport(
-      [
-        ...(client.claudeImportPaths ?? []),
-        paths.join(project.projectDirectory, ".claude.json"),
-      ],
+      nativeProject
+        ? (client.claudeImportPaths ?? [])
+        : [
+            ...(client.claudeImportPaths ?? []),
+            paths.join(project.projectDirectory, ".claude.json"),
+          ],
       resources,
     );
     if (!imported.ok)
-      return err({ kind: "unreadable", scope: "project", ...imported.error });
-    if (imported.value !== undefined) {
-      importedRegistration = true;
-      sources.push({
-        ...mimoCodeClaudeImportDocument(imported.value),
-        sourcePath: imported.value.path,
-        scope: (client.claudeImportPaths ?? []).includes(imported.value.path)
+      return err({
+        kind: "unreadable",
+        scope: (client.claudeImportPaths ?? []).includes(imported.error.path)
           ? "user"
           : "project",
+        ...imported.error,
       });
+    if (imported.value !== undefined) {
+      importedRegistration = true;
+      const scope = (client.claudeImportPaths ?? []).includes(
+        imported.value.path,
+      )
+        ? "user"
+        : "project";
+      const importSource: ClientConfigurationSource = {
+        ...mimoCodeClaudeImportDocument(imported.value),
+        sourcePath: imported.value.path,
+        scope,
+      };
+      const preProject = user.value.filter(
+        ({ inlineOrigin, sourcePath }) =>
+          inlineOrigin === undefined &&
+          (sourcePath === undefined || !userOverrides.has(sourcePath)),
+      );
+      const postProject = user.value.filter(
+        ({ sourcePath }) =>
+          sourcePath !== undefined && userOverrides.has(sourcePath),
+      );
+      const nativeProjectSources = [...projectSources.values()].filter(
+        (source) => source !== undefined,
+      );
+      sources.splice(
+        0,
+        sources.length,
+        ...(scope === "user" ? [importSource] : []),
+        ...preProject,
+        ...(scope === "project" ? [importSource] : []),
+        ...nativeProjectSources,
+        ...postProject,
+        ...upper,
+      );
     }
   }
 
@@ -1335,7 +1372,7 @@ const readEffectiveUserConfiguration = async (
   };
   if (
     client.format === "mimo_code" &&
-    declarations.length === 0 &&
+    !declarations.some(declaresLauncher) &&
     (client.claudeImportPaths?.length ?? 0) > 0
   ) {
     const importScope = (path: string): ClientRegistrationScope =>
@@ -1354,8 +1391,35 @@ const readEffectiveUserConfiguration = async (
         ...imported.error,
       });
     if (imported.value !== undefined) {
-      const document = mimoCodeClaudeImportDocument(imported.value);
+      const importedDocument = mimoCodeClaudeImportDocument(imported.value);
       const scope = importScope(imported.value.path);
+      const source: ClientConfigurationSource = {
+        ...importedDocument,
+        sourcePath: imported.value.path,
+        ...(mimoProjectImportPath === undefined ? {} : { scope }),
+      };
+      const overrides = new Set(client.openCodeUserOverridePaths);
+      const preProject = nativeSources.value.filter(
+        ({ inlineOrigin, sourcePath }) =>
+          inlineOrigin === undefined &&
+          (sourcePath === undefined || !overrides.has(sourcePath)),
+      );
+      const postProject = nativeSources.value.filter(
+        ({ sourcePath }) =>
+          sourcePath !== undefined && overrides.has(sourcePath),
+      );
+      const inline = nativeSources.value.filter(
+        ({ inlineOrigin }) => inlineOrigin !== undefined,
+      );
+      const ordered =
+        scope === "project"
+          ? [...preProject, source, ...postProject, ...inline]
+          : [source, ...preProject, ...postProject, ...inline];
+      const document = mergeClientConfigurationDocuments(ordered, platform);
+      const mergedDeclarations = activeDeclarations(
+        serverDeclarations(ordered),
+        false,
+      );
       const failure = configurationEnvironmentFailure(client, platform, {
         path: imported.value.path,
         document,
@@ -1365,28 +1429,36 @@ const readEffectiveUserConfiguration = async (
         return err(
           mimoProjectImportPath === undefined ? failure : { ...failure, scope },
         );
-      const source: ClientConfigurationSource = {
-        ...document,
-        sourcePath: imported.value.path,
-        ...(mimoProjectImportPath === undefined ? {} : { scope }),
-      };
+      const last = mergedDeclarations.at(-1);
+      const launcher = mergedDeclarations.findLast(declaresLauncher) ?? last;
+      const activation =
+        mergedDeclarations.findLast(declaresActivation) ?? last;
       return ok({
+        ...overridingFileFact(mergedDeclarations),
+        ...upperLayerCaution(nativeSources.value),
         document,
-        configPath: imported.value.path,
-        ...(mimoProjectImportPath === undefined ? {} : { scope }),
-        ...(scope === "project"
-          ? {
-              launcherScope: scope,
-              launcherConfigPath: imported.value.path,
-              activationScope: scope,
-              activationConfigPath: imported.value.path,
-            }
-          : {}),
+        configPath:
+          declarations.length === 0
+            ? imported.value.path
+            : (last?.source.sourcePath ?? client.configPath),
         ...(mimoProjectImportPath === undefined
           ? {}
-          : { projectInspection: "evaluated" as const }),
+          : {
+              scope: last?.source.scope ?? "user",
+              ...(scope === "project" || declarations.length > 0
+                ? {
+                    launcherScope: launcher?.source.scope ?? "user",
+                    launcherConfigPath:
+                      launcher?.source.sourcePath ?? imported.value.path,
+                    activationScope: activation?.source.scope ?? "user",
+                    activationConfigPath:
+                      activation?.source.sourcePath ?? imported.value.path,
+                  }
+                : {}),
+              projectInspection: "evaluated" as const,
+            }),
         importedRegistration: true as const,
-        declarations: [{ source, entry: imported.value.entry }],
+        declarations: mergedDeclarations,
       });
     }
   }
@@ -1631,14 +1703,22 @@ const presentProjectSources = async (
   );
 };
 
-const nativeProjectRegistrationPresent = async (
+export interface MimoCodeProjectRegistration {
+  readonly entry: unknown;
+  readonly paths: readonly string[];
+}
+
+export const readMimoCodeProjectRegistration = async (
   client: SetupClient,
   projectDirectory: string,
   platform: NodeJS.Platform,
   resources?: ArtifactResourceScope,
-): Promise<Result<boolean, ClientConfigurationFileError>> => {
+): Promise<
+  Result<MimoCodeProjectRegistration | undefined, ClientConfigurationFileError>
+> => {
   const paths = await presentProjectSources(client, projectDirectory, platform);
   if (!paths.ok) return paths;
+  const sources: ProjectConfigurationSource[] = [];
   for (const { path, userPath } of paths.value) {
     if (userPath !== undefined) continue;
     const configuration = await readConfigurationFile(
@@ -1655,9 +1735,82 @@ const nativeProjectRegistrationPresent = async (
         PRODUCT_IDENTITY.mcpServerKey,
       ) !== undefined
     )
-      return ok(true);
+      sources.push({
+        ...configuration.value,
+        sourcePath: path,
+        scope: "project",
+      });
   }
-  return ok(false);
+  if (sources.length === 0) return ok(undefined);
+  const document = mergeClientConfigurationDocuments(sources, platform);
+  return ok({
+    entry:
+      document === undefined
+        ? undefined
+        : effectiveClientServer(document, PRODUCT_IDENTITY.mcpServerKey),
+    paths: sources.map(({ sourcePath }) => sourcePath),
+  });
+};
+
+const nativeProjectRegistrationPresent = async (
+  client: SetupClient,
+  projectDirectory: string,
+  platform: NodeJS.Platform,
+  resources?: ArtifactResourceScope,
+): Promise<Result<boolean, ClientConfigurationFileError>> => {
+  const registration = await readMimoCodeProjectRegistration(
+    client,
+    projectDirectory,
+    platform,
+    resources,
+  );
+  return registration.ok ? ok(registration.value !== undefined) : registration;
+};
+
+export const mimoCodePostProjectWriteBlocker = async ({
+  client,
+  writePath,
+  sources,
+  projectDirectory,
+  platform,
+  owned,
+  resources,
+}: {
+  readonly client: SetupClient;
+  readonly writePath: string;
+  readonly sources: readonly ClientConfigurationSource[];
+  readonly projectDirectory: string;
+  readonly platform: NodeJS.Platform;
+  readonly owned: (entry: unknown) => boolean;
+  readonly resources?: ArtifactResourceScope | undefined;
+}): Promise<Result<string | undefined, ClientConfigurationFileError>> => {
+  if (
+    client.format !== "mimo_code" ||
+    !(client.openCodeUserOverridePaths ?? []).includes(writePath)
+  )
+    return ok(undefined);
+  const target = sources.find(({ sourcePath }) => sourcePath === writePath);
+  const targetEntry =
+    target === undefined
+      ? undefined
+      : effectiveClientServer(target, PRODUCT_IDENTITY.mcpServerKey);
+  if (
+    isRecord(targetEntry) &&
+    (Object.hasOwn(targetEntry, "command") || Object.hasOwn(targetEntry, "url"))
+  )
+    return ok(undefined);
+  const project = await readMimoCodeProjectRegistration(
+    client,
+    projectDirectory,
+    platform,
+    resources,
+  );
+  if (!project.ok) return project;
+  if (project.value === undefined || owned(project.value.entry))
+    return ok(undefined);
+  return ok(
+    `MiMo Code project configuration in ${project.value.paths.join(", ")} defines the "${PRODUCT_IDENTITY.mcpServerKey}" registration, and ${writePath} loads after project configuration, so writing it would override that registration. Rename or remove the "${PRODUCT_IDENTITY.mcpServerKey}" registration in ${project.value.paths.join(", ")}, then rerun.`,
+  );
 };
 
 export const readApplicableMimoCodeClaudeImport = async (

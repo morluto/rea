@@ -12,6 +12,7 @@ import {
   clientConfigurationForWrite,
   clientWriteDialect,
   effectiveClientConfiguration,
+  mimoCodePostProjectWriteBlocker,
   readApplicableMimoCodeClaudeImport,
   readConfigurationText,
   type ClientConfigurationSource,
@@ -203,8 +204,22 @@ const mimoCodeImportForSetup = async (
   platform: NodeJS.Platform,
   resources?: ArtifactResourceScope,
 ): Promise<Result<MimoCodeClaudeImport | undefined, string>> => {
+  if (client.format !== "mimo_code") return ok(undefined);
+  const projectBlocker = await mimoCodePostProjectWriteBlocker({
+    client,
+    writePath: client.configPath,
+    sources,
+    projectDirectory: process.cwd(),
+    platform,
+    owned: (entry) => clientRegistrationOwnership(entry, client) === "owned",
+    resources,
+  });
+  if (!projectBlocker.ok) {
+    throwCleanupFailure(projectBlocker.error, resources);
+    return err(projectBlocker.error.detail);
+  }
+  if (projectBlocker.value !== undefined) return err(projectBlocker.value);
   if (
-    client.format !== "mimo_code" ||
     sources.some(
       (source) =>
         effectiveClientServer(source, PRODUCT_IDENTITY.mcpServerKey) !==
