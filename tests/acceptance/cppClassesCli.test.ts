@@ -19,6 +19,15 @@ const cppClassesOutput = contractNamed(
   "inspect_cpp_classes",
 ).outputSchema;
 
+cliTest("names both PE and ELF in the path help", async ({ cli }) => {
+  const help = await cli.run({
+    arguments: ["inspect-cpp-classes", "--help"],
+  });
+  expect(help.exitCode, help.stderr).toBe(0);
+  expect(help.stdout.replace(/\s+/gu, " ")).toContain(
+    "path Local Windows PE (x86, x64, ARM64) or ELF program or library",
+  );
+});
 cliTest(
   "lists RTTI and MFC classes identically over CLI and MCP",
   async ({ cli }) => {
@@ -155,7 +164,6 @@ cliTest(
     expect(
       cppClassesOutput.parse(elfResponse.structuredContent).normalized_result,
     ).toEqual(elfEvidence.normalized_result);
-
     const truncated = join(root, "truncated.exe");
     await writeFile(truncated, bytes.subarray(0, 0x2000));
     const refused = await cli.run({

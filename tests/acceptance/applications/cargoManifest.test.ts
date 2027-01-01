@@ -105,6 +105,34 @@ cliTest(
 );
 
 fileInspectionTest(
+  "reports conflicting Cargo resolver declarations without hiding the workspace value",
+  async ({ client }) => {
+    const root = await createTestTempDirectory("rea-cargo-invalid-resolver-");
+    const path = join(root, "Cargo.toml");
+    await writeFile(
+      path,
+      '[package]\nname = "demo"\nresolver = "2"\n[workspace]\nresolver = "3"\n',
+    );
+    const response = await client.callTool({
+      name: "inspect_cargo_manifest",
+      arguments: { path },
+    });
+    expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
+    const evidence = parseEvidence(response.structuredContent);
+    const report = cargoManifestSchema.parse(evidence.normalized_result);
+
+    expect(report.workspace.resolver).toBe("3");
+    expect(report.diagnostics).toMatchObject([
+      {
+        code: "invalid-manifest-form",
+        source_pointer: "/workspace/resolver",
+      },
+    ]);
+    expect(report.source_coverage.status).toBe("partial");
+  },
+);
+
+fileInspectionTest(
   "stops dependency inventory when the MCP caller cancels",
   async ({ client }) => {
     const root = await createTestTempDirectory("rea-cargo-inventory-cancel-");

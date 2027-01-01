@@ -20,6 +20,13 @@ export const safeParseUtf8Json = (
   return safeParseJson(text);
 };
 
+export const safeParseBase64UrlJson = (token: string): SafeJsonParseResult => {
+  const bytes = Buffer.from(token, "base64url");
+  if (bytes.toString("base64url") !== token)
+    return failedParse(new SyntaxError("Expected unpadded base64url"));
+  return safeParseUtf8Json(bytes);
+};
+
 export const safeParseJson = (
   value: string,
   reviver?: (

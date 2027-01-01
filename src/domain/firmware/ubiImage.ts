@@ -722,11 +722,19 @@ export interface UbiVolumeRecord {
   readonly name: string;
   readonly nameBytesHex: string | null;
   readonly flags: number;
+  readonly autoresize: boolean;
 }
 
 type VolumeTableCopy =
   | { readonly valid: true; readonly records: readonly UbiVolumeRecord[] }
   | { readonly valid: false; readonly reason: string };
+
+const decodeVolumeFlags = (
+  flags = 0,
+): Pick<UbiVolumeRecord, "flags" | "autoresize"> => ({
+  flags,
+  autoresize: (flags & VTBL_AUTORESIZE_FLAG) !== 0,
+});
 
 const decodeVolumeName = (
   bytes: Uint8Array,
@@ -806,6 +814,7 @@ const parseVolumeTableCopy = (
         reason: `records ${String(sameNameId)} and ${String(id)} have the same name`,
       };
     namedIds.set(nameKey, id);
+
     records.push({
       id,
       reservedPebs,
@@ -814,7 +823,7 @@ const parseVolumeTableCopy = (
       type: volType === VOLUME_TYPE_STATIC ? "static" : "dynamic",
       updateMarker: updateMarker === 1,
       ...decodeVolumeName(name),
-      flags: record[144] ?? 0,
+      ...decodeVolumeFlags(record[144]),
     });
   }
   return { valid: true, records };
@@ -840,8 +849,8 @@ const parseUbiVolumeTable = (
     bytes === null ? null : parseVolumeTableCopy(bytes, geometry),
   );
   const copiesFound = parsed.filter((copy) => copy !== null).length;
-  const validIndex = parsed.findIndex((copy) => copy?.valid === true);
-  if (validIndex === -1) {
+  const chosen = parsed.find((copy) => copy?.valid === true);
+  if (chosen === undefined) {
     const reasons = parsed
       .map((copy, lnum) =>
         copy === null
@@ -861,16 +870,23 @@ const parseUbiVolumeTable = (
     copiesValid === 2 && left !== null && right !== null
       ? Buffer.from(left).equals(Buffer.from(right))
       : null;
-  const chosen = parsed[validIndex] as Extract<
-    VolumeTableCopy,
-    { valid: true }
-  >;
+  let autoresizeId: number | undefined;
+  for (const record of chosen.records) {
+    if (!record.autoresize) continue;
+    if (autoresizeId !== undefined)
+      return err(
+        malformed(
+          `UBI volumes ${String(autoresizeId)} and ${String(record.id)} both request automatic resizing`,
+        ),
+      );
+    autoresizeId = record.id;
+  }
   return ok({
     records: chosen.records,
     copiesFound,
     copiesValid,
     copiesAgree,
-    sourceLnum: validIndex === 0 ? 0 : 1,
+    sourceLnum: chosen === parsed[0] ? 0 : 1,
     limitations: [
       ...(copiesValid < 2 ? [UBI_IMAGE_LIMITATIONS.volumeTableSingleCopy] : []),
       ...(copiesAgree === false
@@ -889,7 +905,6 @@ export interface UbiLebRange {
 
 export interface UbiVolume extends UbiVolumeRecord {
   readonly path: string;
-  readonly autoresize: boolean;
   readonly usableLebSize: number;
   readonly usedEbs: number | null;
   readonly mappedLebCount: number;
@@ -1132,7 +1147,7 @@ const assembleVolume = (
       dataPad: record.dataPad,
       updateMarker: record.updateMarker,
       flags: record.flags,
-      autoresize: (record.flags & VTBL_AUTORESIZE_FLAG) !== 0,
+      autoresize: record.autoresize,
       usableLebSize,
       usedEbs,
       mappedLebCount: inRange.length,

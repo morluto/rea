@@ -238,7 +238,9 @@ export const parseBinaryTarget = async (
     try {
       const resolved = await (options.resources === undefined
         ? operation()
-        : options.resources.run(operation));
+        : options.resources.run(operation, signal, (reason) => {
+            throw cancelledBy("resolve_binary_target", carriedReason(reason));
+          }));
       return finalizedTargetResolution(resolved, signal);
     } catch (cause: unknown) {
       if (cause instanceof RegularFileCleanupFailure) {

@@ -1480,6 +1480,15 @@ and `next_offset` refer to the selected table, either `normalized_result.starts`
 or `normalized_result.data_in_code_entries`. Check `kind` to see which tables
 the command requested. With a positive limit, pass the selected table's
 `next_offset` to `--offset` until it is `null`. A zero limit returns counts only.
+For [`inspect-ntfs-journal`](../guides/native/ntfs-metadata.md#page-the-journal-and-mft-independently),
+follow `pagination.next_offset` separately for each table on unchanged inputs.
+For `normalized_result.rows`, pass the byte offset to `--start-file-offset`
+even if the page contains only padding. The limit counts rows.
+For `normalized_result.mftMetadata.record_headers`, pass the record index
+to `--mft-record-start` with `--mft-record-limit` between 1 and 32. The default
+limit of zero can leave the next index at zero. A `null` continuation means
+that table has no further page. Check the last journal coverage row for
+decoding errors before assuming the reader reached the end of the file.
 For `search-bytes` and `search-instructions`, follow `pagination.next_cursor`
 for matches and for the byte ranges examined on each page (`searched.blocks`).
 Export skipped blocks and instruction scope ranges once. These describe the

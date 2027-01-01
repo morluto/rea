@@ -164,9 +164,11 @@ export const expectDescriptorRetryCancellation = async <
     expectRetainedDescriptor(first, cleanup, operation);
     if (first.ok) throw new Error("Expected retained descriptor");
     cleanup.denied = false;
-    await expectWaitingDescriptorCancellation(cleanup, (signal) =>
-      provider.inspect(input, { signal }),
+    const cancellation = await expectWaitingDescriptorCancellation(
+      cleanup,
+      (signal) => provider.inspect(input, { signal }),
     );
+    expect(cancellation).toMatchObject({ operation });
     const recovered = await provider.inspect(input);
     if (!recovered.ok) throw recovered.error;
     expect(handles.map((handle) => handle.fd)).toEqual([-1, -1]);

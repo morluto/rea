@@ -3,7 +3,7 @@ import { vi } from "vitest";
 import { SafeOutputTree } from "../../src/resources/SafeOutputTree.js";
 import { SafeOutputTreeCreationFailure } from "../../src/resources/SafeOutputTreeCreationFailure.js";
 
-export const failNextOutputTreeSetup = () => {
+export const failNextOutputTreeSetup = (beforeRetry?: () => Promise<void>) => {
   const createTree = SafeOutputTree.create.bind(SafeOutputTree);
   let cleanupAttempts = 0;
   const create = vi
@@ -15,6 +15,7 @@ export const failNextOutputTreeSetup = () => {
         cleanupAttempts += 1;
         if (cleanupAttempts === 1)
           throw new Error("injected first cleanup failure");
+        if (beforeRetry !== undefined) await beforeRetry();
         return rollbackTree();
       });
       throw new SafeOutputTreeCreationFailure(

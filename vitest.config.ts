@@ -68,7 +68,7 @@ const PROJECT_POLICIES = {
   "cli-boundary": {
     pool: "forks" as const,
     maxWorkers: MAX_TEST_WORKERS,
-    execArgv: ["--max-old-space-size=512"],
+    execArgv: ["--max-old-space-size=1024"],
   },
   "process-boundary": {
     pool: "forks" as const,
