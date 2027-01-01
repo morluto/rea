@@ -466,6 +466,7 @@ it.each([
   "<project><nested><modelVersion>4.0.0</modelVersion></nested></project>",
   '<project xmlns="urn:other"><artifactId>a</artifactId></project>',
   '<project xmlns="https://maven.example/POM/4.0.0"><artifactId>a</artifactId></project>',
+  '<project xmlns="https://maven.apache.org/POM/4.0.0/"><artifactId>a</artifactId></project>',
   "<project><artifactId>x</artifactId>",
   "<!DOCTYPE project><project><artifactId>x</artifactId></project>",
   '{"info":{"openapi":"3.1.0"}}',

@@ -876,6 +876,7 @@ it.each([
   "<module><artifactId>demo</artifactId></module>",
   '<project xmlns:ext="urn:example"><ext:artifactId>demo</ext:artifactId></project>',
   '<project xmlns="https://maven.apache.org/POM/4.1.0"><artifactId>demo</artifactId></project>',
+  '<project xmlns="https://maven.apache.org/POM/4.0.0/"><artifactId>demo</artifactId></project>',
 ])("refuses XML that is not a Maven project: %s", (source) => {
   expectFailure(source, "unsupported");
 });
