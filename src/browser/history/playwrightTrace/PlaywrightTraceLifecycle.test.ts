@@ -3,6 +3,7 @@ import {
   playwrightTraceSchema,
 } from "../../../domain/playwrightTrace/playwrightTrace.js";
 import { readFile, rename, copyFile } from "node:fs/promises";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { expect, it, vi } from "vitest";
 import { ArtifactResourceScope } from "../../../resources/ArtifactResourceScope.js";
 import { PlaywrightTraceDecoder } from "./PlaywrightTraceDecoder.js";
@@ -13,6 +14,7 @@ import { playwrightTraceFixture } from "../../../../tests/fixtures/playwrightTra
 import { OwnedFileHandle } from "../../../filesystem/OwnedFileHandle.js";
 import { ZipArtifactReader } from "../../../resources/index.js";
 import { interceptFileCloses } from "../../../../tests/support/interceptFileCloses.js";
+import { phaseGate } from "../../../../tests/support/lifecycleHarness.js";
 
 const retainedTrace = (observation: unknown) =>
   playwrightTraceSchema.parse(parseEvidence(observation).normalized_result);
@@ -262,5 +264,60 @@ it("bounds active imports without an unbounded queue and releases admission afte
   } finally {
     await Promise.allSettled([first, second]);
     await resources.close();
+  }
+});
+
+it("cancels a trace import waiting for retained descriptor cleanup", async () => {
+  const fixture = await playwrightTraceFixture();
+  const resources = new ArtifactResourceScope();
+  const retry = phaseGate();
+  let closes = 0;
+  interceptFileCloses(async ({ close }) => {
+    closes += 1;
+    if (closes === 1)
+      throw new Error("Injected trace descriptor close failure");
+    if (closes === 2) await retry.hold();
+    await close();
+  });
+  const decoder = new PlaywrightTraceDecoder(resources);
+  let waiting: ReturnType<typeof decoder.inspect> | undefined;
+  try {
+    const first = await decoder.inspect(fixture.path, playwrightTraceLimits());
+    if (first.ok) throw new Error("Expected retained descriptor failure");
+    expect(first.error.cleanupIncomplete).toBe(true);
+    expect(resources.hasPending).toBe(true);
+    const controller = new AbortController();
+    const reason = { stage: "retained-descriptor-cleanup" };
+    waiting = decoder.inspect(
+      fixture.path,
+      playwrightTraceLimits(),
+      controller.signal,
+    );
+    await retry.reached(waiting, "retained trace descriptor cleanup retry");
+    controller.abort(reason);
+    const outcome = await Promise.race([
+      waiting,
+      nextTurn("waiting for retained trace descriptor cleanup" as const),
+    ]);
+    if (typeof outcome === "string") throw new Error(outcome);
+    if (outcome.ok) throw new Error("Expected cancellation during cleanup");
+    expect(outcome.error).toMatchObject({
+      _tag: "AnalysisCancelledError",
+      cause: reason,
+      operation: "inspect_playwright_trace",
+    });
+    expect(projectAnalysisError(outcome.error)).toMatchObject({
+      code: "cancelled",
+    });
+    expect(resources.hasPending).toBe(true);
+    expect(first.error.cleanupIncomplete).toBe(true);
+    retry.release();
+    await resources.retryCleanup();
+    expect(resources.hasPending).toBe(false);
+    expect(first.error.cleanupIncomplete).toBe(false);
+  } finally {
+    retry.release();
+    await Promise.allSettled([...(waiting === undefined ? [] : [waiting])]);
+    await resources.close().catch(() => undefined);
   }
 });

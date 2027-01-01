@@ -135,13 +135,15 @@ class TraceArchiveRead {
 
   async run() {
     try {
-      const report = await this.resources.run(() =>
-        withArtifactRegularFile(
-          this.path,
-          this.resources,
-          this.signal,
-          (source) => this.readSource(source),
-        ),
+      const report = await this.resources.run(
+        () =>
+          withArtifactRegularFile(
+            this.path,
+            this.resources,
+            this.signal,
+            (source) => this.readSource(source),
+          ),
+        this.signal,
       );
       assertArtifactReadActive(this.signal);
       return ok(report);
