@@ -87,6 +87,17 @@ const byteSpellings = (value: string): readonly Buffer[] => [
   ...explicitUtf16Spellings(value),
 ];
 
+const nestedEscapes = new Map([
+  ['"', '"'],
+  ["\\", "\\"],
+  ["/", "/"],
+  ["b", "\b"],
+  ["f", "\f"],
+  ["n", "\n"],
+  ["r", "\r"],
+  ["t", "\t"],
+]);
+
 const holds = (bytes: Uint8Array, spellings: readonly Buffer[]): boolean => {
   const haystack = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.length);
   return spellings.some((spelling) => haystack.includes(spelling));
@@ -145,9 +156,13 @@ const jsonEscapedSecrets = (
     let decoded = "";
     while (at < source.length) {
       if (!end && source[at] === "\\" && source.length - at < 6) break;
-      if (
-        source[at] === "\\" &&
-        source[at + 1] === "u" &&
+      const escaped = source[at] === "\\" ? (source[at + 1] ?? "") : "";
+      const mapped = nestedEscapes.get(escaped);
+      if (mapped !== undefined) {
+        decoded += mapped;
+        at += 2;
+      } else if (
+        escaped === "u" &&
         /^[0-9a-fA-F]{4}$/u.test(source.slice(at + 2, at + 6))
       ) {
         decoded += String.fromCharCode(

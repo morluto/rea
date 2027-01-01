@@ -110,6 +110,15 @@ describe("build secrets", () => {
     ).not.toContain("licence");
   });
 
+  it("finds a nested string whose quote and Unicode escapes mix", () => {
+    const secret = 'e-say"hié-Fake';
+    const secrets = [{ handle: "quoted", value: secret }];
+    const inner = '{"password":"e-say\\"hi\\u00e9-Fake"}';
+    expect(
+      secretsIn(Buffer.from(JSON.stringify({ nested: inner })), secrets),
+    ).toEqual(["quoted"]);
+  });
+
   it("finds and redacts declared form-encoded secrets without altering unmarked values", () => {
     const value = "e-Fake!Password~42 a";
     const secrets = [{ handle: "master", value }];
