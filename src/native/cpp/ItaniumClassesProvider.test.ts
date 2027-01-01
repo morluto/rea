@@ -197,9 +197,17 @@ it("selects by name and by function, including Thumb addresses", async () => {
   const image = buildItaniumImage(PROGRAM, { machine: "arm" });
   const thumb = image.vftables.at(-1)!.slots[0]!;
   for (const address of [thumb, thumb - 1])
-    expect(
-      await report(image.bytes, { function_address: hex(address) }),
-    ).toMatchObject({ page: { total: 1 }, classes: [{ name: "app::Circle" }] });
+    for (const spelled of [
+      hex(address),
+      `0X${hex(address).slice(2)}`,
+      `0X${hex(address).slice(2).toUpperCase()}`,
+    ])
+      expect(
+        await report(image.bytes, { function_address: spelled }),
+      ).toMatchObject({
+        page: { total: 1 },
+        classes: [{ name: "app::Circle" }],
+      });
   expect(await report(image.bytes, { name: "app::", limit: 1 })).toMatchObject({
     page: { total: 2, returned: 1, next_offset: 1 },
     classes: [{ name: "app::Shape" }],

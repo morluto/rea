@@ -91,7 +91,7 @@ export const inspectCppClassesInputSchema = z
       .describe("Return only classes whose name contains this text"),
     function_address: z
       .string()
-      .regex(/^0x[0-9a-fA-F]{1,16}$/u)
+      .regex(/^0[xX][0-9a-fA-F]{1,16}$/u)
       .optional()
       .describe(
         "rtti: return only classes whose vftables reach the function at this RVA, or virtual address in ELF",

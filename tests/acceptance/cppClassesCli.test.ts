@@ -179,3 +179,46 @@ cliTest(
     );
   },
 );
+
+cliTest(
+  "accepts an uppercase 0X prefix in --function-address over CLI and MCP",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-cpp-classes-prefix-");
+    const rttiPath = join(root, "rtti.exe");
+    const rtti = buildRttiImage([
+      { type: ".?AVShape@@", vftables: [{ slots: ["code"] }] },
+      {
+        type: ".?AVCircle@@",
+        bases: [{ type: ".?AVShape@@" }],
+        vftables: [{ slots: ["jump", "code"] }],
+      },
+    ]);
+    await writeFile(rttiPath, rtti.bytes);
+    const lower = `0x${rtti.vftables[1]!.slots[0]!.body.toString(16)}`;
+    const upper = `0X${lower.slice(2).toUpperCase()}`;
+    const result = await cli.run({
+      arguments: [
+        "inspect-cpp-classes",
+        rttiPath,
+        "--function-address",
+        upper,
+        "--json",
+      ],
+    });
+    expect(result.exitCode, result.stderr).toBe(0);
+    const report = cppClassesOutput.parse(result.json).normalized_result;
+    expect(report).toMatchObject({
+      page: { total: 1 },
+      classes: [{ name: "Circle" }],
+    });
+    const call = await cli.sharedMcpCall!();
+    const response = await call("inspect_cpp_classes", {
+      path: rttiPath,
+      function_address: upper,
+    });
+    expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
+    expect(
+      cppClassesOutput.parse(response.structuredContent).normalized_result,
+    ).toEqual(report);
+  },
+);

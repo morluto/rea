@@ -183,12 +183,17 @@ it("finds the classes whose vftable reaches a function, also through a thunk", a
   const image = buildRttiImage([ROOT, CIRCLE]);
   const { body, entry } = image.vftables[1]!.slots[0]!;
   for (const rva of [body, entry])
-    expect(
-      await report(image.bytes, { function_address: hex(rva) }),
-    ).toMatchObject({
-      page: { total: 1, returned: 1, next_offset: null },
-      classes: [{ index: 1, name: "app::Circle" }],
-    });
+    for (const address of [
+      hex(rva),
+      `0X${hex(rva).slice(2)}`,
+      `0X${hex(rva).slice(2).toUpperCase()}`,
+    ])
+      expect(
+        await report(image.bytes, { function_address: address }),
+      ).toMatchObject({
+        page: { total: 1, returned: 1, next_offset: null },
+        classes: [{ index: 1, name: "app::Circle" }],
+      });
   expect(
     (await report(image.bytes, { function_address: "0x1" })).page.total,
   ).toBe(0);
