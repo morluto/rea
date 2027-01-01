@@ -218,4 +218,20 @@ describe("the difficulty record", () => {
     expect(later).not.toContain("too easy");
     expect(later).toContain("## After\n\nMore.\n");
   });
+
+  it("replaces the measured section in a CRLF README, a heading-led README, and a README ending at the heading", () => {
+    const section = "## Measured difficulty\n\nNew.\n";
+    expect(
+      withDifficultySection(
+        "# App\r\n\r\n## Measured difficulty\r\n\r\nOld.\r\n",
+        section,
+      ),
+    ).toBe("# App\r\n\r\n## Measured difficulty\n\nNew.\n");
+    expect(
+      withDifficultySection("## Measured difficulty\n\nOld.\n", section),
+    ).toBe(section);
+    expect(
+      withDifficultySection("# App\n\n## Measured difficulty", section),
+    ).toBe(`# App\n\n${section}`);
+  });
 });

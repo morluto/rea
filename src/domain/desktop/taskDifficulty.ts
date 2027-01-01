@@ -169,12 +169,20 @@ ${Object.entries(records)
   .join("\n")}
 `;
 
+const DIFFICULTY_HEADING_LINE = new RegExp(
+  `(?:^|\\n)${DIFFICULTY_HEADING}(?=\\r?\\n|$)`,
+  "u",
+);
+
 export const withDifficultySection = (
   readme: string,
   section: string,
 ): string => {
-  const start = readme.indexOf(`\n${DIFFICULTY_HEADING}\n`);
-  if (start === -1) return `${readme.replace(/\n*$/u, "\n")}\n${section}`;
-  const next = readme.indexOf("\n## ", start + 1);
-  return `${readme.slice(0, start + 1)}${section}${next === -1 ? "" : readme.slice(next)}`;
+  const heading = DIFFICULTY_HEADING_LINE.exec(readme);
+  if (heading === null) return `${readme.replace(/\n*$/u, "\n")}\n${section}`;
+  const start = heading.index + heading[0].length - DIFFICULTY_HEADING.length;
+  const afterHeading = start + DIFFICULTY_HEADING.length;
+  const next = /\r?\n## /u.exec(readme.slice(afterHeading));
+  const end = next === null ? readme.length : afterHeading + next.index;
+  return `${readme.slice(0, start)}${section}${readme.slice(end)}`;
 };
