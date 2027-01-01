@@ -599,7 +599,12 @@ const fileEntryLongName = (item: BinaryReader): string | null => {
       if (headerBytes === null || size < headerBytes) return null;
       const nameOffset = item.u16(offset + 16);
       if (nameOffset < headerBytes || nameOffset >= size) return null;
-      const stored = bytes.subarray(offset + nameOffset, offset + size);
+      const localizedOffset = item.u16(offset + (headerBytes === 20 ? 18 : 36));
+      const nameEnd =
+        localizedOffset > nameOffset && localizedOffset < size
+          ? localizedOffset
+          : size;
+      const stored = bytes.subarray(offset + nameOffset, offset + nameEnd);
       if (utf16TerminatorOf(stored) <= 0) return null;
       const name = utf16Z(stored);
       return CONTROL_CHARACTER.test(name) ? null : name;

@@ -966,6 +966,38 @@ it.each([
   expect(report.id_list?.items[0]).not.toHaveProperty("long_name");
 });
 
+it.each([3, 7, 8, 9] as const)(
+  "keeps a localized name out of the long name in a version %i file entry",
+  async (extensionVersion) => {
+    const longName = "report.html";
+    const bytes = windowsShortcutBytes({
+      flags: LINK_FLAG.HasLinkTargetIDList | LINK_FLAG.IsUnicode,
+      idList: [
+        {
+          kind: "file",
+          shortName: "REPORT~1.HTM",
+          longName,
+          localizedName: "display.txt",
+          extensionVersion,
+        },
+      ],
+      extraData: [],
+    });
+    const intact = await parse(bytes);
+    expect(intact.id_list?.items[0]).toMatchObject({ long_name: longName });
+
+    const stored = Buffer.from(longName, "utf16le");
+    bytes.writeUInt16LE(0x41, bytes.indexOf(stored) + stored.length);
+    const damaged = await parse(bytes);
+    expect(damaged.id_list?.items[0]).not.toHaveProperty("long_name");
+    expect(damaged.observations).toContainEqual({
+      kind: "target_extension",
+      evidence_kind: "derived",
+      extension: ".htm",
+    });
+  },
+);
+
 it("keeps counted StringData bytes after an embedded NUL", async () => {
   const report = await parse(windowsShortcutBytes({ arguments: "a\0-hidden" }));
   expect(report.string_data.arguments?.value).toBe("a\0-hidden");

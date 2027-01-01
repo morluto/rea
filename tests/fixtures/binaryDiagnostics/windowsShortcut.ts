@@ -51,6 +51,7 @@ type FixtureIdListItem =
       readonly fileSize?: number;
       readonly shortName: string;
       readonly longName?: string;
+      readonly localizedName?: string;
       readonly extensionVersion?: 3 | 7 | 8 | 9;
       readonly leadingExtension?: Buffer;
     }
@@ -183,14 +184,28 @@ const fileEntryExtensionBytes = (
   longName: string,
   version: 3 | 7 | 8 | 9,
   firstExtensionOffset: number,
+  localizedName?: string,
 ): Buffer => {
   const header = Buffer.alloc(FILE_ENTRY_EXTENSION_HEADER_BYTES[version]);
   const name = utf16z(longName);
-  header.writeUInt16LE(header.length + name.length + 2, 0);
+  const localized =
+    localizedName === undefined
+      ? Buffer.alloc(0)
+      : version === 3
+        ? ansiZ(localizedName)
+        : utf16z(localizedName);
+  header.writeUInt16LE(header.length + name.length + localized.length + 2, 0);
   header.writeUInt16LE(version, 2);
   header.writeUInt32LE(0xbeef0004, 4);
   header.writeUInt16LE(header.length, 16);
-  return Buffer.concat([header, name, uint16LE(firstExtensionOffset)]);
+  if (localizedName !== undefined)
+    header.writeUInt16LE(header.length + name.length, version === 3 ? 18 : 36);
+  return Buffer.concat([
+    header,
+    name,
+    localized,
+    uint16LE(firstExtensionOffset),
+  ]);
 };
 
 const itemBytes = (item: FixtureIdListItem): Buffer => {
@@ -225,6 +240,7 @@ const itemBytes = (item: FixtureIdListItem): Buffer => {
         item.longName,
         item.extensionVersion ?? 9,
         2 + data.length,
+        item.localizedName,
       ),
     ]),
   );
