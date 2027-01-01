@@ -421,3 +421,15 @@ it("shares pending seed cleanup through failed close and clears it on retry", as
     await writer.close();
   }
 });
+
+it("accepts an uppercase 0X prefix for a seed base", async () => {
+  const dir = await createTestTempDirectory("rea-seed-base-");
+  const writer = new Il2cppGhidraSeedWriter();
+  try {
+    expect(
+      await writer.check({ path: join(dir, "seeds.tsv"), base: "0X100000" }),
+    ).toMatchObject({ ok: true });
+  } finally {
+    await writer.close();
+  }
+});

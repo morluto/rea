@@ -119,7 +119,7 @@ export const registerIl2cppCommands = (
           ),
         seedBase: z
           .string()
-          .regex(/^0x[0-9a-fA-F]{1,16}$/u)
+          .regex(/^0[xX][0-9a-fA-F]{1,16}$/u)
           .optional()
           .describe(
             "Address Ghidra loads the binary at; seeds are seed-base + RVA (default: Ghidra's loader default, 0x100000 for an ELF linked at 0, else the link base)",

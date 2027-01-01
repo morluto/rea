@@ -107,7 +107,7 @@ export class Il2cppGhidraSeedWriter implements Il2cppSeedWriterPort {
       );
     if (
       output.base !== undefined &&
-      !/^0x[0-9a-fA-F]{1,16}$/u.test(output.base)
+      !/^0[xX][0-9a-fA-F]{1,16}$/u.test(output.base)
     )
       return err(
         invalid("seed_base", "Seed base must be a 64-bit hexadecimal address."),
