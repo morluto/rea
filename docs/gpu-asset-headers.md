@@ -108,13 +108,25 @@ disagreement is reported as a fact, not a refusal:
 - A GLB, KTX or KTX2 region that ends past the file is not listed. A region
   is never clipped. A limitation names the region and the file end.
 - Bytes after every declared region are counted in a limitation.
-- KTX and KTX2 declare one face or six square cubemap faces with zero
-  pixel depth. Paletted KTX 1.1 textures allow only one face. Conflicting
-  declarations make coverage `unknown`. The reader preserves the header
-  fields and readable level bytes. The byte extent can still be consistent.
+- KTX and KTX2 require a nonzero width. A one-dimensional texture has
+  zero height and depth. A nonzero depth requires a nonzero height.
+  Textures declare one face or six square cubemap faces with zero
+  pixel depth. Paletted KTX 1.1 textures allow only one face.
+  The largest dimension limits the number of mip levels. For example,
+  a 300×160 texture can have at most nine levels, including the base.
+  Extra array layers and cube faces do not increase this limit.
+  Conflicting declarations make coverage `unknown`. The reader preserves
+  the header fields and readable level bytes. The byte extent can still
+  be consistent.
 - KTX 1.1 pads each mip level to a four-byte boundary with zeros. Nonzero
   padding bytes are counted in a limitation with the first offset, and make
   coverage `unknown`. The level region still ends at its stored size.
+- KTX2 textures with a known block-compressed Vulkan format, BasisLZ or
+  UASTC require nonzero pixel height and level count. REA recognizes
+  UASTC by `VK_FORMAT_UNDEFINED` and color model 166 in the Khronos basic
+  descriptor, including under Zstandard. A 3D ASTC block also requires
+  nonzero pixel depth. The reader still exposes the base level when the
+  count is zero.
 - KTX2 levels without supercompression must declare equal stored and
   uncompressed lengths. BasisLZ levels must declare an uncompressed length
   of zero. A mismatch makes coverage `unknown`. The reader keeps both

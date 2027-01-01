@@ -900,6 +900,24 @@ describe("KTX headers", () => {
     expect(result.coverage).toEqual([{ status: "complete", limitations: [] }]);
   });
 
+  it("checks the declared mip count even when a paletted KTX stores one block", async () => {
+    const bytes = ktxPalettedFixture(0x8b99, false);
+    bytes.writeUInt32BE(3, 56);
+    const result = await read("ktx", bytes);
+    expect(result.coverage[0]).toMatchObject({
+      status: "unknown",
+      limitations: [expect.stringContaining("at most 2")],
+    });
+    expect(result.metadata).toMatchObject({
+      mip_levels: 3,
+      levels_read: 1,
+      extent_check: "consistent",
+    });
+    expect(result.contents.get("levels/0.bin")).toEqual(
+      bytes.subarray(68, 68 + bytes.readUInt32BE(64)),
+    );
+  });
+
   it("keeps an incomplete paletted mip block truncated", async () => {
     const bytes = ktxPalettedFixture();
     const result = await read("ktx", bytes.subarray(0, bytes.length - 2));
@@ -960,6 +978,44 @@ describe("KTX headers", () => {
       expect(result.coverage).toEqual([
         { status: "complete", limitations: [] },
       ]);
+    },
+  );
+
+  describe.each([
+    { format: "ktx", fixture: ktxFixture, at: 36, start: 76 },
+    { format: "ktx2", fixture: ktx2Fixture, at: 20, start: 148 },
+  ] as const)(
+    "single-face $format dimensions",
+    ({ format, fixture, at, start }) => {
+      it.each([
+        [0, 4, 0, "unknown"],
+        [4, 0, 4, "unknown"],
+        [16, 0, 0, "complete"],
+        [4, 2, 2, "complete"],
+      ] as const)(
+        "keeps the readable level for %i by %i by %i",
+        async (width, height, depth, status) => {
+          const bytes = fixture();
+          bytes.writeUInt32LE(width, at);
+          bytes.writeUInt32LE(height, at + 4);
+          bytes.writeUInt32LE(depth, at + 8);
+          const result = await read(format, bytes);
+          expect(result.coverage[0]).toMatchObject({
+            status,
+            limitations:
+              status === "complete" ? [] : [expect.stringContaining("pixel")],
+          });
+          expect(result.metadata).toMatchObject({
+            pixel_width: width,
+            pixel_height: height,
+            pixel_depth: depth,
+            extent_check: "consistent",
+          });
+          expect(result.contents.get("levels/0.bin")).toEqual(
+            bytes.subarray(start),
+          );
+        },
+      );
     },
   );
 
@@ -1070,6 +1126,158 @@ describe("KTX headers", () => {
       parseFailure: { kind: "malformed", format: "ktx", offset: 12 },
     });
   });
+
+  it.each([
+    ["BC1", 131, { scheme: 2, height: 0, levels: 1 }, "pixel height"],
+    ["BC7", 145, { scheme: 3, height: 4, levels: 0 }, "level count"],
+    ["ETC2", 147, { scheme: 2, height: 0, levels: 1 }, "pixel height"],
+    ["ASTC 12x12", 184, { scheme: 2, height: 4, levels: 0 }, "level count"],
+    ["PVRTC", 1000054007, { scheme: 2, height: 0, levels: 1 }, "pixel height"],
+    [
+      "ASTC SFLOAT",
+      1000066000,
+      { scheme: 2, height: 4, levels: 0 },
+      "level count",
+    ],
+    [
+      "ASTC 3x3x3",
+      1000288000,
+      { scheme: 2, height: 4, levels: 1 },
+      "pixel depth",
+    ],
+    ["BasisLZ", 0, { scheme: 1, height: 4, levels: 0 }, "level count"],
+  ] as const)(
+    "keeps readable KTX2 bytes when %s declares a zero dimension or level count",
+    async (_name, format, { scheme, height, levels }, reason) => {
+      const bytes = ktx2Fixture();
+      bytes.writeUInt32LE(format, 12);
+      bytes.writeUInt32LE(height, 24);
+      bytes.writeUInt32LE(levels, 40);
+      bytes.writeUInt32LE(scheme, 44);
+      if (scheme === 1) bytes.writeBigUInt64LE(0n, 96);
+      const result = await read("ktx2", bytes);
+      expect(result.coverage).toEqual([
+        { status: "unknown", limitations: [expect.stringContaining(reason)] },
+      ]);
+      expect(result.metadata).toMatchObject({
+        pixel_height: height,
+        pixel_depth: 0,
+        level_count: levels,
+        extent_check: "consistent",
+      });
+      expect(result.contents.get("levels/0.bin")).toEqual(bytes.subarray(148));
+    },
+  );
+
+  const uastcDfd = () =>
+    Buffer.from(
+      "2c0000000000000002002800a601010003030000100000000000000000007f030000000000000000ffffffff",
+      "hex",
+    );
+
+  it.each([
+    { scheme: 0, height: 0, levels: 1, reason: "pixel height" },
+    { scheme: 2, height: 4, levels: 0, reason: "level count" },
+    { scheme: 2, height: 0, levels: 1, reason: "pixel height", planeBytes: 0 },
+  ])(
+    "checks UASTC $reason with KTX2 supercompression scheme $scheme",
+    async ({ scheme, height, levels, reason, planeBytes }) => {
+      const base = ktx2Fixture();
+      const dfd = uastcDfd();
+      dfd[20] = planeBytes ?? 16;
+      const level = base.subarray(148);
+      const bytes = Buffer.concat([
+        base.subarray(0, 104),
+        dfd,
+        Buffer.alloc(scheme === 0 ? 12 : 0),
+        level,
+      ]);
+      bytes.writeUInt32LE(0, 12);
+      bytes.writeUInt32LE(height, 24);
+      bytes.writeUInt32LE(levels, 40);
+      bytes.writeUInt32LE(scheme, 44);
+      bytes.writeBigUInt64LE(BigInt(bytes.length - level.length), 80);
+      const result = await read("ktx2", bytes);
+      expect(result.coverage).toEqual([
+        { status: "unknown", limitations: [expect.stringContaining(reason)] },
+      ]);
+      expect(result.metadata).toMatchObject({
+        extent_check: "consistent",
+        pixel_height: height,
+        level_count: levels,
+      });
+      expect(result.contents.get("dfd.bin")).toEqual(dfd);
+      expect(result.contents.get("levels/0.bin")).toEqual(level);
+    },
+  );
+
+  it.each([
+    ["a different color model", 12, 1],
+    ["a non-Khronos descriptor", 4, 1],
+    ["a basic block past the DFD", 10, 56],
+  ] as const)("does not infer UASTC from %s", async (_name, at, value) => {
+    const bytes = ktx2Fixture();
+    const dfd = uastcDfd();
+    dfd[at] = value;
+    dfd.copy(bytes, 104);
+    bytes.writeUInt32LE(0, 12);
+    bytes.writeUInt32LE(0, 24);
+    bytes.writeUInt32LE(0, 40);
+    const result = await read("ktx2", bytes);
+    expect(result.coverage).toEqual([{ status: "complete", limitations: [] }]);
+  });
+
+  it("allows a 1D RGBA KTX2 to request mip generation under Zstandard", async () => {
+    const bytes = ktx2Fixture();
+    bytes.writeUInt32LE(0, 24);
+    bytes.writeUInt32LE(0, 40);
+    const result = await read("ktx2", bytes);
+    expect(result.coverage).toEqual([{ status: "complete", limitations: [] }]);
+    expect(result.metadata).toMatchObject({ level_count: 0 });
+    expect(result.contents.get("levels/0.bin")).toEqual(bytes.subarray(148));
+  });
+
+  it.each([
+    [3, 2, 0, [24, 4, 4], "unknown"],
+    [1, 4, 0, [16, 8, 4], "complete"],
+    [1, 1, 4, [16, 8, 4], "complete"],
+  ] as const)(
+    "checks three KTX2 mip levels against %i by %i by %i",
+    async (width, height, depth, sizes, status) => {
+      const base = ktx2Fixture();
+      const header = base.subarray(0, 80);
+      const dfd = base.subarray(104, 148);
+      const index = Buffer.alloc(24 * sizes.length);
+      header.writeUInt32LE(width, 20);
+      header.writeUInt32LE(height, 24);
+      header.writeUInt32LE(depth, 28);
+      header.writeUInt32LE(sizes.length, 40);
+      header.writeUInt32LE(0, 44);
+      header.writeUInt32LE(header.length + index.length, 48);
+      const levels = sizes.map((length, i) => Buffer.alloc(length, i + 1));
+      let offset = header.length + index.length + dfd.length;
+      for (const i of [2, 1, 0]) {
+        const length = levels[i]!.length;
+        index.writeBigUInt64LE(BigInt(offset), i * 24);
+        index.writeBigUInt64LE(BigInt(length), i * 24 + 8);
+        index.writeBigUInt64LE(BigInt(length), i * 24 + 16);
+        offset += length;
+      }
+      const bytes = Buffer.concat([header, index, dfd, ...levels.toReversed()]);
+      const result = await read("ktx2", bytes);
+      expect(result.coverage[0]).toMatchObject({
+        status,
+        limitations:
+          status === "unknown" ? [expect.stringContaining("at most 2")] : [],
+      });
+      expect(result.metadata).toMatchObject({
+        level_count: 3,
+        extent_check: "consistent",
+      });
+      for (const [i, data] of levels.entries())
+        expect(result.contents.get(`levels/${String(i)}.bin`)).toEqual(data);
+    },
+  );
 
   it("reads KTX 2.0 header, index and level ranges", async () => {
     const result = await read("ktx2", ktx2Fixture());
@@ -1235,6 +1443,7 @@ describe("KTX headers", () => {
   });
 
   it.each([
+    ["D32 SFLOAT S8 UINT", 130, 4],
     ["BC7", 145, 12],
     ["R64G64B64", 116, 20],
     ["ASTC 4x4 SFLOAT", 1000066000, 12],
@@ -1247,15 +1456,15 @@ describe("KTX headers", () => {
     ["B12X4G12X4R12X4G12X4 4:2:2", 1000156021, 4],
     ["G16B16G16R16 4:2:2", 1000156027, 4],
     ["B16G16R16G16 4:2:2", 1000156028, 4],
-    ["ASTC 3x3x3 UNORM", 1000288000, 12],
-    ["ASTC 6x6x6 SFLOAT", 1000288029, 12],
+    ["ASTC 3x3x3 UNORM", 1000288000, 12, 3],
+    ["ASTC 6x6x6 SFLOAT", 1000288029, 12, 6],
     ["R10X6G10X6B10X6A10X6 UINT", 1000609002, 4],
     ["R12X4G12X4B12X4A12X4 UINT", 1000609005, 4],
     ["R14X2G14X2B14X2A14X2 UINT", 1000609008, 4],
     ["R14X2G14X2B14X2A14X2 UNORM", 1000609011, 4],
   ] as const)(
     "accepts zero KTX2 mip padding for %s levels",
-    async (_name, vkFormat, padding) => {
+    async (_name, vkFormat, padding, depth: number = 0) => {
       const base = ktx2Fixture();
       const bytes = Buffer.concat([
         base.subarray(0, 148),
@@ -1263,6 +1472,7 @@ describe("KTX headers", () => {
         base.subarray(148),
       ]);
       bytes.writeUInt32LE(vkFormat, 12);
+      bytes.writeUInt32LE(depth, 28);
       bytes.writeUInt32LE(0, 44);
       bytes.writeBigUInt64LE(BigInt(148 + padding), 80);
       const result = await read("ktx2", bytes);
@@ -1382,10 +1592,7 @@ describe("KTX headers", () => {
     { case: "unknown basic block version", padding: 12, version: 3 },
   ])("accounts for KTX2 mip padding with $case", async (sample) => {
     const base = ktx2Fixture();
-    const dfd = Buffer.from(
-      "2c0000000000000002002800a601010003030000100000000000000000007f030000000000000000ffffffff",
-      "hex",
-    );
+    const dfd = uastcDfd();
     dfd.writeUInt32LE(sample.descriptorBytes ?? dfd.length, 0);
     dfd.writeUInt16LE(sample.version ?? 2, 8);
     dfd.writeUInt16LE(sample.blockBytes ?? 40, 10);

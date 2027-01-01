@@ -643,28 +643,40 @@ export const glbLayout = async (
   };
 };
 
-const ktxFaceLimitations = (
+const ktxDimensionLimitations = (
   faces: number,
   dimensions: Pick<KtxMetadata, "pixel_width" | "pixel_height" | "pixel_depth">,
+  levels: number,
   paletted = false,
 ): string[] => {
-  if (faces === 1) return [];
-  if (paletted)
-    return [
-      `A paletted KTX texture must have one face but declares a face count of ${String(faces)}.`,
-    ];
-  if (faces !== 6)
-    return [
-      `The declared face count is ${String(faces)}. Expected one face or six cubemap faces.`,
-    ];
   const {
     pixel_width: width,
     pixel_height: height,
     pixel_depth: depth,
   } = dimensions;
-  if (width === 0 || width !== height || depth !== 0)
+  if (faces === 1) {
+    if (width === 0) return ["Texture pixel width must be greater than zero."];
+    if (depth > 0 && height === 0)
+      return [
+        "A texture with nonzero pixel depth must have a nonzero pixel height.",
+      ];
+  } else if (paletted)
+    return [
+      `A paletted KTX texture must have one face but declares a face count of ${String(faces)}.`,
+    ];
+  else if (faces !== 6)
+    return [
+      `The declared face count is ${String(faces)}. Expected one face or six cubemap faces.`,
+    ];
+  else if (width === 0 || width !== height || depth !== 0)
     return [
       `Cubemap faces must be square with zero pixel depth. The header declares ${String(width)} by ${String(height)} with depth ${String(depth)}.`,
+    ];
+  const longest = Math.max(width, height, depth);
+  const maximum = 1 + Math.floor(Math.log2(longest));
+  if (levels > maximum)
+    return [
+      `The header declares ${String(levels)} mip levels, but the largest dimension of ${String(longest)} allows at most ${String(maximum)}.`,
     ];
   return [];
 };
@@ -751,7 +763,12 @@ export const ktxLayout = async (
     pixel_height: field(6),
     pixel_depth: field(7),
   };
-  const faceLimitations = ktxFaceLimitations(faces, dimensions, paletted);
+  const headerIssues = ktxDimensionLimitations(
+    faces,
+    dimensions,
+    levels,
+    paletted,
+  );
   const extent: AssetExtent = missingLevels ? "truncated" : fit.extent;
   return {
     metadata: {
@@ -771,9 +788,9 @@ export const ktxLayout = async (
       extent_check: extent,
     },
     regions: fit.regions,
-    limitations: [...fit.limitations, ...faceLimitations],
+    limitations: [...fit.limitations, ...headerIssues],
     regionsExamined:
-      hasNonzeroPadding || faceLimitations.length > 0 ? "unknown" : "complete",
+      hasNonzeroPadding || headerIssues.length > 0 ? "unknown" : "complete",
   };
 };
 
@@ -794,30 +811,34 @@ const KTX2_LEVEL_ALIGNMENTS: readonly (readonly [number, number])[] = [
   [118, 24],
   [121, 32],
   [129, 4],
-  [134, 8],
-  [138, 16],
-  [140, 8],
-  [146, 16],
-  [150, 8],
-  [152, 16],
-  [154, 8],
-  [184, 16],
+  [130, 8],
 ];
+
+const KTX2_BLOCK_FORMATS = [
+  { first: 131, last: 134, alignment: 8, dimensions: 2 },
+  { first: 135, last: 138, alignment: 16, dimensions: 2 },
+  { first: 139, last: 140, alignment: 8, dimensions: 2 },
+  { first: 141, last: 146, alignment: 16, dimensions: 2 },
+  { first: 147, last: 150, alignment: 8, dimensions: 2 },
+  { first: 151, last: 152, alignment: 16, dimensions: 2 },
+  { first: 153, last: 154, alignment: 8, dimensions: 2 },
+  { first: 155, last: 184, alignment: 16, dimensions: 2 },
+  { first: 1000054000, last: 1000054007, alignment: 8, dimensions: 2 },
+  { first: 1000066000, last: 1000066013, alignment: 16, dimensions: 2 },
+  { first: 1000288000, last: 1000288029, alignment: 16, dimensions: 3 },
+] as const;
 
 const KTX2_EXTENSION_LEVEL_ALIGNMENTS: readonly (readonly [
   first: number,
   last: number,
   alignment: number,
 ])[] = [
-  [1000054000, 1000054007, 8],
-  [1000066000, 1000066013, 16],
   [1000156000, 1000156001, 4],
   [1000156007, 1000156008, 4],
   [1000156009, 1000156011, 8],
   [1000156017, 1000156018, 4],
   [1000156019, 1000156021, 8],
   [1000156027, 1000156028, 8],
-  [1000288000, 1000288029, 16],
   [1000340000, 1000340001, 4],
   [1000460000, 1000460003, 4],
   [1000464000, 1000464000, 4],
@@ -832,11 +853,40 @@ const KTX2_EXTENSION_LEVEL_ALIGNMENTS: readonly (readonly [
   [1000609011, 1000609011, 8],
 ];
 
-const ktx2LevelAlignment = async (
-  vkFormat: number,
-  dfd: { readonly offset: number; readonly length: number },
+const KHR_DF_MODEL_UASTC = 166;
+
+const ktx2BasicDescriptor = async (
+  dfd: Ktx2Metadata["dfd"],
+  header: Buffer,
   read: AssetRead,
-): Promise<number | undefined> => {
+) => {
+  const sizeWordBytes = 4;
+  const basicHeaderBytes = 24;
+  const prefixBytes = sizeWordBytes + basicHeaderBytes;
+  if (dfd.length < prefixBytes) return undefined;
+  const end = dfd.offset + prefixBytes;
+  const block =
+    end <= header.length
+      ? header.subarray(dfd.offset, end)
+      : await read(dfd.offset, prefixBytes);
+  if (block.length < prefixBytes) return undefined;
+  const fields = new BinaryReader(block, true, "ktx2");
+  const blockBytes = fields.u16(10);
+  if (
+    fields.u32(0) !== dfd.length ||
+    fields.u32(4) !== 0 ||
+    fields.u16(8) !== 2 ||
+    blockBytes < basicHeaderBytes ||
+    blockBytes > dfd.length - sizeWordBytes
+  )
+    return undefined;
+  return { colorModel: fields.u8(12), bytesPlane0: fields.u8(20) };
+};
+
+const ktx2FallbackLevelAlignment = (
+  vkFormat: number,
+  texelBlockBytes: number | undefined,
+): number | undefined => {
   if (vkFormat !== 0)
     return (
       KTX2_LEVEL_ALIGNMENTS.find(([highest]) => vkFormat <= highest)?.[1] ??
@@ -844,24 +894,7 @@ const ktx2LevelAlignment = async (
         ([first, last]) => vkFormat >= first && vkFormat <= last,
       )?.[2]
     );
-  const sizeWordBytes = 4;
-  const basicHeaderBytes = 24;
-  const prefixBytes = sizeWordBytes + basicHeaderBytes;
-  if (dfd.length < prefixBytes) return undefined;
-  const block = await read(dfd.offset, prefixBytes);
-  if (block.length < prefixBytes) return undefined;
-  const fields = new BinaryReader(block, true, "ktx2");
-  const blockBytes = fields.u16(10);
-  const texelBlockBytes = fields.u8(20);
-  if (
-    fields.u32(0) !== dfd.length ||
-    fields.u32(4) !== 0 ||
-    fields.u16(8) !== 2 ||
-    blockBytes < basicHeaderBytes ||
-    blockBytes > dfd.length - sizeWordBytes ||
-    texelBlockBytes === 0
-  )
-    return undefined;
+  if (texelBlockBytes === undefined || texelBlockBytes === 0) return undefined;
   return texelBlockBytes % 4 === 0
     ? texelBlockBytes
     : texelBlockBytes * (texelBlockBytes % 2 === 0 ? 2 : 4);
@@ -1020,7 +1053,11 @@ export const ktx2Layout = async (
       .map((region) => region.offset + region.length),
   );
   const fit = fitRegions("KTX2", regions, fileSize, declaredEnd);
+  const vkFormat = fields.u32(12);
   const scheme = fields.u32(44);
+  const block = KTX2_BLOCK_FORMATS.find(
+    ({ first, last }) => vkFormat >= first && vkFormat <= last,
+  );
   const dimensions = {
     pixel_width: fields.u32(20),
     pixel_height: fields.u32(24),
@@ -1028,15 +1065,38 @@ export const ktx2Layout = async (
   };
   const faces = fields.u32(36);
   const headerLimitations = [
-    ...ktxFaceLimitations(faces, dimensions),
+    ...ktxDimensionLimitations(faces, dimensions, levelCount),
     ...ktx2LevelLengthLimitations(scheme, levelRows),
   ];
+  const needsBlockCheck = dimensions.pixel_height === 0 || levelCount === 0;
+  const basic =
+    vkFormat === 0 &&
+    (scheme === 0 || (scheme !== 1 && needsBlockCheck)) &&
+    dfd.offset >= headerEnd &&
+    dfd.offset + dfd.length <= fileSize
+      ? await ktx2BasicDescriptor(dfd, header, read)
+      : undefined;
+  if (block || scheme === 1 || basic?.colorModel === KHR_DF_MODEL_UASTC) {
+    if (dimensions.pixel_height === 0)
+      headerLimitations.push(
+        "Block-compressed KTX2 requires a nonzero pixel height.",
+      );
+    if (block?.dimensions === 3 && dimensions.pixel_depth === 0)
+      headerLimitations.push(
+        "KTX2 with 3D blocks requires a nonzero pixel depth.",
+      );
+    if (levelCount === 0)
+      headerLimitations.push(
+        "Block-compressed KTX2 requires a nonzero level count.",
+      );
+  }
   const extentLimitations = await ktx2ExtentLimitations(
     headerEnd,
     fit.extent === "trailing-bytes" ? declaredEnd : fileSize,
     fileSize,
     scheme === 0
-      ? await ktx2LevelAlignment(fields.u32(12), dfd, read)
+      ? (block?.alignment ??
+          ktx2FallbackLevelAlignment(vkFormat, basic?.bytesPlane0))
       : undefined,
     regions,
     read,
@@ -1044,7 +1104,7 @@ export const ktx2Layout = async (
   return {
     metadata: {
       kind: "ktx2",
-      vk_format: fields.u32(12),
+      vk_format: vkFormat,
       type_size: fields.u32(16),
       ...dimensions,
       layer_count: fields.u32(32),
