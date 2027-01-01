@@ -129,7 +129,12 @@ mcpTest(
           continue;
         const result = await client.callTool({
           name,
-          arguments: { [given]: "entry" },
+          arguments: {
+            [given]:
+              name === "find_native_type_references" && given === "next_cursor"
+                ? `tr1:${"0".repeat(64)}:${"0".repeat(64)}:0`
+                : "entry",
+          },
         });
         const { error } = parseMcpToolError(result);
         const symbolFilter = fields.symbol;
