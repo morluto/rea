@@ -1,13 +1,56 @@
 import { execFileSync } from "node:child_process";
-import { appendFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { realpath } from "node:fs/promises";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import {
+  appendFile,
+  mkdir,
+  readFile,
+  realpath,
+  rm,
+  writeFile,
+} from "node:fs/promises";
+import { isAbsolute, join, sep } from "node:path";
 
-import { z } from "zod";
-
+import { relativeTestPath } from "../lib/test-projects.mjs";
 import { compareSelectionShadow } from "./selection-shadow.mjs";
 import { summaryCell, summaryTextLine } from "./summary-text.mjs";
-import { parseTestSelection } from "./test-selection.mjs";
+import { historyDirectory, writeTestHistory } from "./test-history-file.mjs";
+import { parseTestSelection } from "./test-plan.mjs";
+
+function parseTimingReport(contents) {
+  const report = JSON.parse(contents);
+  if (report === null || typeof report !== "object" || Array.isArray(report))
+    throw new Error("Invalid test-timings.json, expected an object");
+  const issues = [];
+  if (report.version !== 1) issues.push("version must be 1");
+  if (typeof report.success !== "boolean")
+    issues.push("success must be a boolean");
+  if (report.reason !== undefined && typeof report.reason !== "string")
+    issues.push("reason must be a string");
+  if (
+    report.unhandledErrors !== undefined &&
+    (!Number.isSafeInteger(report.unhandledErrors) ||
+      report.unhandledErrors < 0)
+  )
+    issues.push("unhandledErrors must be a nonnegative safe integer");
+  if (!Array.isArray(report.files)) issues.push("files must be an array");
+  else
+    report.files.forEach((file, index) => {
+      if (file === null || typeof file !== "object" || Array.isArray(file)) {
+        issues.push(`files[${index}] must be an object`);
+        return;
+      }
+      if (typeof file.name !== "string" || !file.name)
+        issues.push(`files[${index}].name must be a nonempty string`);
+      if (!Number.isFinite(file.durationMs) || file.durationMs < 0)
+        issues.push(
+          `files[${index}].durationMs must be a finite nonnegative number`,
+        );
+      if (file.state !== undefined && typeof file.state !== "string")
+        issues.push(`files[${index}].state must be a string`);
+    });
+  if (issues.length)
+    throw new Error(`Invalid test-timings.json\n${issues.join("\n")}`);
+  return report;
+}
 
 const root = process.cwd();
 const checkoutRoot = `${await realpath(root)}${sep}`;
@@ -17,7 +60,6 @@ const readSkippedSource = async (name) => {
     throw new Error(`Skipped test source is outside the checkout: ${name}`);
   return readFile(target, "utf8");
 };
-const historyDirectory = join(root, ".cache/ci-test-history");
 const historyPath = join(historyDirectory, "test-results.json");
 const windowsSelectionDirectory = join(root, ".cache");
 const windowsSelectionPath = join(
@@ -26,32 +68,18 @@ const windowsSelectionPath = join(
 );
 await rm(historyPath, { force: true });
 await rm(windowsSelectionPath, { force: true });
-const report = z
-  .object({
-    version: z.literal(1),
-    success: z.boolean(),
-    reason: z.string().optional(),
-    unhandledErrors: z.number().int().nonnegative().optional(),
-    files: z.array(
-      z.object({
-        name: z.string().min(1),
-        durationMs: z.number().finite().nonnegative(),
-        state: z.string().optional(),
-      }),
-    ),
-  })
-  .parse(JSON.parse(await readFile("test-timings.json", "utf8")));
+const report = parseTimingReport(await readFile("test-timings.json", "utf8"));
 
 const files = report.files.map(({ name, durationMs, state }) => {
-  const path = relative(root, resolve(root, name));
+  const path = relativeTestPath(root, name);
   if (
     path === "" ||
     path === ".." ||
-    path.startsWith(".." + sep) ||
+    path.startsWith("../") ||
     isAbsolute(path)
   )
     throw new Error(`Test report path is outside the checkout: ${name}`);
-  return { name: path.split(sep).join("/"), durationMs, state };
+  return { name: path, durationMs, state };
 });
 const groupResults = [
   process.env.SHARD_RESULT,
@@ -265,14 +293,8 @@ if (process.env.GITHUB_STEP_SUMMARY) {
 if (workflowPassed && !passed)
   throw new Error("Merged test report does not confirm successful tests");
 
-if (publishesHistory) {
-  await mkdir(historyDirectory, { recursive: true });
-  await writeFile(
-    historyPath,
-    JSON.stringify({
-      version: 1,
-      success: true,
-      files: files.map(({ name, durationMs }) => ({ name, durationMs })),
-    }),
+if (publishesHistory)
+  await writeTestHistory(
+    historyDirectory,
+    files.map(({ name, durationMs }) => ({ name, durationMs })),
   );
-}

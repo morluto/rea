@@ -120,20 +120,22 @@ export class ModelArtifactProvider implements ModelArtifactPort {
     let partialProgress: ModelArtifactPartial | undefined;
     try {
       return ok(
-        await this.#resources.run(() =>
-          withArtifactRegularFile(
-            input.path,
-            this.#resources,
-            options?.signal,
-            (source) =>
-              this.#read(
-                source,
-                { input, budgets, reportBudget, signal: options?.signal },
-                (progress) => {
-                  partialProgress = progress;
-                },
-              ),
-          ),
+        await this.#resources.run(
+          () =>
+            withArtifactRegularFile(
+              input.path,
+              this.#resources,
+              options?.signal,
+              (source) =>
+                this.#read(
+                  source,
+                  { input, budgets, reportBudget, signal: options?.signal },
+                  (progress) => {
+                    partialProgress = progress;
+                  },
+                ),
+            ),
+          options?.signal,
         ),
       );
     } catch (cause) {

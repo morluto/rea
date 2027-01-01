@@ -31,6 +31,7 @@ import {
   type BrowserObservationEndpoint,
 } from "../domain/browserObservation.js";
 import { BrowserObservationError } from "../domain/browserObservationError.js";
+import type { CdpCommand, CdpCommandParams } from "./protocol/CdpCommands.js";
 import { CDP_CLEANUP_GRACE_MS } from "../domain/browserDeadline.js";
 import {
   withPlaywrightExecutionBoundary,
@@ -48,6 +49,7 @@ import {
   type PlaywrightCdpSession,
 } from "./PlaywrightCdpSession.js";
 import {
+  createCoordinatedClose,
   launchCoordinatedScenarioChromium,
   type BrowserStartupCoordinator,
   type CoordinatedChromiumInstance,
@@ -57,6 +59,7 @@ import { CdpMalformedReply } from "./protocol/CdpCommands.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
 const OPERATION = "capture_browser_scenario" as const;
+export const SCENARIO_PROFILE_PREFIX = `rea-browser-scenario-${process.pid}-`;
 
 const defaultRemoveDirectory = (path: string): Promise<void> =>
   rm(path, { recursive: true, force: true, maxRetries: 3 });
@@ -85,43 +88,46 @@ export interface PlaywrightScenarioBrowserReleaseGate {
   run(): Promise<void>;
 }
 
+type DisconnectAtBoundary = (disconnect: () => Promise<void>) => Promise<void>;
+
 interface PlaywrightScenarioCleanupResources {
   readonly closeBrowser: (
-    disconnectAtBoundary: (disconnect: () => Promise<void>) => Promise<void>,
+    disconnectAtBoundary: DisconnectAtBoundary,
   ) => Promise<void>;
   readonly removeProfile: (() => Promise<void>) | undefined;
   readonly onSettled?: (browserClosed: boolean) => void;
 }
 
 export class PlaywrightScenarioBrowserCleanupOwner {
-  #browserClosed = false;
-  #profileRemoved: boolean;
-  #eventFinalizationPromise: Promise<void> | undefined;
-  #eventsFinalized = false;
+  #releasePhase: "connected" | "disconnected" | "released" = "connected";
+  #eventFinalization: Promise<void> | "finalized" | undefined;
   #releaseGate: PlaywrightScenarioBrowserReleaseGate | undefined;
   readonly cleanupLease: AnalysisCleanupLease;
 
   constructor(private readonly resources: PlaywrightScenarioCleanupResources) {
-    this.#profileRemoved = resources.removeProfile === undefined;
     this.cleanupLease = new AnalysisCleanupLease(
       () =>
         this.#closeResources().finally(() =>
-          this.resources.onSettled?.(this.#browserClosed),
+          this.resources.onSettled?.(this.browserClosed),
         ),
       this,
     );
   }
 
   get browserClosed(): boolean {
-    return this.#browserClosed;
+    return this.#releasePhase !== "connected";
   }
 
   get cleanupResources(): readonly string[] {
-    return [
-      ...(!this.#eventsFinalized ? ["browser_events"] : []),
-      ...(!this.#browserClosed ? ["browser_transport"] : []),
-      ...(!this.#profileRemoved ? ["browser_profile"] : []),
-    ];
+    const pending: string[] = [];
+    if (this.#eventFinalization !== "finalized") pending.push("browser_events");
+    if (!this.browserClosed) pending.push("browser_transport");
+    if (
+      this.#releasePhase !== "released" &&
+      this.resources.removeProfile !== undefined
+    )
+      pending.push("browser_profile");
+    return pending;
   }
 
   release(
@@ -141,9 +147,9 @@ export class PlaywrightScenarioBrowserCleanupOwner {
   }
 
   #prepareEvents(finishEvents?: () => Promise<void>): void {
-    this.#eventFinalizationPromise ??= Promise.resolve().then(async () => {
+    this.#eventFinalization ??= Promise.resolve().then(async () => {
       await finishEvents?.();
-      this.#eventsFinalized = true;
+      this.#eventFinalization = "finalized";
     });
   }
 
@@ -170,31 +176,24 @@ export class PlaywrightScenarioBrowserCleanupOwner {
     const failures: unknown[] = [];
     this.#prepareEvents();
     try {
-      await this.#eventFinalizationPromise;
+      await this.#eventFinalization;
     } catch (cause: unknown) {
       failures.push(cause);
     }
-    if (!this.#browserClosed) {
-      try {
+    try {
+      if (this.#releasePhase === "connected") {
         await this.resources.closeBrowser((disconnect) =>
           this.#runReleaseGate(disconnect),
         );
-        this.#browserClosed = true;
-      } catch (cause: unknown) {
-        failures.push(cause);
+        this.#releasePhase = "disconnected";
       }
-    }
-    if (
-      this.#browserClosed &&
-      !this.#profileRemoved &&
-      this.resources.removeProfile !== undefined
-    ) {
-      try {
-        await this.resources.removeProfile();
-        this.#profileRemoved = true;
-      } catch (cause: unknown) {
-        failures.push(cause);
+      if (this.#releasePhase === "disconnected") {
+        if (this.resources.removeProfile !== undefined)
+          await this.resources.removeProfile();
+        this.#releasePhase = "released";
       }
+    } catch (cause: unknown) {
+      failures.push(cause);
     }
     if (failures.length === 1) throw failures[0];
     if (failures.length > 1)
@@ -220,18 +219,19 @@ export class PlaywrightScenarioBrowserCleanupOwner {
 
 interface AttachedScenarioWaiter {
   readonly signal: AbortSignal | undefined;
-  readonly resolve: (release: () => void) => void;
+  readonly resolve: (lease: AttachedScenarioLease) => void;
   readonly reject: (error: BrowserObservationError) => void;
   subscription: Disposable | undefined;
 }
 
 interface AttachedScenarioAdmission {
-  active: boolean;
+  current: AttachedScenarioLease | undefined;
   readonly waiters: AttachedScenarioWaiter[];
   cleanupOwner: PlaywrightScenarioBrowserCleanupOwner | undefined;
 }
 
 interface AttachedScenarioLease {
+  readonly active: boolean;
   readonly admission: AttachedScenarioAdmission;
   readonly release: () => void;
 }
@@ -242,40 +242,45 @@ const releaseAttachedScenario = (
   key: string,
   admission: AttachedScenarioAdmission,
 ): void => {
-  const waiter = admission.waiters.shift();
-  if (waiter === undefined) {
-    admission.active = false;
-    if (
-      admission.cleanupOwner === undefined &&
-      attachedScenarioAdmissions.get(key) === admission
-    )
-      attachedScenarioAdmissions.delete(key);
-    return;
-  }
-
-  waiter.subscription?.[Symbol.dispose]();
-  if (isAborted(waiter.signal)) {
+  for (;;) {
+    const waiter = admission.waiters.shift();
+    if (waiter === undefined) {
+      admission.current = undefined;
+      if (
+        admission.cleanupOwner === undefined &&
+        attachedScenarioAdmissions.get(key) === admission
+      )
+        attachedScenarioAdmissions.delete(key);
+      return;
+    }
+    waiter.subscription?.[Symbol.dispose]();
+    if (!isAborted(waiter.signal)) {
+      waiter.resolve(grantAttachedScenario(key, admission));
+      return;
+    }
     waiter.reject(
       new BrowserObservationError(OPERATION, "cancelled", {
         cause: waiter.signal.reason,
       }),
     );
-    releaseAttachedScenario(key, admission);
-    return;
   }
-  waiter.resolve(createAttachedScenarioRelease(key, admission));
 };
 
-const createAttachedScenarioRelease = (
+const grantAttachedScenario = (
   key: string,
   admission: AttachedScenarioAdmission,
-): (() => void) => {
-  let released = false;
-  return () => {
-    if (released) return;
-    released = true;
-    releaseAttachedScenario(key, admission);
+): AttachedScenarioLease => {
+  const lease: AttachedScenarioLease = {
+    admission,
+    get active() {
+      return admission.current === lease;
+    },
+    release: () => {
+      if (lease.active) releaseAttachedScenario(key, admission);
+    },
   };
+  admission.current = lease;
+  return lease;
 };
 
 export const attachedScenarioLeaseKey = (
@@ -305,24 +310,21 @@ const acquireAttachedScenario = (
   const admission =
     attachedScenarioAdmissions.get(key) ??
     ({
-      active: false,
+      current: undefined,
       waiters: [],
       cleanupOwner: undefined,
     } satisfies AttachedScenarioAdmission);
   attachedScenarioAdmissions.set(key, admission);
 
   return new Promise((resolve, reject) => {
-    const grant = (release: () => void): void =>
-      resolve({ admission, release });
-    if (!admission.active) {
-      admission.active = true;
-      grant(createAttachedScenarioRelease(key, admission));
+    if (admission.current === undefined) {
+      resolve(grantAttachedScenario(key, admission));
       return;
     }
 
     const waiter: AttachedScenarioWaiter = {
       signal,
-      resolve: (release) => grant(release),
+      resolve,
       reject,
       subscription: undefined,
     };
@@ -338,8 +340,6 @@ const acquireAttachedScenario = (
             cause: signal?.reason,
           }),
         );
-        if (!admission.active && admission.waiters.length === 0)
-          releaseAttachedScenario(key, admission);
       };
       waiter.subscription = addAbortListener(signal, onAbort);
       if (isAborted(signal)) {
@@ -486,12 +486,7 @@ const findConnectedPage = async (
 };
 
 class AttachedScenarioEnvironmentOwner {
-  #focusOverride = false;
-  #mediaOverride = false;
-  #deviceMetricsOverride = false;
-  #localeOverride = false;
-  #timezoneOverride = false;
-  #detached = false;
+  readonly #restores = new Set<() => Promise<unknown>>();
   #application: Promise<void> | undefined;
 
   private constructor(
@@ -526,13 +521,7 @@ class AttachedScenarioEnvironmentOwner {
   }
 
   get restored(): boolean {
-    return (
-      !this.#focusOverride &&
-      !this.#mediaOverride &&
-      !this.#deviceMetricsOverride &&
-      !this.#localeOverride &&
-      !this.#timezoneOverride
-    );
+    return this.#restores.size === 0;
   }
 
   get targetClosed(): boolean {
@@ -543,153 +532,103 @@ class AttachedScenarioEnvironmentOwner {
     environment: BrowserScenario["environment"],
     signal: AbortSignal | undefined,
   ): Promise<void> {
-    const application =
-      this.#application ?? this.#applyEnvironment(environment, signal);
-    this.#application = application;
-    return application;
+    return (this.#application ??= this.#applyEnvironment(environment, signal));
   }
 
-  async #command(work: Promise<unknown>, method: string): Promise<void> {
-    await withScenarioCommandDeadline(
-      () => work,
+  #override<M extends CdpCommand>(
+    method: M,
+    params: CdpCommandParams<M>,
+    restore: () => Promise<unknown>,
+  ): Promise<void> {
+    return withScenarioCommandDeadline(
+      async () => {
+        try {
+          await this.session.send(method, params);
+        } catch (cause: unknown) {
+          if (cause instanceof CdpMalformedReply) this.#restores.add(restore);
+          throw cause;
+        }
+        this.#restores.add(restore);
+      },
       this.commandTimeoutMs,
       "command",
       method,
     );
   }
 
-  #override(command: Promise<unknown>, applied: () => void): Promise<void> {
-    return command.then(applied, (cause: unknown) => {
-      if (cause instanceof CdpMalformedReply) applied();
-      throw cause;
-    });
-  }
-
   async #applyEnvironment(
     environment: BrowserScenario["environment"],
     signal: AbortSignal | undefined,
   ): Promise<void> {
-    await this.#command(
-      this.page
-        .emulateMedia({
+    await withScenarioCommandDeadline(
+      async () => {
+        await this.page.emulateMedia({
           colorScheme: environment.color_scheme,
           reducedMotion: environment.reduced_motion,
-        })
-        .then(() => {
-          this.#mediaOverride = true;
-        }),
+        });
+        this.#restores.add(() =>
+          this.page.emulateMedia({
+            colorScheme: null,
+            reducedMotion: null,
+          }),
+        );
+      },
+      this.commandTimeoutMs,
+      "command",
       "Emulation.setEmulatedMedia",
     );
     throwIfScenarioCancelled(signal);
 
-    await this.#command(
-      this.#override(
-        this.session.send("Emulation.setDeviceMetricsOverride", {
-          width: environment.viewport.width,
-          height: environment.viewport.height,
-          deviceScaleFactor: environment.viewport.device_scale_factor,
-          mobile: false,
-          dontSetVisibleSize: true,
-        }),
-        () => {
-          this.#deviceMetricsOverride = true;
-        },
-      ),
+    await this.#override(
       "Emulation.setDeviceMetricsOverride",
+      {
+        width: environment.viewport.width,
+        height: environment.viewport.height,
+        deviceScaleFactor: environment.viewport.device_scale_factor,
+        mobile: false,
+        dontSetVisibleSize: true,
+      },
+      () => this.session.send("Emulation.clearDeviceMetricsOverride"),
     );
     throwIfScenarioCancelled(signal);
 
-    await this.#command(
-      this.#override(
-        this.session.send("Emulation.setLocaleOverride", {
-          locale: environment.locale,
-        }),
-        () => {
-          this.#localeOverride = true;
-        },
-      ),
+    await this.#override(
       "Emulation.setLocaleOverride",
+      { locale: environment.locale },
+      () => this.session.send("Emulation.setLocaleOverride", { locale: "" }),
     );
     throwIfScenarioCancelled(signal);
 
-    await this.#command(
-      this.#override(
-        this.session.send("Emulation.setTimezoneOverride", {
-          timezoneId: environment.timezone,
-        }),
-        () => {
-          this.#timezoneOverride = true;
-        },
-      ),
+    await this.#override(
       "Emulation.setTimezoneOverride",
+      { timezoneId: environment.timezone },
+      () =>
+        this.session.send("Emulation.setTimezoneOverride", { timezoneId: "" }),
     );
     throwIfScenarioCancelled(signal);
 
-    await this.#command(
-      this.#override(
-        this.session.send("Emulation.setFocusEmulationEnabled", {
-          enabled: true,
-        }),
-        () => {
-          this.#focusOverride = true;
-        },
-      ),
+    await this.#override(
       "Emulation.setFocusEmulationEnabled",
+      { enabled: true },
+      () =>
+        this.session.send("Emulation.setFocusEmulationEnabled", {
+          enabled: false,
+        }),
     );
     throwIfScenarioCancelled(signal);
   }
 
   async close(): Promise<void> {
-    if (this.#detached) return;
     try {
       await this.#application;
     } catch (cause: unknown) {
       await settleScenarioCommand(cause);
     }
     const failures: unknown[] = [];
-    if (this.#focusOverride) {
+    for (const restore of [...this.#restores].reverse()) {
       try {
-        await this.session.send("Emulation.setFocusEmulationEnabled", {
-          enabled: false,
-        });
-        this.#focusOverride = false;
-      } catch (cause: unknown) {
-        failures.push(cause);
-      }
-    }
-    if (this.#timezoneOverride) {
-      try {
-        await this.session.send("Emulation.setTimezoneOverride", {
-          timezoneId: "",
-        });
-        this.#timezoneOverride = false;
-      } catch (cause: unknown) {
-        failures.push(cause);
-      }
-    }
-    if (this.#localeOverride) {
-      try {
-        await this.session.send("Emulation.setLocaleOverride", { locale: "" });
-        this.#localeOverride = false;
-      } catch (cause: unknown) {
-        failures.push(cause);
-      }
-    }
-    if (this.#deviceMetricsOverride) {
-      try {
-        await this.session.send("Emulation.clearDeviceMetricsOverride");
-        this.#deviceMetricsOverride = false;
-      } catch (cause: unknown) {
-        failures.push(cause);
-      }
-    }
-    if (this.#mediaOverride) {
-      try {
-        await this.page.emulateMedia({
-          colorScheme: null,
-          reducedMotion: null,
-        });
-        this.#mediaOverride = false;
+        await restore();
+        this.#restores.delete(restore);
       } catch (cause: unknown) {
         failures.push(cause);
       }
@@ -701,7 +640,6 @@ class AttachedScenarioEnvironmentOwner {
         "Attached browser environment restoration failed",
       );
     await this.session.detach();
-    this.#detached = true;
   }
 }
 
@@ -819,14 +757,14 @@ const openAttachedScenarioBrowser = async (
     const cleanup: PlaywrightScenarioBrowserCleanupOwner =
       new PlaywrightScenarioBrowserCleanupOwner({
         closeBrowser: async (disconnectAtBoundary) => {
-          let environmentFailure: unknown;
+          let environmentFailure: { readonly cause: unknown } | undefined;
           const ownedEnvironment = environmentOwner;
           if (ownedEnvironment !== undefined) {
             try {
               await ownedEnvironment.close();
               environmentOwner = undefined;
             } catch (cause: unknown) {
-              environmentFailure = cause;
+              environmentFailure = { cause };
               const browserConnected = browser.isConnected();
               if (ownedEnvironment.targetClosed || !browserConnected) {
                 environmentOwner = undefined;
@@ -842,7 +780,7 @@ const openAttachedScenarioBrowser = async (
           } catch (browserFailure: unknown) {
             if (environmentFailure !== undefined)
               throw new AggregateError(
-                [environmentFailure, browserFailure],
+                [environmentFailure.cause, browserFailure],
                 "Attached browser environment cleanup failed",
               );
             throw browserFailure;
@@ -900,32 +838,19 @@ const openAttachedScenarioBrowser = async (
   } catch (cause: unknown) {
     if (cleanupOwner === undefined) {
       if (scenarioCommandPending(cause) !== undefined) {
-        let browserReleased = false;
-        let artifactsRemoved = artifactsDir === undefined;
-        let leaseReleased = false;
-        const releaseLeaseOnce = (): void => {
-          if (leaseReleased) return;
-          leaseReleased = true;
-          lease.release();
-        };
-        const ownedArtifactsDir = artifactsDir;
         const late = new AnalysisCleanupLease(
           async () => {
-            if (!browserReleased) {
+            if (lease.active) {
               await releaseLateScenarioCommand(cause);
-              browserReleased = true;
-              releaseLeaseOnce();
+              lease.release();
             }
-            if (!artifactsRemoved && ownedArtifactsDir !== undefined) {
-              await removeDirectory(ownedArtifactsDir);
-              artifactsRemoved = true;
-            }
+            if (artifactsDir !== undefined) await removeDirectory(artifactsDir);
           },
           {
             get cleanupResources() {
               return [
-                ...(!browserReleased ? ["browser_transport"] : []),
-                ...(!artifactsRemoved ? ["browser_profile"] : []),
+                ...(lease.active ? ["browser_transport"] : []),
+                ...(artifactsDir === undefined ? [] : ["browser_profile"]),
               ];
             },
           },
@@ -988,10 +913,9 @@ const openCoordinatedScenarioBrowser = async (input: {
   } = input;
   const chromiumSandbox = chromiumSandboxEnabled(environment, platform);
   let coordinated: CoordinatedChromiumInstance | undefined;
-  let startupProcessCleanup: (() => Promise<void>) | undefined;
+  let releaseProcess: (() => Promise<void>) | undefined;
   let browser: ScenarioBrowserHandle | undefined;
   let createdContext: BrowserContext | undefined;
-  let contextClosed = false;
   let launchStarted = false;
   const launchAbortController = new AbortController();
   const subscription =
@@ -1011,8 +935,8 @@ const openCoordinatedScenarioBrowser = async (input: {
     throwIfScenarioCancelled(signal);
     launchStarted = true;
     coordinated = await withScenarioCommandDeadline(
-      () =>
-        launchCoordinatedBrowser({
+      async () => {
+        const instance = await launchCoordinatedBrowser({
           executablePath: scenario.executable_path,
           profilePath,
           headless: scenario.headless,
@@ -1021,10 +945,13 @@ const openCoordinatedScenarioBrowser = async (input: {
           env: allowedBrowserEnvironment(environment, platform),
           commandTimeoutMs,
           signal: launchAbortController.signal,
-          onStartupCleanup: (cleanupFn) => {
-            startupProcessCleanup = cleanupFn;
+          onStartupCleanup: (cleanup) => {
+            releaseProcess = cleanup;
           },
-        }),
+        });
+        releaseProcess = () => instance.close();
+        return instance;
+      },
       commandTimeoutMs,
       "launch",
       undefined,
@@ -1034,32 +961,18 @@ const openCoordinatedScenarioBrowser = async (input: {
   } catch (cause: unknown) {
     if (!launchAbortController.signal.aborted)
       launchAbortController.abort(cause);
-    let lateReleased = false;
-    let processCleaned = false;
-    let profileRemoved = false;
     const cleanup = new AnalysisCleanupLease(
       async () => {
-        if (!lateReleased) {
-          await releaseLateScenarioCommand(cause);
-          lateReleased = true;
-        }
-        if (!processCleaned && startupProcessCleanup !== undefined) {
-          await startupProcessCleanup();
-          processCleaned = true;
-        }
-        if (!profileRemoved) {
-          await removeDirectory(profilePath);
-          profileRemoved = true;
-        }
+        await settleScenarioCommand(cause);
+        await releaseProcess?.();
+        releaseProcess = undefined;
+        await removeDirectory(profilePath);
       },
       {
         get cleanupResources() {
-          return [
-            ...(!processCleaned && startupProcessCleanup !== undefined
-              ? ["browser_process"]
-              : []),
-            ...(!profileRemoved ? ["browser_profile"] : []),
-          ];
+          return releaseProcess === undefined
+            ? ["browser_profile"]
+            : ["browser_process", "browser_profile"];
         },
       },
     );
@@ -1085,54 +998,33 @@ const openCoordinatedScenarioBrowser = async (input: {
   }
 
   const cleanup = new PlaywrightScenarioBrowserCleanupOwner({
-    closeBrowser: async (disconnectAtBoundary) => {
-      coordinated.proxy.coordinator.releaseAll();
-      let contextFailure: unknown;
-      if (
-        createdContext !== undefined &&
-        !contextClosed &&
-        (browser?.isConnected() ?? true)
-      ) {
+    closeBrowser: createCoordinatedClose<DisconnectAtBoundary>(
+      "Coordinated browser session cleanup failed",
+      async () => {
+        coordinated.proxy.coordinator.releaseAll();
+        const context = createdContext;
+        if (context === undefined || browser?.isConnected() === false) return;
         try {
           await withPlaywrightExecutionBoundary(
-            () => createdContext!.close(),
+            () => context.close(),
             CDP_CLEANUP_GRACE_MS,
           );
-          contextClosed = true;
         } catch (cause: unknown) {
-          if (browser?.isConnected() === false) contextClosed = true;
-          else contextFailure = cause;
+          if (browser?.isConnected() !== false) throw cause;
         }
-      }
-      let browserFailure: unknown;
-      if (browser !== undefined) {
-        try {
-          await disconnectAtBoundary(() =>
-            withPlaywrightExecutionBoundary(
-              () => browser!.close(),
-              CDP_CLEANUP_GRACE_MS,
-            ),
-          );
-        } catch (cause: unknown) {
-          browserFailure = cause;
-        }
-      }
-      let processFailure: unknown;
-      try {
-        await coordinated.close();
-      } catch (cause: unknown) {
-        processFailure = cause;
-      }
-      const failures = [contextFailure, browserFailure, processFailure].filter(
-        (failure): failure is NonNullable<unknown> => failure !== undefined,
-      );
-      if (failures.length === 1) throw failures[0];
-      if (failures.length > 1)
-        throw new AggregateError(
-          failures,
-          "Coordinated browser session cleanup failed",
+      },
+      async (disconnectAtBoundary) => {
+        const connection = browser;
+        if (connection === undefined) return;
+        await disconnectAtBoundary(() =>
+          withPlaywrightExecutionBoundary(
+            () => connection.close(),
+            CDP_CLEANUP_GRACE_MS,
+          ),
         );
-    },
+      },
+      () => coordinated.close(),
+    ),
     removeProfile: () => removeDirectory(profilePath),
   });
 
@@ -1254,7 +1146,7 @@ export const openPlaywrightScenarioBrowser = async (
   const profilePath = await createScenarioTempDirectory(
     environment,
     platform,
-    "rea-browser-scenario-",
+    SCENARIO_PROFILE_PREFIX,
   );
   const artifactsDir = join(profilePath, "playwright-artifacts");
   const needsStorageCdp =

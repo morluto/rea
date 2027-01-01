@@ -159,7 +159,10 @@ async function runInCommandContext(request) {
       packageJson.version,
     );
     process.chdir(request.cwd);
-    return await runOneShot(request.arguments);
+    return await runOneShot(
+      request.arguments,
+      request.persistentUserConfig === true,
+    );
   } finally {
     for (const key of Object.keys(process.env)) delete process.env[key];
     Object.assign(process.env, savedEnv);
@@ -167,7 +170,7 @@ async function runInCommandContext(request) {
   }
 }
 
-async function runOneShot(args) {
+async function runOneShot(args, persistentUserConfig) {
   const stdoutChunks = [];
   const stderrChunks = [];
   const originalStdoutWrite = process.stdout.write.bind(process.stdout);
@@ -194,6 +197,7 @@ async function runOneShot(args) {
   try {
     await runOneShotCli(args, {
       environment: process.env,
+      ...(persistentUserConfig ? { persistentUserConfig: true } : {}),
       runtime: {
         packageName: packageJson.name,
         packageVersion: packageJson.version,

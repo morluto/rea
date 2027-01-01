@@ -56,7 +56,10 @@ import {
   artifactFilePrimaryFacts,
 } from "../../src/resources/index.js";
 import { AnalysisArtifactChangedError } from "../../src/domain/analysisErrorCore.js";
-import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
+import {
+  createTestTempDirectory,
+  writeTestFileWithMode,
+} from "../fixtures/temporaryDirectory.js";
 
 const clients: GhidraClient[] = [];
 
@@ -83,7 +86,7 @@ const stagingFixture = async () => {
   const runtime = join(root, "private-runtime");
   await mkdir(runtime);
   const memberPath = join(root, "original-member");
-  await writeFile(memberPath, bytes, { mode: 0o640 });
+  await writeTestFileWithMode(memberPath, bytes, 0o640);
   const snapshot = join(runtime, "snapshot-name");
   fault.member = memberPath;
   fault.stagedMember = join(

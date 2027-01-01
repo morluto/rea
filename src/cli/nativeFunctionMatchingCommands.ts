@@ -26,6 +26,7 @@ export const registerNativeFunctionMatchingCommands = (
     logger,
     contractNamed(SESSION_TOOL_CONTRACTS, "match_native_functions"),
     {
+      result: "contract",
       description:
         "Match two observed native function inventories without executing targets",
       document:

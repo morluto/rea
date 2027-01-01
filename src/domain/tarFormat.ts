@@ -1,6 +1,12 @@
 import { constants as zlibConstants, inflateRawSync } from "node:zlib";
 
+import { nodeCodecResult } from "../kernel/nodeCodecResult.js";
 import { bufferView } from "./binaryContainer.js";
+import {
+  GZIP_TRAILER_BYTES,
+  gzipHeaderLayout,
+  gzipReader,
+} from "./compression/gzipMember.js";
 import { isStrictUtf8 } from "./strictUtf8.js";
 
 export const TAR_BLOCK_BYTES = 512;
@@ -12,9 +18,9 @@ const TAR_TYPEFLAG_OFFSET = 156;
 const TAR_CHECKSUM_BYTES = 8;
 const SAFE_OCTAL_PREFIX_DIGITS = 17;
 
-/** RFC 1952 member header: ID1, ID2 and CM 8 (deflate). */
+const GZIP_MAGIC_BYTES = 3;
 export const hasGzipMagic = (prefix: Uint8Array): boolean =>
-  prefix.length >= 3 &&
+  prefix.length >= GZIP_MAGIC_BYTES &&
   prefix[0] === 0x1f &&
   prefix[1] === 0x8b &&
   prefix[2] === 0x08;
@@ -196,80 +202,60 @@ const hasTarHeader = (prefix: Uint8Array): boolean =>
   prefix.length >= TAR_BLOCK_BYTES &&
   parseTarHeaderBlock(prefix.subarray(0, TAR_BLOCK_BYTES)).state === "header";
 
-const GZIP_RESERVED_HEADER_FLAGS = 0xe0;
 const GZIP_TAR_PROBE_INPUT_BYTES = 2048;
 const GZIP_TAR_PROBE_OUTPUT_BYTES = 4 * 1024 * 1024;
-
-// Keep the same ceiling as a member with a maximal RFC 1952 XLEN.
 const MAX_GZIP_TAR_PROBE_BYTES = 12 + 0xffff + GZIP_TAR_PROBE_INPUT_BYTES;
 
-const gzipMemberFlags = (prefix: Uint8Array): number | undefined => {
-  if (prefix.length < 10 || !hasGzipMagic(prefix)) return undefined;
-  const flags = prefix[3]!;
-  return (flags & GZIP_RESERVED_HEADER_FLAGS) === 0 ? flags : undefined;
-};
-
-const gzipHeaderBytes = (
-  prefix: Uint8Array,
-  flags = gzipMemberFlags(prefix),
-): number | undefined => {
-  if (flags === undefined) return undefined;
-  let at = 10;
-  if ((flags & 0x4) !== 0) {
-    if (prefix.length < at + 2) return undefined;
-    at += 2 + (prefix[at]! | (prefix[at + 1]! << 8));
-  }
-  for (const flag of [0x8, 0x10]) {
-    if ((flags & flag) === 0) continue;
-    const end = prefix.indexOf(0, at);
-    if (end === -1) return undefined;
-    at = end + 1;
-  }
-  if ((flags & 0x2) !== 0) at += 2;
-  return at <= prefix.length ? at : undefined;
-};
-
-/** Grow the probe only when optional RFC 1952 framing needs more bytes. */
 export const gzipTarProbePrefixBytes = (prefix: Uint8Array): number => {
-  if (prefix.length < 12) return 0;
-  const flags = gzipMemberFlags(prefix);
-  if (flags === undefined) return 0;
-  if ((flags & 0x18) !== 0) {
-    const header = gzipHeaderBytes(prefix, flags);
-    return header === undefined
-      ? MAX_GZIP_TAR_PROBE_BYTES
-      : Math.min(header + GZIP_TAR_PROBE_INPUT_BYTES, MAX_GZIP_TAR_PROBE_BYTES);
-  }
-  if ((flags & 0x4) === 0) return 0;
-  return 12 + (prefix[10]! | (prefix[11]! << 8)) + GZIP_TAR_PROBE_INPUT_BYTES;
+  if (prefix.length < 12 || !hasGzipMagic(prefix)) return 0;
+  const layout = gzipHeaderLayout(gzipReader(prefix), 0);
+  if (layout === "invalid") return 0;
+  if (layout === null) return MAX_GZIP_TAR_PROBE_BYTES;
+  const inputEnd = layout.end + GZIP_TAR_PROBE_INPUT_BYTES;
+  const nextHeaderEnd = inputEnd + GZIP_TRAILER_BYTES + GZIP_MAGIC_BYTES;
+  if (
+    nextHeaderEnd > prefix.length ||
+    nextHeaderEnd >= MAX_GZIP_TAR_PROBE_BYTES
+  )
+    return MAX_GZIP_TAR_PROBE_BYTES;
+  const possibleHeaders = bufferView(prefix).subarray(
+    layout.end + GZIP_TRAILER_BYTES,
+    nextHeaderEnd,
+  );
+  return possibleHeaders.includes(prefix.subarray(0, GZIP_MAGIC_BYTES))
+    ? MAX_GZIP_TAR_PROBE_BYTES
+    : inputEnd;
 };
-
-/** RFC 1952 member trailer: CRC32 and ISIZE. */
-const GZIP_MEMBER_TRAILER_BYTES = 8;
 
 export const hasGzipTarPrefix = (prefix: Uint8Array): boolean => {
+  if (!hasGzipMagic(prefix)) return false;
   try {
-    const first = gzipHeaderBytes(prefix);
-    if (first === undefined) return false;
-    const window = prefix.subarray(0, first + GZIP_TAR_PROBE_INPUT_BYTES);
-    const inflated: Buffer[] = [];
+    const reader = gzipReader(prefix.subarray(0, MAX_GZIP_TAR_PROBE_BYTES));
+    const header = Buffer.alloc(TAR_BLOCK_BYTES);
     let produced = 0;
     let offset = 0;
-    while (produced < TAR_BLOCK_BYTES) {
-      const header = gzipHeaderBytes(window.subarray(offset));
-      if (header === undefined) break;
-      const data = window.subarray(offset + header);
-      const { buffer, engine } = inflateRawSync(data, {
-        finishFlush: zlibConstants.Z_SYNC_FLUSH,
-        info: true,
-        maxOutputLength: GZIP_TAR_PROBE_OUTPUT_BYTES - produced,
-      }) as unknown as { buffer: Buffer; engine: { bytesWritten: number } };
-      inflated.push(buffer);
-      produced += buffer.length;
-      if (engine.bytesWritten >= data.length) break;
-      offset += header + engine.bytesWritten + GZIP_MEMBER_TRAILER_BYTES;
+    let remainingInput = GZIP_TAR_PROBE_INPUT_BYTES;
+    while (remainingInput > 0 && hasGzipMagic(reader.bytes.subarray(offset))) {
+      const layout = gzipHeaderLayout(reader, offset);
+      if (layout === "invalid" || layout === null) return false;
+      const data = reader.bytes.subarray(
+        layout.end,
+        layout.end + remainingInput,
+      );
+      const { buffer, consumedBytes } = nodeCodecResult(
+        inflateRawSync(data, {
+          finishFlush: zlibConstants.Z_SYNC_FLUSH,
+          info: true,
+          maxOutputLength: GZIP_TAR_PROBE_OUTPUT_BYTES - produced,
+        }),
+      );
+      produced += buffer.copy(header, produced);
+      if (produced === TAR_BLOCK_BYTES) return hasTarHeader(header);
+      if (consumedBytes >= data.length) return false;
+      remainingInput -= consumedBytes;
+      offset = layout.end + consumedBytes + GZIP_TRAILER_BYTES;
     }
-    return hasTarHeader(Buffer.concat(inflated, produced));
+    return false;
   } catch {
     return false;
   }

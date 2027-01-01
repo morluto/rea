@@ -27,13 +27,27 @@ jobs:
             /.npmrc
             /.nvmrc
             /package.json
-            /.github/actions/
+            /.github/actions/windows-cross-compiler/action.yml
+            /.github/actions/ubuntu-archive/action.yml
+            /.github/actions/host-apt-packages/action.yml
             /native/windows/
             /scripts/build-windows-native.mjs
             /scripts/verify-windows-native-artifact.mjs
             /scripts/lib/verifier-source-loader.mjs
-            /src/domain/*.ts
-            /src/kernel/
+            /src/domain/binaryContainer.ts
+            /src/domain/dosMz*.ts
+            /src/domain/keyedCollection.ts
+            /src/domain/parseFailure.ts
+            /src/domain/peCoffHeader*.ts
+            /src/domain/peOptionalHeader*.ts
+            /src/domain/peSectionHeader*.ts
+            /src/domain/result.ts
+            /src/domain/virtualFileMapping.ts
+            /src/domain/windowsNativeArtifact*.ts
+            /src/kernel/isSafeByteRange.ts
+            /src/kernel/partitionPoint.ts
+            /src/kernel/reportedSystemCode.ts
+            /src/kernel/sha256Hex.ts
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           package-manager-cache: false
@@ -64,6 +78,27 @@ jobs:
             runner: [self-hosted, cutter-upstream, Windows]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/.cursor-plugin/
+            !/.github/workflows/
+            !/assets/
+            !/docs/
+            !/licenses/
+            !/website/
+            !/CHANGELOG.md
+            !/scripts/*website*.py
+            !/scripts/lint/
+            !/scripts/verify/
+            /scripts/verify/javascript/
+            /scripts/verify/managed/
+            !/src/**/*.fixture.ts
+            !/tests/
+            /tests/conformance/
+            /tests/fixtures/historicalHar.ts
+            !/**/*.test.ts
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           package-manager-cache: false

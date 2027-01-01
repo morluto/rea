@@ -1,3 +1,4 @@
+import { createDeferred } from "../../tests/fixtures/deferred.js";
 import { expect, it } from "vitest";
 import { AnalysisSettings } from "./AnalysisSettings.js";
 import { AnalysisInputError } from "../domain/analysisErrorCore.js";
@@ -154,12 +155,9 @@ it("keeps accepted operations and their typed provider views stable across concu
   if (!config.ok) throw config.error;
   const live = runtimeAnalysisConfig(config.value, store.read);
   const asar = runtimeAsarHeaderAdmission({}, store.read);
-  let release!: () => void;
-  const barrier = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+  const barrier = createDeferred<void>();
   const pending = store.run(async () => {
-    await barrier;
+    await barrier.promise;
     expect(asar.maximumBytes).toBe(DEFAULT_ASAR_MAX_HEADER_BYTES);
     expect(asar.listing?.maximumBytes).toBe(DEFAULT_ASAR_MAX_LISTING_BYTES);
     expect(live.ghidraValueFlowMaxOperations).toBe(
@@ -199,7 +197,7 @@ it("keeps accepted operations and their typed provider views stable across concu
     });
     expect(changed.ok).toBe(true);
   } finally {
-    release();
+    barrier.resolve();
     await Promise.allSettled([pending]);
   }
   await pending;
@@ -570,12 +568,9 @@ it("retains invalid ASAR seeds across long-lived views and override resets", asy
       { setting: "asar.max_listing_bytes", action: "set", value: 4096 },
     ],
   });
-  let release!: () => void;
-  const barrier = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+  const barrier = createDeferred<void>();
   const accepted = store.run(async () => {
-    await barrier;
+    await barrier.promise;
     expect(admission).toMatchObject({
       maximumBytes: 8192,
       source: "runtime",
@@ -588,7 +583,7 @@ it("retains invalid ASAR seeds across long-lived views and override resets", asy
       { setting: "asar.max_listing_bytes", action: "reset" },
     ],
   });
-  release();
+  barrier.resolve();
   await accepted;
   for (const read of [() => admission.maximumBytes, () => admission.source])
     expect(read).toThrow("REA_ASAR_MAX_HEADER_BYTES");

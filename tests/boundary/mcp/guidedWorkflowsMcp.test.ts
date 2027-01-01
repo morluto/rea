@@ -4,10 +4,19 @@ import {
   lazyLocalToolsMcp,
 } from "../../fixtures/localToolsMcp.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
+import { renderGuidedPrompt } from "../../../src/contracts/promptContracts.js";
+import { promptsForToolFamilies } from "../../../src/contracts/promptToolFamilyScope.js";
 import { guidedWorkflowsOutputSchema } from "../../../src/contracts/guidedWorkflowSchemas.js";
 import { cliTest, type TestCli } from "../../support/cli/cliFixture.js";
 
-const coreFamilies = "session,electron,direct,application,enhanced";
+const CORE_FAMILIES = [
+  "session",
+  "electron",
+  "direct",
+  "application",
+  "enhanced",
+] as const;
+const coreFamilies = CORE_FAMILIES.join(",");
 const compactProfiles = {
   REA_MCP_INPUT_SCHEMA_PROFILE: "compact",
   REA_MCP_OUTPUT_SCHEMA_PROFILE: "compact",
@@ -45,9 +54,6 @@ it.each([
     scope: ",native,artifact,android,managed",
     routes: optionalRoutes,
   },
-  { scope: ",native", routes: ["open_bundle_resources", "inspect_plist"] },
-  { scope: ",artifact", routes: ["open_bundle_resources", ...artifactRoutes] },
-  { scope: ",android", routes: ["inspect_android_package"] },
 ])(
   "preserves guided workflow scope with extra families '$scope'",
   async ({ scope, routes }) => {
@@ -57,22 +63,20 @@ it.each([
           ...compactProfiles,
           REA_MCP_TOOL_FAMILIES: coreFamilies + scope,
         }));
-    if (scope !== ",native" && scope !== ",android") {
-      const { prompts } = await client.listPrompts();
-      const listed = await call("guided_workflows", { action: "list" });
-      expect(listed.structuredContent).toEqual({
-        action: "list",
-        workflows: prompts.map(({ name, description, arguments: args }) => ({
-          workflow_id: name,
-          description,
-          arguments: args,
-        })),
-      });
-      if (scope === "") {
-        const text = listed.content.find((item) => item.type === "text");
-        if (text?.type !== "text") throw new Error("Missing tool list text");
-        expect(JSON.parse(text.text)).toEqual(listed.structuredContent);
-      }
+    const { prompts } = await client.listPrompts();
+    const listed = await call("guided_workflows", { action: "list" });
+    expect(listed.structuredContent).toEqual({
+      action: "list",
+      workflows: prompts.map(({ name, description, arguments: args }) => ({
+        workflow_id: name,
+        description,
+        arguments: args,
+      })),
+    });
+    if (scope === "") {
+      const text = listed.content.find((item) => item.type === "text");
+      if (text?.type !== "text") throw new Error("Missing tool list text");
+      expect(JSON.parse(text.text)).toEqual(listed.structuredContent);
     }
 
     const arguments_ = {
@@ -102,6 +106,27 @@ it.each([
       workflow_id: "investigate_feature",
       rendered_prompt: text.text,
     });
+  },
+);
+
+it.each([
+  {
+    family: "native",
+    routes: ["open_bundle_resources", "inspect_plist"],
+  },
+  { family: "artifact", routes: ["open_bundle_resources", ...artifactRoutes] },
+  { family: "android", routes: ["inspect_android_package"] },
+] as const)(
+  "names only the optional routes that the $family family provides",
+  ({ family, routes }) => {
+    const contract = promptsForToolFamilies(
+      new Set([...CORE_FAMILIES, family]),
+    ).find(({ name }) => name === "investigate_feature");
+    if (contract === undefined) throw new Error("Missing feature workflow");
+    const text = renderGuidedPrompt(contract, { feature: "offline search" });
+    expect(
+      optionalRoutes.filter((tool) => text.includes(`\`${tool}\``)).sort(),
+    ).toEqual([...routes].sort());
   },
 );
 

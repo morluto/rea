@@ -97,18 +97,15 @@ const verifyContext = (
   });
 };
 
-mcpTest.for([
-  ["compact", false],
-  ["compact", true],
-] as const)(
-  "keeps context and smaller partials when unretained observations exceed the MCP budget (%s, two large=%s)",
-  async ([profile, twoLarge], { mcp, onTestFinished }) => {
+mcpTest.for([false, true])(
+  "keeps context and smaller partials when unretained observations exceed the MCP budget (two large=%s)",
+  async (twoLarge, { mcp, onTestFinished }) => {
     const { client, response, session } = await inspectCapacityContext(
       mcp,
       onTestFinished,
       {
         REA_MCP_TOOL_FAMILIES: "session",
-        REA_MCP_OUTPUT_SCHEMA_PROFILE: profile,
+        REA_MCP_OUTPUT_SCHEMA_PROFILE: "compact",
       },
       {
         procedureName: "f".repeat(6 * 1024 * 1024),

@@ -44,10 +44,7 @@ import {
 import { ArtifactFileSource } from "./ArtifactFileSource.js";
 import { DEFAULT_ZIP_READER_LIMITS } from "../domain/artifactReaderLimits.js";
 import { artifactReaderLimitFailure } from "./ArtifactReaderLimits.js";
-import {
-  chargeArtifactExpansion,
-  createArtifactExpansionBudget,
-} from "./ArtifactExpansionAdmission.js";
+import { ArtifactExpansionBudget } from "./ArtifactExpansionAdmission.js";
 import {
   absoluteArtifactPathBasename,
   redundantSegmentsLimitation,
@@ -97,7 +94,6 @@ import {
 } from "../domain/zip/zipTailRegion.js";
 import { ZIP_CENTRAL_HEADER } from "../domain/zip/zipCentralHeader.js";
 import type { ZipPackageFormat } from "../domain/zipPackageFormat.js";
-import type { Budget } from "../domain/budget.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 import { readFileHandleRange } from "../filesystem/readFileHandleRange.js";
 import {
@@ -439,7 +435,7 @@ export class ZipArtifactReader implements ArtifactReader {
   ): AsyncGenerator<ArtifactEntry, void> {
     this.#assertOpen(signal);
     let index = 0;
-    let expansionBudget: Budget | undefined;
+    let expansionBudget: ArtifactExpansionBudget | undefined;
     const paths = new ZipMemberPaths(this.#memberNames);
     const records: ZipListingRecord[] = [];
     let manifest: ZipJarManifest | null | undefined;
@@ -476,14 +472,14 @@ export class ZipArtifactReader implements ArtifactReader {
           Number.isSafeInteger(metadata.declaredSize) &&
           metadata.declaredSize >= 0
         ) {
-          const budget = (expansionBudget ??= createArtifactExpansionBudget(
-            this.#source.size,
-            this.#expandedBytes,
-          ));
-          const refusal = chargeArtifactExpansion(
-            budget,
+          const budget = (expansionBudget ??=
+            ArtifactExpansionBudget.forArtifact(
+              this.#source.size,
+              this.#expandedBytes,
+              "capacity",
+            ));
+          const refusal = budget.charge(
             metadata.declaredSize,
-            "capacity",
             records.length === declaredEntries ? "exact" : "lower-bound",
           );
           if (refusal !== undefined) throw refusal;

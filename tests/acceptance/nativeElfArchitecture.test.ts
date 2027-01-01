@@ -1,12 +1,19 @@
 import { fileIdentity } from "../fixtures/evidenceSubject.js";
 import { expect } from "vitest";
-import { toolContract } from "../../src/contracts/toolContracts.js";
+import { contractNamed } from "../../src/cli/contractCliDescription.js";
+import { GO_TOOL_CONTRACTS } from "../../src/contracts/go/goToolContracts.js";
+import { RUST_TOOL_CONTRACTS } from "../../src/contracts/rust/rustToolContracts.js";
 import { createGoBinaryFixture } from "../fixtures/go/image.js";
 import { createRustImage } from "../fixtures/rust/image.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { join } from "node:path";
 import { writeFile } from "node:fs/promises";
 import { cliTest } from "../support/cli/cliFixture.js";
+
+const languageContracts = [
+  ...GO_TOOL_CONTRACTS,
+  ...RUST_TOOL_CONTRACTS,
+] as const;
 
 const languages = [
   {
@@ -43,7 +50,10 @@ cliTest.for(languages)(
     expect(output.exitCode, output.stderr).toBe(0);
     expect(response.isError, JSON.stringify(response)).not.toBe(true);
     for (const value of [output.json, response.structuredContent]) {
-      const evidence = toolContract(operation).outputSchema.parse(value);
+      const evidence = contractNamed(
+        languageContracts,
+        operation,
+      ).outputSchema.parse(value);
       expect(evidence.normalized_result).toMatchObject({
         architecture: "hexagon",
       });

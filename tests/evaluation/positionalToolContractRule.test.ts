@@ -44,6 +44,7 @@ tester.run("no-positional-tool-contract", rule, {
     'import * as catalogs from "../contracts/gpu/gpuToolContracts.js"; catalogs.other[0].name;',
   ].map((code) => ({ code, filename })),
   invalid: [
+    `function bindFirst() { options(contracts[0]); } import { applicationToolRegistrationOptions as options } from "./toolRegistrationOptions.js"; ${catalog}`,
     `import {GPU_TOOL_CONTRACTS as contracts} from ${JSON.stringify(catalogSource.href)}; contracts[0].name;`,
     `import {GPU_TOOL_CONTRACTS as contracts} from ${JSON.stringify(fileURLToPath(catalogSource))}; contracts[0].inputSchema;`,
     `${catalog} import {toolRegistrationOptions as options} from ${JSON.stringify(new URL("../../src/server/toolRegistrationOptions.js", import.meta.url).href)}; options(contracts[0]);`,

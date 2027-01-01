@@ -10,6 +10,12 @@ export const JAVASCRIPT_SEMANTIC_PRECISION_DEFAULTS = {
   wrapper_depth: 128,
 } as const;
 
+export const semanticPrecisionDefaultsText = Object.entries(
+  JAVASCRIPT_SEMANTIC_PRECISION_DEFAULTS,
+)
+  .map(([name, value]) => `${name} ${String(value)}`)
+  .join(", ");
+
 const work = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER);
 export const javaScriptSemanticPrecisionSchema = z.strictObject({
   primitive_candidates: work.exactOptional(),
@@ -23,7 +29,10 @@ export const javaScriptSemanticPrecisionSchema = z.strictObject({
   alias_selections: work.exactOptional(),
   wrapper_visits: work.exactOptional(),
   wrapper_depth: work.exactOptional(),
-});
+} satisfies Record<
+  keyof typeof JAVASCRIPT_SEMANTIC_PRECISION_DEFAULTS,
+  z.ZodType<number | undefined>
+>);
 export type JavaScriptSemanticPrecisionInput = z.output<
   typeof javaScriptSemanticPrecisionSchema
 >;

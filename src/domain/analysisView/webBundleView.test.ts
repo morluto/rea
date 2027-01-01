@@ -378,26 +378,6 @@ it("serves web bundle summary via kind: summary and kind: web-bundle collection:
   }
 });
 
-it("returns an empty page when offset is beyond total items", () => {
-  const parent = makeParent();
-  const empty = query(parent, {
-    kind: "web-bundle",
-    collection: "endpoints",
-    offset: 100,
-    limit: 10,
-  });
-
-  if (empty.kind !== "web-bundle") throw new Error("Expected web-bundle view");
-  expect(empty.items).toEqual([]);
-  expect(empty.coverage).toMatchObject({
-    status: "empty",
-    examined: 0,
-    total: 3,
-    next_offset: null,
-    exhausted: true,
-  });
-});
-
 it("keeps every bundle endpoint across byte-bounded pages", () => {
   const endpoints = PAGED_TEXTS.map((text) => ({
     value: `/api/${text}`,

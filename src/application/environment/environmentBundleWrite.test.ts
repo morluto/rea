@@ -23,12 +23,12 @@ import {
 } from "../../../tests/fixtures/environmentServe.js";
 import { SafeOutputTree } from "../../resources/SafeOutputTree.js";
 import { ArtifactReaderFailure } from "../../resources/ArtifactReader.js";
-import { OwnedFileHandle } from "../../filesystem/OwnedFileHandle.js";
 import { AnalysisOutputError } from "../../domain/analysisErrorCore.js";
 import {
   exportEnvironmentBundle,
   readEnvironmentExportInputs,
 } from "./environmentExport.js";
+import { interceptFileCloses } from "../../../tests/support/interceptFileCloses.js";
 
 const publishedBundleReceiptSchema = z.strictObject({
   kind: z.literal("environment-bundle-publication"),
@@ -338,17 +338,14 @@ it("reports a committed bundle when the admitted tarball cannot close", async ()
       await closeTree.call(this);
       treeClosed = true;
     });
-  const closeHandle = OwnedFileHandle.prototype.close;
   let failures = 0;
-  const handleSpy = vi
-    .spyOn(OwnedFileHandle.prototype, "close")
-    .mockImplementation(function (this: OwnedFileHandle) {
-      if (treeClosed && failures < 2) {
-        failures += 1;
-        return Promise.reject(new Error("tarball close failed"));
-      }
-      return closeHandle.call(this);
-    });
+  const handleSpy = interceptFileCloses(({ close }) => {
+    if (treeClosed && failures < 2) {
+      failures += 1;
+      return Promise.reject(new Error("tarball close failed"));
+    }
+    return close();
+  });
   try {
     const result = await exportEnvironmentBundle({
       ...inputs,

@@ -10,6 +10,9 @@ const escapeYamlCharacter = (character: string): string => {
   return (code < 256 ? "\\x" : "\\u") + code.toString(16);
 };
 
+export const quoteYamlString = (value: string): string =>
+  JSON.stringify(value).replace(yamlEscapes, escapeYamlCharacter);
+
 type Stringifier = NonNullable<ScalarTag["stringify"]>;
 
 export const preserveYamlString =
@@ -17,8 +20,7 @@ export const preserveYamlString =
   (item, context, ...rest) => {
     const { value, type } = item;
     if (typeof value === "string") {
-      if (value.search(yamlEscapes) !== -1)
-        return JSON.stringify(value).replace(yamlEscapes, escapeYamlCharacter);
+      if (value.search(yamlEscapes) !== -1) return quoteYamlString(value);
       const block = type === "BLOCK_LITERAL" || type === "BLOCK_FOLDED";
       if (
         value.includes("\t") ||

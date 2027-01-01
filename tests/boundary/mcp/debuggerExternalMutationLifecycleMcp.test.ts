@@ -26,7 +26,7 @@ import {
   parseCancelledMcpDelivery,
   parseMcpToolError,
 } from "../../fixtures/mcpToolError.js";
-import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
+import { fixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const SESSION_ID = "00000000-0000-4000-8000-000000000001";
 
@@ -268,15 +268,7 @@ describe.each([RIZIN, GDB, CUTTER])(
       const server = debuggerTools.serve(operations, session, (evidence) =>
         session.recordEvidence(evidence),
       );
-      const client = await linkFixtureClient(server, {
-        name: "debugger-lifecycle",
-        version: "1",
-      });
-      onTestFinished(async () => {
-        await client.close();
-        await server.close();
-        await session.close();
-      });
+      const client = await fixtureClient(server, session);
       return { client, session };
     };
 

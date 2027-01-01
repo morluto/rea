@@ -1523,4 +1523,43 @@ describe("scanFirmwareArchitectureCandidates bounded window and sampling invaria
       );
     },
   );
+
+  it("ranks the uImage architecture with more CRC-verified headers ahead of one that only appears first", async () => {
+    const armUImage = uImage(2, 0x80008000, 0x80008000);
+    const mipsUImage = uImage(5, 0x80010000, 0x80010000);
+    const uimageFamilies = (report: Awaited<ReturnType<typeof scanFixture>>) =>
+      report.candidates
+        .filter((c) => c.detector === "uimage-header")
+        .map((c) => c.cpu_family);
+
+    const mipsFirst = await scanFixture(
+      "/tmp/uimage-count-rank.bin",
+      "a",
+      Buffer.concat([mipsUImage, armUImage, armUImage, armUImage, armUImage]),
+    );
+    expect(uimageFamilies(mipsFirst)).toEqual(["arm", "mips"]);
+    expect(mipsFirst.uimage_headers.total).toBe(5);
+    expect(mipsFirst.uimage_headers.items[0]?.ih_arch_name).toBe("mips");
+
+    const armFirst = await scanFixture(
+      "/tmp/uimage-count-rank-reversed.bin",
+      "b",
+      Buffer.concat([armUImage, armUImage, armUImage, armUImage, mipsUImage]),
+    );
+    expect(uimageFamilies(armFirst)).toEqual(["arm", "mips"]);
+
+    const tiedMipsFirst = await scanFixture(
+      "/tmp/uimage-count-tie.bin",
+      "c",
+      Buffer.concat([mipsUImage, mipsUImage, armUImage, armUImage]),
+    );
+    expect(uimageFamilies(tiedMipsFirst)).toEqual(["mips", "arm"]);
+
+    const tiedArmFirst = await scanFixture(
+      "/tmp/uimage-count-tie-reversed.bin",
+      "d",
+      Buffer.concat([armUImage, armUImage, mipsUImage, mipsUImage]),
+    );
+    expect(uimageFamilies(tiedArmFirst)).toEqual(["arm", "mips"]);
+  });
 });

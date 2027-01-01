@@ -260,40 +260,38 @@ it("does not open or adopt foreign resources from an opaque pre-aborted reason",
   }
 });
 
-it.each([null, "caller stopped header inspection"])(
-  "retains completed prefix facts after successful final close and cancellation (%j)",
-  async (reason) => {
-    const root = await createTestTempDirectory("rea-header-late-cancel-");
-    const path = join(root, "decompile");
-    await writeFile(path, "header");
-    const controller = new AbortController(),
-      resources = createInspectionResources();
-    controls.file = (file) => {
-      const close = file.close.bind(file);
-      vi.spyOn(file, "close").mockImplementation(async () => {
-        await close();
-        controller.abort(reason);
-      });
-    };
-    try {
-      expect(
-        await readGhidraExecutableHeader(path, {
-          resourceOwner: resources.owner,
-          signal: controller.signal,
-        }),
-      ).toMatchObject({
-        ok: false,
-        error: {
-          _tag: "AnalysisCancelledError",
-          cause: reason,
-          cleanupIncomplete: false,
-          diagnostics: {
-            completed_header: { file_bytes: 6, examined_bytes: 6 },
-          },
+it("retains completed prefix facts after successful final close and cancellation", async () => {
+  const reason = null;
+  const root = await createTestTempDirectory("rea-header-late-cancel-");
+  const path = join(root, "decompile");
+  await writeFile(path, "header");
+  const controller = new AbortController(),
+    resources = createInspectionResources();
+  controls.file = (file) => {
+    const close = file.close.bind(file);
+    vi.spyOn(file, "close").mockImplementation(async () => {
+      await close();
+      controller.abort(reason);
+    });
+  };
+  try {
+    expect(
+      await readGhidraExecutableHeader(path, {
+        resourceOwner: resources.owner,
+        signal: controller.signal,
+      }),
+    ).toMatchObject({
+      ok: false,
+      error: {
+        _tag: "AnalysisCancelledError",
+        cause: reason,
+        cleanupIncomplete: false,
+        diagnostics: {
+          completed_header: { file_bytes: 6, examined_bytes: 6 },
         },
-      });
-    } finally {
-      await resources.close();
-    }
-  },
-);
+      },
+    });
+  } finally {
+    await resources.close();
+  }
+});

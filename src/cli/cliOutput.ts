@@ -4,6 +4,7 @@ import {
   VALUED_OUTPUT_FLAGS,
   type CliGlobalArguments,
 } from "../cliBuiltinArguments.js";
+import { quoteYamlString } from "../domain/yamlString.js";
 import { PRODUCT_IDENTITY } from "../identity.js";
 import { redactExplicitText } from "../domain/explicitSensitiveValues.js";
 import { formatCliOutput, terminateCliOutput } from "./cliOutputFormatter.js";
@@ -397,7 +398,7 @@ export const renderCliOutputArgumentError = (
     remediation: error.remediation,
   };
   if (error.format === "yaml")
-    return `ok: false\nerror:\n  code: ${error.code}\n  message: ${JSON.stringify(error.message)}\n`;
+    return `ok: false\nerror:\n  code: ${error.code}\n  message: ${quoteYamlString(error.message)}\n`;
   return `${JSON.stringify(error.format === "jsonl" ? jsonLinesErrorRecord(value) : value)}\n`;
 };
 
