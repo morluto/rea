@@ -282,6 +282,24 @@ describe("parseLuaBytecode refusals", () => {
     });
   });
 
+  it.each([
+    { version: "5.2", offset: 19 },
+    { version: "5.3", offset: 13 },
+    { version: "5.4", offset: 13 },
+  ] as const)(
+    "reports a mismatched LUAC_DATA check after a hash-prefixed first line in Lua $version",
+    ({ version, offset }) => {
+      const bytes = Buffer.concat([Buffer.from("#!lua\r\n"), chunk(version)]);
+      bytes[offset] = 0x00;
+      expect(refusal(bytes).failure).toMatchObject({
+        kind: "malformed",
+        format: "lua-bytecode",
+        field: "LUAC_DATA",
+        offset,
+      });
+    },
+  );
+
   it("refuses an unknown constant tag", () => {
     const bytes = chunk("5.4");
     const tagOffset = bytes.indexOf(Buffer.from([0x11]));
