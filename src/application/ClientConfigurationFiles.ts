@@ -1723,14 +1723,22 @@ export interface MimoCodeProjectRegistration {
 
 export const mimoCodeEntryDocument = (
   entry: unknown,
-): ClientConfigurationDocument => ({
-  document: { mcp: { [PRODUCT_IDENTITY.mcpServerKey]: entry } },
-  servers: { [PRODUCT_IDENTITY.mcpServerKey]: entry },
-  serversPath: ["mcp"],
-  dialect: "mimo_code",
-  environmentKey: "environment",
-  legacyServers: {},
-});
+): ClientConfigurationDocument => {
+  const normalized =
+    isRecord(entry) &&
+    typeof entry.disabled === "boolean" &&
+    entry.enabled === undefined
+      ? (({ disabled, ...row }) => ({ ...row, enabled: !disabled }))(entry)
+      : entry;
+  return {
+    document: { mcp: { [PRODUCT_IDENTITY.mcpServerKey]: normalized } },
+    servers: { [PRODUCT_IDENTITY.mcpServerKey]: normalized },
+    serversPath: ["mcp"],
+    dialect: "mimo_code",
+    environmentKey: "environment",
+    legacyServers: {},
+  };
+};
 
 export const mimoCodeNativeRegistration = (
   sources: readonly ClientConfigurationSource[],
@@ -1807,20 +1815,25 @@ export const mergeMimoCodeEntryLayers = (
   return { ...row, enabled: !disabled };
 };
 
+export interface MimoCodeBaselineWrite {
+  readonly client: SetupClient;
+  readonly refreshClient?: SetupClient;
+}
+
 export const mimoCodeBaselineWriteClient = async (
   client: SetupClient,
   explicitEnvironment: Readonly<Record<string, string>>,
   platform: NodeJS.Platform,
   owned: (entry: unknown) => boolean,
   resources?: ArtifactResourceScope,
-): Promise<Result<SetupClient, ClientConfigurationFileError>> => {
+): Promise<Result<MimoCodeBaselineWrite, ClientConfigurationFileError>> => {
   const overrides = new Set(client.openCodeUserOverridePaths ?? []);
   if (client.format !== "mimo_code" || !overrides.has(client.configPath))
-    return ok(client);
+    return ok({ client });
   const lowerPath = (client.configPaths ?? [])
     .filter((path) => !overrides.has(path))
     .at(-1);
-  if (lowerPath === undefined) return ok(client);
+  if (lowerPath === undefined) return ok({ client });
   const project = await readMimoCodeProjectRegistration(
     client,
     process.cwd(),
@@ -1828,8 +1841,13 @@ export const mimoCodeBaselineWriteClient = async (
     resources,
   );
   if (!project.ok) return project;
-  if (project.value === undefined) return ok(client);
-  const files = await readClientConfigurationFiles(client, resources, platform);
+  if (project.value === undefined) return ok({ client });
+  const files = await readClientConfigurationFiles(
+    client,
+    resources,
+    platform,
+    { writeOverrides: explicitEnvironment },
+  );
   if (!files.ok) return files;
   const sources = files.value;
   const native = mimoCodeNativeRegistration(sources);
@@ -1896,7 +1914,7 @@ export const mimoCodeBaselineWriteClient = async (
           ),
         }),
   };
-  if (Object.keys(baseline).length === 0) return ok(client);
+  if (Object.keys(baseline).length === 0) return ok({ client });
   const targetEntry =
     target === undefined
       ? undefined
@@ -1927,7 +1945,7 @@ export const mimoCodeBaselineWriteClient = async (
           .map(([name, value]) => [`environment.${name}`, value] as const)
       : []),
   ];
-  if (dropped.length === 0) return ok(client);
+  if (dropped.length === 0) return ok({ client });
   if (
     isRecord(project.value.entry) &&
     (Object.hasOwn(project.value.entry, "command") ||
@@ -1945,10 +1963,10 @@ export const mimoCodeBaselineWriteClient = async (
       projectMerged === undefined
         ? undefined
         : effectiveClientServer(projectMerged, PRODUCT_IDENTITY.mcpServerKey);
-    if (!owned(projectEntry)) return ok(client);
+    if (!owned(projectEntry)) return ok({ client });
   }
   if (targetEntry === undefined)
-    return ok({ ...client, configPath: lowerPath });
+    return ok({ client: { ...client, configPath: lowerPath } });
   const lowerMerged = mergeClientConfigurationDocuments(lowerSources, platform);
   const lowerEntry =
     lowerMerged === undefined
@@ -1966,7 +1984,11 @@ export const mimoCodeBaselineWriteClient = async (
       );
     return clientConfigurationValuesEqual(lowerEntry[key], value);
   });
-  return ok(persistedBelow ? client : { ...client, configPath: lowerPath });
+  return ok(
+    persistedBelow
+      ? { client }
+      : { client: { ...client, configPath: lowerPath }, refreshClient: client },
+  );
 };
 
 export const readMimoCodeProjectRegistration = async (

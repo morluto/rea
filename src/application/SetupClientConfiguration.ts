@@ -158,6 +158,7 @@ export const configureClientConfiguration = async (
   resolveProviderRequestBudget?: ProviderRequestBudgetResolver,
   platform: NodeJS.Platform = HOST_PLATFORM.platform,
   launcherEnvironment: Readonly<NodeJS.ProcessEnv> = process.env,
+  baselineRefreshed = false,
 ): Promise<ClientConfigurationResult> => {
   const registrationClient = await kiroRegistrationClient(client, platform);
   if (!registrationClient.ok)
@@ -196,15 +197,40 @@ export const configureClientConfiguration = async (
       detail: baselineClient.error.detail,
     };
   }
-  if (baselineClient.value !== client)
-    return configureClientConfiguration(
-      baselineClient.value,
+  if (!baselineRefreshed && baselineClient.value.client !== client) {
+    const baseline = await configureClientConfiguration(
+      baselineClient.value.client,
       environment,
       command,
       resolveProviderRequestBudget,
       platform,
       launcherEnvironment,
+      true,
     );
+    if (baseline.status === "failed") return baseline;
+    const refreshClient = baselineClient.value.refreshClient;
+    if (refreshClient === undefined) return baseline;
+    const refreshed = await configureClientConfiguration(
+      refreshClient,
+      environment,
+      command,
+      resolveProviderRequestBudget,
+      platform,
+      launcherEnvironment,
+      true,
+    );
+    if (refreshed.status === "failed") return refreshed;
+    return {
+      status:
+        baseline.status === "configured" || refreshed.status === "configured"
+          ? "configured"
+          : refreshed.status,
+      ...(refreshed.backupPath === undefined &&
+      baseline.backupPath === undefined
+        ? {}
+        : { backupPath: refreshed.backupPath ?? baseline.backupPath }),
+    };
+  }
   if (client.configPathError !== undefined)
     return { status: "failed", reason: "path" };
   const transactionPath = await resolveClientConfigTransactionPath(
@@ -758,7 +784,7 @@ const readClientRefresh = async (
     throwCleanupFailure(baselineClient.error, resources);
     return baselineClient;
   }
-  const client = baselineClient.value;
+  const client = baselineClient.value.client;
   const files = await readClientConfigurationFiles(
     client,
     resources,
@@ -1054,7 +1080,7 @@ export const inspectClientConfiguration = async (
     throwCleanupFailure(baselineClient.error);
     return { status: "invalid", remediation: baselineClient.error.detail };
   }
-  const resolvedClient = baselineClient.value;
+  const resolvedClient = baselineClient.value.client;
   const inspection = await inspectClientDocument(
     resolvedClient,
     providerEnvironment,

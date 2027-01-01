@@ -58,8 +58,11 @@ import {
   inlineRegistrationOrigins,
   inlineSources,
   effectiveClientConfiguration,
+  mergeClientConfigurationDocuments,
+  mimoCodeEntryDocument,
   projectDocumentFormat,
   readApplicableMimoCodeClaudeImport,
+  readMimoCodeProjectRegistration,
   readEffectiveClientRegistrationConfiguration,
   type ClientConfigurationSource,
 } from "./ClientConfigurationFiles.js";
@@ -67,7 +70,10 @@ import {
   clientRegistrationOwnership,
   parseClientRegistrationActivation,
 } from "./ClientRegistration.js";
-import { readMimoCodeClaudeImport } from "./MimoCodeClaudeImport.js";
+import {
+  mimoCodeClaudeImportDocument,
+  readMimoCodeClaudeImport,
+} from "./MimoCodeClaudeImport.js";
 
 import { PRODUCT_IDENTITY } from "../identity.js";
 import { readSkillFile, skillDestinationSelection } from "./SetupSkill.js";
@@ -859,9 +865,63 @@ export const systemUninstallHost = (
             );
             if (!homeImported.ok)
               return item(client.name, "failed", homeImported.error.detail);
+            const project = await readMimoCodeProjectRegistration(
+              client,
+              process.cwd(),
+              platform,
+              resources,
+            );
+            if (!project.ok)
+              return item(client.name, "failed", project.error.detail);
+            const overridePaths = new Set(
+              client.openCodeUserOverridePaths ?? [],
+            );
+            const surviving = (override: boolean) =>
+              remainingLayers.filter(
+                ({ sourcePath }) =>
+                  sourcePath !== undefined &&
+                  overridePaths.has(sourcePath) === override,
+              );
+            const inlineLayers = remainingLayers.filter(
+              ({ sourcePath }) => sourcePath === undefined,
+            );
             const exposed = [imported.value, homeImported.value].find(
-              (candidate) =>
-                candidate !== undefined && enabledRegistration(candidate.entry),
+              (candidate) => {
+                if (candidate === undefined) return false;
+                const importDocument = mimoCodeClaudeImportDocument(candidate);
+                const importIsHome = (client.claudeImportPaths ?? []).includes(
+                  candidate.path,
+                );
+                const merged = mergeClientConfigurationDocuments(
+                  [
+                    ...(importIsHome ? [importDocument] : []),
+                    ...surviving(false),
+                    ...(importIsHome ? [] : [importDocument]),
+                    ...(project.value === undefined
+                      ? []
+                      : [mimoCodeEntryDocument(project.value.entry)]),
+                    ...surviving(true),
+                    ...inlineLayers,
+                  ],
+                  platform,
+                );
+                const entry =
+                  merged === undefined
+                    ? undefined
+                    : effectiveClientServer(
+                        merged,
+                        PRODUCT_IDENTITY.mcpServerKey,
+                      );
+                return (
+                  enabledRegistration(entry) &&
+                  !(
+                    typeof entry === "object" &&
+                    entry !== null &&
+                    "disabled" in entry &&
+                    entry.disabled === true
+                  )
+                );
+              },
             );
             if (exposed !== undefined)
               return item(

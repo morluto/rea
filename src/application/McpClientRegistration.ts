@@ -59,6 +59,7 @@ import { canonicalCallerPath } from "../filesystem/canonicalCallerPath.js";
 
 export interface McpClientRegistrationReceipt {
   readonly status: "configured" | "unchanged";
+  readonly configPath: string;
   readonly backupPath?: string;
   readonly permissions?: PrivateProfilePermissions;
 }
@@ -117,7 +118,12 @@ export const registerMcpClients = async (
       platform,
       launcherEnvironment,
     );
-    outcomes.push({ ...labels, status: "completed", result });
+    outcomes.push({
+      ...labels,
+      ...(result.ok ? { configPath: result.value.configPath } : {}),
+      status: "completed",
+      result,
+    });
     cancelled =
       signal?.aborted === true ||
       (!result.ok && result.error instanceof AnalysisCancelledError);
@@ -175,11 +181,13 @@ export const registerMcpClient = async (
   resources: ArtifactResourceScope,
   platform: NodeJS.Platform,
   launcherEnvironment: Readonly<NodeJS.ProcessEnv> = process.env,
+  baselineRefreshed = false,
 ): Promise<
   Result<McpClientRegistrationReceipt, McpClientRegistrationFailure>
 > => {
-  let client = selectedClient;
+  const client = selectedClient;
   if (
+    !baselineRefreshed &&
     client.id === "mimo-code" &&
     client.scope === "global" &&
     client.setupClient !== undefined
@@ -199,12 +207,50 @@ export const registerMcpClient = async (
           { diagnostics: { settings_path: client.configPath } },
         ),
       );
-    if (baselineClient.value !== client.setupClient)
-      client = {
-        ...client,
-        configPath: baselineClient.value.configPath,
-        setupClient: baselineClient.value,
-      };
+    if (baselineClient.value.client !== client.setupClient) {
+      const baseline = await registerMcpClient(
+        {
+          ...client,
+          configPath: baselineClient.value.client.configPath,
+          setupClient: baselineClient.value.client,
+        },
+        launcher,
+        signal,
+        resources,
+        platform,
+        launcherEnvironment,
+        true,
+      );
+      if (!baseline.ok) return baseline;
+      if (baselineClient.value.refreshClient === undefined) return baseline;
+      const refreshed = await registerMcpClient(
+        client,
+        launcher,
+        signal,
+        resources,
+        platform,
+        launcherEnvironment,
+        true,
+      );
+      if (!refreshed.ok) {
+        if (baseline.value.status === "configured")
+          refreshed.error.retainPrimaryDiagnostics({ configured: true });
+        return refreshed;
+      }
+      return ok({
+        ...refreshed.value,
+        status:
+          baseline.value.status === "configured" ||
+          refreshed.value.status === "configured"
+            ? "configured"
+            : "unchanged",
+        configPath: client.configPath,
+        ...(refreshed.value.backupPath === undefined &&
+        baseline.value.backupPath !== undefined
+          ? { backupPath: baseline.value.backupPath }
+          : {}),
+      });
+    }
   }
   const settingsPath = client.configPath;
   let backupPath: string | undefined;
@@ -322,6 +368,7 @@ export const registerMcpClient = async (
       checkCancellation();
       return ok({
         status: "configured",
+        configPath: settingsPath,
         ...(backupPath === undefined ? {} : { backupPath }),
         ...(client.privateProfile !== undefined
           ? { permissions: privateProfilePermissions(HOST_PLATFORM.platform) }
@@ -417,6 +464,7 @@ const unchangedRegistration = async (
       : false;
   return ok({
     status: permissionsChanged ? "configured" : "unchanged",
+    configPath: client.configPath,
     ...(client.privateProfile !== undefined
       ? { permissions: privateProfilePermissions(HOST_PLATFORM.platform) }
       : {}),
