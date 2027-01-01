@@ -1036,8 +1036,10 @@ after target content was read.
 
 ## Offline API contract declarations
 
-Call `inspect_api_contract` with a local OpenAPI JSON or YAML document or
-GraphQL SDL. Use `format: "openapi-yaml"` or `"graphql-sdl"` when applicable.
+Call `inspect_api_contract` with a local OpenAPI JSON or YAML document,
+GraphQL SDL or a retained GraphQL introspection JSON result. Use
+`format: "openapi-yaml"`, `"graphql-sdl"` or `"graphql-introspection-json"`
+when applicable; introspection import never contacts an endpoint.
 See
 [offline API contracts](../api-contracts.md) for supported versions,
 operation documents, and the retained `api-contract` and `graphql-contract`

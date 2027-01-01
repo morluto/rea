@@ -1,8 +1,13 @@
 import { prefixedCanonicalId } from "../canonicalDigest.js";
 import {
   Kind,
+  SchemaMetaFieldDef,
   TypeInfo,
+  TypeMetaFieldDef,
+  TypeNameMetaFieldDef,
   isExecutableDefinitionNode,
+  isInterfaceType,
+  isObjectType,
   type DocumentNode,
   type ExecutableDefinitionNode,
   type GraphQLSchema,
@@ -31,41 +36,83 @@ interface DefinitionContext {
 const reference = (
   node: FieldNode,
   parentId: string | null,
+  ambiguousScope: boolean,
   { definitionId, input, inventory, info }: DefinitionContext,
 ): GraphqlReference => {
   const field = info?.getFieldDef(),
     parent = info?.getParentType();
+  const fieldKey =
+    field == null || parent == null
+      ? undefined
+      : parent.name + "." + field.name;
+  const syntheticMetaField =
+    field === SchemaMetaFieldDef ||
+    field === TypeMetaFieldDef ||
+    field === TypeNameMetaFieldDef;
+  const declaration =
+    fieldKey === undefined
+      ? undefined
+      : inventory.fieldDeclarationsByKey.get(fieldKey);
+  const ambiguousField =
+    !ambiguousScope && !syntheticMetaField && declaration === null;
+  const parentKind =
+    parent == null
+      ? undefined
+      : isObjectType(parent)
+        ? "object"
+        : isInterfaceType(parent)
+          ? "interface"
+          : undefined;
+  const matchingDeclaration =
+    declaration != null &&
+    declaration.fieldKind === "output" &&
+    declaration.ownerKind === parentKind &&
+    declaration.typeRef === String(field?.type)
+      ? declaration
+      : undefined;
   const position = field?.astNode?.loc?.start;
   const fieldId =
-    position === undefined
+    ambiguousScope || ambiguousField || syntheticMetaField
       ? undefined
-      : inventory.fieldIdsByStart.get(position);
+      : ((position === undefined
+          ? undefined
+          : inventory.fieldIdsByStart.get(position)) ??
+        matchingDeclaration?.fieldId);
   const source = graphqlSource(input.artifact, "operations", node);
   const state =
     fieldId !== undefined
       ? "resolved"
-      : field != null
+      : !ambiguousScope && !ambiguousField && field != null
         ? "model-only"
         : "unknown";
   const reason =
     fieldId !== undefined
       ? null
-      : field != null
-        ? "no-sdl-source"
-        : info === undefined
-          ? "schema-model-unavailable"
-          : parent == null
-            ? "parent-type-unavailable"
-            : "unknown-field";
+      : ambiguousScope
+        ? "ambiguous-parent-scope"
+        : ambiguousField
+          ? "ambiguous-field-declaration"
+          : field != null
+            ? inventory.format === "graphql-introspection-json"
+              ? "no-schema-source"
+              : "no-sdl-source"
+            : info === undefined
+              ? "schema-model-unavailable"
+              : parent == null
+                ? "parent-type-unavailable"
+                : "unknown-field";
   return {
     reference_id: prefixedCanonicalId("graphql_reference", source),
     definition_id: definitionId,
     parent_reference_id: parentId,
     field_name: node.name.value,
     response_key: node.alias?.value ?? node.name.value,
-    parent_type_name: parent?.name ?? null,
+    parent_type_name: ambiguousScope ? null : (parent?.name ?? null),
     schema_field_id: fieldId ?? null,
-    result_type: field == null ? null : String(field.type),
+    result_type:
+      ambiguousScope || ambiguousField || field == null
+        ? null
+        : String(field.type),
     state,
     reason,
     source,
@@ -102,18 +149,26 @@ function* collectSelections(
   set: SelectionSetNode,
   context: DefinitionContext,
   parentId: string | null,
+  ambiguousScope = false,
 ): Generator<void> {
   const { info, inventory } = context;
   info?.enter(set);
+  const scopeAmbiguous =
+    ambiguousScope ||
+    (info?.getParentType() != null &&
+      inventory.ambiguousTypeNames.has(info.getParentType()!.name));
   try {
     for (const node of set.selections) {
       info?.enter(node);
       try {
         let childParent = parentId;
+        let childAmbiguousScope = scopeAmbiguous;
         if (node.kind === Kind.FIELD) {
-          const row = reference(node, parentId, context);
+          const row = reference(node, parentId, scopeAmbiguous, context);
           inventory.retain(inventory.references, row);
           childParent = row.reference_id;
+          childAmbiguousScope =
+            scopeAmbiguous || row.reason === "ambiguous-field-declaration";
         } else if (node.kind === Kind.FRAGMENT_SPREAD) {
           spread(node, parentId, context);
         }
@@ -122,7 +177,12 @@ function* collectSelections(
           node.kind !== Kind.FRAGMENT_SPREAD &&
           node.selectionSet !== undefined
         )
-          yield* collectSelections(node.selectionSet, context, childParent);
+          yield* collectSelections(
+            node.selectionSet,
+            context,
+            childParent,
+            childAmbiguousScope,
+          );
       } finally {
         info?.leave(node);
       }

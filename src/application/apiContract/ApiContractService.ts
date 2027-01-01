@@ -29,7 +29,7 @@ import { completeApiContractSteps } from "./ApiContractTraversal.js";
 import { completeProviderEvidence } from "../ProviderOperationExecution.js";
 
 const JSON_SYNTAX_REMEDIATION =
-  "The file was read as openapi-json. If it is OpenAPI YAML or GraphQL SDL, set format to openapi-yaml or graphql-sdl and retry. Otherwise correct the JSON syntax.";
+  "The file was read as openapi-json. If it is OpenAPI YAML, GraphQL SDL or GraphQL introspection JSON, set format to openapi-yaml, graphql-sdl or graphql-introspection-json and retry. Otherwise correct the JSON syntax.";
 
 const decodeJsonDocument = (
   bytes: Buffer,
@@ -79,6 +79,10 @@ function* documentSteps(
 type OpenApiInput = Extract<
   InspectApiContractInput,
   { format: "openapi-json" | "openapi-yaml" }
+>;
+type GraphqlInput = Extract<
+  InspectApiContractInput,
+  { format: "graphql-sdl" | "graphql-introspection-json" }
 >;
 
 const importDocument = async (
@@ -143,23 +147,26 @@ export const inspectApiContractEvidence = async (
   );
   if (!admitted.ok) return admitted;
   const input = admitted.value;
-  if (input.format === "graphql-sdl") {
-    const { importGraphqlContract } =
-      await import("./GraphqlContractImport.js");
-    return importGraphqlContract(input, resources, options.signal);
+  if (input.format === "openapi-json" || input.format === "openapi-yaml") {
+    const source = await readApiContract(input, resources, options.signal);
+    if (!source.ok) return source;
+    const result = await importDocument(
+      input,
+      source.value.bytes,
+      source.value.artifact,
+      options.signal,
+    );
+    if (!result.ok)
+      result.error.retainPartialObservation({
+        kind: "file-snapshot-hash",
+        ...source.value.artifact,
+      } satisfies FileSnapshotPartialObservation);
+    return result;
   }
-  const source = await readApiContract(input, resources, options.signal);
-  if (!source.ok) return source;
-  const result = await importDocument(
-    input,
-    source.value.bytes,
-    source.value.artifact,
+  const { importGraphqlContract } = await import("./GraphqlContractImport.js");
+  return importGraphqlContract(
+    input as GraphqlInput,
+    resources,
     options.signal,
   );
-  if (!result.ok)
-    result.error.retainPartialObservation({
-      kind: "file-snapshot-hash",
-      ...source.value.artifact,
-    } satisfies FileSnapshotPartialObservation);
-  return result;
 };

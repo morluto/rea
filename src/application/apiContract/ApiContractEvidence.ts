@@ -12,7 +12,10 @@ export const apiContractEvidence = (
   report: ApiContract | GraphqlContract,
 ) => {
   const operationsPath =
-    input.format === "graphql-sdl" ? input.operations_path : undefined;
+    input.format === "graphql-sdl" ||
+    input.format === "graphql-introspection-json"
+      ? input.operations_path
+      : undefined;
   return createEvidence(
     { path: input.path, format: "file", sha256: report.artifact.sha256 },
     API_CONTRACT_PROVIDER,

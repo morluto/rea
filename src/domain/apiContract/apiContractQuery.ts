@@ -128,7 +128,7 @@ export const inspectApiContractInputSchema = presentRootDiscriminator(
     }),
     z.strictObject({
       ...commonInput,
-      format: z.literal("graphql-sdl"),
+      format: z.enum(["graphql-sdl", "graphql-introspection-json"]),
       operations_path: absoluteLocalPathStringSchema
         .optional()
         .describe(

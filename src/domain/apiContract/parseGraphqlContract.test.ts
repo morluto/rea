@@ -181,12 +181,12 @@ it("binds aliases and extension fields to exact SDL occurrences with list/null w
       reference.parent_type_name + "." + reference.field_name,
     );
     expect(
-      schema.slice(field.source.start_utf16, field.source.end_utf16),
+      schema.slice(field.source.start_utf16!, field.source.end_utf16!),
     ).toContain(field.name);
     expect(
       operations.slice(
-        reference.source.start_utf16,
-        reference.source.end_utf16,
+        reference.source.start_utf16!,
+        reference.source.end_utf16!,
       ),
     ).toContain(reference.field_name);
   }
@@ -393,7 +393,7 @@ it("preserves UTF-16/BOM positions and stable content identities across repeated
   expect(one).toEqual(two);
   const field = one.fields[0]!;
   expect(field.source).toMatchObject({ role: "schema", line: 3, column: 14 });
-  expect(schema.slice(field.source.start_utf16, field.source.end_utf16)).toBe(
+  expect(schema.slice(field.source.start_utf16!, field.source.end_utf16!)).toBe(
     "value: String",
   );
 });

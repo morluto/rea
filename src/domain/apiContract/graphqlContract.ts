@@ -9,14 +9,24 @@ export const GRAPHQL_CONTRACT_LIMITS = {
   astDepth: 128,
 } as const;
 export const GRAPHQL_CONTRACT_PROFILE = "graphql-sdl-field-bindings-v1";
+export const GRAPHQL_INTROSPECTION_PROFILE =
+  "graphql-introspection-json-field-bindings-v1";
+export const graphqlContractFormatSchema = z.enum([
+  "graphql-sdl",
+  "graphql-introspection-json",
+]);
+export type GraphqlContractFormat = z.output<
+  typeof graphqlContractFormatSchema
+>;
 
 export const graphqlSourceSchema = z.strictObject({
   role: z.enum(["schema", "operations"]),
   sha256: digestSchema,
-  start_utf16: z.int().nonnegative(),
-  end_utf16: z.int().nonnegative(),
-  line: z.int().positive(),
-  column: z.int().positive(),
+  start_utf16: z.int().nonnegative().nullable(),
+  end_utf16: z.int().nonnegative().nullable(),
+  line: z.int().positive().nullable(),
+  column: z.int().positive().nullable(),
+  source_pointer: z.string().optional(),
 });
 export const graphqlTypeSchema = z.strictObject({
   type_id: prefixedDigestSchema("graphql_type"),
@@ -68,6 +78,9 @@ export const graphqlReferenceSchema = z.strictObject({
       "parent-type-unavailable",
       "unknown-field",
       "no-sdl-source",
+      "no-schema-source",
+      "ambiguous-field-declaration",
+      "ambiguous-parent-scope",
     ])
     .nullable(),
   source: graphqlSourceSchema,
@@ -91,16 +104,19 @@ export const graphqlDiagnosticSchema = z.strictObject({
 });
 export const graphqlContractSchema = z.strictObject({
   kind: z.literal("graphql-contract"),
-  format: z.literal("graphql-sdl"),
+  format: graphqlContractFormatSchema,
   contract_id: prefixedDigestSchema("graphql_contract"),
-  decoder_profile: z.literal(GRAPHQL_CONTRACT_PROFILE),
+  decoder_profile: z.enum([
+    GRAPHQL_CONTRACT_PROFILE,
+    GRAPHQL_INTROSPECTION_PROFILE,
+  ]),
   interpreter: z.strictObject({
     id: z.literal("graphql-js"),
     version: z.string(),
   }),
   artifact: apiContractArtifactSchema,
   operations_artifact: apiContractArtifactSchema.nullable(),
-  offset_units: z.literal("utf16-code-units"),
+  offset_units: z.enum(["utf16-code-units", "json-pointer"]),
   model_roots: z.strictObject({
     query: z.string().nullable(),
     mutation: z.string().nullable(),

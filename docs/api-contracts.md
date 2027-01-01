@@ -2,7 +2,8 @@
 
 `inspect_api_contract` / `rea inspect-api-contract` supports local OpenAPI JSON
 (`format: "openapi-json"`, the default), OpenAPI YAML (`format: "openapi-yaml"`)
-and GraphQL SDL (`format: "graphql-sdl"`). No profile contacts endpoints.
+GraphQL SDL (`format: "graphql-sdl"`) and retained GraphQL introspection JSON
+(`format: "graphql-introspection-json"`). No profile contacts endpoints.
 
 `inspect-artifact` recognizes OpenAPI JSON by its top-level `openapi` version
 and suggests `inspect_api_contract` even if the file has been renamed. Use the
@@ -225,17 +226,25 @@ retained paging, partial references, zero requests to a loopback reference
 server and unchanged source bytes. They do not establish runtime endpoint
 behavior or full OpenAPI conformance.
 
-## GraphQL SDL and operation documents
+## GraphQL SDL, introspection JSON and operation documents
 
-Select `format: "graphql-sdl"` for SDL. Optionally supply `operations_path` to
-one local document containing operations and fragments. Both MCP paths are
-absolute; CLI accepts relative spellings:
+Select `format: "graphql-sdl"` for SDL, or
+`format: "graphql-introspection-json"` for a retained introspection result:
+either the standard response envelope (`data.__schema`) or a bare `__schema`
+object. Introspection import reads only the supplied file; it never contacts
+an endpoint or runs an introspection query, and the result stays an
+incomplete view unless its provenance establishes completeness. Optionally
+supply `operations_path` to one local document containing operations and
+fragments with either schema format. Both MCP paths are absolute; CLI accepts
+relative spellings:
 
 ```sh
 rea inspect-api-contract ./schema.graphql --contract-format graphql-sdl \
   --operations-path ./queries.graphql --detail summary \
   --view '{"kind":"graphql-contract","collection":"references","limit":20}' \
   --evidence_output ./graphql.evidence.json --json
+rea inspect-api-contract ./introspection.json \
+  --contract-format graphql-introspection-json --detail complete --json
 ```
 
 Collections are `types`, `fields`, `definitions`, `references`, `fragment-spreads`
@@ -292,20 +301,39 @@ the same SDL declaration.
 
 ### GraphQL coverage and limits
 
-The versioned `graphql-sdl-field-bindings-v1` profile records the GraphQL library
-version. It performs syntax parsing and schema construction for field resolution;
-it does not establish whole-schema/operation validity, spread applicability,
-reachability, authorization or endpoint behavior. Arguments, defaults,
-descriptions, directive behavior, enum value inventory, introspection JSON,
-federation composition and version comparison remain outside this profile.
+The versioned `graphql-sdl-field-bindings-v1` and
+`graphql-introspection-json-field-bindings-v1` profiles record the GraphQL
+library version. They perform syntax parsing and schema construction for field
+resolution; they do not establish whole-schema/operation validity, spread
+applicability, reachability, authorization or endpoint behavior. Arguments,
+defaults, descriptions, deprecations, directive behavior, enum value
+inventory, federation composition and version comparison remain outside these
+profiles.
 
-Every fact has a document role, SHA-256, UTF-16 start/end offsets and parser token
-line/column. Offsets address decoded UTF-8 text, including an optional BOM, rather
-than byte positions. The two files are independently verified snapshots, not an
-atomic pair. Fact IDs identify source occurrences; `field_key` separately supports
-exact name-based joins and does not assert equivalence across revisions. CLI
-retains its auxiliary path spelling in `caller_input_paths.operations_path`,
-outside semantic identity, as well as its primary `caller_input_path`.
+Partial introspection stays explicit: an `errors` member beside the data
+(including a malformed one), missing `mutationType`/`subscriptionType` root
+members (explicit `null` still means the root does not exist), missing
+`types`/`fields`/`inputFields`/`interfaces`/`possibleTypes`/`enumValues`
+members, malformed or duplicate type and field entries, and referenced types
+the result never declares each produce coverage diagnostics with partial
+source coverage. A field declared more than once binds as
+`ambiguous-field-declaration`, and selections beneath it stay
+`ambiguous-parent-scope` instead of resolving against whichever declaration
+the schema model kept. Declarations that are present remain available
+even when the result cannot construct a schema model; operation bindings then
+stay unknown instead of guessing missing definitions.
+
+Every fact has a document role and SHA-256. SDL and operation facts carry
+UTF-16 start/end offsets and parser token line/column addressing decoded
+UTF-8 text, including an optional BOM, rather than byte positions.
+Introspection schema facts carry a JSON Pointer into the supplied result
+(`source_pointer`, with null text offsets) and `offset_units` records
+`json-pointer`; duplicate JSON members resolve last-value-wins. The two files
+are independently verified snapshots, not an atomic pair. Fact IDs identify
+source occurrences; `field_key` separately supports exact name-based joins
+and does not assert equivalence across revisions. CLI retains its auxiliary
+path spelling in `caller_input_paths.operations_path`, outside semantic
+identity, as well as its primary `caller_input_path`.
 
 Malformed operation text retains the SDL inventory with partial coverage and a
 source-located diagnostic. A primary parser refusal or later resource/cancellation
