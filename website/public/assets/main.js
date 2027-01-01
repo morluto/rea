@@ -433,3 +433,19 @@ function distinguishCopyCommands() {
     }
   }
 }
+
+const headerNavigation = document.querySelector(".site-header .navigation");
+headerNavigation?.addEventListener("focusin", (event) => {
+  const link = event.target;
+  if (
+    link.matches("a:focus-visible") &&
+    headerNavigation.scrollWidth > headerNavigation.clientWidth
+  ) {
+    link.scrollIntoView({
+      behavior: "instant",
+      block: "nearest",
+      inline: "nearest",
+      container: "nearest",
+    });
+  }
+});
