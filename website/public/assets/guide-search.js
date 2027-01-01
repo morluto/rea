@@ -142,6 +142,10 @@ function initializeGuideSearch() {
   });
 }
 
+const guideDigits =
+  "٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹०१२३४५६७८९০১২৩৪৫৬৭৮৯൦൧൨൩൪൫൬൭൮൯๐๑๒๓๔๕๖๗๘๙";
+const guideDigitPattern = new RegExp(`[${guideDigits}]`, "gu");
+
 initializeGuideSearch();
 
 function foldGuideCharacters(text) {
@@ -151,8 +155,8 @@ function foldGuideCharacters(text) {
     )
     .replaceAll("\u0d4d\u200c", "\u0d4d")
     .replaceAll(/\s?[?؟]/gu, "?")
-    .replaceAll(/[٠-٩۰-۹০-৯]/gu, (digit) =>
-      String("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹০১২৩৪৫৬৭৮৯".indexOf(digit) % 10),
+    .replaceAll(guideDigitPattern, (digit) =>
+      String(guideDigits.indexOf(digit) % 10),
     );
 }
 
@@ -202,8 +206,12 @@ function foldLatinAccents(text, locale) {
       ? /[áéíóú]/gu
       : /^pt(?:-|$)/i.test(locale)
         ? /[áàâãçéêíóôõú]/gu
-        : null;
+        : /^pl(?:-|$)/i.test(locale)
+          ? /[ąćęłńóśźż]/gu
+          : null;
   return accents
-    ? text.replaceAll(accents, (letter) => letter.normalize("NFD")[0])
+    ? text.replaceAll(accents, (letter) =>
+        letter === "ł" ? "l" : letter.normalize("NFD")[0],
+      )
     : text;
 }
