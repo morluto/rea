@@ -174,6 +174,8 @@ export interface ParsedMcubootTlvArea {
   readonly digests: readonly McubootDeclaredDigest[];
   readonly signatures: readonly McubootSignatureRecord[];
   readonly dependencies: readonly McubootDependencyRecord[];
+  readonly dependencyPaddingNonzeroBytes: number;
+  readonly firstDependencyPaddingOffset: number | null;
   readonly securityCounter: number | null;
   readonly encryptionTlvs: readonly string[];
 }
@@ -325,6 +327,21 @@ export const parseMcubootTlvInfo = (
   return ok({ magic, totalBytes });
 };
 
+const scanDependencyPadding = (
+  reader: BinaryReader,
+  valueOffset: number,
+  baseOffset: number,
+): { readonly nonzeroBytes: number; readonly firstOffset: number | null } => {
+  let nonzeroBytes = 0;
+  let firstOffset: number | null = null;
+  for (let padIndex = 1; padIndex < 4; padIndex += 1) {
+    if (reader.u8(valueOffset + padIndex) === 0) continue;
+    nonzeroBytes += 1;
+    firstOffset ??= baseOffset + valueOffset + padIndex;
+  }
+  return { nonzeroBytes, firstOffset };
+};
+
 export const parseMcubootTlvArea = (
   block: Uint8Array,
   area: "protected" | "unprotected",
@@ -359,6 +376,8 @@ export const parseMcubootTlvArea = (
   const digests: McubootDeclaredDigest[] = [];
   const signatures: McubootSignatureRecord[] = [];
   const dependencies: McubootDependencyRecord[] = [];
+  let dependencyPaddingNonzeroBytes = 0;
+  let firstDependencyPaddingOffset: number | null = null;
   const encryptionTlvs: string[] = [];
   let securityCounter: number | null = null;
   let pendingKeyhash: string | null = null;
@@ -443,6 +462,9 @@ export const parseMcubootTlvArea = (
               { offset: entryOffset, field: "dependency" },
             ),
           );
+        const depPad = scanDependencyPadding(reader, valueOffset, baseOffset);
+        dependencyPaddingNonzeroBytes += depPad.nonzeroBytes;
+        firstDependencyPaddingOffset ??= depPad.firstOffset;
         const depVersion = parseVersion(reader, valueOffset + 4);
         dependencies.push({
           image_id: reader.u8(valueOffset),
@@ -475,6 +497,8 @@ export const parseMcubootTlvArea = (
     digests,
     signatures,
     dependencies,
+    dependencyPaddingNonzeroBytes,
+    firstDependencyPaddingOffset,
     securityCounter,
     encryptionTlvs,
   });

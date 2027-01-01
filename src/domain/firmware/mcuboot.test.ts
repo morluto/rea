@@ -221,6 +221,8 @@ describe("mcuboot domain parser", () => {
             version_text: "3.1.7+99",
           },
         ],
+        dependencyPaddingNonzeroBytes: 0,
+        firstDependencyPaddingOffset: null,
         securityCounter: 42,
         encryptionTlvs: [],
       },
@@ -378,6 +380,32 @@ describe("mcuboot domain parser", () => {
     ).toMatchObject({
       ok: false,
       error: { failure: { kind: "malformed", offset: offset + 4 } },
+    });
+  });
+
+  it("counts nonzero padding bytes in dependency TLVs and locates the first file offset", () => {
+    const dep = Buffer.alloc(12);
+    dep[0] = 1;
+    dep[2] = 0x11;
+    dep[3] = 0x22;
+    dep[4] = 2;
+    const image = buildMcubootImage({
+      includeSha256: false,
+      unprotectedTlvs: [{ type: 0x40, value: dep }],
+    });
+    const baseOffset = 32 + 8;
+    const parsed = parseMcubootTlvArea(
+      image.subarray(baseOffset),
+      "unprotected",
+      baseOffset,
+    );
+    expect(parsed).toMatchObject({
+      ok: true,
+      value: {
+        dependencyPaddingNonzeroBytes: 2,
+        firstDependencyPaddingOffset: baseOffset + 4 + 4 + 2,
+        dependencies: [{ image_id: 1, version_text: "2.0.0+0" }],
+      },
     });
   });
 });
