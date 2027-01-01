@@ -382,6 +382,7 @@ interface SelectedOccurrence {
 
 interface ExtractedOccurrence {
   readonly artifact_id: string;
+  readonly occurrence_id: string;
   readonly relative_path: string;
   readonly sha256: string;
   readonly bytes_written: number;
@@ -587,6 +588,7 @@ const writeSelectedEntries = async ({
     );
     extracted.push({
       artifact_id: selectedItem.node.artifact_id,
+      occurrence_id: occurrence.occurrence_id,
       relative_path: written.relativePath,
       sha256: written.sha256,
       bytes_written: written.bytesWritten,

@@ -297,6 +297,9 @@ describe("duplicate artifact occurrence selection", () => {
       if (!result.ok) throw result.error;
       const value = artifactExtractionResultSchema.parse(result.value.result);
       expect(value.extraction_manifest.selected_occurrence_ids).toEqual(ids);
+      expect(value.artifacts.map(({ occurrence_id }) => occurrence_id)).toEqual(
+        ids,
+      );
       const name = selection === "excluded" ? "keep.txt" : "first.txt";
       expect(await readdir(output)).toEqual([name]);
       expect(await readFile(join(output, name), "utf8")).toBe(
@@ -339,6 +342,67 @@ describe("selected artifact extraction", () => {
     );
     expect(other?.artifact_id).toBe(data.selected.artifact_id);
   });
+
+  it.each(["all", "selected"] as const)(
+    "links each written file to its source occurrence when %s occurrences are extracted",
+    async (selection) => {
+      const root = await createTestTempDirectory("rea-occurrence-link-");
+      const path = join(root, "linked.zip");
+      await writeFile(
+        path,
+        await archive([
+          ["a/same.bin", "shared bytes"],
+          ["b/same.bin", "shared bytes"],
+          ["c/unique.bin", "unique bytes"],
+        ]),
+      );
+      const target = await parseBinaryTarget(path);
+      if (!target.ok) throw target.error;
+      const inventory = await inventoryOf(target.value);
+      const first = inventory.occurrences.find(
+        ({ logical_path }) => logical_path === "a/same.bin",
+      );
+      if (first === undefined) throw new Error("Missing shared occurrence");
+      const shared = inventory.occurrences.filter(
+        ({ artifact_id }) => artifact_id === first.artifact_id,
+      );
+      expect(shared).toHaveLength(2);
+      const ids =
+        selection === "all"
+          ? undefined
+          : shared.map(({ occurrence_id }) => occurrence_id);
+      const result = await extract(target.value, join(root, "out"), ids);
+      if (!result.ok) throw result.error;
+      const value = artifactExtractionResultSchema.parse(result.value.result);
+      const byPath = new Map(
+        inventory.occurrences.map((row) => [row.logical_path, row]),
+      );
+      const linked = value.artifacts.map(
+        ({ relative_path, artifact_id, occurrence_id }) => ({
+          relative_path,
+          artifact_id,
+          occurrence_id,
+        }),
+      );
+      expect(linked).toEqual(
+        linked.map(({ relative_path }) => ({
+          relative_path,
+          artifact_id: byPath.get(relative_path)?.artifact_id,
+          occurrence_id: byPath.get(relative_path)?.occurrence_id,
+        })),
+      );
+      expect(
+        value.artifacts.map(({ occurrence_id }) => occurrence_id).sort(),
+      ).toEqual(value.extraction_manifest.selected_occurrence_ids);
+      const sharedRows = value.artifacts.filter(
+        ({ artifact_id }) => artifact_id === first.artifact_id,
+      );
+      expect(sharedRows).toHaveLength(2);
+      expect(
+        new Set(sharedRows.map(({ occurrence_id }) => occurrence_id)),
+      ).toEqual(new Set(shared.map(({ occurrence_id }) => occurrence_id)));
+    },
+  );
 
   it("keeps selected manifests independent of request order and output location", async () => {
     const data = await fixture();

@@ -124,6 +124,36 @@ it("retains a large extraction behind its summary and pages written files", asyn
     artifactExtractionResultSchema.parse(complete.normalized_result).artifacts,
   ).toHaveLength(ENTRIES.length);
   expect(complete.parameters).not.toHaveProperty("detail");
+
+  const rows = artifactExtractionResultSchema.parse(
+    complete.normalized_result,
+  ).artifacts;
+  const x86 = rows.find(
+    ({ relative_path }) => relative_path === "lib/x86_64/libapp.so",
+  );
+  expect(x86?.occurrence_id).toMatch(/^occ_/u);
+  expect(
+    rows.filter(({ artifact_id }) => artifact_id === x86?.artifact_id),
+  ).toHaveLength(ENTRIES.length);
+  const { evidence: occurrence } = await evidence("inspect_analysis_view", {
+    source,
+    view: {
+      kind: "artifact-extraction",
+      collection: "artifacts",
+      occurrence_ids: [x86?.occurrence_id],
+      fields: ["relative_path", "occurrence_id"],
+    },
+  });
+  expect(occurrence.normalized_result).toMatchObject({
+    coverage: { total: 1, exhausted: true },
+  });
+  expect(occurrence.normalized_result).toHaveProperty("items", [
+    {
+      index: 2,
+      relative_path: "lib/x86_64/libapp.so",
+      occurrence_id: x86?.occurrence_id,
+    },
+  ]);
 });
 
 it("returns a small extraction inline when detail is omitted", async () => {

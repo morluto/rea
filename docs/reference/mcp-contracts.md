@@ -2630,6 +2630,14 @@ hash, so equal bytes at different paths remain independently selectable. Only
 selected files face destination name collisions; input path and integrity checks
 still cover the full inventory. The extraction manifest records exactly which
 occurrences were materialized and retains the source manifest identity.
+Each `artifacts[]` row names the source inventory occurrence that produced it in
+`occurrence_id`, beside the content-addressed `artifact_id`. Equal bytes at two
+paths share an `artifact_id` but keep distinct occurrence IDs. To follow an
+inventory occurrence into the output, match its `occurrence_id`; the row's
+`relative_path` is the file written under `output_root`. The link records which
+stored entry was copied. It does not mean the file was decoded, that nested
+archive members were extracted or that the source was covered completely.
+Evidence written before this field existed omits it.
 
 `extract_artifact` delivery follows the agent result budget. Omitted `detail`
 returns the complete extraction Evidence when it fits
@@ -2640,8 +2648,8 @@ counts of written files, created files, bytes written and integrity
 contradictions, with at most 16 provenance commands, contradictions and residual
 paths each. `inspect_analysis_view` with
 `{"kind": "artifact-extraction", "collection": "artifacts"}` pages written files
-by exact `relative_paths`, `path_globs` or `artifact_ids`, with optional
-`fields`; `integrity_contradictions` and `residual_paths` page those lists.
+by exact `relative_paths`, `path_globs`, `artifact_ids` or `occurrence_ids`,
+with optional `fields`; `integrity_contradictions` and `residual_paths` page those lists.
 `detail: "complete"` (`--detail complete`) returns everything inline. The files
 are written whichever delivery is selected.
 
