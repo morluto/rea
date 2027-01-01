@@ -2,7 +2,10 @@ import { readdirSync, readFileSync } from "node:fs";
 import { readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { unmarkedAdapterTestPairs } from "./adapter-test-pair-guard.mjs";
+import {
+  adapterTestPattern,
+  unmarkedAdapterTestPairs,
+} from "./adapter-test-pair-guard.mjs";
 import { recordPredicateCounts } from "./record-predicate-guard.mjs";
 import {
   compareCountedBaseline,
@@ -44,15 +47,16 @@ import { findTypedScriptSiblingDeclarations } from "./typed-script-declarations-
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 
-const sourceFiles = new Map();
+const retiredByPath = new Map();
 const readSourceFile = (path) => {
-  const cached = sourceFiles.get(path);
-  if (cached) return cached;
   const file = {
     path: relative(root, path).split(sep).join("/"),
     content: readFileSync(path, "utf8"),
   };
-  sourceFiles.set(path, file);
+  retiredByPath.set(
+    path,
+    usesRetiredTargetFailureVocabulary(file.content) ? file.path : undefined,
+  );
   return file;
 };
 
@@ -767,17 +771,30 @@ checkAmbientHostRead("arch", "architecture");
 const testTree = inventory("tests", [".ts", ".mjs", ".py"], {
   collectTypeScript: true,
 });
-const testFiles = [
-  ...srcTree.tests,
-  ...testTree.sources,
-  ...testTree.tests,
-].map(readSourceFile);
-checkCounted(
+const hostStubs = new Map();
+const defaultClients = new Map();
+const adapterTests = [];
+for (const name of [...srcTree.tests, ...testTree.sources, ...testTree.tests]) {
+  const file = readSourceFile(name);
+  const { path, content } = file;
+  if (content.includes("process")) {
+    const count = content.match(
+      /\b(?:defineProperty|spyOn)\(\s*(?:globalThis\.)?process\s*,\s*["'`](?:platform|arch)["'`]/gu,
+    )?.length;
+    if (count) hostStubs.set(path, count);
+  }
+  if (!path.startsWith("tests/")) continue;
+  if (adapterTestPattern.test(path)) adapterTests.push(file);
+  if (path !== "tests/boundary/mcp/outputValidatorReuse.test.ts") {
+    const count = countDefaultValidationClients(content);
+    if (count) defaultClients.set(path, count);
+  }
+}
+
+checkCounts(
   "test redefines process.platform or process.arch (inject the platform: pass it as a parameter or host option, or mock src/platform/HostPlatform)",
   "test-host-platform-stub",
-  testFiles.filter(({ content }) => content.includes("process")),
-  /\b(?:defineProperty|spyOn)\(\s*(?:globalThis\.)?process\s*,\s*["'`](?:platform|arch)["'`]/gu,
-  [],
+  hostStubs,
 );
 
 checkCounted(
@@ -836,21 +853,16 @@ checkCounted(
   [],
 );
 
-const testsDirectoryFiles = testFiles.filter((file) =>
-  file.path.startsWith("tests/"),
-);
 checkCounts(
   "paired CLI and MCP tests (keep one public workflow or explain the distinct coverage in either file with // distinct-adapter: <reason>)",
   "adapter-test-pair",
-  unmarkedAdapterTestPairs(testsDirectoryFiles),
+  unmarkedAdapterTestPairs(adapterTests),
 );
 
-checkCounted(
+checkCounts(
   "MCP SDK client without shared schema validation in tests (pass createMcpSchemaValidation from tests/fixtures/mcpSchemaValidation or use mcpTest)",
   "test-mcp-client-default-validation",
-  testsDirectoryFiles,
-  countDefaultValidationClients,
-  ["tests/boundary/mcp/outputValidatorReuse.test.ts"],
+  defaultClients,
 );
 
 checkCounted(
@@ -889,16 +901,21 @@ const vocabularyFiles = [
   ...testTree.vocabulary,
   ...inventory("scripts", [".mjs", ".ts", ".py"]).vocabulary,
   ...inventory("bridge", [".py"]).vocabulary,
-].map(readSourceFile);
-const retiredVocabulary = vocabularyFiles.filter(
-  ({ path, content }) =>
+];
+const retiredVocabulary = [];
+for (const name of vocabularyFiles) {
+  if (!retiredByPath.has(name)) readSourceFile(name);
+  const path = retiredByPath.get(name);
+  if (
+    path !== undefined &&
     path !== vocabularyGuardPath &&
-    path !== vocabularyGuardTestPath &&
-    usesRetiredTargetFailureVocabulary(content),
-);
+    path !== vocabularyGuardTestPath
+  )
+    retiredVocabulary.push(path);
+}
 if (retiredVocabulary.length > 0)
   failures.push(
-    `retired target-failure vocabulary (raise a TargetFailure kind instead; see docs/reference/target-failures.md):\n${retiredVocabulary.map(({ path }) => `  ${path}`).join("\n")}`,
+    `retired target-failure vocabulary (raise a TargetFailure kind instead; see docs/reference/target-failures.md):\n${retiredVocabulary.map((path) => `  ${path}`).join("\n")}`,
   );
 
 for (const key of baselineTexts.keys())
