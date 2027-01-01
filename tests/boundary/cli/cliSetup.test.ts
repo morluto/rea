@@ -970,14 +970,19 @@ const rendered = (render: () => void): string => {
 };
 
 describe("setup review", () => {
-  it.each(["hot-cold", "full"] as const)(
-    "shows the selected %s catalog profile before approval",
-    (toolCatalogProfile) => {
+  it.each([
+    ["hot-cold", "a few tools first, others when your agent needs them"],
+    ["full", "every selected tool from the start"],
+  ] as const)(
+    "explains the selected %s catalog profile before approval",
+    (toolCatalogProfile, explanation) => {
       const plan = [{ ...actions[0], toolCatalogProfile }];
       const text = rendered(() =>
         renderSetupPlan({ plannedActions: plan }, "Dry run complete."),
       );
-      expect(text).toContain(`Tool catalog profile — ${toolCatalogProfile}`);
+      expect(text).toContain(
+        `Tool list — ${explanation} (${toolCatalogProfile})`,
+      );
     },
   );
 
