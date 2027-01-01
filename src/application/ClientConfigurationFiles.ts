@@ -266,6 +266,7 @@ export const readClientConfigurationFiles = async (
       if (failure !== undefined) return err(failure);
     }
   }
+  if (client.format === "mimo_code") return documents;
   const failure = configurationEnvironmentFailure(client, platform, {
     path: client.configPath,
     document: effective,
@@ -1477,6 +1478,14 @@ const readEffectiveUserConfiguration = async (
         declarations: mergedDeclarations,
       });
     }
+  }
+  if (client.format === "mimo_code") {
+    const failure = configurationEnvironmentFailure(client, platform, {
+      path: client.configPath,
+      document: nativeDocument,
+      validation: "effective",
+    });
+    if (failure !== undefined) return err(failure);
   }
   const fallbackPath =
     client.format === "zcode" ? client.zcodeFallbackPath : undefined;

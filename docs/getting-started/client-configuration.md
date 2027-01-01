@@ -1250,9 +1250,11 @@ the same-name entry from Claude Code settings (`~/.claude.json`, then the
 project `.claude.json`); doctor identifies that source and its activation.
 Setup does not shadow an imported registration REA does not own, carries an
 owned import's environment and timeout into the native entry, and stops when
-the import file cannot be read instead of treating it as absent. Uninstall
-reports when removing the native entry would expose an imported one instead of
-changing either file. Setting `MIMOCODE_DISABLE_CLAUDE_CODE_MCP` or
+the import file cannot be read instead of treating it as absent. When the home
+and project imports differ in environment, timeout, or activation, setup and
+`rea mcp add` stop instead of collapsing both scopes into one global entry.
+Uninstall reports when removing the native entry would expose an imported
+one instead of changing either file. Setting `MIMOCODE_DISABLE_CLAUDE_CODE_MCP` or
 `MIMOCODE_DISABLE_CLAUDE_CODE` to `true` or `1` turns the import off in MiMo
 Code and in REA's reporting. `MIMOCODE_MIMO_ONLY` leaves it on.
 

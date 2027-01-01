@@ -327,7 +327,7 @@ const mimoCodeImportForSetup = async (
     )
   )
     return err(
-      `MiMo Code imports the "${PRODUCT_IDENTITY.mcpServerKey}" registration from Claude Code settings in ${home.value.path} and in ${imported.value.path}, with different environment or timeout settings for each scope. One global native registration cannot preserve both, so setup did not shadow either import. Align the settings in those files, or remove one registration, then rerun setup.`,
+      `MiMo Code imports the "${PRODUCT_IDENTITY.mcpServerKey}" registration from Claude Code settings in ${home.value.path} and in ${imported.value.path}, with different environment, timeout, or activation settings for each scope. One global native registration cannot preserve both, so setup did not shadow either import. Align the settings in those files, or remove one registration, then rerun setup.`,
     );
   return ok(imported.value);
 };

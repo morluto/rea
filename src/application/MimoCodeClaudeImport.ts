@@ -160,6 +160,8 @@ export const mimoCodeImportScopeConflict = (
   explicitEnvironment: Readonly<Record<string, string | undefined>>,
   platform: NodeJS.Platform,
 ): boolean => {
+  if ((homeEntry.enabled === false) !== (projectEntry.enabled === false))
+    return true;
   if (homeEntry.timeout !== projectEntry.timeout) return true;
   const homeEnvironment = stringRecord(homeEntry.environment) ?? {};
   const projectEnvironment = stringRecord(projectEntry.environment) ?? {};
