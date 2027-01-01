@@ -335,6 +335,10 @@ const FLATPAK_RUN_VALUE_OPTIONS: ReadonlySet<string> = new Set([
   "--runtime-commit",
   "--parent-pid",
   "--instance-id-fd",
+  "--app-fd",
+  "--usr-fd",
+  "--bind-fd",
+  "--ro-bind-fd",
   "--app-path",
   "--usr-path",
   "--installation",
@@ -364,6 +368,11 @@ const FLATPAK_RUN_VALUE_OPTIONS: ReadonlySet<string> = new Set([
   "--nousb",
   "--usb-list",
   "--usb-list-file",
+  "--allow-if",
+  "--device-if",
+  "--share-if",
+  "--socket-if",
+  "--a11y-own-name",
 ]);
 
 const flatpakApplicationId = (ref: string | undefined): string | null => {
