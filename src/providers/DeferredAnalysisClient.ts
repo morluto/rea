@@ -62,6 +62,19 @@ export class DeferredAnalysisClient implements AnalysisClient {
     }
   };
 
+  prepareAnalysis: NonNullable<AnalysisClient["prepareAnalysis"]> = async (
+    options,
+  ) => {
+    const loaded = await this.#creation.acquire("health", options?.signal);
+    if (!loaded.ok) return loaded;
+    if (this.#creation.readyClient !== loaded.value)
+      return err(closedAnalysisClientError(this.#providerId, "health"));
+    if (loaded.value.prepareAnalysis !== undefined)
+      return loaded.value.prepareAnalysis(options);
+    const health = await loaded.value.execute("health", {}, options);
+    return health.ok ? { ok: true as const, value: null } : health;
+  };
+
   sessionResets() {
     return this.#creation.ownedClient?.sessionResets?.() ?? [];
   }

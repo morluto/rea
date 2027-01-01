@@ -46,6 +46,7 @@ import { toolContract } from "../contracts/toolContracts.js";
 import { redactExplicitFailure } from "../domain/explicitSensitiveFailure.js";
 import { parseAnalysisInput } from "../application/AnalysisInput.js";
 import { err, ok, type Result } from "../domain/result.js";
+import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { ownedJsonValueSchema, type JsonValue } from "../domain/jsonValue.js";
 import {
   readGuidanceSection,
@@ -536,6 +537,9 @@ const SERVICE_TOOL_BINDINGS = {
           ...(input.provider_id === undefined
             ? {}
             : { providerId: input.provider_id }),
+          ...(input.analysis_mode === undefined
+            ? {}
+            : { analysisMode: input.analysis_mode }),
           ...(snapshotPath === undefined
             ? {}
             : {
@@ -546,7 +550,24 @@ const SERVICE_TOOL_BINDINGS = {
               }),
         });
         return opened.ok
-          ? ok(binaryTargetSummary(opened.value))
+          ? ok({
+              ...binaryTargetSummary(opened.value),
+              ...(opened.analysisStart === undefined
+                ? {}
+                : {
+                    analysis_start: {
+                      state: opened.analysisStart.state,
+                      provider_id: opened.analysisStart.providerId,
+                      ...(opened.analysisStart.error === undefined
+                        ? {}
+                        : {
+                            error: projectAnalysisError(
+                              opened.analysisStart.error,
+                            ),
+                          }),
+                    },
+                  }),
+            })
           : err(
               new DetailedFailure(opened.error, {
                 selection_at_failure: opened.selection,

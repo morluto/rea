@@ -45,8 +45,18 @@ export type OpenSelectionReceipt =
     }
   | { readonly kind: "none" };
 
+export interface AnalysisStartReport {
+  readonly state: "preparing" | "ready" | "failed";
+  readonly providerId: string;
+  readonly error?: AnalysisError;
+}
+
 export type BinaryOpenResult =
-  | { readonly ok: true; readonly value: BinaryTarget }
+  | {
+      readonly ok: true;
+      readonly value: BinaryTarget;
+      readonly analysisStart?: AnalysisStartReport;
+    }
   | {
       readonly ok: false;
       readonly error: AnalysisError;

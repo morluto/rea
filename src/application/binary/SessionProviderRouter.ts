@@ -217,6 +217,7 @@ const selectableRoute = (
             binding?.createClient === undefined
               ? new Map()
               : new Map([[binding.identity.id, binding.createClient]]),
+            binding?.identity.id,
           );
   const identity = provider?.identity() ?? emptyProviderIdentity();
   const capabilities = capabilityMap([

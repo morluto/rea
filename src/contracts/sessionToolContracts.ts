@@ -124,7 +124,7 @@ export const SESSION_TOOL_CONTRACTS = [
   session(
     "binary_session",
     toolEffects({ launchesProcess: true }),
-    'Check target, capabilities, analysis and server identity without starting analysis. See capabilities[].shared_limitations for Ghidra checkpoint/ephemeral mode and omitted_fields for omissions. detail=complete adds diagnostics, candidate capabilities and tool flags. refresh_candidates=true rechecks readiness in place. analysis_provider_candidates_observed shows when readiness was checked. Omit provider_id in open_binary to reuse routing and avoid losing edits. release_verification checks version evidence, never authenticity. With output schemas off, reuse unchanged capabilities and tool_availability via _meta["rea.tools/known-metadata"].',
+    'Check target, capabilities, analysis and server identity without starting analysis. After open_binary analysis_mode=background, analysis_start reports preparing, ready or failed for the session-owned Ghidra startup attempt. See capabilities[].shared_limitations for Ghidra checkpoint/ephemeral mode and omitted_fields for omissions. detail=complete adds diagnostics, candidate capabilities and tool flags. refresh_candidates=true rechecks readiness in place. analysis_provider_candidates_observed shows when readiness was checked. Omit provider_id in open_binary to reuse routing and avoid losing edits. release_verification checks version evidence, never authenticity. With output schemas off, reuse unchanged capabilities and tool_availability via _meta["rea.tools/known-metadata"].',
     binarySessionInputSchema,
   ),
   session(

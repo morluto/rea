@@ -116,6 +116,12 @@ export const openBinaryInputSchema = z
         "Drop functions discovered outside the map, so the inventory is the map. Only with function_bounds_path.",
       ),
     provider_id: analysisProviderSelectorSchema.optional(),
+    analysis_mode: z
+      .enum(["foreground", "background"])
+      .optional()
+      .describe(
+        "foreground (default) keeps opens lazy: Ghidra analysis starts on the first analysis call. background explicitly starts Ghidra analysis for the selected target in the background and returns once the session owns the attempt; binary_session reports analysis_start as preparing, ready or failed. Background start is Ghidra-only and the attempt ends with close_binary or server shutdown.",
+      ),
     snapshot_path: snapshotPathSchema.optional(),
     dsym_path: dsymPathSchema.optional(),
   })

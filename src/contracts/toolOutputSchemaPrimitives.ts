@@ -5,6 +5,7 @@ import { providerReleaseVerificationSchema } from "../domain/providerReleaseVeri
 import { investigationStatisticsSchema } from "../domain/investigationLifecycle.js";
 import { utcDateTimeSchema } from "../domain/offsetDateTime.js";
 import { analysisCleanupRetrySchema } from "../domain/analysisErrorRecovery.js";
+import { analysisErrorProjectionSchema } from "../domain/analysisErrorProjectionSchema.js";
 
 import { analysisProfileSchema } from "../domain/analysisProfile.js";
 import {
@@ -639,6 +640,12 @@ const activeCommandCleanup = z
   })
   .strict();
 
+export const analysisStartSchema = z.strictObject({
+  state: z.enum(["preparing", "ready", "failed"]),
+  provider_id: z.string().min(1),
+  error: analysisErrorProjectionSchema.optional(),
+});
+
 export const sessionProviderFacts = z
   .object({
     investigation: investigationStatisticsSchema,
@@ -649,6 +656,11 @@ export const sessionProviderFacts = z
     analysis_run: analysisRun,
     analysis_activity: analysisActivity,
     provider_operation_health: providerOperationHealth,
+    analysis_start: analysisStartSchema
+      .optional()
+      .describe(
+        "Present after open_binary analysis_mode=background while the session-owned Ghidra startup attempt is preparing, ready or failed. Absence means no background attempt is currently established: either none was requested and opens stayed lazy, or a previously ready attempt was invalidated by a provider reset or lost transport. Call open_binary with analysis_mode=background again to start analysis again.",
+      ),
     analysis_provider_candidates_observed: z
       .enum(["status_request", "target_selection", "not_applicable"])
       .describe(

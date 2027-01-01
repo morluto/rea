@@ -34,6 +34,8 @@ import type {
   ProviderSessionReset,
 } from "../../contracts/sessionStatusContract.js";
 import type { AnalysisCleanupRetry } from "../../domain/analysisErrorRecovery.js";
+import type { AnalysisError } from "../../domain/analysisErrorBase.js";
+import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 import type { ProviderSelectionRejection } from "../../domain/providerSelectionError.js";
 
 export interface BinarySessionStatusOptions {
@@ -58,6 +60,11 @@ interface BinarySessionStatusInput extends BinarySessionStatusOptions {
   readonly runtimeLineageSnapshots: readonly ProviderRuntimeLineageSnapshot[];
   readonly requestActivitySnapshots: readonly ProviderRequestActivitySnapshot[];
   readonly providerOperationHealth?: ProviderOperationHealth | null;
+  readonly analysisStart?: {
+    readonly state: "preparing" | "ready" | "failed";
+    readonly providerId: string;
+    readonly error?: AnalysisError;
+  };
   readonly cleanup: BinarySessionCleanup | undefined;
 }
 
@@ -134,6 +141,7 @@ export const binarySessionStatus = async ({
   runtimeLineageSnapshots,
   requestActivitySnapshots,
   providerOperationHealth,
+  analysisStart,
   cleanup,
   detail = "complete",
   signal,
@@ -233,6 +241,19 @@ export const binarySessionStatus = async ({
     provider_operation_health: providerOperationHealthStatus(
       providerOperationHealth,
     ),
+    ...(analysisStart === undefined
+      ? {}
+      : {
+          analysis_start: {
+            state: analysisStart.state,
+            provider_id: analysisStart.providerId,
+            ...(analysisStart.error === undefined
+              ? {}
+              : {
+                  error: projectAnalysisError(analysisStart.error),
+                }),
+          },
+        }),
   };
   return target === undefined
     ? bundleResourceRoot === undefined
