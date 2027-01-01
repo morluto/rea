@@ -354,11 +354,11 @@ const parseFatMachO = (
   const selected = candidates.find(
     ({ architecture, size }) =>
       size >=
-        (architecture === "arm64" ||
-        architecture === "arm64_32" ||
-        architecture === "x86_64"
-          ? 32
-          : 28),
+      (architecture === "arm64" ||
+      architecture === "arm64_32" ||
+      architecture === "x86_64"
+        ? 32
+        : 28),
   );
   if (selected === undefined) {
     const first = candidates[0];
