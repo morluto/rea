@@ -994,3 +994,19 @@ it("keeps distinct JSON kind/name tuples addressable after regenerated ids and r
     ),
   ).toBe(true);
 });
+
+it("cuts a check description at the same UTF-16 code unit as REA for values with non-BMP characters", async () => {
+  const file = "Documents/emoji.json";
+  const value = "😀".repeat(100);
+  const checks: DesktopTaskCheck[] = [
+    { id: "emoji", kind: "value_equals", file, pointer: "/value", value },
+  ];
+  const views: Record<string, TaskFileView> = {
+    [file]: { format: "json", view: { value: "different" } },
+  };
+  const output = await runVerifier(checks, [[0, views]], [], { exec: false });
+  const typescript = evaluateTaskChecks(checks, new Map(Object.entries(views)));
+  expect(output.results.map(({ description }) => description)).toEqual(
+    typescript.map(({ description }) => description),
+  );
+});

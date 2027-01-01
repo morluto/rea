@@ -30,7 +30,15 @@ def _trim(text: str) -> str:
 
 def _shown(value) -> str:
     text = json.dumps(value, ensure_ascii=False, separators=(",", ":"))
-    return text if len(text) <= 200 else text[:200] + "…"
+    if sum(2 if ord(character) > 0xFFFF else 1 for character in text) <= 200:
+        return text
+    units, cut = 0, 0
+    for character in text:
+        width = 2 if ord(character) > 0xFFFF else 1
+        if units + width > 200:
+            break
+        units, cut = units + width, cut + 1
+    return text[:cut] + "…"
 
 
 def _same(actual, expected) -> bool:
