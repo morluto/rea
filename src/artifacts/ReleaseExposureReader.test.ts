@@ -4509,7 +4509,7 @@ describe("ReleaseExposureReader inline map reads", () => {
 
   const dataUrl = `data:application/json;base64,${map}`;
 
-  it("finds inline maps in classic and module bodies and excludes inactive bodies", async () => {
+  it("finds inline maps in classic, module and shadow-root bodies and excludes inactive bodies", async () => {
     const root = await createTestTempDirectory("rea-release-exposure-html-");
     const withMap = (opening: string) =>
       `${opening}\nrun();\n//# sourceMappingURL=${dataUrl}\n</script>`;
@@ -4518,6 +4518,10 @@ describe("ReleaseExposureReader inline map reads", () => {
     await writeFile(
       join(root, "module.html"),
       withMap('<script type="module">'),
+    );
+    await writeFile(
+      join(root, "shadow.html"),
+      `<div><template shadowrootmode="open">${withMap("<script>")}</template></div>`,
     );
     await writeFile(
       join(root, "inactive.html"),
@@ -4529,8 +4533,12 @@ describe("ReleaseExposureReader inline map reads", () => {
 
     const scanned = await inspect(root);
     expect(scanned.source_maps).toMatchObject({
-      embedded: 2,
-      embedded_paths: [join(root, "classic.html"), join(root, "module.html")],
+      embedded: 3,
+      embedded_paths: [
+        join(root, "classic.html"),
+        join(root, "module.html"),
+        join(root, "shadow.html"),
+      ],
       skipped: 0,
     });
     expect(sourceMapSourcesStatus(scanned)).toBe("exposed");

@@ -87,6 +87,64 @@ cliTest(
 );
 
 cliTest(
+  "reports scripts in declarative shadow roots and keeps other templates inert",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-shadow-html-cli-");
+    await writeFixtureFiles(root, {
+      "index.html": [
+        "<!doctype html><my-card>",
+        '<template shadowrootmode="open"><script src="widget.js"></script>',
+        "<script>run();</script></template></my-card>",
+        '<template><script src="inert.js"></script><script>run();</script></template>',
+      ].join("\n"),
+      "widget.js": "export const widget = 1;",
+      "inert.js": "export const inert = 1;",
+    });
+    const response = await cli.run({
+      arguments: [
+        "analyze-javascript-application",
+        root,
+        ...["index.html", "widget.js", "inert.js"].flatMap((path) => [
+          "--source-path",
+          path,
+        ]),
+        "--format",
+        "json",
+      ],
+    });
+    expect(response.exitCode, response.stderr).toBe(0);
+    const { graph } = javascriptApplicationAnalysisResultSchema.parse(
+      parseEvidence(response.json).normalized_result,
+    );
+    expect(
+      graph.edges
+        .filter(
+          ({ relation, properties }) =>
+            relation === "loads" && properties.script_path !== undefined,
+        )
+        .map(({ properties }) => properties.resolved_path),
+    ).toEqual(["widget.js"]);
+    expect(
+      graph.nodes
+        .flatMap(({ observations }) => observations)
+        .filter(
+          ({ properties }) =>
+            properties.operation === "parse-html-inline-scripts",
+        ),
+    ).toMatchObject([
+      {
+        properties: {
+          path: "index.html",
+          inline_script_count: 1,
+          inline_scripts: [{ location: { start: { line: 3, column: 8 } } }],
+        },
+        evidence: { state: "unavailable", coverage: { status: "partial" } },
+      },
+    ]);
+  },
+);
+
+cliTest(
   "reports unavailable HTML without inventing script loads",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-unavailable-html-");
