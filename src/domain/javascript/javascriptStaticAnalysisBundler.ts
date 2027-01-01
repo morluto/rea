@@ -15,10 +15,14 @@ import { webpackLoaderMemberWrites } from "./javascriptBundledRequireOrigin.js";
 import {
   identifierBindingId,
   resolveSemanticBindingState,
+  semanticStableInitializer,
   type JavaScriptSemanticAnalysisState,
   type JavaScriptBindingIndex,
 } from "./javascriptSemanticState.js";
-import { semanticFactoryLoaderMemberAt } from "./javascriptSemanticRequireOrigin.js";
+import {
+  semanticFactoryLoaderMemberAt,
+  semanticReplaceableRequireOrigin,
+} from "./javascriptSemanticRequireOrigin.js";
 
 import { traverseJavaScriptAst } from "./javascriptSemanticTraversal.js";
 
@@ -171,9 +175,8 @@ export const inspectBundlerRegistration = (
 const COMMONJS_CHUNK_RUNTIME = "webpack-commonjs-chunk";
 
 interface CommonJsChunkObject {
-  readonly object: t.Identifier;
-  readonly fields: Map<string, t.Node>;
-  installed: boolean;
+  readonly fields: ReadonlyMap<string, t.Node>;
+  readonly installed: boolean;
 }
 
 export const inspectCommonJsChunk = (
@@ -182,14 +185,10 @@ export const inspectCommonJsChunk = (
   accumulator: AnalysisAccumulator,
   bindings: JavaScriptSemanticAnalysisState,
 ): void => {
-  for (const { object, fields, installed } of commonJsChunkObjects(scope)) {
+  for (const { fields, installed } of commonJsChunkObjects(scope, bindings)) {
     const chunkIds = fields.get("ids");
     const table = fields.get("modules");
     if (!t.isArrayExpression(chunkIds) || table === undefined) continue;
-    const free =
-      object.name === "exports" &&
-      resolveSemanticBindingState(bindings, object, "exports") === undefined;
-    if (!free && !installed) continue;
     const tableEntries = chunkModuleTableEntries(table, bindings);
     if (
       tableEntries === undefined ||
@@ -224,59 +223,86 @@ export const inspectCommonJsChunk = (
 
 const commonJsChunkObjects = (
   scope: t.Program | t.BlockStatement,
-): Iterable<CommonJsChunkObject> => {
-  const chunks = new Map<string, CommonJsChunkObject>();
-  const chunkFor = (object: t.Identifier): CommonJsChunkObject => {
-    const known = chunks.get(object.name);
-    if (known !== undefined) return known;
-    const chunk = {
-      object,
-      fields: new Map<string, t.Node>(),
-      installed: false,
-    };
-    chunks.set(object.name, chunk);
-    return chunk;
+  bindings: JavaScriptSemanticAnalysisState,
+): readonly CommonJsChunkObject[] => {
+  const exported = new Map<string, t.Node>();
+  const objects = new Map<string, Map<string, t.Node>>();
+  const chunks: CommonJsChunkObject[] = [];
+  let exportsInstalled = false;
+  const fieldsOf = (object: t.Identifier): Map<string, t.Node> | undefined =>
+    object.name === "exports" &&
+    resolveSemanticBindingState(bindings, object, object.name) === undefined
+      ? exported
+      : objects.get(object.name);
+  const assign = (target: t.Node, value: t.Node): void => {
+    if (t.isMemberExpression(target) && t.isIdentifier(target.object))
+      fieldsOf(target.object)?.set(
+        semanticStaticPropertyName(target.property, target.computed),
+        value,
+      );
+    if (!t.isIdentifier(target)) return;
+    if (t.isObjectExpression(value))
+      objects.set(target.name, objectFields(value));
+    else objects.delete(target.name);
   };
-  for (const statement of scope.body) {
-    if (t.isVariableDeclaration(statement))
-      for (const { id, init } of statement.declarations) {
-        if (!t.isIdentifier(id) || !t.isObjectExpression(init)) continue;
-        for (const property of init.properties)
-          if (t.isObjectProperty(property))
-            chunkFor(id).fields.set(
-              semanticStaticPropertyName(property.key, property.computed),
-              property.value,
-            );
-      }
-    if (!t.isExpressionStatement(statement)) continue;
-    const expressions = t.isSequenceExpression(statement.expression)
-      ? statement.expression.expressions
-      : [statement.expression];
-    for (const expression of expressions) {
-      if (
-        t.isAssignmentExpression(expression, { operator: "=" }) &&
-        t.isMemberExpression(expression.left) &&
-        t.isIdentifier(expression.left.object)
-      ) {
-        const { object, property, computed } = expression.left;
-        chunkFor(object).fields.set(
-          semanticStaticPropertyName(property, computed),
-          expression.right,
-        );
-      } else if (
-        t.isCallExpression(expression) &&
-        t.isMemberExpression(expression.callee) &&
-        semanticStaticPropertyName(
-          expression.callee.property,
-          expression.callee.computed,
-        ) === "C" &&
-        expression.arguments.length === 1 &&
-        t.isIdentifier(expression.arguments[0])
-      )
-        chunkFor(expression.arguments[0]).installed = true;
+  const evaluate = (expression: t.Expression): void => {
+    if (t.isSequenceExpression(expression))
+      expression.expressions.forEach(evaluate);
+    else if (t.isAssignmentExpression(expression, { operator: "=" }))
+      assign(expression.left, expression.right);
+    else {
+      const object = installedChunkObject(expression, bindings);
+      const fields = object === undefined ? undefined : fieldsOf(object);
+      if (fields === undefined) return;
+      chunks.push({ fields: new Map(fields), installed: true });
+      exportsInstalled ||= fields === exported;
     }
-  }
-  return chunks.values();
+  };
+  for (const statement of scope.body)
+    if (t.isExpressionStatement(statement)) evaluate(statement.expression);
+    else if (t.isVariableDeclaration(statement))
+      for (const { id, init } of statement.declarations)
+        if (init != null) assign(id, init);
+  if (!exportsInstalled) chunks.push({ fields: exported, installed: false });
+  return chunks;
+};
+
+const objectFields = ({
+  properties,
+}: t.ObjectExpression): Map<string, t.Node> => {
+  const fields = new Map<string, t.Node>();
+  for (const property of properties)
+    if (t.isObjectProperty(property))
+      fields.set(
+        semanticStaticPropertyName(property.key, property.computed),
+        property.value,
+      );
+  return fields;
+};
+
+const installedChunkObject = (
+  call: t.Expression,
+  bindings: JavaScriptSemanticAnalysisState,
+): t.Identifier | undefined => {
+  if (!t.isCallExpression(call) || !t.isMemberExpression(call.callee))
+    return undefined;
+  const { object: runtime, property, computed } = call.callee;
+  const [chunk] = call.arguments;
+  if (
+    semanticStaticPropertyName(property, computed) !== "C" ||
+    call.arguments.length !== 1 ||
+    !t.isIdentifier(chunk) ||
+    !t.isIdentifier(runtime)
+  )
+    return undefined;
+  const initializer = semanticStableInitializer(
+    resolveSemanticBindingState(bindings, runtime, runtime.name),
+    bindings,
+  );
+  if (initializer === undefined || initializer.projection.length > 0)
+    return undefined;
+  const origin = semanticReplaceableRequireOrigin(initializer.node, bindings);
+  return origin?.importedPath.length === 0 ? chunk : undefined;
 };
 
 export const inspectBundlerBootstrap = (

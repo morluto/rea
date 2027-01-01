@@ -116,10 +116,67 @@ it.each([
 );
 
 it.each([
+  [
+    "redeclared",
+    "var r=require('./runtime.js');var c={ids:[1],modules:{1(){}}};r.C(c);var c={ids:[2],modules:{2(){}}};r.C(c);",
+    [
+      ["1", "1"],
+      ["2", "2"],
+    ],
+  ],
+  [
+    "reassigned",
+    "var r=require('./runtime.js'),c={ids:[1],modules:{1(){}}};r.C(c),c={ids:[2],modules:{2(){}}},r.C(c);",
+    [
+      ["1", "1"],
+      ["2", "2"],
+    ],
+  ],
+  [
+    "changed after the call",
+    "var r=require('./runtime.js'),c={ids:[1],modules:{1(){}}};r.C(c);c.ids=[2];c.modules={2(){}};",
+    [["1", "1"]],
+  ],
+  [
+    "replaced by an unknown value",
+    "var r=require('./runtime.js'),c={ids:[1],modules:{1(){}}};r.C(c);c=load();r.C(c);",
+    [["1", "1"]],
+  ],
+])(
+  "reads each installed chunk as it was passed: %s",
+  (_change, source, expected) => {
+    expect(
+      registrations(source).flatMap(({ chunk_keys, modules }) =>
+        modules.map(({ module_key }) => [...chunk_keys, module_key]),
+      ),
+    ).toEqual(expected);
+  },
+);
+
+it("reports an installed exports object once", () => {
+  expect(
+    registrations(
+      "exports.ids=[0];exports.modules={1(){}};var r=require('./runtime.js');r.C(exports);module.exports=r(1);",
+    ),
+  ).toEqual([
+    {
+      ...chunk,
+      chunk_keys: ["0"],
+      unknown_entry_module_keys: 1,
+      modules: [{ module_key: "1", exports: [] }],
+    },
+  ]);
+});
+
+it.each([
   "exports.modules={1(){}};",
   "exports.ids=[1];exports.modules={a:1,b(){}};",
   "var a={};a.ids=[1];a.modules={b(){}};",
   "function f(exports){exports.ids=[1];exports.modules={b(){}}}",
+  "const sink={C(x){return x}},data={ids:[1],modules:{run(){}}};sink.C(data);",
+  "const data={ids:[1],modules:{run(){}}};sink.C(data);",
+  "function f(sink){const data={ids:[1],modules:{run(){}}};sink.C(data)}",
+  "const {sink}=require('./sink.js'),data={ids:[1],modules:{run(){}}};sink.C(data);",
 ])("does not treat other objects as chunk files: %s", (source) => {
   expect(registrations(source)).toEqual([]);
 });
