@@ -1816,6 +1816,13 @@ revision and selects:
   checked only by full qualification, so add `ci:full` when a removal may lower
   them.
 
+For Vitest mocks and module loads, selection follows static relative paths
+through named imports of `vi` and `vitest`, including aliases such as
+`import { vi as sandbox } from "vitest"`. Ordinary `vi.method()` calls keep
+their existing matching rules. For aliases, `vitest` and optional calls,
+CI runs the full portable suite if the local name may be shadowed at a
+call that references an affected module.
+
 Fast PRs that change the path table in `scripts/ci/scopes.mjs` run the
 routing, selection and required-job tests. If the same PR updates workflows
 in `VERIFIER_WORKFLOW_OWNERS`, it also runs their shared and dedicated tests.

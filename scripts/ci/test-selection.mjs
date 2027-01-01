@@ -1007,6 +1007,9 @@ export function traceAffectedTests({ files, snapshot }) {
     files.some((path) => /^scripts\/.+\.(?:m?js|ts)$/u.test(path))
   )
     select("tests/evaluation/verifierCdpCommands.test.ts", "owner");
+  for (const [file, { ambiguousImports }] of references)
+    if (ambiguousImports.some((target) => affected.has(target)))
+      untraced.push(`Ambiguous Vitest import in ${file}`);
   return { selected, untraced };
 }
 
