@@ -8,15 +8,22 @@ array, so the code of one function can be hashed and extracted on its own.
 Nothing is executed and no Lua installation is needed.
 
 The four-byte signature `\x1bLua` (`1b 4c 75 61`) selects PUC-Rio Lua 5.1-5.4.
-If the chunk ends after the signature, the reader reports a truncated version
-byte at offset 4. A version outside `0x51`-`0x54` is refused as unsupported.
-For a supported version, a missing format byte at offset 5 is reported
-as truncated and a nonzero one as malformed.
+A PUC-Rio chunk may begin with a hash-prefixed first line, such as a shebang:
+when the first byte is `#`, the reader looks for the signature after the first
+newline (`0x0a`). Every offset the reader reports, including diagnostics and
+`header_bytes`, is an absolute file offset and therefore includes that first
+line. If the chunk ends after the signature, the reader reports a truncated
+version byte at offset 4, or at 4 plus the first-line length when a first line
+is present. A version outside `0x51`-`0x54` is refused as unsupported. For a
+supported version, a missing format byte at offset 5 is reported as truncated
+and a nonzero one as malformed; those offsets shift by the first-line length
+as well.
 
 The three-byte signature `\x1bLJ` (`1b 4c 4a`) selects LuaJIT 2.0 (`0x01`) or
-2.1 (`0x02`). If the chunk ends after `\x1bLJ`, the reader reports a truncated
-version byte at offset 3. Any other LuaJIT version byte is refused as
-unsupported.
+2.1 (`0x02`) and must be at offset 0: a hash-prefixed first line before a
+LuaJIT chunk is refused as unrecognized. If the chunk ends after `\x1bLJ`,
+the reader reports a truncated version byte at offset 3. Any other LuaJIT
+version byte is refused as unsupported.
 
 ## Header
 
@@ -29,8 +36,9 @@ header declares:
   do not: the reader takes the byte order from the `LUAC_INT` conversion
   check, so a chunk whose check does not match either order is refused. LuaJIT
   declares it via the `BCDUMP_F_BE` flag (`0x01`).
-- `header_bytes`: 12 for 5.1, 18 for 5.2, 33 for 5.3 and 31 for 5.4; for
-  LuaJIT, the offset immediately after the header flags and optional chunk name.
+- `header_bytes`: 12 for 5.1, 18 for 5.2, 33 for 5.3 and 31 for 5.4, plus the
+  length of any hash-prefixed first line; for LuaJIT, the offset immediately
+  after the header flags and optional chunk name.
 - `sizes`: the `int`, `size_t`, `instruction`, `integer` and `number` widths
   the chunk declares. A version that writes none of a field reports `null`
   there. `instruction` is always 4.
