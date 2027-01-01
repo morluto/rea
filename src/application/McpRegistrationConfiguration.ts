@@ -24,11 +24,15 @@ import {
   admitClientConfigurationCandidate,
   clientConfigurationForWrite,
   mergeClientConfigurationDocuments,
+  mimoCodeEntryDocument,
+  mimoCodeNativeRegistration,
   mimoCodePostProjectWriteBlocker,
   readApplicableMimoCodeClaudeImport,
+  readMimoCodeProjectRegistration,
   readShadowedMimoCodeHomeClaudeImport,
   readClientConfigurationFiles,
   readEffectiveClientRegistrationConfiguration,
+  withoutMimoCodeProjectOverrides,
   type ClientConfigurationFileError,
   type ProjectConfigurationReadOptions,
   inlineCaution,
@@ -207,15 +211,22 @@ export const prepareRegistration = async (
         ),
       );
   }
+  const mimoNative =
+    client.id === "mimo-code" && client.scope !== "project"
+      ? mimoCodeNativeRegistration(layers)
+      : undefined;
   let mimoImportEntry: Record<string, unknown> | undefined;
+  let mimoImportHome = false;
   if (
     client.id === "mimo-code" &&
     client.setupClient !== undefined &&
-    !layers.some(
-      (source) =>
-        effectiveClientServer(source, PRODUCT_IDENTITY.mcpServerKey) !==
-        undefined,
-    )
+    (mimoNative === undefined
+      ? !layers.some(
+          (source) =>
+            effectiveClientServer(source, PRODUCT_IDENTITY.mcpServerKey) !==
+            undefined,
+        )
+      : !mimoNative.launcher)
   ) {
     const imported = await readApplicableMimoCodeClaudeImport(
       client.setupClient,
@@ -223,6 +234,8 @@ export const prepareRegistration = async (
         ? (client.projectConfiguration?.directory ?? client.projectRoot)
         : process.cwd(),
       platform,
+      undefined,
+      mimoNative?.row ?? false,
     );
     if (!imported.ok) {
       throwCleanupFailure(imported.error);
@@ -245,8 +258,11 @@ export const prepareRegistration = async (
           ),
         );
       mimoImportEntry = imported.value.entry;
+      mimoImportHome = (client.setupClient.claudeImportPaths ?? []).includes(
+        imported.value.path,
+      );
     }
-    if (client.scope !== "project") {
+    if (client.scope !== "project" && mimoNative?.row !== true) {
       const home = await readShadowedMimoCodeHomeClaudeImport(
         client.setupClient,
         imported.value,
@@ -281,8 +297,49 @@ export const prepareRegistration = async (
   const targetIndex = layers.findLastIndex(
     ({ sourcePath }) => sourcePath === client.configPath,
   );
+  const mimoPostProject =
+    client.id === "mimo-code" &&
+    client.scope !== "project" &&
+    client.setupClient !== undefined &&
+    (client.setupClient.openCodeUserOverridePaths ?? []).includes(
+      client.configPath,
+    );
+  let mimoProjectEntry: unknown;
+  if (mimoPostProject && client.setupClient !== undefined) {
+    const project = await readMimoCodeProjectRegistration(
+      client.setupClient,
+      process.cwd(),
+      platform,
+    );
+    if (!project.ok) return configurationLayerFailure(project.error);
+    mimoProjectEntry = project.value?.entry;
+  }
+  const lower = layers.slice(0, targetIndex);
+  const mimoOverrides = new Set(
+    client.setupClient?.openCodeUserOverridePaths ?? [],
+  );
+  const mimoImportDocument =
+    mimoImportEntry === undefined
+      ? []
+      : [mimoCodeEntryDocument(mimoImportEntry)];
   const inherited = mergeClientConfigurationDocuments(
-    layers.slice(0, targetIndex),
+    client.id === "mimo-code" && client.scope !== "project"
+      ? [
+          ...(mimoImportHome ? mimoImportDocument : []),
+          ...lower.filter(
+            ({ sourcePath }) =>
+              sourcePath === undefined || !mimoOverrides.has(sourcePath),
+          ),
+          ...(mimoImportHome ? [] : mimoImportDocument),
+          ...(mimoProjectEntry === undefined
+            ? []
+            : [mimoCodeEntryDocument(mimoProjectEntry)]),
+          ...lower.filter(
+            ({ sourcePath }) =>
+              sourcePath !== undefined && mimoOverrides.has(sourcePath),
+          ),
+        ]
+      : lower,
     platform,
   );
   const replaced = replaceClientRegistrationLauncher(
@@ -298,10 +355,18 @@ export const prepareRegistration = async (
       mimoImportEntry,
   );
   if (!replaced.ok) return replaced;
-  const desiredValue =
+  const desiredEntry =
     mimoImportEntry === undefined
       ? replaced.value
       : { ...mimoImportEntry, ...replaced.value };
+  const desiredValue =
+    mimoProjectEntry === undefined
+      ? desiredEntry
+      : withoutMimoCodeProjectOverrides(
+          desiredEntry,
+          mimoProjectEntry,
+          clientServerForEdit(parsed, name),
+        );
   if (client.setupClient !== undefined) {
     const policy = await readClientPolicyBlock(
       client.setupClient,

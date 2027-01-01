@@ -65,7 +65,6 @@ export const mimoCodeClaudeImportPaths = (
   projectDirectory: string,
   platform: NodeJS.Platform,
 ): readonly string[] => {
-  if (homePaths.length === 0) return homePaths;
   const projectPath = (platform === "win32" ? win32 : posix).join(
     projectDirectory,
     ".claude.json",

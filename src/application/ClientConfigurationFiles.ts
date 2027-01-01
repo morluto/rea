@@ -1721,6 +1721,72 @@ export interface MimoCodeProjectRegistration {
   readonly paths: readonly string[];
 }
 
+export const mimoCodeEntryDocument = (
+  entry: unknown,
+): ClientConfigurationDocument => ({
+  document: { mcp: { [PRODUCT_IDENTITY.mcpServerKey]: entry } },
+  servers: { [PRODUCT_IDENTITY.mcpServerKey]: entry },
+  serversPath: ["mcp"],
+  dialect: "mimo_code",
+  environmentKey: "environment",
+  legacyServers: {},
+});
+
+export const mimoCodeNativeRegistration = (
+  sources: readonly ClientConfigurationSource[],
+): { readonly row: boolean; readonly launcher: boolean } => {
+  const declarations = serverDeclarations(sources);
+  return {
+    row: declarations.length > 0,
+    launcher: declarations.some(declaresLauncher),
+  };
+};
+
+export const withoutMimoCodeProjectOverrides = (
+  desired: Record<string, unknown>,
+  projectEntry: unknown,
+  targetEntry: unknown,
+): Record<string, unknown> => {
+  if (!isRecord(projectEntry)) return desired;
+  const target = isRecord(targetEntry) ? targetEntry : {};
+  const result = { ...desired };
+  for (const key of Object.keys(projectEntry)) {
+    if (key === "type" || key === "command" || key === "url") continue;
+    const projectValue = projectEntry[key];
+    if (
+      key === "environment" &&
+      isRecord(projectValue) &&
+      isRecord(result.environment)
+    ) {
+      const targetEnvironment = isRecord(target.environment)
+        ? target.environment
+        : {};
+      const environment = Object.fromEntries(
+        Object.entries(result.environment).filter(
+          ([name]) =>
+            !Object.hasOwn(projectValue, name) ||
+            Object.hasOwn(targetEnvironment, name),
+        ),
+      );
+      if (Object.keys(environment).length === 0) delete result.environment;
+      else result.environment = environment;
+      continue;
+    }
+    if (key === "enabled" || key === "disabled") {
+      if (
+        !Object.hasOwn(target, "enabled") &&
+        !Object.hasOwn(target, "disabled")
+      ) {
+        delete result.enabled;
+        delete result.disabled;
+      }
+      continue;
+    }
+    if (!Object.hasOwn(target, key)) delete result[key];
+  }
+  return result;
+};
+
 export const readMimoCodeProjectRegistration = async (
   client: SetupClient,
   projectDirectory: string,
@@ -1824,16 +1890,8 @@ export const mimoCodePostProjectWriteBlocker = async ({
   const lower = sources.filter(
     ({ sourcePath }) => sourcePath !== undefined && !overrides.has(sourcePath),
   );
-  const projectDocument: ClientConfigurationDocument = {
-    document: { mcp: { [PRODUCT_IDENTITY.mcpServerKey]: project.value.entry } },
-    servers: { [PRODUCT_IDENTITY.mcpServerKey]: project.value.entry },
-    serversPath: ["mcp"],
-    dialect: "mimo_code",
-    environmentKey: "environment",
-    legacyServers: {},
-  };
   const merged = mergeClientConfigurationDocuments(
-    [...lower, projectDocument],
+    [...lower, mimoCodeEntryDocument(project.value.entry)],
     platform,
   );
   const entry =
@@ -1844,25 +1902,20 @@ export const mimoCodePostProjectWriteBlocker = async ({
   if (
     isRecord(entry) &&
     !Object.hasOwn(entry, "command") &&
-    !Object.hasOwn(entry, "url") &&
-    !sources.some(
-      (source) =>
-        effectiveClientServer(source, PRODUCT_IDENTITY.mcpServerKey) !==
-        undefined,
-    )
+    !Object.hasOwn(entry, "url")
   ) {
+    if (mimoCodeNativeRegistration(sources).row) return ok(undefined);
     const home = await readMimoCodeClaudeImport(
       client.claudeImportPaths ?? [],
       resources,
     );
     if (!home.ok)
       return err({ kind: "unreadable", scope: "user", ...home.error });
-    if (home.value !== undefined) {
-      if (owned(home.value.entry)) return ok(undefined);
-      return ok(
-        `MiMo Code imports the "${PRODUCT_IDENTITY.mcpServerKey}" registration from Claude Code settings in ${home.value.path}, and that registration is not REA-owned, so writing ${writePath} would shadow it with a native entry. Rename or remove that registration in ${home.value.path}, then rerun.`,
-      );
-    }
+    if (home.value === undefined || owned(home.value.entry))
+      return ok(undefined);
+    return ok(
+      `MiMo Code imports the "${PRODUCT_IDENTITY.mcpServerKey}" registration from Claude Code settings in ${home.value.path}, and that registration is not REA-owned, so writing ${writePath} would shadow it with a native entry. Rename or remove that registration in ${home.value.path}, then rerun.`,
+    );
   }
   return ok(
     `MiMo Code project configuration in ${project.value.paths.join(", ")} defines the "${PRODUCT_IDENTITY.mcpServerKey}" registration, and ${writePath} loads after project configuration, so writing it would override that registration. Rename or remove the "${PRODUCT_IDENTITY.mcpServerKey}" registration in ${project.value.paths.join(", ")}, then rerun.`,
@@ -1874,6 +1927,7 @@ export const readApplicableMimoCodeClaudeImport = async (
   projectDirectory: string,
   platform: NodeJS.Platform,
   resources?: ArtifactResourceScope,
+  nativeUserRow = false,
 ): Promise<
   Result<MimoCodeClaudeImport | undefined, ClientConfigurationFileError>
 > => {
@@ -1889,16 +1943,12 @@ export const readApplicableMimoCodeClaudeImport = async (
     resources,
   );
   if (!native.ok) return native;
-  const imported = await readMimoCodeClaudeImport(
-    native.value
-      ? (client.claudeImportPaths ?? [])
-      : mimoCodeClaudeImportPaths(
-          client.claudeImportPaths ?? [],
-          projectDirectory,
-          platform,
-        ),
-    resources,
-  );
+  const homePaths = nativeUserRow ? [] : (client.claudeImportPaths ?? []);
+  const importPaths = native.value
+    ? homePaths
+    : mimoCodeClaudeImportPaths(homePaths, projectDirectory, platform);
+  if (importPaths.length === 0) return ok(undefined);
+  const imported = await readMimoCodeClaudeImport(importPaths, resources);
   if (imported.ok) return imported;
   return err({
     kind: "unreadable",

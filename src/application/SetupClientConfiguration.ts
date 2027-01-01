@@ -12,10 +12,13 @@ import {
   clientConfigurationForWrite,
   clientWriteDialect,
   effectiveClientConfiguration,
+  mimoCodeNativeRegistration,
   mimoCodePostProjectWriteBlocker,
   readApplicableMimoCodeClaudeImport,
+  readMimoCodeProjectRegistration,
   readShadowedMimoCodeHomeClaudeImport,
   readConfigurationText,
+  withoutMimoCodeProjectOverrides,
   type ClientConfigurationSource,
   type ClientConfigurationFileError,
 } from "./ClientConfigurationFiles.js";
@@ -220,19 +223,14 @@ const mimoCodeImportForSetup = async (
     return err(projectBlocker.error.detail);
   }
   if (projectBlocker.value !== undefined) return err(projectBlocker.value);
-  if (
-    sources.some(
-      (source) =>
-        effectiveClientServer(source, PRODUCT_IDENTITY.mcpServerKey) !==
-        undefined,
-    )
-  )
-    return ok(undefined);
+  const native = mimoCodeNativeRegistration(sources);
+  if (native.launcher) return ok(undefined);
   const imported = await readApplicableMimoCodeClaudeImport(
     client,
     process.cwd(),
     platform,
     resources,
+    native.row,
   );
   if (!imported.ok) {
     throwCleanupFailure(imported.error, resources);
@@ -245,11 +243,13 @@ const mimoCodeImportForSetup = async (
     return err(
       `MiMo Code imports the "${PRODUCT_IDENTITY.mcpServerKey}" registration from Claude Code settings in ${imported.value.path}, and that registration is not REA-owned, so setup did not shadow it with a native entry. Rename or remove that registration in ${imported.value.path}, then rerun setup.`,
     );
-  const home = await readShadowedMimoCodeHomeClaudeImport(
-    client,
-    imported.value,
-    resources,
-  );
+  const home = native.row
+    ? ok(undefined)
+    : await readShadowedMimoCodeHomeClaudeImport(
+        client,
+        imported.value,
+        resources,
+      );
   if (!home.ok) {
     throwCleanupFailure(home.error, resources);
     return err(home.error.detail);
@@ -267,18 +267,20 @@ const mimoCodeImportForSetup = async (
 const withMimoCodeImport = (
   parsed: ClientConfigurationDocument | undefined,
   imported: MimoCodeClaudeImport | undefined,
-): ClientConfigurationDocument | undefined =>
-  imported === undefined
-    ? parsed
-    : parsed === undefined
-      ? mimoCodeClaudeImportDocument(imported)
-      : {
-          ...parsed,
-          servers: {
-            [PRODUCT_IDENTITY.mcpServerKey]: imported.entry,
-            ...parsed.servers,
-          },
-        };
+): ClientConfigurationDocument | undefined => {
+  if (imported === undefined) return parsed;
+  if (parsed === undefined) return mimoCodeClaudeImportDocument(imported);
+  const fragment = parsed.servers[PRODUCT_IDENTITY.mcpServerKey];
+  return {
+    ...parsed,
+    servers: {
+      ...parsed.servers,
+      [PRODUCT_IDENTITY.mcpServerKey]: isRecord(fragment)
+        ? { ...imported.entry, ...fragment }
+        : (fragment ?? imported.entry),
+    },
+  };
+};
 
 const configureClientDocument = async (
   {
@@ -352,19 +354,6 @@ const configureClientDocument = async (
       detail: configurationRemediation(writeDocument.error),
     };
   const parsed = writeDocument.value;
-  const ownershipBlocker = registrationOwnershipBlocker(
-    client,
-    parsed,
-    original ?? "",
-    files.value,
-    platform,
-  );
-  if (ownershipBlocker !== undefined)
-    return {
-      status: "failed",
-      reason: "registration_ownership",
-      detail: ownershipBlocker,
-    };
   const mimoImport = await mimoCodeImportForSetup(
     client,
     files.value,
@@ -377,6 +366,19 @@ const configureClientDocument = async (
       detail: mimoImport.error,
     };
   const inherited = withMimoCodeImport(parsed, mimoImport.value);
+  const ownershipBlocker = registrationOwnershipBlocker(
+    client,
+    inherited ?? parsed,
+    original ?? "",
+    files.value,
+    platform,
+  );
+  if (ownershipBlocker !== undefined)
+    return {
+      status: "failed",
+      reason: "registration_ownership",
+      detail: ownershipBlocker,
+    };
   const policyEntry = await clientConfigurationDesired(
     client,
     environment,
@@ -778,7 +780,7 @@ const readClientRefresh = async (
     writeTargetOwnershipBlocker(
       client,
       files.value,
-      parsed,
+      mimoImport.ok ? withMimoCodeImport(parsed, mimoImport.value) : parsed,
       original,
       platform,
       currentCommandPath,
@@ -1054,20 +1056,20 @@ const inspectClientDocument = async (
     parsed?: ClientConfigurationDocument,
     original?: string,
   ): Promise<Result<unknown, string>> => {
-    const ownershipBlocker = writeTargetOwnershipBlocker(
-      client,
-      files.value,
-      parsed,
-      original,
-      platform,
-    );
-    if (ownershipBlocker !== undefined) return err(ownershipBlocker);
     const mimoImport = await mimoCodeImportForSetup(
       client,
       files.value,
       platform,
     );
     if (!mimoImport.ok) return err(mimoImport.error);
+    const ownershipBlocker = writeTargetOwnershipBlocker(
+      client,
+      files.value,
+      withMimoCodeImport(parsed, mimoImport.value),
+      original,
+      platform,
+    );
+    if (ownershipBlocker !== undefined) return err(ownershipBlocker);
     const desired = await clientConfigurationDesired(
       client,
       providerEnvironment,
@@ -1583,6 +1585,34 @@ const clientConfigurationDesired = async (
     platform,
   );
   if (!registration.ok) return registration;
+  if (
+    client.format === "mimo_code" &&
+    (client.openCodeUserOverridePaths ?? []).includes(client.configPath)
+  ) {
+    const project = await readMimoCodeProjectRegistration(
+      client,
+      process.cwd(),
+      platform,
+    );
+    if (!project.ok) {
+      throwCleanupFailure(project.error);
+      return err(new ConfigurationError(project.error.detail));
+    }
+    if (project.value !== undefined) {
+      const target = sources.find(
+        ({ sourcePath }) => sourcePath === client.configPath,
+      );
+      return ok(
+        withoutMimoCodeProjectOverrides(
+          registration.value,
+          project.value.entry,
+          target === undefined
+            ? undefined
+            : effectiveClientServer(target, PRODUCT_IDENTITY.mcpServerKey),
+        ),
+      );
+    }
+  }
   return withInheritedGooseSettings(
     registration.value,
     format,
