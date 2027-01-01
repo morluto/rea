@@ -130,6 +130,16 @@ describe("postgrestQuery syntax parser and evaluator", () => {
     ['eq.["sea"]', ["sea"], true],
     ['eq.["sea"]', ["other"], false],
     ["eq.sea", ["sea"], undefined],
+    ["eq.{}", [], undefined],
+    ["neq.{}", [], undefined],
+    ["not.eq.{}", [], undefined],
+    ["in.({})", [], undefined],
+    ["eq.{ }", [], undefined],
+    ["eq.{}", ["sea"], false],
+    ["neq.{}", ["sea"], true],
+    ["eq.[]", [], true],
+    ["eq.{}", {}, true],
+    ["eq.{}", { name: "sea" }, false],
     ["eq.sea", { name: "sea" }, undefined],
     ['in.(a,"b,c","d""e")', "b,c", true],
     ['in.(a,"b,c","d""e")', 'd"e', true],
@@ -208,7 +218,7 @@ describe("postgrestQuery syntax parser and evaluator", () => {
         choices: lineChoices(
           queryValues,
           [{ id: "1", status: "neq.closed" }],
-          true,
+          new Set(["id", "status"]),
         ),
         entities: [
           { ...ordinaryEntities[0]!, collection: "/rest/v1/tickets" },
@@ -696,6 +706,142 @@ it.each([
   },
 );
 
+it.each<[string, readonly JsonValue[], readonly string[] | undefined]>([
+  ["eq.{}", [[], ["sea"], null], undefined],
+  ["neq.{}", [[], ["sea"], null], undefined],
+  ["eq.{}", [["sea"], null], []],
+  ["neq.{}", [["sea"], null], ["0"]],
+  ['eq.["sea"]', [[], ["sea"], null], ["1"]],
+  ["not.is.null", [[], ["sea"], null], ["0", "1"]],
+  ["eq.{}", [{}, { name: "sea" }], ["0"]],
+])("lists the rows selected by tags=%s from %j", (filter, tags, expected) => {
+  const rows = tags.map((value, index) => ({
+    type: "items",
+    collection: "/rest/v1/items",
+    id: String(index),
+    fields: { tags: value },
+    view_fields: [],
+    record_ordinals: [0],
+  }));
+  expect(
+    evaluateQuery(
+      { tags: { role: "filter", field: "tags", syntax: "postgrest" } },
+      new Map([["tags", filter]]),
+      rows,
+    )?.page.map((row) => row.id),
+  ).toEqual(expected);
+});
+
+it.each<[string, JsonValue, JsonValue]>([
+  ["in.({},[])", [], ["sea"]],
+  ["neq.{}", [], {}],
+  ["eq.{sea}", ["sea"], ["lake"]],
+])(
+  "does not learn the undecided filter tags=%s as inert",
+  (filter, recorded, written) => {
+    const items = ["item-0001", "item-0002"].map((id) => ({
+      id,
+      tags: recorded,
+    }));
+    const state = extractState([
+      {
+        method: "GET",
+        path: "/rest/v1/items?select=*",
+        responseBody: items,
+        startMs: 0,
+      },
+      {
+        method: "GET",
+        path: `/rest/v1/items?select=*&tags=${filter}`,
+        responseBody: items,
+        startMs: 10,
+      },
+    ]);
+    const view = state.views.find((entry) => entry.tool === "get_rest_items");
+    if (view?.shape !== "list" || view.query === undefined)
+      throw new Error("Expected a list view with a query");
+    expect(view.query.parameters.tags).toEqual({
+      role: "filter",
+      field: "tags",
+      syntax: "postgrest",
+      observed_types: ["array"],
+    });
+    const rows = [recorded, written].map((tags, index) => ({
+      type: "/rest/v1/items",
+      collection: "/rest/v1/items",
+      id: items[index]!.id,
+      fields: { id: items[index]!.id, tags },
+      view_fields: [],
+      record_ordinals: [0],
+    }));
+    expect(
+      evaluateQuery(
+        view.query.parameters,
+        new Map([
+          ["select", "*"],
+          ["tags", filter],
+        ]),
+        rows,
+      ),
+    ).toBeUndefined();
+  },
+);
+
+it.each<[string, readonly string[] | undefined]>([
+  ["eq.{}", undefined],
+  ['eq.["sea"]', ["item-0002"]],
+])(
+  "keeps tags=%s a filter when its recorded page is empty",
+  (filter, expected) => {
+    const items = [
+      { id: "item-0001", tags: [] },
+      { id: "item-0002", tags: ["sea"] },
+    ];
+    const state = extractState([
+      {
+        method: "GET",
+        path: "/rest/v1/items?select=*",
+        responseBody: items,
+        startMs: 0,
+      },
+      {
+        method: "GET",
+        path: `/rest/v1/items?select=*&tags=${encodeURIComponent(filter)}&offset=2`,
+        responseBody: [],
+        startMs: 10,
+      },
+    ]);
+    const view = state.views.find((entry) => entry.tool === "get_rest_items");
+    if (view?.shape !== "list" || view.query === undefined)
+      throw new Error("Expected a list view with a query");
+    expect(view.query.parameters.tags).toMatchObject({
+      role: "filter",
+      field: "tags",
+      syntax: "postgrest",
+    });
+    expect(
+      evaluateQuery(
+        {
+          select: view.query.parameters.select!,
+          tags: view.query.parameters.tags!,
+        },
+        new Map([
+          ["select", "*"],
+          ["tags", filter],
+        ]),
+        items.map((fields) => ({
+          type: "/rest/v1/items",
+          collection: "/rest/v1/items",
+          id: fields.id,
+          fields,
+          view_fields: [],
+          record_ordinals: [0],
+        })),
+      )?.page.map((row) => row.id),
+    ).toEqual(expected);
+  },
+);
+
 it("refuses a terminal LIKE escape before evaluating a learned query", () => {
   expect(parsePostgrestFilter("like.a\\")).toBeUndefined();
   const fields = [
@@ -717,7 +863,7 @@ it("refuses a terminal LIKE escape before evaluating a learned query", () => {
       ordinal: 1,
       values,
       listed: fields.map((value) => value.id),
-      choices: lineChoices(values, fields, true),
+      choices: lineChoices(values, fields, new Set(["id", "name"])),
       entities,
     },
   ]);

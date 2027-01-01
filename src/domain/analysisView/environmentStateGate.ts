@@ -28,6 +28,7 @@ import {
   evaluateQuery,
   learnQuery,
   lineChoices,
+  postgrestColumnFilter,
   queryTotalCount,
   renderQueryList,
   type ListQuery,
@@ -46,7 +47,6 @@ import {
   isPostgrestTablePath,
   postgrestObservedType,
   type PostgrestObservedType,
-  parsePostgrestFilter,
   parsePostgrestOrder,
 } from "./postgrestQuery.js";
 import { ENTRY_BYTES, textBytes } from "./webNetworkRouteTemplates.js";
@@ -256,11 +256,9 @@ const postgrestLaterParameters = (
         added[name] = { role: "inert", values: ["*"] };
       } else if (name === "order" && parsePostgrestOrder(value) !== undefined) {
         added[name] = { role: "sort", syntax: "postgrest" };
-      } else if (
-        fieldSet.has(name) &&
-        parsePostgrestFilter(value) !== undefined
-      ) {
-        added[name] = { role: "filter", field: name, syntax: "postgrest" };
+      } else {
+        const filter = postgrestColumnFilter(fieldSet, name, value);
+        if (filter !== undefined) added[name] = filter;
       }
     }
   }
@@ -305,6 +303,9 @@ const listQuery = (
   fields: readonly string[],
 ): ListQuery | undefined => {
   const field = context.idField(plan.type);
+  const postgrestColumns = isPostgrestTablePath(plan.type)
+    ? new Set(fields)
+    : undefined;
   const lines: QueryLine[] = [];
   const counts = new Map<number, [string, number][]>();
   for (const record of plan.latest) {
@@ -316,11 +317,7 @@ const listQuery = (
       const items =
         body === undefined ? undefined : listItems(body, plan.pointer);
       if (body === undefined || items === undefined) return;
-      const choices = lineChoices(
-        values,
-        items,
-        isPostgrestTablePath(plan.type),
-      );
+      const choices = lineChoices(values, items, postgrestColumns);
       context.retain(ENTRY_BYTES * (items.length + choices.length * 4 + 2));
       lines.push({
         ordinal: record.ordinal,

@@ -480,12 +480,22 @@ const searchFields = (items: readonly JsonObject[], term: string): string[] => {
   return [...fields].sort(compare);
 };
 
+export const postgrestColumnFilter = (
+  columns: ReadonlySet<string>,
+  name: string,
+  value: string,
+): QueryParameter | undefined =>
+  columns.has(name) && parsePostgrestFilter(value) !== undefined
+    ? { role: "filter", field: name, syntax: "postgrest" }
+    : undefined;
+
 const choicesFor = (
   name: string,
   value: string,
   items: readonly JsonObject[],
-  preferPostgrest = false,
+  postgrestColumns?: ReadonlySet<string>,
 ): QueryParameter[] => {
+  const preferPostgrest = postgrestColumns !== undefined;
   const key = name.toLowerCase();
   const choices: QueryParameter[] = [];
   const number = integer(value);
@@ -505,6 +515,9 @@ const choicesFor = (
         : [{ role: "sort", syntax: "postgrest" }];
     return [{ role: order }];
   }
+  const columnFilter =
+    postgrestColumns && postgrestColumnFilter(postgrestColumns, name, value);
+  if (columnFilter !== undefined) return [columnFilter];
   if (paging === "limit" || paging === "offset") choices.push({ role: paging });
   else if (paging === "page")
     choices.push({ role: "page", first: 1 }, { role: "page", first: 0 });
@@ -530,13 +543,13 @@ const choicesFor = (
 export const lineChoices = (
   values: ReadonlyMap<string, string>,
   items: readonly JsonObject[],
-  preferPostgrest = false,
+  postgrestColumns?: ReadonlySet<string>,
 ): [string, QueryParameter[]][] =>
   values.size > MAX_QUERY_NAMES
     ? []
     : [...values].map(([name, value]) => [
         name,
-        choicesFor(name, value, items, preferPostgrest),
+        choicesFor(name, value, items, postgrestColumns),
       ]);
 
 const listsAsRecorded = (
