@@ -32,7 +32,14 @@ import {
 } from "./javascriptSemanticAliasSelections.js";
 import { semanticProjectedSourcesAtRead } from "./javascriptSemanticProjectedSources.js";
 import { semanticBindingAtRead } from "./javascriptSemanticMutationInitializers.js";
-import { semanticMemberWriteNodes } from "./javascriptSemanticEffectLog.js";
+import {
+  semanticMemberWriteNodes,
+  bindingEffectsConfinedToReceiverCalls,
+  bindingHasWrites,
+  opaqueCodeMayRebindBinding,
+  semanticReferenceRoot,
+} from "./javascriptSemanticEffectLog.js";
+import { evaluateSemanticExpressionProvenance } from "./javascriptSemanticValues.js";
 import { javaScriptRuntimeContext } from "./javascriptSourceParser.js";
 import {
   semanticObjectPropertyReferences,
@@ -149,6 +156,39 @@ const navigationReceivers = new Set([
   "history",
   "location",
 ]);
+const expressRouteMethods = new Set([
+  "all",
+  "delete",
+  "get",
+  "head",
+  "options",
+  "patch",
+  "post",
+  "put",
+]);
+const isExpressOrigin = (
+  provenance: ReturnType<typeof evaluateSemanticExpressionProvenance>,
+  kind: "factory" | "router",
+): boolean => {
+  if (provenance.status !== "module" || provenance.origins.length !== 1)
+    return false;
+  const origin = provenance.origins[0]!;
+  if (origin.specifier !== "express") return false;
+  const path = origin.importedPath;
+  const imported = origin.resolutionMode !== "require";
+  if (kind === "factory")
+    return (
+      (origin.resolutionMode === "require" && path.length === 0) ||
+      (imported && path.length === 1 && path[0] === "default")
+    );
+  return (
+    (path.length === 1 && path[0] === "Router") ||
+    (imported &&
+      path.length === 2 &&
+      (path[0] === "default" || path[0] === "*") &&
+      path[1] === "Router")
+  );
+};
 const navigationRecognition = (
   name: string,
   receiver: string,
@@ -257,6 +297,12 @@ export class JavaScriptRouteScan {
     typed: boolean;
     namedParent?: boolean;
   }[] = [];
+  readonly #expressCalls: {
+    node: t.CallExpression | t.OptionalCallExpression;
+    receiver: t.Node;
+    first: t.Node;
+  }[] = [];
+  readonly #expressBindingClean = new Map<string, boolean>();
   readonly #navigationValues = new WeakMap<
     t.Node,
     {
@@ -709,7 +755,20 @@ export class JavaScriptRouteScan {
         this.#calls.push({ node, typed: false, namedParent: true });
       return;
     }
-    if (name === "route" || name === "addRoute") this.#registeredPath(first);
+    if (name === "route" || name === "addRoute") {
+      this.#registeredPath(first);
+      return;
+    }
+    if (node.arguments.length >= 2 && expressRouteMethods.has(name)) {
+      const callee = unwrapJavaScriptExpression(node.callee).node;
+      if (
+        (t.isMemberExpression(callee) ||
+          t.isOptionalMemberExpression(callee)) &&
+        semanticStaticPropertyKey(callee.property, callee.computed) === name &&
+        this.#queue(node)
+      )
+        this.#expressCalls.push({ node, receiver: callee.object, first });
+    }
   }
 
   #registeredPath(first: t.Node): void {
@@ -789,7 +848,8 @@ export class JavaScriptRouteScan {
     if (
       this.#calls.length > 0 ||
       this.#automaticRoots.size > 0 ||
-      this.#routeChildren.length > 0
+      this.#routeChildren.length > 0 ||
+      this.#expressCalls.length > 0
     )
       yield* index.indexMemberMutationFactsSteps();
     yield* this.#indexRouteParents(index);
@@ -866,6 +926,39 @@ export class JavaScriptRouteScan {
         yield* this.#walk(root, root, typed, index, { inferredRoot: true });
       }
     }
+    if (
+      this.#expressCalls.length > 0 &&
+      this.#result.capacity === null &&
+      this.#areExpressModuleBindingsIntact(index)
+    ) {
+      for (const call of this.#expressCalls) {
+        if (this.#result.capacity !== null) break;
+        yield;
+        if (!this.#isProvenExpressReceiver(call.receiver, call.node, index))
+          continue;
+        const value = stringValue(call.first);
+        if (value === undefined) {
+          this.#propertyValues.add(unwrapJavaScriptExpression(call.first).node);
+          this.#ownDynamicValue(call.first, false);
+          this.#unknown(
+            "router-call",
+            call.first,
+            "The registered path is not a supported literal.",
+          );
+          continue;
+        }
+        const path = routePath(value);
+        if (path === undefined) continue;
+        this.#propertyValues.add(unwrapJavaScriptExpression(call.first).node);
+        this.#emit(
+          path,
+          "router-call",
+          [{ value, location: range(call.first), origin: "literal" }],
+          call.first,
+          false,
+        );
+      }
+    }
     const roots = new Set(
       this.#result.candidates
         .map(({ path }) => path.split("/")[1])
@@ -893,6 +986,83 @@ export class JavaScriptRouteScan {
         );
     }
     return this.#result;
+  }
+
+  #areExpressModuleBindingsIntact(index: JavaScriptBindingIndex): boolean {
+    if (!index.bindings.memberMutationFactsComplete) return false;
+    for (const binding of index.bindings.bindingsById.values()) {
+      if (
+        !binding.directOrigins.some((origin) => origin.specifier === "express")
+      )
+        continue;
+      if (!this.#isExpressBindingClean(binding, index)) return false;
+    }
+    return true;
+  }
+
+  #isExpressBindingClean(
+    binding: JavaScriptSemanticBindingState,
+    index: JavaScriptBindingIndex,
+  ): boolean {
+    const cached = this.#expressBindingClean.get(binding.bindingId);
+    if (cached !== undefined) return cached;
+    const clean =
+      !bindingHasWrites(index.bindings, binding) &&
+      !opaqueCodeMayRebindBinding(binding, index.bindings) &&
+      bindingEffectsConfinedToReceiverCalls(binding, (effectNode) =>
+        this.#isExpressRouterFactoryEffectNode(effectNode, index),
+      );
+    this.#expressBindingClean.set(binding.bindingId, clean);
+    return clean;
+  }
+
+  #isExpressRouterFactoryEffectNode(
+    node: t.Node,
+    index: JavaScriptBindingIndex,
+  ): boolean {
+    const target =
+      t.isCallExpression(node) || t.isOptionalCallExpression(node)
+        ? unwrapJavaScriptExpression(node.callee).node
+        : unwrapJavaScriptExpression(node).node;
+    if (!t.isMemberExpression(target) && !t.isOptionalMemberExpression(target))
+      return false;
+    return (
+      semanticStaticPropertyKey(target.property, target.computed) ===
+        "Router" &&
+      isExpressOrigin(
+        evaluateSemanticExpressionProvenance(target, index.bindings),
+        "router",
+      )
+    );
+  }
+
+  #isProvenExpressReceiver(
+    receiver: t.Node,
+    site: t.Node,
+    index: JavaScriptBindingIndex,
+  ): boolean {
+    const resolved = this.#resolve(receiver, site, index);
+    if (resolved === undefined || resolved.unproven !== undefined) return false;
+    const current = resolved.node;
+    if (!t.isCallExpression(current) && !t.isOptionalCallExpression(current))
+      return false;
+    const callee = unwrapJavaScriptExpression(current.callee).node;
+    const provenance = evaluateSemanticExpressionProvenance(
+      callee,
+      index.bindings,
+    );
+    if (
+      !isExpressOrigin(provenance, "factory") &&
+      !isExpressOrigin(provenance, "router")
+    )
+      return false;
+    const root = semanticReferenceRoot(callee).root;
+    if (t.isIdentifier(root)) {
+      const binding = index.bindingForReferenceAt(root);
+      if (binding === undefined || !this.#isExpressBindingClean(binding, index))
+        return false;
+    }
+    return true;
   }
 
   #recordExpoContext(node: t.CallExpression | t.OptionalCallExpression): void {

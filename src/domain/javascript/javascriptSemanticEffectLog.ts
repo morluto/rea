@@ -728,6 +728,11 @@ export const bindingObjectEscapedOutside = (
     (effect) => effect.path.length === 0 && effect.node !== except,
   );
 
+export const bindingHasWrites = (
+  state: JavaScriptSemanticAnalysisState,
+  binding: JavaScriptSemanticBindingState,
+): boolean => (state.bindingWrites.get(binding.bindingId)?.length ?? 0) > 0;
+
 export const bindingHasMemberWrites = (
   binding: JavaScriptSemanticBindingState,
 ): boolean => binding.memberWrites.length > 0;

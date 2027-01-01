@@ -345,6 +345,30 @@ it("classifies typed page configuration while generic server route calls remain 
   });
 });
 
+it("includes proven Express verb routes in route_inventory while omitting axios and settings getters", () => {
+  const result = build([
+    source(
+      "server.js",
+      `import express from "express"; import axios from "axios"; const app = express(); const router = express.Router(); app.route("/orders/:id"); app.get("/health", handler); router.post("/orders", handler); app.get("title"); axios.get("/x", config);`,
+    ),
+  ]);
+  expect(result.routes.map(({ path }) => path)).toEqual([
+    "/health",
+    "/orders",
+    "/orders/:id",
+  ]);
+  expect(result.routes.find((row) => row.path === "/health")).toMatchObject({
+    classification: "unknown",
+    classification_basis: "unknown",
+    mechanisms: ["router-call"],
+  });
+  expect(result.routes.find((row) => row.path === "/orders")).toMatchObject({
+    classification: "unknown",
+    classification_basis: "unknown",
+    mechanisms: ["router-call"],
+  });
+});
+
 it("coalesces inferred deployment roots without rewriting explicit trailing slashes", () => {
   const result = build([
     source(

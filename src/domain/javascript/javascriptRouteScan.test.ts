@@ -1611,3 +1611,121 @@ it("admits Expo Router context keys one at a time within the fact budget", () =>
   expect(facts.candidates.length).toBeGreaterThan(0);
   expect(facts.candidates.length).toBeLessThan(keys.length);
 });
+
+it.each([
+  [
+    "ESM default app and express.Router()",
+    'import express from "express"; const app = express(); const router = express.Router(); app.get("/health", handler); router.post("/orders", handler);',
+    undefined,
+    ["/health", "/orders"],
+  ],
+  [
+    "multiple express.Router() instances",
+    'import express from "express"; const r1 = express.Router(); const r2 = express.Router(); r1.get("/a", handler); r2.post("/b", handler);',
+    undefined,
+    ["/a", "/b"],
+  ],
+  [
+    "named Router import",
+    'import { Router } from "express"; const router = Router(); router.post("/orders", handler);',
+    undefined,
+    ["/orders"],
+  ],
+  [
+    "namespace Router import",
+    'import * as express from "express"; const router = express.Router(); router.put("/orders/:id", handler);',
+    undefined,
+    ["/orders/:id"],
+  ],
+  [
+    "direct chained factory calls",
+    'import express, { Router } from "express"; express().get("/health", handler); express.Router().patch("/items/:id", handler); Router().delete("/items/:id", handler);',
+    undefined,
+    ["/health", "/items/:id", "/items/:id"],
+  ],
+  [
+    "all Express HTTP verbs, bracket access, and optional chaining",
+    'import express from "express"; const app = express(); app.all("/all", h); app.head("/head", h); app.options("/options", h); app["get"]("/bracket", h); app?.post("/optional", h);',
+    undefined,
+    ["/all", "/head", "/options", "/bracket", "/optional"],
+  ],
+  [
+    "aliased receiver",
+    'import express from "express"; const app = express(); const server = app; server.get("/health", handler);',
+    undefined,
+    ["/health"],
+  ],
+  [
+    "proven CommonJS require",
+    'const express = require("express"); const app = express(); const { Router } = require("express"); const router = Router(); app.get("/health", handler); router.post("/orders", handler);',
+    "server.cjs",
+    ["/health", "/orders"],
+  ],
+  [
+    "TypeScript import equals require",
+    'import express = require("express"); const app = express(); app.get("/health", handler);',
+    "server.ts",
+    ["/health"],
+  ],
+])(
+  "reports proven Express routes: %s",
+  (_name, source, sourcePath, expected) => {
+    const facts = analyze(source, undefined, sourcePath);
+    expect(
+      facts.candidates
+        .filter(({ mechanism }) => mechanism === "router-call")
+        .map(({ path, confidence, derivation }) => ({
+          path,
+          confidence,
+          derivation,
+        })),
+    ).toEqual(
+      expected.map((path) => ({
+        path,
+        confidence: "medium",
+        derivation: "literal",
+      })),
+    );
+  },
+);
+
+it.each([
+  'import axios from "axios"; axios.get("/x", config);',
+  'import express from "express"; const app = express(); app.get("title");',
+  'import express from "express"; const app = express(); app.get("title", handler);',
+  'const app = createApp(); app.get("/health", handler);',
+  'const express = require("express"); const app = express(); app.get("/health", handler);',
+  'import * as express from "express"; const app = express(); app.get("/health", handler);',
+  'const express = require("express").default; const app = express(); app.get("/health", handler);',
+  'import express from "not-express"; const app = express(); app.get("/health", handler);',
+  'import type express from "express"; const app = express(); app.get("/health", handler);',
+  'import express from "express"; let app = express(); app = other; app.get("/health", handler);',
+  'import express from "express"; const app = express(); app.get = other; app.get("/health", handler);',
+  'import express from "express"; const app = express(); app.__proto__ = other; app.get("/health", handler);',
+  'import express from "express"; const app = express(); eval("app = other"); app.get("/health", handler);',
+  'import express from "express"; express.Router = other; const router = express.Router(); router.get("/health", handler);',
+  'import express from "express"; const app = express(); express.application.get = other; app.get("/health", handler);',
+  'import express from "express"; const router = express.Router(); express.Router.prototype.get = other; router.get("/health", handler);',
+  'import express from "express"; const router = express.Router(); expose(express); router.get("/health", handler);',
+  'import express from "express"; import e2 from "express"; const router = express.Router(); e2.Router.prototype.get = other; router.get("/health", handler);',
+  'import express from "express"; const app = express(); const alias = app; alias.get = other; app.get("/health", handler);',
+])("omits unproven or mutated Express verb calls: %s", (source) => {
+  const facts = analyze(source);
+  expect(facts.candidates).toEqual([]);
+  expect(facts.unresolved).toEqual([]);
+});
+
+it("keeps rejected sibling verb paths out of route-string-constant fallback and records dynamic Express paths", () => {
+  const facts = analyze(
+    'import express from "express"; import axios from "axios"; const app = express(); app.get("/api/ok", handler); axios.get("/api/ghost", handler); app.get(dynamicPath, handler);',
+  );
+  expect(
+    facts.candidates.map(({ path, mechanism }) => [path, mechanism]),
+  ).toEqual([["/api/ok", "router-call"]]);
+  expect(facts.unresolved).toEqual([
+    expect.objectContaining({
+      mechanism: "router-call",
+      reason: "The registered path is not a supported literal.",
+    }),
+  ]);
+});
