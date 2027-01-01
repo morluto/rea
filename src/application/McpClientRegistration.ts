@@ -207,6 +207,13 @@ export const registerMcpClient = async (
           { diagnostics: { settings_path: client.configPath } },
         ),
       );
+    if (baselineClient.value.refusal !== undefined)
+      return err(
+        new ConfigurationError(
+          `${baselineClient.value.refusal} No settings were written.`,
+          { diagnostics: { settings_path: client.configPath } },
+        ),
+      );
     if (baselineClient.value.client !== client.setupClient) {
       const baseline = await registerMcpClient(
         {

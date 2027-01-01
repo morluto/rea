@@ -1858,7 +1858,31 @@ export const mergeMimoCodeNativeEntryLayers = (
 export interface MimoCodeBaselineWrite {
   readonly client: SetupClient;
   readonly refreshClient?: SetupClient;
+  readonly refusal?: string;
 }
+
+export const mimoCodeEarlierUserOverrideEntry = (
+  client: Pick<
+    SetupClient,
+    "configPath" | "configPaths" | "openCodeUserOverridePaths"
+  >,
+  sources: readonly ClientConfigurationSource[],
+  platform: NodeJS.Platform,
+): unknown => {
+  const overrides = new Set(client.openCodeUserOverridePaths ?? []);
+  if (!overrides.has(client.configPath)) return undefined;
+  const writeIndex = (client.configPaths ?? []).indexOf(client.configPath);
+  const earlier = sources.filter(
+    ({ sourcePath }) =>
+      sourcePath !== undefined &&
+      overrides.has(sourcePath) &&
+      (client.configPaths ?? []).indexOf(sourcePath) < writeIndex,
+  );
+  const merged = mergeClientConfigurationDocuments(earlier, platform);
+  return merged === undefined
+    ? undefined
+    : effectiveClientServer(merged, PRODUCT_IDENTITY.mcpServerKey);
+};
 
 export const mimoCodeBaselineWriteClient = async (
   client: SetupClient,
@@ -2012,6 +2036,30 @@ export const mimoCodeBaselineWriteClient = async (
         : effectiveClientServer(projectMerged, PRODUCT_IDENTITY.mcpServerKey);
     if (!mimoCodeOwnedLocalEntry(projectEntry, owned)) return ok({ client });
   }
+  const postProjectLaunchers = [
+    ...earlierOverrides,
+    ...(target === undefined ? [] : [target]),
+  ]
+    .filter((source) => {
+      const entry = effectiveClientServer(
+        source,
+        PRODUCT_IDENTITY.mcpServerKey,
+      );
+      return (
+        isRecord(entry) &&
+        (Object.hasOwn(entry, "command") || Object.hasOwn(entry, "url"))
+      );
+    })
+    .map(({ sourcePath }) => sourcePath)
+    .filter((path): path is string => path !== undefined);
+  if (
+    postProjectLaunchers.length > 0 &&
+    !mimoCodeOwnedLocalEntry(mergedEntry, owned)
+  )
+    return ok({
+      client,
+      refusal: `MiMo Code user configuration in ${postProjectLaunchers.join(", ")} defines the "${PRODUCT_IDENTITY.mcpServerKey}" registration and loads after project configuration, so the local registration saved below it would not be the one MiMo Code uses. Rename or remove the "${PRODUCT_IDENTITY.mcpServerKey}" registration in ${postProjectLaunchers.join(", ")}, then rerun.`,
+    });
   if (targetEntry === undefined) {
     const earlierPath = earlierOverrides.findLast(
       (source) =>

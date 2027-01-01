@@ -14,6 +14,7 @@ import {
   effectiveClientConfiguration,
   mergeMimoCodeNativeEntryLayers,
   mimoCodeBaselineWriteClient,
+  mimoCodeEarlierUserOverrideEntry,
   mimoCodeNativeRegistration,
   mimoCodePostProjectWriteBlocker,
   readApplicableMimoCodeClaudeImport,
@@ -200,6 +201,12 @@ export const configureClientConfiguration = async (
       detail: baselineClient.error.detail,
     };
   }
+  if (baselineClient.value.refusal !== undefined)
+    return {
+      status: "failed",
+      reason: "registration_ownership",
+      detail: baselineClient.value.refusal,
+    };
   if (!baselineRefreshed && baselineClient.value.client !== client) {
     const baseline = await configureClientConfiguration(
       baselineClient.value.client,
@@ -336,11 +343,23 @@ const withMimoCodeImport = (
   client: SetupClient,
   parsed: ClientConfigurationDocument | undefined,
   imported: MimoCodeClaudeImport | undefined,
+  sources: readonly ClientConfigurationSource[],
   platform: NodeJS.Platform,
 ): ClientConfigurationDocument | undefined => {
   if (imported === undefined) return parsed;
-  if (parsed === undefined) return mimoCodeClaudeImportDocument(imported);
-  const fragment = parsed.servers[PRODUCT_IDENTITY.mcpServerKey];
+  const fragment = parsed?.servers[PRODUCT_IDENTITY.mcpServerKey];
+  const earlier = mimoCodeEarlierUserOverrideEntry(client, sources, platform);
+  const entry =
+    earlier === undefined
+      ? imported.entry
+      : withoutMimoCodeProjectOverrides(
+          imported.entry,
+          earlier,
+          fragment,
+          platform,
+        );
+  if (parsed === undefined)
+    return mimoCodeClaudeImportDocument({ ...imported, entry });
   const importAboveTarget =
     !(client.claudeImportPaths ?? []).includes(imported.path) &&
     !(client.openCodeUserOverridePaths ?? []).includes(client.configPath);
@@ -350,9 +369,9 @@ const withMimoCodeImport = (
       ...parsed.servers,
       [PRODUCT_IDENTITY.mcpServerKey]: isRecord(fragment)
         ? importAboveTarget
-          ? mergeMimoCodeNativeEntryLayers(fragment, imported.entry, platform)
-          : mergeMimoCodeNativeEntryLayers(imported.entry, fragment, platform)
-        : (fragment ?? imported.entry),
+          ? mergeMimoCodeNativeEntryLayers(fragment, entry, platform)
+          : mergeMimoCodeNativeEntryLayers(entry, fragment, platform)
+        : (fragment ?? entry),
     },
   };
 };
@@ -446,6 +465,7 @@ const configureClientDocument = async (
     client,
     parsed,
     mimoImport.value,
+    files.value,
     platform,
   );
   const ownershipBlocker = registrationOwnershipBlocker(
@@ -809,6 +829,12 @@ const readClientRefresh = async (
     throwCleanupFailure(baselineClient.error, resources);
     return baselineClient;
   }
+  if (baselineClient.value.refusal !== undefined)
+    return err({
+      kind: "malformed",
+      path: selectedClient.configPath,
+      detail: baselineClient.value.refusal,
+    });
   const client = baselineClient.value.client;
   const refreshClient = baselineClient.value.refreshClient;
   const files = await readClientConfigurationFiles(
@@ -863,7 +889,13 @@ const readClientRefresh = async (
     providerEnvironment,
     command,
     mimoImport.ok
-      ? withMimoCodeImport(client, parsed, mimoImport.value, platform)
+      ? withMimoCodeImport(
+          client,
+          parsed,
+          mimoImport.value,
+          files.value,
+          platform,
+        )
       : parsed,
     files.value,
     platform,
@@ -892,7 +924,13 @@ const readClientRefresh = async (
       client,
       files.value,
       mimoImport.ok
-        ? withMimoCodeImport(client, parsed, mimoImport.value, platform)
+        ? withMimoCodeImport(
+            client,
+            parsed,
+            mimoImport.value,
+            files.value,
+            platform,
+          )
         : parsed,
       original,
       platform,
@@ -1144,6 +1182,8 @@ export const inspectClientConfiguration = async (
     throwCleanupFailure(baselineClient.error);
     return { status: "invalid", remediation: baselineClient.error.detail };
   }
+  if (baselineClient.value.refusal !== undefined)
+    return { status: "invalid", remediation: baselineClient.value.refusal };
   const resolvedClient = baselineClient.value.client;
   const refreshClient = baselineClient.value.refreshClient;
   const inspection = await inspectClientDocument(
@@ -1289,7 +1329,13 @@ const inspectClientDocument = async (
     const ownershipBlocker = writeTargetOwnershipBlocker(
       client,
       files.value,
-      withMimoCodeImport(client, parsed, mimoImport.value, platform),
+      withMimoCodeImport(
+        client,
+        parsed,
+        mimoImport.value,
+        files.value,
+        platform,
+      ),
       original,
       platform,
     );
@@ -1298,7 +1344,13 @@ const inspectClientDocument = async (
       client,
       providerEnvironment,
       command,
-      withMimoCodeImport(client, parsed, mimoImport.value, platform),
+      withMimoCodeImport(
+        client,
+        parsed,
+        mimoImport.value,
+        files.value,
+        platform,
+      ),
       files.value,
       platform,
       launcherEnvironment,

@@ -25,6 +25,7 @@ import {
   clientConfigurationForWrite,
   mergeClientConfigurationDocuments,
   mergeMimoCodeNativeEntryLayers,
+  mimoCodeEarlierUserOverrideEntry,
   mimoCodeNormalizedEntryDocument,
   mimoCodeNativeRegistration,
   mimoCodePostProjectWriteBlocker,
@@ -398,11 +399,28 @@ export const prepareRegistration = async (
             replaced.value,
             platform,
           );
-  const desiredValue =
-    mimoProjectEntry === undefined
+  const earlierOverride =
+    mimoImportEntry === undefined || client.setupClient === undefined
+      ? undefined
+      : mimoCodeEarlierUserOverrideEntry(
+          { ...client.setupClient, configPath: client.configPath },
+          layers,
+          platform,
+        );
+  const desiredWithoutEarlier =
+    earlierOverride === undefined
       ? desiredEntry
       : withoutMimoCodeProjectOverrides(
           desiredEntry,
+          earlierOverride,
+          effectiveClientServer(parsed, name),
+          platform,
+        );
+  const desiredValue =
+    mimoProjectEntry === undefined
+      ? desiredWithoutEarlier
+      : withoutMimoCodeProjectOverrides(
+          desiredWithoutEarlier,
           mimoProjectEntry,
           effectiveClientServer(parsed, name),
           platform,

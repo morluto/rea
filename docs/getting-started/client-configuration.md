@@ -1245,12 +1245,17 @@ environment values, timeout, or activation, setup and `rea mcp add` keep those
 project settings in force inside the project: values that would otherwise be
 lost are saved in the last global file that loads before project files, and a
 stale entry in a later-loading user file is refreshed without copying the
-project-overridden values above it. When no native file defines `rea`, MiMo Code imports
+project-overridden values above it. If that later-loading user file instead
+defines a remote or otherwise non-REA-owned `rea` registration, setup and
+`rea mcp add` stop and name that file rather than saving a local entry below
+it that MiMo Code would not use. When no native file defines `rea`, MiMo Code imports
 the same-name entry from Claude Code settings (`~/.claude.json`, then the
 project `.claude.json`); doctor identifies that source and its activation.
 Setup does not shadow an imported registration REA does not own, carries an
-owned import's environment and timeout into the native entry, and stops when
-the import file cannot be read instead of treating it as absent. When the home
+owned import's environment and timeout into the native entry, without
+copying values above settings an earlier later-loading user file already
+overrides, and stops when the import file cannot be read instead of treating
+it as absent. When the home
 and project imports differ in environment, timeout, or activation, setup and
 `rea mcp add` stop instead of collapsing both scopes into one global entry.
 Uninstall reports when removing the native entry would expose an imported
