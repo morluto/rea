@@ -443,6 +443,7 @@ const setupPlan = (input: {
       const prerequisite = quitBeforeSetupPrerequisite(client);
       const environment = clientEnvironment(input, client);
       const toolFamilies = environment.REA_MCP_TOOL_FAMILIES;
+      const toolCatalogProfile = environment.REA_MCP_TOOL_CATALOG_PROFILE;
       return {
         id: `configure_client:${client.name}`,
         kind: "configure_client",
@@ -455,6 +456,7 @@ const setupPlan = (input: {
           input.installHopper,
         ),
         ...(toolFamilies === undefined ? {} : { toolFamilies }),
+        ...(toolCatalogProfile === undefined ? {} : { toolCatalogProfile }),
         external: false,
         operation,
         ...(backupPath === undefined ? {} : { backupPath }),

@@ -443,6 +443,10 @@ const renderPreflight = (actions: readonly SetupAction[]): void => {
       );
       writeLine(`│     Tool selection — ${pack?.label ?? action.toolFamilies}`);
     }
+    if (action.toolCatalogProfile !== undefined)
+      writeLine(
+        `│     Tool list — ${toolCatalogLabel(action.toolCatalogProfile)}`,
+      );
     for (const origin of action.networkOrigins ?? [])
       writeLine(`│     Downloads from: ${origin}`);
     for (const command of action.commands ?? [])
@@ -452,6 +456,17 @@ const renderPreflight = (actions: readonly SetupAction[]): void => {
   writeLine(
     "│  Your other settings stay as they are. Setup won't install or update Node.js, npm, Homebrew, Java, or Ghidra.",
   );
+};
+
+const toolCatalogLabel = (profile: string): string => {
+  switch (profile) {
+    case "full":
+      return "every selected tool from the start (full)";
+    case "hot-cold":
+      return "a few tools first, others when your agent needs them (hot-cold)";
+    default:
+      return profile;
+  }
 };
 
 const reviewTitle = (action: SetupAction): string => {

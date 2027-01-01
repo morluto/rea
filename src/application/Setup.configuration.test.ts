@@ -923,6 +923,7 @@ it("discloses the selected catalog profile before applying it with the family sc
     toolFamilies: "session,application",
   };
   const plan = await runSetup({ ...options(false), ...selection }, host);
+  expect(plan.plannedActions[0]?.toolCatalogProfile).toBe("hot-cold");
   expect(plan.plannedActions[0]?.detail).toContain(
     "REA_MCP_TOOL_CATALOG_PROFILE=hot-cold",
   );

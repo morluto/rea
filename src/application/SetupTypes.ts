@@ -237,6 +237,7 @@ export interface SetupAction {
   readonly networkOrigins?: readonly string[];
   readonly commands?: readonly string[];
   readonly toolFamilies?: string;
+  readonly toolCatalogProfile?: string;
   readonly integrity?: string;
   readonly prerequisite?: string;
 }
