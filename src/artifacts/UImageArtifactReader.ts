@@ -144,6 +144,23 @@ const uImageCoverage = (
   sizeTableLimitation: string | undefined,
 ): PositionalArtifactEntries<UImageMetadata>["coverage"] => {
   const limitations: string[] = [];
+  if (header.osName === "unknown")
+    limitations.push(
+      `OS identifier ${String(header.os)} is outside the documented table, so the OS is unknown.`,
+    );
+  if (header.archName === "unknown")
+    limitations.push(
+      `Architecture identifier ${String(header.arch)} is outside the documented table, so the architecture is unknown.`,
+    );
+  if (header.typeName === "unknown")
+    limitations.push(
+      `Image type identifier ${String(header.type)} is outside the documented table, so the image type is unknown.`,
+    );
+  if (header.compressionName === "unknown")
+    limitations.push(
+      `Compression identifier ${String(header.compression)} is outside the documented table, so the compression is unknown.`,
+    );
+  const unknownIdentifier = limitations.length > 0;
   if (sizeTableLimitation !== undefined) limitations.push(sizeTableLimitation);
   else if (hasUImageSizeTable(header.type))
     limitations.push(
@@ -157,7 +174,9 @@ const uImageCoverage = (
     );
   return {
     status:
-      sizeTableLimitation === undefined && trailingBytes === 0
+      sizeTableLimitation === undefined &&
+      trailingBytes === 0 &&
+      !unknownIdentifier
         ? "complete"
         : "unknown",
     limitations,

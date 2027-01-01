@@ -74,6 +74,43 @@ it("names unknown enum values as unknown instead of failing", () => {
   });
 });
 
+it("marks coverage unknown when header identifiers are outside the documented tables", async () => {
+  const path = await writeCarrier(
+    "uimage-unknown-identifiers",
+    buildUImage({
+      arch: 250,
+      os: 250,
+      type: 250,
+      compression: 250,
+    }),
+  );
+  const snapshot = await scanCanonicalArtifactInventory(path);
+  expect(snapshot.manifest.root_format).toBe("uimage");
+  expect(snapshot.coverage.status).toBe("unknown");
+  expect(snapshot.limitations).toEqual(
+    expect.arrayContaining([
+      "OS identifier 250 is outside the documented table, so the OS is unknown.",
+      "Architecture identifier 250 is outside the documented table, so the architecture is unknown.",
+      "Image type identifier 250 is outside the documented table, so the image type is unknown.",
+      "Compression identifier 250 is outside the documented table, so the compression is unknown.",
+    ]),
+  );
+  expect(
+    snapshot.occurrences.find((row) => row.logical_path === ".")
+      ?.format_metadata,
+  ).toMatchObject({
+    kind: "uimage",
+    arch: 250,
+    arch_name: "unknown",
+    os: 250,
+    os_name: "unknown",
+    type: 250,
+    type_name: "unknown",
+    compression: 250,
+    compression_name: "unknown",
+  });
+});
+
 it.each([
   [14, "kernel_noload"],
   [22, "loadable"],

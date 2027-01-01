@@ -14,7 +14,7 @@ compatible or executable payloads. Raw numeric identifiers remain available
 alongside names. Type names cover every image type in the pinned
 `include/image.h`, using U-Boot's `mkimage -T` names; `IH_TYPE_LOADABLE` (22)
 has none and is named `loadable`. Unrecognized identifiers have the name
-`unknown`.
+`unknown`, add a limitation, and leave coverage `unknown`.
 
 By default, both the header CRC32 and payload CRC32 must match for
 inventory to succeed. `payload.bin` contains the complete stored payload.
