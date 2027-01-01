@@ -21,8 +21,8 @@ export const UNWIND_MISMATCH_START = 0x400300;
 export const UNWIND_DEBUG_VA = 0x403000;
 export const UNWIND_GOT_VA = 0x404000;
 export const UNWIND_DUPLICATE_VA = 0x405000;
-export const UNWIND_CAP_SYMTAB_ENTRIES = 40000;
-export const UNWIND_CAP_DYNSYM_ENTRIES = 30000;
+export const UNWIND_MANY_SYMTAB_ENTRIES = 40000;
+export const UNWIND_MANY_DYNSYM_ENTRIES = 30000;
 export const UNWIND_SUFFIX_VA = 0x410000;
 
 export interface ElfUnwindFixtureOptions {
@@ -62,7 +62,7 @@ export interface ElfUnwindFixtureOptions {
   readonly dynamicPrograms?: number;
   readonly dynamicSection?: boolean;
   readonly dynamicEntries?: readonly (readonly [tag: number, value: number])[];
-  readonly symbolCap?: boolean;
+  readonly manySymbols?: boolean;
   readonly zeroLsda?: boolean;
   readonly discardedFde?: boolean;
   readonly unknownAugmentation?: boolean;
@@ -537,7 +537,7 @@ const buildSuffixNameSymbolTable = (
   return { symbols, strings };
 };
 
-const buildCapSymbolTables = (
+const buildManySymbolTables = (
   bits: 32 | 64,
   little: boolean,
 ): {
@@ -546,9 +546,9 @@ const buildCapSymbolTables = (
   readonly strings: Buffer;
 } => {
   const width = bits === 64 ? 24 : 16;
-  const symtab = Buffer.alloc(width * UNWIND_CAP_SYMTAB_ENTRIES);
-  const dynsym = Buffer.alloc(width * UNWIND_CAP_DYNSYM_ENTRIES);
-  const at = (UNWIND_CAP_DYNSYM_ENTRIES - 1) * width;
+  const symtab = Buffer.alloc(width * UNWIND_MANY_SYMTAB_ENTRIES);
+  const dynsym = Buffer.alloc(width * UNWIND_MANY_DYNSYM_ENTRIES);
+  const at = (UNWIND_MANY_DYNSYM_ENTRIES - 1) * width;
   write32(dynsym, at, 1, little);
   if (bits === 64) {
     dynsym[at + 4] = 0x12;
@@ -638,8 +638,8 @@ const addOptionalSections = (
     if (original !== undefined)
       sections.push({ ...original, address: UNWIND_DUPLICATE_VA });
   }
-  if (options.symbolCap === true) {
-    const cap = buildCapSymbolTables(bits, little);
+  if (options.manySymbols === true) {
+    const many = buildManySymbolTables(bits, little);
     const strings = sections.length + 3;
     const table = (name: string, type: number, bytes: Buffer): SectionSpec => ({
       name,
@@ -652,14 +652,14 @@ const addOptionalSections = (
       align: 8,
     });
     sections.push(
-      table(".symtab", 2, cap.symtab),
-      table(".dynsym", 11, cap.dynsym),
+      table(".symtab", 2, many.symtab),
+      table(".dynsym", 11, many.dynsym),
       {
         name: ".strtab",
         type: 3,
         flags: 0,
         address: 0,
-        bytes: cap.strings,
+        bytes: many.strings,
         link: 0,
         entsize: 0,
         align: 1,
@@ -733,7 +733,8 @@ export const elfUnwindFixture = (
           options.headerCount,
         );
   const symbols =
-    (options.symbolSource ?? "symtab") === "none" || options.symbolCap === true
+    (options.symbolSource ?? "symtab") === "none" ||
+    options.manySymbols === true
       ? null
       : options.sharedName !== undefined
         ? buildSharedNameSymbolTable(bits, little, options.sharedName)
