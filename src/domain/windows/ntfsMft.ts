@@ -288,6 +288,9 @@ class MftInventoryAccumulator {
   #invalidSlots = 0;
   #invalidExtents = 0;
   #inconsistentRecordNumbers = 0;
+  #undefinedFlagRecords = 0;
+  #undefinedFlags = 0;
+  #firstUndefinedFlagsOffset: number | undefined;
   #firstInvalidExtentOffset: number | undefined;
   #firstInvalidOffset: number | undefined;
 
@@ -322,6 +325,7 @@ class MftInventoryAccumulator {
           record.fixups.coveredSectors < this.recordBytes / FIXUP_SECTOR_BYTES,
         inconsistentRecordNumber: record.recordNumberMatchesSlot === false,
         extentValid: record.extentValid,
+        undefinedFlagMask: record.flags.unknownMask,
       },
       record.fileOffset,
     );
@@ -338,6 +342,12 @@ class MftInventoryAccumulator {
     if (summary.mismatchSector) this.#mismatchCount += 1;
     if (summary.unverified) this.#unverifiedCount += 1;
     if (summary.inconsistentRecordNumber) this.#inconsistentRecordNumbers += 1;
+    if (summary.undefinedFlagMask !== 0) {
+      this.#undefinedFlagRecords += 1;
+      this.#undefinedFlags =
+        (this.#undefinedFlags | summary.undefinedFlagMask) >>> 0;
+      this.#firstUndefinedFlagsOffset ??= offset;
+    }
     if (summary.fileNameCoverage === "incomplete") this.#incompleteNames += 1;
     if (!summary.extentValid) {
       this.#invalidExtents += 1;
@@ -388,6 +398,11 @@ class MftInventoryAccumulator {
     if (this.#incompleteNames > 0)
       limitations.push(
         `Local FILE_NAME coverage is incomplete for ${String(this.#incompleteNames)} record(s)`,
+      );
+
+    if (this.#firstUndefinedFlagsOffset !== undefined)
+      limitations.push(
+        `${String(this.#undefinedFlagRecords)} FILE record(s) set undefined record flag bits (0x${this.#undefinedFlags.toString(16)}); the first is at file offset ${String(this.#firstUndefinedFlagsOffset)}. Those bits are not interpreted.`,
       );
 
     const metadata: MftMetadata = {
@@ -666,6 +681,7 @@ interface MftRecordScanSummary {
   readonly unverified: boolean;
   readonly inconsistentRecordNumber: boolean;
   readonly extentValid: boolean;
+  readonly undefinedFlagMask: number;
 }
 
 function readRecordSlice(
@@ -807,6 +823,7 @@ function readRecordSlice(
     inconsistentRecordNumber:
       declaredRecordNumber !== null && declaredRecordNumber !== index,
     extentValid,
+    undefinedFlagMask: parseRecordFlags(flags).unknownMask,
   };
 }
 

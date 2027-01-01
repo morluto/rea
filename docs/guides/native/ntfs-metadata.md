@@ -38,7 +38,9 @@ interpretation.
 `mftMetadata` reports aggregate inventory and fixup coverage, and at most 32
 record details when requested with `mft_record_limit` / `--mft-record-limit`
 (default 0, inventory counts only). Names retain their individual parent references, namespaces,
-FILETIMEs, sizes and flags; several names are not collapsed into a path. Standard
+FILETIMEs, sizes and flags; several names are not collapsed into a path. Undefined
+FILE record flag bits stay in each record's `flags.unknownMask`, add a limitation,
+and leave coverage `unknown`. Standard
 information timestamps stay separate from filename timestamps. All 64-bit times
 and sizes use decimal strings. Resident attributes retain value spans;
 nonresident attributes retain sizes, VCN ranges and validated packed mapping

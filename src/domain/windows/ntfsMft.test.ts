@@ -129,6 +129,26 @@ describe("MFT header facts", () => {
     });
   });
 
+  it("reports undefined FILE record flag bits as unknown coverage", () => {
+    const parsed = parseMftIndex(recordOf({ flags: 0x8001 }));
+    if (!parsed.ok) throw new Error(parsed.error.message);
+    expect(parsed.value.limitations).toEqual([
+      "1 FILE record(s) set undefined record flag bits (0x8000); the first is at file offset 0. Those bits are not interpreted.",
+    ]);
+  });
+
+  it("counts undefined FILE record flag bits past the inline header window", () => {
+    const records = Array.from({ length: 33 }, (_, index) =>
+      recordOf({ flags: index === 32 ? 0x8001 : 0x0001 }),
+    );
+    const parsed = parseMftIndex(streamOf(...records));
+    if (!parsed.ok) throw new Error(parsed.error.message);
+    expect(parsed.value.metadata.record_headers).toHaveLength(32);
+    expect(parsed.value.limitations).toEqual([
+      "1 FILE record(s) set undefined record flag bits (0x8000); the first is at file offset 32768. Those bits are not interpreted.",
+    ]);
+  });
+
   it.each([
     [0, 1],
     [49, 1],
