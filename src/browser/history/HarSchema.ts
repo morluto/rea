@@ -73,7 +73,7 @@ const OBSERVED_PROXYMAN_VERSIONS = ["2.5.3", "4.14.0", "6.7.0"];
 const OBSERVED_REQABLE_VERSIONS = ["2.8.2", "2.33.12", "3.0.38", "3.2.23"];
 
 const COOKIE_DATE =
-  /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]{0,6}, \d{2}([- ])(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\1(?:\d{2}|\d{4}) \d{2}:\d{2}:\d{2} (?:GMT|UTC|[+-]0000)$/u;
+  /^(?:Mon(?:day)?|Tue(?:sday)?|Wed(?:nesday)?|Thu(?:rsday)?|Fri(?:day)?|Sat(?:urday)?|Sun(?:day)?), (\d{2})([- ])(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\2(?:\d{2}|\d{4}) \d{2}:\d{2}:\d{2} (?:GMT|UTC|[+-]0000)$/u;
 
 const ADDRESS_WITH_PORT = /^([^%]+)\.(\d{1,5})$/u;
 
@@ -497,6 +497,11 @@ const omitEmptyCookieExpiry = (candidate: Record<string, unknown>): boolean => {
   return adapted;
 };
 
+const isCookieDate = (value: string): boolean => {
+  const day = COOKIE_DATE.exec(value)?.[1];
+  return day !== undefined && new Date(value).getUTCDate() === Number(day);
+};
+
 const omitCookieHeaderDates = ({
   response,
 }: Record<string, unknown>): boolean => {
@@ -507,8 +512,7 @@ const omitCookieHeaderDates = ({
     if (
       !captureObject(cookie) ||
       typeof cookie.expires !== "string" ||
-      !COOKIE_DATE.test(cookie.expires) ||
-      Number.isNaN(Date.parse(cookie.expires))
+      !isCookieDate(cookie.expires)
     )
       continue;
     delete cookie.expires;

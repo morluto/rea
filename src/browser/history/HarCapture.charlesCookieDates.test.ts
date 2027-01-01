@@ -46,6 +46,7 @@ it.each([
   "Tue, 02 Mar 2021 20:52:03 GMT",
   "Thu, 18 Jul 2019 06:14:16 -0000",
   "Sunday, 06-Nov-94 08:49:37 GMT",
+  "Wednesday, 29 Feb 2024 23:59:59 GMT",
 ])("retains the Charles cookie expiry %s and says so", (expires) => {
   const document = charlesHar([
     cookies("2026-10-07T13:00:00Z"),
@@ -95,6 +96,11 @@ it.each([
   "Thu, 09-Mar-2023",
   "Thu, 09-Mar 2023 13:58:10 GMT",
   "Thu, 09-Mar-2023 99:58:10 GMT",
+  "Thu, 31-Feb-2023 13:58:10 GMT",
+  "Wed, 29 Feb 2023 13:58:10 GMT",
+  "Thu, 00-Mar-2023 13:58:10 GMT",
+  "Thursdayx, 09-Mar-2023 13:58:10 GMT",
+  "Thurs, 09-Mar-2023 13:58:10 GMT",
   "Thu, 09-Mar-2023 13:58:10 GMT; Secure",
   0,
 ])("still refuses the Charles cookie expiry %j", (expires) => {
