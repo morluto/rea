@@ -939,6 +939,75 @@ describe("GodotPckArtifactReader", () => {
     },
   );
 
+  it.each([false, true])(
+    "locates a second member offset in the carrier (embedded=%s)",
+    async (embedded) => {
+      const invalid = (1n << 63n) + 1n;
+      const pack = buildGodotPck(4, [
+        { path: "first.gd", data: "one" },
+        { path: "second.gd", data: "two", offset: invalid },
+      ]);
+      const carrier = embedded ? embedGodotPck(pack) : pack;
+      const fieldOffset = carrier.indexOf(pckU64(invalid));
+      expect(fieldOffset).toBeGreaterThan(0);
+      await withReader(carrier, async (reader) => {
+        await expect(list(reader)).rejects.toMatchObject({
+          reason: "malformed",
+          parseFailure: {
+            kind: "malformed",
+            format: "godot-pck",
+            field: "offset",
+            offset: fieldOffset,
+          },
+        });
+      });
+    },
+  );
+
+  it("locates an absolute member offset before an embedded pack", async () => {
+    const name = "res://first.file";
+    const carrier = embedGodotPck(
+      buildGodotPck1([{ path: name, data: "a", offset: 1n }]),
+    );
+    const position = carrier.indexOf(name);
+    expect(position).toBeGreaterThan(0);
+    const fieldOffset = position + Buffer.byteLength(name);
+    expect(carrier.readBigUInt64LE(fieldOffset)).toBe(1n);
+    await withReader(carrier, async (reader) => {
+      await expect(list(reader)).rejects.toMatchObject({
+        reason: "malformed",
+        parseFailure: {
+          kind: "malformed",
+          format: "godot-pck",
+          field: "offset",
+          offset: fieldOffset,
+          detail: expect.stringContaining("member starts before the pack"),
+        },
+      });
+    });
+  });
+  it.each([false, true])(
+    "locates an out-of-range file base in the carrier (embedded=%s)",
+    async (embedded) => {
+      const pack = buildGodotPck(4, [{ path: "name", data: "x" }]);
+      const invalid = (1n << 63n) + 1n;
+      pack.writeBigUInt64LE(invalid, 24);
+      const carrier = embedded ? embedGodotPck(pack) : pack;
+      const fieldOffset = carrier.indexOf(pckU64(invalid));
+      expect(fieldOffset).toBeGreaterThan(0);
+      await withReader(carrier, async (reader) => {
+        await expect(list(reader)).rejects.toMatchObject({
+          reason: "malformed",
+          parseFailure: {
+            kind: "malformed",
+            format: "godot-pck",
+            field: "file_base",
+            offset: fieldOffset,
+          },
+        });
+      });
+    },
+  );
   it("keeps an unrepresentable directory offset malformed", async () => {
     const pack = buildGodotPck(4, [{ path: "a.gd", data: "x" }]);
     pack.writeBigUInt64LE((1n << 63n) + 1n, 32);

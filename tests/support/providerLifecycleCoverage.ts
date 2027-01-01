@@ -119,16 +119,43 @@ const historicalCapture = (
 const UEFI_PROVIDER = "src/uefi/UefiAnalysisProvider.test.ts";
 const FIRMWARE_INTEGRATION =
   "tests/boundary/firmware/firmwareIntegration.test.ts";
+const FIRMWARE_LIFETIME = "tests/process-global/firmwareFileLifetime.test.ts";
+const FIRMWARE_FILE_RETRY = test(
+  "tests/boundary/firmware/firmwareFileCleanupCancellation.test.ts",
+  "honors cancellation while retrying a retained firmware close (%s)",
+);
+const FIRMWARE_ADMISSION_RETRIES = [
+  test(
+    FIRMWARE_LIFETIME,
+    "cancels a firmware request while retained descriptor cleanup retries",
+  ),
+  test(
+    FIRMWARE_LIFETIME,
+    "retains workspace ownership after cancellation during cleanup retry (retry refused: %s)",
+  ),
+] as const;
+const FIRMWARE_OUTPUT_RETRY = test(
+  FIRMWARE_INTEGRATION,
+  "retains a setup-failed publication tree for provider cleanup retry",
+);
 const REVERSE_LAUNCH_ERRORS =
   "tests/composition/reverseProviderLaunchErrors.test.ts";
 const REVERSE_EDGE_CASES =
   "tests/composition/reverseEngineeringEdgeCases.test.ts";
 const SOURCE_MAP_DECODER_BOUNDARY =
   "tests/boundary/javascript/sourceMapDecoder.test.ts";
+const GHIDRA_ENDPOINT_CLEANUP = test(
+  "src/ghidra/GhidraTransport.test.ts",
+  "cancels endpoint observation while retained cleanup waits",
+);
 const CDP_BROWSER_SOCKET =
   "tests/boundary/browser/cdpBrowserProvider.browserSocket.test.ts";
 const CDP_CLEANUP_CANCELLATION =
   "tests/boundary/browser/cdpCleanupCancellation.test.ts";
+const GHIDRA_LANGUAGE_CLEANUP = test(
+  "tests/boundary/filesystem/ghidraLanguageCatalogCleanup.test.ts",
+  "cancels a read waiting for retained definition cleanup without dropping the owner",
+);
 const BINARY_NINJA_SESSION = "src/binaryNinja/BinaryNinjaSessionClient.test.ts";
 
 export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
@@ -309,11 +336,19 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
           FIRMWARE_INTEGRATION,
           "cancels an owned active process and permits the next queued operation",
         ),
+        FIRMWARE_FILE_RETRY,
+        ...FIRMWARE_ADMISSION_RETRIES,
       ),
       cleanup: covered(
         test(
           FIRMWARE_INTEGRATION,
           "retains an uncertain worker's workspace and blocks later launches",
+        ),
+        FIRMWARE_FILE_RETRY,
+        ...FIRMWARE_ADMISSION_RETRIES,
+        test(
+          FIRMWARE_LIFETIME,
+          "shares one workspace cleanup attempt across concurrent shutdown callers",
         ),
       ),
       retry: covered(
@@ -321,6 +356,8 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
           "tests/boundary/firmware/firmwareReportFiles.test.ts",
           "retains the analysis timeout and command output while report cleanup is pending and after retry",
         ),
+        FIRMWARE_FILE_RETRY,
+        ...FIRMWARE_ADMISSION_RETRIES,
       ),
     },
   },
@@ -542,6 +579,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
         ),
       ),
       cancel: covered(
+        GHIDRA_LANGUAGE_CLEANUP,
         test(
           "tests/boundary/providers/ghidra/ghidraClient.test.ts",
           "retains cancellation reasons before admission, in the queue, and on the wire (%j)",
@@ -554,14 +592,18 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
           "tests/boundary/mcp/ghidraReopen.test.ts",
           "keeps reopen lazy after a caller cancels the first query during Ghidra startup",
         ),
+        GHIDRA_ENDPOINT_CLEANUP,
       ),
       cleanup: covered(
+        GHIDRA_LANGUAGE_CLEANUP,
         test(
           "tests/boundary/mcp/ghidraReopen.test.ts",
           "retains failed cleanup and refuses replacement until cleanup can be retried",
         ),
+        GHIDRA_ENDPOINT_CLEANUP,
       ),
       retry: covered(
+        GHIDRA_LANGUAGE_CLEANUP,
         test(
           "src/ghidra/GhidraProvider.behavior.test.ts",
           "reports rejection cleanup that failed and retries it on close",
@@ -574,6 +616,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
           "tests/boundary/mcp/ghidraReopen.test.ts",
           "restores the current checkpoint on reopen after another session superseded the selected one",
         ),
+        GHIDRA_ENDPOINT_CLEANUP,
       ),
     },
   },
@@ -1511,7 +1554,13 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
         "resolves section note names from a compressed string table through CLI and MCP",
       ),
     ),
-    SHARED_INSPECTION_CANCEL,
+    covered(
+      SHARED_INSPECTION_CANCEL_TEST,
+      test(
+        "tests/boundary/filesystem/elfNotesCancellation.test.ts",
+        "cancels ELF note inspection while a retained descriptor closes",
+      ),
+    ),
   ),
   "rea-elf-unwind-ranges": inProcess(
     covered(
@@ -2481,6 +2530,10 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
           UEFI_PROVIDER,
           "waits for committed output finalization during late cancellation and retries retained cleanup",
         ),
+        test(
+          "tests/boundary/uefi/retainedCleanupCancellation.test.ts",
+          "cancels UEFI inspection while a retained descriptor closes",
+        ),
       ),
       cleanup: covered(
         test(
@@ -2514,22 +2567,21 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       ),
       cancel: covered(
         test(
-          "tests/process-global/firmwareFileLifetime.test.ts",
+          FIRMWARE_LIFETIME,
           "preserves primitive cancellation before publication commit and rolls back the output",
         ),
+        FIRMWARE_FILE_RETRY,
+        FIRMWARE_OUTPUT_RETRY,
       ),
       cleanup: covered(
         test(
           FIRMWARE_INTEGRATION,
           "retains the complete firmware result when published output cleanup stays uncertain",
         ),
+        FIRMWARE_FILE_RETRY,
+        FIRMWARE_OUTPUT_RETRY,
       ),
-      retry: covered(
-        test(
-          FIRMWARE_INTEGRATION,
-          "retains a setup-failed publication tree for provider cleanup retry",
-        ),
-      ),
+      retry: covered(FIRMWARE_OUTPUT_RETRY, FIRMWARE_FILE_RETRY),
     },
   },
   vineflower: {

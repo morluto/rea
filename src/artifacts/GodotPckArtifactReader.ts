@@ -192,6 +192,7 @@ export class GodotPckArtifactReader extends PositionalArtifactReader<GodotPckMet
       throw metadataLimit(this.limits, retainedBytes + pathBytes * 18);
     const pathOffset = cursor.offset;
     const rawPath = await cursor.bytes(pathBytes);
+    const offsetSite = { field: "offset", offset: cursor.offset };
     const offset = await cursor.uint64();
     const size = await cursor.uint64();
     const md5 = (await cursor.bytes(16)).toString("hex");
@@ -208,14 +209,14 @@ export class GodotPckArtifactReader extends PositionalArtifactReader<GodotPckMet
         "unavailable",
         `Godot PCK patch removal entry is unsupported: ${sourcePath}`,
       );
-    const start = toSafeOffset(
-      offset,
-      header.file_base,
-      header.pack_end,
-      sourcePath,
-    );
+    const start = toSafeOffset(offset, header.file_base, header.pack_end);
+    if (start === undefined)
+      throw formatFailure(`${sourcePath} offset exceeds the pack`, offsetSite);
     if (start < header.pack_start)
-      throw formatFailure(`member starts before the pack: ${sourcePath}`);
+      throw formatFailure(
+        `member starts before the pack: ${sourcePath}`,
+        offsetSite,
+      );
     if (
       size > 0n &&
       !godotPckDataStartsAfterHeader(
@@ -349,7 +350,7 @@ const readGodotPckHeader = async (
   const directory =
     directoryOffset === undefined
       ? godotPckHeaderEnd(start, version)
-      : toSafeOffset(directoryOffset, start, end, "directory");
+      : start + Number(directoryOffset);
   if (!godotPckDataStartsAfterHeader(start, version, directory))
     throw formatFailure("directory overlaps the pack header");
   const fileBase =
@@ -359,8 +360,12 @@ const readGodotPckHeader = async (
           fixedReader.word(24, 64),
           version >= 3 || (flags & PACK_REL_FILEBASE) !== 0 ? start : 0,
           end,
-          "file base",
         );
+  if (fileBase === undefined)
+    throw formatFailure("file base offset exceeds the pack", {
+      field: "file_base",
+      offset: start + 24,
+    });
   const count = new BinaryReader(
     await readArtifactFileBytes("godot-pck", handle, directory, 4, end, signal),
     true,
@@ -534,10 +539,8 @@ const toSafeOffset = (
   offset: bigint,
   base: number,
   end: number,
-  subject: string,
-): number => {
-  if (base > end || offset > BigInt(end - base))
-    throw formatFailure(`${subject} offset exceeds the pack`);
+): number | undefined => {
+  if (base > end || offset > BigInt(end - base)) return undefined;
   return base + Number(offset);
 };
 const formatFailure = malformedArtifactFor("godot-pck", "Godot PCK");

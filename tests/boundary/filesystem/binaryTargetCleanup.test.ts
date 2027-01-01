@@ -20,6 +20,7 @@ import { elfNoteFixture } from "../../../src/native/elf/ElfNotes.fixture.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { observed } from "../../fixtures/analysisExecution.js";
+import { expectWaitingDescriptorCancellation } from "../../fixtures/descriptorCloseFailure.js";
 import { releaseOwnedCleanup } from "../../support/cleanupRelease.js";
 import { interceptFileCloses } from "../../support/interceptFileCloses.js";
 
@@ -85,6 +86,13 @@ it.each(
       expect(owners).toHaveLength(3);
       expect(owners.every((owner) => owner === failure.owner)).toBe(true);
       denied = false;
+      const cancellation = await expectWaitingDescriptorCancellation(
+        { path, denied, handles: [failure.owner.handle] },
+        (signal) => parseBinaryTarget(path, { resources, signal }),
+      );
+      expect(cancellation).toMatchObject({
+        operation: "resolve_binary_target",
+      });
       await resources.retryCleanup();
       expect(result.error.cleanupIncomplete).toBe(false);
       expect(blocked.error.cleanupIncomplete).toBe(false);
