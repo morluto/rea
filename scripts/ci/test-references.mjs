@@ -3,6 +3,7 @@ import { posix } from "node:path";
 import {
   callOpenAfterTypeArguments,
   isMemberAccess,
+  opensCallArguments,
   quotedSourceText,
   tokenize,
 } from "../verify/source-tokens.mjs";
@@ -104,6 +105,55 @@ const vitestImports = [
   "importActual",
   "importMock",
 ];
+const vitestReceiverAt = (tokens, accessIndex) => {
+  let index = accessIndex - 1;
+  let rightParens = 0;
+  while (index >= 0) {
+    const token = tokens[index];
+    if (token.nonNullAssertion === true) {
+      index -= 1;
+      continue;
+    }
+    if (
+      token.text === ")" &&
+      !token.controlHead &&
+      !token.functionExpressionHead
+    ) {
+      rightParens += 1;
+      index -= 1;
+      continue;
+    }
+    break;
+  }
+  const receiver = tokens[index];
+  if (receiver?.kind !== "id") return undefined;
+  let left = index - 1;
+  for (let count = 0; count < rightParens; count += 1) {
+    if (tokens[left]?.text !== "(" || opensCallArguments(tokens, left))
+      return undefined;
+    left -= 1;
+  }
+  return {
+    receiver,
+    before: tokens[left],
+    wrapped: index !== accessIndex - 1,
+  };
+};
+
+const isReceiverUsage = (tokens, index) => {
+  if (isMemberAccess(tokens[index - 1])) return true;
+  let right = index + 1;
+  while (
+    tokens[right]?.nonNullAssertion === true ||
+    tokens[right]?.text === ")"
+  )
+    right += 1;
+  return (
+    isMemberAccess(tokens[right]) &&
+    vitestReceiverAt(tokens, right)?.receiver === tokens[index]
+  );
+};
+
 const vitestReceivers = (source, tokens) => {
   const names = new Map();
   if (!source.includes("vitest")) return names;
@@ -137,11 +187,7 @@ const vitestReceivers = (source, tokens) => {
     for (let index = 0; index < tokens.length; index += 1) {
       const token = tokens[index];
       if (token.kind !== "id" || !names.has(token.text)) continue;
-      if (
-        token === names.get(token.text) ||
-        isMemberAccess(tokens[index - 1]) ||
-        isMemberAccess(tokens[index + 1])
-      )
+      if (token === names.get(token.text) || isReceiverUsage(tokens, index))
         continue;
       names.set(token.text, undefined);
     }
@@ -152,22 +198,28 @@ const vitestReceivers = (source, tokens) => {
 const vitestSpecifiers = function* (source, tokens, literals, uncertain) {
   if (!vitestImports.some((method) => source.includes(method))) return;
   let receivers;
-  for (let index = 0; index < tokens.length; index += 1) {
-    const receiver = tokens[index];
-    if (receiver.kind !== "id" || !isMemberAccess(tokens[index + 1])) continue;
-    if (!vitestImports.includes(tokens[index + 2]?.text)) continue;
-    const call = tokens[index + 3]?.text === "?." ? index + 4 : index + 3;
+  for (let accessIndex = 0; accessIndex < tokens.length; accessIndex += 1) {
+    if (!isMemberAccess(tokens[accessIndex])) continue;
+    if (!vitestImports.includes(tokens[accessIndex + 1]?.text)) continue;
+    const call =
+      tokens[accessIndex + 2]?.text === "?."
+        ? accessIndex + 3
+        : accessIndex + 2;
     const open = callOpenAfterTypeArguments(tokens, call);
     if (open === undefined || !endsArgument(tokens, open + 1)) continue;
     const specifier = literals.get(open + 1);
     if (specifier === undefined) continue;
+    const target = vitestReceiverAt(tokens, accessIndex);
+    if (target === undefined) continue;
+    const { receiver, before, wrapped } = target;
     const path = moduleUrlPath(specifier);
     const directVi =
+      !wrapped &&
       receiver.text === "vi" &&
-      tokens[index + 1].text === "." &&
-      call === index + 3;
+      tokens[accessIndex].text === "." &&
+      call === accessIndex + 2;
     if (!directVi) {
-      if (isMemberAccess(tokens[index - 1])) continue;
+      if (isMemberAccess(before)) continue;
       receivers ??= vitestReceivers(source, tokens);
       if (!receivers.has(receiver.text)) continue;
       if (!receivers.get(receiver.text)) uncertain.add(path);

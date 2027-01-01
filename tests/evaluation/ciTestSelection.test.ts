@@ -254,6 +254,56 @@ it("does not narrow the run when an imported receiver can be shadowed", () => {
   expect(result.mode).toBe("full");
 });
 
+it("follows parenthesized and non-null-asserted Vitest receivers", () => {
+  const changed = "src/domain/Value.ts";
+  const direct = "src/domain/Value.test.ts";
+  const parenthesized = "tests/evaluation/Parenthesized.test.ts";
+  const asserted = "tests/evaluation/Asserted.test.ts";
+  const nested = "tests/evaluation/Nested.test.ts";
+  const directAlias = "tests/evaluation/WrappedVi.test.ts";
+  const result = plan([changed], {
+    [changed]: "export const value = 42;",
+    [direct]: 'import "./Value.js";',
+    [parenthesized]:
+      'import { vi as sandbox } from "vitest"; await (sandbox).importActual("../../src/domain/Value.js");',
+    [asserted]:
+      'import { vi as sandbox } from "vitest"; await sandbox!.importActual("../../src/domain/Value.js");',
+    [nested]:
+      'import { vitest as sandbox } from "vitest"; await ((sandbox!)!).importActual?.<Value>("../../src/domain/Value.js");',
+    [directAlias]:
+      'import { vi } from "vitest"; await (vi).importActual("../../src/domain/Value.js"); vi!.doMock("../../src/domain/Value.js");',
+    "tests/evaluation/Other.test.ts": "export {};",
+  });
+  expect(result.mode).toBe("selected");
+  expect(selectedFiles(result)).toEqual([
+    direct,
+    asserted,
+    nested,
+    parenthesized,
+    directAlias,
+  ]);
+});
+
+it.each([
+  '(sandbox) => (sandbox).importActual("../../src/domain/Value.js")',
+  '(sandbox) => sandbox!.importActual("../../src/domain/Value.js")',
+  '((other) + (sandbox)).importActual("../../src/domain/Value.js")',
+  'call(sandbox).importActual("../../src/domain/Value.js")',
+])(
+  "keeps full fallback or rejects non-standalone wrapped receiver: %s",
+  (snippet) => {
+    const changed = "src/domain/Value.ts";
+    const result = plan([changed], {
+      [changed]: "export const value = 42;",
+      "src/domain/Value.test.ts": 'import "./Value.js";',
+      "tests/evaluation/Use.test.ts": snippet.startsWith("(sandbox)")
+        ? `import { vi as sandbox } from "vitest"; const stub = ${snippet};`
+        : `import { vi as sandbox } from "vitest"; sandbox.importActual("../../src/domain/Value.js"); await ${snippet};`,
+    });
+    expect(result.mode).toBe("full");
+  },
+);
+
 it("traces static template literals in Vitest mock imports", () => {
   const changed = "src/domain/Value.ts";
   const direct = "src/domain/Value.test.ts";
