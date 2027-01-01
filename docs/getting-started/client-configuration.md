@@ -1248,8 +1248,13 @@ stale entry in a later-loading user file is refreshed without copying the
 project-overridden values above it. If that later-loading user file instead
 defines a remote or otherwise non-REA-owned `rea` registration, setup and
 `rea mcp add` stop and name that file rather than saving a local entry below
-it that MiMo Code would not use. When no native file defines `rea`, MiMo Code imports
-the same-name entry from Claude Code settings (`~/.claude.json`, then the
+it that MiMo Code would not use. The same applies when an earlier
+later-loading user file defines such a registration and no project entry
+exists: writing the last file would replace it, so setup and `rea mcp add`
+stop and name the earlier file. When setup updates the global file and then
+cannot refresh the later-loading file, the failure names the file already
+updated and its backup instead of reporting that nothing changed. When no
+native file defines `rea`, MiMo Code imports the same-name entry from Claude Code settings (`~/.claude.json`, then the
 project `.claude.json`); doctor identifies that source and its activation.
 Setup does not shadow an imported registration REA does not own, carries an
 owned import's environment and timeout into the native entry, without

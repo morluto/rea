@@ -7,6 +7,7 @@ import {
   writeFile,
   type FileHandle,
 } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { parse as parseJsonc } from "jsonc-parser";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -29,6 +30,7 @@ import {
   inspectClientConfiguration,
 } from "../../../src/application/SetupClientConfiguration.js";
 import { prepareRegistration } from "../../../src/application/McpRegistrationConfiguration.js";
+import { configureDetectedClients } from "../../../src/application/SetupClients.js";
 import { registerMcpClient } from "../../../src/application/McpClientRegistration.js";
 import { readClientRegistrationStatuses } from "../../../src/application/ClientRegistrationStatus.js";
 import {
@@ -3892,6 +3894,183 @@ it("refuses a baseline write under an earlier post-project remote row", async ()
     readFile(join(addHome, ".config", "mimocode", "mimocode.jsonc"), "utf8"),
   ).rejects.toMatchObject({ code: "ENOENT" });
   expect(await readFile(add.override, "utf8")).toBe("{}");
+});
+
+it("refuses an earlier post-project remote row without a project row", async () => {
+  const writeFixture = async (home: string) => {
+    const root = join(home, ".config", "mimocode");
+    await mkdir(root, { recursive: true });
+    await writeFile(
+      join(root, "config.json"),
+      JSON.stringify({
+        mcp: { rea: { type: "local", command, enabled: true } },
+      }),
+    );
+    const earlier = join(home, ".mimocode", "mimocode.json");
+    const target = join(home, ".mimocode", "mimocode.jsonc");
+    await mkdir(join(home, ".mimocode"), { recursive: true });
+    const earlierText = JSON.stringify({
+      mcp: {
+        rea: {
+          type: "remote",
+          url: "https://example.invalid/mcp",
+          enabled: true,
+        },
+      },
+    });
+    await writeFile(earlier, earlierText);
+    await writeFile(target, "{}");
+    const project = join(home, "project");
+    await mkdir(project, { recursive: true });
+    await writeFile(join(project, ".git"), "gitdir: elsewhere\n");
+    return { project, earlier, earlierText, target };
+  };
+
+  const home = await createTestTempDirectory("rea-mimo-earlier-remote-only-");
+  const fixture = await writeFixture(home);
+  const cwd = vi.spyOn(process, "cwd").mockReturnValue(fixture.project);
+  try {
+    const row = await mimoRow(home);
+    if (row === undefined) throw new Error("MiMo Code row is missing");
+    expect(row.configPath).toBe(fixture.target);
+    const configured = await configureClientConfiguration(row, {}, command);
+    expect(configured).toMatchObject({
+      status: "failed",
+      reason: "registration_ownership",
+    });
+    if (
+      configured.status === "failed" &&
+      configured.reason === "registration_ownership"
+    )
+      expect(configured.detail).toContain(fixture.earlier);
+    const inspection = await inspectClientConfiguration(row, {}, command);
+    expect(inspection).toMatchObject({ status: "invalid" });
+    if (inspection.status === "invalid")
+      expect(inspection.remediation).toContain(fixture.earlier);
+  } finally {
+    cwd.mockRestore();
+  }
+  expect(await readFile(fixture.earlier, "utf8")).toBe(fixture.earlierText);
+  expect(await readFile(fixture.target, "utf8")).toBe("{}");
+
+  const addHome = await createTestTempDirectory(
+    "rea-mimo-earlier-remote-only-add-",
+  );
+  const add = await writeFixture(addHome);
+  const selected = await resolveMcpRegistrationClients(
+    {
+      agents: ["mimo-code"],
+      global: true,
+      cwd: add.project,
+      home: addHome,
+      platform,
+      environment: {},
+    },
+    new ArtifactResourceScope(),
+  );
+  if (!selected.ok) throw selected.error;
+  const client = selected.value[0];
+  if (client === undefined) throw new Error("MiMo Code client is missing");
+  expect(client.configPath).toBe(add.target);
+  const addCwd = vi.spyOn(process, "cwd").mockReturnValue(add.project);
+  const resources = new ArtifactResourceScope();
+  let registered;
+  let prepared;
+  try {
+    prepared = await prepareRegistration(
+      client.configPath,
+      client,
+      { command: command[0] ?? "", args: command.slice(1) },
+      platform,
+      {},
+    );
+    registered = await registerMcpClient(
+      client,
+      { command: command[0] ?? "", args: command.slice(1) },
+      undefined,
+      resources,
+      platform,
+      {},
+    );
+  } finally {
+    addCwd.mockRestore();
+    await resources.close();
+  }
+  expect(prepared.ok).toBe(false);
+  if (!prepared.ok) expect(prepared.error.message).toContain(add.earlier);
+  expect(registered.ok).toBe(false);
+  if (!registered.ok) expect(registered.error.message).toContain(add.earlier);
+  expect(await readFile(add.earlier, "utf8")).toBe(add.earlierText);
+  expect(await readFile(add.target, "utf8")).toBe("{}");
+});
+
+it("retains partial-write facts when the post-project refresh fails", async () => {
+  const stale = {
+    type: "local",
+    command: ["npx", "-y", "rea-agents@1.0.0", "mcp"],
+    enabled: false,
+  };
+  const home = await createTestTempDirectory("rea-mimo-partial-write-");
+  const { project, override } = await writeMimoProjectRow(home, {
+    environment: { GHIDRA_INSTALL_DIR: "/project/ghidra" },
+  });
+  const overrideText = JSON.stringify({ mcp: { rea: stale } });
+  await writeFile(override, overrideText);
+  const global = join(home, ".config", "mimocode", "mimocode.jsonc");
+  await writeFile(global, "{}");
+  await writeFile(`${override}.rea.backup`, "occupied");
+  await writeFile(
+    `${override}.rea.backup.${createHash("sha256").update(overrideText).digest("hex")}.recovery`,
+    "occupied too",
+  );
+  const cwd = vi.spyOn(process, "cwd").mockReturnValue(project);
+  try {
+    const row = await mimoRow(home);
+    if (row === undefined) throw new Error("MiMo Code row is missing");
+    const clients: Record<string, unknown> = {};
+    const appliedActions: string[] = [];
+    const failure = await configureDetectedClients({
+      host: {
+        configureClient: (
+          client: typeof row,
+          environment: Record<string, string>,
+          registrationCommand: readonly string[],
+        ) =>
+          configureClientConfiguration(
+            client,
+            environment,
+            registrationCommand,
+          ),
+      } as never,
+      detectedClients: [row],
+      providerEnvironment: { GHIDRA_INSTALL_DIR: "/chosen/ghidra" },
+      command,
+      clients: clients as never,
+      appliedActions,
+    });
+    expect(clients.mimo_code).toMatchObject({
+      status: "failed",
+      reason: "backup",
+      partialWrite: {
+        path: global,
+        backupPath: `${global}.rea.backup`,
+      },
+    });
+    expect(appliedActions).toContain("configured_mimo_code");
+    expect(failure).toContain(global);
+    expect(failure).toContain(`${global}.rea.backup`);
+    expect(failure).not.toContain("no change was made");
+  } finally {
+    cwd.mockRestore();
+  }
+  const baseline = parseJsonc(await readFile(global, "utf8")) as {
+    mcp: { rea: Record<string, unknown> };
+  };
+  expect(baseline.mcp.rea).toMatchObject({
+    command,
+    environment: { GHIDRA_INSTALL_DIR: "/chosen/ghidra" },
+  });
+  expect(await readFile(override, "utf8")).toBe(overrideText);
 });
 
 it("keeps earlier post-project settings above a migrated project import", async () => {

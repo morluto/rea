@@ -229,7 +229,18 @@ export const configureClientConfiguration = async (
       launcherEnvironment,
       true,
     );
-    if (refreshed.status === "failed") return refreshed;
+    if (refreshed.status === "failed")
+      return baseline.status === "configured"
+        ? {
+            ...refreshed,
+            partialWrite: {
+              path: baselineClient.value.client.configPath,
+              ...(baseline.backupPath === undefined
+                ? {}
+                : { backupPath: baseline.backupPath }),
+            },
+          }
+        : refreshed;
     return {
       status:
         baseline.status === "configured" || refreshed.status === "configured"

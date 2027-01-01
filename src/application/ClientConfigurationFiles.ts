@@ -1884,6 +1884,68 @@ export const mimoCodeEarlierUserOverrideEntry = (
     : effectiveClientServer(merged, PRODUCT_IDENTITY.mcpServerKey);
 };
 
+const mimoCodeEarlierOverrideRefusal = ({
+  client,
+  writePath,
+  sources,
+  platform,
+  owned,
+}: {
+  readonly client: SetupClient;
+  readonly writePath: string;
+  readonly sources: readonly ClientConfigurationSource[];
+  readonly platform: NodeJS.Platform;
+  readonly owned: (entry: unknown) => boolean;
+}): string | undefined => {
+  const overrides = new Set(client.openCodeUserOverridePaths ?? []);
+  const writeIndex = (client.configPaths ?? []).indexOf(writePath);
+  const target = sources.find(({ sourcePath }) => sourcePath === writePath);
+  const targetEntry =
+    target === undefined
+      ? undefined
+      : effectiveClientServer(target, PRODUCT_IDENTITY.mcpServerKey);
+  if (
+    isRecord(targetEntry) &&
+    (Object.hasOwn(targetEntry, "command") || Object.hasOwn(targetEntry, "url"))
+  )
+    return undefined;
+  const earlierLaunchers = sources
+    .filter(
+      ({ sourcePath }) =>
+        sourcePath !== undefined &&
+        overrides.has(sourcePath) &&
+        (client.configPaths ?? []).indexOf(sourcePath) < writeIndex,
+    )
+    .filter((source) => {
+      const entry = effectiveClientServer(
+        source,
+        PRODUCT_IDENTITY.mcpServerKey,
+      );
+      return (
+        isRecord(entry) &&
+        (Object.hasOwn(entry, "command") || Object.hasOwn(entry, "url"))
+      );
+    })
+    .map(({ sourcePath }) => sourcePath)
+    .filter((path): path is string => path !== undefined);
+  if (earlierLaunchers.length === 0) return undefined;
+  const merged = mergeClientConfigurationDocuments(
+    sources.filter(
+      ({ sourcePath }) =>
+        sourcePath === undefined ||
+        !overrides.has(sourcePath) ||
+        (client.configPaths ?? []).indexOf(sourcePath) <= writeIndex,
+    ),
+    platform,
+  );
+  const entry =
+    merged === undefined
+      ? undefined
+      : effectiveClientServer(merged, PRODUCT_IDENTITY.mcpServerKey);
+  if (mimoCodeOwnedLocalEntry(entry, owned)) return undefined;
+  return `MiMo Code user configuration in ${earlierLaunchers.join(", ")} defines the "${PRODUCT_IDENTITY.mcpServerKey}" registration and loads after the global configuration, so writing ${writePath} would replace that registration instead of repairing REA's local entry. Rename or remove the "${PRODUCT_IDENTITY.mcpServerKey}" registration in ${earlierLaunchers.join(", ")}, then rerun.`;
+};
+
 export const mimoCodeBaselineWriteClient = async (
   client: SetupClient,
   explicitEnvironment: Readonly<Record<string, string>>,
@@ -1905,7 +1967,6 @@ export const mimoCodeBaselineWriteClient = async (
     resources,
   );
   if (!project.ok) return project;
-  if (project.value === undefined) return ok({ client });
   const files = await readClientConfigurationFiles(
     client,
     resources,
@@ -1914,6 +1975,16 @@ export const mimoCodeBaselineWriteClient = async (
   );
   if (!files.ok) return files;
   const sources = files.value;
+  if (project.value === undefined) {
+    const refusal = mimoCodeEarlierOverrideRefusal({
+      client,
+      writePath: client.configPath,
+      sources,
+      platform,
+      owned,
+    });
+    return ok(refusal === undefined ? { client } : { client, refusal });
+  }
   const native = mimoCodeNativeRegistration(sources);
   const imported = native.launcher
     ? ok(undefined)
@@ -2202,7 +2273,16 @@ export const mimoCodePostProjectWriteBlocker = async ({
     resources,
   );
   if (!project.ok) return project;
-  if (project.value === undefined) return ok(undefined);
+  if (project.value === undefined)
+    return ok(
+      mimoCodeEarlierOverrideRefusal({
+        client,
+        writePath,
+        sources,
+        platform,
+        owned,
+      }),
+    );
   const overrides = new Set(client.openCodeUserOverridePaths);
   const writeIndex = (client.configPaths ?? []).indexOf(writePath);
   const preceding = sources.filter(

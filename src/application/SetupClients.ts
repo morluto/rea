@@ -8,7 +8,7 @@ import type { SetupClient } from "./SupportedClients.js";
 import { clientEnvironment } from "./SetupPlan.js";
 import { assertSetupActive } from "../domain/setupCancellation.js";
 
-export const failedConfigurationMessage = (
+const failedConfigurationDetail = (
   result: Extract<ClientConfigurationResult, { readonly status: "failed" }>,
 ): string => {
   switch (result.reason) {
@@ -57,6 +57,19 @@ export const failedConfigurationMessage = (
   }
 };
 
+export const failedConfigurationMessage = (
+  result: Extract<ClientConfigurationResult, { readonly status: "failed" }>,
+): string => {
+  const message = failedConfigurationDetail(result);
+  const partial = result.partialWrite;
+  if (partial === undefined) return message;
+  return `${message.replaceAll("no change was made", "that file was not changed")} Setup had already updated ${partial.path} before this failure${
+    partial.backupPath === undefined
+      ? ""
+      : `, and its backup remains at ${partial.backupPath}`
+  }; that change remains in place.`;
+};
+
 export const configureDetectedClients = async (options: {
   readonly host: SetupHost;
   readonly detectedClients: readonly SetupClient[];
@@ -83,6 +96,8 @@ export const configureDetectedClients = async (options: {
     );
     options.clients[client.name] = result;
     if (result.status === "failed") {
+      if (result.partialWrite !== undefined)
+        options.appliedActions.push(`configured_${client.name}`);
       failure ??= failedConfigurationMessage(result);
       options.onProgress?.({
         actionId,
