@@ -140,8 +140,26 @@ For example, `007a` matches `7a` but differs from `7A`. The original values
 remain in `filename.build` and `wheel.build`.
 
 `entry_points` lists each `name = value` line of `entry_points.txt` with its
-`[group]`. Values are the declared object references as text; nothing is
-resolved or imported.
+`[group]` in file order. If a name repeats within the same group, a limitation
+counts declarations after the first for each repeated name and points to the
+first repeat in `entry_points` (zero-based). Names are
+[case-sensitive](https://packaging.python.org/en/latest/specifications/entry-points/#file-format).
+REA separately counts distinct command names shared by `console_scripts`
+and `gui_scripts` and points to the first entry that completes a pair.
+Both groups use the [same scripts directory](https://packaging.python.org/en/latest/specifications/entry-points/#use-for-scripts),
+so two declarations can produce just one installed command. Reusing a
+command name in a plugin group does not trigger this warning.
+
+A wheel can also ship a script file with the same name as a console or GUI
+command. For example, if `demo-1.0.data/scripts/probe` and a `probe` entry
+point both exist, an installer may keep only one `probe` command. REA counts
+distinct exact matches directly under the corresponding
+[`.data/scripts/` directory](https://packaging.python.org/en/latest/specifications/binary-distribution-format/)
+and links the first pair by zero-based `entry_points` and `contents` indices.
+This check does not infer platform-specific suffixes or installer behavior.
+
+REA keeps every declared object reference without choosing a target or
+importing the package.
 
 `contents` lists file ZIP members with the stored ZIP `name`, a logical `path`
 (backslashes as `/`, leading `./` removed), uncompressed and compressed sizes,

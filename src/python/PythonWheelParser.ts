@@ -30,6 +30,7 @@ import {
   pythonWheelRecordSteps,
   pythonWheelHeaderValue,
   pythonWheelHeaderValues,
+  type PythonWheelEntryPointDuplicates,
   type PythonWheelRecordRow,
 } from "../domain/python/wheelMetadataText.js";
 import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
@@ -86,6 +87,22 @@ export const WHEEL_LIMITATIONS = {
     `${JSON.stringify(path)} lacks a nonempty value for required field(s) ${names.join(", ")}.`,
   unparsedLines: (path: string, count: number): string =>
     `${String(count)} line(s) of ${JSON.stringify(path)} are not in the expected form and were omitted.`,
+  duplicateEntryPoints: (
+    path: string,
+    { count, firstIndex }: PythonWheelEntryPointDuplicates,
+  ): string =>
+    `${String(count)} declaration(s) in ${JSON.stringify(path)} repeat an entry point name within the same group. The first repeat is at entry_points[${String(firstIndex)}]. REA keeps every parsed declaration without choosing a target.`,
+  sharedScriptNames: (
+    path: string,
+    { count, firstIndex }: PythonWheelEntryPointDuplicates,
+  ): string =>
+    `${String(count)} command name(s) in ${JSON.stringify(path)} appear in both console_scripts and gui_scripts. The first overlap is at entry_points[${String(firstIndex)}]. Both launchers can target the same installed path.`,
+  packagedScriptNames: (
+    count: number,
+    firstEntry: number,
+    firstMember: number,
+  ): string =>
+    `${String(count)} distinct launcher name(s) also occur as files in .data/scripts/. The first match pairs entry_points[${String(firstEntry)}] with contents[${String(firstMember)}]. An installer may keep only one command per name.`,
   malformedRecordRows: (count: number): string =>
     `${String(count)} RECORD row(s) do not have a path, an empty or algorithm=digest hash, and a size; they were omitted.`,
   duplicateRecordRows: (count: number): string =>
@@ -151,6 +168,35 @@ interface InventoriedMember {
   readonly path: string;
   readonly index: number;
 }
+
+const packagedScriptOverlap = (
+  distInfo: string,
+  files: readonly InventoriedMember[],
+  entries: PythonWheel["entry_points"],
+): string | undefined => {
+  const root = `${distInfo.slice(0, -".dist-info".length)}.data/scripts/`;
+  const scripts = new Map<string, number>();
+  for (const { path, index } of files) {
+    if (!path.startsWith(root)) continue;
+    const name = path.slice(root.length);
+    if (!name.includes("/") && !scripts.has(name)) scripts.set(name, index);
+  }
+  if (scripts.size === 0) return undefined;
+
+  let first: { entry: number; member: number } | undefined;
+  let count = 0;
+  for (const [entry, { group, name }] of entries.entries()) {
+    if (group !== "console_scripts" && group !== "gui_scripts") continue;
+    const member = scripts.get(name);
+    if (member === undefined) continue;
+    first ??= { entry, member };
+    count += 1;
+    scripts.delete(name);
+  }
+  return first === undefined
+    ? undefined
+    : WHEEL_LIMITATIONS.packagedScriptNames(count, first.entry, first.member);
+};
 
 const RECORD_STATE_COUNTS: Readonly<
   Record<PythonWheelRecordState, keyof PythonWheel["record_states"]>
@@ -654,12 +700,26 @@ export const parsePythonWheel = async (
 
     let entryPoints: PythonWheel["entry_points"] = [];
     const entryPointsText = await readText("entry_points.txt", false);
-    if (entryPointsText?.text !== undefined) {
-      const { entries: declared, unparsedLines } = parsePythonWheelEntryPoints(
-        entryPointsText.text,
-      );
-      noteUnparsed(entryPointsText.path, unparsedLines);
-      entryPoints = declared;
+    if (distInfo !== null && entryPointsText?.text !== undefined) {
+      const parsed = parsePythonWheelEntryPoints(entryPointsText.text);
+      noteUnparsed(entryPointsText.path, parsed.unparsedLines);
+      if (parsed.duplicates !== undefined)
+        limitations.push(
+          WHEEL_LIMITATIONS.duplicateEntryPoints(
+            entryPointsText.path,
+            parsed.duplicates,
+          ),
+        );
+      if (parsed.sharedScripts !== undefined)
+        limitations.push(
+          WHEEL_LIMITATIONS.sharedScriptNames(
+            entryPointsText.path,
+            parsed.sharedScripts,
+          ),
+        );
+      entryPoints = parsed.entries;
+      const overlap = packagedScriptOverlap(distInfo, files, entryPoints);
+      if (overlap !== undefined) limitations.push(overlap);
     }
 
     const signatureMembers =

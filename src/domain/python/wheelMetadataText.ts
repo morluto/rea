@@ -79,6 +79,23 @@ export interface PythonWheelEntryPoint {
   readonly value: string;
 }
 
+export interface PythonWheelEntryPointDuplicates {
+  count: number;
+  readonly firstIndex: number;
+}
+
+const sharesScriptName = (
+  group: string,
+  name: string,
+  namesByGroup: ReadonlyMap<string, ReadonlySet<string>>,
+): boolean => {
+  if (group === "console_scripts")
+    return namesByGroup.get("gui_scripts")?.has(name) === true;
+  if (group === "gui_scripts")
+    return namesByGroup.get("console_scripts")?.has(name) === true;
+  return false;
+};
+
 /**
  * Read `entry_points.txt`: `[group]` sections holding `name = value` lines.
  * `#` and `;` start a comment line. The value is the declared object
@@ -86,8 +103,16 @@ export interface PythonWheelEntryPoint {
  */
 export const parsePythonWheelEntryPoints = (
   text: string,
-): { entries: PythonWheelEntryPoint[]; unparsedLines: number } => {
+): {
+  entries: PythonWheelEntryPoint[];
+  unparsedLines: number;
+  duplicates: PythonWheelEntryPointDuplicates | undefined;
+  sharedScripts: PythonWheelEntryPointDuplicates | undefined;
+} => {
   const entries: PythonWheelEntryPoint[] = [];
+  const namesByGroup = new Map<string, Set<string>>();
+  let duplicates: PythonWheelEntryPointDuplicates | undefined;
+  let sharedScripts: PythonWheelEntryPointDuplicates | undefined;
   let unparsedLines = 0;
   let group: string | undefined;
   for (const raw of text.split(/\r\n|\r|\n/u)) {
@@ -105,9 +130,21 @@ export const parsePythonWheelEntryPoints = (
       unparsedLines += 1;
       continue;
     }
+    const names = namesByGroup.get(group);
+    if (names?.has(name)) {
+      duplicates ??= { count: 0, firstIndex: entries.length };
+      duplicates.count += 1;
+    } else {
+      if (sharesScriptName(group, name, namesByGroup)) {
+        sharedScripts ??= { count: 0, firstIndex: entries.length };
+        sharedScripts.count += 1;
+      }
+      if (names === undefined) namesByGroup.set(group, new Set([name]));
+      else names.add(name);
+    }
     entries.push({ group, name, value: line.slice(equals + 1).trim() });
   }
-  return { entries, unparsedLines };
+  return { entries, unparsedLines, duplicates, sharedScripts };
 };
 
 export interface PythonWheelRecordRow {
