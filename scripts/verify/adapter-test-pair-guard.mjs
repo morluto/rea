@@ -1,6 +1,7 @@
 import { isReasonMarker } from "./reason-marker.mjs";
 import { tokenize } from "./source-tokens.mjs";
 
+export const adapterTestPattern = /\/([^/]+)(Cli|Mcp)\.test\.ts$/u;
 const marker = "distinct-adapter";
 
 /**
@@ -14,7 +15,7 @@ export const unmarkedAdapterTestPairs = (files) => {
   /** @type {Map<string, { cli: string[], mcp: string[] }>} */
   const byName = new Map();
   for (const { path, content } of files) {
-    const match = /\/([^/]+)(Cli|Mcp)\.test\.ts$/u.exec(path);
+    const match = adapterTestPattern.exec(path);
     if (!match?.[1]) continue;
     if (
       content.includes(marker) &&
