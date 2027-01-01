@@ -725,7 +725,7 @@ print -r -- "association=\${+_comps[rea]}"
 );
 
 workspaceCliTest.skipIf(process.platform === "win32")(
-  "uses native Zsh filename completion only when no REA suggestion matches",
+  "completes at the Zsh cursor and preserves native filename fallback",
   async ({ processes, workspace, skip }) => {
     try {
       const version = await processes.run("zsh", ["--version"]);
@@ -748,6 +748,7 @@ rea() { "$REA_TEST_NODE" "$REA_TEST_DISPATCHER" "$@"; }
 autoload -Uz compinit
 compinit -i -D
 hook=$(rea completions zsh) && eval "$hook" || exit 1
+setopt COMPLETE_IN_WORD
 report_completion() {
   local -a tokens=( "\${(@Q)\${(z)BUFFER}}" )
   print -r -- "REA_TAB:\${(j:|:)tokens}:END"
@@ -784,6 +785,8 @@ done
         "zsh",
         "rea inspect-byte-entropy sam",
         "rea inspect-byte-entropy --format y",
+        "rea inspect-byte-entropy --format yl\x02",
+        "rea inspect-byte-entropy --format=yl\x02",
         "rea inspect-byte-entropy --for\ty",
         "rea inspect-byte-ent",
         "rea inspect-byte-entropy --nonexistent",
@@ -807,6 +810,8 @@ done
     expect(result.stdout.trimEnd().split("\n")).toEqual([
       "rea|inspect-byte-entropy|sample file.txt",
       "rea|inspect-byte-entropy|--format|yaml",
+      "rea|inspect-byte-entropy|--format|yaml",
+      "rea|inspect-byte-entropy|--format=yaml",
       "rea|inspect-byte-entropy|--format|yaml",
       "rea|inspect-byte-entropy",
       "rea|inspect-byte-entropy|--nonexistent",
