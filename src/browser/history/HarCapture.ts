@@ -48,14 +48,20 @@ export const decodeHarCapture = (
   const nullStringAdaptation = adaptations.nullStrings;
   const nullStringEntries = new Set(nullStringAdaptation?.entries);
   const {
+    ipv6WithPort,
+    cookieHeaderDates,
     firefoxOmissions,
     negativeTimings,
+    signedTimings,
     unavailableTimings,
     reqableOmissions,
     failedRequests,
   } = adaptations;
+  const ipv6WithPortEntries = new Set(ipv6WithPort?.entries);
+  const cookieHeaderDateEntries = new Set(cookieHeaderDates?.entries);
   const firefoxOmissionEntries = new Set(firefoxOmissions?.entries);
   const negativeTimingEntries = new Set(negativeTimings?.entries);
+  const signedTimingEntries = new Set(signedTimings?.entries);
   const unavailableTimingEntries = new Set(unavailableTimings?.entries);
   const reqableOmissionEntries = new Set(reqableOmissions?.entries);
   const failedRequestEntries = new Set(failedRequests?.entries);
@@ -87,7 +93,12 @@ export const decodeHarCapture = (
     "container",
   );
   const records = entries.map((entry, ordinal): WebNetworkCaptureRecord => {
-    const projected = projectRecordedHarEntry(entry, sensitiveValues);
+    const projected = projectHar(
+      entry,
+      sensitiveValues,
+      "entry",
+      capturePointer("/log/entries", String(ordinal)),
+    );
     const projection: Projection = recordsExcluded
       ? {
           reported: null,
@@ -105,6 +116,11 @@ export const decodeHarCapture = (
       limitations: [
         "HAR text without an encoding declaration is producer-decoded Unicode. Unsupported declared body encodings remain opaque; original body bytes remain unknown unless content explicitly uses valid base64. Declared sizes are preserved independently of retained bytes. mitmproxy 12.2.3/12.3.1 SaveHar may report null optional postData.text; that null is retained and omitted only from the upstream validation copy.",
         ...(adaptedIpv6Entries.has(ordinal) ? ipv6Limitations : []),
+        ...(ipv6WithPort !== undefined && ipv6WithPortEntries.has(ordinal)
+          ? [
+              `This capture declares ${ipv6WithPort.producer} and reports an IPv6 serverIPAddress that ends with a dot and the port. The recorded value is retained; the port was removed only in the validation copy. _serverPort can hold the last group of the address instead of the port. Producer declarations are not authenticated.`,
+            ]
+          : []),
         ...(emptyAddressAdaptation !== null && emptyAddressEntries.has(ordinal)
           ? [
               `This capture declares ${emptyAddressAdaptation.producer} and reports an empty serverIPAddress. The empty value is retained; only the validation copy omits the optional field. The server address is unknown. Producer declarations are not authenticated.`,
@@ -120,6 +136,12 @@ export const decodeHarCapture = (
               `This capture declares ${nullStringAdaptation.producer} and reports null where HAR requires text, in one or more of request.postData.mimeType, response.statusText, response.redirectURL, response.content.mimeType or a response cookie's domain or comment. The nulls are retained; only the validation copy uses an empty string for required fields and omits the optional cookie fields. A null value is unknown, not empty. Producer declarations are not authenticated.`,
             ]
           : []),
+        ...(cookieHeaderDates !== undefined &&
+        cookieHeaderDateEntries.has(ordinal)
+          ? [
+              `This capture declares ${cookieHeaderDates.producer} and reports a response cookie's expires as an HTTP date, such as "Thu, 01-Jan-1970 00:00:01 GMT", where HAR requires an ISO 8601 date. The recorded text is retained; only the validation copy omits the optional field. Producer declarations are not authenticated.`,
+            ]
+          : []),
         ...(firefoxOmissions !== undefined &&
         firefoxOmissionEntries.has(ordinal)
           ? [
@@ -129,6 +151,11 @@ export const decodeHarCapture = (
         ...(negativeTimings !== undefined && negativeTimingEntries.has(ordinal)
           ? [
               `This capture declares ${negativeTimings.producer} and reports a negative timings.wait, or a negative timings.blocked other than -1, which its HAR writer can calculate for a redirect, a cached response or a request without a response. The recorded values are retained; only the validation copy replaces them. A negative time is not a measurement. Producer declarations are not authenticated.`,
+            ]
+          : []),
+        ...(signedTimings !== undefined && signedTimingEntries.has(ordinal)
+          ? [
+              `This capture declares ${signedTimings.producer} and reports a negative time in timings, other than the -1 that HAR allows for optional timings. Its HAR writer subtracts recorded instants without a lower bound, so an instant recorded out of order gives a negative time. The recorded values are retained; only the validation copy replaces them. A negative time is not a measurement. Producer declarations are not authenticated.`,
             ]
           : []),
         ...(unavailableTimings !== undefined &&
@@ -190,6 +217,7 @@ const projectHar = (
   value: unknown,
   sensitiveValues: readonly string[],
   scope: "validation" | "container" | "entry",
+  origin = "",
 ): Projection => {
   const maxDepth = captureBudgets().depth;
   if (scope === "validation") {
@@ -288,7 +316,10 @@ const projectHar = (
         pointer === "/response/content/text" &&
         parent?.encoding === "base64"
       ) {
-        const { bytes, contentBase64 } = decodeHarBase64(item, pointer);
+        const { bytes, contentBase64 } = decodeHarBase64(
+          item,
+          `${origin}${pointer}`,
+        );
         const sha256 = sha256Hex(bytes);
         const hidden =
           redactor.sensitiveBytes(bytes) ||

@@ -28,7 +28,7 @@ const capture = (version = "1.64.1") => {
   };
 };
 
-it.each(["1.64.1", "1.65.1", "1.65.2"])(
+it.each(["1.64.1", "1.65.1", "1.65.2", "1.66.0", "1.66.1"])(
   "retains failed Playwright %s requests before and after headers without inventing timings",
   (version) => {
     const fixture = capture(version);

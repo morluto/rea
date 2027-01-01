@@ -644,6 +644,30 @@ it("retains valid base64 bytes independently of declared sizes", () => {
   );
 });
 
+it.each([
+  { texts: ["AR=="], ordinal: 0 },
+  { texts: ["AP9B", "AP9B", "AR=="], ordinal: 2 },
+  { texts: ["AP9B", "YQ", "AR=="], ordinal: 1 },
+])("locates invalid base64 among the bodies $texts", ({ texts, ordinal }) => {
+  const { log } = historicalHar();
+  const entry = log.entries[0]!;
+  const entries = texts.map((text) => ({
+    ...entry,
+    response: {
+      ...entry.response,
+      content: { ...entry.response.content, encoding: "base64", text },
+    },
+  }));
+  expect(() =>
+    decodeHarCapture(JSON.stringify({ log: { ...log, entries } }), []),
+  ).toThrow(
+    expect.objectContaining({
+      message: expect.stringContaining("not valid canonical base64"),
+      pointer: `/log/entries/${String(ordinal)}/response/content/text`,
+    }),
+  );
+});
+
 it("redacts actual authentication fields and explicit binary values while preserving similarly named extensions", () => {
   const fixture = historicalHar();
   const entry = fixture.log.entries[0];
@@ -780,6 +804,8 @@ it.each([
   { name: "Playwright", version: "1.64.1", addresses: ["[::1]"] },
   { name: "Playwright", version: "1.65.1", addresses: ["[::1]"] },
   { name: "Playwright", version: "1.65.2", addresses: ["[::1]"] },
+  { name: "Playwright", version: "1.66.0", addresses: ["[::1]"] },
+  { name: "Playwright", version: "1.66.1", addresses: ["[::1]"] },
   {
     name: "WebInspector",
     version: "537.36",

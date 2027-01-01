@@ -155,7 +155,7 @@ an empty `response.content` and any error in `response._error`. REA keeps the
 entry as recorded and fills in the required `size` and `mimeType` only in its
 validation copy. The record's `limitations` say that it holds no response. Other
 mitmproxy versions with such an entry stay validation failures.
-The observed Playwright 1.58.2, 1.64.1, 1.65.1 and 1.65.2 profiles can report a bracketed IPv6
+The observed Playwright 1.58.2, 1.64.1, 1.65.1, 1.65.2, 1.66.0 and 1.66.1 profiles can report a bracketed IPv6
 `serverIPAddress`, forwarded from Chromium's `remoteIPAddress` through
 [Playwright's HAR tracer](https://github.com/microsoft/playwright/blob/v1.64.1/packages/playwright-core/src/server/har/harTracer.ts).
 Chromium DevTools exports (declared as `WebInspector` `537.36`, the frozen
@@ -199,7 +199,19 @@ versions also wrote it when `Set-Cookie` had only `Max-Age`, and the declared
 version does not tell these cases apart. REA excludes `Set-Cookie` values from the report, so
 check that header in the original file. Empty values from other producers or on
 request cookies, and other invalid dates, remain validation failures.
-The observed Playwright 1.64.1, 1.65.1 and 1.65.2 profiles report `-1` for an entry's `time` and
+The same Safari exports can report a negative value in `timings`, such as a
+`send` of `-0.41`. The writer subtracts recorded instants without a lower bound,
+so a request that starts before its connection is recorded as complete has a
+negative `send`. REA retains finite negative values in reported Evidence and
+replaces them only in its validation copy for these declared producers. The
+record's `limitations` say that a negative time is not a measurement.
+For an IPv6 server, the same Safari exports report `serverIPAddress` with a dot
+and the port at the end, such as `2606:2800:220:1:248:1893:25c8:1946.80`. The
+writer removes a port only after a colon, and its `_serverPort` is then the last
+group of the address, here `1946`. REA retains both values in reported Evidence
+and removes the port only from its validation copy for these declared producers.
+Other malformed addresses remain validation failures.
+The observed Playwright 1.64.1, 1.65.1, 1.65.2, 1.66.0 and 1.66.1 profiles report `-1` for an entry's `time` and
 for mandatory timings that they did not measure:
 [their HAR writer](https://github.com/microsoft/playwright/blob/v1.65.2/packages/playwright-core/src/server/har/harTracer.ts)
 starts every entry with these values. Some or all of them stay in the file for a
@@ -227,6 +239,13 @@ began to write its own cache fields as text. The reported values stay as recorde
 changes apply only to the validation copy, and the record's `limitations` say
 which values can be unknown. Other missing or malformed fields remain validation
 failures.
+
+Charles exports copy a response cookie's `expires` from its `Set-Cookie` header.
+The value is then an HTTP date, such as `Thu, 01-Jan-1970 00:00:01 GMT`, where
+HAR requires an ISO 8601 date. REA accepts these dates from the observed Charles
+versions 4.0 to 5.2.1. The recorded text stays as it is, the change applies only
+to the validation copy, and the record has a limitation. Other text in `expires`
+and other producers' HTTP dates stay validation failures.
 
 Exports from Proxyman 2.5.3, 4.14.0 and 6.7.0 report `-1` for `timings.send`,
 `timings.wait` and `timings.receive`, and can report `serverIPAddress` as `""`.
@@ -515,8 +534,9 @@ not register or wrap the Fiddler MCP server.
   For example, `"Y Q=\n="` stays as reported in `response.content.text`,
   while `binary_fields[].content_base64` contains `YQ==` for the single byte
   `a`. Missing padding (`YQ`) or nonzero padding bits (`YR==`) cause
-  `invalid_request` even if `--record` selects a different entry. Check
-  `/response/content/text` across the capture when diagnosing this error.
+  `invalid_request` even if `--record` selects a different entry. The error's
+  path names the first such entry, for example
+  `/log/entries/3/response/content/text`.
 - `redactions` identify known transport authentication exclusions and explicit
   sensitive-value exclusions. Redacted byte fields retain neither original
   bytes nor their digest. Unknown extension names and token-looking query

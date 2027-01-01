@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Accept Playwright 1.66.0 and 1.66.1 HAR captures that contain a failed request or an IPv6 server address.
+
+- Read Safari HAR exports that contain a negative time, such as a `send` of `-0.41`.
+
+- Read Safari HAR exports from IPv6 servers. Safari writes the port after the address, as in `2606:2800:220:1:248:1893:25c8:1946.80`.
+
+- Read Charles HAR exports that report a cookie expiry as the date from its `Set-Cookie` header.
+
+- Name the HAR entry whose response body is not valid base64.
+
 - Let a cancelled JVM member page read return while a previous file close is retried. [#26916](https://github.com/morluto/rea/pull/26916) Thanks @XiaoBinGan.
 
 - Let cancelled ELF note, dependency, unwind, build-config and kernel-module inspections return while a previous file close finishes. [#26897](https://github.com/morluto/rea/pull/26897) Thanks @XiaoBinGan.

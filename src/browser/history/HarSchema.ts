@@ -6,6 +6,7 @@ import { CaptureFormatError } from "./CaptureFormatError.js";
 import { captureObject } from "./CaptureRedaction.js";
 
 const REQUIRED_TIMING_FIELDS = ["send", "wait", "receive"] as const;
+const OPTIONAL_TIMING_FIELDS = ["blocked", "dns", "connect", "ssl"] as const;
 
 const durationSchema = { type: "number", minimum: 0 };
 const optionalDurationSchema = {
@@ -34,14 +35,17 @@ interface HarProducerProfile {
   readonly version: string | { readonly minimumMajor: number };
   readonly label?: string;
   readonly bracketedIpv6?: true;
+  readonly ipv6WithPort?: true;
   readonly emptyServerAddress?: true;
   readonly unmeasuredTimings?: true;
   readonly nullPostDataText?: true;
   readonly emptyCookieExpiry?: true;
   readonly nullStrings?: true;
+  readonly cookieHeaderDates?: true;
   readonly nullPageTimings?: true;
   readonly firefoxOmissions?: true;
   readonly negativeTimings?: true;
+  readonly signedTimings?: true;
   readonly unavailableTimings?: true;
   readonly reqableOmissions?: true;
   readonly failedRequests?: true;
@@ -68,6 +72,11 @@ const OBSERVED_PROXYMAN_VERSIONS = ["2.5.3", "4.14.0", "6.7.0"];
 
 const OBSERVED_REQABLE_VERSIONS = ["2.8.2", "2.33.12", "3.0.38", "3.2.23"];
 
+const COOKIE_DATE =
+  /^(?:Mon(?:day)?|Tue(?:sday)?|Wed(?:nesday)?|Thu(?:rsday)?|Fri(?:day)?|Sat(?:urday)?|Sun(?:day)?), (\d{2})([- ])(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\2(?:\d{2}|\d{4}) \d{2}:\d{2}:\d{2} (?:GMT|UTC|[+-]0000)$/u;
+
+const ADDRESS_WITH_PORT = /^([^%]+)\.(\d{1,5})$/u;
+
 const HAR_PRODUCER_PROFILES: readonly HarProducerProfile[] = [
   {
     name: "Playwright",
@@ -93,6 +102,18 @@ const HAR_PRODUCER_PROFILES: readonly HarProducerProfile[] = [
     unmeasuredTimings: true,
   },
   {
+    name: "Playwright",
+    version: "1.66.0",
+    bracketedIpv6: true,
+    unmeasuredTimings: true,
+  },
+  {
+    name: "Playwright",
+    version: "1.66.1",
+    bracketedIpv6: true,
+    unmeasuredTimings: true,
+  },
+  {
     name: "WebInspector",
     version: "537.36",
     label: "Chromium DevTools (WebInspector 537.36)",
@@ -104,9 +125,17 @@ const HAR_PRODUCER_PROFILES: readonly HarProducerProfile[] = [
   {
     name: "WebKit Web Inspector",
     version: "605.1.15",
+    ipv6WithPort: true,
     emptyCookieExpiry: true,
+    signedTimings: true,
   },
-  { name: "WebKit Web Inspector", version: "1.0", emptyCookieExpiry: true },
+  {
+    name: "WebKit Web Inspector",
+    version: "1.0",
+    ipv6WithPort: true,
+    emptyCookieExpiry: true,
+    signedTimings: true,
+  },
   ...["12.2.3", "12.3.1"].map((version): HarProducerProfile => ({
     name: "mitmproxy",
     version,
@@ -118,6 +147,7 @@ const HAR_PRODUCER_PROFILES: readonly HarProducerProfile[] = [
     name: "Charles Proxy",
     version,
     nullStrings: true,
+    cookieHeaderDates: true,
   })),
   ...OBSERVED_PROXYMAN_VERSIONS.map((version): HarProducerProfile => ({
     name: "Proxyman",
@@ -159,10 +189,13 @@ interface HarProducerAdaptations {
   readonly emptyServerAddress: HarEntryAdaptation | null;
   readonly unmeasuredTimings: HarEntryAdaptation | null;
   readonly emptyCookieExpiry: HarEntryAdaptation | null;
+  readonly ipv6WithPort?: HarEntryAdaptation;
   readonly nullStrings?: HarEntryAdaptation;
+  readonly cookieHeaderDates?: HarEntryAdaptation;
   readonly nullPageTimings?: { readonly producer: string };
   readonly firefoxOmissions?: HarEntryAdaptation;
   readonly negativeTimings?: HarEntryAdaptation;
+  readonly signedTimings?: HarEntryAdaptation;
   readonly unavailableTimings?: HarEntryAdaptation;
   readonly reqableOmissions?: HarEntryAdaptation;
   readonly failedRequests?: HarEntryAdaptation;
@@ -344,6 +377,22 @@ const adaptNegativeTimings = ({
   return adapted;
 };
 
+const adaptSignedTimings = ({ timings }: Record<string, unknown>): boolean => {
+  if (!captureObject(timings)) return false;
+  let adapted = false;
+  for (const field of REQUIRED_TIMING_FIELDS) {
+    if (!isFiniteNegative(timings[field])) continue;
+    timings[field] = 0;
+    adapted = true;
+  }
+  for (const field of OPTIONAL_TIMING_FIELDS) {
+    if (!isFiniteNegative(timings[field]) || timings[field] === -1) continue;
+    timings[field] = -1;
+    adapted = true;
+  }
+  return adapted;
+};
+
 const fillUnavailableTimings = ({
   timings,
 }: Record<string, unknown>): boolean => {
@@ -425,6 +474,16 @@ const adaptServerIpAddress = (
   }
 };
 
+const removeIpv6Port = (candidate: Record<string, unknown>): boolean => {
+  const { serverIPAddress } = candidate;
+  if (typeof serverIPAddress !== "string") return false;
+  const [, address, port] = ADDRESS_WITH_PORT.exec(serverIPAddress) ?? [];
+  if (address === undefined || isIP(address) !== 6 || Number(port) > 65_535)
+    return false;
+  candidate.serverIPAddress = address;
+  return true;
+};
+
 const omitEmptyCookieExpiry = (candidate: Record<string, unknown>): boolean => {
   const response = candidate.response;
   if (!captureObject(response) || !Array.isArray(response.cookies))
@@ -432,6 +491,30 @@ const omitEmptyCookieExpiry = (candidate: Record<string, unknown>): boolean => {
   let adapted = false;
   for (const cookie of response.cookies as readonly unknown[]) {
     if (!captureObject(cookie) || cookie.expires !== "") continue;
+    delete cookie.expires;
+    adapted = true;
+  }
+  return adapted;
+};
+
+const isCookieDate = (value: string): boolean => {
+  const day = COOKIE_DATE.exec(value)?.[1];
+  return day !== undefined && new Date(value).getUTCDate() === Number(day);
+};
+
+const omitCookieHeaderDates = ({
+  response,
+}: Record<string, unknown>): boolean => {
+  if (!captureObject(response) || !Array.isArray(response.cookies))
+    return false;
+  let adapted = false;
+  for (const cookie of response.cookies as readonly unknown[]) {
+    if (
+      !captureObject(cookie) ||
+      typeof cookie.expires !== "string" ||
+      !isCookieDate(cookie.expires)
+    )
+      continue;
     delete cookie.expires;
     adapted = true;
   }
@@ -497,12 +580,15 @@ const allowObservedProducerRepresentations = (
   const unmeasuredTimingEntries: number[] = [];
   const adaptedEntries: number[] = [];
   const emptyAddressEntries: number[] = [];
+  const ipv6WithPortEntries: number[] = [];
   const emptyExpiryEntries: number[] = [];
   const nullPageTimings =
     profile.nullPageTimings === true && omitNullPageTimings(log.pages);
   const nullStringEntries: number[] = [];
+  const cookieHeaderDateEntries: number[] = [];
   const firefoxOmissionEntries: number[] = [];
   const negativeTimingEntries: number[] = [];
+  const signedTimingEntries: number[] = [];
   const unavailableTimingEntries: number[] = [];
   const reqableOmissionEntries: number[] = [];
   const failedRequestEntries: number[] = [];
@@ -520,14 +606,20 @@ const allowObservedProducerRepresentations = (
     if (profile.failedRequests && fillFailedRequestContent(candidate))
       failedRequestEntries.push(ordinal);
     adaptServerIpAddress(profile, candidate, ordinal, addressSets);
+    if (profile.ipv6WithPort && removeIpv6Port(candidate))
+      ipv6WithPortEntries.push(ordinal);
     if (profile.emptyCookieExpiry && omitEmptyCookieExpiry(candidate))
       emptyExpiryEntries.push(ordinal);
     if (profile.nullStrings && adaptNullStrings(candidate))
       nullStringEntries.push(ordinal);
+    if (profile.cookieHeaderDates && omitCookieHeaderDates(candidate))
+      cookieHeaderDateEntries.push(ordinal);
     if (profile.firefoxOmissions && adaptFirefoxOmissions(candidate))
       firefoxOmissionEntries.push(ordinal);
     if (profile.negativeTimings && adaptNegativeTimings(candidate))
       negativeTimingEntries.push(ordinal);
+    if (profile.signedTimings && adaptSignedTimings(candidate))
+      signedTimingEntries.push(ordinal);
     if (!profile.nullPostDataText) continue;
     const request = candidate.request;
     if (!captureObject(request)) continue;
@@ -554,16 +646,27 @@ const allowObservedProducerRepresentations = (
       emptyExpiryEntries.length === 0
         ? null
         : { producer, entries: emptyExpiryEntries },
+    ...(ipv6WithPortEntries.length === 0
+      ? {}
+      : { ipv6WithPort: { producer, entries: ipv6WithPortEntries } }),
     ...(nullPageTimings ? { nullPageTimings: { producer } } : {}),
     ...(nullStringEntries.length === 0
       ? {}
       : { nullStrings: { producer, entries: nullStringEntries } }),
+    ...(cookieHeaderDateEntries.length === 0
+      ? {}
+      : {
+          cookieHeaderDates: { producer, entries: cookieHeaderDateEntries },
+        }),
     ...(firefoxOmissionEntries.length === 0
       ? {}
       : { firefoxOmissions: { producer, entries: firefoxOmissionEntries } }),
     ...(negativeTimingEntries.length === 0
       ? {}
       : { negativeTimings: { producer, entries: negativeTimingEntries } }),
+    ...(signedTimingEntries.length === 0
+      ? {}
+      : { signedTimings: { producer, entries: signedTimingEntries } }),
     ...(unavailableTimingEntries.length === 0
       ? {}
       : {
