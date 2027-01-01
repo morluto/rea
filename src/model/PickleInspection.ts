@@ -280,15 +280,17 @@ export const pickleFacts = (
   };
 };
 
-const text = (node: PickleNode | undefined): string | undefined =>
+export const text = (node: PickleNode | undefined): string | undefined =>
   node?.kind === "str" ? node.value : undefined;
 
-const tupleItems = (node: PickleNode | undefined): PickleNode[] | undefined =>
+export const tupleItems = (
+  node: PickleNode | undefined,
+): PickleNode[] | undefined =>
   node?.kind === "tuple" ? node.items : undefined;
 
 const countsCache = new WeakMap<PickleNode, bigint[] | undefined>();
 
-const counts = (node: PickleNode | undefined): bigint[] | undefined => {
+export const counts = (node: PickleNode | undefined): bigint[] | undefined => {
   if (node === undefined) return undefined;
   const cached = countsCache.get(node);
   if (cached !== undefined || countsCache.has(node)) return cached;
@@ -713,7 +715,7 @@ export const storageRows = (
   return rows;
 };
 
-const boundedProduct = (
+export const boundedProduct = (
   values: readonly bigint[],
   cap: bigint,
 ): bigint | null => {

@@ -43,6 +43,10 @@ export interface PickleCall {
   readonly states: PickleNode[];
 }
 
+export type EmbeddedPickleData =
+  | { readonly kind: "raw"; readonly length: number; readonly padded: boolean }
+  | { readonly kind: "pickle" };
+
 interface OrderedDictState {
   checked: number;
   built: number;
@@ -242,6 +246,10 @@ export class PickleWalker {
   readonly persistent: PickleNode[] = [];
   readonly opcodes = new Map<number, number>();
   readonly references: PickleReference[] = [];
+  readonly nested: PickleWalker[] = [];
+  readonly rawArrays = { count: 0, bytes: 0, firstOffset: 0 };
+  #embedded: EmbeddedPickleData | undefined;
+  #nestedWalker: PickleWalker | undefined;
   #opcodeCount = 0;
   #stack: PickleNode[] = [];
   readonly #marks: number[] = [];
@@ -258,6 +266,9 @@ export class PickleWalker {
   constructor(
     readonly site: PickleStreamSite,
     readonly work: PickleWork,
+    readonly embeddedData?: (
+      built: PickleCall,
+    ) => EmbeddedPickleData | undefined,
   ) {
     this.#reader = new BinaryReader(this.#buffer, true, work.format);
   }
@@ -278,7 +289,8 @@ export class PickleWalker {
     while (this.result === undefined) {
       this.#opcodeStart = this.position;
       try {
-        this.#step();
+        if (this.#embedded === undefined) this.#step();
+        else this.#readEmbedded(this.#embedded);
       } catch (cause) {
         if (cause !== NEED_MORE) throw cause;
         this.position = this.#opcodeStart;
@@ -711,6 +723,54 @@ export class PickleWalker {
     return { kind: "int", value };
   }
 
+  #readEmbedded(data: EmbeddedPickleData): void {
+    const value =
+      data.kind === "raw" ? this.#skipRawArray(data) : this.#walkNested();
+    this.#embedded = undefined;
+    this.#pop();
+    this.#push(value);
+  }
+
+  #skipRawArray(
+    data: EmbeddedPickleData & { readonly kind: "raw" },
+  ): PickleNode {
+    const availableBytes = this.#end - this.position;
+    const padding = data.padded ? 1 + (this.#buffer[this.position] ?? 0) : 0;
+    const requiredBytes = padding + data.length;
+    if (requiredBytes > availableBytes) {
+      if (!this.#final) throw NEED_MORE;
+      throw truncatedInput(
+        this.work.format,
+        `Pickle array data ${this.#describe()} extends past the end of the file`,
+        {
+          ...this.#where(),
+          field: "array_data",
+          extent: { availableBytes, requiredBytes },
+        },
+      );
+    }
+    if (this.rawArrays.count === 0)
+      this.rawArrays.firstOffset = this.#at(this.position + padding);
+    this.rawArrays.count++;
+    this.rawArrays.bytes += data.length;
+    this.position += requiredBytes;
+    return { kind: "buffer" };
+  }
+
+  #walkNested(): PickleNode {
+    const nested = (this.#nestedWalker ??= new PickleWalker(
+      { ...this.site, fileOffset: this.#at(this.position) },
+      this.work,
+    ));
+    const bytes = this.#buffer.subarray(this.position, this.#end);
+    if (!nested.feed(bytes, this.#final)) throw NEED_MORE;
+    this.#nestedWalker = undefined;
+    this.nested.push(nested);
+    for (const node of nested.persistent) this.persistent.push(node);
+    this.position += nested.position;
+    return nested.result!;
+  }
+
   #step(): void {
     const code = this.#u8();
     const name = OPCODES[code];
@@ -1066,6 +1126,7 @@ export class PickleWalker {
           if (target.kind === "call") {
             this.work.heapBudget?.charge(SLOT_BYTES);
             target.states.push(state);
+            this.#embedded = this.embeddedData?.(target);
           }
         };
       default:

@@ -18,6 +18,7 @@ import {
   ggufFixture,
   safetensorsFixture,
 } from "../../../fixtures/model/model.js";
+import { JOBLIB_160_DUMP } from "../../../fixtures/model/joblib.js";
 import { pytorchZipFixture } from "../../../fixtures/model/pytorch.js";
 import { peOverlayImage } from "../../../../src/native/pe/PeOverlay.fixture.js";
 import { devicetreeFixture } from "../../../../src/domain/firmware/devicetree.fixture.js";
@@ -674,6 +675,19 @@ export default targetFailureReaders([
         bytes: () =>
           pytorchZipFixture({ dataDescriptors: true }).subarray(0, 100),
         facts: { format: "zip", offset: 0, field: "data" },
+        identity: false,
+      },
+      {
+        name: "joblib-array-cut-short",
+        kind: "truncated",
+        bytes: () => JOBLIB_160_DUMP.subarray(0, 250),
+        facts: {
+          format: "model",
+          offset: 233,
+          field: "array_data",
+          available_bytes: 17,
+          required_bytes: 31,
+        },
         identity: false,
       },
     ],
