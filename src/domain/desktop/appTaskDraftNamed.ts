@@ -565,6 +565,7 @@ const namedDraftWithin = (
       coveredRun: checks.runs,
     },
     xmlChange(change.forCounts, ends, tree),
+    change.xmlKinds,
   );
   const clean = withMemberCounts(
     [

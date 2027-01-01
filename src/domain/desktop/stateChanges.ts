@@ -1,6 +1,7 @@
 import { escapeJsonPointerToken } from "../jsonPointer.js";
 import type { JsonValue } from "../jsonValue.js";
 import { countValues } from "../valueCounts.js";
+import { xmlCountKind } from "./attributeRank.js";
 import { jsonCountKind } from "./jsonRecordPairing.js";
 import type { DesktopStateFormat } from "./stateFormats.js";
 import { holdsTagOnly, pairMembers } from "./memberPairing.js";
@@ -186,10 +187,13 @@ type CountSamples = ReturnType<typeof countSamples>;
 const countSamples = () => {
   const lists: string[] = [];
   const extraKinds: string[] = [];
+  const xmlKinds: string[] = [];
+  const remaining = () => MAX_LISTED - lists.length - extraKinds.length;
   return {
     full: (extraKind: boolean) =>
       lists.length + (extraKind ? extraKinds.length : 0) >= MAX_LISTED,
     add: (pointer: string, extraKind: boolean) => {
+      if (xmlKinds.length === remaining()) xmlKinds.pop();
       if (extraKind) extraKinds.push(pointer);
       else {
         if (lists.length + extraKinds.length === MAX_LISTED) extraKinds.pop();
@@ -197,14 +201,13 @@ const countSamples = () => {
       }
     },
     paths: () => [...lists, ...extraKinds],
+    xmlKinds,
+    xmlFull: () => xmlKinds.length >= remaining(),
   };
 };
 
-const sampleGroup = (item: JsonValue, format: string | null | undefined) => {
-  if (format === "xml" && isXmlElement(item)) return item.name;
-  const kind = format === "json" ? jsonCountKind(item) : undefined;
-  return kind ? `${kind.key}\u0000${kind.value}` : "";
-};
+const sampleKind = (kind: { key: string; value: string } | undefined) =>
+  kind ? `${kind.key}\u0000${kind.value}` : "";
 
 const sampleAddedArray = (into: Noting, list: string, value: JsonValue) => {
   const added = into.unlisted?.added;
@@ -221,7 +224,7 @@ const sampleAddedArray = (into: Noting, list: string, value: JsonValue) => {
   for (const [index, item] of value.entries()) {
     const extraKind = seen.size > 0;
     if (added.full(extraKind)) break;
-    const group = sampleGroup(item, "json");
+    const group = sampleKind(jsonCountKind(item));
     if (seen.has(group)) continue;
     const pointer = `${list}/${String(index)}`;
     if (pointer.length > MAX_LISTED_POINTER) break;
@@ -269,17 +272,31 @@ const walk = (
       into.memo,
     );
     const unlisted = into.older ? into.unlisted?.removed : into.unlisted?.added;
-    let seen: Set<string> | undefined;
+    let seen: Map<string, Set<string>> | undefined;
     const sampleForCounts = (item: JsonValue, key: string) => {
-      const extraKind = format === "json" && seen !== undefined;
-      if (!unlisted || unlisted.full(extraKind)) return;
-      const group = sampleGroup(item, format);
-      if (seen?.has(group)) return;
+      if (!unlisted) return;
+      const element = format === "xml" && isXmlElement(item) ? item : undefined;
+      const tag = element?.name ?? "";
+      const kinds = seen?.get(tag);
+      const extraKind = kinds !== undefined;
+      const extraXmlKind = element !== undefined && extraKind;
+      if (extraXmlKind ? unlisted.xmlFull() : unlisted.full(extraKind)) return;
+      const kind = sampleKind(
+        element
+          ? xmlCountKind(element.attributes)
+          : format === "json"
+            ? jsonCountKind(item)
+            : undefined,
+      );
+      if (kinds?.has(kind)) return;
       const pointer = `${list}/${escapeJsonPointerToken(key)}`;
       if (pointer.length > MAX_LISTED_POINTER) return;
-      (seen ??= new Set()).add(group);
-      if (into.missing.listed.length === MAX_LISTED)
-        unlisted.add(pointer, extraKind);
+      if (kinds) kinds.add(kind);
+      else (seen ??= new Map()).set(tag, new Set([kind]));
+      if (into.missing.listed.length < MAX_LISTED) return;
+      if (extraXmlKind) {
+        if (kind) unlisted.xmlKinds.push(pointer);
+      } else unlisted.add(pointer, extraKind);
     };
     from.forEach((item, index) => {
       const member = members[index];
@@ -597,6 +614,10 @@ export const diffNamedMembers = (
   });
   return {
     ...change,
+    xmlKinds: {
+      added: unlisted.added.xmlKinds,
+      removed: unlisted.removed.xmlKinds,
+    },
     forCounts: {
       ...change,
       added: [...change.added, ...unlisted.added.paths()],

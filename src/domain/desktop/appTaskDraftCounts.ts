@@ -5,6 +5,7 @@ import type { DesktopTaskCheckInput } from "./appTask.js";
 import type { DesktopStateDifference } from "./stateChanges.js";
 import { listSteps, recordOfField } from "./appTaskDraftSteps.js";
 import { isXmlElement, resolvePointer } from "./viewPointer.js";
+import { xmlCountKind } from "./attributeRank.js";
 import { spellCondition } from "./viewSelector.js";
 
 type Suggestion = DesktopTaskCheckInput;
@@ -84,8 +85,6 @@ export const changedMemberCounts = <
   }
   return checks;
 };
-
-const KIND_KEY = /^(?:[^:]*:)?(?:type|kind|shape)$/iu;
 
 export interface CountContext {
   readonly file: string;
@@ -183,18 +182,14 @@ const kindOf = (
   before?: JsonValue,
 ) => {
   if (!isXmlElement(member)) return undefined;
-  const key = Object.keys(member.attributes).find((name) =>
-    KIND_KEY.test(name),
-  );
-  const value = key === undefined ? undefined : member.attributes[key];
-  return key === undefined ||
-    typeof value !== "string" ||
-    value.includes("][") ||
-    eachOwn(counts, list, member.name, key) ||
-    (before !== undefined &&
-      (!isXmlElement(before) || before.attributes[key] !== value))
-    ? undefined
-    : { key, value };
+  const kind = xmlCountKind(member.attributes);
+  if (!kind || eachOwn(counts, list, member.name, kind.key)) return undefined;
+  if (
+    before !== undefined &&
+    (!isXmlElement(before) || before.attributes[kind.key] !== kind.value)
+  )
+    return undefined;
+  return kind;
 };
 
 const keyOf = ({ list, tag, kind }: Counted) =>
@@ -280,11 +275,12 @@ const editedList = (
 export const draftCounts = (
   context: CountContext,
   change: Pick<DesktopStateDifference, "added" | "changed" | "removed">,
+  extraKinds?: Pick<DesktopStateDifference, "added" | "removed">,
 ): { readonly checks: Suggestion[]; readonly guards: Suggestion[] } => {
   const { ends } = context;
   const cache = newCountCache();
   const changed = new Map<string, Counted>();
-  const note = (pointer: string, view: JsonValue | null) => {
+  const candidate = (pointer: string, view: JsonValue | null) => {
     const list = listOf(pointer);
     const value = resolvePointer(view, pointer, "xml");
     if (
@@ -296,25 +292,43 @@ export const draftCounts = (
     )
       return;
     const kind = kindOf(countsFor(cache, view), list, value);
-    const counted = { list, tag: value.name, ...(kind && { kind }) };
-    changed.set(keyOf(counted), counted);
+    return { list, tag: value.name, ...(kind && { kind }) };
+  };
+  const note = (pointer: string, view: JsonValue | null) => {
+    const counted = candidate(pointer, view);
+    if (counted) changed.set(keyOf(counted), counted);
   };
   for (const pointer of change.added) note(pointer, ends.final);
   for (const pointer of change.removed) note(pointer, ends.baseline);
+  const measure = (counted: Counted) => {
+    const seed = memberCount(countsFor(cache, ends.baseline), counted);
+    const end = memberCount(countsFor(cache, ends.final), counted);
+    if (seed === end || Math.max(seed, end) <= 1) return undefined;
+    const check = countAt(context, counted, end);
+    return check && { check, delta: end - seed };
+  };
   const checks = changedMemberCounts(
     changed.values(),
     ({ list, tag }) => ({ list, tag }),
-    (counted) => {
-      const seed = memberCount(countsFor(cache, ends.baseline), counted);
-      const end = memberCount(countsFor(cache, ends.final), counted);
-      if (seed === end || Math.max(seed, end) <= 1) return undefined;
-      const check = countAt(context, counted, end);
-      return check && { check, delta: end - seed };
-    },
+    measure,
   );
   const changedTags = new Set(
     [...changed.values()].map(({ list, tag }) => `${list}\u0000${tag}`),
   );
+  const supplement = (pointers: readonly string[], view: JsonValue | null) => {
+    for (const pointer of pointers) {
+      if (checks.length === MAX_COUNTS) break;
+      const counted = candidate(pointer, view);
+      if (!counted?.kind || changed.has(keyOf(counted))) continue;
+      changed.set(keyOf(counted), counted);
+      const result = measure(counted);
+      if (result) checks.push(result.check);
+    }
+  };
+  if (extraKinds) {
+    supplement(extraKinds.added, ends.final);
+    supplement(extraKinds.removed, ends.baseline);
+  }
   const edited = new Map<string, EditedCount>();
   for (const pointer of change.changed) {
     const counted = context.noisy(pointer)

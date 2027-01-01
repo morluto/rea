@@ -74,6 +74,78 @@ it.each(["json", "zip"] as const)(
   },
 );
 
+it.each([false, true])(
+  "keeps the XML total and checks late connectors in a free slot (typed boxes: %s)",
+  (typed) => {
+    const file = "Documents/diagram.xml";
+    const boxes = Array.from(
+      { length: 100 },
+      (_, i) => `<object id="b${i}"${typed ? ' type="Box"' : ""}/>`,
+    ).join("");
+    const diagram = (content: string) => xml(`<layer>${content}</layer>`);
+    const line = '<object id="first" type="Line"/>';
+    const next = '<object id="next" type="Line"/>';
+    const circle = '<object id="other" type="Circle"/>';
+    const small = line;
+    const large = line + boxes + next;
+    for (const [before, after, wrong] of [
+      [small, large, line + boxes + circle],
+      [large, small, circle],
+    ] as const) {
+      const { suggested, guards } = draftFile(
+        file,
+        "xml",
+        diagram(before),
+        diagram(after),
+      );
+      const accepts = (content: string) =>
+        passing(file, diagram(content), [...suggested, ...guards]).every(
+          Boolean,
+        );
+      expect(accepts(after)).toBe(true);
+      expect(accepts(after + circle)).toBe(false);
+      if (!typed) expect(accepts(wrong)).toBe(false);
+      expect(suggested.length).toBeLessThanOrEqual(10);
+    }
+  },
+);
+
+it("reserves a sample for a different XML tag after 201 object kinds", () => {
+  const objects = Array.from(
+    { length: 201 },
+    (_, i) => `<object id="o${i}" type="kind${i}"/>`,
+  ).join("");
+  const small = xml("<layer/>");
+  const large = xml(
+    `<layer>${objects}<label id="first"/><label id="second"/></layer>`,
+  );
+  for (const [before, after, expected] of [
+    [small, large, 2],
+    [large, small, 0],
+  ] as const) {
+    const { suggested } = draftFile(
+      "Documents/layer.xml",
+      "xml",
+      before,
+      after,
+    );
+    expect(suggested).toContainEqual(
+      expect.objectContaining({
+        kind: "member_count",
+        matching: "[name=label]",
+        equals: expected,
+      }),
+    );
+    const change = diffNamedMembers(before, after);
+    for (const direction of ["added", "removed"] as const)
+      expect(
+        change.forCounts[direction].length -
+          change[direction].length +
+          change.xmlKinds[direction].length,
+      ).toBeLessThanOrEqual(100);
+  }
+});
+
 describe("counts across kinds of records", () => {
   it.each(["json", "zip"] as const)(
     "checks a new %s kind after another kind fills the displayed paths",
