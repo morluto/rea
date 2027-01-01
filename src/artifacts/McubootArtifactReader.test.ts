@@ -439,6 +439,25 @@ it.each<readonly [string, number, (padding: Buffer) => void, number | null]>([
   },
 );
 
+it("marks coverage unknown when the reserved image_header _pad1 field is nonzero", async () => {
+  const image = buildMcubootImage({ pad1: 0xdead_beef });
+  const path = await writeMcuboot("reserved-pad1.bin", image);
+  const snapshot = await scanCanonicalArtifactInventory(path);
+  expect(snapshot.coverage).toMatchObject({ status: "unknown" });
+  expect(snapshot.limitations).toEqual(
+    expect.arrayContaining([
+      expect.stringContaining(
+        "The MCUboot image_header _pad1 field at offset 28 is 0xdeadbeef; MCUboot reserves this field and its nonzero value is not interpreted.",
+      ),
+    ]),
+  );
+  expect(
+    snapshot.occurrences
+      .filter((row) => row.logical_path !== ".")
+      .map((row) => row.logical_path),
+  ).toEqual(["payload.bin", "tlv.bin"]);
+});
+
 it("fails a file cut inside the unprotected TLV info header", async () => {
   const cut = Buffer.concat([
     buildMcubootImage({ omitUnprotectedTlv: true }),

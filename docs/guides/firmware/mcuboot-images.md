@@ -34,21 +34,22 @@ fixed header. A four-byte file containing `3c b8 f3 96` instead gives
 Root `format_metadata` has kind `mcuboot` and records the 32-byte
 `image_header` fields together with parsed TLV summaries:
 
-| Field                                    | Meaning                                                                                     |
-| ---------------------------------------- | ------------------------------------------------------------------------------------------- |
-| `load_address`                           | `ih_load_addr` (`0` when the image does not declare a RAM load destination)                 |
-| `header_size`, `image_size`              | `ih_hdr_size` (`>= 32`) and `ih_img_size` payload byte length                               |
-| `protected_tlv_size`                     | `ih_protect_tlv_size` (`0` when no `0x6908` protected TLV area is present)                  |
-| `unprotected_tlv_size`                   | `it_tlv_tot` of the `0x6907` unprotected TLV area, or `null` when absent                    |
-| `flags`, `flag_names`, `unknown_flags`   | Raw `ih_flags` bitmask, decoded MCUboot flag names, and any unrecognized bits               |
-| `version`                                | `major`, `minor`, `revision`, `build_num` and `major.minor.revision+build_num` text         |
-| `security_counter`                       | First `SEC_CNT` (`0x50`) value in file order, or `null` if absent                           |
-| `dependencies`                           | Protected and unprotected `DEPENDENCY` (`0x40`) records                                     |
-| `digests`, `signatures`                  | Declared `SHA256`/`SHA384`/`SHA512` check verdicts and `unverified` signature TLV summaries |
-| `encrypted`, `encryption_tlvs`           | Whether header flags or `ENC_*` (`0x30..0x34`) TLVs declare payload encryption              |
-| `compressed`                             | Whether `ih_flags` sets an LZMA1, LZMA2 or ARM Thumb compression flag                       |
-| `tlv_records`, `omitted_tlv_records`     | First 128 TLV record headers (`area`, `index`, `type`, `type_name`, `offset`, `length`)     |
-| `trailing_bytes`, `trailing_erased_only` | Bytes following the last TLV block and whether all of them equal `0xff`                     |
+| Field                                    | Meaning                                                                                                |
+| ---------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `load_address`                           | `ih_load_addr` (`0` when the image does not declare a RAM load destination)                            |
+| `header_size`, `image_size`              | `ih_hdr_size` (`>= 32`) and `ih_img_size` payload byte length                                          |
+| `protected_tlv_size`                     | `ih_protect_tlv_size` (`0` when no `0x6908` protected TLV area is present)                             |
+| `unprotected_tlv_size`                   | `it_tlv_tot` of the `0x6907` unprotected TLV area, or `null` when absent                               |
+| `flags`, `flag_names`, `unknown_flags`   | Raw `ih_flags` bitmask, decoded MCUboot flag names, and any unrecognized bits                          |
+| `version`                                | `major`, `minor`, `revision`, `build_num` and `major.minor.revision+build_num` text                    |
+| `pad1`                                   | Stored `_pad1` word (`0` in images that follow the upstream header); nonzero leaves coverage `unknown` |
+| `security_counter`                       | First `SEC_CNT` (`0x50`) value in file order, or `null` if absent                                      |
+| `dependencies`                           | Protected and unprotected `DEPENDENCY` (`0x40`) records                                                |
+| `digests`, `signatures`                  | Declared `SHA256`/`SHA384`/`SHA512` check verdicts and `unverified` signature TLV summaries            |
+| `encrypted`, `encryption_tlvs`           | Whether header flags or `ENC_*` (`0x30..0x34`) TLVs declare payload encryption                         |
+| `compressed`                             | Whether `ih_flags` sets an LZMA1, LZMA2 or ARM Thumb compression flag                                  |
+| `tlv_records`, `omitted_tlv_records`     | First 128 TLV record headers (`area`, `index`, `type`, `type_name`, `offset`, `length`)                |
+| `trailing_bytes`, `trailing_erased_only` | Bytes following the last TLV block and whether all of them equal `0xff`                                |
 
 Inventory exposes up to three byte-range occurrences:
 
@@ -159,6 +160,11 @@ option, `imgtool` requires zeros there. Padding that is entirely `0x00` or
 `0xff` is not reported. Anything else, including a fill from another
 `--erased-val`, adds a limitation with the offset of the first byte that breaks
 the fill and leaves coverage `unknown`.
+
+The image_header `_pad1` word at offset 28 is reserved by MCUboot. A nonzero
+value is reported in a limitation that names the stored word and leaves
+inventory coverage `unknown`; the decoded header, TLVs and entries stay
+readable.
 
 For an unencrypted, uncompressed image, extract `payload.bin` and pass it to
 `open_binary` with `format: "raw-binary"` and the target CPU architecture.

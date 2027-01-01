@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Report a nonzero MCUboot image_header `_pad1` reserved word as a limitation and leave coverage `unknown` while keeping decoded entries.
+
 - Let a cancelled JVM member page read return while a previous file close is retried. [#26916](https://github.com/morluto/rea/pull/26916) Thanks @XiaoBinGan.
 
 - Let cancelled ELF note, dependency, unwind, build-config and kernel-module inspections return while a previous file close finishes. [#26897](https://github.com/morluto/rea/pull/26897) Thanks @XiaoBinGan.
