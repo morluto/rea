@@ -24,9 +24,12 @@ const inspector = async () => {
   const path = join(await createTestTempDirectory("rea-joblib-"), "model");
   const provider = new ModelArtifactProvider();
   onTestFinished(() => provider.close());
-  return async (bytes: Buffer) => {
+  return async (
+    bytes: Buffer,
+    budgets: { max_pickle_opcodes?: number } = {},
+  ) => {
     await writeFile(path, bytes);
-    return provider.inspect({ path, hash: "header" });
+    return provider.inspect({ path, hash: "header", ...budgets });
   };
 };
 
@@ -89,6 +92,23 @@ it("reads past the raw arrays in a file joblib 1.6.0 wrote", async () => {
       name: "numpy._core.multiarray._reconstruct",
     },
   ]);
+});
+
+it("charges the inner pickle to the same opcode budget as the file", async () => {
+  const inspect = await inspector();
+  const admitted = await inspect(JOBLIB_160_DUMP, { max_pickle_opcodes: 236 });
+  if (!admitted.ok) throw admitted.error;
+  expect(
+    modelArtifactSchema.parse(admitted.value).pickle?.streams,
+  ).toMatchObject([{ opcode_count: 168 }, { opcode_count: 68 }]);
+  const refused = await inspect(JOBLIB_160_DUMP, { max_pickle_opcodes: 235 });
+  if (refused.ok) throw new Error("The opcode budget was exceeded");
+  expect(projectAnalysisError(refused.error)).toMatchObject({
+    code: "resource_constraint",
+    details: {
+      limit: { parameter: "max_pickle_opcodes", effective_value: 235 },
+    },
+  });
 });
 
 it("reports every cut of a joblib file as truncated", async () => {
