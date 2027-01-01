@@ -509,7 +509,8 @@
     "vitest": "5.1.2"
   },
   "optionalDependencies": {
-    "frida": "17.31.1"
+    "frida": "17.31.1",
+    "longmemory": "^2.1.6"
   },
   "allowScripts": {
     "frida@17.31.1": true
