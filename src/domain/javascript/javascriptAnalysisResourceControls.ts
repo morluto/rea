@@ -1,7 +1,7 @@
 import { timerDurationMsSchema } from "../analysisResourceLimits.js";
 import { parameterBudgetLimit } from "../parameterBudget.js";
 import {
-  JAVASCRIPT_SEMANTIC_PRECISION_DEFAULTS,
+  semanticPrecisionDefaultsText,
   javaScriptSemanticPrecisionSchema,
 } from "./javascriptSemanticPrecision.js";
 import { z } from "zod";
@@ -196,15 +196,11 @@ export const javaScriptAnalysisResourceControlsSchema = z.strictObject({
     .describe(
       "complete (default) parses, static-analyzes and semantic-analyzes every selected source. structure-only returns static and application-graph facts without semantic analysis: no semantic IR, semantic graph or semantic traces are produced, which bounds large-application analysis time and retention; request complete analysis of selected sources afterwards for semantic detail.",
     ),
-  semantic_precision: javaScriptSemanticPrecisionSchema.optional().describe(
-    `Per-source evaluator budgets. Omitted fields preserve defaults: ${Object.entries(
-      JAVASCRIPT_SEMANTIC_PRECISION_DEFAULTS,
-    )
-      .map(([name, value]) => `${name} ${String(value)}`)
-      .join(
-        ", ",
-      )}. Raising these does not raise graph retention, worker memory, transfer or parent result budgets; cyclic and unsupported values remain unknown.`,
-  ),
+  semantic_precision: javaScriptSemanticPrecisionSchema
+    .optional()
+    .describe(
+      `Per-source evaluator budgets. Omitted fields preserve defaults: ${semanticPrecisionDefaultsText}. Raising these does not raise graph retention, worker memory, transfer or parent result budgets; cyclic and unsupported values remain unknown.`,
+    ),
   max_semantic_nodes: z
     .number()
     .int()

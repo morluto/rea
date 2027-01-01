@@ -51,6 +51,7 @@ const NUGET_NUPKG_FOLDER_ROLES = [
   "build",
   "buildTransitive",
   "buildMultiTargeting",
+  "buildCrossTargeting",
   "content",
   "contentFiles",
   "tools",

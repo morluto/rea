@@ -9,7 +9,6 @@ import {
 } from "../resources/index.js";
 import type { ExecutionOptions } from "../ports/AnalysisProvider.js";
 import type { V8CodeCachePort } from "../ports/v8CodeCache/V8CodeCachePort.js";
-import { parameterFileSizeConstraint } from "../domain/analysisErrorCore.js";
 import {
   MAX_INSPECT_V8_CODE_CACHE_MIN_STRING_BYTES,
   v8CodeCacheBudgetLimit,
@@ -70,7 +69,7 @@ export class V8CodeCacheProvider implements V8CodeCachePort {
             ),
         );
         return ok(result);
-      });
+      }, options?.signal);
     } catch (cause) {
       return err(v8CodeCacheFailure(cause, input, observed, completed));
     }
@@ -91,18 +90,13 @@ const v8CodeCacheFailure = (
       path: input.path,
       description: "V8 code cache",
       fallbackMessage: "V8 code cache inspection failed.",
-      reportedReaderLimits: {
-        max_file_bytes: input.max_file_bytes,
-        max_strings: input.max_strings,
-      },
-      fileSize: (failure) =>
-        parameterFileSizeConstraint(
-          OPERATION,
-          failure.message,
-          v8CodeCacheBudgetLimit("max_file_bytes", input.max_file_bytes),
-          failure.observedBytes,
-          { cause: failure },
+      readerLimits: {
+        fileSize: v8CodeCacheBudgetLimit(
+          "max_file_bytes",
+          input.max_file_bytes,
         ),
+        context: { max_strings: input.max_strings },
+      },
       recognise: (failure) => {
         if (
           isParseLimit(failure, V8_CODE_CACHE_FORMAT) &&

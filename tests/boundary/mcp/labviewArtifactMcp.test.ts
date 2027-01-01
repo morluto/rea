@@ -1,33 +1,18 @@
+import { providerlessMcp } from "../../support/mcp/providerlessMcp.js";
+import { cancelledToolCall } from "../../support/mcp/cancelledToolCall.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { ANALYSIS_VIEW_PAGE_BYTES } from "../../../src/domain/analysisView/analysisViewErrors.js";
 import { silentLogger } from "../../../src/logger.js";
-import { createServer } from "../../../src/server/createServer.js";
-import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { buildLabviewRsrc } from "../../fixtures/labview/rsrc.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
-import { phaseArrival, settledCause } from "../../support/lifecycleHarness.js";
-import { observeToolCall } from "../../support/mcpToolCallObserver.js";
 
 const connect = async () => {
-  const session = createTestBinarySession(() => {
-    throw new Error("No deep provider should start");
-  });
-  const server = createServer(
-    { kind: "session", session },
-    { environment: {}, logger: silentLogger },
-  );
-  const client = await linkFixtureClient(server, {
-    name: "labview-test",
-    version: "1",
-  });
-  onTestFinished(async () => {
-    await client.close();
-    await server.close();
-    await session.close();
+  const { client, session } = await providerlessMcp({
+    environment: {},
+    logger: silentLogger,
   });
   return { client, session };
 };
@@ -248,10 +233,7 @@ it("cancels a cold retained LabVIEW sections index and rebuilds it on retry", as
       },
     },
   };
-  const controller = new AbortController();
-  const reason = new Error("cancel LabVIEW section indexing");
-  const queued = phaseArrival();
-  const observed = observeToolCall(request.name, { kind: "none" });
+  const cancelled = cancelledToolCall(client, request);
   const keys = new Set(blocks.map(({ ident }) => ident));
   const set = Map.prototype.set;
   let inserted = 0;
@@ -267,33 +249,18 @@ it("cancels a cold retained LabVIEW sections index and rebuilds it on retry", as
       value.length === 0 &&
       ++inserted === 1
     ) {
-      setImmediate(() => controller.abort(reason));
-      queued.arrive();
+      cancelled.cancelNextTurn();
     }
     return set.call(this, key, value);
   });
   onTestFinished(() => {
-    controller.abort();
     indexed.mockRestore();
-    observed.restore();
   });
 
-  const pending = settledCause(
-    client.callTool(request, { signal: controller.signal }),
-  );
-  await queued.reached(pending, "cancel during LabVIEW section indexing");
-  expect(await pending).toMatchObject({
-    code: "REQUEST_TIMEOUT",
-    message: expect.stringContaining(reason.message),
-  });
-  await observed.settled(
-    new Promise<never>(() => undefined),
-    "LabVIEW section index cancellation",
-  );
-  observed.restore();
+  await cancelled.run();
   const cancelledAt = inserted;
   expect.soft(cancelledAt).toBeLessThan(count);
-  expect.soft(observed.replies).toEqual([]);
+  expect.soft(cancelled.replies).toEqual([]);
   expect(recordIds()).toEqual(before);
   await expect(client.ping()).resolves.toEqual({});
 

@@ -14,7 +14,7 @@ import type { SetupClient } from "./SupportedClients.js";
 import {
   aggregateUninstallStatus,
   item,
-  type UninstallAction,
+  uninstallItemActions,
   type UninstallFileSystem,
   type UninstallItem,
 } from "./UninstallShared.js";
@@ -202,20 +202,16 @@ export const registrationRemovalDocument = (
 export const collapseUninstallItems = (
   items: readonly UninstallItem[],
 ): UninstallItem[] => {
-  const grouped = new Map<string, UninstallAction[]>();
+  const grouped = new Map<string, UninstallItem[]>();
   for (const next of items) {
-    const { name, actions, ...action } = next;
-    const group = grouped.get(name) ?? [];
-    group.push(
-      ...(actions !== undefined && actions.length > 0 ? actions : [action]),
-    );
-    grouped.set(name, group);
+    const group = grouped.get(next.name);
+    if (group === undefined) grouped.set(next.name, [next]);
+    else group.push(next);
   }
-  return [...grouped].map(([name, actions]) => {
-    const first = actions[0];
-    if (first === undefined)
-      throw new Error("Uninstall outcome group has no actions.");
-    if (actions.length === 1) return { name, ...first };
+  return [...grouped].map(([name, group]) => {
+    const [first, ...others] = group;
+    if (first !== undefined && others.length === 0) return first;
+    const actions = group.flatMap(uninstallItemActions);
     const status = aggregateUninstallStatus(actions);
     return {
       name,

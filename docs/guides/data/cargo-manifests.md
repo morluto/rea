@@ -71,7 +71,21 @@ The source pointer stays `/project`. If both tables appear, `[package]` takes
 precedence. Edition 2024 and later reject the alias. When the edition is
 inherited or unreadable, a diagnostic marks support for the alias as unknown.
 
-A package setting that is present but is neither a string nor a
+`workspace.resolver` reports the first string declared in `[workspace]` or
+the selected package table, in that order. For example, `resolver = 2`
+in `[workspace]` produces an `invalid-manifest-form` diagnostic at
+`/workspace/resolver` and leaves coverage partial. Use `resolver = "2"`
+to declare the string. A non-string package resolver produces
+`invalid-package-table` at its own source pointer.
+
+Cargo accepts resolver strings `"1"`, `"2"` and `"3"`. Specify the field
+in just one table. An unsupported string or a string in both `[workspace]`
+and the selected package table produces `invalid-manifest-form` and partial
+coverage. The reported string preserves what was written. If both tables
+declare a string, the diagnostic points to `/workspace/resolver` and the
+workspace value remains visible.
+
+A package setting such as `edition` that is present but is neither a string nor a
 `workspace = true` inheritance is reported as an `invalid-package-table`
 diagnostic and kept as absent, so a malformed `edition` never silently becomes a
 pre-2024 default: edition-dependent interpretation such as `default_features`
@@ -200,10 +214,10 @@ The row at `/workspace/dependencies/serde` has `source: "registry"` and
 `max_file_bytes` and `max_fact_bytes` each default to 32 MiB and accept values
 from 1 byte up to 256 MiB. Raising `max_file_bytes` allows reading a larger
 manifest without raising `max_fact_bytes`. A virtual workspace with only
-`resolver = "3"` needs two fact bytes for that string. If the manifest also
-declares a package resolver, only the reported workspace value counts.
-Retained facts are charged separately
-before they are stored, so a manifest small enough to read can still be refused
+`resolver = "3"` needs two fact bytes for that string. A duplicate resolver
+also costs the diagnostic message and source pointer, while the second
+string is omitted. REA charges retained facts before storing them, so a
+manifest small enough to read can still be refused
 with `details.limit` for `max_fact_bytes` rather than silently truncated;
 because parsing stops at the first excess inventory step, that refusal omits
 `required_value`. When an observed file size fits within 256 MiB, a file-size

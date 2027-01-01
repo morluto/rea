@@ -4,6 +4,7 @@ import { join } from "node:path";
 
 import { createPackageWithOptions } from "@electron/asar";
 import { describe, expect, it } from "vitest";
+import { parse as parseYaml } from "yaml";
 
 import { workspaceCliTest } from "../../support/cli/workspaceCliFixture.js";
 
@@ -89,6 +90,34 @@ describe("CLI output argument boundary", () => {
       ]),
     ).toMatchObject({ ok: false, code: "UNSUPPORTED_OUTPUT_COMBINATION" });
   });
+
+  it.each([
+    ...Array.from({ length: 0x9f - 0x7f + 1 }, (_, index) =>
+      String.fromCodePoint(0x7f + index),
+    ),
+    "\u2028",
+    "\u2029",
+    "\ufffe",
+    "\uffff",
+  ])(
+    "preserves special characters in YAML argument errors (%j)",
+    (character) => {
+      const validation = outputValidation([
+        "guidance",
+        "--format",
+        "yaml",
+        "--token-limit",
+        `x${character}y`,
+      ]);
+      if (validation.ok) throw new Error("Expected an invalid token limit");
+      const text = renderCliOutputArgumentError(validation);
+      expect(text).not.toContain(character);
+      expect(parseYaml(text)).toEqual({
+        ok: false,
+        error: { code: "INVALID_OUTPUT_VALUE", message: validation.message },
+      });
+    },
+  );
 
   it("rejects token windows that would corrupt structured output", () => {
     for (const format of ["json", "jsonl", "yaml"] as const) {

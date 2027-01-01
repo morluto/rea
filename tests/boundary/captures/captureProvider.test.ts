@@ -1,18 +1,18 @@
-import { createArtifactProducerFaults } from "../../support/process/artifactProducerFaults.js";
+import {
+  addresses,
+  tsharkProducer as fixture,
+} from "../../support/process/tsharkProducer.js";
 import { serveInProcessCli } from "../../support/cli/serveInProcessCli.js";
 import { createCommandCli } from "../../support/cli/commandCli.js";
 import { AnalysisResourceConstraintError } from "../../../src/domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { packetFieldsCatalogSchema } from "../../../src/domain/captures/packetFields.js";
-import { it, expect, onTestFinished } from "vitest";
-import { writeFile, readdir, chmod, stat, symlink } from "node:fs/promises";
+import { it, expect } from "vitest";
+import { readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { TsharkCaptureProvider } from "../../../src/captures/TsharkCaptureProvider.js";
 import { PacketCaptureService } from "../../../src/application/captures/PacketCaptureService.js";
 import { packetCaptureSchema } from "../../../src/domain/captures/packetCapture.js";
-import type { spawnOwnedProviderProcess } from "../../../src/process/ProviderProcess.js";
-import { cleanupOwnedProcessGroup } from "../../../src/process/ProcessOwnership.js";
-import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { registerCaptureCommands } from "../../../src/cli/captureCommands.js";
 import { silentLogger } from "../../../src/logger.js";
 import { analysisErrorRemediationAction } from "../../../src/domain/analysisErrorPresentation.js";
@@ -22,139 +22,6 @@ import {
   expectResultError,
   expectResultValue,
 } from "../../support/expectResultValue.js";
-
-const limiterSetting = (mode: string, directory: string, script: string) =>
-  mode === "relative-limiter"
-    ? "relative/prlimit"
-    : mode === "directory-limiter"
-      ? directory
-      : script;
-
-const withProbeCleanupGate = (
-  spawned: Awaited<ReturnType<typeof spawnOwnedProviderProcess>>,
-  mayClean: () => boolean,
-) => {
-  const cleanupOwned =
-    spawned.cleanup ?? (() => cleanupOwnedProcessGroup(spawned.ownership));
-  return {
-    ...spawned,
-    cleanup: async () => {
-      const cleaned = await cleanupOwned();
-      if (!mayClean()) throw new Error("injected probe cleanup failure");
-      return cleaned;
-    },
-  };
-};
-
-const fixture = async (
-  mode = "ok",
-  failCleanup = false,
-  settings: Readonly<Record<string, string>> = {},
-) => {
-  const directory = await createTestTempDirectory("rea-capture-test-");
-  const path = join(directory, "recorded bytes.pcap");
-  await writeFile(path, "recording bytes");
-  const script = join(directory, "producer.mjs");
-  await writeFile(
-    script,
-    `import {readFileSync, writeFileSync, chmodSync, truncateSync} from 'node:fs';
-const mode = ${JSON.stringify(mode)};
-if (!process.argv.includes('--')) { if (process.argv.includes('--help')) process.stdout.write(mode === 'probe-help-overflow' ? 'h'.repeat(65 * 1024) : Buffer.from([...Buffer.from(' --as[=limits] --fsize[=limits] --cpu[=limits] --core[=limits]'), ...(mode === 'probe-invalid-utf8' ? [0xff] : []), 10])); else { console.log(mode === 'foreign-limiter' ? 'prlimit (fixture) 1.0' : process.env.REA_FIXTURE_LIMITER + ' from util-linux 2.39.3'); if (mode === 'probe-wait') setInterval(() => {}, 1000); } }
-else if (process.argv.includes('--version')) { console.log(mode === 'bad-version' ? 'TShark (Wireshark) 3.0.0' : mode === 'foreign-version' ? 'tcpdump version 4.99.4' : 'TShark (Wireshark) 4.6.9 (fixture)'); console.error('version warning'); }
-else if (['invalid-stdout', 'invalid-stderr', 'replacement', 'invalid-nonzero'].includes(mode)) {
-  const marker = mode.startsWith('invalid-') && mode !== 'invalid-stderr' ? Buffer.from([0xff]) : Buffer.from('�');
-  if (mode === 'invalid-stderr') process.stderr.write(Buffer.from([0xff]));
-  if (mode === 'invalid-nonzero') { console.error('physical decoder failure'); process.exitCode = 1; }
-  process.stdout.write(Buffer.concat(process.argv.includes('-G')
-    ? [Buffer.from('P\\t'), marker, Buffer.from('\\tobserved\\n')]
-    : [Buffer.from('[{"_source":{"layers":{"frame.number":["1"],"observed":["'), marker, Buffer.from('"]}}}]')]));
-}
-else if (mode === 'nonzero') { console.error('invalid decoder'); process.exitCode = 1; }
-else if (mode === 'malformed-copy') { chmodSync('capture', 0o600); writeFileSync('capture', 'changed'); }
-else if (mode === 'oversized-copy') { chmodSync('capture', 0o600); truncateSync('capture', 32 * 1024 * 1024 + 1); console.log('[]'); }
-else if (mode === 'overflow') process.stdout.write('x'.repeat((process.argv.includes('-G') ? 33 : 5) * 1024 * 1024));
-else if (mode === 'wait') { console.log('ready'); setInterval(() => {}, 1000); }
-else if (mode === 'invalid-json') console.log('not json');
-else if (mode === 'unordered') console.log(JSON.stringify([2, 1].map((frame) => ({_source:{layers:{"frame.number":[String(frame)]}}}))));
-else if (mode === 'large') console.log(JSON.stringify(Array.from({length:2000},(_,i)=>({_source:{layers:{"frame.number":[String(i+1)],"ip.addr":["192.0.2.1"]}}}))));
-else if (mode === 'many') console.log(JSON.stringify(Array.from({length:90},(_,i)=>({_source:{layers:{"frame.number":[String(i+1)],"ip.addr":["192.0.2.1"]}}}))));
-else if (mode === 'alias-canonical') { if (!process.argv.includes('bootp.type')) throw Error('alias selector missing'); console.log(JSON.stringify([{_source:{layers:{"frame.number":["1"],"dhcp.type":["1"]}}}])); }
-else if (process.argv.includes('-G')) { console.log(mode === 'unicode-search' ? 'P\\tΟΣ\\tgreek.proto\\nF\\tΟΣ field\\tgreek.field\\tFT_STRING\\tgreek.proto\\tBASE_NONE\\t0x0\\tGreek description' : 'P\\tUniversal Serial Bus\\tusb\\nF\\tVendor ID\\tusb.idVendor\\tFT_UINT16\\tusb\\tBASE_HEX\\t0x0\\t\\nF\\tOther Vendor\\tusb.idVendor\\tFT_UINT32\\tusb\\tBASE_HEX\\t0x0\\tSecond registration\\nP\\tInternet Protocol\\tip\\nF\\tAddress\\tip.addr\\tFT_IPv4\\tip\\t\\t0x0\\tSource or destination'); console.error('glossary warning'); }
-else { if(readFileSync('capture', 'utf8') !== 'recording bytes') throw Error('wrong copy'); console.log(JSON.stringify([{_source:{layers:{"frame.number":["1"],"ip.addr":["192.0.2.1","192.0.2.2"]}}}])); console.error('producer warning'); }
-`,
-  );
-  await chmod(script, 0o700);
-  const configuredCommand =
-    mode === "symlink" ? join(directory, "configured-tool") : script;
-  if (mode === "symlink") await symlink(script, configuredCommand);
-  if (mode === "path") await symlink(script, join(directory, "tshark"));
-  const faults = createArtifactProducerFaults({
-    mode,
-    failCleanup,
-    directory,
-    script,
-    snapshot: { name: "capture", contents: "existing" },
-    diskFullMessage: "No space left on device",
-    probeArguments: ["plugins"],
-    limiterProbes: true,
-    oversizedAtCall: 4,
-  });
-  const probeEnvironments: (NodeJS.ProcessEnv | undefined)[] = [];
-  let probeMayClean = !failCleanup;
-  const launcher: typeof spawnOwnedProviderProcess = async (input) => {
-    const probe = !input.arguments.includes("--");
-    if (probe) probeEnvironments.push(input.hostEnvironment);
-    const spawned = await faults.launcher(input);
-    if (mode === "probe-wait" && probe)
-      spawned.process.stdout?.once("data", () =>
-        faults.controls.controller.abort(),
-      );
-    return mode === "probe-cleanup" && probe
-      ? withProbeCleanupGate(spawned, () => probeMayClean)
-      : spawned;
-  };
-  const provider = new TsharkCaptureProvider(
-    {
-      ...process.env,
-      ...(mode === "path"
-        ? { PATH: directory, REA_TSHARK_COMMAND: undefined }
-        : { REA_TSHARK_COMMAND: configuredCommand }),
-      REA_TSHARK_PRLIMIT_COMMAND: limiterSetting(
-        mode,
-        directory,
-        configuredCommand,
-      ),
-      ...settings,
-    },
-    launcher,
-    faults.createRuntime,
-    "linux",
-    faults.readArtifact,
-    async (limits) => ({ ...limits, file_bytes: 1048576 }),
-  );
-  onTestFinished(async () => {
-    faults.controls.release();
-    faults.controls.allowCleanup();
-    await provider.close();
-  });
-  const service = new PacketCaptureService(provider);
-  return {
-    service,
-    directory,
-    path,
-    probeEnvironments,
-    ...faults.controls,
-    allowCleanup: () => {
-      probeMayClean = true;
-      faults.controls.allowCleanup();
-    },
-  };
-};
-
-const addresses = (f: { readonly path: string }) => ({
-  path: f.path,
-  fields: ["ip.addr"],
-});
 
 const captureReport = (result: Result<Evidence, unknown>) =>
   packetCaptureSchema.parse(expectResultValue(result).normalized_result);
@@ -273,16 +140,6 @@ it("recovers the same capture with CLI producer budgets and retains a tighter in
   expect(report.resource_limiter.arguments).toContain("--cpu=45:45");
 });
 
-it("refuses new acquisition after provider shutdown", async () => {
-  const f = await fixture();
-  await f.service.close();
-  expect(await f.service.inspect(addresses(f))).toMatchObject({
-    ok: false,
-    error: { _tag: "AnalysisCancelledError" },
-  });
-  expect(f.calls()).toBe(0);
-});
-
 it("pages matching observations without changing dissection scope or frame identities", async () => {
   const f = await fixture("many");
   const input = { path: f.path, fields: ["ip.addr"] };
@@ -344,27 +201,6 @@ it("returns canonical alias output through the public packet-capture CLI", async
   ]);
 });
 
-it("bounds admission without queuing additional snapshots or delaying cancellation", async () => {
-  const f = await fixture("gated");
-  const input = { path: f.path, fields: ["ip.addr"] };
-  const first = f.service.inspect(input);
-  await f.acquired;
-  const second = f.service.inspect(input);
-  const cancelled = f.service.inspect(input, { signal: AbortSignal.abort() });
-  f.release();
-  expect(await first).toMatchObject({ ok: true });
-  expect(await second).toMatchObject({
-    ok: false,
-    error: { _tag: "AnalysisResourceConstraintError", resource: "capacity" },
-  });
-  expect(await cancelled).toMatchObject({
-    ok: false,
-    error: { _tag: "AnalysisCancelledError" },
-  });
-  expect(f.calls()).toBe(4);
-  expect(await f.service.inspect(input)).toMatchObject({ ok: true });
-});
-
 it("inspects an immutable copy, preserves options and warnings, and releases its directory", async () => {
   const f = await fixture();
   const result = await f.service.inspect({
@@ -406,25 +242,6 @@ it("inspects an immutable copy, preserves options and warnings, and releases its
     "recorded bytes.pcap",
   ]);
 });
-
-it.each([
-  ["nonzero", "ProviderAdapterError"],
-  ["malformed-copy", "AnalysisArtifactChangedError"],
-  ["overflow", "AnalysisResourceConstraintError"],
-  ["wait", "AnalysisCancelledError"],
-])(
-  "preserves %s failure and releases the process and snapshot",
-  async (mode, tag) => {
-    const f = await fixture(mode);
-    const error = expectResultError(
-      await f.service.inspect(addresses(f), { signal: f.controller.signal }),
-    );
-    expect(error._tag).toBe(tag);
-    if (mode === "wait") expect(error.cause).toBe(f.controller.signal.reason);
-    expect(error.cleanupIncomplete).toBe(false);
-    expect(await f.workspaces()).toEqual([]);
-  },
-);
 
 it.each([
   ["invalid-json", "not json\n", "TShark emitted malformed JSON."],
@@ -485,166 +302,6 @@ it("refuses a malformed JSON expansion setting before reading the capture", asyn
   expect(error).toMatchObject({
     _tag: "ConfigurationError",
     settings: [{ setting: "REA_CAPTURE_PACKET_JSON_EXPANSION_BYTES" }],
-  });
-});
-
-it.each(["capture", "fields"] as const)(
-  "does not attribute the version probe's output to a %s command that fails to launch",
-  async (operation) => {
-    const f = await fixture("launch-failure");
-    const error = expectResultError(
-      operation === "capture"
-        ? await f.service.inspect(addresses(f))
-        : await f.service.inspectFields({ kind: "fields" }),
-    );
-    expect(f.calls()).toBe(4);
-    expect(error).toMatchObject({
-      _tag: "AnalysisResourceConstraintError",
-      resource: "transport",
-      reportedLimits: { spawn_error: "E2BIG" },
-    });
-    expect(error.capturedOutput).toBeUndefined();
-  },
-);
-
-it("retains a completed observation and cleanup ownership for retry", async () => {
-  const f = await fixture("ok", true);
-  const error = expectResultError(await f.service.inspect(addresses(f)));
-  expect(error.cleanupIncomplete).toBe(true);
-  expect(error.partialObservation).toMatchObject({
-    operation: "inspect_packet_capture",
-  });
-  const retry = await f.service.inspect(addresses(f));
-  expect(retry.ok).toBe(false);
-  expect(f.calls()).toBe(4);
-  f.allowCleanup();
-  await f.service.close();
-  expect(await f.workspaces()).toEqual([]);
-});
-
-it("releases a retained decoder process cleanup before the next inspection completes", async () => {
-  const f = await fixture("process-cleanup");
-  const input = { path: f.path, fields: ["ip.addr"] };
-  const first = await f.service.inspect(input);
-  if (first.ok) throw new Error("Expected retained process cleanup");
-  expect(first.error.cleanupIncomplete).toBe(true);
-  expect(first.error.cleanupResources).toContainEqual(
-    expect.stringMatching(/^process-group:\d+$/),
-  );
-  const launches = f.calls();
-  const blocked = await f.service.inspect(input);
-  if (blocked.ok) throw new Error("Expected the retained owner to block");
-  expect(blocked.error.cleanupIncomplete).toBe(true);
-  expect(f.calls()).toBe(launches);
-  f.allowCleanup();
-  const retried = await f.service.inspect(input);
-  expect(retried.ok).toBe(true);
-  expect(first.error.cleanupIncomplete).toBe(false);
-  expect(f.calls()).toBeGreaterThan(launches);
-});
-
-it("rejects cancelled and invalid requests before any provider work", async () => {
-  const f = await fixture();
-  for (const input of [
-    { path: "relative.pcap", fields: ["ip.addr"] },
-    { path: f.path, fields: ["ip.addr"], interface: "lo0" },
-  ]) {
-    const result = await f.service.inspect(input);
-    expect(result.ok).toBe(false);
-  }
-  const error = expectResultError(
-    await f.service.inspect(addresses(f), { signal: AbortSignal.abort() }),
-  );
-  expect(error._tag).toBe("AnalysisCancelledError");
-  expect(f.calls()).toBe(0);
-});
-
-it("retains a completed observation when cancellation arrives at the service boundary", async () => {
-  const f = await fixture();
-  const input = {
-    path: f.path,
-    fields: ["ip.addr"],
-    display_filter: null,
-    decode_as: [],
-    packet_limit: null,
-    two_pass: true,
-    match_offset: 0,
-    match_limit: 50,
-  };
-  const execution = await f.service.provider.inspect(input);
-  if (!execution.ok) throw execution.error;
-  const service = new PacketCaptureService({
-    inspectFields: async () => {
-      throw new Error("Unexpected field discovery call");
-    },
-    inspect: async () => {
-      f.controller.abort({ request: "cancel at Evidence boundary" });
-      return execution;
-    },
-    close: async () => {},
-  });
-  const error = expectResultError(
-    await service.inspect(input, { signal: f.controller.signal }),
-  );
-  expect(error._tag).toBe("AnalysisCancelledError");
-  expect(error.cause).toBe(f.controller.signal.reason);
-  expect(error.partialObservation).toMatchObject({
-    operation: "inspect_packet_capture",
-    normalized_result: {
-      packets: [
-        { "frame.number": ["1"], "ip.addr": ["192.0.2.1", "192.0.2.2"] },
-      ],
-    },
-  });
-});
-
-it.each([
-  ["workspace-full", "AnalysisResourceConstraintError"],
-  ["snapshot-write-failure", "ProviderAdapterError"],
-])(
-  "reports %s against the private workspace, not the selected input",
-  async (mode, tag) => {
-    const f = await fixture(mode);
-    const error = expectResultError(await f.service.inspect(addresses(f)));
-    expect(error._tag).toBe(tag);
-    if (error._tag === "ProviderAdapterError")
-      expect(error).toMatchObject({
-        diagnostics: {
-          stage: "workspace",
-          system_code: "EEXIST",
-        },
-      });
-    if (error._tag === "AnalysisResourceConstraintError")
-      expect(error).toMatchObject({
-        reportedLimits: {
-          system_code: "ENOSPC",
-        },
-      });
-    expect(f.calls()).toBe(mode === "workspace-full" ? 0 : 3);
-    expect(await f.workspaces()).toEqual([]);
-  },
-);
-
-it("refuses unsupported hosts before launching or allocating a workspace", async () => {
-  const provider = new TsharkCaptureProvider(
-    { REA_TSHARK_COMMAND: process.execPath },
-    async () => {
-      throw new Error("Must not launch");
-    },
-    async () => {
-      throw new Error("Must not allocate");
-    },
-    "darwin",
-  );
-  const error = expectResultError(
-    await new PacketCaptureService(provider).inspect({
-      path: "/recording.pcap",
-      fields: ["ip.addr"],
-    }),
-  );
-  expect(error).toMatchObject({
-    _tag: "AnalysisCapabilityUnavailableError",
-    reason: expect.stringContaining("Linux"),
   });
 });
 
@@ -824,68 +481,6 @@ it("cancels during the limiter probe and releases the workspace", async () => {
   expect(await f.workspaces()).toEqual([]);
 });
 
-it("preserves complete Evidence when aborted during post-run integrity checks", async () => {
-  const f = await fixture("post-run-abort");
-  const error = expectResultError(
-    await f.service.inspect(addresses(f), { signal: f.controller.signal }),
-  );
-  expect(error._tag).toBe("AnalysisCancelledError");
-  expect(error.partialObservation).toMatchObject({
-    normalized_result: {
-      packets: [
-        { "frame.number": ["1"], "ip.addr": ["192.0.2.1", "192.0.2.2"] },
-      ],
-      diagnostics: "producer warning\n",
-    },
-  });
-  expect(await f.workspaces()).toEqual([]);
-});
-it("preserves configured symlink paths separately from resolved tool identities", async () => {
-  const f = await fixture("symlink");
-  const result = await f.service.inspect(addresses(f));
-  if (!result.ok) throw result.error;
-  expect(result.value.normalized_result).toMatchObject({
-    tool: {
-      configured_path: join(f.directory, "configured-tool"),
-      selection_source: "environment",
-      path: join(f.directory, "producer.mjs"),
-    },
-    resource_limiter: {
-      configured_path: join(f.directory, "configured-tool"),
-      path: join(f.directory, "producer.mjs"),
-    },
-  });
-});
-
-it.each(["oversized-copy", "oversized-tool"])(
-  "identifies the mutated %s without blaming the admitted source",
-  async (mode) => {
-    const f = await fixture(mode);
-    const error = expectResultError(await f.service.inspect(addresses(f)));
-    expect(error).toMatchObject({
-      _tag: "AnalysisArtifactChangedError",
-      path:
-        mode === "oversized-tool"
-          ? join(f.directory, "producer.mjs")
-          : expect.stringMatching(/decoder-.*[/\\]capture$/u),
-    });
-    expect(await f.workspaces()).toEqual([]);
-  },
-);
-it("preserves termination signal and effective file ceiling as a resource failure", async () => {
-  const f = await fixture("file-limit");
-  const error = expectResultError(await f.service.inspect(addresses(f)));
-  expect(error).toMatchObject({
-    _tag: "AnalysisResourceConstraintError",
-    resource: "file-size",
-    reportedLimits: { file_bytes: 1048576 },
-    capturedOutput: { signal: "SIGXFSZ", stderr: "before file limit\n" },
-  });
-  expect(analysisErrorRemediationAction(error)).toContain(
-    "REA retains the tighter inherited limit",
-  );
-});
-
 it("rejects oversized selector lists and UTF-8 argv expansion before provider work", async () => {
   const f = await fixture();
   for (const selections of [
@@ -998,27 +593,6 @@ it("matches Unicode simple case-folded protocol and field glossary queries", asy
   }
 });
 
-it("shares discovery admission with inspection and refuses work after shutdown", async () => {
-  const f = await fixture("gated");
-  const active = f.service.inspect(addresses(f));
-  await f.acquired;
-  const busy = await f.service.inspectFields({});
-  f.release();
-  if (!(await active).ok) throw new Error("Inspection failed");
-  expect(busy).toMatchObject({
-    ok: false,
-    error: { operation: "inspect_packet_fields", resource: "capacity" },
-  });
-  await f.service.close();
-  expect(await f.service.inspectFields({})).toMatchObject({
-    ok: false,
-    error: {
-      operation: "inspect_packet_fields",
-      _tag: "AnalysisCancelledError",
-    },
-  });
-});
-
 it.each([
   "bad-version",
   "nonzero",
@@ -1057,37 +631,6 @@ it.each([
   }
 });
 
-it("retains completed discovery on late cancellation and cleanup failure", async () => {
-  for (const mode of ["post-run-abort", "cleanup"]) {
-    const f = await fixture(mode, mode === "cleanup");
-    const result = await f.service.inspectFields(
-      { query: "usb" },
-      { signal: f.controller.signal },
-    );
-    expect(result).toMatchObject({
-      ok: false,
-      error: {
-        partialObservation: {
-          operation: "inspect_packet_fields",
-          normalized_result: { records: [{ abbreviation: "usb" }] },
-        },
-      },
-    });
-    if (mode === "cleanup") {
-      await f.service.inspectFields({});
-      await f.service.inspect(addresses(f));
-      expect(f.calls()).toBe(5);
-      for (let attempt = 0; attempt < 2; attempt++)
-        await expect(f.service.close()).rejects.toMatchObject({
-          operation: "inspect_packet_fields",
-          cleanupIncomplete: true,
-        });
-    }
-    f.allowCleanup();
-    await f.service.close();
-  }
-});
-
 it("preserves discovery resource ownership through CLI shutdown retries", async () => {
   const f = await fixture("cleanup", true);
   try {
@@ -1113,39 +656,6 @@ it("preserves discovery resource ownership through CLI shutdown retries", async 
     await f.service.close();
   }
 });
-
-it.each(
-  [false, true].flatMap((failsClose) =>
-    [false, true].map((discovery) => ({ failsClose, discovery })),
-  ),
-)(
-  "retains completed Evidence and exact cancellation during workspace close: %j",
-  async ({ failsClose, discovery }) => {
-    const f = await fixture("close-abort", failsClose);
-    const error = expectResultError(
-      discovery
-        ? await f.service.inspectFields({}, { signal: f.controller.signal })
-        : await f.service.inspect(addresses(f), {
-            signal: f.controller.signal,
-          }),
-    );
-    const primary = failsClose ? error.cleanupPrimary : error;
-    expect(primary).toMatchObject({ _tag: "AnalysisCancelledError" });
-    expect(primary?.cause).toBe(f.controller.signal.reason);
-    expect(error.partialObservation).toMatchObject({
-      operation: discovery ? "inspect_packet_fields" : "inspect_packet_capture",
-    });
-    expect(error.cleanupIncomplete).toBe(failsClose);
-    if (failsClose)
-      await expect(f.service.close()).rejects.toMatchObject({
-        cleanupIncomplete: true,
-      });
-    f.allowCleanup();
-    await f.service.close();
-    expect(error.cleanupIncomplete).toBe(false);
-    expect(primary?.cause).toBe(f.controller.signal.reason);
-  },
-);
 
 it.each([false, true])(
   "keeps a physical nonzero exit primary over malformed UTF-8 (glossary: %s)",

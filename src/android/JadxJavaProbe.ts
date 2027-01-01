@@ -11,6 +11,8 @@ import {
 import {
   AnalysisCapabilityUnavailableError,
   AnalysisTimeoutError,
+  type CancelledOptions,
+  type CarriedCancellationReason,
   cancelledBy,
   carriedReason,
 } from "../domain/analysisErrorCore.js";
@@ -106,6 +108,26 @@ const projectRefusal = (
 
 export const JADX_JVM_BASE_ARGUMENTS = ["-XX:-UsePerfData"] as const;
 
+export const jadxProbeCancellation = (
+  cancellation: CarriedCancellationReason,
+  options: JadxJavaProbeOptions,
+  context: CancelledOptions = {},
+  inspectionCancellation?: AnalysisError,
+): AnalysisError => {
+  const operation = options.operation ?? "inspect_jadx_configuration";
+  const deadline = options.operationDeadline;
+  const reason = cancellation.carried;
+  if (deadline?.signal.aborted === true && reason === deadline.signal.reason)
+    return new AnalysisTimeoutError(operation, deadline.timeoutMs, {
+      ...context,
+      cause: reason,
+      ...jadxOperationTimeoutGuidance(deadline.timeoutMs),
+    });
+  return (
+    inspectionCancellation ?? cancelledBy(operation, cancellation, context)
+  );
+};
+
 export const inspectJadxJava = async (
   java: string,
   environment: Readonly<Record<string, string | undefined>>,
@@ -113,7 +135,9 @@ export const inspectJadxJava = async (
 ): Promise<Result<JavaModules, JadxJavaProbeRefusal>> => {
   const operation = options.operation ?? "inspect_jadx_configuration";
   try {
-    return await options.resourceOwner.run(async () => {
+    const probe = async (): Promise<
+      Result<JavaModules, JadxJavaProbeRefusal>
+    > => {
       let observed: Result<JavaModules, JadxJavaProbeRefusal> | undefined;
       try {
         await prepareOwnedCommand(options.signal);
@@ -189,22 +213,12 @@ export const inspectJadxJava = async (
                 }
               : {}),
           };
-          primary =
-            options.operationDeadline?.signal.aborted === true &&
-            reason === options.operationDeadline.signal.reason
-              ? new AnalysisTimeoutError(
-                  operation,
-                  options.operationDeadline.timeoutMs,
-                  {
-                    ...errorOptions,
-                    cause: reason,
-                    ...jadxOperationTimeoutGuidance(
-                      options.operationDeadline.timeoutMs,
-                    ),
-                  },
-                )
-              : (inspectionCancellation ??
-                cancelledBy(operation, carriedReason(reason), errorOptions));
+          primary = jadxProbeCancellation(
+            carriedReason(reason),
+            options,
+            errorOptions,
+            inspectionCancellation,
+          );
         } else if (inspectionCancellation !== undefined) {
           primary = inspectionCancellation;
         } else if (
@@ -271,6 +285,9 @@ export const inspectJadxJava = async (
           );
         throw bindProcessInspectionCancellations(cause, primary, operation);
       }
+    };
+    return await options.resourceOwner.run(probe, options.signal, (reason) => {
+      throw jadxProbeCancellation(carriedReason(reason), options);
     });
   } catch (cause: unknown) {
     if (cause instanceof AnalysisError) throw cause;

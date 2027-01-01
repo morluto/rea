@@ -510,26 +510,20 @@ describe("Zip64 end-of-central-directory", () => {
 });
 
 describe("EOCD that cannot describe the archive", () => {
-  it("refuses a fake empty EOCD planted in the real EOCD's comment", async () => {
-    const real = apkWithBlock([
-      { id: APK_BLOCK_ID.signatureV2, value: [1, 2, 3, 4] },
-    ]);
-    real.set([0x50, 0x4b, 0x03, 0x04], 0);
-    const fake = new Bytes()
-      .u32(0x06054b50)
-      .u16(0)
-      .u16(0)
-      .u16(0)
-      .u16(0)
-      .u32(0)
-      .u32(0)
-      .u16(0);
-    real[real.length - 2] = fake.b.length;
-    const bytes = Uint8Array.from([...real, ...fake.b]);
-    const tail = await parseZipTail(bytes);
-    expect(tail.ok).toBe(false);
-    if (tail.ok) return;
-    expect(tail.error.kind).toBe("malformed-zip");
+  it.each([
+    ["entries", [8, 10]],
+    ["directory bytes", [12]],
+  ])("refuses no %s beside a local file header", async (_name, fields) => {
+    const bytes = apkWithBlock([]);
+    bytes.set([0x50, 0x4b, 0x03, 0x04], 0);
+    const eocd = bytes.length - 22;
+    expect((await parseZipTail(bytes)).ok).toBe(true);
+    for (const field of fields)
+      new DataView(bytes.buffer).setUint16(eocd + field, 0, true);
+    expect(await parseZipTail(bytes)).toMatchObject({
+      ok: false,
+      error: { kind: "malformed-zip", offset: eocd },
+    });
   });
 
   it("refuses an archive whose comment holds a second, non-empty EOCD", async () => {
@@ -546,10 +540,12 @@ describe("EOCD that cannot describe the archive", () => {
       .u32(0)
       .u16(0);
     real[real.length - 2] = fake.b.length;
-    const tail = await parseZipTail(Uint8Array.from([...real, ...fake.b]));
-    expect(tail.ok).toBe(false);
-    if (tail.ok) return;
-    expect(tail.error.kind).toBe("malformed-zip");
+    expect(
+      await parseZipTail(Uint8Array.from([...real, ...fake.b])),
+    ).toMatchObject({
+      ok: false,
+      error: { kind: "malformed-zip", offset: real.length },
+    });
   });
 });
 

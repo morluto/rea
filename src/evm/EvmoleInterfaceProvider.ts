@@ -466,8 +466,9 @@ export class EvmoleInterfaceProvider implements EvmInterfacePort {
         this.host.platform,
       );
       try {
-        return await this.#resources.run(() =>
-          this.#inspect(input, environment, options),
+        return await this.#resources.run(
+          () => this.#inspect(input, environment, options),
+          options?.signal,
         );
       } catch (cause: unknown) {
         const failure = classifyProviderFailure(

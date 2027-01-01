@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { expect, onTestFinished } from "vitest";
-import { toolContract } from "../../src/contracts/toolContracts.js";
+import { contractNamed } from "../../src/cli/contractCliDescription.js";
+import { FLUTTER_TOOL_CONTRACTS } from "../../src/contracts/flutter/flutterToolContracts.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
 import { flutterResultSchemas } from "../../src/domain/flutter/flutterBuildAnalysis.js";
 import {
@@ -46,9 +47,10 @@ cliTest(
       arguments: ["inspect-dart-aot", path, "--json"],
     });
     expect(cliReply.exitCode, cliReply.stderr).toBe(0);
-    const evidence = toolContract("inspect_dart_aot").outputSchema.parse(
-      cliReply.json,
-    );
+    const evidence = contractNamed(
+      FLUTTER_TOOL_CONTRACTS,
+      "inspect_dart_aot",
+    ).outputSchema.parse(cliReply.json);
     const reply = await call("inspect_dart_aot", { path });
     expect(reply.isError, JSON.stringify(reply)).not.toBe(true);
     expect(
@@ -114,7 +116,10 @@ cliTest(
         ],
       });
       expect(result.exitCode, result.stderr).toBe(0);
-      const evidence = toolContract(name).outputSchema.parse(result.json);
+      const evidence = contractNamed(
+        FLUTTER_TOOL_CONTRACTS,
+        name,
+      ).outputSchema.parse(result.json);
       const complete = flutterResultSchemas[name].parse(
         evidence.normalized_result,
       );
@@ -168,7 +173,8 @@ cliTest(
           },
         });
       } else {
-        const identified = toolContract(
+        const identified = contractNamed(
+          FLUTTER_TOOL_CONTRACTS,
           "identify_flutter_build",
         ).outputSchema.parse(result.json).normalized_result;
         expect(identified.coverage).toBe("complete");

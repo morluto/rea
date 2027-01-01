@@ -13,7 +13,7 @@ import { expect, it, onTestFinished, vi } from "vitest";
 
 import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
 import { sha256 as digestOf } from "../../tests/support/sha256.js";
-import { fixtureArtifact } from "../../tests/fixtures/artifactEvidence.js";
+import { fixtureArtifact } from "../../tests/fixtures/artifactMetadata.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
@@ -1902,5 +1902,41 @@ it("still resolves slash-separated and extensionless entry points, including bac
   expect(report.entry_points).toEqual({
     main: { path: "extension/out/start.js", present: true },
     browser: { path: "extension/out/web/extension.js", present: true },
+  });
+});
+
+it("requires a complete archive signature to confirm a nested member", async () => {
+  const report = await inspect({
+    extraBinaryMembers: {
+      "extension/prefix.zip": Uint8Array.of(0x50, 0x4b, 0x03, 0x06),
+      "extension/zip64.zip": Uint8Array.of(0x50, 0x4b, 0x06, 0x06),
+      "extension/empty.zip": Uint8Array.of(0x50, 0x4b, 0x05, 0x06),
+      "extension/split.zip": Uint8Array.of(0x50, 0x4b, 0x07, 0x08),
+      "extension/prefix.7z": Uint8Array.of(0x37, 0x7a, 0xbc, 0xaf),
+      "extension/truncated.7z": Uint8Array.of(0x37, 0x7a, 0xbc, 0xaf, 0x27),
+      "extension/other.7z": Uint8Array.of(0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1d),
+      "extension/prefix.gz": Uint8Array.of(0x1f, 0x8b, 0, 0),
+      "extension/valid.gz": Uint8Array.of(0x1f, 0x8b, 8, 0),
+      "extension/full.7z": Uint8Array.of(0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c),
+    },
+  });
+  expect(
+    Object.fromEntries(
+      report.interesting_members.map(({ path, classification }) => [
+        path,
+        classification,
+      ]),
+    ),
+  ).toEqual({
+    "extension/prefix.zip": "inferred",
+    "extension/zip64.zip": "observed",
+    "extension/empty.zip": "observed",
+    "extension/split.zip": "observed",
+    "extension/prefix.7z": "inferred",
+    "extension/truncated.7z": "inferred",
+    "extension/other.7z": "inferred",
+    "extension/prefix.gz": "inferred",
+    "extension/valid.gz": "observed",
+    "extension/full.7z": "observed",
   });
 });

@@ -48,23 +48,25 @@ export class FirmwareMmioProvider implements FirmwareMmioPort {
     const progress: MmioInspectionProgress = {};
     const { architecture } = input;
     try {
-      return await this.#resources.run(async () =>
-        ok(
-          isLiteralPoolArchitecture(architecture)
-            ? await inspectLiteralPools(
-                { ...input, architecture },
-                options,
-                this.#resources,
-                progress,
-              )
-            : await inspectSplitImmediate(
-                { ...input, architecture },
-                options,
-                this.#resources,
-                this.#fileSystem,
-                progress,
-              ),
-        ),
+      return await this.#resources.run(
+        async () =>
+          ok(
+            isLiteralPoolArchitecture(architecture)
+              ? await inspectLiteralPools(
+                  { ...input, architecture },
+                  options,
+                  this.#resources,
+                  progress,
+                )
+              : await inspectSplitImmediate(
+                  { ...input, architecture },
+                  options,
+                  this.#resources,
+                  this.#fileSystem,
+                  progress,
+                ),
+          ),
+        options?.signal,
       );
     } catch (cause) {
       return err(mmioFailure(cause, input, progress));

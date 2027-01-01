@@ -14,6 +14,8 @@ import {
   pyzArchive,
   PYTHON_39_MAGIC,
 } from "./CArchive.fixture.js";
+import { interceptFileCloses } from "../../../tests/support/interceptFileCloses.js";
+import { interceptFileHandles } from "../../../tests/support/interceptFileHandles.js";
 
 const compressedImages = (count: number, modules = false) =>
   cArchiveExecutable({
@@ -77,9 +79,6 @@ it.each([false, true])(
           if (entry.path.endsWith("app.pyc")) selected = entry;
         if (selected === undefined) throw new Error("Missing child");
         const admission = phaseGate();
-        const prototype = Object.getPrototypeOf(root) as FileHandle;
-        const nativeStat = prototype.stat,
-          nativeClose = OwnedFileHandle.prototype.close;
         let admitted: FileHandle | undefined,
           retained: OwnedFileHandle | undefined;
         const cancelled = new Error("cancel private-image admission"),
@@ -89,25 +88,21 @@ it.each([false, true])(
           failure: cleanup,
         });
         const signal = new AbortController();
-        const stat = vi
-          .spyOn(prototype, "stat")
-          .mockImplementation(async function (
-            this: FileHandle,
-            ...args: Parameters<FileHandle["stat"]>
-          ) {
-            if (this !== root && admitted === undefined) {
-              admitted = this;
+        const stat = interceptFileHandles(
+          "stat",
+          async ({ handle, args, run }) => {
+            if (handle !== root && admitted === undefined) {
+              admitted = handle;
               await admission.hold();
             }
-            return Reflect.apply(nativeStat, this, args);
-          });
-        const close = vi
-          .spyOn(OwnedFileHandle.prototype, "close")
-          .mockImplementation(async function (this: OwnedFileHandle) {
-            if (this.handle !== admitted) return nativeClose.call(this);
-            retained = this;
-            return admittedClose.close(() => nativeClose.call(this));
-          });
+            return run(...args);
+          },
+        );
+        const close = interceptFileCloses(async ({ owner, close }) => {
+          if (owner.handle !== admitted) return close();
+          retained = owner;
+          return admittedClose.close(close);
+        });
         const opening = reader.open(selected, signal.signal);
         void opening.catch(() => undefined);
         try {

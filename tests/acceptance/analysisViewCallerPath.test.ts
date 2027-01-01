@@ -1,7 +1,8 @@
 import { mkdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
-import { toolContract } from "../../src/contracts/toolContracts.js";
+import { contractNamed } from "../../src/cli/contractCliDescription.js";
+import { ANALYSIS_VIEW_TOOL_CONTRACTS } from "../../src/contracts/analysisViewToolContracts.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
 import { analysisViewResultSchema } from "../../src/domain/analysisView/analysisViewResult.js";
 import {
@@ -50,7 +51,8 @@ cliTest
     });
     expect(result.exitCode, result.stdout + result.stderr).toBe(0);
 
-    const contractResult = toolContract(
+    const contractResult = contractNamed(
+      ANALYSIS_VIEW_TOOL_CONTRACTS,
       "inspect_analysis_view",
     ).outputSchema.parse(result.json);
     const output = parseEvidence(contractResult);

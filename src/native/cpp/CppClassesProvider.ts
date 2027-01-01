@@ -129,7 +129,7 @@ export class CppClassesProvider implements CppClassesPort {
           },
         );
         return ok(report);
-      });
+      }, options?.signal);
     } catch (cause) {
       const failure = projectPeBinaryFailure<typeof CPP_RECORD_LIMIT>(
         cause,

@@ -18,6 +18,7 @@ import { ellipsisExcerpt } from "../domain/excerpt.js";
 import { safeParseJson } from "../domain/safeJson.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import { isRecord } from "../kernel/isRecord.js";
+import { RetryableClose } from "../kernel/RetryableClose.js";
 import {
   cleanupOwnedProcessGroup,
   cleanupWindowsProcessTree,
@@ -92,15 +93,11 @@ export interface PlaywrightScenarioStartupProxy {
   close(): Promise<void>;
 }
 
-interface TrackedTargetSession {
-  readonly targetId: string;
-  readonly targetType: string | undefined;
-  readonly waitingForDebugger: boolean;
-  readonly canAccessOpener: boolean;
-}
+type HeldSessionMessages = Map<string, [string, ...string[]]>;
 
-interface GatedSessionQueue {
-  readonly queue: string[];
+interface StartupBridge {
+  release(targetId?: string): void;
+  terminate(): void;
 }
 
 export const parseDevToolsActivePort = (content: string): string => {
@@ -151,48 +148,112 @@ const isAllowedLoopbackRequest = (
   request.headers.host === expectedHost &&
   request.headers.origin === undefined;
 
+class StartupSessions {
+  readonly #openerTargets = new Map<string, string>();
+  readonly #heldByTarget = new Map<string, HeldSessionMessages>();
+
+  #detach(sessionId: string): void {
+    const targetId = this.#openerTargets.get(sessionId);
+    if (targetId === undefined) return;
+    this.#openerTargets.delete(sessionId);
+    const held = this.#heldByTarget.get(targetId);
+    held?.delete(sessionId);
+    if (held?.size === 0) this.#heldByTarget.delete(targetId);
+  }
+
+  observe(text: string): void {
+    const parsed = safeParseJson(text);
+    if (
+      !parsed.ok ||
+      !isRecord(parsed.value) ||
+      typeof parsed.value.method !== "string"
+    )
+      return;
+    const event = registeredCdpEvent(parsed.value.method, parsed.value.params);
+    if (event?.method === "Target.detachedFromTarget") {
+      if (event.payload.sessionId !== undefined)
+        this.#detach(event.payload.sessionId);
+      return;
+    }
+    if (event?.method !== "Target.attachedToTarget") return;
+    const {
+      sessionId,
+      targetId,
+      targetType,
+      waitingForDebugger,
+      canAccessOpener,
+    } = event.payload;
+    if (sessionId === undefined || targetId === undefined) return;
+    this.#detach(sessionId);
+    if (
+      targetType === "page" &&
+      waitingForDebugger === true &&
+      canAccessOpener === true
+    )
+      this.#openerTargets.set(sessionId, targetId);
+  }
+
+  hold(text: string, releasedTargets: ReadonlySet<string>): boolean {
+    const parsed = safeParseJson(text);
+    if (
+      !parsed.ok ||
+      !isRecord(parsed.value) ||
+      typeof parsed.value.sessionId !== "string"
+    )
+      return false;
+    const { sessionId, method } = parsed.value;
+    const targetId = this.#openerTargets.get(sessionId);
+    if (targetId === undefined || releasedTargets.has(targetId)) return false;
+    let held = this.#heldByTarget.get(targetId);
+    const messages = held?.get(sessionId);
+    if (messages !== undefined) {
+      messages.push(text);
+      return true;
+    }
+    if (method !== "Runtime.runIfWaitingForDebugger") return false;
+    if (held === undefined) {
+      held = new Map();
+      this.#heldByTarget.set(targetId, held);
+    }
+    held.set(sessionId, [text]);
+    return true;
+  }
+
+  release(upstream: WebSocket, targetId?: string): void {
+    const targets =
+      targetId === undefined ? this.#heldByTarget.keys() : [targetId];
+    for (const id of targets) {
+      const held = this.#heldByTarget.get(id);
+      if (held === undefined) continue;
+      this.#heldByTarget.delete(id);
+      for (const messages of held.values()) {
+        for (const message of messages) upstream.send(message);
+      }
+    }
+  }
+}
+
 export const createPlaywrightScenarioStartupProxy = async (
   upstreamWsUrl: string,
 ): Promise<PlaywrightScenarioStartupProxy> => {
-  let enabled = false;
-  let closed = false;
+  let mode: "forwarding" | "holding" | "closed" = "forwarding";
+  const shutdown = new RetryableClose();
   const releasedTargets = new Set<string>();
-  const waiters = new Map<string, Set<() => void>>();
-  const activeSockets = new Set<WebSocket>();
-
-  const releaseWaitersFor = (targetId: string): void => {
-    const callbacks = waiters.get(targetId);
-    if (callbacks === undefined) return;
-    waiters.delete(targetId);
-    for (const callback of callbacks) callback();
-  };
-
+  const bridges = new Set<StartupBridge>();
   const coordinator: BrowserStartupCoordinator = {
     enable: () => {
-      if (!closed) enabled = true;
+      if (mode !== "closed") mode = "holding";
     },
-    releaseTarget: (targetId: string) => {
+    releaseTarget: (targetId) => {
+      if (mode === "closed") return;
       releasedTargets.add(targetId);
-      releaseWaitersFor(targetId);
+      for (const bridge of bridges) bridge.release(targetId);
     },
     releaseAll: () => {
-      enabled = false;
-      const targetIds = [...waiters.keys()];
-      for (const targetId of targetIds) releaseWaitersFor(targetId);
+      if (mode === "closed") return;
+      mode = "forwarding";
+      for (const bridge of bridges) bridge.release();
     },
-  };
-
-  const awaitRelease = (targetId: string): Promise<void> => {
-    if (!enabled || closed || releasedTargets.has(targetId))
-      return Promise.resolve();
-    return new Promise((resolve) => {
-      let callbacks = waiters.get(targetId);
-      if (callbacks === undefined) {
-        callbacks = new Set();
-        waiters.set(targetId, callbacks);
-      }
-      callbacks.add(resolve);
-    });
   };
 
   const wsPath = `/devtools/browser/${randomUUID()}`;
@@ -233,7 +294,7 @@ export const createPlaywrightScenarioStartupProxy = async (
       request.url ?? "/",
       "http://127.0.0.1",
     )?.pathname;
-    if (closed || requestPath !== wsPath) {
+    if (mode === "closed" || requestPath !== wsPath) {
       socket.destroy();
       return;
     }
@@ -243,118 +304,43 @@ export const createPlaywrightScenarioStartupProxy = async (
   });
 
   wss.on("connection", (client) => {
-    if (closed) {
+    if (mode === "closed") {
       client.terminate();
       return;
     }
     const upstream = new WebSocket(upstreamWsUrl, {
       maxPayload: MAX_WEBSOCKET_PAYLOAD_BYTES,
     });
-    activeSockets.add(client);
-    activeSockets.add(upstream);
-
-    const sessionTargets = new Map<string, TrackedTargetSession>();
-    const gatedSessions = new Map<string, GatedSessionQueue>();
+    const sessions = new StartupSessions();
     const pendingClientMessages: string[] = [];
-    let upstreamOpen = false;
-    let bridgeClosed = false;
-
-    const flushSession = (
-      sessionId: string,
-      entry: GatedSessionQueue,
-    ): void => {
-      if (bridgeClosed || gatedSessions.get(sessionId) !== entry) return;
-      while (entry.queue.length > 0) {
-        const message = entry.queue.shift();
-        if (message !== undefined && upstream.readyState === WebSocket.OPEN)
-          upstream.send(message);
-      }
-      if (gatedSessions.get(sessionId) === entry)
-        gatedSessions.delete(sessionId);
+    const bridge: StartupBridge = {
+      release(targetId) {
+        if (
+          client.readyState === WebSocket.OPEN &&
+          upstream.readyState === WebSocket.OPEN
+        )
+          sessions.release(upstream, targetId);
+      },
+      terminate() {
+        client.terminate();
+        upstream.terminate();
+      },
     };
-
+    bridges.add(bridge);
     const forwardToUpstream = (text: string): void => {
-      if (bridgeClosed || upstream.readyState !== WebSocket.OPEN) return;
-      const parsed = safeParseJson(text);
-      if (parsed.ok && isRecord(parsed.value)) {
-        const sessionId =
-          typeof parsed.value.sessionId === "string"
-            ? parsed.value.sessionId
-            : undefined;
-        const method =
-          typeof parsed.value.method === "string"
-            ? parsed.value.method
-            : undefined;
-        if (sessionId !== undefined) {
-          const activeGate = gatedSessions.get(sessionId);
-          if (activeGate !== undefined) {
-            activeGate.queue.push(text);
-            return;
-          }
-          const target = sessionTargets.get(sessionId);
-          if (
-            enabled &&
-            method === "Runtime.runIfWaitingForDebugger" &&
-            target !== undefined &&
-            target.waitingForDebugger &&
-            target.targetType === "page" &&
-            target.canAccessOpener &&
-            !releasedTargets.has(target.targetId)
-          ) {
-            const entry: GatedSessionQueue = { queue: [text] };
-            gatedSessions.set(sessionId, entry);
-            void awaitRelease(target.targetId).then(() =>
-              flushSession(sessionId, entry),
-            );
-            return;
-          }
-        }
+      if (mode === "closed" || !bridges.has(bridge)) return;
+      if (upstream.readyState === WebSocket.CONNECTING) {
+        pendingClientMessages.push(text);
+        return;
       }
+      if (upstream.readyState !== WebSocket.OPEN) return;
+      if (mode === "holding" && sessions.hold(text, releasedTargets)) return;
       upstream.send(text);
     };
 
-    const handleUpstreamMessage = (text: string): void => {
-      if (bridgeClosed) return;
-      const parsed = safeParseJson(text);
-      if (
-        parsed.ok &&
-        isRecord(parsed.value) &&
-        typeof parsed.value.method === "string"
-      ) {
-        const registered = registeredCdpEvent(
-          parsed.value.method,
-          parsed.value.params,
-        );
-        if (
-          registered?.method === "Target.attachedToTarget" &&
-          registered.payload.sessionId !== undefined &&
-          registered.payload.targetId !== undefined
-        ) {
-          sessionTargets.set(registered.payload.sessionId, {
-            targetId: registered.payload.targetId,
-            targetType: registered.payload.targetType,
-            waitingForDebugger: registered.payload.waitingForDebugger === true,
-            canAccessOpener: registered.payload.canAccessOpener === true,
-          });
-        } else if (
-          registered?.method === "Target.detachedFromTarget" &&
-          registered.payload.sessionId !== undefined
-        ) {
-          sessionTargets.delete(registered.payload.sessionId);
-          gatedSessions.delete(registered.payload.sessionId);
-        }
-      }
-      if (client.readyState === WebSocket.OPEN) client.send(text);
-    };
-
     const closeBridge = (): void => {
-      if (bridgeClosed) return;
-      bridgeClosed = true;
+      if (!bridges.delete(bridge)) return;
       pendingClientMessages.length = 0;
-      gatedSessions.clear();
-      sessionTargets.clear();
-      activeSockets.delete(client);
-      activeSockets.delete(upstream);
       if (
         client.readyState === WebSocket.OPEN ||
         client.readyState === WebSocket.CONNECTING
@@ -368,16 +354,21 @@ export const createPlaywrightScenarioStartupProxy = async (
     };
 
     upstream.on("open", () => {
-      upstreamOpen = true;
-      for (const message of pendingClientMessages.splice(0))
-        forwardToUpstream(message);
+      for (const message of pendingClientMessages) forwardToUpstream(message);
+      pendingClientMessages.length = 0;
     });
-    client.on("message", (data) => {
+    client.on("message", (data) => forwardToUpstream(rawDataText(data)));
+    upstream.on("message", (data) => {
+      if (
+        mode === "closed" ||
+        !bridges.has(bridge) ||
+        client.readyState !== WebSocket.OPEN
+      )
+        return;
       const text = rawDataText(data);
-      if (!upstreamOpen) pendingClientMessages.push(text);
-      else forwardToUpstream(text);
+      sessions.observe(text);
+      client.send(text);
     });
-    upstream.on("message", (data) => handleUpstreamMessage(rawDataText(data)));
     client.on("close", closeBridge);
     upstream.on("close", closeBridge);
     client.on("error", closeBridge);
@@ -398,15 +389,14 @@ export const createPlaywrightScenarioStartupProxy = async (
   return {
     endpoint,
     coordinator,
-    close: async () => {
-      if (closed) return;
-      closed = true;
-      coordinator.releaseAll();
-      for (const socket of activeSockets) socket.terminate();
-      activeSockets.clear();
-      await new Promise<void>((resolve) => wss.close(() => resolve()));
-      await new Promise<void>((resolve) => httpServer.close(() => resolve()));
-    },
+    close: () =>
+      shutdown.run(async () => {
+        mode = "closed";
+        for (const bridge of bridges) bridge.terminate();
+        bridges.clear();
+        await new Promise<void>((resolve) => wss.close(() => resolve()));
+        await new Promise<void>((resolve) => httpServer.close(() => resolve()));
+      }),
   };
 };
 
@@ -427,7 +417,6 @@ export interface CoordinatedChromiumLaunchInput {
 export interface CoordinatedChromiumInstance {
   readonly chromeWsEndpoint: string;
   readonly proxy: PlaywrightScenarioStartupProxy;
-  closeProcess(): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -510,6 +499,28 @@ const throwIfCoordinatedLaunchCancelled = (
   if (signal?.aborted === true)
     throw new BrowserObservationError(OPERATION, "cancelled", {
       cause: signal.reason,
+    });
+};
+
+export const createCoordinatedClose = <Input = void>(
+  message: string,
+  ...steps: ((input: Input) => Promise<void>)[]
+): ((input: Input) => Promise<void>) => {
+  const shutdown = new RetryableClose();
+  const pending = new Map(steps.entries());
+  return (input) =>
+    shutdown.run(async () => {
+      const failures: unknown[] = [];
+      for (const [index, close] of pending) {
+        try {
+          await close(input);
+          pending.delete(index);
+        } catch (cause: unknown) {
+          failures.push(cause);
+        }
+      }
+      if (failures.length === 1) throw failures[0];
+      if (failures.length > 1) throw new AggregateError(failures, message);
     });
 };
 
@@ -637,43 +648,24 @@ export const launchCoordinatedScenarioChromium = async (
 
   let chromeWsEndpoint: string | undefined;
   let proxy: PlaywrightScenarioStartupProxy | undefined;
-  let processClosed = false;
-  const closeProcess = async (): Promise<void> => {
-    if (processClosed) return;
-    proxy?.coordinator.releaseAll();
-    if (chromeWsEndpoint !== undefined && !hasExited()) {
-      await sendGracefulBrowserClose(
-        chromeWsEndpoint,
-        GRACEFUL_BROWSER_CLOSE_WAIT_MS,
-      );
-      if (!hasExited()) await waitForExitWithin(GRACEFUL_BROWSER_CLOSE_WAIT_MS);
-    }
-    await terminateLaunchedProcess();
-    processClosed = true;
-  };
-  const close = async (): Promise<void> => {
-    let proxyFailure: unknown;
-    if (proxy !== undefined) {
-      try {
-        await proxy.close();
-      } catch (cause: unknown) {
-        proxyFailure = cause;
+  const close = createCoordinatedClose(
+    "Coordinated Chromium cleanup failed",
+    async () => {
+      await proxy?.close();
+    },
+    async () => {
+      proxy?.coordinator.releaseAll();
+      if (chromeWsEndpoint !== undefined && !hasExited()) {
+        await sendGracefulBrowserClose(
+          chromeWsEndpoint,
+          GRACEFUL_BROWSER_CLOSE_WAIT_MS,
+        );
+        if (!hasExited())
+          await waitForExitWithin(GRACEFUL_BROWSER_CLOSE_WAIT_MS);
       }
-    }
-    let processFailure: unknown;
-    try {
-      await closeProcess();
-    } catch (cause: unknown) {
-      processFailure = cause;
-    }
-    if (proxyFailure !== undefined && processFailure !== undefined)
-      throw new AggregateError(
-        [proxyFailure, processFailure],
-        "Coordinated Chromium cleanup failed",
-      );
-    if (proxyFailure !== undefined) throw proxyFailure;
-    if (processFailure !== undefined) throw processFailure;
-  };
+      await terminateLaunchedProcess();
+    },
+  );
   onStartupCleanup?.(close);
 
   try {
@@ -721,7 +713,6 @@ export const launchCoordinatedScenarioChromium = async (
   return {
     chromeWsEndpoint,
     proxy,
-    closeProcess,
     close,
   };
 };

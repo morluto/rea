@@ -3,7 +3,7 @@ import { vsixPackageSchema } from "../../../src/domain/vsix/vsixPackage.js";
 import { budgetedSummaryOf } from "../../fixtures/mcpClientProjection.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, onTestFinished, vi } from "vitest";
+import { expect, vi } from "vitest";
 import { VSIX_PACKAGE_TOOL_CONTRACTS } from "../../../src/contracts/vsix/vsixPackageToolContracts.js";
 import { contractNamed } from "../../../src/cli/contractCliDescription.js";
 import { createServer } from "../../../src/server/createServer.js";
@@ -21,11 +21,12 @@ import {
   type TestDelivery,
 } from "../../support/completeEvidenceByDefault.js";
 
-import { parseEvidence } from "../../../src/domain/evidence.js";
 import * as analysisViewBase from "../../../src/domain/analysisView/analysisViewBase.js";
 import { closedAfterTest } from "../../support/closedAfterTest.js";
-import { phaseArrival, settledCause } from "../../support/lifecycleHarness.js";
-import { observeToolCall } from "../../support/mcpToolCallObserver.js";
+import {
+  cancelledViewScan,
+  watchSafeParse,
+} from "../../support/mcp/cancelledViewScan.js";
 
 const vsixContract = contractNamed(
   VSIX_PACKAGE_TOOL_CONTRACTS,
@@ -388,80 +389,32 @@ mcpTest.for(["activation validation", "publication"] as const)(
     );
     const events = parent.normalized_result.activation_events;
     expect(events).toHaveLength(522);
-    const recordIds = () =>
-      session.recordsForAnalysis().map(({ evidence_id }) => evidence_id);
-    const before = recordIds();
-    expect(before).toContain(parent.evidence_id);
-
-    const request = {
-      name: "inspect_analysis_view",
-      arguments: {
-        source: { kind: "retained-evidence", evidence_id: parent.evidence_id },
-        view: { kind: "summary" },
+    const retry = await cancelledViewScan({
+      client,
+      session,
+      parent,
+      total: phase === "publication" ? 2 : events.length,
+      watch: (visit) => {
+        if (phase === "activation validation")
+          return [
+            watchSafeParse(
+              vsixPackageSchema.shape.activation_events.element,
+              () => ({}),
+              visit,
+            ),
+          ];
+        const summarize = analysisViewBase.artifactSummaryView;
+        const summary = vi
+          .spyOn(analysisViewBase, "artifactSummaryView")
+          .mockImplementation((source, view, options) => {
+            const result = summarize(source, view, options);
+            if (source.evidenceId === parent.evidence_id) visit();
+            return result;
+          });
+        return [() => summary.mockRestore()];
       },
-    };
-    const controller = new AbortController();
-    const reason = new Error("cancel retained VSIX summary");
-    const queued = phaseArrival();
-    const observed = observeToolCall(request.name, { kind: "none" });
-    let visited = 0;
-    const abort = () => {
-      setImmediate(() => controller.abort(reason));
-      queued.arrive();
-    };
-    const eventSchema = vsixPackageSchema.shape.activation_events.element;
-    const parseEvent = eventSchema.safeParse.bind(eventSchema);
-    const event = vi
-      .spyOn(eventSchema, "safeParse")
-      .mockImplementation((value) => {
-        if (phase === "activation validation" && ++visited === 1) abort();
-        return parseEvent(value);
-      });
-    const summarize = analysisViewBase.artifactSummaryView;
-    const summary = vi
-      .spyOn(analysisViewBase, "artifactSummaryView")
-      .mockImplementation((source, view, options) => {
-        const result = summarize(source, view, options);
-        if (phase === "publication" && source.evidenceId === parent.evidence_id)
-          abort();
-        return result;
-      });
-    onTestFinished(() => {
-      controller.abort();
-      event.mockRestore();
-      summary.mockRestore();
-      observed.restore();
     });
-
-    const pending = settledCause(
-      client.callTool(request, { signal: controller.signal }),
-    );
-    await queued.reached(
-      pending,
-      "cancel during retained VSIX activation events",
-    );
-    expect(await pending).toMatchObject({
-      code: "REQUEST_TIMEOUT",
-      message: expect.stringContaining(reason.message),
-    });
-    await observed.settled(
-      new Promise<never>(() => undefined),
-      "VSIX cancellation",
-    );
-    observed.restore();
-    event.mockRestore();
-    summary.mockRestore();
-    if (phase === "activation validation")
-      expect.soft(visited).toBeLessThan(events.length);
-    expect.soft(observed.replies).toEqual([]);
-    expect(recordIds()).toEqual(before);
-
-    await expect(client.ping()).resolves.toEqual({});
-    const retry = await client.callTool(request);
-    expect(retry.isError).not.toBe(true);
-    expect(
-      parseEvidence(retry.structuredContent).normalized_result,
-    ).toMatchObject({
+    expect(retry.normalized_result).toMatchObject({
       parent_evidence_id: parent.evidence_id,
       summary: {
         activation_event_count: 522,

@@ -1,3 +1,4 @@
+import { createDeferred } from "../../fixtures/deferred.js";
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import {
   canonicalOutputSchema,
@@ -684,10 +685,7 @@ it("retains cancellation Evidence after the MCP client stops waiting", async () 
     throw new Error("Binary provider must not start");
   });
   const scriptLoad = phaseGate();
-  let markSessionClosed: (() => void) | undefined;
-  const sessionClosed = new Promise<void>((resolve) => {
-    markSessionClosed = resolve;
-  });
+  const sessionClosed = createDeferred<void>();
   const provider = createFridaTestProvider({
     async loadScript() {
       await scriptLoad.hold();
@@ -718,7 +716,7 @@ it("retains cancellation Evidence after the MCP client stops waiting", async () 
       };
     },
     async closeSession() {
-      markSessionClosed?.();
+      sessionClosed.resolve();
       return { ok: true, value: { targetResumeObserved: false } };
     },
   });
@@ -760,7 +758,7 @@ it("retains cancellation Evidence after the MCP client stops waiting", async () 
   controller.abort(new Error("cancel Frida observation"));
   scriptLoad.release();
   await expect(call).rejects.toThrow("cancel Frida observation");
-  await sessionClosed;
+  await sessionClosed.promise;
   await client.ping();
 
   const bundle = await client.callTool({

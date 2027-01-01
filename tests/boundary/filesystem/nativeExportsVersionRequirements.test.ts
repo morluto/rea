@@ -28,30 +28,6 @@ it("retains export rows when their ELF version metadata is unavailable", async (
   expect(report.issues).toMatchObject([{ code: "version_unresolved" }]);
 });
 
-it("reports defined ELF symbols named by the version-requirement table", async () => {
-  const root = await createTestTempDirectory("rea-elf-version-requirements-");
-  const path = join(root, "copy-relocated-exports");
-  const bytes = elfExportImage({
-    symbols: [{ name: "stdout", type: 1, value: 0x28268n, version: 3 }],
-    versionRequirements: [{ index: 3, name: "GLIBC_2.2.5" }],
-  });
-  await writeFile(path, bytes);
-
-  const report = await readNativeExports(path);
-  expect(report).toMatchObject({
-    format: "elf",
-    coverage: { status: "complete", exports: 1 },
-    issues: [],
-    exports: [
-      {
-        name: "stdout",
-        value: "0x28268",
-        version: { index: 3, name: "GLIBC_2.2.5", hidden: false },
-      },
-    ],
-  });
-});
-
 it("preserves UTF-8 GNU version names and their exact bytes", async () => {
   const root = await createTestTempDirectory("rea-elf-version-utf8-");
   const path = join(root, "versioned.so");

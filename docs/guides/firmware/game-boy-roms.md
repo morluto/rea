@@ -84,8 +84,9 @@ Coverage is `complete` only when nothing below applies. Otherwise coverage is
 - The file is shorter than the declared ROM size (the limitation names the
   offset where the file ends) or longer (it names the offset where the
   bytes outside the declared size begin).
-- The cartridge type, ROM size code or RAM size code is outside the
-  documented table.
+- The cartridge type, ROM size code, RAM size code or destination code is
+  outside the documented table. An unknown destination keeps the raw byte
+  in `destination_code` and sets `destination` to null.
 
 There is no fixed size ceiling. The header is parsed and the global checksum
 is summed in bounded reads, so the file is not held in memory. Inventory

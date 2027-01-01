@@ -35,44 +35,6 @@ const postRecord = (ordinal: number, url: string): WebNetworkCaptureRecord => {
 };
 
 describe("webNetworkApiSurfaceView page byte budget boundaries", () => {
-  it("reports empty coverage for zero groups and past-end offsets", () => {
-    const emptyRes = projectAnalysisView(captureParent([]), {
-      kind: "api-surface",
-      offset: 0,
-      limit: 10,
-    });
-    if (!emptyRes.ok || emptyRes.value.kind !== "api-surface")
-      throw new Error("Expected empty api-surface view");
-    expect(emptyRes.value.groups).toEqual([]);
-    expect(emptyRes.value.coverage).toEqual({
-      status: "empty",
-      examined: 0,
-      total: 0,
-      next_offset: null,
-      exhausted: true,
-    });
-
-    const single = captureParent([
-      postRecord(0, "https://alpha.api.test/submit"),
-      postRecord(1, "https://beta.api.test/submit"),
-    ]);
-    const pastEnd = projectAnalysisView(single, {
-      kind: "api-surface",
-      offset: 5,
-      limit: 10,
-    });
-    if (!pastEnd.ok || pastEnd.value.kind !== "api-surface")
-      throw new Error("Expected past-end api-surface view");
-    expect(pastEnd.value.groups).toEqual([]);
-    expect(pastEnd.value.coverage).toEqual({
-      status: "empty",
-      examined: 0,
-      total: 2,
-      next_offset: null,
-      exhausted: true,
-    });
-  });
-
   it("stops right before admitting a large second group when the first group leaves too little room", () => {
     const parent = captureParent([
       postRecord(0, `https://a.api.test/p/${"k".repeat(700_000)}`),

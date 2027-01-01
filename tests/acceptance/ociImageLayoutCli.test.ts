@@ -1,3 +1,4 @@
+import { cancelledToolCall } from "../support/mcp/cancelledToolCall.js";
 import {
   OCI_IMAGE_LAYOUT_BUDGETS,
   ociImageLayoutSchema,
@@ -31,8 +32,6 @@ import { mcpTest, type TestMcp } from "../support/mcp/mcpFixture.js";
 import { testDeliveryEnvironment } from "../support/completeEvidenceByDefault.js";
 import { cliTest, createSharedCliRunner } from "../support/cli/cliFixture.js";
 import { closedAfterTest } from "../support/closedAfterTest.js";
-import { phaseArrival, settledCause } from "../support/lifecycleHarness.js";
-import { observeToolCall } from "../support/mcpToolCallObserver.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
 
 const sharedMcp = lazyLocalToolsMcp();
@@ -491,10 +490,7 @@ mcpTest.for([1, 515])(
         view: { kind: "summary" },
       },
     };
-    const controller = new AbortController();
-    const reason = new Error("cancel retained OCI summary");
-    const queued = phaseArrival();
-    const observed = observeToolCall(request.name, { kind: "none" });
+    const cancelled = cancelledToolCall(client, request);
     const isFindings = (rows: readonly unknown[]) =>
       rows.length === findings.length &&
       [0, findings.length - 1].every((index) => {
@@ -504,8 +500,7 @@ mcpTest.for([1, 515])(
     let visited = 0;
     const visit = () => {
       if (++visited !== cancelAt) return;
-      setImmediate(() => controller.abort(reason));
-      queued.arrive();
+      cancelled.cancelNextTurn();
     };
     const mapRows = Array.prototype.map;
     const map = vi.spyOn(Array.prototype, "map").mockImplementation(function (
@@ -534,29 +529,15 @@ mcpTest.for([1, 515])(
         return iterator;
       });
     onTestFinished(() => {
-      controller.abort();
       map.mockRestore();
       entries.mockRestore();
-      observed.restore();
     });
 
-    const pending = settledCause(
-      client.callTool(request, { signal: controller.signal }),
-    );
-    await queued.reached(pending, "cancel during retained OCI finding scan");
-    expect(await pending).toMatchObject({
-      code: "REQUEST_TIMEOUT",
-      message: expect.stringContaining(reason.message),
-    });
-    await observed.settled(
-      new Promise<never>(() => undefined),
-      "OCI cancellation",
-    );
-    observed.restore();
+    await cancelled.run();
     map.mockRestore();
     entries.mockRestore();
     if (cancelAt === 1) expect.soft(visited).toBeLessThan(findings.length);
-    expect.soft(observed.replies).toEqual([]);
+    expect.soft(cancelled.replies).toEqual([]);
     expect(recordIds()).toEqual(before);
 
     await expect(client.ping()).resolves.toEqual({});
