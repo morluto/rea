@@ -38,3 +38,23 @@ it.each([
   expect(next.stdout).toContain("[truncated: showing tokens 1–");
   expect(await run("--token-offset", "0")).toEqual(full);
 });
+
+it("wraps an --update refusal in the full-output failure envelope", async () => {
+  const run = (...flags: string[]) =>
+    serveInProcessCli(createCommandCli(), ["providers", "--update", ...flags]);
+  const full = await run("--json", "--full-output");
+  expect(full.exitCode).toBe(1);
+  expect(JSON.parse(full.stdout)).toMatchObject({
+    ok: false,
+    error: {
+      code: "UPDATE_FAILED",
+      message: expect.stringContaining("rea update"),
+    },
+    meta: { command: "providers", duration: expect.any(String) },
+  });
+  const counted = await run("--json", "--full-output", "--token-count");
+  expect(counted).toEqual({
+    exitCode: 1,
+    stdout: `${estimateTokenCount(full.stdout)}\n`,
+  });
+});

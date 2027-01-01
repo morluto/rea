@@ -379,6 +379,7 @@ interface Invocation {
 }
 
 const updateRefusalAnswer = (
+  cli: CliInstance,
   global: CliGlobalArguments,
   invocation: Invocation,
 ): DiscoveryAnswer => {
@@ -390,13 +391,19 @@ const updateRefusalAnswer = (
       declaredSensitiveValues(global.command),
     ),
   };
-  return invocation.stdoutIsTerminal && plainDiscoveryFailure(controls)
-    ? answer(`Error (${failure.code}): ${failure.message}`, 1)
-    : documentAnswer(
-        failure,
-        cliFailurePresentation(controls, false).format,
-        1,
-      );
+  return failureAnswer(
+    failure,
+    {
+      command: global.command[0] ?? cli.name,
+      duration: `${Math.round(performance.now() - invocation.started)}ms`,
+    },
+    undefined,
+    cliFailurePresentation(
+      controls,
+      invocation.stdoutIsTerminal && plainDiscoveryFailure(controls),
+    ),
+    invocation.stdoutIsTerminal,
+  );
 };
 
 const retiredMcpAnswer = (
@@ -532,7 +539,7 @@ const discoveryAnswer = (
   const { command, flags } = global;
   const help = flags.has("--help") || flags.has("-h");
   if (flags.has("--update") && !help)
-    return updateRefusalAnswer(global, invocation);
+    return updateRefusalAnswer(cli, global, invocation);
   if (flags.has("--mcp"))
     return command.length === 0
       ? undefined
