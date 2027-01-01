@@ -263,7 +263,11 @@ export class DesktopBuildCapture {
     request: BuildRequest | undefined,
     private readonly secrets: {
       readonly all: (signal?: AbortSignal) => Promise<readonly KnownSecret[]>;
-      readonly keep: (handle: string, bytes: Buffer) => Promise<string>;
+      readonly keep: (
+        handle: string,
+        bytes: Buffer,
+        signal?: AbortSignal,
+      ) => Promise<string>;
       readonly redact: (text: string) => string;
       readonly hasDeclaredSecret: boolean;
     } = {
@@ -667,7 +671,8 @@ export class DesktopBuildCapture {
           ? {}
           : { downloadInstall: this.#download }),
         secrets,
-        keep: this.secrets.keep,
+        keep: (handle, bytes, signal) =>
+          this.secrets.keep(handle, bytes, signal),
         signIn: signIn.length === 2,
         consents: [...this.#consents],
         checkpoints: run.checkpoints,

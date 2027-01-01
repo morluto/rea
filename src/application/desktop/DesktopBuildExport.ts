@@ -264,7 +264,11 @@ const keepWithheld = async (
     signal,
     completed,
   }: {
-    readonly keep: (handle: string, bytes: Buffer) => Promise<string>;
+    readonly keep: (
+      handle: string,
+      bytes: Buffer,
+      signal?: AbortSignal,
+    ) => Promise<string>;
     readonly signal: AbortSignal;
     readonly completed: WithheldReport[];
   },
@@ -279,7 +283,7 @@ const keepWithheld = async (
       file: async ({ path, bytes }) => {
         const report = handles.get(path);
         if (report !== undefined) {
-          const actual = await keep(report.handle, bytes);
+          const actual = await keep(report.handle, bytes, signal);
           kept.set(path, actual);
           completed.push({ ...report, handle: actual });
         }
@@ -303,7 +307,11 @@ interface ExportCapture {
   readonly downloadInstall?: DownloadInstall;
   readonly extraPackages: readonly string[];
   readonly secrets: readonly KnownSecret[];
-  readonly keep: (handle: string, bytes: Buffer) => Promise<string>;
+  readonly keep: (
+    handle: string,
+    bytes: Buffer,
+    signal?: AbortSignal,
+  ) => Promise<string>;
   readonly signIn: boolean;
   readonly consents: readonly BuildConsent[];
   readonly checkpoints?: ReadonlySet<string> | undefined;

@@ -225,7 +225,7 @@ const liveComputer = (
     source.kind === "request" ? source : undefined,
     {
       all: (signal) => secrets.all(signal),
-      keep: (handle, bytes) => secrets.keep(handle, bytes),
+      keep: (handle, bytes, signal) => secrets.keep(handle, bytes, signal),
       redact: secrets.redact,
       get hasDeclaredSecret() {
         return secrets.hasDeclaredSecret;
@@ -448,7 +448,7 @@ export class DesktopBuildComputers {
     progress: ProgressReporter | undefined,
   ): ReturnType<DesktopBuildComputers["start"]> {
     const { source } = input;
-    const resolved = await this.#environment(source);
+    const resolved = await this.#environment(source, signal);
     if (!resolved.ok) return resolved;
     const environment = resolved.value;
     let target: {
@@ -654,8 +654,9 @@ export class DesktopBuildComputers {
 
   async #environment(
     source: BuildSource,
+    signal?: AbortSignal,
   ): Promise<Result<Readonly<NodeJS.ProcessEnv>, AnalysisError>> {
-    const settings = await settingsEnvironment(this.#secrets, source);
+    const settings = await settingsEnvironment(this.#secrets, source, signal);
     if (!settings.ok) return settings;
     const environment = await resolveBuildComputerEnvironment(
       this.environment,

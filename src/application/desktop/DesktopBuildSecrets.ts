@@ -1,13 +1,17 @@
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
 import {
+  ArtifactReaderFailure,
   ArtifactResourceScope,
   ArtifactResourceRetryFailure,
+  artifactFileCancellationError,
+  artifactReadCancelledBy,
   bindArtifactFileCleanup,
 } from "../../resources/index.js";
 import type { BuildSource } from "../../domain/desktop/appBuild.js";
 import {
   AnalysisInputError,
   cancelledBy,
+  carriedReason,
 } from "../../domain/analysisErrorCore.js";
 import {
   buildSecretHandleSchema,
@@ -33,6 +37,8 @@ import {
 } from "../../desktop/BuildSecretFiles.js";
 
 const ACT = "act_on_build_computer";
+const START = "start_build_computer";
+const EXPORT = "export_build_environment";
 const MAX_KEPT_HANDLES = 99;
 
 export class DesktopBuildSecrets {
@@ -58,12 +64,31 @@ export class DesktopBuildSecrets {
     return error;
   }
 
-  async #run<T>(operation: () => Promise<T>): Promise<T> {
+  async #run<T>(
+    operation: () => Promise<T>,
+    signal?: AbortSignal,
+    operationName = "build_secret_file",
+  ): Promise<T> {
     try {
-      return await this.#resources.run(operation);
+      return await this.#resources.run(
+        operation,
+        signal,
+        signal === undefined
+          ? undefined
+          : (reason) => {
+              throw cancelledBy(operationName, carriedReason(reason));
+            },
+      );
     } catch (cause: unknown) {
       if (cause instanceof ArtifactResourceRetryFailure)
-        throw this.#cleanupFailure(cause);
+        throw signal?.aborted === true
+          ? cancelledBy(operationName, carriedReason(signal.reason))
+          : this.#cleanupFailure(cause);
+      if (
+        artifactReadCancelledBy(cause, signal) &&
+        cause instanceof ArtifactReaderFailure
+      )
+        throw artifactFileCancellationError(operationName, cause);
       throw cause;
     }
   }
@@ -71,17 +96,23 @@ export class DesktopBuildSecrets {
   async resolve(
     handle: string,
     use: "typed" | "setting" = "typed",
+    signal?: AbortSignal,
+    operation = "build_secret_file",
   ): Promise<Result<string, string | AnalysisError>> {
     let read: Result<string, string>;
     try {
-      read = await this.#run(() =>
-        readBuildSecretFile(this.directory, handle, {
-          ...(use === "setting"
-            ? { maxCharacters: MAX_SETTING_CHARACTERS, minCharacters: 0 }
-            : {}),
-          resources: this.#resources,
-          onCloseFailureValue: (value) => this.#remember(handle, value),
-        }),
+      read = await this.#run(
+        () =>
+          readBuildSecretFile(this.directory, handle, {
+            ...(use === "setting"
+              ? { maxCharacters: MAX_SETTING_CHARACTERS, minCharacters: 0 }
+              : {}),
+            resources: this.#resources,
+            ...(signal === undefined ? {} : { signal }),
+            onCloseFailureValue: (value) => this.#remember(handle, value),
+          }),
+        signal,
+        operation,
       );
     } catch (cause: unknown) {
       if (cause instanceof AnalysisError) return err(cause);
@@ -91,7 +122,11 @@ export class DesktopBuildSecrets {
     return read;
   }
 
-  async keep(handle: string, bytes: Buffer): Promise<string> {
+  async keep(
+    handle: string,
+    bytes: Buffer,
+    signal?: AbortSignal,
+  ): Promise<string> {
     if (!buildSecretHandleSchema.safeParse(handle).success)
       throw new ProviderAdapterError(AGENTENV_PROVIDER, "build_secret_file", {
         userMessage: `The computer named ${JSON.stringify(handle)} as a withheld file's handle, which is not a secret's handle; REA kept nothing.`,
@@ -104,13 +139,17 @@ export class DesktopBuildSecrets {
       if (!buildSecretHandleSchema.safeParse(candidate).success) break;
       let written: boolean;
       try {
-        written = await this.#run(() =>
-          writeBuildSecretFile(
-            this.directory,
-            candidate,
-            value,
-            this.#resources,
-          ),
+        written = await this.#run(
+          () =>
+            writeBuildSecretFile(
+              this.directory,
+              candidate,
+              value,
+              this.#resources,
+              signal,
+            ),
+          signal,
+          EXPORT,
         );
       } catch (cause: unknown) {
         this.#remember(candidate, value);
@@ -120,7 +159,7 @@ export class DesktopBuildSecrets {
         this.#remember(candidate, value);
         return candidate;
       }
-      const held = await this.resolve(candidate, "setting");
+      const held = await this.resolve(candidate, "setting", signal, EXPORT);
       if (!held.ok && held.error instanceof AnalysisError) throw held.error;
       if (held.ok && held.value === value) return candidate;
     }
@@ -182,15 +221,18 @@ export class DesktopBuildSecrets {
     for (const handle of handles)
       read.push({
         handle,
-        file: await this.#run(() =>
-          readBuildSecretFile(this.directory, handle, {
-            searchOnly: true,
-            maxCharacters: MAX_SETTING_CHARACTERS,
-            minCharacters: 0,
-            resources: this.#resources,
-            ...(signal === undefined ? {} : { signal }),
-            onCloseFailureValue: (value) => this.#remember(handle, value),
-          }),
+        file: await this.#run(
+          () =>
+            readBuildSecretFile(this.directory, handle, {
+              searchOnly: true,
+              maxCharacters: MAX_SETTING_CHARACTERS,
+              minCharacters: 0,
+              resources: this.#resources,
+              ...(signal === undefined ? {} : { signal }),
+              onCloseFailureValue: (value) => this.#remember(handle, value),
+            }),
+          signal,
+          EXPORT,
         ),
       });
     if (signal?.aborted) throw cancelledBy("export_build_environment", signal);
@@ -266,7 +308,7 @@ export const typeSecret = async (
     outcome,
     answer: () => err(error),
   });
-  const value = await secrets.resolve(handle);
+  const value = await secrets.resolve(handle, "typed", signal, ACT);
   if (!value.ok)
     return refusal(
       "refused",
@@ -308,16 +350,17 @@ export const typeSecret = async (
 export const settingsEnvironment = async (
   secrets: DesktopBuildSecrets,
   source: BuildSource,
+  signal?: AbortSignal,
 ): Promise<Result<Record<string, string>, AnalysisError>> => {
   const values: Record<string, string> = {};
   const named = source.kind === "bundle" ? (source.settings ?? {}) : {};
   for (const [variable, handle] of Object.entries(named)) {
-    const value = await secrets.resolve(handle, "setting");
+    const value = await secrets.resolve(handle, "setting", signal, START);
     if (!value.ok)
       return err(
         value.error instanceof AnalysisError
           ? value.error
-          : new AnalysisInputError("start_build_computer", {
+          : new AnalysisInputError(START, {
               userMessage: `REA cannot supply ${variable}: ${value.error}`,
               remediationAction:
                 "Name the handle the export's withheld_files gives, or ask the person to write the value, the file's bytes in base64, in that secret's file.",

@@ -235,6 +235,7 @@ export const writeBuildSecretFile = async (
   handle: string,
   value: string,
   resources: ArtifactResourceScope,
+  signal?: AbortSignal,
 ): Promise<boolean> => {
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const refusal = await folderRefusal(directory);
@@ -261,7 +262,7 @@ export const writeBuildSecretFile = async (
       pending,
       file,
       resources,
-      undefined,
+      signal,
       async (file) => {
         await file.chmod(0o600);
         await file.writeFile(value);
