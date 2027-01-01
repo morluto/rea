@@ -152,6 +152,32 @@ describe("namespaced XML in the exported module", () => {
     });
   });
 
+  it("reads a namespace name holding a space, as REA does", async () => {
+    const files = [
+      {
+        name: "spaced-default.xml",
+        bytes: new TextEncoder().encode('<a xmlns="urn:a b"><b/></a>'),
+      },
+      {
+        name: "spaced-prefix.xml",
+        bytes: new TextEncoder().encode('<a xmlns:p="urn:a\tb"><p:b/></a>'),
+      },
+    ];
+
+    const views = await expectSameFileViews(files);
+
+    expect(views.map(({ format }) => format)).toEqual(["xml", "xml"]);
+    expect(views[0]?.view).toMatchObject({
+      root: { attributes: { xmlns: "urn:a b" }, children: [{ name: "b" }] },
+    });
+    expect(views[1]?.view).toMatchObject({
+      root: {
+        attributes: { "xmlns:p": "urn:a b" },
+        children: [{ name: "p:b" }],
+      },
+    });
+  });
+
   it("keeps whitespace between runs of mixed content, and drops only XML whitespace, as REA does", () => {
     const texts = [
       "<p>Meet on <s>Sunday</s> <s>evening</s>.<q>\n  <s/>\n</q></p>",

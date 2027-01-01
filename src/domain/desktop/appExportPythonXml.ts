@@ -11,7 +11,7 @@ def _expat(namespaces: bool, doctype=None):
     is refused, the DTD it names is never read, and a reference to an entity other than XML's five is refused where
     expat would skip it. With namespaces it also enforces their rules, as REA's parser does, and without them it
     reports names as the document spells them. doctype, when given, receives the declared name and identifiers."""
-    parser = expat.ParserCreate(namespace_separator=" " if namespaces else None)
+    parser = expat.ParserCreate(namespace_separator="\x01" if namespaces else None)
     parser.SetParamEntityParsing(expat.XML_PARAM_ENTITY_PARSING_NEVER)
 
     def declared(name: str, system_id, public_id, internal_subset: bool) -> None:
