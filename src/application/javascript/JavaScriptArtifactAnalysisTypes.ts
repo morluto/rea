@@ -76,6 +76,15 @@ export interface JavaScriptHtmlInlineScriptsObservation {
   }[];
 }
 
+export interface JavaScriptHtmlEventHandlersObservation {
+  readonly path: string;
+  readonly event_handler_count: number;
+  readonly event_handlers: readonly {
+    readonly attribute_name: string;
+    readonly location: JavaScriptSourceRange;
+  }[];
+}
+
 export interface JavaScriptSourceMapOriginal {
   readonly section_path: readonly number[];
   readonly source_index: number;
@@ -195,6 +204,7 @@ export interface JavaScriptArtifactAnalysis {
   readonly json_modules: readonly JavaScriptJsonModuleObservation[];
   readonly html_scripts: readonly JavaScriptHtmlScriptObservation[];
   readonly html_inline_scripts: readonly JavaScriptHtmlInlineScriptsObservation[];
+  readonly html_event_handlers: readonly JavaScriptHtmlEventHandlersObservation[];
   readonly source_maps: readonly JavaScriptSourceMapObservation[];
   readonly visited_ast_nodes: number;
   readonly findings: number;

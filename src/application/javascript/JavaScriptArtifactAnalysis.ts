@@ -24,6 +24,7 @@ import type {
   JavaScriptArtifactAnalysisFailure,
   JavaScriptArtifactAnalysisScope,
   JavaScriptArtifactAnalysis,
+  JavaScriptHtmlEventHandlersObservation,
   JavaScriptHtmlInlineScriptsObservation,
   JavaScriptHtmlScriptObservation,
   JavaScriptJsonModuleObservation,
@@ -68,6 +69,7 @@ interface MutableArtifactAnalysis {
   readonly jsonModules: JavaScriptJsonModuleObservation[];
   readonly htmlScripts: JavaScriptHtmlScriptObservation[];
   readonly htmlInlineScripts: JavaScriptHtmlInlineScriptsObservation[];
+  readonly htmlEventHandlers: JavaScriptHtmlEventHandlersObservation[];
   readonly sourceMaps: JavaScriptSourceMapObservation[];
   visitedNodes: number;
   findings: number;
@@ -386,6 +388,7 @@ const finalizeArtifactAnalysis = (
     json_modules: state.jsonModules,
     html_scripts: state.htmlScripts,
     html_inline_scripts: state.htmlInlineScripts,
+    html_event_handlers: state.htmlEventHandlers,
     source_maps: state.sourceMaps,
     visited_ast_nodes: state.visitedNodes,
     findings:
@@ -407,6 +410,7 @@ const finalizeArtifactAnalysis = (
           ]
         : []),
       ...state.htmlInlineScripts.map(htmlInlineScriptLimitation),
+      ...state.htmlEventHandlers.map(htmlEventHandlerLimitation),
       ...state.files.flatMap(
         ({ analysis_failure, application_projection_failure }) =>
           [analysis_failure, application_projection_failure].flatMap(
@@ -433,6 +437,8 @@ const analyzeArtifactMetadata = async (
     for (const script of html.scripts) state.htmlScripts.push(script);
     if (html.inlineScripts !== null)
       state.htmlInlineScripts.push(html.inlineScripts);
+    if (html.eventHandlers !== null)
+      state.htmlEventHandlers.push(html.eventHandlers);
   }
   if (file.kind === "source-map") {
     const sourceMap = await parseSourceMap(file, signal);
@@ -461,6 +467,7 @@ const emptyArtifactAnalysis = (): MutableArtifactAnalysis => ({
   jsonModules: [],
   htmlScripts: [],
   htmlInlineScripts: [],
+  htmlEventHandlers: [],
   sourceMaps: [],
   visitedNodes: 0,
   findings: 0,
@@ -609,10 +616,16 @@ function* parseHtmlScriptSteps(
   {
     readonly scripts: JavaScriptHtmlScriptObservation[];
     readonly inlineScripts: JavaScriptHtmlInlineScriptsObservation | null;
+    readonly eventHandlers: JavaScriptHtmlEventHandlersObservation | null;
   }
 > {
-  const { scripts, inlineScripts, inlineScriptCount } =
-    yield* htmlArtifactReferenceSteps(text);
+  const {
+    scripts,
+    inlineScripts,
+    inlineScriptCount,
+    eventHandlers,
+    eventHandlerCount,
+  } = yield* htmlArtifactReferenceSteps(text);
   const observations: JavaScriptHtmlScriptObservation[] = [];
   for (const { scriptPath, scriptType, location, baseHref } of scripts) {
     observations.push({
@@ -636,6 +649,19 @@ function* parseHtmlScriptSteps(
               script_type: scriptType,
               location,
             })),
+          },
+    eventHandlers:
+      eventHandlerCount === 0
+        ? null
+        : {
+            path,
+            event_handler_count: eventHandlerCount,
+            event_handlers: eventHandlers.map(
+              ({ attributeName, location }) => ({
+                attribute_name: attributeName,
+                location,
+              }),
+            ),
           },
   };
 }
@@ -724,6 +750,20 @@ export const htmlInlineScriptLimitation = ({
 };
 
 const HTML_INLINE_SCRIPT_LIMITATION_LINES = 10;
+
+export const htmlEventHandlerLimitation = ({
+  path,
+  event_handler_count: count,
+  event_handlers: handlers,
+}: JavaScriptHtmlEventHandlersObservation): string => {
+  const listed = boundedList(
+    handlers.map(({ location }) => String(location.start.line)),
+    HTML_INLINE_SCRIPT_LIMITATION_LINES,
+    count - handlers.length,
+  );
+  const one = count === 1;
+  return `${path} has ${String(count)} event handler ${one ? "attribute" : "attributes"} starting at line${one ? "" : "s"} ${listed.items.join(", ")}${listed.omitted > 0 ? ` and ${String(listed.omitted)} more` : ""} that ${one ? "was" : "were"} not analyzed; endpoints, storage, imports and other facts in ${one ? "it" : "them"} are absent from the evidence.`;
+};
 
 const invalidSourceMap = (
   file: JavaScriptArtifactFile,

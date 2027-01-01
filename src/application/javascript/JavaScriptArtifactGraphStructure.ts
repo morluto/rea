@@ -1,7 +1,10 @@
 import type { ArtifactInventorySnapshot } from "../../domain/artifactInventorySnapshot.js";
 import { isJsonModuleTarget } from "../../domain/javascript/javascriptModuleResolutionMode.js";
 import type { ApplicationNode } from "../../domain/javascript/javascriptApplicationGraphSchemas.js";
-import { htmlInlineScriptLimitation } from "./JavaScriptArtifactAnalysis.js";
+import {
+  htmlEventHandlerLimitation,
+  htmlInlineScriptLimitation,
+} from "./JavaScriptArtifactAnalysis.js";
 import {
   completeApplicationCoverage,
   partialApplicationCoverage,
@@ -33,7 +36,9 @@ import {
   artifactLocalIdentity,
   javascriptAnalysisCoverage,
   createElectronRoleNode,
+  HTML_EVENT_HANDLER_LOCATION_COVERAGE_LIMIT,
   HTML_INLINE_SCRIPT_LOCATION_COVERAGE_LIMIT,
+  omittedHtmlEventHandlerLocations,
   omittedHtmlInlineScriptLocations,
   linkElectronRoleToAsset,
   type JavaScriptArtifactGraphContext,
@@ -145,6 +150,9 @@ export const addJavaScriptArtifactFiles = (
   const sourceMapsByPath = indexFirstByPath(context.analysis.source_maps);
   const inlineScriptsByPath = indexFirstByPath(
     context.analysis.html_inline_scripts,
+  );
+  const eventHandlersByPath = indexFirstByPath(
+    context.analysis.html_event_handlers,
   );
   for (const analyzed of context.analysis.files) {
     const { file } = analyzed;
@@ -350,6 +358,33 @@ export const addJavaScriptArtifactFiles = (
           inline_scripts: inlineScripts.scripts.map(
             ({ script_type, location }) => ({
               script_type,
+              location: {
+                start: { ...location.start },
+                end: { ...location.end },
+              },
+            }),
+          ),
+        },
+      });
+    const eventHandlers = eventHandlersByPath.get(file.path);
+    if (eventHandlers !== undefined)
+      addUnavailableStaticParseScope(context, {
+        file,
+        asset: target,
+        operation: "parse-html-event-handlers",
+        authority: javascriptArtifactAnalysisScopes.javascript.authority,
+        limitation: htmlEventHandlerLimitation(eventHandlers),
+        limits:
+          eventHandlers.event_handler_count >
+          eventHandlers.event_handlers.length
+            ? [HTML_EVENT_HANDLER_LOCATION_COVERAGE_LIMIT]
+            : [],
+        omittedCount: omittedHtmlEventHandlerLocations([eventHandlers]),
+        details: {
+          event_handler_count: eventHandlers.event_handler_count,
+          event_handlers: eventHandlers.event_handlers.map(
+            ({ attribute_name, location }) => ({
+              attribute_name,
               location: {
                 start: { ...location.start },
                 end: { ...location.end },

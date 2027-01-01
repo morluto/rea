@@ -607,6 +607,30 @@ it("keeps IPC pairings uncertain when inline HTML scripts are not examined", asy
   });
 });
 
+const handlerIpc = stageApplication({
+  "package.json": JSON.stringify({ main: "main.js" }),
+  "main.js":
+    'const { ipcMain } = require("electron"); ipcMain.handle("rea:ping", () => true);',
+  "preload.js":
+    'const { ipcRenderer } = require("electron"); ipcRenderer.invoke("rea:ping");',
+  "index.html":
+    '<button onclick=\'require("electron").ipcRenderer.invoke("rea:ping")\'></button>',
+});
+it("keeps IPC pairings uncertain when HTML event handlers are not examined", async () => {
+  const root = handlerIpc();
+  const { read, build } = await openArtifact(root);
+  await withArtifactFileAnalyzer(async (analyze) => {
+    const files = await read();
+    const { analysis } = await analyze(files);
+    expect(analysis.html_event_handlers).toHaveLength(1);
+    const result = await build(files, analysis);
+    expect(result.electronSummary.ipc).toMatchObject({
+      paired_renderer_transmissions: 0,
+      ambiguous_renderer_transmissions: 1,
+    });
+  });
+});
+
 const partialIpcExamination = stageApplication({
   "package.json": JSON.stringify({ main: "main.js" }),
   "main.js":

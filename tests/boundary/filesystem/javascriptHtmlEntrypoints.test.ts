@@ -247,6 +247,52 @@ it("keeps complete coverage when HTML has only external scripts and data blocks"
   ).toBe(false);
 });
 
+it("keeps event handler counts when source locations are truncated", async () => {
+  const root = await createTestTempDirectory("rea-html-many-event-handlers-");
+  await writeFile(
+    join(root, "index.html"),
+    '<div onclick="run()"></div>\n'.repeat(102),
+  );
+
+  const result = await reconstructJavaScriptArtifact({ input_path: root });
+  const gap = result.graph.nodes
+    .flatMap(({ observations }) => observations)
+    .find(
+      ({ properties }) => properties.operation === "parse-html-event-handlers",
+    );
+  const limit = {
+    name: "html_event_handler_locations_per_file",
+    value: 100,
+    unit: "items",
+  };
+
+  expect(gap?.properties.event_handler_count).toBe(102);
+  expect(gap?.properties.event_handlers).toEqual(
+    Array.from({ length: 100 }, (_, index) => ({
+      attribute_name: "onclick",
+      location: {
+        start: { line: index + 1, column: 5 },
+        end: { line: index + 1, column: 20 },
+      },
+    })),
+  );
+  expect(gap?.evidence.coverage).toEqual({
+    status: "partial",
+    truncated: true,
+    omitted_count: 2,
+    limits: [limit],
+  });
+  expect(result.graph.coverage).toMatchObject({
+    status: "partial",
+    truncated: true,
+    omitted_count: null,
+    limits: expect.arrayContaining([limit]),
+  });
+  expect(result.graph.limitations).toContain(
+    "index.html has 102 event handler attributes starting at lines 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 and 92 more that were not analyzed; endpoints, storage, imports and other facts in them are absent from the evidence.",
+  );
+});
+
 it("retains the first 100 HTML and SVG inline script locations in document order", async () => {
   const root = await createTestTempDirectory("rea-html-many-inline-scripts-");
   const scriptPair = [
