@@ -1,4 +1,5 @@
 import {
+  artifactFileCancellationCause,
   artifactFileCleanupError,
   ArtifactFileCleanupFailure,
   artifactFilePrimaryFacts,
@@ -159,22 +160,33 @@ export class KunaTargetCommands {
     return this.#run(request);
   }
 
-  prepare(): Promise<Result<null, AnalysisError>> {
-    if (this.#closing || this.lifetime.signal.aborted)
+  prepare(signal?: AbortSignal): Promise<Result<null, AnalysisError>> {
+    if (
+      this.#closing ||
+      this.lifetime.signal.aborted ||
+      signal?.aborted === true
+    )
       return Promise.resolve(
         err(
           cancelledBy(
             "kuna:workspace",
-            this.lifetime.signal.aborted
-              ? this.lifetime.signal
-              : OwnerCancellation.ownerClosed,
+            signal?.aborted === true
+              ? signal
+              : this.lifetime.signal.aborted
+                ? this.lifetime.signal
+                : OwnerCancellation.ownerClosed,
           ),
         ),
       );
-    return this.#admit("kuna:workspace", () =>
-      this.#ensureWorkspace().then((workspace) =>
-        workspace.ok ? ok(null) : workspace,
-      ),
+    return this.#admit(
+      "kuna:workspace",
+      signal === undefined
+        ? this.lifetime.signal
+        : AbortSignal.any([this.lifetime.signal, signal]),
+      () =>
+        this.#ensureWorkspace().then((workspace) =>
+          workspace.ok ? ok(null) : workspace,
+        ),
     );
   }
 
@@ -190,7 +202,7 @@ export class KunaTargetCommands {
           ),
         ),
       );
-    return this.#admit(operation, async () => {
+    return this.#admit(operation, this.lifetime.signal, async () => {
       const workspace = await this.#ensureWorkspace();
       if (!workspace.ok) return workspace;
       const { bytes, prefix } = workspace.value;
@@ -204,7 +216,7 @@ export class KunaTargetCommands {
     const { releaseRun, functionBounds, ...options } = request;
     let retained = false;
     try {
-      return await this.#admit(request.operation, async () => {
+      return await this.#admit(request.operation, request.signal, async () => {
         const workspace = await this.#ensureWorkspace();
         if (!workspace.ok) return workspace;
         let failedHashClose:
@@ -348,10 +360,11 @@ export class KunaTargetCommands {
 
   async #admit<T>(
     operation: string,
+    signal: AbortSignal,
     work: () => Promise<Result<T, AnalysisError>>,
   ): Promise<Result<T, AnalysisError>> {
     try {
-      return await this.#resources.run(work);
+      return await this.#resources.run(work, signal);
     } catch (cause: unknown) {
       const fileCleanup = artifactFileCleanupError(
         cause,
@@ -359,6 +372,16 @@ export class KunaTargetCommands {
         operation,
       );
       if (fileCleanup !== undefined) return err(fileCleanup);
+      if (
+        cause instanceof ArtifactReaderFailure &&
+        cause.reason === "cancelled"
+      )
+        return err(
+          cancelledBy(
+            operation,
+            carriedReason(artifactFileCancellationCause(cause)),
+          ),
+        );
       if (this.#closing && cause instanceof ArtifactReaderFailure)
         return err(cancelledBy(operation, carriedReason(cause)));
       throw cause;

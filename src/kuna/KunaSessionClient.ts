@@ -1388,7 +1388,7 @@ export class KunaSessionClient implements AnalysisClient {
     signal: AbortSignal,
     independent = false,
   ): Promise<KunaSingleFunctionOutcome> {
-    const prepared = await this.#commands.prepare();
+    const prepared = await this.#commands.prepare(signal);
     if (!prepared.ok) return prepared;
     const admitted = independent
       ? await this.#runSlots.acquire(signal)

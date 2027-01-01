@@ -9,6 +9,8 @@ import {
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 
+import { setImmediate as nextTurn } from "node:timers/promises";
+
 import { afterEach, expect, it, vi } from "vitest";
 import {
   phaseGate,
@@ -46,6 +48,7 @@ const injected = vi.hoisted(() => ({
       }
     | undefined,
   commandHashClose: undefined as PhaseGate | undefined,
+  commandHashRetryClose: undefined as PhaseGate | undefined,
   handles: [] as import("node:fs/promises").FileHandle[],
   nativeCloses: new Map<
     import("node:fs/promises").FileHandle,
@@ -66,6 +69,7 @@ afterEach(async () => {
   injected.abortOnReadFailure = undefined;
   injected.abortOnClose = undefined;
   injected.commandHashClose = undefined;
+  injected.commandHashRetryClose = undefined;
   for (const [handle, close] of injected.nativeCloses)
     if (handle.fd >= 0) await close();
   injected.nativeCloses.clear();
@@ -178,6 +182,8 @@ vi.mock("../../../../src/filesystem/RegularFile.js", async (importOriginal) => {
             await commandHashClose.hold();
           }
           if (abortCloseMatched) abortOnClose?.abort();
+          if (failedClose && injected.commandHashRetryClose !== undefined)
+            await injected.commandHashRetryClose.hold();
           if (
             (failNextClose && !failedClose) ||
             (readStageMatched && injected.failReadClose && !failedClose) ||
@@ -572,6 +578,132 @@ it.skipIf(process.platform === "win32")(
     } finally {
       injected.releaseCloseFailures = true;
       controller.abort();
+      const closed = await commands.close();
+      if (!closed.ok) throw closed.error;
+    }
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "cancels command admission while a retained executable hash owner is still closing",
+  async () => {
+    const fixture = await session("rea-kuna-hash-owner-admission-cancel-");
+    const installation = await installedKuna(fixture);
+    const lifetime = new AbortController();
+    const commands = new KunaTargetCommands(fixture.target, {
+      signal: lifetime.signal,
+    });
+    const retry = phaseGate();
+    injected.closeCalls = 0;
+    injected.failNextClose = true;
+    try {
+      const first = await commands.run({
+        ...listProcedures(installation),
+        signal: lifetime.signal,
+      });
+      if (first.ok) throw new Error("Kuna command unexpectedly ran");
+      expect(first.error).toMatchObject({
+        cleanupIncomplete: true,
+        cleanupResources: [installation.executable],
+      });
+      injected.commandHashRetryClose = retry;
+      const caller = new AbortController();
+      const reason = new Error(
+        "Cancelled while the retained hash owner closes",
+      );
+      let released = 0;
+      const waiting = commands.run({
+        ...listProcedures(installation),
+        signal: caller.signal,
+        releaseRun: () => {
+          released += 1;
+        },
+      });
+      const outcome = waiting.then(
+        (value) => ({ ok: true as const, value }),
+        (cause: unknown) => ({ ok: false as const, cause }),
+      );
+      await retry.reached(outcome, "retained hash close retry");
+      caller.abort(reason);
+      const settled = await Promise.race([
+        outcome,
+        nextTurn("waiting for retained hash close" as const),
+      ]);
+      if (typeof settled === "string") throw new Error(settled);
+      if (!settled.ok) throw settled.cause;
+      if (settled.value.ok)
+        throw new Error("Kuna ran with retained hash cleanup");
+      expect(settled.value.error).toMatchObject({
+        _tag: "AnalysisCancelledError",
+        operation: "list_procedures",
+      });
+      expect(settled.value.error.cause).toBe(reason);
+      expect(released).toBe(1);
+      expect(injected.closeCalls).toBe(2);
+      expect(
+        (await fakeKunaCalls(fixture.kuna)).map(({ argv }) => argv[0]),
+      ).not.toContain("functions");
+      retry.release();
+      const recovered = await commands.run({
+        ...listProcedures(installation),
+        signal: lifetime.signal,
+      });
+      expect(recovered.ok).toBe(true);
+    } finally {
+      retry.release();
+      injected.commandHashRetryClose = undefined;
+      lifetime.abort();
+      const closed = await commands.close();
+      if (!closed.ok) throw closed.error;
+    }
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "cancels workspace preparation while a retained executable hash owner is still closing",
+  async () => {
+    const fixture = await session("rea-kuna-hash-owner-prepare-cancel-");
+    const installation = await installedKuna(fixture);
+    const lifetime = new AbortController();
+    const commands = new KunaTargetCommands(fixture.target, {
+      signal: lifetime.signal,
+    });
+    const retry = phaseGate();
+    injected.closeCalls = 0;
+    injected.failNextClose = true;
+    try {
+      const first = await commands.run({
+        ...listProcedures(installation),
+        signal: lifetime.signal,
+      });
+      if (first.ok) throw new Error("Kuna command unexpectedly ran");
+      injected.commandHashRetryClose = retry;
+      const caller = new AbortController();
+      const reason = new Error("Cancelled while the workspace prepares");
+      const outcome = commands.prepare(caller.signal).then(
+        (value) => ({ ok: true as const, value }),
+        (cause: unknown) => ({ ok: false as const, cause }),
+      );
+      await retry.reached(outcome, "retained hash close retry");
+      caller.abort(reason);
+      const settled = await Promise.race([
+        outcome,
+        nextTurn("waiting for retained hash close" as const),
+      ]);
+      if (typeof settled === "string") throw new Error(settled);
+      if (!settled.ok) throw settled.cause;
+      if (settled.value.ok)
+        throw new Error("Kuna prepared with retained hash cleanup");
+      expect(settled.value.error).toMatchObject({
+        _tag: "AnalysisCancelledError",
+        operation: "kuna:workspace",
+      });
+      expect(settled.value.error.cause).toBe(reason);
+      expect(injected.closeCalls).toBe(2);
+    } finally {
+      retry.release();
+      injected.commandHashRetryClose = undefined;
+      lifetime.abort();
       const closed = await commands.close();
       if (!closed.ok) throw closed.error;
     }
