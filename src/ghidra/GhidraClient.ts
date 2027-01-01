@@ -1933,6 +1933,26 @@ export class GhidraClient {
     });
   }
 
+  #redactAuthenticationValue(value: JsonValue): JsonValue {
+    if (typeof value === "string") return this.#redactAuthentication(value);
+    if (Array.isArray(value))
+      return value.map((entry) => this.#redactAuthenticationValue(entry));
+    if (value !== null && typeof value === "object")
+      return this.#redactAuthenticationObject(value);
+    return value;
+  }
+
+  #redactAuthenticationObject(
+    value: Readonly<Record<string, JsonValue>>,
+  ): Record<string, JsonValue> {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, entry]) => [
+        this.#redactAuthentication(key),
+        this.#redactAuthenticationValue(entry),
+      ]),
+    );
+  }
+
   #createProcessSupervisor(launch: GhidraLaunch): ProviderProcessSupervisor {
     const supervisor = new ProviderProcessSupervisor(launch, {
       maxDiagnosticBytes: GHIDRA_PROCESS_DIAGNOSTIC_BYTES,
@@ -1973,9 +1993,14 @@ export class GhidraClient {
   }
 
   #remoteFailure(failure: GhidraRemoteError): GhidraSessionError {
-    return this.#failure("remote", failure.message, failure, {
+    const result = this.#failure("remote", failure.message, failure, {
       remoteCode: failure.code,
     });
+    return failure.partialResult === undefined
+      ? result
+      : result.withPartialObservation(
+          this.#redactAuthenticationObject(failure.partialResult),
+        );
   }
 
   #abortReplyStream(failure: JsonLineBridgeFailure): void {

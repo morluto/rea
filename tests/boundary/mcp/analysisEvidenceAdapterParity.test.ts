@@ -35,6 +35,7 @@ import {
   minimalContractResult,
 } from "../../fixtures/minimalContractResult.js";
 import { minimalMachoImage } from "../../fixtures/nativeHeaders.js";
+import { sessionMaskReferences } from "../../../src/domain/native/nativeDataTypeReferences.fixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { buildUImage } from "../../fixtures/uimage.js";
 import { serveInProcessCli } from "../../support/cli/serveInProcessCli.js";
@@ -125,6 +126,7 @@ const authoredResults = new Map<string, JsonValue>([
       complete: false,
     },
   ],
+  ["find_native_type_references", sessionMaskReferences()],
   [
     "derive_byte_signature",
     {

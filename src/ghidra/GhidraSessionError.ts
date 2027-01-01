@@ -181,6 +181,19 @@ export abstract class GhidraSessionError extends ProviderOwnedAnalysisError {
     );
   }
 
+  withCancellation(cancellation: {
+    readonly reason: unknown;
+  }): GhidraSessionError {
+    return this.#copy(
+      this.diagnostics,
+      this.cleanupFailure,
+      this.message,
+      this.partialObservation,
+      this.concurrentCancellation,
+      { cancellation, kind: "cancelled" },
+    );
+  }
+
   /**
    * Keep this failure primary while recording that caller cancellation closed
    * the session before it settled, so projections do not promise reuse.
@@ -203,7 +216,12 @@ export abstract class GhidraSessionError extends ProviderOwnedAnalysisError {
     message = this.message,
     partialObservation = this.partialObservation,
     concurrentCancellation = this.concurrentCancellation,
+    override?: {
+      readonly cancellation: { readonly reason: unknown };
+      readonly kind: GhidraSessionFailureKind;
+    },
   ): GhidraSessionError {
+    const cancellation = override?.cancellation ?? this.cancellation;
     const options: GhidraSessionErrorOptions = {
       ...(this.selectorRecovery === undefined
         ? {}
@@ -224,9 +242,7 @@ export abstract class GhidraSessionError extends ProviderOwnedAnalysisError {
         : { capturedOutput: this.capturedOutput }),
       ...(this.cleanup === undefined ? {} : { cleanup: this.cleanup }),
       ...(Object.hasOwn(this, "cause") ? { cause: this.cause } : {}),
-      ...(this.cancellation === undefined
-        ? {}
-        : { cancellation: this.cancellation }),
+      ...(cancellation === undefined ? {} : { cancellation }),
       ...(this.configurationFailure === undefined
         ? {}
         : { configurationFailure: this.configurationFailure }),
@@ -239,7 +255,7 @@ export abstract class GhidraSessionError extends ProviderOwnedAnalysisError {
         : { concurrentCancellation }),
     };
     const copied = GhidraSessionError.create(
-      this.kind,
+      override?.kind ?? this.kind,
       message,
       diagnostics,
       options,
@@ -484,7 +500,9 @@ export const isGhidraInputFailureCode = (code: string | undefined): boolean =>
   code === "file_offset_unmapped" ||
   code === "procedure_ambiguous" ||
   code === "file_offset_ambiguous" ||
-  code === "ambiguous";
+  code === "ambiguous" ||
+  code === "data_type_not_found" ||
+  code === "data_type_field_not_found";
 
 const GHIDRA_CLEANUP_CARRIERS = [
   DarwinProcessOwnershipInspectionError,

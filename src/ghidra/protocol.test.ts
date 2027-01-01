@@ -1,3 +1,4 @@
+import { interruptedSessionMaskReferences } from "../domain/native/nativeDataTypeReferences.fixture.js";
 import { expect, it } from "vitest";
 
 import { ghidraReplyEnvelope } from "./protocol.js";
@@ -95,4 +96,34 @@ it("keeps the failing parameter field when the bridge reports one", () => {
       }),
     ).ok,
   ).toBe(false);
+});
+
+it("admits only typed cancellation partials and preserves them in remote errors", () => {
+  const partial = interruptedSessionMaskReferences();
+  const error = {
+    code: "request_cancelled",
+    message: "Stopped",
+    partial_result: partial,
+  };
+  expect(failure(error)?.partialResult).toEqual(partial);
+  for (const invalid of [
+    { ...error, code: "invalid_request" },
+    { ...error, partial_result: { ...partial, observed_references: 2 } },
+    { ...error, partial_result: { ...partial, next_cursor: "1" } },
+    {
+      ...error,
+      partial_result: {
+        ...partial,
+        coverage: { ...partial.coverage, complete: true },
+      },
+    },
+  ])
+    expect(
+      ghidraReplyEnvelope.parse(
+        JSON.stringify({ id: 3, ok: false, error: invalid }),
+      ).ok,
+    ).toBe(false);
+  expect(
+    failure({ code: "request_cancelled", message: "Stopped" })?.partialResult,
+  ).toBeUndefined();
 });

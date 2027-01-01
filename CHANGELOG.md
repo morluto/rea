@@ -2443,6 +2443,8 @@
 
 ### Features
 
+- Find Ghidra type and field references, including defined enum values and signed/unsigned bit-field reads and writes, with source labels and partial coverage. [#17095](https://github.com/morluto/rea/pull/17095). Thanks @mvanhorn. Bind page cursors to the target, analysis profile and observed rows, and preserve completed observations and unexamined coverage on cancellation. Include typedef-backed stored fields and their incoming references. Allow cursor continuation across equivalent one-shot CLI analyses. Traverse nested fields within the representative first array element. Bound retained rows with `max_references` and classify field accesses through any chain of address arithmetic.
+
 - Export artifact comparison changes as JSON Lines with a final Evidence metadata record. [#24482](https://github.com/morluto/rea/issues/24482).
 
 - Read a byte range from a local file with `read_file_bytes`. The result includes hex, ASCII and the SHA-256 of the whole file. If the range extends past the end, the error gives the file size and bytes remaining. [#21122](https://github.com/morluto/rea/pull/21122). Thanks @imawais004.
