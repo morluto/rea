@@ -2,7 +2,8 @@
 
 Use `inspect_model_artifact` (CLI: `inspect-model-artifact`) to inspect a local
 GGUF v2/v3 file, a safetensors file or shard index, a PyTorch checkpoint (`.pt`, `.pth`, `.ckpt` or
-`.bin`, in the ZIP layout or the legacy `torch.save` layout) or a pickle stream.
+`.bin`, in the ZIP layout or the legacy `torch.save` layout) or a pickle stream,
+including an uncompressed [joblib file](#joblib-files).
 Detection uses content, including GGUF byte order, rather than its extension.
 REA does not load a model, interpret weights, run inference, unpickle, import
 Python, open external-data references or use the network. See
@@ -550,7 +551,8 @@ the end records, and stops when the request is cancelled.
   number of bytes after it, unless a storage has an unknown element size.
 - `pickle`: any other protocol 2–5 stream. Only the first stream is read;
   trailing bytes are noted. A standalone pickle has no storage bytes, so
-  storage sizes and tensor file offsets are unknown.
+  storage sizes and tensor file offsets are unknown. [Joblib files](#joblib-files)
+  also have this format.
 
 `pickle.streams` records each stream's role, record or file offset, length,
 protocol, opcode count, persistent IDs and values left on the stack at
@@ -656,3 +658,37 @@ cancelled, the partial observation keeps the completed tensors, `pickle` and
 Format references: [GGUF specification](https://github.com/ggml-org/ggml/blob/da8e2a54b919557b816b1c2beb432ccb766f7ce0/docs/gguf.md),
 [ggml tensor layouts](https://github.com/ggml-org/ggml/blob/da8e2a54b919557b816b1c2beb432ccb766f7ce0/src/ggml-common.h),
 [safetensors format](https://github.com/huggingface/safetensors/tree/e246a2560645b7525f5775669ed816eb57c5bcc8#format).
+
+### Joblib files
+
+`joblib.dump`, which is often used to save scikit-learn models, writes a pickle
+with the bytes of each NumPy array placed between its opcodes. REA reads the
+shape, dtype and alignment that joblib records for an array and skips that many
+bytes, as `joblib.load` does. This covers current joblib files, files written
+before joblib added alignment padding, and files from the copy of joblib that
+older scikit-learn releases included.
+
+```bash
+rea inspect-model-artifact model.joblib --detail complete --json
+```
+
+`format` is `pickle`. Skipped arrays have no tensor rows. A limitation gives
+their number, total bytes and the file offset of the first one, and
+`coverage.storage_sizes` and `coverage.tensor_ranges` are `partial`. Each array
+starts after a `BUILD` row for `joblib.numpy_pickle.NumpyArrayWrapper` in
+`pickle.references`. Any unpickler other than joblib's would read the skipped
+bytes as opcodes, and `pickle.references` does not show what they would do.
+
+joblib saves an array of Python objects, or of NumPy's `StringDType`, as a
+separate pickle inside the file. REA walks it too. It has its own row in
+`pickle.streams`, with a `file_offset` inside the first stream, and its
+callables are listed with the others.
+
+A file that ends inside an array is `truncated`, with `details.field` set to
+`array_data`. An array whose dtype or shape does not state its size is
+`unsupported`. Array bytes count toward the 100,000,000 byte header allowance.
+Files written with `compress` are not recognized; save the model again without
+it.
+
+Format reference:
+[joblib numpy_pickle](https://github.com/joblib/joblib/blob/1.6.0/joblib/numpy_pickle.py).

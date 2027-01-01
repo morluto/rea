@@ -46,6 +46,7 @@ import {
   type StorageReference,
   type WalkedStream,
 } from "./PickleInspection.js";
+import { joblibArrayData } from "./JoblibArray.js";
 import {
   PickleWalker,
   exactInt,
@@ -249,7 +250,11 @@ export const readPickleFile = async (
   const work = new PickleWork(budgets, MODEL_FORMAT, budget);
   const streams: WalkedStream[] = [];
   const walk = async (start: number, role: WalkedStream["role"]) => {
-    const walker = new PickleWalker({ fileOffset: start, member: null }, work);
+    const walker = new PickleWalker(
+      { fileOffset: start, member: null },
+      work,
+      start === 0 ? joblibArrayData : undefined,
+    );
     for (;;) {
       if (
         prefix.loaded > start &&
@@ -264,7 +269,8 @@ export const readPickleFile = async (
       if (prefix.complete) walker.feed(Buffer.alloc(0), true);
       await prefix.grow();
     }
-    streams.push({ walker, role, length: walker.position });
+    for (const stream of [walker, ...walker.nested])
+      streams.push({ walker: stream, role, length: stream.position });
     return walker;
   };
   const first = await walk(0, "data");
@@ -403,8 +409,11 @@ export const readPickleFile = async (
       limitations.push(
         `${String(size - headerEnd)} byte(s) follow the pickle's STOP; an unpickler reads only the first stream and REA did not interpret them.`,
       );
+    const { count, bytes, firstOffset } = first.rawArrays;
     limitations.push(
-      "A standalone pickle carries no storage bytes; storage sizes and tensor file offsets are unknown.",
+      count === 0
+        ? "A standalone pickle carries no storage bytes; storage sizes and tensor file offsets are unknown."
+        : `joblib stored ${String(count)} NumPy array(s) as ${String(bytes)} raw byte(s) between pickle opcodes, the first at file offset ${String(firstOffset)}. REA skipped these bytes as joblib.load does, so the arrays have no tensor rows. Any other unpickler would read them as opcodes, which pickle.references does not show.`,
     );
   }
   const interpreted = interpret(
@@ -422,7 +431,7 @@ export const readPickleFile = async (
     tensor_data_offset: tensorDataOffset,
     metadata: [],
     tensors: interpreted.rows,
-    tensors_complete: interpreted.complete,
+    tensors_complete: interpreted.complete && first.rawArrays.count === 0,
     limitations: [
       ...facts.limitations,
       ...limitations,
