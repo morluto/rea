@@ -93,6 +93,7 @@
 
 - Accept either `0x` or `0X` for the `base_address` of firmware MMIO and vector-table inspection.
 
+- Recover modules from the async chunks that webpack 5.113.0 and later emit. `analyze-javascript-application` used to find no modules in them and still report complete coverage.
 - List both Windows PE and ELF files in the path help for `inspect-cpp-classes`. [#26907](https://github.com/morluto/rea/pull/26907) Thanks @Anurag-5ingh.
 
 - Accept literal filenames and other positional arguments after `--` in registered CLI commands. [#25985](https://github.com/morluto/rea/issues/25985).

@@ -109,6 +109,15 @@ const findChunkRuntime = (node: t.Node): string | undefined => {
       pending.push(current.right, current.left);
       continue;
     }
+    if (t.isConditionalExpression(current)) {
+      const runtime = findChunkRuntime(current.consequent);
+      if (
+        runtime !== undefined &&
+        runtime === findChunkRuntime(current.alternate)
+      )
+        return runtime;
+      continue;
+    }
     const unwrapped = unwrapJavaScriptExpression(current).node;
     if (unwrapped !== current) pending.push(unwrapped);
   }
