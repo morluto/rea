@@ -268,14 +268,15 @@ const hasChildren = (value: JsonValue | undefined) =>
 type ChangedFile = ReturnType<typeof changedStateFiles>[number];
 
 const valueSuggestions = (
-  { home: file, baseline, final, change }: ChangedFile,
+  { home: file, baseline, final, change, objectResets }: ChangedFile,
   options: NamedOptions,
 ): FileDraft => {
   const format = final.format;
+  const ends = { ...versions(baseline, final), objectResets };
   if (format === "zip" || format === "xml") {
     return namedDraft(
       file,
-      versions(baseline, final),
+      ends,
       format === "zip" ? ARCHIVE : XML_FILE,
       options,
     );
@@ -287,7 +288,6 @@ const valueSuggestions = (
   const leaves = (entries: readonly string[]) =>
     format === "keyfile" ? entries : innermost(entries);
   const edits: Suggestion[] = [];
-  const ends = versions(baseline, final);
   const added = new Set(change.added);
   const generatedReferences: string[] = [];
   for (const entry of leaves([...change.added, ...change.changed])) {
@@ -382,6 +382,7 @@ const netChange = (
   baseline: Version,
   final: Version,
   generated: GeneratedRecordIds,
+  objectResets: string[],
 ) => {
   if (baseline.checkpoint_index === final.checkpoint_index) return undefined;
   if (!baseline.present && !final.present) return undefined;
@@ -407,6 +408,7 @@ const netChange = (
   const difference = diffStateViews(final.format, baseline.view, final.view, {
     named: true,
     generated,
+    objectResets,
   });
   const { added_count, removed_count, changed_count } = difference;
   if (added_count + removed_count + changed_count === 0)
@@ -451,10 +453,11 @@ export const changedStateFiles = (
         fields: new WeakMap(),
         values: new Set(),
       };
-      const change = netChange(baseline, final, generated);
+      const objectResets: string[] = [];
+      const change = netChange(baseline, final, generated, objectResets);
       return change === undefined
         ? []
-        : [{ home, path, baseline, final, change, generated }];
+        : [{ home, path, baseline, final, change, generated, objectResets }];
     })
     .sort((left, right) => (left.home < right.home ? -1 : 1));
 

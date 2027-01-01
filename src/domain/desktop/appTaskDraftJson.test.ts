@@ -1058,6 +1058,153 @@ it.each(["json", "zip"] as const)(
   },
 );
 
+it.each(["json", "zip"] as const)(
+  "requires a cleared %s object to exist and contain no keys",
+  (format) => {
+    const file = format === "zip" ? "Documents/state.zip" : FILE;
+    const wrap = (view: JsonValue) =>
+      format === "zip" ? jsonStateArchive(view) : view;
+    const shortcuts = Object.fromEntries(
+      Array.from({ length: 15 }, (_, i) => [`key${i}`, `Ctrl+${i}`]),
+    );
+    const { suggested } = draftFile(
+      file,
+      format,
+      wrap({ shortcuts }),
+      wrap({ shortcuts: {} }),
+    );
+    const accepts = (view: JsonValue) =>
+      passingChecks(file, wrap(view), suggested, format).every(Boolean);
+    expect(accepts({ shortcuts: {} })).toBe(true);
+    expect(accepts({ shortcuts: { other: "Alt+X" } })).toBe(false);
+    expect(accepts({ shortcuts: { key14: "Ctrl+14" } })).toBe(false);
+    expect(accepts({ shortcuts: [] })).toBe(false);
+    expect(accepts({})).toBe(false);
+    expect(suggested).toHaveLength(1);
+  },
+);
+
+it.each(["json", "zip"] as const)(
+  "rejects a %s reset that changes ten fields but keeps keyboard shortcuts",
+  (format) => {
+    const file = `Documents/settings.${format}`;
+    const settings = (color: string, shortcuts: JsonValue) => {
+      const state = {
+        ...Object.fromEntries(
+          Array.from({ length: 10 }, (_, i) => [`color${i}`, color]),
+        ),
+        shortcuts,
+      };
+      return format === "zip" ? jsonStateArchive(state) : state;
+    };
+    const old = { save: "Ctrl+S", undo: "Ctrl+Z" };
+    const after = settings("blue", {});
+    const { suggested, guards } = draftFile(
+      file,
+      format,
+      settings("red", old),
+      after,
+    );
+    const accepts = (view: JsonValue) =>
+      passingChecks(file, view, [...suggested, ...guards], format).every(
+        Boolean,
+      );
+    expect(suggested).toHaveLength(10);
+    expect(accepts(after)).toBe(true);
+    expect(accepts(settings("blue", old))).toBe(false);
+    expect(accepts(settings("blue", { other: "Alt+X" }))).toBe(false);
+    expect(accepts(settings("red", {}))).toBe(false);
+  },
+);
+
+it.each(["json", "zip"] as const)(
+  "checks later %s object resets beyond the removal sample",
+  (format) => {
+    const file = `Documents/settings.${format}`;
+    const wrap = (view: JsonValue) =>
+      format === "zip" ? jsonStateArchive(view) : view;
+    const shortcuts = Object.fromEntries(
+      Array.from({ length: 101 }, (_, i) => [`key${i}`, i]),
+    );
+    const bindings = { save: "Ctrl+S" };
+    const after = wrap({ shortcuts: {}, bindings: {} });
+    const { change, suggested } = draftFile(
+      file,
+      format,
+      wrap({ shortcuts, bindings }),
+      after,
+    );
+    const accepts = (view: JsonValue) =>
+      passingChecks(file, view, suggested, format).every(Boolean);
+    expect(change).toMatchObject({
+      removed_count: 102,
+      removed: { length: 100 },
+    });
+    expect(accepts(after)).toBe(true);
+    expect(accepts(wrap({ shortcuts: {}, bindings }))).toBe(false);
+    expect(accepts(wrap({ shortcuts, bindings: {} }))).toBe(false);
+    expect(accepts(wrap({ shortcuts: {}, bindings: { other: 1 } }))).toBe(
+      false,
+    );
+    expect(suggested).toHaveLength(2);
+  },
+);
+
+it.each(["json", "zip"] as const)(
+  "keeps the first ten %s resets when more objects are cleared",
+  (format) => {
+    const file = `Documents/settings.${format}`;
+    const profiles = (retained: "all" | "none" | number) => {
+      const state = Object.fromEntries(
+        Array.from({ length: 12 }, (_, i) => [
+          `profile${i}`,
+          retained === "all" || retained === i ? { save: "Ctrl+S" } : {},
+        ]),
+      );
+      return format === "zip" ? jsonStateArchive(state) : state;
+    };
+    const { suggested } = draftFile(
+      file,
+      format,
+      profiles("all"),
+      profiles("none"),
+    );
+    expect(suggested).toHaveLength(10);
+    for (const index of [0, 9])
+      expect(
+        passingChecks(file, profiles(index), suggested, format).every(Boolean),
+      ).toBe(false);
+  },
+);
+
+it("addresses the cleared parent of a single key with escaped pointer tokens", () => {
+  const { suggested } = draftFile(
+    FILE,
+    "json",
+    { "a/b~": { "c/d": 1 } },
+    { "a/b~": {} },
+  );
+  expect(suggested).toEqual([expectedValueCheck("/a~1b~0", {})]);
+});
+
+it("retains individual removals for a partial edit and for the JSON root", () => {
+  const partial = draftFile(
+    FILE,
+    "json",
+    { shortcuts: { old: 1, kept: 2 } },
+    { shortcuts: { kept: 2 } },
+  );
+  expect(partial.suggested).toEqual([
+    { kind: "file_present", file: FILE },
+    { kind: "value_absent", file: FILE, pointer: "/shortcuts/old" },
+  ]);
+  const root = draftFile(FILE, "json", { old: 1 }, {});
+  expect(root.suggested).toEqual([
+    { kind: "file_present", file: FILE },
+    { kind: "value_absent", file: FILE, pointer: "/old" },
+  ]);
+});
+
 it("requires an empty root array after removing its only record", () => {
   const { suggested } = draftFile(FILE, "json", [{ id: "old" }], []);
   expect(suggested).toEqual([

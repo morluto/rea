@@ -16,9 +16,10 @@ import { isStamp } from "./appTaskDraftNoise.js";
 import { valueEqualsCheck } from "./appTaskDraftScalars.js";
 import { KIND_FIELD } from "./jsonRecordPairing.js";
 import { pairMembers } from "./memberPairing.js";
-import type {
-  DesktopStateDifference,
-  GeneratedRecordIds,
+import {
+  isObjectReset,
+  type DesktopStateDifference,
+  type GeneratedRecordIds,
 } from "./stateChanges.js";
 import {
   locatePointer as locateView,
@@ -37,6 +38,7 @@ type Suggestion = DesktopTaskCheckInput;
 type Ends = {
   readonly baseline: JsonValue | null;
   readonly final: JsonValue | null;
+  readonly objectResets?: readonly string[];
 };
 
 export const generatedValue = (
@@ -172,7 +174,43 @@ const namedArrays = (ends: Ends, list: string) => {
   };
 };
 
-export const jsonRemovals = (
+const clearedObject = (ends: Ends, parent: string) => {
+  if (parent === "") return false;
+  const end = locatePointer(ends.final, parent);
+  if (end.byPosition.length || end.kind !== "value" || !isRecord(end.value))
+    return false;
+  const seed = locatePointer(ends.baseline, parent);
+  return (
+    seed.byPosition.length === 0 &&
+    seed.kind === "value" &&
+    isObjectReset(seed.value, end.value)
+  );
+};
+
+export const jsonRemovals: typeof arrayRemovals = (
+  file,
+  ends,
+  removed,
+  canCount,
+) => {
+  const arrays = arrayRemovals(file, ends, removed, canCount);
+  if (!ends.objectResets?.length) return arrays;
+  const cleared = new Set<string>();
+  for (const parent of ends.objectResets) {
+    if (!clearedObject(ends, parent) || canCount?.(parent) === false) continue;
+    cleared.add(parent);
+  }
+  for (const parent of cleared)
+    arrays.checks.push(valueEqualsCheck(file, parent, {}));
+  return {
+    checks: arrays.checks,
+    remaining: arrays.remaining.filter(
+      (pointer) => !cleared.has(pointer.slice(0, pointer.lastIndexOf("/"))),
+    ),
+  };
+};
+
+const arrayRemovals = (
   file: string,
   ends: Ends,
   removed: readonly string[],
@@ -427,16 +465,26 @@ export const recordGuards = (
 export const decisive = (
   suggestions: readonly Suggestion[],
   ends: Ends,
-): Suggestion[] =>
-  suggestions.filter((check) =>
-    check.kind === "value_equals"
-      ? !equalJsonValues(
-          resolvePointer(ends.baseline, check.pointer),
-          check.value,
-        )
-      : check.kind !== "value_absent" ||
-        locatePointer(ends.final, check.pointer).kind === "none",
-  );
+): Suggestion[] => {
+  const clears: Suggestion[] = [];
+  const details: Suggestion[] = [];
+  for (const check of suggestions) {
+    if (check.kind === "value_equals") {
+      const before = resolvePointer(ends.baseline, check.pointer);
+      if (equalJsonValues(before, check.value)) continue;
+      if (isObjectReset(before, check.value)) {
+        clears.push(check);
+        continue;
+      }
+    } else if (
+      check.kind === "value_absent" &&
+      locatePointer(ends.final, check.pointer).kind !== "none"
+    )
+      continue;
+    details.push(check);
+  }
+  return clears.concat(details);
+};
 
 export const positionalNotes = (
   file: string,

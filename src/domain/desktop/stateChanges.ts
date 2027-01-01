@@ -57,8 +57,21 @@ export interface GeneratedRecordIds {
   readonly values: Set<string>;
 }
 
-interface WalkOptions {
+interface DraftSamples {
   readonly generated?: GeneratedRecordIds | undefined;
+  readonly objectResets?: string[] | undefined;
+}
+
+export const isObjectReset = (
+  before: JsonValue | undefined,
+  after: JsonValue | undefined,
+): boolean =>
+  isRecord(after) &&
+  Object.keys(after).length === 0 &&
+  isRecord(before) &&
+  Object.keys(before).length > 0;
+
+interface WalkOptions extends DraftSamples {
   readonly keyed?: boolean;
   readonly outermost?: boolean;
   readonly format?: (
@@ -192,6 +205,16 @@ const walk = (
     note(into.changed, path);
   const parent = path.text;
   const parentLength = path.length;
+  if (
+    into.older &&
+    into.objectResets &&
+    into.objectResets.length < MAX_LISTED &&
+    parentLength > 0 &&
+    parentLength <= MAX_LISTED_POINTER &&
+    isObjectReset(from, other) &&
+    into.format?.(parent, true) === "json"
+  )
+    into.objectResets.push(parent);
   const visit = (key: string, item: JsonValue, counterpart?: JsonValue) => {
     if (item === counterpart) return;
     const segment = escapeJsonPointerToken(key);
@@ -445,15 +468,12 @@ export const diffStateViews = (
   format: DesktopStateFormat,
   before: JsonValue,
   after: JsonValue,
-  options: {
-    readonly named?: boolean;
-    readonly generated?: GeneratedRecordIds;
-  } = {},
+  { named, ...samples }: DraftSamples & { readonly named?: boolean } = {},
 ): DesktopStateDifference => {
   const difference =
-    (format === "xml" || format === "json") && options.named === true
-      ? namedOrPositional(before, after, format, options.generated)
-      : compareViews(format, before, after, options.generated);
+    (format === "xml" || format === "json") && named === true
+      ? namedOrPositional(before, after, format, samples)
+      : compareViews(format, before, after, samples);
   const flagged = format === "text" || format === "xml" || format === "sqlite";
   const partial =
     format === "binary" ||
@@ -467,10 +487,10 @@ const namedOrPositional = (
   before: JsonValue,
   after: JsonValue,
   format: "xml" | "json",
-  generated?: GeneratedRecordIds,
+  samples: DraftSamples,
 ): DesktopStateDifference => {
   const named = compareTrees(before, after, {
-    generated,
+    ...samples,
     keyed: true,
     format: () => format,
   });
@@ -483,7 +503,7 @@ const compareViews = (
   format: DesktopStateFormat,
   before: JsonValue,
   after: JsonValue,
-  generated?: GeneratedRecordIds,
+  samples: DraftSamples,
 ): DesktopStateDifference => {
   switch (format) {
     case "text":
@@ -493,7 +513,7 @@ const compareViews = (
       return compareTrees(before, after);
     case "zip":
       return compareTrees(before, after, {
-        generated,
+        ...samples,
         keyed: true,
         format: archiveFormat(after, before),
       });
