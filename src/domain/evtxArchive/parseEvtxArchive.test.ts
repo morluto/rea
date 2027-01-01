@@ -750,6 +750,20 @@ describe("parseEvtxArchive file header", () => {
     expect(noCrcArchive.source_coverage.status).toBe("complete-within-scope");
   });
 
+  it("reports undefined file-header flag bits as partial coverage", () => {
+    const bytes = evtx([chunk(0, [record(1)])]);
+    bytes.writeUInt32LE(0x8, 0x78);
+    const archive = parsed(bytes);
+    expect(archive.events.map((event) => event.event_record_id)).toEqual(["1"]);
+    expect(archive.diagnostics).toMatchObject([
+      {
+        code: "file-header-unknown-flags",
+        message: expect.stringContaining("undefined bits 0x8"),
+      },
+    ]);
+    expect(archive.source_coverage.status).toBe("partial");
+  });
+
   it("reports disabled chunk checksums as unchecked", () => {
     const bytes = chunk(0, [record(1)]);
     bytes.writeUInt32LE(0x4, 0x78);

@@ -95,6 +95,7 @@ export const evtxDiagnosticSchema = z.strictObject({
     "truncated-header",
     "file-header-checksum-mismatch",
     "file-header-dirty",
+    "file-header-unknown-flags",
     "chunk-number-mismatch",
     "next-record-id-mismatch",
     "invalid-chunk",

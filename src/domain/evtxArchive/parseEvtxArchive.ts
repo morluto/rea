@@ -18,6 +18,7 @@ const EMPTY_CHUNK_SLOT = Buffer.alloc(EVTX_ARCHIVE_CHUNK_BYTES);
 const RECORD_ENDPOINTS = ["first", "last"] as const;
 const NO_RECORD_ID = 0xffff_ffff_ffff_ffffn;
 const NO_CHECKSUM = 0x4;
+const KNOWN_FILE_HEADER_FLAGS = 0x1 | 0x2 | NO_CHECKSUM;
 const CHUNK_HEADER_BYTES = 512;
 const RECORD_HEADER_BYTES = 24;
 const RECORD_MIN_BYTES = RECORD_HEADER_BYTES + 4;
@@ -452,6 +453,7 @@ export const parseEvtxArchive = (
       `The file header states a ${headerBlockBytes}-byte header block, which is smaller than its own 128-byte header.`,
     );
   const flags = header.u32(0x78);
+  const unknownFileHeaderFlags = (flags & ~KNOWN_FILE_HEADER_FLAGS) >>> 0;
   if (
     (flags & NO_CHECKSUM) === 0 &&
     crc32(bytes.subarray(0, 0x78)) !== header.u32(0x7c)
@@ -476,6 +478,14 @@ export const parseEvtxArchive = (
       ...LIMITATIONS,
       "The file header marks the log full; if it wrapped, earlier records may have been overwritten and file order may not be oldest first.",
     ];
+  if (unknownFileHeaderFlags !== 0)
+    diagnose(
+      state,
+      null,
+      null,
+      "file-header-unknown-flags",
+      `The file header flags set undefined bits 0x${unknownFileHeaderFlags.toString(16)}; they are not interpreted.`,
+    );
   const chunkCount =
     headerBlockBytes < EVTX_FILE_HEADER_BYTES
       ? 0

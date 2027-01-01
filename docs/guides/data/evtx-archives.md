@@ -169,6 +169,8 @@ cleanly closed, so its chunk count and tail records may be stale), first and las
 chunk numbers that do not span the declared chunk count, and, on a clean walk
 that observed records, a next record identifier that is not one past the
 highest observed record identifier are each diagnostics and make coverage
+`partial`; the readable records are still listed. Undefined file-header flag
+bits are also a `file-header-unknown-flags` diagnostic and make coverage
 `partial`; the readable records are still listed. A full flag is named in
 `limitations` instead: if the log wrapped, earlier records may have been
 overwritten and file order may not be oldest first.
