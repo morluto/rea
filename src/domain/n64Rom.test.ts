@@ -233,6 +233,20 @@ describe("Nintendo 64 ROM domain", () => {
     expect(metadata.destination_code).toBe("?");
   });
 
+  it("marks coverage unknown for media and destination bytes outside the tables", () => {
+    const image = n64RomImage();
+    image.normalized[0x3b] = 0x01;
+    image.normalized[0x3e] = 0x51;
+    const encoded = Buffer.from(swapN64Bytes(image.normalized, "z64"));
+    const { limitations } = parseN64Rom(encoded, encoded.length);
+    expect(limitations).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining("Media byte 01"),
+        expect.stringContaining("Destination code 51"),
+      ]),
+    );
+  });
+
   it("keeps a printable destination byte outside the known table", () => {
     const image = n64RomImage();
     image.normalized[0x3e] = 0x51;

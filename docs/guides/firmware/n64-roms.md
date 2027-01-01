@@ -37,7 +37,8 @@ that normalization:
 - `cartridge_id`, `cartridge_id_hex`, `destination_byte`,
   `destination_code`, `destination_name` and `version`. Non-printable
   destination bytes render as `?`. Codes outside the known table have a
-  null `destination_name`; `destination_byte` keeps the source byte.
+  null `destination_name`, keep the source byte in `destination_byte`, and
+  make coverage unknown.
 
 ## Members
 
@@ -112,6 +113,8 @@ coverage is `unknown` and a limitation names the cause:
 - The file is shorter than `0x1000`, so the boot code is incomplete, the CIC
   stays unknown and the CRC pair stays unchecked.
 - Reserved header bytes at `0x18..0x1F` or `0x34..0x3A` are not zero.
+- The media byte at `0x3B` or destination byte at `0x3E` is outside the
+  documented tables, so its name is unknown.
 - The declared CRC pair differs from the computed pair for the named CIC.
 
 A file shorter than four bytes cannot identify the byte order. A three-byte

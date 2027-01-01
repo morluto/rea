@@ -28,6 +28,7 @@ import {
   N64_HEADER_BYTES,
   N64_IPL3_END,
   N64_IPL3_OFFSET,
+  swapN64Bytes,
 } from "../domain/n64Rom.js";
 import type { ArtifactEntry } from "../resources/index.js";
 import { N64RomArtifactReader } from "./N64RomArtifactReader.js";
@@ -190,6 +191,23 @@ describe("Nintendo 64 ROM reader", () => {
     expect(result.metadata?.rom_bytes).toBe(N64_CHECKSUM_END);
     expect(result.coverage).toEqual([{ status: "complete", limitations: [] }]);
     expect(result.metadata?.crc.status).toBe("match");
+  });
+
+  it("reports unknown coverage for an undocumented media byte in a full image", async () => {
+    const image = n64RomImage({ fullWindow: true });
+    image.normalized[0x3b] = 0x01;
+    const encoded = Buffer.from(swapN64Bytes(image.normalized, "z64"));
+    const result = await read(encoded);
+    expect(result.metadata).toMatchObject({
+      media_byte: 0x01,
+      media_name: null,
+    });
+    expect(result.coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [expect.stringContaining("Media byte 01")],
+      },
+    ]);
   });
 });
 
