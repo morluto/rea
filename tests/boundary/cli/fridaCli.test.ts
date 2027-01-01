@@ -1,6 +1,6 @@
+import { serveInProcessCli } from "../../support/cli/serveInProcessCli.js";
 import { createHash } from "node:crypto";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { writeFile } from "node:fs/promises";
 import { isAbsolute, join, relative } from "node:path";
 import { expect, it } from "vitest";
 import type { DeviceManager } from "frida";
@@ -11,6 +11,7 @@ import type { FridaInstrumentationPort } from "../../../src/ports/frida/FridaIns
 import { AnalysisCapabilityUnavailableError } from "../../../src/domain/analysisErrorCore.js";
 import { FridaInstrumentationManager } from "../../../src/frida/FridaInstrumentationManager.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+// distinct-adapter: CLI checks one-shot Frida target/script/duration/remote option mapping, selected capture limits, spawn argument forwarding and invalid UTF-8 script-file identity. MCP boundary checks discovery failure remote-address retention without authentication, status summaries with complete retained Evidence and paged process discovery under changing enumeration order.
 
 it.each([
   {
@@ -41,16 +42,9 @@ it.each([
     const provider = new FridaInstrumentationManager({
       deviceManager: bindings,
     });
-    let stdout = "";
-    await createCli({}, undefined, provider).serve(
+    const { stdout } = await serveInProcessCli(
+      createCli({}, undefined, provider),
       ["list-frida-processes", option, value, "--json"],
-      {
-        env: {},
-        exit: () => {},
-        stdout: (text) => {
-          stdout += text;
-        },
-      },
     );
     expect(JSON.parse(stdout)).toMatchObject({
       code,
@@ -79,19 +73,9 @@ it.each([
   provider.closeAll = async () => {
     closed = true;
   };
-  let stdout = "";
-  let exitCode = 0;
-  await createCli({}, undefined, provider).serve(
+  const { stdout, exitCode } = await serveInProcessCli(
+    createCli({}, undefined, provider),
     ["list-frida-devices", "--json"],
-    {
-      env: {},
-      exit: (code) => {
-        exitCode = code;
-      },
-      stdout: (text) => {
-        stdout += text;
-      },
-    },
   );
   expect(exitCode).toBe(0);
   expect(closed).toBe(true);
@@ -108,14 +92,19 @@ it.each([
   });
 });
 
-it.each([false, true])(
-  "preserves canonical process discovery when CLI cleanup fails: %s",
-  async (cleanupFails) => {
+it.each([
+  { paging: false, cleanupFails: false },
+  { paging: false, cleanupFails: true },
+  { paging: true, cleanupFails: false },
+  { paging: true, cleanupFails: true },
+])(
+  "preserves CLI process discovery (paging: $paging, cleanup failed: $cleanupFails)",
+  async ({ paging, cleanupFails }) => {
     const provider: FridaInstrumentationPort =
       new FridaInstrumentationManager();
     const processes = [
-      { pid: 0, name: "idle", identifier: null },
       { pid: 71, name: "target", identifier: "example.target" },
+      { pid: 0, name: "idle", identifier: null },
     ];
     provider.listProcesses = async (selector) => {
       expect(selector).toEqual({ deviceId: "chosen-device" });
@@ -131,20 +120,22 @@ it.each([false, true])(
     provider.closeAll = async () => {
       if (cleanupFails) throw new Error("final cleanup failed");
     };
-    let stdout = "";
-    await createCli({}, undefined, provider).serve(
-      ["list-frida-processes", "--device-id", "chosen-device", "--json"],
-      {
-        env: {},
-        exit: () => {},
-        stdout: (text) => {
-          stdout += text;
-        },
-      },
+    const { stdout } = await serveInProcessCli(
+      createCli({}, undefined, provider),
+      [
+        "list-frida-processes",
+        "--device-id",
+        "chosen-device",
+        ...(paging ? ["--offset", "1", "--limit", "20000"] : []),
+        "--json",
+      ],
     );
     const expected = {
       device_id: "chosen-device",
-      processes,
+      processes: paging
+        ? [{ pid: 71, name: "target", identifier: "example.target" }]
+        : processes,
+      ...(paging ? { total_processes: 2, truncated: true } : {}),
       cleanup_error: "earlier endpoint cleanup diagnostic",
     };
     if (cleanupFails)
@@ -312,8 +303,6 @@ it("maps one-shot Frida CLI target, script, duration, and remote options", async
       },
     },
   );
-  // A remote credential without its address is refused by the contract
-  // before any device is contacted.
   expect(JSON.parse(stdout)).toMatchObject({
     code: "invalid_request",
     details: {
@@ -328,36 +317,22 @@ it("maps one-shot Frida CLI target, script, duration, and remote options", async
 it("records only the capture limit the caller selected and returns its Evidence", async () => {
   const { calls, provider } = createFridaRecorder();
   const cli = createCli({}, undefined, provider);
-  let stdout = "";
-  let exitCode = 0;
-  await cli.serve(
-    [
-      "instrument-with-frida",
-      "attach",
-      "71",
-      "--script",
-      "send(1)",
-      "--capture-json-nodes",
-      "100",
-      "--duration-ms",
-      "0",
-      "--json",
-    ],
-    {
-      env: {},
-      exit: (code) => {
-        exitCode = code;
-      },
-      stdout: (text) => {
-        stdout += text;
-      },
-    },
-  );
+  const { stdout, exitCode } = await serveInProcessCli(cli, [
+    "instrument-with-frida",
+    "attach",
+    "71",
+    "--script",
+    "send(1)",
+    "--capture-json-nodes",
+    "100",
+    "--duration-ms",
+    "0",
+    "--json",
+  ]);
   expect(exitCode, stdout).toBe(0);
   const result = FRIDA_TOOL_CONTRACTS.find(
     (contract) => contract.name === "instrument_with_frida",
   )!.outputSchema.parse(JSON.parse(stdout));
-  // Strict equality: an omitted limit is absent, never undefined.
   expect(result.parameters.capture_limits).toStrictEqual({ json_nodes: 100 });
   expect(calls[0]).toMatchObject({ operation: "start" });
 });
@@ -365,33 +340,20 @@ it("records only the capture limit the caller selected and returns its Evidence"
 it("forwards every selected spawn argument through the CLI and shared service", async () => {
   const { calls, provider } = createFridaRecorder();
   const cli = createCli({}, undefined, provider);
-  let stdout = "";
-  let exitCode = 0;
-  await cli.serve(
-    [
-      "instrument-with-frida",
-      "spawn",
-      "fixture-program",
-      "--script",
-      "send(1)",
-      "--argument",
-      "first",
-      "--argument",
-      "second",
-      "--duration-ms",
-      "0",
-      "--json",
-    ],
-    {
-      env: {},
-      exit: (code) => {
-        exitCode = code;
-      },
-      stdout: (text) => {
-        stdout += text;
-      },
-    },
-  );
+  const { stdout, exitCode } = await serveInProcessCli(cli, [
+    "instrument-with-frida",
+    "spawn",
+    "fixture-program",
+    "--script",
+    "send(1)",
+    "--argument",
+    "first",
+    "--argument",
+    "second",
+    "--duration-ms",
+    "0",
+    "--json",
+  ]);
   expect(exitCode).toBe(0);
   expect(JSON.parse(stdout)).toMatchObject({
     operation: "instrument_with_frida",
@@ -474,10 +436,6 @@ it("keeps Frida script-file identity in original bytes when UTF-8 decoding repla
   } as unknown as DeviceManager;
 
   for (const { name } of files) {
-    // The CLI resolves a relative script file against its working
-    // directory; the contract admits only the absolute path. A Windows
-    // temporary directory on another drive than the checkout has no
-    // relative spelling, so only there the absolute path is passed.
     const relativeSpelling = relative(process.cwd(), join(directory, name));
     if (name === "ascii.js" && process.platform !== "win32")
       expect(isAbsolute(relativeSpelling)).toBe(false);
@@ -486,9 +444,8 @@ it("keeps Frida script-file identity in original bytes when UTF-8 decoding repla
         ? relativeSpelling
         : join(directory, name);
     const provider = new FridaInstrumentationManager({ deviceManager });
-    let stdout = "";
-    let exitCode = 0;
-    await createCli({}, undefined, provider).serve(
+    const { stdout, exitCode } = await serveInProcessCli(
+      createCli({}, undefined, provider),
       [
         "instrument-with-frida",
         "attach",
@@ -499,15 +456,6 @@ it("keeps Frida script-file identity in original bytes when UTF-8 decoding repla
         "0",
         "--json",
       ],
-      {
-        env: {},
-        exit: (code) => {
-          exitCode = code;
-        },
-        stdout: (text) => {
-          stdout += text;
-        },
-      },
     );
     expect(exitCode).toBe(0);
     const output = JSON.parse(stdout) as {
@@ -574,8 +522,8 @@ it("awaits failed startup cleanup without clearing an unbound cleanup marker", a
       calls.push("cleanup");
       if (cleanupFails) throw new Error("resume still failed");
     };
-    let stdout = "";
-    await createCli({}, undefined, provider).serve(
+    const { stdout } = await serveInProcessCli(
+      createCli({}, undefined, provider),
       [
         "instrument-with-frida",
         "spawn",
@@ -584,13 +532,6 @@ it("awaits failed startup cleanup without clearing an unbound cleanup marker", a
         "send('ready')",
         "--json",
       ],
-      {
-        env: {},
-        exit: () => {},
-        stdout: (text) => {
-          stdout += text;
-        },
-      },
     );
     expect(calls).toEqual(["start", "cleanup"]);
     const output: unknown = JSON.parse(stdout);
@@ -614,16 +555,9 @@ it("preserves observed devices when CLI provider cleanup fails", async () => {
   provider.closeAll = async () => {
     throw new Error("remote removal failed");
   };
-  let stdout = "";
-  await createCli({}, undefined, provider).serve(
+  const { stdout } = await serveInProcessCli(
+    createCli({}, undefined, provider),
     ["list-frida-devices", "--json"],
-    {
-      env: {},
-      exit: () => {},
-      stdout: (text) => {
-        stdout += text;
-      },
-    },
   );
   const output: unknown = JSON.parse(stdout);
   expect(output).toMatchObject({
@@ -641,6 +575,44 @@ it("preserves observed devices when CLI provider cleanup fails", async () => {
       },
     },
   });
+});
+
+it("forwards spawn arguments spelled like REA's own flags", async () => {
+  const { calls, provider } = createFridaRecorder();
+  const values = [
+    "--version",
+    "--help",
+    "-h",
+    "--schema",
+    "--json",
+    "--timings",
+    "--update",
+  ];
+  const { stdout, exitCode } = await serveInProcessCli(
+    createCli({}, undefined, provider),
+    [
+      "instrument-with-frida",
+      "spawn",
+      "fixture-program",
+      "--script",
+      "send(1)",
+      ...values.flatMap((value) => ["--argument", value]),
+      "--duration-ms",
+      "0",
+      "--json",
+    ],
+  );
+  expect(exitCode, stdout).toBe(0);
+  expect(JSON.parse(stdout)).toMatchObject({
+    operation: "instrument_with_frida",
+    parameters: { mode: "spawn", argv: values },
+  });
+  expect(calls).toContainEqual(
+    expect.objectContaining({
+      operation: "start",
+      input: expect.objectContaining({ argv: values }),
+    }),
+  );
 });
 
 it.each([
@@ -683,14 +655,11 @@ it.each([
       },
     ) as FridaInstrumentationPort;
     const cli = createCli({}, undefined, provider);
-    let stdout = "";
-    await cli.serve(["instrument-with-frida", ...argv, "--json"], {
-      env: {},
-      exit: () => undefined,
-      stdout: (text) => {
-        stdout += text;
-      },
-    });
+    const { stdout } = await serveInProcessCli(cli, [
+      "instrument-with-frida",
+      ...argv,
+      "--json",
+    ]);
     expect(JSON.parse(stdout)).toMatchObject({
       code: "invalid_request",
       details: {
@@ -716,16 +685,9 @@ it("advances each Frida script source to the attach target error without attachi
         throw new Error("Frida must not attach or spawn for an invalid PID");
       },
     } as unknown as FridaInstrumentationPort;
-    let stdout = "";
-    await createCli({}, undefined, provider).serve(
+    const { stdout } = await serveInProcessCli(
+      createCli({}, undefined, provider),
       ["instrument-with-frida", "attach", "abc", ...scriptArguments, "--json"],
-      {
-        env: {},
-        exit: () => undefined,
-        stdout: (text) => {
-          stdout += text;
-        },
-      },
     );
     expect(JSON.parse(stdout)).toMatchObject({
       code: "invalid_request",

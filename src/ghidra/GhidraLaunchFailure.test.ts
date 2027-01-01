@@ -11,11 +11,8 @@ import {
 } from "./GhidraLauncher.js";
 import { bindGhidraSessionFailure } from "./GhidraSessionError.js";
 
-// The POSIX `bin/java` fixture cannot execute on Windows (extensionless sh script
-// handed to execFile), so these tests only run on POSIX hosts.
 const it = test.skipIf(process.platform === "win32");
 
-/** Projection bound per launcher-command stream asserted by the tests. */
 const EXPECTED_OUTPUT_BOUND_BYTES = 8 * 1024;
 
 const launchSession = (runtimeRoot: string): GhidraLaunchSession => ({
@@ -30,7 +27,6 @@ const launchSession = (runtimeRoot: string): GhidraLaunchSession => ({
   profileDigest: "test",
 });
 
-/** Stand-in "java" whose LaunchSupport probe fails the way a broken JVM does. */
 const failingJavaHome = async (script: string): Promise<string> => {
   const javaHome = await createTestTempDirectory("rea-fake-java-");
   await mkdir(join(javaHome, "bin"), { recursive: true });

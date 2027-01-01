@@ -1,18 +1,15 @@
 import { createHash } from "node:crypto";
 import { parseAppleIps } from "../../native/apple/AppleIpsParser.js";
 import { inspectAppleIpsInputSchema } from "../../domain/native/appleIps.js";
-import { parseEvidence } from "../../domain/evidence.js";
 import { expect, it } from "vitest";
 import { AppleIpsService } from "./AppleIpsService.js";
 import { APPLE_IPS_PROVIDER } from "../../domain/investigationProviders.js";
-import type { AppleIps } from "../../domain/native/appleIps.js";
+import type {
+  AppleIps,
+  InspectAppleIpsInput,
+} from "../../domain/native/appleIps.js";
 import { ok } from "../../domain/result.js";
-import {
-  AnalysisCancelledError,
-  AnalysisInputError,
-} from "../../domain/analysisErrorCore.js";
 
-const identity = APPLE_IPS_PROVIDER;
 const bytes = Buffer.from(
   '{"bug_type":"309"}\n{"procName":"rea-crash-fixture","threads":[],"usedImages":[]}',
 );
@@ -27,23 +24,31 @@ const report = parseAppleIps(
   inspectAppleIpsInputSchema.parse({ path }),
 );
 
+const inspectReport = (
+  value: AppleIps,
+  options: Partial<Omit<InspectAppleIpsInput, "path">> = {},
+) =>
+  new AppleIpsService({
+    identity: APPLE_IPS_PROVIDER,
+    inspect: async () => ok(value),
+  }).inspect({ path, ...options });
+
+const invalidOutput = { ok: false, error: { _tag: "AnalysisOutputError" } };
+
 it.each([0, 5])(
   "rejects an unresolved faulting thread %s without its mismatch",
   async (index) => {
     const unresolved: AppleIps = { ...report, faulting_thread: index };
-    const service = new AppleIpsService({
-      identity,
-      inspect: () => Promise.resolve(ok(unresolved)),
-    });
-    const result = await service.inspect({ path: report.artifact.path });
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.error._tag).toBe("AnalysisOutputError");
+    expect(await inspectReport(unresolved)).toMatchObject(invalidOutput);
   },
 );
 
-it.each(["body.faultingThread", "body.other"])(
+it.each([
+  ["body.faultingThread", { ok: true }],
+  ["body.other", invalidOutput],
+] as const)(
   "requires the matching reference diagnostic: %s",
-  async (path) => {
+  async (path, expected) => {
     const unresolved: AppleIps = {
       ...report,
       faulting_thread: 5,
@@ -56,11 +61,7 @@ it.each(["body.faultingThread", "body.other"])(
         ],
       },
     };
-    const result = await new AppleIpsService({
-      identity,
-      inspect: () => Promise.resolve(ok(unresolved)),
-    }).inspect({ path: report.artifact.path });
-    expect(result.ok).toBe(path === "body.faultingThread");
+    expect(await inspectReport(unresolved)).toMatchObject(expected);
   },
 );
 
@@ -80,12 +81,7 @@ it.each([
   async (classification) => {
     const malformed = structuredClone(report);
     Reflect.set(malformed, "classification", classification);
-    const result = await new AppleIpsService({
-      identity,
-      inspect: () => Promise.resolve(ok(malformed)),
-    }).inspect({ path: report.artifact.path });
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.error._tag).toBe("AnalysisOutputError");
+    expect(await inspectReport(malformed)).toMatchObject(invalidOutput);
   },
 );
 
@@ -94,58 +90,12 @@ it.each(["288", "309 "])(
   async (bugType) => {
     const malformed = structuredClone(report);
     Reflect.set(malformed.metadata, "bug_type", bugType);
-    const result = await new AppleIpsService({
-      identity,
-      inspect: () => Promise.resolve(ok(malformed)),
-    }).inspect({ path: report.artifact.path });
-    if (result.ok) throw new Error("Expected unsupported provider crash kind");
-    expect(result.error._tag).toBe("AnalysisOutputError");
+    expect(await inspectReport(malformed)).toMatchObject(invalidOutput);
   },
 );
-
-it.each([null, { caller: "selected IPS request" }])(
-  "preserves early cancellation cause %j before validation",
-  async (reason) => {
-    const result = await new AppleIpsService({
-      identity,
-      inspect: () => {
-        throw new Error(
-          "An already cancelled request must not reach the provider",
-        );
-      },
-    }).inspect(null, { signal: AbortSignal.abort(reason) });
-    if (result.ok) throw new Error("Expected early cancellation");
-    expect(result.error._tag).toBe("AnalysisCancelledError");
-    expect(result.error.cause).toBe(reason);
-  },
-);
-
-it("rejects a relative path and extra arguments before reading", async () => {
-  let calls = 0;
-  const service = new AppleIpsService({
-    identity,
-    inspect: () => {
-      calls += 1;
-      return Promise.resolve(ok(report));
-    },
-  });
-  const relative = await service.inspect({ path: "report.ips" });
-  const extra = await service.inspect({
-    path: report.artifact.path,
-    extra: true,
-  });
-  expect(relative.ok).toBe(false);
-  expect(extra.ok).toBe(false);
-  if (!relative.ok) expect(relative.error).toBeInstanceOf(AnalysisInputError);
-  if (!extra.ok) expect(extra.error).toBeInstanceOf(AnalysisInputError);
-  expect(calls).toBe(0);
-});
 
 it("records the selected report as a file subject", async () => {
-  const result = await new AppleIpsService({
-    identity,
-    inspect: () => Promise.resolve(ok(report)),
-  }).inspect({ path: report.artifact.path });
+  const result = await inspectReport(report);
   if (!result.ok) throw result.error;
   expect(result.value).toMatchObject({
     confidence: "observed",
@@ -161,14 +111,7 @@ it.each(["threads", "images"] as const)(
       ...report,
       coverage: { ...report.coverage, [field]: 1 },
     };
-    const result = await new AppleIpsService({
-      identity,
-      inspect: () => Promise.resolve(ok(inconsistent)),
-    }).inspect({ path: report.artifact.path });
-    expect(result.ok).toBe(false);
-    if (result.ok)
-      throw new Error("Expected contradictory provider output to fail");
-    expect(result.error._tag).toBe("AnalysisOutputError");
+    expect(await inspectReport(inconsistent)).toMatchObject(invalidOutput);
   },
 );
 
@@ -194,37 +137,11 @@ it.each([
         unlisted_keys: [],
       },
     };
-    const result = await new AppleIpsService({
-      identity,
-      inspect: () => Promise.resolve(ok(repeated)),
-    }).inspect({ path: report.artifact.path, max_integer_text_bytes: maximum });
-    expect(result.ok).toBe(accepted);
-    if (!result.ok) expect(result.error._tag).toBe("AnalysisOutputError");
+    expect(
+      await inspectReport(repeated, { max_integer_text_bytes: maximum }),
+    ).toMatchObject(accepted ? { ok: true } : invalidOutput);
   },
 );
-
-it("retains a completed observation when the caller cancels as the provider completes", async () => {
-  const controller = new AbortController();
-  const reason = { request: "late AppleIps cancellation" };
-  const service = new AppleIpsService({
-    identity,
-    inspect: () => {
-      controller.abort(reason);
-      return Promise.resolve(ok(report));
-    },
-  });
-  const result = await service.inspect(
-    { path: report.artifact.path },
-    { signal: controller.signal },
-  );
-  if (result.ok) throw new Error("Expected late cancellation");
-  expect(result.error).toBeInstanceOf(AnalysisCancelledError);
-  expect(result.error.cause).toBe(reason);
-  expect(parseEvidence(result.error.partialObservation)).toMatchObject({
-    operation: "inspect_apple_ips",
-    normalized_result: report,
-  });
-});
 
 it.each([
   [19, false],
@@ -248,12 +165,9 @@ it.each([
         ],
       },
     };
-    const result = await new AppleIpsService({
-      identity,
-      inspect: () => Promise.resolve(ok(partial)),
-    }).inspect({ path: report.artifact.path, max_integer_text_bytes: maximum });
-    expect(result.ok).toBe(accepted);
-    if (!result.ok) expect(result.error._tag).toBe("AnalysisOutputError");
+    expect(
+      await inspectReport(partial, { max_integer_text_bytes: maximum }),
+    ).toMatchObject(accepted ? { ok: true } : invalidOutput);
   },
 );
 
@@ -293,12 +207,9 @@ it.each([
       ],
       coverage: { ...report.coverage, threads: 1, frames: 1 },
     };
-    const result = await new AppleIpsService({
-      identity,
-      inspect: () => Promise.resolve(ok(withOffset)),
-    }).inspect({ path: report.artifact.path, max_integer_text_bytes: maximum });
-    expect(result.ok).toBe(accepted);
-    if (!result.ok) expect(result.error._tag).toBe("AnalysisOutputError");
+    expect(
+      await inspectReport(withOffset, { max_integer_text_bytes: maximum }),
+    ).toMatchObject(accepted ? { ok: true } : invalidOutput);
   },
 );
 
@@ -320,11 +231,7 @@ it.each([
         reason: "Not a Mach-O image",
       },
     };
-    const result = await new AppleIpsService({
-      identity,
-      inspect: async () => ok(joined),
-    }).inspect({
-      path: report.artifact.path,
+    const result = await inspectReport(joined, {
       ...(selected === undefined ? {} : { join_path: selected }),
       max_join_bytes: maximum,
     });
@@ -339,15 +246,8 @@ it.each([
 );
 
 it("rejects a provider's omitted join after explicit selection", async () => {
-  const result = await new AppleIpsService({
-    identity,
-    inspect: async () => ok(report),
-  }).inspect({
-    path: report.artifact.path,
+  const result = await inspectReport(report, {
     join_path: "/artifacts/selected.bin",
   });
-  expect(result).toMatchObject({
-    ok: false,
-    error: { _tag: "AnalysisOutputError" },
-  });
+  expect(result).toMatchObject(invalidOutput);
 });

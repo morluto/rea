@@ -1,11 +1,18 @@
 name: Cache npm package downloads
 description: Restore npm's download cache. Trusted default-branch jobs that opt in may save it.
 inputs:
+  reports-only:
+    description: Isolate npm downloads for the portable report install.
+    required: false
+    default: "false"
   save:
     description: Save the shared download cache when this event is allowed to write it.
     required: false
     default: "false"
 outputs:
+  cache-hit:
+    description: Whether the exact npm download-cache key was restored.
+    value: ${{ steps.restore.outputs.cache-hit == 'true' || steps.shared.outputs.cache-hit == 'true' }}
   can-save:
     description: Whether this run may update the shared npm download cache.
     value: ${{ steps.context.outputs.can-save }}
@@ -18,6 +25,7 @@ runs:
     - id: context
       shell: bash
       env:
+        REPORTS_ONLY: ${{ inputs.reports-only }}
         DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         LOCKFILES_HASH: ${{ hashFiles('package-lock.json', 'npm-shrinkwrap.json', '.npmrc') }}
       run: |
@@ -27,9 +35,16 @@ runs:
         if [[ -n "${DEFAULT_BRANCH}" && "${GITHUB_REF}" == "refs/heads/${DEFAULT_BRANCH}" && ( "${GITHUB_EVENT_NAME}" == "push" || "${GITHUB_EVENT_NAME}" == "schedule" || "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ) ]]; then
           can_save=true
         fi
-        cache_key="npm-download-${RUNNER_OS}-${runtime_arch}-${LOCKFILES_HASH}"
-        # Same platform only. A lockfile change can reuse tarballs from the previous key.
-        restore_key="npm-download-${RUNNER_OS}-${runtime_arch}-"
+        cache_prefix="npm-download-"
+        if [[ "${REPORTS_ONLY:-}" == "true" ]]; then
+          cache_prefix+="reports-"
+        fi
+        cache_prefix+="${RUNNER_OS}-${runtime_arch}-"
+        restore_key="$cache_prefix"
+        if [[ "$RUNNER_OS" == "macOS" && "$runtime_arch" == "arm64" ]]; then
+          restore_key=""
+        fi
+        cache_key="${cache_prefix}locked-v1-${LOCKFILES_HASH}"
         {
           printf 'can-save=%s\n' "${can_save}"
           printf 'path=%s\n' "${cache_path}"
@@ -37,15 +52,16 @@ runs:
           printf 'restore-key=%s\n' "${restore_key}"
         } >> "${GITHUB_OUTPUT}"
     - name: Restore and save npm package downloads
+      id: shared
       if: steps.context.outputs.can-save == 'true' && inputs.save == 'true'
-      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ steps.context.outputs.path }}
         key: ${{ steps.context.outputs.key }}
-        restore-keys: ${{ steps.context.outputs.restore-key }}
     - name: Restore npm package downloads without saving
+      id: restore
       if: steps.context.outputs.can-save != 'true' || inputs.save != 'true'
-      uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ steps.context.outputs.path }}
         key: ${{ steps.context.outputs.key }}

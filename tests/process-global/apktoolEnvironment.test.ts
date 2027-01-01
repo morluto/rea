@@ -1,10 +1,11 @@
+import { serveInProcessCli } from "../support/cli/serveInProcessCli.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 
 import { createCli } from "../../src/cli.js";
 import { ApktoolProvider } from "../../src/apktool/ApktoolProvider.js";
-import { ApktoolResourceAnalysisService } from "../../src/application/apktool/ApktoolResourceAnalysisService.js";
+import { createApktoolResourceAnalysisService } from "../../src/application/ProviderOperationServices.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 
@@ -14,8 +15,6 @@ afterEach(() => {
   process.exitCode = initialExitCode;
 });
 
-// These executable probes validate the real CLI and process environment boundary;
-// they do not establish native Apktool decoding behavior.
 it.skipIf(process.platform === "win32")(
   "preserves selected Apktool settings after the ambient environment changes",
   async () => {
@@ -45,14 +44,10 @@ it.skipIf(process.platform === "win32")(
       "REA_APKTOOL_SELECTED",
     ])
       vi.stubEnv(key, "late-ambient-profile");
-    let stdout = "";
-    await cli.serve(["inspect-apktool-client", "--json"], {
-      env: {},
-      stdout: (text) => {
-        stdout += text;
-      },
-      exit: () => undefined,
-    });
+    const { stdout } = await serveInProcessCli(cli, [
+      "inspect-apktool-client",
+      "--json",
+    ]);
     const evidence = parseEvidence(JSON.parse(stdout));
     expect(evidence.normalized_result).toMatchObject({
       client: {
@@ -77,7 +72,7 @@ it.skipIf(process.platform === "win32")(
     const provider = new ApktoolProvider();
     onTestFinished(() => provider.close());
     vi.stubEnv("REA_APKTOOL_COMMAND", command);
-    const result = await new ApktoolResourceAnalysisService(provider).execute(
+    const result = await createApktoolResourceAnalysisService(provider).execute(
       "inspect_apktool_client",
       {},
     );

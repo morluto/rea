@@ -2,7 +2,6 @@ import { z } from "zod";
 
 const addressSchema = z.string().regex(/^0x[0-9a-f]+$/iu);
 const identitySchema = z.object({ address: addressSchema, name: z.string() });
-/** Extract one real procedure address from the complete inline inventory. */
 export const firstProcedureAddress = (input) => {
   const first = z
     .array(z.object({ address: addressSchema }))
@@ -12,7 +11,6 @@ export const firstProcedureAddress = (input) => {
   return first.address;
 };
 
-/** Reject empty and success-shaped embedded decompilation failures. */
 export const requirePseudocode = (input, operation) => {
   if (typeof input !== "string" || input.trim().length === 0)
     throw new TypeError(`${operation} returned empty pseudocode`);
@@ -21,7 +19,6 @@ export const requirePseudocode = (input, operation) => {
   return input;
 };
 
-/** Validate a complete Hopper function dossier semantically. */
 export const requireFunctionDossier = (input, expectedAddress) => {
   const value = objectValue(
     input,
@@ -40,7 +37,6 @@ export const requireFunctionDossier = (input, expectedAddress) => {
   return value;
 };
 
-/** Reject a structurally valid dossier that omits fixture-proven semantics. */
 export const requireFunctionDossierOracle = (input, oracle) => {
   const value = requireFunctionDossier(input, oracle.procedure_address);
   if (oracle.callee_address !== undefined) {
@@ -156,7 +152,6 @@ const requireReferencedValue = (dossier, field, expected, normalize) => {
     );
 };
 
-/** Require every relationship to be an actual hexadecimal address. */
 export const requireAddressArray = (input, operation) => {
   const parsed = z.array(addressSchema).parse(input);
   if (parsed.some((address) => address.length === 0))

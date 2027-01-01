@@ -8,10 +8,7 @@ import { FIXTURE_TOOLS, fixtureCommand } from "./fixture-toolchain.mjs";
 
 const execute = promisify(execFile);
 
-// Section base from the linker script (dol-fixture.ld `.dol_tail`). Everything else is read from the ELF.
 export const DOL_FIXTURE_TAIL_ADDRESS = 0x80013030;
-// The DOL has one BSS range. It starts where the writable data ends and is widened
-// 8 bytes into the tail segment, so it partly overlaps data slot 1.
 const DOL_BSS_TAIL_BYTES = 8;
 const DOL_HEADER_SIZE = 0x100;
 const DOL_TEXT_MAX = 7;
@@ -20,10 +17,6 @@ const MEMORY_START = 0x8000_0000;
 const PT_LOAD = 1;
 const PF_X = 1;
 
-/**
- * BSS range derived from the ELF: it starts at the end of the lowest-address writable
- * PT_LOAD's file bytes, and ends DOL_BSS_TAIL_BYTES into the tail section base.
- */
 export function bssRangeFromElf(elf) {
   const phoff = elf.readUInt32BE(0x1c);
   const phentsize = elf.readUInt16BE(0x2a);
@@ -46,7 +39,6 @@ export function bssRangeFromElf(elf) {
   };
 }
 
-/** Convert a static big-endian ELF32 PowerPC image with PT_LOAD segments into a DOL. */
 export function convertElfToDol(elf, { bss }) {
   if (elf.readUInt32BE(0) !== 0x7f454c46) throw new Error("not an ELF file");
   if (elf[4] !== 1 || elf[5] !== 2)
@@ -98,11 +90,6 @@ export function convertElfToDol(elf, { bss }) {
   return Buffer.concat([header, ...chunks]);
 }
 
-/**
- * Build the source-owned DOL fixture: ELF at 0x80003100 via the linker script, then
- * converted to a DOL whose single BSS range overlaps data slot 1 and keeps a gap.
- * The fixture is never executed.
- */
 export async function buildGameCubeDolFixture(directory) {
   const compiler = fixtureCommand(FIXTURE_TOOLS.ppcClang);
   const target = "powerpc-unknown-linux-gnu";

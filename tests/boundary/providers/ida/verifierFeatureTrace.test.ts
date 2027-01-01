@@ -50,12 +50,10 @@ describe("the real IDA lane's feature trace assertions", () => {
               target_address: "0x1000",
               containing_procedure: containing(false),
             },
-            // A substring match such as main_helper, referenced from code.
             {
               target_address: "0x2000",
               containing_procedure: containing(true),
             },
-            // A string containing the query, referenced from data outside functions.
             {
               target_address: "0x3000",
               containing_procedure: containing(false),
@@ -109,7 +107,9 @@ describe("the real IDA lane's feature trace assertions", () => {
         ),
         procedure,
       ),
-    ).toThrow();
+    ).toThrow(
+      "A reference from 0x1004 has no containing procedure and an unknown reason: unknown.",
+    );
   });
 
   it("rejects a trace that does not say whether it was truncated", () => {
@@ -118,7 +118,13 @@ describe("the real IDA lane's feature trace assertions", () => {
         { ...trace([SELECTED], []), truncated: undefined },
         procedure,
       ),
-    ).toThrow();
+    ).toThrow(
+      expect.objectContaining({
+        operator: "strictEqual",
+        actual: "undefined",
+        expected: "boolean",
+      }),
+    );
   });
 });
 

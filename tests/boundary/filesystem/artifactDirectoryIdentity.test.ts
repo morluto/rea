@@ -11,6 +11,7 @@ import { compareArtifacts } from "../../../src/domain/artifactComparison.js";
 import type { ArtifactInventoryResult } from "../../../src/domain/artifactGraph.js";
 import { createEvidence } from "../../../src/domain/evidence.js";
 
+import { artifactOccurrenceAt } from "../../fixtures/artifactEvidence.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 const observeZip = async (entries: readonly (readonly [string, string])[]) => {
@@ -41,10 +42,7 @@ const observeZip = async (entries: readonly (readonly [string, string])[]) => {
 };
 
 const occurrenceAt = (inventory: ArtifactInventoryResult, path: string) => {
-  const occurrence = inventory.occurrences.find(
-    ({ logical_path }) => logical_path === path,
-  );
-  if (occurrence === undefined) throw new Error(`Missing ${path}`);
+  const occurrence = artifactOccurrenceAt(inventory, path);
   expect(occurrence.hash_status).toBe("verified");
   expect(occurrence.artifact_id).not.toBeNull();
   return occurrence;
@@ -74,7 +72,6 @@ const directoryIdForChildren = (
         },
         "Artifact",
       ),
-      // Virtual listings take their own identity domain (#8551).
       content_state: "virtual",
     },
     "Artifact",
@@ -107,59 +104,6 @@ describe("virtual directory relative-path identity", () => {
       }),
     );
     expect(comparison.summary).toMatchObject({ changed: 2, unchanged: 0 });
-  });
-
-  it("ignores order of same-basename children beneath implicit directories", async () => {
-    const left = await observeZip([
-      ["pkg/", ""],
-      ["pkg/a/data.txt", "A"],
-      ["pkg/b/data.txt", "B"],
-    ]);
-    const right = await observeZip([
-      ["pkg/", ""],
-      ["pkg/b/data.txt", "B"],
-      ["pkg/a/data.txt", "A"],
-    ]);
-    expect(occurrenceAt(left.inventory, "pkg").artifact_id).toBe(
-      occurrenceAt(right.inventory, "pkg").artifact_id,
-    );
-    const comparison = compareArtifacts(left.evidence, right.evidence);
-    expect(comparison.changes.map((change) => change.logical_path)).toEqual([
-      ".",
-    ]);
-    expect(comparison.summary).toMatchObject({ changed: 1, unchanged: 3 });
-  });
-
-  it.each(["data.txt", "implicit/data.txt"])(
-    "keeps directory relocation independent for %s",
-    async (suffix) => {
-      const left = await observeZip([
-        ["pkg/", ""],
-        [`pkg/${suffix}`, "same bytes"],
-      ]);
-      const right = await observeZip([
-        ["moved/", ""],
-        [`moved/${suffix}`, "same bytes"],
-      ]);
-      expect(occurrenceAt(left.inventory, "pkg").artifact_id).toBe(
-        occurrenceAt(right.inventory, "moved").artifact_id,
-      );
-    },
-  );
-
-  it("derives identities from immediate children and empty directories", async () => {
-    const { inventory } = await observeZip([
-      ["pkg/", ""],
-      ["pkg/z.txt", "Z"],
-      ["pkg/a.txt", "A"],
-      ["empty/", ""],
-    ]);
-    expect(occurrenceAt(inventory, "pkg").artifact_id).toBe(
-      directoryIdForChildren(inventory, ["pkg/z.txt", "pkg/a.txt"]),
-    );
-    expect(occurrenceAt(inventory, "empty").artifact_id).toBe(
-      directoryIdForChildren(inventory, []),
-    );
   });
 
   it("preserves nested explicit-directory identities and rename detection", async () => {

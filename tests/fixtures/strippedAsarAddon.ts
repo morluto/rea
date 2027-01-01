@@ -10,7 +10,6 @@ interface AdditionalAsarFile {
   readonly contents: string;
 }
 
-/** Create an Electron ASAR, then model a distro-stripped unpacked native addon. */
 export const createStrippedAsarAddon = async (
   additionalFiles: readonly AdditionalAsarFile[] = [],
 ) => {

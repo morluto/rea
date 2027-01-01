@@ -1,5 +1,6 @@
 import { setImmediate as nextTurn } from "node:timers/promises";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
+import { awaitAcknowledgement } from "../fixtures/lifecycleAcknowledgement.js";
 import { phaseArrival, phaseGate } from "../support/lifecycleHarness.js";
 
 it("hands an early rejection to the later hold without an unhandled rejection", async () => {
@@ -24,8 +25,6 @@ it("gives each hold its own promise, so an unhandled held rejection is still rep
   const gate = phaseGate<void, number>();
   const first = gate.hold();
   const second = gate.hold();
-  // The gate's internal guard against an early rejection must not mark the
-  // promise the code under test receives as handled.
   expect(first).not.toBe(second);
   gate.release(1);
   expect(await Promise.all([first, second])).toEqual([1, 1]);
@@ -63,4 +62,18 @@ it("counts an arrival announced in the same turn the operation settles", async (
     void gate.hold();
   });
   await gate.reached(held, "immediate hold");
+});
+
+it("keeps the acknowledgement watchdog live while the scenario clock is frozen", async () => {
+  const never = new Promise<never>(() => {});
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const watchdog = awaitAcknowledgement(never, never, "test boundary", 1);
+    expect(vi.getTimerCount()).toBe(0);
+    await expect(watchdog).rejects.toThrow(
+      "test boundary was not acknowledged before the gate deadline",
+    );
+  } finally {
+    vi.useRealTimers();
+  }
 });

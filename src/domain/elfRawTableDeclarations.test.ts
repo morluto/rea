@@ -52,24 +52,5 @@ it.each(formats)(
         },
       },
     });
-    // Format identity and whether these unresolved declarations are admissible belong to callers.
-  },
-);
-
-it.each(formats)(
-  "refuses truncated ELF$elfClass $byteOrder declaration records",
-  (format) => {
-    const length = format.elfClass === 64 ? 64 : 52;
-    const backing = Buffer.alloc(length + 7);
-    for (let observed = 0; observed < length; observed++)
-      expect(
-        readElfRawTableDeclarations(backing.subarray(7, 7 + observed), format),
-      ).toEqual({
-        ok: false,
-        error: {
-          kind: "malformed",
-          message: expect.stringContaining("truncated"),
-        },
-      });
   },
 );

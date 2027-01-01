@@ -1,6 +1,5 @@
 import { z } from "zod";
 
-/** Per-source evaluator work, distinct from retained graph size and worker memory. */
 export const JAVASCRIPT_SEMANTIC_PRECISION_DEFAULTS = {
   primitive_candidates: 256,
   primitive_bytes: 1_048_576,
@@ -10,6 +9,12 @@ export const JAVASCRIPT_SEMANTIC_PRECISION_DEFAULTS = {
   wrapper_visits: 1_000_000,
   wrapper_depth: 128,
 } as const;
+
+export const semanticPrecisionDefaultsText = Object.entries(
+  JAVASCRIPT_SEMANTIC_PRECISION_DEFAULTS,
+)
+  .map(([name, value]) => `${name} ${String(value)}`)
+  .join(", ");
 
 const work = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER);
 export const javaScriptSemanticPrecisionSchema = z.strictObject({
@@ -24,7 +29,10 @@ export const javaScriptSemanticPrecisionSchema = z.strictObject({
   alias_selections: work.exactOptional(),
   wrapper_visits: work.exactOptional(),
   wrapper_depth: work.exactOptional(),
-});
+} satisfies Record<
+  keyof typeof JAVASCRIPT_SEMANTIC_PRECISION_DEFAULTS,
+  z.ZodType<number | undefined>
+>);
 export type JavaScriptSemanticPrecisionInput = z.output<
   typeof javaScriptSemanticPrecisionSchema
 >;
@@ -32,7 +40,6 @@ export type JavaScriptSemanticPrecision = {
   readonly [Key in keyof typeof JAVASCRIPT_SEMANTIC_PRECISION_DEFAULTS]: number;
 };
 
-/** Resolve once at source admission; consumers share this exact policy. */
 export const resolveJavaScriptSemanticPrecision = (
   input?: JavaScriptSemanticPrecisionInput,
 ): JavaScriptSemanticPrecision =>

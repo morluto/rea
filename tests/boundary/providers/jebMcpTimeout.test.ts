@@ -1,3 +1,4 @@
+import { createDeferred } from "../../fixtures/deferred.js";
 import { withVerifierCleanup } from "../../../scripts/lib/verifier-cleanup.mjs";
 import { expect, it, vi } from "vitest";
 import { createJebAnalysisProvider } from "../../../src/composition/jeb.js";
@@ -17,18 +18,13 @@ it.each([
 ] as const)(
   "attributes a real SDK $stage timeout to $operation",
   async ({ operation, stage }) => {
-    let release!: () => void;
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
+    const gate = createDeferred<void>();
     const timeoutMs = 100;
     let reached = false;
     const holdReply = async () => {
-      // Advance the request's clock only after it reaches the selected
-      // protocol phase. The real HTTP handshake uses no fake elapsed time.
       reached = true;
       vi.advanceTimersByTime(timeoutMs);
-      await gate;
+      await gate.promise;
     };
     const fixture = await startJebMcpFixture(
       async (tool) => {
@@ -84,7 +80,7 @@ it.each([
     }, [
       () => {
         vi.useRealTimers();
-        release();
+        gate.resolve();
       },
       async () => {
         await provider.close();

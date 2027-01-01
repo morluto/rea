@@ -1,7 +1,6 @@
 import { expect } from "vitest";
 import { parseEvidence } from "../../src/domain/evidence.js";
 
-/** Compare complete Evidence while asserting the CLI-only caller spelling. */
 export const expectCliMcpEvidenceParity = (
   cli: unknown,
   mcp: unknown,

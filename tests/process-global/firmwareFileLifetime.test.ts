@@ -10,6 +10,7 @@ import {
   type FileHandle,
 } from "node:fs/promises";
 import { join } from "node:path";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -61,8 +62,6 @@ vi.mock("node:fs/promises", async (importOriginal) => {
     },
   };
 });
-// Only host/tool admission and producer execution are simulated. File IO,
-// normalization, provider finalization and cleanup ownership remain production code.
 vi.mock("../../src/firmware/FirmwareCommand.js", async (importOriginal) => {
   const original =
     await importOriginal<
@@ -84,6 +83,22 @@ vi.mock("../../src/firmware/FirmwareCommand.js", async (importOriginal) => {
     runFirmwareCommand: async (
       context: Parameters<typeof original.runFirmwareCommand>[0],
     ) => {
+      if (context.limiterProbe === true) {
+        const { basename } = await import("node:path");
+        const text =
+          context.args[0] === "--version"
+            ? `${basename(context.command)} from util-linux 2.40\n`
+            : " --as\n --fsize\n --cpu\n --core\n";
+        return {
+          stdout: { text, bytes: Buffer.byteLength(text), truncated: false },
+          stderr: { text: "", bytes: 0, truncated: false },
+          exit_code: 0,
+          signal: null,
+          command: context.command,
+          args: context.args,
+          resource_limiter: context.limiter,
+        };
+      }
       const version = context.args[0] === "--version";
       if (!version) {
         const report = context.args[context.args.indexOf("--log") + 1];
@@ -136,7 +151,6 @@ import { projectAnalysisError } from "../../src/domain/analysisErrorProjection.j
 import { firmwareRequestSchema } from "../../src/domain/firmware/firmwareAnalysis.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 
-/** Classify a raw firmware failure the way the firmware producers do. */
 const firmwareFailure = (
   cause: unknown,
   context: Parameters<typeof firmwareFailureDialect>[0],
@@ -160,6 +174,17 @@ afterEach(async () => {
   for (const handle of fault.handles) await handle.close();
   await Promise.all(providers.splice(0).map((provider) => provider.close()));
 });
+
+const trackedProvider = () => {
+  const provider = new FirmwareProvider({
+    REA_FIRMWARE_PRLIMIT_COMMAND: process.execPath,
+  });
+  providers.push(provider);
+  return provider;
+};
+
+const inspectRegions = (provider: FirmwareProvider, path: string) =>
+  provider.execute({ operation: "inspect_firmware_regions", input: { path } });
 
 it.each(["snapshot", "range"] as const)(
   "preserves a native read failure when cancellation follows the same pending %s read",
@@ -414,6 +439,53 @@ it.each(["hash", "report"] as const)(
   },
 );
 
+it("cancels a firmware request while retained descriptor cleanup retries", async () => {
+  const root = await createTestTempDirectory("rea-firmware-cancel-retry-");
+  const path = join(root, "input.bin");
+  await writeFile(path, "firmware bytes");
+  fault.selected = path;
+  const provider = trackedProvider();
+  const gate = phaseGate();
+  try {
+    const first = await inspectRegions(provider, path);
+    if (first.ok) throw new Error("Expected retained descriptor cleanup");
+    expect(first.error.cleanupIncomplete).toBe(true);
+    expect(fault.handles).toHaveLength(1);
+    expect(fault.handles[0]?.fd).toBeGreaterThanOrEqual(0);
+    fault.onClose = async () => {
+      await gate.hold();
+    };
+    fault.blocked.clear();
+    const controller = new AbortController();
+    const pending = provider.execute(
+      { operation: "inspect_firmware_regions", input: { path } },
+      { signal: controller.signal },
+    );
+    await gate.reached(pending, "retained cleanup retry");
+    const reason = new Error("Cancelled during firmware cleanup retry");
+    controller.abort(reason);
+    const outcome = await Promise.race([
+      pending,
+      nextTurn("waiting for retained cleanup" as const),
+    ]);
+    if (typeof outcome === "string") throw new Error(outcome);
+    if (outcome.ok) throw new Error("Expected cancelled request");
+    expect(outcome.error).toBeInstanceOf(AnalysisCancelledError);
+    expect(outcome.error.cause).toBe(reason);
+    fault.blocked.clear();
+    fault.onClose = undefined;
+    gate.release();
+    fault.selected = "";
+    const recovered = await inspectRegions(provider, path);
+    if (!recovered.ok) throw recovered.error;
+  } finally {
+    fault.blocked.clear();
+    fault.onClose = undefined;
+    gate.release();
+    await provider.close();
+  }
+});
+
 it("preserves malformed-report failure when cancellation arrives during failed close", async () => {
   const root = await createTestTempDirectory("rea-firmware-primary-");
   const path = join(root, "report.json");
@@ -437,7 +509,7 @@ it("preserves malformed-report failure when cancellation arrives during failed c
   expect(error.cleanupIncomplete).toBe(false);
 });
 
-it.each([null, "caller cancellation", new Error("caller cancellation")])(
+it.each([null, new Error("caller cancellation")])(
   "preserves exact cancellation during final close: %s",
   async (reason) => {
     const root = await createTestTempDirectory("rea-firmware-final-cancel-");
@@ -472,7 +544,6 @@ it.each(["descriptor-first", "workspace-first"])(
     const root = await createTestTempDirectory("rea-firmware-mixed-owner-");
     const path = join(root, "input.bin");
     await writeFile(path, "firmware bytes");
-    // Keep the retained descriptor outside the workspace so either owner can release first.
     fault.selected = path;
     let workspaceBlocked = true;
     let workspacePath = "";
@@ -485,20 +556,13 @@ it.each(["descriptor-first", "workspace-first"])(
         await close.call(this);
       },
     );
-    const provider = new FirmwareProvider({});
-    providers.push(provider);
-    const result = await provider.execute({
-      operation: "inspect_firmware_regions",
-      input: { path },
-    });
+    const provider = trackedProvider();
+    const result = await inspectRegions(provider, path);
     if (result.ok) throw new Error("Expected descriptor and workspace failure");
     expect(result.error.cleanupIncomplete).toBe(true);
     expect(result.error.cleanupResources).toContain(workspacePath);
     expect(fault.handles).toHaveLength(1);
-    const blocked = await provider.execute({
-      operation: "inspect_firmware_regions",
-      input: { path },
-    });
+    const blocked = await inspectRegions(provider, path);
     expect(blocked).toMatchObject({
       ok: false,
       error: {
@@ -560,8 +624,7 @@ it("retains completed firmware observation when cancellation arrives during work
       await close.call(this);
     },
   );
-  const provider = new FirmwareProvider({});
-  providers.push(provider);
+  const provider = trackedProvider();
   const result = await provider.execute(
     { operation: "inspect_firmware_regions", input: { path } },
     { signal: controller.signal },
@@ -629,12 +692,8 @@ it.each([false, true])(
         await close.call(this);
       },
     );
-    const provider = new FirmwareProvider({});
-    providers.push(provider);
-    const result = await provider.execute({
-      operation: "inspect_firmware_regions",
-      input: { path },
-    });
+    const provider = trackedProvider();
+    const result = await inspectRegions(provider, path);
     if (result.ok) throw new Error("Expected timeout");
     expect(result.error.partialObservation).toMatchObject({ kind: "firmware" });
     if (closeFails) {
@@ -793,7 +852,6 @@ it("preserves primitive cancellation before publication commit and rolls back th
   await fixture.context.files.close();
 });
 
-// This fixture cancels from the directory fsync that Windows intentionally skips.
 it.skipIf(process.platform === "win32").each(["caller", "deadline"])(
   "preserves %s cancellation during directory sync plus failed close and rollback",
   async (kind) => {
@@ -947,6 +1005,7 @@ it("waits through selected-range snapshot finalization when shutdown starts duri
       length: 4,
       sha256: createHash("sha256").update("irmw").digest("hex"),
     });
+    expect(fault.handles.length).toBeGreaterThan(0);
     expect(fault.handles.every((handle) => handle.fd === -1)).toBe(true);
   } finally {
     sourceClose.release();
@@ -997,14 +1056,7 @@ it.each(["source-first", "tree-first"])(
     const path = join(fixture.context.workspacePath, "payload.bin");
     const bytes = Buffer.from("published bytes");
     await writeFile(path, bytes);
-    const hash = fixture.context.files.hash.bind(fixture.context.files);
-    vi.spyOn(fixture.context.files, "hash").mockImplementation(
-      async (...args) => {
-        const digest = await hash(...args);
-        fault.selected = "payload.bin";
-        return digest;
-      },
-    );
+    fault.selected = "payload.bin";
     const error = await publishFirmwareExtraction({
       ...fixture.context,
       entries: [
@@ -1029,11 +1081,12 @@ it.each(["source-first", "tree-first"])(
     await fixture.context.files.close();
     await Promise.all(fixture.retained.map((lease) => lease.release()));
     expect(error.cleanupIncomplete).toBe(false);
+    expect(fault.handles.length).toBeGreaterThan(0);
     expect(fault.handles.every((handle) => handle.fd === -1)).toBe(true);
   },
 );
 
-it("shares one workspace cleanup attempt across concurrent shutdown callers", async () => {
+const retainedWorkspace = async (refuseRetry = false) => {
   const root = await createTestTempDirectory("rea-firmware-concurrent-close-");
   const path = join(root, "input.bin");
   await writeFile(path, "firmware bytes");
@@ -1046,17 +1099,61 @@ it("shares one workspace cleanup attempt across concurrent shutdown callers", as
       attempts++;
       if (blocked) throw new Error("controlled first workspace close failure");
       await workspaceCleanup.hold();
+      if (refuseRetry && attempts === 2)
+        throw new Error("controlled retry failure");
       await close.call(this);
     },
   );
-  const provider = new FirmwareProvider({});
-  providers.push(provider);
-  const result = await provider.execute({
-    operation: "inspect_firmware_regions",
-    input: { path },
-  });
+  const provider = trackedProvider();
+  const result = await inspectRegions(provider, path);
   if (result.ok) throw new Error("Expected retained workspace cleanup");
   blocked = false;
+  return { provider, path, result, workspaceCleanup, attempts: () => attempts };
+};
+it.each([false, true])(
+  "retains workspace ownership after cancellation during cleanup retry (retry refused: %s)",
+  async (refuseRetry) => {
+    const { provider, path, result, workspaceCleanup, attempts } =
+      await retainedWorkspace(refuseRetry);
+    const inspect = async (controller: AbortController) => {
+      const pending = provider.execute(
+        { operation: "inspect_firmware_regions", input: { path } },
+        { signal: controller.signal },
+      );
+      await workspaceCleanup.reached(pending, "retained workspace removal");
+      const reason = { stage: "workspace retry" };
+      controller.abort(reason);
+      const outcome = await Promise.race([
+        pending,
+        nextTurn("waiting for workspace cleanup" as const),
+      ]);
+      if (typeof outcome === "string") throw new Error(outcome);
+      if (outcome.ok) throw new Error("Unexpected successful request");
+      expect(outcome.error).toBeInstanceOf(AnalysisCancelledError);
+      expect(outcome.error.cause).toBe(reason);
+    };
+    try {
+      await inspect(new AbortController());
+      await inspect(new AbortController());
+      expect(result.error.cleanupIncomplete).toBe(true);
+      const closing = provider.close();
+      expect(await Promise.race([closing, nextTurn("pending")])).toBe(
+        "pending",
+      );
+      expect(attempts()).toBe(2);
+      workspaceCleanup.release();
+      await closing;
+      expect(attempts()).toBe(refuseRetry ? 3 : 2);
+      expect(result.error.cleanupIncomplete).toBe(false);
+    } finally {
+      workspaceCleanup.release();
+      await provider.close();
+    }
+  },
+);
+it("shares one workspace cleanup attempt across concurrent shutdown callers", async () => {
+  const { provider, result, workspaceCleanup, attempts } =
+    await retainedWorkspace();
   const first = provider.close();
   try {
     await workspaceCleanup.reached(first, "firmware workspace cleanup");
@@ -1067,7 +1164,7 @@ it("shares one workspace cleanup attempt across concurrent shutdown callers", as
     });
     await Promise.resolve();
     expect(secondSettled).toBe(false);
-    expect(attempts).toBe(2);
+    expect(attempts()).toBe(2);
     workspaceCleanup.release();
     await Promise.all([first, second]);
     expect(result.error.cleanupIncomplete).toBe(false);

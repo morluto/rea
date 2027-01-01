@@ -15,10 +15,8 @@ import {
 import { join, relative } from "node:path";
 import { createPackageWithOptions, extractFile } from "@electron/asar";
 import { expect, it } from "vitest";
-import {
-  inventoryArtifact,
-  withArtifactResourceScope,
-} from "../../fixtures/artifactInventory.js";
+import { inventoryArtifact } from "../../fixtures/artifactInventory.js";
+import { withArtifactResourceScope } from "../../fixtures/artifactResourceScope.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { extractArtifact } from "../../../src/artifacts/extraction/ArtifactExtraction.js";
 
@@ -178,7 +176,7 @@ it.skipIf(process.platform === "win32")(
         throw new Error("Retargeted archive was unexpectedly admitted");
       expect(result.error).toMatchObject({
         reason: "integrity",
-        integrityCheck: "container-identity",
+        integrityCheck: "admitted-identity",
       });
     });
   },

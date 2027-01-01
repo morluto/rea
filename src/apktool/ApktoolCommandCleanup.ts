@@ -23,7 +23,6 @@ interface CommandOwner {
   readonly root: string | undefined;
 }
 
-/** Retain exact command/helper capabilities across invocation and shutdown. */
 export class ApktoolCommandCleanup {
   readonly #scope = new ArtifactResourceScope();
   readonly #owners = new Set<CommandOwner>();
@@ -178,8 +177,6 @@ export class ApktoolCommandCleanup {
       error,
       owners.map((owner) => owner.lease),
     );
-    // Helper cleanup can itself contain independently released peers. Its
-    // producer owns current labels; the leases own completion of this retry set.
     error.bindCleanupResourceOwner({
       get cleanupResources() {
         return [

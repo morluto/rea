@@ -1,7 +1,8 @@
-import { lstat, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { lstat, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 
+import { closedAfterTest } from "../../../tests/support/closedAfterTest.js";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 import { ArtifactReaderFailure } from "../../resources/ArtifactReader.js";
 import { OwnedStagedOutput } from "../../filesystem/OwnedStagedOutput.js";
@@ -64,7 +65,6 @@ it.each([false, true])(
     } finally {
       close.mockRestore();
       await resources.close();
-      await rm(root, { recursive: true, force: true });
     }
   },
 );
@@ -105,4 +105,39 @@ it("retains the source failure's parsed facts and cancellation identity", () => 
   expect(published.integrityCheck).toBe("read-coverage");
   expect(published.details).toEqual(details);
   expect(published.cause).toBe(original);
+});
+
+it("stages without publishing, discards unpublished bytes, and reports a staging failure at publication", async () => {
+  const root = await createTestTempDirectory("rea-export-staging-");
+  const identity = await lstat(root, { bigint: true });
+  const open = (path: string) =>
+    closedAfterTest(
+      new ExportResources(
+        path,
+        identity,
+        { release: async () => {} },
+        undefined,
+      ),
+    );
+  const resources = open(root);
+  const missing = open(join(root, "absent"));
+  const [kept, dropped] = await Promise.all([
+    resources.stage("kept"),
+    resources.stage("dropped"),
+  ]);
+  const stage = expect.stringMatching(/^\.decompile-stage-/u);
+  expect(await readdir(root)).toEqual([stage, stage]);
+  await resources.discardStaged(dropped);
+  expect(await readdir(root)).toEqual([stage]);
+  await resources.publishStaged(kept, join(root, "published"), "link");
+  expect(await readdir(root)).toEqual(["published"]);
+  expect(await readFile(join(root, "published"), "utf8")).toBe("kept");
+
+  const failed = await missing.stage("unstaged");
+  expect(failed.owner).toBeUndefined();
+  await expect(
+    missing.publishStaged(failed, join(root, "never"), "link"),
+  ).rejects.toMatchObject({ code: "ENOENT" });
+  await missing.discardStaged(failed);
+  expect(await readdir(root)).toEqual(["published"]);
 });

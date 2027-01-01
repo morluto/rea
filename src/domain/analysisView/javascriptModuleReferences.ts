@@ -11,7 +11,6 @@ const moduleKindSchema = z.enum([
   "source-module",
 ]);
 
-/** Exact filters over retained owner facts; paths are not filesystem lookups. */
 export const javascriptModuleReferencesRequestSchema = z.strictObject({
   kind: z.literal("javascript"),
   collection: z.literal("modules"),
@@ -20,13 +19,17 @@ export const javascriptModuleReferencesRequestSchema = z.strictObject({
     .strictObject({
       path: z.string().nullable().optional(),
       kind: moduleKindSchema.optional(),
+      imports_node_id: prefixedDigestSchema("jag_node")
+        .describe(
+          "Return modules with a retained direct imports edge to this node ID.",
+        )
+        .optional(),
     })
     .default({}),
   offset: z.int().nonnegative().default(0),
   limit: z.int().positive().default(64),
 });
 
-/** Unique support states, without promoting mixed observations to one fact. */
 export const javascriptFactBasisSchema = z.strictObject({
   authority: applicationGraphEvidenceSchema.shape.authority,
   state: applicationGraphEvidenceSchema.shape.state,
@@ -35,7 +38,6 @@ export const javascriptFactBasisSchema = z.strictObject({
 
 type JavaScriptFactBasis = z.infer<typeof javascriptFactBasisSchema>;
 
-/** Distinct support states in first-observed order; mixed support stays mixed. */
 export const javascriptFactBasis = (
   evidence: Iterable<JavaScriptFactBasis>,
 ): JavaScriptFactBasis[] => {
@@ -49,7 +51,6 @@ export const javascriptFactBasis = (
   return [...support.values()];
 };
 
-/** Reusable facts rather than task-specific dependency interpretations. */
 export const javascriptModuleReferenceSchema = z.strictObject({
   node_id: prefixedDigestSchema("jag_node"),
   kind: moduleKindSchema,

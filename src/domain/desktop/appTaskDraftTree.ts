@@ -1,4 +1,5 @@
 import type { JsonValue } from "../jsonValue.js";
+import type { DesktopTaskCheckInput } from "./appTask.js";
 import type { AddedContext } from "./appTaskDraftAdded.js";
 import { changeNoise } from "./appTaskDraftNoise.js";
 import { draftValues, oneEnd, type DraftValue } from "./appTaskDraftValues.js";
@@ -12,11 +13,6 @@ import {
 } from "./zipView.js";
 import { isRecord } from "../../kernel/isRecord.js";
 
-/**
- * The entry a pointer into a zip view goes into, when it has a view and both
- * evaluators read it alike: JSON, a key file or XML. A binary or unread
- * entry also holds a `null` view, which is no JSON `null`.
- */
 const readableEntry = (view: JsonValue | null, pointer: string) => {
   const entry = zipEntryAt(view, pointer);
   return typeof entry === "object" &&
@@ -28,11 +24,28 @@ const readableEntry = (view: JsonValue | null, pointer: string) => {
     : undefined;
 };
 
-/**
- * Where checks for a pointer the diff lists start: the view of an entry it
- * names whole, or its root element for XML; the pointer itself inside that;
- * undefined for an entry neither evaluator reads alike, or the entry's fields.
- */
+export const completeJsonEntry = (view: JsonValue, list: string) =>
+  readableEntry(view, list)?.format === "json" &&
+  !zipArrayLeavesOut(view, list);
+
+export const checkEntryFormat = (
+  view: JsonValue | null,
+  check: DesktopTaskCheckInput,
+): DesktopTaskCheckInput => {
+  if (!("pointer" in check)) return check;
+  const entry = readableEntry(view, check.pointer);
+  if (
+    entry === undefined ||
+    (check.kind !== "value_absent" && entry.format !== "json")
+  )
+    return check;
+  const pointer = check.pointer.replace(
+    /^\/entries\/\[[^/]+\](?=\/view(?:\/|$))/u,
+    (selector) => `${selector}[format=${String(entry.format)}]`,
+  );
+  return { ...check, pointer };
+};
+
 const checkRoot = (
   view: JsonValue | null,
   pointer: string,
@@ -49,15 +62,6 @@ const checkRoot = (
   return prefix(root, inner) ? pointer : undefined;
 };
 
-/**
- * Where checks into a view can go: an archive's entries, or an XML file's root
- * element. `root` is where checks for a pointer the diff lists start, undefined
- * where the evaluators do not read alike; `xml` whether a pointer goes into an
- * XML view; `leavesOut` whether the view may lack part of what a pointer
- * reaches, and `arrayLeavesOut` members of the array a pointer names;
- * `listed` whether a pointer is a value of the document a values list shows;
- * `empty` the view of a file that holds nothing.
- */
 export interface CheckTree {
   readonly root: (
     view: JsonValue | null,
@@ -75,15 +79,12 @@ export const ARCHIVE: CheckTree = {
   xml: (view, pointer) => readableEntry(view, pointer)?.format === "xml",
   leavesOut: zipLeavesOutAt,
   arrayLeavesOut: zipArrayLeavesOut,
-  // An entry added or removed whole, or a value inside a readable one; not an entry's size or digest.
   listed: (view, pointer) =>
     /^\/entries\/[^/]+$/u.test(pointer) ||
     checkRoot(view, pointer) !== undefined,
-  // An archive with no entries, so each entry of one created or deleted is listed by its name.
   empty: zipView([], 0),
 };
 
-/** An XML file's view leaves out what its `truncated` says, anywhere in the tree. */
 const truncatedXml = (view: JsonValue | null) =>
   isRecord(view) && view.truncated === true;
 
@@ -126,11 +127,6 @@ export const referenceRoots = (
   );
 };
 
-/**
- * The values of an archive or XML file created or deleted: what its one end
- * holds against `tree.empty`, each entry, or the root element, whole once, as
- * one added to a file that changed is listed, within the same limits.
- */
 export const presenceValues = (
   ends: AddedContext["ends"],
   tree: CheckTree,

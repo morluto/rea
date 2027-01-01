@@ -1,3 +1,4 @@
+import { spawnNodeScript } from "../../support/process/spawnNodeScript.js";
 import type { AnalysisError } from "../../../src/domain/analysisErrorBase.js";
 import type { RecordedCrash } from "../../../src/domain/native/recordedCrash.js";
 import { access, mkdir, readFile, writeFile } from "node:fs/promises";
@@ -179,11 +180,10 @@ it
             value: raw,
           }),
         );
-        return spawnOwnedProviderProcess({
-          ...spawn,
-          command: process.execPath,
-          arguments: ["-e", "process.stdout.write('recorded warning')"],
-        });
+        return spawnNodeScript(
+          spawn,
+          "process.stdout.write('recorded warning')",
+        );
       },
     );
     const result = await provider.inspect({
@@ -280,11 +280,10 @@ it
               value: raw,
             }),
           );
-          const launched = await spawnOwnedProviderProcess({
-            ...spawn,
-            command: process.execPath,
-            arguments: ["-e", "process.stdout.write('basic stage diagnostic')"],
-          });
+          const launched = await spawnNodeScript(
+            spawn,
+            "process.stdout.write('basic stage diagnostic')",
+          );
           return scenario === "decoder-cleanup-failure"
             ? withCleanupGate(launched, () => cleanupAllowed)
             : launched;
@@ -310,8 +309,6 @@ it
     );
     onTestFinished(async () => {
       cleanupAllowed = true;
-      // The test retains its creation handle even when the provider must refuse
-      // an exec'd worker with a foreign token, or a regression leaves it live.
       if (debuggerProcess !== undefined)
         await stopProviderProcessFixture(debuggerProcess);
       await provider.close();
@@ -516,11 +513,10 @@ it.runIf(host)(
               value: raw,
             }),
           );
-          return spawnOwnedProviderProcess({
-            ...spawn,
-            command: process.execPath,
-            arguments: ["-e", "process.stdout.write('basic stage diagnostic')"],
-          });
+          return spawnNodeScript(
+            spawn,
+            "process.stdout.write('basic stage diagnostic')",
+          );
         }
         await new Promise<void>((resolve) => {
           if (spawn.signal?.aborted === true) {
@@ -531,11 +527,7 @@ it.runIf(host)(
             once: true,
           });
         });
-        return spawnOwnedProviderProcess({
-          ...spawn,
-          command: process.execPath,
-          arguments: ["-e", "process.exit(0)"],
-        });
+        return spawnNodeScript(spawn, "process.exit(0)");
       },
     );
     onTestFinished(() => provider.close());

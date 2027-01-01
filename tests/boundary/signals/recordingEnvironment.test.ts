@@ -7,7 +7,6 @@ import { readStableArtifact } from "../../../src/resources/readStableArtifact.js
 import { PrivateRuntimeRoot } from "../../../src/process/PrivateRuntimeRoot.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
-// Real owned shell children and workspace cleanup, not native sigrok/prlimit coverage.
 it.skipIf(process.platform === "win32")(
   "keeps command, limiter and child environment together for each request while accepting later configuration",
   async () => {
@@ -29,11 +28,11 @@ fi
       [nextCommand, script("second")],
       [
         limiter,
-        '#!/bin/sh\n[ "$REA_SIGROK_TEST_GENERATION" = first ] || exit 29\nwhile [ "$1" != -- ]; do shift; done\nshift\nexec "$@"\n',
+        '#!/bin/sh\n[ "$REA_SIGROK_TEST_GENERATION" = first ] || exit 29\ncase "$1" in --version) echo "$(basename "$0") from util-linux 2.39.3"; exit 0 ;; --help) echo " --as --fsize --cpu --core"; exit 0 ;; esac\nwhile [ "$1" != -- ]; do shift; done\nshift\nexec "$@"\n',
       ],
       [
         nextLimiter,
-        '#!/bin/sh\n[ "$REA_SIGROK_TEST_GENERATION" = second ] || exit 31\nwhile [ "$1" != -- ]; do shift; done\nshift\nexec "$@"\n',
+        '#!/bin/sh\n[ "$REA_SIGROK_TEST_GENERATION" = second ] || exit 31\ncase "$1" in --version) echo "$(basename "$0") from util-linux 2.39.3"; exit 0 ;; --help) echo " --as --fsize --cpu --core"; exit 0 ;; esac\nwhile [ "$1" != -- ]; do shift; done\nshift\nexec "$@"\n',
       ],
     ] as const)
       await writeFile(path, source, { mode: 0o700 });

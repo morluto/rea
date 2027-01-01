@@ -10,20 +10,13 @@ import { RecordingIdaMcp } from "./idaMcp.js";
 
 const QUERY_LINE = /\n_rea_query\(("[^"\n]*"), ("(?:[^"\\\n]|\\.)*")\)$/u;
 
-/**
- * Stateful Hex-Rays IDA MCP fixture at the real connection seam. Leases are
- * tracked like the official server; `execute_python` decodes REA's trailing
- * query line and answers through the database-supervisor fixture's reads.
- */
 export class RecordingHexRaysIdaMcp implements IdaMcpConnection {
   readonly calls: {
     name: string;
     args: Readonly<Record<string, JsonValue>>;
   }[] = [];
   readonly reads: RecordingIdaMcp;
-  /** Leases this server holds, keyed by instance id. */
   readonly leases = new Map<string, { path: string; backend: string }>();
-  /** Databases other clients hold; listed without an instance id. */
   peers: {
     path: string;
     backend: string;
@@ -40,18 +33,10 @@ export class RecordingHexRaysIdaMcp implements IdaMcpConnection {
   openBackend = "idalib";
   inventoryBackend: string | undefined;
   openToolError: string | undefined;
-  /** Lose the open reply in transport, optionally after the lease exists. */
   loseOpenReply: { leased: boolean } | undefined;
-  /** Reject close_database; `keepLease` leaves the worker registered. */
   rejectClose: { keepLease: boolean } | undefined;
-  /**
-   * Input path an opened database records. When set, an open is treated as an
-   * existing database: health reports this input and the opened path as the
-   * database, and releasing the lease repacks the opened file like idalib.
-   */
   recordedInputPath: string | undefined;
   recordedInputSha256: string | null = null;
-  /** Engine output reported beside every execute_python result. */
   engineOutput = { stdout: "", stderr: "" };
   closes = 0;
   detaches = 0;

@@ -1,9 +1,14 @@
+import { completeSteps as complete } from "../../../tests/support/completeSteps.js";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 
 import { JAVASCRIPT_APPLICATION_EVIDENCE_EXAMPLE } from "../../contracts/javascript/javascriptRuntimeReconciliationExample.js";
-import { freezeJsonSnapshot } from "../immutableJson.js";
 import {
+  freezeJsonSnapshot,
+  freezeOwnedJsonSnapshotSteps,
+} from "../immutableJson.js";
+import {
+  admitSealedOwnedJavaScriptApplicationResultSteps,
   javascriptApplicationAnalysisResultSchema,
   parseOwnedJavaScriptApplicationAnalysisSteps,
 } from "./javascriptApplicationAnalysis.js";
@@ -18,12 +23,6 @@ import {
   isValidatedImmutableJavaScriptSemanticGraph,
   sealTransferredJavaScriptSemanticGraphSteps,
 } from "./javascriptSemanticGraph.js";
-
-const complete = <Value>(steps: Iterator<void, Value>): Value => {
-  let next = steps.next();
-  while (!next.done) next = steps.next();
-  return next.value;
-};
 
 const example = () =>
   javascriptApplicationAnalysisResultSchema.parse(
@@ -72,6 +71,71 @@ describe("immutable JavaScript result reuse", () => {
       expect(parsed.limitations).not.toBe(parsed.graph.limitations);
     }
   });
+
+  it("returns its own fast-path result as is once the owner admits it sealed", () => {
+    const owned = complete(
+      parseOwnedJavaScriptApplicationAnalysisSteps(ownedExample()),
+    );
+    expect(
+      complete(admitSealedOwnedJavaScriptApplicationResultSteps(owned)),
+    ).toBe(false);
+    expect(
+      complete(parseOwnedJavaScriptApplicationAnalysisSteps(owned)),
+    ).not.toBe(owned);
+    complete(freezeOwnedJsonSnapshotSteps(owned));
+    expect(
+      complete(admitSealedOwnedJavaScriptApplicationResultSteps(owned)),
+    ).toBe(true);
+    for (let repeat = 0; repeat < 2; repeat += 1)
+      expect(
+        complete(parseOwnedJavaScriptApplicationAnalysisSteps(owned)),
+      ).toBe(owned);
+  });
+
+  it.each(["a sealed copy", "an imported result"])(
+    "never admits %s the parser did not return",
+    (kind) => {
+      const owned = complete(
+        parseOwnedJavaScriptApplicationAnalysisSteps(ownedExample()),
+      );
+      const input =
+        kind === "a sealed copy"
+          ? freezeJsonSnapshot({ ...owned })
+          : freezeJsonSnapshot(example());
+      expect(
+        complete(admitSealedOwnedJavaScriptApplicationResultSteps(input)),
+      ).toBe(false);
+      if (kind === "a sealed copy")
+        expect(
+          complete(parseOwnedJavaScriptApplicationAnalysisSteps(input)),
+        ).not.toBe(input);
+    },
+  );
+
+  it.each([
+    "an unbound root digest",
+    "an invalid count",
+    "a hidden extra field",
+  ])(
+    "re-checks its own result at admission and refuses one changed to have %s",
+    (change) => {
+      const owned = complete(
+        parseOwnedJavaScriptApplicationAnalysisSteps(ownedExample()),
+      );
+      if (change === "an unbound root digest")
+        owned.root_artifact_sha256 = "a".repeat(64);
+      else if (change === "an invalid count") owned.statistics.findings = -1;
+      else
+        Object.defineProperty(owned, "not_in_parsed_result", {
+          value: { unvalidated: true },
+          enumerable: false,
+        });
+      complete(freezeOwnedJsonSnapshotSteps(owned));
+      expect(
+        complete(admitSealedOwnedJavaScriptApplicationResultSteps(owned)),
+      ).toBe(false);
+    },
+  );
 
   it.each(["hidden-extra", "changed-enumerability"])(
     "preserves parsed results when the source has %s normalization",

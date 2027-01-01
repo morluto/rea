@@ -4,10 +4,10 @@ import ts from "typescript6";
 
 import {
   importSpecifier,
+  readImportClosureSpecifiers,
   readImportSpecifiers,
 } from "../../scripts/lib/import-specifiers.mjs";
 
-// Convert only compiler options; this does not discover or compile the project.
 const configuration = ts.readConfigFile(
   fileURLToPath(new URL("../../tsconfig.json", import.meta.url)),
   ts.sys.readFile.bind(ts.sys),
@@ -60,6 +60,31 @@ import "node:fs";
     ]);
   });
 
+  it("keeps nested imports, ambient re-exports and verifier loads in source order", () => {
+    expect(
+      readImportClosureSpecifiers(String.raw`export const marker = 1;
+export type T = import("./type.js").T;
+declare module "pkg" { export * from "./public.js"; }
+export async function load() {
+  await \u0069mportVerifierSource("./file.ts", import.meta.url);
+  return import("./late.js");
+}`),
+    ).toEqual({
+      imports: [
+        { specifier: "./type.js", line: 2, typeOnly: true },
+        { specifier: "./public.js", line: 3, typeOnly: false },
+        { specifier: "./late.js", line: 6, typeOnly: false },
+      ],
+      verifierSources: [{ specifier: "./file.ts", line: 5 }],
+    });
+  });
+
+  it("still rejects invalid syntax in statements without module references", () => {
+    expect(() =>
+      readImportSpecifiers('import "./ok.js"; const invalid = ;'),
+    ).toThrow(SyntaxError);
+  });
+
   it.each([
     ['import type Default from "./owner.js";', true],
     ['import type * as Namespace from "./owner.js";', true],
@@ -88,7 +113,6 @@ import "node:fs";
     expect(compilerOptions.options.verbatimModuleSyntax).toBe(true);
     const emitted = ts.transpileModule(source, {
       compilerOptions: compilerOptions.options,
-      // NodeNext emits import-equals through createRequire in an ESM file.
       fileName: fileURLToPath(new URL("./import-owner.mts", import.meta.url)),
       reportDiagnostics: true,
     });

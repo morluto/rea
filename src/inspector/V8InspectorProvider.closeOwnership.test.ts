@@ -1,4 +1,5 @@
-import { createServer } from "node:http";
+import { createDeferred } from "../../tests/fixtures/deferred.js";
+import { createInspectorDiscoveryFixture } from "../../tests/fixtures/inspector/inspectorDiscoveryFixture.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -23,36 +24,38 @@ import {
   V8InspectorProvider,
 } from "./V8InspectorProvider.js";
 
+it("runs a fresh close for work admitted as the previous file cleanup settles", async () => {
+  const admission = new V8InspectorAdmission();
+  const started = createDeferred<void>();
+  const release = createDeferred<void>();
+  const cleanup = vi
+    .spyOn(admission.files, "retryCleanup")
+    .mockImplementationOnce(() => {
+      started.resolve();
+      return release.promise;
+    });
+  const first = admission.close();
+  onTestFinished(async () => {
+    release.resolve();
+    cleanup.mockRestore();
+    await first;
+  });
+  await awaitAcknowledgement(started.promise, first, "inspector file cleanup");
+  release.resolve();
+  await release.promise;
+  const next = await admission.run(async () => ({
+    closing: Promise.all([admission.close(), admission.close()]),
+  }));
+  await Promise.all([first, next.closing]);
+  expect(cleanup).toHaveBeenCalledTimes(2);
+});
+
 const inspectorCloseFixture = async () => {
   const root = await createTestTempDirectory("rea-inspector-close-owner-");
   const scriptPath = join(root, "target.js");
   await writeFile(scriptPath, "globalThis.fixture = true;\n");
   const scriptUrl = pathToFileURL(scriptPath).href;
-  let endpoint = "";
-  const server = createServer((request, response) => {
-    response.setHeader("content-type", "application/json");
-    if (request.url === "/json/version")
-      response.end(
-        JSON.stringify({
-          Browser: "Node.js/v24.18.0",
-          "Protocol-Version": "1.3",
-          "V8-Version": "fixture",
-        }),
-      );
-    else if (request.url === "/json/list")
-      response.end(
-        JSON.stringify([
-          {
-            id: "fixture",
-            type: "node",
-            url: scriptUrl,
-            attached: false,
-            webSocketDebuggerUrl: endpoint.replace("http:", "ws:") + "/fixture",
-          },
-        ]),
-      );
-    else response.writeHead(404).end();
-  });
+  const { server, listen } = createInspectorDiscoveryFixture(scriptUrl);
   const sockets = new WebSocketServer({ server, path: "/fixture" });
   let acceptedConnections = 0;
   const connectionWaiters = new Map<number, () => void>();
@@ -70,17 +73,13 @@ const inspectorCloseFixture = async () => {
       : new Promise<void>((resolve) => connectionWaiters.set(count, resolve));
 
   const admission = new V8InspectorAdmission();
-  let resolveCloseStarted: (() => void) | undefined;
-  const closeStarted = new Promise<void>((resolve) => {
-    resolveCloseStarted = resolve;
-  });
+  const closeStarted = createDeferred<void>();
   let rejectFirstClose: ((cause: Error) => void) | undefined;
   let closeCalls = 0;
   const closeFailures = new Set<number>([2]);
   const firstClose = new Promise<void>((_resolve, reject) => {
     rejectFirstClose = reject;
   });
-  // Cleanup may reject the gate before a transport consumes it.
   void firstClose.catch(() => undefined);
   const originalClose = CdpConnection.prototype.close;
   const closeSpy = vi
@@ -88,7 +87,7 @@ const inspectorCloseFixture = async () => {
     .mockImplementation(function (this: CdpConnection): Promise<void> {
       closeCalls += 1;
       if (closeCalls === 1) {
-        resolveCloseStarted?.();
+        closeStarted.resolve();
         return firstClose;
       }
       if (closeFailures.delete(closeCalls))
@@ -111,11 +110,7 @@ const inspectorCloseFixture = async () => {
       },
     ]);
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address();
-  if (address === null || typeof address === "string")
-    throw new Error("Inspector fixture did not bind a TCP port");
-  endpoint = `http://127.0.0.1:${String(address.port)}`;
+  const endpoint = await listen();
   const input = observeJavaScriptRuntimeInputSchema.parse({
     inspector_endpoint: endpoint,
     target_id: "fixture",
@@ -124,7 +119,7 @@ const inspectorCloseFixture = async () => {
   return {
     input,
     endpoint,
-    closeStarted,
+    closeStarted: closeStarted.promise,
     closeFailures,
     waitForConnections,
     rejectFirstClose: (cause: Error) => rejectFirstClose?.(cause),

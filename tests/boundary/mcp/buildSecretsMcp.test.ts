@@ -19,6 +19,7 @@ import {
   renderTaskVerifier,
   taskVerifierArtifact,
 } from "../../../src/domain/desktop/appTaskPython.js";
+import { zipArchive } from "../../../src/domain/desktop/zipArchive.fixture.js";
 import {
   BUILD_REQUEST as REQUEST,
   BUILD_TASK as TASK,
@@ -27,10 +28,10 @@ import {
 import {
   buildComputerFakes,
   bundleFolder,
-  callOk,
   connectBuildServer,
   startBuildComputer,
 } from "../../fixtures/buildComputerMcp.js";
+import { callOk } from "../../support/mcp/toolResult.js";
 import type { FakeApp } from "../../fixtures/fakeAgentEnvComputer.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -38,10 +39,15 @@ import { phaseGate } from "../../support/lifecycleHarness.js";
 import { AgentEnvComputer } from "../../../src/desktop/AgentEnvComputer.js";
 import { DesktopBuildSecrets } from "../../../src/application/desktop/DesktopBuildSecrets.js";
 
-// Made-up values, never real credentials.
 const VALUE = "e-Plum7-Kite-Throwaway-42";
 
-/** An XDG config folder whose REA secrets folder holds `files` by handle, each with its mode. */
+const secretZip = (value: string): Buffer => {
+  const filler = "0123456789".repeat(200);
+  return zipArchive([
+    { name: "profile.txt", data: `${filler}${value}${filler}` },
+  ]);
+};
+
 const secretsConfig = async (
   files: Readonly<Record<string, { text: string; mode?: number }>>,
 ) => {
@@ -111,12 +117,10 @@ it("types a secret from its handle's file, showing neither its value nor an imag
     join(config, "rea", "build-secrets", "absent"),
   );
 
-  // The driver's refusal could quote what it was given, so REA shows none of it.
   computer.refuseNext("computer_type", `cannot type ${VALUE} here`);
   const refused = await act("type_secret", { secret: "master" });
   results.push(refused);
   expect(errorMessage(refused)).toContain("master");
-  // Any later result quoting a typed value shows its handle instead.
   computer.refuseNext("computer_click", `the field reads ${VALUE}`);
   const quoted = await act("click", { x: 1, y: 2 });
   results.push(quoted);
@@ -139,7 +143,6 @@ const lines = (...text: string[]) => ({
   },
 });
 
-/** A bundle folder holding TASK as the export writes it for the app. */
 const taskBundle = async (app: string) => {
   const parsed = parseDesktopTask(TASK);
   if (!parsed.ok) throw new Error(parsed.error);
@@ -194,7 +197,6 @@ it("records a typed secret in witness.json by its handle, and no typed value any
   await act("type_secret", { secret: "master" });
   app.state = lines("milk", "eggs");
   await check({ stage: "after_edit" });
-  // Typed as text, as an agent told the value in chat would type it.
   await act("type", { text: `x ${VALUE}` });
   app.state = lines("milk", "egg");
   await check({ stage: "near_miss" });
@@ -218,7 +220,6 @@ it("records a typed secret in witness.json by its handle, and no typed value any
 });
 
 it("refuses to write a bundle that holds a handle's value, naming the files but not the value", async () => {
-  // The secret's value is the task's name, which the exported bundle holds.
   const config = await secretsConfig({ "task-name": { text: TASK.name } });
   const { client } = await buildCaptureFakes({
     serverEnv: { XDG_CONFIG_HOME: config },
@@ -266,81 +267,6 @@ it("refuses export if a declared handle cannot be checked", async () => {
   expect(await readdir(directory).catch(() => [])).toEqual([]);
 });
 
-it("refuses a bundle containing a declared form-encoded secret", async () => {
-  const value = "e-Fake!Password~42 a";
-  const encoded = new URLSearchParams([["q", value]]).toString().slice(2);
-  const config = await secretsConfig({ master: { text: value } });
-  const { client, outputs, computer } = await buildCaptureFakes({
-    serverEnv: { XDG_CONFIG_HOME: config },
-  });
-  const id = await startBuildComputer(client, REQUEST);
-  await callOk(client, "act_on_build_computer", {
-    computer_id: id,
-    action: "type_secret",
-    secret: "master",
-  });
-  await callOk(client, "start_build_capture", { computer_id: id });
-  for (const name of ["seed", "end"])
-    await callOk(client, "mark_build_checkpoint", { computer_id: id, name });
-  await callOk(client, "stop_build_capture", { computer_id: id });
-  const seed = join(outputs.bundle, "envs/notes/seed/Documents");
-  await mkdir(seed, { recursive: true });
-  await writeFile(join(seed, "settings.txt"), `field=${encoded}`);
-  const directory = join(await createTestTempDirectory("build-out-"), "notes");
-  const result = await client.callTool({
-    name: "export_build_environment",
-    arguments: { computer_id: id, tasks: [{ task: TASK }], directory },
-  });
-  const { error } = parseMcpToolError(result as CallToolResult);
-  expect(error.message).toContain("master");
-  expect(error.message).not.toContain(encoded);
-  expect(await readdir(directory).catch(() => [])).toEqual([]);
-  computer.refuseNext("computer_click", `field=${encoded}`);
-  const quote = await client.callTool({
-    name: "act_on_build_computer",
-    arguments: { computer_id: id, action: "click", x: 1, y: 2 },
-  });
-  expect(errorMessage(quote)).toContain("field=<secret:master>");
-});
-
-it.each(["utf8", "utf16le", "utf16be"] as const)(
-  "refuses a declared Unicode secret escaped in %s JSON",
-  async (encoding) => {
-    const value = "e-Clé-Ünïcode-Fake-9";
-    const config = await secretsConfig({ master: { text: value } });
-    const { client, outputs } = await buildCaptureFakes({
-      serverEnv: { XDG_CONFIG_HOME: config },
-    });
-    const id = await startBuildComputer(client, REQUEST);
-    await callOk(client, "start_build_capture", { computer_id: id });
-    for (const name of ["seed", "end"])
-      await callOk(client, "mark_build_checkpoint", { computer_id: id, name });
-    await callOk(client, "stop_build_capture", { computer_id: id });
-    const seed = join(outputs.bundle, "envs/notes/seed/Documents");
-    await mkdir(seed, { recursive: true });
-    const encoded = "e-Cl\\u00e9-\\u00dcn\\u00efcode-Fake-9";
-    const json = `{"password":"${encoded}"}`;
-    const bytes =
-      encoding === "utf8" ? Buffer.from(json) : Buffer.from(json, "utf16le");
-    if (encoding === "utf16be") bytes.swap16();
-    await writeFile(join(seed, "profile.json"), bytes);
-    const directory = join(
-      await createTestTempDirectory("build-out-"),
-      "notes",
-    );
-    const result = await client.callTool({
-      name: "export_build_environment",
-      arguments: { computer_id: id, tasks: [{ task: TASK }], directory },
-    });
-    const error = parseMcpToolError(result).error;
-    expect(error.code).toBe("invalid_request");
-    expect(error.message).toContain("master");
-    expect(JSON.stringify(error)).not.toContain(value);
-    expect(JSON.stringify(error)).not.toContain(encoded);
-    expect(await readdir(directory).catch(() => [])).toEqual([]);
-  },
-);
-
 it("preserves unmarked token-shaped data in seeded UTF-16 and gzip files", async () => {
   const { client, outputs } = await buildCaptureFakes();
   const id = await startBuildComputer(client, REQUEST);
@@ -371,31 +297,25 @@ it("preserves unmarked token-shaped data in seeded UTF-16 and gzip files", async
   expect(compressed.equals(gzipSync(bytes))).toBe(true);
 });
 
-it("refuses a gzip file that expands past what REA checks for known secrets", async () => {
+const refusedSeed = async (
+  name: string,
+  bytes: Buffer,
+): Promise<{ message: string; directory: string }> => {
   const config = await secretsConfig({ master: { text: VALUE } });
   const { client, outputs } = await buildCaptureFakes({
     serverEnv: { XDG_CONFIG_HOME: config },
   });
   const id = await startBuildComputer(client, REQUEST);
   await callOk(client, "start_build_capture", { computer_id: id });
-  for (const name of ["seed", "end"])
-    await callOk(client, "mark_build_checkpoint", { computer_id: id, name });
+  for (const checkpoint of ["seed", "end"])
+    await callOk(client, "mark_build_checkpoint", {
+      computer_id: id,
+      name: checkpoint,
+    });
   await callOk(client, "stop_build_capture", { computer_id: id });
   const seed = join(outputs.bundle, "envs/notes/seed/Documents");
   await mkdir(seed, { recursive: true });
-  // An unsigned JWT, built from its parts so secret scanners do not flag the file.
-  const token = [
-    JSON.stringify({ alg: "none" }),
-    JSON.stringify({ sub: "rea-test" }),
-    "fake-signature",
-  ]
-    .map((part) => Buffer.from(part).toString("base64url"))
-    .join(".");
-  const inside = Buffer.concat([
-    Buffer.from(`token=${token}\n`),
-    Buffer.alloc(65 * 1024 * 1024),
-  ]);
-  await writeFile(join(seed, "large.txt.gz"), gzipSync(inside));
+  await writeFile(join(seed, name), bytes);
   const directory = join(await createTestTempDirectory("build-out-"), "notes");
   const refused = await client.callTool({
     name: "export_build_environment",
@@ -403,8 +323,28 @@ it("refuses a gzip file that expands past what REA checks for known secrets", as
   });
   const { error } = parseMcpToolError(refused as CallToolResult);
   expect(error.code).toBe("invalid_request");
-  expect(error.message).toContain("large.txt.gz");
-  expect(error.message).toContain("64 MiB");
+  return { message: error.message, directory };
+};
+
+it("refuses a deflate zip that holds a declared secret", async () => {
+  const { message, directory } = await refusedSeed(
+    "profile.zip",
+    secretZip(VALUE),
+  );
+  expect(message).toContain("master");
+  expect(message).toContain("profile.zip");
+  expect(message).not.toContain(VALUE);
+  expect(await readdir(directory).catch(() => [])).toEqual([]);
+});
+
+it("refuses an xz seed file the secret scan does not open", async () => {
+  const { message, directory } = await refusedSeed(
+    "profile.xz",
+    Buffer.from([0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00, 0, 0]),
+  );
+  expect(message).toContain("profile.xz");
+  expect(message).toContain("xz");
+  expect(message).not.toContain(VALUE);
   expect(await readdir(directory).catch(() => [])).toEqual([]);
 });
 

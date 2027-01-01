@@ -4,7 +4,6 @@ import { safeResponseMetadata as projectResponseMetadata } from "./CdpSafeMetada
 import { readCdpResponseReceived } from "./CdpNetworkEventFacts.js";
 import type { UnknownRecord } from "./CdpCaptureValues.js";
 
-/** Admit each raw response fixture through the production field owner. */
 const safeResponseMetadata = (
   requestId: string,
   url: string,
@@ -539,6 +538,7 @@ it("preserves URI and quoted delimiters without merging neighboring links", () =
       '</plugin.js>; rel="preload"; type="text/javascript; charset=utf-8"; title="a,b"',
       String.raw`</paired-slash.js>; title="ends with \\"; rel="preload"`,
       String.raw`</escaped-quote.js>; title="quoted \" comma, value"; rel="preload"`,
+      String.raw`</title.js>; title="a \"; rel=ignored, <"; rel=preload; as=script`,
       '<https://elsewhere.test/red,blue.js>; rel="preload"',
       '</ordinary.js>; rel="modulepreload"',
     ].join(", "),
@@ -555,6 +555,7 @@ it("preserves URI and quoted delimiters without merging neighboring links", () =
     },
     { href: "https://owned.test/paired-slash.js", rel: ["preload"] },
     { href: "https://owned.test/escaped-quote.js", rel: ["preload"] },
+    { href: "https://owned.test/title.js", rel: ["preload"], as: "script" },
     {
       href: "https://elsewhere.test/red,blue.js",
       destination_scope: "outside_policy",
@@ -577,7 +578,6 @@ describe("safe CDP response metadata referrer policy", () => {
     ["future-policy, no-referrer", "no-referrer"],
     ["unsafe-url, NO-REFERRER", "unsafe-url"],
     ["origin,, no-referrer", "no-referrer"],
-    // CDP joins repeated field lines with LF.
     ["no-referrer\nstrict-origin", "strict-origin"],
     ["no-referrer\r\nfuture-policy", "no-referrer"],
     ["future-policy", null],
@@ -590,7 +590,6 @@ describe("safe CDP response metadata referrer policy", () => {
     ["NO-REFERRER, origin", "origin"],
     ["origin, \u212a", null],
     ["origin, \u017f", null],
-    // Legacy meta names do not declare a policy through the response header.
     ["never, always, default, origin-when-crossorigin", null],
     ["no-referrer, never, always", "no-referrer"],
     ['"no-referrer"', null],
@@ -639,6 +638,29 @@ describe("safe CDP response metadata referrer policy", () => {
     );
     expect(captured.response.content_length).toBe(expected);
   });
+
+  it.each<[string, number | null]>([
+    ["100\n100", 100],
+    ["100, 100", 100],
+    ["100,100\n 100 ", 100],
+    ["100\n200", null],
+    ["100, 200", null],
+    ["100\n", null],
+    ["100,", null],
+    ["100\n+100", null],
+    ["9007199254740992\n9007199254740992", null],
+  ])(
+    "declares repeated Content-Length %j only when every value matches",
+    (raw, expected) => {
+      const captured = safeResponseMetadata(
+        "request-length-repeated",
+        `${origin}/api`,
+        { headers: { "Content-Length": raw } },
+        new Set([origin]),
+      );
+      expect(captured.response.content_length).toBe(expected);
+    },
+  );
 });
 
 describe("Link context identity and display", () => {
@@ -773,4 +795,51 @@ describe("response metadata whitespace boundaries", () => {
     expect(captured.response.policies.corp).toBe("same-origin");
     expect(captured.response.policies.referrer_policy).toBe("no-referrer");
   });
+});
+
+describe("cross-origin policy value grammars", () => {
+  const policies = (headers: UnknownRecord) =>
+    safeResponseMetadata(
+      "request-policy-grammar",
+      `${origin}/api`,
+      { headers },
+      new Set([origin]),
+    ).response.policies;
+
+  it.each([
+    ["same-origin", "same-origin"],
+    ["same-site", "same-site"],
+    ["cross-origin", "cross-origin"],
+    ["SAME-ORIGIN", null],
+    ["Same-Site", null],
+    ["same-origin-ish", null],
+    ["same_origin", null],
+    ["unsafe-none", null],
+    ["same-site, same-origin", null],
+  ] as const)(
+    "reports only a grammatical CORP value for %j",
+    (raw, expected) => {
+      expect(policies({ "Cross-Origin-Resource-Policy": raw }).corp).toBe(
+        expected,
+      );
+    },
+  );
+
+  it.each([
+    ["nosniff", "nosniff"],
+    ["NOSNIFF", "nosniff"],
+    [" nosniff ", "nosniff"],
+    ["nosniff\nnosniff", "nosniff"],
+    ["nosniff, sniff", "nosniff"],
+    ["sniff, nosniff", null],
+    ["nosniff-ish", null],
+    ["sniff", null],
+  ] as const)(
+    "reports only a grammatical X-Content-Type-Options value for %j",
+    (raw, expected) => {
+      expect(
+        policies({ "X-Content-Type-Options": raw }).x_content_type_options,
+      ).toBe(expected);
+    },
+  );
 });

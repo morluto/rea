@@ -1,11 +1,12 @@
 import { err, ok, type Result } from "../domain/result.js";
+import { cliCommandFor } from "../contracts/cliCommandNames.js";
 
 import { AnalysisInputError } from "../domain/analysisErrorCore.js";
-import { jsonParts } from "../domain/jsonSerialization.js";
+import { jsonValueType, type JsonShape } from "../domain/jsonShape.js";
 import { isRecord } from "../kernel/isRecord.js";
+import { jsonLineParts } from "./jsonOutput.js";
 import type { OutputFilterPath } from "./outputFilter.js";
 
-/** Reserved control-record marker, not an advertised external JSON Schema. */
 export const JSON_LINES_PROTOCOL = "jsonl/v1";
 
 interface JsonLinesErrorRecord {
@@ -28,11 +29,12 @@ interface JsonLinesMetadataRecord {
 }
 
 const COLLECTION_KEYS = ["rows", "items", "records", "occurrences"] as const;
+const ARTIFACT_COMPARISON = cliCommandFor("compare_artifacts");
+const ARTIFACT_COMPARISON_COLLECTION_KEYS = [...COLLECTION_KEYS, "changes"];
 
 const RECORD_BOUNDARIES =
   "JSON Lines needs a top-level array, or exactly one rows, items, records, or occurrences array directly in the result, under page, or under normalized_result.";
 
-/** Objects whose collection fields JSON Lines admits, relative to the result. */
 const RECORD_BOUNDARY_PATHS = [
   [],
   ["page"],
@@ -40,7 +42,6 @@ const RECORD_BOUNDARY_PATHS = [
   ["normalized_result", "page"],
 ] as const;
 
-/** Recovery for every JSON Lines selection refusal; the analysis result itself is valid. */
 const JSON_LINES_SELECTION_REMEDIATION =
   "Use --format json for the complete document, or select one record collection with --filter-output.";
 
@@ -49,31 +50,34 @@ interface Collection {
   readonly path: readonly string[];
 }
 
-/** Parsed once, before output or token counting acquires the stream. */
 export interface JsonLinesPlan extends Collection {
   readonly context: Readonly<Record<string, unknown>> | undefined;
   readonly sourceRecords: number | null;
   readonly filter: string | undefined;
 }
 
-const atPath = (value: unknown, path: readonly string[]): unknown => {
+const atPath = (
+  value: unknown,
+  path: readonly string[],
+  scope: "boundary" | "selection" = "boundary",
+): unknown => {
   for (const key of path) {
-    if (!isRecord(value) || !Object.hasOwn(value, key)) return undefined;
-    value = value[key];
+    if (!isRecord(value) && !(scope === "selection" && Array.isArray(value)))
+      return undefined;
+    if (!Object.hasOwn(value, key)) return undefined;
+    value = Reflect.get(value, key);
   }
   return value;
 };
 
 interface BoundaryExamination {
   readonly found: readonly Collection[];
-  /** Collection fields that exist but are not arrays. */
   readonly rejected: readonly Observation[];
 }
 
-/** Examine exactly the documented record boundaries, once, for admission and refusal. */
 const examineBoundaries = (
   value: unknown,
-  fullOutput: boolean,
+  { command, fullOutput }: Pick<JsonLinesOptions, "command" | "fullOutput">,
 ): BoundaryExamination => {
   const prefix = fullOutput ? ["data"] : [];
   const data = atPath(value, prefix);
@@ -82,11 +86,16 @@ const examineBoundaries = (
   for (const boundary of RECORD_BOUNDARY_PATHS) {
     const object = atPath(data, boundary);
     const path = [...prefix, ...boundary];
-    // A result or normalized_result may itself be the array; a page is a container.
     if (Array.isArray(object) && boundary.at(-1) !== "page")
       found.push({ records: object, path });
     if (!isRecord(object)) continue;
-    for (const key of COLLECTION_KEYS) {
+    const keys =
+      command === ARTIFACT_COMPARISON &&
+      boundary.length === 1 &&
+      boundary[0] === "normalized_result"
+        ? ARTIFACT_COMPARISON_COLLECTION_KEYS
+        : COLLECTION_KEYS;
+    for (const key of keys) {
       if (!Object.hasOwn(object, key)) continue;
       const records = object[key];
       if (Array.isArray(records)) found.push({ records, path: [...path, key] });
@@ -96,38 +105,17 @@ const examineBoundaries = (
   return { found, rejected };
 };
 
-type Shape =
-  | "absent"
-  | "null"
-  | "array"
-  | "object"
-  | "string"
-  | "number"
-  | "boolean";
+type Shape = JsonShape["root_type"] | "absent";
 
-/** One examined value that JSON Lines refused, at its emitted-document path. */
 interface Observation {
   readonly path: readonly (string | number)[];
   readonly shape: Shape;
 }
 
 const shapeOf = (value: unknown): Shape => {
-  if (value === null) return "null";
-  if (Array.isArray(value)) return "array";
-  switch (typeof value) {
-    case "object":
-      return "object";
-    case "string":
-      return "string";
-    case "boolean":
-      return "boolean";
-    case "number":
-    case "bigint":
-      return "number";
-    default:
-      // JSON omits undefined, functions and symbols.
-      return "absent";
-  }
+  const type = jsonValueType(value);
+  if (type !== "object" || typeof value === "object") return type;
+  return typeof value === "bigint" ? "number" : "absent";
 };
 
 const observe = (
@@ -144,7 +132,6 @@ const describe = ({ path, shape }: Observation): string =>
         : `a ${shape}`
   }`;
 
-/** Caller-visible key paths, before any slice, selected by --filter-output. */
 const selectionPaths = (
   paths: readonly OutputFilterPath[] | undefined,
 ): string[][] => {
@@ -160,7 +147,6 @@ const selectionPaths = (
   return [...selected.values()];
 };
 
-/** Shallow copies only ancestors of the emitted array; every other fact survives. */
 const withoutRecords = (
   source: unknown,
   selected: unknown,
@@ -170,8 +156,6 @@ const withoutRecords = (
   if (path.length === 0 || !isRecord(source)) return undefined;
   const context = { ...source };
   const selectedObject = isRecord(selected) ? selected : undefined;
-  // A data filter intentionally excludes raw observation payloads. Keep its
-  // selected raw value if requested, while always retaining Evidence provenance.
   if (
     filtered &&
     Object.hasOwn(source, "evidence_id") &&
@@ -199,15 +183,10 @@ interface JsonLinesOptions {
   readonly command: string;
   readonly source?: unknown;
   readonly filter?: string;
-  /** Parsed --filter-output paths, used only to name the refused selection. */
   readonly filterPaths?: readonly OutputFilterPath[];
   readonly fullOutput?: boolean;
 }
 
-/**
- * Choose the one clear collection, or refuse the caller's selection. The
- * structured `observed` facts are the contract; the message derives from them.
- */
 const selectCollection = (
   selected: unknown,
   source: unknown,
@@ -259,24 +238,24 @@ const selectCollection = (
   const [collection] = found;
   if (collection === undefined) {
     const [selection] = selections;
-    // A non-array collection field is the most specific fact. Otherwise one
-    // named selection is described by its source value, since a filter that
-    // matches nothing leaves no selected value to describe.
+    const path =
+      selections.length === 1 && selection !== undefined
+        ? [...prefix, ...selection]
+        : undefined;
     const observed =
       rejected.length > 0
         ? rejected
         : [
-            selections.length === 1 && selection !== undefined
-              ? observe(
-                  [...prefix, ...selection],
-                  atPath(atPath(source, prefix), selection),
-                )
-              : observe(prefix, atPath(selected, prefix)),
+            path === undefined
+              ? observe(prefix, atPath(selected, prefix))
+              : observe(path, atPath(source, path, "selection")),
           ];
     return refuse(
       "is not a JSON Lines record collection",
       observed,
-      RECORD_BOUNDARIES,
+      options.command === ARTIFACT_COMPARISON
+        ? `${RECORD_BOUNDARIES} Artifact comparisons also support normalized_result.changes.`
+        : RECORD_BOUNDARIES,
     );
   }
   for (const [index, record] of collection.records.entries()) {
@@ -290,17 +269,11 @@ const selectCollection = (
   return ok(collection);
 };
 
-/**
- * Project a clear collection without interpreting or whitelisting its context.
- * A refusal is the caller's output selection, not a failed analysis: the same
- * result remains available through --format json.
- */
 export const prepareJsonLines = (
   selected: unknown,
   options: JsonLinesOptions,
 ): Result<JsonLinesPlan, AnalysisInputError> => {
-  const fullOutput = options.fullOutput === true;
-  const examination = examineBoundaries(selected, fullOutput);
+  const examination = examineBoundaries(selected, options);
   const source = Object.hasOwn(options, "source") ? options.source : selected;
   const chosen = selectCollection(selected, source, options, examination);
   if (!chosen.ok) return chosen;
@@ -314,9 +287,7 @@ export const prepareJsonLines = (
     options.filter !== undefined,
   );
   if (options.filter !== undefined && sourceMatches) {
-    // Excluded peer rows are data, not context. A filter can disambiguate them
-    // without restoring an unselected collection into the final record.
-    for (const peer of examineBoundaries(source, fullOutput).found) {
+    for (const peer of examineBoundaries(source, options).found) {
       if (peer.path.join(".") !== collection.path.join("."))
         context = withoutRecords(context, selected, peer.path, true);
     }
@@ -329,7 +300,6 @@ export const prepareJsonLines = (
   });
 };
 
-/** The caller supplies the outcome; error-shaped data is never reclassified here. */
 export const jsonLinesErrorRecord = (
   result: unknown,
 ): JsonLinesErrorRecord => ({
@@ -345,13 +315,6 @@ export function* jsonLinesParts(plan: JsonLinesPlan): Generator<string> {
   }
 }
 
-/** One record stays one line even when the record itself is an array. */
-export function* jsonLineParts(record: unknown): Generator<string> {
-  yield* jsonParts(record);
-  yield "\n";
-}
-
-/** Newline-separated records also bound the token estimator's working set. */
 export function* jsonLinesRecords(plan: JsonLinesPlan): Generator<unknown> {
   yield* plan.records;
   if (plan.context !== undefined || plan.path.length > 0) {

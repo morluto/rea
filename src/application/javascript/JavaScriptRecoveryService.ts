@@ -14,7 +14,6 @@ import type { JavaScriptRecoveryPort } from "../../ports/javascript/JavaScriptRe
 
 const OPERATION = "recover_javascript_sources";
 
-/** Shared CLI/MCP parsing and Evidence for derived JavaScript artifacts. */
 export class JavaScriptRecoveryService {
   constructor(readonly provider: JavaScriptRecoveryPort) {}
 
@@ -22,7 +21,6 @@ export class JavaScriptRecoveryService {
     return this.provider.close?.() ?? Promise.resolve();
   }
 
-  /** Recover sources and bind the result to its original immutable input. */
   async recover(
     input: unknown,
     options?: ExecutionOptions,

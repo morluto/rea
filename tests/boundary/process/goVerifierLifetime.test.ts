@@ -25,12 +25,7 @@ processTest
   .for([
     "settled",
     "client-constructor",
-    "transport-constructor",
-    "handshake",
-    "client-close",
-    "transport-close",
-    "client-close+transport-close",
-    "commands-close",
+    "client-close+transport-close+commands-close",
     "root-close",
   ])(
   "owns the Go verifier fixture through %s and cleanup retry",

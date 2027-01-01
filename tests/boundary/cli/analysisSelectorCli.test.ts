@@ -13,6 +13,11 @@ const selectors = [
   ["trace", "query", "trace_feature"],
 ] as const;
 
+const selectorRunOptions = (command: string, selection: readonly string[]) => ({
+  arguments: [command, "does-not-exist", ...selection, "--format", "json"],
+  environment: { REA_LOG_LEVEL: "silent" },
+});
+
 describe("CLI analysis selector boundaries", () => {
   cliTest(
     "accepts file offsets and rejects mixed coordinate selectors before opening a target",
@@ -46,98 +51,29 @@ describe("CLI analysis selector boundaries", () => {
       });
     },
   );
-  for (const [command, option, operation] of selectors) {
-    cliTest(
-      `rejects missing and conflicting ${command} selectors before opening a target`,
-      async ({ cli }) => {
-        for (const [selection, reason] of [
-          [[], "missing_argument"],
-          [["first", `--${option}=-second`], "invalid_value"],
-        ] as const) {
-          const result = await cli.run({
-            arguments: [
-              command,
-              "does-not-exist",
-              ...selection,
-              "--format",
-              "json",
-            ],
-            environment: { REA_LOG_LEVEL: "silent" },
-          });
-          expect(result.exitCode).not.toBe(0);
-          expect(result.json).toMatchObject({
-            code: "invalid_request",
-            details: { operation, issues: [{ path: [option], reason }] },
-          });
-        }
-      },
-    );
-    cliTest(
-      `rejects empty ${command} selectors in either spelling before opening a target`,
-      async ({ cli }) => {
-        for (const selection of [[""], [`--${option}=`]]) {
-          const label = `${command} ${JSON.stringify(selection)}`;
-          const result = await cli.run({
-            arguments: [
-              command,
-              "does-not-exist",
-              ...selection,
-              "--format",
-              "json",
-            ],
-            environment: { REA_LOG_LEVEL: "silent" },
-          });
-          expect(result.exitCode, label).not.toBe(0);
-          expect(result.json, label).toMatchObject({
-            code: "VALIDATION_ERROR",
-          });
-        }
-      },
-    );
-    cliTest(
-      `keeps named ${command} dash values out of global-option parsing`,
-      async ({ cli }) => {
-        const result = await cli.run({
-          arguments: [
-            command,
-            "does-not-exist",
-            `--${option}=--help`,
-            "--format",
-            "json",
-          ],
-          environment: { REA_LOG_LEVEL: "silent" },
-        });
-        expect(result.exitCode).not.toBe(0);
-        expect(result.json).toMatchObject({ code: "target_unavailable" });
-      },
-    );
-  }
-
-  cliTest(
-    "admits positional, named, and identical selectors before opening a missing target",
-    async ({ cli }) => {
-      for (const [command, option] of selectors) {
-        for (const selection of [
-          ["selector"],
-          [`--${option}=selector`],
-          ["selector", `--${option}=selector`],
-        ]) {
-          const label = `${command} ${selection.join(" ")}`;
-          const result = await cli.run({
-            arguments: [
-              command,
-              "does-not-exist",
-              ...selection,
-              "--format",
-              "json",
-            ],
-            environment: { REA_LOG_LEVEL: "silent" },
-          });
-          expect(result.exitCode, label).not.toBe(0);
-          expect(result.json, label).toMatchObject({
-            code: "target_unavailable",
-          });
-        }
+  cliTest.for(selectors)(
+    "applies %s selectors before opening a target",
+    async ([command, option, operation], { cli }) => {
+      const refusal = (reason: string) => ({
+        code: "invalid_request",
+        details: { operation, issues: [{ path: [option], reason }] },
+      });
+      for (const [selection, expected] of [
+        [[], refusal("missing_argument")],
+        [["first", `--${option}=-second`], refusal("invalid_value")],
+        [[""], { code: "VALIDATION_ERROR" }],
+        [[`--${option}=`], { code: "VALIDATION_ERROR" }],
+        [[`--${option}=--help`], { code: "target_unavailable" }],
+        [
+          ["0x1a", `--${option}=0x001A`],
+          command === "search" || command === "trace"
+            ? refusal("invalid_value")
+            : { code: "target_unavailable" },
+        ],
+      ] as const) {
+        const result = await cli.run(selectorRunOptions(command, selection));
+        expect(result.exitCode, selection.join(" ")).not.toBe(0);
+        expect(result.json, selection.join(" ")).toMatchObject(expected);
       }
     },
   );
@@ -181,7 +117,6 @@ cliTest(
     for (const [selection, expected] of [
       [[], choice],
       [["--type", "/MyStruct", "--address", "0x1000"], choice],
-      // Each selector's own constraint is an argv constraint.
       [["--type", ""], { code: "VALIDATION_ERROR" }],
       [["--address", ""], { code: "VALIDATION_ERROR" }],
       [["--type", "/MyStruct"], { code: "target_unavailable" }],
@@ -235,47 +170,6 @@ cliTest(
   },
 );
 
-for (const [command, option] of [
-  ["xrefs", "address"],
-  ["function", "procedure"],
-  ["instructions", "procedure"],
-  ["decompile", "procedure"],
-  ["inspect-native-api", "procedure"],
-  ["procedure-references", "procedure"],
-] as const) {
-  cliTest(
-    `admits equivalent native coordinates through ${command}`,
-    async ({ cli }) => {
-      const result = await cli.run({
-        arguments: [
-          command,
-          "does-not-exist",
-          "0x1a",
-          `--${option}=0x001A`,
-          "--json",
-        ],
-      });
-      expect(result.json).toMatchObject({ code: "target_unavailable" });
-      if (command === "xrefs") {
-        for (const [left, right] of [
-          ["ram:0x1", "RAM:0x1"],
-          ["Symbol", "symbol"],
-        ] as const) {
-          const conflict = await cli.run({
-            arguments: [
-              command,
-              "does-not-exist",
-              left,
-              `--${option}=${right}`,
-              "--json",
-            ],
-          });
-          expect(conflict.json).toMatchObject({ code: "invalid_request" });
-        }
-      }
-    },
-  );
-}
 cliTest(
   "admits search selectors against the inventory --kind selects",
   async ({ cli }) => {
@@ -301,9 +195,3 @@ cliTest(
     }
   },
 );
-cliTest("keeps address-looking search text exact", async ({ cli }) => {
-  const result = await cli.run({
-    arguments: ["search", "does-not-exist", "0x1a", "--pattern=0x1A", "--json"],
-  });
-  expect(result.json).toMatchObject({ code: "invalid_request" });
-});

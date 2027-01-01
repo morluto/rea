@@ -2,38 +2,27 @@ import { z } from "zod";
 
 import {
   declaredOptionType,
+  optionEnumValues,
   isCountOption,
   optionFlagName,
+  optionKeysByFlag,
 } from "./optionFields.js";
 
-/**
- * REA's shell completion protocol: the hook script each shell sources, the
- * candidates for the words before the cursor, and their per-shell encoding.
- * A hook calls back into the binary as `COMPLETE=<shell> rea -- <words>`.
- * Function names keep the `_incur_complete_` prefix so hooks that users
- * already installed keep working.
- */
-
-/** Shells with a completion hook. */
 export type CompletionShell = "bash" | "zsh" | "fish" | "nushell";
 
-/** One node of the command tree that completion walks. */
+export const FILE_FALLBACK_MARKER = ":rea-file-fallback";
+
 export interface CompletionCommand {
   readonly description?: string | undefined;
   readonly options?: z.ZodObject | undefined;
-  /** Short alias by option key, such as `{ yes: "y" }`. */
   readonly alias?: Readonly<Record<string, string>> | undefined;
-  /** A group selects a nested command map instead of running. */
   readonly _group?: true | undefined;
   readonly commands?: ReadonlyMap<string, CompletionCommand> | undefined;
-  /** A group's own options, used while the group is the active scope. */
   readonly root?: CompletionCommand | undefined;
-  /** An alias entry names its canonical sibling in `target`. */
   readonly _alias?: true | undefined;
   readonly target?: string | undefined;
 }
 
-/** Options that apply to every command in the active scope. */
 export interface CompletionGlobals {
   readonly schema: z.ZodObject;
   readonly alias?: Readonly<Record<string, string>> | undefined;
@@ -42,24 +31,76 @@ export interface CompletionGlobals {
 export interface CompletionCandidate {
   readonly value: string;
   readonly description?: string | undefined;
-  /** A group keeps the cursor on the word so a subcommand can follow. */
   readonly noSpace?: true | undefined;
 }
+
+const BASH_OPERATOR = /^[&();<>|]/u;
+
+export const bashCompletionInput = (
+  words: readonly string[],
+  index: number,
+  line: string,
+  fragment: string,
+) => {
+  const assembled: string[] = [];
+  let end = 0;
+  for (let position = 0; position <= index; position += 1) {
+    const atCursor = position === index;
+    const word = atCursor
+      ? line.slice(end).replace(/^[ \t\n]+/u, "")
+      : words[position]!;
+    const start = atCursor
+      ? line.length - word.length
+      : line.indexOf(word, end);
+    if (start < end) return undefined;
+    const previous = assembled.at(-1);
+    const cursorBeforeWordBreak = atCursor && word === "" && fragment !== "";
+    if (
+      start === end &&
+      !cursorBeforeWordBreak &&
+      previous !== undefined &&
+      !BASH_OPERATOR.test(words[position - 1]!) &&
+      !BASH_OPERATOR.test(word)
+    ) {
+      assembled[assembled.length - 1] = previous + word;
+    } else {
+      assembled.push(cursorBeforeWordBreak ? (words[position] ?? word) : word);
+    }
+    end = start + word.length;
+  }
+  let current = assembled.pop() ?? "";
+  const opening = /^(?:--[\w-]+=)?["']/u.exec(current);
+  if (
+    opening !== null &&
+    !fragment.startsWith("-") &&
+    current.slice(opening[0].length) === fragment
+  ) {
+    current = opening[0].slice(0, -1) + fragment;
+  }
+  const valueStart = current.indexOf("=") + 1;
+  return {
+    before: assembled.slice(1),
+    current,
+    prefixLength: current.slice(valueStart) === fragment ? valueStart : 0,
+  };
+};
 
 const identifier = (name: string): string =>
   name.replace(/[^a-zA-Z0-9_]/gu, "_");
 
-/** Register the dynamic Bash protocol, including macOS system Bash 3.2. */
 export const bashCompletionScript = (name: string): string => {
   const id = identifier(name);
   const command = `'${name.replaceAll("'", "'\\''")}'`;
   return `_incur_complete_${id}() {
     local IFS=$'\\013'
     local _COMPLETE_INDEX=\${COMP_CWORD}
+    local _line=\${COMP_LINE-}
     local _completions _output
     if ! _output=$(
         export COMPLETE="bash"
         export _COMPLETE_INDEX="$_COMPLETE_INDEX"
+        export _COMPLETE_BASH_LINE="\${_line:0:\${COMP_POINT:-0}}"
+        export _COMPLETE_BASH_FRAGMENT="\${2-}"
         ${command} -- "\${COMP_WORDS[@]}"
     ); then
         unset COMPREPLY
@@ -95,29 +136,51 @@ _incur_complete_${id}() {
     local completions=("\${(@f)$(
         export _COMPLETE_INDEX=$(( CURRENT - 1 ))
         export COMPLETE="zsh"
+        export _COMPLETE_ZSH_FILE_FALLBACK=1
         "${name}" -- "\${words[@]}" 2>/dev/null
     )}")
-    if [[ -n $completions ]]; then
-        _describe 'values' completions -S ''
+    if [[ \${completions[1]-} == '${FILE_FALLBACK_MARKER}' ]]; then
+        _files
+    elif [[ -n $completions ]]; then
+        _describe 'values' completions
+    elif [[ \${words[CURRENT]} != -* ]]; then
+        _files
     fi
 }
 compdef _incur_complete_${id} ${name}`;
 };
 
-const fishCompletionScript = (name: string): string =>
-  `complete --keep-order --exclusive --command ${name} \\
-    --arguments "(COMPLETE=fish ${name} -- (commandline --current-process --tokenize --cut-at-cursor) (commandline --current-token))"`;
+const fishCompletionScript = (name: string): string => {
+  const id = identifier(name);
+  return `function _incur_complete_${id}
+    set -l token (commandline --current-token)
+    set -l candidates (COMPLETE=fish _COMPLETE_FISH_FILE_FALLBACK=1 ${name} -- (commandline --current-process --tokenize --cut-at-cursor) $token)
+    if set -q candidates[1]; and test "$candidates[1]" != '${FILE_FALLBACK_MARKER}'
+        printf '%s\\n' $candidates
+    else if test -n "$token"; and not string match --quiet -- '-*' "$token"
+        __fish_complete_path "$token"
+    else if set -q candidates[1]; or test -z "$token"
+        __fish_complete_path "./$token" | string replace -r '^[.]/' ''
+    end
+end
+complete --keep-order --exclusive --command ${name} --arguments '(_incur_complete_${id})'`;
+};
 
 const nushellCompletionScript = (name: string): string => {
   const id = identifier(name);
   return `# External completer for ${name}
 # Add to $env.config.completions.external.completer or use in a dispatch completer.
 let _incur_complete_${id} = {|spans|
-    COMPLETE=nushell ${name} -- ...$spans | from json
+    let candidates = (COMPLETE=nushell ${name} -- ...$spans | from json)
+    let token = ($spans | last)
+    if ($candidates | is-empty) and (not ($token | str starts-with '-')) {
+        null
+    } else {
+        $candidates
+    }
 }`;
 };
 
-/** The hook script a shell evaluates to register completion for `name`. */
 export const completionScript = (
   shell: CompletionShell,
   name: string,
@@ -137,27 +200,13 @@ export const completionScript = (
 const isFlagOption = (field: z.ZodType): boolean =>
   isCountOption(field) || declaredOptionType(field) instanceof z.ZodBoolean;
 
-const enumValues = (field: z.ZodType): readonly string[] | undefined => {
-  const type = declaredOptionType(field);
-  return type instanceof z.ZodEnum
-    ? type.options.map((value) => String(value))
-    : undefined;
-};
-
-/** Resolve `--foo-bar`, `--fooBar` or a short alias to its option key. */
 const optionKey = (
   token: string,
   options: z.ZodObject,
   alias: Readonly<Record<string, string>> | undefined,
 ): string | undefined => {
-  const keys = Object.keys(options.shape);
-  if (token.startsWith("--")) {
-    const raw = token.slice(2);
-    return (
-      keys.find((key) => optionFlagName(key) === raw) ??
-      (keys.includes(raw) ? raw : undefined)
-    );
-  }
+  if (token.startsWith("--"))
+    return optionKeysByFlag(Object.keys(options.shape)).get(token.slice(2));
   if (token.length === 2 && alias !== undefined)
     return Object.entries(alias).find(([, short]) => short === token[1])?.[0];
   return undefined;
@@ -181,21 +230,16 @@ const flagCandidates = (
   for (const [key, short] of Object.entries(alias ?? {})) add(`-${short}`, key);
 };
 
-/**
- * Value candidates for the option before the cursor. `undefined` means the
- * previous word is not a value-taking option of this scope; an empty list
- * means it takes a free-form value.
- */
 const valueCandidates = (
-  previous: string,
+  option: string,
   current: string,
   options: z.ZodObject,
   alias: Readonly<Record<string, string>> | undefined,
 ): CompletionCandidate[] | undefined => {
-  const key = optionKey(previous, options, alias);
+  const key = optionKey(option, options, alias);
   if (key === undefined) return undefined;
   const field = (options.shape as Record<string, z.ZodType>)[key]!;
-  const values = enumValues(field);
+  const values = optionEnumValues(declaredOptionType(field), "completion");
   if (values !== undefined)
     return values
       .filter((value) => value.startsWith(current))
@@ -203,12 +247,30 @@ const valueCandidates = (
   return isFlagOption(field) ? undefined : [];
 };
 
-/**
- * Candidates for `words[index]`. Earlier words select the command scope;
- * a dash-prefixed cursor word lists options, a word after a value-taking
- * option lists its enum values, and otherwise subcommands are listed in
- * registration order.
- */
+const pendingCommandFlag = (
+  words: readonly string[],
+  options: z.ZodObject,
+  alias: Readonly<Record<string, string>> | undefined,
+): string | undefined => {
+  const shape = options.shape as Record<string, z.ZodType>;
+  let pending: string | undefined;
+  for (const word of words) {
+    if (
+      pending !== undefined ||
+      !word.startsWith("-") ||
+      word.startsWith("--no-")
+    ) {
+      pending = undefined;
+      continue;
+    }
+    const flag = word.startsWith("--") ? word : `-${word.slice(-1)}`;
+    const key = optionKey(flag, options, alias);
+    pending =
+      key !== undefined && !isFlagOption(shape[key]!) ? flag : undefined;
+  }
+  return pending;
+};
+
 export const completeWords = (
   commands: ReadonlyMap<string, CompletionCommand>,
   words: readonly string[],
@@ -220,7 +282,8 @@ export const completeWords = (
     commands: ReadonlyMap<string, CompletionCommand>;
     leaf: CompletionCommand | undefined;
   } = { commands, leaf: undefined };
-  for (const token of words.slice(0, index)) {
+  const precedingWords = words.slice(0, index);
+  for (const token of precedingWords) {
     if (token.startsWith("-")) continue;
     let entry = scope.commands.get(token);
     if (entry?._alias === true && entry.target !== undefined)
@@ -234,21 +297,39 @@ export const completeWords = (
     }
   }
   const { leaf } = scope;
+  const equals = current.startsWith("--") ? current.indexOf("=") : -1;
+  const previous = index > 0 ? words[index - 1]! : "";
+  if (equals >= 0 || (!current.startsWith("-") && previous.startsWith("-"))) {
+    const option = equals >= 0 ? current.slice(0, equals) : previous;
+    const prefix = equals >= 0 ? current.slice(equals + 1) : current;
+    const pending =
+      leaf?.options === undefined
+        ? undefined
+        : pendingCommandFlag(precedingWords, leaf.options, leaf.alias);
+    if (
+      equals >= 0 &&
+      pending !== undefined &&
+      optionKey(option, globals.schema, globals.alias) === undefined
+    )
+      return [];
+    const commandFlag = equals >= 0 ? option : pending;
+    const values =
+      (leaf?.options === undefined || commandFlag === undefined
+        ? undefined
+        : valueCandidates(commandFlag, prefix, leaf.options, leaf.alias)) ??
+      valueCandidates(option, prefix, globals.schema, globals.alias);
+    if (equals >= 0)
+      return (values ?? []).map(({ value }) => ({
+        value: `${option}=${value}`,
+      }));
+    if (values !== undefined) return values;
+  }
   const candidates: CompletionCandidate[] = [];
   if (current.startsWith("-")) {
     if (leaf?.options !== undefined)
       flagCandidates(current, leaf.options, leaf.alias, candidates);
     flagCandidates(current, globals.schema, globals.alias, candidates);
     return candidates;
-  }
-  const previous = index > 0 ? words[index - 1]! : "";
-  if (previous.startsWith("-")) {
-    const values =
-      (leaf?.options === undefined
-        ? undefined
-        : valueCandidates(previous, current, leaf.options, leaf.alias)) ??
-      valueCandidates(previous, current, globals.schema, globals.alias);
-    if (values !== undefined) return values;
   }
   for (const [name, entry] of scope.commands)
     if (entry._alias !== true && name.startsWith(current))
@@ -260,11 +341,6 @@ export const completeWords = (
   return candidates;
 };
 
-/**
- * Encode candidates for one shell: bash `\v`-separated values (a group ends
- * with `\x01`), zsh `value:description` lines (`:` escaped in values), fish
- * `value\tdescription` lines, nushell a JSON array of records.
- */
 export const formatCompletions = (
   shell: CompletionShell,
   candidates: readonly CompletionCandidate[],
@@ -275,18 +351,15 @@ export const formatCompletions = (
         .map(({ value, noSpace }) => (noSpace ? `${value}\x01` : value))
         .join("\v");
     case "zsh":
+    case "fish": {
+      const separator = shell === "zsh" ? ":" : "\t";
       return candidates
         .map(({ value, description }) => {
-          const escaped = value.replaceAll(":", "\\:");
-          return description ? `${escaped}:${description}` : escaped;
+          const text = shell === "zsh" ? value.replaceAll(":", "\\:") : value;
+          return description ? `${text}${separator}${description}` : text;
         })
         .join("\n");
-    case "fish":
-      return candidates
-        .map(({ value, description }) =>
-          description ? `${value}\t${description}` : value,
-        )
-        .join("\n");
+    }
     case "nushell":
       return JSON.stringify(
         candidates.map(({ value, description }) =>

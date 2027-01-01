@@ -1,7 +1,4 @@
 #!/usr/bin/env node
-// Projects Go and cargo-auditable binaries through inspect_analysis_view and
-// checks the CycloneDX 1.6 document against the pinned official schema plus
-// @cyclonedx/cyclonedx-library. The schema and the library stay in this run.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -58,7 +55,6 @@ const SCHEMA_FILES = [
 ];
 const LIBRARY_VERSION = "10.3.0";
 const SCHEMA_FETCH_TIMEOUT_MS = 120_000;
-// The pinned bom-1.6 schema is 262597 bytes. Stop before an unbounded body.
 const SCHEMA_MAX_BYTES = 512 * 1024;
 
 const commands = await createVerifierCommands();
@@ -138,8 +134,6 @@ const assertProjection = async (evidence) => {
   return { ...first, bytes };
 };
 
-// The fixture owns the root and removes it only after the readers and
-// commands that use it release; a failed release retains and names it.
 const root = await VerifierFixture.open({ prefix: "rea-cyclonedx-view-" });
 const report = {
   node: process.version,
@@ -187,12 +181,6 @@ await withVerifierCleanup(async () => {
   addFormats(ajv);
   for (const file of loaded.slice(0, -1)) ajv.addSchema(file.schema);
   const validate = ajv.compile(loaded.at(-1).schema);
-  const accept = (document) => {
-    const parsed = JSON.parse(JSON.stringify(document));
-    if (validate(parsed)) return null;
-    return ajv.errorsText(validate.errors, { separator: "\n" });
-  };
-
   const consumerDir = join(root.path, "consumer");
   await mkdir(consumerDir);
   await writeFile(
@@ -220,9 +208,16 @@ await withVerifierCleanup(async () => {
   );
   const { Version } = consumerRequire("@cyclonedx/cyclonedx-library/Spec");
   const validator = new JsonValidator(Version.v1dot6);
-  const ingest = async (document) => {
-    const failure = await validator.validate(JSON.stringify(document));
-    return failure === null ? null : JSON.stringify(failure);
+  const assertDocumentAccepted = async (language, bytes) => {
+    if (!validate(JSON.parse(bytes)))
+      throw new Error(
+        `${language} document rejected by CycloneDX schema:\n${ajv.errorsText(validate.errors, { separator: "\n" })}`,
+      );
+    const failure = await validator.validate(bytes);
+    if (failure !== null)
+      throw new Error(
+        `${language} document rejected by @cyclonedx/cyclonedx-library:\n${JSON.stringify(failure)}`,
+      );
   };
   report.consumer = {
     name: "@cyclonedx/cyclonedx-library",
@@ -340,9 +335,8 @@ await withVerifierCleanup(async () => {
       ),
       [localReplacement.path, localReplacement.version],
     );
-    const documentText = JSON.stringify(projected.document);
-    assert.equal(documentText.includes("pkg:golang/."), false);
-    assert.equal(documentText.includes("pkg:golang//"), false);
+    assert.equal(projected.bytes.includes("pkg:golang/."), false);
+    assert.equal(projected.bytes.includes("pkg:golang//"), false);
     assert.equal(
       projected.document.components.some((component) => component.hashes),
       false,
@@ -353,16 +347,7 @@ await withVerifierCleanup(async () => {
       );
       if (sum !== undefined) assert.equal(sum.value.startsWith("h1:"), true);
     }
-    const schemaError = accept(projected.document);
-    if (schemaError !== null)
-      throw new Error(
-        `Go document rejected by CycloneDX schema:\n${schemaError}`,
-      );
-    const consumerError = await ingest(projected.document);
-    if (consumerError !== null)
-      throw new Error(
-        `Go document rejected by @cyclonedx/cyclonedx-library:\n${consumerError}`,
-      );
+    await assertDocumentAccepted("Go", projected.bytes);
     report.go = {
       compiler: goVersion,
       aggregate: projected.document.compositions[0].aggregate,
@@ -477,16 +462,7 @@ await withVerifierCleanup(async () => {
         if (pkg.kind === "runtime") assert.equal(scope, "required");
         if (pkg.kind === null) assert.equal(scope, undefined);
       });
-      const schemaError = accept(projected.document);
-      if (schemaError !== null)
-        throw new Error(
-          `Rust document rejected by CycloneDX schema:\n${schemaError}`,
-        );
-      const consumerError = await ingest(projected.document);
-      if (consumerError !== null)
-        throw new Error(
-          `Rust document rejected by @cyclonedx/cyclonedx-library:\n${consumerError}`,
-        );
+      await assertDocumentAccepted("Rust", projected.bytes);
       report.rust = {
         status: "verified",
         rustc,
@@ -512,7 +488,6 @@ await withVerifierCleanup(async () => {
     cli === null ? { status: "absent" } : { status: "present", version: cli };
   report.ajv = { version: "8.20.0", formats: "3.0.1", strict: false };
 }, [
-  // A failed reader or process stop retains its owner and leaves the root in place.
   async () => {
     await closeVerifierResources([
       () => goService.close(),

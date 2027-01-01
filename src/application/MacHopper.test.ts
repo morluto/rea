@@ -8,13 +8,16 @@ import {
 } from "node:fs/promises";
 import { join } from "node:path";
 
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
+
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
 import { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
 
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { err, ok } from "../domain/result.js";
 import { resolveAppleBundleExecutable } from "./AppBundleExecutable.js";
 import {
+  HOPPER_DOWNLOAD_BYTES,
   HOPPER_METADATA_TIMEOUT_MS,
   type HopperDownload,
   type HopperDownloadFailure,
@@ -26,6 +29,7 @@ import {
   type MacHopperBundleInstallResult,
   type MacHopperInstallHost,
 } from "./MacHopper.js";
+import { interceptFileCloses } from "../../tests/support/interceptFileCloses.js";
 
 it("bounds the system host's Hopper minimum-version plist read", async () => {
   const root = await createTestTempDirectory("rea-hopper-plist-input-");
@@ -61,21 +65,29 @@ it.skipIf(process.platform === "win32")(
     const executable = join(contents, "MacOS", "Hopper");
     await mkdir(join(contents, "MacOS"), { recursive: true });
     await writeFile(executable, "inert fixture");
-    await writeFile(
-      selected,
-      "<plist><dict><key>CFBundleExecutable</key><string>Hopper</string><key>LSMinimumSystemVersion</key><string>13.0</string></dict></plist>",
-    );
+    const plistSource =
+      "<plist><dict><key>CFBundleExecutable</key><string>Hopper</string><key>LSMinimumSystemVersion</key><string>13.0</string></dict></plist>";
+    await writeFile(selected, plistSource);
     await symlink(selected, plist);
-    const host = systemMacHopperInstallHost(root, {}, async () => "15.0");
-    try {
-      await expect(resolveAppleBundleExecutable(app)).resolves.toEqual({
-        ok: true,
-        value: { executable: await realpath(executable), infoPlist: plist },
-      });
-      await expect(host.minimumSystemVersion(app)).resolves.toBe("13.0");
-    } finally {
-      await host.close();
-    }
+    const host = closedAfterTest(
+      systemMacHopperInstallHost(root, {}, async () => "15.0"),
+    );
+    await expect(resolveAppleBundleExecutable(app)).resolves.toEqual({
+      ok: true,
+      value: {
+        executable: await realpath(executable),
+        infoPlist: plist,
+        bundleExecutableSelection: {
+          canonical_path: app,
+          layout: "contents",
+          declared_executable: "Hopper",
+          info_plist_sha256: createHash("sha256")
+            .update(plistSource)
+            .digest("hex"),
+        },
+      },
+    });
+    await expect(host.minimumSystemVersion(app)).resolves.toBe("13.0");
   },
 );
 
@@ -92,13 +104,11 @@ it("retains the system host's minimum-version plist descriptor until close can r
   const closeHandle = OwnedFileHandle.prototype.close;
   const attempts: OwnedFileHandle[] = [];
   let denied = true;
-  const close = vi
-    .spyOn(OwnedFileHandle.prototype, "close")
-    .mockImplementation(async function (this: OwnedFileHandle) {
-      attempts.push(this);
-      if (denied) throw new Error("controlled Info.plist close denial");
-      await closeHandle.call(this);
-    });
+  interceptFileCloses(async ({ owner, close }) => {
+    attempts.push(owner);
+    if (denied) throw new Error("controlled Info.plist close denial");
+    await close();
+  });
   try {
     await expect(host.minimumSystemVersion(app)).rejects.toBeDefined();
     await expect(host.close?.()).resolves.toMatchObject({ resources: [plist] });
@@ -112,7 +122,6 @@ it("retains the system host's minimum-version plist descriptor until close can r
     denied = false;
     await host.close?.();
     await Promise.all(attempts.map((owner) => closeHandle.call(owner)));
-    close.mockRestore();
   }
 });
 
@@ -375,7 +384,6 @@ describe("macOS Hopper installation", () => {
 const PACKAGE_URL =
   "https://www.hopperapp.com:443/downloader/public/Hopper-6.6.1-demo.dmg";
 
-/** The refusal detail carries the observed facts, independent of its wording. */
 const expectNamed = (
   result: Awaited<ReturnType<typeof installMacHopper>>,
   facts: readonly string[],
@@ -384,7 +392,6 @@ const expectNamed = (
   for (const fact of facts) expect(diagnostic).toContain(fact);
 };
 
-/** The fixture's macOS row with vendor fields such as `deployment_target`. */
 const macFeed = (
   host: FakeMacHopperHost,
   fields: Readonly<Record<string, unknown>>,
@@ -599,7 +606,6 @@ it("retains the exact DMG temporary root with its retry capability", async () =>
 it("refuses malformed UTF-8 release metadata before downloading or mounting the package", async () => {
   const host = new FakeMacHopperHost();
   const text = await feedText(host);
-  // Replacement decoding would produce valid JSON and hide the malformed transport byte.
   host.feedBytes = new Uint8Array([
     ...new TextEncoder().encode('{"vendor_note":"'),
     0xff,
@@ -632,12 +638,32 @@ it.each([false, true])(
   },
 );
 
-it("refuses release URLs that normalize outside the public channel before package download", async () => {
+it.each([
+  {
+    defect: "a URL outside the public channel after normalization",
+    change: {
+      filename:
+        "https://www.hopperapp.com:443/downloader/public/%2e%2e/private/Hopper-demo.dmg",
+    },
+  },
+  { defect: "an empty package", change: { file_length: "0" } },
+  {
+    defect: "a package one byte above the download ceiling",
+    change: { file_length: String(HOPPER_DOWNLOAD_BYTES + 1) },
+  },
+])("refuses $defect before package download", async ({ change }) => {
   const host = new FakeMacHopperHost();
-  const row = JSON.parse(await feedText(host));
-  row["OS X"].filename =
-    "https://www.hopperapp.com:443/downloader/public/%2e%2e/private/Hopper-demo.dmg";
-  host.feedBytes = new TextEncoder().encode(JSON.stringify(row));
+  host.feedBytes = new TextEncoder().encode(
+    JSON.stringify({
+      "OS X": {
+        filename:
+          "https://www.hopperapp.com:443/downloader/public/Hopper-demo.dmg",
+        file_length: String(host.archive.byteLength),
+        file_hash: createHash("sha1").update(host.archive).digest("hex"),
+        ...change,
+      },
+    }),
+  );
 
   expect(await installMacHopper({}, host)).toMatchObject({
     status: "failed",

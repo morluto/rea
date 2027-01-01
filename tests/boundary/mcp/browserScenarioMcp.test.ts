@@ -10,12 +10,9 @@ import type {
   ProviderIdentity,
 } from "../../../src/ports/AnalysisProvider.js";
 import { CdpBrowserProvider } from "../../../src/browser/CdpBrowserProvider.js";
-import { sanitizeBrowserUrl } from "../../../src/domain/browserObservation.js";
 import type { BrowserScenario } from "../../../src/domain/browserScenario.js";
-import {
-  browserScenarioCaptureSchema,
-  type BrowserScenarioCapture,
-} from "../../../src/domain/browserScenarioCapture.js";
+import type { BrowserScenarioCapture } from "../../../src/domain/browserScenarioCapture.js";
+import { scenarioCaptureFor } from "../../fixtures/browserScenarioCapture.js";
 import type { AnalysisError } from "../../../src/domain/analysisErrorBase.js";
 import { AnalysisCancelledError } from "../../../src/domain/analysisErrorCore.js";
 import { err, ok, type Result } from "../../../src/domain/result.js";
@@ -43,82 +40,9 @@ class FakeBrowserScenarioProvider implements BrowserScenarioCapturePort {
     _options?: ExecutionOptions,
   ): Promise<Result<BrowserScenarioCapture, AnalysisError>> {
     this.scenarios.push(scenario);
-    return Promise.resolve(ok(captureFor(scenario)));
+    return Promise.resolve(ok(scenarioCaptureFor(scenario)));
   }
 }
-
-const artifacts = {
-  screenshot: { state: "not_requested" },
-  dom: { state: "not_requested" },
-  accessibility: { state: "not_requested" },
-  url: { state: "not_requested" },
-  history: { state: "not_requested" },
-  storage: { state: "not_requested" },
-} as const;
-
-const captureFor = (scenario: BrowserScenario): BrowserScenarioCapture => {
-  const start = scenario.start_url.url;
-  const step = (stepIndex: number, stepId: string, action: string) => ({
-    step_index: stepIndex,
-    step_id: stepId,
-    action,
-    status: "completed",
-    elapsed_ms: 1,
-    before_url: sanitizeBrowserUrl(start),
-    after_url: sanitizeBrowserUrl(start),
-    error: null,
-    event_sequence_start: 1,
-    event_sequence_end: 0,
-    artifacts,
-    completeness: {
-      status: "complete",
-      equality_eligible: true,
-      missing_sections: [],
-      truncated_sections: [],
-    },
-  });
-  return browserScenarioCaptureSchema.parse({
-    browser: {
-      mode: scenario.browser.mode,
-      process_ownership: "provider-owned",
-      cleanup: "terminated-owned-process",
-      product: "Test Browser",
-      version: "1",
-    },
-    scenario: {
-      start_origin: new URL(start).origin,
-      action_count: scenario.actions.length,
-      secret_references: scenario.secrets.map(({ secret_id: id }) => id),
-      network_content: scenario.capture.network,
-      event_families: scenario.capture.events,
-      limits: scenario.capture.limits,
-    },
-    duration_ms: 2,
-    steps: [
-      step(0, "scenario_start", "goto_start"),
-      ...scenario.actions.map((action, index) =>
-        step(index + 1, action.step_id, action.action),
-      ),
-    ],
-    events: {
-      retained: 0,
-      dropped: 0,
-      items: [],
-      omissions: {
-        by_kind: [],
-        network_transactions: [],
-        network_transaction_range: null,
-      },
-    },
-    completeness: {
-      status: "complete",
-      equality_eligible: true,
-      missing_sections: [],
-      truncated_sections: [],
-    },
-    limitations: [],
-  });
-};
 
 const minimalScenario = (origin = "https://app.example.test") => ({
   browser: {
@@ -178,64 +102,59 @@ const scenario = (origin = "https://app.example.test") => ({
   ],
 });
 
-test.each(["compact"] as const)(
-  "advertises portable browser action patterns (%s)",
-  async (profile) => {
-    const provider = new FakeBrowserScenarioProvider();
-    const session = createTestBinarySession(() => {
-      throw new Error("Schema discovery must not start a deep provider");
-    });
-    const { client } = await createApplicationMcpHarness({
-      session,
-      clientIdentity: { name: "browser-action-patterns", version: "1" },
-      serverOptions: {
-        browserScenarioCapture: provider,
-        environment: { REA_MCP_INPUT_SCHEMA_PROFILE: profile },
-      },
-    });
-    const tool = (await client.listTools()).tools.find(
-      ({ name }) => name === "capture_browser_scenario",
-    );
-    if (tool === undefined) throw new Error("Missing browser scenario tool");
-    const properties = z
-      .record(z.string(), z.unknown())
-      .parse(tool.inputSchema.properties);
-    const pending = [{ value: properties.actions, where: "actions" }];
-    const patterns: Array<{ where: string; pattern: string }> = [];
-    while (pending.length > 0) {
-      const selected = pending.pop();
-      if (
-        selected === undefined ||
-        selected.value === null ||
-        typeof selected.value !== "object"
-      )
-        continue;
-      for (const [key, value] of Object.entries(selected.value)) {
-        const where = `${selected.where}/${key}`;
-        if (key === "pattern" && typeof value === "string")
-          patterns.push({ where, pattern: value });
-        pending.push({ value, where });
-      }
+test("advertises portable browser action patterns", async () => {
+  const provider = new FakeBrowserScenarioProvider();
+  const session = createTestBinarySession(() => {
+    throw new Error("Schema discovery must not start a deep provider");
+  });
+  const { client } = await createApplicationMcpHarness({
+    session,
+    clientIdentity: { name: "browser-action-patterns", version: "1" },
+    serverOptions: {
+      browserScenarioCapture: provider,
+      environment: {},
+    },
+  });
+  const tool = (await client.listTools()).tools.find(
+    ({ name }) => name === "capture_browser_scenario",
+  );
+  if (tool === undefined) throw new Error("Missing browser scenario tool");
+  const properties = z
+    .record(z.string(), z.unknown())
+    .parse(tool.inputSchema.properties);
+  const pending = [{ value: properties.actions, where: "actions" }];
+  const patterns: Array<{ where: string; pattern: string }> = [];
+  while (pending.length > 0) {
+    const selected = pending.pop();
+    if (
+      selected === undefined ||
+      selected.value === null ||
+      typeof selected.value !== "object"
+    )
+      continue;
+    for (const [key, value] of Object.entries(selected.value)) {
+      const where = `${selected.where}/${key}`;
+      if (key === "pattern" && typeof value === "string")
+        patterns.push({ where, pattern: value });
+      pending.push({ value, where });
     }
-    const failures = patterns.flatMap(({ where, pattern }) =>
-      ["", "u", "v"].flatMap((flags) => {
-        try {
-          new RegExp(pattern, flags);
-          return [];
-        } catch (cause: unknown) {
-          return [`${where} /${pattern}/${flags}: ${String(cause)}`];
-        }
-      }),
-    );
-    expect(failures).toEqual([]);
-    expect(
-      patterns.filter(({ pattern }) =>
-        /\(\?<?[=!]|\\[1-9]|\\k</u.test(pattern),
-      ),
-    ).toEqual([]);
-    expect(provider.scenarios).toEqual([]);
-  },
-);
+  }
+  const failures = patterns.flatMap(({ where, pattern }) =>
+    ["", "u", "v"].flatMap((flags) => {
+      try {
+        new RegExp(pattern, flags);
+        return [];
+      } catch (cause: unknown) {
+        return [`${where} /${pattern}/${flags}: ${String(cause)}`];
+      }
+    }),
+  );
+  expect(failures).toEqual([]);
+  expect(
+    patterns.filter(({ pattern }) => /\(\?<?[=!]|\\[1-9]|\\k</u.test(pattern)),
+  ).toEqual([]);
+  expect(provider.scenarios).toEqual([]);
+});
 
 describe("browser scenario MCP tool", () => {
   test("runs the explicit scenario request without a permission grant", async () => {
@@ -344,6 +263,23 @@ describe("browser scenario MCP tool", () => {
         alignment: { status: "aligned", aligned_steps: 2 },
       },
     });
+    const capturedId = Reflect.get(
+      captured.structuredContent ?? {},
+      "evidence_id",
+    );
+    const reference = { kind: "retained-evidence", evidence_id: capturedId };
+    const referenced = await client.callTool({
+      name: "compare_web_captures",
+      arguments: { before_scenario: reference, after_scenario: reference },
+    });
+    expect(referenced.isError, JSON.stringify(referenced)).not.toBe(true);
+    expect(referenced.structuredContent).toMatchObject({
+      normalized_result: Reflect.get(
+        compared.structuredContent ?? {},
+        "normalized_result",
+      ),
+      evidence_links: [capturedId, capturedId],
+    });
 
     const otherOrigin = await client.callTool({
       name: "capture_browser_scenario",
@@ -380,7 +316,7 @@ test("records a completed late-close cancellation as server Evidence", async () 
   const provider: BrowserScenarioCapturePort = {
     identity: () => providerIdentity,
     captureScenario: async (request) => {
-      const capture = captureFor(request);
+      const capture = scenarioCaptureFor(request);
       return err(
         new AnalysisCancelledError("capture_browser_scenario", {
           partialObservation: { kind: "browser-scenario-observation", capture },
@@ -466,7 +402,6 @@ test("delivers a retained summary and pages its exact steps", async () => {
     "scenario_start",
     "settle",
   ]);
-  // Delivery detail is neither sent to the provider nor recorded as a scenario parameter.
   expect(provider.scenarios[0]).not.toHaveProperty("detail");
   const parent = session.evidenceById(summary.parent_evidence_id);
   expect(parent?.operation).toBe("capture_browser_scenario");
@@ -507,4 +442,38 @@ test("delivers a retained summary and pages its exact steps", async () => {
     error: { code: "invalid_request" },
   });
   expect(provider.scenarios).toHaveLength(1);
+});
+
+test("admits a browser-socket connect scenario once and records its endpoint redacted", async () => {
+  const provider = new FakeBrowserScenarioProvider();
+  const session = createTestBinarySession(() => ({
+    execute: () => Promise.resolve(observed(null)),
+    close: () => Promise.resolve(ok(null)),
+  }));
+  const { client } = await createApplicationMcpHarness({
+    session,
+    clientIdentity: { name: "browser-scenario-socket", version: "1" },
+    serverOptions: { browserScenarioCapture: provider },
+  });
+  const socket = "ws://127.0.0.1:9222/devtools/browser/socket-id";
+  const redacted = "ws://127.0.0.1:9222/devtools/browser/[REDACTED]";
+  const captured = await client.callTool({
+    name: "capture_browser_scenario",
+    arguments: {
+      ...minimalScenario(),
+      browser: { mode: "connect", cdp_endpoint: socket, target_id: "page-1" },
+    },
+  });
+  expect(captured.isError, JSON.stringify(captured)).not.toBe(true);
+  expect(provider.scenarios[0]?.browser).toMatchObject({
+    mode: "connect",
+    cdp_endpoint: { transport: "browser_websocket", recorded: redacted },
+    target_id: "page-1",
+  });
+  expect(captured.structuredContent).toMatchObject({
+    parameters: {
+      browser: { mode: "connect", cdp_endpoint: redacted, target_id: "page-1" },
+    },
+  });
+  expect(JSON.stringify(captured.structuredContent)).not.toContain("socket-id");
 });

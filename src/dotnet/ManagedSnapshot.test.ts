@@ -3,8 +3,6 @@ import { expect, it } from "vitest";
 import { InternalInvariantError } from "../domain/internalInvariant.js";
 import { hashManagedSource, readManagedSnapshot } from "./ManagedSnapshot.js";
 
-// The input schema admits only positive integer snapshot allowances, so any
-// other allowance is a REA defect, refused before the file is opened.
 it.each([
   ["read", readManagedSnapshot],
   ["hash", hashManagedSource],

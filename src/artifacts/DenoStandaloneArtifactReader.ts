@@ -1,35 +1,30 @@
-import { ArtifactPreparation } from "./ArtifactPreparation.js";
-import { Readable } from "node:stream";
-import { setImmediate } from "node:timers/promises";
-
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
-import { readFileHandleChunks } from "../filesystem/readFileHandleChunks.js";
-import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
+import { createExactArtifactRead } from "./ArtifactFileRange.js";
+import { StoredArtifactExpansion } from "./artifactExpansionAdmission.js";
+import { unaccountedBytes } from "../domain/unaccountedBytes.js";
 import type {
   DenoStandaloneEntryMetadata,
   DenoStandaloneMetadata,
-} from "../domain/artifactFormatMetadata.js";
+} from "../domain/formatMetadata/packageAndGameMetadata.js";
 import type { JsonValue } from "../domain/jsonValue.js";
+import {
+  DEFAULT_DENO_READER_LIMITS,
+  type DenoReaderLimits,
+} from "../domain/artifactReaderLimits.js";
 import { jsonValueByteLength } from "../domain/jsonValueByteLength.js";
 import {
   assertArtifactReadActive,
   ArtifactReaderFailure,
-  artifactFixedLimitFailure,
-  copyArtifactEntry,
-  assertProducedEntry,
+  artifactReaderLimitFailure,
   type ArtifactEntry,
-  type ArtifactReader,
-  type ArtifactTraversalOptions,
-  ArtifactResourceScope,
   ArtifactPathRegistry,
   normalizeArtifactPath,
-  ArtifactFileSource,
+  type ArtifactReaderTraversal,
 } from "../resources/index.js";
 import {
-  ArtifactStreamLifecycle,
-  checkedArtifactMemberStream,
-  ownArtifactStream,
-} from "./OwnedArtifactStream.js";
+  PositionalArtifactReader,
+  type PositionalArtifactEntries,
+} from "./PositionalArtifactReader.js";
 import type { DenoStandaloneAdmission } from "./deno/DenoStandaloneAdmission.js";
 import {
   denoFormatFailure,
@@ -43,24 +38,19 @@ import { ArtifactEmbeddedFormatProbes } from "./ArtifactEmbeddedFormatProbes.js"
 import {
   DENO_CHILD_SUFFIXES,
   DENO_PATH_LENGTH_LIMITATION,
-  DENO_PATH_PARTS_LIMITATION,
   DENO_UNSAFE_PATH_LIMITATION,
   denoLogicalPathFits,
-  MAX_DENO_LOGICAL_PATH_PARTS,
+  denoPathPartsLimitation,
+  denoVfsMemberExtents,
   type DenoVfsMember,
 } from "./deno/DenoVirtualFs.js";
+import { splitArtifactReaderAdmission } from "./ArtifactReaderAdmission.js";
 
-const MAX_DENO_LOGICAL_PATH_NODES = 250_000;
 const UNLISTED_VFS_LIMITATION =
   "The Deno compile virtual filesystem could not be listed, so its files are not inventoried.";
-/**
- * Characters a Windows destination refuses in a file name, other than the
- * separator. All are ASCII, so each is one uppercase percent escape.
- */
 const NON_PORTABLE_PATH_CHARACTERS = /[:\\*?"<>|\u0001-\u001f]/gu;
 const percentEscape = (character: string): string =>
   `%${character.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0")}`;
-export const MAX_DENO_RETAINED_BYTES = 256 * 1024 * 1024;
 
 interface RemoteDestination {
   readonly path: string;
@@ -68,139 +58,47 @@ interface RemoteDestination {
   readonly limitations: readonly string[];
 }
 
-/** One descriptor and bounded reads of an embedded Deno compile section. */
-export class DenoStandaloneArtifactReader implements ArtifactReader {
+export class DenoStandaloneArtifactReader extends PositionalArtifactReader<
+  DenoStandaloneMetadata,
+  ArtifactEntry
+> {
   readonly format = "deno-standalone" as const;
-  readonly #scope = new ArtifactResourceScope();
-  #entries = new Map<string, ArtifactEntry>();
-  readonly #lifecycle = new ArtifactStreamLifecycle("Deno compile");
-  readonly #source: ArtifactFileSource;
   #admission: DenoStandaloneAdmission | undefined;
-  readonly #preparation = new ArtifactPreparation();
-  #header: DenoStandaloneMetadata | undefined;
 
   constructor(
     private readonly path: string,
     admitted?: StableRegularFileDescriptor | DenoStandaloneAdmission,
+    private readonly limits: DenoReaderLimits = DEFAULT_DENO_READER_LIMITS,
+    private readonly expandedBytes?: number,
   ) {
-    if (admitted !== undefined && "kind" in admitted) {
-      this.#admission = admitted;
-      this.#source = new ArtifactFileSource(
-        path,
-        "Deno compile",
-        admitted.source,
-      );
-    } else
-      this.#source = new ArtifactFileSource(path, "Deno compile", admitted);
+    const { source, format } = splitArtifactReaderAdmission(admitted);
+    super(path, "Deno compile", source, { verifySelectedPath: true });
+    this.#admission = format;
   }
 
-  formatMetadata(): DenoStandaloneMetadata | undefined {
-    return this.#header === undefined ? undefined : { ...this.#header };
+  override formatMetadata(): DenoStandaloneMetadata | undefined {
+    return this.snapshotMetadata((header) => ({ ...header }));
   }
 
-  async prepareContainer(
-    expectedSha256: string,
-    signal?: AbortSignal,
-  ): Promise<void> {
-    await this.#scope.run(async () => {
-      this.#assertOpen(signal);
-      await this.#source.bindSelectedPathSha256(expectedSha256, signal);
-    });
-  }
-
-  async *entries(
-    signal?: AbortSignal,
-    options?: ArtifactTraversalOptions,
-  ): AsyncIterable<ArtifactEntry> {
-    await this.#scope.run(async () => {
-      this.#assertOpen(signal);
-      await this.#preparation.run(
-        signal,
-        () => this.#prepare(signal),
-        () => this.#assertOpen(signal),
-      );
-      await this.#source.readSelectedPath(signal);
-    });
-    options?.onCoverage?.(
-      this.#header?.vfs_listing === "unsupported"
-        ? { status: "unknown", limitations: [UNLISTED_VFS_LIMITATION] }
-        : { status: "complete", limitations: [] },
-    );
-    let index = 0;
-    for (const entry of this.#entries.values()) {
-      if (index++ % 256 === 0) await setImmediate();
-      this.#assertOpen(signal);
-      yield copyArtifactEntry(entry);
-    }
-    this.#assertOpen(signal);
-  }
-
-  async open(entry: ArtifactEntry, signal?: AbortSignal): Promise<Readable> {
-    return this.#scope.run(async () => {
-      this.#assertOpen(signal);
-      const stored = this.#entries.get(entry.adapterKey);
-      assertProducedEntry(
-        entry,
-        stored,
-        "Deno compile entry does not match its owning inventory",
-      );
-      const { handle } = await this.#source.readSelectedPath(signal);
-      this.#assertOpen(signal);
-      if (stored.byteOffset === null || stored.declaredSize === null)
-        throw denoFormatFailure("member has no physical byte range");
-      const lifecycle = this.#lifecycle.member(signal);
-      const { signal: streamSignal, cancellationFailure } = lifecycle;
-      const source =
-        stored.declaredSize === 0
-          ? Readable.from([])
-          : readFileHandleChunks(handle, {
-              start: stored.byteOffset,
-              end: stored.byteOffset + stored.declaredSize - 1,
-              signal: streamSignal,
-              cancellationFailure,
-            });
-      const output = checkedArtifactMemberStream(
-        stored,
-        "Deno compile",
-        denoFormatFailure,
-        () =>
-          lifecycle.verify((signal) => this.#source.readSelectedPath(signal)),
-      );
-      ownArtifactStream(source, output, {
-        scope: this.#scope,
-        signal: streamSignal,
-        cancellationFailure,
-        label: "Deno compile",
-      });
-      return output;
-    });
-  }
-
-  async close(): Promise<void> {
-    this.#lifecycle.close();
-    await this.#scope.close();
-    await this.#source.close();
-    this.#entries.clear();
-    this.#header = undefined;
+  override async close(): Promise<void> {
     this.#admission = undefined;
-    this.#preparation.clear();
+    await super.close();
   }
 
-  provenance(): readonly [] {
-    return [];
+  protected override noPhysicalRange(): ArtifactReaderFailure {
+    return denoFormatFailure("member has no physical byte range");
   }
 
-  #assertOpen(signal?: AbortSignal): void {
-    assertArtifactReadActive(signal);
-    if (this.#lifecycle.closed)
-      throw new ArtifactReaderFailure(
-        "unavailable",
-        "Deno compile reader is closed",
-      );
+  protected override entryEndedEarly(
+    entry: ArtifactEntry,
+  ): ArtifactReaderFailure {
+    return denoFormatFailure(`member ended early: ${entry.path}`);
   }
 
-  async #prepare(signal?: AbortSignal): Promise<void> {
-    const source = await this.#source.readSelectedPath(signal);
+  protected async prepareEntries(
+    signal?: AbortSignal,
+  ): Promise<PositionalArtifactEntries<DenoStandaloneMetadata, ArtifactEntry>> {
+    const source = await this.verifyCarrier(signal);
     const probe =
       this.#admission?.probe ??
       (await new ArtifactEmbeddedFormatProbes(
@@ -212,61 +110,42 @@ export class DenoStandaloneArtifactReader implements ArtifactReader {
       throw denoFormatFailure("no Deno compile section");
     if ("failure" in probe) throw probe.failure;
     const location = probe.location;
+    const read = createExactArtifactRead(
+      this.format,
+      source.handle,
+      source.initial.size,
+      () => this.assertOpen(signal),
+    );
     const section = await parseDenoSection(
       location.length,
-      async (offset, length) => {
-        const bytes = Buffer.alloc(length);
-        let filled = 0;
-        while (filled < length) {
-          assertArtifactReadActive(signal);
-          const read = await source.handle.read(
-            bytes,
-            filled,
-            length - filled,
-            location.offset + offset + filled,
-          );
-          assertArtifactReadActive(signal);
-          if (read.bytesRead === 0)
-            throw denoFormatFailure("section read was short");
-          filled += read.bytesRead;
-        }
-        return bytes;
-      },
+      (offset, length) => read(location.offset + offset, length),
       signal,
+      this.limits,
     );
     const header = sectionHeader(location, section);
+    const retainedAllowance = this.limits.retained_bytes;
     let retainedBytes = jsonValueByteLength(
       header as JsonValue,
-      MAX_DENO_RETAINED_BYTES,
+      retainedAllowance,
     );
-    if (retainedBytes > MAX_DENO_RETAINED_BYTES)
-      throw denoRetainedLimit(retainedBytes);
-    let declaredPlaintext = 0n;
-    const expansionBudget = BigInt(
-      artifactExpansionBudgetBytes(location.length),
-    );
+    if (retainedBytes > retainedAllowance)
+      throw denoRetainedLimit(retainedAllowance);
+    const expansion = new StoredArtifactExpansion();
     const paths = new ArtifactPathRegistry({
-      maxParts: MAX_DENO_LOGICAL_PATH_PARTS,
-      maxNodes: MAX_DENO_LOGICAL_PATH_NODES,
+      group: "deno",
+      maxParts: this.limits.path_parts,
+      maxNodes: this.limits.path_nodes,
     });
     const entries = new Map<string, ArtifactEntry>();
     const admit = (entry: ArtifactEntry): void => {
-      if (entry.declaredSize !== null) {
-        declaredPlaintext += BigInt(entry.declaredSize);
-        if (declaredPlaintext > expansionBudget)
-          throw new ArtifactReaderFailure(
-            "limit",
-            `Deno compile readable entries declare ${String(declaredPlaintext)} plaintext bytes, exceeding this section's ${String(expansionBudget)}-byte expansion budget. This release has no runtime override. Host memory and NODE_OPTIONS do not raise it.`,
-            { boundary: "capacity" },
-          );
-      }
+      expansion.add(entry.declaredSize);
       paths.reservePath(entry.path);
       retainedBytes += jsonValueByteLength(
         (entry.formatMetadata ?? null) as JsonValue,
-        Math.max(0, MAX_DENO_RETAINED_BYTES - retainedBytes),
+        Math.max(0, retainedAllowance - retainedBytes),
       );
-      if (retainedBytes > MAX_DENO_RETAINED_BYTES)
-        throw denoRetainedLimit(retainedBytes);
+      if (retainedBytes > retainedAllowance)
+        throw denoRetainedLimit(retainedAllowance);
       entries.set(entry.adapterKey, entry);
     };
     if (section.vfs.listing === "listed") {
@@ -275,7 +154,11 @@ export class DenoStandaloneArtifactReader implements ArtifactReader {
         admit(vfsEntry(location.offset, section, member));
       }
     }
-    const remotePlans = assignRemoteDestinations(section, paths);
+    const remotePlans = assignRemoteDestinations(
+      section,
+      paths,
+      this.limits.path_parts,
+    );
     for (const module of section.remoteModules.modules) {
       assertArtifactReadActive(signal);
       const destination = remotePlans.get(module.index);
@@ -288,13 +171,44 @@ export class DenoStandaloneArtifactReader implements ArtifactReader {
       ))
         admit(entry);
     }
-    await this.#source.readSelectedPath(signal);
-    this.#assertOpen(signal);
-    this.#entries = entries;
-    this.#header = header;
+    expansion.admit(location.length, this.expandedBytes);
     this.#admission = undefined;
+    return {
+      entries: [...entries.values()],
+      coverage: denoSectionCoverage(location.offset, section),
+      formatMetadata: header,
+    };
   }
 }
+
+const denoSectionCoverage = (
+  sectionOffset: number,
+  section: DenoParsedSection,
+): ArtifactReaderTraversal => {
+  const limitations: string[] = [];
+  if (section.vfs.listing === "unsupported")
+    limitations.push(UNLISTED_VFS_LIMITATION);
+  if (section.npmSnapshot.length > 0)
+    limitations.push(
+      `${String(section.npmSnapshot.length)} byte(s) of declared npm snapshot, starting at offset ${String(sectionOffset + section.npmSnapshot.sectionOffset)}, were not decoded and were not exposed as entries.`,
+    );
+  if (section.vfs.listing === "listed") {
+    const vfs = section.vfsFileData;
+    const unaccounted = unaccountedBytes(
+      vfs.sectionOffset,
+      vfs.sectionOffset + vfs.length,
+      denoVfsMemberExtents(vfs.sectionOffset, section.vfs.members),
+    );
+    if (unaccounted.firstOffset !== null)
+      limitations.push(
+        `${String(unaccounted.bytes)} byte(s) in ${String(unaccounted.ranges)} range(s), the first at offset ${String(sectionOffset + unaccounted.firstOffset)}, lie outside every Deno virtual filesystem member and were not exposed as entries.`,
+      );
+  }
+  return {
+    status: limitations.length === 0 ? "complete" : "unknown",
+    limitations,
+  };
+};
 
 const sectionHeader = (
   location: {
@@ -318,7 +232,7 @@ const sectionHeader = (
   unstable_config: section.metadata.unstableConfig,
   app_name: section.metadata.appName,
   self_extracting: section.metadata.selfExtracting,
-  npm_snapshot_byte_length: section.npmSnapshotByteLength,
+  npm_snapshot_byte_length: section.npmSnapshot.length,
   env_var_count: section.metadata.envVarCount,
   env_vars:
     section.metadata.envVars === null
@@ -385,42 +299,37 @@ const vfsEntry = (
   );
 };
 
+const REMOTE_CHILD_REGIONS = [
+  ["transpiled", "remote-transpiled"],
+  ["sourceMap", "remote-source-map"],
+  ["cjsExportAnalysis", "remote-cjs-export-analysis"],
+] as const;
+
+const projectRemoteRegions = <T>(
+  module: DenoRemoteModule,
+  path: string,
+  project: (
+    role: DenoStandaloneEntryMetadata["role"],
+    range: DenoByteRange,
+    path: string,
+  ) => T,
+): T[] => {
+  const rows = [project("remote-module", module.data, path)];
+  for (const [field, role] of REMOTE_CHILD_REGIONS) {
+    const range = module[field];
+    if (range !== null)
+      rows.push(project(role, range, `${path}${DENO_CHILD_SUFFIXES[field]}`));
+  }
+  return rows;
+};
+
 const remoteEntries = (
   sectionOffset: number,
   section: DenoParsedSection,
   module: DenoRemoteModule,
   destination: RemoteDestination,
 ): ArtifactEntry[] => {
-  const regions: readonly {
-    readonly role: DenoStandaloneEntryMetadata["role"];
-    readonly range: DenoByteRange;
-  }[] = [
-    { role: "remote-module", range: module.data },
-    ...(module.transpiled === null
-      ? []
-      : [{ role: "remote-transpiled" as const, range: module.transpiled }]),
-    ...(module.sourceMap === null
-      ? []
-      : [{ role: "remote-source-map" as const, range: module.sourceMap }]),
-    ...(module.cjsExportAnalysis === null
-      ? []
-      : [
-          {
-            role: "remote-cjs-export-analysis" as const,
-            range: module.cjsExportAnalysis,
-          },
-        ]),
-  ];
-  return regions.map(({ role, range }) => {
-    const suffix =
-      role === "remote-module"
-        ? ""
-        : role === "remote-transpiled"
-          ? DENO_CHILD_SUFFIXES.transpiled
-          : role === "remote-source-map"
-            ? DENO_CHILD_SUFFIXES.sourceMap
-            : DENO_CHILD_SUFFIXES.cjsExportAnalysis;
-    const path = `${destination.path}${suffix}`;
+  return projectRemoteRegions(module, destination.path, (role, range, path) => {
     const metadata: DenoStandaloneEntryMetadata = {
       kind: "deno-standalone-entry",
       role,
@@ -485,17 +394,19 @@ const remoteUrlSuffix = (url: URL): string => {
 const remoteDestination = (
   section: DenoParsedSection,
   module: DenoRemoteModule,
+  maximumParts: number,
 ): RemoteDestination => {
   const fallback = `deno-remote/${String(module.index)}`;
   const text = section.specifierText.get(module.specifierId) ?? null;
+  const indexedDestination = (limitation: string): RemoteDestination => ({
+    path: fallback,
+    sourcePath: text,
+    limitations: [limitation],
+  });
   if (text === null)
-    return {
-      path: fallback,
-      sourcePath: null,
-      limitations: [
-        "The remote specifier is not available as a logical path; an indexed path is used.",
-      ],
-    };
+    return indexedDestination(
+      "The remote specifier is not available as a logical path; an indexed path is used.",
+    );
   let candidate = text;
   try {
     const url = new URL(text);
@@ -513,30 +424,16 @@ const remoteDestination = (
   }
   let parts = 1;
   for (let index = 0; index < candidate.length; index += 1)
-    if (
-      candidate.charCodeAt(index) === 47 &&
-      ++parts > MAX_DENO_LOGICAL_PATH_PARTS
-    )
-      return {
-        path: fallback,
-        sourcePath: text,
-        limitations: [DENO_PATH_PARTS_LIMITATION],
-      };
+    if (candidate.charCodeAt(index) === 47 && ++parts > maximumParts)
+      return indexedDestination(denoPathPartsLimitation(maximumParts));
   let normalized: string;
   try {
     normalized = normalizeArtifactPath(candidate);
   } catch (cause) {
     if (!(cause instanceof ArtifactReaderFailure) || cause.reason !== "path")
       throw cause;
-    return {
-      path: fallback,
-      sourcePath: text,
-      limitations: [DENO_UNSAFE_PATH_LIMITATION],
-    };
+    return indexedDestination(DENO_UNSAFE_PATH_LIMITATION);
   }
-  // A specifier is generated into a path, so its spelling can follow every
-  // destination. The original stays in `sourcePath`. One hex case makes escapes
-  // that a case-insensitive disk would merge equal, so the registry sees them.
   const portable = normalized
     .replace(NON_PORTABLE_PATH_CHARACTERS, percentEscape)
     .replace(/%[0-9a-f]{2}/giu, (escape) => escape.toUpperCase());
@@ -545,11 +442,7 @@ const remoteDestination = (
       denoLogicalPathFits(path),
     )
   )
-    return {
-      path: fallback,
-      sourcePath: text,
-      limitations: [DENO_PATH_LENGTH_LIMITATION],
-    };
+    return indexedDestination(DENO_PATH_LENGTH_LIMITATION);
   return {
     path: portable,
     sourcePath: text,
@@ -563,27 +456,13 @@ const SHARED_REMOTE_PATH_LIMITATION =
 const remoteConcretePaths = (
   path: string,
   module: DenoRemoteModule,
-): readonly string[] => [
-  path,
-  ...(module.transpiled === null
-    ? []
-    : [`${path}${DENO_CHILD_SUFFIXES.transpiled}`]),
-  ...(module.sourceMap === null
-    ? []
-    : [`${path}${DENO_CHILD_SUFFIXES.sourceMap}`]),
-  ...(module.cjsExportAnalysis === null
-    ? []
-    : [`${path}${DENO_CHILD_SUFFIXES.cjsExportAnalysis}`]),
-];
+): readonly string[] =>
+  projectRemoteRegions(module, path, (_role, _range, concrete) => concrete);
 
-/**
- * Query strings stay in the logical path. A remote path that is equal to, or
- * a file/directory prefix of, another embedded path is indexed so extraction
- * can materialize every selected member. Occupancy is the path registry.
- */
 const assignRemoteDestinations = (
   section: DenoParsedSection,
   paths: ArtifactPathRegistry,
+  maximumParts: number,
 ): ReadonlyMap<number, RemoteDestination> => {
   const modules = section.remoteModules.modules;
   const assigned = new Map<number, RemoteDestination>();
@@ -597,7 +476,7 @@ const assignRemoteDestinations = (
       paths.reservePath(concrete);
   };
   for (const module of modules) {
-    const natural = remoteDestination(section, module);
+    const natural = remoteDestination(section, module, maximumParts);
     if (fits(module, natural.path)) {
       assigned.set(module.index, natural);
       take(module, natural.path);
@@ -606,10 +485,6 @@ const assignRemoteDestinations = (
     const fallback = (): string =>
       `${salt === 0 ? "deno-remote" : `deno-remote-${String(salt)}`}/${String(module.index)}`;
     let selected = fallback();
-    // Distinct top-level namespaces cannot share a blocking ancestor. Each
-    // rejection accounts for at least one occupied VFS or remote path, so the
-    // finite registry bounds this search without an artificial retry ceiling.
-    // Keep the salt across modules so rejected namespaces are visited once.
     while (!fits(module, selected)) {
       salt += 1;
       selected = fallback();
@@ -626,14 +501,11 @@ const assignRemoteDestinations = (
   return assigned;
 };
 
-const denoRetainedLimit = (claimed: number): ArtifactReaderFailure =>
-  artifactFixedLimitFailure(
-    {
-      name: "The Deno compile retained metadata allowance",
-      kind: "parser",
-      limit: MAX_DENO_RETAINED_BYTES,
-      unit: "bytes",
-    },
-    `The retained metadata claims ${String(claimed)} bytes, above ${String(MAX_DENO_RETAINED_BYTES)} bytes.`,
+const denoRetainedLimit = (allowance: number): ArtifactReaderFailure =>
+  artifactReaderLimitFailure(
+    "artifact_limits.deno.retained_bytes",
+    allowance,
+    "bytes",
+    undefined,
     "memory",
   );

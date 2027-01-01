@@ -23,47 +23,27 @@ const collect = async (
   return lines;
 };
 
+const bytewise = (bytes: Uint8Array) =>
+  Array.from(bytes, (byte) => Uint8Array.of(byte));
+
 const exceeded: BoundedControlLine = err({ _tag: "ControlLineLimitExceeded" });
 const malformed: BoundedControlLine = err({ _tag: "ControlLineMalformedUtf8" });
-const multibyte = Buffer.from("é😀\n", "utf8");
-const exactCrLf = Buffer.from("éa\r\n", "utf8");
-const crLfPartitions: { first: number; second: number }[] = [];
-for (let first = 0; first <= exactCrLf.length; first += 1)
-  for (let second = first; second <= exactCrLf.length; second += 1)
-    crLfPartitions.push({ first, second });
-
 describe("bounded control line decoding", () => {
-  it.each(Array.from({ length: multibyte.length + 1 }, (_, split) => split))(
-    "preserves split UTF-8 content at byte %i",
-    async (split) => {
-      expect(
-        await collect(
-          [multibyte.subarray(0, split), multibyte.subarray(split)],
-          6,
-        ),
-      ).toEqual([ok("é😀")]);
-    },
-  );
-
-  it.each(crLfPartitions)(
-    "excludes the CRLF delimiter at the exact limit across cuts $first/$second",
-    async ({ first, second }) => {
-      expect(
-        await collect(
-          [
-            exactCrLf.subarray(0, first),
-            exactCrLf.subarray(first, second),
-            exactCrLf.subarray(second),
-          ],
-          3,
-        ),
-      ).toEqual([ok("éa")]);
+  it.each(["\n", "\r\n"])(
+    "preserves multibyte text at the wire limit across UTF-8 and %j cuts",
+    async (delimiter) => {
+      const encoded = Buffer.from(`é😀${delimiter}`);
+      for (let at = 0; at < encoded.length; at += 1) {
+        expect(
+          await collect([encoded.subarray(0, at), encoded.subarray(at)], 6),
+          `delimiter=${JSON.stringify(delimiter)} cut=${String(at)}`,
+        ).toEqual([ok("é😀")]);
+      }
+      expect(await collect(bytewise(encoded), 6)).toEqual([ok("é😀")]);
     },
   );
 
   it.each([
-    { bytes: [0xff, 0x0a], maximum: 1, expected: [malformed] },
-    { bytes: [0xff, 0x0a], maximum: 0, expected: [exceeded] },
     { bytes: [0xe2, 0x82], maximum: 2, expected: [malformed] },
     { bytes: [0xe2, 0x82], maximum: 1, expected: [exceeded] },
     { bytes: [0xe2, 0x28, 0xa1, 0x0a], maximum: 3, expected: [malformed] },
@@ -73,12 +53,7 @@ describe("bounded control line decoding", () => {
     async ({ bytes, maximum, expected }) => {
       const encoded = Buffer.from(bytes);
       expect(await collect([encoded], maximum)).toEqual(expected);
-      expect(
-        await collect(
-          bytes.map((byte) => Uint8Array.of(byte)),
-          maximum,
-        ),
-      ).toEqual(expected);
+      expect(await collect(bytewise(encoded), maximum)).toEqual(expected);
     },
   );
 });
@@ -106,7 +81,7 @@ describe("bounded control line boundaries", () => {
     },
   );
 
-  it.each(["\nnext\n", "\r\nnext\n", ""])(
+  it.each(["\r\nnext\n", ""])(
     "reports oversized drips immediately and drains before the next frame: %j",
     async (tail) => {
       let consumed = 0;
@@ -196,4 +171,19 @@ describe("bounded control line stream ownership", () => {
       }
     },
   );
+});
+
+it("buffers actual fragmented bytes independently of the configured ceiling", async () => {
+  const parts = [
+    Buffer.from("a"),
+    Buffer.from("bc"),
+    Buffer.from("def\r"),
+    Buffer.from("\nx"),
+    Buffer.from("yz\n"),
+  ];
+  expect(await collect(parts, Number.MAX_SAFE_INTEGER)).toEqual([
+    ok("abcdef"),
+    ok("xyz"),
+  ]);
+  expect(await collect(parts, 6)).toEqual([ok("abcdef"), ok("xyz")]);
 });

@@ -8,8 +8,6 @@ import { digestCanonicalValue } from "#dist/domain/canonicalDigest.js";
 import { createEvidence, parseEvidence } from "#dist/domain/evidence.js";
 import { unknownTarget } from "#dist/domain/targetIdentity.js";
 
-// This opt-in check crosses the actual engine string limit; keep it outside
-// routine source tests. Build first, then run this script with the local Node.
 const leaf = "x".repeat(1024 * 1024);
 const encodedLeaf = JSON.stringify(leaf);
 const count = Math.ceil(constants.MAX_STRING_LENGTH / encodedLeaf.length) + 1;

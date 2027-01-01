@@ -162,7 +162,6 @@ it("binds the target's selection to a provider subject naming its bytes", () => 
     );
   const bound = bind(subject);
   expect(bound.ok && bound.value.subject).toEqual({ ...subject, selection });
-  // A different root (a member of the image) is not the target itself.
   const member = bind({ ...subject, format: "file" });
   expect(member.ok && member.value.subject).not.toHaveProperty("selection");
 });
@@ -194,4 +193,43 @@ it("distinguishes default target binding from an explicitly unbound observation"
     createAnalysisExecutionEvidence("inspect_plist", {}, unbound, "observed")
       .subject.identity.kind,
   ).toBe("unknown");
+});
+
+it("admits a foreign subject only for an inspect_plist plist observation", () => {
+  const executable = {
+    path: "/Fixture.app/Contents/MacOS/Fixture",
+    sha256: "b".repeat(64),
+    kind: "executable",
+    format: "mach-o",
+    architecture: "arm64",
+    availableArchitectures: ["arm64"],
+  } satisfies BinaryTarget;
+  const plist = {
+    path: "/Fixture.app/Contents/Info.plist",
+    sha256: "c".repeat(64),
+    format: "plist" as const,
+  };
+  const bind = (
+    operation: "inspect_plist" | "inspect_keyed_archive",
+    subject: typeof plist | { path: string; sha256: string; format: "file" },
+  ) =>
+    bindExecutionTarget(
+      {
+        ok: true,
+        value: createAnalysisExecution({ ok: true }, provider, { subject }),
+      },
+      operation,
+      executable,
+    );
+
+  const admitted = bind("inspect_plist", plist);
+  expect(admitted.ok && admitted.value.subject).toEqual(plist);
+  for (const refused of [
+    bind("inspect_plist", { ...plist, format: "file" }),
+    bind("inspect_keyed_archive", plist),
+  ])
+    expect(refused.ok ? undefined : refused.error).toMatchObject({
+      _tag: "ProviderAdapterError",
+      operation: expect.stringMatching(/:subject$/u),
+    });
 });

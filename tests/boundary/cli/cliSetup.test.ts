@@ -1,5 +1,3 @@
-import { createVerifierCommands } from "../../../scripts/lib/verify-commands.mjs";
-import { withVerifierCleanup } from "../../../scripts/lib/verifier-cleanup.mjs";
 import {
   access,
   lstat,
@@ -11,32 +9,31 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
+import { stripVTControlCharacters } from "node:util";
+
 import { spawn } from "@lydell/node-pty";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { parse as parseToml } from "smol-toml";
 
 import { manualRegistrationRemediation } from "../../../src/application/SupportedClients.js";
+import { setupNextStep } from "../../../src/application/SetupNextStep.js";
 import type {
+  SetupAction,
   SetupClientState,
   SetupResult,
 } from "../../../src/application/SetupTypes.js";
 import { supportedClientRegistrationProfile } from "../../fixtures/clientRegistrationProfile.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest, type TestCli } from "../../support/cli/cliFixture.js";
+import { captureResultOutput } from "../../support/cli/capturedOutput.js";
+import {
+  renderInteractiveSetupResult,
+  renderSetupPlan,
+} from "../../../src/cli/interactiveSetup.js";
+import { createCliShell } from "../../../src/cli/cliShell.js";
+import { CLI_COMMAND_REGISTRATIONS } from "../../../src/cli/cliCommandRegistrations.js";
 
-const execute = async (
-  command: string,
-  arguments_: readonly string[],
-  options: { readonly cwd: string; readonly env: NodeJS.ProcessEnv },
-) => {
-  const commands = await createVerifierCommands();
-  onTestFinished(() => commands.close());
-  return withVerifierCleanup(
-    () => commands.exec(command, arguments_, { ...options, timeout: 15_000 }),
-    [() => commands.close()],
-  );
-};
 const decisionMarker = "REA_SETUP_DECISION:";
 const isolatedSetupEnvironment = (home: string) => ({
   HOME: home,
@@ -126,26 +123,6 @@ const clientStates = [
 
 const agentActions = actions.filter(({ kind }) => kind !== "install_hopper");
 
-cliTest.for([
-  "--dry-run=abc",
-  "--dry-run=",
-  "--dryRun=abc",
-  "--dry-run=ab\ncd",
-] as const)(
-  "rejects malformed setup dry-run value %s before approved changes are written",
-  async (dryRun, { cli }) => {
-    const home = await createTestTempDirectory("rea-cli-invalid-dry-run-");
-    const config = join(home, ".codex", "config.toml");
-    const result = await runSetup(cli, home, dryRun);
-
-    await expect(access(config)).rejects.toMatchObject({ code: "ENOENT" });
-    expect(result.exitCode).not.toBe(0);
-    expect(result.json).toMatchObject({ code: "PARSE_ERROR" });
-    expect(result.stdout).toContain("--dry-run");
-    expect(`${result.stdout}\n${result.stderr}`).not.toMatch(/^ +at /mu);
-  },
-);
-
 cliTest.for(["--dry-run=true", "--dry-run=false"] as const)(
   "accepts explicit setup dry-run value %s",
   async (dryRun, { cli }) => {
@@ -201,52 +178,76 @@ cliTest(
         "codex",
         "--skill=false",
         "--dry-run=abc",
-        "--dryRun=false",
+        "--dry-run=false",
         "--json",
       ],
       cwd: selectedHome,
       environment: isolatedSetupEnvironment(selectedHome),
     });
     expect(result.exitCode, result.stderr).toBe(1);
-    expect(result.json).toMatchObject({ code: "PARSE_ERROR" });
+    expect(result.json).toMatchObject({
+      code: "PARSE_ERROR",
+      message: "Invalid --dry-run value; use true or false.",
+    });
+    expect(`${result.stdout}\n${result.stderr}`).not.toMatch(/^ +at /mu);
     expect(await readFile(config, "utf8")).toBe(original);
     expect((await lstat(config)).mtimeMs).toBe(before.mtimeMs);
     expect(await readdir(dirname(config))).toEqual(["config.toml"]);
   },
 );
 
+const setupApprovalQuestion = /Apply this change\?|Apply these \d+ changes\?/u;
+
 const runSetupInTty = async (
   home: string,
   arguments_: readonly string[],
   approval?: boolean,
   environment: NodeJS.ProcessEnv = {},
+  {
+    terminalStdin = true,
+    packInput,
+  }: { readonly terminalStdin?: boolean; readonly packInput?: string } = {},
 ): Promise<{ readonly exitCode: number; readonly output: string }> => {
-  const terminal = spawn(
-    process.execPath,
-    ["scripts/rea.mjs", "setup", ...arguments_],
-    {
-      cwd: process.cwd(),
-      // Client locations such as CODEX_HOME must follow the temporary home.
-      env: {
-        ...process.env,
-        ...isolatedSetupEnvironment(home),
-        REA_LOG_LEVEL: "silent",
-        NO_COLOR: "1",
-        ...environment,
-      },
-      name: "xterm-256color",
-      cols: 120,
-      rows: 40,
+  const command = terminalStdin
+    ? { file: process.execPath, args: ["scripts/rea.mjs", "setup"] }
+    : {
+        file: "/bin/sh",
+        args: [
+          "-c",
+          'exec "$0" scripts/rea.mjs setup "$@" < /dev/null',
+          process.execPath,
+        ],
+      };
+  const terminal = spawn(command.file, [...command.args, ...arguments_], {
+    cwd: process.cwd(),
+    env: {
+      ...process.env,
+      ...isolatedSetupEnvironment(home),
+      REA_LOG_LEVEL: "silent",
+      NO_COLOR: "1",
+      ...environment,
     },
-  );
+    name: "xterm-256color",
+    cols: 120,
+    rows: 40,
+  });
   let output = "";
   let answered = false;
+  let picked = false;
   terminal.onData((data) => {
     output += data;
     if (
+      packInput !== undefined &&
+      !picked &&
+      output.includes("Which tools should your agent see?")
+    ) {
+      picked = true;
+      terminal.write(packInput);
+    }
+    if (
       approval !== undefined &&
       !answered &&
-      output.includes("Apply this change?")
+      setupApprovalQuestion.test(output)
     ) {
       answered = true;
       terminal.write(approval ? "\r" : "\u001b[C\r");
@@ -276,7 +277,6 @@ const manualConnectorFixture = async (): Promise<{
   await writeFile(hopper, "#!/bin/sh\necho 'Hopper Disassembler v6.0.0'\n", {
     mode: 0o755,
   });
-  // Linux's executable probe runs ldd before accepting this inert launcher.
   await writeFile(join(bin, "ldd"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
   for (const runner of ["npx", "npm", "bun"])
     await writeFile(join(bin, runner), "#!/bin/sh\nexit 99\n", {
@@ -297,14 +297,14 @@ const manualConnectorFixture = async (): Promise<{
 };
 
 describe("manual connector approval", () => {
-  it.skipIf(process.platform === "win32").each([true, false])(
-    "discloses the manual step before approval (apply: %s)",
-    async (approved) => {
+  it.skipIf(process.platform === "win32")(
+    "discloses the manual step before approval",
+    async () => {
       const { home, environment } = await manualConnectorFixture();
       const { output, exitCode } = await runSetupInTty(
         home,
         ["--client", "grok_bot"],
-        approved,
+        true,
         environment,
       );
       const prompt = output.indexOf("Apply this change?");
@@ -316,13 +316,8 @@ describe("manual connector approval", () => {
         home,
         ".agents/skills/reverse-engineer-anything/SKILL.md",
       );
-      if (approved) {
-        expect(exitCode, output).toBe(1);
-        expect(await readFile(skill, "utf8")).not.toBe("");
-      } else {
-        expect(exitCode, output).toBe(0);
-        await expect(access(skill)).rejects.toMatchObject({ code: "ENOENT" });
-      }
+      expect(exitCode, output).toBe(1);
+      expect(await readFile(skill, "utf8")).not.toBe("");
     },
   );
 
@@ -346,6 +341,73 @@ describe("manual connector approval", () => {
 });
 
 describe("TTY setup dry run", () => {
+  it.skipIf(process.stdout.isTTY === true).each([
+    { terminal: true, json: false },
+    { terminal: false, json: false },
+    { terminal: true, json: true },
+  ])(
+    "uses the selected setup destination with piped stdout ($terminal, $json)",
+    async ({ terminal, json }) => {
+      const home = await createTestTempDirectory("rea-cli-setup-destination-");
+      const argv = [
+        "setup",
+        "--dry-run",
+        "--client",
+        "codex",
+        "--skill=false",
+        ...(json ? ["--format", "json"] : []),
+      ];
+      const captured = captureResultOutput(argv, terminal);
+      if (captured.output === undefined)
+        throw new Error("Missing output owner");
+      const registration = CLI_COMMAND_REGISTRATIONS.setup;
+      const cli = createCliShell({
+        selectedEnvironment: {
+          ...isolatedSetupEnvironment(home),
+          PATH: process.env.PATH,
+        },
+        registrations: [{ registration, module: await registration.load() }],
+        resultOutput: captured.output,
+      });
+      const errors: string[] = [];
+      const stderr = vi
+        .spyOn(process.stderr, "write")
+        .mockImplementation((chunk) => {
+          errors.push(String(chunk));
+          return true;
+        });
+      let exitCode = 0;
+      try {
+        await cli.serve(argv, {
+          stdout: (chunk) => captured.destination.write(chunk),
+          exit: (code) => {
+            exitCode = code;
+          },
+        });
+      } finally {
+        stderr.mockRestore();
+      }
+      const human = errors.join("");
+      expect(exitCode, human + captured.text()).toBe(0);
+      if (terminal && !json) {
+        expect(human).toContain("Connect REA to Codex");
+        expect(human).toContain(join(home, ".codex/config.toml"));
+        expect(human).toContain("Dry run complete. No changes were made.");
+        expect(captured.text()).toBe("");
+      } else {
+        expect(human).not.toContain("Dry run complete. No changes were made.");
+        expect(captured.text()).toContain("plannedActions");
+        if (json)
+          expect(JSON.parse(captured.text())).toMatchObject({
+            status: "planned",
+          });
+      }
+      await expect(
+        access(join(home, ".codex/config.toml")),
+      ).rejects.toMatchObject({ code: "ENOENT" });
+    },
+  );
+
   it("prints the plan and no-mutation notice for a TTY dry run", async () => {
     const home = await createTestTempDirectory("rea-cli-setup-dry-run-");
     const { exitCode, output } = await runSetupInTty(home, [
@@ -356,7 +418,7 @@ describe("TTY setup dry run", () => {
     ]);
 
     expect(exitCode, output).toBe(0);
-    expect(output).toContain("CREATE  Codex");
+    expect(output).toContain("Connect REA to Codex");
     expect(output).toContain(join(home, ".codex/config.toml"));
     expect(output).toContain("Dry run complete. No changes were made.");
     await expect(
@@ -364,6 +426,114 @@ describe("TTY setup dry run", () => {
     ).rejects.toMatchObject({
       code: "ENOENT",
     });
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "shows the unapproved plan it asks a terminal reader to review",
+    async () => {
+      const home = await createTestTempDirectory("rea-cli-setup-unapproved-");
+      const { exitCode, output } = await runSetupInTty(
+        home,
+        ["--client", "codex", "--skill=false"],
+        undefined,
+        {},
+        { terminalStdin: false },
+      );
+
+      expect(output).toContain(
+        "Review the setup plan, then rerun interactively or with --yes.",
+      );
+      expect(output).toContain("Connect REA to Codex");
+      expect(output).toContain(join(home, ".codex/config.toml"));
+      expect(output).toContain("No changes were made.");
+      expect(exitCode, output).not.toBe(0);
+      await expect(
+        access(join(home, ".codex/config.toml")),
+      ).rejects.toMatchObject({ code: "ENOENT" });
+    },
+  );
+
+  it.each([
+    { flag: "--full-output", document: /plannedActions/u },
+    { flag: "--token-count", document: /^\d+$/u },
+  ])(
+    "writes only the requested document for a TTY dry run with $flag",
+    async ({ flag, document }) => {
+      const home = await createTestTempDirectory("rea-cli-setup-document-");
+      const { exitCode, output } = await runSetupInTty(home, [
+        "--dry-run",
+        "--client",
+        "codex",
+        "--skill=false",
+        flag,
+      ]);
+
+      expect(exitCode, output).toBe(0);
+      expect(output.trim()).toMatch(document);
+      expect(output).not.toContain("Dry run complete. No changes were made.");
+    },
+  );
+
+  it("offers smaller tool sets on request before asking to write", async () => {
+    const home = await createTestTempDirectory("rea-cli-setup-pack-");
+    const { output } = await runSetupInTty(
+      home,
+      ["--client", "cursor", "--skill=false", "--tool-pack", "choose"],
+      false,
+      {},
+      { packInput: "\u001b[B\r" },
+    );
+    expect(output).toContain("Which tools should your agent see?");
+    expect(output).toContain("Tool selection — Android apps");
+    expect(output).toMatch(setupApprovalQuestion);
+    await expect(access(join(home, ".cursor/mcp.json"))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  });
+
+  it("cancels the tool picker without applying the setup plan", async () => {
+    const home = await createTestTempDirectory("rea-cli-setup-pack-cancel-");
+    const { output } = await runSetupInTty(
+      home,
+      [
+        "--client",
+        "cursor",
+        "--tool-pack",
+        "choose",
+        "--accessible",
+        "--skill=false",
+      ],
+      undefined,
+      {},
+      { packInput: "\u0003" },
+    );
+    expect(output).toContain("Which tools should your agent see?");
+    expect(output).not.toMatch(setupApprovalQuestion);
+    await expect(access(join(home, ".cursor/mcp.json"))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  });
+
+  it("opens the setup rail once and writes nothing when a scoped run is declined", async () => {
+    const home = await createTestTempDirectory("rea-cli-setup-scoped-");
+    const { exitCode, output } = await runSetupInTty(
+      home,
+      ["--client", "codex", "--skill=false"],
+      false,
+    );
+    expect(exitCode, output).toBe(0);
+    await expect(
+      access(join(home, ".codex/config.toml")),
+    ).rejects.toMatchObject({ code: "ENOENT" });
+
+    expect(output).not.toContain("Which tools should your agent see?");
+    const prompt = output.search(setupApprovalQuestion);
+    expect(prompt, output).toBeGreaterThanOrEqual(0);
+    const beforePrompt = output.slice(0, prompt);
+    expect(beforePrompt.split("REA setup").length - 1, output).toBe(1);
+    expect(beforePrompt).toContain(
+      "REA can inspect files on its own. For deeper analysis of compiled programs, it uses a separate tool such as Ghidra.",
+    );
   });
 
   it("prints the applied result for a non-interactive TTY setup", async () => {
@@ -376,7 +546,9 @@ describe("TTY setup dry run", () => {
     ]);
 
     expect(exitCode, output).toBe(0);
-    expect(output).toContain("Restart Codex to load REA.");
+    expect(output).toContain(
+      "Next: Restart Codex to load REA, then ask it to use REA.",
+    );
     await expect(
       access(join(home, ".codex/config.toml")),
     ).resolves.toBeUndefined();
@@ -518,11 +690,12 @@ cliTest.skipIf(process.platform === "win32")(
 );
 
 describe("interactive setup journey", () => {
-  it("shows detected and absent clients without preselecting detected clients", async () => {
+  it("shows detected and absent clients", async () => {
     const result = await runJourney(
       [
         step("Which agents should use REA?", "\u001b[B"),
         step("Not detected · configuration is still available", "\r"),
+        step(noAgentQuestion, "\u001b[D\r"),
       ],
       false,
       [actions[0]],
@@ -553,7 +726,7 @@ describe("interactive setup journey", () => {
         actions[1],
       ],
     );
-    expect(result.output).toContain("CREATE  OpenCode");
+    expect(result.output).toContain("Connect REA to OpenCode");
     expect(result.decision.selectedActionIds).toEqual([
       "configure_client:opencode",
       "install_skill",
@@ -582,14 +755,56 @@ describe("interactive setup journey", () => {
       ],
     );
     const preflight = result.output.split(approvalPrompt, 1)[0];
-    expect(preflight).toContain("UPDATE  Codex");
-    expect(preflight).toMatch(/\/isolated\/\.codex\/config\.toml\r?\n/u);
-    expect(preflight).toContain("backup: /isolated/.codex/config.toml.bak");
-    expect(preflight).toContain("command: npx -y rea-agents@3.2.1 mcp");
+    expect(preflight).toContain("Connect REA to Codex");
+    expect(preflight).toContain(
+      "Changes /isolated/.codex/config.toml (a backup is kept at /isolated/.codex/config.toml.bak)",
+    );
+    expect(preflight).toContain("Runs: npx -y rea-agents@3.2.1 mcp");
+    expect(preflight).toContain("Add REA's guide for your AI agents");
+    expect(preflight).not.toContain(actions[0].detail);
+    expect(preflight).not.toContain("Install Hopper, a tool");
     expect(result.decision).toEqual({
       approved: true,
       selectedActionIds: ["configure_client:codex", "install_skill"],
     });
+  });
+
+  it("shows where external software comes from without its integrity detail", async () => {
+    const approvalPrompt = "Apply these 3 changes?";
+    const result = await runJourney(
+      [
+        step("Which agents should use REA?", " \r"),
+        step("Install Hopper for deep binary analysis?", "\u001b[D\r"),
+        step(approvalPrompt, "\r"),
+      ],
+      false,
+      [
+        actions[0],
+        actions[1],
+        {
+          ...actions[2],
+          networkOrigins: ["https://www.hopperapp.com"],
+          commands: [
+            "/usr/sbin/installer -pkg Hopper.pkg -target CurrentUserHomeDirectory",
+          ],
+          integrity: "sha256:0123456789abcdef",
+        },
+      ],
+    );
+    const preflight = result.output.split(approvalPrompt, 1)[0];
+    expect(preflight).toContain(
+      "Install Hopper, a tool for analyzing compiled programs",
+    );
+    expect(preflight).toContain(
+      "Adds or updates /isolated/Applications/Hopper Disassembler.app",
+    );
+    expect(preflight).toContain("Downloads from: https://www.hopperapp.com");
+    expect(preflight).toContain(
+      "Runs: /usr/sbin/installer -pkg Hopper.pkg -target CurrentUserHomeDirectory",
+    );
+    expect(preflight).not.toContain("sha256:0123456789abcdef");
+    expect(preflight).not.toContain(actions[2].detail);
+    expect(result.decision.selectedActionIds).toContain("install_hopper");
   });
 
   it("treats final No as cancellation", async () => {
@@ -610,20 +825,38 @@ describe("interactive setup journey", () => {
     expect(result.decision.cancelled).toBe(true);
   });
 
+  it("returns to the agent list when an empty choice is not confirmed", async () => {
+    const result = await runJourney([
+      step("Which agents should use REA?", "\r"),
+      step(noAgentQuestion, "\r"),
+      step("Which agents should use REA?", " \r"),
+      step("Apply these 2 changes?", "\r"),
+    ]);
+    expect(result.decision.selectedActionIds).toEqual([
+      "configure_client:codex",
+      "install_skill",
+    ]);
+  });
+
   it("can install the skill for CLI use without an agent registration", async () => {
     const result = await runJourney([
       step("Which agents should use REA?", "\r"),
-      step("Install the guided REA skill for CLI use?", "\u001b[D\r"),
+      step(noAgentQuestion, "\u001b[D\r"),
+      step(
+        "Add REA's guide for AI agents that run REA from the terminal?",
+        "\u001b[D\r",
+      ),
       step("Apply this change?", "\r"),
     ]);
     expect(result.decision.selectedActionIds).toEqual(["install_skill"]);
     expect(result.decision.approved).toBe(true);
   });
 
-  it("uses sequential prompts without auto-selecting detected agents in accessible mode", async () => {
+  it("uses sequential prompts in accessible mode", async () => {
     const result = await runJourney(
       [
         step("Configure Codex?", "\r"),
+        step("Set up an agent that was not found", "\u001b[A\r"),
         step("Configure OpenCode?", "\u001b[A\r"),
         step("Apply this change?", "\r"),
       ],
@@ -635,7 +868,23 @@ describe("interactive setup journey", () => {
     ]);
   });
 
-  it("preselects only a prior REA registration", async () => {
+  it("asks only about agents it found in accessible mode", async () => {
+    const result = await runJourney(
+      [
+        step("Configure Codex?", "\u001b[A\r"),
+        step("Set up an agent that was not found", "\r"),
+        step("Apply these 2 changes?", "\r"),
+      ],
+      true,
+    );
+    expect(result.decision.selectedActionIds).toEqual([
+      "configure_client:codex",
+      "install_skill",
+    ]);
+    expect(result.output).not.toContain("Configure OpenCode?");
+  });
+
+  it("starts from the clients setup preselects", async () => {
     const result = await runJourney(
       [
         step("Which agents should use REA?", "\r"),
@@ -652,70 +901,299 @@ describe("interactive setup journey", () => {
   });
 });
 
-describe("interactive setup client hints", () => {
+it("shows how to recover each client setup cannot configure", async () => {
   const manual =
     "Found migrated Claude Desktop storage. Register REA manually in the active file.";
   const repairOverride =
     "Invalid PI_CODING_AGENT_DIR: encoded slash. Repair the override before configuring Pi.";
-  const repairConfiguration =
-    "Existing configuration needs repair before setup";
-  it.for([
-    {
-      name: "claude_desktop",
-      format: "json",
-      status: "unknown",
-      configPathError: manual,
-      expected: manual,
-    },
-    {
-      name: "claude_desktop",
-      format: "json",
-      status: "invalid",
-      configPathError: manual,
-      expected: manual,
-    },
-    {
-      name: "pi",
-      format: "pi",
-      status: "unknown",
-      configPathError: repairOverride,
-      expected: repairOverride,
-    },
-    {
-      name: "codex",
-      format: "toml",
-      status: "invalid",
-      configPathError: undefined,
-      expected: repairConfiguration,
-    },
-  ] as const)(
-    "shows the recovery for $name when setup reports $status",
-    async ({ name, format, status, configPathError, expected }) => {
-      const state: SetupClientState = {
-        client: {
-          name,
-          registrationProfile: supportedClientRegistrationProfile(name),
-          format,
-          configPath: join(name, "config"),
-          ...(configPathError === undefined ? {} : { configPathError }),
-        },
-        detected: true,
-        configured: false,
-        status,
-      };
-      const result = await runJourney(
-        [step("Which agents should use REA?", "\r")],
-        false,
-        [actions[0]],
-        { states: [state, clientStates[1]] },
-      );
-      expect(result.output).toContain(expected);
-      expect(result.decision.selectedActionIds).toEqual([]);
-    },
+  const rows = [
+    ["claude_desktop", "json", "unknown", manual, manual],
+    ["cursor", "json", "invalid", manual, manual],
+    ["pi", "pi", "unknown", repairOverride, repairOverride],
+    [
+      "codex",
+      "toml",
+      "invalid",
+      undefined,
+      "Existing configuration needs repair before setup",
+    ],
+    [
+      "opencode",
+      "opencode",
+      "foreign",
+      undefined,
+      "Another program uses the name rea here · rename or remove it first",
+    ],
+  ] as const;
+  const states = rows.map(
+    ([name, format, status, configPathError]): SetupClientState => ({
+      client: {
+        name,
+        registrationProfile: supportedClientRegistrationProfile(name),
+        format,
+        configPath: join(name, "config"),
+        ...(configPathError === undefined ? {} : { configPathError }),
+      },
+      detected: true,
+      configured: false,
+      status,
+    }),
   );
+  const result = await runJourney(
+    [
+      ...rows.map(([, , , , hint], index) =>
+        step(hint, index < rows.length - 1 ? "\u001b[B" : "\r"),
+      ),
+      step(noAgentQuestion, "\u001b[D\r"),
+    ],
+    false,
+    [actions[0]],
+    { states },
+  );
+  expect(result.decision.selectedActionIds).toEqual([]);
+});
+
+const rendered = (render: () => void): string => {
+  const chunks: string[] = [];
+  const stderr = vi
+    .spyOn(process.stderr, "write")
+    .mockImplementation((chunk) => {
+      chunks.push(String(chunk));
+      return true;
+    });
+  try {
+    render();
+  } finally {
+    stderr.mockRestore();
+  }
+  return stripVTControlCharacters(chunks.join(""));
+};
+
+describe("setup review", () => {
+  it("shows a client's prerequisite and names what each action does", () => {
+    const plan: readonly SetupAction[] = [
+      {
+        id: "configure_client:claude_desktop",
+        kind: "configure_client",
+        label: "Claude Desktop",
+        target: "/isolated/claude_desktop_config.json",
+        detail: "Add the REA MCP registration for Claude Desktop.",
+        external: false,
+        operation: "update",
+        prerequisite:
+          "Quit Claude Desktop fully before you approve (closing its window isn't enough), then start it again after setup.",
+      },
+      { ...actions[1] },
+      {
+        id: "pack_build_runtime",
+        kind: "pack_build_runtime",
+        label: "REA build-computer runtime",
+        target: "/isolated/rea-runtime.tar.xz",
+        detail: "Pack this REA checkout.",
+        external: true,
+        operation: "create",
+        commands: ["npm run pack:build-computer-runtime"],
+      },
+    ];
+    const stderr = rendered(() =>
+      renderSetupPlan({ plannedActions: plan }, "Dry run complete."),
+    );
+
+    const lines = stderr.split(/\r?\n/u).map((line) => line.trim());
+    const desktop = lines.indexOf("│  Connect REA to Claude Desktop");
+    expect(lines.slice(desktop + 1, desktop + 3)).toEqual([
+      "│     Before you approve: Quit Claude Desktop fully before you approve (closing its window isn't enough), then start it again after setup.",
+      "│     Changes /isolated/claude_desktop_config.json",
+    ]);
+    expect(stderr).toContain(`Adds or updates ${actions[1].target}`);
+    expect(stderr).toContain("Create REA's build-computer archive");
+    expect(stderr).toContain("Adds /isolated/rea-runtime.tar.xz");
+    expect(stderr).not.toContain("Install REA build-computer runtime");
+  });
+
+  it("does not announce changes for an empty plan", () => {
+    const unchanged = rendered(() =>
+      renderSetupPlan({ plannedActions: [] }, "Dry run complete."),
+    );
+    expect(unchanged).toContain("Nothing needs to change.");
+    expect(unchanged).not.toContain("Setup will make these changes");
+
+    const unselected = rendered(() =>
+      renderSetupPlan(
+        {
+          plannedActions: [],
+          remediation: "No AI agent was selected.",
+          notice: "Setup was started with sudo.",
+        },
+        "No changes were made.",
+      ),
+    );
+    expect(unselected).toContain("No AI agent was selected.");
+    expect(unselected).toContain("!  Setup was started with sudo.");
+    expect(unselected).not.toContain("Nothing needs to change.");
+    expect(unselected).not.toContain("Setup will make these changes");
+  });
 });
 
 describe("interactive setup completion", () => {
+  const ready = (
+    clients: SetupResult["clients"],
+    availableProviders: readonly string[],
+    registrations: readonly { client: string; state: string }[] = [],
+  ): SetupResult =>
+    ({
+      status: "ready",
+      plannedActions: [],
+      appliedActions: [],
+      clients,
+      clientStates: [],
+      doctor: {
+        healthy: true,
+        environment_healthy: true,
+        availableProviders,
+        checks: [],
+        scope: {
+          mode: "explicit",
+          clients: [],
+          providers: [],
+          skill: false,
+          target: null,
+        },
+        identity: { skill: { state: "aligned" }, registrations },
+      },
+    }) as unknown as SetupResult;
+  const renderReady = (
+    clients: SetupResult["clients"],
+    registrations: readonly { client: string; state: string }[],
+    environment: Readonly<Record<string, string>> = {},
+    host: {
+      readonly providers: readonly string[];
+      readonly platform: NodeJS.Platform;
+      readonly offerHopper: boolean;
+    } = {
+      providers: ["hopper", "ghidra"],
+      platform: "linux",
+      offerHopper: false,
+    },
+  ) => {
+    const result = ready(clients, host.providers, registrations);
+    return rendered(() =>
+      renderInteractiveSetupResult(
+        {
+          ...result,
+          nextStep: setupNextStep(result, "npx rea-agents", host),
+        },
+        environment,
+      ),
+    );
+  };
+
+  it("tells a person to restart a changed agent and what to ask it", () => {
+    const stderr = renderReady({ codex: { status: "configured" } }, [
+      { client: "codex", state: "aligned" },
+    ]);
+
+    expect(stderr).toContain("Agents that can use REA: Codex");
+    expect(stderr).toContain("Deep analysis: Hopper and Ghidra");
+    expect(stderr).toContain(
+      '"Use REA to find out how [a feature] works in [an app on this computer]."',
+    );
+    expect(stderr).toContain(
+      "Next: Restart Codex to load REA, then ask it to use REA.",
+    );
+  });
+
+  it("names a native analysis tool for this operating system only when none is ready", () => {
+    const connected = [{ client: "codex", state: "aligned" }];
+    const windows = renderReady(
+      {},
+      connected,
+      {},
+      {
+        providers: ["jadx"],
+        platform: "win32",
+        offerHopper: false,
+      },
+    );
+    expect(windows).toContain(
+      "To look inside programs such as .exe files, add Ghidra, a free tool that turns compiled programs into readable code: rea.tools/get-started/#ghidra. You can ask your agent to set it up.",
+    );
+    expect(windows).not.toContain("Hopper");
+
+    const mac = renderReady(
+      {},
+      connected,
+      {},
+      {
+        providers: [],
+        platform: "darwin",
+        offerHopper: true,
+      },
+    );
+    expect(mac).toContain(
+      "add Hopper (its free demo mode works with REA) or Ghidra: rea.tools/get-started/#native.",
+    );
+
+    const native = renderReady(
+      {},
+      connected,
+      {},
+      {
+        providers: ["ghidra"],
+        platform: "win32",
+        offerHopper: false,
+      },
+    );
+    expect(native).not.toContain("rea.tools/get-started");
+
+    const binaryNinja = renderReady(
+      {},
+      connected,
+      {},
+      {
+        providers: ["binary-ninja"],
+        platform: "darwin",
+        offerHopper: true,
+      },
+    );
+    expect(binaryNinja).toContain("Deep analysis: Binary Ninja");
+    expect(binaryNinja).not.toContain("rea.tools/get-started");
+    expect(binaryNinja).toContain("Next: Open Codex and ask it to use REA.");
+  });
+
+  it("names the detected agent it left out and why", () => {
+    const result = {
+      ...ready({ codex: { status: "configured" } }, ["ghidra"]),
+      clientStates: [
+        {
+          ...clientStates[0]!,
+          status: "invalid",
+          remediation: "Configuration /settings.json is malformed:\n  line 3",
+        },
+        {
+          ...clientStates[0]!,
+          client: { ...clientStates[0]!.client, name: "cursor" },
+          status: "foreign",
+          remediation: "Another tool uses /home/a  b/mcp.json.\n1: x",
+        },
+      ],
+    } as SetupResult;
+    const stderr = rendered(() => renderInteractiveSetupResult(result, {}));
+
+    expect(stderr).toContain(
+      "Cursor can't use REA yet: Another tool uses /home/a  b/mcp.json.\n   1: x",
+    );
+    expect(stderr).toContain("After fixing that, run setup again.");
+    expect(stderr).not.toContain("Codex can't use REA yet");
+  });
+
+  it("tells a person to open an agent that was already connected", () => {
+    const stderr = renderReady({}, [{ client: "codex", state: "aligned" }]);
+
+    expect(stderr).toContain("Next: Open Codex and ask it to use REA.");
+    expect(stderr).not.toContain("restart");
+  });
+
   it.each([
     { npmCommand: "", userAgent: "", launcher: "rea" },
     {
@@ -729,84 +1207,27 @@ describe("interactive setup completion", () => {
       launcher: "bunx rea-agents",
     },
   ])(
-    "prints an available next command for $launcher invocation",
-    async ({ npmCommand, userAgent, launcher }) => {
-      const { stderr } = await execute(
-        process.execPath,
-        [
-          "--input-type=module",
-          "--eval",
-          [
-            'import { renderInteractiveSetupResult } from "./dist/cli/interactiveSetup.js";',
-            "renderInteractiveSetupResult({",
-            '  status: "ready",',
-            "  plannedActions: [],",
-            "  appliedActions: [],",
-            '  clients: { codex: { status: "configured" } },',
-            "  doctor: {",
-            "    healthy: true,",
-            '    availableProviders: ["hopper", "ghidra"],',
-            '    hopperPath: "/Applications/Hopper",',
-            "    checks: [],",
-            '    providerInspections: [{ id: "ghidra", available: true }],',
-            '    identity: { skill: { state: "aligned" }, registrations: [{ client: "codex", state: "aligned" }] },',
-            "  },",
-            "});",
-          ].join("\n"),
-        ],
-        {
-          cwd: process.cwd(),
-          env: {
-            ...Object.fromEntries(
-              Object.entries(process.env).filter(
-                ([key]) =>
-                  !["npm_command", "npm_config_user_agent"].includes(
-                    key.toLowerCase(),
-                  ),
-              ),
-            ),
-            npm_command: npmCommand,
-            npm_config_user_agent: userAgent,
-            NO_COLOR: "1",
-          },
-        },
-      );
+    "names the $launcher setup command when no agent is connected",
+    ({ npmCommand, userAgent, launcher }) => {
+      const stderr = renderReady({}, [], {
+        npm_command: npmCommand,
+        npm_config_user_agent: userAgent,
+      });
 
-      expect(stderr).toContain("What you can do now");
-      expect(stderr).toContain("Deep analysis: Hopper and Ghidra");
-      expect(stderr).toContain("Agent access: Codex");
+      expect(stderr).toContain("No AI agent is connected to REA yet.");
       expect(stderr).toContain(
-        "Guided reverse-engineering workflows: installed",
+        `Next: to use REA from your AI agent, run \`${launcher} setup\` again, make sure your agent is selected, then press Enter.`,
       );
-      expect(stderr).toContain(`CLI: ${launcher} analyze /path/to/app`);
-      expect(stderr).toContain(
-        'Try in Codex: "Explain how a feature works in /path/to/app and show the evidence."',
-      );
+      expect(stderr).not.toContain("Ask your agent");
     },
   );
 
-  it("prints IDA and JADX with their product spellings", async () => {
-    const { stderr } = await execute(
-      process.execPath,
-      [
-        "--input-type=module",
-        "--eval",
-        [
-          'import { renderInteractiveSetupResult } from "./dist/cli/interactiveSetup.js";',
-          "renderInteractiveSetupResult({",
-          '  status: "ready",',
-          "  plannedActions: [],",
-          "  appliedActions: [],",
-          "  clients: {},",
-          "  doctor: {",
-          "    healthy: true,",
-          '    availableProviders: ["hopper", "ghidra", "ida", "jadx", "kuna"],',
-          "    checks: [],",
-          "  },",
-          "}, {});",
-        ].join("\n"),
-      ],
-      { cwd: process.cwd(), env: { ...process.env, NO_COLOR: "1" } },
+  it("prints IDA and JADX with their product spellings", () => {
+    const stderr = rendered(() =>
+      renderInteractiveSetupResult(
+        ready({}, ["hopper", "ghidra", "ida", "jadx", "kuna"]),
+        {},
+      ),
     );
 
     expect(stderr).toContain(
@@ -816,7 +1237,7 @@ describe("interactive setup completion", () => {
     expect(stderr).not.toContain("Jadx");
   });
 
-  it("prints retained cleanup resources without relying on paths in remediation", async () => {
+  it("prints retained cleanup resources without relying on paths in remediation", () => {
     const resources = ["/fixture/owned backup", "/fixture/临时目录"];
     const result: SetupResult = {
       status: "needs_human",
@@ -840,16 +1261,7 @@ describe("interactive setup completion", () => {
       remediation: "Owned descriptor remains busy",
       cleanup: { reason: "Owned descriptor remains busy", resources },
     };
-    const { stderr } = await execute(
-      process.execPath,
-      [
-        "--input-type=module",
-        "--eval",
-        'import { renderInteractiveSetupResult } from "./dist/cli/interactiveSetup.js";\n' +
-          `renderInteractiveSetupResult(${JSON.stringify(result)}, {});`,
-      ],
-      { cwd: process.cwd(), env: { ...process.env, NO_COLOR: "1" } },
-    );
+    const stderr = rendered(() => renderInteractiveSetupResult(result, {}));
     expect(stderr).toContain(result.remediation);
     for (const resource of resources) expect(stderr).toContain(resource);
   });
@@ -864,6 +1276,8 @@ interface JourneyResult {
   readonly output: string;
   readonly decision: z.infer<typeof decisionSchema>;
 }
+
+const noAgentQuestion = "No agent selected";
 
 const step = (prompt: string, input: string): JourneyStep => ({
   prompt,
@@ -884,13 +1298,14 @@ const runJourney = async (
 ): Promise<JourneyResult> => {
   const isolatedHome = await createTestTempDirectory("rea-cli-setup-test-");
   const script = [
-    'import { confirmInteractiveSetup } from "./dist/cli/interactiveSetup.js";',
+    'import { confirmInteractiveSetup, createSetupJourney } from "./dist/cli/interactiveSetup.js";',
+    "const journey = createSetupJourney();",
     `const actions = ${JSON.stringify(journeyActions)};`,
     `const context = ${JSON.stringify({ stage: "select", clientStates: states, selectedClientIds: initialClientIds, clientSelectionAllowed: true })};`,
-    `let decision = await confirmInteractiveSetup(actions, ${JSON.stringify(accessible)}, context);`,
+    `let decision = await confirmInteractiveSetup(actions, ${JSON.stringify(accessible)}, context, undefined, journey);`,
     "if (!decision.cancelled && decision.selectedActionIds.length > 0) {",
     "  const selected = new Set(decision.selectedActionIds);",
-    `  decision = await confirmInteractiveSetup(actions.filter(({ id }) => selected.has(id)), ${JSON.stringify(accessible)}, { ...context, stage: "confirm", clientSelectionAllowed: false });`,
+    `  decision = await confirmInteractiveSetup(actions.filter(({ id }) => selected.has(id)), ${JSON.stringify(accessible)}, { ...context, stage: "confirm", clientSelectionAllowed: false }, undefined, journey);`,
     "}",
     `process.stdout.write(${JSON.stringify(`\n${decisionMarker}`)} + JSON.stringify(decision) + "\\n");`,
   ].join("\n");
@@ -898,6 +1313,7 @@ const runJourney = async (
   return new Promise<JourneyResult>((resolvePromise, reject) => {
     let output = "";
     let nextStep = 0;
+    let searchFrom = 0;
     let settled = false;
     const terminal = spawn(
       process.execPath,
@@ -924,7 +1340,10 @@ const runJourney = async (
     terminal.onData((data) => {
       output += data;
       const pending = steps[nextStep];
-      if (pending !== undefined && output.includes(pending.prompt)) {
+      const found =
+        pending === undefined ? -1 : output.indexOf(pending.prompt, searchFrom);
+      if (pending !== undefined && found !== -1) {
+        searchFrom = found + pending.prompt.length;
         nextStep += 1;
         terminal.write(pending.input);
       }

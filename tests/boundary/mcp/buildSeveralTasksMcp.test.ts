@@ -13,7 +13,8 @@ import {
   BUILD_TASK as ADD_EGGS,
   buildCaptureFakes as fakes,
 } from "../../fixtures/buildCaptureFakes.js";
-import { callOk, startBuildComputer } from "../../fixtures/buildComputerMcp.js";
+import { startBuildComputer } from "../../fixtures/buildComputerMcp.js";
+import { callOk } from "../../support/mcp/toolResult.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
@@ -29,7 +30,6 @@ const TASKS = [
   { task: ADD_BREAD, end_checkpoint: "end-add-bread" },
 ];
 
-/** A build computer whose capture took seed, end, end-add-bread and near-add-eggs, stopped. */
 const stoppedSeveral = async () => {
   const built = await fakes({
     recorded: severalEndsCapture("near-add-eggs"),

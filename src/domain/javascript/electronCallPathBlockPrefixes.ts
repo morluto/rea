@@ -1,7 +1,6 @@
 import * as t from "@babel/types";
 import { childNodes } from "./javascriptSemanticTraversal.js";
 
-/** Syntax alone can establish an exit, but never a branch's contextual truth. */
 export type ElectronStatementFallthrough =
   | { readonly kind: "exit" }
   | {
@@ -15,7 +14,6 @@ interface Completion {
   readonly fallthrough: boolean;
   readonly exits: boolean;
   readonly breaks: ReadonlySet<string>;
-  /** Unsupported control flow may leave the current labelled statement. */
   readonly uncertain: boolean;
 }
 
@@ -45,7 +43,6 @@ interface PrefixEntry {
   readonly fact: ElectronStatementFallthrough;
 }
 
-/** Both braced blocks and switch cases own ordered statement sequences. */
 type StatementList = t.BlockStatement | t.SwitchCase;
 
 interface BlockIndex {
@@ -71,7 +68,6 @@ export class ElectronCallPathBlockPrefixes {
     private readonly parents?: WeakMap<t.Node, t.Node>,
   ) {}
 
-  /** Retain jumps that may leave an unsupported construct, without entering functions. */
   private possibleJumps(root: t.Node): Completion | undefined {
     const breaks = new Set<string>();
     let uncertain = false;
@@ -92,7 +88,6 @@ export class ElectronCallPathBlockPrefixes {
         (t.isBreakStatement(node) || t.isContinueStatement(node)) &&
         node.label
       ) {
-        // Labels inside this unsupported construct consume their own jumps.
         let parent = this.parents?.get(node);
         let local = false;
         while (parent && parent !== root) {
@@ -114,7 +109,6 @@ export class ElectronCallPathBlockPrefixes {
     return { ...FALLTHROUGH, breaks, uncertain };
   }
 
-  /** Track local breaks separately so unreachable statements cannot invent an exit. */
   private completion(
     node: t.Node | null | undefined,
     depth = 0,
@@ -171,7 +165,6 @@ export class ElectronCallPathBlockPrefixes {
     if (result === undefined || result.fallthrough || result.uncertain)
       return result === undefined ? undefined : false;
     for (const label of result.breaks) {
-      // A switch-local break or enclosing-loop continue ends this case.
       if (!label && t.isSwitchCase(block)) continue;
       if (!this.parents) return false;
       let matched = false;

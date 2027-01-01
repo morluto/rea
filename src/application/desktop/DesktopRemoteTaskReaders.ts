@@ -49,12 +49,9 @@ interface PendingReader {
   cleanupUncertain?: string;
 }
 
-/** Owns remote reader folders and joins interrupted commands before removing them. */
 export class DesktopRemoteTaskReaders {
   readonly #pending = new Set<PendingReader>();
-  /** Failures reported for the current pending readers, kept to retain late reader facts. */
   readonly #failures = new Set<WeakRef<ProviderCleanupError>>();
-  /** Confirmed once the readers pending when it was taken are all removed. */
   #release = new AnalysisCleanupRelease();
 
   constructor(private readonly exec: Exec) {}
@@ -64,6 +61,22 @@ export class DesktopRemoteTaskReaders {
       lease.path,
       `${lease.path}.owner`,
     ]);
+  }
+
+  hasRetryablePending(): boolean {
+    if (this.#pending.size === 0) return true;
+    return [...this.#pending].some(
+      (pending) =>
+        pending.uncertain === undefined &&
+        pending.cleanupUncertain === undefined,
+    );
+  }
+
+  resolveAfterVerifiedComputerTeardown(): void {
+    this.#pending.clear();
+    this.#release.confirm();
+    this.#release = new AnalysisCleanupRelease();
+    this.#failures.clear();
   }
 
   async read(
@@ -157,7 +170,6 @@ export class DesktopRemoteTaskReaders {
     return views;
   }
 
-  /** Join a possibly interrupted command, then remove only the folder it owns. */
   async release(): Promise<ComputerRelease> {
     const errors: string[] = [];
     for (const pending of this.#pending) {

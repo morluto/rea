@@ -9,7 +9,6 @@ import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createIdaTarget, RecordingIdaMcp } from "../../fixtures/idaMcp.js";
 import { createTestMcp } from "../../support/mcp/mcpFixture.js";
 
-/** Native GUI decompilation changes the active view; assembly reads do not. */
 const ATTACHED_IDA_UI = ["procedure_pseudo_code", "analyze_function"] as const;
 const ATTACHED_IDA_READS = [
   ...ATTACHED_IDA_UI,
@@ -142,7 +141,15 @@ it("advertises attached IDA UI and network effects in SDK and session discovery"
       );
       expect(availability?.effects, name).toContain("accessesNetwork");
     }
-    for (const name of ["trace_native_ui_action", "inspect_address_context"]) {
+    for (const name of [
+      "list_names",
+      "inspect_native_dispatch_metadata",
+      "get_objc_classes",
+      "get_objc_protocols",
+      "find_xrefs_to_name",
+      "trace_native_ui_action",
+      "inspect_address_context",
+    ]) {
       const advertised = tools.find((tool) => tool.name === name);
       expect(advertised?.annotations?.openWorldHint, name).toBe(true);
     }

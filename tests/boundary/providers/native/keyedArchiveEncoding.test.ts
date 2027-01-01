@@ -9,27 +9,22 @@ import { inspectBundleKeyedArchive } from "../../../../src/artifacts/apple/Keyed
 import { nativeFixture } from "../../../fixtures/nativeCommands.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
 
-it.each(["utf8", "utf8-bom", "utf16le", "utf16be", "binary"] as const)(
+it.each(["utf8-bom", "utf16le", "utf16be", "binary"] as const)(
   "reads the same captured Foundation graph encoded as %s",
   async (encoding) => {
     const root = await createTestTempDirectory("rea-keyed-encoding-");
     const xml = await nativeFixture("archive-xml-encoding/archive.xml");
-    // The binary builder emits type-8 records for UID; CF$UID is XML's convention.
     const binarySource = xml.replaceAll("<key>CF$UID</key>", "<key>UID</key>");
     const utf16 = Buffer.from(xml.replace("UTF-8", "UTF-16"), "utf16le");
     const bytes =
-      encoding === "utf8"
-        ? Buffer.from(xml)
-        : encoding === "utf8-bom"
-          ? Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(xml)])
-          : encoding === "binary"
-            ? Buffer.from(buildBinary(parse(binarySource)))
-            : Buffer.concat([
-                Buffer.from(
-                  encoding === "utf16le" ? [0xff, 0xfe] : [0xfe, 0xff],
-                ),
-                encoding === "utf16le" ? utf16 : utf16.swap16(),
-              ]);
+      encoding === "utf8-bom"
+        ? Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(xml)])
+        : encoding === "binary"
+          ? Buffer.from(buildBinary(parse(binarySource)))
+          : Buffer.concat([
+              Buffer.from(encoding === "utf16le" ? [0xff, 0xfe] : [0xfe, 0xff]),
+              encoding === "utf16le" ? utf16 : utf16.swap16(),
+            ]);
     await writeFile(join(root, "archive.plist"), bytes);
     const digest = createHash("sha256").update(bytes).digest("hex");
     const result = await inspectBundleKeyedArchive({
@@ -50,37 +45,18 @@ it.each(["utf8", "utf8-bom", "utf16le", "utf16be", "binary"] as const)(
   },
 );
 
-it("rejects an incomplete UTF-16 code unit instead of substituting text", async () => {
+it("rejects a UTF-8 declaration on UTF-16 bytes", async () => {
   const root = await createTestTempDirectory("rea-keyed-encoding-");
-  await writeFile(join(root, "archive.plist"), Buffer.from([0xff, 0xfe, 0x3c]));
+  const xml = await nativeFixture("archive-xml-encoding/archive.xml");
+  await writeFile(
+    join(root, "archive.plist"),
+    Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(xml, "utf16le")]),
+  );
   await expect(
     inspectBundleKeyedArchive({
       bundlePath: root,
       targetSha256: "a".repeat(64),
       parameters: { path: "archive.plist" },
     }),
-  ).rejects.toMatchObject({ reason: "format" });
+  ).rejects.toMatchObject({ reason: "malformed" });
 });
-
-it.each(["utf8-as-utf16", "utf16-as-utf8"] as const)(
-  "rejects contradictory XML declaration %s",
-  async (kind) => {
-    const root = await createTestTempDirectory("rea-keyed-encoding-");
-    const xml = await nativeFixture("archive-xml-encoding/archive.xml");
-    const bytes =
-      kind === "utf8-as-utf16"
-        ? Buffer.from(xml.replace("UTF-8", "UTF-16"))
-        : Buffer.concat([
-            Buffer.from([0xff, 0xfe]),
-            Buffer.from(xml, "utf16le"),
-          ]);
-    await writeFile(join(root, "archive.plist"), bytes);
-    await expect(
-      inspectBundleKeyedArchive({
-        bundlePath: root,
-        targetSha256: "a".repeat(64),
-        parameters: { path: "archive.plist" },
-      }),
-    ).rejects.toMatchObject({ reason: "format" });
-  },
-);

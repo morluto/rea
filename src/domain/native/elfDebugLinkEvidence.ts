@@ -7,13 +7,11 @@ import {
 } from "../evidence.js";
 import type { ElfDebugLink, InspectElfDebugLinkInput } from "./elfDebugLink.js";
 
-/** One file-offset range declared by a decoded linkage section. */
 export type ElfDebugLinkRange = {
   readonly offset: number;
   readonly bytes: number;
 };
 
-/** File-offset ranges of the decoded debuglink, debugaltlink and debugdata sections. */
 export const elfDebugLinkRanges = (report: ElfDebugLink): ElfDebugLinkRange[] =>
   [
     report.debuglink.location,
@@ -21,7 +19,6 @@ export const elfDebugLinkRanges = (report: ElfDebugLink): ElfDebugLinkRange[] =>
     report.debugdata.location,
   ].filter((range): range is ElfDebugLinkRange => range !== null);
 
-/** One Evidence interpretation for success and reports retained by later candidate failures. */
 export const createElfDebugLinkEvidence = (
   report: ElfDebugLink,
   provider: EvidenceProvider,

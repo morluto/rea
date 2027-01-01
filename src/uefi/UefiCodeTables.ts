@@ -1,5 +1,3 @@
-/** File and section type codes with their contract display names. */
-
 const FFS_TYPE_CODES = {
   raw: 0x01,
   freeform: 0x02,
@@ -45,15 +43,12 @@ function flip(mapping: Record<string, number>): Record<number, string> {
   return reversed;
 }
 
-/** File type code to contract name; unlisted codes map to "unknown" at the call site. */
 export const FFS_TYPE_NAME_BY_CODE: Readonly<Record<number, string>> =
   flip(FFS_TYPE_CODES);
 
-/** Section type code to contract name; unlisted codes map to "unknown" at the call site. */
 export const SECTION_TYPE_NAME_BY_CODE: Readonly<Record<number, string>> =
   flip(SECTION_TYPE_CODES);
 
-/** GUIDed compression section kinds the engine recognizes up front. */
 export const COMPRESSION_GUID_BY_DISPLAY: Readonly<
   Record<
     string,
@@ -67,17 +62,15 @@ export const COMPRESSION_GUID_BY_DISPLAY: Readonly<
   "fc1bcdb0-7d31-49aa-936a-a4600d9dd083": "crc32-guided",
 };
 
-/** Known GUID-defined wrappers whose payload needs a handler before section traversal. */
 export const OPAQUE_GUIDED_SECTION_GUIDS: ReadonlySet<string> = new Set([
-  "0f9d89e8-9259-4f76-a5af-0c89e34023df", // PI firmware contents signed
-  "a7717414-c616-4977-9420-844712a735bf", // RSA2048/SHA256
-  "0ed85e23-f253-413f-a03c-901987b04397", // HP LZMA
-  "bd9921ea-ed91-404a-8b2f-b4d724747c8c", // Microsoft LZMA
-  "1d301fe9-be79-4353-91c2-d23bc959ae0c", // Gzip
-  "3d532050-5cda-4fd0-879e-0f7f630d5afb", // Brotli
+  "0f9d89e8-9259-4f76-a5af-0c89e34023df",
+  "a7717414-c616-4977-9420-844712a735bf",
+  "0ed85e23-f253-413f-a03c-901987b04397",
+  "bd9921ea-ed91-404a-8b2f-b4d724747c8c",
+  "1d301fe9-be79-4353-91c2-d23bc959ae0c",
+  "3d532050-5cda-4fd0-879e-0f7f630d5afb",
 ]);
 
-/** FFS attributes (PI Specification 3.3.1): raw flags, data alignment and checksum bit. */
 export const FFS_ATTRIBUTE_MASKS = {
   largeFile: 0x01,
   dataAlignment2: 0x02,
@@ -86,10 +79,8 @@ export const FFS_ATTRIBUTE_MASKS = {
   checksumValid: 0x40,
 } as const;
 
-/** FIRMWARE_VOLUME_ATTRIBUTES: bit 0x800 marks bits-on-erased-when-set polarity. */
 export const FV_ATTRIBUTE_ERASE_POLARITY = 0x800;
 
-/** Layout offsets inside EFI_FIRMWARE_VOLUME_HEADER (PI Specification 3.2.1). */
 export const FV_HEADER_LAYOUT = {
   zeroVectorLength: 16,
   fileSystemGuidOffset: 16,
@@ -107,7 +98,6 @@ export const FV_HEADER_LAYOUT = {
   fileAlignment: 8,
 } as const;
 
-/** Layout offsets inside EFI_FFS_FILE_HEADER (PI Specification 3.2.3). */
 export const FFS_HEADER_LAYOUT = {
   nameGuidOffset: 0,
   integrityCheckOffset: 16,
@@ -120,7 +110,6 @@ export const FFS_HEADER_LAYOUT = {
   extendedLength: 32,
 } as const;
 
-/** Common, compression and guided section header geometry (PI Specification 3.2.4). */
 export const SECTION_LAYOUT = {
   sizeOffset: 0,
   typeOffset: 3,

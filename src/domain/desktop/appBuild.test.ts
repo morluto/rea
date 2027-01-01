@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 
+import { refusedAt } from "../../../tests/support/issueFacts.js";
 import { PACKAGE_METADATA } from "../../generatedPackageMetadata.js";
 import {
   BUILD_NODE_VERSION,
-  BUILD_PACKAGE_FILE,
   buildSourceSchema,
   extraPackagesOf,
   renderBuildBundle,
@@ -27,10 +27,10 @@ describe("build bundle renderer", () => {
       localPayload,
     );
     expect(bundle.name).toBe("mousepad");
-    expect(bundle.files.map((file) => file.path).sort()).toEqual([
+    expect(bundle.files.map((file) => file.path)).toEqual([
       "envs/mousepad/env.toml",
-      "envs/mousepad/install-rea.sh",
       "envs/mousepad/mousepad_app.py",
+      "envs/mousepad/install-rea.sh",
       "envs/mousepad/rea-payload.tar",
       "tasks/smoke.json",
     ]);
@@ -47,13 +47,12 @@ describe("build bundle renderer", () => {
     );
     expect(module).toContain('"arch": ["amd64", "arm64"]');
     expect(module).toContain(
-      `Download(url="https://nodejs.org/dist/v${BUILD_NODE_VERSION}/node-v${BUILD_NODE_VERSION}-linux-x64.tar.xz", sha256="6c172a9ab6718f7b801fb5a7bd486af2ee5e32758086a04b84fcce2aa77095e6", to="node-amd64.tar.xz", arch="amd64")`,
+      `Download(url="https://nodejs.org/dist/v${BUILD_NODE_VERSION}/node-v${BUILD_NODE_VERSION}-linux-x64.tar.xz", sha256="e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17", to="node-amd64.tar.xz", arch="amd64")`,
     );
     expect(module).toContain(
-      'sha256="dbabf7a1cbf947e6059ffad2c27b80041db97dea1e553b62afdee7f13fca336e", to="node-arm64.tar.xz", arch="arm64"',
+      'sha256="1d72b6c0f94bed300f455af7a57c373b1b899cf6768c51176b336a200db5de31", to="node-arm64.tar.xz", arch="arm64"',
     );
     expect(module).toContain('run=[RunScript(script="install-rea.sh")]');
-    // Building needs no seed and no data hooks.
     expect(module).not.toMatch(/paths=|@add_data|@get_data|@reset_data/u);
     expect(text(bundle.files, "envs/mousepad/env.toml")).toContain(
       'module = "mousepad_app.py:Mousepad"',
@@ -150,60 +149,18 @@ describe("build bundle install sources", () => {
     );
     expect(module).toContain('"arch": ["amd64"]');
     expect(module).not.toContain('to="node-arm64.tar.xz"');
-    // REA's layer keeps the .deb for the capture before the install removes it.
     expect(module).toContain(
       'run=[RunScript(script="install-rea.sh"), RunScript(script="install-package.sh")]',
     );
     expect(text(bundle.files, "envs/mousepad/install-rea.sh")).toContain(
-      `cp vendor/package.deb ${BUILD_PACKAGE_FILE}`,
+      "cp vendor/package.deb /opt/rea/package.deb",
     );
-    expect(BUILD_PACKAGE_FILE).toBe("/opt/rea/package.deb");
     expect(text(bundle.files, "envs/mousepad/install-package.sh")).toContain(
       "dpkg -i 'vendor/package.deb'",
     );
     expect(
       bundle.files.some((file) => file.path.endsWith("rea-payload.tar")),
     ).toBe(false);
-  });
-
-  it("admits only what agentenv can install from", () => {
-    const parse = (value: unknown) => buildSourceSchema.safeParse(value);
-    expect(
-      parse({
-        kind: "request",
-        desktop_entry: "../evil",
-        install: { kind: "archive", package: "mousepad" },
-      }).success,
-    ).toBe(false);
-    expect(
-      parse({
-        kind: "request",
-        desktop_entry: "mousepad",
-        install: {
-          kind: "package_file",
-          url: "https://user@example.com/a.deb",
-          sha256: "a".repeat(64),
-          architecture: "amd64",
-        },
-      }).success,
-    ).toBe(false);
-    expect(
-      parse({
-        kind: "request",
-        desktop_entry: "mousepad",
-        install: {
-          kind: "apt_repository",
-          package: "geany",
-          uri: "ftp://example.com/ubuntu",
-          suite: "noble",
-          key_file: "/keys/geany.gpg",
-        },
-      }).success,
-    ).toBe(false);
-    expect(parse({ kind: "bundle", path: "relative/bundle" }).success).toBe(
-      false,
-    );
-    expect(parse({ kind: "bundle", path: "/tmp/bundle" }).success).toBe(true);
   });
 });
 
@@ -220,7 +177,6 @@ describe("build bundle download installs", () => {
     );
     expect(module).toContain('"arch": ["arm64"]');
     expect(module).not.toContain('to="node-amd64.tar.xz"');
-    // The Electron rewrite edits the desktop entry the extract step installs.
     expect(module).toContain(
       'run=[RunScript(script="install-rea.sh"), RunScript(script="install-download.sh"), RunScript(script="prepare-electron-launch.sh")]',
     );
@@ -244,46 +200,6 @@ describe("build bundle download installs", () => {
     ).toBe(
       "[Desktop Entry]\nType=Application\nName=Example Notes\nExec=/opt/rea-apps/org.example.Notes/notes-2.0/bin/notes %F\nTerminal=false\n",
     );
-  });
-
-  it("admits a download only by an http or https URL, its SHA-256 and a program inside the archive", () => {
-    const install = (fields: Record<string, unknown>) =>
-      buildSourceSchema.safeParse({
-        kind: "request",
-        desktop_entry: "org.example.Notes",
-        install: {
-          kind: "tarball",
-          url: NOTES_URL,
-          sha256: "c".repeat(64),
-          architecture: "arm64",
-          program: "notes-2.0/bin/notes",
-          ...fields,
-        },
-      }).success;
-    expect(install({})).toBe(true);
-    expect(install({ url: "not-a-url" })).toBe(false);
-    expect(install({ url: "https://" })).toBe(false);
-    expect(install({ program: "../bin/sh" })).toBe(false);
-    expect(install({ program: "/usr/bin/notes" })).toBe(false);
-    expect(install({ program: "notes//notes" })).toBe(false);
-    expect(install({ sha256: "C".repeat(64) })).toBe(false);
-    expect(install({ url: "ftp://downloads.example.com/notes.tar.xz" })).toBe(
-      false,
-    );
-    expect(install({ name: "Notes\nExec=/bin/sh" })).toBe(false);
-    expect(install({ architecture: "armhf" })).toBe(false);
-    expect(
-      buildSourceSchema.safeParse({
-        kind: "request",
-        desktop_entry: "drawio",
-        install: {
-          kind: "appimage",
-          url: "https://user:secret@example.com/drawio.AppImage",
-          sha256: DRAWIO_SHA256,
-          architecture: "arm64",
-        },
-      }).success,
-    ).toBe(false);
   });
 });
 
@@ -323,26 +239,104 @@ describe("Electron launch rendering", () => {
   });
 });
 
-describe("build bundle host settings", () => {
-  it("keeps the host-control environment names reserved at runtime without advertising non-portable look-around", () => {
-    const parse = (settings: Record<string, string>) =>
-      buildSourceSchema.safeParse({
-        kind: "bundle",
-        path: "/tmp/bundle",
-        settings,
-      });
+const packageFile = {
+  kind: "package_file",
+  url: "https://example.com/a.deb",
+  sha256: "a".repeat(64),
+  architecture: "amd64",
+};
+const aptRepository = {
+  kind: "apt_repository",
+  package: "geany",
+  uri: "https://example.com/ubuntu",
+  suite: "noble",
+  key_file: "/keys/geany.gpg",
+};
+const tarball = tarballRequest("notes-2.0/bin/notes").install;
+const appImage = appImageRequest("drawio").install;
+const installs = (install: object) => ({
+  kind: "request",
+  desktop_entry: "mousepad",
+  install,
+});
+const bundled = (fields: object) => ({
+  kind: "bundle",
+  path: "/tmp/bundle",
+  ...fields,
+});
 
-    for (const reserved of [
+describe("build source admission", () => {
+  it.each<[string, unknown, string[]]>([
+    ["a package file", installs(packageFile), []],
+    ["an apt repository", installs(aptRepository), []],
+    ["a tarball", installs(tarball), []],
+    ["an AppImage", installs(appImage), []],
+    ["a bundle", bundled({}), []],
+    ["a setting", bundled({ settings: { REA_EXTRA_SETTING: "handle" } }), []],
+    [
+      "a desktop entry outside its folder",
+      { ...installs(packageFile), desktop_entry: "../evil" },
+      ["desktop_entry"],
+    ],
+    [
+      "a URL with a user name",
+      installs({ ...packageFile, url: "https://user@example.com/a.deb" }),
+      ["install.url"],
+    ],
+    [
+      "a URL with only a password",
+      installs({ ...appImage, url: "https://:secret@example.com/a.AppImage" }),
+      ["install.url"],
+    ],
+    [
+      "an ftp repository",
+      installs({ ...aptRepository, uri: "ftp://example.com/ubuntu" }),
+      ["install.uri"],
+    ],
+    ["a relative bundle", bundled({ path: "relative/bundle" }), ["path"]],
+    ...["not-a-url", "https://", "ftp://example.com/notes.tar.xz"].map(
+      (url): [string, unknown, string[]] => [
+        `the URL ${url}`,
+        installs({ ...tarball, url }),
+        ["install.url"],
+      ],
+    ),
+    ...["../bin/sh", "/usr/bin/notes", "notes//notes"].map(
+      (program): [string, unknown, string[]] => [
+        `the program ${program}`,
+        installs({ ...tarball, program }),
+        ["install.program"],
+      ],
+    ),
+    [
+      "an uppercase digest",
+      installs({ ...tarball, sha256: "C".repeat(64) }),
+      ["install.sha256"],
+    ],
+    [
+      "a name of two lines",
+      installs({ ...tarball, name: "Notes\nExec=/bin/sh" }),
+      ["install.name"],
+    ],
+    [
+      "an unknown architecture",
+      installs({ ...tarball, architecture: "armhf" }),
+      ["install.architecture"],
+    ],
+    ...[
       "REA_AGENT_ENV_COMMAND",
       "REA_DOCKER_COMMAND",
       "REA_BUILD_COMPUTER_REA_ARCHIVE",
-    ]) {
-      const result = parse({ [reserved]: "handle" });
-      expect(result.success, reserved).toBe(false);
-    }
+    ].map((name): [string, unknown, string[]] => [
+      `the reserved setting ${name}`,
+      bundled({ settings: { [name]: "handle" } }),
+      [`settings.${name}`],
+    ]),
+  ])("judges %s", (_source, value, refused) => {
+    expect(refusedAt(buildSourceSchema, value)).toEqual(refused);
+  });
 
-    expect(parse({ REA_EXTRA_SETTING: "handle" }).success).toBe(true);
-    // The advertised schema states the same reservation with `not`, not look-around.
+  it("advertises the reserved settings without look-around", () => {
     const advertised = JSON.stringify(z.toJSONSchema(buildSourceSchema));
     expect(advertised).not.toMatch(/\(\?<?[=!]/u);
     expect(advertised).toContain('"not":{"enum":["REA_AGENT_ENV_COMMAND"');

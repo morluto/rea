@@ -9,22 +9,25 @@ import type { PromptCompletionSource } from "./promptCompletion.js";
 import type { RecordedMcpCatalog } from "../recordedMcpCatalog.js";
 import type { CompactInputSchemaPresentation } from "../contracts/compactInputSchema.js";
 import type { ToolResultDelivery } from "./ToolResultDelivery.js";
+import { advertisedSchema } from "./toolRegistrationSchema.js";
 import {
   EvidenceMcpServerCore,
-  currentMcpRequestSignal,
   type StandardToolRegistration,
 } from "./EvidenceMcpServerCore.js";
+import { currentMcpRequestSignal } from "./ErrorEvidenceTransport.js";
+import { currentMcpToolRequest } from "./McpToolRequest.js";
+import type { McpToolsListPageBudget } from "../config/mcpToolsListPageBudget.js";
 import { promptArgumentsSchema } from "./promptArguments.js";
-import { SERVER_START_FAILED } from "../main/messages.js";
-import { isToolFamilyAdvertised } from "../contracts/toolFamilyIds.js";
+import { SERVER_START_FAILED } from "./serverStartFailure.js";
+import { isAborted, OwnerCancellation } from "../domain/analysisErrorCore.js";
+import { waitForAbortable } from "../process/AbortablePromise.js";
+import { isToolAdvertised } from "../contracts/toolFamilyIds.js";
 import { serverInstructions } from "./serverInstructions.js";
 
 type ToolConfig = StandardToolRegistration;
 type InputCallback = ToolCallback<StandardSchemaWithJSON>;
 interface DeferredTool {
   readonly registered: RegisteredTool;
-  readonly input: Record<string, unknown>;
-  readonly output: Record<string, unknown> | undefined;
   callback?: InputCallback;
 }
 interface DeferredPrompt {
@@ -32,60 +35,50 @@ interface DeferredPrompt {
   callback?: PromptCallback<StandardSchemaWithJSON>;
 }
 
-/** Borrow the build-owned wire projection while retaining the canonical parser. */
-const recordedProjection = (
-  schema: StandardSchemaWithJSON,
-  projection: Record<string, unknown>,
-): StandardSchemaWithJSON => ({
-  "~standard": {
-    ...schema["~standard"],
-    jsonSchema: { input: () => projection, output: () => projection },
-  },
-});
-
-/** One SDK server, with async canonical validation installed on first use. */
 export class DeferredEvidenceMcpServer extends EvidenceMcpServerCore {
   private readonly tools = new Map<string, DeferredTool>();
   private readonly prompts = new Map<string, DeferredPrompt>();
   private loading: Promise<void> | undefined;
+  private readonly startup = new AbortController();
   private closing = false;
   private closeAttempt: Promise<void> | undefined;
   private protocolClosed = false;
   private runtimeClosed = false;
   private runtimeCleanup: (() => Promise<void>) | undefined;
-  private partialClose: (() => Promise<void>) | undefined;
   private materializing = false;
-  private readonly protocolClose = () => super.close();
-  private readonly canAdvertise: (tool: string) => boolean;
 
   constructor(
     catalog: RecordedMcpCatalog,
     delivery: ToolResultDelivery,
     private readonly initialize: (
       server: DeferredEvidenceMcpServer,
+      signal: AbortSignal,
     ) => Promise<void>,
     options: {
       readonly maximumInputElements?: number | undefined;
-      // Recorded tools carry their presented schemas. The selected presentation
-      // still applies to transport discovery, which is not recorded.
       readonly compactPresentation?: CompactInputSchemaPresentation | undefined;
+      readonly toolsListPageBudget?: McpToolsListPageBudget | undefined;
       readonly identity?: RecordedMcpCatalog["identity"] | undefined;
       readonly toolFamilies?: ReadonlySet<string> | undefined;
+      readonly outputProfile?: "off" | "compact" | undefined;
     } = {},
   ) {
     const families = options.toolFamilies;
+    const recordedCompactTools =
+      options.outputProfile === "compact"
+        ? new Set(Object.keys(catalog.compactOutputSchemas ?? {}))
+        : undefined;
+    const familyForTool = (tool: string) => catalog.toolFamilies[tool];
     const advertisesTool = (tool: string) =>
-      isToolFamilyAdvertised(families, catalog.toolFamilies[tool]);
+      isToolAdvertised(families, tool, familyForTool(tool));
     super(
       catalog.info,
       {
-        // For a scoped connection the SDK advertises the capabilities of the
-        // admitted registrations, including whether there are any prompts.
         capabilities: families === undefined ? catalog.capabilities : {},
         instructions:
           families === undefined
             ? catalog.instructions
-            : serverInstructions(true, advertisesTool),
+            : serverInstructions(true, families, advertisesTool),
         ...(options.maximumInputElements === undefined
           ? {}
           : { maxToolInputElements: options.maximumInputElements }),
@@ -93,56 +86,35 @@ export class DeferredEvidenceMcpServer extends EvidenceMcpServerCore {
       undefined,
       delivery,
       options.compactPresentation,
-      // The recorded output shape supplies the SDK's result codec.
-      // Listings omit it and the canonical runtime validates results.
-      "off",
-      // Scoped digests belong to the canonical runtime, which attaches them
-      // before serving any tool or prompt that can report an identity.
+      options.outputProfile === "compact" ? "recorded" : "off",
       families === undefined
         ? (options.identity ?? catalog.identity)
         : undefined,
-      families,
+      { families, familyForTool },
+      recordedCompactTools,
+      options.toolsListPageBudget,
     );
-    this.canAdvertise = advertisesTool;
+    this.serveRetainedEvidence(undefined);
     for (const name of catalog.evidenceReferenceAlternatives)
       this.registerEvidenceReferenceAlternative(name);
     for (const tool of catalog.tools) {
       const { name, inputSchema, outputSchema, ...metadata } = tool;
       let binding: DeferredTool;
-      const input: StandardSchemaWithJSON = {
-        "~standard": {
-          version: 1,
-          vendor: "rea",
-          jsonSchema: { input: () => inputSchema, output: () => inputSchema },
-          validate: async (value) => {
-            await this.ensureRuntime();
-            const canonical = binding.registered.inputSchema;
-            if (canonical === undefined || canonical === input)
-              throw new Error(SERVER_START_FAILED);
-            return canonical["~standard"].validate(value);
-          },
-        },
-      };
-      const output: StandardSchemaWithJSON | undefined =
-        outputSchema === undefined
+      const input = advertisedSchema({
+        input: () => inputSchema,
+        output: () => inputSchema,
+      });
+      const advertisedOutputSchema =
+        options.outputProfile === "compact"
+          ? (catalog.compactOutputSchemas?.[name] ?? outputSchema)
+          : outputSchema;
+      const output =
+        advertisedOutputSchema === undefined
           ? undefined
-          : {
-              "~standard": {
-                version: 1,
-                vendor: "rea",
-                jsonSchema: {
-                  input: () => outputSchema,
-                  output: () => outputSchema,
-                },
-                validate: async (value) => {
-                  await this.ensureRuntime();
-                  const canonical = binding.registered.outputSchema;
-                  if (canonical === undefined || canonical === output)
-                    throw new Error(SERVER_START_FAILED);
-                  return canonical["~standard"].validate(value);
-                },
-              },
-            };
+          : advertisedSchema({
+              input: () => advertisedOutputSchema,
+              output: () => advertisedOutputSchema,
+            });
       const registered = super.bindTool(
         name,
         {
@@ -150,30 +122,32 @@ export class DeferredEvidenceMcpServer extends EvidenceMcpServerCore {
           inputSchema: input,
           ...(output === undefined ? {} : { outputSchema: output }),
         } as StandardToolRegistration,
-        (async (args, ctx) => {
-          await this.ensureRuntime();
-          ctx.mcpReq.signal.throwIfAborted();
-          if (binding.callback === undefined)
-            throw new Error(SERVER_START_FAILED);
-          return binding.callback(args, ctx);
+        ((args, ctx) => {
+          const signal =
+            currentMcpToolRequest()?.withCancellation(ctx.mcpReq.signal) ??
+            ctx.mcpReq.signal;
+          return this.withRuntime(signal, () => {
+            if (binding.callback === undefined)
+              throw new Error(SERVER_START_FAILED);
+            return binding.callback(args, ctx);
+          });
         }) as InputCallback,
       );
       if (!advertisesTool(name)) registered.disable();
-      binding = { registered, input: inputSchema, output: outputSchema };
+      binding = { registered };
       this.tools.set(name, binding);
     }
     const completion = {
-      complete: async (
+      complete: (
         ...args: Parameters<
           NonNullable<typeof this.promptCompletion>["complete"]
         >
-      ) => {
-        await this.ensureRuntime();
-        currentMcpRequestSignal()?.throwIfAborted();
-        if (this.promptCompletion === undefined)
-          throw new Error(SERVER_START_FAILED);
-        return this.promptCompletion.complete(...args);
-      },
+      ) =>
+        this.withRuntime(currentMcpRequestSignal(), () => {
+          if (this.promptCompletion === undefined)
+            throw new Error(SERVER_START_FAILED);
+          return this.promptCompletion.complete(...args);
+        }),
     };
     for (const prompt of catalog.prompts) {
       const { name, parameters, title, description } = prompt;
@@ -194,70 +168,67 @@ export class DeferredEvidenceMcpServer extends EvidenceMcpServerCore {
           ...(description === undefined ? {} : { description }),
           argsSchema,
         },
-        async (args, ctx) => {
-          await this.ensureRuntime();
-          ctx.mcpReq.signal.throwIfAborted();
-          if (binding.callback === undefined)
-            throw new Error(SERVER_START_FAILED);
-          return binding.callback(args, ctx);
-        },
+        (args, ctx) =>
+          this.withRuntime(ctx.mcpReq.signal, () => {
+            if (binding.callback === undefined)
+              throw new Error(SERVER_START_FAILED);
+            return binding.callback(args, ctx);
+          }),
       );
       binding = { registered };
       this.prompts.set(name, binding);
     }
   }
 
-  override advertisesTool(name: string): boolean {
-    return this.canAdvertise(name);
-  }
-
   ensureRuntime(): Promise<void> {
     if (this.closing)
       return Promise.reject(new Error("MCP connection is closed"));
     this.loading ??= Promise.resolve()
-      .then(() => this.initialize(this))
+      .then(() => this.initialize(this, this.startup.signal))
       .catch(() => {
         throw new Error(SERVER_START_FAILED);
       });
     return this.loading;
   }
 
-  /** Register an awaitable cleanup capability before runtime startup can fail. */
+  private async withRuntime<Value>(
+    signal: AbortSignal | undefined,
+    ready: () => Value | Promise<Value>,
+  ): Promise<Value> {
+    signal?.throwIfAborted();
+    await waitForAbortable(this.ensureRuntime(), signal);
+    signal?.throwIfAborted();
+    return ready();
+  }
+
   ownRuntimeCleanup(close: () => Promise<void>): void {
     this.runtimeCleanup = close;
   }
 
-  /** Canonical composition may wrap close; retain that exact cleanup capability. */
   materialize(build: () => void): void {
-    const ownedClose = this.close.bind(this);
     this.materializing = true;
-    this.close = this.protocolClose;
     try {
       build();
       if (this.tools.size !== 0 || this.prompts.size !== 0)
         throw new Error("MCP catalog does not match runtime registrations");
     } finally {
-      this.partialClose = this.close.bind(this);
-      this.close = ownedClose;
       this.materializing = false;
     }
   }
 
-  closePartialRuntime(): Promise<void> {
-    return this.partialClose?.() ?? Promise.resolve();
+  closeRuntimeHooks(): Promise<void> {
+    return this.closeRegisteredHooks();
   }
 
-  /**
-   * Recorded tools already list their presented description; keep it rather
-   * than project every canonical input schema when the runtime materializes.
-   */
   protected override describeTool(
     name: string,
     advertised: () => string | undefined,
   ): { description?: string } {
-    const recorded = this.tools.get(name)?.registered.description;
-    if (this.materializing && recorded !== undefined)
-      return { description: recorded };
+    const binding = this.tools.get(name);
+    if (this.materializing && binding !== undefined) {
+      const recorded = binding.registered.description;
+      return recorded === undefined ? {} : { description: recorded };
+    }
     return super.describeTool(name, advertised);
   }
 
@@ -271,31 +242,13 @@ export class DeferredEvidenceMcpServer extends EvidenceMcpServerCore {
       !this.materializing ||
       binding === undefined ||
       config.inputSchema === undefined ||
-      (config.outputSchema === undefined) !== (binding.output === undefined)
+      (config.outputSchema === undefined) !==
+        (binding.registered.outputSchema === undefined)
     )
       throw new Error("Unexpected MCP runtime registration");
-    const canonical = callback as InputCallback;
-    const guarded: InputCallback = async (args, ctx) => {
-      ctx.mcpReq.signal.throwIfAborted();
-      await this.ensureRuntime();
-      ctx.mcpReq.signal.throwIfAborted();
-      return canonical(args, ctx);
-    };
-    binding.callback = guarded;
+    binding.callback = callback as InputCallback;
     const { inputSchema: _input, outputSchema: _output, ...metadata } = config;
-    binding.registered.update({
-      ...metadata,
-      paramsSchema: recordedProjection(config.inputSchema, binding.input),
-      ...(config.outputSchema === undefined || binding.output === undefined
-        ? {}
-        : {
-            outputSchema: recordedProjection(
-              config.outputSchema,
-              binding.output,
-            ),
-          }),
-      callback: guarded,
-    });
+    binding.registered.update(metadata);
     this.tools.delete(name);
     return binding.registered;
   }
@@ -309,12 +262,8 @@ export class DeferredEvidenceMcpServer extends EvidenceMcpServerCore {
     if (!this.materializing || binding === undefined)
       throw new Error("Unexpected MCP runtime prompt");
     const canonical = callback as PromptCallback<StandardSchemaWithJSON>;
-    binding.callback = async (args, ctx) => {
-      ctx.mcpReq.signal.throwIfAborted();
-      await this.ensureRuntime();
-      ctx.mcpReq.signal.throwIfAborted();
-      return canonical(args, ctx);
-    };
+    binding.callback = (args, ctx) =>
+      this.withRuntime(ctx.mcpReq.signal, () => canonical(args, ctx));
     binding.registered.update<StandardSchemaWithJSON>({
       ...config,
       callback: binding.callback,
@@ -327,11 +276,10 @@ export class DeferredEvidenceMcpServer extends EvidenceMcpServerCore {
     completion: PromptCompletionSource,
   ): PromptCompletionSource {
     return super.bindPromptCompletion({
-      complete: async (...args) => {
-        await this.ensureRuntime();
-        currentMcpRequestSignal()?.throwIfAborted();
-        return completion.complete(...args);
-      },
+      complete: (...args) =>
+        this.withRuntime(currentMcpRequestSignal(), () =>
+          completion.complete(...args),
+        ),
     });
   }
 
@@ -344,6 +292,8 @@ export class DeferredEvidenceMcpServer extends EvidenceMcpServerCore {
 
   override close(): Promise<void> {
     this.closing = true;
+    if (!isAborted(this.startup.signal))
+      this.startup.abort(OwnerCancellation.ownerClosed);
     this.closeAttempt ??= Promise.resolve()
       .then(() => this.finishClose())
       .catch((cause) => {
@@ -357,7 +307,7 @@ export class DeferredEvidenceMcpServer extends EvidenceMcpServerCore {
     const errors: unknown[] = [];
     if (!this.protocolClosed) {
       try {
-        await this.protocolClose();
+        await this.closeProtocol();
         this.protocolClosed = true;
       } catch (cause) {
         errors.push(cause);

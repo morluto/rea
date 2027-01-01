@@ -1,19 +1,37 @@
+import { emptyCutterDiscovery } from "../../fixtures/cutterDiscovery.js";
 import { expect, it, vi } from "vitest";
 
+import type { CutterBridgeExecution } from "../../../src/cutter/CutterBridgeClient.js";
 import { CutterBridgeService } from "../../../src/cutter/CutterBridgeService.js";
-import { cutterDiscoveryLimitations } from "../../../src/domain/cutterDiscovery.js";
 import {
   AnalysisInputError,
   AnalysisCancelledError,
 } from "../../../src/domain/analysisErrorCore.js";
 import { ProviderCleanupError } from "../../../src/domain/providerCleanupError.js";
 import { releaseOwnedCleanup } from "../../support/cleanupRelease.js";
+import { waitFor } from "../../support/testWait.js";
 
 const cutterInput = {
   session_id: "27d3e3f1-f1e5-49ae-91ec-95af1f343a5a",
   expected_generation: 7,
   command: "pd 4",
 };
+
+const bridgeReply = (
+  reply: Partial<CutterBridgeExecution> = {},
+): CutterBridgeExecution => ({
+  requestId: "4b18ce4d-bf31-456e-ae31-e8c547b2f9db",
+  output: null,
+  currentFile: "/fixtures/sample.bin",
+  documentGeneration: 7,
+  identityStatus: "partial",
+  cutterVersion: null,
+  executionState: "complete",
+  error: null,
+  message: null,
+  outputTruncated: false,
+  ...reply,
+});
 
 it.each(["descriptor-first", "command-first"] as const)(
   "retains receipt-read cleanup alongside pending command ownership: %s",
@@ -26,26 +44,16 @@ it.each(["descriptor-first", "command-first"] as const)(
     );
     let readFails = true;
     let terminal = false;
-    const execute = vi.fn(async () => ({
-      requestId: "4b18ce4d-bf31-456e-ae31-e8c547b2f9db",
-      output: null,
-      currentFile: null,
-      documentGeneration: 7,
-      identityStatus: "partial" as const,
-      cutterVersion: null,
-      executionState: "unknown" as const,
-      error: "missing-reply",
-      message: "completion remains unknown",
-      outputTruncated: false,
-    }));
-    const service = new CutterBridgeService({
-      listSessions: async () => ({
-        sessions: [],
-        bridge_directory: "/fixture",
-        discovery_status: "no_live_bridge_found",
-        bridge_directory_security: "private_verified",
-        limitations: cutterDiscoveryLimitations("no_live_bridge_found"),
+    const execute = vi.fn(async () =>
+      bridgeReply({
+        currentFile: null,
+        executionState: "unknown",
+        error: "missing-reply",
+        message: "completion remains unknown",
       }),
+    );
+    const service = new CutterBridgeService({
+      listSessions: async () => emptyCutterDiscovery("/fixture"),
       confirmCommandCompletion: async () =>
         readFails
           ? { ok: false, error: descriptor }
@@ -105,25 +113,12 @@ it.each(["descriptor-first", "command-first"] as const)(
 
 it("classifies confirmed command observations as external-service, not controlled-replay", async () => {
   const service = new CutterBridgeService({
-    listSessions: async () => ({
-      sessions: [],
-      bridge_directory: "/private/bridge",
-      discovery_status: "no_live_bridge_found",
-      bridge_directory_security: "private_verified",
-      limitations: cutterDiscoveryLimitations("no_live_bridge_found"),
-    }),
-    execute: async () => ({
-      requestId: "4b18ce4d-bf31-456e-ae31-e8c547b2f9db",
-      output: { sections: "4" },
-      currentFile: "/fixtures/sample.bin",
-      documentGeneration: 7,
-      identityStatus: "partial",
-      cutterVersion: "Cutter fixture version",
-      executionState: "complete",
-      error: null,
-      message: null,
-      outputTruncated: false,
-    }),
+    listSessions: async () => emptyCutterDiscovery(),
+    execute: async () =>
+      bridgeReply({
+        output: { sections: "4" },
+        cutterVersion: "Cutter fixture version",
+      }),
   });
 
   const result = await service.execute({
@@ -148,25 +143,14 @@ it("classifies confirmed command observations as external-service, not controlle
 
 it("retains uncertain command completion as Evidence without encouraging a retry", async () => {
   const service = new CutterBridgeService({
-    listSessions: async () => ({
-      sessions: [],
-      bridge_directory: "/private/bridge",
-      discovery_status: "no_live_bridge_found",
-      bridge_directory_security: "private_verified",
-      limitations: cutterDiscoveryLimitations("no_live_bridge_found"),
-    }),
-    execute: async () => ({
-      requestId: "4b18ce4d-bf31-456e-ae31-e8c547b2f9db",
-      output: null,
-      currentFile: "/fixtures/sample.bin",
-      documentGeneration: 7,
-      identityStatus: "partial",
-      cutterVersion: "Cutter fixture version",
-      executionState: "unknown",
-      error: "transport-response-missing",
-      message: "The command may have completed; do not retry automatically",
-      outputTruncated: false,
-    }),
+    listSessions: async () => emptyCutterDiscovery(),
+    execute: async () =>
+      bridgeReply({
+        cutterVersion: "Cutter fixture version",
+        executionState: "unknown",
+        error: "transport-response-missing",
+        message: "The command may have completed; do not retry automatically",
+      }),
   });
 
   const result = await service.execute({
@@ -196,8 +180,6 @@ it("retains uncertain command completion as Evidence without encouraging a retry
           ),
         ]),
         provider: { version: "Cutter fixture version" },
-        // Cutter reports the path it opened, but REA neither opened nor
-        // hashed that file, so the subject does not claim it (#11417).
         subject: {
           identity: { kind: "unknown", reason: "not-observed" },
           name: null,
@@ -214,35 +196,22 @@ it("clears a poisoned command only after its exact UI-dispatcher receipt", async
   let receipt: string | undefined;
   let uiPending = true;
   let dispatches = 0;
-  const confirmCommandCompletion = vi.fn(
-    async (_session: string, id: string) =>
-      receipt === id && !uiPending
-        ? { ok: true as const, value: true }
-        : { ok: true as const, value: false },
+  const confirmCommandCompletion = vi.fn(async (_session: string, id: string) =>
+    receipt === id && !uiPending
+      ? { ok: true as const, value: true }
+      : { ok: true as const, value: false },
   );
   const service = new CutterBridgeService({
-    listSessions: async () => ({
-      sessions: [],
-      bridge_directory: "/private/bridge",
-      discovery_status: "no_live_bridge_found",
-      bridge_directory_security: "private_verified",
-      limitations: cutterDiscoveryLimitations("no_live_bridge_found"),
-    }),
+    listSessions: async () => emptyCutterDiscovery(),
     confirmCommandCompletion,
     execute: async () => {
       dispatches += 1;
-      return {
+      return bridgeReply({
         requestId,
-        output: null,
-        currentFile: "/fixtures/sample.bin",
-        documentGeneration: 7,
-        identityStatus: "partial",
         cutterVersion: "Cutter fixture version",
         executionState: dispatches === 1 ? "unknown" : "complete",
         error: dispatches === 1 ? "ui-thread-request-timeout" : null,
-        message: null,
-        outputTruncated: false,
-      };
+      });
     },
   });
 
@@ -291,77 +260,38 @@ it("recovers canceled command A after B and does not retain poisoned B", async (
   const requestB = "8ca93d11-107d-41ed-8b40-31dd53cd26a6";
   const receipts = new Set<string>();
   let dispatches = 0;
-  const confirmCommandCompletion = vi.fn(
-    async (_session: string, id: string) =>
-      receipts.delete(id)
-        ? { ok: true as const, value: true }
-        : { ok: true as const, value: false },
+  const confirmCommandCompletion = vi.fn(async (_session: string, id: string) =>
+    receipts.delete(id)
+      ? { ok: true as const, value: true }
+      : { ok: true as const, value: false },
   );
   const execute = async () => {
     dispatches += 1;
     if (dispatches === 1) {
       receipts.add(requestA);
-      return {
+      return bridgeReply({
         requestId: requestA,
-        output: null,
-        currentFile: "/fixtures/sample.bin",
-        documentGeneration: 7,
-        identityStatus: "partial" as const,
-        cutterVersion: null,
-        executionState: "unknown" as const,
+        executionState: "unknown",
         error: "transport-response-missing",
         message: "cancelled after dispatch",
-        outputTruncated: false,
         completionToken: completionTokenA,
-      };
+      });
     }
     if (dispatches === 2)
-      return {
-        requestId: requestB,
-        output: "B complete",
-        currentFile: "/fixtures/sample.bin",
-        documentGeneration: 7,
-        identityStatus: "partial" as const,
-        cutterVersion: null,
-        executionState: "complete" as const,
-        error: null,
-        message: null,
-        outputTruncated: false,
-      };
+      return bridgeReply({ requestId: requestB, output: "B complete" });
     if (dispatches === 3)
-      return {
+      return bridgeReply({
         requestId: requestB,
-        output: null,
-        currentFile: "/fixtures/sample.bin",
-        documentGeneration: 7,
-        identityStatus: "partial" as const,
-        cutterVersion: null,
-        executionState: "not_started" as const,
+        executionState: "not_started",
         error: "session-poisoned-after-ui-timeout",
-        message: null,
-        outputTruncated: false,
-      };
-    return {
+      });
+    return bridgeReply({
       requestId: "c31130c6-fc6c-46ad-949e-586724d8fd84",
       output: "recovered",
-      currentFile: "/fixtures/sample.bin",
-      documentGeneration: 7,
-      identityStatus: "partial" as const,
-      cutterVersion: null,
-      executionState: "complete" as const,
-      error: null,
-      message: null,
-      outputTruncated: false,
-    };
+    });
   };
   const client = {
-    listSessions: async () => ({
-      sessions: [],
-      bridge_directory: "/private/bridge",
-      discovery_status: "no_live_bridge_found" as const,
-      bridge_directory_security: "private_verified" as const,
-      limitations: cutterDiscoveryLimitations("no_live_bridge_found"),
-    }),
+    listSessions: async () => emptyCutterDiscovery(),
     confirmCommandCompletion,
     execute,
   };
@@ -395,13 +325,7 @@ it("recovers canceled command A after B and does not retain poisoned B", async (
 
 it("rejects malformed Cutter commands and pre-aborted calls", async () => {
   const service = new CutterBridgeService({
-    listSessions: async () => ({
-      sessions: [],
-      bridge_directory: "/private/bridge",
-      discovery_status: "no_live_bridge_found",
-      bridge_directory_security: "private_verified",
-      limitations: cutterDiscoveryLimitations("no_live_bridge_found"),
-    }),
+    listSessions: async () => emptyCutterDiscovery(),
     execute: async () => {
       throw new Error("must not dispatch");
     },
@@ -423,53 +347,78 @@ it("rejects malformed Cutter commands and pre-aborted calls", async () => {
   });
 });
 
-it.each([
-  [new AnalysisInputError("cutter_command"), "AnalysisInputError"],
-  [new Error("bridge disconnected"), "AnalysisCapabilityUnavailableError"],
-  ["plain failure", "AnalysisCapabilityUnavailableError"],
-])("maps a Cutter bridge failure to %s", async (failure, tag) => {
+const failingBridge = (failure: unknown, reason: unknown) => {
+  const controller = new AbortController();
+  const fail = async () => {
+    controller.abort(reason);
+    throw failure;
+  };
   const service = new CutterBridgeService({
-    listSessions: async () => ({
-      sessions: [],
-      bridge_directory: "/private/bridge",
-      discovery_status: "no_live_bridge_found",
-      bridge_directory_security: "private_verified",
-      limitations: cutterDiscoveryLimitations("no_live_bridge_found"),
-    }),
-    execute: async () => {
-      throw failure;
-    },
+    listSessions: fail,
+    execute: fail,
   });
+  return { service, options: { signal: controller.signal } };
+};
 
-  const result = await service.execute(cutterInput);
-  expect(result).toMatchObject({ ok: false, error: { _tag: tag } });
-});
-
-it.each(["transport cancelled", "command may have completed"])(
-  "preserves a port failure through a later unrelated cancellation: %s",
-  async (message) => {
-    const controller = new AbortController();
-    const primary = new Error(message);
-    const service = new CutterBridgeService({
-      listSessions: async () => ({
-        sessions: [],
-        bridge_directory: "/private/bridge",
-        discovery_status: "no_live_bridge_found",
-        bridge_directory_security: "private_verified",
-        limitations: cutterDiscoveryLimitations("no_live_bridge_found"),
+it.each(["listSessions", "execute"] as const)(
+  "%s keeps a bridge failure when the caller cancels meanwhile",
+  async (operation) => {
+    const run = (failure: unknown, reason: unknown) => {
+      const { service, options } = failingBridge(failure, reason);
+      return operation === "execute"
+        ? service.execute(cutterInput, options)
+        : service.listSessions(options);
+    };
+    for (const typed of [
+      new AnalysisInputError("cutter_command"),
+      new ProviderCleanupError("cutter", ["owned descriptor"], {
+        reason: "physical descriptor close failure",
       }),
+      new AnalysisCancelledError("cutter_command", { cause: "caller" }),
+    ])
+      for (const reason of [typed, new Error("unrelated cancellation")]) {
+        const result = await run(typed, reason);
+        if (result.ok) throw new Error("Expected the bridge failure");
+        expect(result.error).toBe(typed);
+      }
+    for (const untyped of [
+      new Error("command may have completed; session unavailable or stale"),
+      "plain failure",
+    ])
+      expect(await run(untyped, new Error("unrelated"))).toMatchObject({
+        ok: false,
+        error: { _tag: "AnalysisCapabilityUnavailableError", cause: untyped },
+      });
+  },
+);
+
+it.each(["before", "during"] as const)(
+  "reports discovery cancelled %s the bridge call with the caller's exact reason",
+  async (phase) => {
+    const reason = new ProviderCleanupError("caller-owned", ["caller value"], {
+      reason: "caller metadata",
+    });
+    const controller = new AbortController();
+    let calls = 0;
+    const service = new CutterBridgeService({
+      listSessions: async () => {
+        calls += 1;
+        controller.abort(reason);
+        return emptyCutterDiscovery();
+      },
       execute: async () => {
-        controller.abort(new Error("later cancellation"));
-        throw primary;
+        throw new Error("Unexpected command dispatch");
       },
     });
-    const result = await service.execute(cutterInput, {
-      signal: controller.signal,
-    });
+    if (phase === "before") controller.abort(reason);
+    const result = await service.listSessions({ signal: controller.signal });
     expect(result).toMatchObject({
       ok: false,
-      error: { _tag: "AnalysisCapabilityUnavailableError", cause: primary },
+      error: { _tag: "AnalysisCancelledError", cleanupIncomplete: false },
     });
+    if (result.ok) throw new Error("Expected cancellation");
+    expect(result.error.cause).toBe(reason);
+    expect(calls).toBe(phase === "before" ? 0 : 1);
   },
 );
 
@@ -492,43 +441,23 @@ it("shares one cleanup attempt when commands retry the same receipt together", a
   });
   let dispatches = 0;
   const service = new CutterBridgeService({
-    listSessions: async () => ({
-      sessions: [],
-      bridge_directory: "/private/bridge",
-      discovery_status: "no_live_bridge_found",
-      bridge_directory_security: "private_verified",
-      limitations: cutterDiscoveryLimitations("no_live_bridge_found"),
-    }),
+    listSessions: async () => emptyCutterDiscovery(),
     confirmCommandCompletion,
     execute: async () => {
       dispatches += 1;
       if (dispatches === 1) {
         receiptPresent = true;
-        return {
+        return bridgeReply({
           requestId,
-          output: null,
-          currentFile: "/fixtures/sample.bin",
-          documentGeneration: 7,
-          identityStatus: "partial" as const,
-          cutterVersion: null,
-          executionState: "unknown" as const,
+          executionState: "unknown",
           error: "transport-response-missing",
           message: "cancelled after dispatch",
-          outputTruncated: false,
-        };
+        });
       }
-      return {
+      return bridgeReply({
         requestId: "8ca93d11-107d-41ed-8b40-31dd53cd26a6",
         output: "complete",
-        currentFile: "/fixtures/sample.bin",
-        documentGeneration: 7,
-        identityStatus: "partial" as const,
-        cutterVersion: null,
-        executionState: "complete" as const,
-        error: null,
-        message: null,
-        outputTruncated: false,
-      };
+      });
     },
   });
 
@@ -550,57 +479,6 @@ it("shares one cleanup attempt when commands retry the same receipt together", a
   expect(dispatches).toBe(3);
 });
 
-it.each([
-  { phase: "before", reason: { code: "EACCES" } },
-  {
-    phase: "before",
-    reason: new ProviderCleanupError("caller-owned", ["opaque caller value"], {
-      reason: "caller metadata",
-    }),
-  },
-  {
-    phase: "during",
-    reason: new ProviderCleanupError("caller-owned", ["opaque caller value"], {
-      reason: "caller metadata",
-    }),
-  },
-  {
-    phase: "during",
-    reason: { cleanupIncomplete: true, resource: "caller resource" },
-  },
-])(
-  "models opaque discovery cancellation $phase the port call",
-  async ({ phase, reason }) => {
-    const controller = new AbortController();
-    let calls = 0;
-    const service = new CutterBridgeService({
-      listSessions: async () => {
-        calls += 1;
-        controller.abort(reason);
-        return {
-          sessions: [],
-          bridge_directory: "/private/bridge",
-          discovery_status: "no_live_bridge_found",
-          bridge_directory_security: "private_verified",
-          limitations: cutterDiscoveryLimitations("no_live_bridge_found"),
-        };
-      },
-      execute: async () => {
-        throw new Error("Unexpected command dispatch");
-      },
-    });
-    if (phase === "before") controller.abort(reason);
-    const result = await service.listSessions({ signal: controller.signal });
-    expect(result).toMatchObject({
-      ok: false,
-      error: { _tag: "AnalysisCancelledError", cleanupIncomplete: false },
-    });
-    if (result.ok) throw new Error("Expected cancellation");
-    expect(result.error.cause).toBe(reason);
-    expect(calls).toBe(phase === "before" ? 0 : 1);
-  },
-);
-
 it.each(["descriptor-first", "command-first"])(
   "resolves mixed cleanup only after both owners: %s",
   async (order) => {
@@ -619,28 +497,17 @@ it.each(["descriptor-first", "command-first"])(
     };
     const close = vi.fn(releaseDescriptors);
     const service = new CutterBridgeService({
-      listSessions: async () => ({
-        sessions: [],
-        bridge_directory: "/fixture",
-        discovery_status: "no_live_bridge_found",
-        bridge_directory_security: "private_verified",
-        limitations: cutterDiscoveryLimitations("no_live_bridge_found"),
-      }),
+      listSessions: async () => emptyCutterDiscovery("/fixture"),
       confirmCommandCompletion: async () => ({ ok: true, value: terminal }),
       retryDescriptorCleanup: releaseDescriptors,
       close,
-      execute: async () => ({
-        requestId: "4b18ce4d-bf31-456e-ae31-e8c547b2f9db",
-        output: null,
-        currentFile: null,
-        documentGeneration: 7,
-        identityStatus: "partial",
-        cutterVersion: null,
-        executionState: "unknown",
-        error: "missing-reply",
-        message: "completion remains unknown",
-        outputTruncated: false,
-      }),
+      execute: async () =>
+        bridgeReply({
+          currentFile: null,
+          executionState: "unknown",
+          error: "missing-reply",
+          message: "completion remains unknown",
+        }),
     });
     const dispatched = await service.execute(cutterInput);
     if (dispatched.ok) throw new Error("Expected uncertain command");
@@ -661,87 +528,78 @@ it.each(["descriptor-first", "command-first"])(
   },
 );
 
-it.each([
-  new Error("generation changed while recording transport diagnostics"),
-  new Error("unavailable or stale is diagnostic text"),
-])(
-  "does not infer a session-selection failure from diagnostic prose: %s",
-  async (cause) => {
-    const service = new CutterBridgeService({
-      listSessions: async () => ({
-        sessions: [],
-        bridge_directory: "/private/bridge",
-        discovery_status: "no_live_bridge_found",
-        bridge_directory_security: "private_verified",
-        limitations: cutterDiscoveryLimitations("no_live_bridge_found"),
-      }),
-      execute: async () => {
-        throw cause;
-      },
-    });
-    const result = await service.execute(cutterInput);
-    expect(result).toMatchObject({
-      ok: false,
-      error: { _tag: "AnalysisCapabilityUnavailableError", cause },
-    });
-  },
-);
+const unknownCompletionBridge = () => {
+  let finishFirst: (() => void) | undefined;
+  let dispatches = 0;
+  const service = new CutterBridgeService({
+    listSessions: async () => emptyCutterDiscovery(),
+    confirmCommandCompletion: vi.fn(async () => ({
+      ok: true as const,
+      value: false,
+    })),
+    execute: async () => {
+      dispatches += 1;
+      await new Promise<void>((resolve) => {
+        finishFirst = resolve;
+      });
+      return bridgeReply({
+        requestId: "0f6f6a52-6d6c-4b38-9d7f-1d3a2f0d8e11",
+        executionState: "unknown",
+        error: "transport-response-missing",
+        message: "dispatched without a receipt",
+      });
+    },
+  });
+  return {
+    service,
+    dispatched: () => dispatches,
+    waiting: () => finishFirst !== undefined,
+    finish: () => finishFirst?.(),
+  };
+};
 
-it.each([
-  new Error("command may have completed is an opaque abort reason"),
-  new AnalysisInputError("caller-owned"),
-  new ProviderCleanupError("caller-owned", ["caller resource"], {
-    reason: "opaque value",
-  }),
-])(
-  "retains typed cancellation without interpreting its opaque reason: %s",
-  async (reason) => {
-    const controller = new AbortController();
-    const service = new CutterBridgeService({
-      listSessions: async () => ({
-        sessions: [],
-        bridge_directory: "/private/bridge",
-        discovery_status: "no_live_bridge_found",
-        bridge_directory_security: "private_verified",
-        limitations: cutterDiscoveryLimitations("no_live_bridge_found"),
-      }),
-      execute: async () => {
-        controller.abort(reason);
-        throw new AnalysisCancelledError("cutter_command", { cause: reason });
-      },
-    });
-    const result = await service.execute(cutterInput, {
-      signal: controller.signal,
-    });
-    expect(result).toMatchObject({
-      ok: false,
-      error: { _tag: "AnalysisCancelledError", cleanupIncomplete: false },
-    });
-    if (result.ok) throw new Error("Missing cancellation");
-    expect(result.error.cause).toBe(reason);
-  },
-);
+it("gates a concurrent command behind a same-session command whose completion is unknown", async () => {
+  const bridge = unknownCompletionBridge();
+  const { service } = bridge;
+  const first = service.execute(cutterInput);
+  const second = service.execute(cutterInput);
+  await waitFor(() => expect(bridge.waiting()).toBe(true));
+  expect(bridge.dispatched()).toBe(1);
+  bridge.finish();
+  expect(await first).toMatchObject({
+    ok: false,
+    error: { cleanupIncomplete: true },
+  });
+  expect(await second).toMatchObject({
+    ok: false,
+    error: { cleanupIncomplete: true },
+  });
+  expect(bridge.dispatched()).toBe(1);
+});
 
-it.each([
-  new AnalysisInputError("discovery producer failure"),
-  new ProviderCleanupError("cutter", ["owned descriptor"], {
-    reason: "physical descriptor close failure",
-  }),
-])(
-  "preserves a discovery failure also selected as abort reason: $_tag",
-  async (failure) => {
-    const controller = new AbortController();
-    const service = new CutterBridgeService({
-      listSessions: async () => {
-        controller.abort(failure);
-        throw failure;
-      },
-      execute: async () => {
-        throw new Error("Unexpected command dispatch");
-      },
-    });
-    const result = await service.listSessions({ signal: controller.signal });
-    if (result.ok) throw new Error("Expected discovery failure");
-    expect(result.error).toBe(failure);
-  },
-);
+it("keeps the session gate when a queued command is cancelled before its turn", async () => {
+  const bridge = unknownCompletionBridge();
+  const { service } = bridge;
+  const first = service.execute(cutterInput);
+  await waitFor(() => expect(bridge.waiting()).toBe(true));
+  const controller = new AbortController();
+  const cancelled = service.execute(cutterInput, { signal: controller.signal });
+  controller.abort(new Error("caller left the queue"));
+  expect(await cancelled).toMatchObject({
+    ok: false,
+    error: { _tag: "AnalysisCancelledError" },
+  });
+  const later = service.execute(cutterInput);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  expect(bridge.dispatched()).toBe(1);
+  bridge.finish();
+  expect(await first).toMatchObject({
+    ok: false,
+    error: { cleanupIncomplete: true },
+  });
+  expect(await later).toMatchObject({
+    ok: false,
+    error: { cleanupIncomplete: true },
+  });
+  expect(bridge.dispatched()).toBe(1);
+});

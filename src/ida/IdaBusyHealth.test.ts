@@ -12,7 +12,6 @@ const busy = (tool?: string): JsonValue => ({
 });
 const ok: JsonValue = { status: "ok", module: "target" };
 
-/** Connection that answers each health read from a script and counts reads. */
 const scripted = (answers: readonly JsonValue[]) => {
   const reads: number[] = [];
   const connection: IdaMcpConnection = {
@@ -30,7 +29,6 @@ const scripted = (answers: readonly JsonValue[]) => {
   return { connection, reads };
 };
 
-/** Virtual clock: sleeping advances time, nothing really waits. */
 const virtualClock = (onSleep?: (ms: number) => void) => {
   let time = 0;
   const sleeps: number[] = [];

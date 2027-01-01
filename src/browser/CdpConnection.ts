@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { MAX_NODE_TIMER_DELAY_MS } from "../domain/analysisResourceLimits.js";
 import WebSocket, { type RawData } from "ws";
 import { isUtf8 } from "node:buffer";
@@ -5,13 +6,16 @@ import { isUtf8 } from "node:buffer";
 import { cancelledBy, carriedReason } from "../domain/analysisErrorCore.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
 import { BrowserObservationError } from "../domain/browserObservationError.js";
+import { RetryableClose } from "../kernel/RetryableClose.js";
 import { CdpCommandRejection } from "./CdpCommandRejection.js";
 import {
   admitCdpReply,
   assertCdpCommand,
+  cdpDomainDisableFor,
   type CdpCommand,
   type CdpCommandParams,
   type CdpCommandResult,
+  type CdpDomainDisableCommand,
 } from "./protocol/CdpCommands.js";
 import {
   assertCdpEvent,
@@ -33,33 +37,20 @@ import { safeParseJson } from "../domain/safeJson.js";
 import { WEB_RUNTIME_LIMITS } from "../domain/webRuntime.js";
 import { isRecord } from "../kernel/isRecord.js";
 
-// ws currently stores maxPayload as a signed 32-bit integer. Larger values can
-// wrap to a negative number, which disables its limit check.
 const MAX_WEBSOCKET_PAYLOAD_BYTES = 0x7fff_ffff;
 
-/** One event message as the producer sent it. */
 export interface CdpEvent {
   readonly method: string;
   readonly params: unknown;
   readonly sessionId?: string | undefined;
 }
 
-/**
- * An event as subscribers receive it. Neither the raw payload nor the wire
- * method name is part of this type or object: subscribers select events by
- * `registered.method`, whose type is the registered event names, so a
- * misspelt or unregistered name does not compile, and malformed members
- * cannot be reinterpreted, dropped or defaulted by each subscriber.
- */
 export interface CdpReceivedEvent {
-  /** The protocol domain of the wire method (`"Network"` for `Network.dataReceived`), registered or not. */
   readonly domain: string;
   readonly sessionId?: string | undefined;
-  /** The payload parsed once by its registered schema; undefined for an unregistered event. */
   readonly registered: CdpRegisteredEvent | undefined;
 }
 
-/** Admit one event message: parse its payload once by its registered schema. */
 export const receiveCdpEvent = ({
   method,
   params,
@@ -71,41 +62,44 @@ export const receiveCdpEvent = ({
 });
 
 export interface CdpTransportEvent extends CdpReceivedEvent {
-  /** Original WebSocket message payload size, before JSON parsing. */
   readonly wireBytes: number;
 }
 
-interface PendingCommand {
-  readonly method: string;
+interface CommandRoute {
+  readonly method: CdpCommand;
+  readonly sessionId: string | undefined;
+}
+
+interface CommandContext {
   readonly operation: BrowserObservationOperation;
-  readonly sessionId?: string;
+  readonly commandTimeoutMs: () => number;
+  readonly deadlineKind: () => "command" | "cleanup";
+  readonly scopedIds: Set<number>;
+}
+
+interface PendingCommand extends CommandRoute {
+  readonly operation: BrowserObservationOperation;
   readonly resolve: (value: unknown) => void;
   readonly reject: (error: AnalysisError) => void;
   readonly dispose: () => void;
   readonly reschedule: (timeoutMs: number) => void;
 }
 
+type DisconnectReason = "disconnected" | "payload_limit";
+
+type ProtocolFailure =
+  | { readonly kind: "listener"; readonly cause: unknown }
+  | { readonly kind: "wire"; readonly cause?: unknown };
+
 class CdpTransportCore {
   readonly #pending = new Map<number, PendingCommand>();
   readonly #listeners = new Set<(event: CdpTransportEvent) => void>();
-  readonly #disconnectListeners = new Set<
-    (reason: "disconnected" | "payload_limit") => void
-  >();
+  readonly #disconnectListeners = new Set<(reason: DisconnectReason) => void>();
   readonly #protocolFailureListeners = new Set<() => void>();
   #nextId = 1;
-  #closed = false;
-  #closePromise: Promise<void> | undefined;
-  /** The wire itself broke its protocol; no later message is trusted. */
-  #protocolFailed = false;
-  /**
-   * A subscriber threw while handling an event. The wire is still sound, so
-   * only cleanup-grace commands (owners restoring what they changed) may run.
-   */
-  #listenerFailed = false;
-  /** What that subscriber threw; the protocol failure's cause. */
-  #listenerFailure: unknown;
-  #transportFailure: "disconnected" | "payload_limit" = "disconnected";
-  root!: CdpConnection;
+  readonly #closeAttempt = new RetryableClose();
+  #disconnection: DisconnectReason | undefined;
+  #protocolFailure: ProtocolFailure | undefined;
 
   constructor(
     private readonly socket: WebSocket,
@@ -124,10 +118,8 @@ class CdpTransportCore {
 
   isReusable(): boolean {
     return (
-      !this.#closed &&
-      this.#closePromise === undefined &&
-      !this.#protocolFailed &&
-      !this.#listenerFailed &&
+      this.#disconnection === undefined &&
+      this.#protocolFailure === undefined &&
       this.socket.readyState === WebSocket.OPEN
     );
   }
@@ -141,12 +133,12 @@ class CdpTransportCore {
     operation: BrowserObservationOperation,
     listener: (error: BrowserObservationError) => void,
   ): () => void {
-    if (this.#closed) {
-      listener(this.transportError(this.#transportFailure, operation));
+    if (this.#disconnection !== undefined) {
+      listener(this.#transportError(this.#disconnection, operation));
       return () => undefined;
     }
-    const wrapped = (reason: "disconnected" | "payload_limit"): void => {
-      listener(this.transportError(reason, operation));
+    const wrapped = (reason: DisconnectReason): void => {
+      listener(this.#transportError(reason, operation));
     };
     this.#disconnectListeners.add(wrapped);
     return () => this.#disconnectListeners.delete(wrapped);
@@ -156,12 +148,12 @@ class CdpTransportCore {
     operation: BrowserObservationOperation,
     listener: (error: BrowserObservationError) => void,
   ): () => void {
-    if (this.#protocolFailed || this.#listenerFailed) {
-      listener(this.transportError("protocol_error", operation));
+    if (this.#protocolFailure !== undefined) {
+      listener(this.#transportError("protocol_error", operation));
       return () => undefined;
     }
     const wrapped = (): void => {
-      listener(this.transportError("protocol_error", operation));
+      listener(this.#transportError("protocol_error", operation));
     };
     this.#protocolFailureListeners.add(wrapped);
     return () => this.#protocolFailureListeners.delete(wrapped);
@@ -172,34 +164,30 @@ class CdpTransportCore {
   }
 
   async send(
-    method: string,
+    route: CommandRoute,
     params: Readonly<Record<string, unknown>>,
-    sessionId: string | undefined,
     signal: AbortSignal | undefined,
-    context: {
-      readonly operation: BrowserObservationOperation;
-      readonly commandTimeoutMs: () => number;
-      readonly deadlineKind: () => "command" | "cleanup";
-      readonly scopedIds: Set<number>;
-    },
+    context: CommandContext,
   ): Promise<unknown> {
     const { operation } = context;
     if (
-      this.#protocolFailed ||
-      (this.#listenerFailed && context.deadlineKind() !== "cleanup")
+      this.#protocolFailure !== undefined &&
+      (this.#protocolFailure.kind === "wire" ||
+        context.deadlineKind() !== "cleanup")
     )
-      throw this.transportError("protocol_error", operation);
-    if (this.#closed || this.socket.readyState !== WebSocket.OPEN)
-      throw this.transportError(this.#transportFailure, operation);
+      throw this.#transportError("protocol_error", operation);
+    if (
+      this.#disconnection !== undefined ||
+      this.socket.readyState !== WebSocket.OPEN
+    )
+      throw this.#transportError(
+        this.#disconnection ?? "disconnected",
+        operation,
+      );
     if (signal?.aborted === true) throw cancelledBy(operation, signal);
     const id = this.#nextId;
     this.#nextId += 1;
-    const message = JSON.stringify({
-      id,
-      method,
-      params,
-      ...(sessionId === undefined ? {} : { sessionId }),
-    });
+    const message = JSON.stringify({ id, ...route, params });
     return await new Promise((resolve, reject) => {
       const onAbort = (): void => {
         const pending = this.#pending.get(id);
@@ -225,24 +213,28 @@ class CdpTransportCore {
         const recovery = cdpCommandDeadlineRecovery(
           timeoutMs,
           "command",
-          method,
+          route.method,
           cdpCommandTimeoutIsSelectable(operation),
         );
         reject(
           new BrowserObservationError(operation, "timeout", {
             detail: recovery.userMessage,
-            remediationAction: recovery.remediationAction,
-            limit: recovery.limit,
+            ...(recovery.limit !== undefined
+              ? {
+                  limit: recovery.limit,
+                  deadlineRecoveryContext: recovery.deadlineRecoveryContext,
+                }
+              : { remediationAction: recovery.remediationAction }),
           }),
         );
       };
       let timer = setTimeout(failTimeout, context.commandTimeoutMs());
-      signal?.addEventListener("abort", onAbort, { once: true });
+      const listener =
+        signal === undefined ? undefined : addAbortListener(signal, onAbort);
       context.scopedIds.add(id);
       this.#pending.set(id, {
-        method,
+        ...route,
         operation,
-        ...(sessionId === undefined ? {} : { sessionId }),
         resolve,
         reject,
         reschedule: (timeoutMs: number): void => {
@@ -252,7 +244,7 @@ class CdpTransportCore {
         dispose: () => {
           context.scopedIds.delete(id);
           clearTimeout(timer);
-          signal?.removeEventListener("abort", onAbort);
+          listener?.[Symbol.dispose]();
         },
       });
       this.socket.send(message, (error) => {
@@ -270,95 +262,75 @@ class CdpTransportCore {
   }
 
   close(operation: BrowserObservationOperation): Promise<void> {
-    this.#closePromise ??= this.#closeTransport(operation).catch(
-      (cause: unknown) => {
-        this.#closePromise = undefined;
-        throw cause;
-      },
-    );
-    return this.#closePromise;
+    return this.#closeAttempt.run(() => this.#closeTransport(operation));
   }
 
   async #closeTransport(operation: BrowserObservationOperation): Promise<void> {
     this.#disconnect("disconnected");
     if (socketIsClosed(this.socket)) return;
     await new Promise<void>((resolve, reject) => {
-      let settled = false;
-      let fallbackStarted = false;
-      let fallbackTimer: ReturnType<typeof setTimeout> | undefined;
-      const finish = (cause?: unknown): void => {
-        if (settled) return;
-        settled = true;
+      const onClose = (): void => {
         clearTimeout(timer);
-        if (fallbackTimer !== undefined) clearTimeout(fallbackTimer);
         this.socket.off("close", onClose);
-        if (cause === undefined) resolve();
-        else reject(cause);
+        resolve();
       };
-      const onClose = (): void => finish();
-      const forceClose = (gracefulFailure?: unknown): void => {
-        if (settled || fallbackStarted) return;
-        fallbackStarted = true;
+      const forceClose = (graceful?: { readonly cause: unknown }): void => {
         clearTimeout(timer);
-        if (socketIsClosed(this.socket)) {
-          finish();
-          return;
-        }
+        if (socketIsClosed(this.socket)) return onClose();
+        let failure = graceful?.cause;
         try {
           this.socket.terminate();
         } catch (cause: unknown) {
-          gracefulFailure =
-            gracefulFailure === undefined
+          failure =
+            graceful === undefined
               ? cause
               : new AggregateError(
-                  [gracefulFailure, cause],
+                  [graceful.cause, cause],
                   "Graceful and forced CDP WebSocket close both failed.",
-                  { cause: gracefulFailure },
+                  { cause: graceful.cause },
                 );
         }
-        if (socketIsClosed(this.socket)) finish();
-        else {
-          fallbackTimer = setTimeout(() => {
-            if (socketIsClosed(this.socket)) {
-              finish();
-              return;
-            }
-            finish(
-              gracefulFailure ??
-                new BrowserObservationError(operation, "cleanup_failed", {
-                  detail: "REA could not confirm release of its CDP WebSocket.",
-                }),
-            );
-          }, 1_000);
-        }
+        if (socketIsClosed(this.socket)) return onClose();
+        timer = setTimeout(() => {
+          if (socketIsClosed(this.socket)) return onClose();
+          this.socket.off("close", onClose);
+          reject(
+            failure ??
+              new BrowserObservationError(operation, "cleanup_failed", {
+                detail: "REA could not confirm release of its CDP WebSocket.",
+              }),
+          );
+        }, 1_000);
       };
-      const timer = setTimeout(() => forceClose(), 1_000);
+      let timer = setTimeout(() => forceClose(), 1_000);
       this.socket.once("close", onClose);
       try {
         this.socket.close();
-      } catch (closeCause: unknown) {
-        forceClose(closeCause);
+      } catch (cause: unknown) {
+        forceClose({ cause });
       }
     });
   }
 
   #receive(data: RawData): void {
-    if (this.#closed || this.#protocolFailed) return;
+    if (
+      this.#disconnection !== undefined ||
+      this.#protocolFailure?.kind === "wire"
+    )
+      return;
     const bytes = rawBytes(data);
-    // Binary WebSocket messages bypass ws's text-frame UTF-8 validation.
-    // Never replacement-decode protocol facts into a different accepted value.
     if (!isUtf8(bytes)) {
-      this.#failPending("protocol_error");
+      this.#failProtocol();
       return;
     }
     const parsed = safeParseJson(bytes.toString("utf8"));
     if (!parsed.ok) {
-      this.#failPending("protocol_error");
+      this.#failProtocol();
       return;
     }
     const message: unknown = parsed.value;
     if (!isRecord(message)) {
-      this.#failPending("protocol_error");
+      this.#failProtocol();
       return;
     }
     if ("id" in message) {
@@ -367,7 +339,7 @@ class CdpTransportCore {
         !Number.isSafeInteger(message.id) ||
         message.id < 1
       ) {
-        this.#failPending("protocol_error");
+        this.#failProtocol();
         return;
       }
       this.#receiveResponse(message, message.id);
@@ -379,7 +351,7 @@ class CdpTransportCore {
       ("params" in message && !isRecord(message.params)) ||
       ("sessionId" in message && typeof message.sessionId !== "string")
     ) {
-      this.#failPending("protocol_error");
+      this.#failProtocol();
       return;
     }
     const event: CdpTransportEvent = {
@@ -392,35 +364,22 @@ class CdpTransportCore {
       }),
       wireBytes: bytes.byteLength,
     };
-    if (this.#listenerFailed) return;
+    if (this.#protocolFailure !== undefined) return;
     for (const listener of this.#listeners) {
       try {
         listener(event);
       } catch (cause: unknown) {
-        // A subscriber that cannot consume an event leaves its session's view
-        // of the target incomplete. Fail the connection's sessions with that
-        // cause instead of letting it escape the socket callback.
-        this.#failListener(cause);
+        this.#failProtocol({ kind: "listener", cause });
         return;
       }
     }
   }
 
-  /**
-   * Reject pending commands and notify protocol-failure subscribers, but keep
-   * reading replies: owners still restore what they changed in cleanup grace.
-   */
-  #failListener(cause: unknown): void {
-    this.#listenerFailed = true;
-    this.#listenerFailure = cause;
-    for (const [id, pending] of this.#pending) {
-      this.#complete(id, pending);
-      pending.reject(this.transportError("protocol_error", pending.operation));
-    }
-    this.#notifyProtocolFailure();
-  }
-
-  #notifyProtocolFailure(): void {
+  #failProtocol(
+    failure: ProtocolFailure = { ...this.#protocolFailure, kind: "wire" },
+  ): void {
+    this.#protocolFailure = failure;
+    this.#rejectPending("protocol_error");
     const listeners = [...this.#protocolFailureListeners];
     this.#protocolFailureListeners.clear();
     for (const listener of listeners) listener();
@@ -431,9 +390,6 @@ class CdpTransportCore {
     if (pending === undefined) return;
     const hasResult = "result" in message;
     const hasError = "error" in message;
-    // Chromium cannot route a rejection through a flat session after that
-    // session disappears. Its browser-level reply omits sessionId, but the
-    // connection-global command id still binds this exact terminal error.
     const detachedSessionError =
       pending.sessionId !== undefined &&
       !("sessionId" in message) &&
@@ -447,12 +403,12 @@ class CdpTransportCore {
         : message.sessionId !== pending.sessionId && !detachedSessionError) ||
       hasResult === hasError
     ) {
-      this.#failPending("protocol_error");
+      this.#failProtocol();
       return;
     }
     if (hasResult) {
       if (!isRecord(message.result)) {
-        this.#failPending("protocol_error");
+        this.#failProtocol();
         return;
       }
       this.#complete(id, pending);
@@ -466,7 +422,7 @@ class CdpTransportCore {
       !Number.isSafeInteger(reported.code) ||
       typeof reported.message !== "string"
     ) {
-      this.#failPending("protocol_error");
+      this.#failProtocol();
       return;
     }
     this.#complete(id, pending);
@@ -485,29 +441,23 @@ class CdpTransportCore {
     this.#pending.delete(id);
   }
 
-  #failPending(
-    reason: "disconnected" | "protocol_error" | "payload_limit",
-  ): void {
-    if (reason !== "protocol_error") this.#closed = true;
-    else this.#protocolFailed = true;
+  #rejectPending(reason: DisconnectReason | "protocol_error"): void {
     for (const [id, pending] of this.#pending) {
       this.#complete(id, pending);
-      pending.reject(this.transportError(reason, pending.operation));
+      pending.reject(this.#transportError(reason, pending.operation));
     }
-    if (reason === "protocol_error") this.#notifyProtocolFailure();
   }
 
-  #disconnect(reason: "disconnected" | "payload_limit" = "disconnected"): void {
-    const wasClosed = this.#closed;
-    if (!wasClosed) this.#transportFailure = reason;
-    this.#failPending(reason);
-    if (wasClosed) return;
+  #disconnect(reason: DisconnectReason = "disconnected"): void {
+    if (this.#disconnection !== undefined) return;
+    this.#disconnection = reason;
+    this.#rejectPending(reason);
     for (const listener of this.#disconnectListeners) listener(reason);
     this.#disconnectListeners.clear();
   }
 
-  transportError(
-    reason: "disconnected" | "protocol_error" | "payload_limit",
+  #transportError(
+    reason: DisconnectReason | "protocol_error",
     operation: BrowserObservationOperation,
   ): BrowserObservationError {
     if (reason === "payload_limit")
@@ -520,46 +470,55 @@ class CdpTransportCore {
     return new BrowserObservationError(
       operation,
       reason,
-      reason === "protocol_error" && this.#listenerFailed
-        ? { cause: this.#listenerFailure }
-        : undefined,
+      reason === "protocol_error" ? this.#protocolFailure : undefined,
     );
   }
 }
 
-/** Correlated JSON-RPC transport for one CDP target operation. */
 export class CdpConnection {
   readonly #scopedPendingIds = new Set<number>();
   #commandTimeoutMs: number;
   #deadlineKind: "command" | "cleanup" = "command";
+  #targetDomains:
+    | {
+        readonly sessionId: string | undefined;
+        readonly disable: Set<CdpDomainDisableCommand>;
+      }
+    | undefined;
+
+  readonly #transportRoot: CdpConnection;
+  private readonly core: CdpTransportCore;
 
   private constructor(
-    private readonly core: CdpTransportCore,
+    transport: CdpTransportCore | CdpConnection,
     private readonly operation: BrowserObservationOperation,
     commandTimeoutMs: number,
   ) {
+    if (transport instanceof CdpConnection) {
+      this.#transportRoot = transport.transportRoot;
+      this.core = transport.core;
+    } else {
+      this.#transportRoot = this;
+      this.core = transport;
+    }
     this.#commandTimeoutMs = commandTimeoutMs;
   }
 
-  /** Canonical connection identity registered with `CdpTargetSessionOwner`. */
   get transportRoot(): CdpConnection {
-    return this.core.root;
+    return this.#transportRoot;
   }
 
-  /** True while the underlying WebSocket remains open, unpoisoned, and outside cleanup grace. */
   isReusable(): boolean {
     return this.#deadlineKind === "command" && this.core.isReusable();
   }
 
-  /** Bind an isolated operation and command-deadline view over this shared WebSocket. */
   withOperation(
     operation: BrowserObservationOperation,
     commandTimeoutMs: number,
   ): CdpConnection {
-    return new CdpConnection(this.core, operation, commandTimeoutMs);
+    return new CdpConnection(this, operation, commandTimeoutMs);
   }
 
-  /** Connect to one already-validated loopback CDP WebSocket. */
   static async connect(
     url: string,
     operation: BrowserObservationOperation,
@@ -567,7 +526,6 @@ export class CdpConnection {
     limits?: {
       readonly maxPayloadBytes?: number;
       readonly commandTimeoutMs?: number;
-      /** Handshake budget. Discovery passes its own deadline so a short command budget cannot start first. */
       readonly handshakeTimeoutMs?: number;
     },
     onConnected?: (connection: CdpConnection) => void,
@@ -587,15 +545,12 @@ export class CdpConnection {
         `CDP maxPayloadBytes must be a positive safe integer no greater than ${String(MAX_WEBSOCKET_PAYLOAD_BYTES)}.`,
       );
     const socket = new WebSocket(url, {
-      // waitForOpen owns the deadline and typed handshake failures; the
-      // connection owner registers this socket before waiting for open.
       handshakeTimeout: 0,
       maxPayload: maxPayloadBytes,
       perMessageDeflate: false,
     });
     const core = new CdpTransportCore(socket, maxPayloadBytes);
     const connection = new CdpConnection(core, operation, commandTimeoutMs);
-    core.root = connection;
     try {
       onConnected?.(connection);
     } catch (cause: unknown) {
@@ -621,16 +576,10 @@ export class CdpConnection {
     return connection;
   }
 
-  /** Subscribe to validated CDP event envelopes. */
   onEvent(listener: (event: CdpTransportEvent) => void): () => void {
     return this.core.onEvent(listener);
   }
 
-  /**
-   * Subscribe to one registered event. An unregistered name is refused here,
-   * before subscribing, because no event of that name could reach the
-   * listener: JavaScript verifiers name events the compiler cannot check.
-   */
   onRegisteredEvent<E extends CdpEventName>(
     method: E,
     listener: (
@@ -645,39 +594,35 @@ export class CdpConnection {
     });
   }
 
-  /** Subscribe to an unexpected transport loss while an operation is active. */
   onDisconnect(listener: (error: BrowserObservationError) => void): () => void {
     return this.core.onDisconnect(this.operation, listener);
   }
 
-  /** Notify fatal wire parsing failure even when no command is outstanding. */
   onProtocolFailure(
     listener: (error: BrowserObservationError) => void,
   ): () => void {
     return this.core.onProtocolFailure(this.operation, listener);
   }
 
-  /** Apply the post-discovery command deadline to commands that have not started. */
+  trackTargetDomains(
+    sessionId: string | undefined,
+  ): ReadonlySet<CdpDomainDisableCommand> {
+    const disable = new Set<CdpDomainDisableCommand>();
+    this.#targetDomains = { sessionId, disable };
+    return disable;
+  }
+
   selectCommandTimeout(timeoutMs: number): void {
     if (this.#deadlineKind === "cleanup") return;
     this.#commandTimeoutMs = timeoutMs;
   }
 
-  /**
-   * Restoration uses the fixed cleanup grace. Commands already waiting are
-   * rescheduled from now so a raised command deadline cannot extend them.
-   */
   beginCleanupGrace(timeoutMs: number): void {
     this.#deadlineKind = "cleanup";
     this.#commandTimeoutMs = timeoutMs;
     this.core.reschedulePending(this.#scopedPendingIds, timeoutMs);
   }
 
-  /**
-   * Bound each response separately from the caller-selected observation
-   * window. A registered command's reply is parsed by its result schema; a
-   * mismatch rejects that command with `CdpMalformedReply`.
-   */
   async send<M extends CdpCommand>(
     method: M,
     params?: CdpCommandParams<M>,
@@ -685,10 +630,14 @@ export class CdpConnection {
     signal?: AbortSignal,
   ): Promise<CdpCommandResult<M>> {
     assertCdpCommand(method, this.operation);
+    const targetDomains = this.#targetDomains;
+    if (targetDomains !== undefined && targetDomains.sessionId === sessionId) {
+      const disable = cdpDomainDisableFor(method);
+      if (disable !== undefined) targetDomains.disable.add(disable);
+    }
     const reply = await this.core.send(
-      method,
+      { method, sessionId },
       params ?? {},
-      sessionId,
       signal,
       {
         operation: this.operation,
@@ -752,7 +701,7 @@ const waitForOpen = async (
       socket.off("open", onOpen);
       socket.off("error", onFailure);
       socket.off("close", onClose);
-      signal?.removeEventListener("abort", onAbort);
+      listener?.[Symbol.dispose]();
     };
     const boundedTimeoutMs = Math.min(
       MAX_NODE_TIMER_DELAY_MS,
@@ -770,15 +719,20 @@ const waitForOpen = async (
       reject(
         new BrowserObservationError(operation, "timeout", {
           detail: recovery.userMessage,
-          remediationAction: recovery.remediationAction,
-          limit: recovery.limit,
+          ...(recovery.limit !== undefined
+            ? {
+                limit: recovery.limit,
+                deadlineRecoveryContext: recovery.deadlineRecoveryContext,
+              }
+            : { remediationAction: recovery.remediationAction }),
         }),
       );
     }, boundedTimeoutMs);
     socket.once("open", onOpen);
     socket.once("error", onFailure);
     socket.once("close", onClose);
-    signal?.addEventListener("abort", onAbort, { once: true });
+    const listener =
+      signal === undefined ? undefined : addAbortListener(signal, onAbort);
     if (signal?.aborted === true) onAbort();
   });
 

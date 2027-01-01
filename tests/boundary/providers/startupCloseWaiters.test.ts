@@ -15,6 +15,7 @@ import {
 } from "./ghidra/ghidraClient.fixture.js";
 import { HopperFixtureLauncher } from "./hopper/hopperClient.fixture.js";
 import { waitFor } from "../../support/testWait.js";
+import { expectRemoved } from "../../support/expectRemoved.js";
 
 const providers = [
   {
@@ -57,9 +58,10 @@ const providers = [
   },
 ];
 
-it.each(providers)(
+it.for(providers)(
   "cancels a $name restart wait without taking ownership of pending close",
-  async ({ create, cancelled }) => {
+  async ({ name, create, cancelled }, context) => {
+    if (name === "Hopper" && process.platform === "win32") context.skip();
     const { client, roots, children } = create();
     const providerClose = phaseGate();
     const originalClose = PrivateRuntimeRoot.prototype.close;
@@ -95,9 +97,7 @@ it.each(providers)(
       providerClose.release();
       await expect(closing).resolves.toMatchObject({ ok: true });
       await retry;
-      await expect(access(roots[0] ?? "")).rejects.toMatchObject({
-        code: "ENOENT",
-      });
+      await expectRemoved(roots[0]);
       await expect(client.start()).resolves.toMatchObject({ ok: true });
       expect(children).toHaveLength(2);
     }, [

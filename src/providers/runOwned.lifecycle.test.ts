@@ -21,13 +21,6 @@ import {
   type Finalized,
 } from "./runOwned.js";
 
-/**
- * The lifecycle scenarios of docs/development/testing.md#lifecycle-regressions
- * that `runOwned` owns, run over every adopter shape below. A provider that
- * finalizes through `runOwned` inherits these semantics; its own tests cover
- * only how its work and close reach this primitive.
- */
-
 interface Completed {
   readonly count: number;
 }
@@ -35,17 +28,14 @@ interface Completed {
 const completed: Completed = { count: 3 };
 const reason = { caller: "stop" };
 
-/** How an adopter declares the value an error must keep, and how it publishes. */
 interface AdopterFixture {
   readonly name: string;
   readonly record: CompletedValueRecord<Completed>;
-  /** Asserts that an error replacing the completed value kept it. */
   readonly kept: (
     error: AnalysisError,
     replacedBy: CompletedValueReplacement,
   ) => void;
   readonly publishes: boolean;
-  /** Close releases an exact lease instead of throwing a typed producer error. */
   readonly lease: boolean;
 }
 
@@ -82,7 +72,6 @@ const keptDiagnostics = (
 
 const adopters: readonly AdopterFixture[] = [
   {
-    // apktool, ADB, tshark and sigrok one-shot readers.
     name: "one-shot reader keeping a partial observation through a lease",
     record: partialRecord,
     kept: keptPartial,
@@ -90,7 +79,6 @@ const adopters: readonly AdopterFixture[] = [
     lease: true,
   },
   {
-    // Ghidra profile, signature binding and LLDB call tracing.
     name: "one-shot reader keeping a non-observation value as diagnostics",
     record: diagnosticsRecord,
     kept: keptDiagnostics,
@@ -105,7 +93,6 @@ const adopters: readonly AdopterFixture[] = [
     lease: false,
   },
   {
-    // Evidence bundle export.
     name: "publishing writer keeping diagnostics through a lease",
     record: diagnosticsRecord,
     kept: keptDiagnostics,
@@ -115,9 +102,7 @@ const adopters: readonly AdopterFixture[] = [
 ];
 
 interface ScenarioControl {
-  /** The work's own result; `abort` cancels after the workload exits. */
   readonly work: "completes" | "fails" | "throws" | "completes-then-abort";
-  /** Cancellation arrives during final cleanup. */
   readonly abortDuringClose?: true;
   readonly cleanupFails?: true;
   readonly publicationFails?: true;
@@ -127,7 +112,6 @@ interface ScenarioRun {
   readonly finalized: Finalized<Completed>;
   readonly commits: readonly Completed[];
   readonly primary: AnalysisProtocolError;
-  /** Lets the cleanup owner confirm release, as a retry would. */
   readonly recoverCleanup: () => Promise<void>;
 }
 
@@ -205,7 +189,6 @@ const expectCancelledBy = (error: AnalysisError) => {
 };
 
 interface LifecycleScenario {
-  /** The docs/development/testing.md lifecycle row this scenario covers. */
   readonly row: string;
   readonly name: string;
   readonly control: ScenarioControl;
@@ -244,7 +227,6 @@ const scenarios: readonly LifecycleScenario[] = [
     control: { work: "completes", abortDuringClose: true },
     expect: async (adopter, { finalized, commits }) => {
       if (adopter.publishes) {
-        // Publication precedes close, so the receipt stands.
         expect(commits).toEqual([completed]);
         expect(finalized).toEqual({
           kind: "completed",
@@ -270,7 +252,6 @@ const scenarios: readonly LifecycleScenario[] = [
       expect(commits).toEqual(adopter.publishes ? [completed] : []);
       expect(finalized.kind).toBe("completed-cleanup-retained");
       const error = failure(finalized);
-      // The documented one-shot contract: an error that keeps the value.
       expect(projectAnalysisError(error).code).toBe("cleanup_incomplete");
       expect(error.cleanupIncomplete).toBe(true);
       expect(error.cleanupResources).toEqual(["/owned/root"]);

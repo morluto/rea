@@ -1,195 +1,92 @@
 import { createHash } from "node:crypto";
 import { expect, it } from "vitest";
-import { z } from "zod";
 import { readFile, writeFile, rm, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
+import { metroContext } from "../fixtures/javascriptMetroContext.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 import { connectLocalToolsMcp } from "../fixtures/localToolsMcp.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
-import { javaScriptRoutesViewResultSchema } from "../../src/domain/analysisView/analysisViewResult.js";
+import { javascriptApplicationAnalysisResultSchema } from "../../src/domain/javascript/javascriptApplicationAnalysis.js";
+import { javaScriptRoutesViewResultSchema } from "../../src/domain/analysisView/summarySchemas/javascriptRoutesSummarySchema.js";
 
 const routeViewFromEvidence = (evidence: unknown) =>
   javaScriptRoutesViewResultSchema.parse(
     parseEvidence(evidence).normalized_result,
   );
 
-// The owner tests cover the flag matrix. These public controls distinguish
-// unobserved script scope from observed package scope and preserve resolved
-// routes and explicit unknowns through CLI/MCP views.
-const indexRouteCases = [
-  ["literal", "", "true", "js", ["/"], "module", false],
-  [
-    "commonjs",
-    "var INDEX=true;globalThis.INDEX=false;",
-    "INDEX",
-    "js",
-    ["/"],
-    "commonjs",
-    false,
-  ],
-  [
-    "unspecified-package",
-    "var INDEX=true;globalThis.INDEX=false;",
-    "INDEX",
-    "js",
-    ["/"],
-    "unspecified",
-    false,
-  ],
-  [
-    "script-global-jsx",
-    "var INDEX=true;globalThis.INDEX=false;",
-    "INDEX",
-    "jsx",
-    [],
-    "unspecified",
-    true,
-  ],
-  [
-    "script-global",
-    "var INDEX=true;globalThis.INDEX=false;",
-    "INDEX",
-    "js",
-    [],
-    "script",
-    true,
-  ],
-] as const;
-
-cliTest.for(indexRouteCases)(
-  "retains resolved index routes and reports unresolved flags through the public CLI: %s",
-  async (
-    [name, prefix, flag, extension, paths, sourceType, partial],
-    { cli },
-  ) => {
+cliTest(
+  "resolves literal index flags, and variables only where the package makes them private",
+  async ({ cli }) => {
     const root = await createTestTempDirectory("rea-index-routes-");
-    const path = join(root, name);
-    await mkdir(path);
-    if (sourceType !== "script") {
-      await writeFile(
-        join(path, "package.json"),
-        JSON.stringify({
-          name: "index-fixture",
-          private: true,
-          type: sourceType === "unspecified" ? undefined : sourceType,
-        }),
-      );
+    const packages = [
+      ["module", { type: "module" }],
+      ["commonjs", { type: "commonjs" }],
+      ["unspecified", {}],
+      ["script", undefined],
+    ] as const;
+    for (const [name, manifest] of packages) {
+      await mkdir(join(root, name));
+      if (manifest !== undefined)
+        await writeFile(
+          join(root, name, "package.json"),
+          JSON.stringify({ name, private: true, ...manifest }),
+        );
+      const route = (flag: string) =>
+        `createBrowserRouter([{index:${flag},Component:Home}]);function Home(){return null;}`;
+      for (const extension of name === "unspecified" ? ["js", "jsx"] : ["js"])
+        await writeFile(
+          join(root, name, `routes.${extension}`),
+          name === "module"
+            ? `import {createBrowserRouter} from 'react-router';${route("true")}`
+            : `var INDEX=true;globalThis.INDEX=false;${route("INDEX")}`,
+        );
     }
-    const route = `createBrowserRouter([{index:${flag},Component:Home}])`;
-    await writeFile(
-      join(path, `routes.${extension}`),
-      sourceType === "module"
-        ? `import {createBrowserRouter} from 'react-router';${prefix}export const router=${route};function Home(){return null;}`
-        : `${prefix}${route};function Home(){return null;}`,
-    );
     const response = await cli.run({
       arguments: [
         "analyze-javascript-application",
-        path,
-        "--evidence_output",
-        join(root, `${name}-evidence.json`),
+        root,
         "--detail",
-        "summary",
-        "--view",
-        JSON.stringify({
-          kind: "javascript-routes",
-          collection: "routes",
-          fields: ["path"],
-        }),
+        "complete",
         "--json",
       ],
     });
+    expect(response.exitCode, response.stdout + response.stderr).toBe(0);
+    const inventory = javascriptApplicationAnalysisResultSchema.parse(
+      parseEvidence(response.json).normalized_result,
+    ).route_inventory;
+    if (inventory === undefined) throw new Error("Missing route inventory");
+    const pathOf = (id: string | null) =>
+      inventory.sources.find((source) => source.id === id)?.path;
+    expect(inventory.routes.map(({ path }) => path)).toEqual(["/"]);
     expect(
-      response.exitCode,
-      `${name}: ${response.stdout}\n${response.stderr}`,
-    ).toBe(0);
-    const envelope = z.object({ summary: z.unknown() }).parse(response.json);
-    const view = routeViewFromEvidence(envelope.summary);
-    expect(view.items, name).toEqual(
-      paths.map((path) => expect.objectContaining({ path })),
+      inventory.occurrences.map(({ source_id }) => pathOf(source_id)).sort(),
+    ).toEqual([
+      "commonjs/routes.js",
+      "module/routes.js",
+      "unspecified/routes.js",
+    ]);
+    expect(
+      inventory.unknowns
+        .map(({ source_id, reason }) => [pathOf(source_id), reason])
+        .sort(),
+    ).toEqual(
+      ["script/routes.js", "unspecified/routes.jsx"].map((path) => [
+        path,
+        expect.stringContaining("index-route flag"),
+      ]),
     );
-    expect(view.source_coverage, name).toMatchObject({
+    expect(inventory.coverage).toMatchObject({
       source_parsing: "complete",
-      candidate_enumeration: partial ? "partial" : "complete",
+      candidate_enumeration: "partial",
       application_routes: "unknown",
     });
-    if (partial) {
-      const unknowns = await cli.run({
-        arguments: [
-          "analyze-javascript-application",
-          path,
-          "--evidence_output",
-          join(root, `${name}-unknowns-evidence.json`),
-          "--detail",
-          "summary",
-          "--view",
-          JSON.stringify({
-            kind: "javascript-routes",
-            collection: "unknowns",
-          }),
-          "--json",
-        ],
-      });
-      expect(unknowns.exitCode, unknowns.stderr).toBe(0);
-      const unknownEnvelope = z
-        .object({ summary: z.unknown() })
-        .parse(unknowns.json);
-      expect(routeViewFromEvidence(unknownEnvelope.summary).items).toEqual([
-        expect.objectContaining({
-          kind: "interpretation",
-          reason: expect.stringContaining("index-route flag"),
-        }),
-      ]);
-    }
   },
 );
-cliTest(
-  "keeps rejected program-var paths unknown through the public CLI",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-program-var-routes-");
-    const path = join(root, "application");
-    await mkdir(path);
-    await writeFile(
-      join(path, "routes.js"),
-      "var PATH='/reports/stale';globalThis.PATH='/other';createBrowserRouter([{path:PATH},{path:'/reports'}]);const independent='/reports/help';",
-    );
-    for (const collection of ["routes", "unknowns"] as const) {
-      const response = await cli.run({
-        arguments: [
-          "analyze-javascript-application",
-          path,
-          "--evidence_output",
-          join(root, collection + "-evidence.json"),
-          "--detail",
-          "summary",
-          "--view",
-          JSON.stringify({ kind: "javascript-routes", collection }),
-          "--json",
-        ],
-      });
-      expect(response.exitCode, response.stdout + response.stderr).toBe(0);
-      const envelope = z.object({ summary: z.unknown() }).parse(response.json);
-      const view = routeViewFromEvidence(envelope.summary);
-      expect(view.source_coverage).toMatchObject({
-        source_parsing: "complete",
-        candidate_enumeration: "partial",
-      });
-      if (collection === "routes")
-        expect(view.items).toEqual([
-          expect.objectContaining({ path: "/reports" }),
-          expect.objectContaining({ path: "/reports/help" }),
-        ]);
-      else
-        expect(view.items).toEqual([
-          expect.objectContaining({
-            kind: "interpretation",
-            reason: expect.stringContaining("parent segment is unknown"),
-          }),
-        ]);
-    }
-  },
-);
+
+const ordinaryDescriptorMap =
+  "Object.defineProperties({},{'./_layout.tsx':{value:0},'./ordinary.tsx':{value:1}});";
+
 const expectAccountRoutes = (items: unknown[]) => {
   expect(items).toHaveLength(2);
   expect(items).toEqual(
@@ -334,157 +231,149 @@ cliTest(
     }
   },
 );
-it.each(["compact"] as const)(
-  "serves retained route batches through the %s production SDK schemas",
-  async (profile) => {
-    const path = await fixture(),
-      { call } = await connectLocalToolsMcp({
-        REA_MCP_INPUT_SCHEMA_PROFILE: profile,
-      });
-    for (const source_paths of [[], [""], [1]]) {
-      const invalid = await call("analyze_javascript_application", {
-        input_path: path,
-        source_paths,
-      });
-      expect(invalid.isError).toBe(true);
-      expect(JSON.stringify(invalid.content)).toContain("source_paths");
-    }
-    const deliveryView = { kind: "javascript-routes", collection: "routes" };
-    for (const delivery of [
-      { view: deliveryView },
-      { detail: "complete", view: deliveryView },
-    ]) {
-      const invalid = await call("analyze_javascript_application", {
-        input_path: "/not-opened",
-        ...delivery,
-      });
-      expect(invalid.isError).toBe(true);
-    }
-    const invalidBrowser = await call("analyze_web_bundle", {
-      cdp_endpoint: "http://127.0.0.1:1",
-      target_id: "not-opened",
-      allowed_origins: ["https://example.test"],
-      detail: "summary",
-    });
-    expect(invalidBrowser.isError).toBe(true);
-    const response = await call("analyze_javascript_application", {
+it("serves retained route batches through the production SDK schemas", async () => {
+  const path = await fixture(),
+    { call } = await connectLocalToolsMcp({});
+  for (const source_paths of [[], [""], [1]]) {
+    const invalid = await call("analyze_javascript_application", {
       input_path: path,
-      detail: "summary",
-      view: {
-        kind: "javascript-routes",
-        collection: "routes",
-        where: { path_prefix: "/account" },
-      },
+      source_paths,
     });
-    expect(response.isError).not.toBe(true);
-    const selected = routeViewFromEvidence(response.structuredContent);
-    expectAccountRoutes(selected.items);
-    await rm(path, { recursive: true });
-    const occurrences = await call("inspect_analysis_view", {
-      source: {
-        kind: "retained-evidence",
-        evidence_id: selected.parent_evidence_id,
-      },
-      view: {
-        kind: "javascript-routes",
-        collection: "occurrences",
-        where: { route_ids: selected.items.map((row) => row.id) },
-        fields: ["segments"],
-      },
+    expect(invalid.isError).toBe(true);
+    expect(JSON.stringify(invalid.content)).toContain("source_paths");
+  }
+  const deliveryView = { kind: "javascript-routes", collection: "routes" };
+  for (const delivery of [
+    { view: deliveryView },
+    { detail: "complete", view: deliveryView },
+  ]) {
+    const invalid = await call("analyze_javascript_application", {
+      input_path: "/not-opened",
+      ...delivery,
     });
-    expect(occurrences.isError).not.toBe(true);
-    const result = routeViewFromEvidence(occurrences.structuredContent);
-    expect(result.items).toHaveLength(2);
-    expect(result.sources).toHaveLength(1);
-    expect(result.source_coverage.application_routes).toBe("unknown");
-    const dataPaths = await call("inspect_analysis_view", {
-      source: {
-        kind: "retained-evidence",
-        evidence_id: selected.parent_evidence_id,
+    expect(invalid.isError).toBe(true);
+  }
+  const invalidBrowser = await call("analyze_web_bundle", {
+    cdp_endpoint: "http://127.0.0.1:1",
+    target_id: "not-opened",
+    allowed_origins: ["https://example.test"],
+    detail: "summary",
+  });
+  expect(invalidBrowser.isError).toBe(true);
+  const response = await call("analyze_javascript_application", {
+    input_path: path,
+    detail: "summary",
+    view: {
+      kind: "javascript-routes",
+      collection: "routes",
+      where: { path_prefix: "/account" },
+    },
+  });
+  expect(response.isError).not.toBe(true);
+  const selected = routeViewFromEvidence(response.structuredContent);
+  expectAccountRoutes(selected.items);
+  await rm(path, { recursive: true });
+  const occurrences = await call("inspect_analysis_view", {
+    source: {
+      kind: "retained-evidence",
+      evidence_id: selected.parent_evidence_id,
+    },
+    view: {
+      kind: "javascript-routes",
+      collection: "occurrences",
+      where: { route_ids: selected.items.map((row) => row.id) },
+      fields: ["segments"],
+    },
+  });
+  expect(occurrences.isError).not.toBe(true);
+  const result = routeViewFromEvidence(occurrences.structuredContent);
+  expect(result.items).toHaveLength(2);
+  expect(result.sources).toHaveLength(1);
+  expect(result.source_coverage.application_routes).toBe("unknown");
+  const dataPaths = await call("inspect_analysis_view", {
+    source: {
+      kind: "retained-evidence",
+      evidence_id: selected.parent_evidence_id,
+    },
+    view: {
+      kind: "javascript-routes",
+      collection: "routes",
+      where: {
+        paths: [
+          "/download/file",
+          "/query-data",
+          "/download/alias",
+          "/alias-query-data",
+          "/fake",
+          "/download/projected-query",
+          "/download/member-query",
+          "/download/proto-query",
+          "/download/uncertain-query",
+          "/download/possible-query",
+          "/download/finite-query",
+          "/checks/optional/:id",
+          "/download/rest-query",
+          "/checks/array-data",
+          "/checks/string-data",
+        ],
       },
-      view: {
-        kind: "javascript-routes",
-        collection: "routes",
-        where: {
-          paths: [
-            "/download/file",
-            "/query-data",
-            "/download/alias",
-            "/alias-query-data",
-            "/fake",
-            "/download/projected-query",
-            "/download/member-query",
-            "/download/proto-query",
-            "/download/uncertain-query",
-            "/download/possible-query",
-            "/download/finite-query",
-            "/checks/optional/:id",
-            "/download/rest-query",
-            "/checks/array-data",
-            "/checks/string-data",
-          ],
-        },
+    },
+  });
+  expect(dataPaths.isError).not.toBe(true);
+  expect(routeViewFromEvidence(dataPaths.structuredContent).items).toEqual([]);
+  const independent = await call("inspect_analysis_view", {
+    source: {
+      kind: "retained-evidence",
+      evidence_id: selected.parent_evidence_id,
+    },
+    view: {
+      kind: "javascript-routes",
+      collection: "routes",
+      where: {
+        paths: independentPaths,
       },
-    });
-    expect(dataPaths.isError).not.toBe(true);
-    expect(routeViewFromEvidence(dataPaths.structuredContent).items).toEqual(
-      [],
-    );
-    const independent = await call("inspect_analysis_view", {
-      source: {
-        kind: "retained-evidence",
-        evidence_id: selected.parent_evidence_id,
-      },
-      view: {
-        kind: "javascript-routes",
-        collection: "routes",
-        where: {
-          paths: independentPaths,
-        },
-        fields: ["path"],
-      },
-    });
-    expect(independent.isError).not.toBe(true);
-    const independentItems = routeViewFromEvidence(
-      independent.structuredContent,
-    ).items;
-    expect(independentItems).toHaveLength(independentPaths.length);
-    expect(independentItems).toEqual(
-      expect.arrayContaining(
-        independentPaths.map((path) => expect.objectContaining({ path })),
-      ),
-    );
-    const unknowns = await call("inspect_analysis_view", {
-      source: {
-        kind: "retained-evidence",
-        evidence_id: selected.parent_evidence_id,
-      },
-      view: {
-        kind: "javascript-routes",
-        collection: "unknowns",
-        where: { kinds: ["interpretation"] },
-      },
-    });
-    expect(unknowns.isError).not.toBe(true);
-    const gaps = routeViewFromEvidence(unknowns.structuredContent);
-    expect(gaps.items).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          reason: expect.stringContaining("intercepted"),
-        }),
-        expect.objectContaining({ reason: expect.stringMatching(/cyclic/i) }),
-      ]),
-    );
-    expect(gaps.source_coverage.candidate_enumeration).toBe("partial");
-    expect(
-      gaps.sources.some(
-        ({ sha256 }) =>
-          sha256 ===
-          createHash("sha256").update(interceptedSource).digest("hex"),
-      ),
-    ).toBe(true);
-  },
-);
+      fields: ["path"],
+    },
+  });
+  expect(independent.isError).not.toBe(true);
+  const independentItems = routeViewFromEvidence(
+    independent.structuredContent,
+  ).items;
+  expect(independentItems).toHaveLength(independentPaths.length);
+  expect(independentItems).toEqual(
+    expect.arrayContaining(
+      independentPaths.map((path) => expect.objectContaining({ path })),
+    ),
+  );
+  const unknowns = await call("inspect_analysis_view", {
+    source: {
+      kind: "retained-evidence",
+      evidence_id: selected.parent_evidence_id,
+    },
+    view: {
+      kind: "javascript-routes",
+      collection: "unknowns",
+      where: { kinds: ["interpretation"] },
+    },
+  });
+  expect(unknowns.isError).not.toBe(true);
+  const gaps = routeViewFromEvidence(unknowns.structuredContent);
+  expect(gaps.items).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        reason: expect.stringContaining("intercepted"),
+      }),
+      expect.objectContaining({ reason: expect.stringMatching(/cyclic/i) }),
+    ]),
+  );
+  expect(gaps.source_coverage.candidate_enumeration).toBe("partial");
+  expect(
+    gaps.sources.some(
+      ({ sha256 }) =>
+        sha256 === createHash("sha256").update(interceptedSource).digest("hex"),
+    ),
+  ).toBe(true);
+});
 
 cliTest(
   "projects captured route facts through both browser adapters",
@@ -495,7 +384,10 @@ cliTest(
       commandResult: ({ method }) =>
         method === "Debugger.getScriptSource"
           ? {
-              scriptSource: `const panels=[{path:'panel',element:Panel}];const discarded={path:'/discarded',children:panels,children:[]};const secondary=[{path:'/reports',children:[{children:panels}]}];createBrowserRouter([{path:'/reports',children:[{path:'settings'}],element:jsx(Panel,{routes:secondary})}]);const query={path:'/download/web-data',component:'preview',href:'/web-query-data',module:'app/web-fake/page.tsx'};const target={pathname:'/reports/aliased-web',query};router.push(target);const independent={path:'/checks/independent-web',component:View};router.push({pathname:'/reports/aliased-web',query:!!independent});const registry={route:{path:'/checks/projected-web',component:View},query:{path:'/download/projected-web-query',component:Preview}};const {query:payload}=registry;router.push({pathname:'/reports/aliased-web',query:payload});route(('/checks/optional-web/:id?'));const restRegistry={query:{path:'/download/rest-web-query',component:Preview},route:{path:'/checks/rest-web',component:View}};const {route:excluded,...restPayload}=restRegistry;router.push({pathname:'/reports/aliased-web',query:restPayload});const fallback={path:'/checks/inactive-default-web',component:View};const {query:actualQuery=fallback}={query:{ok:1}};router.push({pathname:'/reports/aliased-web',query:actualQuery});const cache=[];cache.push('/checks/array-data-web');text.replace('/checks/string-data-web','');const inactiveBranch={path:'/checks/inactive-branch-web',component:View};router.push({pathname:'/reports/aliased-web',query:true?{}:inactiveBranch});const overwritten={path:'/checks/overwritten-web',component:View};router.push({pathname:'/reports/aliased-web',query:{item:overwritten,item:0}});const memberRegistry={query:{path:'/download/member-query-web',component:Preview},route:{path:'/checks/member-web',component:View}};router.push({pathname:'/reports/aliased-web',query:memberRegistry.query});const protoPayload={path:'/download/proto-query-web',component:Preview};router.push({pathname:'/reports/aliased-web',query:{['__proto__']:protoPayload,__proto__:null}});const replacedRegistry={query:independent};replacedRegistry.query={ok:1};router.push({pathname:'/reports/aliased-web',query:replacedRegistry.query});let replacedDirect=independent;replacedDirect={ok:1};router.push({pathname:'/reports/aliased-web',query:replacedDirect});const uncertainPayload={path:'/download/uncertain-query-web',component:Preview};const uncertainRegistry={query:uncertainPayload};const otherRegistry={query:{ok:1}};const uncertainAlias=flag?uncertainRegistry:otherRegistry;uncertainAlias.query={ok:1};router.push({pathname:'/reports/aliased-web',query:uncertainRegistry.query});const possiblePayload={path:'/download/possible-query-web',component:Preview};const possibleRegistry={query:possiblePayload,...unknown};router.push({pathname:'/reports/aliased-web',query:possibleRegistry.query});const cyclicRegistry={get a(){return this.a.b}};router.push({pathname:'/reports/aliased-web',query:cyclicRegistry.a});const finiteRegistry={get a(){return this},get b(){return this.a.a},path:'/download/finite-query-web',component:Preview};router.push({pathname:'/reports/aliased-web',query:finiteRegistry.a.b});const configurationRegistry={children:[{path:'/checks/config-sibling-web',component:View}],routes:[]};createBrowserRouter(configurationRegistry.routes);`,
+              scriptSource:
+                `const panels=[{path:'panel',element:Panel}];const discarded={path:'/discarded',children:panels,children:[]};const secondary=[{path:'/reports',children:[{children:panels}]}];createBrowserRouter([{path:'/reports',children:[{path:'settings'}],element:jsx(Panel,{routes:secondary})}]);const query={path:'/download/web-data',component:'preview',href:'/web-query-data',module:'app/web-fake/page.tsx'};const target={pathname:'/reports/aliased-web',query};router.push(target);const independent={path:'/checks/independent-web',component:View};router.push({pathname:'/reports/aliased-web',query:!!independent});const registry={route:{path:'/checks/projected-web',component:View},query:{path:'/download/projected-web-query',component:Preview}};const {query:payload}=registry;router.push({pathname:'/reports/aliased-web',query:payload});route(('/checks/optional-web/:id?'));const restRegistry={query:{path:'/download/rest-web-query',component:Preview},route:{path:'/checks/rest-web',component:View}};const {route:excluded,...restPayload}=restRegistry;router.push({pathname:'/reports/aliased-web',query:restPayload});const fallback={path:'/checks/inactive-default-web',component:View};const {query:actualQuery=fallback}={query:{ok:1}};router.push({pathname:'/reports/aliased-web',query:actualQuery});const cache=[];cache.push('/checks/array-data-web');const inactiveBranch={path:'/checks/inactive-branch-web',component:View};router.push({pathname:'/reports/aliased-web',query:true?{}:inactiveBranch});const overwritten={path:'/checks/overwritten-web',component:View};router.push({pathname:'/reports/aliased-web',query:{item:overwritten,item:0}});const memberRegistry={query:{path:'/download/member-query-web',component:Preview},route:{path:'/checks/member-web',component:View}};router.push({pathname:'/reports/aliased-web',query:memberRegistry.query});const protoPayload={path:'/download/proto-query-web',component:Preview};router.push({pathname:'/reports/aliased-web',query:{['__proto__']:protoPayload,__proto__:null}});const replacedRegistry={query:independent};replacedRegistry.query={ok:1};router.push({pathname:'/reports/aliased-web',query:replacedRegistry.query});let replacedDirect=independent;replacedDirect={ok:1};router.push({pathname:'/reports/aliased-web',query:replacedDirect});const uncertainPayload={path:'/download/uncertain-query-web',component:Preview};const uncertainRegistry={query:uncertainPayload};const otherRegistry={query:{ok:1}};const uncertainAlias=flag?uncertainRegistry:otherRegistry;uncertainAlias.query={ok:1};router.push({pathname:'/reports/aliased-web',query:uncertainRegistry.query});const possiblePayload={path:'/download/possible-query-web',component:Preview};const possibleRegistry={query:possiblePayload,...unknown};router.push({pathname:'/reports/aliased-web',query:possibleRegistry.query});const cyclicRegistry={get a(){return this.a.b}};router.push({pathname:'/reports/aliased-web',query:cyclicRegistry.a});const finiteRegistry={get a(){return this},get b(){return this.a.a},path:'/download/finite-query-web',component:Preview};router.push({pathname:'/reports/aliased-web',query:finiteRegistry.a.b});const configurationRegistry={children:[{path:'/checks/config-sibling-web',component:View}],routes:[]};createBrowserRouter(configurationRegistry.routes);` +
+                metroContext(["./_layout.tsx", "./browser-expo.tsx"]) +
+                ordinaryDescriptorMap,
             }
           : undefined,
     });
@@ -520,7 +412,8 @@ cliTest(
             "/download/rest-web-query",
             "/checks/inactive-default-web",
             "/checks/array-data-web",
-            "/checks/string-data-web",
+            "/ordinary",
+            "/browser-expo",
             "/checks/inactive-branch-web",
             "/checks/overwritten-web",
             "/checks/member-web",
@@ -571,6 +464,7 @@ cliTest(
         "/checks/member-web",
         "/checks/config-sibling-web",
         "/checks/optional-web/:id?",
+        "/browser-expo",
       ].sort();
       expect(
         selected.items
@@ -578,7 +472,8 @@ cliTest(
           .sort(),
       ).toEqual(expectedPaths);
       expect(selected.artifact).toBeNull();
-      const { call } = await connectLocalToolsMcp();
+      const call = await cli.sharedMcpCall?.();
+      if (call === undefined) throw new Error("Expected a stdio MCP session");
       const observed = await call("analyze_web_bundle", {
         cdp_endpoint: browser.endpoint,
         target_id: "allowed-page",
@@ -611,9 +506,10 @@ cliTest(
 
 it("keeps a large source's partial route facts queryable through SDK delivery", async () => {
   const path = await createTestTempDirectory("rea-large-route-result-");
+  const segment = "x".repeat(1_024);
   const text = Array.from(
-    { length: 12000 },
-    (_, index) => `route('/reports/${index}/${"x".repeat(96)}');`,
+    { length: 2_600 },
+    (_, index) => `route('/reports/${index}/${segment}');`,
   ).join("\n");
   await writeFile(join(path, "routes.js"), text);
   const { call } = await connectLocalToolsMcp({
@@ -633,7 +529,7 @@ it("keeps a large source's partial route facts queryable through SDK delivery", 
       limit: 2,
     },
   });
-  expect(response.isError).not.toBe(true);
+  expect(response.isError, JSON.stringify(response)).not.toBe(true);
   const selected = routeViewFromEvidence(response.structuredContent);
   expect(selected.items).toHaveLength(2);
   expect(selected.source_coverage.candidate_enumeration).toBe("partial");

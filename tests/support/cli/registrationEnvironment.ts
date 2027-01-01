@@ -5,7 +5,25 @@ import { pathToFileURL } from "node:url";
 export const REGISTRATION_GUARD_NODE_OPTIONS_ENV =
   "REA_TEST_REGISTRATION_GUARD_NODE_OPTIONS";
 
-/** Isolate every registration writer before the official Node entrypoint imports it. */
+export const registrationChildEnvironment = (
+  home: string,
+): NodeJS.ProcessEnv => ({
+  PATH: process.env.PATH,
+  SystemRoot: process.env.SystemRoot,
+  WINDIR: process.env.WINDIR,
+  TMPDIR: process.env.TMPDIR,
+  TMP: process.env.TMP,
+  TEMP: process.env.TEMP,
+  HOME: home,
+  USERPROFILE: home,
+  XDG_CONFIG_HOME: join(home, "config"),
+  XDG_DATA_HOME: join(home, "data"),
+  XDG_CACHE_HOME: join(home, "cache"),
+  XDG_STATE_HOME: join(home, "state"),
+  APPDATA: join(home, "appdata"),
+  LOCALAPPDATA: join(home, "localappdata"),
+});
+
 export const registrationEnvironment = async (
   home: string,
   additional: NodeJS.ProcessEnv = {},
@@ -60,7 +78,6 @@ for (const key of ['USERPROFILE','XDG_CONFIG_HOME','XDG_DATA_HOME','XDG_CACHE_HO
     APPDATA: join(home, "appdata"),
     LOCALAPPDATA: join(home, "localappdata"),
     [REGISTRATION_GUARD_NODE_OPTIONS_ENV]: guardNodeOptions,
-    // A file URL encodes spaces; Node reads this one --import option directly.
     NODE_OPTIONS:
       additional.NODE_OPTIONS === undefined
         ? guardNodeOptions

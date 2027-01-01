@@ -39,9 +39,9 @@ start without asking:
 
 When you cannot ask, as in a headless `claude -p` run, do not stop: take
 these defaults for whatever the request leaves open, say which you took in
-your first message and in the report, and go on. Install from the Ubuntu
-archive, make a synthetic seed, skip the review, and measure each task
-within $4 in all, with the model the request names, without hardening.
+your first message and in the report, and go on. Use the Ubuntu archive and
+make a synthetic seed. Measure tasks only when the requester supplies the model
+and budget and asks for measurement.
 
 ## When you are blocked
 
@@ -268,8 +268,8 @@ the first source that has the app:
 - Qt5 apps saving with QDom, such as KmPlot, write attributes in a random
   order in each process, so check their XML by element, never by whole line.
 - Gnumeric's desktop entry is `org.gnumeric.gnumeric`. Its Save As dialog
-  runs off the 1280×800 screen: type `~/Documents/<name>` in Name and press
-  Return. Rename a sheet with right-click on its tab, then Rename….
+  runs off the 1280×800 screen: use the GTK Save dialog fallback above.
+  Rename a sheet with right-click on its tab, then Rename….
 - Parley's title shows the collection's title, so name the file in
   `state_paths`. File → New opens the new collection's Properties dialog:
   confirm it with OK, since Cancel keeps the old collection and its autosave
@@ -283,13 +283,20 @@ the first source that has the app:
   the open book into `.local/share/sigil-ebook/sigil/workspace/Sigil-XXXXXX/`
   and deletes it on exit, so never name the whole `sigil-ebook` folder: that
   seeds the stale copy.
-- What the app saved under the home before `seed`, such as a document in
-  `~/Documents` or its settings, is part of the seed. A file you move to the
-  Trash is left out, and the export lists it in `limitations`. Trash a stray
-  file rather than starting over. JabRef 3.8 writes `<file>.bak` and
-  `<file>.sav` beside a `.bib` it saves; in the owned folder they are seeded
-  and show in the draft as noise, so trash them before `seed` if they should
-  not ship.
+- What the app saved before `seed` under its owned paths, such as a document
+  in `~/Documents` or its settings, is part of the seed; files outside those
+  paths are not owned, and unselected lock files the app holds while it runs
+  and files the capture did not keep are left out. A lock file you name in
+  `state_paths` is seeded, and so is one the capture counts as the app's
+  document, unless the capture also recorded its matching file in the same
+  folder, such as `plan.vym` beside `plan.vym.lock`. The export reports what
+  it left out (see
+  [desktop application export](https://github.com/morluto/rea/blob/main/docs/desktop-application-export.md#the-bundle)).
+  A file you move to the Trash is left out, and the export lists it in
+  `limitations`. Trash a stray file rather than starting over. JabRef 3.8
+  writes `<file>.bak` and `<file>.sav` beside a `.bib` it saves; in the owned
+  folder they are seeded and show in the draft as noise, so trash them before
+  `seed` if they should not ship.
 - Dismiss first-run dialogs, such as a welcome screen, before `seed`. A
   choice the app saves only later, such as Inkscape's "show this every
   time", may not reach the seed, so expect the dialog in the witness too.
@@ -321,9 +328,10 @@ the first source that has the app:
   id in Inkscape's Object Properties, so a check can select it.
 - Expect apps to split text into runs: Writer's revision ids split an
   edited paragraph into spans and may give it an automatic style such as
-  `P1`, and AbiWord wraps each insertion in `<c>`. Check such text whole
-  with `text_equals` (see Write the task), and find the paragraph by
-  something the edit keeps, such as AbiWord's `xid`.
+  `P1`, and AbiWord wraps each insertion in `<c>`. Check such text as Write
+  the task and [the desktop tasks section](environments.md#pick-the-checks)
+  say, and find the paragraph by something the edit keeps, such as
+  AbiWord's `xid`.
 - Freeplane's first launch opens a documentation map: close it with Ctrl+W.
   Its Ctrl+N asks for a template.
 - MyPaint 2.0.1 crashes on brush strokes on the build computer: build its
@@ -345,9 +353,8 @@ the first source that has the app:
    sources; the export says when that matters. When the app exits before
    its window opens, the error gives its exit code and the end of its
    stderr, which may name what it lacks, such as an icon loader or a Java
-   runtime: close the computer and start a new one with that package in
-   `extra_packages` (see Choose the install), or stop as for an install
-   this flow cannot do.
+   runtime: recover with `extra_packages` (see Choose the install), or stop
+   as for an install this flow cannot do.
    - REA counts a file as the app's document only when the app's window
      title shows its file name or `~/` path. When the title shows something
      else, such as MuseScore's score title, pass the path you will save the
@@ -787,14 +794,16 @@ Stop after three witnesses of a task and report what still fails.
 
 ## Measure
 
-Only if the requester asked for it, or by the headless default above. If
+Measure only when the requester asks for it and supplies a model and budget. If
 they wanted to review the tasks first, show them each prompt and checks and
 wait for their approval. Then `measure_build_task` each task with `bundle`,
 `task`, `model` and `budget_usd`, its share of the budget. It runs the task
 in fresh computers, 3 times, then 2 more unless they passed none or all, and
-keeps a task that passes 1 to 3 of 5 (`band: "in_band"`). It stops before a
-solve the largest cost so far would take past the budget, and writes the
-record into the bundle's `difficulty.json` and README. The solver needs a
+keeps a task that passes 1 to 3 of 5 (`band: "in_band"`). The first solve runs
+before REA has observed a cost. For each later solve, REA uses the largest
+observed cost to decide whether to start it. An individual solve can exceed
+that estimate. REA writes the record into the bundle's `difficulty.json` and
+README. The solver needs a
 model endpoint where REA starts: `LITELLM_BASE_URL` and `LITELLM_API_KEY`, or
 `base_url` and `api_key` under `[model]` in `.agentenv/config.toml`; when the
 measure says a solve did not run for want of one, tell the person what to
@@ -808,10 +817,10 @@ export and witness again, rather than count it as difficulty.
 When the requester wants tasks worth evaluating or training on, harden a
 task that came out `too_easy` and measure it again, within the budget. The
 solver sees and fixes its slips on screen, so one edit with the value in the
-prompt is solved almost every time; so far, on TreeLine with Sonnet 5.5, so
-were one more dialog, a conditional move of seven records, and ten
-corrections read from a second document and applied across the list. Try,
-one at a time, measuring each:
+prompt is solved almost every time; in measurements on TreeLine with a Sonnet
+5.5 solver (2026-11-10), so were one more dialog, a conditional move of seven
+records, and ten corrections read from a second document and applied across
+the list. Try, one at a time, measuring each:
 
 - A longer chain of exact edits than that, each a value the checks compare
   whole, so one slip in the chain fails the task.

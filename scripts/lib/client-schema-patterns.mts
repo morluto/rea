@@ -1,6 +1,5 @@
 import { clientSchemaPositions } from "./client-schema-positions.mjs";
 
-/** Check forwarded regex constraints in native plain/Unicode/Unicode-sets modes. */
 export const assertClientSchemaPatterns = (
   schema: unknown,
 ): readonly string[] => {

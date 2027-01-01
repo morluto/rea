@@ -7,14 +7,12 @@ import {
   exposureMeetsFailOn,
   releaseExposureReportSchema,
 } from "../domain/releaseExposure.js";
+import { isRecord } from "../kernel/isRecord.js";
 import { contractNamed } from "./contractCliDescription.js";
-import {
-  inspectWithService,
-  registerContractCommand,
-} from "./contractCommand.js";
+import { registerContractCommand } from "./contractCommand.js";
+import { inspectWithService } from "./contractCommandRunners.js";
 import type { CliInstance } from "./types.js";
 
-/** Report what static analysis recovers from one shipped artifact. */
 export const registerReleaseExposureCommands = (
   cli: CliInstance,
   logger: Logger,
@@ -49,21 +47,20 @@ export const registerReleaseExposureCommands = (
       },
     },
     async (input, context) => {
-      const projected = await inspect(input, context);
+      const outcome = await inspect(input, context);
       const failOn = context.cliOptions.fail_on;
       if (
         failOn !== undefined &&
-        projected !== null &&
-        typeof projected === "object" &&
-        "normalized_result" in projected
+        outcome.failure === undefined &&
+        isRecord(outcome.value)
       ) {
         const report = releaseExposureReportSchema.safeParse(
-          projected.normalized_result,
+          outcome.value.normalized_result,
         );
         if (report.success && exposureMeetsFailOn(report.data, failOn))
           process.exitCode = 3;
       }
-      return projected;
+      return outcome;
     },
   );
 };

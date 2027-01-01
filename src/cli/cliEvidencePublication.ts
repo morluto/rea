@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
+import type { CliEvidenceRetention } from "./cliEvidenceRetention.js";
 
 export interface PublishedEvidenceReceipt {
   readonly path?: string;
@@ -7,13 +8,34 @@ export interface PublishedEvidenceReceipt {
 }
 
 interface PublicationContext {
+  settled?: true;
   receipt?: PublishedEvidenceReceipt;
+  readonly invocation?: CliPublicationInvocation;
 }
 const publication = new AsyncLocalStorage<PublicationContext>();
 
-/** Keep publication state in the invocation that owns delivery and formatting. */
-export const withCliEvidencePublication = <Value>(run: () => Value): Value =>
-  publication.run({}, run);
+export interface CliPublicationInvocation {
+  readonly agentBudgetSeed?: string | undefined;
+  readonly hasFilterOutput?: boolean | undefined;
+  readonly retention?: CliEvidenceRetention | undefined;
+}
+
+export const withCliEvidencePublication = <Value>(
+  run: () => Value,
+  invocation?: CliPublicationInvocation,
+): Value =>
+  publication.run(invocation === undefined ? {} : { invocation }, run);
+
+export const cliPublicationInvocation = (): CliPublicationInvocation =>
+  publication.getStore()?.invocation ?? {};
+
+export const settleCliEvidenceDelivery = (): void => {
+  const context = publication.getStore();
+  if (context !== undefined) context.settled = true;
+};
+
+export const cliEvidenceDeliverySettled = (): boolean =>
+  publication.getStore()?.settled === true;
 
 export const recordCliEvidencePublication = (
   receipt: PublishedEvidenceReceipt,
@@ -22,12 +44,17 @@ export const recordCliEvidencePublication = (
   if (context !== undefined) context.receipt = receipt;
 };
 
-/** Snapshot a receipt for output recovery after the invocation context ends. */
+export const clearCliEvidencePublication = (
+  expected: PublishedEvidenceReceipt,
+): void => {
+  const context = publication.getStore();
+  if (context?.receipt === expected) delete context.receipt;
+};
+
 export const cliEvidencePublicationReceipt = ():
   | PublishedEvidenceReceipt
   | undefined => publication.getStore()?.receipt;
 
-/** Preserve an already committed file when subsequent output selection fails. */
 export const retainCliPublicationOnError = <ErrorType extends AnalysisError>(
   error: ErrorType,
   receipt = cliEvidencePublicationReceipt(),

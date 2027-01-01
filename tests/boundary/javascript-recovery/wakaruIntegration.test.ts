@@ -10,27 +10,22 @@ import {
 } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
-import { describe, expect, it, vi } from "vitest";
-import { SafeOutputTree } from "../../../src/resources/SafeOutputTree.js";
-import { SafeOutputTreeCreationFailure } from "../../../src/resources/SafeOutputTreeCreationFailure.js";
+import { describe, expect, it } from "vitest";
 import { javascriptRecoveryResultSchema } from "../../../src/domain/javascript/javascriptRecovery.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { RECOVERY_LIMITS } from "../../../src/javascript/recovery/WakaruRelease.js";
-import {
-  assertRecoveryCleanup,
-  recoveryFixture,
-} from "../../fixtures/javascript-recovery/provider.js";
+import { expectProviderLaunchCleanup } from "../../support/process/expectProviderLaunchCleanup.js";
+import { failNextOutputTreeSetup } from "../../support/outputTreeSetupFailure.js";
+import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { recoveryFixture } from "../../fixtures/javascript-recovery/provider.js";
 import { readWithoutFifoWriter } from "../../fixtures/fifoInput.js";
 import { injectPublishedDirectoryCloseFailure } from "../../support/publishedDirectoryCloseFailure.js";
 
 const registerRecoveryProvenanceCases = () => {
   it("publishes exact bytes and mappings with source identity and no runtime-equivalence claim", async () => {
     const fixture = await recoveryFixture();
-    const result = await fixture.service.recover({
-      path: fixture.path,
-      output_directory: fixture.output,
-    });
+    const result = await fixture.recover();
     if (!result.ok) throw result.error;
     expect(parseEvidence(result.value)).toEqual(result.value);
     const value = javascriptRecoveryResultSchema.parse(
@@ -57,7 +52,7 @@ const registerRecoveryProvenanceCases = () => {
       "module.exports = 42;",
     );
     expect(result.value.confidence).toBe("derived");
-    await assertRecoveryCleanup(fixture.launches);
+    await expectProviderLaunchCleanup(fixture.launches);
   });
 
   it.each([
@@ -81,10 +76,7 @@ const registerRecoveryProvenanceCases = () => {
     "rejects %s, rolls back publication and cleans its processes",
     async (mode) => {
       const fixture = await recoveryFixture(mode);
-      const result = await fixture.service.recover({
-        path: fixture.path,
-        output_directory: fixture.output,
-      });
+      const result = await fixture.recover();
       if (result.ok) throw new Error("expected boundary failure");
       const error = projectAnalysisError(result.error);
       if (mode === "source-change" || mode === "engine-change") {
@@ -106,31 +98,25 @@ const registerRecoveryProvenanceCases = () => {
       await expect(access(fixture.output)).rejects.toMatchObject({
         code: "ENOENT",
       });
-      await assertRecoveryCleanup(fixture.launches);
+      await expectProviderLaunchCleanup(fixture.launches);
     },
   );
 
   it("rejects byte ranges splitting a UTF-8 code point", async () => {
     const fixture = await recoveryFixture("utf8-range", "🎯");
-    const result = await fixture.service.recover({
-      path: fixture.path,
-      output_directory: fixture.output,
-    });
+    const result = await fixture.recover();
     if (result.ok) throw new Error("expected invalid UTF-8 boundary");
     expect(JSON.stringify(projectAnalysisError(result.error))).toContain(
       "UTF-8 byte range",
     );
-    await assertRecoveryCleanup(fixture.launches);
+    await expectProviderLaunchCleanup(fixture.launches);
   });
 };
 
 const registerRecoveryReleaseAndPartialCases = () => {
   it("accepts a later release on the verified major line with additive report fields", async () => {
     const fixture = await recoveryFixture("additive");
-    const result = await fixture.service.recover({
-      path: fixture.path,
-      output_directory: fixture.output,
-    });
+    const result = await fixture.recover();
     if (!result.ok) throw result.error;
     const value = javascriptRecoveryResultSchema.parse(
       result.value.normalized_result,
@@ -160,15 +146,12 @@ const registerRecoveryReleaseAndPartialCases = () => {
         message: "future warning",
       },
     ]);
-    await assertRecoveryCleanup(fixture.launches);
+    await expectProviderLaunchCleanup(fixture.launches);
   });
 
   it("retains valid partial output and exact failure diagnostics", async () => {
     const fixture = await recoveryFixture("partial");
-    const result = await fixture.service.recover({
-      path: fixture.path,
-      output_directory: fixture.output,
-    });
+    const result = await fixture.recover();
     if (!result.ok) throw result.error;
     const value = javascriptRecoveryResultSchema.parse(
       result.value.normalized_result,
@@ -179,7 +162,7 @@ const registerRecoveryReleaseAndPartialCases = () => {
       warnings: [{ is_error: true, kind: "parse_error" }],
     });
     expect(value.modules).toHaveLength(1);
-    await assertRecoveryCleanup(fixture.launches);
+    await expectProviderLaunchCleanup(fixture.launches);
   });
 };
 
@@ -198,10 +181,7 @@ describe.skipIf(process.platform !== "linux" || process.arch !== "x64")(
       const fixture = await recoveryFixture();
       await mkdir(fixture.output);
       await writeFile(join(fixture.output, "keep.txt"), "keep");
-      const result = await fixture.service.recover({
-        path: fixture.path,
-        output_directory: fixture.output,
-      });
+      const result = await fixture.recover();
       if (result.ok) throw new Error("expected existing-output rejection");
       expect(projectAnalysisError(result.error)).toMatchObject({
         code: "invalid_request",
@@ -216,13 +196,10 @@ describe.skipIf(process.platform !== "linux" || process.arch !== "x64")(
     it("cancels an active recovery and verifies owned cleanup", async () => {
       const fixture = await recoveryFixture("hang");
       const controller = new AbortController();
-      const resultPromise = fixture.service.recover(
-        { path: fixture.path, output_directory: fixture.output },
-        { signal: controller.signal },
-      );
+      const resultPromise = fixture.recover({}, { signal: controller.signal });
       const deadline = Date.now() + 10000;
       while (true) {
-        const run = fixture.launches[1];
+        const run = fixture.launches[3];
         if (
           run?.cwd !== undefined &&
           (await access(join(run.cwd, "recovery-started")).then(
@@ -242,15 +219,12 @@ describe.skipIf(process.platform !== "linux" || process.arch !== "x64")(
       await expect(access(fixture.output)).rejects.toMatchObject({
         code: "ENOENT",
       });
-      await assertRecoveryCleanup(fixture.launches);
+      await expectProviderLaunchCleanup(fixture.launches);
     });
 
     it("reports cleanup failure and retains the workspace named by the error", async () => {
       const fixture = await recoveryFixture("cleanup-failure");
-      const result = await fixture.service.recover({
-        path: fixture.path,
-        output_directory: fixture.output,
-      });
+      const result = await fixture.recover();
       if (result.ok) throw new Error("expected cleanup failure");
       expect(projectAnalysisError(result.error).code).toBe(
         "cleanup_incomplete",
@@ -269,10 +243,7 @@ describe.skipIf(process.platform !== "linux" || process.arch !== "x64")(
 
     it("rejects an incompatible engine with its observed version", async () => {
       const fixture = await recoveryFixture("wrong-version");
-      const result = await fixture.service.recover({
-        path: fixture.path,
-        output_directory: fixture.output,
-      });
+      const result = await fixture.recover();
       if (result.ok) throw new Error("expected version failure");
       expect(JSON.stringify(projectAnalysisError(result.error))).toContain(
         "wakaru 0.0.0",
@@ -280,7 +251,7 @@ describe.skipIf(process.platform !== "linux" || process.arch !== "x64")(
       expect(projectAnalysisError(result.error).code).toBe(
         "capability_unavailable",
       );
-      await assertRecoveryCleanup(fixture.launches);
+      await expectProviderLaunchCleanup(fixture.launches);
     });
   },
 );
@@ -290,29 +261,9 @@ describe.skipIf(process.platform !== "linux" || process.arch !== "x64")(
   () => {
     it("retains a setup-failed publication tree for provider cleanup retry", async () => {
       const fixture = await recoveryFixture();
-      const createTree = SafeOutputTree.create.bind(SafeOutputTree);
-      let cleanupAttempts = 0;
-      const create = vi
-        .spyOn(SafeOutputTree, "create")
-        .mockImplementationOnce(async (outputRoot, platform) => {
-          const tree = await createTree(outputRoot, platform);
-          const rollbackTree = tree.rollback.bind(tree);
-          vi.spyOn(tree, "rollback").mockImplementation(async () => {
-            cleanupAttempts += 1;
-            if (cleanupAttempts === 1)
-              throw new Error("injected first cleanup failure");
-            return rollbackTree();
-          });
-          throw new SafeOutputTreeCreationFailure(
-            new Error("injected post-acquisition setup failure"),
-            tree,
-          );
-        });
+      const setup = failNextOutputTreeSetup();
       try {
-        const result = await fixture.service.recover({
-          path: fixture.path,
-          output_directory: fixture.output,
-        });
+        const result = await fixture.recover();
         if (result.ok) throw new Error("expected setup failure");
         expect(projectAnalysisError(result.error).code).toBe(
           "cleanup_incomplete",
@@ -329,12 +280,12 @@ describe.skipIf(process.platform !== "linux" || process.arch !== "x64")(
         });
         await expect(access(fixture.output)).resolves.toBeUndefined();
       } finally {
-        create.mockRestore();
+        setup.restore();
       }
       if (fixture.provider.close === undefined)
         throw new Error("Expected Wakaru cleanup capability");
       await fixture.provider.close();
-      expect(cleanupAttempts).toBe(2);
+      expect(setup.cleanupAttempts()).toBe(2);
       await expect(access(fixture.output)).rejects.toMatchObject({
         code: "ENOENT",
       });
@@ -346,10 +297,7 @@ describe.skipIf(process.platform !== "linux" || process.arch !== "x64")(
         fixture.output,
       );
       try {
-        const result = await fixture.service.recover({
-          path: fixture.path,
-          output_directory: fixture.output,
-        });
+        const result = await fixture.recover();
         if (!result.ok) throw result.error;
         const published = javascriptRecoveryResultSchema.parse(
           result.value.normalized_result,
@@ -368,7 +316,7 @@ describe.skipIf(process.platform !== "linux" || process.arch !== "x64")(
           failure.restore();
         }
       }
-      await assertRecoveryCleanup(fixture.launches);
+      await expectProviderLaunchCleanup(fixture.launches);
     });
 
     it("retains published recovery and its result while cleanup remains unresolved", async () => {
@@ -378,10 +326,7 @@ describe.skipIf(process.platform !== "linux" || process.arch !== "x64")(
         true,
       );
       try {
-        const result = await fixture.service.recover({
-          path: fixture.path,
-          output_directory: fixture.output,
-        });
+        const result = await fixture.recover();
         if (result.ok) throw new Error("Expected unresolved cleanup");
         expect(result.error.cleanupIncomplete).toBe(true);
         expect(result.error.partialObservation).toMatchObject({
@@ -420,7 +365,7 @@ describe.skipIf(process.platform !== "linux" || process.arch !== "x64")(
       await expect(
         access(join(fixture.output, "manifest.json")),
       ).resolves.toBeUndefined();
-      await assertRecoveryCleanup(fixture.launches);
+      await expectProviderLaunchCleanup(fixture.launches);
     });
   },
 );
@@ -434,10 +379,9 @@ describe.skipIf(process.platform !== "linux" || process.arch !== "x64")(
       await symlink("target/child", join(fixture.root, "link"));
       const selected = `${fixture.root}/link/../selected.js`;
       await writeFile(selected, "export const selected = true;\n");
-      const result = await fixture.service.recover({
+      const result = await fixture.recover({
         path: selected,
         additional_paths: [fixture.path],
-        output_directory: fixture.output,
       });
       if (!result.ok) throw result.error;
       const value = javascriptRecoveryResultSchema.parse(
@@ -468,7 +412,7 @@ describe.skipIf(process.platform !== "linux" || process.arch !== "x64")(
           original_path: sources[index]!.path,
           original_sha256: sources[index]!.sha256,
         });
-      await assertRecoveryCleanup(fixture.launches);
+      await expectProviderLaunchCleanup(fixture.launches);
     });
   },
 );
@@ -482,10 +426,8 @@ describe.skipIf(process.platform !== "linux" || process.arch !== "x64")(
         const fixture = await recoveryFixture();
         const additional = join(fixture.root, name);
         await writeFile(additional, "export const value = 1;");
-        const result = await fixture.service.recover({
-          path: fixture.path,
+        const result = await fixture.recover({
           additional_paths: [additional],
-          output_directory: fixture.output,
         });
         if (result.ok)
           throw new Error("expected unsupported input-layout failure");
@@ -512,11 +454,7 @@ describe.skipIf(process.platform !== "linux" || process.arch !== "x64")(
       const additional = join(nested, "selected.js");
       const content = "export const target = '🎯';\n";
       await writeFile(additional, content);
-      const result = await fixture.service.recover({
-        path: fixture.path,
-        additional_paths: [additional],
-        output_directory: fixture.output,
-      });
+      const result = await fixture.recover({ additional_paths: [additional] });
       if (!result.ok) throw result.error;
       const value = javascriptRecoveryResultSchema.parse(
         result.value.normalized_result,
@@ -549,7 +487,7 @@ describe.skipIf(process.platform !== "linux" || process.arch !== "x64")(
       }
       const manifest = JSON.parse(await readFile(value.manifest.path, "utf8"));
       expect(manifest.additional_sources).toEqual(value.additional_sources);
-      await assertRecoveryCleanup(fixture.launches);
+      await expectProviderLaunchCleanup(fixture.launches);
     });
 
     it.each([
@@ -562,11 +500,7 @@ describe.skipIf(process.platform !== "linux" || process.arch !== "x64")(
       const fixture = await recoveryFixture(mode, "a");
       const additional = join(fixture.root, "chunk.js");
       await writeFile(additional, mode === "secondary-utf8" ? "🎯" : "bc");
-      const result = await fixture.service.recover({
-        path: fixture.path,
-        additional_paths: [additional],
-        output_directory: fixture.output,
-      });
+      const result = await fixture.recover({ additional_paths: [additional] });
       if (result.ok) throw new Error("expected per-source validation failure");
       const code = projectAnalysisError(result.error).code;
       if (mode === "secondary-change" || mode === "redistribute")
@@ -584,7 +518,7 @@ describe.skipIf(process.platform !== "linux" || process.arch !== "x64")(
       await expect(access(fixture.output)).rejects.toMatchObject({
         code: "ENOENT",
       });
-      await assertRecoveryCleanup(fixture.launches);
+      await expectProviderLaunchCleanup(fixture.launches);
     });
 
     it("rejects aggregate input overflow before launching the engine", async () => {
@@ -596,11 +530,7 @@ describe.skipIf(process.platform !== "linux" || process.arch !== "x64")(
       } finally {
         await handle.close();
       }
-      const result = await fixture.service.recover({
-        path: fixture.path,
-        additional_paths: [additional],
-        output_directory: fixture.output,
-      });
+      const result = await fixture.recover({ additional_paths: [additional] });
       if (result.ok) throw new Error("expected aggregate capacity failure");
       expect(projectAnalysisError(result.error).code).toBe(
         "resource_constraint",
@@ -614,10 +544,7 @@ describe.skipIf(process.platform !== "linux" || process.arch !== "x64")(
     it("rejects non-UTF-8 input before launching recovery", async () => {
       const fixture = await recoveryFixture();
       await writeFile(fixture.path, Buffer.from([0xff, 0xfe]));
-      const result = await fixture.service.recover({
-        path: fixture.path,
-        output_directory: fixture.output,
-      });
+      const result = await fixture.recover();
       if (result.ok) throw new Error("expected malformed source failure");
       expect(projectAnalysisError(result.error).code).toBe("invalid_request");
       expect(fixture.launches).toHaveLength(0);
@@ -636,10 +563,7 @@ describe.skipIf(process.platform !== "linux" || process.arch !== "x64")(
       const fifoPath = join(dirname(fixture.path), "pipe.js");
       await promisify(execFile)("mkfifo", [fifoPath]);
       const outcome = await readWithoutFifoWriter(fifoPath, () =>
-        fixture.service.recover({
-          path: fifoPath,
-          output_directory: fixture.output,
-        }),
+        fixture.recover({ path: fifoPath }),
       );
       if (outcome.state !== "completed")
         throw new Error("Recovery input read waited for a FIFO writer");
@@ -651,6 +575,35 @@ describe.skipIf(process.platform !== "linux" || process.arch !== "x64")(
       await expect(access(fixture.output)).rejects.toMatchObject({
         code: "ENOENT",
       });
+    });
+  },
+);
+
+describe.skipIf(process.platform !== "linux" || process.arch !== "x64")(
+  "Wakaru limiter admission",
+  () => {
+    it("refuses a limiter that is not util-linux prlimit before running Wakaru", async () => {
+      const directory = await createTestTempDirectory("rea-wakaru-limiter-");
+      const limiter = join(directory, "prlimit");
+      await writeFile(limiter, '#!/bin/sh\necho "prlimit 1.0"\n', {
+        mode: 0o700,
+      });
+      const fixture = await recoveryFixture("normal", undefined, {
+        REA_JAVASCRIPT_PRLIMIT_COMMAND: limiter,
+      });
+      const result = await fixture.recover();
+      if (result.ok) throw new Error("expected limiter refusal");
+      expect(result.error).toMatchObject({
+        _tag: "AnalysisCapabilityUnavailableError",
+        diagnostics: {
+          configuration_key: "REA_JAVASCRIPT_PRLIMIT_COMMAND",
+          configured: limiter,
+        },
+      });
+      expect(fixture.launches.map((launch) => launch.args)).toEqual([
+        ["--version"],
+      ]);
+      await expectProviderLaunchCleanup(fixture.launches);
     });
   },
 );

@@ -11,16 +11,19 @@ import {
 import {
   AnalysisCapabilityUnavailableError,
   AnalysisTimeoutError,
+  type CancelledOptions,
+  type CarriedCancellationReason,
   cancelledBy,
   carriedReason,
 } from "../domain/analysisErrorCore.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
+import { ownershipPreparationError } from "../providers/ownedProcessAvailability.js";
 import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
 import {
   InternalInvariantError,
   invariantViolation,
 } from "../domain/internalInvariant.js";
-import { jsonValueSchema, type JsonValue } from "../domain/jsonValue.js";
+import type { JsonValue } from "../domain/jsonValue.js";
 import { err, ok, type Result } from "../domain/result.js";
 import {
   prepareOwnedCommand,
@@ -46,7 +49,6 @@ export interface JadxJavaProbeOptions {
   readonly resourceOwner: RetainedResourceScope;
   readonly signal?: AbortSignal | undefined;
   readonly operation?: string;
-  /** The Android operation owns this deadline; the probe also has its own bound. */
   readonly operationDeadline?: {
     readonly signal: AbortSignal;
     readonly timeoutMs: number;
@@ -58,7 +60,6 @@ export interface JadxJavaProbeOptions {
 }
 
 export interface JadxJavaProbeRefusal {
-  /** Actual preparation record; retained without changing timeout or fallback policy. */
   readonly inspectionFailure?: ProcessInspectionFailure;
   readonly code:
     | "runtime_missing"
@@ -104,7 +105,29 @@ const projectRefusal = (
     },
   );
 };
-/** Interpret one complete module listing before joining final cleanup. */
+
+export const JADX_JVM_BASE_ARGUMENTS = ["-XX:-UsePerfData"] as const;
+
+export const jadxProbeCancellation = (
+  cancellation: CarriedCancellationReason,
+  options: JadxJavaProbeOptions,
+  context: CancelledOptions = {},
+  inspectionCancellation?: AnalysisError,
+): AnalysisError => {
+  const operation = options.operation ?? "inspect_jadx_configuration";
+  const deadline = options.operationDeadline;
+  const reason = cancellation.carried;
+  if (deadline?.signal.aborted === true && reason === deadline.signal.reason)
+    return new AnalysisTimeoutError(operation, deadline.timeoutMs, {
+      ...context,
+      cause: reason,
+      ...jadxOperationTimeoutGuidance(deadline.timeoutMs),
+    });
+  return (
+    inspectionCancellation ?? cancelledBy(operation, cancellation, context)
+  );
+};
+
 export const inspectJadxJava = async (
   java: string,
   environment: Readonly<Record<string, string | undefined>>,
@@ -112,14 +135,16 @@ export const inspectJadxJava = async (
 ): Promise<Result<JavaModules, JadxJavaProbeRefusal>> => {
   const operation = options.operation ?? "inspect_jadx_configuration";
   try {
-    return await options.resourceOwner.run(async () => {
+    const probe = async (): Promise<
+      Result<JavaModules, JadxJavaProbeRefusal>
+    > => {
       let observed: Result<JavaModules, JadxJavaProbeRefusal> | undefined;
       try {
         await prepareOwnedCommand(options.signal);
         await runOwnedCommand(
           {
             command: java,
-            arguments: ["--list-modules"],
+            arguments: ["--list-modules", ...JADX_JVM_BASE_ARGUMENTS],
             runId: randomUUID(),
             expectedCommand: null,
             hostEnvironment: environment,
@@ -140,7 +165,6 @@ export const inspectJadxJava = async (
               : { launcher: options.launcher }),
           },
         );
-        // runOwnedCommand observes every completed run before it resolves.
         if (observed === undefined)
           throw invariantViolation(
             "Java probe completed without an observation",
@@ -189,22 +213,12 @@ export const inspectJadxJava = async (
                 }
               : {}),
           };
-          primary =
-            options.operationDeadline?.signal.aborted === true &&
-            reason === options.operationDeadline.signal.reason
-              ? new AnalysisTimeoutError(
-                  operation,
-                  options.operationDeadline.timeoutMs,
-                  {
-                    ...errorOptions,
-                    cause: reason,
-                    ...jadxOperationTimeoutGuidance(
-                      options.operationDeadline.timeoutMs,
-                    ),
-                  },
-                )
-              : (inspectionCancellation ??
-                cancelledBy(operation, carriedReason(reason), errorOptions));
+          primary = jadxProbeCancellation(
+            carriedReason(reason),
+            options,
+            errorOptions,
+            inspectionCancellation,
+          );
         } else if (inspectionCancellation !== undefined) {
           primary = inspectionCancellation;
         } else if (
@@ -227,32 +241,15 @@ export const inspectJadxJava = async (
           command?.reason !== "timeout" &&
           hostConstraint === undefined
         ) {
-          primary = new ProviderAdapterError("jadx", operation, {
-            cause,
-            ...(output === undefined ? {} : { capturedOutput: output }),
-            diagnostics: {
-              stage: "ownership_preparation",
-              ...(!(
-                preparation instanceof DarwinProcessOwnershipInspectionError
-              ) || preparation.compilerOutcome === undefined
-                ? {}
-                : {
-                    compiler_outcome: jsonValueSchema.parse(
-                      preparation.compilerOutcome,
-                    ),
-                  }),
-            },
-          });
+          primary = ownershipPreparationError("jadx", operation, cause, output);
         } else if (cause instanceof AnalysisError) {
           primary = cause;
         } else if (cause instanceof InternalInvariantError) {
-          // A REA defect says nothing about the selected Java runtime.
           primary = new ProviderAdapterError("jadx", operation, {
             cause,
             ...(output === undefined ? {} : { capturedOutput: output }),
           });
         } else if (hostConstraint !== undefined) {
-          // The host, not the selected Java runtime, refused this launch.
           primary = classifyLaunchFailure(hostConstraint, {
             providerId: "jadx",
             operation,
@@ -288,6 +285,9 @@ export const inspectJadxJava = async (
           );
         throw bindProcessInspectionCancellations(cause, primary, operation);
       }
+    };
+    return await options.resourceOwner.run(probe, options.signal, (reason) => {
+      throw jadxProbeCancellation(carriedReason(reason), options);
     });
   } catch (cause: unknown) {
     if (cause instanceof AnalysisError) throw cause;
@@ -295,7 +295,6 @@ export const inspectJadxJava = async (
   }
 };
 
-/** A launch the host refused for capacity or argument size, not the runtime's fault. */
 const hostLaunchConstraint = (
   command: Pick<OwnedCommandFailure, "processError"> | undefined,
   cause: unknown,

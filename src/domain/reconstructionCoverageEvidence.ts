@@ -27,7 +27,6 @@ const packageAuthorities: Readonly<
   "authority-independence": ["shipped-artifact", "live-observation"],
 };
 
-/** Qualify only the Evidence cited by this verifier observation. */
 export const verifierHasComparableEvidence = (
   result: VerifierResult,
   contract: ReconstructionVerifierContract,
@@ -35,7 +34,6 @@ export const verifierHasComparableEvidence = (
 ): boolean =>
   hasComparableEvidence(result.evidence_ids, [contract.authority], records);
 
-/** Runtime package claims need observations; static package audits can be derived. */
 export const packageProofHasComparableEvidence = (
   proof: PackageProof,
   records: ReadonlyMap<string, Evidence>,

@@ -13,7 +13,6 @@ it.each([
   ["win32", "\\\\?\\C:\\tools\\adb.exe", true],
   ["win32", "//server//share/adb.exe", true],
   ["win32", "\\tools\\adb.exe", false],
-  // Repeated separators without a share still resolve on the current drive.
   ["win32", "///tools/adb.exe", false],
   ["win32", "\\\\\\tools\\adb.exe", false],
   ["win32", "\\\\server", false],
@@ -43,6 +42,28 @@ it("resolves absolute POSIX paths independently of an unavailable cwd", () => {
   }
 });
 
+it("resolves qualified Windows paths independently of an unavailable cwd", () => {
+  const cwd = vi.spyOn(process, "cwd").mockImplementation(() => {
+    throw new Error("working directory was removed");
+  });
+  try {
+    expect(
+      absoluteCallerPath("C:\\tools\\adb.exe", { platform: "win32" }),
+    ).toBe("C:\\tools\\adb.exe");
+    expect(
+      absoluteCallerPath("\\\\server\\share\\adb.exe", { platform: "win32" }),
+    ).toBe("\\\\server\\share\\adb.exe");
+    expect(
+      absoluteCallerPath("\\tools\\adb.exe", {
+        cwd: "D:\\work",
+        platform: "win32",
+      }),
+    ).toBe("D:\\tools\\adb.exe");
+  } finally {
+    cwd.mockRestore();
+  }
+});
+
 it("keeps POSIX parent components for the filesystem to resolve", () => {
   const posix = { cwd: "/work", platform: "linux" } as const;
   expect(absoluteCallerPath("link/../sample", posix)).toBe(
@@ -61,7 +82,6 @@ it("removes only POSIX spellings that cannot change the named file", () => {
   expect(absoluteCallerPath("/x/./y", posix)).toBe("/x/y");
   expect(absoluteCallerPath("sample", { ...posix, cwd: "/" })).toBe("/sample");
   expect(absoluteCallerPath("/", posix)).toBe("/");
-  // A trailing separator or `.` still requires a directory.
   expect(absoluteCallerPath("sample/", posix)).toBe("/work/sample/");
   expect(absoluteCallerPath("sample/.", posix)).toBe("/work/sample/");
   expect(absoluteCallerPath("a//b//", posix)).toBe("/work/a/b/");
@@ -113,7 +133,6 @@ it("keeps unselected Windows share paths lexical", () => {
 it("refuses POSIX resolution from a Windows working directory instead of recursing", () => {
   const cwd = vi.spyOn(process, "cwd").mockReturnValue("C:\\work");
   try {
-    // A POSIX PATH search on a Windows host reached this with a relative entry.
     expect(() => absoluteCallerPath("bin/uv", { platform: "linux" })).toThrow(
       TypeError,
     );

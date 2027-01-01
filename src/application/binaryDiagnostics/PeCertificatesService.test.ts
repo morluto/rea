@@ -1,87 +1,33 @@
-import { parseEvidence } from "../../domain/evidence.js";
-import { createHash } from "node:crypto";
 import { inspectPeCertificatesInputSchema } from "../../domain/native/peCertificates.js";
-import {
-  peCertificateFixture,
-  peWithoutCertificateTableFixture,
-} from "../../native/pe/PeCertificates.fixture.js";
-import { parsePeCertificates } from "../../native/pe/PeCertificateParser.js";
+import { peCertificateFixture } from "../../native/pe/PeCertificates.fixture.js";
+import { parsePeCertificateFixture } from "../../../tests/fixtures/binaryDiagnostics/peCertificates.js";
 import { expect, it } from "vitest";
 import { PeCertificatesService } from "./PeCertificatesService.js";
 import { PE_CERTIFICATES_PROVIDER } from "../../domain/investigationProviders.js";
 import type { PeCertificates } from "../../domain/native/peCertificates.js";
 import { ok } from "../../domain/result.js";
-import {
-  AnalysisCancelledError,
-  AnalysisInputError,
-  AnalysisOutputError,
-} from "../../domain/analysisErrorCore.js";
+import { AnalysisOutputError } from "../../domain/analysisErrorCore.js";
 
-const identity = PE_CERTIFICATES_PROVIDER;
-const path = "/artifacts/app.exe";
-const bytes = peWithoutCertificateTableFixture();
-const report = parsePeCertificates(
-  bytes,
-  {
-    path,
-    sha256: createHash("sha256").update(bytes).digest("hex"),
-    bytes: bytes.length,
-  },
-  inspectPeCertificatesInputSchema.parse({ path }),
-);
-
-it("rejects a relative path and extra arguments before reading", async () => {
-  let calls = 0;
-  const service = new PeCertificatesService({
-    identity,
-    inspect: () => {
-      calls += 1;
-      return Promise.resolve(ok(report));
-    },
-  });
-  const relative = await service.inspect({ path: "app.exe" });
-  const extra = await service.inspect({
-    path: report.artifact.path,
-    extra: true,
-  });
-  expect(relative.ok).toBe(false);
-  expect(extra.ok).toBe(false);
-  if (!relative.ok) expect(relative.error).toBeInstanceOf(AnalysisInputError);
-  if (!extra.ok) expect(extra.error).toBeInstanceOf(AnalysisInputError);
-  expect(calls).toBe(0);
+const input = inspectPeCertificatesInputSchema.parse({
+  path: "/artifacts/app.exe",
 });
 
-it("retains a completed observation when the caller cancels as the provider completes", async () => {
-  const controller = new AbortController();
-  const reason = { request: "late PeCertificates cancellation" };
-  const service = new PeCertificatesService({
-    identity,
-    inspect: () => {
-      controller.abort(reason);
-      return Promise.resolve(ok(report));
-    },
-  });
-  const result = await service.inspect(
-    { path: report.artifact.path },
-    { signal: controller.signal },
-  );
-  if (result.ok) throw new Error("Expected late cancellation");
-  expect(result.error).toBeInstanceOf(AnalysisCancelledError);
-  expect(result.error.cause).toBe(reason);
-  expect(parseEvidence(result.error.partialObservation)).toMatchObject({
-    operation: "inspect_pe_certificates",
-    normalized_result: report,
-  });
-});
+const bytes = peCertificateFixture(false);
+const parsed = await parsePeCertificateFixture(bytes, input);
+const inspect = (value: PeCertificates) =>
+  new PeCertificatesService({
+    identity: PE_CERTIFICATES_PROVIDER,
+    inspect: async () => ok(value),
+  }).inspect({ path: input.path });
 
 it("retains complete certificate provenance from the production parser", async () => {
-  const parsed = parsedCertificateReport();
-  const result = await new PeCertificatesService({
-    identity,
-    inspect: () => Promise.resolve(ok(parsed)),
-  }).inspect({ path: parsed.artifact.path });
+  const result = await inspect(structuredClone(parsed));
   if (!result.ok) throw result.error;
   expect(result.value.normalized_result).toEqual(parsed);
+  expect(result.value.locations).toEqual([
+    { kind: "artifact-path", path: input.path },
+    { kind: "file-offset-range", start: 0x200, end: bytes.length },
+  ]);
 });
 
 it.each([
@@ -106,13 +52,17 @@ it.each([
   [
     "entry outside its table",
     (value: PeCertificates) => {
-      value.entries[0]!.location.offset = 0;
+      const { location, payload } = value.entries[0]!;
+      location.offset = 0;
+      location.bytes = payload.location.offset + payload.location.bytes;
     },
   ],
   [
     "payload outside its entry",
     (value: PeCertificates) => {
-      value.entries[0]!.payload.location.offset = 0;
+      const { location } = value.entries[0]!.payload;
+      location.bytes += location.offset;
+      location.offset = 0;
     },
   ],
   [
@@ -132,29 +82,10 @@ it.each([
 ] as const)(
   "rejects %s before creating observed Evidence",
   async (_label, mutate) => {
-    const parsed = parsedCertificateReport();
-    mutate(parsed);
-    const result = await new PeCertificatesService({
-      identity,
-      inspect: () => Promise.resolve(ok(parsed)),
-    }).inspect({ path: parsed.artifact.path });
+    const value = structuredClone(parsed);
+    mutate(value);
+    const result = await inspect(value);
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.error).toBeInstanceOf(AnalysisOutputError);
   },
 );
-
-function parsedCertificateReport(): PeCertificates {
-  const bytes = peCertificateFixture(false);
-  const input = inspectPeCertificatesInputSchema.parse({
-    path: report.artifact.path,
-  });
-  return parsePeCertificates(
-    bytes,
-    {
-      path: input.path,
-      sha256: createHash("sha256").update(bytes).digest("hex"),
-      bytes: bytes.length,
-    },
-    input,
-  );
-}

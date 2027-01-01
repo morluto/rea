@@ -7,7 +7,6 @@ import { SigrokRecordingProvider } from "../../../src/signals/SigrokRecordingPro
 import { SignalRecordingService } from "../../../src/application/signals/SignalRecordingService.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
-// Real kernel-limit verification with a synthetic producer; real sigrok has its own verifier.
 it.skipIf(process.platform !== "linux")(
   "enforces both address-space limits before any producer allocation",
   async () => {

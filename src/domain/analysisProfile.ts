@@ -4,7 +4,6 @@ import { digestCanonicalValue } from "./canonicalDigest.js";
 import { jsonObjectSchema, type JsonValue } from "./jsonValue.js";
 import { digestSchema } from "./../domain/digests.js";
 
-/** Concrete provider identity committed by an analysis profile. */
 export const committedProviderSchema = z.strictObject({
   id: z.string().min(1),
   name: z.string().min(1),
@@ -16,7 +15,6 @@ const unsignedAnalysisProfileSchema = z.strictObject({
   parameters: jsonObjectSchema,
 });
 
-/** Canonical, provider-neutral commitment to analysis-affecting semantics. */
 export const analysisProfileSchema = unsignedAnalysisProfileSchema
   .extend({ digest: digestSchema })
   .superRefine((profile, context) => {
@@ -51,7 +49,6 @@ export const createAnalysisProfile = (
   });
 };
 
-/** Exact provider identity, including unknown Evidence versions, without interpreting parameters. */
 export const committedProvidersEqual = (
   left: Readonly<{ id: string; name: string; version: string | null }>,
   right: Readonly<{ id: string; name: string; version: string | null }>,
@@ -60,7 +57,6 @@ export const committedProvidersEqual = (
   left.name === right.name &&
   left.version === right.version;
 
-/** Compare two already-validated commitments without interpreting parameters. */
 export const analysisProfilesEqual = (
   left: AnalysisProfileCommitment,
   right: AnalysisProfileCommitment,

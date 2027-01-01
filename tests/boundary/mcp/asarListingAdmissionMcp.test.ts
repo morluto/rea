@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { expect, onTestFinished } from "vitest";
 
 import { artifactInventoryResultSchema } from "../../../src/domain/artifactGraph.js";
-import { inventoryEvidence } from "../../fixtures/artifactComparisonMcp.js";
+import { inventoryEvidence } from "../../fixtures/inspectionInventoryEvidence.js";
 import { nestedAsarHeader } from "../../fixtures/asarHeader.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -22,8 +22,8 @@ mcpTest(
       client.callTool({ name: "inspect_artifact", arguments: {} });
     const refused = await inspect();
     expect(parseMcpToolError(refused).error).toMatchObject({
-      code: "truncated",
-      category: "truncated",
+      code: "partial",
+      category: "partial",
       details: {
         admission: "asar-listing",
         limit: { setting: "asar.max_listing_bytes", unit: "bytes" },

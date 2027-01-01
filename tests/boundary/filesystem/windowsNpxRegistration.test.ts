@@ -1,22 +1,30 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { join, isAbsolute } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { Client } from "@modelcontextprotocol/client";
 import {
   StdioClientTransport,
   getDefaultEnvironment,
 } from "@modelcontextprotocol/client/stdio";
 import { expect, it, vi } from "vitest";
+
+import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { z } from "zod";
 import { configureClientConfiguration } from "../../../src/application/SetupClientConfiguration.js";
 import { readClientRegistrationStatuses } from "../../../src/application/ClientRegistrationStatus.js";
-import { currentClientRegistrationCommand } from "../../../src/application/ClientRegistrationIdentity.js";
+import {
+  classifyClientRegistrationCommand,
+  currentClientRegistrationCommand,
+} from "../../../src/application/ClientRegistrationIdentity.js";
 import { systemUninstallHost } from "../../../src/application/Uninstall.js";
 import { PRODUCT_IDENTITY } from "../../../src/identity.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { supportedClientRegistrationProfile } from "../../fixtures/clientRegistrationProfile.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { npmCmdShim } from "../../fixtures/npmCmdShim.js";
+import { registrationEnvironment } from "../../support/cli/registrationEnvironment.js";
+import { processTest } from "../../support/process/processFixture.js";
 
-// These writer tests model setup running from REA's actual entrypoint, not Vitest's worker.
 vi.mock(
   "../../../src/process/CurrentEntrypointPath.js",
   async (importOriginal) => {
@@ -39,6 +47,41 @@ const configurationSchema = z.object({
     rea: z.object({ command: z.string(), args: z.array(z.string()) }),
   }),
 });
+
+it.skipIf(process.platform !== "win32").each(["global", "local"] as const)(
+  "identifies the Windows %s npm shim selected by a bare rea command",
+  async (layout) => {
+    const root = await createTestTempDirectory("rea-windows-bare-shim-");
+    const script = join(
+      root,
+      "node_modules",
+      PRODUCT_IDENTITY.packageName,
+      "scripts",
+      "rea.mjs",
+    );
+    const bin = layout === "local" ? join(root, "node_modules", ".bin") : root;
+    const targetDirectory = layout === "local" ? ".." : "node_modules";
+    const target = `${targetDirectory}\\${PRODUCT_IDENTITY.packageName}\\scripts\\rea.mjs`;
+    await mkdir(dirname(script), { recursive: true });
+    await mkdir(bin, { recursive: true });
+    await writeFile(script, "#!/usr/bin/env node\n");
+
+    const shim = join(bin, `${PRODUCT_IDENTITY.cliBinary}.cmd`);
+    const command = [PRODUCT_IDENTITY.cliBinary, "mcp"];
+    const lookup = {
+      environment: { PATH: bin, PATHEXT: ".COM;.EXE;.BAT;.CMD" },
+    };
+    await writeFile(shim, npmCmdShim(target));
+    expect(classifyClientRegistrationCommand(command, script, lookup)).toBe(
+      "owned",
+    );
+
+    await writeFile(shim, npmCmdShim(`%TARGET%\\${target}`));
+    expect(classifyClientRegistrationCommand(command, script, lookup)).toBe(
+      "unknown",
+    );
+  },
+);
 
 it.each([
   {
@@ -205,37 +248,107 @@ it.skipIf(process.platform !== "win32")(
         `@echo unexpected>"${marker}"\r\n@exit /b 73\r\n`,
       );
     await writeFile(join(home, ".npmrc"), "registry=http://127.0.0.1:9/\n");
-    const transport = new StdioClientTransport({
-      command: registration.command,
-      args: registration.args,
-      cwd: home,
-      env: getDefaultEnvironment(),
-      stderr: "pipe",
-    });
-    const client = new Client(
-      {
-        name: "windows-direct-registration",
-        version: "1",
-      },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
+    const transport = closedAfterTest(
+      new StdioClientTransport({
+        command: registration.command,
+        args: registration.args,
+        cwd: home,
+        env: getDefaultEnvironment(),
+        stderr: "pipe",
+      }),
     );
-    try {
-      await client.connect(transport);
-      expect(client.getServerVersion()?.version).toBe(
-        PRODUCT_IDENTITY.packageVersion,
-      );
-      const status = await client.callTool({
-        name: "binary_session",
-        arguments: {},
-      });
-      expect(status.isError).not.toBe(true);
-      expect(status.structuredContent).toMatchObject({
-        result: { open: false },
-      });
-      await expect(readFile(marker)).rejects.toMatchObject({ code: "ENOENT" });
-    } finally {
-      await client.close();
-      await transport.close();
+    const client = closedAfterTest(
+      new Client(
+        {
+          name: "windows-direct-registration",
+          version: "1",
+        },
+        { jsonSchemaValidator: createMcpSchemaValidation() },
+      ),
+    );
+    await client.connect(transport);
+    expect(client.getServerVersion()?.version).toBe(
+      PRODUCT_IDENTITY.packageVersion,
+    );
+    const status = await client.callTool({
+      name: "binary_session",
+      arguments: {},
+    });
+    expect(status.isError).not.toBe(true);
+    expect(status.structuredContent).toMatchObject({
+      result: { open: false },
+    });
+    await expect(readFile(marker)).rejects.toMatchObject({ code: "ENOENT" });
+  },
+);
+
+processTest.skipIf(process.platform !== "win32")(
+  "mcp add blocks an implicit MSIX-private launcher before writing client files",
+  async ({ processes }) => {
+    const home = await createTestTempDirectory("rea-msix-mcp-add-");
+    const environment = await registrationEnvironment(home, {
+      CLAUDE_CONFIG_DIR: home,
+    });
+    const isolatedConfig = join(home, ".claude.json");
+    const installed = join(home, "installed", "rea.mjs");
+    const privateEntry = join(
+      home,
+      "localappdata",
+      "Packages",
+      "Fixture_123",
+      "LocalCache",
+      "rea.mjs",
+    );
+    const original = '{"mcpServers":{"other":{"command":"unchanged"}}}\n';
+    const launcher = `import ${JSON.stringify(pathToFileURL(resolve("scripts/rea.mjs")).href)};\n`;
+    for (const entry of [installed, privateEntry]) {
+      await mkdir(dirname(entry), { recursive: true });
+      await writeFile(entry, launcher);
     }
+    await writeFile(isolatedConfig, original);
+    const run = (entry: string, args: readonly string[] = []) =>
+      processes.run(
+        process.execPath,
+        [entry, "mcp", "add", "--agent", "claude-code", "--json", ...args],
+        {
+          cwd: home,
+          env: environment,
+        },
+      );
+
+    const blocked = await run(privateEntry);
+    expect(blocked.exitCode, blocked.stderr).toBe(1);
+    expect(JSON.parse(blocked.stdout)).toMatchObject({
+      code: "VALIDATION_ERROR",
+      message: expect.stringContaining(
+        "inside the private storage of MSIX package Fixture_123",
+      ),
+      fieldErrors: [expect.objectContaining({ path: "command" })],
+    });
+    expect(await readFile(isolatedConfig, "utf8")).toBe(original);
+    await expect(
+      readFile(`${isolatedConfig}.rea.backup`, "utf8"),
+    ).rejects.toMatchObject({ code: "ENOENT" });
+
+    const allowed = await run(installed);
+    expect(allowed.exitCode, allowed.stderr).toBe(0);
+    expect(JSON.parse(await readFile(isolatedConfig, "utf8"))).toMatchObject({
+      mcpServers: {
+        rea: { command: process.execPath, args: [installed, "mcp"] },
+        other: { command: "unchanged" },
+      },
+    });
+    expect(await readFile(`${isolatedConfig}.rea.backup`, "utf8")).toBe(
+      original,
+    );
+
+    const explicit = await run(privateEntry, [
+      "--command",
+      '"custom executable" mcp',
+    ]);
+    expect(explicit.exitCode, explicit.stderr).toBe(0);
+    expect(JSON.parse(await readFile(isolatedConfig, "utf8"))).toMatchObject({
+      mcpServers: { rea: { command: "custom executable", args: ["mcp"] } },
+    });
   },
 );

@@ -1,4 +1,6 @@
+import type { StateRecordFacts } from "../environment/StateRecordChronology.js";
 import {
+  succeeded,
   ownMember,
   at,
   isObject,
@@ -8,36 +10,30 @@ import {
   type JsonObject,
   type StateItemView,
   type StateListView,
-  type StateRecordFacts,
   type StateView,
 } from "./environmentStateRules.js";
-import {
-  succeeded,
-  type CheckOutcome,
-  type ReadBodies,
-  type SimulatedState,
+import type {
+  CheckOutcome,
+  ReadBodies,
+  SimulatedState,
 } from "./environmentStateWriteChecks.js";
 
-/**
- * Fields a type's recordings always carried that a later successful whole read shows the
- * application leaves out of an entity the state holds, as APIs that omit empty or false members
- * do: no entity of the type must carry them, in any of its views.
- */
+interface ReadIdentity {
+  readonly idField: string;
+  readonly collection: string;
+  readonly itemId?: string;
+}
+
 export class OmittedFields {
   readonly #omitted = new Map<string, Set<string>>();
 
   constructor(private readonly retain: (bytes: number) => void) {}
 
-  /** Check an item or list read with the fields reads showed omitted, this one's included, no longer required, naming this one's in the outcome. */
   check<View extends StateItemView | StateListView>(
     state: SimulatedState,
     view: View,
     record: StateRecordFacts,
-    read: ReadBodies & {
-      readonly idField: string;
-      readonly collection: string;
-      readonly itemId?: string;
-    },
+    read: ReadBodies & ReadIdentity,
     compare: (view: View) => CheckOutcome | undefined,
   ): CheckOutcome | undefined {
     const omitted = lackedFields(state, view, record, read);
@@ -50,22 +46,15 @@ export class OmittedFields {
     return outcome === undefined ? undefined : { ...outcome, omitted };
   }
 
-  /** Note the fields a read the gate counts shows left out, so no view of its type requires them. */
   keep(view: StateView, outcome: CheckOutcome): void {
     if (view.shape !== "item" && view.shape !== "list") return;
     for (const field of outcome.omitted ?? []) this.#note(view.type, field);
   }
 
-  /** The current required-field facts, shared by observations, checks and final output. */
   view(view: StateView): StateView {
     return view.shape === "item" || view.shape === "list"
       ? relaxed(view, this.#omitted.get(view.type))
       : view;
-  }
-
-  /** The views with the fields reads showed omitted no longer required. */
-  views(views: readonly StateView[]): StateView[] {
-    return views.map((view) => this.view(view));
   }
 
   #note(type: string, field: string): void {
@@ -81,16 +70,11 @@ export class OmittedFields {
   }
 }
 
-/** The required fields a successful whole read's held entities lack. */
 const lackedFields = (
   state: SimulatedState,
   view: StateItemView | StateListView,
   record: StateRecordFacts,
-  read: Pick<ReadBodies, "body"> & {
-    readonly idField: string;
-    readonly collection: string;
-    readonly itemId?: string;
-  },
+  read: Pick<ReadBodies, "body"> & ReadIdentity,
 ): string[] => {
   if (
     !succeeded(record) ||
@@ -105,15 +89,10 @@ const lackedFields = (
   return [...lacked];
 };
 
-/** The entities a read shows that the state holds: an item read's object naming the path's id, a list read's items. */
 const heldEntities = (
   state: SimulatedState,
   view: StateItemView | StateListView,
-  read: Pick<ReadBodies, "body"> & {
-    readonly idField: string;
-    readonly collection: string;
-    readonly itemId?: string;
-  },
+  read: Pick<ReadBodies, "body"> & ReadIdentity,
 ): JsonObject[] => {
   const object = view.shape === "item" ? at(read.body!, view.pointer) : null;
   const shown =

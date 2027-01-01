@@ -21,21 +21,16 @@ const infoOutputSchema = z.object({
   ),
 });
 
-/** Parsed hdiutil image inventory used to reconcile owned mount groups. */
 export type NativeDmgInfo = z.output<typeof infoOutputSchema>;
-/** Parsed hdiutil attach response used to detect unresolved new devices. */
 export type NativeDmgAttachOutput = z.output<typeof attachOutputSchema>;
 
-/** Parse hdiutil's current image inventory. */
 export const parseNativeDmgInfo = (stdout: string): NativeDmgInfo =>
   infoOutputSchema.parse(parse(stdout));
 
-/** Parse hdiutil's attach response while preserving device and mount facts. */
 export const parseNativeDmgAttachOutput = (
   stdout: string,
 ): NativeDmgAttachOutput => attachOutputSchema.parse(parse(stdout));
 
-/** Ownership result for one fresh hdiutil inventory. */
 export type NativeDmgOwnership =
   | {
       readonly status: "owned";
@@ -45,7 +40,6 @@ export type NativeDmgOwnership =
   | { readonly status: "none" }
   | { readonly status: "unknown"; readonly reason: string };
 
-/** Classify only fresh image groups tied to the exclusively owned mount root. */
 export const resolveNativeDmgOwnership = (input: {
   readonly info: NativeDmgInfo;
   readonly attachOutput?: NativeDmgAttachOutput;

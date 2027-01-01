@@ -4,7 +4,12 @@ import {
   type WebSourceMaps,
 } from "./webBundleAnalysis.js";
 
-/** Preserve capture admission facts when map fetching was selected. */
+export const sourceMapExclusionLimitation = ({
+  reason,
+  count,
+}: Pick<BrowserExclusion, "reason" | "count">): string =>
+  `${count === null ? "An unknown number of" : String(count)} source-map declaration(s) excluded during capture: ${reason}.`;
+
 export const sourceMapsWithCaptureExclusions = (
   sourceMaps: WebSourceMaps,
   exclusions: readonly BrowserExclusion[],
@@ -15,12 +20,7 @@ export const sourceMapsWithCaptureExclusions = (
       : [],
   );
   if (excluded.length === 0) return sourceMaps;
-  const summary = excluded
-    .map(
-      ({ reason, count }) =>
-        `${count === null ? "An unknown number of" : String(count)} source-map declaration(s) excluded during capture: ${reason}.`,
-    )
-    .join(" ");
+  const summary = excluded.map(sourceMapExclusionLimitation).join(" ");
   return webSourceMapsSchema.parse({
     ...sourceMaps,
     status: sourceMaps.items.some(

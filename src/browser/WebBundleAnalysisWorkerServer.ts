@@ -1,3 +1,4 @@
+import { writeWorkerControlFrame } from "../process/writeWorkerControlFrame.js";
 import { ellipsisExcerpt } from "../domain/excerpt.js";
 import {
   javaScriptMemberMutationAllowanceFromField,
@@ -18,7 +19,7 @@ import {
   ArtifactResourceScope,
   readStableArtifact,
 } from "../resources/index.js";
-import { jsonParts } from "../domain/jsonSerialization.js";
+import { bufferedJsonParts, jsonParts } from "../domain/jsonSerialization.js";
 import type { IncludedScript } from "../domain/webBundleAnalyzerState.js";
 import {
   webBundleScriptAnalysisSchema,
@@ -37,6 +38,7 @@ import { AnalysisResourceConstraintError } from "../domain/analysisErrorCore.js"
 import { decodeLimit, isHostLimitFailure } from "../domain/parseFailure.js";
 import { isParseLimit } from "../domain/parseFailureAnalysisError.js";
 import { errorMessage } from "../kernel/errorMessage.js";
+import { writeFileHandleChunk } from "../filesystem/writeFileHandleChunk.js";
 
 export interface WebBundleScriptAnalyzer {
   (
@@ -51,20 +53,13 @@ class WebBundleWorkerOutputError extends Error {}
 const WEB_BUNDLE_RESULT_FORMAT = "web-bundle-worker-result";
 
 const send = async (input: WebBundleWorkerMessage): Promise<void> => {
-  const value = webBundleWorkerMessageSchema.parse(input);
-  const frame = `${JSON.stringify(value)}\n`;
-  if (Buffer.byteLength(frame) > LIMITS.protocolBytes)
-    throw new RangeError(
-      "Web bundle worker control frame exceeds its byte budget",
-    );
-  await new Promise<void>((resolve, reject) => {
-    process.stdout.write(frame, (error) =>
-      error === null || error === undefined ? resolve() : reject(error),
-    );
-  });
+  await writeWorkerControlFrame(
+    webBundleWorkerMessageSchema.parse(input),
+    LIMITS.protocolBytes,
+    "Web bundle worker control frame exceeds its byte budget",
+  );
 };
 
-/** Serve sequential script jobs from the private root owned by the worker runtime. */
 export const serveWebBundleAnalysisWorker = async (
   analyze: WebBundleScriptAnalyzer,
 ): Promise<void> => {
@@ -163,8 +158,6 @@ const analyzeJob = async (
         `Web bundle analyzer returned an invalid result: ${errorMessage(cause)}`,
       );
     }
-    // A refused script crosses with its partial facts; the parent states the
-    // refusal from the allowance it sent.
     if (result.status !== "analyzed" && result.partial === undefined)
       throw new WebBundleWorkerOutputError(
         "Web bundle analyzer did not produce a completed per-script result",
@@ -194,7 +187,7 @@ const analyzeJob = async (
       resources,
       undefined,
       async (handle) => {
-        for (const part of jsonParts(result)) {
+        for (const part of bufferedJsonParts(jsonParts(result))) {
           const chunk = Buffer.from(part);
           bytes += chunk.length;
           if (bytes > request.result_budget_bytes)
@@ -208,19 +201,11 @@ const analyzeJob = async (
               },
             );
           hash.update(chunk);
-          let offset = 0;
-          while (offset < chunk.length) {
-            const written = await handle.write(
-              chunk,
-              offset,
-              chunk.length - offset,
-            );
-            if (written.bytesWritten === 0)
-              throw new Error(
-                "Web bundle worker result write made no progress",
-              );
-            offset += written.bytesWritten;
-          }
+          await writeFileHandleChunk(
+            handle,
+            chunk,
+            () => new Error("Web bundle worker result write made no progress"),
+          );
         }
       },
     );
@@ -242,7 +227,6 @@ const analyzeJob = async (
       cause instanceof ArtifactReaderFailure &&
       cause.cleanupLeases !== undefined &&
       cause.cleanupLeases.length > 0;
-    // The parent owns resource-error formatting; send the canonical reason.
     const rawMessage = refusal?.reason ?? errorMessage(cause);
     await send({
       kind: "failure",

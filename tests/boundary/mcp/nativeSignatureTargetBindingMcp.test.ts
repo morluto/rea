@@ -1,8 +1,11 @@
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
+import { createHash } from "node:crypto";
 import { lstat, mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { expect, it, vi } from "vitest";
+
+import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { OwnedFileHandle } from "../../../src/filesystem/OwnedFileHandle.js";
 import { NativeMacOSProvider } from "../../../src/native/NativeMacOSProvider.js";
 import {
@@ -17,6 +20,88 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { NativeFixtureRunner } from "../../fixtures/nativeCommands.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
+import { interceptFileCloses } from "../../support/interceptFileCloses.js";
+
+it("keeps admitted bundle facts in a completed signature report when cleanup must retry", async () => {
+  const root = await createTestTempDirectory("rea-bundle-signature-retry-");
+  const bundle = join(root, "Probe.app");
+  const programs = join(bundle, "Contents", "MacOS");
+  const infoPlist = join(bundle, "Contents", "Info.plist");
+  const plist =
+    "<plist><dict><key>CFBundleExecutable</key><string>Probe</string></dict></plist>";
+  await mkdir(programs, { recursive: true });
+  await writeFile(join(programs, "Probe"), machoImage({}));
+  await writeFile(infoPlist, plist);
+
+  const snapshot = join(root, "signature-snapshot");
+  let allowClose = false;
+  const provider = new NativeMacOSProvider(
+    {},
+    new NativeFixtureRunner(),
+    "darwin",
+    undefined,
+    async () => {
+      await mkdir(snapshot, { mode: 0o700 });
+      return {
+        path: snapshot,
+        close: async () => {
+          if (!allowClose)
+            throw new Error("controlled signature cleanup refusal");
+          await rm(snapshot, { recursive: true });
+        },
+      };
+    },
+  );
+  const server = createServer({
+    kind: "session",
+    session: createTestBinarySession(provider),
+  });
+  const client = await linkFixtureClient(server, {
+    name: "bundle-signature-cleanup-test",
+    version: "1",
+  });
+  try {
+    const opened = await client.callTool({
+      name: "open_binary",
+      arguments: { path: bundle },
+    });
+    expect(opened.isError, JSON.stringify(opened)).not.toBe(true);
+    const failed = await client.callTool({
+      name: "inspect_signature",
+      arguments: {},
+    });
+    const error = parseMcpToolError(failed).error;
+    const report = {
+      signed: true,
+      bundle_provenance: {
+        canonical_path: bundle,
+        layout: "contents",
+        info_plist_path: infoPlist,
+        info_plist_sha256: createHash("sha256").update(plist).digest("hex"),
+        declared_executable: "Probe",
+      },
+    };
+    expect(error.code).toBe("cleanup_incomplete");
+    expect(error.details).toMatchObject({
+      cleanup: "incomplete",
+      resources: [snapshot],
+    });
+    expect((await lstat(snapshot)).isDirectory()).toBe(true);
+    expect(error.details).toMatchObject({
+      partial_observation: report,
+    });
+    allowClose = true;
+    expect(
+      (await client.callTool({ name: "close_binary", arguments: {} })).isError,
+    ).not.toBe(true);
+    await expect(lstat(snapshot)).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    allowClose = true;
+    await client.close();
+    await server.close();
+  }
+});
 
 it("keeps a failed snapshot descriptor and root together through MCP close and recovery", async () => {
   const root = await createTestTempDirectory("rea-signature-order-mcp-");
@@ -53,7 +138,6 @@ it("keeps a failed snapshot descriptor and root together through MCP close and r
   );
   const [clientTransport, serverTransport] =
     InMemoryTransport.createLinkedPair();
-  const original = OwnedFileHandle.prototype.close;
   let blocked: OwnedFileHandle | undefined;
   let allowClose = false;
   let close: ReturnType<typeof vi.spyOn> | undefined;
@@ -64,14 +148,12 @@ it("keeps a failed snapshot descriptor and root together through MCP close and r
       (await client.callTool({ name: "open_binary", arguments: { path } }))
         .isError,
     ).not.toBe(true);
-    close = vi
-      .spyOn(OwnedFileHandle.prototype, "close")
-      .mockImplementation(function (this: OwnedFileHandle) {
-        blocked ??= this;
-        if (this === blocked && !allowClose)
-          return Promise.reject(new Error("snapshot descriptor close denied"));
-        return original.call(this);
-      });
+    close = interceptFileCloses(({ owner, close }) => {
+      blocked ??= owner;
+      if (owner === blocked && !allowClose)
+        return Promise.reject(new Error("snapshot descriptor close denied"));
+      return close();
+    });
     for (const name of [
       "inspect_signature",
       "inspect_signature",
@@ -147,49 +229,42 @@ it.each(["mach-o", "mach-o-universal"] as const)(
     const session = createTestBinarySession(
       new NativeMacOSProvider({}, new NativeFixtureRunner(), "darwin"),
     );
-    const server = createServer({ kind: "session", session });
-    const client = new Client(
-      { name: "signature-binding-test", version: "1" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
+    const server = closedAfterTest(createServer({ kind: "session", session }));
+    const client = closedAfterTest(
+      await linkFixtureClient(server, {
+        name: "signature-binding-test",
+        version: "1",
+      }),
     );
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
-    try {
-      await server.connect(serverTransport);
-      await client.connect(clientTransport);
-      const open = () =>
-        client.callTool({ name: "open_binary", arguments: { path } });
-      const opened = await open();
-      expect(opened.isError).not.toBe(true);
-      expect(
-        toolContract("open_binary").outputSchema.parse(opened.structuredContent)
-          .result,
-      ).toMatchObject({ format });
-      await writeFile(path, image([rpathCommand("new-version")]));
-      const changed = await client.callTool({
-        name: "inspect_signature",
-        arguments: {},
-      });
-      expect(changed.isError).toBe(true);
-      expect(parseMcpToolError(changed)).toMatchObject({
-        error: { code: "artifact_changed", details: { path } },
-      });
-      expect((await open()).isError).not.toBe(true);
-      const inspected = await client.callTool({
-        name: "inspect_signature",
-        arguments: {},
-      });
-      expect(
-        inspected.isError,
-        JSON.stringify(inspected.structuredContent),
-      ).not.toBe(true);
-      expect(inspected.structuredContent).toMatchObject({
-        subject: { identity: { kind: "file", format } },
-        normalized_result: { signed: true, identifier: "com.example.fixture" },
-      });
-    } finally {
-      await client.close();
-      await server.close();
-    }
+    const open = () =>
+      client.callTool({ name: "open_binary", arguments: { path } });
+    const opened = await open();
+    expect(opened.isError).not.toBe(true);
+    expect(
+      toolContract("open_binary").outputSchema.parse(opened.structuredContent)
+        .result,
+    ).toMatchObject({ format });
+    await writeFile(path, image([rpathCommand("new-version")]));
+    const changed = await client.callTool({
+      name: "inspect_signature",
+      arguments: {},
+    });
+    expect(changed.isError).toBe(true);
+    expect(parseMcpToolError(changed)).toMatchObject({
+      error: { code: "artifact_changed", details: { path } },
+    });
+    expect((await open()).isError).not.toBe(true);
+    const inspected = await client.callTool({
+      name: "inspect_signature",
+      arguments: {},
+    });
+    expect(
+      inspected.isError,
+      JSON.stringify(inspected.structuredContent),
+    ).not.toBe(true);
+    expect(inspected.structuredContent).toMatchObject({
+      subject: { identity: { kind: "file", format } },
+      normalized_result: { signed: true, identifier: "com.example.fixture" },
+    });
   },
 );

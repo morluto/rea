@@ -1,7 +1,8 @@
+import { getEventListeners } from "node:events";
 import { AnalysisSettings } from "../application/AnalysisSettings.js";
 import { parseConfig } from "../config/parseConfig.js";
 import { runtimeAnalysisConfig } from "../config/runtimeAnalysisSettings.js";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 
 import {
   DEFAULT_REGEX_MATCHING_DEADLINE,
@@ -12,8 +13,10 @@ import {
   regexWorkerHeapRequestRecovery,
   DEFAULT_REGEX_WORKER_HEAP_REQUEST,
 } from "../config/regexWorkerHeapRequest.js";
+import { AnalysisCancelledError } from "../domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import {
+  invalidRegexPatternError,
   matchRegexValues,
   execArgvFromCommandLine,
   readLaunchExecArgv,
@@ -70,9 +73,9 @@ it.each([
   },
   {
     name: "accepts quoted NODE_OPTIONS and a leading plus or zeros",
-    execArgv: ["--max-old-space-size=+0256"],
-    nodeOptions: '"--max-old-space-size=144"',
-    heap: effective(256, true),
+    execArgv: [],
+    nodeOptions: '"--max-old-space-size=+0144"',
+    heap: effective(144, true),
   },
   {
     name: "uses the last positive flag",
@@ -394,8 +397,6 @@ it("describes the effective heap and the configurable matching deadline", () => 
       "update_analysis_settings",
     ])
       expect(limitation).toContain(fact);
-    // Providers repeat this text per search operation; bounds and recovery
-    // stay with the errors below instead of every capability entry.
     expect(limitation).not.toContain(
       regexMatchingDeadlineRecovery(DEFAULT_REGEX_MATCHING_DEADLINE),
     );
@@ -546,3 +547,197 @@ it.each([
     });
   },
 );
+
+it("returns the structured deadline when a real worker pattern does not finish, then matches again", async () => {
+  const first = await matchRegexValues({
+    operation: "search_strings",
+    pattern: "storage",
+    caseSensitive: true,
+    values: ["storage/read", "other"],
+  });
+  expect(first).toEqual({ ok: true, value: [0] });
+  const stuck = await matchRegexValues({
+    operation: "search_strings",
+    pattern: "^(a+)+$",
+    caseSensitive: true,
+    values: [`${"a".repeat(40)}b`],
+    deadline: { deadlineMs: 50, source: "runtime" },
+  });
+  if (stuck.ok) throw new Error("expected the real worker to hit its deadline");
+  expect(projectAnalysisError(stuck.error)).toMatchObject({
+    code: "resource_constraint",
+    details: {
+      operation: "search_strings",
+      resource: "cpu",
+      reported_limits: {
+        matching_deadline_ms: 50,
+        matching_deadline_source: "runtime",
+      },
+      limit: {
+        setting: "regex.matching_deadline_ms",
+        effective_value: 50,
+        source: "runtime",
+        unit: "ms",
+      },
+    },
+  });
+  const after = await matchRegexValues({
+    operation: "search_strings",
+    pattern: "storage",
+    caseSensitive: true,
+    values: ["storage/read"],
+  });
+  expect(after).toEqual({ ok: true, value: [0] });
+});
+
+it("validates patterns even when the worker has no candidate values", async () => {
+  const invalid = await matchRegexValues({
+    operation: "search_procedures",
+    pattern: "[",
+    caseSensitive: false,
+    values: [],
+  });
+  expect(invalid).toMatchObject({
+    ok: false,
+    error: { _tag: "AnalysisInputError", operation: "search_procedures" },
+  });
+  const empty = await matchRegexValues({
+    operation: "search_procedures",
+    pattern: "^main$",
+    caseSensitive: false,
+    values: [],
+  });
+  expect(empty).toEqual({ ok: true, value: [] });
+});
+
+it("preserves Unicode case folding, astral and lone surrogates, and empty values", async () => {
+  expect(
+    await matchRegexValues({
+      operation: "search_strings",
+      pattern: "^(?:$|\\u{1F600}_|δ|[\\uD800])",
+      caseSensitive: false,
+      values: [
+        "",
+        "delta",
+        "Δelta",
+        "😀_emoji",
+        "\uD800",
+        "middle",
+        "",
+        "😀_end",
+        "δίκη",
+      ],
+    }),
+  ).toEqual({ ok: true, value: [0, 2, 3, 4, 6, 7, 8] });
+});
+
+it("matches across mixed ASCII, Unicode, and oversized single-item chunk boundaries", async () => {
+  const hugeString = `${"a".repeat(300_000)}NEEDLE_${"b".repeat(100)}`;
+  const values = Array.from({ length: 5_000 }, (_, i) => `item_${i}`);
+  values[12] = "Δ_chunk0";
+  values[4095] = "edge_chunk0_NEEDLE";
+  values[4096] = "start_chunk1_ascii";
+  values[4500] = hugeString;
+  values[4501] = "😀_post_huge_NEEDLE";
+  values[4999] = "\uD800_tail_NEEDLE";
+
+  expect(
+    await matchRegexValues({
+      operation: "search_strings",
+      pattern: "NEEDLE|Δ_chunk0",
+      caseSensitive: true,
+      values,
+    }),
+  ).toEqual({ ok: true, value: [12, 4095, 4500, 4501, 4999] });
+
+  const allEmpty = Array.from({ length: 4_200 }, () => "");
+  expect(
+    await matchRegexValues({
+      operation: "search_strings",
+      pattern: "^$",
+      caseSensitive: true,
+      values: allEmpty,
+    }),
+  ).toEqual({
+    ok: true,
+    value: Array.from({ length: 4_200 }, (_, i) => i),
+  });
+});
+
+it("defaults invalidRegexPatternError issue path to pattern and accepts a custom path", () => {
+  const defaultIssue = invalidRegexPatternError(
+    "search_strings",
+    "Unterminated character class",
+  );
+  expect(defaultIssue.issues).toEqual([
+    {
+      path: ["pattern"],
+      reason: "invalid_format",
+      message: "Unterminated character class",
+    },
+  ]);
+
+  const customIssue = invalidRegexPatternError(
+    "search_instructions",
+    "Unclosed character class at index 0",
+    { path: ["mnemonic"] },
+  );
+  expect(customIssue.issues).toEqual([
+    {
+      path: ["mnemonic"],
+      reason: "invalid_format",
+      message: "Unclosed character class at index 0",
+    },
+  ]);
+});
+
+it("disposes queued regex worker abort listeners on cancellation and on worker grant", async () => {
+  const active = new AbortController();
+  const activeRuns = Array.from({ length: 4 }, () =>
+    matchRegexValues({
+      operation: "search_strings",
+      pattern: "^(a+)+$",
+      caseSensitive: true,
+      values: [`${"a".repeat(40)}b`],
+      signal: active.signal,
+    }).then(() => "active-settled" as const),
+  );
+  const queued = (signal: AbortSignal) =>
+    matchRegexValues({
+      operation: "search_strings",
+      pattern: "storage",
+      caseSensitive: true,
+      values: ["storage/read"],
+      signal,
+    });
+  const cancel = new AbortController();
+  const grant = new AbortController();
+  const anySpy = vi.spyOn(AbortSignal, "any");
+  const cancelled = queued(cancel.signal);
+  const granted = queued(grant.signal);
+  const [cancelSignal, grantSignal] = anySpy.mock.results.map(
+    (result) => result.value,
+  );
+  anySpy.mockRestore();
+  try {
+    expect(getEventListeners(cancelSignal, "abort")).toHaveLength(1);
+    expect(getEventListeners(grantSignal, "abort")).toHaveLength(1);
+    const reason = { caller: "cancelled while queued" };
+    cancel.abort(reason);
+    const result = await Promise.race([cancelled, ...activeRuns]);
+    if (result === "active-settled" || result.ok)
+      throw new Error("Expected cancellation before a worker became available");
+    expect(result.error).toBeInstanceOf(AnalysisCancelledError);
+    expect(result.error.cause).toBe(reason);
+    expect(getEventListeners(cancelSignal, "abort")).toEqual([]);
+    expect(getEventListeners(grantSignal, "abort")).toHaveLength(1);
+    active.abort();
+    await expect(granted).resolves.toEqual({ ok: true, value: [0] });
+    expect(getEventListeners(grantSignal, "abort")).toEqual([]);
+  } finally {
+    active.abort();
+    cancel.abort();
+    grant.abort();
+    await Promise.allSettled([...activeRuns, cancelled, granted]);
+  }
+});

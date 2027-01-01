@@ -3,7 +3,6 @@ import { CdpCommandRejection } from "../CdpCommandRejection.js";
 import type { CdpCommandResult } from "../protocol/CdpCommands.js";
 import type { CdpRuntimeSession } from "./CdpRuntimeSession.js";
 
-/** Classify Chromium's selector syntax rejection without changing other command/transport failures. */
 export const queryListenerSelector = async (
   session: CdpRuntimeSession,
   nodeId: number,

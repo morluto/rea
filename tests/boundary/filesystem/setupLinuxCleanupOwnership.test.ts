@@ -1,3 +1,4 @@
+import { createDeferred } from "../../fixtures/deferred.js";
 import { mkdir, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
@@ -51,13 +52,9 @@ it.each(["settled", "late"] as const)(
         await rm(path, { recursive: true });
       },
     });
-    // Only the installer outcome is simulated; no package/download action runs.
-    let completeInstall: (() => void) | undefined;
-    const installGate = new Promise<void>((resolve) => {
-      completeInstall = resolve;
-    });
+    const installGate = createDeferred<void>();
     vi.mocked(installLinuxHopper).mockImplementation(async () => {
-      if (timing === "late") await installGate;
+      if (timing === "late") await installGate.promise;
       return {
         status: "failed",
         reason: "cleanup_failed",
@@ -79,7 +76,7 @@ it.each(["settled", "late"] as const)(
     try {
       const installing = host.installHopper(false);
       const closing = timing === "late" ? host.close?.() : undefined;
-      completeInstall?.();
+      installGate.resolve();
       expect(await installing).toMatchObject({ status: "failed" });
       if (closing !== undefined)
         expect((await closing)?.cleanupResources).toEqual([temporary]);
@@ -124,7 +121,7 @@ it.each(["settled", "late"] as const)(
       );
       await expect(stat(temporary)).rejects.toMatchObject({ code: "ENOENT" });
     } finally {
-      completeInstall?.();
+      installGate.resolve();
       allowCleanup = true;
       await host.close?.();
     }

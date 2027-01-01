@@ -5,14 +5,12 @@ import { openSeedDocument } from "./seedDocument.js";
 
 const HOME = "/home/ada";
 const poster = ["Documents/poster.svg"];
-/** The capture's home and working directory, with documents under `Documents`. */
 const AT_HOME = {
   home: HOME,
   workingDirectory: HOME,
   isDocument: (path: string) => path.startsWith("Documents/"),
 };
 
-/** The reason given for a launch that opens no document, which must not be blank. */
 const reasonOf = ({ opens }: ReturnType<typeof openSeedDocument>): string => {
   if (opens.kind !== "none")
     throw new Error(`the launch opens ${opens.kind}, not none`);
@@ -74,15 +72,37 @@ describe("openSeedDocument", () => {
     ]);
   });
 
-  it.each(["mousepad %U", "app %f", "env A=1 app %u", "app %U --new-window"])(
-    "opens the document for Exec %j",
-    (exec) => {
+  it.each([
+    ["mousepad %U", ["mousepad"], 1],
+    ["app %f", ["app"], 1],
+    ["env A=1 app %u", ["env", "A=1", "app"], 3],
+    ["app %U --new-window", ["app", "--new-window", "--caller"], 1],
+  ] as const)(
+    "opens the document in the slot for Exec %j",
+    (exec, argv, slot) => {
       expect(
-        openSeedDocument(["app"], { ...AT_HOME, exec, documents: poster })
-          .opens,
-      ).toEqual({ kind: "seed", document: "Documents/poster.svg" });
+        openSeedDocument(argv, { ...AT_HOME, exec, documents: poster }),
+      ).toEqual({
+        argv: [
+          ...argv.slice(0, slot),
+          `${HOME}/Documents/poster.svg`,
+          ...argv.slice(slot),
+        ],
+        opens: { kind: "seed", document: "Documents/poster.svg" },
+      });
     },
   );
+
+  it("does not infer an interior slot from unmatched captured arguments", () => {
+    const argv = ["app", "--caller"];
+    const opened = openSeedDocument(argv, {
+      ...AT_HOME,
+      exec: "app %f --read-only",
+      documents: poster,
+    });
+    expect(opened.argv).toEqual(argv);
+    expect(reasonOf(opened)).toContain("file argument position");
+  });
 
   it("keeps the launch and says why when the seed holds several documents, and opens none when it holds none", () => {
     const documents = ["Documents/a.svg", "Documents/b.svg"];
@@ -118,7 +138,6 @@ describe("openSeedDocument", () => {
       return reasonOf(opened);
     });
 
-    // Both Execs that take no file have the same cause.
     expect(reasons[1]).toBe(reasons[0]);
   });
 
@@ -137,33 +156,28 @@ describe("openSeedDocument", () => {
 
 describe("openSeedDocument captured document spelling", () => {
   it("respells an argument the seed holds through a selected link", () => {
-    const opened = openSeedDocument(["editor", "storage/report.md"], {
+    const facts = {
       ...AT_HOME,
       exec: "editor %f",
       documents: ["Documents/report.md"],
-      isDocument: (path) => path === "Documents/report.md",
-      spell: (path) =>
+      isDocument: (path: string) => path === "Documents/report.md",
+      spell: (path: string) =>
         path === "storage/report.md" ? "Documents/report.md" : path,
-    });
-
-    expect(opened).toEqual({
+    };
+    const expected = {
       argv: ["editor", `${HOME}/Documents/report.md`],
       opens: { kind: "captured" },
-    });
+    };
+
+    expect(openSeedDocument(["editor", "storage/report.md"], facts)).toEqual(
+      expected,
+    );
     expect(
       openSeedDocument(["editor", "report.md"], {
-        ...AT_HOME,
+        ...facts,
         workingDirectory: `${HOME}/storage`,
-        exec: "editor %f",
-        documents: ["Documents/report.md"],
-        isDocument: (path) => path === "Documents/report.md",
-        spell: (path) =>
-          path === "storage/report.md" ? "Documents/report.md" : path,
       }),
-    ).toEqual({
-      argv: ["editor", `${HOME}/Documents/report.md`],
-      opens: { kind: "captured" },
-    });
+    ).toEqual(expected);
   });
 
   it("respells selected file URLs in arguments and options while retaining their URL details", () => {

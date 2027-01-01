@@ -1,3 +1,4 @@
+import { serveInProcessCli } from "../support/cli/serveInProcessCli.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -6,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createCli } from "../../src/cli.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
+import { createStubHopperProject } from "../fixtures/hopperProjectFile.js";
 
 const initialExitCode = process.exitCode;
 afterEach(() => {
@@ -17,14 +19,7 @@ const serve = async (
   cli: ReturnType<typeof createCli>,
   arguments_: string[],
 ) => {
-  let stdout = "";
-  await cli.serve([...arguments_, "--json"], {
-    env: {},
-    stdout: (text) => {
-      stdout += text;
-    },
-    exit: () => undefined,
-  });
+  const { stdout } = await serveInProcessCli(cli, [...arguments_, "--json"]);
   const result: unknown = JSON.parse(stdout);
   return result;
 };
@@ -40,9 +35,7 @@ describe("CLI selected environment", () => {
     const cli = createCli(environment);
     environment.REA_ANALYSIS_PROVIDER = "changed-provider";
     environment.HOPPER_LAUNCHER_PATH = "/changed/hopper";
-    const root = await createTestTempDirectory("rea-cli-selected-env-");
-    const target = join(root, "fixture.hop");
-    await writeFile(target, "fixture");
+    const target = await createStubHopperProject("rea-cli-selected-env-");
 
     for (const command of [
       ["decompile", target, "main"],
@@ -97,8 +90,6 @@ describe("CLI selected environment", () => {
   });
 });
 
-// Real owned probes exercise CLI environment admission; these scripts do not
-// establish native Wireshark behavior.
 it.skipIf(process.platform === "win32").each([
   { name: "missing", selected: {}, expected: "absent" },
   {

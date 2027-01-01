@@ -189,7 +189,6 @@ const verifyCase = async (directory, source, sample) => {
   });
 };
 
-/** Check empty embedded settings against real dyld search diagnostics and CLI/MCP results. */
 export async function verifyDyldEnvironment(root) {
   const directory = join(root, "dyld-environment");
   await mkdir(directory);
@@ -202,7 +201,6 @@ export async function verifyDyldEnvironment(root) {
     "int value(void); int main(void) { return value() == 7 ? 0 : 1; }",
   );
   await writeFile(source.library, "int value(void) { return 7; }");
-  // A per-workspace name avoids collisions with real files in filesystem root.
   const name = `rea-${basename(root)}-child`;
   const libraryName = `@loader_path/${name}.dylib`;
   const frameworkName = `@loader_path/${name}.framework/${name}`;

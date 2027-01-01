@@ -43,13 +43,11 @@ const AREA_NAMES = {
   "native-thread": "unable to create a native thread",
 } as const satisfies Record<NonNullable<RuntimeExhaustion["area"]>, string>;
 
-/** Outcomes whose meaning depends on the provider's own dialect. */
 export type ProviderDialectOutcome = Extract<
   ProviderOutcome,
   { readonly kind: "exited" | "protocol" }
 >;
 
-/** A launch failure that leaves the provider unavailable for this call. */
 export type LaunchUnavailableFailure = Extract<
   LauncherFailure,
   { readonly kind: "missing" | "not_executable" | "failed" }
@@ -61,41 +59,20 @@ const EXHAUSTED_RESOURCE_NAMES = {
   "file-descriptors": "file-descriptor",
 } as const satisfies Record<LaunchExhaustedResource, string>;
 
-/** What one launch failure report needs beyond the launcher's facts. */
 export interface LaunchFailureContext {
   readonly providerId: string;
   readonly operation: string;
-  /** Options every classified error carries, such as the cause and cleanup. */
   readonly details?: AnalysisErrorOptions;
-  /** The command the caller selected, when the launcher did not name it. */
   readonly command?: string;
-  /** The setting that selected the command; a host constraint leaves it unchanged. */
   readonly selection?: string;
-  /** Bytes of the refused argument list, when the caller measured them. */
   readonly argumentBytes?: number;
-  /**
-   * The command's arguments do not depend on the request, so an oversized
-   * launch (E2BIG) can only be repaired by shrinking the environment REA
-   * passes to it.
-   */
   readonly fixedArguments?: boolean;
-  /**
-   * The provider's report that it cannot be started, such as a message naming
-   * its configured executable. Without it the shared report names the
-   * executable and the errno.
-   */
   readonly unavailable?: (
     failure: LaunchUnavailableFailure,
     details: AnalysisErrorOptions,
   ) => AnalysisError;
 }
 
-/**
- * The one mapping from a launcher's failure to a typed error. Host capacity
- * (EAGAIN, ENOMEM, EMFILE, ENFILE) and an oversized argument list (E2BIG) are
- * resource constraints of this call, not provider faults; every other errno
- * leaves the provider unavailable, reported with its errno and syscall.
- */
 export const classifyLaunchFailure = (
   failure: LauncherFailure,
   context: LaunchFailureContext,
@@ -108,8 +85,9 @@ export const classifyLaunchFailure = (
     ...(failure.syscall === undefined ? {} : { syscall: failure.syscall }),
     ...(command === undefined ? {} : { command }),
   };
-  const details: AnalysisErrorOptions = {
-    ...context.details,
+  const { limit: _ignoredLimit, ...contextDetails } = context.details ?? {};
+  const details: Omit<AnalysisErrorOptions, "limit"> = {
+    ...contextDetails,
     diagnostics: {
       ...context.details?.diagnostics,
       ...launchFacts,
@@ -152,7 +130,6 @@ export const classifyLaunchFailure = (
           ...details,
           diagnostics: {
             ...details.diagnostics,
-            // Fixed arguments leave the environment as the only input to shrink.
             oversized_launch_input:
               context.fixedArguments === true
                 ? "environment"
@@ -188,16 +165,10 @@ export const classifyLaunchFailure = (
 
 type ReportedLimits = Readonly<Record<string, JsonValue>> | null;
 
-/**
- * Reports the dialect outcome being classified as unrecognised by the
- * context's provider. The report always carries the examined outcome and the
- * classifier's details; `options` add provider facts to those details.
- */
 export type UnclassifiedOutcomeReport = (
   options?: ProviderAdapterErrorOptions,
 ) => UnclassifiedProviderFailure;
 
-/** The facts the classifier examined for one dialect outcome. */
 const examinedOutcome = (
   outcome: ProviderDialectOutcome,
 ): ExaminedProviderOutcome => {
@@ -220,63 +191,36 @@ const examinedOutcome = (
   };
 };
 
-/** What one provider command needs to turn its outcome into a typed error. */
 export interface ProviderOutcomeContext {
   readonly providerId: string;
   readonly operation: string;
-  /** The provider's redacted projection of retained output. */
   readonly capturedOutput: (
     snapshot: ProviderProcessSnapshot,
   ) => AnalysisCapturedOutput;
-  /** Options every classified error carries, such as retained cleanup. */
   readonly details?: AnalysisErrorOptions;
   readonly timeout: {
     readonly ms: number;
-    /** Which deadline elapsed, when the generic timeout text is not enough. */
     readonly userMessage?: string;
-    /** The setting or action that changes that deadline. */
     readonly remediationAction?: string;
-    /** The setting, parameter or environment control that selected the deadline. */
     readonly limit?: AnalysisLimit;
   };
   readonly outputLimit: {
-    /** The budget that was exceeded, when the generic report is not enough. */
     readonly reason?: string;
     readonly limits: ReportedLimits;
     readonly recovery: ResourceConstraintRecovery;
-    /** The per-call control that raises this allowance, when the caller selects it. */
     readonly limit?: AnalysisLimit;
   };
-  /** The enforced process-tree memory limit, when one was requested. */
   readonly memoryLimitBytes?: number | undefined;
-  /** Reported limits and recovery for an inherited CPU or file-size signal. */
   readonly resourceSignal?: (signal: "SIGXCPU" | "SIGXFSZ") => {
     readonly limits: ReportedLimits;
     readonly recovery: ResourceConstraintRecovery;
-    /** The per-call control that raises this allowance, when the caller selects it. */
-    readonly limit?: AnalysisLimit;
-    /** Provider facts appended to the shared report, such as the selected allowance. */
     readonly detail?: string;
   };
-  /**
-   * The provider's memory setting for a runtime exhaustion report, such as
-   * the JVM heap it starts. Without it, recovery follows the resource kind.
-   */
   readonly runtimeExhaustion?: (exhaustion: RuntimeExhaustion) => {
     readonly limits: ReportedLimits;
     readonly recovery: ResourceConstraintRecovery;
   };
-  /**
-   * The provider's report that its command cannot be started; see
-   * `LaunchFailureContext.unavailable`. Host constraints are not the
-   * provider's to interpret.
-   */
   readonly launchUnavailable?: LaunchFailureContext["unavailable"];
-  /**
-   * Provider-specific meaning of an exit or a stream failure. What the
-   * provider does not recognise it reports through `unclassified`, which
-   * carries the examined outcome.
-   */
   readonly dialect: (
     outcome: ProviderDialectOutcome,
     details: AnalysisErrorOptions,
@@ -284,18 +228,14 @@ export interface ProviderOutcomeContext {
   ) => AnalysisError;
 }
 
-/**
- * The one mapping from an owned command's physical outcome to a typed error.
- * Owner-observed facts, including launch failures, are classified here; only
- * the provider's dialect decides what an exit or a stream failure means.
- */
 export const classifyProviderOutcome = (
   outcome: ProviderOutcome,
   context: ProviderOutcomeContext,
 ): AnalysisError => {
   const { operation } = context;
-  const details: AnalysisErrorOptions = {
-    ...context.details,
+  const { limit: _ignoredLimit, ...contextDetails } = context.details ?? {};
+  const details: Omit<AnalysisErrorOptions, "limit"> = {
+    ...contextDetails,
     cause: outcome.cause,
     ...(outcome.output === undefined
       ? {}
@@ -303,8 +243,6 @@ export const classifyProviderOutcome = (
   };
   switch (outcome.kind) {
     case "cancelled": {
-      // The caller's abort reason is the cancellation's cause; the outcome's
-      // own cause is the supervisor failure that observed it.
       const { cause: _observed, ...cancellationDetails } = details;
       return cancelledBy(
         operation,
@@ -333,10 +271,14 @@ export const classifyProviderOutcome = (
         context.outputLimit.limits,
         {
           ...details,
-          ...context.outputLimit.recovery,
-          ...(context.outputLimit.limit === undefined
-            ? {}
-            : { limit: context.outputLimit.limit }),
+          ...(context.outputLimit.limit !== undefined
+            ? {
+                limit: context.outputLimit.limit,
+                ...(context.outputLimit.recovery.retryable === undefined
+                  ? {}
+                  : { retryable: context.outputLimit.recovery.retryable }),
+              }
+            : context.outputLimit.recovery),
         },
       );
     case "memory-limit":
@@ -357,7 +299,6 @@ export const classifyProviderOutcome = (
         {
           ...details,
           ...reported?.recovery,
-          ...(reported?.limit === undefined ? {} : { limit: reported.limit }),
         },
       );
     }
@@ -377,8 +318,6 @@ export const classifyProviderOutcome = (
               outcome.exhaustion,
             ),
           },
-          // The provider's recovery names the setting that governs the
-          // reported area; the generic capacity advice is only a fallback.
           ...(reported?.recovery ??
             (area === "native-thread"
               ? {
@@ -412,8 +351,6 @@ export const classifyProviderOutcome = (
             {
               ...details,
               ...options,
-              // Provider facts join the context's diagnostics; neither
-              // replaces the other.
               diagnostics: { ...details.diagnostics, ...options?.diagnostics },
             },
           ),

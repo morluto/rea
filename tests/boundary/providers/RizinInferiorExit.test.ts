@@ -5,6 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 
+import { withVerifierCleanup } from "../../../scripts/lib/verifier-cleanup.mjs";
+
 import {
   ProviderProcessSupervisor,
   spawnOwnedProviderProcess,
@@ -58,13 +60,13 @@ function route(destination) {
   }
 }
 route(tty);
-fs.writeFileSync(ready, "ready");
 process.stdin.once("data", (command) => {
   if (command.toString().trim() === "exit") process.exit(0);
   route("/dev/null");
   fs.writeFileSync(redirected, "redirected");
 });
-process.stdin.resume();`,
+process.stdin.resume();
+fs.writeFileSync(ready, "ready");`,
         tty,
         ready,
         redirected,
@@ -112,7 +114,6 @@ process.stdin.resume();`,
                 }
               } else if (line === "e dbg.exitkills") {
                 if (mode === "ambiguous-policy" && !descriptorOpen) {
-                  // End the identified process only during the final policy query.
                   launched.process.stdin!.write("exit\n");
                   expect(await supervisor.waitForExit(1_000)).toBe(true);
                   control.output("ambiguous\0");
@@ -135,7 +136,7 @@ process.stdin.resume();`,
         stopProcess: stopOwnedDebuggerProcess,
       },
     );
-    try {
+    await withVerifierCleanup(async () => {
       await expect.poll(() => readFile(ready, "utf8")).toBe("ready");
       const started = await manager.start({
         path: "fixture.bin",
@@ -165,15 +166,14 @@ process.stdin.resume();`,
               : "dbg.exitkills readback did not confirm false",
           );
       }
-    } finally {
-      const stopped = await supervisor.stop();
-      try {
-        await manager.closeAll();
-      } finally {
-        injected.control.exit();
-      }
-      if (stopped.status === "incomplete")
-        throw new Error(`Fixture cleanup incomplete: ${stopped.reason}`);
-    }
+    }, [
+      async () => {
+        const stopped = await supervisor.stop();
+        if (stopped.status === "incomplete")
+          throw new Error(`Fixture cleanup incomplete: ${stopped.reason}`);
+      },
+      () => manager.closeAll(),
+      () => injected.control.exit(),
+    ]);
   },
 );

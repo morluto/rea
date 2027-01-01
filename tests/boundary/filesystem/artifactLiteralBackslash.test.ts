@@ -11,10 +11,8 @@ import { expect, it } from "vitest";
 
 import { extractArtifact } from "../../../src/artifacts/extraction/ArtifactExtraction.js";
 import { SafeOutputTree } from "../../../src/resources/SafeOutputTree.js";
-import {
-  inventoryArtifact,
-  withArtifactResourceScope,
-} from "../../fixtures/artifactInventory.js";
+import { inventoryArtifact } from "../../fixtures/artifactInventory.js";
+import { withArtifactResourceScope } from "../../fixtures/artifactResourceScope.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { analyzeJavaScriptApplication } from "../../support/javascriptApplicationScope.js";
 import { javascriptApplicationAnalysisResultSchema } from "../../../src/domain/javascript/javascriptApplicationAnalysis.js";
@@ -101,8 +99,6 @@ it.skipIf(process.platform === "win32").each(["directory", "asar"] as const)(
     const extracted = await withArtifactResourceScope((resourceScope) =>
       extractArtifact({
         inputPath: input,
-        // The owner checks lstat first and selects the directory reader;
-        // BinaryTarget formats have no separate directory tag.
         inputFormat: "asar",
         outputRoot: output,
         environment: {},
@@ -216,7 +212,6 @@ it("rejects inherited encoded separators with the real Node ESM loader before fi
   source.pathname = source.pathname.replace(/a\.mjs$/u, "literal%5Cdir/a.mjs");
   const target = new URL("./b.mjs", source);
   expect(target.pathname).toContain("literal%5Cdir/b.mjs");
-  // Use the actual Node loader, outside Vitest's module runner.
   const observed = execFileSync(
     process.execPath,
     [
@@ -298,7 +293,6 @@ it.skipIf(process.platform === "win32").each(["directory", "asar"] as const)(
       join(source, "literal", "dir", "b.js"),
       "export const marker = 'decoy';\n",
     );
-    // Node's CommonJS resolver uses the literal filesystem base on POSIX.
     expect(
       createRequire(join(source, literal, "a.cjs")).resolve("./b.js"),
     ).toBe(join(source, literal, "b.js"));

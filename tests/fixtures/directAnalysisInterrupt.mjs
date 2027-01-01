@@ -90,8 +90,6 @@ const dependencies = {
 };
 const interruptListeners = process.listenerCount("SIGINT");
 const terminateListeners = process.listenerCount("SIGTERM");
-// The production provider owns sockets/process handles; keep this fixture alive
-// while its replacement waits only on a signal.
 const keepAlive = setInterval(() => {}, 1000);
 const result =
   mode === "direct"

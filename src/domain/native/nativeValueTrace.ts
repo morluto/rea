@@ -1,7 +1,6 @@
 import { z } from "zod";
 import { nativePcodeOperationSchema } from "./nativeValueFlow.js";
 
-/** Work and output budgets for a static procedure-seeded dependency graph. */
 export const nativeValueTraceInputSchema = z.strictObject({
   procedure: z.string().min(1),
   max_depth: z.int().min(0).max(16).default(3),
@@ -13,12 +12,6 @@ export const nativeValueTraceInputSchema = z.strictObject({
   limit: z.int().min(1).max(5_000).default(1_000),
 });
 
-/**
- * Observed causes of a narrowed traversal. Budget codes name the input field a
- * caller can raise; the remaining codes are fixed or provider-owned limits.
- * `cleanup_incomplete` appears only in the partial trace a `cleanup_incomplete`
- * failure retains, because unconfirmed provider cleanup stops the trace.
- */
 export const nativeValueTraceTruncationReasonSchema = z.enum([
   "max_depth",
   "max_functions",
@@ -34,7 +27,6 @@ export type NativeValueTraceTruncationReason = z.output<
   typeof nativeValueTraceTruncationReasonSchema
 >;
 
-/** Traversal completeness under the requested budgets, independent of paging. */
 const nativeValueTraceTraversalSchema = z
   .discriminatedUnion("status", [
     z.strictObject({ status: z.literal("complete") }),
@@ -47,7 +39,6 @@ const nativeValueTraceTraversalSchema = z
     "complete: no trace budget, fixed node-payload allowance, provider p-code limit, ambiguous-candidate policy or unconfirmed provider cleanup stopped or narrowed the traversal; failed analyses and unresolved calls remain in unknowns. truncated: reasons lists each observed cause in schema order.",
   );
 
-/** Def-use observations and call relationships retain separate authority. */
 export const nativeValueTraceSchema = z.strictObject({
   seed: z.string(),
   target_sha256: z.string(),

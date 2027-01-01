@@ -1,7 +1,26 @@
-import { expect, it } from "vitest";
+import {
+  PAGED_TEXTS,
+  readProjectedPages,
+} from "../../../tests/support/viewPages.js";
+import { emptyPcapCaptureFields } from "../../../tests/fixtures/pcap/emptyPcapCaptureFields.js";
+import { expect, it, vi } from "vitest";
 import { createEvidence } from "../evidence.js";
+import { freezeJsonSnapshot } from "../immutableJson.js";
+import { pcapResultSchemas } from "../pcap/pcapAnalysis.js";
 import { projectAnalysisView } from "./analysisView.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
+import type { AnalysisViewRequest } from "./analysisViewRequest.js";
+
+const singleAddressQuery = (
+  query: string,
+  labelsHex: string[] | null,
+  address: string,
+) => ({
+  query,
+  query_labels_hex: labelsHex,
+  response_addresses: [address],
+  response_address_count: 1,
+});
 
 const capture = (
   tsharkStderr: string,
@@ -11,6 +30,7 @@ const capture = (
     response_addresses: string[];
     response_address_count: number;
   }[] = [],
+  httpUris: string[] = [],
 ): AnalysisViewParent => {
   const target = {
     path: "/recordings/input.pcap",
@@ -33,28 +53,11 @@ const capture = (
       capinfos_identity_status: "unresolved",
     },
     target,
-    file_type: "pcap",
-    encapsulation: "Ethernet",
-    packet_count: 0,
-    capture_start: null,
-    capture_end: null,
-    capture_duration_seconds: null,
-    snapshot_length: null,
-    endpoints: [],
-    endpoint_count: 0,
+    ...emptyPcapCaptureFields(),
     dns_queries: dnsQueries,
     dns_query_count: dnsQueries.length,
-    tls_sni_values: [],
-    tls_sni_count: 0,
-    protocol_distribution: [],
-    protocol_count: 0,
-    http_request_uris: [],
-    http_request_uri_count: 0,
-    http_uri_redaction_count: 0,
-    unattributed_dns_addresses: [],
-    unattributed_dns_address_count: 0,
-    unattributed_dns_packet_count: 0,
-    coverage: "complete",
+    http_request_uris: httpUris,
+    http_request_uri_count: httpUris.length,
     diagnostics: { capinfos_stderr: "", tshark_stderr: tsharkStderr },
   };
   const evidence = createEvidence(
@@ -113,30 +116,10 @@ it("pages diagnostics without splitting a surrogate pair", () => {
 
 it("selects colliding DNS displays by label identity and retains unknown occurrences", () => {
   const parent = capture("", [
-    {
-      query: "a.b",
-      query_labels_hex: ["612e62"],
-      response_addresses: ["192.0.2.1"],
-      response_address_count: 1,
-    },
-    {
-      query: "a.b",
-      query_labels_hex: ["61", "62"],
-      response_addresses: ["192.0.2.2"],
-      response_address_count: 1,
-    },
-    {
-      query: "a.b",
-      query_labels_hex: null,
-      response_addresses: ["192.0.2.3"],
-      response_address_count: 1,
-    },
-    {
-      query: "a.b",
-      query_labels_hex: null,
-      response_addresses: ["192.0.2.4"],
-      response_address_count: 1,
-    },
+    singleAddressQuery("a.b", ["612e62"], "192.0.2.1"),
+    singleAddressQuery("a.b", ["61", "62"], "192.0.2.2"),
+    singleAddressQuery("a.b", null, "192.0.2.3"),
+    singleAddressQuery("a.b", null, "192.0.2.4"),
   ]);
   const view = {
     kind: "pcap",
@@ -161,12 +144,7 @@ it.each([
   "refuses capture Evidence that omits %s instead of defaulting it",
   (_label, path) => {
     const parent = capture("", [
-      {
-        query: "a.example",
-        query_labels_hex: ["61", "6578616d706c65"],
-        response_addresses: ["192.0.2.9"],
-        response_address_count: 1,
-      },
+      singleAddressQuery("a.example", ["61", "6578616d706c65"], "192.0.2.9"),
     ]);
     const report = structuredClone(parent.normalizedResult) as Record<
       string,
@@ -190,3 +168,96 @@ it.each([
     });
   },
 );
+
+it("caches sealed pcap parents and matches query_index and query_labels_hex parity", () => {
+  const queries = [
+    singleAddressQuery("a.b", ["612e62"], "192.0.2.1"),
+    singleAddressQuery("a.b", ["61", "62"], "192.0.2.2"),
+    singleAddressQuery("unique.example", null, "192.0.2.3"),
+  ];
+  const unsealed = capture("", queries);
+  const sealed: AnalysisViewParent = {
+    ...unsealed,
+    sealedResult: true,
+    normalizedResult: freezeJsonSnapshot(
+      structuredClone(unsealed.normalizedResult) as Record<string, never>,
+    ),
+  };
+  const parseSpy = vi.spyOn(
+    pcapResultSchemas.inspect_pcap_capture,
+    "safeParse",
+  );
+  try {
+    const views: AnalysisViewRequest[] = [
+      { kind: "summary" },
+      {
+        kind: "pcap",
+        facet: "dns-addresses",
+        query: "a.b",
+        query_index: 1,
+        offset: 0,
+        limit: 64,
+      },
+      {
+        kind: "pcap",
+        facet: "dns-addresses",
+        query: "a.b",
+        query_index: 1,
+        query_labels_hex: ["61", "62"],
+        offset: 0,
+        limit: 64,
+      },
+      {
+        kind: "pcap",
+        facet: "dns-addresses",
+        query: "a.b",
+        query_index: 0,
+        query_labels_hex: ["61", "62"],
+        offset: 0,
+        limit: 64,
+      },
+      {
+        kind: "pcap",
+        facet: "dns-addresses",
+        query: "a.b",
+        query_index: 99,
+        offset: 0,
+        limit: 64,
+      },
+      {
+        kind: "pcap",
+        facet: "dns-addresses",
+        query: "unique.example",
+        query_labels_hex: null,
+        offset: 0,
+        limit: 64,
+      },
+    ];
+
+    const sealedResults = views.map((view) =>
+      projectAnalysisView(sealed, view),
+    );
+    expect(parseSpy).toHaveBeenCalledTimes(1);
+    for (const [index, view] of views.entries()) {
+      const sealedResult = sealedResults[index]!;
+      const unsealedResult = projectAnalysisView(unsealed, view);
+      expect(sealedResult.ok).toBe(unsealedResult.ok);
+      if (sealedResult.ok && unsealedResult.ok)
+        expect(sealedResult.value).toEqual(unsealedResult.value);
+    }
+    expect(parseSpy).toHaveBeenCalledTimes(1 + views.length);
+  } finally {
+    parseSpy.mockRestore();
+  }
+});
+
+it("keeps every HTTP URI across byte-bounded pages", () => {
+  const uris = PAGED_TEXTS.map((text) => `/item?${text}`);
+  expect(
+    readProjectedPages(
+      capture("", [], uris),
+      { kind: "pcap", facet: "http-uris" },
+      "page.items",
+    ),
+  ).toEqual(uris);
+});

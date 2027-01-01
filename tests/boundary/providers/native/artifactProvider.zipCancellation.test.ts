@@ -38,8 +38,6 @@ it("preserves a real ZIP stream's caller cancellation through extraction rollbac
       const next = iterator.next.bind(iterator);
       iterator.next = async (...nextArgs: Parameters<typeof iterator.next>) => {
         if (chunks === 1) {
-          // The first ZIP chunk reached the actual output file. Abort before
-          // requesting the next chunk, so the ZIP stream owns this failure.
           expect(
             (await readFile(join(output, relativePath))).length,
           ).toBeGreaterThan(0);

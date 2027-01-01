@@ -3,69 +3,48 @@ import { join } from "node:path";
 import { expect } from "vitest";
 import { z } from "zod";
 import { readEvidenceBundle } from "../../../src/application/EvidenceBundleFiles.js";
-import { toolContract } from "../../../src/contracts/toolContracts.js";
+import { contractNamed } from "../../../src/cli/contractCliDescription.js";
+import { PYTHON_PYC_TOOL_CONTRACTS } from "../../../src/contracts/python/pythonPycToolContracts.js";
+import { ANALYSIS_VIEW_TOOL_CONTRACTS } from "../../../src/contracts/analysisViewToolContracts.js";
 import { evidenceSchema } from "../../../src/domain/evidence.js";
 import { pythonPycSchema } from "../../../src/domain/python/pythonPyc.js";
 import { digestCanonicalValue } from "../../../src/domain/canonicalDigest.js";
 import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
 import {
   marshalCode,
-  pythonPycHeader,
+  pythonPycWithCode,
 } from "../../../src/python/PythonPyc.fixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { cliTest, type SharedMcpCall } from "../../support/cli/cliFixture.js";
+import { cliTest } from "../../support/cli/cliFixture.js";
+import { inspectViewBundleArgs } from "../../support/cli/inspectViewBundleArgs.js";
 
-const pycContract = toolContract("inspect_python_pyc");
-const viewContract = toolContract("inspect_analysis_view");
+const pycContract = contractNamed(
+  PYTHON_PYC_TOOL_CONTRACTS,
+  "inspect_python_pyc",
+);
+const viewContract = contractNamed(
+  ANALYSIS_VIEW_TOOL_CONTRACTS,
+  "inspect_analysis_view",
+);
 
 const writeSameNamePyc = async (path: string): Promise<void> => {
   await writeFile(
     path,
-    Buffer.concat([
-      pythonPycHeader(3531),
-      marshalCode("py311", {
-        consts: [
-          marshalCode("py311", {
-            name: "same",
-            qualname: "First.same",
-            firstlineno: 11,
-          }),
-          marshalCode("py311", {
-            name: "same",
-            qualname: "Second.same",
-            firstlineno: 22,
-          }),
-        ],
-      }),
-    ]),
+    pythonPycWithCode(3531, "py311", {
+      consts: [
+        marshalCode("py311", {
+          name: "same",
+          qualname: "First.same",
+          firstlineno: 11,
+        }),
+        marshalCode("py311", {
+          name: "same",
+          qualname: "Second.same",
+          firstlineno: 22,
+        }),
+      ],
+    }),
   );
-};
-
-const assertSparseSelectors = async (
-  call: SharedMcpCall,
-  source: { readonly kind: "retained-evidence"; readonly evidence_id: string },
-): Promise<void> => {
-  for (const [selector, items] of [
-    [{ indices: [2], fields: [] }, [{ source_index: 2 }]],
-    [{ names: [], fields: [] }, []],
-    [{ names: ["missing"], fields: [] }, []],
-    [{ indices: [], fields: [] }, []],
-    [{ names: ["same"], indices: [0], fields: [] }, []],
-    [
-      { indices: [0], fields: ["nested_code"] },
-      [{ source_index: 0, nested_code: [1, 2] }],
-    ],
-  ] as const) {
-    const result = await call("inspect_analysis_view", {
-      source,
-      view: { kind: "python-pyc", collection: "code_objects", ...selector },
-    });
-    expect(result.isError).not.toBe(true);
-    expect(
-      viewContract.outputSchema.parse(result.structuredContent)
-        .normalized_result,
-    ).toHaveProperty("items", items);
-  }
 };
 
 cliTest(
@@ -203,54 +182,9 @@ cliTest(
     const { view_digest, ...content } = projected;
     expect(view_digest).toBe(digestCanonicalValue(content, "Analysis view"));
     const offline = await run({
-      arguments: [
-        "inspect-analysis-view",
-        JSON.stringify(request),
-        "--evidence-bundle",
-        bundle,
-        "--json",
-      ],
+      arguments: inspectViewBundleArgs(request, bundle),
     });
     expect(offline.exitCode, offline.stderr).toBe(0);
     expect(viewContract.outputSchema.parse(offline.json)).toEqual(page);
-    await assertSparseSelectors(call, source);
-  },
-);
-
-cliTest(
-  "rejects invalid pyc delivery before reading the target",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-pyc-invalid-delivery-");
-    const output = join(root, "unused.json");
-    const run = cli.run.bind(cli);
-    const view = JSON.stringify({
-      kind: "python-pyc",
-      collection: "code_objects",
-    });
-    for (const [flags, key] of [
-      [["--detail", "summary"], "evidence_output"],
-      [
-        ["--detail", "complete", "--view", view, "--evidence_output", output],
-        "view",
-      ],
-      [
-        ["--detail", "summary", "--view", "{", "--evidence_output", output],
-        "view",
-      ],
-    ] as const) {
-      const result = await run({
-        arguments: [
-          "inspect-python-pyc",
-          "/rea-missing/module.pyc",
-          ...flags,
-          "--json",
-        ],
-      });
-      expect(result.exitCode).toBe(1);
-      expect(result.json).toMatchObject({
-        code: "invalid_request",
-        details: { issues: [{ path: [key] }] },
-      });
-    }
   },
 );

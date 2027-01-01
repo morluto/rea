@@ -1,4 +1,4 @@
-import { BinaryReader } from "../domain/binaryContainer.js";
+import { createBinaryReaderCache } from "../domain/binaryContainer.js";
 import { Buffer } from "node:buffer";
 import { byteToHex } from "../kernel/byteToHex.js";
 import {
@@ -22,7 +22,6 @@ const STATE_BIT_NAMES: readonly (readonly [number, string])[] = [
   [0x20, "header-invalid"],
 ];
 
-/** Normalized FFS file header observation before section walking. */
 export interface FfsFileHeader {
   readonly absoluteBase: number;
   readonly localBase: number;
@@ -60,11 +59,9 @@ interface UnconfirmedFfsState {
   readonly rawState: number;
 }
 
-/**
- * Parse one FFS header at a local position; null when framing is unconfirmed.
- * Checksum findings are observations on the header,
- * not rejections — invalid files stay in the inventory with their notes.
- */
+const MAX_SAFE_INTEGER_BIGINT = BigInt(Number.MAX_SAFE_INTEGER);
+const ffsFileReader = createBinaryReaderCache(true, "FFS file");
+
 export function parseFfsFileHeader(
   region: ScanRegion,
   localBase: number,
@@ -103,8 +100,6 @@ function observeFfsFileHeader(
   const stateFlags = STATE_BIT_NAMES.filter(
     ([bit]) => (normalizedState & bit) !== 0,
   ).map(([, name]) => name);
-  // PI state is the highest set bit. An incomplete or invalid header supplies
-  // only its fixed extent; the stored size cannot consume the next file.
   const state = stateFlags.at(-1);
   if (state === undefined) return { kind: "unconfirmed-state", rawState };
   const unusableState =
@@ -115,14 +110,14 @@ function observeFfsFileHeader(
   let headerLength: number = FFS_HEADER_LAYOUT.length;
   let declaredLength = declaredCompact;
   if (largeFile) {
-    const reader = new BinaryReader(region.buffer, true, "FFS file");
     if (!extended) return null;
+    const reader = ffsFileReader(region.buffer);
     headerLength = FFS_HEADER_LAYOUT.extendedLength;
     const size = reader.word(
       localBase + FFS_HEADER_LAYOUT.extendedSizeOffset,
       64,
     );
-    if (size > BigInt(Number.MAX_SAFE_INTEGER))
+    if (size > MAX_SAFE_INTEGER_BIGINT)
       return { kind: "unrepresentable", size, unusableState };
     declaredLength = Number(size);
     if (declaredCompact !== 0)
@@ -166,10 +161,7 @@ function observeFfsFileHeader(
         : null,
     bodyIssue: state === "header-valid" ? "data-not-valid" : null,
     extentIssue,
-    nameGuid: formatGuidLittleEndian(
-      region.buffer.subarray(localBase, localBase + 16),
-      0,
-    ),
+    nameGuid: formatGuidLittleEndian(region.buffer, localBase),
     typeCode: region.buffer[localBase + FFS_HEADER_LAYOUT.typeOffset] ?? 0,
     attributes,
     dataAlignment:
@@ -189,10 +181,6 @@ function observeFfsFileHeader(
   };
 }
 
-/**
- * Header checksum: sum of all header bytes with the State byte and the
- * IntegrityCheck.File byte set to zero must reach zero (mod 256).
- */
 function verifyFfsHeaderChecksum(
   buffer: Buffer,
   localBase: number,
@@ -212,7 +200,6 @@ function verifyFfsHeaderChecksum(
   return total === 0;
 }
 
-/** Check the file's fixed integrity marker or its declared body checksum. */
 export function checkFfsFileIntegrity(
   region: ScanRegion,
   header: FfsFileHeader,
@@ -239,8 +226,9 @@ export function checkFfsFileIntegrity(
   const length = end - start;
   if (length === 0) return { verdict: "unchecked" } as const;
   let total = header.fileChecksumField;
-  for (const byte of region.buffer.subarray(start, end)) {
-    total = (total + byte) & 0xff;
+  const buffer = region.buffer;
+  for (let i = start; i < end; i += 1) {
+    total = (total + buffer[i]!) & 0xff;
   }
   return total === 0
     ? ({ verdict: "valid" } as const)
@@ -258,7 +246,6 @@ export interface FfsPaddingRange {
   readonly length: number;
 }
 
-/** Identify a bounded FFS alignment span whose bytes differ from erase polarity. */
 export function unexpectedFfsPadding(
   region: ScanRegion,
   start: number,
@@ -297,7 +284,6 @@ type FfsHeaderRead =
       readonly padding: FfsPaddingRange | null;
     };
 
-/** Read a file and its alignment within a region starting at the volume base. */
 export function readFfsHeader(
   region: ScanRegion,
   local: number,

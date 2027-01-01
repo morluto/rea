@@ -3,10 +3,12 @@ import { createEvidence } from "../../domain/evidence.js";
 import { inspectAnalysisViewInputSchema } from "../../domain/analysisView/analysisViewRequest.js";
 import { analysisViewResultSchema } from "../../domain/analysisView/analysisViewResult.js";
 import { projectNativeLoadImageView } from "../../domain/analysisView/nativeLoadImageView.js";
+import { selectViewRows } from "../../domain/analysisView/selectViewRows.js";
 import type { NativeLoadImage } from "../../domain/native/nativeLoadImage.js";
 import {
   nativeDosLoadImageFixture,
   nativeLoadImageObservationFixture,
+  nativeRawLoadImageFixture,
 } from "../../../tests/fixtures/nativeLoadImage.js";
 import { inspectAnalysisView } from "./AnalysisViewService.js";
 
@@ -70,23 +72,20 @@ const view = async (report: NativeLoadImage, request: unknown) => {
 it("pages recorded and absent relocation symbols", async () => {
   const report = source();
   report.observations.relocations[0]!.symbol = "external_symbol";
-  report.observations.relocations[1]!.symbol = null;
   const request = { kind: "native-load-image", collection: "relocations" };
-  const current = await view(report, request);
-  if (current.kind !== "native-load-image") throw new Error("Expected page");
-  if (current.items.collection !== "relocations")
-    throw new Error("Expected relocations");
-  expect(current.items.rows).toMatchObject([
-    { record: { symbol: "external_symbol" } },
-    { record: { symbol: null } },
-  ]);
-
-  report.observations.relocations[1]!.symbol = "";
-  const emptyName = await view(report, request);
-  if (emptyName.kind !== "native-load-image") throw new Error("Expected page");
-  if (emptyName.items.collection !== "relocations")
-    throw new Error("Expected relocations");
-  expect(emptyName.items.rows?.[1]?.record).toMatchObject({ symbol: "" });
+  for (const symbol of [null, ""]) {
+    report.observations.relocations[1]!.symbol = symbol;
+    expect(await view(report, request)).toMatchObject({
+      kind: "native-load-image",
+      items: {
+        collection: "relocations",
+        rows: [
+          { record: { symbol: "external_symbol" } },
+          { record: { symbol } },
+        ],
+      },
+    });
+  }
 
   delete (report.observations.relocations[0] as { symbol?: unknown }).symbol;
   await expect(view(report, request)).rejects.toMatchObject({
@@ -178,30 +177,34 @@ it("filters indices before paging and projects only selected fields", async () =
     fields: ["address", "status", "status"],
     limit: 1,
   });
-  expect(page).toMatchObject({
-    items: {
-      collection: "relocations",
-      rows: [
-        {
-          source_index: 1,
-          record: { address: "ram:0x0010", status: "UNSUPPORTED" },
-        },
-      ],
-    },
-    coverage: { examined: 1, total: 2, next_offset: null, exhausted: true },
-  });
   if (page.kind !== "native-load-image") throw new Error("Expected page");
-  expect(page.items.rows?.[0]?.record).toEqual({
-    address: "ram:0x0010",
-    status: "UNSUPPORTED",
+  expect(page.items).toEqual({
+    collection: "relocations",
+    rows: [
+      {
+        source_index: 1,
+        record: { address: "ram:0x0010", status: "UNSUPPORTED" },
+      },
+    ],
+  });
+  expect(page.coverage).toMatchObject({
+    examined: 1,
+    total: 2,
+    next_offset: null,
+    exhausted: true,
   });
 });
 
-it.each(["checks", "sections"])(
-  "keeps unrecorded or inapplicable %s null rather than inventing empty observations",
-  async (collection) => {
+it.each([
+  { collection: "checks" },
+  { collection: "sections" },
+  { collection: "sections", offset: 5, indices: [] },
+])(
+  "keeps unrecorded or inapplicable rows null rather than inventing empty observations for $collection, offset $offset",
+  async (request) => {
+    const { collection } = request;
     expect(
-      await view(source(), { kind: "native-load-image", collection }),
+      await view(source(), { kind: "native-load-image", ...request }),
     ).toMatchObject({
       items: { collection, rows: null },
       coverage: {
@@ -224,16 +227,23 @@ it("distinguishes an explicitly recorded empty metadata collection and exhausted
   expect(await view(report, { kind: "summary" })).toMatchObject({
     summary: { counts: { metadata_recovery: 0 } },
   });
-  for (const request of [
-    { collection: "entry_context" },
-    { collection: "relocations", indices: [] },
-    { collection: "relocations", offset: 400 },
-  ])
+  for (const [recorded, request, total] of [
+    [report, { collection: "entry_context" }, 0],
+    [nativeRawLoadImageFixture(), { collection: "checks" }, 0],
+    [report, { collection: "relocations", indices: [] }, 0],
+    [report, { collection: "relocations", offset: 400 }, 2],
+  ] as const)
     expect(
-      await view(report, { kind: "native-load-image", ...request }),
+      await view(recorded, { kind: "native-load-image", ...request }),
     ).toMatchObject({
       items: { rows: [] },
-      coverage: { status: "empty", exhausted: true, next_offset: null },
+      coverage: {
+        status: "empty",
+        examined: 0,
+        total,
+        exhausted: true,
+        next_offset: null,
+      },
     });
 });
 
@@ -355,3 +365,109 @@ it("rejects collection-inapplicable fields and malformed sibling facts even for 
   Reflect.set(report.observations.relocations[1]!, "status", "");
   expect(projectNativeLoadImageView(parent, request).ok).toBe(false);
 });
+
+it("keeps the segments identity facts in a summary and pages its checks", async () => {
+  const observations = nativeLoadImageObservationFixture();
+  const report: NativeLoadImage = {
+    status: "verified",
+    layout: "segments",
+    version: 1,
+    format: "raw-binary",
+    target_sha256: "a".repeat(64),
+    architecture: "arm",
+    architecture_variant: "armv7-m",
+    language_id: "ARM:LE:32:Cortex",
+    compiler_spec_id: "default",
+    file_bytes: 512,
+    segments: [
+      {
+        name: "image",
+        address: "0x8000000",
+        size: 512,
+        backing: { kind: "source-range", source: 0, offset: 0 },
+      },
+    ],
+    entries: [
+      {
+        address: "0x80001c4",
+        isa_mode: "thumb",
+        role: "reset",
+        basis: "vector-table",
+      },
+    ],
+    vector_table: {
+      address: "0x8000000",
+      initial_stack_pointer: "0x20005000",
+      reset_vector: "0x080001c5",
+    },
+    observations,
+    checks: [
+      {
+        name: "entry_context.TMode",
+        matched: true,
+        expected: "0x1",
+        observed: "0x1",
+        file_offset: null,
+        address: null,
+      },
+    ],
+    limitations: ["The file is the only segment."],
+  };
+  const summary = await view(report, { kind: "summary" });
+  expect(summary).toMatchObject({
+    summary: {
+      verification: {
+        status: "verified",
+        layout: "segments",
+        version: 1,
+        segments: report.segments,
+        entries: report.entries,
+        vector_table: report.vector_table,
+      },
+      counts: { checks: 1 },
+    },
+  });
+  expect(
+    await view(report, {
+      kind: "native-load-image",
+      collection: "checks",
+    }),
+  ).toMatchObject({
+    items: { collection: "checks", rows: [{ source_index: 0 }] },
+  });
+});
+
+const withoutFour = (value: number, index: number) =>
+  value === index && index !== 4;
+
+it.each([
+  ["Set", new Set([4, 1, 8, 2, -1]), undefined, [2], [2], 3],
+  ["ordered array", [4, 1, 3], undefined, [1], [1], 3],
+  ["filtered array", [4, 1, 3], withoutFour, [3], [4, 1, 3], 2],
+  ["empty array", [], withoutFour, [], [], 0],
+] as const)(
+  "pages a %s using source indices and preserves the matching total",
+  (_label, indices, matches, selected, expectedReads, total) => {
+    const reads: number[] = [];
+    const rows = [0, 1, 2, 3, 4];
+    for (const index of rows.slice())
+      Object.defineProperty(rows, index, {
+        get: () => {
+          reads.push(index);
+          return index;
+        },
+      });
+    const page = selectViewRows(
+      rows,
+      { offset: 1, limit: 1 },
+      matches,
+      (value, source_index) => ({ value, source_index }),
+      indices,
+    );
+    expect(page).toEqual({
+      rows: selected.map((index) => ({ value: index, source_index: index })),
+      total,
+    });
+    expect(reads).toEqual(expectedReads);
+  },
+);

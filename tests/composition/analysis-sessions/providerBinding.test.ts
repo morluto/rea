@@ -1,3 +1,4 @@
+import { supportedFixtureTarget } from "../../fixtures/analysisExecution.js";
 import { mkdir, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -5,6 +6,7 @@ import { describe, expect, it, onTestFinished } from "vitest";
 import { z } from "zod";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { createStubHopperProject } from "../../fixtures/hopperProjectFile.js";
 import { phaseArrival, phaseGate } from "../../support/lifecycleHarness.js";
 
 import {
@@ -127,6 +129,33 @@ describe("target-bound provider routing", () => {
 
     await session.close();
     expect(beta.clients[0]?.closed).toBe(true);
+  });
+
+  it("refuses a function map for a provider that cannot take one", async () => {
+    const root = await createTestTempDirectory("rea-provider-bounds-");
+    const target = join(root, "program");
+    await writeFile(target, thinMach(0xfeedfacf, 0x0100000c));
+    const map = join(root, "map.txt");
+    await writeFile(map, "0x1000-0x1080\n");
+    const functionBounds = { path: map, only: false };
+    const alpha = deepProvider("alpha");
+    const session = selectableSession([alpha.provider], auxiliaryProvider());
+
+    const refused = await session.open(target, {
+      functionBounds,
+      providerId: "alpha",
+    });
+    expect(refused.ok).toBe(false);
+    if (!refused.ok)
+      expect(refused.error).toMatchObject({ reason: "target_unsupported" });
+
+    expect((await session.open(target, { functionBounds })).ok).toBe(true);
+    const unbound = await session.execute("address_name", { address: "0x1" });
+    expect(unbound.ok).toBe(false);
+    expect(JSON.stringify(unbound)).toContain("function_bounds_unsupported");
+    expect(alpha.clients).toHaveLength(0);
+    expect((await session.open(target)).ok).toBe(true);
+    await session.close();
   });
 
   it("preserves the active client when a provider switch is cancelled with a call in flight", async () => {
@@ -270,7 +299,6 @@ interface DeepProviderFixture {
   available: boolean;
   fail: boolean;
   onProfile: (() => void) | undefined;
-  /** Holds each call while set. */
   pending: (() => Promise<ReturnType<typeof successfulExecution>>) | undefined;
 }
 
@@ -305,12 +333,7 @@ const deepProvider = (id: string): DeepProviderFixture => {
             remediation: "Repair the fixture provider.",
             diagnostics: { executable_path: `/opt/${id}/bin/analyze` },
           },
-    inspectTargetSupport: () => ({
-      status: "supported",
-      code: null,
-      reason: null,
-      diagnostics: {},
-    }),
+    inspectTargetSupport: supportedFixtureTarget,
     resolveAnalysisProfile: () => {
       fixture.onProfile?.();
       return Promise.resolve(
@@ -423,9 +446,7 @@ const capability = (
 });
 
 const databaseTarget = async (): Promise<string> => {
-  const directory = await createTestTempDirectory("rea-provider-binding-");
-  const path = join(directory, "fixture.hop");
-  await writeFile(path, "fixture");
+  const path = await createStubHopperProject("rea-provider-binding-");
   return path;
 };
 

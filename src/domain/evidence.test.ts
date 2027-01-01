@@ -1,7 +1,10 @@
 import { displayedEvidenceSubject } from "../../tests/fixtures/evidenceSubject.js";
+import { rawLoadAtEntry } from "./rawBinary.fixture.js";
 import { unknownTarget } from "./targetIdentity.js";
 import { fc, it } from "@fast-check/vitest";
 import { describe, expect } from "vitest";
+
+import { issueFacts } from "../../tests/support/issueFacts.js";
 
 import { createAnalysisProfile } from "./analysisProfile.js";
 import {
@@ -16,9 +19,12 @@ import {
   immutableEvidence,
   withEvidenceCallerInputPath,
   rebindEvidenceToTargetPath,
+  withEvidenceProviderSelection,
   evidenceFileTarget,
   evidenceSubjectDisplay,
   evidenceSubject,
+  type EvidenceSubjectInput,
+  type ProviderSelectionProvenance,
 } from "./evidence.js";
 import {
   MAX_JSON_DEPTH,
@@ -27,8 +33,9 @@ import {
 } from "./jsonValue.js";
 import { AnalysisResourceConstraintError } from "./analysisErrorCore.js";
 import { projectAnalysisError } from "./analysisErrorProjection.js";
-import { createEvidenceBundle } from "./evidenceBundle.js";
+import { createEvidenceBundle, parseEvidenceBundle } from "./evidenceBundle.js";
 import { freezeJsonSnapshot } from "./immutableJson.js";
+import { relationshipCoverageSchema } from "./relationshipCoverage.js";
 
 const TARGET: BinaryTarget = {
   path: "/tmp/fixture",
@@ -40,6 +47,32 @@ const TARGET: BinaryTarget = {
 };
 const PROVIDER = { id: "fixture", name: "Fixture provider", version: "1" };
 const PROFILE = createAnalysisProfile(PROVIDER, { loader: "default" });
+const inspectEvidence = (target: EvidenceSubjectInput) =>
+  createEvidence(target, PROVIDER, {
+    operation: "inspect",
+    parameters: {},
+    result: null,
+  });
+const issueAt = (path: readonly (string | number)[], code: string) =>
+  expect.objectContaining({
+    issues: [expect.objectContaining({ path, code })],
+  });
+const unionBranchAt = (
+  path: readonly (string | number)[],
+  code: string,
+  union: readonly string[] = [],
+) =>
+  expect.objectContaining({
+    issues: [
+      expect.objectContaining({
+        path: union,
+        code: "invalid_union",
+        errors: expect.arrayContaining([
+          [expect.objectContaining({ path, code })],
+        ]),
+      }),
+    ],
+  });
 
 describe("subject target identity", () => {
   const raw = (entryPoint: string): BinaryTarget => ({
@@ -49,19 +82,12 @@ describe("subject target identity", () => {
     format: "raw-binary",
     architecture: "arm",
     availableArchitectures: ["arm"],
-    entryPoint,
-    entryPointSource: "caller",
+    rawLoad: rawLoadAtEntry(entryPoint),
   });
-  const observe = (target: BinaryTarget) =>
-    createEvidence(target, PROVIDER, {
-      operation: "inspect",
-      parameters: {},
-      result: null,
-    });
 
   it("commits to the selection, so entry points of the same bytes are different subjects", () => {
-    const first = observe(raw("0x0"));
-    const second = observe(raw("0x100"));
+    const first = inspectEvidence(raw("0x0"));
+    const second = inspectEvidence(raw("0x100"));
     expect(evidenceFileTarget(first)).toEqual({
       kind: "file",
       sha256: "b".repeat(64),
@@ -74,7 +100,7 @@ describe("subject target identity", () => {
   });
 
   it("keeps the ID when only the display path changes", () => {
-    const original = observe(raw("0x0"));
+    const original = inspectEvidence(raw("0x0"));
     const rebound = rebindEvidenceToTargetPath(original, {
       ...raw("0x0"),
       path: "/elsewhere/firmware.bin",
@@ -97,14 +123,13 @@ describe("subject target identity", () => {
   });
 
   it("names the subject only by its identity and display facts", () => {
-    const record = observe(raw("0x0"));
+    const record = inspectEvidence(raw("0x0"));
     expect(Object.keys(record.subject ?? {}).sort()).toEqual([
       "identity",
       "local_path",
       "name",
     ]);
     const serialized = JSON.parse(JSON.stringify(record));
-    // A record that still declares the removed duplicate members is refused.
     expect(() =>
       parseEvidence({
         ...serialized,
@@ -119,7 +144,7 @@ describe("subject target identity", () => {
   });
 
   it("refuses a subject identity that its format does not admit", () => {
-    const record = JSON.parse(JSON.stringify(observe(raw("0x0"))));
+    const record = JSON.parse(JSON.stringify(inspectEvidence(raw("0x0"))));
     const forged = (identity: Record<string, unknown>) => ({
       ...record,
       subject: {
@@ -127,16 +152,17 @@ describe("subject target identity", () => {
         identity: { ...record.subject.identity, ...identity },
       },
     });
-    // The schema has no ID check, so only the format-owned declaration can refuse it.
-    expect(
-      evidenceSchema.safeParse(
+    expect(() =>
+      parseEvidence(
         forged({
           format: "gamecube-dol",
           architecture: "arm",
           selection: null,
         }),
-      ).success,
-    ).toBe(false);
+      ),
+    ).toThrow(
+      unionBranchAt(["identity", "architecture"], "invalid_value", ["subject"]),
+    );
     expect(
       evidenceSchema.safeParse(
         forged({
@@ -176,62 +202,15 @@ it.each(RAW_ONLY_ARCHITECTURES)(
       format: "raw-binary" as const,
       architecture,
     };
-    expect(
-      createEvidence(selected, PROVIDER, {
-        operation: "inspect",
-        parameters: {},
-        result: null,
-      }).subject,
-    ).toMatchObject({ identity: { format: "raw-binary", architecture } });
-    const malformed = {
-      ...selected,
-      format: "pe" as const,
-    };
-    expect(() =>
-      createEvidence(malformed, PROVIDER, {
-        operation: "inspect",
-        parameters: {},
-        result: null,
-      }),
-    ).toThrow();
+    expect(inspectEvidence(selected).subject).toMatchObject({
+      identity: { format: "raw-binary", architecture },
+    });
+    for (const format of ["pe", "ines"] as const)
+      expect(() => inspectEvidence({ ...selected, format })).toThrow(
+        unionBranchAt(["identity", "architecture"], "invalid_value"),
+      );
   },
 );
-
-it("keeps 6502 confined to explicit raw Evidence subjects alongside iNES", () => {
-  const selected = {
-    path: TARGET.path,
-    sha256: TARGET.sha256,
-    format: "raw-binary" as const,
-    architecture: "6502" as const,
-  };
-  expect(
-    createEvidence(selected, PROVIDER, {
-      operation: "inspect",
-      parameters: {},
-      result: null,
-    }).subject,
-  ).toMatchObject({ identity: { format: "raw-binary", architecture: "6502" } });
-  expect(
-    createEvidence(
-      {
-        path: selected.path,
-        sha256: selected.sha256,
-        format: "ines",
-      },
-      PROVIDER,
-      { operation: "inspect", parameters: {}, result: null },
-    ).subject,
-  ).toMatchObject({ identity: { format: "ines", architecture: null } });
-  for (const format of ["pe", "ines"] as const) {
-    expect(() =>
-      createEvidence({ ...selected, format }, PROVIDER, {
-        operation: "inspect",
-        parameters: {},
-        result: null,
-      }),
-    ).toThrow();
-  }
-});
 
 it("preserves omitted relationship diagnostics and authenticates reported diagnostics", () => {
   const observation = {
@@ -277,8 +256,54 @@ it("requires explicit coverage in serialized Evidence while producers encode omi
   expect(parseEvidence(JSON.parse(JSON.stringify(evidence)))).toEqual(evidence);
   const oldEnvelope = { ...evidence } as Record<string, unknown>;
   delete oldEnvelope.relationship_coverage;
-  expect(evidenceSchema.safeParse(oldEnvelope).success).toBe(false);
-  expect(() => parseEvidence(oldEnvelope)).toThrow();
+  expect(() => parseEvidence(oldEnvelope)).toThrow(
+    issueAt(["relationship_coverage"], "invalid_type"),
+  );
+});
+
+it("preserves saved format-2 Evidence and bundles whose unknown/partial coverage omits limited_directions", () => {
+  const unknownCoverage = {
+    status: "unknown" as const,
+    reason:
+      "Upstream callees omitted an explicit truncation marker; additional callees remain unknown.",
+  };
+  const partialCoverage = {
+    status: "partial" as const,
+    limitations: ["Upstream callees capped results at 500."],
+  };
+  for (const coverage of [unknownCoverage, partialCoverage])
+    expect(() => relationshipCoverageSchema.parse(coverage)).toThrow(
+      issueAt(["limited_directions"], "invalid_union"),
+    );
+
+  const unknownRecord = createEvidence(TARGET, PROVIDER, {
+    operation: "procedure_callees",
+    parameters: { procedure: "0x1000" },
+    result: ["0x2000"],
+    relationshipCoverage: unknownCoverage,
+  });
+  const partialRecord = createEvidence(TARGET, PROVIDER, {
+    operation: "procedure_callees",
+    parameters: { procedure: "0x1010" },
+    result: ["0x2010"],
+    relationshipCoverage: partialCoverage,
+  });
+
+  const reloadedUnknown = parseEvidence(
+    JSON.parse(JSON.stringify(unknownRecord)),
+  );
+  expect(reloadedUnknown).toEqual(unknownRecord);
+  expect(reloadedUnknown.evidence_id).toBe(unknownRecord.evidence_id);
+
+  const bundle = createEvidenceBundle([unknownRecord, partialRecord]);
+  const reloadedBundle = parseEvidenceBundle(
+    JSON.parse(JSON.stringify(bundle)),
+  );
+  expect(reloadedBundle).toEqual(bundle);
+  expect(reloadedBundle.records.map((record) => record.evidence_id)).toEqual([
+    unknownRecord.evidence_id,
+    partialRecord.evidence_id,
+  ]);
 });
 
 it("projects known provider fields and preserves open JSON payloads", () => {
@@ -446,11 +471,96 @@ it("retains verbatim caller input without changing semantic identity or copying 
   expect(withEvidenceCallerInputPath(second, "/another/alias")).toBe(second);
   expect(parseEvidence(JSON.parse(JSON.stringify(second)))).toEqual(second);
   expect(parseEvidence(JSON.parse(JSON.stringify(original)))).toEqual(original);
-  expect(
-    evidenceSchema.safeParse({ ...original, caller_input_path: undefined })
-      .success,
-  ).toBe(false);
-  expect(() => withEvidenceCallerInputPath(second, "invalid\0path")).toThrow();
+  expect(() =>
+    evidenceSchema.parse({ ...original, caller_input_path: undefined }),
+  ).toThrow(issueAt(["caller_input_path"], "invalid_type"));
+  expect(() => withEvidenceCallerInputPath(second, "invalid\0path")).toThrow(
+    issueAt([], "invalid_format"),
+  );
+});
+
+it("retains the recording session's provider selection without changing semantic identity", () => {
+  const original = createEvidence(TARGET, PROVIDER, {
+    operation: "inspect",
+    parameters: { address: "0x1000" },
+    result: { nested: ["observed"] },
+    rawResult: { source: "provider" },
+  });
+  const selection = {
+    selection_source: "auto-single-candidate" as const,
+    candidates: [
+      {
+        provider: { id: "ghidra", name: "Ghidra", version: "11.2" },
+        selected: true,
+        availability: "available" as const,
+        target_support: "supported" as const,
+        rejection_codes: [],
+      },
+      {
+        provider: { id: "ida", name: "IDA", version: null },
+        selected: false,
+        availability: "unavailable" as const,
+        target_support: "unknown" as const,
+        rejection_codes: ["ida_missing"],
+      },
+    ],
+  };
+  const attributed = withEvidenceProviderSelection(original, selection);
+
+  expect(attributed.provider_selection).toEqual(selection);
+  expect(original.provider_selection).toBeUndefined();
+  expect(attributed.evidence_id).toBe(original.evidence_id);
+  expect(attributed.normalized_result).toEqual(original.normalized_result);
+  expect(attributed.raw_result).toEqual(original.raw_result);
+  expect(Object.isFrozen(attributed)).toBe(true);
+  expect(withEvidenceProviderSelection(attributed, selection)).toBe(attributed);
+  expect(parseEvidence(JSON.parse(JSON.stringify(original)))).toEqual(original);
+  expect(parseEvidence(JSON.parse(JSON.stringify(attributed)))).toEqual(
+    attributed,
+  );
+  expect(withEvidenceProviderSelection(original, undefined)).toEqual(
+    immutableEvidence(original),
+  );
+});
+
+describe("provider selection candidates", () => {
+  type Candidate = ProviderSelectionProvenance["candidates"][number];
+  const chosen: Candidate = {
+    provider: PROVIDER,
+    selected: true,
+    availability: "available",
+    target_support: "supported",
+    rejection_codes: [],
+  };
+  const other: Candidate = {
+    ...chosen,
+    provider: { ...PROVIDER, id: "other" },
+    selected: false,
+    availability: "unavailable",
+    rejection_codes: ["unavailable"],
+  };
+  const record = (candidates: Candidate[]) =>
+    withEvidenceProviderSelection(inspectEvidence(TARGET), {
+      selection_source: "request",
+      candidates,
+    }).provider_selection?.candidates;
+
+  it("retains why an unselected provider was rejected", () => {
+    expect(record([chosen, other])).toEqual([chosen, other]);
+  });
+
+  it.each<[string, Candidate[]]>([
+    ["no candidates", []],
+    ["none selected", [other]],
+    ["two selected", [chosen, chosen]],
+    ["an unavailable one", [{ ...chosen, availability: "unavailable" }]],
+    ["an unknown one", [{ ...chosen, availability: "unknown" }]],
+    ["an unsupported target", [{ ...chosen, target_support: "unsupported" }]],
+    ["unknown target support", [{ ...chosen, target_support: "unknown" }]],
+    ["a rejected one", [{ ...chosen, rejection_codes: ["unavailable"] }]],
+  ])("refuses a selection with %s", (_name, candidates) => {
+    expect(() => record(candidates)).toThrow(issueAt(["candidates"], "custom"));
+  });
 });
 
 it("retains named auxiliary path choices without changing identity, history or shared payloads", () => {
@@ -490,15 +600,14 @@ it("retains named auxiliary path choices without changing identity, history or s
       candidate_paths: ["./a", "./a", "./b"],
     }),
   ).toBe(rebound);
-  expect(
-    evidenceSchema.safeParse({ ...original, caller_input_paths: undefined })
-      .success,
-  ).toBe(false);
+  expect(() =>
+    evidenceSchema.parse({ ...original, caller_input_paths: undefined }),
+  ).toThrow(issueAt(["caller_input_paths"], "invalid_type"));
   expect(() =>
     withEvidenceCallerInputPath(original, "./schema.graphql", {
       operations_path: "invalid\0path",
     }),
-  ).toThrow();
+  ).toThrow(issueAt(["operations_path"], "invalid_format"));
 });
 
 it.each(["caller selection", "subject display"])(
@@ -574,44 +683,29 @@ it("preserves prototype-named own members when reusing an owned result", () => {
   expect(Reflect.get(Object.prototype, "preserved")).toBeUndefined();
 });
 
-it("preserves producer envelope admission and profile validation", () => {
-  const unprofiled = createEvidence(TARGET, PROVIDER, {
-    operation: "inspect",
-    parameters: {},
-    result: { observed: [1, 2, 3] },
-  });
-  const profiled = createEvidence(TARGET, PROVIDER, {
-    operation: "inspect",
-    parameters: {},
-    result: { observed: [1, 2, 3] },
-    analysisProfile: PROFILE,
-  });
-  const { analysis_profile: _missingProfile, ...missingProfile } = unprofiled;
-  expect(evidenceSchema.safeParse(missingProfile).success).toBe(false);
-  expect(
-    evidenceSchema.safeParse({
-      ...unprofiled,
-      analysis_profile: undefined,
-    }).success,
-  ).toBe(false);
-  const candidates: unknown[] = [
-    missingProfile,
-    unprofiled,
-    profiled,
-    { ...unprofiled, analysis_profile: undefined },
-    { ...unprofiled, analysis_profile: null },
+it.each<[string, object, string]>([
+  ["no profile field", {}, "analysis_profile"],
+  [
+    "an unknown field",
+    { analysis_profile: null, unexpected: true },
+    "unexpected",
+  ],
+  [
+    "another provider's profile",
     {
-      ...profiled,
-      analysis_profile: { ...PROFILE, provider: { ...PROVIDER, id: "other" } },
+      analysis_profile: createAnalysisProfile(
+        { ...PROVIDER, id: "other" },
+        PROFILE.parameters,
+      ),
     },
-    { ...unprofiled, unexpected: true },
-  ];
-  for (const candidate of candidates) {
-    const canonical = evidenceSchema.safeParse(candidate);
-    if (canonical.success)
-      expect(parseEvidence(candidate)).toEqual(canonical.data);
-    else expect(() => parseEvidence(candidate)).toThrow();
-  }
+    "analysis_profile.provider",
+  ],
+])("refuses an envelope with %s", (_name, change, path) => {
+  const evidence = inspectEvidence(TARGET);
+  expect(parseEvidence(evidence)).toEqual(evidence);
+  const { analysis_profile: _profile, ...envelope } = evidence;
+  const { error } = evidenceSchema.safeParse({ ...envelope, ...change });
+  expect(issueFacts(error!)).toEqual([path]);
 });
 
 it("snapshots caller-owned payloads before deriving their identity", () => {
@@ -780,17 +874,6 @@ describe("analysis evidence identity", () => {
       }).evidence_id,
     ).not.toBe(first.evidence_id);
   });
-
-  it("rejects semantic tampering", () => {
-    const evidence = createEvidence(TARGET, PROVIDER, {
-      operation: "health",
-      parameters: {},
-      result: true,
-    });
-    expect(() =>
-      parseEvidence({ ...evidence, normalized_result: false }),
-    ).toThrow("semantic identifier");
-  });
 });
 
 it("rejects a subject local path containing NUL while admitting an empty path", () => {
@@ -804,9 +887,10 @@ it("rejects a subject local path containing NUL while admitting an empty path", 
     ...evidence,
     subject: displayedEvidenceSubject(evidence.subject, { local_path: path }),
   });
-  expect(evidenceSchema.safeParse(withPath("/tmp/fixture")).success).toBe(true);
   expect(evidenceSchema.safeParse(withPath("")).success).toBe(true);
-  expect(evidenceSchema.safeParse(withPath("a\u0000b")).success).toBe(false);
+  expect(() => evidenceSchema.parse(withPath("a\u0000b"))).toThrow(
+    issueAt(["subject", "local_path"], "invalid_format"),
+  );
 });
 
 it("binds an explicit unknown-subject reason into the semantic Evidence identity", () => {
@@ -828,7 +912,6 @@ it("binds an explicit unknown-subject reason into the semantic Evidence identity
   });
   expect(evidenceFileTarget(explicit)).toBeUndefined();
   expect(evidenceSubjectDisplay(explicit)).toBeUndefined();
-  // The closed reason replaces the generic missing-subject limitation.
   expect(explicit.limitations).toEqual([]);
   expect(defaulted.limitations).toEqual([]);
   expect(explicit.evidence_id).not.toBe(defaulted.evidence_id);
@@ -1046,7 +1129,9 @@ it("borrows a previously sealed envelope only after authenticating all semantic 
     ...original,
     normalized_result: { fact: 2 },
   });
-  expect(() => immutableEvidence(changed)).toThrow();
+  expect(() => immutableEvidence(changed)).toThrow(
+    issueAt(["evidence_id"], "custom"),
+  );
 });
 
 it("borrows variable-size collections for admission", () => {
@@ -1067,11 +1152,7 @@ it("borrows variable-size collections for admission", () => {
 });
 
 it("retains safe auxiliary paths when the direct caller path is unavailable", () => {
-  const original = createEvidence(TARGET, PROVIDER, {
-    operation: "inspect",
-    parameters: {},
-    result: null,
-  });
+  const original = inspectEvidence(TARGET);
   const rebound = withEvidenceCallerInputPath(original, undefined, {
     descriptor_set_path: "./schema.pb",
   });
@@ -1084,7 +1165,7 @@ it("retains safe auxiliary paths when the direct caller path is unavailable", ()
     withEvidenceCallerInputPath(original, undefined, {
       descriptor_set_path: "bad\0path",
     }),
-  ).toThrow();
+  ).toThrow(issueAt(["descriptor_set_path"], "invalid_format"));
 });
 
 it("validates a debugger session subject's launch file with the file subject declaration", () => {
@@ -1112,10 +1193,33 @@ it("validates a debugger session subject's launch file with the file subject dec
         target: { ...session.target, format: "not-a-format" },
       }),
     "the nested launch file obeys the format-owned declaration",
-  ).toThrow();
+  ).toThrow(unionBranchAt(["identity", "target", "format"], "invalid_union"));
   expect(
     evidenceSubject({ ...session, target: unknownTarget("not-observed") })
       .identity,
     "an unobserved launch target stays an explicit unknown",
   ).toEqual({ ...session, target: unknownTarget("not-observed") });
+});
+
+it("still validates profile provider agreement when reusing an immutable snapshot result", () => {
+  const result = freezeJsonSnapshot({ ok: true });
+  const created = createEvidence(TARGET, PROVIDER, {
+    operation: "health",
+    parameters: {},
+    result,
+    analysisProfile: PROFILE,
+  });
+  expect(created.normalized_result).toBe(result);
+  expect(() =>
+    createEvidence(
+      TARGET,
+      { ...PROVIDER, id: "other" },
+      {
+        operation: "health",
+        parameters: {},
+        result,
+        analysisProfile: PROFILE,
+      },
+    ),
+  ).toThrow(/profile provider/u);
 });

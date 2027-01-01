@@ -1,8 +1,36 @@
+import { z } from "zod";
+
 import { AnalysisInputError } from "../domain/analysisErrorCore.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { safeParseJson } from "../domain/safeJson.js";
+import { commandInputJsonSchema } from "./commandManifests.js";
+import { hasOptionPath } from "./optionFields.js";
 
-/** Decode one named CLI option before using the selected inputs. */
+export const cliJsonText = <Output>(
+  invalidMessage: string,
+  schema: z.ZodType<Output>,
+) => {
+  const decoded = z.string().transform((text, context) => {
+    const parsed = safeParseJson(text);
+    if (!parsed.ok) {
+      context.addIssue({ code: "custom", message: invalidMessage });
+      return z.NEVER;
+    }
+    const result = schema.safeParse(parsed.value);
+    if (result.success) return result.data;
+    for (const issue of result.error.issues) {
+      const field = {
+        ...issue,
+        cliOptionPresent: hasOptionPath(parsed.value, issue.path),
+      };
+      context.addIssue(field);
+    }
+    return z.NEVER;
+  });
+  decoded.out._zod.toJSONSchema = () => commandInputJsonSchema(schema);
+  return decoded;
+};
+
 export const parseCliJsonOption = (
   operation: string,
   name: string,

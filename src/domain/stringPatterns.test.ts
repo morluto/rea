@@ -96,7 +96,6 @@ it("validates the projected base64 schema in Unicode and Unicode-set modes at th
   );
   const validateUnicodeSets = new Ajv2020({
     strict: true,
-    // The default pass validates the schema. Here only the projected patterns use v.
     validateSchema: false,
     code: { regExp: unicodeSetsRegExp },
   }).compile(projected);

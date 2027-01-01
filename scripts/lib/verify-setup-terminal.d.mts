@@ -8,12 +8,11 @@ export interface SetupTerminalOptions {
   readonly unchangedPaths: readonly string[];
 }
 
-/** Require positive canonical-input and echo observations. */
 export function terminalModesRestored(termios: unknown): boolean;
 
 export function verifyInteractiveSetup(
   options: SetupTerminalOptions,
 ): Promise<void>;
 export function verifyRedirectedStdoutSetup(
-  options: SetupTerminalOptions,
+  options: SetupTerminalOptions & { readonly timeoutMs?: number },
 ): Promise<void>;

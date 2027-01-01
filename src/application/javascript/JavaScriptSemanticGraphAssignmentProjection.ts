@@ -8,7 +8,6 @@ import {
 } from "./JavaScriptSemanticGraphConstruction.js";
 import { unknownSemanticEvidence } from "./JavaScriptSemanticGraphEvidence.js";
 
-/** Connect retained reads to writes without claiming assignment values or order. */
 export function* projectSemanticAssignments(
   context: SemanticFlowProjectionContext,
 ): Generator<void, void> {
@@ -33,7 +32,6 @@ export function* projectSemanticAssignments(
       : readsWithin(flow.source).filter(
           (node) => node.function_node_id === owner,
         );
-    // Compound assignments consume the previous value as well as the RHS.
     if (flow.operator !== "=")
       reads.push(
         ...readsWithin(flow.target).filter((node) =>

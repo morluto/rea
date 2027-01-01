@@ -1,11 +1,10 @@
+import { createDeferred } from "../../fixtures/deferred.js";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { CdpConnection } from "../../../src/browser/CdpConnection.js";
 import { CdpBrowserProvider } from "../../../src/browser/CdpBrowserProvider.js";
 import { observeWebSessionInputSchema } from "../../../src/domain/browserSession.js";
 import { startFakeCdpBrowser } from "../../fixtures/fakeCdpBrowser.js";
 
-// Scale only the existing retained-event allowance to exercise refusal without
-// allocating megabytes. The real HTTP/WebSocket owner and producer parser run.
 vi.mock("../../../src/domain/webRuntime.js", async (importOriginal) => {
   const domain =
     await importOriginal<typeof import("../../../src/domain/webRuntime.js")>();
@@ -21,10 +20,7 @@ vi.mock("../../../src/domain/webRuntime.js", async (importOriginal) => {
 it.each([1, 2])(
   "refuses active document identity retention at progress stage %s before reporting a complete session",
   async (stage) => {
-    let received: () => void = () => {};
-    const delivered = new Promise<void>((resolve) => {
-      received = resolve;
-    });
+    const delivered = createDeferred<void>();
     const onEvent = CdpConnection.prototype.onEvent;
     const delivery = vi
       .spyOn(CdpConnection.prototype, "onEvent")
@@ -32,7 +28,7 @@ it.each([1, 2])(
         return onEvent.call(this, (event) => {
           listener(event);
           if (event.registered?.method === "Network.requestWillBeSent")
-            received();
+            delivered.resolve();
         });
       });
     const browser = await startFakeCdpBrowser({ commandEvents: () => [] });
@@ -69,8 +65,7 @@ it.each([1, 2])(
                   },
                 },
               });
-              // Observe actual parser/listener delivery before final progress resolves.
-              await delivered;
+              await delivered.promise;
             }
           },
         },

@@ -1,10 +1,8 @@
 import { expect, it } from "vitest";
 
 import { AnalysisResourceConstraintError } from "../domain/analysisErrorCore.js";
-import {
-  bridgeMaxRequestBytesRecovery,
-  type BridgeMaxRequestBytes,
-} from "../config/bridgeMaxRequestBytes.js";
+import type { BridgeMaxRequestBytes } from "../config/bridgeMaxRequestBytes.js";
+import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import {
   CutterAuthenticatedResponseDecoder,
   CutterBridgeResponseFrames,
@@ -127,9 +125,12 @@ it("reports the configured ceiling when a response frame does not fit", () => {
   expect(error.operation).toBe("cutter_command");
   expect(error.resource).toBe("transport");
   expect(error.reportedLimits).toMatchObject({ max_request_bytes: 64 });
-  expect(error.remediationAction).toBe(
-    bridgeMaxRequestBytesRecovery(ceiling, "Cutter"),
-  );
+  const projected = projectAnalysisError(error);
+  expect(projected.details?.limit).toMatchObject({
+    setting: "bridge.max_request_bytes",
+    effective_value: 64,
+  });
+  expect(projected.remediation.action).toContain("bridge.max_request_bytes");
 });
 
 it("reads one challenge and one response without buffering a third frame", () => {

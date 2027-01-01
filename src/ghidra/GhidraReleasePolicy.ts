@@ -1,16 +1,9 @@
-/** Ghidra build whose bridge behavior this REA release verifies. */
+import type { BinaryArchitecture } from "../domain/binaryTargetTypes.js";
+
 export const SUPPORTED_GHIDRA_VERSION = "12.2";
-/** Verified JDK major; admission uses the installation's declared bounds. */
 export const SUPPORTED_GHIDRA_JAVA_MAJOR = 25;
-/**
- * Oldest minor on the verified major that can compile the packaged bridge.
- * Ghidra 12.2 replaced `PrototypeModel.getStorageLocations(Program, DataType[], boolean)`
- * with a four-argument form. 12.1.x has only the three-argument method, so the
- * bridge does not compile there.
- */
 export const ADMITTED_GHIDRA_MINOR_FLOOR = 2;
 
-/** Numeric Ghidra release read from `application.version`. */
 interface GhidraReleaseVersion {
   readonly major: number;
   readonly minor: number;
@@ -18,7 +11,6 @@ interface GhidraReleaseVersion {
   readonly suffix: string;
 }
 
-/** How an observed Ghidra release relates to this adapter's bridge. */
 type GhidraReleaseCompatibility =
   | {
       readonly status: "verified";
@@ -39,7 +31,6 @@ type GhidraReleaseCompatibility =
 
 const GHIDRA_RELEASE_PATTERN = /^(\d+)\.(\d+)(?:\.(\d+))?([-+].*)?$/u;
 
-/** Classify `application.version` against the verified release line. */
 export const ghidraReleaseCompatibility = (
   raw: string | null | undefined,
 ): GhidraReleaseCompatibility => {
@@ -50,9 +41,6 @@ export const ghidraReleaseCompatibility = (
   if (raw === SUPPORTED_GHIDRA_VERSION)
     return { status: "verified", version, raw };
   const verified = verifiedGhidraRelease();
-  // Admit this major from the compile floor upward. The observed version stays
-  // on the provider identity, and anything other than the verified build runs
-  // with the unverified-build limitation.
   return version.major === verified.major &&
     version.minor >= ADMITTED_GHIDRA_MINOR_FLOOR
     ? { status: "compatible", version, raw }
@@ -73,6 +61,7 @@ export const GHIDRA_CLANG_O0_SWITCH_DEFECT = {
   scope: {
     compiler: "clang",
     architecture: "x86-64",
+    target_architectures: ["x86_64"],
     optimization: "-O0",
     construct: "switch",
     case_base: "above-zero",
@@ -82,11 +71,6 @@ export const GHIDRA_CLANG_O0_SWITCH_DEFECT = {
     "https://github.com/NationalSecurityAgency/ghidra/issues/9996",
 } as const;
 
-/**
- * Open upstream issue #10154 has no fix commit and no milestone. REA
- * reproduced the unrecovered jump table on exact 12.2. Every admitted build
- * keeps the record until a release is known to clear it.
- */
 export const GHIDRA_AARCH64_MASKED_BYTE_SWITCH_DEFECT = {
   kind: "known-provider-defect",
   id: "ghidra-10154",
@@ -95,6 +79,7 @@ export const GHIDRA_AARCH64_MASKED_BYTE_SWITCH_DEFECT = {
   status: "open",
   scope: {
     architecture: "aarch64",
+    target_architectures: ["arm64", "arm64_32"],
     optimization: "-O",
     construct: "switch",
     bound: "and-0xff",
@@ -120,20 +105,53 @@ const formatOpenSwitchDefect = (
 ): string =>
   `Known provider defect ${defect.id} (${defect.effect}): Ghidra ${defect.release} leaves an ${defect.scope.architecture} ${defect.scope.construct} unrecovered when it is a ${defect.scope.table} bounded by ${defect.scope.bound}. The function body stops at the indirect branch. Upstream issue ${defect.upstream_issue} is ${defect.status} and names a Swift ${defect.scope.optimization} ${defect.scope.source} switch; it has no fix commit and no milestone. REA reproduced the unrecovered jump table on the exact ${defect.release} build with an AArch64 ELF object of that instruction shape. A compare-bounded byte table still recovers. This record stays on every admitted build until a release is known to clear it.`;
 
-/** Session and decompile limitations for the observed Ghidra build. */
+const FLOW_INDEPENDENT_OPERATIONS: ReadonlySet<string> = new Set([
+  "health",
+  "inspect_native_load_image",
+  "read_bytes",
+  "address_to_file_offset",
+  "address_name",
+  "list_documents",
+  "list_names",
+  "list_segments",
+  "list_strings",
+  "search_strings",
+  "set_address_name",
+  "set_addresses_names",
+  "inspect_native_data_type",
+  "define_native_data_types",
+]);
+
+export interface GhidraDefectApplicability {
+  readonly architecture: BinaryArchitecture | undefined;
+  readonly operation: string;
+}
+
+const defectApplies = (
+  defect: GhidraKnownProviderDefect,
+  { architecture, operation }: GhidraDefectApplicability,
+): boolean =>
+  !FLOW_INDEPENDENT_OPERATIONS.has(operation) &&
+  (architecture === undefined ||
+    (defect.scope.target_architectures as readonly string[]).includes(
+      architecture,
+    ));
+
 export const ghidraKnownProviderDefectLimitations = (
   providerVersion: string,
+  applicability?: GhidraDefectApplicability,
 ): readonly string[] =>
-  ghidraKnownProviderDefects(providerVersion).map((defect) =>
-    defect.id === "ghidra-9996"
-      ? formatClosedSwitchDefect(defect)
-      : formatOpenSwitchDefect(defect),
-  );
+  ghidraKnownProviderDefects(providerVersion)
+    .filter(
+      (defect) =>
+        applicability === undefined || defectApplies(defect, applicability),
+    )
+    .map((defect) =>
+      defect.id === "ghidra-9996"
+        ? formatClosedSwitchDefect(defect)
+        : formatOpenSwitchDefect(defect),
+    );
 
-/**
- * Limitation recorded when a session runs a compatible build other than the
- * verified release. The observed version stays on the provider identity.
- */
 export const unverifiedGhidraBuildLimitation = (
   providerVersion: string,
 ): string | undefined => {
@@ -142,13 +160,11 @@ export const unverifiedGhidraBuildLimitation = (
   return `This session uses Ghidra ${providerVersion}. The bridge is verified against ${SUPPORTED_GHIDRA_VERSION}; other ${ghidraReleaseLine()} builds are accepted and the observed version is reported.`;
 };
 
-/** Accepted release floor on this major, such as `12.x (>=12.2)`. */
 export const ghidraReleaseLine = (): string => {
   const verified = verifiedGhidraRelease();
   return `${String(verified.major)}.x (>=${String(verified.major)}.${String(ADMITTED_GHIDRA_MINOR_FLOOR)})`;
 };
 
-/** Detail for the installation version check, including the accepted line. */
 export const ghidraVersionDetail = (raw: string | null | undefined): string => {
   const compatibility = ghidraReleaseCompatibility(raw);
   switch (compatibility.status) {
@@ -167,7 +183,6 @@ export const ghidraVersionDetail = (raw: string | null | undefined): string => {
   }
 };
 
-/** Whether this release line can run the packaged bridge. */
 export const ghidraReleaseAccepted = (
   raw: string | null | undefined,
 ): boolean => {
@@ -196,11 +211,6 @@ const parseGhidraRelease = (raw: string): GhidraReleaseVersion | undefined => {
     : { major, minor, patch, suffix: match[4] ?? "" };
 };
 
-/**
- * The version spelling Ghidra's `ApplicationVersion.toString` uses in its
- * settings directory: numeric components normalized, a zero patch and an
- * empty tag omitted. A build-metadata (`+`) suffix has no such spelling.
- */
 export const ghidraConfigurationVersion = (raw: string): string | undefined => {
   const version = parseGhidraRelease(raw);
   if (version === undefined || version.suffix.startsWith("+")) return undefined;
@@ -219,12 +229,6 @@ const parsedReleasePrecedes = (
     version.minor === boundary.minor &&
     version.patch < boundary.patch);
 
-/**
- * Defects for one observed application version. `ghidra-9996` follows the
- * parsed major, minor, and patch, so `12.2`, `12.2.0`, and `12.2.0-DEV` all
- * carry it and `12.2.1` does not. A suffix does not change the patch.
- * `ghidra-10154` stays on every admitted build until a fix release is known.
- */
 export const ghidraKnownProviderDefects = (
   providerVersion: string,
 ): readonly GhidraKnownProviderDefect[] => {

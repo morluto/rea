@@ -1,12 +1,15 @@
+import { clientSystemEnvironment } from "./verify/clients/system-environment.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { TOOL_CONTRACTS } from "../dist/contracts/toolContracts.js";
+import { importSelectedRuntime } from "./verify/clients/selected-runtime.mjs";
 import { createVerifierCommands } from "./lib/verify-commands.mjs";
 import { saveVerifierCommandOutput } from "./lib/verifier-command-output.mjs";
 import { withVerifierCleanup } from "./lib/verifier-cleanup.mjs";
+import { readClientVersion } from "./verify/clients/version.mjs";
+import { receiptContext, publishReceipt } from "./verify/clients/receipt.mjs";
 import {
   CLIENT_JAVASCRIPT_FIXTURE_SOURCE,
   assertClientJavaScriptFixtureEvidence,
@@ -16,7 +19,10 @@ import {
   isClientJavaScriptEvidence,
 } from "./verify/clients/result-discovery.mjs";
 import { createVerifierRun, completeVerifierRun } from "./lib/verifier-run.mjs";
-import { createOpenAiModelFixture } from "./verify/clients/model-fixture.mjs";
+import {
+  createOpenAiModelFixture,
+  toolCallMessage,
+} from "./verify/clients/model-fixture.mjs";
 import { VerifierFixture } from "./lib/verifier-fixture.mjs";
 
 const client = process.argv[2];
@@ -29,6 +35,11 @@ assert(
 );
 const repo = fileURLToPath(new URL("..", import.meta.url));
 const runtimeRoot = process.env.REA_VERIFY_RUNTIME_ROOT ?? repo;
+const { TOOL_CONTRACTS, toolContract } = await importSelectedRuntime(
+  runtimeRoot,
+  "contracts/toolContracts.js",
+  ["TOOL_CONTRACTS", "toolContract"],
+);
 const command =
   process.env[`REA_VERIFY_${client.toUpperCase()}_COMMAND`] ?? client;
 const { path: lab } = await VerifierFixture.keepArtifacts({
@@ -74,6 +85,7 @@ await withVerifierCleanup(async () => {
     ]);
     await writeFile(join(target, "app.js"), CLIENT_JAVASCRIPT_FIXTURE_SOURCE);
     const environment = {
+      ...clientSystemEnvironment,
       PATH: process.env.PATH ?? "",
       HOME: account,
       USERPROFILE: account,
@@ -96,13 +108,7 @@ await withVerifierCleanup(async () => {
           })
         : "# Keep caller settings.\nmcp_servers:\n  other:\n    command: unrelated-server\n    enabled: false\n";
     await writeFile(configPath, original);
-    clientVersion = (
-      await commands.exec(command, ["--version"], {
-        env: environment,
-        timeout: 30_000,
-        stdin: "pipe",
-      })
-    ).stdout.trim();
+    clientVersion = await readClientVersion(commands, command, environment);
     for (const args of [
       ["setup", "--client", client, "--dry-run"],
       ["setup", "--client", client, "--yes"],
@@ -168,7 +174,6 @@ await withVerifierCleanup(async () => {
         text.startsWith("<untrusted_tool_result ") &&
         text.endsWith("</untrusted_tool_result>")
       ) {
-        // Hermes wraps external MCP content with its own banner; retain original request artifacts.
         const start = text.indexOf("\n\n");
         if (start >= 0)
           return decodeNativeAgentResult(
@@ -183,6 +188,7 @@ await withVerifierCleanup(async () => {
       const { evidence } = await assertClientJavaScriptFixtureEvidence(
         value,
         target,
+        toolContract,
       );
       const serialized = JSON.stringify(evidence);
       await writeFile(join(lab, "evidence.json"), serialized);
@@ -200,17 +206,8 @@ await withVerifierCleanup(async () => {
         const messages = body.messages ?? [];
         const toolMessages = messages.filter((m) => m.role === "tool");
         const serializedTools = JSON.stringify(toolMessages);
-        const call = (name, args) => ({
-          role: "assistant",
-          content: null,
-          tool_calls: [
-            {
-              id: `call_rea_${requestIndex}`,
-              type: "function",
-              function: { name, arguments: JSON.stringify(args) },
-            },
-          ],
-        });
+        const call = (name, args) =>
+          toolCallMessage(`call_rea_${requestIndex}`, name, args);
         if (
           client === "pi" &&
           callRequested &&
@@ -252,7 +249,6 @@ await withVerifierCleanup(async () => {
             ...(search?.description ?? "").matchAll(/^- mcp__rea__(\w+):/gmu),
           ].map((m) => m[1]);
           const native = [...new Set([...exposed, ...deferred])];
-          // Hermes advertises MCP prompt utilities beside server tools.
           if (native.length)
             catalog = native.filter(
               (name) => !["get_prompt", "list_prompts"].includes(name),
@@ -396,7 +392,6 @@ await withVerifierCleanup(async () => {
           cwd: workspace,
           timeout: 120_000,
           maxBuffer: 10 * 1024 * 1024,
-          // Pi consumes piped input before its first prompt; an unused open pipe is not EOF.
           stdin: "closed-pipe",
         }),
       {
@@ -428,18 +423,12 @@ await withVerifierCleanup(async () => {
   passed = true;
 }, [
   async () => {
-    const receipt = {
+    await publishReceipt({
       client,
       clientVersion,
       mode,
       passed,
-      artifacts: lab,
-      runtimeRoot,
-      host: {
-        platform: process.platform,
-        architecture: process.arch,
-        node: process.versions.node,
-      },
+      ...receiptContext(lab, runtimeRoot),
       modelFixture:
         "loopback deterministic OpenAI-compatible endpoint; no live provider claim",
       skillDiscovery:
@@ -456,15 +445,6 @@ await withVerifierCleanup(async () => {
       probes: fixture?.probes,
       fixtureFailure: fixture?.failure,
       verifier: await completeVerifierRun(verifier),
-    };
-    await withVerifierCleanup(
-      () =>
-        writeFile(join(lab, "receipt.json"), JSON.stringify(receipt, null, 2)),
-      [
-        () => {
-          console.log(JSON.stringify(receipt));
-        },
-      ],
-    );
+    });
   },
 ]);

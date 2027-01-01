@@ -103,7 +103,6 @@ describe.skipIf(process.platform !== "darwin")(
           expect.stringMatching(/no stored checksum/u),
         );
 
-        // Both owned mounts were released.
         const attached = await hdiutil("info");
         expect(attached.stdout).not.toContain(raw);
         expect(attached.stdout).not.toContain(compressed);
@@ -115,7 +114,6 @@ describe.skipIf(process.platform !== "darwin")(
       async ({ cli }) => {
         const root = await createTestTempDirectory("rea-raw-dmg-cli-blob-");
         const blob = join(root, "blob.dmg");
-        // hdiutil itself treats any file as a raw image with no checksum.
         await writeFile(blob, Buffer.alloc(1024 * 1024));
         const result = await cli.run({
           arguments: ["inspect-artifact", blob, "--json"],

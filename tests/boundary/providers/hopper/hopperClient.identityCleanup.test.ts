@@ -13,7 +13,6 @@ import {
   transportReplyContracts,
 } from "./hopperClient.fixture.js";
 
-/** Each identity read rejects with this cause while it is set. */
 const rejections = vi.hoisted(() => ({
   startIdentity: undefined as unknown,
   exitIdentity: undefined as unknown,
@@ -26,25 +25,9 @@ vi.mock(
       await importOriginal<
         typeof import("../../../../src/process/ProcessOwnershipObservation.js")
       >();
-    return {
-      ...original,
-      observeProcessStartIdentity: async (
-        ...arguments_: Parameters<typeof original.observeProcessStartIdentity>
-      ) => {
-        if (rejections.startIdentity !== undefined)
-          throw rejections.startIdentity;
-        return original.observeProcessStartIdentity(...arguments_);
-      },
-      observeProcessStartIdentityExit: async (
-        ...arguments_: Parameters<
-          typeof original.observeProcessStartIdentityExit
-        >
-      ) => {
-        if (rejections.exitIdentity !== undefined)
-          throw rejections.exitIdentity;
-        return original.observeProcessStartIdentityExit(...arguments_);
-      },
-    };
+    const { rejectIdentityReads } =
+      await import("../../../fixtures/processIdentityRejections.js");
+    return rejectIdentityReads(original, rejections);
   },
 );
 
@@ -55,7 +38,6 @@ const stopFixture = async (child: ChildProcess): Promise<void> => {
   await exited;
 };
 
-/** A client whose fixture bridge runs as an authenticated external Hopper. */
 const externalClient = () => {
   const fixture = new HopperFixtureLauncher();
   const client = new HopperClient({
@@ -88,7 +70,6 @@ const externalClient = () => {
   return client;
 };
 
-/** Close reports the descriptor until it closes, then the retry releases it. */
 const expectRetainedUntilReleased = async (
   client: ReturnType<typeof externalClient>,
   descriptor: Awaited<ReturnType<typeof failedInspectionDescriptor>>,

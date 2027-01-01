@@ -129,7 +129,6 @@ describe("readElfDependencies", () => {
 
   it("refuses repeated PT_DYNAMIC headers instead of reading the first", async () => {
     const image = elfImage({ needed: ["libc.so.6"] });
-    // Retype the PT_LOAD header so the image declares two PT_DYNAMIC headers.
     image.writeUInt32LE(2, 64);
     expect(await dependencies(image)).toMatchObject({
       ok: false,
@@ -347,7 +346,6 @@ describe("ELF dependency identity and failures", () => {
       });
       const malformed = Buffer.from(valid);
       if (failure === "unmapped strings")
-        // The NUL at the beginning of DT_STRTAB is mapped; the library name is not.
         malformed.writeBigUInt64LE(177n, 64 + 32);
       else if (failure === "invalid load sizes")
         malformed.writeBigUInt64LE(0n, 64 + 40);
@@ -413,14 +411,12 @@ it.each([false, true])(
         reason: "ELF dynamic string table has ambiguous file mappings",
       },
     });
-    // Two load declarations that translate to the same bytes are not ambiguous.
     const aliasAt = reversed ? headersAt : alias;
     image.writeBigUInt64LE(176n, aliasAt + 8);
     expect(await dependencies(image)).toMatchObject({
       ok: true,
       value: { needed: ["libc.so.6"] },
     });
-    // A conflicting mapping of even one string byte keeps the table ambiguous.
     image.writeBigUInt64LE(177n, aliasAt + 16);
     image.writeBigUInt64LE(BigInt(base.length + 1), aliasAt + 8);
     image.writeBigUInt64LE(1n, aliasAt + 32);
@@ -438,7 +434,6 @@ it.each([false, true])(
       ok: true,
       value: { needed: ["libc.so.6"] },
     });
-    // Zero-fill overlaps conflict with the file-backed table as well.
     image.writeBigUInt64LE(0n, aliasAt + 32);
     expect(await dependencies(image)).toMatchObject({
       ok: false,
@@ -448,7 +443,6 @@ it.each([false, true])(
         reason: "ELF dynamic string table has ambiguous file mappings",
       },
     });
-    // Consistent adjacent declarations can cover the table together.
     const originalAt = reversed ? alias : headersAt;
     image.writeBigUInt64LE(177n, originalAt + 32);
     image.writeBigUInt64LE(177n, originalAt + 40);
@@ -461,7 +455,6 @@ it.each([false, true])(
     });
     image.writeBigUInt64LE(BigInt(base.length), originalAt + 32);
     image.writeBigUInt64LE(BigInt(base.length), originalAt + 40);
-    // An empty load has no file bytes to admit, regardless of its file offset.
     image.writeBigUInt64LE(0x100000n, aliasAt + 8);
     image.writeBigUInt64LE(0n, aliasAt + 32);
     image.writeBigUInt64LE(0n, aliasAt + 40);

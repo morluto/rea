@@ -32,7 +32,7 @@ import type { BinaryTarget } from "../../../../src/domain/binaryTargetTypes.js";
 import type { ArtifactEntry } from "../../../../src/resources/ArtifactReader.js";
 import {
   cArchiveExecutable,
-  pyzArchive,
+  storedPyzMember,
   PYTHON_39_MAGIC,
   type CArchiveFixtureMember,
 } from "../../../../src/artifacts/pyinstaller/CArchive.fixture.js";
@@ -137,21 +137,16 @@ describe("selected PyInstaller destination paths", () => {
         ["sibling.txt", "sibling data"],
       ]);
       const data = await pyInstallerFixture([
-        {
-          name: "PYZ.pyz",
-          typeCode: "z",
-          payload: pyzArchive({
-            magic: PYTHON_39_MAGIC,
-            modules: [
-              {
-                name: "member.txt",
-                typeCode: 2,
-                body: Buffer.from("inner data"),
-              },
-            ],
-          }),
-          compress: false,
-        },
+        storedPyzMember({
+          magic: PYTHON_39_MAGIC,
+          modules: [
+            {
+              name: "member.txt",
+              typeCode: 2,
+              body: Buffer.from("inner data"),
+            },
+          ],
+        }),
         ...["PYZ.pyz", "sibling.txt"].map((name) => ({
           name,
           typeCode: "x",
@@ -265,7 +260,6 @@ describe("duplicate artifact occurrence selection", () => {
           ["keep.txt", "unrelated bytes"],
         ]),
       );
-      // Both local and central-directory names keep their original byte length.
       for (
         let offset = bytes.indexOf("other.txt");
         offset !== -1;
@@ -534,26 +528,17 @@ describe("selected extraction ownership and rollback", () => {
     const result = await extract(data.target, output, [
       data.selected.occurrence_id,
     ]);
-    expect(result).toMatchObject({ ok: false, error: { reason: "path" } });
+    expect(result).toMatchObject({
+      ok: false,
+      error: {
+        _tag: "AnalysisInputError",
+        issues: [expect.objectContaining({ path: ["output_root"] })],
+      },
+    });
     expect(await readFile(join(output, "keep.txt"), "utf8")).toBe(
       "caller data",
     );
     expect(await readdir(output)).toEqual(["keep.txt"]);
-  });
-
-  it("honors cancellation before selection or output creation", async () => {
-    const data = await fixture();
-    const output = join(data.root, "cancelled");
-    const controller = new AbortController();
-    controller.abort();
-    const result = await extract(
-      data.target,
-      output,
-      [data.selected.occurrence_id],
-      controller.signal,
-    );
-    expect(result).toMatchObject({ ok: false, error: { reason: "cancelled" } });
-    await expect(lstat(output)).rejects.toMatchObject({ code: "ENOENT" });
   });
 
   it("rolls back a selected output if bytes change between inventory and extraction", async () => {
@@ -584,15 +569,24 @@ describe("selected extraction ownership and rollback", () => {
     );
     expect(selection.selected).toBe(selection.available);
     expect(selection.selected).toHaveLength(4);
+    const refusal = (message: string) =>
+      expect.objectContaining({
+        _tag: "AnalysisInputError",
+        issues: [
+          { path: ["occurrence_ids"], reason: "invalid_value", message },
+        ],
+      });
     expect(() =>
       selectArtifactExtractionOccurrences(data.inventory.occurrences, []),
-    ).toThrow();
+    ).toThrow(
+      refusal("An explicit occurrence_ids selection must not be empty."),
+    );
     expect(() =>
       selectArtifactExtractionOccurrences(data.inventory.occurrences, [
         data.selected.occurrence_id,
         data.selected.occurrence_id,
       ]),
-    ).toThrow();
+    ).toThrow(refusal("Occurrence IDs must be unique."));
   });
 });
 

@@ -1,14 +1,13 @@
 import type { ChildProcess } from "node:child_process";
 import { readFile } from "node:fs/promises";
+import { ProviderStartupDeadline } from "../../src/process/ProviderDeadline.js";
 
-/** Terminal states that can prevent Chrome from publishing a CDP port. */
-export type BrowserStartupFailure =
-  | "spawn-error"
-  | "exited"
-  | "signalled"
-  | "timeout";
+type TerminalState =
+  | { readonly failure: "spawn-error"; readonly cause: unknown }
+  | { readonly failure: "disconnected" | "exited" | "signalled" | "timeout" };
 
-/** Safe diagnostics for a browser process that did not publish a CDP port. */
+export type BrowserStartupFailure = TerminalState["failure"];
+
 export class BrowserStartupError extends Error {
   readonly _tag = "BrowserStartupError" as const;
   readonly failure: BrowserStartupFailure;
@@ -42,112 +41,87 @@ export class BrowserStartupError extends Error {
   }
 }
 
-/**
- * Single owner of the wait for Chrome to publish its DevToolsActivePort.
- *
- * Callers that need a different budget pass `timeoutMs`; nobody else should
- * restate this number, because a per-caller literal silently changes how long
- * a cold Chrome launch is tolerated before the failure names its ceiling.
- */
 export const BROWSER_DEVTOOLS_STARTUP_TIMEOUT_MS = 60_000;
 
-/** Owned child process and startup policy for Chrome CDP discovery. */
-export interface BrowserStartupOptions {
-  /** Caller retains process error handling through its complete resource lifetime. */
-  readonly child: ChildProcess;
-  readonly executable: string;
-  readonly activePortPath: string;
-  readonly stderr: () => string;
-  readonly timeoutMs?: number;
-  readonly pollIntervalMs?: number;
+interface BrowserConnection {
+  isConnected(): boolean;
+  once(event: "disconnected", listener: () => void): void;
+  off(event: "disconnected", listener: () => void): void;
 }
 
-/** Wait for Chrome's valid DevToolsActivePort or a terminal process outcome. */
+export type BrowserStartupOptions = {
+  readonly executable: string;
+  readonly activePortPath: string;
+  readonly timeoutMs?: number;
+  readonly pollIntervalMs?: number;
+} & (
+  | {
+      readonly child: ChildProcess;
+      readonly stderr: () => string;
+      readonly browser?: never;
+    }
+  | {
+      readonly browser: BrowserConnection;
+      readonly child?: never;
+      readonly stderr?: never;
+    }
+);
+
 export const waitForBrowserDevtoolsPort = async (
   options: BrowserStartupOptions,
 ): Promise<number> => {
   const timeoutMs = options.timeoutMs ?? BROWSER_DEVTOOLS_STARTUP_TIMEOUT_MS;
   const pollIntervalMs = options.pollIntervalMs ?? 25;
   const startedAt = performance.now();
-  const terminal = childTermination(options, startedAt, timeoutMs);
-  const deadline = startedAt + timeoutMs;
-
-  try {
-    while (true) {
-      const terminalState = currentTerminalState(options.child);
-      if (terminalState !== null)
-        throw startupError(options, startedAt, timeoutMs, terminalState);
-
-      const port = await readDevtoolsPort(options.activePortPath);
-      if (port !== null) return port;
-
-      const remainingMs = deadline - performance.now();
-      if (remainingMs <= 0)
-        throw startupError(options, startedAt, timeoutMs, {
-          failure: "timeout",
-        });
-
-      const outcome = await Promise.race([
-        terminal.outcome,
-        delay(Math.min(pollIntervalMs, remainingMs)).then(() => null),
-      ]);
-      if (outcome !== null) throw outcome;
-    }
-  } finally {
-    terminal.close();
-  }
-};
-
-type TerminalState =
-  | { readonly failure: "spawn-error"; readonly cause: unknown }
-  | { readonly failure: "exited" }
-  | { readonly failure: "signalled" }
-  | { readonly failure: "timeout" };
-
-const childTermination = (
-  options: BrowserStartupOptions,
-  startedAt: number,
-  startupTimeoutMs: number,
-): { readonly outcome: Promise<BrowserStartupError>; close(): void } => {
-  let onError: (cause: unknown) => void;
-  let onExit: () => void;
-  const outcome = new Promise<BrowserStartupError>((resolve) => {
-    onError = (cause: unknown) => {
-      resolve(
-        startupError(options, startedAt, startupTimeoutMs, {
-          failure: "spawn-error",
-          cause,
-        }),
-      );
-    };
-    onExit = () => {
-      resolve(
-        startupError(
-          options,
-          startedAt,
-          startupTimeoutMs,
-          options.child.signalCode === null
-            ? { failure: "exited" }
-            : { failure: "signalled" },
-        ),
-      );
-    };
-    options.child.once("error", onError);
-    options.child.once("exit", onExit);
-  });
-  return {
-    outcome,
-    close: () => {
-      options.child.off("error", onError);
-      options.child.off("exit", onExit);
-    },
+  const termination = new AbortController();
+  const deadline = new ProviderStartupDeadline(timeoutMs, termination.signal);
+  const stop = (state: TerminalState): void => {
+    if (!deadline.signal.aborted)
+      termination.abort(startupError(options, startedAt, timeoutMs, state));
   };
+  const unwatch = watchBrowser(options, stop);
+  try {
+    while (deadline.interruption === undefined) {
+      const port = await readDevtoolsPort(
+        options.activePortPath,
+        deadline.signal,
+      );
+      if (deadline.interruption !== undefined) break;
+      if (port !== null) return port;
+      await deadline.wait(pollIntervalMs);
+    }
+  } catch (cause: unknown) {
+    if (deadline.interruption === undefined) throw cause;
+  } finally {
+    unwatch();
+    deadline.dispose();
+  }
+  if (deadline.interruption === "cancelled") deadline.signal.throwIfAborted();
+  throw startupError(options, startedAt, timeoutMs, { failure: "timeout" });
 };
 
-const currentTerminalState = (child: ChildProcess): TerminalState | null => {
-  if (child.signalCode !== null) return { failure: "signalled" };
-  if (child.exitCode !== null) return { failure: "exited" };
-  return null;
+const watchBrowser = (
+  options: BrowserStartupOptions,
+  stop: (state: TerminalState) => void,
+): (() => void) => {
+  if (options.browser !== undefined) {
+    const { browser } = options;
+    const onDisconnect = () => stop({ failure: "disconnected" });
+    browser.once("disconnected", onDisconnect);
+    if (!browser.isConnected()) onDisconnect();
+    return () => browser.off("disconnected", onDisconnect);
+  }
+  const { child } = options;
+  const onError = (cause: unknown) => stop({ failure: "spawn-error", cause });
+  const onExit = () =>
+    stop({ failure: child.signalCode === null ? "exited" : "signalled" });
+  child.once("error", onError);
+  child.once("exit", onExit);
+  if (child.exitCode !== null || child.signalCode !== null) onExit();
+  return () => {
+    child.off("error", onError);
+    child.off("exit", onExit);
+  };
 };
 
 const startupError = (
@@ -162,29 +136,29 @@ const startupError = (
       executable: options.executable,
       elapsedMs: Math.max(0, Math.round(performance.now() - startedAt)),
       startupTimeoutMs,
-      exitCode: options.child.exitCode,
-      signalCode: options.child.signalCode,
-      stderr: options.stderr(),
+      exitCode: options.child?.exitCode ?? null,
+      signalCode: options.child?.signalCode ?? null,
+      stderr: options.stderr?.() ?? "",
     },
     state.failure === "spawn-error" ? { cause: state.cause } : undefined,
   );
 
-const readDevtoolsPort = async (path: string): Promise<number | null> => {
+const readDevtoolsPort = async (
+  path: string,
+  signal: AbortSignal,
+): Promise<number | null> => {
   try {
-    const firstLine = (await readFile(path, "utf8")).trim().split("\n")[0];
-    const port = Number(firstLine);
-    return Number.isSafeInteger(port) && port > 0 && port <= 65_535
-      ? port
-      : null;
+    const contents = await readFile(path, { encoding: "utf8", signal });
+    const line = /^([0-9]{1,5})\r?\n/u.exec(contents)?.[1];
+    if (line === undefined) return null;
+    const port = Number(line);
+    return port > 0 && port <= 65_535 ? port : null;
   } catch (cause: unknown) {
-    // Missing or unreadable port files mean the port is unknown.
-    void cause;
-    return null;
+    if (cause instanceof Error && "code" in cause && cause.code === "ENOENT")
+      return null;
+    throw cause;
   }
 };
-
-const delay = (milliseconds: number): Promise<void> =>
-  new Promise((resolve) => setTimeout(resolve, milliseconds));
 
 const browserStartupMessage = (
   failure: BrowserStartupFailure,

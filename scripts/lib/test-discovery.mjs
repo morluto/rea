@@ -1,7 +1,5 @@
-import { relative, resolve } from "node:path";
-import { projectForTest } from "./test-projects.mjs";
+import { projectForTest, relativeTestPath } from "./test-projects.mjs";
 
-/** Compare actual Vitest discovery with repository-owned test paths. */
 export const compareTestDiscovery = (expectedPaths, discovery, root) => {
   if (!Array.isArray(discovery))
     throw new TypeError("Vitest file discovery must be an array");
@@ -18,28 +16,24 @@ export const compareTestDiscovery = (expectedPaths, discovery, root) => {
       throw new TypeError(
         "Vitest discovery requires file and projectName strings",
       );
-    const path = relative(root, resolve(root, entry.file)).replaceAll(
-      "\\",
-      "/",
-    );
+    const path = relativeTestPath(root, entry.file).replaceAll("\\", "/");
     const projects = projectsByFile.get(path) ?? [];
     projects.push(entry.projectName);
     projectsByFile.set(path, projects);
   }
   const expected = new Set(expectedPaths);
   const sorted = (values) => [...values].sort();
+  const discovered = sorted(projectsByFile.keys());
   return {
-    missing: sorted(expected).filter((path) => !projectsByFile.has(path)),
-    unexpected: sorted(projectsByFile.keys()).filter(
-      (path) => !expected.has(path),
-    ),
-    duplicates: sorted(projectsByFile.keys()).flatMap((file) => {
+    missing: sorted(expected.difference(projectsByFile)),
+    unexpected: discovered.filter((path) => !expected.has(path)),
+    duplicates: discovered.flatMap((file) => {
       const projects = projectsByFile.get(file);
       return projects.length > 1 ? [{ file, projects: sorted(projects) }] : [];
     }),
-    wrongProjects: sorted(expected).flatMap((file) => {
+    wrongProjects: discovered.flatMap((file) => {
       const projects = projectsByFile.get(file);
-      if (!projects || projects.length !== 1) return [];
+      if (!expected.has(file) || projects.length !== 1) return [];
       const expectedProject = projectForTest(file).name;
       return projects[0] === expectedProject
         ? []

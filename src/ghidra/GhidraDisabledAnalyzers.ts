@@ -7,15 +7,9 @@ import {
 } from "../config/ghidraDisabledAnalyzers.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 
-/** Analyzer-options report format admitted by this adapter. */
 const GHIDRA_DISABLED_ANALYZER_REPORT_FORMAT =
   "rea-ghidra-disabled-analyzers-v1";
 
-/**
- * What the pre-analysis options script did with each configured name, in
- * configured order, as reported by the bridge handshake. `not_applicable`
- * names an installed analyzer Ghidra did not register for this program.
- */
 export const ghidraDisabledAnalyzerReportSchema = z.strictObject({
   format: z.literal(GHIDRA_DISABLED_ANALYZER_REPORT_FORMAT),
   analyzers: z
@@ -32,12 +26,10 @@ export type GhidraDisabledAnalyzerReport = z.infer<
   typeof ghidraDisabledAnalyzerReportSchema
 >;
 
-/** The `analyzer_preset` value for a non-empty disabled-analyzer list. */
 export const ghidraDisabledAnalyzerPreset = (
   entries: readonly string[],
 ): string => `ghidra-default+disabled:${entries.join(",")}`;
 
-/** Fail closed when the session did not account for exactly the committed names. */
 export const ghidraDisabledAnalyzerFailure = (
   committed: readonly string[] | undefined,
   report: GhidraDisabledAnalyzerReport | undefined,
@@ -62,7 +54,6 @@ export const ghidraDisabledAnalyzerFailure = (
       });
 };
 
-/** Name configured analyzers that Ghidra did not register for this program. */
 export const ghidraDisabledAnalyzerLimitations = (
   report: GhidraDisabledAnalyzerReport | undefined,
 ): readonly string[] =>

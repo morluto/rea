@@ -17,7 +17,6 @@ import { readRunTokenCarriers } from "./ProcessRunTokenObservations.js";
 
 const EXIT_POLL_INTERVAL_MS = 100;
 
-/** Operating-system seams for a graceful stop; replaceable in tests. */
 export interface TokenOwnedTerminationHost {
   readonly ownership: ProcessOwnershipHost;
   readonly signalProcess: (pid: number, signal: NodeJS.Signals) => void;
@@ -30,7 +29,6 @@ const systemTerminationHost: TokenOwnedTerminationHost = {
   },
 };
 
-/** Live processes whose run token was read between two matching identity reads. */
 const tokenOwnedFacts = async (
   runId: string,
   host: ProcessOwnershipHost,
@@ -48,7 +46,6 @@ const tokenOwnedFacts = async (
       !processIdentityHasExited(fact.identityAfter),
   );
 
-/** The group this read observed, or undefined when membership is unknown; an older table row never grants group authority. */
 const processGroupOf = ({ identityAfter }: ProcessOwnershipFact) =>
   identityAfter.state === "readable" &&
   identityAfter.relation?.state === "observed"
@@ -58,7 +55,6 @@ const processGroupOf = ({ identityAfter }: ProcessOwnershipFact) =>
 const identityOf = ({ identityAfter }: ProcessOwnershipFact) =>
   identityAfter.state === "readable" ? identityAfter.identity : undefined;
 
-/** Poll until every signalled process has exited or been replaced, or the deadline passes. */
 const awaitExit = async (
   signalled: readonly ProcessOwnershipFact[],
   deadline: number,
@@ -88,7 +84,6 @@ const send = (deliver: () => void): boolean => {
     deliver();
     return true;
   } catch {
-    // Exit or a failed delivery does not establish that SIGTERM was sent.
     return false;
   }
 };
@@ -104,16 +99,6 @@ export class TokenOwnedTerminationFailure extends Error {
   }
 }
 
-/**
- * Ask an owned run to exit before it is killed: send one SIGTERM to its
- * launch process group, while a member proven to carry the run token keeps
- * that group id from being reused, and one to every other process proven to
- * carry the token, then wait up to `graceMs` for them to exit. Anything still
- * running is left to the caller's verified cleanup. Return the delivered
- * launch-group flag; failed inspection retains its exact cause and any group
- * signal already delivered. When the group was not signalled, the caller
- * still owns asking its launcher to exit.
- */
 export const terminateTokenOwnedProcesses = async (
   ownership: Pick<OwnedProcessGroup, "runId" | "processGroupId">,
   graceMs: number,

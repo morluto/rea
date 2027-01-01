@@ -15,13 +15,13 @@ import {
   BUILD_TASK as TASK,
   buildCaptureFakes,
 } from "../../fixtures/buildCaptureFakes.js";
-import { callOk, startBuildComputer } from "../../fixtures/buildComputerMcp.js";
+import { startBuildComputer } from "../../fixtures/buildComputerMcp.js";
+import { callOk } from "../../support/mcp/toolResult.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 const DOCUMENT = "Documents/today.txt";
 
-/** The seed-and-end capture of an app whose window titles never show the note's file name. */
 const untitled = (): DesktopApplicationCapture => {
   const base = seedEndCapture();
   return {
@@ -36,7 +36,6 @@ const untitled = (): DesktopApplicationCapture => {
   };
 };
 
-/** The same capture given `--state-path` for the note: it retained the note's path from the start, with its logs. */
 const selectingNote = (): DesktopApplicationCapture => {
   const base = untitled();
   return {
@@ -60,7 +59,6 @@ const fakes = () =>
     selected: { path: DOCUMENT, recorded: selectingNote() },
   });
 
-/** Capture the note from seed to end on a new build computer, starting with `input`, and stop. */
 const capture = async (
   client: Awaited<ReturnType<typeof fakes>>["client"],
   input: Record<string, unknown>,
@@ -164,7 +162,6 @@ it("refuses state_paths outside the home, through '..' or past the limit, and st
     code: "invalid_request",
     details: { issues: [{ path: ["state_paths"] }] },
   });
-  // Only the computer knows its home, so it refuses an absolute path outside it.
   const outside = await start(["/etc/hosts"]);
   expect(outside.error.code).toBe("invalid_request");
   expect(outside.error.message).toContain("/etc/hosts");
@@ -174,7 +171,6 @@ it("refuses state_paths outside the home, through '..' or past the limit, and st
     ),
   ).toEqual([]);
 
-  // A refused start leaves no capture behind, so the next one starts.
   await callOk(client, "start_build_capture", {
     computer_id: id,
     state_paths: [join(rea.home, DOCUMENT)],
@@ -222,7 +218,6 @@ it("refuses a state path a link leads outside the home or into REA's work folder
     ),
   ).toEqual([]);
 
-  // A link that stays in the home is followed, and the path passed as named.
   await mkdir(join(rea.home, "settings/MuseScore"), { recursive: true });
   await mkdir(join(rea.home, ".config"));
   await symlink(

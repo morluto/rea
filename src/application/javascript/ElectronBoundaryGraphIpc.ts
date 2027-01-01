@@ -1,3 +1,4 @@
+import { appendToMapList } from "../../domain/appendToMapList.js";
 import {
   compareJavaScriptSourcePoints,
   javascriptSourceRangeKey,
@@ -24,6 +25,7 @@ import {
   electronFindingEvidence,
   electronFindingSourceNode,
   electronObservationIdentity,
+  electronGraphFiles,
 } from "./ElectronBoundaryGraphContext.js";
 
 interface IpcGraphState {
@@ -43,15 +45,6 @@ interface IpcHandlerInput {
   readonly coverage: JavaScriptArtifactGraphCoverage;
 }
 
-interface ValidationObservationInput {
-  readonly context: JavaScriptArtifactGraphContext;
-  readonly file: JavaScriptArtifactFile;
-  readonly validation: ElectronSenderValidationFinding;
-  readonly target: ApplicationNode;
-  readonly coverage: JavaScriptArtifactGraphCoverage;
-}
-
-/** Project IPC syntax, handler locations, validations, and exact pairings. */
 export const addElectronIpcBoundaries = (
   context: JavaScriptArtifactGraphContext,
   ipc: ElectronIpcContext,
@@ -79,8 +72,7 @@ const addIpcRecord = (
   const source = electronFindingSourceNode(
     context,
     record.file,
-    record.finding.module_key,
-    record.finding.module_runtime,
+    record.finding,
   );
   if (source === undefined) return;
   state.sources.set(record.key, source);
@@ -282,6 +274,9 @@ const addHandlerNode = (input: IpcHandlerInput): ApplicationNode => {
           channel_expression: finding.channel_expression,
           handler_kind: finding.handler_kind,
           handler_location: finding.handler_location,
+          ...(finding.handler_source_sha256 === undefined
+            ? {}
+            : { handler_source_sha256: finding.handler_source_sha256 }),
           ...(finding.loader_authority === "candidate"
             ? { loader_authority: "candidate" }
             : {}),
@@ -373,86 +368,73 @@ const addLiteralPairings = (state: IpcGraphState): void => {
 };
 
 const addValidationObservations = (state: IpcGraphState): void => {
-  for (const analyzed of state.context.analysis.files) {
-    const { file, javascript } = analyzed;
-    if (javascript === null) continue;
-    const coverage = javascriptAnalysisCoverage(javascript);
+  const { context } = state;
+  const handlersByPath = new Map<string, ElectronIpcRecord[]>();
+  for (const record of state.records) {
+    if (record.finding.handler_location === null) continue;
+    appendToMapList(handlersByPath, record.file.path, record);
+  }
+  for (const { file, javascript, coverage } of electronGraphFiles(context)) {
+    const fileHandlers = handlersByPath.get(file.path);
     for (const validation of javascript.electron.sender_validations) {
-      const handlerRecord = containingHandler(state.records, file, validation);
+      const handlerRecord =
+        fileHandlers === undefined
+          ? undefined
+          : containingHandler(fileHandlers, validation);
       const target =
         handlerRecord === undefined
-          ? electronFindingSourceNode(
-              state.context,
-              file,
-              validation.module_key,
-              validation.module_runtime,
-            )
+          ? electronFindingSourceNode(context, file, validation)
           : state.handlers.get(handlerRecord.key);
-      if (target !== undefined)
-        addValidationObservation({
-          context: state.context,
-          file,
-          validation,
-          target,
-          coverage,
-        });
+      if (target === undefined) continue;
+      context.accumulator.addNode({
+        kind: target.kind,
+        identity: target.identity,
+        observations: [
+          {
+            label: `${validation.subject} validation candidate`,
+            properties: {
+              fact_kind: "sender-validation-candidate",
+              subject: validation.subject,
+              mechanism: validation.mechanism,
+              expected: validation.expected,
+              enforcement: validation.enforcement,
+              ...(validation.loader_authority === "candidate"
+                ? { loader_authority: "candidate" }
+                : {}),
+            },
+            evidence: electronFindingEvidence(
+              {
+                sha256: file.sha256,
+                path: file.path,
+                range: validation.location,
+                operation: "observe-ipc-sender-validation-candidate",
+                coverage,
+                limitations: [
+                  "A comparison or string check is visible, but static syntax alone does not prove rejection, ordering, or complete sender validation.",
+                ],
+              },
+              validation.loader_authority,
+            ),
+          },
+        ],
+      });
     }
   }
 };
 
-const addValidationObservation = (input: ValidationObservationInput): void => {
-  const { context, file, validation, target, coverage } = input;
-  context.accumulator.addNode({
-    kind: target.kind,
-    identity: target.identity,
-    observations: [
-      {
-        label: `${validation.subject} validation candidate`,
-        properties: {
-          fact_kind: "sender-validation-candidate",
-          subject: validation.subject,
-          mechanism: validation.mechanism,
-          expected: validation.expected,
-          enforcement: validation.enforcement,
-          ...(validation.loader_authority === "candidate"
-            ? { loader_authority: "candidate" }
-            : {}),
-        },
-        evidence: electronFindingEvidence(
-          {
-            sha256: file.sha256,
-            path: file.path,
-            range: validation.location,
-            operation: "observe-ipc-sender-validation-candidate",
-            coverage,
-            limitations: [
-              "A comparison or string check is visible, but static syntax alone does not prove rejection, ordering, or complete sender validation.",
-            ],
-          },
-          validation.loader_authority,
-        ),
-      },
-    ],
-  });
-};
-
 const containingHandler = (
   records: readonly ElectronIpcRecord[],
-  file: JavaScriptArtifactFile,
   validation: ElectronSenderValidationFinding,
 ): ElectronIpcRecord | undefined => {
   let selected: ElectronIpcRecord | undefined;
   for (const record of records) {
     const location = record.finding.handler_location;
     if (
-      record.file.path !== file.path ||
       location === null ||
       !javascriptSourceRangeContains(location, validation.location)
     )
       continue;
     const previous = selected?.finding.handler_location;
-    // Parsed handler ranges nest: the innermost starts latest, then ends
-    // earliest. Columns have no fixed upper bound in minified JavaScript.
     if (
       previous == null ||
       compareJavaScriptSourcePoints(location.start, previous.start) > 0 ||
@@ -468,9 +450,13 @@ const coverageFor = (
   context: JavaScriptArtifactGraphContext,
   file: JavaScriptArtifactFile,
 ): JavaScriptArtifactGraphCoverage | undefined => {
-  const javascript = context.analysis.files.find(
-    ({ file: candidate }) => candidate.path === file.path,
-  )?.javascript;
+  const analyzed =
+    context.analyzedFilesByPath !== undefined
+      ? context.analyzedFilesByPath.get(file.path)
+      : context.analysis.files.find(
+          ({ file: candidate }) => candidate.path === file.path,
+        );
+  const javascript = analyzed?.javascript;
   return javascript === null || javascript === undefined
     ? undefined
     : javascriptAnalysisCoverage(javascript);

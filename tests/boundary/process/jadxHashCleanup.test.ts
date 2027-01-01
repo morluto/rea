@@ -1,29 +1,24 @@
-import { expect, it, vi } from "vitest";
+import { expect, it } from "vitest";
 
 import { OwnedFileHandle } from "../../../src/filesystem/OwnedFileHandle.js";
 import { RegularFileCleanupFailure } from "../../../src/filesystem/OwnedRegularFile.js";
 import { parseBinaryTarget } from "../../../src/application/BinaryTargetResolver.js";
 import { AnalysisError } from "../../../src/domain/analysisErrorBase.js";
-import {
-  createJadxProtocolFixture,
-  verifyJadxFixtureCleanup,
-} from "../../fixtures/android/jadx.js";
+import { expectProviderLaunchCleanup } from "../../support/process/expectProviderLaunchCleanup.js";
+import { createJadxProtocolFixture } from "../../fixtures/android/jadx.js";
+import { interceptFileCloses } from "../../support/interceptFileCloses.js";
 
 it("resolves descriptor uncertainty after an immediate owned hash close retry", async () => {
   const { apk, provider, launches } = await createJadxProtocolFixture();
-  // Resolve admission before injecting the provider-owned hash close failure.
   const target = await parseBinaryTarget(apk);
   if (!target.ok) throw target.error;
   const cause = new Error("controlled hash close failure");
-  const original = OwnedFileHandle.prototype.close;
   const owners: OwnedFileHandle[] = [];
-  const close = vi
-    .spyOn(OwnedFileHandle.prototype, "close")
-    .mockImplementation(async function (this: OwnedFileHandle) {
-      owners.push(this);
-      if (owners.length === 1) throw cause;
-      await original.call(this);
-    });
+  const close = interceptFileCloses(async ({ owner, close }) => {
+    owners.push(owner);
+    if (owners.length === 1) throw cause;
+    await close();
+  });
   try {
     const result = await provider.execute(target.value, {
       operation: "inspect_android_package",
@@ -44,26 +39,22 @@ it("resolves descriptor uncertainty after an immediate owned hash close retry", 
   } finally {
     close.mockRestore();
     await provider.close();
-    await verifyJadxFixtureCleanup(launches);
+    await expectProviderLaunchCleanup(launches);
   }
 });
 
 it("keeps hash cleanup live until the exact retained descriptor closes", async () => {
   const { apk, provider, launches } = await createJadxProtocolFixture();
-  // Resolve admission before injecting the provider-owned hash close failure.
   const target = await parseBinaryTarget(apk);
   if (!target.ok) throw target.error;
   const cause = new Error("controlled persistent hash close failure");
-  const original = OwnedFileHandle.prototype.close;
   const owners: OwnedFileHandle[] = [];
   let allowClose = false;
-  const close = vi
-    .spyOn(OwnedFileHandle.prototype, "close")
-    .mockImplementation(async function (this: OwnedFileHandle) {
-      owners.push(this);
-      if (!allowClose) throw cause;
-      await original.call(this);
-    });
+  const close = interceptFileCloses(async ({ owner, close }) => {
+    owners.push(owner);
+    if (!allowClose) throw cause;
+    await close();
+  });
   try {
     const result = await provider.execute(target.value, {
       operation: "inspect_android_package",
@@ -92,6 +83,6 @@ it("keeps hash cleanup live until the exact retained descriptor closes", async (
     allowClose = true;
     await provider.close();
     close.mockRestore();
-    await verifyJadxFixtureCleanup(launches);
+    await expectProviderLaunchCleanup(launches);
   }
 });

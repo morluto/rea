@@ -12,6 +12,8 @@ import {
   analysisErrorWithCleanupFailure,
   providerCleanupErrorFromFailures,
   withInheritedCleanupOwnership,
+  withProjectedCleanupResources,
+  withSecondaryCleanupFailure,
 } from "./analysisErrorCleanup.js";
 import {
   projectAnalysisError,
@@ -113,17 +115,16 @@ it("reads completion through nested compositions from the releasing owner only",
     ["owned-worker"],
     {},
   ).bindCleanupDependencies([inner]);
-  // Cleanup state is not writable state of an error value.
   expect(Reflect.set(outer, "cleanupIncomplete", false)).toBe(false);
   expect(outer.cleanupIncomplete).toBe(true);
   releaseOwnedCleanup(owner);
   expect(outer.cleanupIncomplete).toBe(false);
   expect(inner.cleanupIncomplete).toBe(false);
-  // Completion is monotonic: a later binding cannot reopen it.
   outer.bindCleanupDependencies([
     new ProviderCleanupError("fixture", ["later"], {}),
   ]);
   expect(outer.cleanupIncomplete).toBe(false);
+  expect(outer.cleanupResources).toEqual([]);
 });
 
 it("keeps completion when a dependency is bound after release without an intermediate read", () => {
@@ -517,7 +518,7 @@ it.each(["primary", "cleanup", "default", "cleanup-continuing"] as const)(
       owner === "cleanup"
         ? cleanupAction
         : owner === "default"
-          ? "This analysis is unavailable for the current target. Choose another analysis or target."
+          ? "Review details.reason, which names why the provider cannot run this operation. In a binary-analysis session, binary_session lists the operations available for the open target and provider; select one of those, or open a target that supports this analysis. Otherwise resolve the condition the reason names."
           : primaryAction;
     expect(projectAnalysisError(composed).remediation.action).toBe(
       owner === "cleanup-continuing" ? cleanupAction : expected,
@@ -531,16 +532,16 @@ it.each(["primary", "cleanup", "default", "cleanup-continuing"] as const)(
   },
 );
 
-it("composes cleanup failures that complete only after every part releases", () => {
+it("tracks a shared resource until both cleanup owners release", () => {
   const first = new ProviderCleanupError(
     "fixture",
-    ["first-handle"],
+    ["shared-handle", "first-handle"],
     { reason: "first" },
     { operation: "fixture_close" },
   );
   const second = new ProviderCleanupError(
     "fixture",
-    ["second-handle"],
+    ["shared-handle", "second-handle"],
     { reason: "second" },
     { operation: "fixture_close" },
   );
@@ -562,7 +563,7 @@ it("composes cleanup failures that complete only after every part releases", () 
     providerId: "fixture-provider",
     operation: "fixture_close",
     cleanupIncomplete: true,
-    cleanupResources: ["first-handle", "second-handle"],
+    cleanupResources: ["shared-handle", "first-handle", "second-handle"],
     diagnostics: { reason: "Fixture cleanup remains incomplete" },
   });
   expect(composite.cause).toBeInstanceOf(AggregateError);
@@ -576,9 +577,15 @@ it("composes cleanup failures that complete only after every part releases", () 
   );
 
   releaseOwnedCleanup(first);
-  expect(composite.cleanupIncomplete).toBe(true);
+  expect(composite).toMatchObject({
+    cleanupIncomplete: true,
+    cleanupResources: ["shared-handle", "second-handle"],
+  });
   releaseOwnedCleanup(second);
-  expect(composite.cleanupIncomplete).toBe(false);
+  expect(composite).toMatchObject({
+    cleanupIncomplete: false,
+    cleanupResources: [],
+  });
 });
 
 it("defaults the aggregate cause to the owned failures", () => {
@@ -596,6 +603,40 @@ it("defaults the aggregate cause to the owned failures", () => {
   );
   expect((composite.cause as AggregateError).errors).toEqual([only]);
   expect((composite.cause as AggregateError).message).toBe("");
+});
+
+it("tracks the original release while projecting only current cleanup resources", () => {
+  const owner = new ProviderCleanupError("fixture", ["private-path"], {});
+  const projection = { cleanupResources: ["first"] };
+  const wrapper = withProjectedCleanupResources(
+    new ProviderCleanupError("fixture", ["stale"], {}),
+    owner,
+    projection,
+  );
+  expect(wrapper.cleanupResources).toEqual(["first"]);
+  projection.cleanupResources = ["remaining"];
+  expect(wrapper.cleanupResources).toEqual(["remaining"]);
+  expect(wrapper.cleanupIncomplete).toBe(true);
+  releaseOwnedCleanup(owner);
+  expect(wrapper.cleanupIncomplete).toBe(false);
+  expect(wrapper.cleanupResources).toEqual([]);
+});
+
+it("keeps the snapshot pending after the worker releases", () => {
+  const worker = new ProviderCleanupError("fixture", ["worker"], {});
+  const snapshot = new ProviderCleanupError("fixture", ["snapshot"], {});
+  const failure = withInheritedCleanupOwnership(
+    new AnalysisInputError("open", undefined, []),
+    worker,
+    snapshot,
+  );
+  expect(failure.cleanupResources).toEqual(["worker", "snapshot"]);
+  releaseOwnedCleanup(worker);
+  expect(failure.cleanupIncomplete).toBe(true);
+  expect(failure.cleanupResources).toEqual(["snapshot"]);
+  releaseOwnedCleanup(snapshot);
+  expect(failure.cleanupIncomplete).toBe(false);
+  expect(failure.cleanupResources).toEqual([]);
 });
 
 it("follows an existing owner's release via withInheritedCleanupOwnership", () => {
@@ -632,4 +673,48 @@ it("follows an existing owner's release via withInheritedCleanupOwnership", () =
   );
   expect(cleanWrapper.hasCleanupOwner).toBe(false);
   expect(cleanWrapper.cleanupIncomplete).toBe(false);
+});
+
+it("reports a capability refusal as retryable once its cleanup settles", () => {
+  const error = new AnalysisCapabilityUnavailableError(
+    "ghidra",
+    "inspect",
+    "the selected provider is unavailable",
+    {
+      retry: "same_call",
+      cleanup: { reason: "close denied", resources: ["owned-worker"] },
+    },
+  );
+  expect(error.cleanupIncomplete).toBe(true);
+  expect(error.retryable).toBe(false);
+  releaseOwnedCleanup(error);
+  expect(error.cleanupIncomplete).toBe(false);
+  expect(error.retryable).toBe(true);
+});
+
+it("keeps a refusal the owner did not mark retryable non-retryable", () => {
+  const error = new AnalysisCapabilityUnavailableError(
+    "ghidra",
+    "inspect",
+    "the selected provider is unavailable",
+  );
+  expect(error.retryable).toBe(false);
+});
+
+it("keeps cleanupIncomplete and cleanupResources consistent when attaching secondary cleanup to a non-cleanup error", () => {
+  const primary = new AnalysisInputError("open", undefined, []);
+  const secondary = new ProviderCleanupError("fixture", ["leaked-fd"], {});
+  withSecondaryCleanupFailure(primary, secondary);
+  expect(primary.cleanupIncomplete).toBe(true);
+  expect(primary.cleanupResources).toEqual(["leaked-fd"]);
+
+  releaseOwnedCleanup(secondary);
+  expect(primary.cleanupIncomplete).toBe(false);
+  expect(primary.cleanupResources).toEqual([]);
+
+  primary.bindCleanupDependencies([
+    new ProviderCleanupError("fixture", ["after-settlement"], {}),
+  ]);
+  expect(primary.cleanupIncomplete).toBe(false);
+  expect(primary.cleanupResources).toEqual([]);
 });

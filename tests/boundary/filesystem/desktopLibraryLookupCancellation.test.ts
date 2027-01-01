@@ -54,8 +54,6 @@ it
   async ({ stage, code, cancel }) => {
     const { executable } = await fixture();
     const selected = join(dirname(dirname(executable)), "entry");
-    // Keep the selected executable itself a link, so every metadata stage can
-    // fail before the closure contains any located libraries or package queries.
     await fs.symlink("bin/app", selected);
     const controller = new AbortController(),
       reason = new Error("cancel refusal");

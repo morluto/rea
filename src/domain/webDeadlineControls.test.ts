@@ -132,7 +132,6 @@ describe("web deadline controls", () => {
     );
     expect(inspector.userMessage).not.toContain("command_timeout_ms");
     expect(inspector.remediationAction).not.toContain("--command-timeout-ms");
-    // A fixed deadline binds no per-call control.
     expect(inspector.limit).toBeUndefined();
     expect(inspector.remediationAction).toContain("no runtime override");
     const selectableDiscovery = cdpDiscoveryTimeoutRecovery(

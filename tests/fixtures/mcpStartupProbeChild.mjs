@@ -4,6 +4,24 @@ import { createInterface } from "node:readline";
 
 const mode = process.env.REA_MCP_PROBE_MODE ?? "serve";
 
+if (process.env.REA_MCP_PROBE_SPLIT_DIAGNOSTIC === "1") {
+  const run = process.env.REA_PROCESS_RUN_ID;
+  if (run === undefined || run === "fixture-unowned") {
+    throw new Error("Expected an owned MCP probe launch");
+  }
+  const diagnostic = Buffer.from(
+    "ESM 1: Storing file:///opt/node_modules/fixture-package/café.mjs\n",
+  );
+  const split = diagnostic.indexOf(0xc3) + 1;
+  const write = (chunk) =>
+    new Promise((resolve) => process.stderr.write(chunk, resolve));
+  const padding = "unrelated diagnostic\n".repeat(4096);
+  if (mode === "fail") await write(padding);
+  await write(diagnostic.subarray(0, split));
+  await write(diagnostic.subarray(split));
+  if (mode === "serve") await write(padding);
+}
+
 if (mode === "fail") {
   console.error("unrelated probe failure");
   process.exit(1);
@@ -26,6 +44,12 @@ const respond = (id, result) => {
   );
 };
 
+const pagination = (request) => {
+  if (mode !== `page-${request.method}`) return {};
+  const next = Number(request.params?.cursor ?? 0) + 1;
+  return next < 65 ? { nextCursor: String(next) } : {};
+};
+
 const input = createInterface({ input: process.stdin });
 input.on("line", (line) => {
   let request;
@@ -35,15 +59,23 @@ input.on("line", (line) => {
     return;
   }
   if (request.id === undefined) return;
-  if (mode === "hang") return;
-  if (mode === "initialize-then-hang" && request.method !== "initialize")
+  if (
+    mode === "hang" ||
+    (mode === "initialize-then-hang" && request.method !== "initialize")
+  ) {
+    const readyPath = process.env.REA_MCP_PROBE_READY_PATH;
+    if (readyPath !== undefined) writeFileSync(readyPath, request.method);
     return;
+  }
   if (mode === "hang-on-call" && request.method === "tools/call") {
     const readyPath = process.env.REA_MCP_PROBE_READY_PATH;
     if (readyPath !== undefined) void writeFile(readyPath, "ready");
     return;
   }
-  if (mode === "refuse-call" && request.method === "tools/call") {
+  if (
+    (mode === "refuse-call" && request.method === "tools/call") ||
+    (mode === "refuse-list" && request.method === "tools/list")
+  ) {
     respond(request.id, undefined);
     return;
   }
@@ -55,15 +87,12 @@ input.on("line", (line) => {
         capabilities: { tools: {}, prompts: {} },
         serverInfo: { name: "probe-fixture", version: "1" },
       };
-      // Synchronous so a parent can observe initialize before the next phase hangs.
-      if (process.env.REA_MCP_PROBE_INITIALIZED_PATH !== undefined)
-        writeFileSync(process.env.REA_MCP_PROBE_INITIALIZED_PATH, "ready");
       break;
     case "tools/list":
-      result = { tools: [] };
+      result = { tools: [], ...pagination(request) };
       break;
     case "prompts/list":
-      result = { prompts: [] };
+      result = { prompts: [], ...pagination(request) };
       break;
     case "ping":
       result = {};

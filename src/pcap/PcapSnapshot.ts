@@ -11,9 +11,14 @@ import {
   AnalysisResourceConstraintError,
   cancelledBy,
   carriedReason,
+  isAborted,
 } from "../domain/analysisErrorCore.js";
-import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
+import {
+  PCAP_PRODUCER_LIMITS,
+  pcapProducerLimit,
+} from "../domain/pcap/pcapAnalysis.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
+import { withSecondaryCleanupFailure } from "../domain/analysisErrorCleanup.js";
 import { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
 import {
   assertRegularFileActive,
@@ -30,12 +35,9 @@ import { privateWorkspaceFailure } from "../process/privateWorkspaceFailure.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
 const OPERATION = "inspect_pcap_capture";
-const MAX_CAPTURE_BYTES = 2 * 1024 ** 3;
 
-/** An owned capture copy and every descriptor needed to release it safely. */
 export class PcapSnapshot {
   private readonly handles = new Set<OwnedFileHandle>();
-  /** Descriptors whose failed completion close an error still reports. */
   private readonly completionCleanup = new Map<
     OwnedFileHandle,
     AnalysisCleanupLease
@@ -68,7 +70,6 @@ export class PcapSnapshot {
     this.handles.delete(handle);
     this.completionCleanup.delete(handle);
   }
-  /** Retry through a reported descriptor's lease so its error reads the release. */
   private retryRelease(handle: OwnedFileHandle): Promise<void> {
     return (
       this.completionCleanup.get(handle)?.release() ?? this.release(handle)
@@ -93,16 +94,14 @@ export class PcapSnapshot {
       );
       lease.bindCleanupError(cleanup);
       this.completionCleanup.set(handle, lease);
-      if (signal?.aborted !== true) throw cleanup;
+      if (!isAborted(signal)) throw cleanup;
       const cancelled = cancelledBy(OPERATION, signal, {
         cleanup: {
           reason: "Owned snapshot descriptor close could not be confirmed",
           resources: [this.path],
         },
       });
-      cancelled
-        .retainSecondaryFailure(cleanup)
-        .bindCleanupDependencies([cleanup]);
+      withSecondaryCleanupFailure(cancelled, cleanup);
       throw cancelled;
     }
   }
@@ -110,6 +109,7 @@ export class PcapSnapshot {
   async capture(
     path: string,
     signal?: AbortSignal,
+    maximumBytes: number = PCAP_PRODUCER_LIMITS.input_bytes,
   ): Promise<{ bytes: number; sha256: string }> {
     const sourceRead = async <T>(read: () => Promise<T>): Promise<T> => {
       try {
@@ -156,17 +156,20 @@ export class PcapSnapshot {
       const before = await sourceRead(() =>
         source.handle.stat({ bigint: true }),
       );
-      if (before.size > BigInt(MAX_CAPTURE_BYTES))
+      if (before.size > BigInt(maximumBytes))
         throw new AnalysisResourceConstraintError(
           OPERATION,
           "file-size",
-          "Capture exceeds the owned-snapshot disk budget",
-          { max_capture_bytes: MAX_CAPTURE_BYTES },
-          fixedAllowanceOptions(
-            "the owned capture snapshot allowance",
-            "input",
-            { limit: MAX_CAPTURE_BYTES, unit: "bytes" },
-          ),
+          "Capture exceeds the producer_limits.input_bytes snapshot budget",
+          { max_capture_bytes: maximumBytes },
+          {
+            retryable: false,
+            limit: pcapProducerLimit(
+              "input_bytes",
+              maximumBytes,
+              Number(before.size),
+            ),
+          },
         );
       const destination = this.own(
         new OwnedFileHandle(await open(this.path, "wx", 0o600)),
@@ -245,7 +248,6 @@ export class PcapSnapshot {
     }
   }
 
-  /** Recheck byte identity after both tools; a read-only mode alone is not proof. */
   async verify(
     expected: { bytes: number; sha256: string },
     selectedPath: string,

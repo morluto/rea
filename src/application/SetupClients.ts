@@ -12,6 +12,7 @@ export const failedConfigurationMessage = (
   result: Extract<ClientConfigurationResult, { readonly status: "failed" }>,
 ): string => {
   switch (result.reason) {
+    case "invalid_configuration":
     case "registration_ownership":
     case "read_only_override":
       return result.detail;
@@ -56,7 +57,6 @@ export const failedConfigurationMessage = (
   }
 };
 
-/** Configure every detected agent and report the first failed transaction. */
 export const configureDetectedClients = async (options: {
   readonly host: SetupHost;
   readonly detectedClients: readonly SetupClient[];
@@ -78,7 +78,7 @@ export const configureDetectedClients = async (options: {
     options.onProgress?.({ actionId, label, state: "started" });
     const result = await options.host.configureClient(
       client,
-      clientEnvironment(options, client.name),
+      clientEnvironment(options, client),
       options.command,
     );
     options.clients[client.name] = result;

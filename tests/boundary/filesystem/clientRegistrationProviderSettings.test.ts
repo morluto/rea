@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { supportedClientRegistrationProfile } from "../../fixtures/clientRegistrationProfile.js";
+import type { ClientConfigurationDocument } from "../../../src/application/ClientConfigurationDocument.js";
 import { recordedProviderSettings } from "../../../src/application/ClientRegistrationEnvironment.js";
 import { readClientRegistrationStatuses } from "../../../src/application/ClientRegistrationStatus.js";
 import { PRODUCT_IDENTITY } from "../../../src/identity.js";
@@ -14,6 +15,17 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 beforeEach(clearClientLocationEnvironment);
 afterEach(() => {
   vi.unstubAllEnvs();
+});
+
+const jsonRegistrationDocument = (
+  servers: ClientConfigurationDocument["servers"],
+): ClientConfigurationDocument => ({
+  document: { mcpServers: servers },
+  servers,
+  serversPath: ["mcpServers"],
+  dialect: "json",
+  environmentKey: "env",
+  legacyServers: {},
 });
 
 const selected = {
@@ -262,14 +274,7 @@ it("folds recorded environment names on Windows", () => {
   const servers = {
     rea: { env: { java_home: "/opt/jdk" } },
   };
-  const parsed = {
-    document: { mcpServers: servers },
-    servers,
-    serversPath: ["mcpServers"],
-    dialect: "json",
-    environmentKey: "env",
-    legacyServers: {},
-  } as const;
+  const parsed = jsonRegistrationDocument(servers);
   expect(
     recordedProviderSettings(parsed, undefined, selected, "win32"),
   ).toEqual({
@@ -295,14 +300,7 @@ it("compares selected Windows aliases once using the winning caller spelling", (
   const owned: [string, string][] = [];
   expect(
     recordedProviderSettings(
-      {
-        document: { mcpServers: servers },
-        servers,
-        serversPath: ["mcpServers"],
-        dialect: "json",
-        environmentKey: "env",
-        legacyServers: {},
-      },
+      jsonRegistrationDocument(servers),
       undefined,
       { JAVA_HOME: "/overridden", java_home: "/opt/jdk" },
       "win32",
@@ -326,14 +324,7 @@ it("does not treat a map it could not read as absent", () => {
   const servers = { rea: { env: { GHIDRA_INSTALL_DIR: 1 } } };
   expect(
     recordedProviderSettings(
-      {
-        document: { mcpServers: servers },
-        servers,
-        serversPath: ["mcpServers"],
-        dialect: "json",
-        environmentKey: "env",
-        legacyServers: {},
-      },
+      jsonRegistrationDocument(servers),
       undefined,
       selected,
       "linux",
@@ -347,14 +338,7 @@ it("does not treat a map it could not read as absent", () => {
 
 it("does not classify an unresolved Qwen expression as a differing literal", () => {
   const servers = { rea: { env: { REA_KUNA_COMMAND: "${KUNA}" } } };
-  const parsed = {
-    document: { mcpServers: servers },
-    servers,
-    serversPath: ["mcpServers"],
-    dialect: "json",
-    environmentKey: "env",
-    legacyServers: {},
-  } as const;
+  const parsed = jsonRegistrationDocument(servers);
   expect(
     recordedProviderSettings(
       parsed,

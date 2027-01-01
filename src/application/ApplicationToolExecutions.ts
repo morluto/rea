@@ -28,7 +28,6 @@ const mapResult = <Value, Mapped>(
 ): Result<Mapped, AnalysisError> =>
   result.ok ? ok(map(result.value)) : result;
 
-/** A completed workflow whose result leaves nothing for the session to track. */
 export const settledExecution = ({
   evidence,
   sources,
@@ -38,7 +37,6 @@ export const settledExecution = ({
   unknown: undefined,
 });
 
-/** An inspection of caller-named files, which reads no session-held Evidence. */
 export const inspectionExecution = (
   inspected: Result<Evidence, AnalysisError>,
 ): Result<InvestigationWorkflowExecution, AnalysisError> =>
@@ -50,7 +48,6 @@ const comparisonUnknown = (
   evidence: Evidence,
   kind: ComparisonUnknownKind,
 ): RecordUnknownInput => ({
-  // Scope unknown identity to the comparison while keeping exact replays stable.
   question: `${
     kind === "application-version-comparison"
       ? "Which application entities remain unmatched or ambiguous across these versions?"
@@ -96,7 +93,6 @@ const comparisonExecution = (
       : comparisonUnknown(evidence, unresolved),
 });
 
-/** Compare application versions; unmatched or ambiguous entities stay tracked. */
 export const compareApplicationVersionsExecution = (
   rawInput: unknown,
   lookup: EvidenceLookup | undefined,
@@ -113,7 +109,6 @@ export const compareApplicationVersionsExecution = (
       ),
   );
 
-/** Compare export shapes; dynamic, partial or ambiguous pairs stay tracked. */
 export const compareJavaScriptExportShapesExecution = (
   rawInput: unknown,
   lookup: EvidenceLookup | undefined,
@@ -131,7 +126,6 @@ export const compareJavaScriptExportShapesExecution = (
       ),
   );
 
-/** Compare historical source with a bundle; unmapped files stay tracked. */
 export const sourceToBundleComparisonExecution = async (
   rawInput: unknown,
   lookup: EvidenceLookup | undefined,
@@ -149,7 +143,6 @@ export const sourceToBundleComparisonExecution = async (
       ),
   );
 
-/** Build the obligation ledger from the bundle the request names, which it retains. */
 export const reconstructionObligationLedgerExecution = (
   rawInput: unknown,
 ): Result<InvestigationWorkflowExecution, AnalysisError> =>

@@ -1,40 +1,106 @@
-import { BinaryReader } from "./binaryContainer.js";
-import { err, ok } from "./result.js";
+import { readUint16At, readUint32At, readUint64At } from "./binaryContainer.js";
+import { truncatedElfRecord } from "./elfRecord.js";
+import { ok } from "./result.js";
 
-/** Wire widths of the fixed Elf32_Sym and Elf64_Sym prefixes. */
 export const elfSymbolSize = (bits: 32 | 64): 16 | 24 =>
   bits === 64 ? 24 : 16;
 
-/** Fixed ELF32/ELF64 symbol facts; consumers own definition, visibility and processor-flag policies.
- * section_index is the raw st_shndx field. Use readElfSymbolSectionReference
- * before treating it as a directory index: SHN_XINDEX requires a companion.
- */
+export interface ElfSymbolFields {
+  readonly name_offset: number;
+  readonly binding: number;
+  readonly type: number;
+  readonly other: number;
+  readonly section_index: number;
+}
+
+export interface ElfSymbol extends ElfSymbolFields {
+  readonly value: bigint;
+  readonly size: bigint;
+}
+
+const EXPORT_BINDINGS: Readonly<
+  Partial<Record<number, "global" | "weak" | "unique">>
+> = {
+  1: "global",
+  2: "weak",
+  10: "unique",
+};
+const EXPORT_VISIBILITIES: Readonly<
+  Partial<Record<number, "default" | "protected">>
+> = {
+  0: "default",
+  3: "protected",
+};
+
+export const elfSymbolExportBinding = (binding: number) =>
+  EXPORT_BINDINGS[binding];
+
+export const elfSymbolExportVisibility = (other: number) =>
+  EXPORT_VISIBILITIES[other & 3];
+
+export const ELF_SYMBOL_TRUNCATED_MESSAGE = "ELF symbol record is truncated";
+
+export const readElfSymbolFieldsAt = (
+  bytes: Uint8Array,
+  offset: number,
+  bits: 32 | 64,
+  littleEndian: boolean,
+): ElfSymbolFields | null => {
+  if (
+    !Number.isSafeInteger(offset) ||
+    offset < 0 ||
+    offset > bytes.byteLength - elfSymbolSize(bits)
+  )
+    return null;
+  const attributes = offset + (bits === 64 ? 4 : 12);
+  const info = bytes[attributes]!;
+  return {
+    name_offset: readUint32At(bytes, offset, littleEndian),
+    binding: info >>> 4,
+    type: info & 15,
+    other: bytes[attributes + 1]!,
+    section_index: readUint16At(bytes, attributes + 2, littleEndian),
+  };
+};
+
+export const readElfSymbolValueAt = (
+  bytes: Uint8Array,
+  offset: number,
+  bits: 32 | 64,
+  littleEndian: boolean,
+): bigint =>
+  bits === 64
+    ? readUint64At(bytes, offset + 8, littleEndian)
+    : BigInt(readUint32At(bytes, offset + 4, littleEndian));
+
+export const readElfSymbolAt = (
+  bytes: Uint8Array,
+  offset: number,
+  bits: 32 | 64,
+  littleEndian: boolean,
+): ElfSymbol | null => {
+  const fields = readElfSymbolFieldsAt(bytes, offset, bits, littleEndian);
+  if (fields === null) return null;
+  return {
+    ...fields,
+    value: readElfSymbolValueAt(bytes, offset, bits, littleEndian),
+    size:
+      bits === 64
+        ? readUint64At(bytes, offset + 16, littleEndian)
+        : BigInt(readUint32At(bytes, offset + 8, littleEndian)),
+  };
+};
+
 export const readElfSymbol = (
   bytes: Uint8Array,
   bits: 32 | 64,
   littleEndian: boolean,
 ) => {
-  const wide = bits === 64;
-  if (bytes.byteLength < elfSymbolSize(bits))
-    return err({
-      kind: "malformed" as const,
-      message: "ELF symbol record is truncated",
-    });
-  const reader = new BinaryReader(
-    Buffer.isBuffer(bytes)
-      ? bytes
-      : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength),
-    littleEndian,
-    "elf",
-  );
-  const info = reader.u8(wide ? 4 : 12);
-  return ok({
-    name_offset: reader.u32(0),
-    binding: info >>> 4,
-    type: info & 15,
-    other: reader.u8(wide ? 5 : 13),
-    section_index: reader.u16(wide ? 6 : 14),
-    value: reader.word(wide ? 8 : 4, bits),
-    size: reader.word(wide ? 16 : 8, bits),
-  });
+  const symbol = readElfSymbolAt(bytes, 0, bits, littleEndian);
+  return symbol === null
+    ? truncatedElfRecord(ELF_SYMBOL_TRUNCATED_MESSAGE, {
+        availableBytes: bytes.byteLength,
+        requiredBytes: elfSymbolSize(bits),
+      })
+    : ok(symbol);
 };

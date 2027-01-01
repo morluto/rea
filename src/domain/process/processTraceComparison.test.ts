@@ -23,13 +23,60 @@ const compareProcessTraces = (
   ...args: Parameters<typeof evaluateProcessTraceComparison>
 ) => evaluateProcessTraceComparison(...args).result;
 
-const traced = (
+const compareWithTrace = (
   left: ReturnType<typeof capture>,
   right: ReturnType<typeof capture>,
-) =>
-  compareProcessCaptures(left, right, {
-    traceSpecification: partialSpecification(),
+  traceSpecification: ProcessTraceSpecification = partialSpecification(),
+) => compareProcessCaptures(left, right, { traceSpecification });
+
+type Frame = typeof terminal;
+type Sample = typeof processStarted;
+
+const recorded = (...observations: readonly (Frame | Sample)[]) => {
+  const frames: Frame[] = [];
+  const process_samples: Sample[] = [];
+  const event_journal = observations.map((observation) =>
+    "command" in observation
+      ? {
+          collection: "process_samples" as const,
+          index: process_samples.push(observation) - 1,
+        }
+      : { collection: "frames" as const, index: frames.push(observation) - 1 },
+  );
+  return capture({ frames, process_samples, event_journal });
+};
+
+const eventFrom =
+  (source: "terminal_raw" | "process") =>
+  (
+    id: string,
+    exact: Frame | Sample,
+    kind: "required" | "optional" = "required",
+  ): ProcessTraceSpecification["events"][number] => ({
+    id,
+    source,
+    exact,
+    cardinality: { kind },
   });
+const frameEvent = eventFrom("terminal_raw");
+const processEvent = eventFrom("process");
+
+type PartialOrder = Extract<
+  ProcessTraceSpecification["language"],
+  { kind: "partial_order" }
+>;
+
+const partialOrder = (
+  constraints: Partial<Omit<PartialOrder, "kind">> = {},
+): PartialOrder => ({
+  kind: "partial_order",
+  happens_before: [],
+  not_before: [],
+  unordered_groups: [],
+  prefix: [],
+  suffix: [],
+  ...constraints,
+});
 
 const withPayloads = (data: string, command: string) =>
   capture({
@@ -54,8 +101,8 @@ const finiteTraceSpecification = (
 describe("generic capture trace comparison", () => {
   it("requires explicit partial ordering and never infers causality from timestamps", () => {
     const specification = partialSpecification();
-    const left = capture(values(["terminal", "process"]));
-    const right = capture(values(["process", "terminal"]));
+    const left = recorded(terminal, processStarted);
+    const right = recorded(processStarted, terminal);
     expect(compareProcessTraces(left, right, specification)).toMatchObject({
       verdict: "different",
       diagnostic: { kind: "edge", side: "right" },
@@ -63,14 +110,9 @@ describe("generic capture trace comparison", () => {
 
     const concurrent: ProcessTraceSpecification = {
       ...specification,
-      language: {
-        kind: "partial_order",
-        happens_before: [],
-        not_before: [],
+      language: partialOrder({
         unordered_groups: [{ events: ["ready", "worker"] }],
-        prefix: [],
-        suffix: [],
-      },
+      }),
     };
     const concurrentComparison = compareProcessTraces(left, right, concurrent);
     expect(concurrentComparison).toMatchObject({
@@ -84,8 +126,8 @@ describe("generic capture trace comparison", () => {
 
   it("rejects malformed result contracts", () => {
     const result = compareProcessTraces(
-      capture(values(["terminal", "process"])),
-      capture(values(["terminal", "process"])),
+      recorded(terminal, processStarted),
+      recorded(terminal, processStarted),
       partialSpecification(),
     );
     expect(
@@ -103,34 +145,10 @@ describe("generic capture trace comparison", () => {
   it("supports declared optional events and bounded duplicates", () => {
     const first = { sequence: 0, at_ms: 1, data: "tick" };
     const second = { sequence: 1, at_ms: 2, data: "tick" };
-    const one = capture({
-      frames: [first],
-      process_samples: [],
-      event_journal: [{ collection: "frames", index: 0 }],
-    });
-    const two = capture({
-      frames: [first, second],
-      process_samples: [],
-      event_journal: [
-        { collection: "frames", index: 0 },
-        { collection: "frames", index: 1 },
-      ],
-    });
+    const one = recorded(first);
+    const two = recorded(first, second);
     const specification = finiteTraceSpecification(
-      [
-        {
-          id: "tick1",
-          source: "terminal_raw",
-          exact: first,
-          cardinality: { kind: "required" },
-        },
-        {
-          id: "tick2",
-          source: "terminal_raw",
-          exact: second,
-          cardinality: { kind: "optional" },
-        },
-      ],
+      [frameEvent("tick1", first), frameEvent("tick2", second, "optional")],
       [
         { id: "one", trace: ["tick1"] },
         { id: "two", trace: ["tick1", "tick2"] },
@@ -144,23 +162,13 @@ describe("generic capture trace comparison", () => {
   });
 
   it("compares a declared identifier the comparison result can represent", () => {
-    // The specification owns the trace identifier vocabulary and the result
-    // echoes those identifiers verbatim, so both must accept the same values
-    // rather than handing the caller a raw schema error for its own input.
     const eventId = `e${"0".repeat(64)}`;
     const specification = finiteTraceSpecification(
-      [
-        {
-          id: eventId,
-          source: "terminal_raw",
-          exact: terminal,
-          cardinality: { kind: "required" },
-        },
-      ],
+      [frameEvent(eventId, terminal)],
       [{ id: "only", trace: [eventId] }],
     );
     expect(specificationSchema.safeParse(specification).success).toBe(true);
-    const left = capture(values(["terminal", "process"]));
+    const left = recorded(terminal, processStarted);
     expect(compareProcessTraces(left, left, specification)).toMatchObject({
       verdict: "equivalent",
       left: { matched_variant: "only", raw_trace: [{ event_id: eventId }] },
@@ -170,31 +178,16 @@ describe("generic capture trace comparison", () => {
 
 describe("finite trace variant mismatch attribution", () => {
   it("reports tied best-prefix omissions across variants", () => {
-    const observed = capture({
-      frames: [terminal],
-      process_samples: [],
-      event_journal: [{ collection: "frames", index: 0 }],
-    });
+    const observed = recorded(terminal);
     const specification = finiteTraceSpecification(
       [
-        {
-          id: "ready",
-          source: "terminal_raw",
-          exact: terminal,
-          cardinality: { kind: "required" },
-        },
-        {
-          id: "worker",
-          source: "process",
-          exact: processStarted,
-          cardinality: { kind: "optional" },
-        },
-        {
-          id: "worker_alt",
-          source: "process",
-          exact: { ...processStarted, command: "alternate-worker" },
-          cardinality: { kind: "optional" },
-        },
+        frameEvent("ready", terminal),
+        processEvent("worker", processStarted, "optional"),
+        processEvent(
+          "worker_alt",
+          { ...processStarted, command: "alternate-worker" },
+          "optional",
+        ),
       ],
       [
         { id: "ready_worker", trace: ["ready", "worker"] },
@@ -241,14 +234,7 @@ describe("process trace constraints and evidence sufficiency", () => {
     };
     const rangeSpecification: ProcessTraceSpecification = {
       events: [{ ...event, cardinality: { kind: "range", min: 2, max: 3 } }],
-      language: {
-        kind: "partial_order",
-        happens_before: [],
-        not_before: [],
-        unordered_groups: [],
-        prefix: [],
-        suffix: [],
-      },
+      language: partialOrder(),
     };
     expect(
       compareProcessTraces(repeated(2), repeated(3), rangeSpecification),
@@ -287,30 +273,15 @@ describe("process trace constraints and evidence sufficiency", () => {
   it("enforces an explicit not-before relation between terminal and process events", () => {
     const specification: ProcessTraceSpecification = {
       events: [
-        {
-          id: "ready",
-          source: "terminal_raw",
-          exact: terminal,
-          cardinality: { kind: "required" },
-        },
-        {
-          id: "worker",
-          source: "process",
-          exact: processStarted,
-          cardinality: { kind: "required" },
-        },
+        frameEvent("ready", terminal),
+        processEvent("worker", processStarted),
       ],
-      language: {
-        kind: "partial_order",
-        happens_before: [],
+      language: partialOrder({
         not_before: [{ event: "ready", anchor: "worker" }],
-        unordered_groups: [],
-        prefix: [],
-        suffix: [],
-      },
+      }),
     };
-    const readyFirst = capture(values(["terminal", "process"]));
-    const workerFirst = capture(values(["process", "terminal"]));
+    const readyFirst = recorded(terminal, processStarted);
+    const workerFirst = recorded(processStarted, terminal);
 
     expect(
       compareProcessTraces(workerFirst, readyFirst, specification),
@@ -330,7 +301,7 @@ describe("process trace constraints and evidence sufficiency", () => {
 
 describe("unknown process trace evidence", () => {
   it("never proves equivalence from truncated, unknown, or journal-free evidence", () => {
-    const complete = capture(values(["terminal", "process"]));
+    const complete = recorded(terminal, processStarted);
     const truncated = capture(values(["terminal", "process"]), {
       omittedTerminalFrame: true,
     });
@@ -375,12 +346,8 @@ describe("process trace dimension attribution", () => {
   it.each([false, true])(
     "preserves an independently observed terminal addition/removal (reversed: %s)",
     (reversed) => {
-      const absent = capture({
-        frames: [],
-        process_samples: [],
-        event_journal: [],
-      });
-      const present = capture(values(["terminal", "process"]));
+      const absent = recorded();
+      const present = recorded(terminal, processStarted);
       const specification = partialSpecification();
       const result = compareProcessCaptures(
         reversed ? present : absent,
@@ -393,14 +360,9 @@ describe("process trace dimension attribution", () => {
                 ? { ...event, cardinality: { kind: "optional" } }
                 : event,
             ),
-            language: {
-              kind: "partial_order",
-              happens_before: [],
-              not_before: [],
+            language: partialOrder({
               unordered_groups: [{ events: ["ready", "worker"] }],
-              prefix: [],
-              suffix: [],
-            },
+            }),
           },
         },
       );
@@ -417,7 +379,7 @@ describe("process trace dimension attribution", () => {
   );
 
   it("keeps filesystem observer timing non-semantic with or without a trace", () => {
-    const base = capture(values(["terminal", "process"]));
+    const base = recorded(terminal, processStarted);
     const left = base;
     const right = parseProcessCapture({
       ...base,
@@ -444,11 +406,7 @@ describe("process trace dimension attribution", () => {
       filesystem: "unchanged",
       first_divergence: { status: "none" },
     });
-    expect(
-      compareProcessCaptures(left, right, {
-        traceSpecification: specification,
-      }),
-    ).toMatchObject({
+    expect(compareWithTrace(left, right, specification)).toMatchObject({
       trace: { verdict: "equivalent" },
       filesystem: "unchanged",
       first_divergence: { status: "none" },
@@ -485,11 +443,7 @@ describe("process trace dimension attribution", () => {
         },
       },
     });
-    expect(
-      compareProcessCaptures(left, changedRight, {
-        traceSpecification: specification,
-      }),
-    ).toMatchObject({
+    expect(compareWithTrace(left, changedRight, specification)).toMatchObject({
       trace: { verdict: "different" },
       filesystem: "changed",
       first_divergence: { status: "found", dimension: "filesystem" },
@@ -498,7 +452,7 @@ describe("process trace dimension attribution", () => {
 
   it("keeps equal dimensions unchanged when one side fails a predicate", () => {
     expect(
-      traced(
+      compareWithTrace(
         withPayloads("Ready", "worker"),
         withPayloads("Different", "worker"),
       ),
@@ -508,7 +462,7 @@ describe("process trace dimension attribution", () => {
       process: "unchanged",
     });
     expect(
-      traced(
+      compareWithTrace(
         withPayloads("Ready", "worker"),
         withPayloads("Ready", "other-worker"),
       ),
@@ -521,7 +475,7 @@ describe("process trace dimension attribution", () => {
 });
 
 it("locates timing selected explicitly by a filesystem trace", () => {
-  const left = capture(values(["terminal", "process"]));
+  const left = recorded(terminal, processStarted);
   const right = parseProcessCapture({
     ...left,
     filesystem_checkpoints: left.filesystem_checkpoints.map((checkpoint) =>
@@ -540,11 +494,7 @@ it("locates timing selected explicitly by a filesystem trace", () => {
     [{ id: "timed_checkpoints", trace: ["before", "after_settlement"] }],
   );
 
-  expect(
-    compareProcessCaptures(left, right, {
-      traceSpecification: specification,
-    }),
-  ).toMatchObject({
+  expect(compareWithTrace(left, right, specification)).toMatchObject({
     trace: { verdict: "different" },
     filesystem: "changed",
     first_divergence: {
@@ -564,39 +514,14 @@ it("prefers an earlier selected timing divergence over a later semantic change",
   const leftLater = { sequence: 1, at_ms: 50, data: "left" };
   const rightEarly = { ...early, at_ms: 20 };
   const rightLater = { ...leftLater, data: "right" };
-  const left = capture({
-    frames: [early, leftLater],
-    process_samples: [],
-    event_journal: [
-      { collection: "frames", index: 0 },
-      { collection: "frames", index: 1 },
-    ],
-  });
-  const right = capture({
-    frames: [rightEarly, rightLater],
-    process_samples: [],
-    event_journal: [
-      { collection: "frames", index: 0 },
-      { collection: "frames", index: 1 },
-    ],
-  });
+  const left = recorded(early, leftLater);
+  const right = recorded(rightEarly, rightLater);
   const specification = finiteTraceSpecification(
-    [
-      {
-        id: "early",
-        source: "terminal_raw",
-        exact: early,
-        cardinality: { kind: "required" },
-      },
-    ],
+    [frameEvent("early", early)],
     [{ id: "timed_frames", trace: ["early"] }],
   );
 
-  expect(
-    compareProcessCaptures(left, right, {
-      traceSpecification: specification,
-    }),
-  ).toMatchObject({
+  expect(compareWithTrace(left, right, specification)).toMatchObject({
     trace: { verdict: "different" },
     terminal: "changed",
     first_divergence: {
@@ -613,35 +538,17 @@ it("prefers an earlier selected timing divergence over a later semantic change",
 
 describe("finite trace dimension attribution", () => {
   it("attributes a finite-trace omission to the omitted event dimension", () => {
-    const left = capture({
-      frames: [terminal],
-      process_samples: [],
-      event_journal: [{ collection: "frames", index: 0 }],
-    });
-    const right = capture(values(["terminal", "process"]));
+    const left = recorded(terminal);
+    const right = recorded(terminal, processStarted);
     const specification = finiteTraceSpecification(
       [
-        {
-          id: "ready",
-          source: "terminal_raw",
-          exact: terminal,
-          cardinality: { kind: "required" },
-        },
-        {
-          id: "worker",
-          source: "process",
-          exact: processStarted,
-          cardinality: { kind: "optional" },
-        },
+        frameEvent("ready", terminal),
+        processEvent("worker", processStarted, "optional"),
       ],
       [{ id: "ready_worker", trace: ["ready", "worker"] }],
     );
 
-    expect(
-      compareProcessCaptures(left, right, {
-        traceSpecification: specification,
-      }),
-    ).toMatchObject({
+    expect(compareWithTrace(left, right, specification)).toMatchObject({
       status: "changed",
       process: "changed",
       terminal: "unchanged",
@@ -662,49 +569,14 @@ describe("unordered finite trace mismatch attribution", () => {
   it("attributes only the missing member of an unordered group", () => {
     const db = { sequence: 1, at_ms: 901, data: "DB" };
     const alert = { ...processStarted, pid: 2, command: "other-worker" };
-    const left = capture({
-      frames: [terminal],
-      process_samples: [processStarted],
-      event_journal: [
-        { collection: "frames", index: 0 },
-        { collection: "process_samples", index: 0 },
-      ],
-    });
-    const right = capture({
-      frames: [terminal, db],
-      process_samples: [processStarted],
-      event_journal: [
-        { collection: "frames", index: 0 },
-        { collection: "process_samples", index: 0 },
-        { collection: "frames", index: 1 },
-      ],
-    });
+    const left = recorded(terminal, processStarted);
+    const right = recorded(terminal, processStarted, db);
     const specification = finiteTraceSpecification(
       [
-        {
-          id: "ready",
-          source: "terminal_raw",
-          exact: terminal,
-          cardinality: { kind: "required" },
-        },
-        {
-          id: "worker",
-          source: "process",
-          exact: processStarted,
-          cardinality: { kind: "optional" },
-        },
-        {
-          id: "db",
-          source: "terminal_raw",
-          exact: db,
-          cardinality: { kind: "optional" },
-        },
-        {
-          id: "alert",
-          source: "process",
-          exact: alert,
-          cardinality: { kind: "optional" },
-        },
+        frameEvent("ready", terminal),
+        processEvent("worker", processStarted, "optional"),
+        frameEvent("db", db, "optional"),
+        processEvent("alert", alert, "optional"),
       ],
       [
         {
@@ -714,11 +586,7 @@ describe("unordered finite trace mismatch attribution", () => {
       ],
     );
 
-    expect(
-      compareProcessCaptures(left, right, {
-        traceSpecification: specification,
-      }),
-    ).toMatchObject({
+    expect(compareWithTrace(left, right, specification)).toMatchObject({
       trace: {
         verdict: "different",
         diagnostic: {
@@ -732,15 +600,7 @@ describe("unordered finite trace mismatch attribution", () => {
       first_divergence: { status: "found", dimension: "terminal", index: 1 },
     });
 
-    const unexpected = capture({
-      frames: [terminal],
-      process_samples: [processStarted, alert],
-      event_journal: [
-        { collection: "frames", index: 0 },
-        { collection: "process_samples", index: 0 },
-        { collection: "process_samples", index: 1 },
-      ],
-    });
+    const unexpected = recorded(terminal, processStarted, alert);
     expect(
       compareProcessTraces(unexpected, unexpected, specification),
     ).toMatchObject({
@@ -757,9 +617,9 @@ describe("unordered finite trace mismatch attribution", () => {
 describe("partial-order dimension attribution", () => {
   it("attributes an ordering difference to both ordered dimensions", () => {
     expect(
-      traced(
-        capture(values(["terminal", "process"])),
-        capture(values(["process", "terminal"])),
+      compareWithTrace(
+        recorded(terminal, processStarted),
+        recorded(processStarted, terminal),
       ),
     ).toMatchObject({
       trace: { verdict: "different" },
@@ -803,32 +663,44 @@ describe("partial-order dimension attribution", () => {
           cardinality: { kind: "required" as const },
         })),
       ],
-      language: {
-        kind: "partial_order",
+      language: partialOrder({
         happens_before: [
           { before: "ready1", after: "worker1" },
           { before: "ready2", after: "worker2" },
         ],
-        not_before: [],
         unordered_groups: [
           { events: ["ready1", "ready2"] },
           { events: ["worker1", "worker2"] },
           { events: ["ready1", "worker2"] },
           { events: ["worker1", "ready2"] },
         ],
-        prefix: [],
-        suffix: [],
-      },
+      }),
     };
 
-    expect(
-      compareProcessCaptures(left, right, {
-        traceSpecification: specification,
-      }),
-    ).toMatchObject({
+    expect(compareWithTrace(left, right, specification)).toMatchObject({
       trace: { verdict: "different" },
       terminal: "changed",
       process: "changed",
     });
   });
+});
+
+it("keeps every missing event in a wide finite trace in declaration order", () => {
+  const observed = recorded(terminal);
+  const events = Array.from({ length: 512 }, (_, index) => ({
+    id: "e" + String(index),
+    source: "terminal_raw" as const,
+    exact: {
+      ...terminal,
+      data: index === 0 ? terminal.data : "missing" + String(index),
+    },
+    cardinality: { kind: "optional" as const },
+  }));
+  const ids = events.map((event) => event.id);
+  const specification = finiteTraceSpecification(events, [
+    { id: "all", trace: ids },
+  ]);
+  const result = compareWithTrace(observed, observed, specification);
+  expect(result.trace?.verdict).toBe("nonconforming");
+  expect(result.trace?.diagnostic?.event_ids).toEqual(ids.slice(1));
 });

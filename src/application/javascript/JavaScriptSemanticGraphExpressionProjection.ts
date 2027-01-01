@@ -1,3 +1,4 @@
+import { appendToMapList } from "../../domain/appendToMapList.js";
 import {
   compareJavaScriptSourcePoints,
   javascriptSourceRangeContains,
@@ -30,11 +31,6 @@ type IndexedOperatorLiteral = {
   readonly order: number;
 };
 
-/**
- * Literals are remembered by their own source range and value.
- * An initializer that merely contains another occurrence, including a
- * nested function body, does not reuse the declaration's literal.
- */
 const operatorLiteralIndex = (
   context: SemanticFlowProjectionContext,
 ): {
@@ -74,9 +70,7 @@ const operatorLiteralIndex = (
     const entry = { node, range, order: order++ };
     const valueKey = literalValueKey(value);
     const id = compositeKey([valueKey, javascriptSourceRangeKey(range)]);
-    const group = byValue.get(valueKey) ?? [];
-    group.push(entry);
-    byValue.set(valueKey, group);
+    appendToMapList(byValue, valueKey, entry);
     if (!exact.has(id)) exact.set(id, entry);
     return node;
   };
@@ -119,7 +113,6 @@ const operatorLiteralIndex = (
   };
 };
 
-/** Project immediate operator dependencies without treating them as aliases. */
 export function* projectSemanticExpressionInfluence(
   context: SemanticFlowProjectionContext & {
     readonly argumentNodes: ReadonlyMap<string, JavaScriptSemanticGraphNode>;
@@ -156,10 +149,7 @@ export function* projectSemanticExpressionInfluence(
   );
   for (const [index, flow] of context.ir.expressionFlows.entries()) {
     if (index % 64 === 0) yield;
-    const owner =
-      flow.ownerCallableId === null
-        ? null
-        : (context.callableNodes.get(flow.ownerCallableId)?.node_id ?? null);
+    const owner = context.callableNodeId(flow.ownerCallableId);
     const node = retainSemanticGraphNode(context.state, context.file, {
       kind: "expression",
       roleKey: `operator:${index}`,
@@ -292,9 +282,6 @@ export function* projectSemanticExpressionInfluence(
       });
     }
   }
-  // Some operands are calls, members or other constructs whose value owner is
-  // not yet modeled here. Do not claim complete influence for any query that
-  // may cross one of these unmodeled operator inputs.
   if (unsupportedOverflow)
     addSemanticGraphUnknown(context.state, {
       node_id: null,
@@ -326,8 +313,22 @@ export function* projectSemanticExpressionInfluence(
       properties: { conditional },
     });
   };
-  for (const flow of context.ir.initializerFlows)
-    connect(expressions.get(key(flow.source)), bindings.get(key(flow.target)));
+  for (const flow of context.ir.initializerFlows) {
+    const target = bindings.get(key(flow.target));
+    const expression = expressions.get(key(flow.source));
+    if (expression !== undefined) {
+      connect(expression, target);
+      continue;
+    }
+    const read = reads.get(key(flow.source));
+    if (read !== undefined)
+      addSemanticGraphRelation(context.state, {
+        source: read,
+        target,
+        relation: "aliases",
+        resolution: "resolved",
+      });
+  }
   for (const flow of context.ir.assignmentFlows) {
     const source = expressions.get(key(flow.source));
     const target = writes.get(key(flow.target));

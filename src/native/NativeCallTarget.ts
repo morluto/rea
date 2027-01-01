@@ -31,7 +31,6 @@ import { errorMessage } from "../kernel/errorMessage.js";
 
 const OPERATION = "observe_native_calls";
 
-/** Translate this file owner's outcome without inferring cancellation from signal state. */
 export const nativeCallTargetFailure = (
   cause: unknown,
   path: string,
@@ -81,7 +80,6 @@ export const nativeCallTargetFailure = (
   });
 };
 
-/** Verify one stable regular descriptor, retaining its exact owner if close fails. */
 export const verifyNativeCallTarget = async (
   target: BinaryTarget,
   resources: ArtifactResourceScope,

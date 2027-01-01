@@ -1,11 +1,4 @@
-import {
-  mkdtemp,
-  open,
-  rm,
-  writeFile,
-  type FileHandle,
-} from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { open, writeFile, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 
 import { expect, it, vi } from "vitest";
@@ -46,7 +39,6 @@ it("retains and retries a source handle that fails close during admission", asyn
     const close = handle.close.bind(handle);
     vi.spyOn(handle, "close").mockImplementation(async () => {
       closeAttempts += 1;
-      // Both admission and snapshot finalization must retain the same handle.
       if (blockClose) throw closeFailure;
       await close();
     });
@@ -72,7 +64,6 @@ it("retains and retries a source handle that fails close during admission", asyn
   } finally {
     blockClose = false;
     await resources.close();
-    // An ownership regression must not leave the test's actual descriptor open.
     if (source !== undefined && source.fd !== -1) await source.close();
     vi.restoreAllMocks();
     await root.close();

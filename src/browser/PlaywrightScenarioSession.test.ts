@@ -1,7 +1,14 @@
+import { startFakeCdpBrowser } from "../../tests/fixtures/fakeCdpBrowser.js";
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+import { createDeferred } from "../../tests/fixtures/deferred.js";
+import { browserScenarioCaptureSchema } from "../domain/browserScenarioCapture.js";
 import { primaryAnalysisError } from "../domain/analysisErrorBase.js";
 import { AnalysisCancelledError } from "../domain/analysisErrorCore.js";
 import { awaitAcknowledgement } from "../../tests/fixtures/lifecycleAcknowledgement.js";
-import { phaseGate } from "../../tests/support/lifecycleHarness.js";
+import {
+  phaseGate,
+  settledCause,
+} from "../../tests/support/lifecycleHarness.js";
 import {
   AnalysisCleanupLeaseGroup,
   AnalysisCleanupLease,
@@ -12,6 +19,8 @@ import { PlaywrightBrowserScenarioProvider } from "./PlaywrightBrowserScenarioPr
 import { EventEmitter } from "node:events";
 
 import { beforeEach, expect, it, vi, type Mock } from "vitest";
+import type { BrowserObservationOperation } from "../domain/browserObservationErrors.js";
+import type { CdpTargetSessionOwner } from "./CdpTargetSessionOwner.js";
 import type { PlaywrightScenarioStorage } from "./PlaywrightScenarioStorage.js";
 import type { Page } from "playwright-core";
 
@@ -22,13 +31,18 @@ const mocks = vi.hoisted(() => ({
         initialize: Mock<PlaywrightScenarioStorage["initialize"]>;
         settle: Mock<PlaywrightScenarioStorage["settle"]>;
         limitations: Mock<PlaywrightScenarioStorage["limitations"]>;
+        recordDiscoveredPopup: Mock<
+          PlaywrightScenarioStorage["recordDiscoveredPopup"]
+        >;
+        loadingStopped: boolean;
         close: Mock<PlaywrightScenarioStorage["close"]>;
       }
     | undefined,
   finishEvents: vi.fn(),
+  hasDiscoveredPopup: vi.fn<() => boolean>(),
+  onPopupDiscovered: undefined as ((page: Page) => void) | undefined,
   policySend: vi.fn(),
   policyTransportClose: vi.fn(),
-  policyBeginCleanupGrace: vi.fn(),
   policyEvent: undefined as
     | ((event: { method: string; params: unknown; sessionId?: string }) => void)
     | undefined,
@@ -37,27 +51,27 @@ const mocks = vi.hoisted(() => ({
 vi.mock("./CdpTargetSession.js", () => ({
   openCdpEndpoint: async (
     _endpoint: unknown,
-    operation: Parameters<
-      import("./CdpTargetSessionOwner.js").CdpTargetSessionOwner["register"]
-    >[1],
-    _signal: unknown,
-    _limits: unknown,
-    owner: import("./CdpTargetSessionOwner.js").CdpTargetSessionOwner,
+    operation: BrowserObservationOperation,
+    { owner }: { owner: CdpTargetSessionOwner },
   ) => {
-    // Admit fake events as CdpConnection does: subscribers read `registered`.
     const { fakeCdpEvents } =
       await import("../../tests/fixtures/fakeCdpEvents.js");
     const events = fakeCdpEvents();
     mocks.policyEvent = events.emit;
-    const connection = {
-      send: mocks.policySend,
-      onEvent: events.onEvent,
-      onProtocolFailure: () => () => undefined,
-      onDisconnect: () => () => undefined,
-      close: mocks.policyTransportClose,
-      beginCleanupGrace: mocks.policyBeginCleanupGrace,
-    } as unknown as import("./CdpConnection.js").CdpConnection;
-    owner.register(connection, operation, "target");
+    const browser = closedAfterTest(await startFakeCdpBrowser());
+    const connection = await owner.connect(
+      browser.browserWebSocketUrl,
+      operation,
+      {},
+      "target",
+    );
+    vi.spyOn(connection, "send").mockImplementation(mocks.policySend);
+    vi.spyOn(connection, "onEvent").mockImplementation(events.onEvent);
+    const close = connection.close.bind(connection);
+    vi.spyOn(connection, "close").mockImplementation(async () => {
+      await mocks.policyTransportClose();
+      await close();
+    });
     return {
       discovery: { targets: [{ id: "target" }] },
       connection,
@@ -82,8 +96,22 @@ vi.mock("./PlaywrightScenarioStorage.js", () => ({
 
 vi.mock("./PlaywrightScenarioEvents.js", () => ({
   PlaywrightScenarioEvents: class {
+    constructor(options: {
+      readonly onPopupDiscovered?: (page: Page) => void;
+    }) {
+      mocks.onPopupDiscovered = options.onPopupDiscovered;
+    }
+
     finish() {
       return mocks.finishEvents();
+    }
+
+    hasDiscoveredPopup() {
+      return mocks.hasDiscoveredPopup();
+    }
+
+    captureFinalized() {
+      return false;
     }
 
     result() {
@@ -135,28 +163,25 @@ const scenario = browserScenarioSchema.parse({
   },
 });
 
-const deferred = () => {
-  let resolve: () => void = () => undefined;
-  const promise = new Promise<void>((complete) => {
-    resolve = complete;
-  });
-  return { promise, resolve };
-};
+const connectedScenarioInput = (
+  serviceWorkers: "block" | "allow",
+  storage: unknown = scenario.storage,
+) => ({
+  ...scenario,
+  browser: {
+    mode: "connect",
+    cdp_endpoint: "http://127.0.0.1:9222",
+    target_id: "target",
+  },
+  environment: { service_workers: serviceWorkers },
+  storage,
+});
 
 const connectedScenario = (
   serviceWorkers: "block" | "allow",
   storage: unknown = scenario.storage,
 ) =>
-  browserScenarioSchema.parse({
-    ...scenario,
-    browser: {
-      mode: "connect",
-      cdp_endpoint: "http://127.0.0.1:9222",
-      target_id: "target",
-    },
-    environment: { service_workers: serviceWorkers },
-    storage,
-  });
+  browserScenarioSchema.parse(connectedScenarioInput(serviceWorkers, storage));
 
 const fixture = () => {
   const page = Object.assign(new EventEmitter(), {
@@ -231,6 +256,9 @@ const fixture = () => {
     ),
     settle: vi.fn<PlaywrightScenarioStorage["settle"]>(async () => undefined),
     limitations: vi.fn<PlaywrightScenarioStorage["limitations"]>(() => []),
+    recordDiscoveredPopup:
+      vi.fn<PlaywrightScenarioStorage["recordDiscoveredPopup"]>(),
+    loadingStopped: false,
     close: vi.fn<PlaywrightScenarioStorage["close"]>(
       async (stopLoading = false) => ({
         loadingStopped: stopLoading,
@@ -259,7 +287,6 @@ const prepareAttachedCleanup = async (
       const closing = disconnectAtBoundary(async () => {
         transitions.push("disconnect");
       });
-      // The first gate check has started, but the transport is still open.
       if (cancelAtRelease) cancellation.abort();
       await closing;
     },
@@ -283,7 +310,7 @@ const prepareHeldPolicyRestoration = async () => {
   const context = await prepareAttachedCleanup("block");
   const restoration = phaseGate();
   const { promise: transportClosed, resolve: signalTransportClosed } =
-    deferred();
+    createDeferred<void>();
   mocks.policyTransportClose.mockImplementation(async () => {
     signalTransportClosed();
   });
@@ -327,6 +354,7 @@ beforeEach(() => {
   mocks.policySend.mockReset();
   mocks.policyTransportClose.mockReset();
   mocks.policyEvent = undefined;
+  mocks.onPopupDiscovered = undefined;
   mocks.policySend.mockImplementation(async (method: string) =>
     policyResponse(method),
   );
@@ -340,7 +368,7 @@ it.each(["abort signal", "explicit stop"])(
     mocks.storage = undefined;
     const cancellation = new AbortController();
     const attached = browserScenarioSchema.parse({
-      ...connectedScenario("block"),
+      ...connectedScenarioInput("block"),
       storage: {},
     });
     const session = await PlaywrightScenarioSession.open(
@@ -374,6 +402,48 @@ it.each(["abort signal", "explicit stop"])(
   },
 );
 
+it.each([
+  { mode: "connect" as const, seeded: true },
+  { mode: "connect" as const, seeded: false },
+  { mode: "launch" as const, seeded: true },
+  { mode: "launch" as const, seeded: false },
+])(
+  "assesses late popup storage coverage in $mode mode with seeds configured: $seeded",
+  async ({ mode, seeded }) => {
+    const { storage } = fixture();
+    let launchPopupUnknown = false;
+    if (!seeded) mocks.storage = undefined;
+    storage.limitations.mockImplementation(() =>
+      launchPopupUnknown
+        ? [
+            "Declared non-cookie storage seeds were controlled for browser-intercepted pages and frames; initialization before the first script is unknown for at least one discovered popup top-level context.",
+          ]
+        : [],
+    );
+    storage.recordDiscoveredPopup.mockImplementation(() => {
+      launchPopupUnknown = true;
+    });
+    mocks.hasDiscoveredPopup.mockReturnValue(false);
+    mocks.finishEvents.mockImplementationOnce(async () => {
+      if (seeded) expect(storage?.close).toHaveBeenCalledTimes(1);
+      mocks.hasDiscoveredPopup.mockReturnValue(true);
+      mocks.onPopupDiscovered?.({} as Page);
+    });
+    const input =
+      mode === "connect"
+        ? connectedScenario("block", seeded ? scenario.storage : {})
+        : seeded
+          ? scenario
+          : browserScenarioSchema.parse({ ...scenario, storage: {} });
+    const session = await PlaywrightScenarioSession.open(input, {}, {});
+    expect(session.storageLimitations()).toEqual([]);
+    await session.close();
+    expect(session.storageLimitations()).toEqual(
+      seeded ? [expect.stringContaining("unknown for")] : [],
+    );
+  },
+);
+
 it("assigns attached navigation stopping to the storage owner once", async () => {
   const { cleanup, storage } = fixture();
   const attached = connectedScenario("block");
@@ -388,6 +458,49 @@ it("assigns attached navigation stopping to the storage owner once", async () =>
   ).toHaveLength(0);
   expect(cleanup.close).toHaveBeenCalledTimes(1);
 });
+
+it.each([
+  ["close", "block"],
+  ["close", "allow"],
+  ["setup", "block"],
+] as const)(
+  "preserves a storage stop when detach fails during %s with workers set to %s",
+  async (phase, workers) => {
+    const { cleanup, page, storage } = fixture();
+    const cancellation = new AbortController();
+    storage.close.mockImplementationOnce(async () => {
+      storage.loadingStopped = true;
+      throw new Error("storage detach failed after stop");
+    });
+    if (phase === "setup")
+      storage.initialize.mockImplementationOnce(async () => {
+        cancellation.abort();
+      });
+    const opening = PlaywrightScenarioSession.open(
+      connectedScenario(workers),
+      {},
+      { signal: cancellation.signal },
+    );
+    if (phase === "setup") {
+      await expect(opening).rejects.toMatchObject({
+        _tag: "BrowserObservationError",
+        operation: "capture_browser_scenario",
+        reason: "cancelled",
+      });
+    } else {
+      const session = await opening;
+      await expect(session.close(true)).resolves.toBe("disconnected-external");
+    }
+    expect(storage.close.mock.calls).toEqual([[true]]);
+    expect(
+      mocks.policySend.mock.calls.filter(
+        ([method]) => method === "Page.stopLoading",
+      ),
+    ).toEqual([]);
+    expect(page.evaluate).not.toHaveBeenCalledWith("globalThis.stop()");
+    expect(cleanup.browserClosed).toBe(true);
+  },
+);
 
 it("transfers attached navigation stopping after storage cleanup fails", async () => {
   const { cleanup, storage } = fixture();
@@ -404,7 +517,7 @@ it("transfers attached navigation stopping after storage cleanup fails", async (
   });
   expect(cleanup.close).not.toHaveBeenCalled();
   await expect(session.close()).resolves.toBe("disconnected-external");
-  expect(storage?.close).toHaveBeenCalledWith(true);
+  expect(storage.close.mock.calls).toEqual([[true], [false]]);
   expect(
     mocks.policySend.mock.calls.filter(
       ([method]) => method === "Page.stopLoading",
@@ -412,6 +525,40 @@ it("transfers attached navigation stopping after storage cleanup fails", async (
   ).toHaveLength(2);
   expect(cleanup.close).toHaveBeenCalledTimes(1);
 });
+
+it.each(["block", "allow"] as const)(
+  "retries detach without reclaiming the page stop with workers set to %s",
+  async (workers) => {
+    const { cleanup, page, storage } = fixture();
+    const storageFailure = new Error("storage close failed");
+    const disconnectFailure = new Error("browser still connected");
+    storage.close.mockRejectedValueOnce(storageFailure);
+    cleanup.release.mockRejectedValueOnce(disconnectFailure);
+    const session = await PlaywrightScenarioSession.open(
+      connectedScenario(workers),
+      {},
+      {},
+    );
+
+    await expect(session.close(true)).rejects.toMatchObject({
+      cleanupIncomplete: true,
+      cause: { errors: [storageFailure, disconnectFailure] },
+    });
+    await expect(session.close(true)).resolves.toBe("disconnected-external");
+    expect(storage.close.mock.calls).toEqual([[true], [false]]);
+    expect(
+      mocks.policySend.mock.calls.filter(
+        ([method]) => method === "Page.stopLoading",
+      ),
+    ).toHaveLength(workers === "block" ? 1 : 0);
+    expect(
+      page.evaluate.mock.calls.filter(
+        ([script]) => script === "globalThis.stop()",
+      ),
+    ).toHaveLength(workers === "allow" ? 1 : 0);
+    expect(cleanup.browserClosed).toBe(true);
+  },
+);
 
 it("transfers a late stop request after storage has already released", async () => {
   const { cleanup, storage } = fixture();
@@ -514,8 +661,9 @@ it("does not repeat a stop confirmed by storage during a late retry", async () =
     {},
     { signal: cancellation.signal },
   );
-  const { promise: held, resolve: finishRestoration } = deferred();
-  const { promise: started, resolve: restorationStarted } = deferred();
+  const { promise: held, resolve: finishRestoration } = createDeferred<void>();
+  const { promise: started, resolve: restorationStarted } =
+    createDeferred<void>();
   mocks.policySend.mockImplementation(async (method: string) => {
     if (method === "Runtime.evaluate") {
       restorationStarted();
@@ -604,6 +752,9 @@ it.each([false, true])(
     if (!failFirst) mocks.storage = undefined;
     storage.close.mockResolvedValue({ loadingStopped: false });
     const cancellation = new AbortController();
+    cancellation.signal.addEventListener("abort", (event) => {
+      event.stopImmediatePropagation();
+    });
     const session = await PlaywrightScenarioSession.open(
       connectedScenario("allow"),
       {},
@@ -774,6 +925,7 @@ it("retains transferred navigation stopping after setup cleanup fails", async ()
   expect(cleanup.close).not.toHaveBeenCalled();
   expect(retainCleanup).toHaveBeenCalledOnce();
   await retainCleanup.mock.calls[0]![0].release();
+  expect(storage.close.mock.calls).toEqual([[true], [false]]);
   expect(failure).toMatchObject({
     cleanupIncomplete: false,
     cleanupResources: [],
@@ -895,6 +1047,68 @@ it.each(["unprotected live realm", "failed auto-attach"])(
   },
 );
 
+it("stops navigation through the page when a cancelled capture's main session is gone", async () => {
+  const { cleanup, page } = fixture();
+  mocks.storage = undefined;
+  const cancellation = new AbortController();
+  const session = await PlaywrightScenarioSession.open(
+    browserScenarioSchema.parse({
+      ...connectedScenarioInput("block"),
+      storage: {},
+    }),
+    {},
+    { signal: cancellation.signal },
+  );
+  mocks.policySend.mockImplementation(
+    async (method: string, _params: unknown, target: string) => {
+      if (target === "policy-session" && method !== "Target.detachFromTarget")
+        throw new CdpCommandRejection(
+          "capture_browser_scenario",
+          method,
+          -32_001,
+          "Session with given id not found.",
+        );
+      return policyResponse(method);
+    },
+  );
+  cancellation.abort();
+  await expect(session.close()).resolves.toBe("disconnected-external");
+  expect(page.evaluate).toHaveBeenCalledWith("globalThis.stop()");
+  expect(mocks.policyTransportClose).toHaveBeenCalledOnce();
+  expect(cleanup.close).toHaveBeenCalledOnce();
+});
+
+it("retires the main policy session when CDP reports it gone during cleanup", async () => {
+  const { cleanup } = fixture();
+  const session = await PlaywrightScenarioSession.open(
+    connectedScenario("block"),
+    {},
+    {},
+  );
+  mocks.policySend.mockImplementation(
+    async (method: string, _params: unknown, target: string) => {
+      if (
+        target === "policy-session" &&
+        method === "Page.removeScriptToEvaluateOnNewDocument"
+      )
+        throw new CdpCommandRejection(
+          "capture_browser_scenario",
+          method,
+          -32_001,
+          "Session with given id not found.",
+        );
+      return policyResponse(method);
+    },
+  );
+  await expect(session.close()).resolves.toBe("disconnected-external");
+  expect(mocks.policySend).not.toHaveBeenCalledWith(
+    "Target.detachFromTarget",
+    expect.anything(),
+  );
+  expect(mocks.policyTransportClose).toHaveBeenCalledOnce();
+  expect(cleanup.close).toHaveBeenCalledOnce();
+});
+
 it.each(["detach notice", "missing-session rejection"])(
   "releases the parent policy when the child is retired by %s",
   async (retirement) => {
@@ -939,16 +1153,8 @@ it.each(["detach notice", "missing-session rejection"])(
           method: "Target.detachedFromTarget",
           params: { sessionId: "child-session" },
         });
-        const pending = new Promise((resolve) =>
-          setImmediate(() => resolve("still pending")),
-        );
-        await expect(Promise.race([closing, pending])).resolves.toBe(
-          "disconnected-external",
-        );
-      } else {
-        child.release();
-        await expect(closing).resolves.toBe("disconnected-external");
-      }
+      } else child.release();
+      await expect(closing).resolves.toBe("disconnected-external");
       const removals = mocks.policySend.mock.calls
         .filter(
           ([method]) => method === "Page.removeScriptToEvaluateOnNewDocument",
@@ -1121,13 +1327,10 @@ it("retains a detached policy connection until the main realm is restored", asyn
   expect(cleanup.close).toHaveBeenCalledTimes(1);
 });
 
-// The policy owner records its lost connection when CDP reports it; the next
-// step must report that before acting, since its documents would be
-// unprotected.
 it("refuses the next step after the policy session detaches", async () => {
   const { page } = fixture();
   const attached = browserScenarioSchema.parse({
-    ...connectedScenario("block"),
+    ...connectedScenarioInput("block"),
     actions: [
       {
         step_id: "navigate",
@@ -1181,7 +1384,7 @@ it.each([
     context.addCookies.mockImplementationOnce(() => cookies.hold());
 
     const input = browserScenarioSchema.parse({
-      ...(mode === "launch" ? scenario : connectedScenario("allow")),
+      ...(mode === "launch" ? scenario : connectedScenarioInput("allow")),
       storage: {
         cookies: [
           {
@@ -1274,22 +1477,33 @@ it("retries the same cleanup lease for a browser that opens after cancellation",
   );
   try {
     await opening.reached(result, "browser opening");
-    const cancelled = expect(result).rejects.toMatchObject({
-      _tag: "AnalysisCancelledError",
-    });
-    controller.abort();
-    await cancelled;
+    const reason = new Error("cancel while opening");
+    controller.abort(reason);
+    const cancelled = await settledCause(result);
+    expect(cancelled).toMatchObject({ _tag: "AnalysisCancelledError" });
+    if (!(cancelled instanceof Error)) throw new Error("Expected cancellation");
+    expect(cancelled.cause).toBe(reason);
     expect(retained).toHaveLength(1);
-    const lease = retained[0]!;
+    const [lease] = retained;
+    if (lease === undefined) throw new Error("Missing opening lease");
     opening.release(lateOpened);
 
     const firstClose = lease.release();
     await closing.reached(firstClose, "late transport cleanup");
     expect(removeProfile).not.toHaveBeenCalled();
+    expect(lease.cleanupResources).toEqual([
+      "browser_transport",
+      "browser_profile",
+    ]);
     closing.reject(failure);
     await expect(firstClose).rejects.toBe(failure);
     expect(removeProfile).not.toHaveBeenCalled();
+    expect(lease.cleanupResources).toEqual([
+      "browser_transport",
+      "browser_profile",
+    ]);
     await expect(lease.release()).resolves.toBeUndefined();
+    expect(lease.cleanupResources).toEqual([]);
     expect(closeBrowser).toHaveBeenCalledTimes(2);
     expect(removeProfile).toHaveBeenCalledOnce();
     expect(page.goto).not.toHaveBeenCalled();
@@ -1457,9 +1671,9 @@ it.each([false, true])(
         cleanupIncomplete: true,
         cleanupResources: ["browser_transport"],
       });
-      if (
-        !(rejected instanceof Error && rejected.cause instanceof AggregateError)
-      )
+      if (!(
+        rejected instanceof Error && rejected.cause instanceof AggregateError
+      ))
         throw new Error("Expected both physical cleanup errors");
       expect(rejected.cause.errors).toHaveLength(2);
       expect(rejected.cause.errors[0]).toBe(storageFailure);
@@ -1526,7 +1740,8 @@ it("expires the response at the cleanup deadline while retaining the same releas
 });
 
 it("retains late opening failure cleanup after cancellation until the exact profile lease recovers", async () => {
-  const { promise: profileAttempt, resolve: profileStarted } = deferred();
+  const { promise: profileAttempt, resolve: profileStarted } =
+    createDeferred<void>();
   let denied = true;
   const lease = new AnalysisCleanupLease(async () => {
     profileStarted();
@@ -1601,7 +1816,7 @@ it.each([
     vi.useFakeTimers();
     const { cleanup, page, storage } = fixture();
     const request = browserScenarioSchema.parse({
-      ...(mode === "launch" ? scenario : connectedScenario("allow")),
+      ...(mode === "launch" ? scenario : connectedScenarioInput("allow")),
       ...(selected === undefined ? {} : { command_timeout_ms: selected }),
     });
     page.goto.mockImplementation(() => new Promise<never>(() => {}));
@@ -1662,7 +1877,7 @@ it.each([false, true])(
         : null,
     );
     const input = browserScenarioSchema.parse({
-      ...connectedScenario("block"),
+      ...connectedScenarioInput("block"),
       capture: { after_each_step: ["dom"], at_end: ["dom"], events: [] },
     });
     const provider = new PlaywrightBrowserScenarioProvider(
@@ -1777,7 +1992,7 @@ it("keeps declared secrets out of final cleanup and retry failure diagnostics", 
   const { page, cleanup } = fixture();
   Object.assign(page, { waitForTimeout: vi.fn(async () => undefined) });
   const input = browserScenarioSchema.parse({
-    ...connectedScenario("allow"),
+    ...connectedScenarioInput("allow"),
     secrets: [
       {
         secret_id: "credential",
@@ -1845,7 +2060,7 @@ it("projects both request and route cleanup failures with declared secrets redac
     unroute,
   });
   const input = browserScenarioSchema.parse({
-    ...connectedScenario("allow"),
+    ...connectedScenarioInput("allow"),
     start_url: { url: "https://app.example.test/" },
     actions: [
       { step_id: "request", action: "request", method: "POST", path: "/api" },
@@ -1965,6 +2180,28 @@ it.each(
           },
         },
       });
+      if (!cleanupFails) {
+        expect(projectAnalysisError(result.error)).toMatchObject({
+          code: "cancelled",
+          category: "cancelled",
+          details: {
+            partial_observation: { kind: "browser-scenario-observation" },
+          },
+        });
+        const partial = result.error.partialObservation;
+        const capture = browserScenarioCaptureSchema.parse(
+          partial !== undefined &&
+            "kind" in partial &&
+            partial.kind === "browser-scenario-observation"
+            ? partial.capture
+            : undefined,
+        );
+        expect(capture.completeness.status).toBe("incomplete");
+        expect(capture.steps.map(({ step_id }) => step_id)).toEqual([
+          "scenario_start",
+          ...input.actions.map(({ step_id }) => step_id),
+        ]);
+      }
       expect(waitForTimeout).toHaveBeenCalledOnce();
       expect(content).toHaveBeenCalledOnce();
       expect(cleanup.close).toHaveBeenCalledOnce();

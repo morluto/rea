@@ -1,3 +1,4 @@
+import { isSuccessfulHttpStatus } from "../httpResponseStatus.js";
 import type { AnalysisError } from "../analysisErrorBase.js";
 import { jsonValueType, parseJsonObject } from "../jsonShape.js";
 import { ok, type Result } from "../result.js";
@@ -21,13 +22,13 @@ import { environmentManifestFields } from "./environmentManifestSchema.js";
 import type { ScenarioResponseBodyRetention } from "./scenarioCaptureRecords.js";
 import { WebNetworkProjectionAccumulator } from "./WebNetworkProjectionAccumulator.js";
 import {
-  compareTools,
   parameterNames,
   pathTemplate,
   toolName,
   toolNameRegistry,
 } from "./environmentManifestNames.js";
 import {
+  countOriginRecord,
   primaryOrigin,
   type OriginStats,
 } from "./environmentManifestOrigin.js";
@@ -89,11 +90,9 @@ interface GroupState extends ToolGroup {
   readonly queryNames: Set<string>;
   readonly apiPath: boolean;
   jsonLike: boolean;
-  /** Every response of the write group had no body, as a 204 has. */
   bodiless: boolean;
 }
 
-/** Manifest eligibility also accepts declared bodyless statuses and a recorded zero size when no text was retained. */
 const manifestResponseIsEmpty = (record: WebNetworkCaptureRecord): boolean => {
   const response = readRecordedResponseDeclaration(record.reported);
   if (response === undefined) return false;
@@ -106,10 +105,8 @@ const manifestResponseIsEmpty = (record: WebNetworkCaptureRecord): boolean => {
       content?.size === 0)
   );
 };
-/** A write group every response of which had no body, at least one of them a success. */
 const answeredEmpty = (group: GroupState): boolean =>
-  group.bodiless &&
-  [...group.statuses].some((status) => status >= 200 && status < 300);
+  group.bodiless && [...group.statuses].some(isSuccessfulHttpStatus);
 const ASSET_ESSENCES = new Set([
   "text/html",
   "application/xhtml+xml",
@@ -123,9 +120,7 @@ const ASSET_PREFIXES = ["image/", "font/", "audio/", "video/"];
 const ASSET_PATH =
   /\.(?:m?js|css|map|html?|png|jpe?g|gif|svg|webp|ico|woff2?|ttf|otf)$/iu;
 const WRITE_METHODS = new Set(["POST", "PUT", "PATCH"]);
-/** A write whose every response is empty is a tool whatever its content type: the empty reply is its answer. */
 const BODILESS_WRITE_METHODS = new Set([...WRITE_METHODS, "DELETE"]);
-/** Quotes, separators and brackets a four-part composite key adds around its texts. */
 const KEY_OVERHEAD_CHARS = 32;
 const UNKNOWNS: ManifestCore["unknowns"] = [
   {
@@ -155,7 +150,6 @@ const isAsset = (group: GroupState): boolean =>
       ASSET_PREFIXES.some((prefix) => essence.startsWith(prefix)),
   ) || ASSET_PATH.test(group.api_surface_template);
 
-/** Kebab-case name from the origin host; dots and ports become hyphens. */
 const environmentName = (origin: string): string =>
   new URL(origin).host
     .toLowerCase()
@@ -185,7 +179,6 @@ const routeParts = (route: RouteTemplate): MutablePart[] => {
 const hasParam = (parts: readonly MutablePart[]): boolean =>
   parts.some((part) => part.kind === "param");
 
-/** Own tool grouping, record pointers and admission for the entire manifest. */
 export class EnvironmentManifestAccumulator extends WebNetworkProjectionAccumulator {
   readonly #groups = new Map<string, GroupState>();
   readonly #records: RecordLine[] = [];
@@ -206,7 +199,6 @@ export class EnvironmentManifestAccumulator extends WebNetworkProjectionAccumula
     this.#rules = new Set(rules);
   }
 
-  /** Whether the finished projection publishes body shapes, and so states their limitation. */
   protected get reportsBodyShapes(): boolean {
     return true;
   }
@@ -229,7 +221,7 @@ export class EnvironmentManifestAccumulator extends WebNetworkProjectionAccumula
       const releaseGrouping = this.temporaryCheckpoint();
       if (line.kind === "excluded") {
         releaseGrouping();
-        const prepared = this.prepareRecordedRequestLine(record, line);
+        const prepared = this.prepareRecordedRequestLine(record, line, null);
         if (!prepared.ok) return prepared;
         prepared.value();
         limitations.value();
@@ -241,7 +233,6 @@ export class EnvironmentManifestAccumulator extends WebNetworkProjectionAccumula
       if (route === null) return this.overBudget();
       const queryNames = readQueryParameterNames(line.query, this.scratch);
       if (queryNames === null) return this.overBudget();
-      // The key copies the method, origin, template and rules; charge that copy before it exists.
       if (
         !this.scratch(
           textBytes(
@@ -262,28 +253,32 @@ export class EnvironmentManifestAccumulator extends WebNetworkProjectionAccumula
       ]);
       const group = this.#groups.get(key);
       const bodyShape =
-        group === undefined && WRITE_METHODS.has(line.method)
+        this.reportsBodyShapes &&
+        group === undefined &&
+        WRITE_METHODS.has(line.method)
           ? this.#bodyShape(record.reported)
           : ok(null);
       if (!bodyShape.ok) return bodyShape;
+      const mime = mediaTypeEssence(line.rawMime);
       const grouped = this.#prepareAppend(
         record.ordinal,
         line,
         route,
         queryNames,
         { key, group },
-        { shape: bodyShape.value, empty: manifestResponseIsEmpty(record) },
+        {
+          shape: bodyShape.value,
+          empty: manifestResponseIsEmpty(record),
+          mime,
+        },
       );
       if (!grouped.ok) return grouped;
-      // Keep the parsed line's admission while releasing grouping-only scratch.
       releaseGrouping();
-      const prepared = this.prepareRecordedRequestLine(record, line);
+      const prepared = this.prepareRecordedRequestLine(record, line, mime);
       if (!prepared.ok) return prepared;
-      // Both owners admitted their facts; neither commit can reject the record.
       grouped.value();
       prepared.value();
       limitations.value();
-      // Coverage uses the same admitted request line as grouping, including origin and raw path.
       if (scenarioResponseBody !== undefined) {
         this.#scenarioTransactions += 1;
         if (scenarioResponseBody === "absent") this.#scenarioWithoutBody += 1;
@@ -298,15 +293,14 @@ export class EnvironmentManifestAccumulator extends WebNetworkProjectionAccumula
     }
   }
 
-  /** Admit derived facts from the owner's parsed line, then commit only after all owners admit it. */
   protected prepareRecordedRequestLine(
     _record: WebNetworkCaptureRecord,
     _line: RecordedRequestLine,
+    _mime: string | null,
   ): Result<() => void, AnalysisError> {
     return ok(() => {});
   }
 
-  /** Read the top-level key types of the group's first recorded JSON-typed request body; nested values are never walked. */
   #bodyShape(reported: unknown): Result<BodyShape | null, AnalysisError> {
     const request = readRecordedRequestBody(reported);
     const body = request.kind === "request" ? request.postData : undefined;
@@ -316,11 +310,9 @@ export class EnvironmentManifestAccumulator extends WebNetworkProjectionAccumula
       body.mimeType === undefined
     )
       return ok(null);
-    // The media type is scanned and lowercased before it is known to be JSON; charge it first.
     if (!this.scratch(textBytes(body.mimeType.length)))
       return this.overBudget();
     if (!isJson(mediaTypeEssence(body.mimeType))) return ok(null);
-    // The parsed tree is linear in the text and coexists with it and the key entries.
     if (!this.scratch(RECORD_SCRATCH_BYTES + textBytes(body.text.length) * 3))
       return this.overBudget();
     const root = parseJsonObject(body.text);
@@ -337,18 +329,19 @@ export class EnvironmentManifestAccumulator extends WebNetworkProjectionAccumula
     route: RouteTemplate,
     queryNames: ReadonlySet<string> | undefined,
     bucket: { readonly key: string; readonly group: GroupState | undefined },
-    exchange: { readonly shape: BodyShape | null; readonly empty: boolean },
+    exchange: {
+      readonly shape: BodyShape | null;
+      readonly empty: boolean;
+      readonly mime: string | null;
+    },
   ): Result<() => void, AnalysisError> {
-    const bodyShape = exchange.shape;
-    const mime = mediaTypeEssence(line.rawMime);
+    const { shape: bodyShape, mime } = exchange;
     let group = bucket.group;
-    // One retained record pointer, including its projected output.
     let bytes =
       ENTRY_BYTES * 2 +
       textBytes(line.path.length) +
       textBytes(line.method.length);
-    const origin = this.#origins.get(line.origin);
-    if (origin === undefined)
+    if (!this.#origins.has(line.origin))
       bytes += ENTRY_BYTES * 2 + textBytes(line.origin.length);
     if (group === undefined) {
       bytes +=
@@ -358,7 +351,6 @@ export class EnvironmentManifestAccumulator extends WebNetworkProjectionAccumula
         textBytes(line.origin.length) +
         textBytes(route.template.length) * 2 +
         textBytes(route.rules.length);
-      // Every part, literal or templated, is one object in the group and in each rule, template and name pass.
       bytes += ENTRY_BYTES * 4 * routePartCount(route.template);
       for (const segment of route.segments)
         bytes += SEGMENT_BYTES + ENTRY_BYTES + textBytes(segment.value.length);
@@ -379,7 +371,6 @@ export class EnvironmentManifestAccumulator extends WebNetworkProjectionAccumula
     for (const name of queryNames ?? [])
       if (!group?.queryNames.has(name))
         bytes += ENTRY_BYTES + textBytes(name.length);
-    // Reserve the whole mutation while route scratch is still live.
     if (!this.retain(bytes)) return this.overBudget();
     return ok(() => {
       const position = this.#records.length;
@@ -391,10 +382,7 @@ export class EnvironmentManifestAccumulator extends WebNetworkProjectionAccumula
         contentType: mime,
       });
       const jsonLike = isJsonLike(mime);
-      const stats = origin ?? { records: 0, jsonLike: 0 };
-      stats.records += 1;
-      if (jsonLike) stats.jsonLike += 1;
-      this.#origins.set(line.origin, stats);
+      countOriginRecord(this.#origins, line.origin, jsonLike);
       if (group === undefined) {
         group = {
           method: line.method,
@@ -433,11 +421,10 @@ export class EnvironmentManifestAccumulator extends WebNetworkProjectionAccumula
         const names = parameterNames(group.parts);
         return { group, names, template: pathTemplate(group.parts, names) };
       })
-      .sort((left, right) =>
-        compareTools(
-          { template: left.template, method: left.group.method },
-          { template: right.template, method: right.group.method },
-        ),
+      .sort(
+        (left, right) =>
+          compare(left.template, right.template) ||
+          compare(left.group.method, right.group.method),
       )
       .map(({ group, names, template }): Tool => {
         let next = 0;
@@ -471,7 +458,6 @@ export class EnvironmentManifestAccumulator extends WebNetworkProjectionAccumula
       });
   }
 
-  /** One limitation per selected sibling rule when a route is too long for it to compare. */
   #segmentLimitLimitations(toolGroups: readonly ToolGroup[]): string[] {
     if (
       !toolGroups.some(
@@ -485,7 +471,6 @@ export class EnvironmentManifestAccumulator extends WebNetworkProjectionAccumula
     );
   }
 
-  /** Project the complete manifest; tools, records and exclusions are sorted deterministically. */
   finish() {
     const primary = primaryOrigin(this.#origins);
     const toolGroups: GroupState[] = [];
@@ -509,7 +494,6 @@ export class EnvironmentManifestAccumulator extends WebNetworkProjectionAccumula
         path_template: group.api_surface_template,
         reason,
       };
-      // Distinct groups can print the same exclusion row; a templated one keeps the row inferred.
       const key = compositeKey(Object.values(exclusion));
       exclusions.set(key, {
         ...exclusion,
@@ -529,7 +513,6 @@ export class EnvironmentManifestAccumulator extends WebNetworkProjectionAccumula
         compare(left.method, right.method) ||
         compare(left.reason, right.reason),
     );
-    // Derived limitations describe this snapshot, not an earlier finish.
     const limitations = this.snapshotLimitations([
       ...(this.reportsBodyShapes &&
       tools.some((tool) => tool.body_shape !== null)

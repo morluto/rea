@@ -3,7 +3,6 @@ import { knownCoverageStatusSchema } from "../coverage.js";
 import { digestSchema, prefixedDigestSchema } from "../digests.js";
 import { apiContractArtifactSchema } from "./apiContract.js";
 
-/** Parser representation policies, not GraphQL language limits. */
 export const GRAPHQL_CONTRACT_LIMITS = {
   lexicalTokens: 262144,
   comments: 65536,

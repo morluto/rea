@@ -32,8 +32,6 @@ it("cancels actual call-path work while its first seed indexes a long block", as
     identity,
     () => index.indexMemberMutationFactsSteps(),
   );
-  // The first candidate has not yet been expanded: this checkpoint is inside
-  // its block indexing, before the walker's completed batch is yielded.
   expect(work.next()).toEqual({ done: false, value: undefined });
   expect(accumulator.ipc).toEqual([]);
   const controller = new AbortController();
@@ -46,7 +44,6 @@ it("cancels actual call-path work while its first seed indexes a long block", as
   expect(accumulator.ipc).toEqual([]);
   expect(accumulator.electronCallPathLimits).toBeUndefined();
 
-  // A new analysis owns a new index and can still complete the same source.
   const completed = createJavaScriptAnalysisAccumulator(source.length);
   expect(
     completeSemanticSteps(
@@ -173,8 +170,6 @@ it("preserves unknown handler counts when mutation indexing retries a seed", () 
     }
     var format = value => value;
   `;
-  // An established CommonJS loader keeps the candidate-loader unknown out of
-  // the comparison, so both counts describe the call-path walk alone.
   const parsed = parseJavaScriptSource(source, "main.cjs");
   if (parsed === null) throw new Error("Expected parsed source");
   const index = completeSemanticSteps(

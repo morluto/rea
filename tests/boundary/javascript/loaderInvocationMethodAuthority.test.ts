@@ -29,8 +29,6 @@ it.each(
       ],
       { encoding: "utf8", timeout: 5_000 },
     );
-    // Native createRequire and Function.prototype belong to the same child
-    // realm; injecting a host function into a VM would test another prototype.
     expect(JSON.parse(observed) as unknown).toEqual({
       native: authority !== "mutated",
       local: authority === "mutated",

@@ -7,6 +7,7 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 import { analyzeJavaScriptApplication } from "../../support/javascriptApplicationScope.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
+import { pe } from "../../../src/domain/binaryTarget.fixture.js";
 
 const analyzeFailure = async (input: Record<string, unknown>) => {
   const result = await analyzeJavaScriptApplication(input);
@@ -122,13 +123,176 @@ describe("JavaScript application input selection", () => {
     expect(await analyzeFailure({ input_path: binary })).toMatchObject({
       code: "unsupported_target",
       category: "unsupported_target",
-      remediation: { action: expect.stringContaining(".asar") },
       details: {
         operation: "analyze_javascript_application",
         path: binary,
+        failure_kind: "unsupported",
+        reason: expect.stringContaining(".asar"),
       },
     });
   });
+
+  it("names the directory and source_paths selection that analyzes a single JavaScript file", async () => {
+    const { directory } = await application();
+    const chunk = join(directory, "index.js");
+    const selection = { input_path: directory, source_paths: ["index.js"] };
+
+    const projected = await analyzeFailure({ input_path: chunk });
+    expect(projected).toMatchObject({
+      code: "unsupported_target",
+      category: "unsupported_target",
+      details: {
+        operation: "analyze_javascript_application",
+        path: chunk,
+        failure_kind: "unsupported",
+        reason: expect.stringContaining("source_paths"),
+        diagnostics: { suggested_arguments: selection },
+      },
+    });
+    expect(projected.remediation.action).toContain(
+      `Select the containing directory ${JSON.stringify(directory)} and name this file in source_paths as "index.js" on the next analyze_javascript_application call.`,
+    );
+
+    const analyzed = await analyzeJavaScriptApplication(selection);
+    expect(analyzed.ok).toBe(true);
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "derives the single-file selection from the linked file, not the link",
+    async () => {
+      const { root, directory } = await application();
+      const link = join(root, "link.js");
+      await symlink(join(directory, "index.js"), link);
+      const selection = { input_path: directory, source_paths: ["index.js"] };
+
+      expect(await analyzeFailure({ input_path: link })).toMatchObject({
+        details: {
+          path: link,
+          diagnostics: { suggested_arguments: selection },
+        },
+      });
+      expect((await analyzeJavaScriptApplication(selection)).ok).toBe(true);
+
+      const unnamedLink = join(root, "unnamed.js");
+      await writeFile(join(root, "chunk"), "module.exports = 2;\n");
+      await symlink(join(root, "chunk"), unnamedLink);
+      const unnamed = await analyzeFailure({ input_path: unnamedLink });
+      expect(unnamed.details).not.toHaveProperty([
+        "diagnostics",
+        "suggested_arguments",
+      ]);
+      expect(unnamed.details).toMatchObject({
+        reason: expect.not.stringContaining("source_paths"),
+      });
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "keeps the unsupported-target refusal for names the inventory cannot select",
+    async () => {
+      const { directory } = await application();
+      for (const name of ["C:\\index.js", "C:\\notes.txt"]) {
+        const path = join(directory, name);
+        await writeFile(path, "module.exports = 1;\n");
+        const refusal = await analyzeFailure({ input_path: path });
+        expect(refusal).toMatchObject({
+          code: "unsupported_target",
+          details: { path, failure_kind: "unsupported" },
+        });
+        expect(refusal.details).not.toHaveProperty([
+          "diagnostics",
+          "suggested_arguments",
+        ]);
+      }
+    },
+  );
+
+  it("names a decomposed file name in the inventory's composed spelling", async () => {
+    const { root } = await application();
+    const directory = join(root, "decomposed");
+    await mkdir(directory);
+    const chunk = join(directory, "cafe\u0301.js");
+    await writeFile(chunk, "module.exports = 3;\n");
+    const selection = { input_path: directory, source_paths: ["caf\u00e9.js"] };
+
+    expect(await analyzeFailure({ input_path: chunk })).toMatchObject({
+      details: { path: chunk, diagnostics: { suggested_arguments: selection } },
+    });
+    expect((await analyzeJavaScriptApplication(selection)).ok).toBe(true);
+  });
+
+  it("refuses a directory whose complete inventory has no JavaScript application inputs", async () => {
+    const { root } = await application();
+    const build = join(root, "build");
+    await mkdir(join(build, "CMakeFiles"), { recursive: true });
+    await writeFile(join(build, "tool.exe"), pe(0x8664));
+    await writeFile(join(build, "runtime.dll"), pe(0x8664, 64, 0x2002));
+    await writeFile(join(build, "ctest.json"), '{"tests":[]}');
+    await writeFile(join(build, "CMakeFiles", "cache.txt"), "x\n");
+
+    const projected = await analyzeFailure({ input_path: build });
+    expect(projected).toMatchObject({
+      code: "unsupported_target",
+      details: {
+        operation: "analyze_javascript_application",
+        related_operations: [
+          "inspect_desktop_application",
+          "audit_release_exposure",
+          "inspect_artifact",
+          "open_binary",
+        ],
+        diagnostics: {
+          inventoried_entries: 4,
+          entries_by_format: { file: 2, pe: 2 },
+          json_files: 1,
+          native_addon_files: 0,
+        },
+      },
+    });
+    expect(projected).toMatchObject({
+      details: {
+        failure_kind: "unrecognized",
+        reason: expect.stringContaining("entries_by_format"),
+      },
+    });
+    expect(projected.remediation.action).toContain(
+      "inspect_desktop_application",
+    );
+    expect(JSON.stringify(projected)).not.toContain("tool.exe");
+  });
+
+  it("analyzes an empty directory with an explicit no-input limitation", async () => {
+    const { root } = await application();
+    const empty = join(root, "empty");
+    await mkdir(join(empty, "nested"), { recursive: true });
+
+    const result = await analyzeJavaScriptApplication({ input_path: empty });
+    if (!result.ok) throw result.error;
+    expect(result.value.limitations).toContainEqual(
+      expect.stringContaining("No JavaScript inputs were found"),
+    );
+    expect(result.value.limitations).toContainEqual(
+      expect.stringContaining("inspect_desktop_application"),
+    );
+  });
+
+  it.each([
+    ["an HTML page", "index.html", "<!doctype html><p>x</p>\n"],
+    ["a package manifest", "package.json", '{"name":"app"}'],
+    ["a source map", "app.js.map", '{"version":3,"sources":[],"mappings":""}'],
+  ])(
+    "analyzes a directory whose only application input is %s",
+    async (_label, name, text) => {
+      const { root } = await application();
+      const directory = join(root, "only");
+      await mkdir(directory);
+      await writeFile(join(directory, name), text);
+      await writeFile(join(directory, "data.json"), "{}");
+      expect(
+        (await analyzeJavaScriptApplication({ input_path: directory })).ok,
+      ).toBe(true);
+    },
+  );
 
   it.each([
     ["a directory", "directory", "asar"],

@@ -5,7 +5,6 @@ import {
   parseMipsSharedReadelf,
 } from "./mips-shared-checks.mjs";
 
-// GNU readelf -l -d -r --dyn-syms excerpt of the little-endian LLD fixture.
 const readelf = `Program Headers:
   Type           Offset   VirtAddr   PhysAddr   FileSiz MemSiz  Flg Align
   LOAD           0x000000 0x00000000 0x00000000 0x003f8 0x003f8 R   0x10000
@@ -41,14 +40,12 @@ Symbol table '.dynsym' contains 9 entries:
      8: 00010400     8 FUNC    GLOBAL DEFAULT    8 rea_mips_so_exported
 `;
 
-// Source words at their file offsets: local table entry, GOT, TLS slots.
 const fileBytes = Buffer.alloc(0x4f4);
 fileBytes.writeUInt32LE(0x10408, 0x4b8);
 fileBytes.writeUInt32LE(0x80000000, 0x4d4);
 fileBytes.writeUInt32LE(0x204b8, 0x4e0);
 fileBytes.writeUInt32LE(0x10400, 0x4e8);
 
-// Ghidra placement as observed: +0x10000, imports in a separate EXTERNAL block.
 const mappings = [
   { block: "segment_1.1", start: "0x10000", length: 0x3f8, file_offset: 0 },
   { block: ".text", start: "0x20400", length: 0xb4, file_offset: 0x400 },
@@ -158,25 +155,43 @@ describe("MIPS32 shared-library real-verifier expectations", () => {
   });
 
   it.each([
-    ["an unshifted local REL32", 0x304b8n, 0x10408],
-    ["a REL32 bound to the wrong import", 0x304c0n, 0x41004],
-    ["an unshifted global GOT entry for a definition", 0x404e0n, 0x204b8],
-    ["a GOT entry for an import outside EXTERNAL", 0x404d8n, 0],
-    ["a rewritten TLS slot", 0x404ecn, 1],
-  ])("rejects %s", (_label, address, value) => {
+    ["an unshifted local REL32", 0x304b8n, 0x10408, "REL32 at 0x304b8"],
+    [
+      "a REL32 bound to the wrong import",
+      0x304c0n,
+      0x41004,
+      "REL32 at 0x304c0",
+    ],
+    [
+      "an unshifted global GOT entry for a definition",
+      0x404e0n,
+      0x204b8,
+      "Global GOT entry 4 for rea_mips_so_table",
+    ],
+    [
+      "a GOT entry for an import outside EXTERNAL",
+      0x404d8n,
+      0,
+      "Global GOT entry 2 for rea_mips_so_external",
+    ],
+    ["a rewritten TLS slot", 0x404ecn, 1, "TLS slot at 0x404ec changed"],
+  ])("rejects %s", (_label, address, value, failure) => {
     const changed = words();
     changed.set(address, value);
-    expect(() => check({ words: changed })).toThrow();
+    expect(() => check({ words: changed })).toThrow(
+      expect.objectContaining({
+        message: expect.stringContaining(failure),
+        actual: BigInt(value),
+      }),
+    );
   });
 
   it("rebases a zero-valued local GOT page entry, as glibc does", () => {
-    // Entry 1 without its MSB is an ordinary local entry (page 0 here).
     const bytes = Buffer.from(fileBytes);
     bytes.writeUInt32LE(0, 0x4d4);
     const shifted = words();
     shifted.set(0x404d4n, 0x10000);
     expect(check({ fileBytes: bytes, words: shifted }).got_local).toBe(1);
-    // Ghidra's adjustTableEntryIfNonZero leaves zero entries unshifted.
     const unshifted = words();
     unshifted.set(0x404d4n, 0);
     expect(() => check({ fileBytes: bytes, words: unshifted })).toThrow(

@@ -1,3 +1,4 @@
+import { listenOnLoopback } from "../../../support/listenOnLoopback.js";
 import { randomUUID } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -72,23 +73,42 @@ const fn = (address: string) => ({
   name: address === "0x1000" ? "main" : "helper",
   size: "0x20",
 });
+/**
+ * Decompiling can update the live database (IDA 9.5 merges stack slots), so
+ * `main`'s assembly text changes once it has been decompiled `shiftsAt` times.
+ * Its pseudocode differs only on decompilation number `pseudocodeAt`.
+ */
+type AssemblyState = {
+  decompiled: number;
+  readonly shiftsAt: number | null;
+  readonly pseudocodeAt: number | null;
+};
 const observation = (
   name: string,
   args: Readonly<Record<string, JsonValue>>,
   scenario: { readonly empty: readonly string[]; readonly omitMore: boolean },
+  assembly: AssemblyState,
 ): JsonValue => {
   switch (name) {
     case "lookup_funcs":
-      return z
-        .array(z.string())
-        .parse(args.queries)
-        .map((query) => ({
-          query,
-          fn: fn(
-            query === "helper" || query === "0x2000" ? "0x2000" : "0x1000",
-          ),
-          error: null,
-        }));
+      return (
+        z
+          .array(z.string())
+          .parse(args.queries)
+          // IDA answers "Not found" for a name it does not know; REA's shared
+          // selector owner asks for unknown xrefs names through this lookup.
+          .map((query) => {
+            const address =
+              query === "helper" || query === "0x2000"
+                ? "0x2000"
+                : query === "main" || query === "0x1000"
+                  ? "0x1000"
+                  : undefined;
+            return address === undefined
+              ? { query, fn: null, error: "Not found" }
+              : { query, fn: fn(address), error: null };
+          })
+      );
     case "list_funcs":
       return [
         {
@@ -105,13 +125,16 @@ const observation = (
       };
     case "decompile": {
       const addr = z.string().parse(args.addr);
+      if (addr === "0x1000") assembly.decompiled += 1;
       return {
         addr,
         ok: true,
         pseudocode:
-          addr === "0x1000"
-            ? "int main(void) { return 42; }"
-            : "int helper(void) { return 55; }",
+          addr !== "0x1000"
+            ? "int helper(void) { return 55; }"
+            : assembly.decompiled === assembly.pseudocodeAt
+              ? "int main(void) { return 43; }"
+              : "int main(void) { return 42; }",
         lines: 1,
       };
     }
@@ -120,7 +143,12 @@ const observation = (
         asm: {
           name: "main",
           start_ea: "0x1000",
-          lines: "main (.text @ 0x1000):\n1000  ret",
+          lines: `main (.text @ 0x1000):\n1000  ${
+            assembly.shiftsAt !== null &&
+            assembly.decompiled >= assembly.shiftsAt
+              ? "retn"
+              : "ret"
+          }`,
         },
         cursor: { done: true },
       };
@@ -147,9 +175,19 @@ const observation = (
   }
 };
 
-const fixture = async (empty: readonly string[], omitMore: boolean) => {
+const fixture = async (
+  empty: readonly string[],
+  omitMore: boolean,
+  assemblyShiftsAt: number | null,
+  pseudocodeAt: number | null,
+) => {
   const root = await mkdtemp(join(tmpdir(), "rea-ida-verifier-"));
   const target = sharedTarget;
+  const assembly: AssemblyState = {
+    decompiled: 0,
+    shiftsAt: assemblyShiftsAt,
+    pseudocodeAt,
+  };
   const server = createServer(async (request, response) => {
     try {
       let body = "";
@@ -197,6 +235,7 @@ const fixture = async (empty: readonly string[], omitMore: boolean) => {
                           z.string().parse(input.params?.name),
                           input.params?.arguments ?? {},
                           { empty, omitMore },
+                          assembly,
                         ),
                       ),
                     },
@@ -209,10 +248,7 @@ const fixture = async (empty: readonly string[], omitMore: boolean) => {
       response.writeHead(500).end();
     }
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address();
-  if (address === null || typeof address === "string")
-    throw new Error("No fixture address");
+  const address = await listenOnLoopback(server);
   const config = join(root, "native.json");
   await writeFile(
     config,
@@ -238,22 +274,27 @@ const fixture = async (empty: readonly string[], omitMore: boolean) => {
   };
 };
 
+const base = {
+  empty: [] as string[],
+  omitMore: false,
+  oracles: true,
+  shiftsAt: null as number | null,
+  pseudocodeAt: null as number | null,
+};
 it.each([
-  { empty: [], omitMore: false, oracles: true, passed: true },
-  { empty: ["list_funcs"], omitMore: false, oracles: true, passed: false },
-  { empty: ["find_regex"], omitMore: false, oracles: true, passed: false },
-  { empty: ["xrefs_to"], omitMore: false, oracles: true, passed: false },
-  { empty: [], omitMore: true, oracles: true, passed: false },
-  {
-    empty: ["find_regex", "xrefs_to"],
-    omitMore: false,
-    oracles: false,
-    passed: true,
-  },
+  { ...base, omitMore: true, passed: false },
+  { ...base, empty: ["find_regex", "xrefs_to"], oracles: false, passed: true },
+  // The CLI's decompilation is the first; the MCP dossier's is the second, so
+  // every later MCP read sees the changed assembly.
+  { ...base, shiftsAt: 2, passed: true },
+  // Only the instruction window, read after procedure_pseudo_code, changes.
+  { ...base, shiftsAt: 4, passed: false },
+  // Only the post-decompilation dossier's pseudocode differs.
+  { ...base, pseudocodeAt: 3, passed: false },
 ])(
-  "checks real-verifier values for $empty / omitted more=$omitMore / oracles=$oracles",
-  async ({ empty, omitMore, oracles, passed }) => {
-    const upstream = await fixture(empty, omitMore);
+  "checks real-verifier values for $empty / omitted more=$omitMore / oracles=$oracles / assembly shifts at $shiftsAt / pseudocode differs at $pseudocodeAt",
+  async ({ empty, omitMore, oracles, shiftsAt, pseudocodeAt, passed }) => {
+    const upstream = await fixture(empty, omitMore, shiftsAt, pseudocodeAt);
     let cleanupConfirmed = false;
     try {
       const reportPath = join(upstream.root, "report.json");
@@ -304,21 +345,12 @@ it.each([
         passed,
       );
       expect(result.exitCode).toBe(passed ? 0 : 1);
-      if (empty.includes("list_funcs"))
-        expect(report.failure).toEqual({
-          phase: "production MCP list_procedures",
-          message: "list_procedures omitted the resolved procedure.",
-        });
-      else if (oracles && empty.includes("find_regex"))
-        expect(report.failure).toEqual({
-          phase: "production MCP list_strings",
-          message: "list_strings omitted the expected literal.",
-        });
-      else if (oracles && empty.includes("xrefs_to"))
-        expect(report.failure).toEqual({
-          phase: "production MCP xrefs",
-          message: "xrefs omitted the expected source address.",
-        });
+      if (shiftsAt === 4)
+        expect(report.failure?.phase).toBe(
+          "production MCP read_function_instructions",
+        );
+      else if (pseudocodeAt === 3)
+        expect(report.failure?.phase).toBe("production MCP analyze_function");
       else if (omitMore) {
         expect(report.failure?.phase).toBe("production CLI function analysis");
         expect(JSON.parse(report.failed_cli!.stdout)).toMatchObject({

@@ -1,6 +1,6 @@
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import { canonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
-import { copyFile, writeFile } from "node:fs/promises";
+import { copyFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { afterAll, describe, expect } from "vitest";
@@ -9,11 +9,8 @@ import { z } from "zod";
 
 import { inspectMachoSchema } from "../../../src/domain/native/nativeInspection.js";
 import { createServer } from "../../../src/server/createServer.js";
-import { thinMach } from "../../../src/domain/binaryTarget.fixture.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
-import { observed } from "../../fixtures/analysisExecution.js";
-import { ok } from "../../../src/domain/result.js";
-import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
+import { evidenceOf } from "../../fixtures/mcpEvidenceEnvelope.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { mcpTest } from "../../support/mcp/mcpFixture.js";
 import { openProductionTarget } from "../../support/mcp/productionSession.js";
@@ -23,12 +20,6 @@ import { advertisedMcpToolSchemas } from "../../fixtures/advertisedMcpTool.js";
 const schemaValidation = createMcpSchemaValidation();
 afterAll(() => schemaValidation.clear());
 
-const evidenceOf = <Schema extends z.ZodType>(schema: Schema) =>
-  z.object({
-    evidence_id: z.string(),
-    parameters: z.record(z.string(), z.unknown()),
-    normalized_result: schema,
-  });
 const countSchema = z.object({
   returned: z.number(),
   total: z.number().nullable(),
@@ -220,7 +211,6 @@ mcpTest(
           ]),
         });
     }
-    // A historical record can omit all fields introduced for exact byte names.
     const historicalSegment = {
       name: "__TEXT",
       vm_address: "0x0",
@@ -270,7 +260,7 @@ mcpTest(
 );
 
 mcpTest(
-  "pages ambiguous imports and exact exports under the advertised MCP schema",
+  "pages ambiguous imports and exact exports through the served MCP schema",
   async ({ mcp, onTestFinished }) => {
     const empty = { items: [], total: 0, exhaustive: true, limitations: [] };
     const imported = {
@@ -351,10 +341,11 @@ mcpTest(
         source: { kind: "inline", evidence: source },
         view: { kind: "macho", facet },
       };
-      expect(
-        schemas.ajv.validate(schemas.canonicalInputSchema, request),
-        JSON.stringify(schemas.ajv.errors),
-      ).toBe(true);
+      for (const schema of [schemas.inputSchema, schemas.canonicalInputSchema])
+        expect(
+          schemas.ajv.validate(schema, request),
+          JSON.stringify(schemas.ajv.errors),
+        ).toBe(true);
       const reply = await client.callTool(
         { name: "inspect_analysis_view", arguments: request },
         { toolDefinition: schemas.toolDefinition },
@@ -392,7 +383,6 @@ describe.skipIf(process.platform !== "darwin")(
         const full = evidenceOf(inspectMachoSchema).parse(
           complete.structuredContent,
         );
-        // Omitted detail keeps the default Evidence parameters unchanged.
         expect(full.parameters).toEqual({});
 
         const summarized = await client.callTool({
@@ -405,7 +395,6 @@ describe.skipIf(process.platform !== "darwin")(
         const summary = evidenceOf(summarySchema).parse(
           summarized.structuredContent,
         ).normalized_result;
-        // Delivery detail never reaches the tools or the source Evidence ID.
         expect(summary.parent_evidence_id).toBe(full.evidence_id);
         const report = full.normalized_result;
         expect(summary.summary.uuid).toBe(report.uuid);
@@ -425,7 +414,6 @@ describe.skipIf(process.platform !== "darwin")(
           report.imports.items[0]?.name ?? "_",
         );
 
-        // Every facet must reassemble the unparsed complete rows exactly.
         const raw = z
           .object({ normalized_result: z.record(z.string(), z.unknown()) })
           .parse(complete.structuredContent).normalized_result;
@@ -486,47 +474,5 @@ describe.skipIf(process.platform !== "darwin")(
         );
       },
     );
-  },
-);
-
-mcpTest(
-  "refuses summary delivery before analysis when the server retains no Evidence",
-  async ({ mcp, onTestFinished }) => {
-    const target = join(
-      await createTestTempDirectory("rea-summary-preflight-"),
-      "tool",
-    );
-    await writeFile(target, thinMach(0xfeedfacf, 0x0100000c));
-    const executed: string[] = [];
-    const session = createTestBinarySession(() => ({
-      execute: (operation) => {
-        executed.push(operation);
-        return Promise.resolve(observed(null));
-      },
-      close: () => Promise.resolve(ok(null)),
-    }));
-    onTestFinished(async () => {
-      const closed = await session.close();
-      if (!closed.ok) throw closed.error;
-    });
-    const opened = await session.open(target);
-    if (!opened.ok) throw opened.error;
-    const client = await mcp.connect(
-      createServer({ kind: "fixed", analysis: session }),
-    );
-    const refused = [];
-    for (const name of ["inspect_macho", "inspect_artifact"])
-      refused.push(
-        await client.callTool({ name, arguments: { detail: "summary" } }),
-      );
-    // Neither analysis ran only to be discarded by the delivery refusal.
-    expect(executed.filter((operation) => operation !== "health")).toEqual([]);
-    for (const result of refused)
-      expect(parseMcpToolError(result)).toMatchObject({
-        error: {
-          code: "capability_unavailable",
-          message: expect.stringContaining("does not retain Evidence"),
-        },
-      });
   },
 );

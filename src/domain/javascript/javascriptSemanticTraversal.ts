@@ -1,13 +1,12 @@
 import * as t from "@babel/types";
+import { FifoQueue } from "../../kernel/FifoQueue.js";
 import {
   isErasedJavaScriptDeclaration,
   isTypeOnlyExportDeclaration,
   isTypeOnlyExportSpecifier,
-  isTypeOnlyImportDeclaration,
-  isTypeOnlyImportSpecifier,
+  isTypeOnlyImport,
 } from "./javascriptModuleDeclaration.js";
 
-/** Whether this child and its descendants contribute no JavaScript value. */
 export const isErasedJavaScriptValueChild = (
   node: t.Node,
   parent: t.Node | null,
@@ -23,16 +22,14 @@ export const isErasedJavaScriptValueChild = (
     t.isTSClassImplements(node) ||
     t.isTSInterfaceHeritage(node) ||
     t.isTSInterfaceBody(node) ||
-    (t.isImportDeclaration(node) && isTypeOnlyImportDeclaration(node)) ||
+    (t.isImportDeclaration(node) && isTypeOnlyImport(node)) ||
     ((t.isExportNamedDeclaration(node) || t.isExportAllDeclaration(node)) &&
       isTypeOnlyExportDeclaration(node)) ||
-    (t.isImportSpecifier(node) && isTypeOnlyImportSpecifier(node)) ||
+    (t.isImportSpecifier(node) && isTypeOnlyImport(node)) ||
     (t.isExportSpecifier(node) && isTypeOnlyExportSpecifier(node)) ||
     (t.isTSImportEqualsDeclaration(node) && node.importKind === "type")
   )
     return true;
-  // Undecorated declared or abstract fields erase their keys and annotations.
-  // Decorators and a decorated field's computed key may execute at definition.
   return (
     t.isClassProperty(parent) &&
     (parent.declare === true || parent.abstract === true) &&
@@ -45,22 +42,11 @@ export const isErasedJavaScriptValueChild = (
   );
 };
 
-/**
- * Visit Babel AST nodes in deterministic source-tree order, excluding skipped subtrees.
- *
- * `readAncestors` returns a snapshot during `enter`, outermost-first and
- * ending with the direct parent. Callers
- * need it whenever meaning depends on where a node sits, not just what its
- * immediate parent is — a binding inside `catch ({message})` or `({a} = o)`
- * has an ObjectProperty parent, so the parent alone cannot say whether the
- * identifier declares a binding or is assigned to.
- */
 export const traverseJavaScriptAst = (
   root: t.Node,
   visitor: JavaScriptAstVisitor,
 ): void => completeSemanticSteps(traverseJavaScriptAstSteps(root, visitor));
 
-/** Visit only syntax retained as JavaScript values after TypeScript erasure. */
 export const traverseJavaScriptValueAst = (
   root: t.Node,
   erasedSyntaxNodes: WeakSet<t.Node>,
@@ -70,7 +56,6 @@ export const traverseJavaScriptValueAst = (
     traverseJavaScriptValueAstSteps(root, erasedSyntaxNodes, visitor),
   );
 
-/** Cooperative value-only view of the same deterministic AST traversal. */
 export function* traverseJavaScriptValueAstSteps(
   root: t.Node,
   erasedSyntaxNodes: WeakSet<t.Node>,
@@ -84,9 +69,7 @@ export function* traverseJavaScriptValueAstSteps(
   });
 }
 
-/** Callbacks for one deterministic AST traversal. */
 export interface JavaScriptAstVisitor {
-  /** Omit a child and its subtree without entering or exiting it. */
   readonly skip?: (node: t.Node) => boolean;
   readonly enter: (
     node: t.Node,
@@ -96,11 +79,6 @@ export interface JavaScriptAstVisitor {
   readonly exit?: (node: t.Node, parent: t.Node | null) => void;
 }
 
-/**
- * {@link traverseJavaScriptAst} with a yield every 1,024 visited nodes, so a
- * caller can serve control messages during one large traversal. Visit order
- * and callbacks are identical.
- */
 export function* traverseJavaScriptAstSteps(
   root: t.Node,
   visitor: JavaScriptAstVisitor,
@@ -131,7 +109,6 @@ export function* traverseJavaScriptAstSteps(
   }
 }
 
-/** Run cooperative analysis steps to completion without yielding control. */
 export const completeSemanticSteps = <Value>(
   steps: Iterator<void, Value>,
 ): Value => {
@@ -148,11 +125,6 @@ interface TraversalFrame {
   nextIndex: number;
 }
 
-/**
- * Child Babel nodes in `VISITOR_KEYS` order. Single owner for AST child
- * expansion; bespoke `Object.values` / duplicated `childNodes` walkers must
- * not be reintroduced (they diverge on loc/comment fields and ordering).
- */
 export const childNodes = (node: t.Node): t.Node[] => {
   const keys = javaScriptAstChildKeys(node);
   const children: t.Node[] = [];
@@ -170,6 +142,36 @@ export const childNodes = (node: t.Node): t.Node[] => {
   return children;
 };
 
-/** Child-bearing fields; shared by traversal and structural AST comparison. */
 export const javaScriptAstChildKeys = (node: t.Node): readonly string[] =>
   t.VISITOR_KEYS[node.type] ?? [];
+
+export const javaScriptBindingIdentifiers = (
+  root: t.Node,
+): ReadonlyMap<string, t.Identifier> => {
+  const identifiers = new Map<string, t.Identifier>();
+  const pending = new FifoQueue<t.Node>();
+  pending.push(root);
+  while (pending.size > 0) {
+    const node = pending.shift();
+    if (node === undefined) break;
+    if (t.isIdentifier(node)) {
+      identifiers.set(node.name, node);
+      continue;
+    }
+    if (t.isExportDeclaration(node) && !t.isExportAllDeclaration(node)) {
+      if (t.isDeclaration(node.declaration)) pending.push(node.declaration);
+      continue;
+    }
+    for (const key of t.getBindingIdentifiers.keys[node.type] ?? []) {
+      const value: unknown = Reflect.get(node, key);
+      if (Array.isArray(value)) {
+        for (const child of value) {
+          if (t.isNode(child)) pending.push(child);
+        }
+      } else if (t.isNode(value)) {
+        pending.push(value);
+      }
+    }
+  }
+  return identifiers;
+};

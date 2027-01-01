@@ -4,7 +4,6 @@ import {
 } from "./analysisErrorBase.js";
 import { AnalysisCancelledError } from "./analysisErrorCore.js";
 
-/** Keep the established failure while retaining a later caller cancellation once. */
 export const analysisErrorWithCancellation = (
   failure: AnalysisError | undefined,
   cancellation: AnalysisCancelledError,

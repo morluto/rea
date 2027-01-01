@@ -45,7 +45,6 @@ it.each([
     expect(executed.value.fact).toEqual([
       { address: row.address, value: row.value },
     ]);
-    // Evidence is built from the execution, which keeps the source value.
     expect(executed.value.execution.result).toEqual([row]);
   },
 );

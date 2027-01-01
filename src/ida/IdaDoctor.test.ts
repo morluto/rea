@@ -29,8 +29,6 @@ it.each([true, false])(
     const before = (await readdir(root)).sort();
     const inspection = await inspectIdaRegistration(path, resourceScope);
     const after = (await readdir(root)).sort();
-    // Windows folds `missing/..` before the filesystem sees it, as workspace
-    // allocation does, so only POSIX needs the traversed directory to exist.
     expect(inspection.available).toBe(exists || process.platform === "win32");
     expect(
       inspection.checks.find(({ name }) => name === "private_workspace")
@@ -131,3 +129,52 @@ it("keeps IDA configuration for setup without copying transport credentials or c
     available: false,
   });
 });
+
+it.each([
+  {
+    registration: {
+      mode: "headless",
+      protocol: "native",
+      url: "http://127.0.0.1:13337/mcp",
+    },
+    constraint: "requires attached mode",
+  },
+  {
+    registration: {
+      url: "http://192.0.2.10:13337/mcp",
+      headers: { Authorization: "Bearer registration-secret" },
+    },
+    constraint: "local HTTP endpoint without URL credentials",
+  },
+  {
+    registration: { command: "ida", workspaceRoot: "relative" },
+    constraint: "workspaceRoot must be absolute",
+  },
+  ...[0, 2_147_483_648, 1.5, "registration-secret"].map((timeoutMs) => ({
+    registration: { command: "ida", timeoutMs },
+    constraint:
+      "timeoutMs must be an integer from 1 to 2147483647 milliseconds",
+  })),
+  ...[1, 2_147_483_647].map((timeoutMs) => ({
+    registration: { command: "ida", protocol: "native", timeoutMs },
+    constraint: undefined,
+  })),
+])(
+  "names the constraint of registration $registration",
+  async ({ registration, constraint }) => {
+    const root = await createTestTempDirectory("rea-ida-doctor-constraint-");
+    const path = join(root, "registration.json");
+    await writeFile(path, JSON.stringify(registration));
+    const inspection = await inspectIdaRegistration(path, resourceScope);
+    expect(inspection.available).toBe(constraint === undefined);
+    expect(
+      inspection.checks.find(({ name }) => name === "registration"),
+    ).toMatchObject({
+      ok: constraint === undefined,
+      detail: expect.stringContaining(
+        constraint ?? "no IDA process was launched",
+      ),
+    });
+    expect(JSON.stringify(inspection)).not.toContain("registration-secret");
+  },
+);

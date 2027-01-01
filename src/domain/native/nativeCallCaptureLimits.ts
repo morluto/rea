@@ -1,7 +1,6 @@
 import { z } from "zod";
 import { constants as bufferConstants } from "node:buffer";
 
-/** Defaults are shared with bridge configuration and partial-read admission. */
 export const NATIVE_CALL_CAPTURE_DEFAULTS = {
   trace_bytes: 8 * 1024 * 1024,
   trace_frames: 65_536,
@@ -11,7 +10,6 @@ export const NATIVE_CALL_CAPTURE_DEFAULTS = {
   output_bytes: 1024 * 1024,
 } as const;
 
-/** Captures are read as bounded Buffers and decoded to a single string. */
 export const MAX_NATIVE_CALL_CAPTURE_BYTES = Math.min(
   bufferConstants.MAX_LENGTH,
   bufferConstants.MAX_STRING_LENGTH,
@@ -19,7 +17,6 @@ export const MAX_NATIVE_CALL_CAPTURE_BYTES = Math.min(
 const bytes = z.int().min(1).max(MAX_NATIVE_CALL_CAPTURE_BYTES);
 const count = z.int().min(1);
 
-/** Retention choices apply before the owned observation starts. */
 export const nativeCallCaptureLimitsSchema = z.strictObject({
   trace_bytes: bytes.default(NATIVE_CALL_CAPTURE_DEFAULTS.trace_bytes),
   trace_frames: count.default(NATIVE_CALL_CAPTURE_DEFAULTS.trace_frames),
@@ -31,7 +28,6 @@ export const nativeCallCaptureLimitsSchema = z.strictObject({
   output_bytes: bytes.default(NATIVE_CALL_CAPTURE_DEFAULTS.output_bytes),
 });
 
-/** Preserve caller omission separately from effective capture policy. */
 export const nativeCallCaptureLimitsInputSchema = z.strictObject({
   trace_bytes: nativeCallCaptureLimitsSchema.shape.trace_bytes
     .removeDefault()

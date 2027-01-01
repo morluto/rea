@@ -6,7 +6,6 @@ import { FIXTURE_TOOLS, fixtureCommand } from "./fixture-toolchain.mjs";
 
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
-/** Link one source-owned C file and probe; never execute the target code. */
 async function buildFixture(
   directory,
   commands,
@@ -55,11 +54,9 @@ async function buildFixture(
   };
 }
 
-/** Build a source-owned freestanding ELF; never execute its target code. */
 export async function buildPowerPcFixture(directory, commands) {
   const { bytes, fixture } = await buildFixture(directory, commands, {
     target: "powerpc-unknown-linux-gnu",
-    // A 750-family core with the classic FPU, unlike the e500 SPE variant.
     options: ["-mcpu=750"],
     entry: "rea_ppc_entry",
     sources: ["../c/ppc.c", "./ppc-probe.S"],
@@ -79,17 +76,12 @@ export async function buildPowerPcFixture(directory, commands) {
   return { ...fixture, flags: bytes.readUInt32BE(36) };
 }
 
-/**
- * Build the source-owned ELFv2 PPC64 executable for one byte order. Clang's
- * big-endian Linux default is ELFv1, so the ABI is requested explicitly.
- */
 export async function buildPowerPc64Fixture(directory, byteOrder, commands) {
   const little = byteOrder === "little";
   const { bytes, fixture } = await buildFixture(directory, commands, {
     target: little
       ? "powerpc64le-unknown-linux-gnu"
       : "powerpc64-unknown-linux-gnu",
-    // A POWER9 core, so the VSX probe instruction is part of the target ISA.
     options: ["-mcpu=power9", "-mabi=elfv2"],
     entry: "rea_ppc64_entry",
     sources: ["../c/ppc64.c", "./ppc64-probe.S"],

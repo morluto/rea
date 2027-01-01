@@ -1,6 +1,7 @@
+import { createDeferred } from "../../tests/fixtures/deferred.js";
 import { describe, expect, it } from "vitest";
 
-import { FakeSetupHost } from "./Setup.fixture.js";
+import { createSupportedUbuntu, FakeSetupHost } from "./Setup.fixture.js";
 import { runSetup } from "./Setup.js";
 import { AnalysisCancelledError } from "../domain/analysisErrorCore.js";
 import type {
@@ -8,7 +9,7 @@ import type {
   DesktopBuildSetupHost,
 } from "../ports/DesktopBuildHost.js";
 import type { SetupOptions, SetupProviderEnvironment } from "./SetupTypes.js";
-import { supportedClientRegistrationProfile } from "../../tests/fixtures/clientRegistrationProfile.js";
+import { setupClientAt } from "../../tests/fixtures/clientRegistrationProfile.js";
 
 const ARCHIVE = "/home/ada/.cache/rea/build-computer/rea-6.8.0.tar.xz";
 const SETTINGS = {
@@ -40,13 +41,7 @@ const desktopHost = (facts: Partial<DesktopBuildSetupFacts> = {}) => {
     },
   };
   const host = Object.assign(new FakeSetupHost("linux"), { desktopBuild });
-  host.clients = [
-    {
-      name: "claude_code",
-      registrationProfile: supportedClientRegistrationProfile("claude_code"),
-      configPath: "/claude.json",
-    },
-  ];
+  host.clients = [setupClientAt("claude_code", "/claude.json")];
   host.hopper = "/opt/hopper/bin/Hopper";
   host.skill = "unchanged";
   return { host, calls };
@@ -100,19 +95,13 @@ describe("desktop setup cancellation", () => {
       );
       const controller = new AbortController();
       const reason = new Error("stop setup");
-      let started!: () => void;
-      let finish!: () => void;
-      const began = new Promise<void>((resolve) => {
-        started = resolve;
-      });
-      const cleanup = new Promise<void>((resolve) => {
-        finish = resolve;
-      });
+      const began = createDeferred<void>();
+      const cleanup = createDeferred<void>();
       let closed = false;
       const effect = async (_path: string, signal?: AbortSignal) => {
         expect(signal).toBe(controller.signal);
-        started();
-        await cleanup;
+        began.resolve();
+        await cleanup.promise;
         return undefined;
       };
       Object.assign(
@@ -134,10 +123,10 @@ describe("desktop setup cancellation", () => {
         host,
       );
       void pending.catch(() => undefined);
-      await began;
+      await began.promise;
       controller.abort(reason);
       expect(closed).toBe(false);
-      finish();
+      cleanup.resolve();
       const failure: unknown = await pending.catch((cause: unknown) => cause);
       expect(failure).toBeInstanceOf(AnalysisCancelledError);
       expect(failure).toMatchObject({ cause: reason });
@@ -146,6 +135,29 @@ describe("desktop setup cancellation", () => {
       expect(host.configuredProviderEnvironments).toEqual([]);
     },
   );
+});
+
+it("keeps desktop-only setup out of the agent picker when skills are off", async () => {
+  const { host, calls } = desktopHost();
+  const result = await runSetup(
+    {
+      approved: false,
+      installHopper: false,
+      structured: false,
+      desktopBuild: true,
+      installSkill: false,
+    },
+    host,
+    async (actions, context) => {
+      expect(context?.stage).toBe("confirm");
+      expect(actions.map(({ id }) => id)).toEqual(["pack_build_runtime"]);
+      return false;
+    },
+  );
+
+  expect(result.status).toBe("cancelled");
+  expect(calls).toEqual([]);
+  expect(host.configurations).toBe(0);
 });
 
 describe("rea setup --desktop-build", () => {
@@ -281,12 +293,7 @@ describe("rea setup --desktop-build", () => {
     const { host } = desktopHost({
       recorded: { claude_code: ["REA_DOCKER_COMMAND"] },
     });
-    host.distribution = {
-      id: "ubuntu",
-      versionId: "24.04",
-      packageFamily: "deb",
-      hopperSetupSupported: true,
-    };
+    host.distribution = createSupportedUbuntu();
     const checked: SetupProviderEnvironment[] = [];
     host.clientNeedsConfigure = (_, environment) => {
       checked.push(environment);

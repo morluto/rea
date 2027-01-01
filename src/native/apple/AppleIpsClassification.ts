@@ -2,7 +2,6 @@ import type { AppleIps } from "../../domain/native/appleIps.js";
 
 type Match = AppleIps["classification"]["matches"][number];
 
-/** SIGKILL codes are compared once, on the canonical hexadecimal form. */
 const TERMINATION_CODE_RULES: readonly {
   readonly hex: string;
   readonly rule: Match["rule"];
@@ -79,7 +78,6 @@ const dyldMatches = (termination: AppleIps["termination"]): Match[] => {
   ];
 };
 
-/** Match only documented crash classes against already-parsed report facts. */
 export const classify = (
   exception: AppleIps["exception"],
   termination: AppleIps["termination"],

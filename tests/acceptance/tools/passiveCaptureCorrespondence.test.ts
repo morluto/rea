@@ -1,23 +1,25 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect } from "vitest";
+import { expect, it } from "vitest";
 
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { createWebTextArtifact } from "../../../src/domain/webContentArtifact.js";
 import { stableWebScriptKey } from "../../../src/domain/webInventory.js";
 import type { WebMcpDiscovery } from "../../../src/domain/webMcpDiscovery.js";
+import { compareWebCaptures } from "../../../src/domain/webCaptureDiff.js";
 import {
   type CompareWebCapturesInput,
+  compareWebCapturesInputSchema,
   type WebCaptureDiff,
-  webCaptureDiffSchema,
 } from "../../../src/domain/webCaptureDiffSchemas.js";
-import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import {
+  unselectBodyShapes,
   passiveNetworkCapture,
   withPassiveDroppedEvents,
 } from "../../fixtures/passiveNetworkCapture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
+import { callOk } from "../../support/mcp/toolResult.js";
 
 type Capture = {
   inspection: CompareWebCapturesInput["before"]["inspection"];
@@ -38,17 +40,8 @@ const add = (
   dimension: Case["dimension"],
   status: Case["status"],
 ) => cases.push({ name, before, after, dimension, status });
-const unselectedCapture = (paths: readonly string[] = []) => {
-  const capture = passiveNetworkCapture(paths);
-  capture.completeness.excluded.push({
-    section: "json_body_shapes",
-    reason: "not_approved",
-    count: null,
-  });
-  for (const request of capture.network.requests)
-    request.body_shapes.status = "not_approved";
-  return capture;
-};
+const unselectedCapture = (paths: readonly string[] = []) =>
+  unselectBodyShapes(passiveNetworkCapture(paths));
 const full = unselectedCapture(["/a", "/a"]);
 full.network.requests[1]!.status = 503;
 for (const retained of [0, 1]) {
@@ -171,8 +164,6 @@ for (const index of [0, 1, 2]) {
     "unknown",
   );
 }
-// Same retained positions/directions/opcodes can describe entirely different
-// original frames when both captures dropped a frame.
 const leftSocket = structuredClone(socket);
 leftSocket.network.websocket_connections[0]!.events.shift();
 const rightSocket = structuredClone(socket);
@@ -469,73 +460,48 @@ add(
   "unknown",
 );
 
-const expectComparison = (document: unknown, scenario: Case) => {
-  const evidence = parseEvidence(document);
-  expect(evidence.operation).toBe("compare_web_captures");
-  const result = webCaptureDiffSchema.parse(evidence.normalized_result);
-  expect(result.dimensions[scenario.dimension], scenario.name).toMatchObject({
-    status: scenario.status,
-    ...(scenario.status === "changed" ? {} : { total_changes: 0, changes: [] }),
-  });
-};
+it.each(cases)(
+  "preserves capture correspondence: $name",
+  ({ before, after, dimension, status }) => {
+    const result = compareWebCaptures(
+      compareWebCapturesInputSchema.parse({ before, after }),
+    );
+    expect(result.dimensions[dimension]).toMatchObject({
+      status,
+      ...(status === "changed" ? {} : { total_changes: 0, changes: [] }),
+    });
+  },
+);
 
-// The single MCP connection below exercises every semantic permutation. CLI
-// subprocesses cover the distinct adapter outcomes without repeating startup
-// for each reversed input or dropped-frame position.
-const cliCaseNames = new Set([
-  "heterogeneous HTTP omission 0",
-  "partial inventory retains a request absent from complete peer",
-  "observed HTTP value absent from complete peer",
-  "same-length partial WebSocket streams",
-  "WebMCP capture-local identity renamed",
-  "WebMCP unknown registration source",
-  "WebMCP known description change despite unknown source",
-  "script retained digest change without producer hash",
-  "script digest unavailable",
-]);
-
-cliTest.for(cases.filter(({ name }) => cliCaseNames.has(name)))(
-  "CLI preserves capture correspondence: $name",
-  async (scenario, { cli }) => {
+cliTest(
+  "compares WebMCP tools with unavailable registration sources through CLI and MCP",
+  async ({ cli }) => {
+    const before = { inspection, webmcp: knownSource };
+    const after = { inspection, webmcp: malformedChanged };
     const directory = await createTestTempDirectory(
       "rea-capture-correspondence-",
     );
     const paths = [
       join(directory, "before.json"),
       join(directory, "after.json"),
-    ];
-    await Promise.all(
-      paths.map((path, index) =>
-        writeFile(
-          path,
-          JSON.stringify(index === 0 ? scenario.before : scenario.after),
-        ),
-      ),
-    );
-    const invocation = {
-      arguments: ["compare-web-captures", ...paths, "--json"],
-      environment: { REA_LOG_LEVEL: "silent" },
-    };
+    ] as const;
+    await writeFile(paths[0], JSON.stringify(before));
+    await writeFile(paths[1], JSON.stringify(after));
     const response = await cli.run({
-      ...invocation,
-      freshProcess: scenario.name === "heterogeneous HTTP omission 0",
+      arguments: ["compare-web-captures", ...paths, "--json"],
     });
     expect(response.exitCode, response.stderr).toBe(0);
-    expectComparison(response.json, scenario);
-  },
-);
-
-cliTest(
-  "stdio MCP preserves capture correspondence on one connection",
-  async () => {
-    const mcp = await connectLocalToolsMcp();
-    for (const scenario of cases) {
-      const response = await mcp.call("compare_web_captures", {
-        before: scenario.before,
-        after: scenario.after,
-      });
-      expect(response.isError, JSON.stringify(response)).not.toBe(true);
-      expectComparison(response.structuredContent, scenario);
-    }
+    const evidence = parseEvidence(response.json);
+    expect(evidence).toMatchObject({
+      operation: "compare_web_captures",
+      normalized_result: {
+        dimensions: {
+          webmcp: { status: "changed", changes: [{ change: "modified" }] },
+        },
+      },
+    });
+    const call = await cli.sharedMcpCall!();
+    const reply = await callOk(call, "compare_web_captures", { before, after });
+    expect(parseEvidence(reply.structuredContent)).toEqual(evidence);
   },
 );

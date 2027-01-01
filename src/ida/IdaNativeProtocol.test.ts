@@ -676,8 +676,6 @@ describe("native IDA literal matching", () => {
       if (name !== "find_regex") return undefined;
       if (typeof args.pattern !== "string")
         throw new Error("Invalid fixture pattern");
-      // Exercise a byte-oriented producer seam, including Unicode candidates
-      // whose final matching semantics belong to REA, not the upstream regex.
       const regex = new RegExp(
         Buffer.from(args.pattern).toString("latin1"),
         "i",
@@ -717,8 +715,6 @@ describe("native IDA literal matching", () => {
         case_sensitive: false,
         expected: ["İstanbul"],
       },
-      // Match the shared Unicode contract after the byte-oriented producer has
-      // returned candidates, including final sigma inside a word.
       ...["σ", "ς", "Σ"].map((pattern) => ({
         pattern,
         mode: "literal",
@@ -957,5 +953,63 @@ describe("native IDA attached operation admission", () => {
       "nothing is dispatched upstream",
     ).toBe(false);
     await client.close();
+  });
+});
+
+describe("native IDA literal candidate precision", () => {
+  it("excludes unrelated non-ASCII strings while preserving U+017F and U+212A simple folds", async () => {
+    const { client, producer } = await fixture();
+    const values = [
+      "中文菜单",
+      "Настройки",
+      "İstanbul",
+      "σ",
+      "🧪",
+      "Warfare/Storage/Read-Write",
+      "warfare/\u017ftoragE/read-write",
+      "\u212aelvin",
+    ];
+    producer.overrideCall = (name, args) => {
+      if (name !== "find_regex") return undefined;
+      const regex = new RegExp(
+        Buffer.from(String(args.pattern)).toString("latin1"),
+        "i",
+      );
+      return {
+        matches: values.flatMap((value, index) =>
+          regex.test(Buffer.from(value).toString("latin1"))
+            ? [{ addr: `0x${(0x4000 + index).toString(16)}`, string: value }]
+            : [],
+        ),
+        cursor: { done: true },
+      };
+    };
+    try {
+      const storage = await client.execute("search_strings", {
+        pattern: "warfare/storage/read-write",
+      });
+      if (!storage.ok) throw storage.error;
+      expect(storage.value.result).toEqual([
+        { address: "0x4005", value: "Warfare/Storage/Read-Write" },
+        { address: "0x4006", value: "warfare/\u017ftoragE/read-write" },
+      ]);
+      const storageCall = producer.calls.find(
+        ({ name }) => name === "find_regex",
+      );
+      expect(storageCall?.args.pattern).not.toContain("\\x80-\\xff");
+      const rawMatches = JSON.stringify(storage.value.rawResult);
+      expect(rawMatches).not.toContain("中文菜单");
+      expect(rawMatches).not.toContain("İstanbul");
+
+      const kelvin = await client.execute("search_strings", {
+        pattern: "kelvin",
+      });
+      if (!kelvin.ok) throw kelvin.error;
+      expect(kelvin.value.result).toEqual([
+        { address: "0x4007", value: "\u212aelvin" },
+      ]);
+    } finally {
+      await client.close();
+    }
   });
 });

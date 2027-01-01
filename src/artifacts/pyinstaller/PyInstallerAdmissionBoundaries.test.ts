@@ -1,5 +1,6 @@
 import type { FileHandle } from "node:fs/promises";
 import { expect, it, vi } from "vitest";
+import { collectEntries } from "../../../tests/fixtures/artifactEntries.js";
 import { withPyInstallerReader } from "../../../tests/fixtures/pyinstallerReader.js";
 import {
   controlledCleanup,
@@ -13,6 +14,8 @@ import {
   pyzArchive,
   PYTHON_39_MAGIC,
 } from "./CArchive.fixture.js";
+import { interceptFileCloses } from "../../../tests/support/interceptFileCloses.js";
+import { interceptFileHandles } from "../../../tests/support/interceptFileHandles.js";
 
 const compressedImages = (count: number, modules = false) =>
   cArchiveExecutable({
@@ -54,8 +57,7 @@ it("accepts the private-image capacity and retires all image owners", async () =
   const spool = vi.spyOn(PyInstallerPyzStore.prototype, "spool");
   try {
     await withPyInstallerReader(compressedImages(128), async (reader, root) => {
-      const listed: ArtifactEntry[] = [];
-      for await (const entry of reader.entries()) listed.push(entry);
+      const listed = await collectEntries(reader);
       expect(listed).toHaveLength(128);
       expect(spool).toHaveBeenCalledTimes(128);
       await reader.close();
@@ -77,9 +79,6 @@ it.each([false, true])(
           if (entry.path.endsWith("app.pyc")) selected = entry;
         if (selected === undefined) throw new Error("Missing child");
         const admission = phaseGate();
-        const prototype = Object.getPrototypeOf(root) as FileHandle;
-        const nativeStat = prototype.stat,
-          nativeClose = OwnedFileHandle.prototype.close;
         let admitted: FileHandle | undefined,
           retained: OwnedFileHandle | undefined;
         const cancelled = new Error("cancel private-image admission"),
@@ -89,25 +88,21 @@ it.each([false, true])(
           failure: cleanup,
         });
         const signal = new AbortController();
-        const stat = vi
-          .spyOn(prototype, "stat")
-          .mockImplementation(async function (
-            this: FileHandle,
-            ...args: Parameters<FileHandle["stat"]>
-          ) {
-            if (this !== root && admitted === undefined) {
-              admitted = this;
+        const stat = interceptFileHandles(
+          "stat",
+          async ({ handle, args, run }) => {
+            if (handle !== root && admitted === undefined) {
+              admitted = handle;
               await admission.hold();
             }
-            return Reflect.apply(nativeStat, this, args);
-          });
-        const close = vi
-          .spyOn(OwnedFileHandle.prototype, "close")
-          .mockImplementation(async function (this: OwnedFileHandle) {
-            if (this.handle !== admitted) return nativeClose.call(this);
-            retained = this;
-            return admittedClose.close(() => nativeClose.call(this));
-          });
+            return run(...args);
+          },
+        );
+        const close = interceptFileCloses(async ({ owner, close }) => {
+          if (owner.handle !== admitted) return close();
+          retained = owner;
+          return admittedClose.close(close);
+        });
         const opening = reader.open(selected, signal.signal);
         void opening.catch(() => undefined);
         try {

@@ -14,17 +14,10 @@ import {
 } from "./environmentStateWriteChecks.js";
 import { prefixRelated } from "./environmentStateWriteRules.js";
 
-/**
- * What writes the gate does not model leave unknown: an entity below whose item path one wrote,
- * or every entity of a collection when the path names none it holds (until a read shows each
- * again); a collection one wrote at; everything under a path one wrote above collections; and
- * targets whose check failed.
- */
 export class WriteTaint {
   readonly #prefixes: string[] = [];
   readonly #targets = new Set<string>();
   readonly #entities = new Set<string>();
-  /** Collections whose entities are all unknown, with the ones a read has shown since. */
   readonly #collections = new Map<string, Set<string>>();
 
   constructor(
@@ -33,7 +26,6 @@ export class WriteTaint {
     private readonly state: SimulatedState,
   ) {}
 
-  /** Record an unmodelled write's path against every related type and document, naming entities and collections as modelled writes do. */
   write(path: string): void {
     const segments = segmentsOf(path);
     for (const type of this.types) {
@@ -57,7 +49,6 @@ export class WriteTaint {
         this.#targets.add(documentTarget(tool));
   }
 
-  /** Stop checking a target whose check failed. */
   fail(target: string): void {
     this.#targets.add(target);
   }
@@ -66,7 +57,6 @@ export class WriteTaint {
     return this.#targets.has(target);
   }
 
-  /** Whether an unmodelled write above a collection path left everything under it unknown, each collection segment matching the write's verbatim or either once percent-decoded. */
   under(collection: string): boolean {
     const concrete = segmentsOf(collection);
     return this.#prefixes.some((prefix) =>
@@ -86,7 +76,6 @@ export class WriteTaint {
     );
   }
 
-  /** Whether a list read of a collection lists, or holds, an entity left unknown. */
   blocksList(
     type: string,
     collection: string,
@@ -98,7 +87,6 @@ export class WriteTaint {
     );
   }
 
-  /** The state saw the entity again, or a modelled write replaced it. */
   known(type: string, collection: string, id: string): void {
     const target = entityTarget(type, collection, id);
     this.#entities.delete(target);

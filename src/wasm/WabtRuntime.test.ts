@@ -13,7 +13,6 @@ import { WabtRuntime } from "./WabtRuntime.js";
 import { wabtFailureDialect } from "./WabtFailures.js";
 import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
 
-/** Classify a raw failure the way the provider does, through WABT's dialect. */
 const wabtFailure = (
   cause: unknown,
   ...dialect: Parameters<typeof wabtFailureDialect>

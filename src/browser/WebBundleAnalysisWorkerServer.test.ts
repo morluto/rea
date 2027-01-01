@@ -8,7 +8,7 @@ import { createInterface } from "node:readline";
 import { expect, it, onTestFinished } from "vitest";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 
-import { createWebTextArtifact } from "../domain/webContentArtifact.js";
+import { webBundleWorkerScript as makeScript } from "../../tests/fixtures/webBundleAnalysis.js";
 import type { IncludedScript } from "../domain/webBundleAnalyzerState.js";
 import {
   webBundleWorkerMessageSchema,
@@ -17,26 +17,6 @@ import {
 } from "./WebBundleAnalysisWorkerProtocol.js";
 import { JAVASCRIPT_MEMBER_MUTATION_WORK_LIMIT } from "../domain/javascript/javascriptSemanticWorkAllowance.js";
 import { webBundleScriptAnalysisSchema } from "../domain/webBundleScriptAnalysis.js";
-
-const makeScript = (text: string): IncludedScript => ({
-  script_key: `scr_${createHash("sha256").update(text).digest("hex")}`,
-  frame_id: "frame-1",
-  url: "https://app.example.test/app.js",
-  origin: "https://app.example.test",
-  cdp_hash: null,
-  length: Buffer.byteLength(text),
-  is_module: false,
-  language: "JavaScript",
-  source_map_url: null,
-  resource_reconciliation: {
-    status: "unmatched",
-    reason: "no_exact_sanitized_url",
-  },
-  source: {
-    included: true,
-    artifact: createWebTextArtifact(text, "application/javascript"),
-  },
-});
 
 const sourceDescriptor = (script: IncludedScript) => {
   const bytes = Buffer.from(JSON.stringify(script));
@@ -60,7 +40,6 @@ const writeSource = async (
   });
 };
 
-/** The parent always sends its accepted allowance with an analysis request. */
 const DEFAULT_ALLOWANCE = { alias_states: 524_288, source: "default" } as const;
 
 const startServer = async (
@@ -245,8 +224,6 @@ const framingServer = async () => {
   return { root, ...server };
 };
 
-// Pipe writes do not fix read boundaries: BoundedControlLines.test.ts owns every
-// split-chunk case deterministically. These worker tests prove the server wiring.
 it("serves a split LF request followed by an exact-limit CRLF request", async () => {
   const server = await framingServer();
   const input = sourceDescriptor(makeScript("fetch('/framed');"));
@@ -417,8 +394,6 @@ it("bounds and binds per-script worker jobs, then reuses one worker for the next
       script_key: nextScript.script_key,
     });
 
-    // The legacy result fits, but the additional route facet does not. Actual
-    // worker admission must retain the legacy facts and a partial route prefix.
     const routesScript = makeScript(
       "createBrowserRouter([{path:'/reports',children:[{path:'settings'},{path:'history'}]}]);",
     );

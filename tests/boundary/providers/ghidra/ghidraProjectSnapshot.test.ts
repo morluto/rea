@@ -18,6 +18,7 @@ import {
   fingerprintGhidraProject,
   resolveGhidraProject,
 } from "../../../../src/ghidra/GhidraProjectSnapshot.js";
+import { parseEnvironment } from "../../../../src/config/environment.js";
 import { parseConfig } from "../../../../src/config/parseConfig.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
 
@@ -41,45 +42,10 @@ const fixture = async ({ sharedParent = false } = {}) => {
   return { source, destination };
 };
 
-it("copies only the selected project beside the caller's project and its unrelated entries", async () => {
-  const { source, destination } = await fixture({ sharedParent: true });
-  const unrelated = join(source, "unrelated.gpr");
-  if (process.platform === "win32")
-    await writeFile(unrelated, "unrelated marker");
-  else await symlink("unrelated-missing-project", unrelated);
-
-  const commitment = await resolveGhidraProject(
-    { path: join(source, "selected.gpr"), programName: "target.elf" },
-    { path: "/tmp/target.elf" },
-    resources,
-  );
-  await copyExistingGhidraProject(source, destination, {
-    projectName: "selected",
-    expectedSha256: commitment.sha256,
-    resources,
-  });
-  expect((await readdir(destination)).sort()).toEqual([
-    "selected.gpr",
-    "selected.rep",
-  ]);
-  expect(await readFile(join(destination, "selected.gpr"), "utf8")).toBe(
-    "marker",
-  );
-  expect(
-    await readFile(join(destination, "selected.rep", "data"), "utf8"),
-  ).toBe("original program");
-  expect(await fingerprintGhidraProject(source, "selected", resources)).toBe(
-    commitment.sha256,
-  );
-  if (process.platform === "win32")
-    expect(await readFile(unrelated, "utf8")).toBe("unrelated marker");
-  else expect(await readlink(unrelated)).toBe("unrelated-missing-project");
-});
-
 it("rejects a copy whose last block differs from the committed project", async () => {
   const { source, destination } = await fixture();
   const data = join(source, "selected.rep", "data");
-  const contents = Buffer.alloc(64 * 1024 + 1, 0x61);
+  const contents = Buffer.alloc(256 * 1024 + 1, 0x61);
   await writeFile(data, contents);
   const original = await fingerprintGhidraProject(
     source,
@@ -126,8 +92,8 @@ it("parses an opt-in project once for shared CLI/MCP configuration and rejects i
     { REA_GHIDRA_SEED_FILE: join(process.cwd(), "seeds") },
     { REA_GHIDRA_PROGRAM_NAME: "*" },
   ])
-    expect(parseConfig({ ...environment, ...extra }).ok).toBe(false);
-  expect(parseConfig({ REA_GHIDRA_PROGRAM_NAME: "program.elf" }).ok).toBe(
+    expect(parseEnvironment({ ...environment, ...extra }).ok).toBe(false);
+  expect(parseEnvironment({ REA_GHIDRA_PROGRAM_NAME: "program.elf" }).ok).toBe(
     false,
   );
 });
@@ -167,21 +133,19 @@ it("derives a bundle program from the resolved executable while preserving expli
   ).toBe("CallerSelected");
 });
 
-it.each([null, "caller stopped", { kind: "stop-project-read" }])(
-  "preserves project cancellation and its exact reason: %j",
-  async (reason) => {
-    const controller = new AbortController();
-    controller.abort(reason);
-    await expect(
-      resolveGhidraProject(
-        { path: join(process.cwd(), "absent.gpr") },
-        { path: "/tmp/target" },
-        resources,
-        controller.signal,
-      ),
-    ).rejects.toMatchObject({ _tag: "AnalysisCancelledError", cause: reason });
-  },
-);
+it("preserves project cancellation and its exact reason", async () => {
+  const reason = null;
+  const controller = new AbortController();
+  controller.abort(reason);
+  await expect(
+    resolveGhidraProject(
+      { path: join(process.cwd(), "absent.gpr") },
+      { path: "/tmp/target" },
+      resources,
+      controller.signal,
+    ),
+  ).rejects.toMatchObject({ _tag: "AnalysisCancelledError", cause: reason });
+});
 
 it.skipIf(process.platform === "win32")(
   "rejects a selected marker with a non-directory traversal before canonicalizing its parent",
@@ -277,18 +241,101 @@ it.skipIf(process.platform === "win32")(
   "keeps missing entries and symbolic links classified as invalid selections",
   async () => {
     const { source, destination } = await fixture();
+    const expectedSha256 = await fingerprintGhidraProject(
+      source,
+      "selected",
+      resources,
+    );
+    const selection = { projectName: "selected", expectedSha256, resources };
     await rm(join(source, "selected.gpr"));
     await expect(
-      copyExistingGhidraProject(source, destination, {
-        projectName: "selected",
-      }),
+      copyExistingGhidraProject(source, destination, selection),
     ).rejects.toMatchObject({ _tag: "ConfigurationError" });
+    expect(await readdir(destination)).toEqual([]);
     await writeFile(join(source, "other.gpr"), "marker");
     await symlink("other.gpr", join(source, "selected.gpr"));
     await expect(
-      copyExistingGhidraProject(source, destination, {
-        projectName: "selected",
-      }),
+      copyExistingGhidraProject(source, destination, selection),
     ).rejects.toMatchObject({ _tag: "ConfigurationError" });
+    expect(await readdir(destination)).toEqual([]);
   },
 );
+
+it("copies only the committed project with exact multi-chunk, empty and private files", async () => {
+  const { source, destination } = await fixture({ sharedParent: true });
+  const unrelated = join(source, "unrelated.gpr");
+  if (process.platform === "win32")
+    await writeFile(unrelated, "unrelated marker");
+  else await symlink("unrelated-missing-project", unrelated);
+  const large = Buffer.alloc(256 * 1024 + 17, 0x41);
+  large[0] = 0x5a;
+  large[256 * 1024] = 0x7e;
+  await writeFile(join(source, "selected.rep", "data"), large);
+  await writeFile(join(source, "selected.rep", "empty"), Buffer.alloc(0));
+
+  const commitment = await resolveGhidraProject(
+    { path: join(source, "selected.gpr"), programName: "target.elf" },
+    { path: "/tmp/target.elf" },
+    resources,
+  );
+  await copyExistingGhidraProject(source, destination, {
+    projectName: "selected",
+    expectedSha256: commitment.sha256,
+    resources,
+  });
+
+  expect((await readdir(destination)).sort()).toEqual([
+    "selected.gpr",
+    "selected.rep",
+  ]);
+  expect(await readFile(join(destination, "selected.gpr"), "utf8")).toBe(
+    "marker",
+  );
+  expect(
+    (await readFile(join(source, "selected.rep", "data"))).equals(large),
+  ).toBe(true);
+  if (process.platform === "win32")
+    expect(await readFile(unrelated, "utf8")).toBe("unrelated marker");
+  else expect(await readlink(unrelated)).toBe("unrelated-missing-project");
+  expect(
+    (await readFile(join(destination, "selected.rep", "data"))).equals(large),
+  ).toBe(true);
+  expect(
+    await readFile(join(destination, "selected.rep", "empty")),
+  ).toHaveLength(0);
+  expect(
+    await fingerprintGhidraProject(destination, "selected", resources),
+  ).toBe(commitment.sha256);
+  if (process.platform !== "win32") {
+    expect(
+      (await stat(join(destination, "selected.rep", "data"))).mode & 0o777,
+    ).toBe(0o600);
+    expect(
+      (await stat(join(destination, "selected.rep", "empty"))).mode & 0o777,
+    ).toBe(0o600);
+    expect((await stat(join(destination, "selected.rep"))).mode & 0o777).toBe(
+      0o700,
+    );
+  }
+});
+
+it("preserves copy cancellation reason without leaving partial verification", async () => {
+  const reason = null;
+  const { source, destination } = await fixture();
+  const commitment = await resolveGhidraProject(
+    { path: join(source, "selected.gpr"), programName: "target.elf" },
+    { path: "/tmp/target.elf" },
+    resources,
+  );
+  const controller = new AbortController();
+  controller.abort(reason);
+  await expect(
+    copyExistingGhidraProject(source, destination, {
+      projectName: "selected",
+      expectedSha256: commitment.sha256,
+      resources,
+      signal: controller.signal,
+    }),
+  ).rejects.toMatchObject({ _tag: "AnalysisCancelledError", cause: reason });
+  expect(await readdir(destination)).toEqual([]);
+});

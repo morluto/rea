@@ -37,7 +37,10 @@ export const resultFor = (
     case "Accessibility.getFullAXTree":
       return accessibilityTreeResult(options);
     case "Debugger.getScriptSource":
-      return scriptSourceResult();
+      return {
+        scriptSource:
+          options.scriptSource ?? "export const observed = 'source-secret';",
+      };
     case "Network.getResponseBody":
       return responseBodyResult();
     case "Page.captureScreenshot":
@@ -65,6 +68,9 @@ export const resultFor = (
     case "CacheStorage.requestCachedResponse":
       return cachedResponseResult();
     case "Page.enable":
+    case "ServiceWorker.enable":
+    case "ServiceWorker.disable":
+    case "Target.setAutoAttach":
     case "Page.disable":
     case "Page.setLifecycleEventsEnabled":
     case "Performance.enable":
@@ -90,7 +96,6 @@ export const resultFor = (
   }
 };
 
-/** Chrome's browser-socket reply shape, mirroring the fake's `/json/version`. */
 const browserVersionResult = () => ({
   protocolVersion: "1.3",
   product: "FakeChrome/1.0",
@@ -115,9 +120,7 @@ const frameTreeResult = (
     port,
     frameTreeReads > 1 && options.frameUrlAfterFirstRead !== undefined
       ? options.frameUrlAfterFirstRead
-      : frameTreeReads <= (options.transitionalFrameReads ?? 0)
-        ? ":"
-        : (options.electronFileUrl ?? options.attachedFrameUrl),
+      : options.electronFileUrl,
     options.extraCollections === true,
     options.webMcpFrameCount,
   );
@@ -135,10 +138,6 @@ const domSnapshotResult = (port: number, options: FakeOptions) =>
 
 const accessibilityTreeResult = (options: FakeOptions) =>
   accessibilityTree(options.extraCollections === true);
-
-const scriptSourceResult = () => ({
-  scriptSource: "export const observed = 'source-secret';",
-});
 
 const responseBodyResult = () => ({
   body: JSON.stringify({

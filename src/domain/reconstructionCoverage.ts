@@ -1,3 +1,4 @@
+import { appendToMapList } from "./appendToMapList.js";
 import { reconstructionCoverageScope } from "./reconstructionCoverageScope.js";
 import { z } from "zod";
 import { AnalysisInputError } from "./analysisErrorCore.js";
@@ -191,7 +192,6 @@ export type ReconstructionVerifierContract = z.infer<
   typeof verifierContractSchema
 >;
 
-/** Owned coverage snapshot and its authenticated, unique lookup facts. */
 export interface ParsedReconstructionCoverage {
   readonly coverage: ReconstructionCoverageData;
   readonly evidenceById: ReadonlyMap<string, Evidence>;
@@ -221,7 +221,6 @@ const coverageEnvelopeSchema = reconstructionCoverageDataSchema.extend({
   evidence_bundle: z.unknown(),
 });
 
-/** Own workspace shape, source authentication, and reference lookup facts once. */
 export const readReconstructionCoverageData = (
   input: unknown,
   path: readonly (string | number)[] = [],
@@ -312,7 +311,6 @@ export type ReconstructionClosureResult = z.infer<
 
 type ClosureReason = z.infer<typeof closureReasonSchema>;
 
-/** Evaluate the owner's authenticated workspace and lookup facts. */
 export const evaluateParsedReconstructionClosure = (
   parsed: ParsedReconstructionCoverage,
   boundaryId: string,
@@ -423,9 +421,7 @@ const validateCoverageReferences = (
         ["owners", index, "surface_id"],
         `Owner surface is missing: ${owner.surface_id}`,
       );
-    const owners = ownersBySurface.get(owner.surface_id);
-    if (owners === undefined) ownersBySurface.set(owner.surface_id, [owner]);
-    else owners.push(owner);
+    appendToMapList(ownersBySurface, owner.surface_id, owner);
   }
   for (const [index, claim] of workspace.claims.entries()) {
     const missingSurface = claim.surface_ids.findIndex(
@@ -509,38 +505,33 @@ const coverageInputError = (
     [{ path, reason: "invalid_value", message }],
   );
 
+const FAILED_REASON_CODES: ReadonlySet<ClosureReason["code"]> = new Set([
+  "verifier-failed",
+  "active-contradiction",
+  "authority-routing-detected",
+  "owner-path-missing",
+  "owner-undistributed",
+  "package-proof-failed",
+]);
+const UNKNOWN_REASON_CODES: ReadonlySet<ClosureReason["code"]> = new Set([
+  "verifier-result-stale",
+  "verifier-result-incompatible",
+  "verifier-result-ambiguous",
+  "verifier-unknown",
+  "active-unknown",
+  "owner-path-unknown",
+  "owner-distribution-unknown",
+  "authority-routing-unknown",
+  "package-proof-unknown",
+]);
+
 const closureStatus = (
   reasons: readonly ClosureReason[],
 ): ReconstructionClosureResult["status"] => {
   if (reasons.length === 0) return "ready";
-  if (
-    reasons.some(({ code }) =>
-      [
-        "verifier-failed",
-        "active-contradiction",
-        "authority-routing-detected",
-        "owner-path-missing",
-        "owner-undistributed",
-        "package-proof-failed",
-      ].includes(code),
-    )
-  )
+  if (reasons.some(({ code }) => FAILED_REASON_CODES.has(code)))
     return "failed";
-  if (
-    reasons.some(({ code }) =>
-      [
-        "verifier-result-stale",
-        "verifier-result-incompatible",
-        "verifier-result-ambiguous",
-        "verifier-unknown",
-        "active-unknown",
-        "owner-path-unknown",
-        "owner-distribution-unknown",
-        "authority-routing-unknown",
-        "package-proof-unknown",
-      ].includes(code),
-    )
-  )
+  if (reasons.some(({ code }) => UNKNOWN_REASON_CODES.has(code)))
     return "unknown";
   return "partial";
 };

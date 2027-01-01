@@ -17,8 +17,6 @@ import {
 } from "./GhidraComImport.js";
 import { ghidraSnapshotFileName } from "./GhidraTargetSnapshot.js";
 
-// ComLoader scans only while i < length - 2, so the terminating INT must not
-// sit in the last two bytes. Sixteen bytes keeps both INT 21h opcodes in range.
 const recognized = Buffer.alloc(16, 0x90);
 recognized.set(Buffer.from("b409cd21b409cd21", "hex"));
 
@@ -103,9 +101,19 @@ describe("Ghidra COM import selection", () => {
 
   it("scores a full-size printable image without rescanning each suffix", () => {
     const bytes = Buffer.alloc(0xff00, 0x41);
-    const started = Date.now();
-    expect(ghidraComRecognitionScore(bytes)).toBe(0);
-    expect(Date.now() - started).toBeLessThan(250);
+    let reads = 0;
+    const counted = new Proxy(bytes, {
+      get(target, key) {
+        if (typeof key === "string" && /^\d+$/u.test(key)) {
+          reads += 1;
+          if (reads > 4 * target.length)
+            throw new Error("COM recognition exceeded four full byte scans");
+        }
+        return Reflect.get(target, key) as unknown;
+      },
+    });
+    expect(ghidraComRecognitionScore(counted)).toBe(0);
+    expect(reads).toBeGreaterThan(0);
     bytes.set(Buffer.from("abcd$abcd$abcd$"), bytes.length - 15);
     expect(ghidraComRecognitionScore(bytes)).toBe(5);
   });

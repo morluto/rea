@@ -6,6 +6,7 @@ import { MAX_JSON_DEPTH, type JsonValue } from "../jsonValue.js";
 import { projectAnalysisError } from "../analysisErrorProjection.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import { projectAnalysisView } from "./analysisView.js";
+import { ANALYSIS_VIEW_PAGE_BYTES } from "./analysisViewErrors.js";
 import { analysisViewRequestSchema } from "./analysisViewRequest.js";
 
 const nested = (levels: number): JsonValue => {
@@ -43,8 +44,6 @@ const project = (source: AnalysisViewParent) =>
   );
 
 it("omits parent parameters that would exceed Evidence depth by one level", () => {
-  // Parameters are one field below the Evidence root. levels === 999 puts the
-  // leaf at depth 1000 there, and one level deeper under normalized_result.
   const parameters = nested(MAX_JSON_DEPTH - 1);
   const admitted = createEvidence(
     unknownTarget("not-observed"),
@@ -93,11 +92,59 @@ it("keeps parameters that still fit one level below the Evidence root", () => {
 it("returns a typed depth refusal instead of throwing when a row cannot be nested", () => {
   const projected = project(parent({}, nested(MAX_JSON_DEPTH - 1)));
   if (projected.ok) throw new Error("expected a depth refusal");
-  expect(projectAnalysisError(projected.error)).toMatchObject({
+  const error = projectAnalysisError(projected.error);
+  expect(error).toMatchObject({
     code: "resource_constraint",
     details: { reported_limits: { maximum_json_depth: MAX_JSON_DEPTH } },
-    remediation: { action: expect.stringContaining("JSON depth") },
+    remediation: {
+      action: expect.stringContaining(
+        "Only the requested view projection was refused; the completed parent Evidence record remains available.",
+      ),
+    },
   });
+  expect(error.remediation.action).not.toContain(
+    "does not leave a completed report or Evidence record",
+  );
+});
+
+it("keeps an exact-fit row and refuses one extra byte without losing the parent", () => {
+  const probe = project(parent({}, ""));
+  if (!probe.ok) throw probe.error;
+  const row = "x".repeat(
+    ANALYSIS_VIEW_PAGE_BYTES - Buffer.byteLength(JSON.stringify(probe.value)),
+  );
+  const exact = project(parent({}, row));
+  if (!exact.ok) throw exact.error;
+  expect(Buffer.byteLength(JSON.stringify(exact.value))).toBe(
+    ANALYSIS_VIEW_PAGE_BYTES,
+  );
+  expect(exact.value).toMatchObject({ source_parameters: {}, rows: [row] });
+
+  const projected = project(parent({}, row + "x"));
+  if (projected.ok) throw new Error("expected a page-size refusal");
+  const error = projectAnalysisError(projected.error);
+  expect(error.remediation.action).toContain(
+    "Only the requested view projection was refused; the completed parent Evidence record remains available.",
+  );
+  expect(error.remediation.action).not.toContain(
+    "does not leave a completed report or Evidence record",
+  );
+});
+
+it("keeps the full parameters on an exact-fit empty page", () => {
+  const empty = (query: string) =>
+    project({ ...parent({ query }), rawResult: { values: [] } });
+  const probe = empty("");
+  if (!probe.ok) throw probe.error;
+  const query = "x".repeat(
+    ANALYSIS_VIEW_PAGE_BYTES - Buffer.byteLength(JSON.stringify(probe.value)),
+  );
+  const exact = empty(query);
+  if (!exact.ok) throw exact.error;
+  expect(exact.value).toMatchObject({ source_parameters: { query }, rows: [] });
+  const over = empty(query + "x");
+  if (!over.ok) throw over.error;
+  expect(over.value).toMatchObject({ source_parameters: null, rows: [] });
 });
 
 it("stops before a later row exceeds the output Evidence depth", () => {

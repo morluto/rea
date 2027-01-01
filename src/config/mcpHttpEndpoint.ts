@@ -1,6 +1,8 @@
+import { isIPv6 } from "node:net";
 import { z } from "zod";
 import {
   httpHostnameSchema,
+  normalizeHttpHostname,
   type HttpHostname,
 } from "../domain/httpHostname.js";
 
@@ -10,23 +12,27 @@ import {
 } from "../domain/configurationErrors.js";
 import { err, ok, type Result } from "../domain/result.js";
 
-/** The loopback default keeps the listener local-only until an operator opts out. */
 export const DEFAULT_MCP_HTTP_HOST = "127.0.0.1";
-/** Port 0 asks the host for an ephemeral port, reported by the listening log line. */
 export const DEFAULT_MCP_HTTP_PORT = 0;
 
-/** A listener may request an ephemeral port with 0; connected endpoints may not. */
 export const mcpHttpListenerPortSchema = z.number().int().min(0).max(65535);
 
-/** Decimal TCP port text, shared by the `--port` flag and `MCP_PORT`. */
 export const mcpHttpPortSchema = z
   .string()
   .regex(/^(?:0|[1-9]\d*)$/u)
   .transform(Number)
   .pipe(mcpHttpListenerPortSchema);
 
-/** Non-empty listener host text, shared by the `--host` flag and `MCP_HOST`. */
-export const mcpHttpHostSchema = z.string().trim().min(1);
+export const mcpHttpHostSchema = z
+  .string()
+  .trim()
+  .min(1, { abort: true })
+  .refine(
+    (host) =>
+      isIPv6(host) ||
+      (!host.startsWith("[") && normalizeHttpHostname(host) !== undefined),
+    "Expected a host name or IP address without URL components or ports",
+  );
 
 export const MCP_HTTP_PORT_CONSTRAINT =
   "MCP_PORT must be a decimal integer between 0 and 65535.";
@@ -37,7 +43,6 @@ export const MCP_ALLOWED_HOSTS_CONSTRAINT =
 export const MCP_ALLOWED_HOSTS_FLAG_CONSTRAINT =
   "must list at least one host name or IP address, separated by commas, without URL components or ports.";
 
-/** Comma-separated operator-declared Host/Origin names for a non-loopback bind. */
 export const mcpAllowedHostsTextSchema = z
   .string()
   .transform((text, context) => {
@@ -54,15 +59,12 @@ export const mcpAllowedHostsTextSchema = z
   .pipe(z.array(httpHostnameSchema))
   .transform((names) => [...new Set(names)]);
 
-/** Where the streamable HTTP listener binds. */
 export interface McpHttpEndpoint {
   readonly host: string;
   readonly port: number;
-  /** Operator-declared Host/Origin names; required before a non-loopback bind serves. */
   readonly allowedHosts?: readonly HttpHostname[];
 }
 
-/** Resolve the endpoint: explicit values, then MCP_HOST/MCP_PORT, then loopback defaults. */
 export const parseMcpHttpEndpoint = (
   environment: Readonly<NodeJS.ProcessEnv>,
   overrides: Partial<McpHttpEndpoint> = {},

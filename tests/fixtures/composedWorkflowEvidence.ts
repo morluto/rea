@@ -1,19 +1,18 @@
+import { directAnalysisDependencies } from "./directAnalysisDependencies.js";
+import { noProviderEffects } from "./analysisExecution.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { onTestFinished } from "vitest";
-import { parseConfig } from "../../src/config/parseConfig.js";
 import {
   createAnalysisExecution,
   type AnalysisProvider,
 } from "../../src/ports/AnalysisProvider.js";
-import type { DirectAnalysisDependencies } from "../../src/application/DirectAnalysisDependencies.js";
 import { createAnalysisProfile } from "../../src/domain/analysisProfile.js";
 import type { Evidence } from "../../src/domain/evidence.js";
 import { ok } from "../../src/domain/result.js";
 import { createTestBinarySession } from "./binarySession.js";
 import { createTestTempDirectory } from "./temporaryDirectory.js";
 
-/** Real session/ledger with a deterministic provider that never launches a target. */
 export const composedWorkflowFixture = async (
   options: {
     readonly profiled?: boolean;
@@ -45,15 +44,7 @@ export const composedWorkflowFixture = async (
           reason: null,
           cachePolicy: options.live === true ? "live" : "snapshot",
           limitations: [],
-          effects: {
-            mutatesArtifact: false,
-            launchesProcess: false,
-            mayShowUi: false,
-            mayAccessNetwork: false,
-            mayWriteFilesystem: false,
-            changesPermissions: false,
-            requiresRoot: false,
-          },
+          effects: noProviderEffects(),
         }),
       ),
     ...(options.profiled === false
@@ -86,7 +77,6 @@ export const composedWorkflowFixture = async (
         });
       },
       close: async () => {
-        // DirectAnalysis clears the ledger only after this legitimate close.
         closedRecords = session.exportEvidenceBundle().records;
         return ok(null);
       },
@@ -98,14 +88,7 @@ export const composedWorkflowFixture = async (
     if (!closed.ok) throw closed.error;
   });
   const createSession = () => session;
-  const dependencies: DirectAnalysisDependencies = {
-    readConfiguration: () => parseConfig({}),
-    createBinarySession: createSession,
-    createNativeDispatchBinarySession: createSession,
-    createArtifactBinarySession: createSession,
-    createNativeBinarySession: createSession,
-    createManagedBinarySession: createSession,
-  };
+  const dependencies = directAnalysisDependencies(createSession);
   const open = async () => {
     const opened = await session.open(path);
     if (!opened.ok) throw opened.error;

@@ -1,7 +1,11 @@
-import { findBinding } from "../bindings.mjs";
+import {
+  createExpressionUnwrapper,
+  findBinding,
+  mayImport,
+} from "../bindings.mjs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { resolveImportSource } from "./import-source.mjs";
+import { resolveImportSource, scriptSourceKey } from "./import-source.mjs";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const fixtureModule = resolve(root, "tests/fixtures/temporaryDirectory");
@@ -10,19 +14,22 @@ const workspaceModule = resolve(
   "tests/support/workspace/workspaceFixture",
 );
 const hooks = new Set(["afterEach", "afterAll", "onTestFinished"]);
-const unwrap = (node) => {
-  while (
-    node &&
-    [
-      "AwaitExpression",
-      "TSAsExpression",
-      "TSNonNullExpression",
-      "ChainExpression",
-    ].includes(node.type)
-  )
-    node = node.argument ?? node.expression;
-  return node;
-};
+const importedName = (specifier) =>
+  specifier.imported.name ?? specifier.imported.value;
+const importsHook = (node) =>
+  node.source.value === "vitest" &&
+  node.specifiers.some(
+    (specifier) =>
+      specifier.type === "ImportNamespaceSpecifier" ||
+      (specifier.type === "ImportSpecifier" &&
+        hooks.has(importedName(specifier))),
+  );
+const unwrap = createExpressionUnwrapper(
+  "AwaitExpression",
+  "TSAsExpression",
+  "TSNonNullExpression",
+  "ChainExpression",
+);
 const isFunction = (node) =>
   node &&
   [
@@ -45,8 +52,10 @@ export default {
   },
   create(context) {
     const sourceCode = context.sourceCode;
+    if (!mayImport(sourceCode, importsHook)) return {};
     const filename = context.physicalFilename ?? context.filename;
-    const calls = [];
+    const teardowns = new Set();
+    const removals = [];
     const variable = (node) => findBinding(sourceCode, node);
     const imported = (node) => {
       const member = node?.type === "MemberExpression" ? node : undefined;
@@ -68,12 +77,10 @@ export default {
           ? member.computed
             ? member.property.value
             : member.property.name
-          : (definition.node.imported.name ?? definition.node.imported.value),
+          : importedName(definition.node),
         module:
-          resolveImportSource(filename, specifier)?.replace(
-            /\.(?:[cm]?[jt]s)$/u,
-            "",
-          ) ?? specifier,
+          scriptSourceKey(resolveImportSource(filename, specifier)) ??
+          specifier,
       };
     };
     const fixtureRoot = (raw, seen = new Set()) => {
@@ -90,8 +97,6 @@ export default {
       if (!binding || seen.has(binding)) return false;
       seen.add(binding);
       const definition = binding.defs[0];
-      // Mutable ownership and mixed root registries require flow analysis, not
-      // a guess based on the variable name or one assignment.
       return (
         definition?.type === "Variable" &&
         definition.parent.kind === "const" &&
@@ -115,32 +120,28 @@ export default {
       return undefined;
     };
     return {
-      CallExpression(node) {
-        calls.push(node);
+      CallExpression(call) {
+        const identity = imported(call.callee);
+        if (!identity) return;
+        if (identity.module === "vitest" && hooks.has(identity.name)) {
+          const body = callback(call.arguments[0]);
+          if (body) teardowns.add(body);
+          return;
+        }
+        const removesRoot =
+          (identity.module === "node:fs/promises" &&
+            ["rm", "rmdir"].includes(identity.name)) ||
+          (identity.module === "node:fs" &&
+            ["rm", "rmSync", "rmdir", "rmdirSync"].includes(identity.name)) ||
+          (identity.module === workspaceModule &&
+            identity.name === "removeTestWorkspace");
+        if (removesRoot) removals.push(call);
       },
       "Program:exit"() {
-        const teardowns = new Set();
-        for (const call of calls) {
-          const identity = imported(call.callee);
-          if (identity?.module === "vitest" && hooks.has(identity.name)) {
-            const body = callback(call.arguments[0]);
-            if (body) teardowns.add(body);
-          }
-        }
-        for (const call of calls) {
-          const identity = imported(call.callee);
-          if (!identity) continue;
-          const removesRoot =
-            (identity.module === "node:fs/promises" &&
-              ["rm", "rmdir"].includes(identity.name)) ||
-            (identity.module === "node:fs" &&
-              ["rm", "rmSync", "rmdir", "rmdirSync"].includes(identity.name)) ||
-            (identity.module === workspaceModule &&
-              identity.name === "removeTestWorkspace");
-          if (!removesRoot || !fixtureRoot(call.arguments[0])) continue;
+        for (const call of removals) {
           let parent = call.parent;
           while (parent && !isFunction(parent)) parent = parent.parent;
-          if (teardowns.has(parent))
+          if (teardowns.has(parent) && fixtureRoot(call.arguments[0]))
             context.report({ node: call, messageId: "duplicate" });
         }
       },

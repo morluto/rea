@@ -1,3 +1,4 @@
+import { spawnNodeScript } from "../../support/process/spawnNodeScript.js";
 import {
   createTestWorkspace,
   removeTestWorkspace,
@@ -9,7 +10,9 @@ import { expect, it, onTestFinished } from "vitest";
 import { PwntoolsLayoutProvider } from "../../../src/native/pwntools/PwntoolsLayoutProvider.js";
 import { PWNTOOLS_PROVIDER_IDENTITY } from "../../../src/native/pwntools/PwntoolsProviderIdentity.js";
 import { spawnOwnedProviderProcess } from "../../../src/process/ProviderProcess.js";
+import { linuxResourceFailureFixture } from "../../fixtures/resourceFailureFixture.js";
 import { waitForProviderProcessReady } from "../../fixtures/providerProcess.js";
+import { processHasStopped } from "../../support/process/observePosixProcess.js";
 import { PrivateRuntimeRoot } from "../../../src/process/PrivateRuntimeRoot.js";
 import { cleanupOwnedProcessGroup } from "../../../src/process/ProcessOwnership.js";
 import { binaryLayoutFixture } from "../../fixtures/binaryDiagnostics/layout.js";
@@ -54,15 +57,7 @@ it.runIf(!unsupportedHost).each([
           );
         return spawnOwnedProviderProcess({
           ...spawn,
-          command: process.execPath,
-          arguments: [
-            "-e",
-            failure === "EFBIG"
-              ? 'process.stdout.write("resource diagnostic", () => { process.exitCode = 76; })'
-              : failure === "SIGXFSZ"
-                ? 'process.on("SIGXFSZ", () => { process.removeAllListeners("SIGXFSZ"); process.kill(process.pid, "SIGXFSZ"); }); process.stdout.write("resource diagnostic", () => process.kill(process.pid, "SIGXFSZ")); setTimeout(() => {}, 1000);'
-                : `process.stdout.write("resource diagnostic", () => process.kill(process.pid, "${failure}"))`,
-          ],
+          ...linuxResourceFailureFixture(failure),
         });
       },
     );
@@ -112,11 +107,10 @@ it.runIf(!unsupportedHost)(
       { REA_PWNTOOLS_PYTHON: process.execPath },
       async (spawn) => {
         ownedPath = spawn.cwd ?? "";
-        const launched = await spawnOwnedProviderProcess({
-          ...spawn,
-          command: process.execPath,
-          arguments: ["-e", 'process.stdout.write("x".repeat(1048577))'],
-        });
+        const launched = await spawnNodeScript(
+          spawn,
+          'process.stdout.write("x".repeat(1048577))',
+        );
         return {
           ...launched,
           cleanup: async () => {
@@ -157,8 +151,6 @@ it.runIf(!unsupportedHost)(
     );
     const output = result.error.capturedOutput?.stdout;
     if (!output) throw new Error("Expected retained truncated worker output");
-    // Preserve the cleanup owner's separate snapshot, but not a redundant
-    // captured_output copy in generic primary history.
     expect(projected).toHaveProperty(
       "details.diagnostics.cleanup_error.details.diagnostics.captured_output.stdout",
       output,
@@ -197,17 +189,13 @@ it
             join(ownedPath, "resource.failure"),
             scenario === "wrong-marker" ? Buffer.from([0xcd]) : "M",
           );
-        return spawnOwnedProviderProcess({
-          ...spawn,
-          command: process.execPath,
-          arguments: [
-            "-e",
-            'process.stderr.write("MemoryError-like diagnostic\\n");' +
-              (scenario === "signal"
-                ? 'process.kill(process.pid,"SIGKILL")'
-                : `process.exit(${scenario === "unmarked-file-status" ? "76" : ["reserved-memory-status", "unmarked-memory-status", "wrong-marker"].includes(scenario) ? "75" : "7"})`),
-          ],
-        });
+        return spawnNodeScript(
+          spawn,
+          'process.stderr.write("MemoryError-like diagnostic\\n");' +
+            (scenario === "signal"
+              ? 'process.kill(process.pid,"SIGKILL")'
+              : `process.exit(${scenario === "unmarked-file-status" ? "76" : ["reserved-memory-status", "unmarked-memory-status", "wrong-marker"].includes(scenario) ? "75" : "7"})`),
+        );
       },
     );
     const result = await provider.inspect({ path });
@@ -243,35 +231,15 @@ it.runIf(!unsupportedHost).each([
       { REA_PWNTOOLS_PYTHON: process.execPath },
       async (spawn) => {
         ownedPath = spawn.cwd ?? "";
-        const requestPath = spawn.arguments.at(-1);
-        if (requestPath === undefined) throw new Error("Request path missing");
-        const request = requestSchema.parse(
-          JSON.parse(await readFile(requestPath, "utf8")),
-        );
+        const request = await workerRequest(spawn);
         expect(request.producer_limits.diagnostic_bytes).toBe(
           budget ?? 1048576,
         );
-        const {
-          artifact: _artifact,
-          diagnostics: _diagnostics,
-          ...value
-        } = binaryLayoutFixture(path);
-        await writeFile(
-          request.reply_path,
-          JSON.stringify({
-            ok: true,
-            profile: PWNTOOLS_PROVIDER_IDENTITY.version,
-            value,
-          }),
+        await writeFile(request.reply_path, JSON.stringify(layoutReply(path)));
+        return spawnNodeScript(
+          spawn,
+          `process.stdout.write("x".repeat(${String(bytes)}))`,
         );
-        return spawnOwnedProviderProcess({
-          ...spawn,
-          command: process.execPath,
-          arguments: [
-            "-e",
-            `process.stdout.write("x".repeat(${String(bytes)}))`,
-          ],
-        });
       },
     );
     const result = await provider.inspect({
@@ -318,11 +286,7 @@ it.runIf(!unsupportedHost).each([
       { REA_PWNTOOLS_PYTHON: process.execPath },
       async (spawn) => {
         ownedPath = spawn.cwd ?? "";
-        const requestPath = spawn.arguments.at(-1);
-        if (requestPath === undefined) throw new Error("Request path missing");
-        const request = requestSchema.parse(
-          JSON.parse(await readFile(requestPath, "utf8")),
-        );
+        const request = await workerRequest(spawn);
         await writeFile(
           request.reply_path,
           JSON.stringify({
@@ -332,14 +296,10 @@ it.runIf(!unsupportedHost).each([
             reported_limits: limits,
           }),
         );
-        return spawnOwnedProviderProcess({
-          ...spawn,
-          command: process.execPath,
-          arguments: [
-            "-e",
-            "process.stderr.write('upstream allocation diagnostic')",
-          ],
-        });
+        return spawnNodeScript(
+          spawn,
+          "process.stderr.write('upstream allocation diagnostic')",
+        );
       },
     );
     const result = await provider.inspect({ path });
@@ -375,18 +335,14 @@ it.runIf(!unsupportedHost).each(["cancelled", "output-limit", "process"])(
       { REA_PWNTOOLS_PYTHON: process.execPath },
       async (spawn) => {
         ownedPath = spawn.cwd ?? "";
-        const launched = await spawnOwnedProviderProcess({
-          ...spawn,
-          command: process.execPath,
-          arguments: [
-            "-e",
-            scenario === "cancelled"
-              ? 'process.stdout.write("ready\\n"); setInterval(() => undefined, 1000)'
-              : scenario === "output-limit"
-                ? 'process.stdout.write("x".repeat(1048577))'
-                : 'process.stderr.write("decoder exited unexpectedly"); process.exit(7)',
-          ],
-        });
+        const launched = await spawnNodeScript(
+          spawn,
+          scenario === "cancelled"
+            ? 'process.stdout.write("ready\\n"); setInterval(() => undefined, 1000)'
+            : scenario === "output-limit"
+              ? 'process.stdout.write("x".repeat(1048577))'
+              : 'process.stderr.write("decoder exited unexpectedly"); process.exit(7)',
+        );
         pid = launched.process.pid;
         if (scenario === "cancelled") {
           await waitForProviderProcessReady(launched.process);
@@ -418,7 +374,7 @@ it.runIf(!unsupportedHost).each(["cancelled", "output-limit", "process"])(
     });
     if (pid === undefined) throw new Error("Decoder was not acquired");
     const acquiredPid = pid;
-    expect(() => process.kill(acquiredPid, 0)).toThrow();
+    expect(await processHasStopped(acquiredPid)).toBe(true);
     await expect(access(ownedPath)).rejects.toMatchObject({ code: "ENOENT" });
     expect(await readFile(path, "utf8")).toBe("source-owned-seam-bytes");
   },
@@ -453,16 +409,12 @@ it.runIf(!unsupportedHost)(
     const provider = new PwntoolsLayoutProvider(
       { REA_PWNTOOLS_PYTHON: process.execPath },
       async (spawn) => {
-        const requestPath = spawn.arguments.at(-1);
-        if (requestPath === undefined) throw new Error("Request path missing");
-        const request = requestSchema.parse(
-          JSON.parse(await readFile(requestPath, "utf8")),
-        );
+        const request = await workerRequest(spawn);
         await writeFile(
           request.reply_path,
           JSON.stringify({
             ok: false,
-            reason: "format",
+            reason: "malformed",
             message: "Malformed original ELF table.",
           }),
         );
@@ -483,7 +435,7 @@ it.runIf(!unsupportedHost)(
         cleanupIncomplete: true,
         cleanupResources: [root],
         diagnostics: {
-          primary_error: { category: "invalid_input" },
+          primary_error: { category: "unsupported_target" },
           cleanup_error: {
             code: "cleanup_incomplete",
             details: { diagnostics: { reason: "root cleanup failed" } },
@@ -493,6 +445,22 @@ it.runIf(!unsupportedHost)(
     });
   },
 );
+const layoutReply = (path: string) => {
+  const {
+    artifact: _artifact,
+    diagnostics: _diagnostics,
+    ...value
+  } = binaryLayoutFixture(path);
+  return { ok: true, profile: PWNTOOLS_PROVIDER_IDENTITY.version, value };
+};
+
+const workerRequest = async (spawn: {
+  readonly arguments: readonly string[];
+}) =>
+  requestSchema.parse(
+    JSON.parse(await readFile(spawn.arguments.at(-1) ?? "", "utf8")),
+  );
+
 const fixture = async () => {
   const workspace = await createTestWorkspace("rea-layout-boundary-");
   const root = workspace.root;
@@ -533,7 +501,7 @@ it
   .runIf(!unsupportedHost)
   .each([
     "success",
-    "format",
+    "malformed",
     "unavailable",
     "unsupported",
     "output-limit",
@@ -550,33 +518,25 @@ it
     const provider = new PwntoolsLayoutProvider(
       { REA_PWNTOOLS_PYTHON: process.execPath },
       async (spawn) => {
-        const requestPath = spawn.arguments.at(-1);
-        if (requestPath === undefined) throw new Error("request path missing");
         ownedPath = spawn.cwd ?? "";
         expect(spawn.arguments[0]).toBe("-I");
-        const request = requestSchema.parse(
-          JSON.parse(await readFile(requestPath, "utf8")),
-        );
+        const request = await workerRequest(spawn);
         expect(await readFile(request.snapshot_path, "utf8")).toBe(
           "source-owned-seam-bytes",
         );
-        const {
-          artifact: _artifact,
-          diagnostics: _diagnostics,
-          ...value
-        } = binaryLayoutFixture(path);
         const encodedReplies: Partial<Record<string, string | Buffer>> = {
           "invalid-utf8": Buffer.concat([
-            Buffer.from('{"ok":false,"reason":"format","message":"'),
+            Buffer.from('{"ok":false,"reason":"malformed","message":"'),
             Buffer.from([0xff]),
             Buffer.from('"}'),
           ]),
           "literal-replacement": JSON.stringify({
             ok: false,
-            reason: "format",
+            reason: "malformed",
             message: "valid �",
           }),
-          "bom-reply": '\uFEFF{"ok":false,"reason":"format","message":"valid"}',
+          "bom-reply":
+            '\uFEFF{"ok":false,"reason":"malformed","message":"valid"}',
         };
         const encodedReply = encodedReplies[scenario];
         if (encodedReply !== undefined)
@@ -588,7 +548,7 @@ it
               ? "broken-json"
               : JSON.stringify(
                   [
-                    "format",
+                    "malformed",
                     "unavailable",
                     "unsupported",
                     "output-limit",
@@ -599,28 +559,25 @@ it
                         message: "ELF table is truncated.",
                       }
                     : {
-                        ok: true,
-                        profile:
-                          scenario === "wrong-profile"
-                            ? "pwntools@other"
-                            : PWNTOOLS_PROVIDER_IDENTITY.version,
-                        value,
+                        ...layoutReply(path),
+                        ...(scenario === "wrong-profile"
+                          ? { profile: "pwntools@other" }
+                          : {}),
                       },
                 ),
           );
         }
-        return spawnOwnedProviderProcess({
-          ...spawn,
-          command: process.execPath,
-          arguments: ["-e", "process.stderr.write('upstream warning')"],
-        });
+        return spawnNodeScript(
+          spawn,
+          "process.stderr.write('upstream warning')",
+        );
       },
     );
     const result = await provider.inspect({ path });
     if (scenario === "literal-replacement")
       expect(result).toMatchObject({
         ok: false,
-        error: { issues: [{ message: "valid �" }] },
+        error: { failure: { kind: "malformed", detail: "valid �" } },
       });
     if (scenario === "success") {
       if (!result.ok) throw result.error;
@@ -635,8 +592,8 @@ it
         ok: false,
         error: {
           _tag:
-            scenario === "format" || scenario === "literal-replacement"
-              ? "AnalysisInputError"
+            scenario === "malformed" || scenario === "literal-replacement"
+              ? "AnalysisTargetFailureError"
               : scenario === "unavailable"
                 ? "ProviderSelectionError"
                 : scenario === "unsupported"
@@ -692,12 +649,10 @@ it.runIf(unsupportedHost)(
       ok: false,
       error: { _tag: "AnalysisCapabilityUnavailableError" },
     });
-    // Another target cannot satisfy a host requirement, so name it.
     if (result.ok) throw new Error("Expected a host refusal");
     const projected = projectAnalysisError(result.error);
     expect(projected.message).toContain("Linux x64");
     expect(projected.remediation.action).toContain("Linux x64");
-    // The refusal names this host, not the target, which was never read.
     expect(projected.message).toContain(
       `this host is ${process.platform}/${process.arch}`,
     );
@@ -714,29 +669,12 @@ it.runIf(!unsupportedHost)(
     const provider = new PwntoolsLayoutProvider(
       { REA_PWNTOOLS_PYTHON: process.execPath },
       async (spawn) => {
-        const requestPath = spawn.arguments.at(-1);
-        if (requestPath === undefined) throw new Error("Request path missing");
-        const request = requestSchema.parse(
-          JSON.parse(await readFile(requestPath, "utf8")),
+        const request = await workerRequest(spawn);
+        await writeFile(request.reply_path, JSON.stringify(layoutReply(path)));
+        return spawnNodeScript(
+          spawn,
+          'process.stderr.write("retained late warning")',
         );
-        const {
-          artifact: _artifact,
-          diagnostics: _diagnostics,
-          ...value
-        } = binaryLayoutFixture(path);
-        await writeFile(
-          request.reply_path,
-          JSON.stringify({
-            ok: true,
-            profile: PWNTOOLS_PROVIDER_IDENTITY.version,
-            value,
-          }),
-        );
-        return spawnOwnedProviderProcess({
-          ...spawn,
-          command: process.execPath,
-          arguments: ["-e", 'process.stderr.write("retained late warning")'],
-        });
       },
       async () => {
         const root = await PrivateRuntimeRoot.create({

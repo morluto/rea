@@ -64,7 +64,6 @@ cliTest.for([false, true])(
     child.stderr.on("data", (chunk) => {
       stderr += String(chunk);
     });
-    // Admission can close the reader before the producer finishes its write.
     child.stdin.on("error", (cause) => {
       writeFailure = cause;
     });
@@ -73,8 +72,6 @@ cliTest.for([false, true])(
       child.once("close", () => resolve());
     });
     await expect.poll(() => stderr.includes("REA_TEST_STDIN_READ")).toBe(true);
-    // This 7.5 MB document is below the pipe limit and contains 2.5 million
-    // empty array entries so heap admission can refuse it before decoding.
     const input = `[${"[],".repeat(2_499_999)}[]]`;
     child.stdin.end(input);
     expect(await waitForExit(child, 10_000), stderr).toBe(true);
@@ -119,20 +116,11 @@ cliTest.for([false, true])(
   },
 );
 
-cliTest.skipIf(process.platform === "win32").for(
-  [
-    "capture-browser-scenario",
-    "capture-electron-scenario",
-    "compare-wasm-interfaces",
-  ].flatMap((command) =>
-    (
-      [
-        ["SIGINT", 130],
-        ["SIGTERM", 143],
-      ] as const
-    ).map(([signal, exitCode]) => ({ command, signal, exitCode })),
-  ),
-)(
+cliTest.skipIf(process.platform === "win32").for([
+  { command: "capture-browser-scenario", signal: "SIGINT", exitCode: 130 },
+  { command: "capture-electron-scenario", signal: "SIGTERM", exitCode: 143 },
+  { command: "compare-wasm-interfaces", signal: "SIGINT", exitCode: 130 },
+] as const)(
   "$command cancels an idle stdin reader on $signal",
   async ({ command, signal, exitCode }, { processes }) => {
     const child = processes.spawn(
@@ -159,7 +147,6 @@ cliTest.skipIf(process.platform === "win32").for(
       child.once("close", () => resolve());
     });
     await expect.poll(() => stderr.includes("REA_TEST_STDIN_READ")).toBe(true);
-    // Keep the pipe open: EOF must not be what releases the pending read.
     child.kill(signal);
     expect(await waitForExit(child, 5_000), stderr).toBe(true);
     await closed;

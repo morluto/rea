@@ -1,9 +1,3 @@
-/**
- * Remove the header line dyld_info prints before a slice's output:
- * `<path>:`, `<path> (architecture <arch>):`, or `<path> [<arch>]:`. File
- * names may contain line breaks and tool keywords, so only the exact operand
- * path is stripped; output without that header is returned unchanged.
- */
 export const withoutEchoedPathHeader = (
   output: string,
   path: string | undefined,

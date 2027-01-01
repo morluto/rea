@@ -6,20 +6,26 @@ import {
   RECORDED_CRASH_TEST_PROVIDER,
   recordedCrashDebuggerFixture,
 } from "../../../tests/fixtures/binaryDiagnostics/recordedCrash.js";
+import { inspectionTestProvider } from "../../../tests/fixtures/binaryDiagnostics/inspectionProvider.js";
 import { parseEvidence } from "../../domain/evidence.js";
 import { AnalysisCapabilityUnavailableError } from "../../domain/analysisErrorCore.js";
 import { err, ok } from "../../domain/result.js";
 
+const serviceReturning = (
+  report: ReturnType<typeof recordedCrashFixture>,
+  onInspect?: () => void,
+) =>
+  new RecordedCrashService(
+    inspectionTestProvider(RECORDED_CRASH_TEST_PROVIDER, () => {
+      onInspect?.();
+      return Promise.resolve(ok(report));
+    }),
+  );
+
 it("labels an envelope containing debugger-derived maps as derived", async () => {
   const fixture = recordedCrashFixture();
   fixture.debugger = recordedCrashDebuggerFixture();
-  const service = new RecordedCrashService({
-    inspectAndClose(input, options) {
-      return this.inspect(input, options);
-    },
-    identity: RECORDED_CRASH_TEST_PROVIDER,
-    inspect: () => Promise.resolve(ok(fixture)),
-  });
+  const service = serviceReturning(fixture);
   const result = await service.inspect({
     path: fixture.artifact.path,
     include_debugger_context: true,
@@ -38,13 +44,7 @@ it.each([
   "names the CPU family carried by a %s core on created Evidence",
   async (architecture, expected) => {
     const fixture = recordedCrashFixture("/selected.core", architecture);
-    const service = new RecordedCrashService({
-      inspectAndClose(input, options) {
-        return this.inspect(input, options);
-      },
-      identity: RECORDED_CRASH_TEST_PROVIDER,
-      inspect: () => Promise.resolve(ok(fixture)),
-    });
+    const service = serviceReturning(fixture);
     const result = await service.inspect({
       path: fixture.artifact.path,
       include_debugger_context: false,
@@ -64,15 +64,11 @@ it.each([
 ])(
   "rejects malformed selection before starting the provider: %j",
   async (input) => {
-    const service = new RecordedCrashService({
-      inspectAndClose(input, options) {
-        return this.inspect(input, options);
-      },
-      identity: RECORDED_CRASH_TEST_PROVIDER,
-      inspect: () => {
+    const service = new RecordedCrashService(
+      inspectionTestProvider(RECORDED_CRASH_TEST_PROVIDER, () => {
         throw new Error("must not run");
-      },
-    });
+      }),
+    );
     const result = await service.inspect(input);
     expect(result).toMatchObject({
       ok: false,
@@ -94,13 +90,11 @@ it("preserves a provider's actionable unsupported reason", async () => {
     "inspect_recorded_crash",
     "ELF core belongs to recorded-crash analysis.",
   );
-  const service = new RecordedCrashService({
-    inspectAndClose(input, options) {
-      return this.inspect(input, options);
-    },
-    identity: RECORDED_CRASH_TEST_PROVIDER,
-    inspect: () => Promise.resolve(err(failure)),
-  });
+  const service = new RecordedCrashService(
+    inspectionTestProvider(RECORDED_CRASH_TEST_PROVIDER, () =>
+      Promise.resolve(err(failure)),
+    ),
+  );
   expect(await service.inspect({ path: "/source.elf" })).toEqual(err(failure));
 });
 
@@ -109,16 +103,12 @@ it("preserves the caller's exact abort reason before invocation", async () => {
   const reason = Object.freeze({ requested: "crash-stop" });
   controller.abort(reason);
   let calls = 0;
-  const service = new RecordedCrashService({
-    inspectAndClose(input, options) {
-      return this.inspect(input, options);
-    },
-    identity: RECORDED_CRASH_TEST_PROVIDER,
-    inspect: () => {
+  const service = new RecordedCrashService(
+    inspectionTestProvider(RECORDED_CRASH_TEST_PROVIDER, () => {
       calls++;
       return Promise.resolve(ok(recordedCrashFixture()));
-    },
-  });
+    }),
+  );
   const result = await service.inspect(
     { path: "/artifacts/source-owned.core" },
     { signal: controller.signal },
@@ -133,16 +123,10 @@ it("preserves the caller's exact abort reason before invocation", async () => {
 
 it("retains the acquired observation when cancellation arrives during inspection", async () => {
   const controller = new AbortController();
-  const service = new RecordedCrashService({
-    inspectAndClose(input, options) {
-      return this.inspect(input, options);
-    },
-    identity: RECORDED_CRASH_TEST_PROVIDER,
-    inspect: () => {
-      controller.abort();
-      return Promise.resolve(ok(recordedCrashFixture()));
-    },
-  });
+  const expected = recordedCrashFixture();
+  const service = serviceReturning(recordedCrashFixture(), () =>
+    controller.abort(),
+  );
   const late = await service.inspect(
     { path: "/artifacts/source-owned.core" },
     { signal: controller.signal },
@@ -151,17 +135,17 @@ it("retains the acquired observation when cancellation arrives during inspection
     ok: false,
     error: {
       _tag: "AnalysisCancelledError",
-      capturedOutput: recordedCrashFixture().diagnostics,
+      capturedOutput: expected.diagnostics,
       partialObservation: {
         operation: "inspect_recorded_crash",
-        normalized_result: recordedCrashFixture(),
+        normalized_result: expected,
       },
     },
   });
   if (!late.ok) {
     expect(parseEvidence(late.error.partialObservation)).toMatchObject({
       operation: "inspect_recorded_crash",
-      normalized_result: recordedCrashFixture(),
+      normalized_result: expected,
     });
   }
 });
@@ -198,38 +182,15 @@ it.each([
       alignment: "0x1",
       flags: "0x5",
     });
-  const service = new RecordedCrashService({
-    inspectAndClose(input, options) {
-      return this.inspect(input, options);
-    },
-    identity: RECORDED_CRASH_TEST_PROVIDER,
-    inspect: () => Promise.resolve(ok(fixture)),
-  });
-  expect(
-    await service.inspect({ path: "/artifacts/source-owned.core" }),
-  ).toMatchObject({
+  const input = { path: "/artifacts/source-owned.core" };
+  const failure = {
     ok: false,
-    error: {
-      _tag: "AnalysisOutputError",
-      capturedOutput: fixture.diagnostics,
-    },
-  });
+    error: { _tag: "AnalysisOutputError", capturedOutput: fixture.diagnostics },
+  };
+  expect(await serviceReturning(fixture).inspect(input)).toMatchObject(failure);
   const controller = new AbortController();
-  const lateInvalid = await new RecordedCrashService({
-    inspectAndClose(input, options) {
-      return this.inspect(input, options);
-    },
-    identity: RECORDED_CRASH_TEST_PROVIDER,
-    inspect: () => {
-      controller.abort();
-      return Promise.resolve(ok(fixture));
-    },
-  }).inspect(
-    { path: "/artifacts/source-owned.core" },
-    { signal: controller.signal },
-  );
-  expect(lateInvalid).toMatchObject({
-    ok: false,
-    error: { _tag: "AnalysisOutputError" },
-  });
+  const service = serviceReturning(fixture, () => controller.abort());
+  expect(
+    await service.inspect(input, { signal: controller.signal }),
+  ).toMatchObject(failure);
 });

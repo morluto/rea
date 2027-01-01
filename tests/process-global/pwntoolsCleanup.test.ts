@@ -10,6 +10,10 @@ import { cleanupOwnedProcessGroup } from "../../src/process/ProcessOwnership.js"
 import { prepareProcessOwnershipInspection } from "../../src/process/ProcessOwnershipObservation.js";
 import { stopProviderProcessFixture } from "../fixtures/providerProcess.js";
 import { phaseGate } from "../support/lifecycleHarness.js";
+import {
+  processHasStopped,
+  expectProcessRunning,
+} from "../support/process/observePosixProcess.js";
 import { projectAnalysisError } from "../../src/domain/analysisErrorProjection.js";
 import {
   createTestWorkspace,
@@ -110,8 +114,6 @@ it.runIf(supportedHost)(
     );
     const output = result.error.capturedOutput?.stdout;
     if (!output) throw new Error("Expected retained truncated worker output");
-    // The cleanup owner also retains a bounded worker snapshot for its own
-    // failed-close receipt. Generic primary history must not add a third copy.
     expect(projected).toHaveProperty(
       "details.diagnostics.cleanup_error.details.diagnostics.captured_output.stdout",
       output,
@@ -120,7 +122,7 @@ it.runIf(supportedHost)(
     if (pid === undefined)
       throw new Error("The fixture did not acquire a process");
     const workerPid = pid;
-    expect(() => process.kill(workerPid, 0)).not.toThrow();
+    await expectProcessRunning(workerPid);
     expect(await readFile(join(ownedPath, "object.snapshot"), "utf8")).toBe(
       "source-owned-seam-bytes",
     );
@@ -138,7 +140,7 @@ it.runIf(supportedHost)(
     await expect(provider.close()).rejects.toMatchObject({
       cleanupIncomplete: true,
     });
-    expect(() => process.kill(workerPid, 0)).toThrow();
+    expect(await processHasStopped(workerPid)).toBe(true);
     expect(result.error.cleanupResources).toEqual([ownedPath]);
     expect(result.error.cleanupIncomplete).toBe(true);
     rootRemovalAllowed = true;

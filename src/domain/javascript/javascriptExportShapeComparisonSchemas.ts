@@ -35,7 +35,6 @@ const jsonPointerSchema = z
   .string()
   .refine(isJsonPointer, "Expected an RFC 6901 JSON Pointer");
 
-/** Check that export-shape comparisons bind distinct source Evidence. */
 const validateJavaScriptExportShapeIdentities = (
   input: {
     readonly left: { readonly evidence_id: string };
@@ -53,7 +52,6 @@ const validateJavaScriptExportShapeIdentities = (
 
 const evidenceIdentitySchema = z.object({ evidence_id: evidenceIdSchema });
 
-/** Validate export-shape identities without capturing complete source graphs. */
 export const javaScriptExportShapeIdentitiesSchema = z
   .object({
     left: evidenceIdentitySchema,
@@ -61,7 +59,6 @@ export const javaScriptExportShapeIdentitiesSchema = z
   })
   .superRefine(validateJavaScriptExportShapeIdentities);
 
-/** Two authenticated application graphs and exact export selectors. */
 export const compareJavaScriptExportShapesInputSchema = z
   .strictObject({
     left: evidenceSchema,
@@ -147,7 +144,6 @@ const projectedReturnShapeSchema = z
       });
   });
 
-/** Strict graph-observation payload produced by static return-shape recovery. */
 export const projectedExportReturnShapesSchema = z
   .strictObject({
     semantic_role: z.literal("export-return-shapes"),
@@ -177,7 +173,6 @@ export const projectedExportReturnShapesSchema = z
       });
   });
 
-/** A side's source omission count; null when the side has no return-shape projection. */
 const sourceOmissionCountSchema = z
   .int()
   .min(0)
@@ -247,7 +242,6 @@ const propertyPresenceSchema = z.enum([
   "unknown-coverage",
 ]);
 
-/** One change row; presence is required even when values stay unknown. */
 export const javaScriptExportShapeComparisonChangeSchema = z.strictObject({
   change_id: prefixedDigestSchema("jesc_change"),
   status: z.enum(["added", "removed", "changed", "unknown"]),
@@ -280,7 +274,6 @@ const propertyInventorySchema = z.strictObject({
   property_coverage: z.array(inventoryPropertyCoverageSchema),
 });
 
-/** Static export-return comparison with explicit unknown semantics. */
 export const javaScriptExportShapeComparisonResultSchema = z.strictObject({
   comparison_id: prefixedDigestSchema("jesc"),
   left: selectorResultSchema,
@@ -294,10 +287,6 @@ export const javaScriptExportShapeComparisonResultSchema = z.strictObject({
   }),
   changes: z.array(javaScriptExportShapeComparisonChangeSchema),
   coverage: z.strictObject({
-    /**
-     * `unknown` when either source graph's coverage is unknown or
-     * unavailable; `truncated` and `partial` are known gaps.
-     */
     status: z.enum([
       "complete-within-inputs",
       "partial",

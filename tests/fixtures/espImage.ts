@@ -1,7 +1,10 @@
 import { createHash } from "node:crypto";
 import { crc32 } from "node:zlib";
+import {
+  uint16LE as halfWord,
+  uint32LE,
+} from "../../src/native/BinaryInteger.fixture.js";
 
-/** One segment as `esptool elf2image` writes it: load address and data. */
 export interface EspFixtureSegment {
   readonly address: number;
   readonly data: Uint8Array;
@@ -12,32 +15,18 @@ export interface EspImageFixtureOptions {
   readonly chipId?: number;
   readonly entry?: number;
   readonly hashAppended?: boolean;
-  /** Header count; esptool --ram-only-header counts only RAM segments. */
   readonly segmentCount?: number;
-  /** Replace the computed checksum before any digest is appended. */
   readonly checksum?: number;
 }
 
-const word = (value: number): Buffer => {
-  const bytes = Buffer.alloc(4);
-  bytes.writeUInt32LE(value >>> 0);
-  return bytes;
-};
+const word = (value: number): Buffer => uint32LE(value >>> 0);
 
-const halfWord = (value: number): Buffer => {
-  const bytes = Buffer.alloc(2);
-  bytes.writeUInt16LE(value);
-  return bytes;
-};
-
-/** XOR of every segment data byte, seeded with 0xEF. */
 export const espChecksum = (segments: readonly EspFixtureSegment[]): number =>
   segments.reduce(
     (value, { data }) => data.reduce((inner, byte) => inner ^ byte, value),
     0xef,
   );
 
-/** A 24-byte header, the segments, the 16-byte-aligned checksum and digest. */
 export const espImage = (options: EspImageFixtureOptions): Buffer => {
   const hashAppended = options.hashAppended ?? true;
   const header = Buffer.concat([
@@ -87,7 +76,6 @@ export interface AppDescriptorFields {
   readonly secureVersion?: number;
 }
 
-/** A 256-byte `esp_app_desc_t`. */
 export const appDescriptor = (fields: AppDescriptorFields = {}): Buffer =>
   Buffer.concat([
     word(0xabcd_5432),
@@ -105,7 +93,6 @@ export const appDescriptor = (fields: AppDescriptorFields = {}): Buffer =>
     Buffer.alloc(72),
   ]);
 
-/** An 80-byte `esp_bootloader_desc_t`. */
 export const bootloaderDescriptor = (): Buffer =>
   Buffer.concat([
     Buffer.from([0x50, 0, 0, 1]),
@@ -115,11 +102,9 @@ export const bootloaderDescriptor = (): Buffer =>
     Buffer.alloc(16),
   ]);
 
-/** Words of distinct bytes, so XOR folds and offsets are observable. */
 export const pattern = (length: number, seed: number): Buffer =>
   Buffer.from(Array.from({ length }, (_, index) => (seed + index * 7) & 0xff));
 
-/** An ESP32-C3 app: DROM with the descriptor, DRAM, IRAM and IROM. */
 export const ESP32C3_APP_SEGMENTS: readonly EspFixtureSegment[] = [
   {
     address: 0x3c00_0020,
@@ -130,7 +115,6 @@ export const ESP32C3_APP_SEGMENTS: readonly EspFixtureSegment[] = [
   { address: 0x4200_0020, data: pattern(64, 4) },
 ];
 
-/** An ESP32-C3 bootloader: DRAM with the descriptor, then IRAM. */
 export const ESP32C3_BOOTLOADER_SEGMENTS: readonly EspFixtureSegment[] = [
   {
     address: 0x3fcd_5820,
@@ -141,10 +125,6 @@ export const ESP32C3_BOOTLOADER_SEGMENTS: readonly EspFixtureSegment[] = [
 
 export type SignatureBlockKind = "rsa" | "ecdsa-p256" | "ecdsa-p384";
 
-/**
- * A 1216-byte Secure Boot v2 block with a key pattern and the CRC32 that
- * espsecure writes. The image digest covers `content` unless supplied.
- */
 export const signatureBlock = (
   kind: SignatureBlockKind,
   content: Uint8Array,
@@ -173,17 +153,12 @@ export const signatureBlock = (
   return block;
 };
 
-/** Pad with erased flash to 4 KiB, as espsecure does before its sector. */
 export const erasedTo4KiB = (image: Buffer): Buffer =>
   Buffer.concat([
     image,
     Buffer.alloc((4096 - (image.length % 4096)) % 4096, 0xff),
   ]);
 
-/**
- * Append a signature sector; each kind fills the slot of its index and
- * `null` leaves that slot erased.
- */
 export const signedEspImage = (
   image: Buffer,
   kinds: readonly (SignatureBlockKind | null)[],
@@ -196,25 +171,42 @@ export const signedEspImage = (
   return Buffer.concat([padded, sector]);
 };
 
-/**
- * An ESP8266 image: an 8-byte header without an extended header. A v1 image
- * starts in IRAM, Arduino's eboot at 0x4010F000, a v3 image in IROM.
- */
-export const esp8266Image = (firstAddress = 0x4010_0000): Buffer => {
-  const segments = [
-    { address: firstAddress, data: pattern(32, 7) },
-    { address: 0x3ffe_8000, data: pattern(16, 8) },
-  ];
+export interface Esp8266ImageFixtureOptions {
+  readonly segments: readonly EspFixtureSegment[];
+  readonly entry?: number;
+  readonly segmentCount?: number;
+  readonly checksum?: number;
+}
+
+export const esp8266ImageOf = (options: Esp8266ImageFixtureOptions): Buffer => {
   const parts: Buffer[] = [
-    Buffer.from([0xe9, segments.length, 0x00, 0x20]),
-    word(0x4010_0004),
+    Buffer.from([
+      0xe9,
+      options.segmentCount ?? options.segments.length,
+      0x00,
+      0x20,
+    ]),
+    word(options.entry ?? 0x4010_0004),
   ];
-  for (const { address, data } of segments)
-    parts.push(word(address), word(data.length), data);
+  for (const { address, data } of options.segments)
+    parts.push(word(address), word(data.length), Buffer.from(data));
   const body = Buffer.concat(parts);
   return Buffer.concat([
     body,
     Buffer.alloc(15 - (body.length % 16)),
-    Buffer.from([espChecksum(segments)]),
+    Buffer.from([options.checksum ?? espChecksum(options.segments)]),
   ]);
 };
+
+export const ESP8266_SEGMENTS: readonly EspFixtureSegment[] = [
+  { address: 0x4010_0000, data: pattern(32, 7) },
+  { address: 0x3ffe_8000, data: pattern(16, 8) },
+];
+
+export const esp8266Image = (firstAddress = 0x4010_0000): Buffer =>
+  esp8266ImageOf({
+    segments: [
+      { address: firstAddress, data: pattern(32, 7) },
+      { address: 0x3ffe_8000, data: pattern(16, 8) },
+    ],
+  });

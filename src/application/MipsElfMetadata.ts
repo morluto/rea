@@ -11,10 +11,12 @@ import { readElfRawTableDeclarations } from "../domain/elfRawTableDeclarations.j
 import { isElfRelocationSectionType } from "../domain/elfRelocation.js";
 import type { FileHandle } from "node:fs/promises";
 import { BinaryReader } from "../domain/binaryContainer.js";
-import type {
-  MipsAbiFlags,
-  MipsElfMetadata,
-  MipsGnuAttributes,
+import {
+  mipsLimitationMessages,
+  type MipsAbiFlags,
+  type MipsElfLimitation,
+  type MipsElfMetadata,
+  type MipsGnuAttributes,
 } from "../domain/binaryTargetTypes.js";
 import {
   elfFixedHeaderWidth,
@@ -29,31 +31,20 @@ import { parseMipsGnuAttributes } from "./MipsGnuAttributes.js";
 
 const SHT_GNU_ATTRIBUTES = 0x6ffffff5;
 const MIPS_GNU_ATTRIBUTES_MAX_BYTES = 4096;
+const MIPS_ABI_FLAGS_BYTES = 24n;
 
-/** Observed ABI and load declarations, retaining unavailable source coverage. */
 export interface MipsElfInspection {
   readonly abiFlags: MipsAbiFlags | null;
   readonly gnuAttributes: MipsGnuAttributes | null;
-  readonly limitations: readonly string[];
+  readonly limitations: readonly MipsElfLimitation[];
   readonly sharedLoad?: MipsElfMetadata["sharedLoad"];
 }
 
-/**
- * Read ELF32 MIPS ABI and shared-load declarations from the caller's already-open file.
- * Inspect both typed tables (not section names), including records beyond the
- * initial header probe. A missing record is unknown, not a default FP ABI.
- * The caller supplies its cancellation check so its tagged error is preserved.
- */
-export const readMipsElfMetadata = async (
+const createMipsRegionReader = (
   handle: FileHandle,
-  metadata: MipsElfMetadata,
+  fileSize: number,
   checkCancelled: () => void,
-): Promise<Result<MipsElfInspection, string>> => {
-  checkCancelled();
-  if (metadata.elfClass !== 32)
-    return err("MIPS ABI record inspection currently supports ELF32 only");
-  const fileSize = (await handle.stat()).size;
-  checkCancelled();
+) => {
   const read = async (
     offset: number,
     length: number,
@@ -88,6 +79,20 @@ export const readMipsElfMetadata = async (
     }
     return ok(bytes);
   };
+  return read;
+};
+
+export const readMipsElfMetadata = async (
+  handle: FileHandle,
+  metadata: MipsElfMetadata,
+  checkCancelled: () => void,
+): Promise<Result<MipsElfInspection, string>> => {
+  checkCancelled();
+  if (metadata.elfClass !== 32)
+    return err("MIPS ABI record inspection currently supports ELF32 only");
+  const fileSize = (await handle.stat()).size;
+  checkCancelled();
+  const read = createMipsRegionReader(handle, fileSize, checkCancelled);
   const header = await read(0, 52, "ELF32 header");
   if (!header.ok) return header;
   const bytes = header.value;
@@ -129,15 +134,14 @@ export const readMipsElfMetadata = async (
       optional: true,
     },
   ];
-  // Extended numbering needs a separate section-zero reader. Refuse it rather
-  // than silently treating an unexamined table as having no ABI declarations.
   if (programs.count === 0xffff || sections.count >= 0xff00)
     return err("extended or reserved MIPS ELF table numbering is unsupported");
   let record: Buffer | undefined;
+  let absentRecordHeader: number | undefined;
   let sharedLoad: MipsElfMetadata["sharedLoad"];
   let programHeaders: ElfProgramHeader[] | undefined;
   const relocationSections: MipsElfRelocationSection[] = [];
-  const limitations: string[] = [];
+  const limitations: MipsElfLimitation[] = [];
   let gnuAttributes: MipsGnuAttributes | null = null;
   for (const table of tables) {
     if (table.count === 0) {
@@ -154,12 +158,14 @@ export const readMipsElfMetadata = async (
         )
       : table.count;
     if (count < table.count)
-      limitations.push(
-        `MIPS ${table.label} at file offset ${table.offset} extends beyond the captured file: examined ${count} of ${table.count} complete headers. ABI declarations in unavailable headers remain unknown.`,
-      );
+      limitations.push({
+        kind: "truncated_section_table",
+        offset: table.offset,
+        examined: count,
+        declared: table.count,
+        message: `MIPS ${table.label} at file offset ${table.offset} extends beyond the captured file: examined ${count} of ${table.count} complete headers. ABI declarations in unavailable headers remain unknown.`,
+      });
     if (count === 0) continue;
-    // Counts are bounded by the ELF16 fields and strides by their exact ELF32
-    // structure sizes. Never allocate according to an untrusted section size.
     const contents = await read(
       table.offset,
       count * table.entrySize,
@@ -230,6 +236,14 @@ export const readMipsElfMetadata = async (
       found = true;
       const offset = declaredOffset;
       const size = declaredSize;
+      if (
+        "memorySize" in declaration &&
+        size === 0 &&
+        declaration.memorySize === MIPS_ABI_FLAGS_BYTES
+      ) {
+        absentRecordHeader = i;
+        continue;
+      }
       if (size !== 24)
         return err("unsupported MIPS ABI record size; expected 24 bytes");
       const candidate = await read(offset, 24, "ABI record");
@@ -243,7 +257,7 @@ export const readMipsElfMetadata = async (
     if (limitations.length > 0)
       sharedLoad = {
         status: "unavailable",
-        reason: `MIPS shared-image relocation declaration sources are incomplete. ${limitations.join(" ")}`,
+        reason: `MIPS shared-image relocation declaration sources are incomplete. ${mipsLimitationMessages(limitations).join(" ")}`,
       };
     else {
       const shared = await readMipsElfSharedLoad(
@@ -259,6 +273,14 @@ export const readMipsElfMetadata = async (
         : { status: "unavailable", reason: shared.error };
     }
   }
+  if (absentRecordHeader !== undefined) {
+    if (record !== undefined)
+      return err("conflicting MIPS program/section ABI declarations");
+    limitations.push({
+      kind: "unexamined_declarations",
+      message: `MIPS program header ${absentRecordHeader} declares an ABI flags record that has no bytes in this file, as in a separate debug file. Its declarations remain unknown; the original binary holds them.`,
+    });
+  }
   const shared =
     metadata.type === 3
       ? {
@@ -270,8 +292,6 @@ export const readMipsElfMetadata = async (
       : {};
   if (record === undefined)
     return ok({ abiFlags: null, gnuAttributes, limitations, ...shared });
-  // Preserve declarations verbatim, including unknown versions/values. Provider
-  // admission, not parsing, decides which interpretations have been verified.
   const reader = new BinaryReader(record, little, "mips-abi-flags");
   const abiFlags: MipsAbiFlags = {
     version: reader.u16(0),

@@ -1,29 +1,29 @@
+import { hexLiteral as hex } from "../hexLiteral.js";
 import { Budget } from "../budget.js";
+import { fixedAllowanceOptions } from "../fixedAllowanceRemediation.js";
 import { BinaryReader } from "../binaryContainer.js";
-import { observeMzWindowsHeader } from "../dosMz.js";
-import { readPeOptionalHeaderFixedFields } from "../peOptionalHeader.js";
-import { readPeCoffHeader } from "../peCoffHeader.js";
-import {
-  observePeHeaderExtent,
-  PE_SECTION_HEADER_BYTES,
-  readPeSectionHeader,
-} from "../peSectionHeader.js";
 import {
   AnalysisInputError,
   AnalysisResourceConstraintError,
 } from "../analysisErrorCore.js";
 import { allKeyed, keyedBy, uniqueKeyed } from "../keyedCollection.js";
+import { jsonControlEscapeLength } from "../jsonStringByteLength.js";
 import { decodeLimit, ParseFailureError } from "../parseFailure.js";
 import type { NativeMetadataRecovery } from "./nativeMetadataRecovery.js";
 import {
   NativeAotAdmissionError,
   nativeAotHydrationFacts,
   nativeAotHydrationReason,
-  WINDOWS_IMAGE_LOADER_SECTION_LIMIT,
   type NativeAotHydrationFacts,
   type NativeAotReason,
   type NativeAotTruncationReason,
 } from "./nativeAotReason.js";
+import {
+  NATIVE_AOT_FORMAT,
+  NativeAotPeImage as PeImage,
+  fileBackedVirtualExtent,
+  virtualExtent,
+} from "./nativeAotPeImage.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
 
 const RTR_SIGNATURE = 0x00525452;
@@ -32,15 +32,8 @@ const RTR_ROW_TYPE = 1;
 const DEHYDRATED_DATA = 207;
 const FROZEN_OBJECT_REGION = 206;
 export const NATIVE_AOT_MAX_SOURCE_BYTES = 128 * 1024 * 1024;
-/** Bound one parser-produced JSON report independently of any transport. */
 export const NATIVE_AOT_MAX_REPORT_BYTES = 4 * 1024 * 1024;
-/** Work every image may use, covering headers, directories and sections. */
 export const NATIVE_AOT_BASE_WORK_UNITS = 64 * 1024 * 1024;
-/**
- * Work added per admitted source byte, so discovery is not starved on larger
- * images. bflat 8.0.2's 26,180,096-byte win-x64 NativeAOT image completes with
- * 71,645,819 units (about 2.7 per byte), past the former fixed 64 Mi budget.
- */
 export const NATIVE_AOT_WORK_UNITS_PER_SOURCE_BYTE = 8;
 export const NATIVE_AOT_MAX_WORKING_MEMORY_BYTES = 64 * 1024 * 1024;
 
@@ -49,7 +42,6 @@ export type NativeAotParserLimits = {
   readonly workUnits: number;
   readonly workingMemoryBytes: number;
 };
-/** Limits for one admitted image; the work budget follows its size. */
 export const nativeAotParserLimitsFor = (
   sourceBytes: number,
 ): NativeAotParserLimits => ({
@@ -61,7 +53,6 @@ export const nativeAotParserLimitsFor = (
   workingMemoryBytes: NATIVE_AOT_MAX_WORKING_MEMORY_BYTES,
 });
 
-/** The scaled limits at the source-byte ceiling. */
 export const DEFAULT_NATIVE_AOT_PARSER_LIMITS: NativeAotParserLimits =
   nativeAotParserLimitsFor(NATIVE_AOT_MAX_SOURCE_BYTES);
 
@@ -80,12 +71,10 @@ class NativeAotParserBudget {
     this.#workingMemory = new Budget(limits.workingMemoryBytes);
   }
 
-  /** Work units consumed so far. */
   get workUnits(): number {
     return this.#work.used;
   }
 
-  /** Working-memory bytes still available. */
   get remainingWorkingMemoryBytes(): number {
     return this.#workingMemory.remaining;
   }
@@ -113,7 +102,6 @@ class NativeAotParserBudget {
   }
 }
 
-/** Source-byte identity mismatch retained for adapter-specific recovery. */
 export class NativeAotSnapshotIdentityError extends Error {
   constructor(
     readonly expectedSha256: string,
@@ -126,15 +114,11 @@ export class NativeAotSnapshotIdentityError extends Error {
   }
 }
 
-const NATIVE_AOT_FORMAT = "native-aot-pe";
-
-/** Limit names of the two hydration budgets, as `decodeLimit` reports them. */
 const NATIVE_AOT_BUDGET_LIMIT = {
   work: "work-units",
   "working-memory": "working-memory-bytes",
 } as const;
 
-/** Hydration stops by throwing; other scans record truncation and continue. */
 const parserBudgetExhausted = (
   budget: NativeAotParserBudget,
   kind: keyof typeof NATIVE_AOT_BUDGET_LIMIT,
@@ -150,7 +134,6 @@ const parserBudgetExhausted = (
   );
 };
 
-/** Which hydration budget a cause reports, if it is one. */
 const exhaustedParserBudget = (
   cause: unknown,
 ): keyof typeof NATIVE_AOT_BUDGET_LIMIT | undefined => {
@@ -180,13 +163,25 @@ const nativeAotHydrationFailure = (
     cause instanceof NativeAotAdmissionError &&
     cause.reason.code === "hydration_failed"
   ) {
-    // Budgeted image reads return no bytes once their work is exhausted.
-    // That stop cannot establish the physical absence claimed by admission.
     if (budget.truncationReason === "work-unit-budget")
       return nativeAotHydrationFacts("work_budget");
     return nativeAotHydrationFacts(cause.reason.detail, cause.reason.command);
   }
   throw cause;
+};
+
+const assertSummaryBudget = (maximumSummaryBytes: number): void => {
+  if (!Number.isSafeInteger(maximumSummaryBytes) || maximumSummaryBytes < 0)
+    throw new AnalysisInputError("parse_native_aot_pe", undefined, [
+      {
+        path: ["maximumSummaryBytes"],
+        reason: "out_of_range",
+        minimum: 0,
+        ...(Number.isFinite(maximumSummaryBytes)
+          ? { observed: maximumSummaryBytes }
+          : {}),
+      },
+    ]);
 };
 
 const reportBudgetRefusal = (
@@ -203,23 +198,13 @@ const reportBudgetRefusal = (
     { maximum_summary_bytes: maximumSummaryBytes },
     {
       diagnostics: { code },
-      retryable: false,
+      ...fixedAllowanceOptions("The NativeAOT summary", "report", {
+        limit: maximumSummaryBytes,
+        unit: "bytes",
+      }),
     },
   );
 
-type Section = {
-  readonly rva: number;
-  readonly virtualSize: number;
-  readonly rawOffset: number;
-  readonly rawSize: number;
-  readonly characteristics: number;
-};
-// Compatible PE loaders use raw size when VirtualSize is zero. Otherwise,
-// RVA containment follows the declared VirtualSize, independent of file size.
-const virtualExtent = (section: Section): number =>
-  section.virtualSize === 0 ? section.rawSize : section.virtualSize;
-const fileBackedVirtualExtent = (section: Section): number =>
-  Math.min(virtualExtent(section), section.rawSize);
 type RtrSection = {
   readonly type: number;
   readonly flags: number;
@@ -252,15 +237,19 @@ const methodTablePointerAddress = (
   table: MethodTable,
   offset: number,
 ): bigint => table.address + BigInt(offset);
+const TYPE_ROW_FIXED_BYTES = Buffer.byteLength(
+  JSON.stringify({ address: "", type: null }),
+);
+const STRING_ROW_FIXED_BYTES =
+  Buffer.byteLength(JSON.stringify({ address: "", value: "" })) - 2;
+
 const readMappedPointer = (
   image: PeImage,
   address: bigint,
   budget: NativeAotParserBudget,
 ): bigint | null => {
-  const bytes = image.read(address, NATIVE_AOT_POINTER_BYTES, budget);
-  return bytes === null
-    ? null
-    : new BinaryReader(bytes, true, NATIVE_AOT_FORMAT).word(0, 64);
+  const loc = image.readAt(address, NATIVE_AOT_POINTER_BYTES, budget);
+  return loc === null ? null : loc.reader.word(loc.offset, 64);
 };
 
 const METHOD_TABLE_RECORD_BYTES = 32;
@@ -353,7 +342,6 @@ class MethodTableIndex {
     }
   }
 
-  /** Index validated related pointers once, then visit every reachable table once. */
   includeReachable(root: number, image: PeImage): boolean {
     const storageBytes = this.#count * 3 * Int32Array.BYTES_PER_ELEMENT;
     if (!this.budget.reserveWorkingMemory(storageBytes)) return false;
@@ -441,16 +429,12 @@ class MethodTableIndex {
       : -1;
   }
 
-  forEach(callback: (table: MethodTable, index: number) => void): void {
+  forEach(
+    selection: "all" | "included",
+    callback: (table: MethodTable, index: number) => void,
+  ): void {
     for (let index = 0; index < this.#count; index++) {
-      const table = this.at(index);
-      if (table !== undefined) callback(table, index);
-    }
-  }
-
-  forEachIncluded(callback: (table: MethodTable, index: number) => void): void {
-    for (let index = 0; index < this.#count; index++) {
-      if (!this.isIncluded(index)) continue;
+      if (selection === "included" && !this.isIncluded(index)) continue;
       const table = this.at(index);
       if (table !== undefined) callback(table, index);
     }
@@ -476,12 +460,6 @@ class MethodTableIndex {
     return true;
   }
 }
-type ImageOverlay = {
-  readonly base: bigint;
-  readonly sizeBytes: number;
-  readonly sha256: string;
-  readonly bytes: Buffer;
-};
 export type NativeAotType = {
   readonly address: string;
   readonly type: null;
@@ -545,11 +523,7 @@ type NativeAotLocatedHeader = {
 };
 
 type NativeAotAbsentHeader = {
-  readonly header_address: null;
-  readonly discovery: null;
-  readonly format_major: null;
-  readonly format_minor: null;
-  readonly derived_overlay: null;
+  [Field in keyof NativeAotLocatedHeader]: null;
 };
 
 type NativeAotTruncated = {
@@ -572,7 +546,6 @@ type NativeAotNotApplicableReport = NativeAotReportBase &
     readonly reason: NativeAotReason;
   };
 
-/** Complete reports have a header and no reason. Failures carry a reason code. */
 export type NativeAotReport =
   | (NativeAotReportBase &
       NativeAotLocatedHeader &
@@ -582,18 +555,13 @@ export type NativeAotReport =
         readonly types_omitted?: 0;
         readonly frozen_strings_omitted?: 0;
       })
-  | (NativeAotReportBase &
-      NativeAotLocatedHeader &
-      (NativeAotTruncated | NativeAotUntruncated) & {
-        readonly status: "partial";
-        readonly reason: NativeAotReason;
-      })
-  | (NativeAotReportBase &
-      NativeAotAbsentHeader &
-      NativeAotTruncated & {
-        readonly status: "partial";
-        readonly reason: NativeAotReason;
-      })
+  | (NativeAotReportBase & {
+      readonly status: "partial";
+      readonly reason: NativeAotReason;
+    } & (
+        | (NativeAotLocatedHeader & (NativeAotTruncated | NativeAotUntruncated))
+        | (NativeAotAbsentHeader & NativeAotTruncated)
+      ))
   | NativeAotNotApplicableReport;
 export type NativeAotPeResult = {
   readonly summary: NativeAotReport;
@@ -608,8 +576,9 @@ export const nativeAotSnapshotOverCapacity = (
   sourceBytesAtLeast: number,
   maximumSummaryBytes: number,
   limits: NativeAotParserLimits = DEFAULT_NATIVE_AOT_PARSER_LIMITS,
-): NativeAotReport =>
-  assertNativeAotReportFits(
+): NativeAotPeResult => {
+  assertSummaryBudget(maximumSummaryBytes);
+  return parsedSummary(
     {
       format: "dotnet-nativeaot",
       status: "partial",
@@ -662,233 +631,17 @@ export const nativeAotSnapshotOverCapacity = (
     },
     maximumSummaryBytes,
   );
-
-const assertNativeAotReportFits = (
-  report: NativeAotReport,
-  maximumBytes: number,
-): NativeAotReport => {
-  if (
-    !Number.isSafeInteger(maximumBytes) ||
-    maximumBytes < 0 ||
-    Buffer.byteLength(JSON.stringify(report)) > maximumBytes
-  )
-    throw reportBudgetRefusal("report_budget_too_small", maximumBytes);
-  return report;
 };
 
 const parsedSummary = (
   summary: NativeAotReport,
   maximumBytes: number,
-): NativeAotPeResult => ({
-  summary: assertNativeAotReportFits(summary, maximumBytes),
-  readTypeDetail: () => undefined,
-});
+): NativeAotPeResult => {
+  if (Buffer.byteLength(JSON.stringify(summary)) > maximumBytes)
+    throw reportBudgetRefusal("report_budget_too_small", maximumBytes);
+  return { summary, readTypeDetail: () => undefined };
+};
 
-class PeImage {
-  readonly imageBase: bigint;
-  readonly sizeOfImage: number;
-  readonly sections: readonly Section[];
-  readonly #bytes: Buffer;
-  readonly #sizeOfHeaders: number;
-  readonly #machine: number;
-  readonly #overlays: ImageOverlay[] = [];
-
-  constructor(bytes: Buffer) {
-    this.#bytes = bytes;
-    if (bytes.length < 0x40 || bytes.toString("latin1", 0, 2) !== "MZ")
-      throw new NativeAotAdmissionError({ code: "not_pe_image" });
-    const observed = observeMzWindowsHeader(bytes);
-    if (observed.state !== "declared" || observed.signature !== "PE")
-      throw new NativeAotAdmissionError({ code: "mz_header_not_pe" });
-    const peOffset = observed.offset;
-    if (peOffset < 0x40)
-      throw new NativeAotAdmissionError({ code: "pe_header_overlaps_dos" });
-    this.#range(peOffset, 24);
-    const coff = readPeCoffHeader(bytes.subarray(peOffset + 4, peOffset + 24));
-    if (!coff.ok)
-      throw new NativeAotAdmissionError({ code: "coff_header_truncated" });
-    this.#machine = coff.value.machine;
-    const { sectionCount: count, optionalHeaderSize: optionalSize } =
-      coff.value;
-    // Microsoft documents a 96-section Windows image-loader limit. This
-    // parser accepts executable PE images, not arbitrary COFF object files.
-    if (count > WINDOWS_IMAGE_LOADER_SECTION_LIMIT)
-      throw new NativeAotAdmissionError({
-        code: "section_limit",
-        limit: WINDOWS_IMAGE_LOADER_SECTION_LIMIT,
-        observed: count,
-      });
-    const optional = peOffset + 24;
-    this.#range(optional, optionalSize);
-    // Mapping fields through SizeOfHeaders must belong to this header,
-    // independently of whether the following file bytes are available.
-    if (optionalSize < 64)
-      throw new NativeAotAdmissionError({ code: "optional_header_too_short" });
-    const fixed = readPeOptionalHeaderFixedFields(
-      bytes.subarray(optional, optional + optionalSize),
-    );
-    if (!fixed.ok)
-      throw new NativeAotAdmissionError(
-        fixed.error.reason === "unsupported-magic"
-          ? { code: "unsupported_pe32_plus" }
-          : { code: "optional_header_truncated" },
-      );
-    if (fixed.value.magic !== 0x20b || this.#machine !== 0x8664)
-      throw new NativeAotAdmissionError({ code: "unsupported_pe32_plus" });
-    this.imageBase = fixed.value.imageBase;
-    this.sizeOfImage = fixed.value.sizeOfImage;
-    this.#sizeOfHeaders = fixed.value.sizeOfHeaders;
-    if (count < 1 || this.sizeOfImage === 0)
-      throw new NativeAotAdmissionError({ code: "unsupported_image_extent" });
-    if (this.imageBase + BigInt(this.sizeOfImage) > 1n << 64n)
-      throw new NativeAotAdmissionError({ code: "address_domain" });
-    const { sectionTableOffset, sectionTableBytes, sizeOfHeadersState } =
-      observePeHeaderExtent({
-        optionalHeaderOffset: optional,
-        optionalHeaderSize: optionalSize,
-        sectionCount: count,
-        sizeOfHeaders: this.#sizeOfHeaders,
-        fileSize: bytes.length,
-      });
-    this.#range(sectionTableOffset, sectionTableBytes);
-    if (
-      sizeOfHeadersState !== "valid" ||
-      this.#sizeOfHeaders > this.sizeOfImage
-    )
-      throw new NativeAotAdmissionError({ code: "headers_do_not_fit" });
-    this.sections = Array.from({ length: count }, (_, index) => {
-      const p = sectionTableOffset + index * PE_SECTION_HEADER_BYTES;
-      const parsed = readPeSectionHeader(
-        bytes.subarray(p, p + PE_SECTION_HEADER_BYTES),
-      );
-      if (!parsed.ok)
-        throw new NativeAotAdmissionError({ code: "section_header_truncated" });
-      const section = parsed.value;
-      return {
-        virtualSize: section.virtual_size,
-        rva: section.virtual_address,
-        rawSize: section.raw_size,
-        rawOffset: section.offset,
-        characteristics: section.characteristics,
-      };
-    });
-    for (const section of this.sections) {
-      this.#range(section.rawOffset, section.rawSize);
-      if (section.rva + virtualExtent(section) > this.sizeOfImage)
-        throw new NativeAotAdmissionError({ code: "section_exceeds_image" });
-    }
-    // Establish one virtual owner before any scan, read, permission query or
-    // hydration. Empty sections own no bytes; adjacent intervals remain valid.
-    const mapped = this.sections
-      .filter((section) => virtualExtent(section) > 0)
-      .sort((left, right) => left.rva - right.rva);
-    let mappedEnd = this.#sizeOfHeaders;
-    for (const section of mapped) {
-      if (section.rva < mappedEnd)
-        throw new NativeAotAdmissionError({ code: "virtual_section_overlap" });
-      mappedEnd = section.rva + virtualExtent(section);
-    }
-  }
-
-  addressForRva(rva: number): bigint {
-    return this.imageBase + BigInt(rva);
-  }
-  hasImageRange(start: bigint, end: bigint): boolean {
-    return (
-      end >= start &&
-      start >= this.imageBase &&
-      end - this.imageBase <= BigInt(this.sizeOfImage)
-    );
-  }
-  read(
-    address: bigint,
-    size: number,
-    budget: NativeAotParserBudget,
-  ): Buffer | null {
-    if (address < this.imageBase || !Number.isSafeInteger(size) || size < 0)
-      return null;
-    for (const overlay of this.#overlays) {
-      const offset = address - overlay.base;
-      if (offset >= 0n && offset <= BigInt(overlay.sizeBytes - size)) {
-        const start = Number(offset);
-        return overlay.bytes.subarray(start, start + size);
-      }
-    }
-    const rva = address - this.imageBase;
-    if (rva > BigInt(Number.MAX_SAFE_INTEGER)) return null;
-    const relative = Number(rva);
-    if (relative < this.#sizeOfHeaders) {
-      if (
-        size > this.#sizeOfHeaders - relative ||
-        relative > this.#bytes.length - size
-      )
-        return null;
-      return this.#bytes.subarray(relative, relative + size);
-    }
-    for (const section of this.sections) {
-      if (!budget.consumeWork(1)) return null;
-      const extent = virtualExtent(section);
-      if (relative < section.rva || relative - section.rva > extent - size)
-        continue;
-      const delta = relative - section.rva;
-      if (delta > section.rawSize - size) return null;
-      const offset = section.rawOffset + delta;
-      return this.#bytes.subarray(offset, offset + size);
-    }
-    return null;
-  }
-  // This checks executable section membership, not file-backed instruction bytes.
-  isExecutable(address: bigint, budget: NativeAotParserBudget): boolean {
-    if (address < this.imageBase) return false;
-    const rva = address - this.imageBase;
-    for (const section of this.sections) {
-      if (!budget.consumeWork(1)) return false;
-      if (
-        (section.characteristics & 0x20000000) !== 0 &&
-        rva >= BigInt(section.rva) &&
-        rva < BigInt(section.rva + virtualExtent(section))
-      )
-        return true;
-    }
-    return false;
-  }
-  addOverlay(overlay: ImageOverlay): void {
-    this.#overlays.push(overlay);
-  }
-  virtualBytesRemaining(
-    address: bigint,
-    budget: NativeAotParserBudget,
-  ): number {
-    if (address < this.imageBase) return 0;
-    const rva = address - this.imageBase;
-    let section: Section | undefined;
-    for (const candidate of this.sections) {
-      if (!budget.consumeWork(1)) return 0;
-      if (
-        rva >= BigInt(candidate.rva) &&
-        rva < BigInt(candidate.rva + virtualExtent(candidate))
-      ) {
-        section = candidate;
-        break;
-      }
-    }
-    return section === undefined
-      ? 0
-      : section.rva + virtualExtent(section) - Number(rva);
-  }
-  #range(offset: number, size: number): void {
-    if (
-      !Number.isSafeInteger(offset) ||
-      !Number.isSafeInteger(size) ||
-      offset < 0 ||
-      size < 0 ||
-      offset > this.#bytes.length - size
-    )
-      throw new NativeAotAdmissionError({ code: "field_outside_file" });
-  }
-}
-
-const hex = (value: bigint): string => `0x${value.toString(16)}`;
 const notApplicable = (
   sha: string,
   reason: NativeAotReason,
@@ -1020,8 +773,6 @@ const findDirectory = (
           break;
         }
         if (isConsumedRange || isTypeManagerIndirection) {
-          // A repeated frozen region is kept for the consumer to report as
-          // ambiguous; other repeated rows disqualify the candidate.
           if (
             type !== FROZEN_OBJECT_REGION &&
             rows.some((existing) => existing.type === type)
@@ -1058,51 +809,50 @@ const findDirectory = (
   };
 };
 
-/** One discovery owner counts only entries the validator actually examines. */
 const parseMethodTable = (
   image: PeImage,
   address: bigint,
   budget: NativeAotParserBudget,
   validation: { itemsExamined: number },
 ): MethodTable | null => {
-  const header = image.read(address, METHOD_TABLE_HEADER_BYTES, budget);
+  const header = image.readAt(address, METHOD_TABLE_HEADER_BYTES, budget);
   if (header === null) return null;
-  const fields = new BinaryReader(header, true, METHOD_TABLE_FORMAT);
-  const flags = fields.u32(0),
-    baseSize = fields.u32(4),
-    related = fields.word(8, 64);
+  const { reader: fields, offset: hOff } = header;
+  const flags = fields.u32(hOff),
+    baseSize = fields.u32(hOff + 4),
+    related = fields.word(hOff + 8, 64);
   const elementType = (flags & 0x7c000000) >>> 26;
   if (
     (elementType !== 0x14 && elementType !== 0x15) ||
     baseSize < 16 ||
     baseSize > 0x10000000 ||
     (related !== 0n &&
-      image.read(related, METHOD_TABLE_HEADER_BYTES, budget) === null)
+      image.readAt(related, METHOD_TABLE_HEADER_BYTES, budget) === null)
   )
     return null;
-  const slotsCount = fields.u16(16);
-  const interfacesCount = fields.u16(18);
-  const bytes = image.read(
+  const slotsCount = fields.u16(hOff + 16);
+  const interfacesCount = fields.u16(hOff + 18);
+  const body = image.readAt(
     address,
     methodTableByteLength(slotsCount, interfacesCount),
     budget,
   );
-  if (bytes === null) return null;
-  const pointers = new BinaryReader(bytes, true, METHOD_TABLE_FORMAT);
+  if (body === null) return null;
+  const { reader: pointers, offset: bOff } = body;
   for (let slot = 0; slot < slotsCount; slot++) {
     if (!budget.consumeWork(NATIVE_AOT_POINTER_BYTES)) return null;
     validation.itemsExamined++;
-    const target = pointers.word(methodTableSlotOffset(slot), 64);
+    const target = pointers.word(bOff + methodTableSlotOffset(slot), 64);
     if (target !== 0n && !image.isExecutable(target, budget)) return null;
   }
   for (let index = 0; index < interfacesCount; index++) {
     if (!budget.consumeWork(NATIVE_AOT_POINTER_BYTES)) return null;
     validation.itemsExamined++;
     const iface = pointers.word(
-      methodTableInterfaceOffset(slotsCount, index),
+      bOff + methodTableInterfaceOffset(slotsCount, index),
       64,
     );
-    if (iface !== 0n && image.read(iface, 20, budget) === null) return null;
+    if (iface !== 0n && image.readAt(iface, 20, budget) === null) return null;
   }
   return { address, flags, baseSize, related, slotsCount, interfacesCount };
 };
@@ -1112,32 +862,23 @@ const readRelativePointer = (
   address: bigint,
   budget: NativeAotParserBudget,
 ): bigint | null => {
-  const raw = image.read(address, 4, budget);
-  return raw === null
-    ? null
-    : address + BigInt(new BinaryReader(raw, true, NATIVE_AOT_FORMAT).i32(0));
+  const raw = image.readAt(address, 4, budget);
+  return raw === null ? null : address + BigInt(raw.reader.i32(raw.offset));
 };
 
-/** Exact UTF-8 length of JSON.stringify for a UTF-16 string without allocating it. */
 const jsonUtf16StringBytes = (
   fields: BinaryReader,
   codeUnits: number,
+  baseOffset = 0,
 ): number => {
   let total = 2;
   for (let index = 0; index < codeUnits; index++) {
-    const value = fields.u16(index * 2);
+    const value = fields.u16(baseOffset + index * 2);
     if (value === 0x22 || value === 0x5c) total += 2;
-    else if (value < 0x20)
-      total +=
-        value === 8 ||
-        value === 9 ||
-        value === 10 ||
-        value === 12 ||
-        value === 13
-          ? 2
-          : 6;
+    else if (value < 0x20) total += jsonControlEscapeLength(value);
     else if (value >= 0xd800 && value <= 0xdbff) {
-      const next = index + 1 < codeUnits ? fields.u16((index + 1) * 2) : 0;
+      const next =
+        index + 1 < codeUnits ? fields.u16(baseOffset + (index + 1) * 2) : 0;
       if (next >= 0xdc00 && next <= 0xdfff) {
         total += 4;
         index++;
@@ -1204,11 +945,6 @@ const hydrate = (
   let output = Buffer.alloc(initialCapacity);
   let outputLength = 0;
   let cursor = 4;
-  /** Reserve the next output bytes and return a view of the retained buffer.
-   * Writers must use only this view: growth replaces `output`, so a reference
-   * taken before reserving would write into the superseded buffer. Every byte
-   * of the view must be written because growth leaves new capacity
-   * uninitialized. */
   const reserveOutput = (length: number): Buffer => {
     if (
       !Number.isSafeInteger(length) ||
@@ -1261,8 +997,6 @@ const hydrate = (
   };
   const appendPtr = (target: bigint): void => {
     if (!budget.consumeWork(8)) parserBudgetExhausted(budget, "work");
-    // writeBigUInt64LE throws RangeError outside the unsigned 64-bit domain.
-    // That is a malformed fixup, not an unexpected parser failure.
     if (target < 0n || target > 0xffffffffffffffffn)
       throw new NativeAotAdmissionError({
         code: "hydration_failed",
@@ -1321,15 +1055,21 @@ const hydrate = (
           appendPtr(readFixup(payload));
           break;
         case 4:
+        case 5: {
+          const relative = command === 4;
+          const width = relative ? 4 : 8;
+          const appendFixup = relative ? appendRel : appendPtr;
           if (!budget.consumeWork(payload * 4))
             parserBudgetExhausted(budget, "work");
           if (
             payload > Math.floor((first.length - cursor) / 4) ||
-            payload > Math.floor((outputLimit - outputLength) / 4)
+            payload > Math.floor((outputLimit - outputLength) / width)
           )
             throw new NativeAotAdmissionError({
               code: "hydration_failed",
-              detail: "inline_relative_fixups_leave",
+              detail: relative
+                ? "inline_relative_fixups_leave"
+                : "inline_pointer_fixups_leave",
             });
           for (let i = 0; i < payload; i++) {
             const target = readRelativePointer(
@@ -1340,38 +1080,15 @@ const hydrate = (
             if (target === null)
               throw new NativeAotAdmissionError({
                 code: "hydration_failed",
-                detail: "invalid_inline_relative_pointer",
+                detail: relative
+                  ? "invalid_inline_relative_pointer"
+                  : "invalid_inline_pointer",
               });
             cursor += 4;
-            appendRel(target);
+            appendFixup(target);
           }
           break;
-        case 5:
-          if (!budget.consumeWork(payload * 4))
-            parserBudgetExhausted(budget, "work");
-          if (
-            payload > Math.floor((first.length - cursor) / 4) ||
-            payload > Math.floor((outputLimit - outputLength) / 8)
-          )
-            throw new NativeAotAdmissionError({
-              code: "hydration_failed",
-              detail: "inline_pointer_fixups_leave",
-            });
-          for (let i = 0; i < payload; i++) {
-            const target = readRelativePointer(
-              image,
-              dehydrated.start + BigInt(cursor),
-              budget,
-            );
-            if (target === null)
-              throw new NativeAotAdmissionError({
-                code: "hydration_failed",
-                detail: "invalid_inline_pointer",
-              });
-            cursor += 4;
-            appendPtr(target);
-          }
-          break;
+        }
         default:
           throw new NativeAotAdmissionError({
             code: "hydration_failed",
@@ -1488,7 +1205,7 @@ const discoverTables = (
   }
   let objectRoot = -1;
   let objectCount = 0;
-  candidates.forEach((candidate, index) => {
+  candidates.forEach("all", (candidate, index) => {
     if (
       candidate.flags !== 0x50000000 ||
       candidate.baseSize !== 0x18 ||
@@ -1497,8 +1214,6 @@ const discoverTables = (
       candidate.interfacesCount !== 0
     )
       return;
-    // The root heuristic samples its three declared slots and one following
-    // word. That extra word is outside the declared slot/interface arrays.
     const sampleBytes = (candidate.slotsCount + 1) * NATIVE_AOT_POINTER_BYTES;
     if (!budget.consumeWork(sampleBytes)) {
       truncated = true;
@@ -1525,17 +1240,8 @@ const discoverTables = (
     }
   });
   truncated ||= budget.truncationReason !== undefined;
-  if (objectCount !== 1 || objectRoot < 0 || truncated)
-    return {
-      tables: candidates,
-      pointerCount,
-      pointerSlotsExamined,
-      scanBytesExamined,
-      scanBytesOmitted: Math.max(0, totalScanBytes - scanBytesExamined),
-      methodTableValidationItemsExamined: validation.itemsExamined,
-      truncated,
-    };
-  truncated = !candidates.includeReachable(objectRoot, image);
+  if (objectCount === 1 && objectRoot >= 0 && !truncated)
+    truncated = !candidates.includeReachable(objectRoot, image);
   return {
     tables: candidates,
     pointerCount,
@@ -1547,7 +1253,6 @@ const discoverTables = (
   };
 };
 
-/** Parse only the captured x64 PE snapshot. No file reads or Ghidra database writes occur here. */
 export const parseNativeAotPe = (
   bytes: Buffer,
   expectedSha256: string,
@@ -1555,17 +1260,7 @@ export const parseNativeAotPe = (
   loadedImageBase?: string,
   limits = nativeAotParserLimitsFor(bytes.byteLength),
 ): NativeAotPeResult => {
-  if (!Number.isSafeInteger(maximumSummaryBytes) || maximumSummaryBytes < 0)
-    throw new AnalysisInputError("parse_native_aot_pe", undefined, [
-      {
-        path: ["maximumSummaryBytes"],
-        reason: "out_of_range",
-        minimum: 0,
-        ...(Number.isFinite(maximumSummaryBytes)
-          ? { observed: maximumSummaryBytes }
-          : {}),
-      },
-    ]);
+  assertSummaryBudget(maximumSummaryBytes);
   const invalidLimit = (
     Object.entries(limits) as readonly (readonly [string, number])[]
   ).find(([, limit]) => !Number.isSafeInteger(limit) || limit < 0);
@@ -1581,14 +1276,11 @@ export const parseNativeAotPe = (
       },
     ]);
   if (bytes.byteLength > limits.sourceBytes)
-    return parsedSummary(
-      nativeAotSnapshotOverCapacity(
-        expectedSha256,
-        bytes.byteLength,
-        maximumSummaryBytes,
-        limits,
-      ),
+    return nativeAotSnapshotOverCapacity(
+      expectedSha256,
+      bytes.byteLength,
       maximumSummaryBytes,
+      limits,
     );
   const sha256 = sha256Hex(bytes);
   if (sha256 !== expectedSha256)
@@ -1710,8 +1402,6 @@ export const parseNativeAotPe = (
     hydration = nativeAotHydrationFailure(cause, budget);
   }
   const discovered = discoverTables(image, overlay, budget);
-  // Repeated regions are ambiguous: the scan reads neither rather than
-  // choosing one by position, and the report is partial.
   const frozenRegion = uniqueKeyed(byType, FROZEN_OBJECT_REGION);
   const frozen = frozenRegion.ok ? frozenRegion.value : undefined;
   const isRecoveredStringTable = (address: bigint): boolean => {
@@ -1819,8 +1509,6 @@ export const parseNativeAotPe = (
   } satisfies Omit<NativeAotReport["coverage"], "frozen_string_candidates">;
   const budgetSkeleton = {
     ...reportFacts,
-    // A later truncated report replaces a null discovery reason. Reserve the
-    // longest truncation code so that replacement still fits the same budget.
     reason:
       discoveryReason ??
       ({
@@ -1835,8 +1523,6 @@ export const parseNativeAotPe = (
     frozen_strings_omitted: frozenCandidateBound,
     coverage: {
       ...coverageFacts,
-      // Reserve the largest numeric encodings used by the eventual coverage
-      // fields so the summary budget remains valid after frozen-region work.
       work_units_examined: budget.limits.workUnits,
       working_memory_bytes_peak: budget.limits.workingMemoryBytes,
       truncation_reason: "working-memory-budget",
@@ -1852,15 +1538,15 @@ export const parseNativeAotPe = (
   if (remainingSummaryBytes < 0)
     throw reportBudgetRefusal("summary_exceeds_budget", maximumSummaryBytes);
   let typesOmitted = 0;
-  discovered.tables.forEachIncluded((table) => {
-    const row: NativeAotType = { address: hex(table.address), type: null };
+  discovered.tables.forEach("included", (table) => {
+    const addr = hex(table.address);
     const rowBytes =
-      Buffer.byteLength(JSON.stringify(row)) + (types.length > 0 ? 1 : 0);
+      TYPE_ROW_FIXED_BYTES + addr.length + (types.length > 0 ? 1 : 0);
     if (rowBytes > remainingSummaryBytes) {
       typesOmitted++;
       return;
     }
-    types.push(row);
+    types.push({ address: addr, type: null });
     remainingSummaryBytes -= rowBytes;
   });
   if (frozen !== undefined) {
@@ -1886,15 +1572,13 @@ export const parseNativeAotPe = (
         continue;
       }
       frozenCandidates++;
-      const rawLength = image.read(address + 8n, 4, budget);
+      const rawLength = image.readAt(address + 8n, 4, budget);
       if (budget.truncationReason !== undefined) {
         frozenScanTruncated = true;
         break;
       }
       const length =
-        rawLength === null
-          ? null
-          : new BinaryReader(rawLength, true, NATIVE_AOT_FORMAT).u32(0);
+        rawLength === null ? null : rawLength.reader.u32(rawLength.offset);
       if (length === null || address + 14n + BigInt(length) * 2n > frozen.end) {
         address += 8n;
         continue;
@@ -1904,19 +1588,16 @@ export const parseNativeAotPe = (
         frozenScanTruncated = true;
         break;
       }
-      // NativeAOT's System.String layout is the object header, 32-bit length,
-      // UTF-16 payload, then the terminating code unit. The payload starts at
-      // +12, not +16 (the latter silently shifts every decoded string by two
-      // characters and includes adjacent object padding).
-      const raw = image.read(address + 12n, stringBytes, budget);
+      const rawLoc = image.readAt(address + 12n, stringBytes, budget);
       if (budget.truncationReason !== undefined) {
         frozenScanTruncated = true;
         break;
       }
       frozenStringDataBytesExamined += stringBytes;
-      const fields =
-        raw === null ? null : new BinaryReader(raw, true, NATIVE_AOT_FORMAT);
-      if (fields === null || fields.u16(length * 2) !== 0) {
+      if (
+        rawLoc === null ||
+        rawLoc.reader.u16(rawLoc.offset + length * 2) !== 0
+      ) {
         address += 8n;
         continue;
       }
@@ -1924,22 +1605,24 @@ export const parseNativeAotPe = (
         frozenScanTruncated = true;
         break;
       }
-      const rowPrefixBytes = Buffer.byteLength(
-        JSON.stringify({ address: hex(address), value: "" }),
-      );
+      const addrHex = hex(address);
       const rowBytes =
-        rowPrefixBytes -
-        2 +
-        jsonUtf16StringBytes(fields, length) +
+        STRING_ROW_FIXED_BYTES +
+        addrHex.length +
+        jsonUtf16StringBytes(rawLoc.reader, length, rawLoc.offset) +
         (frozenStrings.length > 0 ? 1 : 0);
       if (rowBytes > remainingSummaryBytes) {
         frozenStringsOmitted++;
         address += 8n;
         continue;
       }
+      const raw = rawLoc.reader.bytes.subarray(
+        rawLoc.offset,
+        rawLoc.offset + stringBytes,
+      );
       const row: NativeAotString = {
-        address: hex(address),
-        value: fields.bytes.toString("utf16le", 0, length * 2),
+        address: addrHex,
+        value: raw.toString("utf16le", 0, length * 2),
       };
       frozenStrings.push(row);
       remainingSummaryBytes -= rowBytes;
@@ -1976,41 +1659,33 @@ export const parseNativeAotPe = (
       ? {}
       : { truncation_reason: truncationReason }),
   };
-  const summary: NativeAotReport = partial
-    ? truncated
+  const complete = {
+    ...reportFacts,
+    status: "complete",
+    reason: null,
+    types,
+    frozen_strings: frozenStrings,
+    truncated: false,
+    types_omitted: 0,
+    frozen_strings_omitted: 0,
+    coverage: examinedCoverage,
+  } as const satisfies NativeAotReport;
+  let summary: NativeAotReport = complete;
+  if (partial) {
+    const incomplete = {
+      ...complete,
+      status: "partial",
+      reason: publishedReason,
+    } as const;
+    summary = truncated
       ? {
-          ...reportFacts,
-          status: "partial",
-          reason: publishedReason,
-          types,
-          frozen_strings: frozenStrings,
+          ...incomplete,
           truncated: true,
           types_omitted: typesOmitted,
           frozen_strings_omitted: frozenStringsOmitted,
-          coverage: examinedCoverage,
         }
-      : {
-          ...reportFacts,
-          status: "partial",
-          reason: publishedReason,
-          types,
-          frozen_strings: frozenStrings,
-          truncated: false,
-          types_omitted: 0,
-          frozen_strings_omitted: 0,
-          coverage: examinedCoverage,
-        }
-    : {
-        ...reportFacts,
-        status: "complete",
-        reason: null,
-        types,
-        frozen_strings: frozenStrings,
-        truncated: false,
-        types_omitted: 0,
-        frozen_strings_omitted: 0,
-        coverage: examinedCoverage,
-      };
+      : incomplete;
+  }
   if (Buffer.byteLength(JSON.stringify(summary)) > maximumSummaryBytes)
     throw reportBudgetRefusal(
       "summary_exceeded_after_serialization",
@@ -2162,18 +1837,14 @@ export const parseNativeAotPe = (
       table.slotsCount,
       table.interfacesCount,
     );
-    // The descriptor size is independent of the source table size. Admit the
-    // output representation first, then bound source hashing by parser work.
     const descriptor = {
       address: hex(table.address),
       size_bytes: tableBytes,
       sha256: "0".repeat(64),
       file_offset: null,
     };
-    const withDescriptor = { ...metadata, derived_memory: descriptor };
     const descriptorBytes =
-      Buffer.byteLength(JSON.stringify(withDescriptor)) -
-      Buffer.byteLength(JSON.stringify(metadata));
+      Buffer.byteLength(JSON.stringify(descriptor)) - "null".length;
     if (descriptorBytes <= remaining && detailBudget.consumeWork(tableBytes)) {
       const raw = image.read(table.address, tableBytes, detailBudget);
       if (raw !== null) {

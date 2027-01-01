@@ -2,7 +2,6 @@ import { z } from "zod";
 import { digestSchema } from "./digests.js";
 import { absoluteLocalPathStringSchema } from "./localPath.js";
 
-/** Compact source facts supplied by the provider for one observation. */
 export const analysisSourceDescriptorSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("file-range"),

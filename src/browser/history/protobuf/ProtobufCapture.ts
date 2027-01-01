@@ -1,3 +1,4 @@
+import { isRecord } from "../../../kernel/isRecord.js";
 import { unescapeJsonPointerToken } from "../../../domain/jsonPointer.js";
 import { captureBudgets } from "../CaptureBudgets.js";
 import { isAbsolute } from "node:path";
@@ -44,11 +45,8 @@ import { sha256Hex } from "../../../kernel/sha256Hex.js";
 const object = (
   value: JsonValue | undefined,
 ): Readonly<Record<string, JsonValue>> | undefined =>
-  value !== null && typeof value === "object" && !Array.isArray(value)
-    ? value
-    : undefined;
+  isRecord(value) ? value : undefined;
 
-/** Exclude the original encoded representation as well as its decoding sidecar. */
 const excludeBody = (
   record: WebNetworkCaptureRecord,
   pointer: string,
@@ -112,7 +110,6 @@ const mediaType =
 const mimeParameter =
   /([!#$%&'*+.^_`|~0-9A-Za-z-]+)=([!#$%&'*+.^_`|~0-9A-Za-z-]+|"(?:[\t \x21\x23-\x5b\x5d-\x7e\x80-\xff]|\\[\t \x21-\x7e\x80-\xff])*")/y;
 
-/** Strict admission keeps malformed/duplicate parameters visible instead of repairing them. */
 const protobufMediaType = (
   value: string | undefined,
 ): ProtobufMimeAdmission => {
@@ -182,7 +179,9 @@ const protobufMediaType = (
   });
 };
 
-/** Format-aware owner of body metadata; callers never reinterpret producer JSON. */
+const declaredFraming = (profile: ProtobufMimeAdmission) =>
+  profile.ok ? profile.value.framing : profile.error.declaredFraming;
+
 const bodyMetadata = (
   record: WebNetworkCaptureRecord,
   pointer: string,
@@ -209,7 +208,7 @@ const bodyMetadata = (
   if (message === undefined) return undefined;
   const headers = new Map<string, string | undefined>();
   let headerProfile = protobufMediaType(undefined);
-  let headerDeclaredFraming: ProtobufDecoding["framing"] | undefined;
+  const declaredFramings = new Set<ProtobufDecoding["framing"]>();
   let headerNamesKnown = Array.isArray(message.headers);
   if (Array.isArray(message.headers)) {
     for (const [index, item] of message.headers.entries()) {
@@ -237,9 +236,8 @@ const bodyMetadata = (
         const previous = headers.get(key);
         if (key === "content-type") {
           const nextProfile = protobufMediaType(knownValue);
-          const nextDeclaredFraming = nextProfile.ok
-            ? nextProfile.value.framing
-            : nextProfile.error.declaredFraming;
+          const framing = declaredFraming(nextProfile);
+          if (framing !== undefined) declaredFramings.add(framing);
           const agrees =
             previous !== undefined &&
             knownValue !== undefined &&
@@ -247,10 +245,6 @@ const bodyMetadata = (
             nextProfile.ok &&
             headerProfile.value.key === nextProfile.value.key;
           const first = !headers.has(key);
-          headerDeclaredFraming =
-            first || headerDeclaredFraming === nextDeclaredFraming
-              ? nextDeclaredFraming
-              : undefined;
           headers.set(key, first ? knownValue : agrees ? previous : undefined);
           headerProfile = first
             ? nextProfile
@@ -259,7 +253,6 @@ const bodyMetadata = (
               : protobufMediaType(undefined);
           continue;
         }
-        // Other repeated declarations agree only when known and equal.
         headers.set(
           key,
           !headers.has(key)
@@ -273,31 +266,23 @@ const bodyMetadata = (
       } else headerNamesKnown = false;
     }
   }
-  // A visible declaration selects framing. Absence is established only when every header
-  // name is known; excluded or conflicting values leave framing applicability unknown.
   const header = headers.get("content-type");
   if (format === "har") {
     if (
       pointer !== `/${side}/${side === "request" ? "postData" : "content"}/text`
     )
       return undefined;
-    // HAR requires a string mimeType; any other value is an excluded declaration.
     const mimeType = object(
       message[side === "request" ? "postData" : "content"],
     )?.mimeType;
     const contentType = typeof mimeType === "string" ? mimeType : undefined;
     const profile = protobufMediaType(contentType);
-    // An independent header still identifies transport sanitization, not the
-    // excluded producer MIME field's automatic interpretation.
+    const framing = declaredFraming(profile);
+    if (framing !== undefined) declaredFramings.add(framing);
     return {
       contentType,
       mimeProfile: profile,
-      declaredFraming:
-        contentType === undefined
-          ? headerDeclaredFraming
-          : profile.ok
-            ? profile.value.framing
-            : profile.error.declaredFraming,
+      declaredFramings,
       contentTypeKnown: contentType !== undefined,
       httpIdentityKnown: true,
       httpCodingKnown: true,
@@ -308,7 +293,7 @@ const bodyMetadata = (
   return {
     contentType: header,
     mimeProfile: headerProfile,
-    declaredFraming: headerDeclaredFraming,
+    declaredFramings,
     contentTypeKnown:
       header !== undefined ||
       (headerNamesKnown && !headers.has("content-type")),
@@ -321,7 +306,6 @@ const bodyMetadata = (
       headerNamesKnown &&
       ["content-encoding", "transfer-encoding"].every(
         (name) =>
-          // HTTP OWS is SP/HTAB; require the entire identity token, including EOF.
           !headers.has(name) ||
           /^[ \t]*identity[ \t]*(?![\s\S])/i.test(headers.get(name) ?? ""),
       ),
@@ -347,6 +331,48 @@ export interface PreparedProtobufCapture {
   readonly incomplete: boolean;
 }
 
+const preflightBody = async (
+  body: Buffer,
+  {
+    selected,
+    declared,
+  }: {
+    selected: ProtobufDecoding["framing"] | undefined;
+    declared: ReadonlySet<ProtobufDecoding["framing"]>;
+  },
+  redactions: CaptureRedaction,
+  signal?: AbortSignal,
+) => {
+  const framings =
+    selected === undefined ? declared : new Set([selected, ...declared]);
+  const exclusions = {
+    decoded: (data: Uint8Array) =>
+      redactions.sensitiveBytes(
+        Buffer.from(data.buffer, data.byteOffset, data.byteLength),
+      ),
+    header: isCaptureCredentialHeaderBytes,
+  };
+  let interpretation: PreparedProtobufBody | undefined;
+  let credentialsChecked = true;
+  for (const framing of framings) {
+    const prepared = await prepareProtobufBody(
+      body,
+      framing,
+      exclusions,
+      signal,
+    );
+    if (prepared.excluded !== undefined)
+      return {
+        interpretation: undefined,
+        credentialsChecked: true,
+        excluded: prepared.excluded,
+      };
+    if (framing === selected) interpretation = prepared;
+    credentialsChecked &&= prepared.credentialsChecked;
+  }
+  return { interpretation, credentialsChecked, excluded: undefined };
+};
+
 /** Sanitize every selected body before any schema acquisition or field-expansion failure.
  * Until this stage completes, the caller must not publish the original source as partial Evidence.
  */
@@ -366,6 +392,9 @@ export const prepareCaptureProtobuf = async (
   const records: { record: WebNetworkCaptureRecord; bodies: PreparedBody[] }[] =
     [];
   const options = input.protobuf;
+  const explicitFraming =
+    options?.framing === "auto" ? undefined : options?.framing;
+  const automaticSelected = explicitFraming === undefined;
   const pointers =
     options?.body_pointers === undefined
       ? undefined
@@ -383,40 +412,40 @@ export const prepareCaptureProtobuf = async (
     );
     for (const field of record.binary_fields) {
       await work.checkpoint();
-      if (pointers !== undefined && !pointers.has(field.pointer)) continue;
+      const interpret = pointers?.has(field.pointer) ?? true;
       const metadata = bodyMetadata(
         record,
         field.pointer,
         input.format,
         binaryByPointer,
       );
-      // Framing overrides interpret bodies; header and extension bytes remain their own facts.
       if (metadata === undefined) continue;
       if (field.state !== "retained") {
-        incomplete = true;
+        incomplete ||= interpret;
         continue;
       }
-      const { contentType, mimeProfile, declaredFraming } = metadata;
+      const { contentType, mimeProfile, declaredFramings } = metadata;
       const automatic = mimeProfile.ok ? mimeProfile.value.framing : undefined;
-      const automaticSelected =
-        options?.framing === undefined || options.framing === "auto";
-      if (!mimeProfile.ok) {
+      if (interpret && !mimeProfile.ok) {
         if (automaticSelected) incomplete = true;
         record.limitations.push(mimeProfile.error.issue);
       }
-      if (automaticSelected && !metadata.contentTypeKnown && field.bytes > 0) {
+      if (
+        interpret &&
+        automaticSelected &&
+        !metadata.contentTypeKnown &&
+        field.bytes > 0
+      ) {
         incomplete = true;
         record.limitations.push(
           "Selected body's MIME metadata is excluded, conflicting or unavailable, so automatic protobuf framing applicability is unknown; its retained bytes were not interpreted. Select explicit framing to decode them.",
         );
       }
-      const framing =
-        options?.framing === undefined || options.framing === "auto"
-          ? (automatic ?? declaredFraming)
-          : options.framing;
-      if (framing === undefined) {
-        continue;
-      }
+      const framing = interpret
+        ? (explicitFraming ??
+          (metadata.contentTypeKnown ? automatic : undefined))
+        : undefined;
+      if (framing === undefined && declaredFramings.size === 0) continue;
       if (
         field.bytes > captureBudgets().inputBytes ||
         field.content_base64.length >
@@ -436,38 +465,20 @@ export const prepareCaptureProtobuf = async (
               "Retained protobuf bytes contradict their source descriptor",
           },
         ]);
-      const exclusions = {
-        decoded: (data: Uint8Array) =>
-          redactions.sensitiveBytes(
-            Buffer.from(data.buffer, data.byteOffset, data.byteLength),
-          ),
-        header: isCaptureCredentialHeaderBytes,
-      };
-      const prepared = await prepareProtobufBody(
-        body,
-        framing,
-        exclusions,
-        signal,
-      );
-      // Caller overrides do not turn off exclusions for the transport declared by the source.
-      const declared =
-        prepared.excluded === undefined &&
-        declaredFraming !== undefined &&
-        declaredFraming !== framing
-          ? await prepareProtobufBody(body, declaredFraming, exclusions, signal)
-          : prepared;
-      const excluded = prepared.excluded ?? declared.excluded;
+      const { interpretation, credentialsChecked, excluded } =
+        await preflightBody(
+          body,
+          { selected: framing, declared: declaredFramings },
+          redactions,
+          signal,
+        );
       if (excluded !== undefined) {
         excludeBody(record, field.pointer, excluded);
         binaryByPointer.delete(field.pointer);
-        incomplete = true;
+        incomplete ||= interpret;
         continue;
       }
-      // Analysis eligibility never bypasses the independent source exclusions.
-      if (
-        !metadata.httpCodingKnown &&
-        (!prepared.credentialsChecked || !declared.credentialsChecked)
-      )
+      if (!metadata.httpCodingKnown && !credentialsChecked)
         throw new AnalysisCapabilityUnavailableError(
           input.format,
           "inspect_web_network_capture",
@@ -478,6 +489,7 @@ export const prepareCaptureProtobuf = async (
               "Use a capture with available HTTP coding metadata, or select records whose transport can be inspected. Unchecked source bytes were not published.",
           },
         );
+      if (!interpret) continue;
       if (!metadata.httpIdentityKnown) {
         incomplete = true;
         record.limitations.push(
@@ -485,15 +497,19 @@ export const prepareCaptureProtobuf = async (
         );
         continue;
       }
-      if (automaticSelected && (!mimeProfile.ok || !metadata.contentTypeKnown))
-        continue;
-      bodies.push({ field, body, contentType, framing, prepared });
+      if (framing !== undefined && interpretation !== undefined)
+        bodies.push({
+          field,
+          body,
+          contentType,
+          framing,
+          prepared: interpretation,
+        });
     }
   }
   return { records, incomplete };
 };
 
-/** Interpret the sanitized source once, inside the capture adapter's owned operation. */
 export const decodeCaptureProtobuf = async (
   capture: WebNetworkCapture,
   input: InspectWebNetworkCaptureInput,
@@ -554,7 +570,6 @@ export const decodeCaptureProtobuf = async (
         cause,
       );
       const snapshot = completedStableArtifactObservation(cause, path);
-      // The caller retains the sanitized capture as its partial observation.
       if (snapshot !== undefined)
         failure.retainDiagnostics({ descriptor_set_snapshot: snapshot });
       throw failure;
@@ -579,7 +594,7 @@ export const decodeCaptureProtobuf = async (
       ]);
     schema = admitted.value;
     schemaSource = {
-      decoder: "protobuf-es-2.16.0",
+      decoder: "protobuf-es-2.17.0",
       descriptor_set_path: redact(path),
       descriptor_set_sha256: snapshot.sha256,
       descriptor_set_bytes: snapshot.bytes.length,

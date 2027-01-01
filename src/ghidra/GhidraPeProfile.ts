@@ -10,7 +10,6 @@ import {
 
 const PDB_LOCATOR_INLINE_BYTE_BUDGET = 1024;
 
-/** Establish equivalence only for the declared fields and recognized formats. */
 const reportedPdbMatchesDeclaration = (
   declared: PeCodeViewRecord,
   reported: NonNullable<GhidraSessionInfo["pdb"]>,
@@ -44,7 +43,6 @@ const reportedPdbMatchesDeclaration = (
   );
 };
 
-/** Measure JSON quotes, escapes and UTF-8 without allocating the encoded string. */
 const pdbLocatorFitsInlineBudget = (value: string): boolean => {
   if (value.length * 6 + 2 <= PDB_LOCATOR_INLINE_BYTE_BUDGET) return true;
   if (value.length + 2 > PDB_LOCATOR_INLINE_BYTE_BUDGET) return false;
@@ -52,7 +50,6 @@ const pdbLocatorFitsInlineBudget = (value: string): boolean => {
 };
 
 const declaredPdbLocator = (record: PeCodeViewRecord): string => {
-  // Include JSON escaping in the inline budget before building that representation.
   if (
     record.pdbFileName !== null &&
     pdbLocatorFitsInlineBudget(record.pdbFileName)
@@ -68,7 +65,6 @@ const declaredPdbLocator = (record: PeCodeViewRecord): string => {
   return `(declared locator${record.pdbFileName === null ? " with unknown path encoding" : ""} omitted from this inline caveat: ${PDB_LOCATOR_INLINE_BYTE_BUDGET}-byte resource budget)`;
 };
 
-/** Use reported Program facts first, retaining declared PE facts as a fallback. */
 export const ghidraPePdbLimitations = (
   target: BinaryTarget,
   pdb: GhidraSessionInfo["pdb"],

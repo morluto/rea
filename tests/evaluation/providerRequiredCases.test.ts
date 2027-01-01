@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { writeFile } from "node:fs/promises";
+import { symlink, writeFile } from "node:fs/promises";
 import { join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
@@ -153,6 +153,25 @@ processTest(
         await run("packet", path),
         '{"code":"report_path_outside_checkout"}',
       );
+  },
+);
+
+processTest(
+  "rejects a report reached through a symlink outside the checkout",
+  async ({ processes }) => {
+    const { cwd } = await checkReport(processes);
+    const outside = await createTestTempDirectory("rea-required-outside-");
+    const outsideReport = join(outside, "report.json");
+    await writeFile(outsideReport, JSON.stringify(report(cwd, "packet")));
+    await symlink(outsideReport, join(cwd, "report-link.json"));
+    expectRefusal(
+      await processes.run(
+        process.execPath,
+        [script, "packet", "report-link.json"],
+        { cwd },
+      ),
+      '{"code":"report_path_outside_checkout"}',
+    );
   },
 );
 

@@ -32,12 +32,10 @@ const solve = z.strictObject({
     ),
 });
 
-/** The tool that runs a bundle's task in fresh computers and records how hard it is. */
 export const MEASURE_BUILD_TASK_CONTRACT = {
   name: "measure_build_task",
   ...toolContractMetadata(
     "measure_build_task",
-    // Runs the bundle's task in fresh computers and writes its record into the bundle.
     toolEffects({
       writesFilesystem: true,
       launchesProcess: true,

@@ -1,3 +1,4 @@
+import { noProviderEffects } from "../../../tests/fixtures/analysisExecution.js";
 import { unknownTarget } from "../../domain/targetIdentity.js";
 import { displayedEvidenceSubject } from "../../../tests/fixtures/evidenceSubject.js";
 import { describe, expect, it } from "vitest";
@@ -18,12 +19,15 @@ import {
 import { createAnalysisExecutionEvidence } from "../../domain/analysisObservation.js";
 import {
   createEvidenceBundle,
+  createImmutableEvidenceBundle,
   evidenceBundleForTarget,
 } from "../../domain/evidenceBundle.js";
 import { ok } from "../../domain/result.js";
 import { createAnalysisExecution } from "../../ports/AnalysisProvider.js";
 import {
+  createAnalysisSnapshotEntry,
   createAnalysisSnapshotWorkflowEntry,
+  immutableAnalysisSnapshot,
   parseAnalysisSnapshot,
   serializeAnalysisSnapshot,
   snapshotEvidenceForQuery,
@@ -31,6 +35,7 @@ import {
   snapshotTarget,
 } from "../../domain/analysisSnapshot.js";
 import { REA_WORKFLOW_PROVIDER } from "../../domain/investigationProviders.js";
+import { APPLE_DISPATCH_METADATA_ANALYSIS_PROFILE } from "../../native/NativeMacOSProviderMetadata.js";
 import { workflowAnalysisProfile } from "../WorkflowAnalysisProfile.js";
 import type {
   AnalysisOperation,
@@ -39,11 +44,27 @@ import type {
 import {
   AnalysisSnapshotCache,
   isSnapshotCacheable,
+  replaysOnlyFromImportedSnapshot,
   isSourceEvidenceRetainable,
 } from "./AnalysisSnapshotCache.js";
 import { EvidenceLedger } from "../investigation/EvidenceLedger.js";
 
 import { nativeCallGraphSchema } from "../../domain/native/nativeCallGraph.js";
+
+type SnapshotRecord = Parameters<AnalysisSnapshotCache["record"]>[0];
+
+const recordProcedureInfo = (
+  cache: AnalysisSnapshotCache,
+  parameters: SnapshotRecord["parameters"],
+  execution: SnapshotRecord["execution"],
+) =>
+  cache.record({
+    target: ANALYSIS_SNAPSHOT_TARGET,
+    profile: ANALYSIS_SNAPSHOT_PROFILE,
+    operation: "procedure_info",
+    parameters,
+    execution,
+  });
 
 it.each(["provider", "workflow"] as const)(
   "owns nested %s execution data before returning control to callers",
@@ -68,6 +89,7 @@ it.each(["provider", "workflow"] as const)(
         relationshipCoverage: {
           status: "partial",
           limitations: ["original coverage"],
+          limited_directions: ["callers", "callees"],
         },
       },
     );
@@ -116,17 +138,15 @@ it("exports independent nested query, workflow and Evidence payloads", () => {
   const result = { nested: [{ text: "ret" }], name: "main" };
   const parameters = { address: "0x1000", document: "fixture" };
   const workflowProfile = workflowAnalysisProfile(profile);
-  cache.record({
-    target,
-    profile,
-    operation: "procedure_info",
+  recordProcedureInfo(
+    cache,
     parameters,
-    execution: createAnalysisExecution(result, ANALYSIS_SNAPSHOT_PROVIDER, {
+    createAnalysisExecution(result, ANALYSIS_SNAPSHOT_PROVIDER, {
       subject: target,
       analysisProfile: profile,
       rawResult: result,
     }),
-  });
+  );
   cache.recordWorkflow({
     target,
     profile,
@@ -166,7 +186,6 @@ it("exports independent nested query, workflow and Evidence payloads", () => {
     '"ret"',
     '"changed"',
   );
-  // Mutate the returned graph itself, including every duplicated JSON result.
   for (const payload of [
     ...exported.value.entries.flatMap(({ execution }) => [
       execution.result,
@@ -252,7 +271,6 @@ it.each(["provider", "workflow"] as const)(
         name: "display-only-name",
       }),
     };
-    // A different observation for this exact query is not the entry's dependency.
     const alternative = createEvidence(target, provider, {
       operation,
       parameters,
@@ -272,8 +290,6 @@ it.each(["provider", "workflow"] as const)(
         }),
       };
     };
-    // Name-only changes, a different result for this query, and source
-    // changes do not rewrite the cached entry's own subject.
     const unrelated = ledger.import(
       createEvidenceBundle([
         nameOnly,
@@ -400,16 +416,14 @@ it("counts newly retained direct and workflow bindings when staging", () => {
   const profile = ANALYSIS_SNAPSHOT_PROFILE;
   const parameters = { address: "0x1000" };
   const workflowProfile = workflowAnalysisProfile(profile, "trace_feature");
-  source.record({
-    target,
-    profile,
-    operation: "procedure_info",
+  recordProcedureInfo(
+    source,
     parameters,
-    execution: createAnalysisExecution("direct", ANALYSIS_SNAPSHOT_PROVIDER, {
+    createAnalysisExecution("direct", ANALYSIS_SNAPSHOT_PROVIDER, {
       subject: target,
       analysisProfile: profile,
     }),
-  });
+  );
   source.recordWorkflow({
     target,
     profile,
@@ -465,22 +479,16 @@ it("rebinds replayed target subjects while preserving child artifact subjects", 
   const relocatedTarget = { ...target, path: "/tmp/relocated-app" };
   const parameters = { address: "0x1000" };
   const locations = [{ kind: "address" as const, address: "0x1000" }];
-  cache.record({
-    target,
-    profile,
-    operation: "procedure_info",
+  recordProcedureInfo(
+    cache,
     parameters,
-    execution: createAnalysisExecution(
-      { name: "main" },
-      ANALYSIS_SNAPSHOT_PROVIDER,
-      {
-        subject: target,
-        rawResult: { provider: "raw" },
-        locations,
-        analysisProfile: profile,
-      },
-    ),
-  });
+    createAnalysisExecution({ name: "main" }, ANALYSIS_SNAPSHOT_PROVIDER, {
+      subject: target,
+      rawResult: { provider: "raw" },
+      locations,
+      analysisProfile: profile,
+    }),
+  );
 
   const replayedTarget = cache.lookup(
     relocatedTarget,
@@ -498,21 +506,86 @@ it("rebinds replayed target subjects while preserving child artifact subjects", 
     format: "zip" as const,
   };
   const childParameters = { address: "0x2000" };
-  cache.record({
-    target,
-    profile,
-    operation: "procedure_info",
-    parameters: childParameters,
-    execution: createAnalysisExecution(
-      { name: "child" },
-      ANALYSIS_SNAPSHOT_PROVIDER,
-      { subject: childSubject, analysisProfile: profile },
-    ),
-  });
+  recordProcedureInfo(
+    cache,
+    childParameters,
+    createAnalysisExecution({ name: "child" }, ANALYSIS_SNAPSHOT_PROVIDER, {
+      subject: childSubject,
+      analysisProfile: profile,
+    }),
+  );
   expect(
     cache.lookup(relocatedTarget, profile, "procedure_info", childParameters)
       ?.subject,
   ).toMatchObject(childSubject);
+});
+
+it("keeps one exportable binding when a query switches between provider and workflow", () => {
+  const target = ANALYSIS_SNAPSHOT_TARGET;
+  const profile = ANALYSIS_SNAPSHOT_PROFILE;
+  const operation = "inspect_native_dispatch_metadata";
+  const parameters = { max_records: 10 };
+  const query = { target, profile, operation, parameters } as const;
+  const workflowProfile = workflowAnalysisProfile(profile, operation);
+  const observed = createEvidence(target, ANALYSIS_SNAPSHOT_PROVIDER, {
+    operation,
+    parameters,
+    result: "direct",
+    analysisProfile: profile,
+  });
+  const derived = createEvidence(target, REA_WORKFLOW_PROVIDER, {
+    operation,
+    parameters,
+    result: "workflow",
+    analysisProfile: workflowProfile,
+    confidence: "derived",
+    evidenceLinks: [observed.evidence_id],
+  });
+  const bundle = createEvidenceBundle([observed, derived]);
+  const provider = {
+    ...query,
+    execution: createAnalysisExecution("direct", ANALYSIS_SNAPSHOT_PROVIDER, {
+      subject: target,
+      analysisProfile: profile,
+    }),
+  };
+  const workflow = {
+    ...query,
+    execution: {
+      ...snapshotExecution(
+        createAnalysisExecution("workflow", REA_WORKFLOW_PROVIDER, {
+          subject: target,
+        }),
+      ),
+      analysisProfile: workflowProfile,
+    },
+  };
+  const source = new AnalysisSnapshotCache();
+  const exported = (cache: AnalysisSnapshotCache) => {
+    const snapshot = cache.export(target, profile, bundle);
+    if (!snapshot.ok) throw snapshot.error;
+    return snapshot.value;
+  };
+  source.record(provider);
+  const direct = exported(source);
+  source.recordWorkflow(workflow);
+  const composed = exported(source);
+  expect(composed.entries).toEqual([]);
+  expect(composed.workflow_entries).toHaveLength(1);
+  expect(composed.evidence_bundle.records).toHaveLength(2);
+  source.record(provider);
+  expect(exported(source)).toEqual(direct);
+
+  const cache = new AnalysisSnapshotCache();
+  const lookup = () => cache.lookup(target, profile, operation, parameters);
+  expect(cache.stage(direct)).toBe(1);
+  expect(lookup()?.evidenceId).toBe(observed.evidence_id);
+  expect(cache.stage(composed)).toBe(0);
+  expect(lookup()).toBeUndefined();
+  expect(exported(cache)).toEqual(composed);
+  expect(cache.stage(direct)).toBe(0);
+  expect(lookup()?.evidenceId).toBe(observed.evidence_id);
+  expect(exported(cache)).toEqual(direct);
 });
 
 it("binds an omitted subject to the selected target in snapshot replay", () => {
@@ -527,13 +600,7 @@ it("binds an omitted subject to the selected target in snapshot replay", () => {
     { analysisProfile: profile },
   );
   expect(execution).not.toHaveProperty("subject");
-  cache.record({
-    target,
-    profile,
-    operation: "procedure_info",
-    parameters,
-    execution,
-  });
+  recordProcedureInfo(cache, parameters, execution);
 
   const snapshot = cache.export(
     target,
@@ -573,17 +640,14 @@ it("preserves an explicitly unbound subject through snapshot replay", () => {
   const target = ANALYSIS_SNAPSHOT_TARGET;
   const profile = ANALYSIS_SNAPSHOT_PROFILE;
   const parameters = { address: "0x3000" };
-  cache.record({
-    target,
-    profile,
-    operation: "procedure_info",
+  recordProcedureInfo(
+    cache,
     parameters,
-    execution: createAnalysisExecution(
-      { name: "unbound" },
-      ANALYSIS_SNAPSHOT_PROVIDER,
-      { subject: null, analysisProfile: profile },
-    ),
-  });
+    createAnalysisExecution({ name: "unbound" }, ANALYSIS_SNAPSHOT_PROVIDER, {
+      subject: null,
+      analysisProfile: profile,
+    }),
+  );
 
   expect(
     cache.lookup(
@@ -620,8 +684,6 @@ describe("analysis snapshot cache capacity", () => {
         ...workflowInput,
         parameters: { query: String(index) },
       });
-    // Staging and recording both spend the same budget; an existing query can
-    // still be refreshed when no space remains for a new binding.
     const directInput = {
       target,
       profile,
@@ -634,10 +696,16 @@ describe("analysis snapshot cache capacity", () => {
       ),
     };
     cache.record(directInput);
-    cache.record({
+    const extra = {
       ...directInput,
       parameters: { address: "0x2000", document: "fixture" },
-    });
+    };
+    expect(cache.recordingRefusal(directInput)).toBeUndefined();
+    expect(cache.recordingRefusal(extra)).toContain("10000-entry maximum");
+    cache.record(extra);
+    expect(
+      cache.lookup(target, profile, extra.operation, extra.parameters),
+    ).toBeUndefined();
     cache.recordWorkflow(workflowInput);
     expect(cache.entries()).toHaveLength(1);
     expect(cache.workflowEntries()).toHaveLength(9_999);
@@ -655,11 +723,6 @@ describe("analysis snapshot cache capacity", () => {
       cache.lookup(target, profile, "address_name", directInput.parameters)
         ?.result,
     ).toBe("updated");
-    expect(
-      cache.workflowEntries().find(({ parameters }) => parameters.query === "0")
-        ?.execution.result,
-    ).toBe("updated");
-
     const incoming = createAnalysisSnapshotWorkflowEntry({
       ...workflowInput,
       target: snapshotTarget(target),
@@ -687,6 +750,22 @@ describe("analysis snapshot cache capacity", () => {
       ),
       "a capacity-refused workflow binding is not counted",
     ).toBe(0);
+    const retained = cache.workflowEntries();
+    expect(retained).toHaveLength(9_999);
+    expect(
+      retained.find(({ parameters }) => parameters.query === "0")?.execution
+        .result,
+    ).toBe("updated");
+
+    cache.recordWorkflow({
+      ...workflowInput,
+      operation: directInput.operation,
+      parameters: directInput.parameters,
+    });
+    expect(cache.entries()).toHaveLength(0);
+    expect(cache.recordingRefusal(directInput)).toBeUndefined();
+    cache.record(directInput);
+    expect(cache.entries()).toHaveLength(1);
     expect(cache.workflowEntries()).toHaveLength(9_999);
 
     const otherTarget = { ...target, sha256: "b".repeat(64) };
@@ -803,15 +882,7 @@ describe("document-scoped snapshot admission", () => {
       provider: ANALYSIS_SNAPSHOT_PROVIDER,
       available: true,
       reason: null,
-      effects: {
-        mutatesArtifact: false,
-        launchesProcess: false,
-        mayShowUi: false,
-        mayAccessNetwork: false,
-        mayWriteFilesystem: false,
-        changesPermissions: false,
-        requiresRoot: false,
-      },
+      effects: noProviderEffects(),
       limitations: [],
     };
     const parameters = { procedure: "0x1000" };
@@ -863,6 +934,43 @@ describe("document-scoped snapshot admission", () => {
         "one-shot-target",
       ),
     ).toBe(true);
+    expect(
+      isSnapshotCacheable(
+        "procedure_pseudo_code",
+        ghidra,
+        parameters,
+        "session-target",
+      ),
+    ).toBe(true);
+    expect(
+      isSnapshotCacheable(
+        "procedure_pseudo_code",
+        pseudocode,
+        parameters,
+        "session-target",
+      ),
+    ).toBe(false);
+    expect(
+      replaysOnlyFromImportedSnapshot(
+        "procedure_pseudo_code",
+        parameters,
+        "session-target",
+      ),
+    ).toBe(true);
+    expect(
+      replaysOnlyFromImportedSnapshot(
+        "procedure_pseudo_code",
+        { ...parameters, document: "image" },
+        "session-target",
+      ),
+    ).toBe(false);
+    expect(
+      replaysOnlyFromImportedSnapshot(
+        "procedure_pseudo_code",
+        parameters,
+        "one-shot-target",
+      ),
+    ).toBe(false);
     for (const refused of [
       pseudocode,
       { ...ghidra, cachePolicy: "live" as const },
@@ -978,15 +1086,7 @@ describe("analysis snapshot cache partitioning", () => {
         provider: ANALYSIS_SNAPSHOT_PROVIDER,
         available: true,
         reason: null,
-        effects: {
-          mutatesArtifact: false,
-          launchesProcess: false,
-          mayShowUi: false,
-          mayAccessNetwork: false,
-          mayWriteFilesystem: false,
-          changesPermissions: false,
-          requiresRoot: false,
-        },
+        effects: noProviderEffects(),
         limitations: [],
       };
       expect(isSnapshotCacheable(operation, descriptor, parameters)).toBe(
@@ -1198,6 +1298,7 @@ describe("relationship coverage snapshot replay", () => {
     ).toEqual({
       status: "unknown",
       reason: "Snapshot entry does not report relationship coverage.",
+      limited_directions: ["callees"],
     });
   });
 });
@@ -1209,24 +1310,9 @@ it.each([
     result: { "0": [] },
   },
   {
-    operation: "trace_native_values",
-    parameters: { procedure: "0x1000" },
-    result: {
-      seed: "0x1000",
-      target_sha256: ANALYSIS_SNAPSHOT_TARGET.sha256,
-      nodes: [],
-      edges: [],
-      procedures: [],
-      unknowns: [],
-      total_nodes: 0,
-      total_edges: 0,
-      decompilations: 1,
-      next_offset: null,
-      page_truncated: false,
-      traversal: { status: "complete" },
-      truncated: false,
-      limitations: [],
-    },
+    operation: "inspect_native_dispatch_metadata",
+    parameters: {},
+    result: { coverage: [] },
   },
 ] as const)(
   "does not replay old $operation results under the revised workflow profile",
@@ -1363,6 +1449,216 @@ it.each([1, 2])(
   },
 );
 
+it.each([6, 7, 8, 9, 10])("keeps reader revision %i as history", (revision) => {
+  const cache = new AnalysisSnapshotCache();
+  const target = ANALYSIS_SNAPSHOT_TARGET;
+  const operation = "inspect_native_dispatch_metadata" as const;
+  const parameters = { binary: "/tmp/app" };
+  const oldProfile = createAnalysisProfile(
+    {
+      id: "native-macos",
+      name: "macOS native inspection utilities",
+      version: `apple-metadata-reader-${String(revision)}`,
+    },
+    {
+      operation,
+      reader: "apple-dispatch-metadata",
+      revision,
+    },
+  );
+  const currentProfile = APPLE_DISPATCH_METADATA_ANALYSIS_PROFILE;
+  expect(currentProfile.provider.version).toBe("apple-metadata-reader-11");
+  expect(currentProfile.parameters.revision).toBe(11);
+  expect(currentProfile.digest).not.toBe(oldProfile.digest);
+  const oldResult = {
+    adopted_protocols: ["AdoptedQ"],
+    target_sha256: target.sha256,
+    limitations: [],
+  };
+  cache.record({
+    target,
+    profile: oldProfile,
+    operation,
+    parameters,
+    execution: createAnalysisExecution(oldResult, oldProfile.provider, {
+      subject: target,
+      analysisProfile: oldProfile,
+    }),
+  });
+  const evidence = createEvidence(target, oldProfile.provider, {
+    operation,
+    parameters,
+    result: oldResult,
+    confidence: "observed",
+    analysisProfile: oldProfile,
+  });
+  const exported = cache.export(
+    target,
+    oldProfile,
+    createEvidenceBundle([evidence]),
+  );
+  if (!exported.ok) throw exported.error;
+  const snapshot = parseAnalysisSnapshot(exported.value);
+  expect(snapshot.evidence_bundle.records).toContainEqual(evidence);
+  expect(
+    snapshotEvidenceForQuery(snapshot, {
+      target,
+      bindingProfile: currentProfile,
+      operation,
+      parameters,
+      provider: currentProfile.provider,
+      evidenceProfile: currentProfile,
+    }),
+  ).toBeUndefined();
+});
+
+it.each([1, 2, 3])("keeps workflow revision %i as history", (revision) => {
+  const cache = new AnalysisSnapshotCache();
+  const target = ANALYSIS_SNAPSHOT_TARGET;
+  const operation = "inspect_native_dispatch_metadata" as const;
+  const parameters = { binary: "/tmp/app" };
+  const readerRevision = revision === 1 ? 6 : revision === 2 ? 7 : 8;
+  const oldReaderProfile = createAnalysisProfile(
+    {
+      id: "native-macos",
+      name: "macOS native inspection utilities",
+      version: `apple-metadata-reader-${String(readerRevision)}`,
+    },
+    {
+      operation,
+      reader: "apple-dispatch-metadata",
+      revision: readerRevision,
+    },
+  );
+  const oldProfile = createAnalysisProfile(REA_WORKFLOW_PROVIDER, {
+    ...workflowAnalysisProfile(oldReaderProfile, operation).parameters,
+    workflow_revision: revision,
+  });
+  const currentProfile = workflowAnalysisProfile(
+    APPLE_DISPATCH_METADATA_ANALYSIS_PROFILE,
+    operation,
+  );
+  expect(currentProfile.parameters.workflow_revision).toBe(5);
+  expect(currentProfile.digest).not.toBe(oldProfile.digest);
+  const oldResult = {
+    adopted_protocols: ["AdoptedQ"],
+    target_sha256: target.sha256,
+    limitations: [],
+  };
+  const execution = {
+    ...snapshotExecution(
+      createAnalysisExecution(oldResult, REA_WORKFLOW_PROVIDER, {
+        subject: target,
+      }),
+    ),
+    analysisProfile: oldProfile,
+  };
+  cache.recordWorkflow({
+    target,
+    profile: oldReaderProfile,
+    operation,
+    parameters,
+    execution,
+  });
+  const evidence = createEvidence(target, REA_WORKFLOW_PROVIDER, {
+    operation,
+    parameters,
+    result: oldResult,
+    confidence: "derived",
+    analysisProfile: oldProfile,
+  });
+  const exported = cache.export(
+    target,
+    oldReaderProfile,
+    createEvidenceBundle([evidence]),
+  );
+  if (!exported.ok) throw exported.error;
+  const snapshot = parseAnalysisSnapshot(exported.value);
+  expect(snapshot.evidence_bundle.records).toContainEqual(evidence);
+  expect(
+    snapshotEvidenceForQuery(snapshot, {
+      target,
+      bindingProfile: APPLE_DISPATCH_METADATA_ANALYSIS_PROFILE,
+      operation,
+      parameters,
+      provider: REA_WORKFLOW_PROVIDER,
+      evidenceProfile: currentProfile,
+    }),
+  ).toBeUndefined();
+  expect(
+    snapshotEvidenceForQuery(snapshot, {
+      target,
+      bindingProfile: oldReaderProfile,
+      operation,
+      parameters,
+      provider: REA_WORKFLOW_PROVIDER,
+      evidenceProfile: currentProfile,
+    }),
+  ).toBeUndefined();
+});
+
+it("keeps revision 4 dispatch Evidence as history under the same deep provider", () => {
+  const cache = new AnalysisSnapshotCache();
+  const target = ANALYSIS_SNAPSHOT_TARGET;
+  const operation = "inspect_native_dispatch_metadata" as const;
+  const parameters = { binary: target.path };
+  const bindingProfile = createAnalysisProfile(
+    { id: "ghidra", name: "Ghidra", version: "fixture" },
+    { loader: "mach-o-arm64" },
+  );
+  const current = workflowAnalysisProfile(bindingProfile, operation);
+  const old = createAnalysisProfile(REA_WORKFLOW_PROVIDER, {
+    ...current.parameters,
+    workflow_revision: 4,
+  });
+  const result = {
+    adopted_protocols: ["AdoptedQ"],
+    target_sha256: target.sha256,
+    limitations: [],
+  };
+  const evidence = createEvidence(target, REA_WORKFLOW_PROVIDER, {
+    operation,
+    parameters,
+    result,
+    confidence: "derived",
+    analysisProfile: old,
+  });
+  cache.recordWorkflow({
+    target,
+    profile: bindingProfile,
+    operation,
+    parameters,
+    execution: {
+      ...snapshotExecution(
+        createAnalysisExecution(result, REA_WORKFLOW_PROVIDER, {
+          subject: target,
+        }),
+      ),
+      analysisProfile: old,
+    },
+  });
+  const exported = cache.export(
+    target,
+    bindingProfile,
+    createEvidenceBundle([evidence]),
+  );
+  if (!exported.ok) throw exported.error;
+  const snapshot = parseAnalysisSnapshot(exported.value);
+  const query = {
+    target,
+    bindingProfile,
+    operation,
+    parameters,
+    provider: REA_WORKFLOW_PROVIDER,
+  };
+  expect(
+    snapshotEvidenceForQuery(snapshot, { ...query, evidenceProfile: old }),
+  ).toEqual(evidence);
+  expect(
+    snapshotEvidenceForQuery(snapshot, { ...query, evidenceProfile: current }),
+  ).toBeUndefined();
+});
+
 it("declines source-bearing snapshot entries while replaying omitted and empty source controls", () => {
   const cache = new AnalysisSnapshotCache();
   const target = ANALYSIS_SNAPSHOT_TARGET;
@@ -1373,21 +1669,15 @@ it("declines source-bearing snapshot entries while replaying omitted and empty s
     result: "observed source",
   });
   const parameters = { address: "0x1000", document: "fixture" };
-  cache.record({
-    target,
-    profile,
-    operation: "procedure_info",
+  recordProcedureInfo(
+    cache,
     parameters,
-    execution: createAnalysisExecution(
-      "parent observation",
-      ANALYSIS_SNAPSHOT_PROVIDER,
-      {
-        subject: target,
-        analysisProfile: profile,
-        sourceEvidence: [source],
-      },
-    ),
-  });
+    createAnalysisExecution("parent observation", ANALYSIS_SNAPSHOT_PROVIDER, {
+      subject: target,
+      analysisProfile: profile,
+      sourceEvidence: [source],
+    }),
+  );
   expect(
     cache.lookup(target, profile, "procedure_info", parameters),
   ).toBeUndefined();
@@ -1398,12 +1688,10 @@ it("declines source-bearing snapshot entries while replaying omitted and empty s
       address: sourceEvidence === undefined ? "0x2000" : "0x3000",
       document: "fixture",
     };
-    cache.record({
-      target,
-      profile,
-      operation: "procedure_info",
-      parameters: control,
-      execution: createAnalysisExecution(
+    recordProcedureInfo(
+      cache,
+      control,
+      createAnalysisExecution(
         "source-free observation",
         ANALYSIS_SNAPSHOT_PROVIDER,
         {
@@ -1412,7 +1700,7 @@ it("declines source-bearing snapshot entries while replaying omitted and empty s
           ...(sourceEvidence === undefined ? {} : { sourceEvidence }),
         },
       ),
-    });
+    );
     expect(
       cache.lookup(target, profile, "procedure_info", control)?.result,
     ).toBe("source-free observation");
@@ -1556,52 +1844,15 @@ it("replays source-bearing entries only when their complete retained closure exi
   ).toEqual([source.evidence_id, parent.evidence_id]);
 });
 
-describe("executions that report truncated references", () => {
-  const record = (referencesTruncated: boolean | undefined) => {
-    const cache = new AnalysisSnapshotCache();
-    const parameters = { address: "0x1000", document: "fixture" };
-    cache.record({
-      target: ANALYSIS_SNAPSHOT_TARGET,
-      profile: ANALYSIS_SNAPSHOT_PROFILE,
-      operation: "xrefs",
-      parameters,
-      execution: createAnalysisExecution(
-        ["0x2000"],
-        ANALYSIS_SNAPSHOT_PROVIDER,
-        {
-          subject: ANALYSIS_SNAPSHOT_TARGET,
-          analysisProfile: ANALYSIS_SNAPSHOT_PROFILE,
-          ...(referencesTruncated === undefined ? {} : { referencesTruncated }),
-        },
-      ),
-    });
-    return cache.lookup(
-      ANALYSIS_SNAPSHOT_TARGET,
-      ANALYSIS_SNAPSHOT_PROFILE,
-      "xrefs",
-      parameters,
-    );
-  };
-
-  it("are not replayed, because a replay would lose the truncation", () => {
-    expect(record(true)).toBeUndefined();
-  });
-
-  it("do not stop an execution that is complete or silent from being replayed", () => {
-    expect(record(false)?.result).toEqual(["0x2000"]);
-    expect(record(undefined)?.result).toEqual(["0x2000"]);
-  });
-});
-
-it("does not replay references when the snapshot would lose their classifications", () => {
-  const cache = new AnalysisSnapshotCache();
-  const parameters = { address: "0x1000", document: "fixture" };
-  cache.record({
-    target: ANALYSIS_SNAPSHOT_TARGET,
-    profile: ANALYSIS_SNAPSHOT_PROFILE,
-    operation: "xrefs",
-    parameters,
-    execution: createAnalysisExecution(["0x2000"], ANALYSIS_SNAPSHOT_PROVIDER, {
+it.each([
+  {
+    label: "truncated",
+    metadata: { referencesTruncated: true },
+    replay: false,
+  },
+  {
+    label: "classified",
+    metadata: {
       referenceClassifications: [
         {
           sourceAddress: "0x2000",
@@ -1611,17 +1862,66 @@ it("does not replay references when the snapshot would lose their classification
           width: 8,
         },
       ],
-    }),
-  });
-  expect(
-    cache.lookup(
-      ANALYSIS_SNAPSHOT_TARGET,
-      ANALYSIS_SNAPSHOT_PROFILE,
-      "xrefs",
+    },
+    replay: false,
+  },
+  {
+    label: "incomplete",
+    metadata: {
+      referenceCoverageGaps: [
+        {
+          code: "missing_section",
+          scope: "image",
+          description: "Section unavailable",
+        },
+      ],
+    },
+    replay: false,
+  },
+  {
+    label: "untruncated",
+    metadata: { referencesTruncated: false },
+    replay: true,
+  },
+  { label: "unspecified", metadata: {}, replay: true },
+] as const)(
+  "reports and enforces snapshot admission for $label references",
+  ({ label, metadata, replay }) => {
+    const cache = new AnalysisSnapshotCache();
+    const target = ANALYSIS_SNAPSHOT_TARGET;
+    const profile = ANALYSIS_SNAPSHOT_PROFILE;
+    const parameters = { address: "0x1000", document: "fixture" };
+    const input = {
+      target,
+      profile,
+      operation: "xrefs" as const,
       parameters,
-    ),
-  ).toBeUndefined();
-});
+      execution: createAnalysisExecution(
+        ["0x2000"],
+        ANALYSIS_SNAPSHOT_PROVIDER,
+        {
+          subject: target,
+          analysisProfile: profile,
+          ...metadata,
+        },
+      ),
+    };
+    const refusal = cache.recordingRefusal(input);
+    cache.record(input);
+    const result = cache.lookup(target, profile, "xrefs", parameters);
+    if (replay) {
+      expect(refusal).toBeUndefined();
+      expect(result?.result).toEqual(["0x2000"]);
+      expect(cache.entries()).toHaveLength(1);
+    } else {
+      if (label === "truncated")
+        expect(refusal).toContain("reference truncation");
+      else expect(refusal).toBeDefined();
+      expect(result).toBeUndefined();
+      expect(cache.entries()).toEqual([]);
+    }
+  },
+);
 
 it("revises trace workflow profiles so earlier results are not replayed", () => {
   const profile = ANALYSIS_SNAPSHOT_PROFILE;
@@ -1629,7 +1929,7 @@ it("revises trace workflow profiles so earlier results are not replayed", () => 
   expect(
     workflowAnalysisProfile(profile, "trace_feature").parameters
       .workflow_revision,
-  ).toBe(9);
+  ).toBe(11);
 
   expect(workflowAnalysisProfile(profile, "trace_feature")).not.toEqual(
     workflowAnalysisProfile(profile),
@@ -1653,4 +1953,72 @@ it("binds native value-trace absence semantics without changing other workflows"
   expect(workflowAnalysisProfile(profile, "xrefs")).toEqual(
     workflowAnalysisProfile(profile),
   );
+});
+
+it("exports detached data and reuses sealed payloads for persistence", () => {
+  const target = ANALYSIS_SNAPSHOT_TARGET;
+  const profile = ANALYSIS_SNAPSHOT_PROFILE;
+  const parameters = { address: "0x1000", document: "fixture" };
+  const result = { nested: [{ text: "ret" }], name: "main" };
+  const rawResult = { raw: ["source"] };
+  const evidence = createEvidence(target, ANALYSIS_SNAPSHOT_PROVIDER, {
+    operation: "procedure_info",
+    parameters,
+    result,
+    rawResult,
+    analysisProfile: profile,
+  });
+  const sealedBundle = createImmutableEvidenceBundle([evidence]);
+  const sealedSnapshot = immutableAnalysisSnapshot({
+    target: snapshotTarget(target),
+    binding: snapshotBinding(profile),
+    entries: [
+      createAnalysisSnapshotEntry({
+        target: snapshotTarget(target),
+        binding: snapshotBinding(profile),
+        operation: "procedure_info",
+        parameters,
+        execution: snapshotExecution(
+          createAnalysisExecution(result, ANALYSIS_SNAPSHOT_PROVIDER, {
+            subject: target,
+            analysisProfile: profile,
+            rawResult,
+          }),
+        ),
+      }),
+    ],
+    workflow_entries: [],
+    evidence_bundle: sealedBundle,
+  });
+  const cache = new AnalysisSnapshotCache();
+  cache.stage(sealedSnapshot);
+  const exported = cache.export(target, profile, sealedBundle);
+  if (!exported.ok) throw exported.error;
+  const persisted = cache.export(target, profile, sealedBundle, "immutable");
+  if (!persisted.ok) throw persisted.error;
+  const encoded = serializeAnalysisSnapshot(exported.value);
+  expect(serializeAnalysisSnapshot(persisted.value)).toBe(encoded);
+  expect(immutableAnalysisSnapshot(persisted.value)).toBe(persisted.value);
+  expect(persisted.value.entries[0]?.execution.raw_result).toBe(
+    persisted.value.evidence_bundle.records[0]?.raw_result,
+  );
+  const entry = exported.value.entries[0]!;
+  const record = exported.value.evidence_bundle.records[0]!;
+  for (const payload of [
+    entry.parameters,
+    entry.execution.result,
+    entry.execution.raw_result,
+    record.parameters,
+    record.normalized_result,
+    record.raw_result,
+  ]) {
+    expect(Object.isFrozen(payload)).toBe(false);
+    Reflect.set(payload as Record<string, unknown>, "mutated", true);
+    expect((payload as Record<string, unknown>).mutated).toBe(true);
+  }
+  expect(Object.isFrozen(sealedBundle.records[0]?.normalized_result)).toBe(
+    true,
+  );
+  expect(sealedBundle.records[0]?.normalized_result).toEqual(result);
+  expect(serializeAnalysisSnapshot(persisted.value)).toBe(encoded);
 });

@@ -1,10 +1,11 @@
+import { createDeferred } from "../fixtures/deferred.js";
 import { spawnFailure } from "../support/process/spawnFailure.js";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { expect, it } from "vitest";
 
+import { projectAnalysisError } from "../../src/domain/analysisErrorProjection.js";
 import { TestReverseEngineeringService } from "../support/reverseEngineeringService.js";
 import {
   ownedFailure,
@@ -26,10 +27,7 @@ it.each([
       operation: "file_headers" as const,
       ...(budget === undefined ? {} : { max_output_bytes: budget }),
     };
-    let release!: () => void;
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
+    const gate = createDeferred<void>();
     let calls = 0;
     let mode: "success" | "failure" | "timeout" = "success";
     const service = new TestReverseEngineeringService({
@@ -37,7 +35,7 @@ it.each([
         calls += 1;
         if (mode === "failure") throw spawnFailure("ENOENT", spawn.command);
         if (mode === "timeout") throw ownedFailure("timeout", null);
-        await gate;
+        await gate.promise;
         return ownedOutput();
       },
     });
@@ -54,19 +52,28 @@ it.each([
         ok: false,
         error: { _tag: "AnalysisCancelledError" },
       });
-      await expect(service.inspectWithObjdump(input)).resolves.toMatchObject({
-        ok: false,
-        error: {
-          _tag: "AnalysisResourceConstraintError",
-          resource: "transport",
-          reportedLimits: {
-            max_concurrent_operations: 8,
-            active_operations: capacity,
-            max_active_capture_bytes: 134217728,
-          },
+      const refused = await service.inspectWithObjdump(input);
+      if (refused.ok) throw new Error("Expected capture capacity refusal");
+      expect(refused.error).toMatchObject({
+        _tag: "AnalysisResourceConstraintError",
+        resource: "transport",
+        retryable: true,
+        recovery: expect.objectContaining({ measuredExhaustion: true }),
+        reportedLimits: {
+          max_concurrent_operations: 8,
+          active_operations: capacity,
+          max_active_capture_bytes: 134217728,
         },
       });
-      release();
+      const projected = projectAnalysisError(refused.error);
+      expect(projected).toMatchObject({
+        code: "resource_constraint",
+        retryable: true,
+        details: { operation: "inspect_with_objdump", resource: "transport" },
+      });
+      expect(projected.details).not.toHaveProperty("limit");
+      expect(projected.details).not.toHaveProperty("refusal");
+      gate.resolve();
       const results = await Promise.all(active);
       expect(results.every((result) => result.ok)).toBe(true);
       expect(calls).toBe(capacity);
@@ -101,11 +108,55 @@ it.each([
         ok: true,
       });
     } finally {
-      release();
+      gate.resolve();
       await service.close();
     }
   },
 );
+
+it("gives a call's place back at its deadline while a file stat it gave up on has not returned", async () => {
+  const directory = await createTestTempDirectory("rea-reverse-abandoned-");
+  const paths = Array.from({ length: 8 }, (_, index) =>
+    join(directory, `fixture-${String(index)}.bin`),
+  );
+  await Promise.all(paths.map((path) => writeFile(path, "fixture")));
+  const answered = createDeferred<void>();
+  let stalling = true;
+  const held: Promise<unknown>[] = [];
+  const service = new TestReverseEngineeringService({
+    run: async () => ({ stdout: "", stderr: "" }),
+    stat: (path) => {
+      if (!stalling) return stat(path);
+      const work = answered.promise.then(() => stat(path));
+      held.push(work);
+      return work;
+    },
+  });
+  try {
+    for (const path of paths)
+      await expect(
+        service.inspectWithObjdump({
+          path,
+          operation: "file_headers",
+          command_timeout_ms: 50,
+        }),
+      ).resolves.toMatchObject({
+        ok: false,
+        error: { _tag: "AnalysisTimeoutError" },
+      });
+    stalling = false;
+    await expect(
+      service.inspectWithObjdump({
+        path: paths[0]!,
+        operation: "file_headers",
+      }),
+    ).resolves.toMatchObject({ ok: true });
+  } finally {
+    answered.resolve();
+    await Promise.allSettled(held);
+    await service.close();
+  }
+});
 
 it("preserves the exact caller reason when objdump admission is already aborted", async () => {
   const directory = await createTestTempDirectory("rea-reverse-preabort-");
@@ -158,7 +209,8 @@ it("preserves the caller reason when cancellation arrives after provider output"
     expect(result.error._tag).toBe("AnalysisCancelledError");
     expect(result.error.cause).toBe(reason);
     expect(result.error.partialObservation).toMatchObject({
-      raw_result: { stdout: "symbols" },
+      normalized_result: { stdout: "symbols" },
+      raw_result: null,
     });
   } finally {
     await service.close();
@@ -335,7 +387,8 @@ it.each([
           stderr: "partial stderr",
         });
         expect(result.error.partialObservation).toMatchObject({
-          raw_result: { stdout: "partial stdout" },
+          normalized_result: { stdout: "partial stdout" },
+          raw_result: null,
         });
       }
     } finally {

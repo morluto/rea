@@ -30,7 +30,6 @@ import type {
 } from "../domain/analysisErrorBase.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
-/** A scope handoff preserves the same descriptor outcome and exact retry capability. */
 export class RetainedRegularFileCleanupFailure<
   Value = unknown,
 > extends RegularFileCleanupFailure<Value> {
@@ -39,20 +38,25 @@ export class RetainedRegularFileCleanupFailure<
     { readonly kind: "lease" }
   >;
   readonly cleanupLease: AnalysisCleanupLease;
-  constructor(failure: RegularFileCleanupFailure<Value>) {
-    super(failure);
+  constructor(
+    failure: RegularFileCleanupFailure<Value>,
+    completionCancellation = failure.completionCancellation,
+    retained = failure instanceof RetainedRegularFileCleanupFailure
+      ? failure
+      : undefined,
+  ) {
+    super({ ...failure, completionCancellation });
     this.cleanupLease =
-      failure instanceof RetainedRegularFileCleanupFailure
-        ? failure.cleanupLease
-        : new AnalysisCleanupLease(() => failure.owner.close(), [failure.path]);
-    this.cleanupOwner =
-      failure instanceof RetainedRegularFileCleanupFailure
-        ? failure.cleanupOwner
-        : { kind: "lease", resource: failure.path, lease: this.cleanupLease };
+      retained?.cleanupLease ??
+      new AnalysisCleanupLease(() => failure.owner.close(), [failure.path]);
+    this.cleanupOwner = retained?.cleanupOwner ?? {
+      kind: "lease",
+      resource: failure.path,
+      lease: this.cleanupLease,
+    };
   }
 }
 
-/** Bind only explicit cleanup capabilities, never resource labels or opaque causes. */
 export const regularFileCleanupLeases = (
   cause: unknown,
 ): readonly AnalysisCleanupLease[] | undefined =>
@@ -70,18 +74,14 @@ export const bindRegularFileCleanup = (
   if (leases !== undefined) new AnalysisCleanupLeaseGroup(error, leases);
 };
 
-/** Filesystem admission policy for one selected regular input. */
 export interface RegularFileReadOptions {
   readonly signal?: AbortSignal | undefined;
   readonly symlinks?: "follow" | "reject";
   readonly resources?: ArtifactResourceScope;
-  /** Runs on the opened file's own state before any byte is read; throw to refuse the read. */
   readonly admit?: (state: Stats) => void;
-  /** Tags cancellation at the bounded reader's cooperative checkpoints. */
   readonly cancellationFailure?: (reason: unknown) => Error;
 }
 
-/** Preserves a physical descriptor-read cause until its owner has finalized. */
 export class RegularFileReadFailure extends OwnedRegularFileOperationFailure {
   override readonly _tag = "RegularFileReadFailure";
 
@@ -102,7 +102,6 @@ export class InvalidUtf8FileError extends TypeError {
   }
 }
 
-/** Retry a failed close through its retained owner and report any remaining cleanup. */
 export const retryRegularFileCleanup = async <Value>(
   failure: RegularFileCleanupFailure<Value>,
   resources: ArtifactResourceScope,
@@ -117,7 +116,7 @@ export const retryRegularFileCleanup = async <Value>(
     failure.outcome.kind === "failed" &&
     failure.operationFailure === undefined &&
     failure.outcome.cause instanceof RegularFileOperationCancelled &&
-    !(signal?.aborted === true && failure.outcome.cause === signal.reason)
+    !isCallerReason(failure.outcome.cause, signal)
       ? { kind: "failed", cause: failure.outcome.cause.reason }
       : failure.outcome;
   const retained =
@@ -129,7 +128,14 @@ export const retryRegularFileCleanup = async <Value>(
   return {
     outcome,
     cleanupLease: released.lease,
-    failure: retained,
+    failure:
+      outcome.kind === "completed" &&
+      signal?.aborted === true &&
+      retained.completionCancellation === undefined
+        ? new RetainedRegularFileCleanupFailure(retained, {
+            reason: signal.reason,
+          })
+        : retained,
     cleanup: {
       reason: `${errorMessage(failure.cleanupCause)}; retry: ${errorMessage(released.cause)}`,
       resources: [failure.path],
@@ -137,7 +143,6 @@ export const retryRegularFileCleanup = async <Value>(
   };
 };
 
-/** Retry every explicit nested operation owner; close rejection values grant no authority. */
 export const retryRegularFileCleanupFailures = async (
   failure: RegularFileCleanupFailure,
   resources: ArtifactResourceScope,
@@ -185,46 +190,54 @@ export const retryRegularFileCleanupFailures = async (
   };
 };
 
-/** Completed stable read facts survive cancellation during descriptor finalization. */
 export interface RegularFileCompletion<Value> {
   readonly value: Value;
   readonly cancellation?: { readonly reason: unknown } | undefined;
 }
 
-/** Admit one regular-file handle, retaining completion through close and cleanup retry. */
+const isCallerReason = (
+  cause: unknown,
+  signal: AbortSignal | undefined,
+): boolean => signal?.aborted === true && Object.is(cause, signal.reason);
+
+const cancelRead = (
+  reason: unknown,
+  options: RegularFileReadOptions,
+): never => {
+  if (options.cancellationFailure !== undefined)
+    throw options.cancellationFailure(reason);
+  throw reason;
+};
+
 export const withRegularFileCompletion = async <Value>(
   path: string,
   read: (handle: FileHandle, stats: Stats) => Promise<Value>,
   options: RegularFileReadOptions = {},
 ): Promise<RegularFileCompletion<Value>> => {
   const { signal, resources } = options;
+  const access = {
+    symlinks: options.symlinks ?? "follow",
+    ...(signal === undefined ? {} : { signal }),
+  } as const;
   let admitted: FileHandle | undefined;
   const operation = async (): Promise<RegularFileCompletion<Value>> => {
     try {
       const value = await withOwnedRegularFile(
         path,
-        {
-          ...(signal === undefined ? {} : { signal }),
-          symlinks: options.symlinks ?? "follow",
-        },
+        access,
         async ({ handle, initial: stats }) => {
           admitted = handle;
           assertRegularFileActive(signal);
           const value = await read(handle, stats);
           assertRegularFileActive(signal);
-          await assertStableRegularFileIdentity(handle, path, stats, {
-            symlinks: options.symlinks ?? "follow",
-            ...(signal === undefined ? {} : { signal }),
-          });
+          await assertStableRegularFileIdentity(handle, path, stats, access);
           assertRegularFileActive(signal);
           return value;
         },
       );
       return { value };
     } catch (cause: unknown) {
-      // Caller reasons are opaque, including objects shaped like file failures.
-      // They do not transfer ownership of any descriptor to this operation.
-      if (signal?.aborted === true && cause === signal.reason) throw cause;
+      if (isCallerReason(cause, signal)) throw cause;
       if (cause instanceof RegularFileReadFailure) throw cause;
       if (
         cause instanceof RegularFileCancelled &&
@@ -237,28 +250,17 @@ export const withRegularFileCompletion = async <Value>(
         const retry = await retryRegularFileCleanup(cause, resources, signal);
         if (retry.failure !== undefined) throw retry.failure;
         if (retry.outcome.kind === "failed") {
-          if (
-            cause.operationFailure === undefined &&
-            signal?.aborted === true &&
-            retry.outcome.cause === signal.reason
-          )
-            throw signal.reason;
+          const failed = retry.outcome.cause;
+          if (cause.operationFailure !== undefined)
+            throw options.cancellationFailure === undefined
+              ? failed
+              : cause.operationFailure;
+          if (isCallerReason(failed, signal)) throw failed;
           const cancellation =
-            cause.operationFailure === undefined
-              ? (regularFileCancellation(retry.outcome.cause) ??
-                regularFileCancellation(cause))
-              : undefined;
-          if (cancellation !== undefined) {
-            if (options.cancellationFailure !== undefined)
-              throw options.cancellationFailure(cancellation.reason);
-            throw cancellation.reason;
-          }
-          if (
-            cause.operationFailure !== undefined &&
-            options.cancellationFailure !== undefined
-          )
-            throw cause.operationFailure;
-          throw retry.outcome.cause;
+            regularFileCancellation(failed) ?? regularFileCancellation(cause);
+          if (cancellation !== undefined)
+            return cancelRead(cancellation.reason, options);
+          throw failed;
         }
         return {
           value: retry.outcome.value as Value,
@@ -271,11 +273,8 @@ export const withRegularFileCompletion = async <Value>(
           cancellation: { reason: cause.reason },
         };
       const cancellation = regularFileCancellation(cause);
-      if (cancellation !== undefined) {
-        if (options.cancellationFailure !== undefined)
-          throw options.cancellationFailure(cancellation.reason);
-        throw cancellation.reason;
-      }
+      if (cancellation !== undefined)
+        return cancelRead(cancellation.reason, options);
       if (options.cancellationFailure !== undefined)
         throw new RegularFileReadFailure(cause);
       throw cause;
@@ -283,14 +282,14 @@ export const withRegularFileCompletion = async <Value>(
   };
   const completion = await (resources === undefined
     ? operation()
-    : resources.run(operation));
-  // Include successful cleanup retries and scope finalization in cancellation.
+    : resources.run(operation, signal, (reason) =>
+        cancelRead(reason, options),
+      ));
   return completion.cancellation !== undefined || signal?.aborted !== true
     ? completion
     : { ...completion, cancellation: { reason: signal.reason } };
 };
 
-/** Read consumers without completion facts retain their existing cancellation contract. */
 export const withRegularFile = async <Value>(
   path: string,
   read: (handle: FileHandle, stats: Stats) => Promise<Value>,
@@ -302,29 +301,22 @@ export const withRegularFile = async <Value>(
     (options.signal?.aborted === true
       ? { reason: options.signal.reason }
       : undefined);
-  if (cancellation !== undefined) {
-    const { reason } = cancellation;
-    if (options.cancellationFailure !== undefined)
-      throw options.cancellationFailure(reason);
-    throw reason;
-  }
+  if (cancellation !== undefined)
+    return cancelRead(cancellation.reason, options);
   return completion.value;
 };
 
-/** Admit a regular file without waiting for a pipe, then read its verified handle. */
 export const readRegularFile = (
   path: string,
   options: RegularFileReadOptions = {},
 ): Promise<Buffer> => readRegularFileContent(path, (bytes) => bytes, options);
 
-/** Read valid UTF-8 without replacing source bytes or stripping an initial BOM. */
 export const readRegularFileText = (
   path: string,
   options: RegularFileReadOptions = {},
 ): Promise<string> =>
   readRegularFileContent(path, (bytes) => decodeFileText(path, bytes), options);
 
-/** Retain the read owner's verified file state together with its decoded text. */
 export const readRegularFileTextSnapshot = (
   path: string,
   options: RegularFileReadOptions = {},
@@ -359,6 +351,7 @@ const readRegularFileContent = <Value>(
         options.admit?.(stats);
         const bytes = await readBoundedFileBytes(handle, stats.size, {
           ...(options.signal === undefined ? {} : { signal: options.signal }),
+          expectedSize: stats.size,
           cancellationFailure: (reason) =>
             new RegularFileOperationCancelled(reason),
           operationFailure: (cause) => new RegularFileReadFailure(cause),
@@ -380,6 +373,7 @@ const readRegularFileContent = <Value>(
   );
   if (options.cancellationFailure !== undefined) return operation;
   return operation.catch((cause: unknown) => {
+    if (isCallerReason(cause, options.signal)) throw cause;
     if (cause instanceof RegularFileReadFailure) throw cause.operationCause;
     throw cause;
   });

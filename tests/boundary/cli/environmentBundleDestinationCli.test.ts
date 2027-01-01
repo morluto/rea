@@ -27,6 +27,7 @@ cliTest.for(["environment-export", "environment-build"] as const)(
           : [command, files.capturePath];
       const result = await cli.run({
         arguments: [...arguments_, directory, "--json"],
+        environment: { REA_LOG_LEVEL: "silent" },
       });
       expect(result.exitCode, result.stderr).toBe(1);
       expect(result.json).toMatchObject({
@@ -35,9 +36,10 @@ cliTest.for(["environment-export", "environment-build"] as const)(
         details: {
           issues: [{ path: ["directory"], reason: "invalid_value" }],
         },
-        recovery: {
-          kind: "inspect_input_contract",
-          operation: "environment-export",
+        remediation: {
+          action: expect.stringContaining(
+            "Choose a different destination path",
+          ),
         },
       });
       const mcp = await call("export_environment_bundle", {
@@ -51,9 +53,10 @@ cliTest.for(["environment-export", "environment-build"] as const)(
         details: {
           issues: [{ path: ["output_directory"], reason: "invalid_value" }],
         },
-        recovery: {
-          kind: "inspect_input_contract",
-          operation: "export_environment_bundle",
+        remediation: {
+          action: expect.stringContaining(
+            "Choose a different destination path",
+          ),
         },
       });
       expect(await readFile(occupied, "utf8")).toBe("keep\n");
@@ -84,6 +87,7 @@ cliTest.for(["environment-export", "environment-build"] as const)(
           : [command, files.capturePath];
       const result = await cli.run({
         arguments: [...arguments_, directory, "--json"],
+        environment: { REA_LOG_LEVEL: "silent" },
       });
       expect(result.exitCode, result.stderr).toBe(0);
       expect(result.json).toMatchObject({

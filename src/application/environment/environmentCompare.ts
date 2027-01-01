@@ -1,3 +1,4 @@
+import { isSuccessfulHttpStatus } from "../../domain/httpResponseStatus.js";
 import { boundedList } from "../../domain/boundedList.js";
 import {
   ownMember,
@@ -62,13 +63,11 @@ import {
 } from "./environmentToolAnswer.js";
 import type { EnvironmentToolDefinition } from "./environmentTools.js";
 
-/** One probe capture file: its label for the report and its parsed JSON. */
 export interface CompareProbeInput {
   readonly label: string;
   readonly value: unknown;
 }
 
-/** One probe request, how the environment answered it, and how that differs from the application. */
 export interface CompareStep {
   readonly ordinal: number;
   readonly method: string;
@@ -77,11 +76,9 @@ export interface CompareStep {
   readonly live_status: number | null;
   readonly env_status: number | null;
   readonly equal: boolean;
-  /** Equal but for item order, which an application that returns sets in no fixed order cannot reproduce either. */
   readonly equal_ignoring_order: boolean;
   readonly categories: DifferenceCategory[];
   readonly differences: Difference[];
-  /** All differences computed for this step, before the returned list is capped. */
   readonly differences_total: number;
   readonly differences_omitted: number;
   readonly differences_truncated: boolean;
@@ -97,7 +94,6 @@ export interface CompareProbeReport {
   readonly id_conflicts: number;
   readonly normalised: Normalised;
   readonly results: CompareStep[];
-  /** Records left uncompared, in probe order, each with its reason. */
   readonly unobserved: UnobservedRecord[];
 }
 
@@ -115,7 +111,6 @@ export interface CompareReport {
     readonly equal: number;
     readonly agreement: number | null;
     readonly agreement_ignoring_order: number | null;
-    /** Probe records left uncompared, outside the steps agreement counts. */
     readonly unobserved: number;
     readonly categories: Record<DifferenceCategory, number>;
     readonly normalised: Normalised;
@@ -139,10 +134,6 @@ const emptyNormalised = (): Normalised => ({
   unobserved_bodies: 0,
 });
 
-const isSuccess = (status: number | null): boolean =>
-  status !== null && status >= 200 && status < 300;
-
-/** Where a call's answer holds its own entities, and the collection they belong to: a read view's entity or list pointer, a write's response pointer, else the root. A write that answers with only the new id learns that scalar. */
 const entityOf = (
   run: ProbeRun,
   tool: EnvironmentManifestTool,
@@ -171,8 +162,6 @@ const entityOf = (
       provenance.view === "update" ||
       provenance.view === "document-write" ||
       provenance.view === "delete");
-  // A missing target replays a recorded absence with state provenance too;
-  // only an applied write can render the plan's entity response.
   const rules =
     plan?.served === true && response?.shape === "entity" && renderedWrite
       ? plan.rules
@@ -182,18 +171,15 @@ const entityOf = (
 
 const fromState = (answer: ReplayResult): boolean => {
   const state = (answer as Partial<StateAnswer>).state;
-  // Missing-item selection comes from state, but its response is a recording.
   return state?.source === "state" && state.view !== "missing";
 };
 
-/** Identity facts come from decoded JSON or text scalars, never binary presentations or truncated bodies. */
 const identityValue = (body: ReplayedBody): JsonValue | undefined => {
   if (body.kind === "json") return body.value;
   if (body.kind === "text") return body.text;
   return undefined;
 };
 
-/** The environment's body as the application's is read: a replayed recording of empty text, unlike a JSON empty string, is no body. */
 const envBody = (run: ProbeRun, answer: ReplayResult): ReplayedBody => {
   if (fromState(answer)) return { kind: "json", value: answer.body };
   const exchange = run.source.exchanges.get(answer.replay.record_ordinal);
@@ -202,7 +188,6 @@ const envBody = (run: ProbeRun, answer: ReplayResult): ReplayedBody => {
       ? { kind: "none" }
       : { kind: "json", value: answer.body };
   const body = replayedBody(exchange);
-  // Empty replayed text is no body; a JSON empty string remains a JSON value.
   if (body.kind === "text" && body.text === "") return { kind: "none" };
   if (body.kind === "json") return { kind: "json", value: answer.body };
   if (body.kind === "text")
@@ -224,10 +209,6 @@ const envBody = (run: ProbeRun, answer: ReplayResult): ReplayedBody => {
   return body;
 };
 
-/**
- * Whether the environment answered this call itself: from its state, or from a recording of exactly this call, every
- * recorded query value supplied and the body it sent, rather than replaying another call's recording.
- */
 const answersCall = (
   run: ProbeRun,
   call: ProbeToolCall,
@@ -243,15 +224,12 @@ const answersCall = (
   )
     return false;
   const body = probeArguments(call.tool, run.bodies).body;
-  // A tool with no body parameter matches; one that takes a body matches only the body this call sent, including none.
   if (body === undefined) return true;
   return same(run.recordedBodies.get(exchange.ordinal), ownMember(args, body));
 };
 
-/** A served tool's input check: the first problem with a call's arguments, or undefined. */
 type InputCheck = (args: ReplayArguments) => string | undefined;
 
-/** The input schema check the MCP server applies before a served tool answers, so a call it refuses is not compared as answered. */
 const inputCheck = (definition: EnvironmentToolDefinition): InputCheck => {
   const schema = fromJsonSchema<ReplayArguments>(definition.inputSchema)[
     "~standard"
@@ -266,25 +244,21 @@ const inputCheck = (definition: EnvironmentToolDefinition): InputCheck => {
 
 interface ProbeRun {
   readonly source: EnvironmentSource;
-  /** The request body of each capture record, by ordinal, that a replayed answer's call is compared with. */
   readonly recordedBodies: ReadonlyMap<number, JsonValue | undefined>;
   readonly answer: EnvironmentToolAnswer;
   readonly store: EnvironmentStateStore | undefined;
-  /** The tools the environment offers, by name, with their input checks. */
   readonly served: ReadonlyMap<string, InputCheck>;
-  /** The served tools that take a body their method does not, as a bulk delete names its entities. */
   readonly bodies: ReadonlySet<string>;
   readonly requestBodies: boolean;
   readonly map: IdMap;
   readonly normalised: Normalised;
 }
 
+const EMPTY_HELD_IDS: ReadonlySet<string> = new Set();
+
 const heldIds = (
   store: EnvironmentStateStore | undefined,
-): ReadonlySet<string> =>
-  new Set(
-    store?.snapshot().rea_state.entities.map((entity) => entity.id) ?? [],
-  );
+): ReadonlySet<string> => store?.entityIds() ?? EMPTY_HELD_IDS;
 
 const stepOf = (
   base: Pick<CompareStep, "ordinal" | "method" | "path" | "live_status">,
@@ -317,7 +291,6 @@ const stepOf = (
 const PROBE_BODY_REQUIRED =
   "a browser probe that makes POST, PUT or PATCH calls, or calls a served tool with a body argument, needs capture.network.request_body selected, or those calls would be made without their bodies.";
 
-/** Answer one probe request as the environment would and compare it with the application's answer; one without an answer is only made. */
 const compareStep = (
   run: ProbeRun,
   manifest: EnvironmentSource["manifest"],
@@ -337,8 +310,6 @@ const compareStep = (
     outcome: { env_status: number | null; differences: Difference[] },
   ): Result<CompareStep | undefined, string> =>
     ok(live === undefined ? undefined : stepOf(base, call, outcome));
-  // Matched in the environment's terms, so a tool whose path holds a seeded id literally still matches. Scopes and
-  // literals come from the live path: translating a parent id first would name a different collection than learning did.
   const liveSegments = request.path.slice(1).split("/");
   const fitted = matchProbeRequest(manifest, request, run.bodies);
   const scopes =
@@ -365,7 +336,6 @@ const compareStep = (
       env_status: null,
       differences: [{ category: "not-served", pointer: "" }],
     });
-  // The translated route selects the served tool whose schema owns the body.
   if (!run.requestBodies && run.bodies.has(call.tool.name))
     return err(PROBE_BODY_REQUIRED);
   const held = heldIds(run.store);
@@ -395,7 +365,6 @@ const compareStep = (
     body: envBody(run, answered.value),
   };
   const entity = entityOf(run, call.tool, liveSegments, answered.value);
-  // Another call's recording holds other entities, whose ids would map wrongly and, the first pairing winning, for good.
   if (answersCall(run, call, args, answered.value))
     learnIds(identityValue(live.body), identityValue(env.body), run.map, {
       heldIds: heldIds(run.store),
@@ -407,7 +376,11 @@ const compareStep = (
   for (const key of NORMALISED_KEYS)
     run.normalised[key] += compared.normalised[key];
   const differences = [...compared.differences];
-  if (unknownPath && isSuccess(live.status) && !isSuccess(env.status))
+  if (
+    unknownPath &&
+    isSuccessfulHttpStatus(live.status) &&
+    !isSuccessfulHttpStatus(env.status)
+  )
     differences.unshift({ category: "unmapped-id", pointer: "" });
   return ok(stepOf(base, call, { env_status: env.status, differences }));
 };
@@ -429,73 +402,70 @@ const probeReport = (
   unobserved,
 });
 
-const summaryOf = (
+const reportFacts = (
   probes: readonly CompareProbeReport[],
-): CompareReport["summary"] => {
-  const steps = probes.flatMap((probe) => probe.results);
+): Pick<CompareReport, "summary" | "tools"> => {
   const categories = Object.fromEntries(
     DIFFERENCE_CATEGORIES.map((category) => [category, 0]),
   ) as Record<DifferenceCategory, number>;
-  for (const step of steps)
-    for (const category of step.categories) categories[category] += 1;
-  const equal = steps.filter((step) => step.equal).length;
-  const ratio = (count: number): number | null =>
-    steps.length === 0
-      ? null
-      : Math.round((count / steps.length) * 1000) / 1000;
   const normalised = emptyNormalised();
-  for (const probe of probes)
+  const tools = new Map<string, CompareReport["tools"][number]>();
+  let steps = 0;
+  let equal = 0;
+  let ignoringOrder = 0;
+  let unobserved = 0;
+  for (const probe of probes) {
+    steps += probe.steps;
+    equal += probe.equal;
+    unobserved += probe.unobserved.length;
     for (const key of NORMALISED_KEYS) normalised[key] += probe.normalised[key];
+    for (const step of probe.results) {
+      for (const category of step.categories) categories[category] += 1;
+      if (step.equal_ignoring_order) ignoringOrder += 1;
+      if (step.tool === null) continue;
+      const entry = tools.get(step.tool) ?? {
+        tool: step.tool,
+        steps: 0,
+        equal: 0,
+      };
+      entry.steps += 1;
+      if (step.equal) entry.equal += 1;
+      tools.set(step.tool, entry);
+    }
+  }
+  const ratio = (count: number): number | null =>
+    steps === 0 ? null : Math.round((count / steps) * 1000) / 1000;
   return {
-    probes: probes.length,
-    steps: steps.length,
-    equal,
-    agreement: ratio(equal),
-    agreement_ignoring_order: ratio(
-      steps.filter((step) => step.equal_ignoring_order).length,
+    summary: {
+      probes: probes.length,
+      steps,
+      equal,
+      agreement: ratio(equal),
+      agreement_ignoring_order: ratio(ignoringOrder),
+      unobserved,
+      categories,
+      normalised,
+    },
+    tools: [...tools.values()].sort(
+      (left, right) =>
+        left.equal / left.steps - right.equal / right.steps ||
+        (left.tool < right.tool ? -1 : 1),
     ),
-    unobserved: probes.reduce((sum, probe) => sum + probe.unobserved.length, 0),
-    categories,
-    normalised,
   };
 };
 
-const toolsOf = (
-  probes: readonly CompareProbeReport[],
-): CompareReport["tools"] => {
-  const tools = new Map<
-    string,
-    { tool: string; steps: number; equal: number }
-  >();
-  for (const step of probes.flatMap((probe) => probe.results)) {
-    if (step.tool === null) continue;
-    const entry = tools.get(step.tool) ?? {
-      tool: step.tool,
-      steps: 0,
-      equal: 0,
-    };
-    entry.steps += 1;
-    if (step.equal) entry.equal += 1;
-    tools.set(step.tool, entry);
-  }
-  return [...tools.values()].sort(
-    (left, right) =>
-      left.equal / left.steps - right.equal / right.steps ||
-      (left.tool < right.tool ? -1 : 1),
-  );
-};
-
-/** Compare an environment with probe captures of the application: each probe from a reset state, every request answered and compared. */
-export const compareEnvironment = (input: {
+export const compareEnvironment = async (input: {
   readonly source: EnvironmentSource;
   readonly captureValue: unknown;
   readonly probes: readonly CompareProbeInput[];
   readonly operation: string;
-}): Result<CompareReport, AnalysisError> => {
+}): Promise<Result<CompareReport, AnalysisError>> => {
   const { source, operation } = input;
-  const state = prepareServedState(source, input.captureValue, {
-    operation,
-  }).state;
+  const state = (
+    await prepareServedState(source, input.captureValue, {
+      operation,
+    })
+  ).state;
   const catalog = servedCatalog(source, state, source.manifest.name, operation);
   if (!catalog.ok) return catalog;
   const served = new Map(
@@ -577,8 +547,7 @@ export const compareEnvironment = (input: {
       evidence_id: source.evidenceId,
       state: state === undefined ? "replay-only" : "served",
     },
-    summary: summaryOf(probes),
-    tools: toolsOf(probes),
+    ...reportFacts(probes),
     probes,
   });
 };

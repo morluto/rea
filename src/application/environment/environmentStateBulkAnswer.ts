@@ -46,16 +46,13 @@ import {
 } from "./environmentStateWriteAnswer.js";
 import { environmentToolArguments } from "./environmentTools.js";
 
-/** Rules whose generated value is drawn once per call, which one call cannot give several entities. */
 const DRAWN_ONCE = new Set<FieldRule["rule"]>(["unique", "renewed"]);
 
-/** One entity a bulk call names, held by the state, with the members it gets. */
 interface BulkTarget {
   readonly entity: StateEntity;
   readonly body: JsonObject | undefined;
 }
 
-/** The held entities a bulk call names, with the members each gets, or a refusal for an entity the state does not hold. */
 const namedTargets = (
   serving: StateServing,
   request: WriteRequest,
@@ -87,8 +84,8 @@ const namedTargets = (
     supplied: false,
   }));
   const targets: BulkTarget[] = [];
+  const seen = new Set<BulkTarget["entity"]>();
   for (const { id, body: members } of named) {
-    // A body's id is the entity's as written, never a percent-encoded spelling of another.
     const entity = namedEntity(serving.store, type, {
       segments: collection,
       id,
@@ -101,19 +98,19 @@ const namedTargets = (
           `The state holds no ${type} entity ${id}; the state is unchanged.`,
         ),
       );
-    if (targets.some((target) => target.entity === entity))
+    if (seen.has(entity))
       return err(
         refused(
           tool,
           `The body names ${type} entity ${entity.id} more than once; the state is unchanged.`,
         ),
       );
+    seen.add(entity);
     targets.push({ entity, body: members });
   }
   return ok(targets);
 };
 
-/** Each named entity as the call writes it, or a refusal: a delete takes only the members its recording sent, an update gets its fields with the call's shared values. */
 const writtenTargets = (
   serving: StateServing,
   request: WriteRequest,
@@ -150,7 +147,6 @@ const writtenTargets = (
   return ok(written);
 };
 
-/** Apply one served bulk call to every entity its body names and answer it; a refused call leaves the state unchanged. */
 export const answerBulk = (
   serving: StateServing,
   request: WriteRequest,

@@ -1,5 +1,8 @@
 import { PLAYWRIGHT_TRACE_TOOL_CONTRACTS } from "./playwrightTraceToolContracts.js";
 import { API_CONTRACT_TOOL_CONTRACTS } from "./apiContractToolContracts.js";
+import { CARGO_MANIFEST_TOOL_CONTRACTS } from "./cargoManifestToolContracts.js";
+import { EVTX_ARCHIVE_TOOL_CONTRACTS } from "./evtxArchiveToolContracts.js";
+import { NETTRACE_TOOL_CONTRACTS } from "./netTraceToolContracts.js";
 import { NTFS_JOURNAL_TOOL_CONTRACTS } from "./ntfsJournalToolContracts.js";
 import { applicationInventoryProjectionInputSchema } from "../domain/mobileApplicationGraphProjection.js";
 import { z } from "zod";
@@ -7,23 +10,14 @@ import { EVIDENCE_FORMAT_REVISION } from "../domain/evidenceFormat.js";
 import {
   featureTraceSummaryViewResultSchema,
   featureTraceViewResultSchema,
-  sourceToBundleSummaryViewResultSchema,
-  sourceToBundlePageViewResultSchema,
-  endpointComparisonSummaryViewResultSchema,
-  endpointComparisonPageViewResultSchema,
-} from "../domain/analysisView/analysisViewResult.js";
-import { staticObservedEndpointComparisonSchema } from "../domain/javascript/staticObservedEndpointSchemas.js";
-import { STATIC_OBSERVED_ENDPOINT_COMPARISON_EXAMPLE } from "./javascript/staticObservedEndpointExample.js";
+} from "../domain/analysisView/summarySchemas/featureTraceSummarySchemas.js";
 import { applicationVersionComparisonResultSchema } from "../domain/javascript/javascriptApplicationVersionComparisonSchemas.js";
 import { applicationFeatureTraceResultSchema } from "../domain/javascript/javascriptFeatureTraceSchemas.js";
 import { javaScriptSemanticTraceResultSchema } from "../domain/javascript/javascriptSemanticTraceSchemas.js";
 import { javaScriptExportShapeComparisonResultSchema } from "../domain/javascript/javascriptExportShapeComparisonSchemas.js";
-import { sourceToBundleComparisonResultSchema } from "../domain/javascript/sourceToBundleComparisonSchemas.js";
 import {
   compareApplicationVersionsRequestSchema,
-  compareStaticObservedEndpointsRequestSchema,
   compareJavaScriptExportShapesRequestSchema,
-  compareSourceToBundleRequestSchema,
   traceApplicationFeatureToolRequestSchema,
   traceJavaScriptSemanticsRequestSchema,
 } from "./javascript/applicationWorkflowInputContracts.js";
@@ -34,9 +28,13 @@ import {
   reconstructionObligationLedgerSchema,
 } from "../domain/reconstructionObligationLedgerSchemas.js";
 import { androidApplicationProjectionResultSchema } from "../domain/android/androidApplication.js";
-import { appleApplicationProjectionResultSchema } from "../domain/apple/appleApplication.js";
+import {
+  appleApplicationProjectionInputSchema,
+  appleApplicationProjectionResultSchema,
+} from "../domain/apple/appleApplication.js";
 import { harmonyApplicationProjectionResultSchema } from "../domain/harmony/harmonyApplication.js";
-import type { ToolContract } from "./toolContractTypes.js";
+import { deferredToolExample } from "./deferredToolExample.js";
+import type { ToolContract, ToolExample } from "./toolContractTypes.js";
 import {
   toolContractMetadata,
   evidenceEffects,
@@ -48,15 +46,13 @@ import {
   searchGuidanceInputSchema,
   searchGuidanceOutputSchema,
 } from "./guidanceContracts.js";
-import {
-  guidedWorkflowsInputSchema,
-  guidedWorkflowsOutputSchema,
-} from "./guidedWorkflowSchemas.js";
+import { GUIDED_WORKFLOWS_TOOL_CONTRACT } from "./guidedWorkflowToolContract.js";
+import { COMPARE_SOURCE_TO_BUNDLE_TOOL_CONTRACT } from "./sourceToBundleToolContract.js";
+import { COMPARE_STATIC_AND_OBSERVED_ENDPOINTS_TOOL_CONTRACT } from "./staticObservedEndpointsToolContract.js";
 import { evidenceResultOf } from "./toolOutputSchemaPrimitives.js";
 import {
   JAVASCRIPT_APPLICATION_VERSION_COMPARISON_EXAMPLE,
   JAVASCRIPT_FEATURE_TRACE_EXAMPLE,
-  SOURCE_TO_BUNDLE_COMPARISON_EXAMPLE,
 } from "./javascript/javascriptApplicationWorkflowExamples.js";
 import { JAVASCRIPT_EXPORT_SHAPE_COMPARISON_EXAMPLE } from "./javascript/javascriptExportShapeComparisonExample.js";
 import {
@@ -79,13 +75,6 @@ const semanticTraceOutputSchema = evidenceResultOf(
 const comparisonOutputSchema = evidenceResultOf(
   applicationVersionComparisonResultSchema,
 );
-const sourceToBundleOutputSchema = evidenceResultOf(
-  z.union([
-    sourceToBundleComparisonResultSchema,
-    sourceToBundleSummaryViewResultSchema,
-    sourceToBundlePageViewResultSchema,
-  ]),
-);
 const exportShapeComparisonOutputSchema = evidenceResultOf(
   javaScriptExportShapeComparisonResultSchema,
 );
@@ -93,21 +82,50 @@ const reconstructionObligationLedgerOutputSchema = evidenceResultOf(
   reconstructionObligationLedgerSchema,
 );
 const HASH = "0".repeat(64);
-const retained = (evidence_id: string) => ({
+const retained = ({ evidence_id }: { readonly evidence_id: string }) => ({
   kind: "retained-evidence" as const,
   evidence_id,
 });
 
-/** Provider-neutral graph workflow contracts shared by MCP and CLI adapters. */
+const withRetainedExample = <
+  const Inline extends ToolExample,
+  const Retained extends ToolExample["input"],
+>(
+  inline: Inline,
+  toRetained: (input: Inline["input"]) => Retained,
+) =>
+  [
+    inline,
+    deferredToolExample(
+      "Use exact Evidence already retained in this session",
+      () => toRetained(inline.input),
+    ),
+  ] as const;
+
+const emptyEvidenceBundleExample = () =>
+  ({
+    evidence_format: EVIDENCE_FORMAT_REVISION,
+    artifacts: [],
+    providers: [],
+    environments: [],
+    scenarios: [],
+    captures: [],
+    unknowns: [],
+    records: [],
+  }) as const satisfies ToolExample["input"];
+
 export const APPLICATION_TOOL_CONTRACTS = [
   ...API_CONTRACT_TOOL_CONTRACTS,
+  ...CARGO_MANIFEST_TOOL_CONTRACTS,
+  ...EVTX_ARCHIVE_TOOL_CONTRACTS,
+  ...NETTRACE_TOOL_CONTRACTS,
   ...NTFS_JOURNAL_TOOL_CONTRACTS,
   ...PLAYWRIGHT_TRACE_TOOL_CONTRACTS,
   {
     name: "search_guidance",
     ...toolContractMetadata("search_guidance", toolEffects()),
     description:
-      "Find installed REA workflow guidance by query words. Returns ranked sections, pages and locators for read_guidance_section; every non-generic word must match, with direct section matches ranked before matches spread across children. Reads documentation only, without accessing a target or provider.",
+      "Search installed REA docs without a target or provider. Every non-generic word must match. Direct hits outrank matches across subsections. Pass locators to read_guidance_section. Reuse next_cursor as cursor with the same query until absent.",
     kind: "application",
     inputSchema: searchGuidanceInputSchema,
     outputSchema: searchGuidanceOutputSchema,
@@ -118,30 +136,7 @@ export const APPLICATION_TOOL_CONTRACTS = [
       },
     ],
   },
-  {
-    name: "guided_workflows",
-    cli: true,
-    ...toolContractMetadata("guided_workflows", toolEffects()),
-    description:
-      "List or render REA's existing guided workflows. Rendering returns guidance only; it does not inspect targets, start analysis, or change session state.",
-    kind: "application",
-    inputSchema: guidedWorkflowsInputSchema,
-    outputSchema: guidedWorkflowsOutputSchema,
-    examples: [
-      {
-        title: "List the available guided workflows",
-        input: { action: "list" },
-      },
-      {
-        title: "Render feature investigation guidance",
-        input: {
-          action: "render",
-          workflow_id: "investigate_feature",
-          arguments: { feature: "offline search" },
-        },
-      },
-    ],
-  },
+  GUIDED_WORKFLOWS_TOOL_CONTRACT,
   {
     name: "read_guidance_section",
     ...toolContractMetadata("read_guidance_section", toolEffects()),
@@ -161,32 +156,37 @@ export const APPLICATION_TOOL_CONTRACTS = [
     kind: "application",
     inputSchema: traceApplicationFeatureToolRequestSchema,
     outputSchema: traceOutputSchema,
-    examples: [
+    examples: withRetainedExample(
       {
         title: "Trace one module seed through a retained application graph",
         input: JAVASCRIPT_FEATURE_TRACE_EXAMPLE,
       },
-      {
-        title: "Use exact Evidence already retained in this session",
-        input: {
-          ...JAVASCRIPT_FEATURE_TRACE_EXAMPLE,
-          application: retained(
-            JAVASCRIPT_FEATURE_TRACE_EXAMPLE.application.evidence_id,
-          ),
-        },
-      },
-    ],
+      (input) => ({
+        ...input,
+        application: retained(input.application),
+      }),
+    ),
   },
   {
     name: "trace_javascript_semantics",
     cli: true,
     ...toolContractMetadata("trace_javascript_semantics", evidenceEffects),
     description:
-      "Trace static JavaScript data-flow, direct call/return, and closure relations from inline application Evidence or an exact same-session retained reference. Dynamic or unsupported semantics remain explicit unknowns; static reachability never claims runtime execution.",
+      'Trace static JavaScript data-flow, direct call/return, and closure relations from inline application Evidence or an exact same-session retained reference. Dynamic or unsupported semantics remain explicit unknowns; static reachability never claims runtime execution. query.seed.kind is semantic-node {node_id}, application-node {node_id}, literal {value}, function {fingerprint_sha256}, property {name}, endpoint {value}, event {name} or boundary-field {field}; a numeric literal value matches by number, so 30000 matches 3e4 and "30000" does not. query.direction is backward-provenance, forward-influence, callers or ownership.',
     kind: "application",
     inputSchema: traceJavaScriptSemanticsRequestSchema,
     outputSchema: semanticTraceOutputSchema,
     examples: [
+      {
+        title: "Trace forward influence from one property name",
+        input: {
+          application: JAVASCRIPT_FEATURE_TRACE_EXAMPLE.application,
+          query: {
+            seed: { kind: "property", name: "lineWidth" },
+            direction: "forward-influence",
+          },
+        },
+      },
       {
         title: "Trace backward provenance from one semantic node",
         input: {
@@ -208,67 +208,17 @@ export const APPLICATION_TOOL_CONTRACTS = [
     kind: "application",
     inputSchema: compareApplicationVersionsRequestSchema,
     outputSchema: comparisonOutputSchema,
-    examples: [
-      {
-        title: "Compare authenticated static and reconciled application graphs",
-        input: JAVASCRIPT_APPLICATION_VERSION_COMPARISON_EXAMPLE,
-      },
-      {
-        title: "Use exact Evidence already retained in this session",
-        input: {
-          ...JAVASCRIPT_APPLICATION_VERSION_COMPARISON_EXAMPLE,
-          left: retained(
-            JAVASCRIPT_APPLICATION_VERSION_COMPARISON_EXAMPLE.left.evidence_id,
-          ),
-          right: retained(
-            JAVASCRIPT_APPLICATION_VERSION_COMPARISON_EXAMPLE.right.evidence_id,
-          ),
-        },
-      },
-    ],
-  },
-  {
-    name: "compare_static_and_observed_endpoints",
-    cli: true,
-    ...toolContractMetadata(
-      "compare_static_and_observed_endpoints",
-      evidenceEffects,
+    examples: withRetainedExample(
+      JAVASCRIPT_APPLICATION_VERSION_COMPARISON_EXAMPLE,
+      (input) => ({
+        ...input,
+        left: retained(input.left),
+        right: retained(input.right),
+      }),
     ),
-    description:
-      "Compare static JavaScript endpoints with requests recorded in HAR Evidence, supplied inline or retained; acquires no files, targets or URLs. Returns exact or inferred template pairings and explicit unknowns; root-relative targets need a declared origin. Not-observed requires an exercised origin, all parent records retained and none excluded; it never means hidden, unused or inaccessible. Default summary retains the full comparison for inspect_analysis_view kind endpoint-comparison (static-endpoints, observed-groups, matches); a selected view overrides detail, and detail complete returns all facts. Copies no query strings, fragments, headers or bodies. Sensitive-declaration parents are refused; the 96 MiB representation budget covers source admission and derived state.",
-    kind: "application",
-    inputSchema: compareStaticObservedEndpointsRequestSchema,
-    outputSchema: evidenceResultOf(
-      z.union([
-        staticObservedEndpointComparisonSchema,
-        endpointComparisonSummaryViewResultSchema,
-        endpointComparisonPageViewResultSchema,
-      ]),
-    ),
-    examples: [
-      {
-        title: "Compare retained static endpoints with an offline HAR",
-        input: STATIC_OBSERVED_ENDPOINT_COMPARISON_EXAMPLE,
-      },
-    ],
   },
-  {
-    name: "compare_source_to_bundle",
-    cli: true,
-    ...toolContractMetadata("compare_source_to_bundle", evidenceEffects),
-    description:
-      'Map committed historical source to an authenticated JavaScript Application Graph. Supply HistoricalSourceGraph inline or as {kind:"file",path:"/absolute/source.json"}, and graph Evidence inline or retained. Uses explicit digest, source-map and path signals to classify unchanged, modified, removed, split, merged, duplicated or unknown; incomplete coverage and ambiguous weak matches never establish absence or force pairing. Candidate signals are opt-in. Omitted view returns the full report; view {kind:"summary"} or {kind:"source-to-bundle",collection:"mappings"} retains it for later inspect_analysis_view pages. Filters intersect, empty filters select none, and page coverage never upgrades source coverage.',
-    kind: "application",
-    inputSchema: compareSourceToBundleRequestSchema,
-    outputSchema: sourceToBundleOutputSchema,
-    examples: [
-      {
-        title:
-          "Compare committed historical source with a shipped bundle graph",
-        input: SOURCE_TO_BUNDLE_COMPARISON_EXAMPLE,
-      },
-    ],
-  },
+  COMPARE_STATIC_AND_OBSERVED_ENDPOINTS_TOOL_CONTRACT,
+  COMPARE_SOURCE_TO_BUNDLE_TOOL_CONTRACT,
   {
     name: "compare_javascript_export_shapes",
     cli: true,
@@ -281,25 +231,14 @@ export const APPLICATION_TOOL_CONTRACTS = [
     kind: "application",
     inputSchema: compareJavaScriptExportShapesRequestSchema,
     outputSchema: exportShapeComparisonOutputSchema,
-    examples: [
-      {
-        title:
-          "Report observed return-property presence when static values stay unknown",
-        input: JAVASCRIPT_EXPORT_SHAPE_COMPARISON_EXAMPLE,
-      },
-      {
-        title: "Use exact Evidence already retained in this session",
-        input: {
-          ...JAVASCRIPT_EXPORT_SHAPE_COMPARISON_EXAMPLE,
-          left: retained(
-            JAVASCRIPT_EXPORT_SHAPE_COMPARISON_EXAMPLE.left.evidence_id,
-          ),
-          right: retained(
-            JAVASCRIPT_EXPORT_SHAPE_COMPARISON_EXAMPLE.right.evidence_id,
-          ),
-        },
-      },
-    ],
+    examples: withRetainedExample(
+      JAVASCRIPT_EXPORT_SHAPE_COMPARISON_EXAMPLE,
+      (input) => ({
+        ...input,
+        left: retained(input.left),
+        right: retained(input.right),
+      }),
+    ),
   },
   {
     name: "build_reconstruction_obligation_ledger",
@@ -317,16 +256,7 @@ export const APPLICATION_TOOL_CONTRACTS = [
       {
         title: "Generate the complete obligation ledger",
         input: {
-          evidence_bundle: {
-            evidence_format: EVIDENCE_FORMAT_REVISION,
-            artifacts: [],
-            providers: [],
-            environments: [],
-            scenarios: [],
-            captures: [],
-            unknowns: [],
-            records: [],
-          },
+          evidence_bundle: emptyEvidenceBundleExample(),
           reviewed_obligations: [],
           manifest: {
             bindings: [],
@@ -350,16 +280,7 @@ export const APPLICATION_TOOL_CONTRACTS = [
         title: "Evaluate one replacement boundary",
         input: {
           coverage: {
-            evidence_bundle: {
-              evidence_format: EVIDENCE_FORMAT_REVISION,
-              artifacts: [],
-              providers: [],
-              environments: [],
-              scenarios: [],
-              captures: [],
-              unknowns: [],
-              records: [],
-            },
+            evidence_bundle: emptyEvidenceBundleExample(),
             artifacts: [],
             surfaces: [],
             owners: [],
@@ -414,9 +335,9 @@ export const APPLICATION_TOOL_CONTRACTS = [
     cli: true,
     ...toolContractMetadata("project_apple_application_graph", evidenceEffects),
     description:
-      "Build a static Apple application inventory from the authenticated nested inventory Evidence returned by inspect_artifact for an IPA, .app directory, ZIP or DMG. Returns application roots, nested-bundle roles, launchd plists, component paths/hashes, runtime hints and bridge hypotheses. Roles follow path conventions; plist/CMS semantics and runtime calls are not established.",
+      "Build a static Apple application inventory from the authenticated nested inventory Evidence returned by inspect_artifact for an IPA, .app directory, ZIP or DMG. Returns application roots, nested-bundle roles, launchd plists, component paths/hashes, runtime hints and bridge hypotheses. Roles follow path conventions; runtime calls are not established. To learn what a macOS app runs in the background, also pass artifact_path: relationships then links the app to its launchd jobs, Mach and XPC services, privileged helpers with their signing requirements, login items and system extensions as declared in its property lists. Without artifact_path, relationships is null.",
     kind: "application",
-    inputSchema: applicationInventoryProjectionInputSchema,
+    inputSchema: appleApplicationProjectionInputSchema,
     outputSchema: evidenceResultOf(appleApplicationProjectionResultSchema),
     examples: [
       {

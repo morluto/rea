@@ -6,14 +6,8 @@ import type {
   ReferenceSourceEntry,
   ReferenceSourceRootFailure,
 } from "./ReferenceSourceReaderTypes.js";
-import { isAborted } from "./ReferenceSourceReaderValidate.js";
+import { isAborted } from "../domain/analysisErrorCore.js";
 
-/**
- * Resolve internal link observations against the completed reader inventory.
- * If the closest containing directory failed before enumeration completed,
- * the target remains unknown; a broader failed ancestor cannot override a
- * successfully enumerated directory or a recorded exclusion.
- */
 export const reconcileUnobservedSymlinkTargets = (
   entries: ReferenceSourceEntry[],
   exclusions: TraversalState["exclusions"] = [],

@@ -1,45 +1,30 @@
 import { spawnSync } from "node:child_process";
-import { access, readdir, rm } from "node:fs/promises";
+import { access, readdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createIdaTarget } from "../../tests/fixtures/idaMcp.js";
 import { RecordingHexRaysIdaMcp } from "../../tests/fixtures/idaHexRaysMcp.js";
+import {
+  processTest,
+  type TestProcesses,
+} from "../../tests/support/process/processFixture.js";
 import { functionDossierSchema } from "../domain/native/functionDossier.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
-import { IdaToolRejection, type IdaMcpConnection } from "./IdaMcpConnection.js";
+import {
+  decodeIdaToolResult,
+  IdaToolRejection,
+  type IdaMcpConnection,
+} from "./IdaMcpConnection.js";
 import { readCallGraphCallees } from "./IdaCallGraph.js";
 import { IdaSessionClient } from "./IdaSessionClient.js";
 import { runHexRaysQuery } from "./IdaHexRaysProtocol.js";
 import type { JsonValue } from "../domain/jsonValue.js";
-import { WindowsPrivateRuntime } from "../windows/WindowsPrivateRuntime.js";
+import { registerIdaFixtureCleanup } from "../../tests/fixtures/idaFixtureCleanup.js";
 
 const roots: string[] = [];
-const windowsRuntimes = new Set<WindowsPrivateRuntime>();
-beforeEach(() => {
-  if (process.platform !== "win32") return;
-  const create = WindowsPrivateRuntime.create;
-  vi.spyOn(WindowsPrivateRuntime, "create").mockImplementation(
-    (parent, prefix) => {
-      const runtime = create(parent, prefix);
-      windowsRuntimes.add(runtime);
-      return runtime;
-    },
-  );
-});
-afterEach(async () => {
-  try {
-    // A retained workspace keeps its native owner, which blocks rm on Windows.
-    for (const runtime of windowsRuntimes) {
-      await runtime.close();
-      windowsRuntimes.delete(runtime);
-    }
-    for (const root of roots.splice(0))
-      await rm(root, { recursive: true, force: true });
-  } finally {
-    vi.restoreAllMocks();
-  }
-});
+registerIdaFixtureCleanup(roots);
 
 const fixture = async () => {
   const { root, target } = await createIdaTarget();
@@ -60,11 +45,75 @@ const fixture = async () => {
   );
   return { root, target, producer, client };
 };
-/** Private workspaces REA allocated beside the fixture target. */
 const workspaces = async (root: string) =>
   (await readdir(root)).filter((name) => name.startsWith("rea-ida-"));
 
 const hasPython = spawnSync("python3", ["--version"]).status === 0;
+
+const pythonBridgeFixture = (processes: TestProcesses) => {
+  const fixturePath = fileURLToPath(
+    new URL("../../bridge/ida/test_hexrays_queries.py", import.meta.url),
+  );
+  const python = processes.spawn("python3", [
+    "-I",
+    "-u",
+    "-c",
+    [
+      "import json, runpy, sys, traceback",
+      "sys.modules.update(runpy.run_path(sys.argv[1])['stand_ins']())",
+      "namespace = {}",
+      "for line in sys.stdin:",
+      "    code = json.loads(line)",
+      "    if code is None:",
+      "        namespace.clear()",
+      "        print('null')",
+      "        continue",
+      "    try:",
+      "        source, query = code.rsplit('\\n', 1)",
+      "        exec(source, namespace)",
+      "        print(json.dumps({'result': eval(query, namespace), 'stdout': '', 'stderr': ''}))",
+      "    except Exception:",
+      "        print(json.dumps({'error': traceback.format_exc()}))",
+    ].join("\n"),
+    fixturePath,
+  ]);
+  const lines = createInterface({ input: python.stdout });
+  const replies = lines[Symbol.asyncIterator]();
+  const execute = async (code: string | null): Promise<JsonValue> => {
+    python.stdin.write(`${JSON.stringify(code)}\n`);
+    const reply = await replies.next();
+    if (reply.done === true) throw new Error("Hex-Rays fixture exited");
+    return JSON.parse(reply.value) as JsonValue;
+  };
+  const call = vi.fn<IdaMcpConnection["call"]>(async (_name, args) => {
+    const reply = await execute(String(args.code));
+    return typeof reply === "object" &&
+      reply !== null &&
+      "error" in reply &&
+      typeof reply.error === "string"
+      ? decodeIdaToolResult({
+          isError: true,
+          content: [{ type: "text", text: reply.error }],
+        })
+      : reply;
+  });
+  const connection: IdaMcpConnection = {
+    connect: async () => [],
+    serverInfo: () => null,
+    close: async () => undefined,
+    detach: () => undefined,
+    call,
+  };
+  return {
+    connection,
+    call,
+    reset: () => execute(null),
+    close: () => {
+      python.stdin.end();
+      lines.close();
+    },
+  };
+};
 
 it.each([1, 500, 1000, 300_000])(
   "keeps the Hex-Rays Python deadline inside the %sms MCP deadline",
@@ -127,11 +176,11 @@ describe("Hex-Rays query line", () => {
         { queries: names },
         1000,
       );
-      // Parse only the generated line; evaluating literals runs no code.
       const decoded = spawnSync(
         "python3",
         [
           "-I",
+          "-S",
           "-c",
           [
             "import ast, json, sys",
@@ -170,7 +219,6 @@ describe("Hex-Rays IDA MCP startup profile", () => {
     expect(closing.error.cleanupIncomplete).toBe(true);
     await access(path);
 
-    // Nexus can publish the worker after open_database has returned the error.
     const idbPath = path + ".i64";
     producer.peers = [
       { path: idbPath, backend: "idat", status: "unavailable" },
@@ -262,56 +310,24 @@ describe("Hex-Rays IDA MCP startup profile", () => {
   });
 });
 
-it.skipIf(!hasPython)(
+processTest.skipIf(!hasPython)(
   "reports complete root scan coverage from the Hex-Rays query bridge",
-  async () => {
-    const fixturePath = fileURLToPath(
-      new URL("../../bridge/ida/test_hexrays_queries.py", import.meta.url),
-    );
-    const connection = {
-      connect: async () => [],
-      serverInfo: () => null,
-      close: async () => undefined,
-      detach: () => undefined,
-      call: async (
-        _tool: string,
-        args: Readonly<Record<string, JsonValue>>,
-      ) => {
-        const result = spawnSync(
-          "python3",
-          [
-            "-I",
-            "-c",
-            [
-              "import json, runpy, sys",
-              "fixture = runpy.run_path(sys.argv[1])",
-              "sys.modules.update(fixture['stand_ins']())",
-              "source, query = sys.stdin.read().rsplit('\\n', 1)",
-              "namespace = {}",
-              "exec(source, namespace)",
-              "print(json.dumps(eval(query, namespace)))",
-            ].join("\n"),
-            fixturePath,
-          ],
-          { input: String(args.code), encoding: "utf8", timeout: 5000 },
-        );
-        if (result.status !== 0)
-          throw new Error("Hex-Rays fixture query failed", {
-            cause: result.error ?? result.stderr,
-          });
-        return { result: JSON.parse(result.stdout), stdout: "", stderr: "" };
-      },
-    };
-    const graph = await readCallGraphCallees(
-      async (tool, args) =>
-        (await runHexRaysQuery(connection, "lease", tool, args, 1000)).result,
-      "0x1000",
-    );
-    expect(graph.callees).toEqual([{ address: "0x2000", name: "helper" }]);
-    expect(graph.coverage).toMatchObject({
-      status: "complete",
-      discovery: { callees: { status: "unknown" } },
-    });
+  async ({ processes }) => {
+    const { connection, close } = pythonBridgeFixture(processes);
+    try {
+      const graph = await readCallGraphCallees(
+        async (tool, args) =>
+          (await runHexRaysQuery(connection, "lease", tool, args, 1000)).result,
+        "0x1000",
+      );
+      expect(graph.callees).toEqual([{ address: "0x2000", name: "helper" }]);
+      expect(graph.coverage).toMatchObject({
+        status: "complete",
+        discovery: { callees: { status: "unknown" } },
+      });
+    } finally {
+      close();
+    }
   },
 );
 
@@ -395,7 +411,6 @@ describe("Hex-Rays IDA MCP evidence", () => {
       }[];
       observations: { output?: { stderr: string } }[];
     };
-    // One identity read before and one after the operation.
     expect(raw.health_observations).toHaveLength(2);
     for (const observation of raw.health_observations) {
       expect(observation.tool).toBe("execute_python");
@@ -427,7 +442,6 @@ describe("Hex-Rays IDA MCP session", () => {
       expect(open?.args.set_current).toBe(false);
       expect(open?.args.path).not.toBe(target.path);
       expect(String(open?.args.path)).toContain(root);
-      // Every read is the fixed bridge; no other tool can reach the database.
       const reads = producer.calls.filter(
         ({ name }) => !["open_database", "list_databases"].includes(name),
       );
@@ -438,9 +452,14 @@ describe("Hex-Rays IDA MCP session", () => {
         true,
       );
       expect(
-        reads.every(({ args }) =>
-          String(args.code).startsWith('"""Read-only REA queries'),
-        ),
+        String(reads[0]?.args.code).startsWith('"""Read-only REA queries'),
+      ).toBe(true);
+      expect(
+        reads
+          .slice(1)
+          .every(({ args }) =>
+            String(args.code).startsWith("# rea-bridge\n_rea_query("),
+          ),
       ).toBe(true);
       expect(result.value.rawResult).toMatchObject({ worker_backend: backend });
       const raw = result.value.rawResult as {
@@ -483,7 +502,6 @@ describe("Hex-Rays IDA MCP session", () => {
     const closed = await client.close();
     expect(closed.ok).toBe(false);
     expect(await workspaces(root)).toHaveLength(1);
-    // A GUI database is never REA's to release.
     expect(producer.calls.map(({ name }) => name)).not.toContain(
       "close_database",
     );
@@ -541,7 +559,6 @@ describe("Hex-Rays IDA MCP session", () => {
     });
     expect(await workspaces(retained.root)).toHaveLength(1);
 
-    // An unconfirmed release is retried, not assumed.
     retained.producer.rejectClose = undefined;
     expect((await retained.client.close()).ok).toBe(true);
     expect(
@@ -610,4 +627,94 @@ describe("Hex-Rays unleased database inventory", () => {
       ).toHaveLength(1);
     },
   );
+});
+
+describe("Hex-Rays query bridge bootstrap and predicate pushdown", () => {
+  processTest.skipIf(!hasPython)(
+    "executes the full bridge once and reloads only when Python loses its entry point",
+    async ({ processes }) => {
+      const { connection, call, reset, close } = pythonBridgeFixture(processes);
+      const health = () =>
+        runHexRaysQuery(connection, "lease-1", "server_health", {}, 1000);
+      try {
+        const initial = await health();
+        expect(initial.result).toMatchObject({
+          status: "ok",
+          input_path: "/private/input",
+          imagebase: "0x400000",
+        });
+        const initialSource = call.mock.calls[0]?.[1].code;
+        const compact = '# rea-bridge\n_rea_query("server_health", "{}")';
+        expect(initialSource).not.toBe(compact);
+        expect((await health()).result).toEqual(initial.result);
+        expect(call.mock.calls.map(([, { code }]) => code)).toEqual([
+          initialSource,
+          compact,
+        ]);
+
+        await expect(
+          runHexRaysQuery(
+            connection,
+            "lease-1",
+            "list_funcs",
+            {
+              queries: { offset: 0 },
+            },
+            1000,
+          ),
+        ).rejects.toThrow(/KeyError: 'count'/);
+        expect(call).toHaveBeenCalledTimes(3);
+
+        await reset();
+        expect((await health()).result).toEqual(initial.result);
+        expect(call.mock.calls.slice(3).map(([, { code }]) => code)).toEqual([
+          compact,
+          initialSource,
+        ]);
+        expect((await health()).result).toEqual(initial.result);
+        expect(call.mock.lastCall?.[1].code).toBe(compact);
+      } finally {
+        close();
+      }
+    },
+  );
+
+  it("pushes exact string address lookup and procedure search filters into the Hex-Rays bridge", async () => {
+    const { producer, client } = await fixture();
+    const byAddress = await client.execute("list_strings", {
+      address: "0x3000",
+    });
+    expect(byAddress.ok).toBe(true);
+    if (!byAddress.ok) throw new Error("expected string_at success");
+    expect(byAddress.value.result).toEqual([
+      { address: "0x3000", value: "a.b\nC" },
+    ]);
+    expect(
+      producer.reads.calls.some(
+        ({ name, args }) => name === "string_at" && args.addr === "0x3000",
+      ),
+    ).toBe(true);
+    expect(producer.reads.calls.some(({ name }) => name === "find_regex")).toBe(
+      false,
+    );
+
+    const procSearch = await client.execute("search_procedures", {
+      pattern: "main",
+      mode: "literal",
+      case_sensitive: true,
+    });
+    expect(procSearch.ok).toBe(true);
+    expect(
+      producer.reads.calls.some(
+        ({ name, args }) =>
+          name === "list_funcs" &&
+          typeof args.queries === "object" &&
+          args.queries !== null &&
+          !Array.isArray(args.queries) &&
+          "filter" in args.queries &&
+          args.queries.count === 1000,
+      ),
+    ).toBe(true);
+    await client.close();
+  });
 });

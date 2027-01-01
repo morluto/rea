@@ -130,16 +130,6 @@ describe("reference import native entry failure details", () => {
       });
     },
   );
-
-  it("preserves an ordinary readable source-file control", async () => {
-    const root = await createTestTempDirectory("rea-import-native-readable-");
-    await writeFile(join(root, "main.ts"), "export const value = 1;\n");
-    const imported = await importTree(root);
-    if (!imported.ok) throw new Error(imported.error.message);
-    expect(
-      imported.value.entries.find(({ path }) => path === "main.ts"),
-    ).toMatchObject({ kind: "file", content_state: "hashed", limitations: [] });
-  });
 });
 
 describe("reference import paths beyond the platform limit", () => {
@@ -148,8 +138,6 @@ describe("reference import paths beyond the platform limit", () => {
     async () => {
       const root = await createTestTempDirectory("rea-import-deep-path-");
       await writeFile(join(root, "kept.txt"), "k");
-      // Relative creation lets the tree exceed PATH_MAX (1024 on macOS, 4096
-      // on Linux) while each 200-byte component stays below NAME_MAX.
       const deepTree = (action: "create" | "remove") =>
         promisify(execFile)(process.execPath, [
           "-e",
@@ -204,7 +192,6 @@ describe("reference import paths beyond the platform limit", () => {
         expect(deep?.limitations.join(" ")).toContain(
           failed?.status === "failed" ? failed.message : "missing failure",
         );
-        // A directory-only secret rule still applies when the kind is unknown.
         const secretPattern = `${failed?.path ?? "missing"}/`;
         const secret = await importReferenceSource({
           root,

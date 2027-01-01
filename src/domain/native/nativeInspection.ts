@@ -1,9 +1,14 @@
 import { z } from "zod";
 import { bundleResourceRootSchema } from "../apple/bundleResourceRoot.js";
+import { bundleExecutableProvenanceSchema } from "../apple/bundleExecutableProvenance.js";
 import { digestSchema } from "../digests.js";
 import { jsonRecordSchema } from "../jsonRecord.js";
 import { jsonValueSchema } from "../jsonValue.js";
 import { machoSliceEncryptionSchema } from "../apple/machoEncryption.js";
+import {
+  carPlayEntitlementsSchema,
+  carPlayInfoPlistSchema,
+} from "../apple/carPlay.js";
 
 const hexAddress = z.string().regex(/^0x[a-fA-F0-9]+$/u);
 const bytesHex = z.string().regex(/^(?:[0-9a-f]{2})*$/u);
@@ -117,7 +122,6 @@ const segmentSchema = z.object({
   initial_permissions: permissionSchema,
   sections: coverage(sectionSchema),
 });
-/** Derived from `name` by the shared Mach-O symbol-name owner. */
 const runtimeNameSchema = z
   .string()
   .nullable()
@@ -125,7 +129,6 @@ const runtimeNameSchema = z
     "Symbol-table `name` without the one leading underscore Darwin adds to language-level symbols (`_main` is `main`, `__ZN3rea3addEii` is `_ZN3rea3addEii`), as LLDB and dlsym name it and observe_native_calls function breakpoints accept; a name without that underscore, such as `-[Class selector]`, is unchanged. Null when `name` is null or nothing remains.",
   );
 const symbolSchema = z.object({
-  /** Exact Mach-O symbol-table name, the source fact. */
   name: z.string(),
   runtime_name: runtimeNameSchema,
   address: hexAddress.nullable(),
@@ -134,13 +137,10 @@ const symbolSchema = z.object({
   source: z.string().nullable(),
 });
 const importSymbolSchema = z.object({
-  /** Resolved symbol identity; null when the textual row has multiple parses. */
   name: z.string().nullable(),
   runtime_name: runtimeNameSchema,
-  /** Exact import text retained when a chained suffix makes identity ambiguous. */
   raw_name: z.string().nullable(),
   name_status: z.enum(["exact", "ambiguous"]),
-  /** Addend is unknown when only the ambiguous text expression is available. */
   addend: hexAddress.nullable(),
   address: hexAddress.nullable(),
   weak: z.boolean().nullable(),
@@ -171,8 +171,8 @@ const buildMetadataSchema = z.object({
 });
 
 export const inspectMachoSchema = z.object({
+  bundle_provenance: bundleExecutableProvenanceSchema.exactOptional(),
   format: z.enum(["mach-o", "mach-o-universal"]),
-  /** Exact lipo slice selected for inspection and its offset in the input container. */
   selected_architecture: z.object({
     name: z
       .string()
@@ -218,6 +218,7 @@ export const inspectMachoSchema = z.object({
 });
 
 export const inspectSignatureSchema = z.object({
+  bundle_provenance: bundleExecutableProvenanceSchema.exactOptional(),
   signed: z.boolean(),
   identifier: z.string().nullable(),
   team_identifier: z.string().nullable(),
@@ -227,15 +228,19 @@ export const inspectSignatureSchema = z.object({
   authorities: z.array(z.string()),
   designated_requirement: z.string().nullable(),
   entitlements: jsonValueSchema.nullable(),
+  carplay: carPlayEntitlementsSchema
+    .exactOptional()
+    .describe(
+      "CarPlay entitlement categories derived from `entitlements`, including video_supported for the CarPlay video app entitlement; omitted in older Evidence.",
+    ),
   timestamp: z.string().nullable(),
   hardened_runtime: z.boolean().nullable(),
-  /** Which slice the facts above describe, and what is known of the others. */
   slices: z.strictObject({
     described: z
       .string()
       .nullable()
       .describe(
-        "codesign architecture of the slice the identity, hashes, designated requirement, entitlements and runtime state describe: the selector REA passed for a universal file, or the architecture codesign names for a thin one (null when it names none). Its signing state is the top-level signed.",
+        "Architecture name of the slice the identity, hashes, designated requirement, entitlements and runtime state describe: the slice REA selected in a universal file, or the architecture codesign names for a thin one (null when it names none). REA selects some slices by CPU type and subtype numbers; provenance records the argument it passed. Its signing state is the top-level signed.",
       ),
     architectures: z
       .array(z.string())
@@ -270,6 +275,11 @@ export const inspectPlistSchema = z.object({
     version: z.string().nullable(),
     short_version: z.string().nullable(),
   }),
+  carplay: carPlayInfoPlistSchema
+    .exactOptional()
+    .describe(
+      "CarPlay scene declaration projected from `value`'s UIApplicationSceneManifest; omitted in older Evidence.",
+    ),
   source_path: z.string(),
   source_sha256: digestSchema
     .optional()
@@ -302,6 +312,5 @@ export const demangleSwiftSchema = z.object({
 export type NativeCommandInvocation = z.infer<
   typeof nativeCommandInvocationSchema
 >;
-export type InspectPlist = z.infer<typeof inspectPlistSchema>;
 export type InspectMacho = z.infer<typeof inspectMachoSchema>;
 export type InspectSignature = z.infer<typeof inspectSignatureSchema>;

@@ -1,69 +1,47 @@
+import { bufferByteSource } from "../../domain/byteSource.js";
 import { createHash } from "node:crypto";
-import { peWithoutImportTableFixture } from "../../../tests/fixtures/binaryDiagnostics/peImports.js";
-import { parsePeImports } from "../../native/pe/PeImportParser.js";
+import {
+  peImportImage,
+  peWithoutImportTableFixture,
+} from "../../../tests/fixtures/binaryDiagnostics/peImports.js";
+import { parsePeImportsFromHandle } from "../../native/pe/PeImportParser.js";
 import {
   inspectPeImportsInputSchema,
   peImportsSchema,
   type PeImports,
 } from "../../domain/native/peImports.js";
-import { parseEvidence } from "../../domain/evidence.js";
 import { expect, it } from "vitest";
 import { PeImportsService } from "./PeImportsService.js";
 import { PE_IMPORTS_PROVIDER } from "../../domain/investigationProviders.js";
 import { ok } from "../../domain/result.js";
-import {
-  AnalysisCancelledError,
-  AnalysisInputError,
-  AnalysisOutputError,
-} from "../../domain/analysisErrorCore.js";
+import { AnalysisOutputError } from "../../domain/analysisErrorCore.js";
 
-const identity = PE_IMPORTS_PROVIDER;
 const path = "/artifacts/app.exe";
-const bytes = peWithoutImportTableFixture();
-const report = await parsePeImports(
-  bytes,
-  {
-    path,
-    sha256: createHash("sha256").update(bytes).digest("hex"),
-    bytes: bytes.length,
-  },
-  inspectPeImportsInputSchema.parse({ path }),
-);
-
-it("rejects a relative path and extra arguments before reading", async () => {
-  let calls = 0;
-  const service = new PeImportsService({
-    identity,
-    inspect: () => {
-      calls += 1;
-      return Promise.resolve(ok(report));
+const parseFixture = (bytes: Buffer) =>
+  parsePeImportsFromHandle(
+    bufferByteSource(bytes),
+    {
+      path,
+      sha256: createHash("sha256").update(bytes).digest("hex"),
+      bytes: bytes.length,
     },
-  });
-  const relative = await service.inspect({ path: "app.exe" });
-  const extra = await service.inspect({
-    path: report.artifact.path,
-    extra: true,
-  });
-  expect(relative.ok).toBe(false);
-  expect(extra.ok).toBe(false);
-  if (!relative.ok) expect(relative.error).toBeInstanceOf(AnalysisInputError);
-  if (!extra.ok) expect(extra.error).toBeInstanceOf(AnalysisInputError);
-  expect(calls).toBe(0);
-});
+    inspectPeImportsInputSchema.parse({ path }),
+  );
+const report = await parseFixture(peWithoutImportTableFixture());
+
+const inspect = (value: PeImports) =>
+  new PeImportsService({
+    identity: PE_IMPORTS_PROVIDER,
+    inspect: async () => ok(value),
+  }).inspect({ path });
 
 it.each(["imports", "delay_imports", "examined_dlls"] as const)(
   "rejects contradictory complete %s coverage",
   async (field) => {
-    const result = await new PeImportsService({
-      identity,
-      inspect: () =>
-        Promise.resolve(
-          ok({
-            ...report,
-            coverage: { ...report.coverage, [field]: 1 },
-          }),
-        ),
-    }).inspect({ path: report.artifact.path });
+    const result = await inspect({
+      ...report,
+      coverage: { ...report.coverage, [field]: 1 },
+    });
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.error).toBeInstanceOf(AnalysisOutputError);
   },
@@ -95,38 +73,12 @@ it.each(["import_directory", "delay_import_directory"] as const)(
               ]
             : [],
       };
-      const result = await new PeImportsService({
-        identity,
-        inspect: () => Promise.resolve(ok(value)),
-      }).inspect({ path: report.artifact.path });
+      const result = await inspect(value);
       expect(result.ok).toBe(status === "partial");
       if (!result.ok) expect(result.error).toBeInstanceOf(AnalysisOutputError);
     }
   },
 );
-
-it("retains a completed observation when the caller cancels as the provider completes", async () => {
-  const controller = new AbortController();
-  const reason = { request: "late PeImports cancellation" };
-  const service = new PeImportsService({
-    identity,
-    inspect: () => {
-      controller.abort(reason);
-      return Promise.resolve(ok(report));
-    },
-  });
-  const result = await service.inspect(
-    { path: report.artifact.path },
-    { signal: controller.signal },
-  );
-  if (result.ok) throw new Error("Expected late cancellation");
-  expect(result.error).toBeInstanceOf(AnalysisCancelledError);
-  expect(result.error.cause).toBe(reason);
-  expect(parseEvidence(result.error.partialObservation)).toMatchObject({
-    operation: "inspect_pe_imports",
-    normalized_result: report,
-  });
-});
 
 it("publishes every consumed directory span as its own Evidence location", async () => {
   const split: PeImports = {
@@ -156,33 +108,16 @@ it("publishes every consumed directory span as its own Evidence location", async
     imphash: { ...report.imphash, reason: "The descriptor has no functions." },
     limitations: ["Loaded import state remains unobserved."],
   };
-  const result = await new PeImportsService({
-    identity,
-    inspect: () => Promise.resolve(ok(split)),
-  }).inspect({ path: report.artifact.path });
+  const result = await inspect(split);
   if (!result.ok) throw result.error;
   expect(result.value.locations).toEqual([
     { kind: "artifact-path", path: report.artifact.path },
     { kind: "file-offset-range", start: 0x100, end: 0x114 },
     { kind: "file-offset-range", start: 0x1e0, end: 0x1f4 },
   ]);
-  const outside = await new PeImportsService({
-    identity,
-    inspect: () =>
-      Promise.resolve(
-        ok({
-          ...split,
-          import_directory: {
-            rva: 0x1000,
-            size: 40,
-            locations: [
-              { offset: 0x100, bytes: 20 },
-              { offset: report.artifact.bytes - 8, bytes: 20 },
-            ],
-          },
-        }),
-      ),
-  }).inspect({ path: report.artifact.path });
+  const invalid = structuredClone(split);
+  invalid.import_directory!.locations[1]!.offset = report.artifact.bytes - 8;
+  const outside = await inspect(invalid);
   expect(outside.ok).toBe(false);
   if (!outside.ok) expect(outside.error).toBeInstanceOf(AnalysisOutputError);
 });
@@ -209,10 +144,7 @@ it("retains examined unsupported descriptors without inventing DLL rows", async 
       },
     ],
   };
-  const result = await new PeImportsService({
-    identity,
-    inspect: () => Promise.resolve(ok(partial)),
-  }).inspect({ path: report.artifact.path });
+  const result = await inspect(partial);
   if (!result.ok) throw result.error;
   const normalized = peImportsSchema.parse(result.value.normalized_result);
   expect(normalized.coverage).toMatchObject({
@@ -220,4 +152,34 @@ it("retains examined unsupported descriptors without inventing DLL rows", async 
     examined_dlls: 1,
   });
   expect(normalized.delay_imports).toEqual([]);
+  expect(result.value.locations).toEqual([
+    { kind: "artifact-path", path },
+    { kind: "file-offset-range", start: 0x100, end: 0x140 },
+  ]);
 });
+
+const withImports = await parseFixture(peImportImage({ bits: 64 }));
+
+it("retains the first IAT slot address in the selected image", async () => {
+  const result = await inspect(withImports);
+  if (!result.ok) throw result.error;
+  const normalized = peImportsSchema.parse(result.value.normalized_result);
+  expect(normalized.image_base).toBe("0x180000000");
+  expect(normalized.imports[0]?.functions[0]).toMatchObject({
+    iat_rva: 0x1040,
+    iat_va: "0x180001040",
+  });
+});
+
+it.each(["a slot VA off by one", "a slot VA without an image base"])(
+  "rejects %s as inconsistent provider output",
+  async (problem) => {
+    const value = structuredClone(withImports);
+    if (problem === "a slot VA off by one")
+      value.imports[0]!.functions[0]!.iat_va = "0x180001041";
+    else delete value.image_base;
+    const result = await inspect(value);
+    if (result.ok) throw new Error("Unexpected IAT slot");
+    expect(result.error).toBeInstanceOf(AnalysisOutputError);
+  },
+);

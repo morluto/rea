@@ -1,77 +1,39 @@
+import { ArtifactProviderService } from "../ArtifactProviderService.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { NugetNupkgPort } from "../../ports/nuget/NugetNupkgPort.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
-import { AnalysisOutputError } from "../../domain/analysisErrorCore.js";
-import { createEvidence, type Evidence } from "../../domain/evidence.js";
+import type { Evidence } from "../../domain/evidence.js";
 import {
   inspectNugetNupkgInputSchema,
   nugetNupkgSchema,
   type NugetNupkg,
 } from "../../domain/nuget/nupkg.js";
-import { err, type Result } from "../../domain/result.js";
-import { completeProviderEvidence } from "../ProviderOperationExecution.js";
-import {
-  callerAnalysisParameters,
-  parseAnalysisInput,
-} from "../AnalysisInput.js";
+import type { Result } from "../../domain/result.js";
+import { callerAnalysisParameters } from "../AnalysisInput.js";
+import { observedFileEvidenceFor } from "../observedFileEvidence.js";
+import * as inspection from "../ArtifactInspectionExecution.js";
 
 const OPERATION = "inspect_nuget_nupkg";
 
-/** Shared caller validation, output parsing and Evidence provenance for CLI/MCP. */
-export class NugetNupkgService {
-  constructor(readonly provider: NugetNupkgPort) {}
-
-  close(): Promise<void> {
-    return this.provider.close();
-  }
-
-  async inspect(
+export class NugetNupkgService extends ArtifactProviderService<NugetNupkgPort> {
+  inspect(
     rawInput: unknown,
     options?: ExecutionOptions,
   ): Promise<Result<Evidence, AnalysisError>> {
     const selectedParameters = callerAnalysisParameters(rawInput);
-    const input = parseAnalysisInput(
-      OPERATION,
-      rawInput,
-      inspectNugetNupkgInputSchema,
-      options?.signal,
-    );
-    if (!input.ok) return input;
-    const result = await this.provider.inspect(input.value, options);
-    if (!result.ok) return result;
-    const report = nugetNupkgSchema.safeParse(result.value);
-    if (
-      !report.success ||
-      report.data.artifact.path !== input.value.path ||
-      !validReport(report.data, input.value)
-    )
-      return err(
-        new AnalysisOutputError(
-          OPERATION,
+    return inspection.executeArtifactInspection(
+      {
+        operation: OPERATION,
+        inputSchema: inspectNugetNupkgInputSchema,
+        outputSchema: nugetNupkgSchema,
+        provider: this.provider,
+        invalidOutputMessage:
           "NuGet nupkg provider returned malformed output or changed artifact identity.",
-        ),
-      );
-    const value = report.data;
-    return completeProviderEvidence(
-      createEvidence(
-        {
-          path: value.artifact.path,
-          format: "file",
-          sha256: value.artifact.sha256,
-        },
-        this.provider.identity,
-        {
-          operation: OPERATION,
-          parameters: selectedParameters(input.value),
-          result: value,
-          confidence: "observed",
-          limitations: value.limitations,
-          locations: [
-            { kind: "artifact-path" as const, path: value.artifact.path },
-          ],
-        },
-      ),
-      options?.signal,
+        validateReport: inspection.reportAtPath(validReport),
+        buildEvidence: observedFileEvidenceFor(OPERATION, selectedParameters),
+      },
+      rawInput,
+      options,
     );
   }
 }
@@ -87,14 +49,8 @@ const validReport = (
   if (
     report.artifact.bytes > input.max_file_bytes ||
     report.coverage.entries > input.max_entries ||
-    report.contents.length > input.max_entries ||
-    report.coverage.examined_nuspec_bytes > input.max_nuspec_bytes
-  )
-    return false;
-  if (
-    report.nuspec?.bytes !== null &&
-    report.nuspec !== null &&
-    report.nuspec.bytes > input.max_nuspec_bytes
+    report.coverage.examined_nuspec_bytes > input.max_nuspec_bytes ||
+    (report.nuspec?.bytes ?? 0) > input.max_nuspec_bytes
   )
     return false;
   return report.coverage.entries === report.contents.length;

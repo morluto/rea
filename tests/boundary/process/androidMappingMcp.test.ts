@@ -7,12 +7,11 @@ import { join } from "node:path";
 import { expect, it as test, onTestFinished } from "vitest";
 import { z } from "zod";
 import { ANDROID_TOOL_CONTRACTS } from "../../../src/contracts/android/androidToolContracts.js";
-import { ANDROID_MAPPING_LIMITS } from "../../../src/domain/android/androidMapping.js";
 import { androidResultSchemas } from "../../../src/domain/android/androidAnalysis.js";
 import {
   androidClassSummaryViewResultSchema,
   androidMethodSummaryViewResultSchema,
-} from "../../../src/domain/analysisView/analysisViewResult.js";
+} from "../../../src/domain/analysisView/summarySchemas/androidSummarySchemas.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
@@ -23,7 +22,6 @@ import { createTestMcp } from "../../support/mcp/mcpFixture.js";
 
 const it = test.skipIf(process.platform === "win32");
 
-/** One MCP client over the production server and a real owned fake JADX child. */
 const connect = async () => {
   const fixture = await createJadxProtocolFixture();
   const session = createTestBinarySession(() => {
@@ -47,13 +45,14 @@ const connect = async () => {
     name: "android-mapping-regression",
     version: "1",
   });
-  const inspect = (mapping_path: string) =>
+  const inspect = (mapping_path?: string, mapping_limits?: object) =>
     client.callTool({
       name: "inspect_android_class",
       arguments: {
         path: fixture.apk,
         class_name: "fixture.Target",
-        mapping_path,
+        ...(mapping_path === undefined ? {} : { mapping_path }),
+        ...(mapping_limits === undefined ? {} : { mapping_limits }),
       },
     });
   return { ...fixture, client, inspect, session };
@@ -114,7 +113,36 @@ it("keeps exact class and selected-method facts in summaries with readable compl
       throw new Error("Complete source was not retained");
     expect(parent.operation).toBe(name);
     expect(parent.raw_result).not.toBeNull();
-    expect(result.summary).toEqual(parent.normalized_result);
+    if (name === "inspect_android_method")
+      expect(result.summary).toEqual(parent.normalized_result);
+    else {
+      const complete = androidResultSchemas.inspect_android_class.parse(
+        parent.normalized_result,
+      );
+      expect(result.summary).toMatchObject({
+        class_name: complete.class_name,
+        counts: { methods: complete.methods.length },
+        mapping: {
+          file: complete.mapping?.file,
+          records: complete.mapping?.records,
+          symbols: complete.mapping?.symbols.length,
+        },
+      });
+      const symbols = await client.callTool({
+        name: "inspect_analysis_view",
+        arguments: {
+          source: {
+            kind: "retained-evidence",
+            evidence_id: parent.evidence_id,
+          },
+          view: { kind: "android-class", facet: "mapping-symbols", limit: 512 },
+        },
+      });
+      expect(symbols.isError, JSON.stringify(symbols)).not.toBe(true);
+      expect(
+        parseEvidence(symbols.structuredContent).normalized_result,
+      ).toMatchObject({ items: complete.mapping?.symbols });
+    }
     parents.push(parent.evidence_id);
   }
   await unlink(apk);
@@ -149,7 +177,7 @@ it("annotates class inspection with a caller-selected mapping and reuses one eng
       "    # An ordinary comment",
       "    void onCreate(android.os.Bundle) -> onCreate",
       "    void pick(java.lang.String) -> choose",
-      "    void pick(boolean) -> choose",
+      "    void pick ( boolean ) -> choose",
       '    # {"id":"com.android.tools.r8.residualsignature","signature":"(I)V"}',
     ].join("\n"),
   );
@@ -226,7 +254,6 @@ it("annotates class inspection with a caller-selected mapping and reuses one eng
     ).toBe(malformed.length > 0);
   }
   expect(launches).toHaveLength(1);
-  // Content changes invalidate the mapping without restarting the APK engine.
   await writeFile(second, mappingText("com.example.Updated"));
   const refreshed = await inspect(second);
   expect(refreshed.isError).not.toBe(true);
@@ -258,6 +285,7 @@ it.each([
   ["not UTF-8", "invalid_request", "invalid_format"],
   ["no class records", "invalid_request", "invalid_format"],
   ["over budget", "resource_constraint", undefined],
+  ["past the file ceiling", "resource_constraint", undefined],
 ] as const)(
   "refuses a %s mapping before launching JADX",
   async (scenario, code, reason) => {
@@ -271,19 +299,39 @@ it.each([
       );
     if (scenario === "no class records")
       await writeFile(path, "com.example.Unused\n    void unused()\n");
-    if (scenario === "over budget") {
+    if (scenario === "over budget" || scenario === "past the file ceiling") {
       await writeFile(path, "");
-      await truncate(path, ANDROID_MAPPING_LIMITS.fileBytes + 1);
+      const mib = scenario === "over budget" ? 64 : 256;
+      await truncate(path, mib * 1024 * 1024 + 1);
     }
     const error = parseMcpToolError(
       await inspect(scenario === "relative" ? "mapping.txt" : path),
     ).error;
     expect(error.code).toBe(code);
+    if (scenario === "over budget")
+      expect(error.details).toMatchObject({
+        limit: {
+          control_kind: "parameter",
+          parameter: "mapping_limits.file_bytes",
+          effective_value: 67_108_864,
+          required_value: 67_108_865,
+        },
+      });
+    if (scenario === "past the file ceiling") {
+      expect(error.details).not.toHaveProperty("limit");
+      expect(error.details).toMatchObject({
+        resource: "file-size",
+        reported_limits: {
+          maximum_bytes: 67_108_864,
+          observed_file_bytes: 268_435_457,
+        },
+        refusal: { kind: "fixed_ceiling", limit: 268_435_456, unit: "bytes" },
+      });
+    }
     if (reason !== undefined)
       expect(error.details).toMatchObject({
         issues: [{ path: ["mapping_path"], reason }],
       });
-    // The advertised schema refuses a relative path before Android admission.
     if (scenario === "relative")
       expect(error.details).toMatchObject({
         issues: [
@@ -303,3 +351,33 @@ it.each([
     expect(launches).toHaveLength(0);
   },
 );
+
+it("applies selected mapping limits to the next call and rejects them without a mapping", async () => {
+  const { inspect, launches } = await connect();
+  const root = await createTestTempDirectory("rea-android-mapping-limits-");
+  const path = join(root, "mapping.txt");
+  const text = mappingText("com.example.Original");
+  await writeFile(path, text);
+  const size = Buffer.byteLength(text);
+  expect(
+    parseMcpToolError(await inspect(path, { file_bytes: size - 1 })).error,
+  ).toMatchObject({
+    code: "resource_constraint",
+    details: {
+      limit: {
+        parameter: "mapping_limits.file_bytes",
+        effective_value: size - 1,
+        required_value: size,
+      },
+    },
+  });
+  expect(
+    parseMcpToolError(await inspect(undefined, { file_bytes: size })).error,
+  ).toMatchObject({
+    code: "invalid_request",
+    details: { issues: [{ path: ["mapping_limits"] }] },
+  });
+  expect(launches).toHaveLength(0);
+  const admitted = await inspect(path, { file_bytes: size });
+  expect(admitted.isError, JSON.stringify(admitted)).not.toBe(true);
+});

@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 import {
-  binaryPlistObjectTable,
+  binaryPlistFromObjects,
   readBinaryPlistObjectTableLayout,
   writeBinaryPlistObjectOffset,
 } from "../../../tests/fixtures/binaryPlistObjectTable.js";
@@ -15,20 +15,9 @@ import {
 import { estimateBinaryPlistExpansion } from "./propertyListDecodeBudget.js";
 import { parseXmlPropertyList } from "../propertyListKeys.js";
 import { InternalInvariantError } from "../internalInvariant.js";
+import { decodeInfoPlistValue } from "./infoPlist.js";
+import { hasBinaryPlistSignature } from "./appleArchiveFormat.js";
 
-const source = (objects: readonly Buffer[]): Buffer => {
-  const table =
-    8 + objects.reduce((length, object) => length + object.length, 0);
-  const bytes = Buffer.alloc(table + objects.length + 32);
-  let cursor = 8;
-  const offsets = objects.map((object) => {
-    const offset = cursor;
-    object.copy(bytes, cursor);
-    cursor += object.length;
-    return offset;
-  });
-  return binaryPlistObjectTable(bytes, offsets, table);
-};
 const text = (value: string): Buffer =>
   Buffer.concat([Buffer.from([0x50 | value.length]), Buffer.from(value)]);
 const decode = (bytes: Buffer) =>
@@ -41,7 +30,7 @@ const decode = (bytes: Buffer) =>
   );
 
 it("materializes own dictionary keys and keeps the last duplicate's source UID", () => {
-  const bytes = source([
+  const bytes = binaryPlistFromObjects([
     Buffer.from([0xd3, 1, 2, 1, 3, 4, 5]),
     text("__proto__"),
     text("constructor"),
@@ -60,7 +49,7 @@ it("expands shared containers and nonprimitive scalar references independently",
   const date = Buffer.alloc(9);
   date[0] = 0x33;
   date.writeDoubleBE(1, 1);
-  const bytes = source([
+  const bytes = binaryPlistFromObjects([
     Buffer.from([0xa8, 1, 1, 2, 2, 3, 3, 4, 4]),
     Buffer.from([0xd1, 5, 6]),
     date,
@@ -78,8 +67,33 @@ it("expands shared containers and nonprimitive scalar references independently",
   expect(plistUidValue(value[7])).toBe(7);
 });
 
+it("resumes parent order after nested last children and empty containers", () => {
+  const bytes = binaryPlistFromObjects([
+    Buffer.from([0xa3, 1, 2, 3]),
+    Buffer.from([0xd2, 4, 5, 6, 7]),
+    Buffer.from([0xa0]),
+    text("tail"),
+    text("first"),
+    text("last"),
+    Buffer.from([0xa2, 8, 3]),
+    Buffer.from([0xd1, 5, 8]),
+    Buffer.from([0xd0]),
+  ]);
+  const value = decode(bytes) as [
+    { first: unknown[]; last: { last: unknown } },
+    unknown[],
+    string,
+  ];
+  expect(value).toEqual([
+    { first: [{}, "tail"], last: { last: {} } },
+    [],
+    "tail",
+  ]);
+  expect(value[0].first[0]).not.toBe(value[0].last.last);
+});
+
 it("keeps a source UID distinct from an ordinary UID-shaped dictionary", () => {
-  const bytes = source([
+  const bytes = binaryPlistFromObjects([
     Buffer.from([0xa2, 1, 2]),
     Buffer.from([0x80, 7]),
     Buffer.from([0xd1, 3, 4]),
@@ -94,7 +108,7 @@ it("keeps a source UID distinct from an ordinary UID-shaped dictionary", () => {
 });
 
 it("preserves binary dictionary identity through scalar and number projections", () => {
-  const bytes = source([
+  const bytes = binaryPlistFromObjects([
     Buffer.from([0xa2, 1, 2]),
     Buffer.from([0x80, 7]),
     Buffer.from([0xd1, 3, 4]),
@@ -108,7 +122,6 @@ it("preserves binary dictionary identity through scalar and number projections",
   expect(projected).toEqual([{ UID: 7 }, { CF$UID: 7 }]);
   expect(plistUidValue(projected[0])).toBe(7);
   expect(plistUidValue(projected[1])).toBeUndefined();
-  // Reprojection must keep the source dictionary distinct from XML's convention.
   const repeated = numbers.project(projected);
   if (!Array.isArray(repeated)) throw new Error("Expected projected array");
   expect(plistUidValue(repeated[1])).toBeUndefined();
@@ -193,7 +206,7 @@ const dictionary = (...references: readonly number[]): Buffer =>
 const budget = 1024 * 1024;
 
 it("reads a string no object references", () => {
-  const bytes = source([
+  const bytes = binaryPlistFromObjects([
     dictionary(1, 2),
     text("key"),
     text("kept"),
@@ -203,7 +216,7 @@ it("reads a string no object references", () => {
 });
 
 it("reads the value a later duplicate key replaced", () => {
-  const bytes = source([
+  const bytes = binaryPlistFromObjects([
     dictionary(1, 1, 2, 3),
     text("key"),
     text("replaced"),
@@ -219,14 +232,13 @@ it("reads an unreferenced UTF-16BE string and data object", () => {
     Buffer.from("é!", "utf16le").swap16(),
   ]);
   const data = Buffer.concat([Buffer.from([0x44]), Buffer.from("blob")]);
-  const bytes = source([
+  const bytes = binaryPlistFromObjects([
     dictionary(1, 2),
     text("key"),
     text("kept"),
     wide,
     data,
   ]);
-  // The final data payload ends exactly at the start of the offset table.
   expect(decodeBinaryPlistText(bytes, budget)).toEqual({
     text: "key\nkept\né!\nblob",
     complete: true,
@@ -242,14 +254,14 @@ it("honors a byte order mark in a data object", () => {
   for (const payload of [little, big])
     expect(
       decodeBinaryPlistText(
-        source([dictionary(1, 2), text("key"), data(payload)]),
+        binaryPlistFromObjects([dictionary(1, 2), text("key"), data(payload)]),
         budget,
       ),
     ).toEqual({ text: expect.stringContaining(header), complete: true });
   const wider = Buffer.from([0xff, 0xfe, 0, 0, 0x6b, 0, 0, 0]);
   expect(
     decodeBinaryPlistText(
-      source([dictionary(1, 2), text("key"), data(wider)]),
+      binaryPlistFromObjects([dictionary(1, 2), text("key"), data(wider)]),
       budget,
     ).complete,
   ).toBe(false);
@@ -260,7 +272,7 @@ it.each([
   ["UTF-16BE string", Buffer.from([0x62, 0, 0x61, 0xd8, 0])],
   ["UTF-16 data", Buffer.from([0x45, 0xff, 0xfe, 0x61, 0, 0x62])],
 ] as const)("reports partial text beside malformed %s", (_name, malformed) => {
-  const bytes = source([
+  const bytes = binaryPlistFromObjects([
     dictionary(1, 2),
     text("key"),
     text("kept"),
@@ -285,7 +297,7 @@ it.each([
   "tracks stored data text coverage for %s",
   (_name, payload, value, complete) => {
     const data = Buffer.from([0x40 | payload.length, ...payload]);
-    const bytes = source([dictionary(1, 2), text("key"), data]);
+    const bytes = binaryPlistFromObjects([dictionary(1, 2), text("key"), data]);
     expect(decodeBinaryPlistText(bytes, budget)).toEqual({
       text: `key\n${value}`,
       complete,
@@ -294,7 +306,7 @@ it.each([
 );
 
 it("keeps readable text beside an unreferenced string it cannot read", () => {
-  const bytes = source([
+  const bytes = binaryPlistFromObjects([
     dictionary(1, 2),
     text("key"),
     text("kept"),
@@ -307,11 +319,11 @@ it("keeps readable text beside an unreferenced string it cannot read", () => {
 });
 
 it("keeps readable text when an unreferenced string crosses the offset table", () => {
-  const bytes = source([
+  const bytes = binaryPlistFromObjects([
     dictionary(1, 2),
     text("key"),
     text("kept"),
-    Buffer.from([0x52, 0x61]), // Two declared characters, one in the object area.
+    Buffer.from([0x52, 0x61]),
   ]);
   expect(decodeBinaryPlistText(bytes, budget)).toEqual({
     text: "key\nkept",
@@ -320,7 +332,7 @@ it("keeps readable text when an unreferenced string crosses the offset table", (
 });
 
 it("keeps readable text when an unreferenced entry starts at the offset table", () => {
-  const bytes = source([
+  const bytes = binaryPlistFromObjects([
     dictionary(1, 2),
     text("key"),
     text("kept"),
@@ -369,12 +381,11 @@ it("bounds the text that overlapping table entries repeat", () => {
   expect(decoded.complete).toBe(false);
   expect(decoded.text.length).toBeLessThanOrEqual(2 * budget + offsets.length);
   expect(decoded.text).toContain("k");
-  // A range past the remaining budget is rejected before it is decoded.
   expect(decodedBytes).toBeLessThanOrEqual(2 * budget + bytes.length);
 });
 
 it("reports a plan without its binary source as a defect, not as bad input", () => {
-  const bytes = source([text("value")]);
+  const bytes = binaryPlistFromObjects([text("value")]);
   const { binaryValuePlan: _omitted, ...plan } = estimateBinaryPlistExpansion(
     bytes,
     1024 * 1024,
@@ -382,4 +393,27 @@ it("reports a plan without its binary source as a defect, not as bad input", () 
   expect(() => decodeBinaryPlistValue(bytes, plan)).toThrow(
     InternalInvariantError,
   );
+});
+
+it("reads a bplist01 header the way CoreFoundation does without rewriting the input", () => {
+  const bytes = Buffer.from(
+    "62706c6973743031d101025c434642756e646c654e616d655544656c7461080b18000000000000010100000000000000030000000000000000000000000000001e",
+    "hex",
+  );
+  const original = Buffer.from(bytes);
+  expect(decodeInfoPlistValue(bytes, ["CFBundleName"])).toEqual({
+    CFBundleName: "Delta",
+  });
+  expect(decode(bytes)).toEqual({ CFBundleName: "Delta" });
+  expect(bytes.equals(original)).toBe(true);
+});
+
+it("recognizes the bplist00 and bplist01 revisions only", () => {
+  const signature = (header: string) =>
+    hasBinaryPlistSignature(Buffer.from(header, "latin1"));
+  expect(signature("bplist00")).toBe(true);
+  expect(signature("bplist01")).toBe(true);
+  expect(signature("bplist02")).toBe(false);
+  expect(signature("bplist10")).toBe(false);
+  expect(signature("bplist0")).toBe(false);
 });

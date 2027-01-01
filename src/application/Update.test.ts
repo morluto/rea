@@ -21,8 +21,15 @@ import {
 } from "./UpdateRuntime.js";
 import type { IntegrationMaintenance } from "./UpdateMaintenance.js";
 import { isUpdateFailure } from "./UpdateFailure.js";
+import type { OptionalProviderReadiness } from "../domain/OptionalProviderReadiness.js";
 
 class FakeUpdateHost implements UpdateHost {
+  readiness: readonly OptionalProviderReadiness[] = [];
+  readinessInstallation: UpdateInstallation | undefined;
+  optionalProviderReadiness = (installation: UpdateInstallation) => {
+    this.readinessInstallation = installation;
+    return Promise.resolve(this.readiness);
+  };
   release: Result<string, ReleaseLookupFailure> = ok("3.3.0");
   installationResult: UpdateInstallation | undefined = {
     manager: "npm",
@@ -79,12 +86,66 @@ describe("REA update", () => {
       currentVersion: "3.3.0",
       latestVersion: "3.3.0",
       installMethod: "npm",
+      optionalProviderReadiness: [],
     });
     expect(host.installationInspected).toBe(true);
     expect(host.installedVersions).toEqual([]);
     expect(host.maintenanceInspected).toBe(false);
+    expect(host.readinessInstallation).toEqual(host.installationResult);
   });
+});
 
+describe("REA update optional native readiness", () => {
+  it.each(["3.2.1", "3.3.0"])(
+    "reports an unavailable optional provider without failing an update from %s",
+    async (version) => {
+      const host = new FakeUpdateHost();
+      host.readiness = [
+        {
+          provider: "frida",
+          scope: "native-module",
+          status: "unavailable",
+          reason: "module-load-failed",
+          detail: "Could not locate the bindings file.",
+          remediation: "Run the recovery command, then rerun rea update.",
+        },
+      ];
+      const result = await runUpdate(version, host);
+      expect(result).toMatchObject({
+        status: version === "3.3.0" ? "current" : "updated",
+        optionalProviderReadiness: host.readiness,
+      });
+      expect(host.readinessInstallation).toEqual(host.installationResult);
+      expect(isUpdateFailure(result)).toBe(false);
+    },
+  );
+
+  it("checks readiness again after a manual repair without reinstalling", async () => {
+    const host = new FakeUpdateHost();
+    host.readiness = [
+      {
+        provider: "frida",
+        scope: "native-module",
+        status: "unknown",
+        reason: "probe-failed",
+        detail: "Probe did not complete.",
+        remediation: "Inspect the diagnostic and retry.",
+      },
+    ];
+    const first = await runUpdate("3.3.0", host);
+    expect(first).toMatchObject({ optionalProviderReadiness: host.readiness });
+    expect(isUpdateFailure(first)).toBe(false);
+    host.readiness = [
+      { provider: "frida", scope: "native-module", status: "ready" },
+    ];
+    expect(await runUpdate("3.3.0", host)).toMatchObject({
+      optionalProviderReadiness: host.readiness,
+    });
+    expect(host.installedVersions).toEqual([]);
+  });
+});
+
+describe("REA update outcomes", () => {
   it("preserves update status while marking incomplete resource cleanup as failure", async () => {
     const host = new FakeUpdateHost();
     host.cleanupFailure = "Regular file remains open: /fixture/skill/SKILL.md";
@@ -107,6 +168,7 @@ describe("REA update", () => {
       installMethod: "unknown",
     });
     expect(host.installedVersions).toEqual([]);
+    expect(host.readinessInstallation).toBeUndefined();
   });
 
   it("installs the resolved release and verifies the same package root", async () => {
@@ -120,6 +182,7 @@ describe("REA update", () => {
         "npm",
         "install",
         "--global",
+        "--workspaces=false",
         "--ignore-scripts",
         "--prefix",
         "/fixture",
@@ -167,6 +230,7 @@ describe("REA update", () => {
       installedVersion: "3.4.0",
     });
     expect(host.maintenanceInspected).toBe(false);
+    expect(host.readinessInstallation).toBeUndefined();
   });
 
   it("preserves executable verification diagnostics after npm succeeded", async () => {
@@ -254,53 +318,50 @@ describe("update failures and version boundaries", () => {
     expect(host.installedVersions).toEqual(["3.3.0"]);
   });
 
-  it("preserves registry errors without installation", async () => {
-    const host = new FakeUpdateHost();
-    host.release = err({
-      kind: "unavailable",
-      detail: "npm registry returned HTTP 503",
-    });
-    const result = await runUpdate("3.2.1", host);
-    expect(result).toMatchObject({
-      status: "failed",
-      reason: "version-check",
-      latestVersion: null,
-    });
-    expect(result).toHaveProperty(
-      "remediation",
-      expect.stringContaining("HTTP 503"),
-    );
-    expect(result).toHaveProperty(
-      "remediation",
-      expect.stringContaining("registry access"),
-    );
-    expect(host.installedVersions).toEqual([]);
-  });
-
-  it("distinguishes local package-manager startup from registry failure", async () => {
-    const host = new FakeUpdateHost();
-    host.release = err({
-      kind: "package-manager-unavailable",
-      manager: "bun",
-      detail: "spawn bun ENOENT",
-    });
-    const result = await runUpdate("3.2.1", host);
-    expect(result).toMatchObject({
-      status: "failed",
-      reason: "version-check",
-      latestVersion: null,
-      remediation: expect.stringContaining("spawn bun ENOENT"),
-    });
-    expect(result).toHaveProperty(
-      "remediation",
-      expect.stringContaining("repair its launcher"),
-    );
-    expect(result).toHaveProperty(
-      "remediation",
-      expect.not.stringContaining("registry access"),
-    );
-    expect(host.installedVersions).toEqual([]);
-  });
+  it.each([
+    [
+      { kind: "unavailable", detail: "npm registry returned HTTP 503" },
+      ["HTTP 503", "registry access"],
+      [],
+    ],
+    [
+      {
+        kind: "package-manager-unavailable",
+        manager: "bun",
+        detail: "spawn bun ENOENT",
+      },
+      ["spawn bun ENOENT", "repair its launcher"],
+      ["registry access"],
+    ],
+    [
+      { kind: "invalid-metadata", detail: "expected one version string" },
+      ["expected one version string"],
+      ["registry access"],
+    ],
+  ] as const)(
+    "explains a failed version check without installation: %j",
+    async (failure, stated, withheld) => {
+      const host = new FakeUpdateHost();
+      host.release = err(failure);
+      const result = await runUpdate("3.2.1", host);
+      expect(result).toMatchObject({
+        status: "failed",
+        reason: "version-check",
+        latestVersion: null,
+      });
+      for (const text of stated)
+        expect(result).toHaveProperty(
+          "remediation",
+          expect.stringContaining(text),
+        );
+      for (const text of withheld)
+        expect(result).toHaveProperty(
+          "remediation",
+          expect.not.stringContaining(text),
+        );
+      expect(host.installedVersions).toEqual([]);
+    },
+  );
 
   it.each(["latest", "", "3.3", "$(echo bad)"])(
     "rejects invalid release metadata %s before installation",
@@ -314,29 +375,6 @@ describe("update failures and version boundaries", () => {
       expect(host.installedVersions).toEqual([]);
     },
   );
-
-  it("describes invalid release metadata without blaming registry access", async () => {
-    const host = new FakeUpdateHost();
-    host.release = err({
-      kind: "invalid-metadata",
-      detail: "expected one version string",
-    });
-    const result = await runUpdate("3.2.1", host);
-    expect(result).toMatchObject({
-      status: "failed",
-      reason: "version-check",
-      latestVersion: null,
-    });
-    expect(result).toHaveProperty(
-      "remediation",
-      expect.stringContaining("expected one version string"),
-    );
-    expect(result).toHaveProperty(
-      "remediation",
-      expect.not.stringContaining("registry access"),
-    );
-    expect(host.installedVersions).toEqual([]);
-  });
 
   it.each([
     ["3.4.0", "3.3.0"],
@@ -370,6 +408,24 @@ describe("update failures and version boundaries", () => {
       "remediation",
       expect.not.stringContaining("npm install --global"),
     );
+    expect(result).toHaveProperty(
+      "remediation",
+      expect.stringContaining(
+        "If you set up REA with npx, run npx rea-agents@latest setup",
+      ),
+    );
+    expect(result).toHaveProperty(
+      "remediation",
+      expect.stringContaining(
+        'If you used the Linux curl installer, run npm_config_prefix="$HOME/.local" rea update.',
+      ),
+    );
+    expect(result).toHaveProperty(
+      "remediation",
+      expect.stringContaining(
+        "Use the prefix you installed REA into if it differs from $HOME/.local.",
+      ),
+    );
     expect(host.installedVersions).toEqual([]);
   });
 
@@ -387,29 +443,52 @@ describe("update failures and version boundaries", () => {
 });
 
 describe("npm installation ownership", () => {
-  const host = (root: string, prefix = "/usr/local"): NpmInstallationHost => ({
-    canonicalPath: (path) => Promise.resolve(path),
+  const host = (
+    root: string,
+    prefix = resolve("/usr/local"),
+  ): NpmInstallationHost => ({
+    canonicalPath: (path) => Promise.resolve(resolve(path)),
     globalRoot: () => Promise.resolve(root),
     globalPrefix: () => Promise.resolve(prefix),
   });
 
   it("identifies the global prefix and package root", async () => {
-    const packageRoot = "/usr/local/lib/node_modules/rea-agents";
+    const npmRoot = resolve("/usr/local/lib/node_modules");
+    const packageRoot = join(npmRoot, "rea-agents");
     await expect(
-      detectNpmInstallation(packageRoot, host("/usr/local/lib/node_modules")),
-    ).resolves.toEqual({ manager: "npm", prefix: "/usr/local", packageRoot });
-  });
-
-  it("retains the curl installer's custom Unix prefix", async () => {
-    const packageRoot = "/home/user/.local/lib/node_modules/rea-agents";
-    await expect(
-      detectNpmInstallation(packageRoot, host("/usr/local/lib/node_modules")),
+      detectNpmInstallation(packageRoot, host(npmRoot)),
     ).resolves.toEqual({
       manager: "npm",
-      prefix: "/home/user/.local",
+      prefix: resolve("/usr/local"),
       packageRoot,
     });
   });
+
+  it("honors a custom prefix only when npm reports the same package root", async () => {
+    const prefix = resolve("/home/user/.local");
+    const npmRoot = join(prefix, "lib", "node_modules");
+    const packageRoot = join(npmRoot, "rea-agents");
+    await expect(
+      detectNpmInstallation(packageRoot, host(npmRoot, prefix)),
+    ).resolves.toEqual({ manager: "npm", prefix, packageRoot });
+    await expect(
+      detectNpmInstallation(packageRoot, host("/usr/local/lib/node_modules")),
+    ).resolves.toBeUndefined();
+  });
+
+  it.each(["globalRoot", "globalPrefix"] as const)(
+    "leaves ownership unknown when npm cannot report %s",
+    async (probe) => {
+      const prefix = resolve("/home/user/.local");
+      const npmRoot = join(prefix, "lib", "node_modules");
+      await expect(
+        detectNpmInstallation(join(npmRoot, "rea-agents"), {
+          ...host(npmRoot, prefix),
+          [probe]: () => Promise.reject(new Error("fixture npm probe failed")),
+        }),
+      ).resolves.toBeUndefined();
+    },
+  );
 
   it.each([
     "/work/rea",
@@ -438,7 +517,6 @@ describe("npm installation ownership", () => {
 describe("Bun installation ownership", () => {
   const globalDirectory = "/home/user/.bun/install/global";
   const packageRoot = `${globalDirectory}/node_modules/rea-agents`;
-  // Fixture paths are POSIX; join() may produce Windows separators on Windows hosts.
   const host = (
     manifests: readonly string[] = [`${globalDirectory}/package.json`],
   ): BunInstallationHost => ({
@@ -472,7 +550,6 @@ describe("Bun installation ownership", () => {
       );
       await mkdir(selectedPackage, { recursive: true });
       await writeFile(`${selected}/package.json`, "{}");
-      // The lexical alternative is also a valid project; it must not win.
       await mkdir(join(directory, "global", "node_modules", "rea-agents"), {
         recursive: true,
       });

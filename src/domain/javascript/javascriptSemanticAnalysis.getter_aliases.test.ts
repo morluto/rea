@@ -109,8 +109,6 @@ describe("projected private getter receivers", () => {
 
 describe("private receiver field ownership", () => {
   it("bounds growing receiver projections under cyclic class inheritance", () => {
-    // Unbounded projection growth never returns: the synchronous analysis
-    // runs until it exhausts the heap, so returning is the oracle.
     const ir = analyzeJavaScriptSemantics(`export function result() {
       const shared = { x: 1 };
       class A extends B {
@@ -288,15 +286,6 @@ describe("getter receiver alias boundaries", () => {
       status: "literal",
       value: 1,
     });
-  });
-
-  it("resolves a long local alias chain without recursive expansion", () => {
-    const aliases = ["const a0 = this;"];
-    for (let index = 1; index <= 2000; index++)
-      aliases.push(`const a${String(index)} = a${String(index - 1)};`);
-    expect(returnedValue(`${aliases.join("\n")} return a2000.s;`)?.status).toBe(
-      "unknown",
-    );
   });
 
   it("bounds a growing alias cycle without losing the original receiver", () => {

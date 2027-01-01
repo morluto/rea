@@ -16,6 +16,7 @@ import { ProviderCleanupError } from "../../src/domain/providerCleanupError.js";
 import { ok } from "../../src/domain/result.js";
 import { silentLogger } from "../../src/logger.js";
 import { cliTest } from "../support/cli/cliFixture.js";
+// distinct-adapter: CLI checks reconciliation of verified script Evidence from an unresolved Inspector target, exit after disconnect with partial capture and cleanup wait on failure. MCP boundary checks V8 role/target parameter attribution, long caller windows with complete observation metadata and listing/observing a retained-Evidence target.
 
 const runtimeFactory = vi.hoisted(() => ({
   provider: undefined as JavaScriptRuntimeObservationPort | undefined,
@@ -148,7 +149,6 @@ cliTest(
     });
     resources.push(inspector);
 
-    // A leaked capture timer would keep a fresh process alive past the test deadline.
     const result = await cli.run({
       freshProcess: true,
       arguments: [

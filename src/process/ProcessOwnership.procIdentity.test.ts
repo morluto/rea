@@ -1,10 +1,9 @@
-import { expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 
 const filesystem = vi.hoisted(() => ({
   readFile: vi.fn(),
   readlink: vi.fn(async (_path: string) => "user:[1]"),
-  // Host procfs ownership must never leak into fixture PIDs.
-  stat: vi.fn(async () => {
+  stat: vi.fn(async (): Promise<{ uid: number }> => {
     throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
   }),
 }));
@@ -13,31 +12,14 @@ vi.mock("node:fs/promises", async (importOriginal) => {
   const original = await importOriginal<typeof import("node:fs/promises")>();
   return {
     ...original,
-    open: async (path: unknown) => {
-      if (!String(path).startsWith("/proc/"))
-        throw new Error(`Unexpected descriptor open: ${String(path)}`);
-      let bytes: Buffer | undefined;
-      return {
-        fd: 42,
-        close: async () => {},
-        read: async (
-          buffer: Buffer,
-          offset: number,
-          length: number,
-          position: bigint,
-        ) => {
-          bytes ??= Buffer.from(await filesystem.readFile(path));
-          const start = Number(position);
-          const count = bytes.copy(buffer, offset, start, start + length);
-          return { bytesRead: count, buffer };
-        },
-      };
-    },
+    open: (path: unknown) =>
+      openProcDescriptorFixture(path, () => filesystem.readFile(path)),
     readlink: filesystem.readlink,
     stat: filesystem.stat,
   };
 });
 
+import { openProcDescriptorFixture } from "./procDescriptor.fixture.js";
 import {
   createSystemProcessOwnershipHost,
   readProcessOwnershipFacts,
@@ -48,6 +30,13 @@ import type {
   ProcessOwnershipHost,
   ProcessTableEntry,
 } from "./ProcessOwnership.js";
+
+afterEach(() => {
+  filesystem.readFile.mockReset();
+  filesystem.readlink.mockReset();
+  filesystem.stat.mockReset();
+  vi.restoreAllMocks();
+});
 
 const entry: ProcessTableEntry = {
   pid: 42,
@@ -82,11 +71,6 @@ const procStat = (
   return `${String(pid)} (fixture) ${fields.join(" ")}`;
 };
 
-/**
- * Select REA's caller credentials for the simulated Linux host. Windows has no
- * `process.geteuid`/`getegid`, so define them for the call and restore the
- * original properties (or their absence) afterwards.
- */
 const withCaller = async <T>(
   uid: number,
   gid: number,
@@ -120,7 +104,7 @@ it("binds Linux credentials to the same native process generation", async () => 
     .mockResolvedValueOnce(procStat(100, 10, 42))
     .mockResolvedValueOnce("Name:\tfixture\nUid:\t1000\t1001\t1002\t1003\n")
     .mockResolvedValueOnce(procStat(100, 11, 43));
-  filesystem.stat.mockResolvedValueOnce({ uid: 1001 } as never);
+  filesystem.stat.mockResolvedValueOnce({ uid: 1001 });
 
   await expect(
     withCaller(1001, 20, async () =>
@@ -135,7 +119,6 @@ it("binds Linux credentials to the same native process generation", async () => 
           identity: "linux-starttime:100",
           name: "fixture",
           effectiveUid: 1001,
-          // Kernel ptrace checks also compare the real and saved UIDs.
           environmentRestriction: "credentials",
           lifecycle: { state: "observed", lifecycle: "non-zombie" },
           relation: {
@@ -172,7 +155,7 @@ it.each([
       .mockResolvedValueOnce(procStat(100))
       .mockResolvedValueOnce(`Uid:\t1000\t1000\t1000\t1000\n${gidRow}`)
       .mockResolvedValueOnce(procStat(100));
-    filesystem.stat.mockResolvedValueOnce({ uid: procfsOwnerUid } as never);
+    filesystem.stat.mockResolvedValueOnce({ uid: procfsOwnerUid });
 
     const identity = (
       await withCaller(1000, 1000, async () =>
@@ -276,7 +259,7 @@ it.each([
       }
       throw new Error(`unexpected path: ${String(path)}`);
     });
-    filesystem.stat.mockResolvedValue({ uid: callerUid } as never);
+    filesystem.stat.mockResolvedValue({ uid: callerUid });
     filesystem.readlink.mockImplementation(async (path) => {
       if (String(path) === "/proc/self/ns/user") return "user:[1]";
       if (targetNamespace === null) throw filesystemError("EACCES");
@@ -413,8 +396,6 @@ it("keeps the Linux environment restriction while an exiting candidate settles",
     if (String(path) !== "/proc/42/stat")
       throw new Error(`unexpected path: ${String(path)}`);
     identityReads += 1;
-    // Enter PF_EXITING after the first bracket read and become a zombie
-    // when settlement reads the same generation again.
     return procStat(
       100,
       1,
@@ -424,7 +405,7 @@ it("keeps the Linux environment restriction while an exiting candidate settles",
       identityReads > 3 ? "Z" : "S",
     );
   });
-  filesystem.stat.mockResolvedValue({ uid: 0 } as never);
+  filesystem.stat.mockResolvedValue({ uid: 0 });
   const systemHost = createSystemProcessOwnershipHost("linux", {});
   const host: ProcessOwnershipHost = {
     ...systemHost,
@@ -432,28 +413,23 @@ it("keeps the Linux environment restriction while an exiting candidate settles",
       new Map([[entry.pid, { state: "unavailable", reason: "EACCES" }]]),
   };
 
-  try {
-    const [fact] = await withCaller(1000, 1000, async () =>
-      readProcessOwnershipFacts([entry], host),
-    );
+  const [fact] = await withCaller(1000, 1000, async () =>
+    readProcessOwnershipFacts([entry], host),
+  );
 
-    expect(fact).toMatchObject({
-      beforeExitSettlement: {
-        identityAfter: {
-          lifecycle: { state: "observed", lifecycle: "exiting" },
-        },
-      },
+  expect(fact).toMatchObject({
+    beforeExitSettlement: {
       identityAfter: {
-        state: "readable",
-        identity: "linux-starttime:100",
-        lifecycle: { state: "observed", lifecycle: "zombie" },
-        environmentRestriction: "non-dumpable",
+        lifecycle: { state: "observed", lifecycle: "exiting" },
       },
-    });
-  } finally {
-    filesystem.stat.mockReset();
-    filesystem.stat.mockRejectedValue(filesystemError("ENOENT"));
-  }
+    },
+    identityAfter: {
+      state: "readable",
+      identity: "linux-starttime:100",
+      lifecycle: { state: "observed", lifecycle: "zombie" },
+      environmentRestriction: "non-dumpable",
+    },
+  });
 });
 
 it.each([
@@ -489,13 +465,9 @@ it.each([
       if (probe === "live") return true;
       throw filesystemError(probe);
     });
-    try {
-      const result = await host.processIdentities?.([entry]);
-      expect(result?.get(entry.pid)).toEqual(expected);
-      expect(signalProbe).toHaveBeenCalledExactlyOnceWith(entry.pid, 0);
-    } finally {
-      signalProbe.mockRestore();
-    }
+    const result = await host.processIdentities?.([entry]);
+    expect(result?.get(entry.pid)).toEqual(expected);
+    expect(signalProbe).toHaveBeenCalledExactlyOnceWith(entry.pid, 0);
   },
 );
 
@@ -516,46 +488,35 @@ it("preserves native identity with unavailable teardown relations", async () => 
 
 it("keeps permission, parser, and unexpected failures unavailable", async () => {
   const host = createSystemProcessOwnershipHost("linux", {});
-  const signalProbe = vi.spyOn(process, "kill");
-  try {
-    for (const code of ["EACCES", "EPERM", "EIO"]) {
-      filesystem.readFile.mockRejectedValueOnce(filesystemError(code));
-      const result = await host.processIdentities?.([entry]);
-      expect(result?.get(42)?.state).toBe("unavailable");
-    }
-
-    for (const stat of [
-      "42 (fixture) S malformed",
-      procStat(987654, 1, 42, 43),
-    ]) {
-      filesystem.readFile.mockResolvedValueOnce(stat);
-      await expect(host.processIdentities?.([entry])).resolves.toEqual(
-        new Map([
-          [42, { state: "unavailable", reason: "malformed_proc_stat" }],
-        ]),
-      );
-    }
-    expect(signalProbe).not.toHaveBeenCalled();
-  } finally {
-    signalProbe.mockRestore();
+  const signalProbe = vi.spyOn(process, "kill").mockReturnValue(true);
+  for (const code of ["EACCES", "EPERM", "EIO"]) {
+    filesystem.readFile.mockRejectedValueOnce(filesystemError(code));
+    const result = await host.processIdentities?.([entry]);
+    expect(result?.get(42)?.state).toBe("unavailable");
   }
+
+  for (const stat of [
+    "42 (fixture) S malformed",
+    procStat(987654, 1, 42, 43),
+  ]) {
+    filesystem.readFile.mockResolvedValueOnce(stat);
+    await expect(host.processIdentities?.([entry])).resolves.toEqual(
+      new Map([[42, { state: "unavailable", reason: "malformed_proc_stat" }]]),
+    );
+  }
+  expect(signalProbe).not.toHaveBeenCalled();
 });
 
 it("rejects invalid PIDs before procfs lookup or signal probing", async () => {
   const host = createSystemProcessOwnershipHost("linux", {});
-  const signalProbe = vi.spyOn(process, "kill");
-  filesystem.readFile.mockClear();
-  try {
-    await expect(
-      host.processIdentities?.([{ ...entry, pid: 0 }]),
-    ).resolves.toEqual(
-      new Map([[0, { state: "unavailable", reason: "invalid_process_id" }]]),
-    );
-    expect(filesystem.readFile).not.toHaveBeenCalled();
-    expect(signalProbe).not.toHaveBeenCalled();
-  } finally {
-    signalProbe.mockRestore();
-  }
+  const signalProbe = vi.spyOn(process, "kill").mockReturnValue(true);
+  await expect(
+    host.processIdentities?.([{ ...entry, pid: 0 }]),
+  ).resolves.toEqual(
+    new Map([[0, { state: "unavailable", reason: "invalid_process_id" }]]),
+  );
+  expect(filesystem.readFile).not.toHaveBeenCalled();
+  expect(signalProbe).not.toHaveBeenCalled();
 });
 
 it.each(["before admission", "as stat fails", "after probe"] as const)(
@@ -564,7 +525,6 @@ it.each(["before admission", "as stat fails", "after probe"] as const)(
     const host = createSystemProcessOwnershipHost("linux", {});
     const controller = new AbortController();
     const reason = new Error("cancelled");
-    const readsBefore = filesystem.readFile.mock.calls.length;
     const signalProbe = vi.spyOn(process, "kill").mockImplementation(() => {
       controller.abort(reason);
       throw filesystemError("ESRCH");
@@ -576,44 +536,36 @@ it.each(["before admission", "as stat fails", "after probe"] as const)(
         throw filesystemError("ENOENT");
       });
 
-    try {
-      await expect(
-        host.processIdentities?.([entry], controller.signal),
-      ).rejects.toMatchObject({
-        _tag: "ProcessOwnershipIdentityBatchFailure",
-        failures: [
-          {
-            pid: entry.pid,
-            cause: {
-              _tag: "ProcessOwnershipInspectionCancelled",
-              reason,
-              cause: reason,
-            },
+    await expect(
+      host.processIdentities?.([entry], controller.signal),
+    ).rejects.toMatchObject({
+      _tag: "ProcessOwnershipIdentityBatchFailure",
+      failures: [
+        {
+          pid: entry.pid,
+          cause: {
+            _tag: "ProcessOwnershipInspectionCancelled",
+            reason,
+            cause: reason,
           },
-        ],
-      });
-      expect(filesystem.readFile).toHaveBeenCalledTimes(
-        readsBefore + (phase === "before admission" ? 0 : 1),
-      );
-      if (phase === "after probe")
-        expect(signalProbe).toHaveBeenCalledExactlyOnceWith(entry.pid, 0);
-      else expect(signalProbe).not.toHaveBeenCalled();
-    } finally {
-      signalProbe.mockRestore();
-    }
+        },
+      ],
+    });
+    expect(filesystem.readFile).toHaveBeenCalledTimes(
+      phase === "before admission" ? 0 : 1,
+    );
+    if (phase === "after probe")
+      expect(signalProbe).toHaveBeenCalledExactlyOnceWith(entry.pid, 0);
+    else expect(signalProbe).not.toHaveBeenCalled();
   },
 );
 
 it.each([
-  // PF_KTHREAD | PF_NOFREEZE | PF_FORKNOEXEC, as procfs reports a kworker.
   ["a kernel thread", 0x00208040, true],
   ["a user process", 0x00000040, false],
 ] as const)(
   "classifies a live unrelated %s whose environment read reports ESRCH",
   async (_case, flags, cleaned) => {
-    // Reported on a root caller: a live kernel thread's environ read failed
-    // with ESRCH. Its credentials match the caller, so only the PF_KTHREAD
-    // task flag from the same stat record distinguishes it.
     const callerUid = process.getuid?.() ?? 0;
     const kernelThread: ProcessTableEntry = {
       pid: 200,
@@ -633,8 +585,7 @@ it.each([
         });
       throw new Error(`unexpected path: ${String(path)}`);
     });
-    filesystem.readlink.mockImplementation(async () => "user:[1]");
-    filesystem.stat.mockResolvedValue({ uid: callerUid } as never);
+    filesystem.stat.mockResolvedValue({ uid: callerUid });
     const signalGroup = vi.fn();
     const host: ProcessOwnershipHost = {
       ...createSystemProcessOwnershipHost("linux", {}),
@@ -642,32 +593,144 @@ it.each([
       signalGroup,
     };
 
+    const result = await withCaller(callerUid, 0, () =>
+      verifyNoTokenOwnedProcesses("owned-run", host, undefined, {
+        leaderPid: 100,
+        processGroupId: 100,
+        evidenceOwner: new ProcessOwnershipEvidenceOwner(),
+      }),
+    );
+
+    if (cleaned)
+      expect(result).toEqual({
+        cleaned: true,
+        signaled: false,
+        unverified: [{ pid: 200, diagnostic: "ESRCH: no such process, read" }],
+      });
+    else
+      expect(result).toMatchObject({
+        cleaned: false,
+        failures: [{ pid: 200, reason: "environment-unreadable" }],
+      });
+    expect(signalGroup).not.toHaveBeenCalled();
+  },
+);
+
+it.each([
+  ["status", "ENOENT", "exited"],
+  ["status", "ENOENT", "reused"],
+  ["generation", "ESRCH", "exited"],
+  ["generation", "ESRCH", "reused"],
+] as const)(
+  "does not report credentials as readable when the %s read sees %s and the PID was %s",
+  async (read, code, probe) => {
+    const host = createSystemProcessOwnershipHost("linux", {});
+    let statReads = 0;
+    filesystem.readFile.mockImplementation(async (path) => {
+      if (String(path) === "/proc/42/status") {
+        if (read === "status") throw filesystemError(code);
+        return "Uid:\t1010\t1010\t1010\t1010\nGid:\t1010\t1010\t1010\t1010\n";
+      }
+      if (String(path) !== "/proc/42/stat")
+        throw new Error(`unexpected path: ${String(path)}`);
+      statReads += 1;
+      if (statReads > 1) throw filesystemError(code);
+      return procStat(100);
+    });
+    filesystem.stat.mockResolvedValue({ uid: 1010 });
+    const signalProbe = vi.spyOn(process, "kill").mockImplementation(() => {
+      if (probe === "reused") return true;
+      throw filesystemError("ESRCH");
+    });
+
+    const identities = await withCaller(1000, 1000, async () =>
+      host.processIdentities?.([entry], undefined, new Set([entry.pid])),
+    );
+
+    expect(identities?.get(entry.pid)).toEqual(
+      probe === "exited"
+        ? { state: "absent", reason: "not-found-in-caller-pid-namespace" }
+        : {
+            state: "unavailable",
+            reason: "proc_stat_missing_but_process_signal_probe_succeeded",
+          },
+    );
+    expect(signalProbe).toHaveBeenCalledExactlyOnceWith(entry.pid, 0);
+  },
+);
+
+it("skips an unrelated account's process that exits during its last credential read", async () => {
+  const callerUid = 1000;
+  const foreignUid = 1010;
+  const foreign: ProcessTableEntry = {
+    pid: 300,
+    parentPid: 7,
+    processGroupId: 7,
+    uid: foreignUid,
+    state: "S",
+    command: "d8",
+  };
+  const systemHost = createSystemProcessOwnershipHost("linux", {});
+  const sweep = async (exitAtCredentialRead?: number) => {
+    let credentialReads = 0;
+    let confirming = false;
+    let exited = false;
+    filesystem.readFile.mockImplementation(async (path) => {
+      const requested = String(path);
+      if (exited) throw filesystemError("ENOENT");
+      if (requested === "/proc/300/status") {
+        credentialReads += 1;
+        confirming = credentialReads === exitAtCredentialRead;
+        return `Uid:\t${String(foreignUid)}\t${String(foreignUid)}\t${String(foreignUid)}\t${String(foreignUid)}\nGid:\t1010\t1010\t1010\t1010\n`;
+      }
+      if (requested !== "/proc/300/stat")
+        throw new Error(`unexpected path: ${requested}`);
+      if (confirming) {
+        exited = true;
+        throw filesystemError("ESRCH");
+      }
+      return procStat(100, 7, 7, 300);
+    });
+    filesystem.stat.mockResolvedValue({ uid: foreignUid });
+    const signalProbe = vi.spyOn(process, "kill").mockImplementation(() => {
+      if (exited) throw filesystemError("ESRCH");
+      return true;
+    });
+    const host: ProcessOwnershipHost = {
+      ...systemHost,
+      listProcesses: async () => [foreign],
+      runTokens: async () =>
+        new Map([
+          [
+            foreign.pid,
+            exited
+              ? { state: "unavailable", reason: "ENOENT", code: "ENOENT" }
+              : { state: "unavailable", reason: "environment_errno_EACCES" },
+          ],
+        ]),
+    };
     try {
-      const result = await withCaller(callerUid, 0, () =>
+      const result = await withCaller(callerUid, 1000, () =>
         verifyNoTokenOwnedProcesses("owned-run", host, undefined, {
           leaderPid: 100,
           processGroupId: 100,
           evidenceOwner: new ProcessOwnershipEvidenceOwner(),
         }),
       );
-
-      if (cleaned)
-        expect(result).toEqual({
-          cleaned: true,
-          signaled: false,
-          unverified: [
-            { pid: 200, diagnostic: "ESRCH: no such process, read" },
-          ],
-        });
-      else
-        expect(result).toMatchObject({
-          cleaned: false,
-          failures: [{ pid: 200, reason: "environment-unreadable" }],
-        });
-      expect(signalGroup).not.toHaveBeenCalled();
+      return { result, credentialReads, exited };
     } finally {
-      filesystem.stat.mockReset();
-      filesystem.stat.mockRejectedValue(filesystemError("ENOENT"));
+      signalProbe.mockRestore();
     }
-  },
-);
+  };
+
+  const live = await sweep();
+  expect(live.result).toMatchObject({
+    cleaned: true,
+    unverified: [{ pid: 300, diagnostic: "environment_errno_EACCES" }],
+  });
+
+  const exiting = await sweep(live.credentialReads);
+  expect(exiting.exited).toBe(true);
+  expect(exiting.result).toMatchObject({ cleaned: true });
+  expect(exiting.result).not.toHaveProperty("failures");
+});

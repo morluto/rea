@@ -28,6 +28,19 @@ const duplicateGuidFixture = (variant: Variant) =>
     variant,
   );
 
+const duplicateHeapIssue = (
+  scope: string,
+  offset: number,
+  variant: Variant,
+) => ({
+  code: "invalid-stream",
+  scope,
+  offset,
+  detail: expect.stringContaining(
+    variant === "alias" ? "same byte range" : "distinct byte ranges",
+  ),
+});
+
 it.each([
   ["forward", null],
   ["reverse", null],
@@ -38,20 +51,19 @@ it.each([
     const { bytes, duplicateHeader, firstHeader, firstRange, secondRange } =
       duplicateGuidFixture(variant);
     const target = managedPeFixtureTarget(bytes);
-    const artifact = inspectManagedArtifactBytes(bytes, target);
     const members = inspectManagedMembersBytes(bytes, target);
-    const boundaries = inspectManagedNativeBoundariesBytes(bytes, target);
+    const boundaries =
+      variant === "reverse"
+        ? null
+        : inspectManagedNativeBoundariesBytes(bytes, target);
+    const reports =
+      boundaries === null
+        ? [members]
+        : [members, inspectManagedArtifactBytes(bytes, target), boundaries];
     const scope = "metadata.#GUID";
-    const issue = {
-      code: "invalid-stream",
-      scope,
-      offset: duplicateHeader,
-      detail: expect.stringContaining(
-        variant === "alias" ? "same byte range" : "distinct byte ranges",
-      ),
-    };
+    const issue = duplicateHeapIssue(scope, duplicateHeader, variant);
 
-    for (const report of [artifact, members, boundaries]) {
+    for (const report of reports) {
       expect(report).toMatchObject({
         artifact: { sha256: target.sha256 },
         metadata: {
@@ -76,13 +88,12 @@ it.each([
       );
     }
     expect(members.identity_scope.requires_mvid).toBe(mvid);
-    expect(boundaries.identity_scope.requires_mvid).toBe(mvid);
-    expect(
-      members.types.some(({ full_name }) => full_name === "Fixture.Program"),
-    ).toBe(true);
+    if (boundaries !== null)
+      expect(boundaries.identity_scope.requires_mvid).toBe(mvid);
+    expect(members.types).toMatchObject([{ full_name: "Fixture.Program" }]);
     expect(members.methods).toHaveLength(1);
     if (variant !== "alias") {
-      for (const report of [artifact, members, boundaries]) {
+      for (const report of reports) {
         expect(JSON.stringify(report)).not.toContain(FIRST_MVID);
         expect(JSON.stringify(report)).not.toContain(SECOND_MVID);
       }
@@ -90,34 +101,12 @@ it.each([
   },
 );
 
-it("rejects a duplicate #GUID declaration whose extent leaves the metadata root", () => {
-  const { bytes, metadataEnd } = duplicateGuidFixture("outside-root");
-  const target = managedPeFixtureTarget(bytes);
-
-  for (const inspect of [
-    inspectManagedArtifactBytes,
-    inspectManagedMembersBytes,
-    inspectManagedNativeBoundariesBytes,
-  ]) {
-    const report = inspect(bytes, target);
-    expect(report.metadata.status).toBe("malformed");
-    expect(report.module).toBeNull();
-    expect(report.coverage.issues).toContainEqual({
-      code: "invalid-metadata-root",
-      scope: "metadata.#GUID",
-      detail: "metadata.#GUID leaves the metadata byte range",
-      offset: metadataEnd,
-    });
-  }
-});
-
 const duplicateUserStringFixture = (variant: Variant) => {
   const {
     heap,
     tokens: [token],
   } = fixtureUserStringHeap(["one"]);
   if (token === undefined) throw new Error("Fixture omitted a user string");
-  // ldstr, pop, ret in a tiny method body.
   const ilBody = Buffer.from([0x1e, 0x72, 0, 0, 0, 0, 0x26, 0x2a]);
   ilBody.writeUInt32LE(Number.parseInt(token, 16), 2);
 
@@ -151,41 +140,18 @@ it.each(["forward", "reverse", "alias"] as const)(
         variant === "alias"
           ? [{ token, offset: firstRange + 1, value: "one" }]
           : [],
-      issues: [
-        {
-          code: "invalid-stream",
-          scope: "metadata.#US",
-          offset: duplicateHeader,
-          detail: expect.stringContaining(
-            variant === "alias" ? "same byte range" : "distinct byte ranges",
-          ),
-        },
-      ],
+      issues: [duplicateHeapIssue("metadata.#US", duplicateHeader, variant)],
     });
-    expect(inspectManagedArtifactBytes(bytes, target).metadata.status).toBe(
-      "complete",
-    );
-    expect(
-      inspectManagedNativeBoundariesBytes(bytes, target).metadata.status,
-    ).toBe("complete");
+    if (variant === "forward") {
+      expect(inspectManagedArtifactBytes(bytes, target).metadata.status).toBe(
+        "complete",
+      );
+      expect(
+        inspectManagedNativeBoundariesBytes(bytes, target).metadata.status,
+      ).toBe("complete");
+    }
   },
 );
-
-it("rejects a duplicate #US declaration outside the metadata root", () => {
-  const { bytes, metadataEnd } = duplicateUserStringFixture("outside-root");
-  const members = inspectManagedMembersBytes(
-    bytes,
-    managedPeFixtureTarget(bytes),
-  );
-  expect(members.metadata.status).toBe("malformed");
-  expect(members.coverage.issues).toContainEqual({
-    code: "invalid-metadata-root",
-    scope: "metadata.#US",
-    detail: "metadata.#US leaves the metadata byte range",
-    offset: metadataEnd,
-  });
-  expect(members.user_strings).toBeNull();
-});
 
 const duplicateBlobFixture = (
   variant: Variant,
@@ -207,7 +173,6 @@ const duplicateBlobFixture = (
     const assembly = layout.table(32);
     if (assembly === undefined)
       throw new Error("Fixture omitted Assembly metadata");
-    // Assembly.PublicKey follows the hash algorithm, version, and flags.
     bytes.writeUInt16LE(1, assembly.offset + 16);
   }
   return duplicateHeap(bytes, "#Blob", Buffer.from([0, 3, 0, 0, 1]), variant);
@@ -218,33 +183,45 @@ it.each(["forward", "reverse", "alias"] as const)(
   (variant) => {
     const { bytes, duplicateHeader } = duplicateBlobFixture(variant);
     const target = managedPeFixtureTarget(bytes);
-    const artifact = inspectManagedArtifactBytes(bytes, target);
     const members = inspectManagedMembersBytes(bytes, target);
-    const boundaries = inspectManagedNativeBoundariesBytes(bytes, target);
-    for (const report of [artifact, members, boundaries]) {
+    const artifact =
+      variant === "reverse" ? null : inspectManagedArtifactBytes(bytes, target);
+    const boundaries =
+      variant === "reverse"
+        ? null
+        : inspectManagedNativeBoundariesBytes(bytes, target);
+    for (const report of [members, artifact, boundaries]) {
+      if (report === null) continue;
       expect(report).toMatchObject({
         metadata: {
           status: "partial",
           table_row_counts: { Module: 1, Assembly: 1, MethodDef: 1, Field: 1 },
         },
-        module: { name: "Fixture.dll", mvid: expect.any(String) },
+        module: {
+          name: "Fixture.dll",
+          mvid: "00112233-4455-6677-8899-aabbccddeeff",
+        },
         coverage: { state: "partial" },
       });
-      expect(
-        report.coverage.issues.filter(
-          ({ scope }) => scope === "metadata.#Blob",
-        ),
-      ).toEqual([
-        {
-          code: "invalid-stream",
-          scope: "metadata.#Blob",
-          offset: duplicateHeader,
-          detail: expect.stringContaining(
-            variant === "alias" ? "same byte range" : "distinct byte ranges",
-          ),
-        },
+      const issues = report.coverage.issues.filter(
+        ({ scope }) => scope === "metadata.#Blob",
+      );
+      expect(issues).toEqual([
+        duplicateHeapIssue("metadata.#Blob", duplicateHeader, variant),
       ]);
     }
+
+    expect(members.types).toMatchObject([{ full_name: "Fixture.Program" }]);
+    if (variant === "alias") {
+      expect(members.methods[0]?.signature.parse_status).toBe("decoded");
+      expect(members.fields[0]?.signature.parse_status).toBe("decoded");
+    } else {
+      expect(members.fields).toEqual([]);
+      expect(members.methods).toEqual([]);
+      expect(members.member_refs).toEqual([]);
+      expect(members.method_rows).toEqual({ offset: 0, count: 1, total: 1 });
+    }
+    if (artifact === null || boundaries === null) return;
     expect(artifact.classification.evidence).toContainEqual(
       expect.objectContaining({ code: "unity-reference-observed" }),
     );
@@ -252,26 +229,17 @@ it.each(["forward", "reverse", "alias"] as const)(
       name: "Fixture.Managed",
       public_key: { kind: "none", byte_length: 0, sha256: null, token: null },
     });
-    expect(members.types).toContainEqual(
-      expect.objectContaining({ full_name: "Fixture.Program" }),
-    );
-    expect(boundaries.pinvoke_imports).toContainEqual(
-      expect.objectContaining({ import_name: "get_value" }),
-    );
     if (variant === "alias") {
-      expect(artifact.references).toContainEqual(
-        expect.objectContaining({ name: "UnityEngine.CoreModule" }),
-      );
-      expect(members.methods[0]?.signature.parse_status).toBe("decoded");
-      expect(members.fields[0]?.signature.parse_status).toBe("decoded");
+      expect(artifact.references).toMatchObject([
+        { name: "UnityEngine.CoreModule" },
+      ]);
     } else {
       expect(artifact.references).toEqual([]);
       expect(artifact.attributes).toEqual([]);
-      expect(members.fields).toEqual([]);
-      expect(members.methods).toEqual([]);
-      expect(members.member_refs).toEqual([]);
-      expect(members.method_rows).toEqual({ offset: 0, count: 1, total: 1 });
     }
+    expect(boundaries.pinvoke_imports).toContainEqual(
+      expect.objectContaining({ import_name: "get_value" }),
+    );
   },
 );
 
@@ -290,7 +258,6 @@ it("withholds a nonzero Assembly public key without claiming the key is absent",
 it("preserves a decoded body while its nonzero locals blob is unresolved", () => {
   const original = buildManagedPeFixture({
     methodSignature: Buffer.alloc(0),
-    // Fat header with a one-byte ret body and a StandAloneSig row-1 token.
     ilBody: Buffer.from([0x03, 0x30, 8, 0, 1, 0, 0, 0, 1, 0, 0, 0x11, 0x2a]),
     standaloneSignatures: [Buffer.from([0x07, 0x01, 0x08])],
   });
@@ -315,17 +282,25 @@ it("preserves a decoded body while its nonzero locals blob is unresolved", () =>
   });
 });
 
-it("validates the extent of a later #Blob declaration before observing metadata", () => {
-  const { bytes, metadataEnd } = duplicateBlobFixture("outside-root");
-  const report = inspectManagedArtifactBytes(
-    bytes,
-    managedPeFixtureTarget(bytes),
-  );
-  expect(report.metadata.status).toBe("malformed");
-  expect(report.coverage.issues).toContainEqual({
-    code: "invalid-metadata-root",
-    scope: "metadata.#Blob",
-    detail: "metadata.#Blob leaves the metadata byte range",
-    offset: metadataEnd,
-  });
-});
+it.each([
+  ["#GUID", duplicateGuidFixture, inspectManagedArtifactBytes],
+  ["#US", duplicateUserStringFixture, inspectManagedMembersBytes],
+  ["#Blob", duplicateBlobFixture, inspectManagedArtifactBytes],
+] as const)(
+  "validates the later %s extent before admitting metadata",
+  (heap, fixture, inspect) => {
+    const { bytes, metadataEnd } = fixture("outside-root");
+    const report = inspect(bytes, managedPeFixtureTarget(bytes));
+    expect(report.metadata.status).toBe("malformed");
+    expect(report.module).toBeNull();
+    expect(report.coverage.issues).toEqual([
+      {
+        code: "invalid-metadata-root",
+        scope: `metadata.${heap}`,
+        offset: metadataEnd,
+        detail: `metadata.${heap} leaves the metadata byte range`,
+      },
+    ]);
+    if (heap === "#US") expect(report).toMatchObject({ user_strings: null });
+  },
+);

@@ -7,7 +7,6 @@ type Initiator = WebExecution["requests"][number]["reported_initiator"];
 const isObject = (value: Initiator[string] | undefined): value is Initiator =>
   isRecord(value);
 
-/** Sanitize known transport fields while retaining declarations and every unknown producer field. */
 export const sanitizeRuntimeInitiator = (
   initiator: Initiator,
   sources: Pick<CdpRuntimeSources, "sourceUrl">,

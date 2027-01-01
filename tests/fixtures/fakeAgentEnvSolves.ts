@@ -1,7 +1,8 @@
 import { execFileSync } from "node:child_process";
-import { access, chmod, mkdir, readFile, writeFile } from "node:fs/promises";
+import { chmod, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
+import { readFakeCommandNotes } from "./fakeCommandNotes.js";
 import { createTestTempDirectory } from "./temporaryDirectory.js";
 
 /**
@@ -81,12 +82,11 @@ interface FakeAgentEnvSolves {
   notes(name: string): Promise<unknown[]>;
 }
 
-/** A runner whose agentenv answers solves from `solves`, in order. */
 export const fakeAgentEnvSolves = async (
   solves: readonly {
     readonly outcome: "passed" | "scored below 1" | "failed";
     readonly checks: Readonly<Record<string, boolean>>;
-    readonly turns: number;
+    readonly turns: number | boolean;
     readonly usd: number;
   }[],
 ): Promise<FakeAgentEnvSolves> => {
@@ -112,17 +112,6 @@ export const fakeAgentEnvSolves = async (
       FAKE_STATE: state,
       FAKE_SOLVES: JSON.stringify(solves),
     },
-    notes: async (name) => {
-      const path = join(state, name);
-      try {
-        await access(path);
-      } catch {
-        return [];
-      }
-      return (await readFile(path, "utf8"))
-        .trim()
-        .split("\n")
-        .map((line) => JSON.parse(line) as unknown);
-    },
+    notes: (name) => readFakeCommandNotes(state, name),
   };
 };

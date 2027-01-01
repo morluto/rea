@@ -10,11 +10,9 @@ import { jsonValueSchema } from "../jsonValue.js";
 import { prefixedDigestSchema } from "../digests.js";
 import { nonEmptyTextSchema } from "../textSchemas.js";
 
-/** An observed IPC channel match whose uniqueness is not established. */
 export const IPC_COVERAGE_LIMITED_PAIRING_BASIS =
   "observed-literal-channel-incomplete-coverage";
 
-/** Node kinds admitted by JavaScript Application Graph. */
 export const JAVASCRIPT_APPLICATION_NODE_KINDS = [
   "package",
   "installer",
@@ -39,6 +37,7 @@ export const JAVASCRIPT_APPLICATION_NODE_KINDS = [
   "url-scheme",
   "worker",
   "service-worker",
+  "worklet",
   "endpoint",
   "storage",
   "native-addon",
@@ -54,10 +53,8 @@ export const JAVASCRIPT_APPLICATION_NODE_KINDS = [
   "unknown",
 ] as const;
 
-/** Provider-neutral application entity categories. */
 const applicationNodeKindSchema = z.enum(JAVASCRIPT_APPLICATION_NODE_KINDS);
 
-/** Directed relations admitted by JavaScript Application Graph. */
 export const JAVASCRIPT_APPLICATION_RELATIONS = [
   "contains",
   "loads",
@@ -74,7 +71,6 @@ export const JAVASCRIPT_APPLICATION_RELATIONS = [
   "changed_from",
 ] as const;
 
-/** Provider-neutral relation categories. */
 const applicationRelationSchema = z.enum(JAVASCRIPT_APPLICATION_RELATIONS);
 
 const applicationPropertiesSchema = z.record(
@@ -82,7 +78,6 @@ const applicationPropertiesSchema = z.record(
   jsonValueSchema,
 );
 
-/** One node observation before its semantic identifier is derived. */
 const applicationNodeObservationBaseSchema = z.strictObject({
   label: z.string().min(1).nullable(),
   source_map_reference: javascriptSourceMapReferenceSchema.nullable(),
@@ -97,7 +92,6 @@ const applicationNodeObservationInputSchema =
       .default(null),
   });
 
-/** One immutable, evidence-bearing observation attached to an entity. */
 export const applicationNodeObservationSchema =
   applicationNodeObservationBaseSchema.extend({
     observation_id: prefixedDigestSchema("jag_observation"),
@@ -107,14 +101,12 @@ export const applicationNodeObservationSchema =
     }),
   });
 
-/** One application entity before its stable identifier is derived. */
 export const applicationNodeInputSchema = z.strictObject({
   kind: applicationNodeKindSchema,
   identity: applicationNodeIdentitySchema,
   observations: z.array(applicationNodeObservationInputSchema).min(1),
 });
 
-/** One stable application entity with one or more bounded observations. */
 export const applicationNodeSchema = z.strictObject({
   node_id: prefixedDigestSchema("jag_node"),
   kind: applicationNodeKindSchema,
@@ -122,7 +114,6 @@ export const applicationNodeSchema = z.strictObject({
   observations: z.array(applicationNodeObservationSchema).min(1),
 });
 
-/** One directed relationship before its semantic identifier is derived. */
 export const applicationEdgeInputSchema = z.strictObject({
   source_node_id: prefixedDigestSchema("jag_node"),
   target_node_id: prefixedDigestSchema("jag_node"),
@@ -131,7 +122,6 @@ export const applicationEdgeInputSchema = z.strictObject({
   evidence: applicationGraphEvidenceSchema,
 });
 
-/** One directed, evidence-bearing application relationship. */
 export const applicationEdgeSchema = applicationEdgeInputSchema.extend({
   edge_id: prefixedDigestSchema("jag_edge"),
   identifier_strategy: z.strictObject({
@@ -140,7 +130,6 @@ export const applicationEdgeSchema = applicationEdgeInputSchema.extend({
   }),
 });
 
-/** Graph content before its top-level semantic identifier is derived. */
 export const javascriptApplicationGraphInputSchema = z.strictObject({
   schema: z.literal("JavaScriptApplicationGraph"),
   root_node_ids: z.array(prefixedDigestSchema("jag_node")).min(1),
@@ -150,17 +139,13 @@ export const javascriptApplicationGraphInputSchema = z.strictObject({
   limitations: z.array(nonEmptyTextSchema),
 });
 
-/** Strict stored shape for a JavaScript Application Graph. */
 export const javascriptApplicationGraphRecordSchema =
   javascriptApplicationGraphInputSchema.extend({
     graph_id: prefixedDigestSchema("jag"),
   });
 
-/** Immutable entity in a JavaScript Application Graph. */
 export type ApplicationNode = z.infer<typeof applicationNodeSchema>;
-/** Immutable relationship in a JavaScript Application Graph. */
 export type ApplicationEdge = z.infer<typeof applicationEdgeSchema>;
-/** Complete graph content before its graph identifier is derived. */
 export type JavaScriptApplicationGraphInput = z.infer<
   typeof javascriptApplicationGraphInputSchema
 >;

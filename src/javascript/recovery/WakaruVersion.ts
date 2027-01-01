@@ -2,7 +2,6 @@ import { satisfies, valid } from "semver";
 import { WAKARU_ACCEPTED_RANGE } from "./WakaruRelease.js";
 import { WAKARU_RELEASE } from "./WakaruProviderIdentity.js";
 
-/** Admission of one observed `wakaru --version` banner. */
 export type WakaruVersionAdmission =
   | { readonly status: "verified"; readonly version: string }
   | {
@@ -12,11 +11,9 @@ export type WakaruVersionAdmission =
     }
   | { readonly status: "unsupported"; readonly message: string };
 
-/** Caller-facing accepted releases, naming the verified build. */
 export const wakaruReleaseLine = (): string =>
   `Wakaru ${WAKARU_ACCEPTED_RANGE} (verified with ${WAKARU_RELEASE.version})`;
 
-/** Classify a `wakaru <version>` banner against the accepted release range. */
 export const admitWakaruVersion = (banner: string): WakaruVersionAdmission => {
   const token = banner.startsWith("wakaru ")
     ? banner.slice("wakaru ".length)

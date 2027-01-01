@@ -165,7 +165,6 @@ it("preserves the JEB discovery timeout when availability cleanup is incomplete"
       },
     },
   });
-  // The MCP response is a snapshot; retain the provider error to check recovery.
   const returned = await provider
     .inspectAvailability()
     .catch((cause: unknown) => cause);
@@ -386,7 +385,10 @@ it.each(
       error: {
         code: "future_metadata_code",
         recovery_required_before_retry: true,
-        recovery_tool: "get_client_information",
+        recovery_tool:
+          operation === "open_jeb_project"
+            ? "close_project"
+            : "get_client_information",
       },
     };
     const fixture = await startJebMcpFixture((name) => {
@@ -438,6 +440,7 @@ it.each(
         error: {
           code: "execution_failure",
           message: refusal.message,
+          remediation: { action: refusal.message },
           details: {
             provider_id: "jeb",
             operation,

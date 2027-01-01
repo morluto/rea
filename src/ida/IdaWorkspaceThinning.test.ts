@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { open, readFile, rm, writeFile } from "node:fs/promises";
+import fs from "node:fs";
+import { open, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -44,11 +45,9 @@ const resolveUniversalTarget = async (
   return { bytes, target: resolved.value };
 };
 
-/** Write a two-slice universal fixture and resolve it for the given host. */
 const universalTarget = (hostArchitecture: "arm64" | "x64") =>
   resolveUniversalTarget(fat([0x01000007, 0x0100000c]), hostArchitecture);
 
-/** One slice of a synthetic universal file: CPU type, offset and size. */
 interface Layout {
   readonly cpu: number;
   readonly offset: number;
@@ -62,10 +61,6 @@ const multiSliceLayout: readonly Layout[] = [
   { cpu: 0x00000007, offset: 65536, size: 33464 },
 ];
 
-/**
- * Write a universal file whose slices span more than one 64 KiB read, each
- * filled with its own byte so bytes outside the selected slice are visible.
- */
 const largeUniversalTarget = async (
   layout: readonly Layout[],
   hostArchitecture: "arm64" | "x64",
@@ -224,7 +219,6 @@ describe("IDA workspace admission identity", () => {
         multiSliceLayout,
         "arm64",
       );
-      // This byte belongs to the unselected x86_64 slice.
       bytes.writeUInt8(0x77, 4096 + 40);
       await writeFile(target.path, bytes);
       const workspace = await IdaWorkspace.allocate(target);
@@ -256,5 +250,31 @@ describe("IDA workspace admission identity", () => {
     const open = producer.calls.find(({ name }) => name === "idb_open");
     expect(String(open?.args.input_path)).toContain("universal");
     expect((await client.close()).ok).toBe(true);
+  });
+
+  it("verifies unchanged private inputs via stat and refreshes stat after a metadata-only fallback", async () => {
+    const { root, target } = await createIdaTarget("arm64");
+    roots.push(root);
+    const workspace = await IdaWorkspace.allocate(target);
+    roots.push(workspace.directory);
+    expect(await workspace.verifyInputUnchanged()).toBe(false);
+    await workspace.copyInput();
+    const readStream = vi.spyOn(fs, "createReadStream");
+    expect(await workspace.verifyInputUnchanged()).toBe(true);
+    expect(readStream).toHaveBeenCalledTimes(0);
+    const bumped = new Date(Date.now() + 5_000);
+    await utimes(workspace.inputPath, bumped, bumped);
+    expect(await workspace.verifyInputUnchanged()).toBe(true);
+    expect(readStream).toHaveBeenCalledTimes(1);
+    expect(await workspace.verifyInputUnchanged()).toBe(true);
+    expect(readStream).toHaveBeenCalledTimes(1);
+    const original = await readFile(workspace.inputPath);
+    const tampered = Buffer.from(original);
+    tampered[tampered.length - 1] =
+      (tampered[tampered.length - 1]! ^ 0xff) & 0xff;
+    await writeFile(workspace.inputPath, tampered);
+    expect(await workspace.verifyInputUnchanged()).toBe(false);
+    expect(readStream).toHaveBeenCalledTimes(2);
+    await workspace.remove();
   });
 });

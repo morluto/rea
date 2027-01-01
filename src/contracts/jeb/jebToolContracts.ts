@@ -6,7 +6,6 @@ import type { ToolContract } from "../toolContractTypes.js";
 import { evidenceResultOf } from "../toolOutputSchemaPrimitives.js";
 import { toolContractMetadata, toolEffects } from "../toolEffects.js";
 
-/** JEB-backed inspection served by a caller-supplied running engine client. */
 export const JEB_TOOL_CONTRACTS = [
   {
     name: "inspect_jeb_client",

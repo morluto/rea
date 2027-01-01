@@ -4,12 +4,10 @@ import { join } from "node:path";
 
 import { describe, expect } from "vitest";
 
-import {
-  scenarioHeaderOnlyCaptureEvidence,
-  scenarioServeFixture,
-} from "../../fixtures/browserScenarioCapture.js";
+import { scenarioHeaderOnlyCaptureEvidence } from "../../fixtures/browserScenarioCapture.js";
 import {
   environmentServeFixture,
+  environmentServeFromCapture,
   writeEnvironmentServeFiles,
 } from "../../fixtures/environmentServe.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -17,14 +15,12 @@ import { rawHttpRequest } from "../../support/http/rawRequest.js";
 import { startListeningProcess } from "../../support/mcp/streamableHttpProcess.js";
 import { processTest } from "../../support/process/processFixture.js";
 
-/** How each case is served and what its stopped document reports about the state. */
 const MODES = [
   {
     mode: "from the state it derives",
     fixture: environmentServeFixture,
     flags: [],
     environment: "grafana-example",
-    // The manifest's 19 tools less its 5 write tools.
     tools: 14,
     state: { served: true, evidence_id: expect.stringMatching(/^ev_/u) },
   },
@@ -38,7 +34,8 @@ const MODES = [
   },
   {
     mode: "as replay when the capture yields no state",
-    fixture: () => scenarioServeFixture(scenarioHeaderOnlyCaptureEvidence()),
+    fixture: () =>
+      environmentServeFromCapture(scenarioHeaderOnlyCaptureEvidence()),
     flags: [],
     environment: expect.any(String),
     tools: 5,
@@ -52,8 +49,6 @@ const MODES = [
 ] as const;
 
 describe("rea environment-serve shutdown", () => {
-  // On Windows, Node's child.kill() terminates the child outright for SIGTERM and SIGINT alike,
-  // so no signal handler runs and there is no graceful shutdown to observe.
   for (const { mode, fixture, flags, environment, tools, state } of MODES)
     processTest.skipIf(process.platform === "win32")(
       `closes the listener on SIGTERM, prints one stopped document and exits 143 when serving ${mode}`,
@@ -93,7 +88,6 @@ describe("rea environment-serve shutdown", () => {
           manifest_evidence_id: expect.stringMatching(/^ev_/u),
           state,
         });
-        // A state that cannot be derived is logged as a warning naming its code, before the listener binds.
         const warning = started
           .stderr()
           .split("\n")

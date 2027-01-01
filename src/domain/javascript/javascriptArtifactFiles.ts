@@ -6,8 +6,9 @@ import type {
   ArtifactInventoryCoverage,
   ArtifactOccurrence,
 } from "../artifactGraph.js";
+import type { ArtifactInventorySnapshot } from "../artifactInventorySnapshot.js";
+import type { JsonValue } from "../jsonValue.js";
 
-/** One physical file occurrence, independent of its graph representations. */
 export const javaScriptFileOccurrenceSchema = z.strictObject({
   container_sha256: digestSchema,
   path: z.string().min(1),
@@ -17,20 +18,24 @@ export type JavaScriptFileOccurrence = z.infer<
   typeof javaScriptFileOccurrenceSchema
 >;
 
-/** Whether an inventoried path has a source extension read by the analyzer. */
-export const isJavaScriptSourcePath = (path: string): boolean =>
-  /\.(?:cjs|cts|mjs|mts|js|jsx|ts|tsx)$/iu.test(path);
+export const isJavaScriptGrammarPath = (path: string): boolean =>
+  /\.(?:cjs|mjs|js|jsbundle|jsx)$/iu.test(path);
 
-/** Relevant file categories projected from the complete artifact inventory. */
+export const isJavaScriptSourcePath = (path: string): boolean =>
+  isJavaScriptGrammarPath(path) || /\.(?:cts|mts|ts|tsx)$/iu.test(path);
+
 export type JavaScriptArtifactFileKind =
   | "package-json"
   | "json"
   | "javascript"
   | "html"
   | "source-map"
-  | "native-addon";
+  | "native-addon"
+  | "hermes-bytecode";
 
-/** One content-addressed local artifact file and its text availability. */
+export const hermesBytecodeLimitation = (path: string): string =>
+  `${path} is Hermes bytecode, not JavaScript source. REA does not decompile or disassemble Hermes bytecode, so the application logic it holds was not analyzed and remains unknown, not absent.`;
+
 export interface JavaScriptArtifactFile {
   readonly path: string;
   readonly container_sha256: string;
@@ -50,7 +55,6 @@ export interface JavaScriptArtifactFile {
       };
 }
 
-/** Producer text exclusions shared by full and incremental source projections. */
 export const javaScriptArtifactTextExclusion = (
   file: JavaScriptArtifactFile,
 ): string | null => {
@@ -62,7 +66,6 @@ export const javaScriptArtifactTextExclusion = (
     : "Source bytes are not valid UTF-8; JavaScript semantics were not analyzed.";
 };
 
-/** Source availability shared by semantic consumers of parsed artifact facts. */
 export const javaScriptSemanticSourceExclusion = (
   file: JavaScriptArtifactFile,
   parseStatus: JavaScriptStaticAnalysis["parse_status"] | null,
@@ -76,10 +79,6 @@ export const javaScriptSemanticSourceExclusion = (
   );
 };
 
-/**
- * One inventoried regular file not backed by analyzed source bytes. Its inventory
- * occurrence remains available even when content is opaque or unavailable.
- */
 export interface JavaScriptUnanalyzedArtifactFile {
   readonly path: string;
   readonly container_sha256: string;
@@ -97,15 +96,13 @@ export interface JavaScriptUnanalyzedArtifactFile {
   readonly limitations?: readonly string[];
 }
 
-/** Borrowed inventory lookup; metadata is materialized only for requested paths. */
 export interface JavaScriptUnanalyzedArtifactLookup {
-  /** Inventory traversal coverage qualifies every negative lookup. */
   readonly coverage: ArtifactInventoryCoverage;
   get(path: string): JavaScriptUnanalyzedArtifactFile | undefined;
   hasDirectory(path: string, containerSha256: string | undefined): boolean;
+  filePathsBelow?(path: string): Iterable<string> | undefined;
 }
 
-/** One filesystem-backed ASAR nested beneath a directory input. */
 export interface JavaScriptArtifactContainer {
   readonly path: string;
   readonly sha256: string;
@@ -113,15 +110,84 @@ export interface JavaScriptArtifactContainer {
   readonly inventory_artifact_id: string;
 }
 
-/** Deterministic relevant-file projection plus explicit omissions. */
 export interface JavaScriptArtifactFileSet {
   readonly files: readonly JavaScriptArtifactFile[];
-  /** Borrowed inventory lookup for regular files the source projection does not read. */
   readonly unanalyzed_files?: JavaScriptUnanalyzedArtifactLookup;
-  /** Relevant inventoried files whose bytes were unavailable. */
   readonly unavailable_relevant_files: readonly JavaScriptUnanalyzedArtifactFile[];
   readonly containers: readonly JavaScriptArtifactContainer[];
   readonly text_bytes_read: number;
   readonly invalid_utf8_files: number;
   readonly source_selection?: JavaScriptSourceSelection;
+  readonly module_type_manifests?: readonly JavaScriptArtifactFile[];
 }
+
+const APPLICATION_INPUT_KINDS: ReadonlySet<JavaScriptArtifactFileKind> =
+  new Set([
+    "javascript",
+    "html",
+    "package-json",
+    "source-map",
+    "hermes-bytecode",
+  ]);
+
+export type JavaScriptApplicationInputPresence =
+  | "present"
+  | "empty"
+  | "absent"
+  | "unknown";
+
+const isContainedEntry = ({
+  parent_occurrence_id: parent,
+  entry_kind: kind,
+}: ArtifactOccurrence): boolean => parent !== null && kind !== "directory";
+
+export const javaScriptApplicationInputPresence = (
+  files: JavaScriptArtifactFileSet,
+  snapshot: Pick<ArtifactInventorySnapshot, "coverage" | "occurrences">,
+): JavaScriptApplicationInputPresence => {
+  if (
+    files.containers.length > 0 ||
+    files.files.some(({ kind }) => APPLICATION_INPUT_KINDS.has(kind)) ||
+    files.unavailable_relevant_files.some(
+      ({ kind }) => kind !== undefined && APPLICATION_INPUT_KINDS.has(kind),
+    )
+  )
+    return "present";
+  if (
+    snapshot.coverage.status !== "complete" ||
+    files.unavailable_relevant_files.some(({ kind }) => kind === undefined)
+  )
+    return "unknown";
+  return snapshot.occurrences.some(isContainedEntry) ? "absent" : "empty";
+};
+
+export const javaScriptAbsentInputDiagnostics = (
+  files: JavaScriptArtifactFileSet,
+  snapshot: Pick<ArtifactInventorySnapshot, "occurrences">,
+): Readonly<Record<string, JsonValue>> => {
+  const byFormat = new Map<string, number>();
+  let entries = 0;
+  for (const occurrence of snapshot.occurrences) {
+    if (!isContainedEntry(occurrence)) continue;
+    entries += 1;
+    const format = occurrence.artifact_format;
+    byFormat.set(format, (byFormat.get(format) ?? 0) + 1);
+  }
+  return {
+    inventoried_entries: entries,
+    entries_by_format: Object.fromEntries(
+      [...byFormat].sort(([left], [right]) => (left < right ? -1 : 1)),
+    ),
+    json_files: files.files.filter(({ kind }) => kind === "json").length,
+    native_addon_files: files.files.filter(
+      ({ kind }) => kind === "native-addon",
+    ).length,
+  };
+};
+
+export const JAVASCRIPT_ABSENT_INPUT_OPERATIONS = [
+  "inspect_desktop_application",
+  "audit_release_exposure",
+  "inspect_artifact",
+  "open_binary",
+] as const;

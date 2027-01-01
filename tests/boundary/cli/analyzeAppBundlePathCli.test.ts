@@ -1,13 +1,13 @@
-import { mkdir, symlink, writeFile } from "node:fs/promises";
+import { mkdir, rename, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
+import { createPackageWithOptions } from "@electron/asar";
 import { describe, expect } from "vitest";
 
 import { thinMach } from "../../../src/domain/binaryTarget.fixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
-// An unknown standing provider stops native analysis before any engine runs.
 const environment = {
   REA_LOG_LEVEL: "silent",
   REA_ANALYSIS_PROVIDER: "missing-provider",
@@ -72,6 +72,82 @@ cliTest(
     expect(result.exitCode).toBe(0);
     expect(result.json).toMatchObject({
       operation: "analyze_javascript_application",
+    });
+  },
+);
+
+cliTest(
+  "analyzes an empty directory with an explicit no-input limitation",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-analyze-empty-dir-");
+    const empty = join(root, "empty");
+    await mkdir(empty);
+    const result = await cli.run({
+      arguments: ["analyze", empty, "--json"],
+      cwd: root,
+      environment,
+    });
+    expect(result.exitCode).toBe(0);
+    expect(result.json).toMatchObject({
+      operation: "analyze_javascript_application",
+    });
+    expect(result.stdout).toContain("No JavaScript inputs were found");
+  },
+);
+
+cliTest(
+  "keeps analyzing a directory whose only application input is an HTML page",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-analyze-html-dir-");
+    const site = join(root, "site");
+    await mkdir(site);
+    await writeFile(join(site, "index.html"), "<!doctype html><p>x</p>\n");
+    await writeFile(join(site, "data.json"), "{}");
+    const result = await cli.run({
+      arguments: ["analyze", site, "--json"],
+      cwd: root,
+      environment,
+    });
+    expect(result.exitCode).toBe(0);
+    expect(result.json).toMatchObject({
+      operation: "analyze_javascript_application",
+    });
+  },
+);
+
+cliTest.for([
+  { archive: "app.asar", selected: "app.asar" },
+  ...(process.platform === "win32"
+    ? []
+    : [
+        { archive: "target", selected: "selected.AsAr" },
+        { archive: "target.asar", selected: "selected" },
+      ]),
+])(
+  "analyzes unpacked sources selected as $selected from $archive",
+  async ({ archive, selected }, { cli }) => {
+    const root = await createTestTempDirectory("rea-analyze-asar-");
+    const source = join(root, "source");
+    await mkdir(source);
+    await writeFile(join(source, "main.js"), "module.exports = 42;");
+    const target = join(root, archive);
+    const path = join(root, selected);
+    await createPackageWithOptions(source, target, { unpack: "*.js" });
+    if (path !== target) {
+      await symlink(target, path);
+      await rename(`${target}.unpacked`, `${path}.unpacked`);
+    }
+    const result = await cli.run({
+      arguments: ["analyze", selected, "--detail", "complete", "--json"],
+      cwd: root,
+      environment,
+    });
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(result.json).toMatchObject({
+      operation: "analyze_javascript_application",
+      normalized_result: {
+        statistics: { parsed_javascript_files: 1, parse_failures: 0 },
+      },
     });
   },
 );

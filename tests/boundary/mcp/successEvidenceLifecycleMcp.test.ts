@@ -18,10 +18,8 @@ import {
 } from "../../../src/domain/evidenceBundle.js";
 import { silentLogger } from "../../../src/logger.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
-import {
-  createDeferred,
-  createTestBinarySession,
-} from "../../fixtures/binarySession.js";
+import { createTestBinarySession } from "../../fixtures/binarySession.js";
+import { createDeferred } from "../../fixtures/deferred.js";
 import { phaseArrival, phaseGate } from "../../support/lifecycleHarness.js";
 import { parseMcpEvidenceBundle } from "../../fixtures/mcpEvidenceBundle.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -37,8 +35,6 @@ const request = {
   },
 };
 
-// The SDK, catalog handler, source parser, ledger and checkpoint are real. The
-// authored function dossier requires no provider acquisition or target run.
 const fixture = async () => ({
   ...(await createApplicationMcpHarness({
     session: createTestBinarySession(() => {
@@ -49,7 +45,6 @@ const fixture = async () => ({
   root: await createTestTempDirectory("rea-success-publication-"),
 });
 
-/** Observe the public session admission port without depending on its private bookkeeping. */
 const observeLifecycle = (session: BinarySession, events: string[]) => {
   const resetEntry = phaseArrival();
   let activeCalls = 0;
@@ -91,7 +86,6 @@ const observeLifecycle = (session: BinarySession, events: string[]) => {
   };
 };
 
-/** Hold a genuine successful reply below REA's transport wrapper, before physical send. */
 const holdPublication = (events: string[]) => {
   const sending = phaseGate();
   const settled = createDeferred<void>();
@@ -173,7 +167,6 @@ it("keeps successful Evidence admitted through physical publication before a lat
       "reset after successful handler",
     );
     expect(lifecycle.resetCompleted).toBe(false);
-    // The old handler-only admission is already settled at this boundary.
     expect(lifecycle.activeCalls).toBeGreaterThan(0);
     await expect(access(checkpoint)).rejects.toMatchObject({ code: "ENOENT" });
     publication.release();

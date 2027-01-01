@@ -1,106 +1,109 @@
+import { windowedReads } from "../../../tests/fixtures/binaryDiagnostics/windowedReads.js";
 import { fileIdentity } from "../../../tests/fixtures/evidenceSubject.js";
 import { createHash } from "node:crypto";
-import { open, stat, rename, symlink, writeFile } from "node:fs/promises";
+import {
+  open,
+  stat,
+  rename,
+  symlink,
+  truncate,
+  writeFile,
+} from "node:fs/promises";
 import { join } from "node:path";
-import { expect, it, vi } from "vitest";
-import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
-import { byteEntropySchema } from "../../domain/native/byteEntropy.js";
+import { expect, it, vi, onTestFinished } from "vitest";
+
+import { closedAfterTest } from "../../../tests/support/closedAfterTest.js";
+import {
+  createTestTempDirectory,
+  createTestTempFile,
+} from "../../../tests/fixtures/temporaryDirectory.js";
+import {
+  byteEntropySchema,
+  byteEntropyWindowLimit,
+} from "../../domain/native/byteEntropy.js";
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 import { ByteEntropyService } from "./ByteEntropyService.js";
 
-it("keeps whole-file identity and entropy while selecting unaligned blocks and a partial tail", async () => {
-  const root = await createTestTempDirectory("rea-entropy-");
-  const path = join(root, "bytes");
-  const bytes = Buffer.from(Array.from({ length: 1024 }, (_, i) => i % 256));
-  await writeFile(path, bytes);
-  const result = await new ByteEntropyService().inspect({
-    path,
-    offset: 3,
-    length: 513,
-    block_size: 256,
-  });
-  if (!result.ok) throw result.error;
-  const report = byteEntropySchema.parse(result.value.normalized_result);
-  expect(report.blocks).toEqual([
-    { offset: 3, length: 256, entropy: 8 },
-    { offset: 259, length: 256, entropy: 8 },
-    { offset: 515, length: 1, entropy: 0 },
-  ]);
-  expect(report.file_entropy).toBe(8);
-  expect(report.artifact).toEqual({
-    path,
-    bytes: 1024,
-    sha256: createHash("sha256").update(bytes).digest("hex"),
-  });
-  expect(fileIdentity(result.value.subject).sha256).toBe(
-    report.artifact.sha256,
-  );
-  expect(result.value.confidence).toBe("observed");
-});
+const zeroFilledFile = (purpose: string, size: number) =>
+  createTestTempFile(`rea-entropy-${purpose}-`, "bytes", Buffer.alloc(size));
 
 it.each([256, 4096, 65536])(
   "keeps %i-byte blocks relative to an unaligned window across short physical reads",
   async (blockSize) => {
-    const root = await createTestTempDirectory("rea-entropy-short-reads-");
-    const path = join(root, "bytes");
-    const bytes = Buffer.from(
-      Array.from({ length: 3 * 65536 + 256 }, (_, i) => i % 256),
+    const bytes = Buffer.alloc(3 * 65536 + 256);
+    const selectedOffset = 3;
+    const fullBlockBytes = 2 * 65536;
+    const values = Buffer.from(Array.from({ length: 256 }, (_, byte) => byte));
+    bytes.fill(values, selectedOffset, selectedOffset + fullBlockBytes);
+    const path = await createTestTempFile(
+      "rea-entropy-short-reads-",
+      "bytes",
+      bytes,
     );
-    await writeFile(path, bytes);
-    let reads = 0;
-    const service = new ByteEntropyService({
-      stat,
-      open: async (...args) => {
-        const file = await open(...args);
-        const read = file.read.bind(file);
-        Object.defineProperty(file, "read", {
-          value: async (
-            buffer: Buffer,
-            offset: number,
-            length: number,
-            position: number,
-          ) => {
-            reads += 1;
-            return read(buffer, offset, Math.min(length, 3571), position);
-          },
-        });
-        return file;
-      },
+    const reads = windowedReads(3571);
+    const service = closedAfterTest(new ByteEntropyService(reads.files));
+    const result = await service.inspect({
+      path,
+      offset: selectedOffset,
+      length: fullBlockBytes + 1,
+      block_size: blockSize,
     });
-    try {
-      const result = await service.inspect({
-        path,
-        offset: 3,
-        length: 2 * 65536 + 1,
-        block_size: blockSize,
-      });
-      if (!result.ok) throw result.error;
-      const report = byteEntropySchema.parse(result.value.normalized_result);
-      const fullBlocks = (2 * 65536) / blockSize;
-      expect(report.blocks).toEqual([
-        ...Array.from({ length: fullBlocks }, (_, i) => ({
-          offset: 3 + i * blockSize,
-          length: blockSize,
-          entropy: 8,
-        })),
-        { offset: 3 + 2 * 65536, length: 1, entropy: 0 },
-      ]);
-      expect(report.runs).toEqual([
-        { offset: 3, length: 2 * 65536, classification: "high" },
-        { offset: 3 + 2 * 65536, length: 1, classification: "low" },
-      ]);
-      expect(report.file_entropy).toBe(8);
-      expect(report.artifact.sha256).toBe(
-        createHash("sha256").update(bytes).digest("hex"),
-      );
-      // Even with 3,571-byte short reads, finer report resolution does not
-      // require hundreds of asynchronous reads of this 193 KiB file.
-      expect(reads).toBeLessThan(100);
-    } finally {
-      await service.close();
-    }
+    if (!result.ok) throw result.error;
+    const report = byteEntropySchema.parse(result.value.normalized_result);
+    const fullBlocks = fullBlockBytes / blockSize;
+    expect(report.blocks).toEqual([
+      ...Array.from({ length: fullBlocks }, (_, i) => ({
+        offset: selectedOffset + i * blockSize,
+        length: blockSize,
+        entropy: 8,
+      })),
+      { offset: selectedOffset + fullBlockBytes, length: 1, entropy: 0 },
+    ]);
+    expect(report.runs).toEqual([
+      {
+        offset: selectedOffset,
+        length: fullBlockBytes,
+        classification: "high",
+      },
+      {
+        offset: selectedOffset + fullBlockBytes,
+        length: 1,
+        classification: "low",
+      },
+    ]);
+    expect(report.file_entropy).toBe(6.2236);
+    expect(report.limitations).not.toContainEqual(
+      expect.stringContaining("reports a size of 0"),
+    );
+    const sha256 = createHash("sha256").update(bytes).digest("hex");
+    expect(report.artifact).toEqual({ path, bytes: bytes.length, sha256 });
+    expect(fileIdentity(result.value.subject).sha256).toBe(sha256);
+    expect(result.value.confidence).toBe("observed");
+    expect(reads.hadShortRead()).toBe(true);
+    expect(reads.requests.length).toBeLessThan(100);
   },
 );
+
+it("batches reads on both sides of a one-byte entropy window", async () => {
+  const offset = 5 * 65_536;
+  const bytes = Buffer.alloc(2 * offset + 1, 0x61);
+  const path = await createTestTempFile(
+    "rea-entropy-read-size-",
+    "bytes",
+    bytes,
+  );
+  const reads = windowedReads();
+  const service = closedAfterTest(new ByteEntropyService(reads.files));
+  const result = await service.inspect({ path, offset, length: 1 });
+  if (!result.ok) throw result.error;
+  const sha256 = createHash("sha256").update(bytes).digest("hex");
+  expect(fileIdentity(result.value.subject).sha256).toBe(sha256);
+  const requestedAt = (start: number) =>
+    reads.requests.find(({ position }) => position === start)?.length;
+  expect(requestedAt(0)).toBeGreaterThan(65_536);
+  expect(requestedAt(offset)).toBe(1);
+  expect(requestedAt(offset + 1)).toBeGreaterThan(65_536);
+});
 
 it("rejects missing files, non-files and windows beyond EOF, but accepts empty windows", async () => {
   const root = await createTestTempDirectory("rea-entropy-input-");
@@ -144,52 +147,41 @@ it.skipIf(process.platform !== "linux" && process.platform !== "darwin")(
       [loop, "ELOOP"],
       [overlong, "ENAMETOOLONG"],
     ] as const;
-    const service = new ByteEntropyService();
-    try {
-      for (const [path, code] of cases) {
-        let observedCode: unknown;
-        try {
-          await stat(path);
-        } catch (cause: unknown) {
-          observedCode =
-            cause instanceof Error && "code" in cause ? cause.code : undefined;
-        }
-        expect(observedCode).toBe(code);
-
-        const result = await service.inspect({ path });
-        if (result.ok) throw new Error(`Expected ${code} path failure`);
-        expect(result.error).toMatchObject({
-          _tag: "AnalysisInputError",
-          cause: { code },
+    const service = closedAfterTest(new ByteEntropyService());
+    for (const [path, code] of cases) {
+      const result = await service.inspect({ path });
+      if (result.ok) throw new Error(`Expected ${code} path failure`);
+      expect(result.error).toMatchObject({
+        _tag: "AnalysisInputError",
+        cause: { code },
+        issues: [
+          {
+            path: ["path"],
+            reason: "invalid_value",
+          },
+        ],
+      });
+      const projected = projectAnalysisError(result.error);
+      expect(projected.recovery).toBeUndefined();
+      expect(projected).toMatchObject({
+        code: "invalid_request",
+        message: expect.stringContaining(code),
+        remediation: {
+          action:
+            "Select an existing, readable regular file as path, then retry.",
+        },
+        details: {
+          operation: "inspect_byte_entropy",
           issues: [
             {
               path: ["path"],
               reason: "invalid_value",
+              message: expect.stringContaining(code),
             },
           ],
-        });
-        const projected = projectAnalysisError(result.error);
-        expect(projected).toMatchObject({
-          code: "invalid_request",
-          recovery: {
-            kind: "inspect_input_contract",
-            operation: "inspect_byte_entropy",
-          },
-          details: {
-            operation: "inspect_byte_entropy",
-            issues: [
-              {
-                path: ["path"],
-                reason: "invalid_value",
-                message: expect.stringContaining(code),
-              },
-            ],
-          },
-        });
-        expect(JSON.stringify(projected.details)).toContain(path);
-      }
-    } finally {
-      await service.close();
+        },
+      });
+      expect(JSON.stringify(projected.details)).toContain(path);
     }
   },
 );
@@ -199,9 +191,7 @@ it.each([
   [{ offset: 2048, length: 0 }, "offset"],
   [{ offset: 512, length: 1024 }, "length"],
 ])("names the selector that puts %o past EOF", async (window, field) => {
-  const root = await createTestTempDirectory("rea-entropy-window-");
-  const path = join(root, "bytes");
-  await writeFile(path, Buffer.alloc(1024));
+  const path = await zeroFilledFile("window", 1024);
   const result = await new ByteEntropyService().inspect({ path, ...window });
   if (result.ok) throw new Error("Expected an out-of-file window to fail");
   expect(projectAnalysisError(result.error)).toMatchObject({
@@ -225,95 +215,70 @@ it.skipIf(process.platform !== "linux")(
   },
 );
 
-it("adds no zero-size limitation to a file with content", async () => {
-  const root = await createTestTempDirectory("rea-entropy-nonempty-");
-  const path = join(root, "one");
-  await writeFile(path, "x");
-  const result = await new ByteEntropyService().inspect({ path });
-  if (!result.ok) throw result.error;
-  expect(
-    byteEntropySchema
-      .parse(result.value.normalized_result)
-      .limitations.join(" "),
-  ).not.toContain("reports a size of 0");
-});
-
-it("honors cancellation before and during streaming", async () => {
-  const root = await createTestTempDirectory("rea-entropy-cancel-");
-  const path = join(root, "bytes");
-  await writeFile(path, Buffer.alloc(1024 * 1024));
-  const service = new ByteEntropyService();
-  const reason = { request: "opaque cancellation" };
-  const before = await service.inspect(
-    { path },
-    { signal: AbortSignal.abort(reason) },
-  );
-  if (before.ok) throw new Error("Expected cancellation before admission");
-  expect(before.error.cause).toBe(reason);
-  expect(before.error.partialObservation).toBeUndefined();
-  const controller = new AbortController();
-  let reads = 0;
-  const streaming = new ByteEntropyService({
-    stat,
-    open: async (...args) => {
+it.each([
+  ["before admission", { stats: 0, opens: 0, reads: 0, closes: 0 }],
+  ["during stat", { stats: 1, opens: 0, reads: 0, closes: 0 }],
+  ["during open", { stats: 1, opens: 1, reads: 0, closes: 1 }],
+  ["during streaming", { stats: 1, opens: 1, reads: 1, closes: 1 }],
+] as const)(
+  "honors cancellation %s and closes any admitted descriptor",
+  async (stage, { stats, opens, reads, closes }) => {
+    const path = await zeroFilledFile("cancel", 2 * 65_536);
+    const controller = new AbortController();
+    const reason = { request: "opaque cancellation" };
+    const inspectStat = vi.fn(async (...args: Parameters<typeof stat>) => {
+      const result = await stat(...args);
+      if (stage === "during stat") controller.abort(reason);
+      return result;
+    });
+    let readCount = 0;
+    let closeCount = 0;
+    const inspectOpen = vi.fn(async (...args: Parameters<typeof open>) => {
       const file = await open(...args);
       const read = file.read.bind(file);
+      const close = file.close.bind(file);
       vi.spyOn(file, "read").mockImplementation(async (...readArgs) => {
         const result = await read(...readArgs);
-        reads += 1;
-        controller.abort(reason);
+        readCount += 1;
+        if (stage === "during streaming") controller.abort(reason);
         return result;
       });
+      vi.spyOn(file, "close").mockImplementation(async () => {
+        closeCount += 1;
+        await close();
+      });
+      if (stage === "during open") controller.abort(reason);
       return file;
-    },
-  });
-  const pending = streaming.inspect(
-    { path, block_size: 256 },
-    { signal: controller.signal },
-  );
-  const during = await pending;
-  if (during.ok) throw new Error("Expected cancellation during read");
-  expect(during.error).toMatchObject({ _tag: "AnalysisCancelledError" });
-  expect(during.error.cause).toBe(reason);
-  expect(during.error.partialObservation).toBeUndefined();
-  expect(reads).toBe(1);
-});
+    });
+    const service = closedAfterTest(
+      new ByteEntropyService({
+        stat: inspectStat as typeof stat,
+        open: inspectOpen,
+      }),
+    );
 
-it("maps cancellation during open to the cancelled algebra with its original cause", async () => {
-  const root = await createTestTempDirectory("rea-entropy-open-cancel-");
-  const path = join(root, "bytes");
-  await writeFile(path, Buffer.alloc(512));
-  const controller = new AbortController();
-  const reason = new Error("cancelled while opening");
-  const service = new ByteEntropyService({
-    stat,
-    open: async (...args) => {
-      const file = await open(...args);
-      controller.abort(reason);
-      return file;
-    },
-  });
-
-  const result = await service.inspect(
-    { path, block_size: 256 },
-    { signal: controller.signal },
-  );
-
-  if (result.ok) throw new Error("Expected cancellation during open");
-  expect(result.error).toMatchObject({ _tag: "AnalysisCancelledError" });
-  expect(result.error.cause).toBe(reason);
-  expect(projectAnalysisError(result.error)).toMatchObject({
-    code: "cancelled",
-  });
-  await service.close();
-});
+    if (stage === "before admission") controller.abort(reason);
+    const result = await service.inspect(
+      { path },
+      { signal: controller.signal },
+    );
+    if (result.ok) throw new Error("Expected cancellation");
+    expect(result.error.cause).toBe(reason);
+    expect(result.error.partialObservation).toBeUndefined();
+    expect(projectAnalysisError(result.error)).toMatchObject({
+      code: "cancelled",
+    });
+    expect(inspectStat).toHaveBeenCalledTimes(stats);
+    expect(inspectOpen).toHaveBeenCalledTimes(opens);
+    expect(readCount).toBe(reads);
+    expect(closeCount).toBe(closes);
+  },
+);
 
 it.each([false, true])(
   "retains completed Evidence when final close is cancelled (close fails: %s)",
   async (closeFails) => {
-    const root = await createTestTempDirectory("rea-entropy-finalizer-cancel-");
-    const path = join(root, "bytes");
-    await writeFile(path, Buffer.alloc(512));
+    const path = await zeroFilledFile("finalizer-cancel", 512);
     const controller = new AbortController();
     const reason = new Error("cancelled during close");
     const closeFailure = new Error("injected close failure");
@@ -334,6 +299,10 @@ it.each([false, true])(
       },
     });
 
+    onTestFinished(async () => {
+      failClose = false;
+      await service.close();
+    });
     const result = await service.inspect(
       { path, block_size: 256 },
       { signal: controller.signal },
@@ -419,21 +388,10 @@ it("reports a changed artifact when its parent directory moves during streaming"
 });
 
 it("refuses a block series above the output-row limit before scanning", async () => {
-  const root = await createTestTempDirectory("rea-entropy-block-limit-");
-  const path = join(root, "bytes");
-  await writeFile(path, Buffer.alloc(32_768 * 256 + 1));
-  let reads = 0;
-  const service = new ByteEntropyService({
-    stat,
-    open: async (...args) => {
-      const file = await open(...args);
-      vi.spyOn(file, "read").mockImplementation(async () => {
-        reads += 1;
-        return { bytesRead: 0, buffer: Buffer.alloc(0) };
-      });
-      return file;
-    },
-  });
+  const path = await zeroFilledFile("block-limit", 0);
+  await truncate(path, 32_768 * 256 + 1);
+  const reads = windowedReads();
+  const service = closedAfterTest(new ByteEntropyService(reads.files));
 
   const result = await service.inspect({ path, block_size: 256 });
 
@@ -452,18 +410,48 @@ it("refuses a block series above the output-row limit before scanning", async ()
   expect(projectAnalysisError(result.error)).toMatchObject({
     code: "resource_constraint",
     retryable: false,
+    details: {
+      limit: {
+        control_kind: "parameter",
+        parameter: "block_size",
+        effective_value: 256,
+        unit: "bytes",
+        minimum: 256,
+        maximum: 65536,
+        default_value: 4096,
+        applies_at: "next_call",
+        required_value: 512,
+      },
+    },
     remediation: {
-      action: expect.stringMatching(/shorter window|increase block_size/i),
+      action: expect.stringContaining(
+        "Pass a larger block_size on the next inspect_byte_entropy call (at least 512 bytes",
+      ),
     },
   });
-  expect(reads).toBe(0);
-  await service.close();
+  expect(reads.requests).toHaveLength(0);
+});
+
+it("names length when no block_size admits the window", () => {
+  expect(
+    byteEntropyWindowLimit(65536, 32_768 * 65536 + 1, 32_768 * 65536 + 1),
+  ).toEqual({
+    control_kind: "parameter",
+    parameter: "length",
+    effective_value: 32_768 * 65536 + 1,
+    unit: "bytes",
+    minimum: 0,
+    maximum: 32_768 * 65536,
+    default_value: 32_768 * 65536 + 1,
+    applies_at: "next_call",
+  });
+  expect(
+    byteEntropyWindowLimit(4096, 3 * 1024 ** 3, 3 * 1024 ** 3).maximum,
+  ).toBe(32_768 * 4096);
 });
 
 it("retains a failed descriptor close and retries it before opening another file", async () => {
-  const root = await createTestTempDirectory("rea-entropy-close-retry-");
-  const path = join(root, "bytes");
-  await writeFile(path, Buffer.alloc(512));
+  const path = await zeroFilledFile("close-retry", 512);
   let failClose = true;
   let opens = 0;
   const service = new ByteEntropyService({
@@ -480,6 +468,10 @@ it("retains a failed descriptor close and retries it before opening another file
     },
   });
 
+  onTestFinished(async () => {
+    failClose = false;
+    await service.close();
+  });
   const first = await service.inspect({ path, block_size: 256 });
   if (first.ok) throw new Error("Expected the first close to fail");
   expect(first.error).toMatchObject({
@@ -506,13 +498,10 @@ it("retains a failed descriptor close and retries it before opening another file
   expect(first.error.cleanupIncomplete).toBe(false);
   expect(first.error.partialObservation).toBe(observation);
   expect(opens).toBe(2);
-  await service.close();
 });
 
 it("preserves a primary read failure through failed close and resolves it on retry", async () => {
-  const root = await createTestTempDirectory("rea-entropy-primary-close-");
-  const path = join(root, "bytes");
-  await writeFile(path, Buffer.alloc(512));
+  const path = await zeroFilledFile("primary-close", 512);
   const readFailure = new Error("injected read failure");
   let failClose = true;
   let failRead = true;
@@ -534,6 +523,10 @@ it("preserves a primary read failure through failed close and resolves it on ret
     },
   });
 
+  onTestFinished(async () => {
+    failClose = false;
+    await service.close();
+  });
   const first = await service.inspect({ path, block_size: 256 });
   if (first.ok) throw new Error("Expected the read and close to fail");
   expect(first.error).toMatchObject({
@@ -548,15 +541,12 @@ it("preserves a primary read failure through failed close and resolves it on ret
   const recovered = await service.inspect({ path, block_size: 256 });
   expect(recovered.ok).toBe(true);
   expect(first.error.cleanupIncomplete).toBe(false);
-  await service.close();
 });
 
 it.each(["stat", "open"] as const)(
   "preserves %s access failure when the signal aborts before rejection is consumed",
   async (stage) => {
-    const root = await createTestTempDirectory("rea-entropy-physical-failure-");
-    const path = join(root, "bytes");
-    await writeFile(path, Buffer.alloc(512));
+    const path = await zeroFilledFile("physical-failure", 512);
     const controller = new AbortController();
     const failure = Object.assign(new Error("access denied"), {
       code: "EACCES",
@@ -584,9 +574,7 @@ it.each(["stat", "open"] as const)(
 it.each([false, true])(
   "preserves read access failure through late cancellation (close fails: %s)",
   async (closeFails) => {
-    const root = await createTestTempDirectory("rea-entropy-read-access-");
-    const path = join(root, "bytes");
-    await writeFile(path, Buffer.alloc(512));
+    const path = await zeroFilledFile("read-access", 512);
     const controller = new AbortController();
     const failure = Object.assign(new Error("read access denied"), {
       code: "EACCES",
@@ -608,6 +596,10 @@ it.each([false, true])(
         return file;
       },
     });
+    onTestFinished(async () => {
+      failClose = false;
+      await service.close();
+    });
     const result = await service.inspect(
       { path },
       { signal: controller.signal },
@@ -628,26 +620,22 @@ it("reads an admitted file even when Windows casing lookup is unavailable", asyn
   const root = await createTestTempDirectory("rea-entropy-casing-unavailable-");
   const path = join(root, "readable.bin");
   await writeFile(path, Buffer.from([1, 2, 3, 4]));
-  // The injected descriptor represents a readable share while the optional
-  // host spelling lookup has no path on this filesystem.
   const selected = join(root, "share-selection.bin");
-  const service = new ByteEntropyService(
-    {
-      stat: ((...args: Parameters<typeof stat>) =>
-        stat(path, args[1])) as typeof stat,
-      open: async () => open(path, "r"),
-    },
-    undefined,
-    "win32",
+  const service = closedAfterTest(
+    new ByteEntropyService(
+      {
+        stat: ((...args: Parameters<typeof stat>) =>
+          stat(path, args[1])) as typeof stat,
+        open: async () => open(path, "r"),
+      },
+      undefined,
+      "win32",
+    ),
   );
-  try {
-    const result = await service.inspect({ path: selected });
-    if (!result.ok) throw result.error;
-    expect(result.value.normalized_result).toMatchObject({
-      artifact: { bytes: 4 },
-    });
-    expect(result.value.caller_input_path).toBe(selected);
-  } finally {
-    await service.close();
-  }
+  const result = await service.inspect({ path: selected });
+  if (!result.ok) throw result.error;
+  expect(result.value.normalized_result).toMatchObject({
+    artifact: { bytes: 4 },
+  });
+  expect(result.value.caller_input_path).toBe(selected);
 });

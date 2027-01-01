@@ -5,17 +5,17 @@ import {
   environmentManifestCaptureFixture,
   timedCaptureEvidence,
 } from "../../../tests/fixtures/analysisView.js";
-import {
-  scenarioHeaderOnlyCaptureEvidence,
-  scenarioServeFixture,
-} from "../../../tests/fixtures/browserScenarioCapture.js";
+import { scenarioHeaderOnlyCaptureEvidence } from "../../../tests/fixtures/browserScenarioCapture.js";
 import {
   environmentServeFixture,
+  environmentServeFromCapture,
   environmentServeSource,
   environmentStateServeFixture,
   environmentStateServeInputs,
 } from "../../../tests/fixtures/environmentServe.js";
 import { AnalysisInputError } from "../../domain/analysisErrorCore.js";
+import { digestCanonicalValue } from "../../domain/canonicalDigest.js";
+import { evidenceSemanticContent } from "../../domain/evidence.js";
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 import type { JsonValue } from "../../domain/jsonValue.js";
 import {
@@ -51,16 +51,16 @@ interface Editable {
   };
 }
 
-/** The served state as a rea-state/v1 document, changed by `edit`. */
-const documentWith = (edit: (document: Editable) => void): Editable => {
-  const document = structuredClone(
-    new EnvironmentStateStore(state).snapshot(),
-  ) as unknown as Editable;
-  edit(document);
+const initialSnapshot = new EnvironmentStateStore(state).snapshot();
+const documentWith = (edit?: (document: Editable) => void): Editable => {
+  const document = structuredClone(initialSnapshot) as unknown as Editable;
+  edit?.(document);
   return document;
 };
 
-/** The pointer and message of the first problem the store reports. */
+const userIndex = state.entities.findIndex(
+  (entity) => entity.type === "/api/users" && entity.id === "2",
+);
 const firstProblem = (document: unknown) => {
   const store = new EnvironmentStateStore(state);
   const replaced = store.replace(document);
@@ -130,6 +130,44 @@ describe("loadEnvironmentState", () => {
     expect(refused.message).toContain("different template rules");
   });
 
+  it("refuses a state defining one collection template twice", () => {
+    const duplicated = structuredClone(
+      fixture.state,
+    ) as typeof fixture.state & {
+      normalized_result: {
+        types: { collection_template: string; id_field: string }[];
+      };
+    };
+    const [first] = duplicated.normalized_result.types;
+    if (first === undefined) throw new Error("Expected a seeded type");
+    duplicated.normalized_result.types.push({
+      ...first,
+      id_field: "different_field",
+    });
+    duplicated.evidence_id = `ev_${digestCanonicalValue(
+      evidenceSemanticContent(duplicated),
+      "Evidence",
+    )}`;
+    const error = refusal(duplicated);
+    expect(error).toMatchObject({
+      details: {
+        issues: [
+          {
+            path: [
+              "state",
+              "normalized_result",
+              "types",
+              duplicated.normalized_result.types.length - 1,
+              "collection_template",
+            ],
+            reason: "invalid_value",
+          },
+        ],
+      },
+    });
+    expect(JSON.stringify(error)).not.toContain(first.collection_template);
+  });
+
   it("refuses a state whose views name a tool the manifest lacks", () => {
     const narrowed = {
       ...source,
@@ -148,10 +186,6 @@ describe("loadEnvironmentState", () => {
         ],
       },
     });
-    // A manifest of another capture is refused by the parent check before any tool is compared.
-    expect(
-      loadEnvironmentState(fixture.state, environmentServeSource()).ok,
-    ).toBe(false);
   });
 });
 
@@ -159,14 +193,16 @@ describe("served collection history", () => {
   it("bounds distinct paths added after reset while retaining baseline paths", () => {
     const original = state.entities[0];
     if (original === undefined) throw new Error("Expected a seeded entity");
-    const run = () => {
-      const store = new EnvironmentStateStore(state);
+    const store = new EnvironmentStateStore(state);
+    const suffix = "x".repeat(8192);
+    const run = (prefix: string) => {
       const before = JSON.stringify(store.snapshot());
-      for (let index = 0; index < 2000; index += 1) {
-        const collection = `/api/history/${String(index)}-${"x".repeat(900)}`;
+      for (let index = 0; index < 160; index += 1) {
+        const collection = `/api/history/${prefix}${String(index)}-${suffix}`;
         const id = `history-${String(index)}`;
         const result = store.insert({ ...original, collection, id }, 0);
         if (!result.ok) {
+          expect(index).toBeGreaterThan(0);
           expect(JSON.stringify(store.snapshot())).toBe(before);
           expect(result.error).toMatchObject({
             resource: "capacity",
@@ -174,6 +210,12 @@ describe("served collection history", () => {
             remediationAction: expect.stringContaining("fewer distinct"),
           });
           expect(result.error.reason).toContain("accounting budget");
+          expect(result.error.recovery).toMatchObject({
+            measuredExhaustion: true,
+          });
+          const projected = projectAnalysisError(result.error);
+          expect(projected.retry_class).toBe("change_first");
+          expect(projected.details).not.toHaveProperty("refusal");
           return result.error.reportedLimits;
         }
         const inserted = store.entity(original.type, collection, id);
@@ -182,15 +224,18 @@ describe("served collection history", () => {
       }
       throw new Error("Expected a history budget refusal");
     };
-    const refused = run();
+    const refused = run("a");
     if (refused === null)
       throw new Error("Expected reported history budget details");
-    expect(refused).toEqual(run());
+    store.reset();
+    expect(store.knownCollectionsOf(original.type)).not.toContain(
+      `/api/history/a0-${suffix}`,
+    );
+    expect(refused).toEqual(run("b"));
     const maximum = refused.max_collection_history_bytes;
-    expect(maximum).toEqual(expect.any(Number));
     if (typeof maximum !== "number")
       throw new Error("Expected a history limit");
-    expect(maximum).toBeGreaterThan(0);
+    expect(maximum).toBe(1024 * 1024);
     expect(refused.collection_history_bytes).toBeGreaterThan(maximum);
   });
 
@@ -246,7 +291,6 @@ describe("served collection history", () => {
     expect(exhausted).toBe(true);
     expect(JSON.stringify(store.snapshot())).toBe(empty);
 
-    // Loaded and generated paths have the same accounting cost by type and length.
     for (const book of loaded) {
       expect(store.insert(book, 0).ok).toBe(true);
       expect(store.entity(book.type, book.collection, book.id)).toEqual(book);
@@ -255,16 +299,42 @@ describe("served collection history", () => {
 });
 
 describe("deriveEnvironmentState", () => {
-  it("derives the state inspect-analysis-view projects from the capture with the manifest's rules, under the same Evidence id", () => {
-    const derived = deriveEnvironmentState(source, fixture.capture);
+  it("derives within the projection budget the manifest selected", async () => {
+    const within = (max_projection_bytes: number) =>
+      deriveEnvironmentState(
+        {
+          ...source,
+          manifest: {
+            ...source.manifest,
+            view: { ...source.manifest.view, max_projection_bytes },
+          },
+        },
+        fixture.capture,
+      );
+    expect(await within(4096)).toMatchObject({
+      ok: false,
+      error: {
+        limit: {
+          parameter: "view.max_projection_bytes",
+          effective_value: 4096,
+        },
+      },
+    });
+    const derived = await within(1_073_741_824);
+    if (!derived.ok) throw derived.error;
+    expect(derived.value.entities).toEqual(state.entities);
+  });
+
+  it("derives the state inspect-analysis-view projects from the capture with the manifest's rules, under the same Evidence id", async () => {
+    const derived = await deriveEnvironmentState(source, fixture.capture);
     if (!derived.ok) throw derived.error;
     expect(derived.value.evidenceId).toBe(fixture.state.evidence_id);
     expect(derived.value).toEqual(state);
   });
 
-  it("checks the derived state as a supplied one, refusing a capture the manifest was not projected from", () => {
+  it("checks the derived state as a supplied one, refusing a capture the manifest was not projected from", async () => {
     const other = environmentServeFixture();
-    const derived = deriveEnvironmentState(source, other.capture);
+    const derived = await deriveEnvironmentState(source, other.capture);
     if (derived.ok)
       throw new Error("Expected the other capture's state to be refused");
     expect(projectAnalysisError(derived.error)).toMatchObject({
@@ -316,7 +386,7 @@ describe("deriveEnvironmentState", () => {
     if (!manifest.ok) throw manifest.error;
     const large = loadEnvironmentSource(manifest.value, capture);
     if (!large.ok) throw large.error;
-    const derived = deriveEnvironmentState(large.value, capture);
+    const derived = await deriveEnvironmentState(large.value, capture);
     if (!derived.ok) throw derived.error;
     const byHand = retained("environment-state");
     if (!byHand.ok) throw byHand.error;
@@ -325,14 +395,14 @@ describe("deriveEnvironmentState", () => {
 });
 
 describe("prepareServedState", () => {
-  it("reports the served state Evidence", () => {
-    expect(prepareServedState(source, fixture.capture)).toEqual({
+  it("reports the served state Evidence", async () => {
+    expect(await prepareServedState(source, fixture.capture)).toEqual({
       state,
       report: { served: true, evidence_id: fixture.state.evidence_id },
     });
   });
 
-  it("derives a state when a body leaves no room for the state's own nesting", () => {
+  it("derives a state when a body leaves no room for the state's own nesting", async () => {
     let deep: JsonValue = { theme: "dark" };
     for (let level = 0; level < 995; level += 1) deep = { nested: deep };
     const deepFixture = environmentStateServeFixture(
@@ -341,29 +411,27 @@ describe("prepareServedState", () => {
         ["PUT", "/api/settings", { theme: "light" }],
       ]),
     );
-    const deepSource = loadEnvironmentSource(
-      deepFixture.manifest,
-      deepFixture.capture,
-    );
-    if (!deepSource.ok) throw deepSource.error;
     expect(
-      prepareServedState(deepSource.value, deepFixture.capture).report,
+      (
+        await prepareServedState(
+          environmentServeSource(deepFixture),
+          deepFixture.capture,
+        )
+      ).report,
     ).toEqual({
       served: true,
       evidence_id: deepFixture.state.evidence_id,
     });
   });
 
-  it("serves replay and reports the code and message when the capture yields a manifest but no state", () => {
-    const headerOnly = scenarioServeFixture(
+  it("serves replay and reports the code and message when the capture yields a manifest but no state", async () => {
+    const headerOnly = environmentServeFromCapture(
       scenarioHeaderOnlyCaptureEvidence(),
     );
-    const scenario = loadEnvironmentSource(
-      headerOnly.manifest,
+    const served = await prepareServedState(
+      environmentServeSource(headerOnly),
       headerOnly.capture,
     );
-    if (!scenario.ok) throw scenario.error;
-    const served = prepareServedState(scenario.value, headerOnly.capture);
     expect(served.state).toBeUndefined();
     expect(served.report).toEqual({
       served: false,
@@ -378,24 +446,59 @@ describe("prepareServedState", () => {
 
 describe("admitServedState", () => {
   it("refuses a derived state data/get would write past what data/add loads back", () => {
-    expect(admitServedState(state, "environment_serve").ok).toBe(true);
-    // A euro sign is one UTF-16 unit but three bytes as data/get writes it.
-    const notes = "\u20ac".repeat(12_000_000);
-    const [first] = state.entities;
-    const large = {
-      ...state,
-      entities: [
-        ...state.entities,
-        { ...first!, id: "large", fields: { ...first!.fields, notes } },
-      ],
-    };
+    const [first, ...others] = state.entities;
+    if (!first) throw new Error("Expected a seeded entity");
+    const fields = { ...first.fields, notes: "" };
+    const entities = [{ ...first, fields }, ...others];
+    const large = { ...state, entities };
+    const snapshot = { rea_state: { ...initialSnapshot.rea_state, entities } };
+    const remaining =
+      STATE_INTAKE_LIMIT_BYTES - Buffer.byteLength(JSON.stringify(snapshot));
+    fields.notes =
+      "€".repeat(Math.floor(remaining / 3)) + "a".repeat(remaining % 3);
+    expect(admitServedState(large, "environment_serve").ok).toBe(true);
+    fields.notes += "a";
     const admitted = admitServedState(large, "environment_serve");
     if (admitted.ok) throw new Error("Expected the state to be refused");
     expect(projectAnalysisError(admitted.error)).toMatchObject({
       code: "resource_constraint",
       message: expect.stringContaining("larger than data/add loads"),
+      retry_class: "never",
+      remediation: {
+        action: expect.stringContaining("serve the environment as replay only"),
+      },
+      details: {
+        refusal: {
+          kind: "fixed_ceiling",
+          operation: "environment_serve",
+          limit: STATE_INTAKE_LIMIT_BYTES,
+          unit: "bytes",
+        },
+      },
     });
   });
+});
+
+it("reorders collections by their first remaining entity after removal", () => {
+  const type = "/api/folders";
+  const source = state.entities.find((entity) => entity.type === type)!;
+  const left = "/api/folders/a";
+  const right = "/api/folders/b";
+  const first = { ...source, collection: left, id: "1" };
+  const second = { ...source, collection: right, id: "1" };
+  const third = { ...source, collection: left, id: "2" };
+  const store = new EnvironmentStateStore({
+    ...state,
+    entities: [first, second, third],
+  });
+  const earlier = store.collectionsOf(type);
+  expect(earlier).toEqual([left, right]);
+
+  store.remove(first);
+
+  expect(store.collectionsOf(type)).toEqual([right, left]);
+  expect(earlier).toEqual([left, right]);
+  expect(store.inCollection(type, left).map(({ id }) => id)).toEqual(["2"]);
 });
 
 describe("EnvironmentStateStore", () => {
@@ -444,13 +547,7 @@ describe("EnvironmentStateStore", () => {
 
   it("cites the Evidence's records only for entities whose values are the Evidence's", () => {
     const store = new EnvironmentStateStore(state);
-    const user = <Entity extends { type: string; id: string }>(
-      entities: readonly Entity[],
-    ) =>
-      entities.find(
-        (entity) => entity.type === "/api/users" && entity.id === "2",
-      );
-    const recorded = user(state.entities)!;
+    const recorded = state.entities[userIndex]!;
     expect(recorded.record_ordinals.length).toBeGreaterThan(0);
     expect(
       store.replace(
@@ -464,7 +561,7 @@ describe("EnvironmentStateStore", () => {
       ).ok,
     ).toBe(true);
     const { entities } = store.snapshot().rea_state;
-    expect(user(entities)).toMatchObject({
+    expect(entities[userIndex]).toMatchObject({
       fields: { login: "edited" },
       record_ordinals: [],
     });
@@ -474,7 +571,7 @@ describe("EnvironmentStateStore", () => {
         (entity) => entity.type === "/api/folders" && entity.id === folder.id,
       )?.record_ordinals,
     );
-    const index = state.entities.indexOf(recorded);
+    const index = userIndex;
     expect(
       firstProblem(
         documentWith((document) => {
@@ -504,7 +601,6 @@ describe("EnvironmentStateStore", () => {
   it("refuses a document that data/get would write back past what data/add loads", () => {
     const store = new EnvironmentStateStore(state);
     const { rea_state: held } = store.snapshot();
-    // Without the members data/get adds back, the document fits only until they return.
     const document = {
       rea_state: {
         version: held.version,
@@ -547,23 +643,19 @@ describe("EnvironmentStateStore", () => {
 describe("caller-owned state replacement", () => {
   it("does not retain mutable data from a caller-owned replacement", () => {
     const store = new EnvironmentStateStore(state);
-    const document = documentWith((value) => {
-      const entity = value.rea_state.entities.find((item) => item.id === "2");
-      if (!entity) throw new Error("Expected the user entity");
-      entity.fields = { ...(entity.fields as object), login: "renamed" };
-    });
+    const document = documentWith();
+    const fields = document.rea_state.entities[userIndex]!.fields as Record<
+      string,
+      unknown
+    >;
+    fields.login = "renamed";
     expect(store.replace(document).ok).toBe(true);
-    const callerEntity = document.rea_state.entities.find(
-      (entity) => entity.id === "2",
+    fields.login = "later edit";
+    expect(store.entity("/api/users", "/api/users", "2")?.fields.login).toBe(
+      "renamed",
     );
-    if (!callerEntity) throw new Error("Expected the caller's user entity");
-    (callerEntity.fields as Record<string, unknown>).login = "later edit";
-
-    expect(store.snapshot().rea_state.entities).toContainEqual(
-      expect.objectContaining({
-        id: "2",
-        fields: expect.objectContaining({ login: "renamed" }),
-      }),
+    expect(store.snapshot().rea_state.entities[userIndex]?.fields.login).toBe(
+      "renamed",
     );
   });
 });
@@ -639,9 +731,7 @@ describe("rea-state/v1 validation", () => {
   });
 
   it("refuses view values that give an entity another identity, and accepts its own id spelled as either scalar", () => {
-    const index = state.entities.findIndex(
-      (entity) => entity.type === "/api/users" && entity.id === "2",
-    );
+    const index = userIndex;
     const withView = (fields: Record<string, unknown>) =>
       documentWith((document) => {
         document.rea_state.entities[index]!.view_fields = [
@@ -655,10 +745,13 @@ describe("rea-state/v1 validation", () => {
           "sets the type's id field to a value other than the entity's id",
       });
     const store = new EnvironmentStateStore(state);
-    expect(store.replace(withView({ id: "2", login: "other" })).ok).toBe(true);
-    expect(store.entity("/api/users", "/api/users", "2")?.view_fields).toEqual([
-      { tool: "get_users_by_id", fields: { id: "2", login: "other" } },
-    ]);
+    for (const id of ["2", 2]) {
+      const fields = { id, login: "other" };
+      expect(store.replace(withView(fields)).ok).toBe(true);
+      expect(
+        store.entity("/api/users", "/api/users", "2")?.view_fields,
+      ).toEqual([{ tool: "get_users_by_id", fields }]);
+    }
   });
 
   it("refuses values parsing would change at the member holding them, without naming caller data", () => {
@@ -696,20 +789,6 @@ describe("rea-state/v1 validation", () => {
       path: "rea_state/types",
       message: "differs from the served types",
     });
-    const prototypeMember = () =>
-      firstProblem(
-        JSON.parse(
-          JSON.stringify(documentWith(() => undefined)).replace(
-            '"type":',
-            '"__proto__":{"x":1},"type":',
-          ),
-        ),
-      );
-    expect(prototypeMember()).toEqual({
-      path: "rea_state/entities/0",
-      message: "has a member rea-state/v1 does not define",
-    });
-
     expect(firstProblem([])).toMatchObject({ path: "" });
     expect(
       firstProblem({ rea_state: { version: 2, entities: [], documents: [] } }),
@@ -779,7 +858,7 @@ it("retains arbitrary dictionary keys and owned JSON references at state intake"
 it.each(["__proto__", "constructor", "prototype"])(
   "refuses unknown structural member %s before projection",
   (key) => {
-    const document = documentWith(() => undefined);
+    const document = documentWith();
     const structures = [
       document,
       document.rea_state,
@@ -796,9 +875,10 @@ it.each(["__proto__", "constructor", "prototype"])(
         configurable: true,
         enumerable: true,
       });
-      expect(firstProblem(document).message).toBe(
-        "has a member rea-state/v1 does not define",
-      );
+      const refusal = firstProblem(document);
+      expect(refusal.message).toBe("has a member rea-state/v1 does not define");
+      if (structure === document.rea_state.entities[0])
+        expect(refusal.path).toBe("rea_state/entities/0");
       Reflect.deleteProperty(structure, key);
     }
   },

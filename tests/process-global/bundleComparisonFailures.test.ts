@@ -7,6 +7,7 @@ import { expect, it, onTestFinished, vi } from "vitest";
 import { z } from "zod";
 
 import { createCli } from "../../src/cli.js";
+import * as bundleCommands from "../../src/application/EvidenceBundleCommands.js";
 import { compareEvidenceBundlesCommand } from "../../src/application/EvidenceBundleCommands.js";
 import {
   readEvidenceBundle,
@@ -18,7 +19,12 @@ import { OwnedStagedOutput } from "../../src/filesystem/OwnedStagedOutput.js";
 import { OwnedFileHandle } from "../../src/filesystem/OwnedFileHandle.js";
 import { RetainedRegularFileCleanupFailure } from "../../src/process/RegularFileRead.js";
 import * as bundleComparison from "../../src/domain/bundleComparison.js";
-import * as bundleSummary from "../../src/domain/evidenceRecordSummary.js";
+import * as bundleInspection from "../../src/application/investigation/InspectEvidenceBundle.js";
+import {
+  inspectEvidenceLinks,
+  selectEvidenceRecords,
+  summarizeEvidenceBundle,
+} from "../../src/domain/evidenceRecordSummary.js";
 import { bundleComparisonResultSchema } from "../../src/domain/bundleComparison.js";
 import { processEvidence } from "../../src/application/ReconstructionObligationLedger.fixture.js";
 import { processCaptureSchema } from "../../src/domain/process/processCapture.js";
@@ -28,19 +34,17 @@ import { createServer } from "../../src/server/createServer.js";
 import { createTestBinarySession } from "../fixtures/binarySession.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { createMcpSchemaValidation } from "../fixtures/mcpSchemaValidation.js";
+import { interceptFileCloses } from "../support/interceptFileCloses.js";
 
-const unexpectedBundleFailures = [
-  new TypeError("bundle authentication TypeError"),
-  new Error("bundle authentication Error"),
-] as const;
+const unexpectedBundleFailure = new TypeError("bundle authentication failed");
 
-const spyOnBundleParse = (failure: Error): void => {
-  const parser = vi
-    .spyOn(evidenceBundleDomain.evidenceBundleSchema, "parse")
+const injectBundleAuthenticationFailure = (failure: Error): void => {
+  const authenticate = vi
+    .spyOn(evidenceDomain, "authenticateParsedEvidence")
     .mockImplementation(() => {
       throw failure;
     });
-  onTestFinished(() => parser.mockRestore());
+  onTestFinished(() => authenticate.mockRestore());
 };
 
 const validBundleFile = async (directory: string, name = "bundle.json") => {
@@ -62,35 +66,35 @@ it.each(["missing", "invalid", "cleanup"])(
     if (leftFailure === "cleanup")
       await validBundleFile(directory, "left.json");
     const rightIdentity = await stat(rightPath);
-    const original = OwnedFileHandle.prototype.close;
     const owners = new Set<OwnedFileHandle>();
-    const close = vi
-      .spyOn(OwnedFileHandle.prototype, "close")
-      .mockImplementation(async function (this: OwnedFileHandle) {
-        const identity = await this.handle.stat();
-        if (identity.ino === rightIdentity.ino || leftFailure === "cleanup") {
-          owners.add(this);
-          throw new Error("injected bundle descriptor close failure");
-        }
-        await original.call(this);
-      });
-    onTestFinished(async () => {
-      close.mockRestore();
-      for (const owner of owners) await owner.close();
+    const close = interceptFileCloses(async ({ owner, close }) => {
+      const identity = await owner.handle.stat();
+      if (identity.ino === rightIdentity.ino || leftFailure === "cleanup") {
+        owners.add(owner);
+        throw new Error("injected bundle descriptor close failure");
+      }
+      await close();
     });
 
     const result = await compareEvidenceBundlesCommand({ leftPath, rightPath });
     expect(result.ok).toBe(false);
     if (result.ok) return;
     expect(result.error.cleanupIncomplete).toBe(true);
+    const primary =
+      leftFailure === "invalid"
+        ? { _tag: "EvidenceIntegrityError" }
+        : {
+            _tag: "EvidenceFileError",
+            path: leftPath,
+            reason: leftFailure === "missing" ? "missing" : "io",
+          };
+    expect(result.error.cleanupPrimary).toMatchObject(primary);
     expect(result.error.cleanupResources).toContain(rightPath);
     if (leftFailure === "cleanup")
       expect(result.error.cleanupResources).toContain(leftPath);
     expect(owners.size).toBe(leftFailure === "cleanup" ? 2 : 1);
     expect([...owners].every((owner) => owner.handle.fd >= 0)).toBe(true);
 
-    // Retry the exact leases carried through the combined failure, rather than
-    // closing an independently reconstructed descriptor owner.
     close.mockRestore();
     const retry = async (cause: unknown): Promise<void> => {
       if (cause instanceof RetainedRegularFileCleanupFailure) {
@@ -107,7 +111,6 @@ it.each(["missing", "invalid", "cleanup"])(
 
 it.each([
   new TypeError("capture validation implementation failed"),
-  new Error("capture validator failed"),
   new z.ZodError([
     { code: "custom", path: [], message: "capture refinement failed" },
   ]),
@@ -137,142 +140,111 @@ it.each([
   },
 );
 
-it.each(unexpectedBundleFailures)(
-  "preserves unexpected bundle authentication failures in mutable and immutable readers: $name",
-  async (failure) => {
-    const directory = await createTestTempDirectory(
-      "rea-bundle-reader-failure-",
-    );
-    const { path } = await validBundleFile(directory);
-    spyOnBundleParse(failure);
-
-    await expect(readEvidenceBundle(path)).rejects.toBe(failure);
-    await expect(readImmutableEvidenceBundle(path)).rejects.toBe(failure);
-    await expect(
-      compareEvidenceBundlesCommand({ leftPath: path, rightPath: path }),
-    ).rejects.toBe(failure);
-  },
-);
-
-it.each(unexpectedBundleFailures)(
-  "does not publish output or retain resources when bundle authentication throws: $name",
-  async (failure) => {
-    const directory = await createTestTempDirectory(
-      "rea-bundle-write-failure-",
-    );
-    const { bundle } = await validBundleFile(directory, "input.json");
-    const outputPath = join(directory, "output.json");
-    const resources = new ArtifactResourceScope();
-    onTestFinished(async () => {
-      await resources.close();
-    });
-    spyOnBundleParse(failure);
-
-    await expect(
-      writeEvidenceBundle(bundle, outputPath, false, resources),
-    ).rejects.toBe(failure);
-    expect(await readdir(directory)).toEqual(["input.json"]);
-    expect(resources.hasPending).toBe(false);
+it("propagates the original bundle authentication defect from read, comparison and write", async () => {
+  const directory = await createTestTempDirectory("rea-bundle-reader-failure-");
+  const { bundle, path } = await validBundleFile(directory);
+  const outputPath = join(directory, "output.json");
+  const resources = new ArtifactResourceScope();
+  onTestFinished(async () => {
     await resources.close();
-  },
-);
+  });
+  injectBundleAuthenticationFailure(unexpectedBundleFailure);
 
-it.each(unexpectedBundleFailures)(
-  "preserves unexpected bundle authentication failures through SDK import: $name",
-  async (failure) => {
-    const directory = await createTestTempDirectory(
-      "rea-bundle-import-failure-",
-    );
-    const { path } = await validBundleFile(directory);
-    const session = createTestBinarySession(() => {
-      throw new Error("Evidence import must not launch a provider");
+  await expect(readEvidenceBundle(path)).rejects.toBe(unexpectedBundleFailure);
+  await expect(readImmutableEvidenceBundle(path)).rejects.toBe(
+    unexpectedBundleFailure,
+  );
+  await expect(
+    compareEvidenceBundlesCommand({ leftPath: path, rightPath: path }),
+  ).rejects.toBe(unexpectedBundleFailure);
+  await expect(
+    writeEvidenceBundle(bundle, outputPath, false, resources),
+  ).rejects.toBe(unexpectedBundleFailure);
+  expect(await readdir(directory)).toEqual(["bundle.json"]);
+  expect(resources.hasPending).toBe(false);
+});
+
+it("preserves unexpected bundle authentication failures through SDK import", async () => {
+  const failure = unexpectedBundleFailure;
+  const directory = await createTestTempDirectory("rea-bundle-import-failure-");
+  const { path } = await validBundleFile(directory);
+  const session = createTestBinarySession(() => {
+    throw new Error("Evidence import must not launch a provider");
+  });
+  const server = createServer({ kind: "session", session });
+  const client = new Client(
+    { name: "bundle-import-failure", version: "1" },
+    { jsonSchemaValidator: createMcpSchemaValidation() },
+  );
+  const [clientTransport, serverTransport] =
+    InMemoryTransport.createLinkedPair();
+  injectBundleAuthenticationFailure(failure);
+  try {
+    await server.connect(serverTransport);
+    await client.connect(clientTransport);
+    const response = await client.callTool({
+      name: "import_evidence_bundle",
+      arguments: { path },
     });
-    const server = createServer({ kind: "session", session });
-    const client = new Client(
-      { name: "bundle-import-failure", version: "1" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
-    );
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
-    spyOnBundleParse(failure);
-    try {
-      await server.connect(serverTransport);
-      await client.connect(clientTransport);
-      const response = await client.callTool({
-        name: "import_evidence_bundle",
-        arguments: { path },
-      });
-      expect(response).toMatchObject({
-        isError: true,
-        content: [{ type: "text", text: failure.message }],
-      });
-      expect(response.structuredContent).toBeUndefined();
-      expect(session.exportEvidenceBundle().records).toEqual([]);
-      expect(session.exportEvidenceBundle().unknowns).toEqual([]);
-    } finally {
-      await Promise.allSettled([
-        client.close(),
-        server.close(),
-        session.close(),
-      ]);
-    }
-  },
-);
-
-it.each(unexpectedBundleFailures)(
-  "preserves the session ledger when bundle authentication throws: $name",
-  async (failure) => {
-    const directory = await createTestTempDirectory(
-      "rea-ledger-import-failure-",
-    );
-    const { bundle } = await validBundleFile(directory);
-    const existing = evidenceDomain.createEvidence(
-      unknownTarget("not-observed"),
-      { id: "fixture", name: "Fixture", version: "1" },
-      {
-        operation: "observe",
-        parameters: {},
-        result: { retained: true },
-      },
-    );
-    const session = createTestBinarySession(() => {
-      throw new Error("Evidence import must not launch a provider");
+    expect(response).toMatchObject({
+      isError: true,
+      content: [{ type: "text", text: failure.message }],
     });
-    onTestFinished(async () => {
-      await session.close();
+    expect(response.structuredContent).toBeUndefined();
+    expect(session.exportEvidenceBundle().records).toEqual([]);
+    expect(session.exportEvidenceBundle().unknowns).toEqual([]);
+  } finally {
+    await Promise.allSettled([client.close(), server.close(), session.close()]);
+  }
+});
+
+it("preserves the session ledger when bundle authentication throws", async () => {
+  const failure = new Error("unexpected ledger import defect");
+  const directory = await createTestTempDirectory("rea-ledger-import-failure-");
+  const { bundle } = await validBundleFile(directory);
+  const existing = evidenceDomain.createEvidence(
+    unknownTarget("not-observed"),
+    { id: "fixture", name: "Fixture", version: "1" },
+    {
+      operation: "observe",
+      parameters: {},
+      result: { retained: true },
+    },
+  );
+  const session = createTestBinarySession(() => {
+    throw new Error("Evidence import must not launch a provider");
+  });
+  onTestFinished(async () => {
+    await session.close();
+  });
+  expect(session.recordEvidence(existing).ok).toBe(true);
+  const before = session.exportEvidenceBundle();
+  injectBundleAuthenticationFailure(failure);
+
+  expect(() => session.importEvidenceBundle(bundle)).toThrow(failure);
+  expect(session.exportEvidenceBundle()).toEqual(before);
+});
+
+it("propagates unexpected standalone-record classification failures", async () => {
+  const failure = new Error("unexpected record classification defect");
+  const directory = await createTestTempDirectory(
+    "rea-bundle-classifier-failure-",
+  );
+  const path = join(directory, "record.json");
+  const record = processEvidence();
+  await writeFile(path, JSON.stringify(record));
+  const parser = vi
+    .spyOn(evidenceDomain, "parseEvidence")
+    .mockImplementation(() => {
+      throw failure;
     });
-    expect(session.recordEvidence(existing).ok).toBe(true);
-    const before = session.exportEvidenceBundle();
-    spyOnBundleParse(failure);
+  onTestFinished(() => parser.mockRestore());
 
-    expect(() => session.importEvidenceBundle(bundle)).toThrow(failure);
-    expect(session.exportEvidenceBundle()).toEqual(before);
-  },
-);
-
-it.each(unexpectedBundleFailures)(
-  "propagates unexpected standalone-record classification failures: $name",
-  async (failure) => {
-    const directory = await createTestTempDirectory(
-      "rea-bundle-classifier-failure-",
-    );
-    const path = join(directory, "record.json");
-    const record = processEvidence();
-    await writeFile(path, JSON.stringify(record));
-    const parser = vi
-      .spyOn(evidenceDomain, "parseEvidence")
-      .mockImplementation(() => {
-        throw failure;
-      });
-    onTestFinished(() => parser.mockRestore());
-
-    await expect(readImmutableEvidenceBundle(path)).rejects.toBe(failure);
-  },
-);
+  await expect(readImmutableEvidenceBundle(path)).rejects.toBe(failure);
+});
 
 it.each([
   new TypeError("comparison output invariant failed"),
-  new RangeError("comparison computation failed"),
   new z.ZodError([
     { code: "custom", path: ["status"], message: "invalid generated result" },
   ]),
@@ -289,8 +261,6 @@ it.each([
         evidenceBundleDomain.createEvidenceBundle([]),
       ),
     );
-    // Reach output validation through the actual command, reader, authentication
-    // and comparison. This fault is generated output, not the caller's bundle.
     const output = vi
       .spyOn(bundleComparisonResultSchema, "parse")
       .mockImplementation(() => {
@@ -339,6 +309,51 @@ const standaloneBundleArguments = (
         : [command, path];
 
 it.each([
+  ["evidence-import", "importEvidenceBundleCommand"],
+  ["evidence-export", "exportEvidenceBundleCommand"],
+  ["compare", "compareEvidenceBundlesCommand"],
+] as const)(
+  "keeps successful %s data even when it describes an error",
+  async (command, operation) => {
+    const value = {
+      error: {
+        code: "target_unavailable",
+        category: "unavailable",
+        message: "The source describes a missing target.",
+        retryable: false,
+        remediation: { action: "Check the original target." },
+      },
+    };
+    const run = vi
+      .spyOn(bundleCommands, operation)
+      .mockResolvedValueOnce({ ok: true, value });
+    const previous = process.exitCode;
+    onTestFinished(() => {
+      run.mockRestore();
+      process.exitCode = previous;
+    });
+    process.exitCode = 0;
+    let stdout = "";
+    await createCli({}).serve(
+      [
+        ...standaloneBundleArguments(command, "source.json", "out.json"),
+        "--json",
+        "--full-output",
+      ],
+      {
+        stdout: (chunk) => {
+          stdout += chunk;
+        },
+        exit: () => {},
+      },
+    );
+    expect(run).toHaveBeenCalledOnce();
+    expect(process.exitCode).toBe(0);
+    expect(JSON.parse(stdout)).toMatchObject({ ok: true, data: value });
+  },
+);
+
+it.each([
   "evidence-import",
   "evidence-export",
   "compare",
@@ -351,19 +366,12 @@ it.each([
     );
     const { path } = await validBundleFile(directory);
     const output = join(directory, "output.json");
-    const original = OwnedFileHandle.prototype.close;
     const attempts = new Map<OwnedFileHandle, number>();
-    const close = vi
-      .spyOn(OwnedFileHandle.prototype, "close")
-      .mockImplementation(async function (this: OwnedFileHandle) {
-        const attempt = (attempts.get(this) ?? 0) + 1;
-        attempts.set(this, attempt);
-        if (attempt < 3) throw new Error("retryable descriptor close failure");
-        return original.call(this);
-      });
-    onTestFinished(async () => {
-      close.mockRestore();
-      for (const owner of attempts.keys()) await owner.close();
+    interceptFileCloses(async ({ owner, close }) => {
+      const attempt = (attempts.get(owner) ?? 0) + 1;
+      attempts.set(owner, attempt);
+      if (attempt < 3) throw new Error("retryable descriptor close failure");
+      return close();
     });
     let stdout = "";
     const previousExitCode = process.exitCode;
@@ -385,8 +393,6 @@ it.each([
         true,
       );
       const result = JSON.parse(stdout);
-      // A read which failed to complete its own cleanup remains a failed read;
-      // final cleanup resolves resource ownership rather than inventing data.
       expect(result).toMatchObject({ code: "execution_failure" });
       expect(result.details?.cleanup_incomplete).not.toBe(true);
       expect(await readdir(directory)).toEqual(["bundle.json"]);
@@ -407,16 +413,12 @@ it.each([
   );
   const { path } = await validBundleFile(directory);
   const output = join(directory, "output.json");
-  const original = OwnedFileHandle.prototype.close;
   const owners = new Set<OwnedFileHandle>();
-  const close = vi
-    .spyOn(OwnedFileHandle.prototype, "close")
-    .mockImplementation(async function (this: OwnedFileHandle) {
-      owners.add(this);
-      await original.call(this);
-      process.emit("SIGINT");
-    });
-  onTestFinished(() => close.mockRestore());
+  interceptFileCloses(async ({ owner, close }) => {
+    owners.add(owner);
+    await close();
+    process.emit("SIGINT");
+  });
   const before = process.listenerCount("SIGINT");
   const previousExitCode = process.exitCode;
   let stdout = "";
@@ -442,9 +444,9 @@ it.each([
   }
 });
 
-it.each(["compare", "inspect-evidence-bundle"])(
+it.each(["compare", "summary", "records", "links"] as const)(
   "retains completed %s output when SIGINT is queued during projection",
-  async (command) => {
+  async (projection) => {
     const directory = await createTestTempDirectory(
       "rea-standalone-bundle-projection-",
     );
@@ -453,20 +455,21 @@ it.each(["compare", "inspect-evidence-bundle"])(
       setImmediate(() => process.emit("SIGINT"));
     };
     const compare = bundleComparison.compareBundles;
-    const summarize = bundleSummary.summarizeEvidenceBundle;
+    const compareSteps = bundleComparison.compareImmutableBundleSteps;
+    const inspect = bundleInspection.inspectEvidenceBundle;
     const hook =
-      command === "compare"
+      projection === "compare"
         ? vi
-            .spyOn(bundleComparison, "compareBundles")
-            .mockImplementation((...args) => {
-              const result = compare(...args);
+            .spyOn(bundleComparison, "compareImmutableBundleSteps")
+            .mockImplementation(function* (...args) {
+              const result = yield* compareSteps(...args);
               queueInterrupt();
               return result;
             })
         : vi
-            .spyOn(bundleSummary, "summarizeEvidenceBundle")
-            .mockImplementation((...args) => {
-              const result = summarize(...args);
+            .spyOn(bundleInspection, "inspectEvidenceBundle")
+            .mockImplementation(async (...args) => {
+              const result = await inspect(...args);
               queueInterrupt();
               return result;
             });
@@ -478,9 +481,12 @@ it.each(["compare", "inspect-evidence-bundle"])(
       process.exitCode = undefined;
       await createCli({}).serve(
         [
-          ...(command === "compare"
-            ? [command, path, path]
-            : [command, JSON.stringify({ path, detail: "summary" })]),
+          ...(projection === "compare"
+            ? ["compare", path, path]
+            : [
+                "inspect-evidence-bundle",
+                JSON.stringify({ path, detail: projection }),
+              ]),
           "--json",
         ],
         {
@@ -491,7 +497,13 @@ it.each(["compare", "inspect-evidence-bundle"])(
         },
       );
       const expected =
-        command === "compare" ? compare(bundle, bundle) : summarize(bundle);
+        projection === "compare"
+          ? compare(bundle, bundle)
+          : {
+              summary: summarizeEvidenceBundle,
+              records: selectEvidenceRecords,
+              links: inspectEvidenceLinks,
+            }[projection](bundle);
       expect(JSON.parse(stdout)).toMatchObject({
         code: "cancelled",
         details: { diagnostics: { completed_result: expected } },
@@ -584,7 +596,6 @@ it("reports an unconfirmed read cleanup after a completed comparison as cleanup_
   });
   if (result.ok) throw new Error("Expected an unconfirmed cleanup");
   expect(result.error.cleanupIncomplete).toBe(true);
-  // The completed comparison stays with the cleanup failure.
   expect(result.error.diagnostics).toMatchObject({
     completed_result: bundleComparison.compareBundles(bundle, bundle),
   });

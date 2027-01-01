@@ -1,6 +1,5 @@
 import { invariantViolation } from "../domain/internalInvariant.js";
 
-/** Parse a Node readable chunk without unchecked coercion. */
 export const streamChunkToBuffer = (value: unknown): Buffer => {
   if (Buffer.isBuffer(value)) return value;
   if (value instanceof Uint8Array) return Buffer.from(value);

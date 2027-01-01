@@ -1,14 +1,11 @@
+import { expectInvalidInspectionInputs } from "../../../tests/support/expectInvalidInspectionInputs.js";
+import { lateCancellationEvidence } from "../../../tests/support/lateCancellationEvidence.js";
 import { expect, it } from "vitest";
 import { ElfDependenciesService } from "./ElfDependenciesService.js";
 import { ELF_DEPENDENCIES_PROVIDER } from "../../domain/investigationProviders.js";
 import type { ElfDependencies } from "../../domain/native/elfDependencies.js";
 import { ok } from "../../domain/result.js";
-import { parseEvidence } from "../../domain/evidence.js";
-import {
-  AnalysisCancelledError,
-  AnalysisInputError,
-  AnalysisOutputError,
-} from "../../domain/analysisErrorCore.js";
+import { AnalysisOutputError } from "../../domain/analysisErrorCore.js";
 
 const identity = ELF_DEPENDENCIES_PROVIDER;
 const digest = "a".repeat(64);
@@ -48,47 +45,40 @@ const report: ElfDependencies = {
   ],
 };
 
-it("rejects a relative path and extra arguments before reading", async () => {
-  let calls = 0;
-  const service = new ElfDependenciesService({
-    identity,
-    inspect: () => {
-      calls += 1;
-      return Promise.resolve(ok(report));
-    },
-  });
-  const relative = await service.inspect({ path: "program" });
-  const extra = await service.inspect({
-    path: report.artifact.path,
-    extra: true,
-  });
-  expect(relative.ok).toBe(false);
-  expect(extra.ok).toBe(false);
-  if (!relative.ok) expect(relative.error).toBeInstanceOf(AnalysisInputError);
-  if (!extra.ok) expect(extra.error).toBeInstanceOf(AnalysisInputError);
-  expect(calls).toBe(0);
-});
+it("rejects a relative path and extra arguments before reading", () =>
+  expectInvalidInspectionInputs(
+    report,
+    "program",
+    (inspect) => new ElfDependenciesService({ identity, inspect }),
+  ));
 
-it("records an empty PT_DYNAMIC inventory and its x86_64 architecture", async () => {
+it("preserves the early cancellation cause before validating input", async () => {
+  const reason = { caller: "selected task" };
   const result = await new ElfDependenciesService({
     identity,
-    inspect: () => Promise.resolve(ok(report)),
-  }).inspect({ path: report.artifact.path });
-  if (!result.ok) throw result.error;
-  expect(result.value).toMatchObject({
-    confidence: "observed",
-    subject: {
-      identity: {
-        kind: "file",
-        format: "elf",
-        architecture: "x86_64",
-        sha256: report.artifact.sha256,
-      },
-      local_path: report.artifact.path,
+    inspect: () => {
+      throw new Error("A cancelled request must not reach its provider");
     },
-    normalized_result: report,
-  });
+  }).inspect(null, { signal: AbortSignal.abort(reason) });
+  if (result.ok) throw new Error("Expected early cancellation");
+  expect(result.error._tag).toBe("AnalysisCancelledError");
+  expect(result.error.cause).toBe(reason);
 });
+
+const expectedEvidence = {
+  operation: "inspect_elf_dependencies",
+  confidence: "observed",
+  subject: {
+    identity: {
+      kind: "file",
+      format: "elf",
+      architecture: "x86_64",
+      sha256: digest,
+    },
+    local_path: report.artifact.path,
+  },
+  normalized_result: report,
+};
 
 it.each([undefined, 1024, 2])(
   "preserves caller budget selection (%s) separately from execution defaults",
@@ -108,78 +98,46 @@ it.each([undefined, 1024, 2])(
     if (!result.ok) throw result.error;
     expect(resolved).toBe(maxNeeded ?? 1024);
     expect(result.value.parameters).toEqual(rawInput);
+    expect(result.value).toMatchObject(expectedEvidence);
   },
 );
 
-it("rejects a report whose needed coverage does not match retained rows", async () => {
-  const result = await new ElfDependenciesService({
-    identity,
-    inspect: () =>
-      Promise.resolve(
-        ok({
-          ...report,
-          coverage: { ...report.coverage, examined_needed: 1 },
-        }),
-      ),
-  }).inspect({ path: report.artifact.path });
-  expect(result.ok).toBe(false);
-  if (!result.ok) expect(result.error).toBeInstanceOf(AnalysisOutputError);
-});
-
-it("rejects complete coverage that still retains table issues", async () => {
-  const result = await new ElfDependenciesService({
-    identity,
-    inspect: () =>
-      Promise.resolve(
-        ok({
-          ...report,
-          issues: [
-            {
-              code: "name_unreadable",
-              location: "DT_SONAME",
-              message: "unterminated",
-            },
-          ],
-        }),
-      ),
-  }).inspect({ path: report.artifact.path });
-  expect(result.ok).toBe(false);
-  if (!result.ok) expect(result.error).toBeInstanceOf(AnalysisOutputError);
-});
+it.each([
+  ["a changed path", { artifact: { ...report.artifact, path: "/other" } }],
+  [
+    "a count without needed rows",
+    { coverage: { ...report.coverage, examined_needed: 1 } },
+  ],
+  [
+    "table issues with complete coverage",
+    {
+      issues: [
+        {
+          code: "name_unreadable",
+          location: "DT_SONAME",
+          message: "unterminated",
+        },
+      ],
+    },
+  ],
+] satisfies [string, Partial<ElfDependencies>][])(
+  "rejects %s",
+  async (_, patch) => {
+    const value: ElfDependencies = { ...report, ...patch };
+    const result = await new ElfDependenciesService({
+      identity,
+      inspect: async () => ok(value),
+    }).inspect({ path: report.artifact.path });
+    if (result.ok) throw new Error("Unexpected dependency report");
+    expect(result.error).toBeInstanceOf(AnalysisOutputError);
+  },
+);
 
 it("retains a completed observation if the caller cancels while the provider completes", async () => {
-  const controller = new AbortController();
-  const reason = { request: "late ELF dependency cancellation" };
-  const service = new ElfDependenciesService({
-    identity,
-    inspect: () => {
-      controller.abort(reason);
-      return Promise.resolve(ok(report));
-    },
-  });
-  const late = await service.inspect(
-    { path: report.artifact.path },
-    { signal: controller.signal },
+  const evidence = await lateCancellationEvidence(
+    report,
+    "late ELF dependency cancellation",
+    (inspect) => new ElfDependenciesService({ identity, inspect }),
   );
-  expect(late).toMatchObject({
-    ok: false,
-    error: { _tag: "AnalysisCancelledError" },
-  });
-  if (late.ok) throw new Error("Expected late cancellation");
-  expect(late.error).toBeInstanceOf(AnalysisCancelledError);
-  expect(late.error.cause).toBe(reason);
-  expect(parseEvidence(late.error.partialObservation)).toMatchObject({
-    operation: "inspect_elf_dependencies",
-    confidence: "observed",
-    subject: {
-      identity: {
-        kind: "file",
-        format: "elf",
-        architecture: "x86_64",
-        sha256: report.artifact.sha256,
-      },
-      local_path: report.artifact.path,
-    },
-    normalized_result: report,
-  });
+  expect(evidence).toMatchObject(expectedEvidence);
 });

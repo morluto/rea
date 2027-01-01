@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 import { WebSourceLocationService } from "../../../src/application/WebSourceLocationService.js";
 import { WebModuleTraceService } from "../../../src/application/WebModuleTraceService.js";
 import { AnalysisOutputError } from "../../../src/domain/analysisErrorCore.js";
+import { ProviderCleanupError } from "../../../src/domain/providerCleanupError.js";
 import { err, ok } from "../../../src/domain/result.js";
 import { webTraceObservationSchema } from "../../../src/domain/webTraceObservation.js";
 import { traceSourceMap } from "../../../src/javascript/sourceMaps/TraceSourceMap.js";
@@ -18,10 +19,19 @@ it("retains the exact admitted codec report on a late typed failure", async () =
     data.sourceMap.url,
     webSourceLocationArgs.generated_position,
   );
-  const failure = new AnalysisOutputError(
+  const primary = new AnalysisOutputError(
     "trace_web_source_location",
-    "late cleanup failure",
-    { partialObservation: report },
+    "codec failed",
+  );
+  const failure = new ProviderCleanupError(
+    "source-map-fixture",
+    [],
+    {},
+    {
+      operation: "trace_web_source_location",
+      cleanupPrimary: primary,
+      partialObservation: report,
+    },
   );
   const service = new WebSourceLocationService(
     { load: async () => ok(data) },
@@ -31,6 +41,7 @@ it("retains the exact admitted codec report on a late typed failure", async () =
   expect(result.ok).toBe(false);
   if (result.ok) return;
   expect(result.error).toBe(failure);
+  expect(primary.partialObservation).toBe(result.error.partialObservation);
   expect(
     webTraceObservationSchema.parse(result.error.partialObservation)
       .source_map_observation,

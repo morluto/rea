@@ -140,7 +140,6 @@ it("ignores device names when ValidDevice is clear", async () => {
     },
     extraData: [],
   });
-  // Point the ignored DeviceNameOffset fields outside the block.
   const block =
     bytes.indexOf(Buffer.from("\\\\fileserver\\docs\0", "latin1")) - 0x1c;
   bytes.writeUInt32LE(0xffff, block + 12);
@@ -213,6 +212,30 @@ it("derives Tracker version-1 MAC and timestamp facts", async () => {
   });
   expect(derived?.timestamp_iso8601).toEqual(expect.stringMatching(/Z$/u));
   expect(report.coverage.status).toBe("complete");
+});
+
+it("does not present a random UUID node as a MAC address", async () => {
+  const uuid = (firstNodeByte: number) =>
+    uuidV1Bytes(
+      TRACKER_UUID_TIMESTAMP,
+      1,
+      Buffer.from([firstNodeByte, 0x22, 0x33, 0x44, 0x55, 0x66]),
+    );
+  const report = await parse(
+    windowsShortcutBytes({
+      extraData: [{ kind: "tracker", droid: [uuid(0x9a), uuid(0x9b)] }],
+    }),
+  );
+  const tracker = report.extra_data.blocks.find(
+    (block) => block.decoded.kind === "tracker",
+  );
+  if (tracker?.decoded.kind !== "tracker")
+    throw new Error("Expected a TrackerDataBlock");
+  const [unicast, random] = tracker.decoded.droid_uuid_v1;
+  expect(unicast?.mac).toBe("9a:22:33:44:55:66");
+  expect(random).toEqual({ ...unicast, mac: null });
+  expect(tracker.decoded.droid[1]).toMatch(/9b2233445566/iu);
+  expect(windowsShortcutSchema.safeParse(report).success).toBe(true);
 });
 
 it("does not derive Tracker facts from non-RFC 4122 variant GUIDs", async () => {
@@ -312,87 +335,74 @@ it.each([
   },
 );
 
-it("retains an independent network match when the local target is unreadable", async () => {
+it.each([
+  {
+    name: "retains an independent network match when the local target is unreadable",
+    shortcut: {
+      linkInfo: {
+        localBasePath: "C:\\Apps",
+        netName: "\\\\server\\share",
+        unicode: true,
+        networkUnicode: true,
+      },
+      iconLocation: "\\\\server\\share",
+    },
+    unreadable: "local",
+    differs: false,
+  },
+  {
+    name: "does not match an ANSI fallback when the preferred Unicode target is unreadable",
+    shortcut: {
+      linkInfo: { localBasePath: "C:\\Apps\\same.exe", unicode: true },
+      iconLocation: "C:\\Apps\\same.exe",
+    },
+    unreadable: "local",
+    differs: null,
+  },
+  {
+    name: "does not match an ANSI network fallback when its Unicode target is unreadable",
+    shortcut: {
+      linkInfo: {
+        netName: "\\\\server\\share",
+        unicode: true,
+        networkUnicode: true,
+      },
+      iconLocation: "\\\\server\\share",
+    },
+    unreadable: "network",
+    differs: null,
+  },
+  {
+    name: "retains a known target match alongside an unreadable network target",
+    shortcut: {
+      linkInfo: {
+        netName: "\\\\server\\other",
+        unicode: true,
+        networkUnicode: true,
+      },
+      relativePath: "C:\\Apps\\same.exe",
+      iconLocation: "C:\\Apps\\same.exe",
+    },
+    unreadable: "network",
+    differs: false,
+  },
+])("$name", async ({ shortcut, unreadable, differs }) => {
   const bytes = windowsShortcutBytes({
     idList: null,
-    linkInfo: {
-      localBasePath: "C:\\Apps",
-      netName: "\\\\server\\share",
-      unicode: true,
-      networkUnicode: true,
-    },
-    iconLocation: "\\\\server\\share",
     extraData: [],
+    ...shortcut,
   });
-  bytes.writeUInt32LE(4, 76 + 28);
+  bytes.writeUInt32LE(
+    4,
+    unreadable === "local" ? 76 + 28 : 76 + bytes.readUInt32LE(76 + 20) + 20,
+  );
   const report = await parse(bytes);
   expect(report.coverage.status).toBe("partial");
   expect(
     report.observations.find(
       ({ kind }) => kind === "icon_location_differs_from_target",
     ),
-  ).toMatchObject({ value: false });
-});
-
-it("does not match an ANSI fallback when the preferred Unicode target is unreadable", async () => {
-  const bytes = windowsShortcutBytes({
-    idList: null,
-    linkInfo: { localBasePath: "C:\\Apps\\same.exe", unicode: true },
-    iconLocation: "C:\\Apps\\same.exe",
-    extraData: [],
-  });
-  bytes.writeUInt32LE(4, 76 + 28);
-  const report = await parse(bytes);
-  expect(report.coverage.status).toBe("partial");
-  expect(
-    report.observations.find(
-      ({ kind }) => kind === "icon_location_differs_from_target",
-    ),
-  ).toMatchObject({ value: null });
-});
-
-it("does not match an ANSI network fallback when its Unicode target is unreadable", async () => {
-  const bytes = windowsShortcutBytes({
-    idList: null,
-    linkInfo: {
-      netName: "\\\\server\\share",
-      unicode: true,
-      networkUnicode: true,
-    },
-    iconLocation: "\\\\server\\share",
-    extraData: [],
-  });
-  const network = 76 + bytes.readUInt32LE(76 + 20);
-  bytes.writeUInt32LE(4, network + 20);
-  const report = await parse(bytes);
-  expect(report.coverage.status).toBe("partial");
-  expect(
-    report.observations.find(
-      ({ kind }) => kind === "icon_location_differs_from_target",
-    ),
-  ).toMatchObject({ value: null });
-});
-
-it("retains a known target match alongside an unreadable network target", async () => {
-  const bytes = windowsShortcutBytes({
-    idList: null,
-    linkInfo: {
-      netName: "\\\\server\\other",
-      unicode: true,
-      networkUnicode: true,
-    },
-    relativePath: "C:\\Apps\\same.exe",
-    iconLocation: "C:\\Apps\\same.exe",
-    extraData: [],
-  });
-  const network = 76 + bytes.readUInt32LE(76 + 20);
-  bytes.writeUInt32LE(4, network + 20);
-  const report = await parse(bytes);
-  expect(
-    report.observations.find(
-      ({ kind }) => kind === "icon_location_differs_from_target",
-    ),
-  ).toMatchObject({ value: false });
+  ).toMatchObject({ value: differs });
 });
 
 it("keeps a valid Unicode local target when only its ANSI offset is malformed", async () => {
@@ -524,17 +534,49 @@ it("rejects a HeaderSize other than 0x4C", async () => {
   });
 });
 
-it("reports an ExtraData size that overruns the file", async () => {
-  const bytes = windowsShortcutBytes({ extraData: [], terminalBlock: false });
-  const overrun = Buffer.concat([
-    bytes,
-    Buffer.from([0x40, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0xa0]),
-  ]);
-  const report = await parse(overrun);
-  expect(report.coverage.status).toBe("partial");
-  expect(
-    report.issues.some((issue) => issue.code === "block_size_overrun"),
-  ).toBe(true);
+it.each([1, 3, 4, 19, 20, 40, 75])(
+  "reports a ShellLinkHeader cut short at %i bytes as truncated",
+  async (length) => {
+    const bytes = windowsShortcutBytes({ extraData: [] }).subarray(0, length);
+    await expect(parse(bytes)).rejects.toMatchObject({
+      failure: {
+        kind: "truncated",
+        format: "windows-shortcut",
+        detail: `ShellLinkHeader needs 76 bytes; the file holds ${String(length)}`,
+        offset: 0,
+        field: "header",
+        extent: { availableBytes: length, requiredBytes: 76 },
+      },
+    });
+  },
+);
+
+it("keeps a short file that leaves the HeaderSize and CLSID signature malformed", async () => {
+  const wrongClsid = windowsShortcutBytes({ extraData: [] }).subarray(0, 20);
+  wrongClsid.writeUInt8(wrongClsid.readUInt8(19) ^ 0xff, 19);
+  for (const bytes of [wrongClsid, Buffer.from([0x4c, 0, 0, 1])])
+    await expect(parse(bytes)).rejects.toMatchObject({
+      failure: {
+        kind: "malformed",
+        format: "windows-shortcut",
+        detail: `File is ${String(bytes.length)} bytes, below the 76-byte ShellLinkHeader`,
+      },
+    });
+});
+
+it("keeps a short file whose HeaderSize or CLSID is wrong malformed", async () => {
+  await expect(
+    parse(
+      windowsShortcutBytes({ headerSize: 0x50, extraData: [] }).subarray(0, 40),
+    ),
+  ).rejects.toMatchObject({
+    failure: { kind: "malformed", format: "windows-shortcut" },
+  });
+  await expect(
+    parse(wrongClsidShortcut().subarray(0, 40)),
+  ).rejects.toMatchObject({
+    failure: { kind: "malformed", format: "windows-shortcut" },
+  });
 });
 
 it.each([
@@ -543,13 +585,16 @@ it.each([
 ] as const)(
   "uses an admitted ExtraData signature to retain target uncertainty (%s)",
   async (signature, difference, extension) => {
-    const prefix = windowsShortcutBytes({
-      idList: null,
-      linkInfo: { localBasePath: "C:\\Tools\\ordinary.dll" },
-      iconLocation: "C:\\Tools\\intended.exe",
-      extraData: [],
-      terminalBlock: false,
-    });
+    const prefix = withLinkFlags(
+      windowsShortcutBytes({
+        idList: null,
+        linkInfo: { localBasePath: "C:\\Tools\\ordinary.dll" },
+        iconLocation: "C:\\Tools\\intended.exe",
+        extraData: [],
+        terminalBlock: false,
+      }),
+      LINK_FLAG.HasExpIcon,
+    );
     const header = Buffer.alloc(8);
     header.writeUInt32LE(0x314);
     header.writeUInt32LE(signature, 4);
@@ -559,22 +604,18 @@ it.each([
       failing_offset: prefix.length,
     });
     expect(report.extra_data.blocks).toEqual([]);
-    expect(report.observations).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          kind: "icon_location_differs_from_target",
-          value: difference,
-        }),
-        expect.objectContaining({ kind: "target_extension", extension }),
-      ]),
-    );
+    expect(report.issues).toMatchObject([
+      { code: "block_size_overrun", offset: prefix.length },
+    ]);
+    expect(iconDifference(report)).toBe(difference);
+    expect(report.observations).toContainEqual({
+      kind: "target_extension",
+      evidence_kind: "derived",
+      extension,
+    });
   },
 );
 
-const HAS_EXP_STRING = 0x00000200;
-const HAS_EXP_ICON = 0x00004000;
-
-/** Set extra LinkFlags on an already built shortcut. */
 const withLinkFlags = (bytes: Buffer, added: number): Buffer => {
   const flagged = Buffer.from(bytes);
   flagged.writeUInt32LE((flagged.readUInt32LE(0x14) | added) >>> 0, 0x14);
@@ -584,46 +625,71 @@ const withLinkFlags = (bytes: Buffer, added: number): Buffer => {
 const missingBlockIssues = (report: { issues: readonly { code: string }[] }) =>
   report.issues.filter((issue) => issue.code === "missing_extra_data_block");
 
-it("reports an expected block as absent once the TerminalBlock is read", async () => {
-  const report = await parse(
-    withLinkFlags(
-      windowsShortcutBytes({ extraData: [] }),
-      HAS_EXP_STRING | HAS_EXP_ICON,
-    ),
-  );
-  expect(report.extra_data.terminal_offset).toEqual(expect.any(Number));
-  expect(missingBlockIssues(report)).toEqual([
-    expect.objectContaining({
-      message: "HasExpString is set and EnvironmentVariableDataBlock is absent",
-    }),
-    expect.objectContaining({
-      message: "HasExpIcon is set and IconEnvironmentDataBlock is absent",
-    }),
-  ]);
-  expect(windowsShortcutSchema.safeParse(report).success).toBe(true);
-});
+it.each([
+  ["terminal", "intended.exe", true, ".dll", "missing_extra_data_block"],
+  ["end of file", "intended.exe", null, null, "truncated"],
+  ["block overrun", "intended.exe", null, null, "block_size_overrun"],
+  ["block overrun", "ordinary.dll", false, null, "block_size_overrun"],
+] as const)(
+  "uses %s coverage with a declared environment target and icon %s",
+  async (ending, icon, difference, extension, issueCode) => {
+    const prefix = withLinkFlags(
+      windowsShortcutBytes({
+        idList: null,
+        linkInfo: { localBasePath: "C:\\Tools\\ordinary.dll" },
+        iconLocation: `C:\\Tools\\${icon}`,
+        extraData: [],
+        terminalBlock: false,
+      }),
+      LINK_FLAG.HasExpString | LINK_FLAG.HasExpIcon,
+    );
+    const trailer =
+      ending === "terminal"
+        ? Buffer.alloc(4)
+        : ending === "block overrun"
+          ? Buffer.from("40000000070000a0", "hex")
+          : Buffer.alloc(0);
+    const report = await parse(Buffer.concat([prefix, trailer]));
+    expect(report.coverage).toMatchObject({
+      status: "partial",
+      failing_offset: prefix.length,
+    });
+    expect(report.extra_data.terminal_offset).toBe(
+      ending === "terminal" ? prefix.length : null,
+    );
+    expect(report.issues[0]).toMatchObject({
+      code: issueCode,
+      offset: prefix.length,
+    });
+    expect(missingBlockIssues(report)).toMatchObject(
+      ending === "terminal"
+        ? [
+            {
+              message:
+                "HasExpString is set and EnvironmentVariableDataBlock is absent",
+            },
+            {
+              message:
+                "HasExpIcon is set and IconEnvironmentDataBlock is absent",
+            },
+          ]
+        : [],
+    );
+    expect(iconDifference(report)).toBe(difference);
+    expect(report.observations).toContainEqual({
+      kind: "target_extension",
+      evidence_kind: "derived",
+      extension,
+    });
+  },
+);
 
 it("keeps an expected block unknown when StringData stops before ExtraData", async () => {
   const report = await parse(
-    withLinkFlags(truncatedStringDataShortcut(), HAS_EXP_STRING),
+    withLinkFlags(truncatedStringDataShortcut(), LINK_FLAG.HasExpString),
   );
   expect(report.coverage.status).toBe("partial");
   expect(report.extra_data.terminal_offset).toBeNull();
-  expect(missingBlockIssues(report)).toEqual([]);
-});
-
-it("keeps an expected block unknown when an ExtraData block overruns the file", async () => {
-  const bytes = windowsShortcutBytes({ extraData: [], terminalBlock: false });
-  const report = await parse(
-    withLinkFlags(
-      Buffer.concat([
-        bytes,
-        Buffer.from([0x40, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0xa0]),
-      ]),
-      HAS_EXP_ICON,
-    ),
-  );
-  expect(report.coverage.status).toBe("partial");
   expect(missingBlockIssues(report)).toEqual([]);
 });
 
@@ -658,49 +724,30 @@ it("reports bytes appended after the ExtraData TerminalBlock", async () => {
   ]);
 });
 
-it("derives target facts from a stored environment target alone", async () => {
-  const report = await parse(
-    windowsShortcutBytes({
-      flags: LINK_FLAG.IsUnicode | LINK_FLAG.HasIconLocation,
-      iconLocation: "C:\\Tools\\app.exe",
-      extraData: [
-        {
-          kind: "environment",
-          ansi: "C:\\Tools\\app.exe",
-          unicode: "C:\\Tools\\app.exe",
-        },
-      ],
-    }),
-  );
-  expect(report.observations).toEqual(
-    expect.arrayContaining([
-      expect.objectContaining({
-        kind: "target_extension",
-        extension: ".exe",
+it.each([
+  ["an undeclared block before the terminal", 0, true, "complete"],
+  ["a declared block before EOF", LINK_FLAG.HasExpString, false, "partial"],
+] as const)(
+  "derives target facts from %s",
+  async (_, declarations, terminalBlock, status) => {
+    const target = "C:\\Tools\\app.exe";
+    const report = await parse(
+      windowsShortcutBytes({
+        flags: LINK_FLAG.IsUnicode | LINK_FLAG.HasIconLocation | declarations,
+        terminalBlock,
+        iconLocation: target,
+        extraData: [{ kind: "environment", ansi: target, unicode: target }],
       }),
-      expect.objectContaining({
-        kind: "icon_location_differs_from_target",
-        value: false,
-      }),
-    ]),
-  );
-});
-
-it("reports partial coverage when an expected block has no ExtraData to read", async () => {
-  const report = await parse(
-    withLinkFlags(
-      windowsShortcutBytes({ extraData: [], terminalBlock: false }),
-      HAS_EXP_STRING,
-    ),
-  );
-  expect(report.coverage.status).toBe("partial");
-  expect(report.issues).toEqual([
-    expect.objectContaining({
-      code: "truncated",
-      message: "ExtraData TerminalBlock is absent",
-    }),
-  ]);
-});
+    );
+    expect(report.coverage.status).toBe(status);
+    expect(iconDifference(report)).toBe(false);
+    expect(report.observations).toContainEqual({
+      kind: "target_extension",
+      evidence_kind: "derived",
+      extension: ".exe",
+    });
+  },
+);
 
 it("reports an odd Unicode StringData remainder", async () => {
   const header = windowsShortcutBytes({
@@ -783,7 +830,6 @@ it("keeps counted StringData bytes after an embedded NUL", async () => {
 });
 
 it("reports argument presence as unknown when HasArguments data is unreadable", async () => {
-  // Cut the file inside COMMAND_LINE_ARGUMENTS so the field cannot be read.
   const report = await parse(
     windowsShortcutBytes({
       iconLocation: "",
@@ -834,7 +880,6 @@ it("does not read a Unicode label offset past an ANSI label offset", async () =>
       unicode: false,
       linkInfo: {
         label: "DATA",
-        // At the position of VolumeLabelOffsetUnicode, which is absent here.
         volumeLabelGap: Buffer.from([0x18, 0, 0, 0, 0, 0, 0, 0]),
       },
     }),
@@ -964,8 +1009,6 @@ it.each([
       extraData: [],
     });
     const link = 76;
-    // HeaderSize 0x10 is below the mandatory 0x1C, and 0x14 still sits in that
-    // header. The bytes there would otherwise decode as the full path "C:\\x".
     bytes.writeUInt32LE(0x10, link + 4);
     bytes.writeUInt32LE(0x14, link + field);
     bytes.write("C:\\x", link + 0x14, "latin1");
@@ -1112,7 +1155,6 @@ it.each([
 );
 
 it("keeps readable dates for FILETIME values before 1970", async () => {
-  // 1950-01-01T00:00:00Z in 100 ns intervals since 1601.
   const report = await parse(
     windowsShortcutBytes({ creationTime: 110133216000000000n }),
   );
@@ -1179,7 +1221,6 @@ it("marks an IDList without a TerminalID as partial", async () => {
   const bytes = windowsShortcutBytes({
     idList: [{ kind: "volume", name: "C:\\" }],
   });
-  // Replace the IDList's TerminalID with a 2-byte empty ItemID of the same size.
   const declared = bytes.readUInt16LE(76);
   bytes.writeUInt16LE(2, 76 + declared);
   const report = await parse(bytes);
@@ -1283,8 +1324,6 @@ it("compares an icon with a full target path, ignoring case and separators", asy
 });
 
 it("compares an icon with a target only in a shared or ASCII encoding", async () => {
-  // Windows stores the LinkInfo path only as ANSI when the system code page can
-  // represent it. 0xB9 0xA4 0xBE 0xDF is "工具" in code page 936; Latin1 differs.
   const gbk = "D:\\\u00b9\u00a4\u00be\u00df\\app.exe";
   const iconFor = async (
     options: Parameters<typeof windowsShortcutBytes>[0],
@@ -1300,7 +1339,6 @@ it("compares an icon with a target only in a shared or ASCII encoding", async ()
       iconLocation: "D:\\工具\\app.exe",
     }),
   ).toBeNull();
-  // A different comparable target does not outweigh the one that cannot be read.
   expect(
     await iconFor({
       linkInfo: ansiLinkInfo(gbk),
@@ -1308,7 +1346,6 @@ it("compares an icon with a target only in a shared or ASCII encoding", async ()
       iconLocation: "D:\\工具\\app.exe",
     }),
   ).toBeNull();
-  // An ANSI icon cannot be compared with a Unicode target either.
   expect(
     await iconFor({
       unicode: false,
@@ -1316,7 +1353,6 @@ it("compares an icon with a target only in a shared or ASCII encoding", async ()
       iconLocation: gbk,
     }),
   ).toBeNull();
-  // Both ANSI: the same code page, so the bytes compare.
   for (const [iconLocation, differs] of [
     [gbk, false],
     ["D:\\\u00b9\u00a4\u00be\u00df\\other.exe", true],
@@ -1328,7 +1364,6 @@ it("compares an icon with a target only in a shared or ASCII encoding", async ()
         iconLocation,
       }),
     ).toBe(differs);
-  // ASCII is the same text in every ANSI code page, so it still compares.
   for (const [iconLocation, differs] of [
     ["C:\\Tools\\app.exe", false],
     ["C:\\Tools\\other.exe", true],
@@ -1339,8 +1374,6 @@ it("compares an icon with a target only in a shared or ASCII encoding", async ()
         iconLocation,
       }),
     ).toBe(differs);
-  // A joined path keeps each part's encoding: an ASCII ANSI share with a
-  // Unicode suffix, or a Unicode share with an ASCII ANSI suffix, compares.
   for (const [linkInfo, iconLocation, differs] of [
     [
       { netName: "\\\\server\\share", commonPathSuffix: "工具\\app.exe" },
@@ -1385,7 +1418,6 @@ it("compares an icon with a target after collapsing dot segments as text", async
   expect(
     await iconFor("C:\\Tools\\bin\\..\\\\app.exe", "c:/tools//app.exe"),
   ).toBe(false);
-  // `..` stops at the drive root and the UNC share root.
   expect(await iconFor("C:\\..\\..\\app.exe", "C:\\app.exe")).toBe(false);
   expect(
     await iconFor(
@@ -1396,7 +1428,6 @@ it("compares an icon with a target after collapsing dot segments as text", async
   expect(
     await iconFor("\\\\server\\share\\..\\app.exe", "\\\\server\\app.exe"),
   ).toBe(true);
-  // A repeated separator after the host still leaves the share in the root.
   expect(
     await iconFor(
       "\\\\server\\\\shareA\\..\\app.exe",
@@ -1542,13 +1573,11 @@ it.each(
       evidence_kind: "derived",
       extension: ".exe",
     });
-    // Equal byte spellings remain equal without choosing any code page.
     expect(
       iconDifference(
         await parse(windowsShortcutBytes(options(target, target, false))),
       ),
     ).toBe(false);
-    // The same names supplied as UTF-16 have known, comparable characters.
     expect(
       iconDifference(
         await parse(
@@ -1629,3 +1658,293 @@ it("leaves non-ASCII ANSI extensions uninterpreted", async () => {
     extension: ".ア",
   });
 });
+
+it.each([
+  {
+    label: "truncated before header",
+    mutate: (bytes: Buffer, linkInfoOffset: number) =>
+      bytes.subarray(0, linkInfoOffset + 4),
+    expectedIssue: "truncated",
+  },
+  {
+    label: "size overruns file",
+    mutate: (bytes: Buffer, linkInfoOffset: number) => {
+      const copy = Buffer.from(bytes);
+      copy.writeUInt32LE(0x2000, linkInfoOffset);
+      return copy;
+    },
+    expectedIssue: "block_size_overrun",
+  },
+  {
+    label: "size below 0x1C",
+    mutate: (bytes: Buffer, linkInfoOffset: number) => {
+      const copy = Buffer.from(bytes);
+      copy.writeUInt32LE(0x10, linkInfoOffset);
+      return copy;
+    },
+    expectedIssue: "block_size_overrun",
+  },
+] as const)(
+  "keeps target_extension unknown when declared LinkInfo is unread ($label)",
+  async ({ mutate, expectedIssue }) => {
+    const valid = windowsShortcutBytes({
+      flags:
+        LINK_FLAG.HasLinkTargetIDList |
+        LINK_FLAG.HasLinkInfo |
+        LINK_FLAG.IsUnicode,
+      idList: [{ kind: "file", shortName: "decoy.pdf" }],
+      linkInfo: { localBasePath: "C:\\Windows\\System32\\cmd.exe" },
+      extraData: [],
+      terminalBlock: false,
+    });
+    const idListSize = valid.readUInt16LE(76);
+    const linkInfoOffset = 76 + 2 + idListSize;
+    const report = await parse(mutate(valid, linkInfoOffset));
+    expect(report.link_info).toBeNull();
+    expect(report.id_list?.items[0]).toMatchObject({
+      kind: "file_entry",
+      short_name: "decoy.pdf",
+    });
+    expect(report.coverage.status).toBe("partial");
+    expect(report.issues).toContainEqual(
+      expect.objectContaining({ code: expectedIssue, offset: linkInfoOffset }),
+    );
+    expect(report.observations).toContainEqual({
+      kind: "target_extension",
+      evidence_kind: "derived",
+      extension: null,
+    });
+  },
+);
+
+it("keeps target_extension and differing icon unknown when LinkInfo declared Unicode offsets are truncated", async () => {
+  const prefix = windowsShortcutBytes({
+    flags:
+      LINK_FLAG.HasLinkTargetIDList |
+      LINK_FLAG.HasLinkInfo |
+      LINK_FLAG.IsUnicode,
+    idList: [{ kind: "file", shortName: "decoy.pdf" }],
+    linkInfo: null,
+    extraData: [],
+    terminalBlock: false,
+  });
+  const shortLinkInfo = Buffer.alloc(0x1c);
+  shortLinkInfo.writeUInt32LE(0x1c, 0);
+  shortLinkInfo.writeUInt32LE(0x24, 4);
+  shortLinkInfo.writeUInt32LE(0x1, 8);
+  const bytes = Buffer.concat([prefix, shortLinkInfo, Buffer.alloc(4)]);
+  const report = await parse(bytes);
+  expect(report.link_info).not.toBeNull();
+  expect(report.link_info?.header_size).toBe(0x24);
+  expect(report.coverage.status).toBe("partial");
+  expect(report.issues).toContainEqual(
+    expect.objectContaining({
+      code: "malformed_structure",
+      offset: prefix.length + 4,
+    }),
+  );
+  expect(report.observations).toContainEqual({
+    kind: "target_extension",
+    evidence_kind: "derived",
+    extension: null,
+  });
+
+  const withIconAndEnv = windowsShortcutBytes({
+    flags:
+      LINK_FLAG.HasLinkInfo |
+      LINK_FLAG.HasIconLocation |
+      LINK_FLAG.IsUnicode |
+      LINK_FLAG.HasExpString,
+    idList: null,
+    linkInfo: null,
+    iconLocation: "C:\\Tools\\icon.exe",
+    extraData: [{ kind: "environment", unicode: "C:\\Tools\\other.dll" }],
+  });
+  const spliced = Buffer.concat([
+    withIconAndEnv.subarray(0, 76),
+    shortLinkInfo,
+    withIconAndEnv.subarray(76),
+  ]);
+  const envReport = await parse(spliced);
+  expect(envReport.coverage.status).toBe("partial");
+  expect(iconDifference(envReport)).toBeNull();
+  expect(envReport.observations).toContainEqual({
+    kind: "target_extension",
+    evidence_kind: "derived",
+    extension: null,
+  });
+});
+
+it.each([
+  {
+    label: "truncated RELATIVE_PATH payload",
+    build: () =>
+      windowsShortcutBytes({
+        flags:
+          LINK_FLAG.HasLinkTargetIDList |
+          LINK_FLAG.HasRelativePath |
+          LINK_FLAG.IsUnicode,
+        idList: [{ kind: "file", shortName: "decoy.pdf" }],
+        linkInfo: null,
+        relativePath: ".\\payload.exe",
+        extraData: [],
+        terminalBlock: false,
+        omitStringBytes: 6,
+      }),
+  },
+  {
+    label: "truncated preceding NAME_STRING",
+    build: () => {
+      const full = windowsShortcutBytes({
+        flags:
+          LINK_FLAG.HasLinkTargetIDList |
+          LINK_FLAG.HasName |
+          LINK_FLAG.HasRelativePath |
+          LINK_FLAG.IsUnicode,
+        idList: [{ kind: "file", shortName: "decoy.pdf" }],
+        linkInfo: null,
+        name: "My Shortcut",
+        relativePath: ".\\payload.exe",
+        extraData: [],
+        terminalBlock: false,
+      });
+      const idListSize = full.readUInt16LE(76);
+      const nameOffset = 76 + 2 + idListSize;
+      return full.subarray(0, nameOffset + 6);
+    },
+  },
+] as const)(
+  "keeps target_extension unknown when declared RELATIVE_PATH is unread ($label)",
+  async ({ build }) => {
+    const report = await parse(build());
+    expect(report.string_data.relative_path).toBeNull();
+    expect(report.id_list?.items[0]).toMatchObject({
+      kind: "file_entry",
+      short_name: "decoy.pdf",
+    });
+    expect(report.coverage.status).toBe("partial");
+    expect(report.issues.some((issue) => issue.code === "truncated")).toBe(
+      true,
+    );
+    expect(report.observations).toContainEqual({
+      kind: "target_extension",
+      evidence_kind: "derived",
+      extension: null,
+    });
+  },
+);
+
+const extensionForRelativePath = async (relativePath: string) => {
+  const report = await parse(
+    windowsShortcutBytes({
+      linkInfo: null,
+      relativePath,
+      idList: null,
+      iconLocation: "",
+    }),
+  );
+  const found = report.observations.find(
+    ({ kind }) => kind === "target_extension",
+  );
+  return found?.kind === "target_extension" ? found.extension : undefined;
+};
+
+it.each([
+  ["C:\\Tools\\app.exe.", ".exe"],
+  ["C:\\Tools\\app.exe ", ".exe"],
+  ["C:\\Tools\\report.", null],
+  ["%ROOT%\\app.exe ", null],
+  ["https://example.test/app.exe.", null],
+  ["mailto:launcher.exe.", null],
+  ["x://example.test/launcher.exe.", null],
+  ["//example.test/app.exe.", null],
+  ["C:.profile.", null],
+  ["C:Tools\\app.exe ", null],
+  ["C:/Tools/app.exe ", null],
+  ["C:Tools\\app.exe", ".exe"],
+  ["C:/Tools/app.exe", ".exe"],
+  ["//example.test/app.exe ", null],
+  ["//example.test/app.exe", ".exe"],
+] as const)("reads %s as the Win32 name pass does", async (path, expected) => {
+  expect(await extensionForRelativePath(path)).toBe(expected);
+});
+
+it.each([
+  [
+    "a device prefix spelled with forward slashes",
+    "//?/C:/%DIR%/app.exe ",
+    ".exe ",
+  ],
+  ["a URL's variable name", "https://example.test/%DIR%/app.exe ", ".exe "],
+  [
+    "the longest name the format can record",
+    `C:\\Tools\\${".".repeat(65_000)}x`,
+    ".x",
+  ],
+])("reads the extension of %s", async (_, relativePath, extension) => {
+  const report = await parse(
+    windowsShortcutBytes({
+      linkInfo: null,
+      relativePath,
+      idList: null,
+      iconLocation: "",
+    }),
+    { max_string_bytes: 1_000_000 },
+  );
+  expect(
+    report.observations.find(({ kind }) => kind === "target_extension"),
+  ).toMatchObject({ extension });
+});
+
+it.each(
+  ([false, true] as const).flatMap((unicode) =>
+    [
+      { field: "localBasePath", base: "C:\\café", verbatim: false },
+      { field: "localBasePath", base: "\\\\?\\C:\\café", verbatim: true },
+      { field: "localBasePath", base: "\\\\.\\C:\\café", verbatim: true },
+      { field: "netName", base: "\\\\server\\café", verbatim: false },
+      { field: "netName", base: "\\\\?\\UNC\\server\\café", verbatim: true },
+    ].flatMap(({ field, base, verbatim }) =>
+      [
+        { suffix: "app.exe.", expected: verbatim ? null : ".exe" },
+        { suffix: "app.exe ", expected: verbatim ? ".exe " : ".exe" },
+      ].map(({ suffix, expected }) => ({
+        unicode,
+        field,
+        base,
+        suffix,
+        expected,
+      })),
+    ),
+  ),
+)(
+  "derives the $field suffix with its base's namespace ($unicode, $base, $suffix)",
+  async ({ unicode, field, base, suffix, expected }) => {
+    const report = await parse(
+      windowsShortcutBytes({
+        unicode,
+        idList: null,
+        relativePath: "",
+        iconLocation: "",
+        extraData: [],
+        linkInfo: { unicode, [field]: base, commonPathSuffix: suffix },
+      }),
+    );
+    expect(report.observations).toContainEqual({
+      kind: "target_extension",
+      evidence_kind: "derived",
+      extension: expected,
+    });
+    const recordedBase =
+      field === "localBasePath"
+        ? (report.link_info?.local_base_path_unicode ??
+          report.link_info?.local_base_path)
+        : (report.link_info?.common_network_relative_link?.net_name_unicode ??
+          report.link_info?.common_network_relative_link?.net_name);
+    expect(recordedBase).toBe(base);
+    expect(
+      report.link_info?.common_path_suffix_unicode ??
+        report.link_info?.common_path_suffix,
+    ).toBe(suffix);
+  },
+);

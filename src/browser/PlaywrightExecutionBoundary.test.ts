@@ -45,6 +45,29 @@ describe("withPlaywrightExecutionBoundary", () => {
     },
   );
 
+  it.each([24, 25, 26])(
+    "checks completion at %i ms before the timer callback runs",
+    async (elapsed) => {
+      vi.useFakeTimers();
+      const now = vi.spyOn(performance, "now").mockReturnValue(100);
+      const controller = new AbortController();
+      const timeout = new AnalysisTimeoutError("capture_browser_scenario", 25);
+      const result = withPlaywrightExecutionBoundary(
+        async () => {
+          now.mockReturnValue(100 + elapsed);
+          return "headers";
+        },
+        25,
+        controller.signal,
+        () => timeout,
+      );
+      if (elapsed < 25) await expect(result).resolves.toBe("headers");
+      else await expect(result).rejects.toBe(timeout);
+      expect(getEventListeners(controller.signal, "abort")).toHaveLength(0);
+      expect(vi.getTimerCount()).toBe(0);
+    },
+  );
+
   it("does not admit work or attach cancellation after synchronous expiry", async () => {
     vi.spyOn(performance, "now")
       .mockReturnValueOnce(1_000)
@@ -102,4 +125,19 @@ describe("withPlaywrightExecutionBoundary", () => {
       expect(vi.getTimerCount()).toBe(0);
     },
   );
+});
+
+it("keeps a queued Playwright result from winning after abort", async () => {
+  const caller = new AbortController();
+  const reason = new Error("cancelled");
+  caller.signal.addEventListener("abort", (event) =>
+    event.stopImmediatePropagation(),
+  );
+  const pending = withPlaywrightExecutionBoundary(
+    () => Promise.resolve("late"),
+    undefined,
+    caller.signal,
+  );
+  caller.abort(reason);
+  await expect(pending).rejects.toMatchObject({ cause: reason });
 });

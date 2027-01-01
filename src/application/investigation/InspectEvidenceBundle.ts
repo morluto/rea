@@ -1,43 +1,75 @@
+import {
+  compactEvidencePageSteps,
+  type EvidenceInspectionPage,
+} from "../../domain/compactEvidencePage.js";
 import type { EvidenceBundle } from "../../domain/evidenceBundle.js";
-import { AnalysisInputError } from "../../domain/analysisErrorCore.js";
+import {
+  AnalysisInputError,
+  cancelledBy,
+  type AnalysisCancelledError,
+} from "../../domain/analysisErrorCore.js";
 import { err, ok, type Result } from "../../domain/result.js";
 import {
-  inspectEvidenceLinks,
-  selectEvidenceRecords,
-  summarizeEvidenceBundle,
+  inspectEvidenceLinkSteps,
+  selectEvidenceRecordSteps,
+  type EvidenceRecordLookup,
+  summarizeEvidenceBundleSteps,
   type EvidenceBundleSummary,
   type EvidenceLinkInspection,
   type EvidenceRecordFilters,
   type EvidenceRecordSelection,
 } from "../../domain/evidenceRecordSummary.js";
+import { dispatchQueuedInterrupts } from "../../process/queuedInterrupts.js";
+import type { InvestigationRecordPort } from "./InvestigationRecordPort.js";
 
 type InspectionDetail = "complete" | "summary" | "records" | "links";
 
-/** Fields owned by particular deliveries, refused elsewhere rather than ignored. */
 const DELIVERY_FIELDS = [
-  ["offset", ["records", "links"]],
-  ["limit", ["records", "links"]],
+  ["compact", ["summary", "records", "links"]],
+  ["offset", ["summary", "records", "links"]],
+  ["limit", ["summary", "records", "links"]],
   ["traversal", ["links"]],
+  ["linked_evidence_id", ["links"]],
   ["link_status", ["links"]],
 ] as const;
 
-/** Select complete delivery, discovery metadata, complete records, or link membership. */
-export const inspectEvidenceBundle = (
-  bundle: EvidenceBundle,
+const inspect = async <Inspection>(
+  steps: Generator<void, Inspection>,
+  signal: AbortSignal | undefined,
+): Promise<Result<Inspection, AnalysisCancelledError>> => {
+  try {
+    while (signal === undefined || !signal.aborted) {
+      const step = steps.next();
+      if (step.done) return ok(step.value);
+      if (signal !== undefined) await dispatchQueuedInterrupts();
+    }
+    return err(cancelledBy("get_evidence_bundle", signal));
+  } finally {
+    steps.return(undefined as never);
+  }
+};
+
+export const inspectEvidenceBundle = async (
+  source:
+    | EvidenceBundle
+    | (EvidenceRecordLookup &
+        Pick<InvestigationRecordPort, "snapshotEvidenceBundle">),
   options: {
     readonly detail: InspectionDetail;
+    readonly compact?: boolean | undefined;
     readonly filters?: EvidenceRecordFilters | undefined;
     readonly offset?: number | undefined;
     readonly limit?: number | undefined;
     readonly traversal?: "direct" | "retained-closure" | undefined;
+    readonly linked_evidence_id?: string | undefined;
     readonly link_status?: "missing" | "retained" | "all" | undefined;
   },
-): Result<
-  | EvidenceBundle
-  | EvidenceBundleSummary
-  | EvidenceRecordSelection
-  | EvidenceLinkInspection,
-  AnalysisInputError
+  signal?: AbortSignal,
+): Promise<
+  Result<
+    EvidenceBundle | EvidenceInspectionPage,
+    AnalysisInputError | AnalysisCancelledError
+  >
 > => {
   if (options.detail === "complete" && options.filters !== undefined)
     return err(
@@ -74,25 +106,39 @@ export const inspectEvidenceBundle = (
         }),
       ),
     );
-  if (options.detail === "records")
-    return ok(
-      selectEvidenceRecords(bundle, options.filters, {
-        offset: options.offset,
-        limit: options.limit,
-      }),
-    );
-  if (options.detail === "links")
-    return ok(
-      inspectEvidenceLinks(bundle, options.filters, {
-        traversal: options.traversal,
-        linkStatus: options.link_status,
-        offset: options.offset,
-        limit: options.limit,
-      }),
-    );
-  return ok(
-    options.detail === "summary"
-      ? summarizeEvidenceBundle(bundle, options.filters)
-      : bundle,
+  if (options.detail === "complete") {
+    if (signal?.aborted) return err(cancelledBy("get_evidence_bundle", signal));
+    return "snapshotEvidenceBundle" in source
+      ? source.snapshotEvidenceBundle("get_evidence_bundle", signal)
+      : ok(source);
+  }
+  const cooperative = signal !== undefined;
+  const page = await inspect<
+    EvidenceBundleSummary | EvidenceLinkInspection | EvidenceRecordSelection
+  >(
+    options.detail === "records"
+      ? selectEvidenceRecordSteps(source, options.filters, options, cooperative)
+      : options.detail === "summary"
+        ? summarizeEvidenceBundleSteps(
+            source,
+            options.filters,
+            options,
+            cooperative,
+          )
+        : inspectEvidenceLinkSteps(
+            source,
+            options.filters,
+            {
+              traversal: options.traversal,
+              linkedEvidenceId: options.linked_evidence_id,
+              linkStatus: options.link_status,
+              offset: options.offset,
+              limit: options.limit,
+            },
+            cooperative,
+          ),
+    signal,
   );
+  if (!page.ok || options.compact !== true) return page;
+  return inspect(compactEvidencePageSteps(page.value), signal);
 };

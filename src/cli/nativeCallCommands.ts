@@ -1,18 +1,15 @@
-import { projectCliAnalysisResult } from "./projectCliAnalysisResult.js";
+import { directAnalysisOutcome } from "./directAnalysisFailure.js";
+import { cliFailureOutcome } from "../cliLogging.js";
+import { registerContractDocumentCommand } from "./contractDocumentCommand.js";
 
 import type { DirectAnalysis } from "../composition/directAnalysis.js";
 import { NATIVE_TOOL_CONTRACTS } from "../contracts/native/nativeToolContracts.js";
-import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import type { Logger } from "pino";
 import type { CliInstance } from "./types.js";
 import { contractNamed } from "./contractCliDescription.js";
-import {
-  admittedContractInput,
-  registerContractDocumentCommand,
-} from "./contractCommand.js";
+import { admittedContractInput } from "./contractCommand.js";
 
-/** `observe-native-calls <path> <input-json>`: the MCP input object as JSON. */
 export const registerNativeCallCommands = (
   cli: CliInstance,
   logger: Logger,
@@ -24,6 +21,7 @@ export const registerNativeCallCommands = (
     logger,
     contract,
     {
+      result: "contract",
       description:
         "Launch a Mach-O under LLDB and record entries into selected functions or Objective-C methods",
       sessionTarget: { description: "Mach-O or app path" },
@@ -33,17 +31,14 @@ export const registerNativeCallCommands = (
     async (_document, context) => {
       const admitted = admittedContractInput(context);
       if (!admitted.ok)
-        return {
-          error: "Analysis failed",
-          ...projectAnalysisError(admitted.error),
-        };
+        return cliFailureOutcome(admitted.error, "Analysis failed");
       return runProviderAnalysis(
         context.sessionTarget!,
         contract.name,
         admitted.value as Readonly<Record<string, JsonValue>>,
         logger,
         context.signal,
-      ).then((result) => projectCliAnalysisResult(result));
+      ).then(directAnalysisOutcome);
     },
   );
 };

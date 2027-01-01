@@ -9,6 +9,7 @@ import { toolOutputSchemaWithMetadata } from "../../../src/contracts/toolSchemaM
 import { sessionOutputSchemas } from "../../../src/contracts/toolOutputSchemaGroups.js";
 import { jsonObjectSchema } from "../../../src/domain/jsonValue.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
+import { rawLoadAtEntry } from "../../../src/domain/rawBinary.fixture.js";
 
 const identity = { path: "/fixture/target", sha256: "a".repeat(64) };
 const executable = { ...identity, kind: "executable" as const };
@@ -18,6 +19,13 @@ const elf = {
   type: 2,
   flags: 0,
 };
+const dsymCompanion = {
+  sourcePath: "/fixture/target.dSYM",
+  memberPath: "/fixture/target.dSYM/Contents/Resources/DWARF/target",
+  memberSha256: "b".repeat(64),
+  memberSizeBytes: 56,
+  uuid: "11111111-2222-3333-4444-555555555555",
+};
 const targets: readonly BinaryTarget[] = [
   ...(["mach-o", "elf", "dos-mz", "dos-com"] as const).map((format) => ({
     ...executable,
@@ -25,6 +33,13 @@ const targets: readonly BinaryTarget[] = [
     architecture: "x86" as const,
     availableArchitectures: ["x86" as const],
   })),
+  {
+    ...executable,
+    format: "mach-o",
+    architecture: "arm64",
+    availableArchitectures: ["arm64"],
+    debugCompanion: dsymCompanion,
+  },
   {
     ...executable,
     format: "elf",
@@ -57,6 +72,7 @@ const targets: readonly BinaryTarget[] = [
     format: "elf",
     architecture: "xtensa",
     availableArchitectures: ["xtensa"],
+    xtensa: elf,
   },
   {
     ...executable,
@@ -73,20 +89,27 @@ const targets: readonly BinaryTarget[] = [
   },
   {
     ...executable,
+    format: "mach-o-universal",
+    architecture: "arm64",
+    availableArchitectures: ["arm64"],
+    universalSlice: { offset: 32, size: 32 },
+    debugCompanion: dsymCompanion,
+  },
+  {
+    ...executable,
     format: "pe",
     architecture: "x86_64",
     availableArchitectures: ["x86_64"],
     managed: false,
     executableRole: "application",
   },
-  ...(["x86", "x86_64", "arm", "arm64", "6502", "m68k"] as const).map(
+  ...(["x86", "x86_64", "arm", "arm64", "6502", "m68k", "8051"] as const).map(
     (architecture) => ({
       ...executable,
       format: "raw-binary" as const,
       architecture,
       availableArchitectures: [architecture],
-      entryPoint: "0x1000",
-      entryPointSource: "0x00001000",
+      rawLoad: rawLoadAtEntry("0x00001000"),
     }),
   ),
   {
@@ -146,7 +169,95 @@ const impossible = [
     architecture: "arm",
     entry_point: "0x1000",
   },
+  {
+    kind: "executable",
+    format: "raw-binary",
+    architecture: "arm",
+    entry_point: "0x80001c4",
+    architecture_variant: "cortex-m",
+  },
+  {
+    kind: "executable",
+    format: "mach-o",
+    architecture: "arm64",
+    debug_companion: {
+      source_path: dsymCompanion.sourcePath,
+      uuid: "not-a-uuid",
+      member_sha256: dsymCompanion.memberSha256,
+    },
+  },
+  {
+    kind: "executable",
+    format: "mach-o-universal",
+    architecture: "arm64",
+    debug_companion: {
+      source_path: dsymCompanion.sourcePath,
+      uuid: dsymCompanion.uuid,
+    },
+  },
 ];
+
+const nonMachOWithCompanion = [
+  {
+    kind: "executable",
+    format: "elf",
+    architecture: "x86_64",
+    debug_companion: {
+      source_path: dsymCompanion.sourcePath,
+      uuid: dsymCompanion.uuid,
+      member_sha256: dsymCompanion.memberSha256,
+    },
+  },
+  {
+    kind: "database",
+    format: "analysis-database",
+    architecture: null,
+    debug_companion: {
+      source_path: dsymCompanion.sourcePath,
+      uuid: dsymCompanion.uuid,
+      member_sha256: dsymCompanion.memberSha256,
+    },
+  },
+];
+
+it.each(["draft-2020-12", "draft-07"] as const)(
+  "reports a Reset-derived M-profile load through %s clients",
+  (draft) => {
+    const advertised = toolOutputSchemaWithMetadata(
+      toolContract("open_binary"),
+    )["~standard"].jsonSchema.output({ target: draft });
+    const validate = new AjvJsonSchemaValidator().getValidator(advertised);
+    const summary = binaryTargetSummary({
+      ...executable,
+      format: "raw-binary",
+      architecture: "arm",
+      availableArchitectures: ["arm"],
+      rawLoad: {
+        baseAddress: "0x8000000",
+        architectureVariant: "armv7e-m",
+        entryPoint: "0x80001c4",
+        entryIsaMode: "thumb",
+        entrySource: {
+          kind: "vector-table",
+          address: "0x8000000",
+          resetVector: "0x080001c5",
+          initialStackPointer: "0x20005000",
+        },
+      },
+    });
+    expect(summary).toEqual({
+      ...identity,
+      kind: "executable",
+      format: "raw-binary",
+      architecture: "arm",
+      entry_point: "0x80001c4",
+      base_address: "0x8000000",
+      architecture_variant: "armv7e-m",
+      vector_table_address: "0x8000000",
+    });
+    expect(validate({ result: summary }).valid).toBe(true);
+  },
+);
 
 it.each(["draft-2020-12", "draft-07"] as const)(
   "preserves canonical live summaries and rejects impossible classifications through %s clients",
@@ -162,8 +273,21 @@ it.each(["draft-2020-12", "draft-07"] as const)(
         kind: target.kind,
         format: target.format,
         architecture: target.architecture ?? null,
-        ...(target.format === "raw-binary" || target.format === "gamecube-dol"
-          ? { entry_point: target.entryPoint }
+        ...(target.format === "raw-binary"
+          ? { entry_point: target.rawLoad.entryPoint }
+          : target.format === "gamecube-dol"
+            ? { entry_point: target.entryPoint }
+            : {}),
+        ...((target.format === "mach-o" ||
+          target.format === "mach-o-universal") &&
+        target.debugCompanion !== undefined
+          ? {
+              debug_companion: {
+                source_path: target.debugCompanion.sourcePath,
+                uuid: target.debugCompanion.uuid,
+                member_sha256: target.debugCompanion.memberSha256,
+              },
+            }
           : {}),
       });
       expect(
@@ -177,6 +301,14 @@ it.each(["draft-2020-12", "draft-07"] as const)(
         sessionOutputSchemas.open_binary.safeParse({ result }).success,
       ).toBe(false);
       expect(validate({ result }).valid).toBe(false);
+    }
+    for (const classification of nonMachOWithCompanion) {
+      const result = { ...identity, ...classification };
+      expect(validate({ result }).valid).toBe(false);
+      const parsed = sessionOutputSchemas.open_binary.safeParse({ result });
+      expect(parsed.success).toBe(true);
+      if (parsed.success)
+        expect(parsed.data.result).not.toHaveProperty("debug_companion");
     }
   },
 );

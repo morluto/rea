@@ -2,9 +2,6 @@ import { expect } from "vitest";
 
 import { cliTest } from "../../support/cli/cliFixture.js";
 
-// An empty --target names no app. Like every other target-taking command,
-// doctor refuses it before readiness checks instead of checking the
-// working directory.
 cliTest(
   "refuses an empty doctor --target before any readiness check",
   async ({ cli }) => {

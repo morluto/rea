@@ -24,7 +24,6 @@ const literalSeedSchema = z.strictObject({
   value: literalValueSchema,
 });
 
-/** Authenticated starting points accepted by semantic tracing. */
 export const javaScriptSemanticQuerySeedSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("semantic-node"),
@@ -43,8 +42,6 @@ export const javaScriptSemanticQuerySeedSchema = z.discriminatedUnion("kind", [
     kind: z.literal("property"),
     name: z.string(),
   }),
-  // Analysis preserves the complete literal endpoint, including the empty
-  // string, so the seed matches any retained value exactly, as event does.
   z.strictObject({
     kind: z.literal("endpoint"),
     value: z.string(),
@@ -59,7 +56,6 @@ export const javaScriptSemanticQuerySeedSchema = z.discriminatedUnion("kind", [
   }),
 ]);
 
-/** Parsed pure-domain query over one authenticated companion graph. */
 export const javaScriptSemanticQueryInputSchema = z.strictObject({
   seed: javaScriptSemanticQuerySeedSchema,
   direction: z.enum([
@@ -82,7 +78,6 @@ export const javaScriptSemanticQueryInputSchema = z.strictObject({
     .default(null),
 });
 
-/** Deterministic semantic trace result. */
 export const javaScriptSemanticQueryResultSchema = z.strictObject({
   query_id: prefixedDigestSchema("jsrq"),
   source_graph_id: prefixedDigestSchema("jsrg"),
@@ -109,11 +104,9 @@ export const javaScriptSemanticQueryResultSchema = z.strictObject({
   limitations: z.array(z.string().min(1)),
 });
 
-/** Validated semantic query input. */
 export type JavaScriptSemanticQueryInput = z.infer<
   typeof javaScriptSemanticQueryInputSchema
 >;
-/** Validated semantic query result. */
 export type JavaScriptSemanticQueryResult = z.infer<
   typeof javaScriptSemanticQueryResultSchema
 >;

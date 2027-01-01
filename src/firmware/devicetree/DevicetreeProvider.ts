@@ -1,160 +1,109 @@
+import { inspectScopedBufferedArtifact } from "../../providers/inspectBufferedArtifact.js";
 import {
   isParseLimit,
-  parseFailureAnalysisError,
   parseLimitConstraint,
 } from "../../domain/parseFailureAnalysisError.js";
 import {
-  projectOwnedArtifactIdentityFailure,
-  projectSelectedArtifactFileFailure,
-  projectStableArtifactFailure,
-  stableArtifactInputFailure,
-  projectArtifactCloseFailure,
-  ArtifactReaderFailure,
+  assertArtifactReadActive,
+  closeArtifactScope,
+  yieldArtifactRead,
   type StableArtifactSnapshot,
-  readStableArtifact,
-  artifactFilePrimaryFacts,
-  type ArtifactFilePrimaryFacts,
   ArtifactResourceScope,
 } from "../../resources/index.js";
 import type { DevicetreePort } from "../../ports/binaryDiagnostics/DevicetreePort.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
-import { ArtifactOperationError } from "../../domain/artifactOperationError.js";
-import { AnalysisResourceConstraintError } from "../../domain/analysisErrorCore.js";
+import { parameterFileSizeConstraint } from "../../domain/analysisErrorCore.js";
 import {
-  MAX_DEVICETREE_FILE_BYTES,
+  DEVICETREE_READ_BUDGETS,
+  devicetreeReadBudgetLimit,
+  type DevicetreeReadBudget,
   type InspectDevicetreeInput,
 } from "../../domain/firmware/devicetree.js";
-import { err, ok } from "../../domain/result.js";
 import { DEVICETREE_PROVIDER } from "../../domain/investigationProviders.js";
 import {
   DEVICETREE_FORMAT,
-  parseDevicetree,
+  parseDevicetreeSteps,
 } from "../../domain/firmware/devicetreeParser.js";
+import { projectOfflineArtifactFailure } from "../../providers/classifyProviderFailure.js";
 
 const OPERATION = "inspect_devicetree";
 
-/** Portable parser over one bounded, identity-checked regular file. */
+const devicetreeReadBudget = (name: string): DevicetreeReadBudget | undefined =>
+  (Object.keys(DEVICETREE_READ_BUDGETS) as DevicetreeReadBudget[]).find(
+    (budget) => budget === name,
+  );
+
 export class DevicetreeProvider implements DevicetreePort {
   readonly identity = DEVICETREE_PROVIDER;
   readonly #resources = new ArtifactResourceScope();
 
-  async close(): Promise<void> {
-    try {
-      await this.#resources.close();
-    } catch (cause: unknown) {
-      throw projectArtifactCloseFailure(
-        cause,
-        DEVICETREE_PROVIDER.id,
-        OPERATION,
-      );
-    }
+  close(): Promise<void> {
+    return closeArtifactScope(this.#resources, DEVICETREE_PROVIDER, OPERATION);
   }
 
-  async inspect(input: InspectDevicetreeInput, options?: ExecutionOptions) {
-    let snapshot: StableArtifactSnapshot | undefined;
-    try {
-      return await this.#resources.run(async () => {
-        snapshot = await readStableArtifact(
-          input.path,
-          input.max_file_bytes,
-          options?.signal,
-          undefined,
-          this.#resources,
-        );
-        const { report } = parseDevicetree(
-          snapshot.bytes,
-          {
-            path: input.path,
-            sha256: snapshot.sha256,
-            bytes: snapshot.bytes.length,
-          },
-          input,
-        );
-        return ok(report);
-      });
-    } catch (cause) {
-      return err(devicetreeFailure(cause, input, snapshot));
-    }
+  inspect(input: InspectDevicetreeInput, options?: ExecutionOptions) {
+    const signal = options?.signal;
+    return inspectScopedBufferedArtifact(
+      this.#resources,
+      input,
+      options,
+      async (bytes, artifact) => {
+        assertArtifactReadActive(signal);
+        const steps = parseDevicetreeSteps(bytes, artifact, input);
+        try {
+          for (;;) {
+            const step = steps.next();
+            if (signal !== undefined) await yieldArtifactRead(signal);
+            if (step.done) return step.value.report;
+          }
+        } finally {
+          steps.return(undefined as never);
+        }
+      },
+      devicetreeFailure,
+    );
   }
 }
-
-const devicetreeFailurePrimary = (
-  facts: ArtifactFilePrimaryFacts,
-  input: InspectDevicetreeInput,
-) => {
-  const { cause, origin } = facts;
-  if (isParseLimit(cause, DEVICETREE_FORMAT))
-    return parseLimitConstraint(
-      OPERATION,
-      cause.failure.limit.name === "decoded_bytes" ? "memory" : "capacity",
-      cause,
-      { retryable: false, remediationAction: cause.failure.detail },
-    );
-  const formatFailure = parseFailureAnalysisError(OPERATION, input.path, cause);
-  if (formatFailure !== undefined) return formatFailure;
-  const identityFailure = projectOwnedArtifactIdentityFailure(
-    facts,
-    OPERATION,
-    input.path,
-  );
-  if (identityFailure !== undefined) return identityFailure;
-  if (
-    origin === "owned-or-classified" &&
-    cause instanceof ArtifactReaderFailure
-  ) {
-    if (cause.reason === "limit") {
-      return new AnalysisResourceConstraintError(
-        OPERATION,
-        cause.boundary ?? "memory",
-        cause.message,
-        { max_file_bytes: input.max_file_bytes },
-        {
-          cause,
-          retryable: false,
-          remediationAction:
-            input.max_file_bytes < MAX_DEVICETREE_FILE_BYTES
-              ? "Raise max_file_bytes within its schema ceiling or select a smaller DTB."
-              : "Select a smaller DTB; the fixed file-byte ceiling has been reached.",
-        },
-      );
-    }
-
-    if (cause.reason === "path" || cause.reason === "format")
-      return stableArtifactInputFailure(cause, OPERATION);
-  }
-  const fileFailure = projectSelectedArtifactFileFailure(
-    cause,
-    OPERATION,
-    input.path,
-    "devicetree blob",
-  );
-  if (fileFailure !== undefined) return fileFailure;
-  return new ArtifactOperationError(
-    OPERATION,
-    origin === "owned-or-classified" && cause instanceof ArtifactReaderFailure
-      ? cause.reason
-      : "io",
-    undefined,
-    cause instanceof Error ? cause.message : "devicetree inspection failed.",
-    { cause },
-  );
-};
 
 const devicetreeFailure = (
   cause: unknown,
   input: InspectDevicetreeInput,
   snapshot?: StableArtifactSnapshot,
 ) => {
-  const primary = devicetreeFailurePrimary(
-    artifactFilePrimaryFacts(cause),
-    input,
-  );
-  return projectStableArtifactFailure(
+  return projectOfflineArtifactFailure(
     cause,
-    primary,
-    input.path,
-    DEVICETREE_PROVIDER.id,
-    OPERATION,
+    {
+      operation: OPERATION,
+      providerId: DEVICETREE_PROVIDER.id,
+      path: input.path,
+      description: "devicetree blob",
+      fallbackMessage: "devicetree inspection failed.",
+      fileSize: (failure) =>
+        parameterFileSizeConstraint(
+          OPERATION,
+          failure.message,
+          devicetreeReadBudgetLimit("max_file_bytes", input.max_file_bytes),
+          failure.observedBytes,
+          { cause: failure },
+        ),
+      recognise: (failure) => {
+        if (isParseLimit(failure, DEVICETREE_FORMAT)) {
+          const { name, maximum } = failure.failure.limit;
+          const parameter = devicetreeReadBudget(name);
+          if (parameter !== undefined)
+            return parseLimitConstraint(
+              OPERATION,
+              parameter === "max_decoded_bytes" ? "memory" : "capacity",
+              failure,
+              {
+                retryable: false,
+                limit: devicetreeReadBudgetLimit(parameter, maximum),
+              },
+            );
+        }
+        return undefined;
+      },
+    },
     snapshot,
   );
 };

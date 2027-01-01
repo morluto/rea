@@ -1,3 +1,6 @@
+import { completeSummaryView } from "./analysisViewBase.js";
+import { ok } from "../result.js";
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import {
   desktopApplicationSchema,
@@ -6,40 +9,31 @@ import {
   desktopCandidateSchema,
   desktopComponentSchema,
   desktopProbeSchema,
+  desktopDeferredProbeSchema,
   desktopFamilySchema,
   desktopCoverageSchema,
   type DesktopApplication,
 } from "../desktopApplication.js";
-import { analysisViewInputError } from "./analysisViewErrors.js";
-import { parseAnalysisViewResult } from "./analysisViewParent.js";
 import {
-  completeWithinViewCoverage,
-  pageViewCoverage,
-} from "./analysisViewCoverage.js";
-import type { AnalysisViewParent } from "./analysisViewParent.js";
+  invalidAnalysisView,
+  invalidAnalysisViewSubject,
+} from "./analysisViewErrors.js";
+import {
+  createReportArrayReader,
+  type AnalysisViewParent,
+} from "./analysisViewParent.js";
 import {
   ownedView,
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
-import { ok, err } from "../result.js";
-import { evidenceFileTarget } from "../evidence.js";
+import { createSummaryTextBound } from "./analysisViewText.js";
+import { matchingViewFields, pickFields } from "./selectViewRows.js";
+import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
 
-// Bound diagnostic context independently of the retained report size. Previews
-// are display values; stable file IDs select the original paths and all issues.
 const DIAGNOSTIC_PREVIEW_FILES = 2;
 const DIAGNOSTIC_PREVIEW_UNITS = 256;
-
-const hasProbeIssues = (file: {
-  readonly issues: readonly string[];
-}): boolean => file.issues.length > 0;
-
-const diagnosticTextPreview = (value: string) => {
-  let end = Math.min(value.length, DIAGNOSTIC_PREVIEW_UNITS);
-  const last = value.charCodeAt(end - 1);
-  if (end < value.length && last >= 0xd800 && last <= 0xdbff) end--;
-  return { text: value.slice(0, end), truncated: end < value.length };
-};
+const DESKTOP_FILES_PER_CHECKPOINT = 128;
 
 const page = {
   kind: z.literal("desktop-application"),
@@ -138,72 +132,50 @@ export const desktopSummarySchema = z.strictObject({
       example: desktopProbeSchema,
     }),
   ),
+  deferred_probes: z.array(desktopDeferredProbeSchema),
 });
 
+type DesktopSummary = z.output<typeof desktopSummarySchema>;
 type DesktopCollection = z.infer<typeof desktopViewRequestSchema>["collection"];
 type DesktopViewRow = DesktopApplication[DesktopCollection][number];
 
-// Only immutable authenticated parent objects are reused. They are not live filesystem caches.
-const validatedParents = new WeakSet<object>();
-export const projectDesktopApplicationView = (
+const readDesktopApplication = createReportArrayReader<
+  "files",
+  DesktopApplication
+>({
+  schema: desktopApplicationSchema,
+  header: desktopApplicationSchema.extend({ files: z.unknown() }),
+  field: "files",
+  row: desktopFileSchema,
+});
+
+export function* projectDesktopApplicationViewSteps(
   parent: AnalysisViewParent,
   admitted: AdmittedView,
-) => {
+) {
   const view = ownedView<
     SummaryAnalysisView | z.output<typeof desktopViewRequestSchema>
   >(admitted, "summary", "desktop-application");
   if (view === undefined)
-    return err(
-      analysisViewInputError([
-        {
-          path: ["view"],
-          reason: "invalid_value",
-          message:
-            "Desktop directory Evidence supports summary and desktop-application views.",
-        },
-      ]),
+    return invalidAnalysisView(
+      "Desktop directory Evidence supports summary and desktop-application views.",
     );
-  const key =
-    typeof parent.normalizedResult === "object" &&
-    parent.normalizedResult !== null
-      ? parent.normalizedResult
-      : undefined;
-  const reusable =
-    parent.sealedResult === true && key !== undefined && Object.isFrozen(key);
-  let report =
-    reusable && validatedParents.has(key)
-      ? (key as DesktopApplication)
-      : undefined;
-  if (report === undefined) {
-    const parsed = parseAnalysisViewResult(desktopApplicationSchema, parent);
-    if (!parsed.ok) return parsed;
-    report = parsed.value;
-    if (reusable) {
-      // The schema has no coercions or transforms. Borrow the validated frozen
-      // owner value instead of retaining a second unaccounted copy of its files.
-      report = key as DesktopApplication;
-      validatedParents.add(key);
-    }
-  }
-  const subject = evidenceFileTarget(parent);
-  if (
-    subject === undefined ||
-    subject.format !== "directory" ||
-    subject.sha256 !== report.root.snapshot_sha256
-  )
-    return err(
-      analysisViewInputError([
-        {
-          path: ["source", "subject"],
-          reason: "invalid_value",
-          message: "Parent must identify the same examined directory snapshot.",
-        },
-      ]),
+  const parsed = yield* readDesktopApplication(parent);
+  if (!parsed.ok) return parsed;
+  const report = parsed.value;
+  const target = parent.subject?.identity;
+  const unobserved =
+    target?.kind === "unknown" && target.reason === "not-observed";
+  const legacySnapshot =
+    (target?.kind === "directory" ||
+      (target?.kind === "file" && target.format === "directory")) &&
+    target.sha256 === report.root.snapshot_sha256;
+  if (!unobserved && !legacySnapshot)
+    return invalidAnalysisViewSubject(
+      "Parent must identify the same examined directory snapshot.",
     );
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "inspect_desktop_application" as const,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, "inspect_desktop_application"),
     artifact: { path: report.root.path, sha256: report.root.snapshot_sha256 },
     limitations: [...new Set([...parent.limitations, ...report.limitations])],
     unknowns: [
@@ -217,31 +189,28 @@ export const projectDesktopApplicationView = (
   };
   if (view.kind === "summary") {
     const byId = new Map<string, string>();
-    const probeIssues: z.infer<typeof desktopSummarySchema>["probe_issues"] = {
+    const probeIssues: DesktopSummary["probe_issues"] = {
       file_count: 0,
       issue_count: 0,
       preview: [],
       preview_truncated: false,
     };
-    // Reuse the path-index pass; do not allocate another full file selection or
-    // traverse every issue string just to form this bounded diagnostic summary.
-    for (const file of report.files) {
+    for (const [index, file] of report.files.entries()) {
+      if (index > 0 && index % DESKTOP_FILES_PER_CHECKPOINT === 0) yield;
       byId.set(file.file_id, file.path);
-      if (!hasProbeIssues(file)) continue;
+      const firstIssue = file.issues[0];
+      if (firstIssue === undefined) continue;
       probeIssues.file_count++;
       probeIssues.issue_count += file.issues.length;
       if (probeIssues.preview.length === DIAGNOSTIC_PREVIEW_FILES) continue;
-      const firstIssue = file.issues[0];
-      if (firstIssue === undefined) continue;
-      const path = diagnosticTextPreview(file.path);
-      const issue = diagnosticTextPreview(firstIssue);
+      const text = createSummaryTextBound(DIAGNOSTIC_PREVIEW_UNITS);
       probeIssues.preview.push({
         file_id: file.file_id,
-        path_preview: path.text,
+        path_preview: text.clip(file.path),
         read_status: file.read_status,
         issue_count: file.issues.length,
-        first_issue_preview: issue.text,
-        text_truncated: path.truncated || issue.truncated,
+        first_issue_preview: text.clip(firstIssue),
+        text_truncated: text.truncated,
       });
     }
     probeIssues.preview_truncated =
@@ -256,14 +225,8 @@ export const projectDesktopApplicationView = (
           .map((id) => byId.get(id) ?? id),
       };
     };
-    const groups = new Map<
-      string,
-      {
-        operation: DesktopApplication["next_probes"][number]["operation"];
-        count: number;
-        example: DesktopApplication["next_probes"][number];
-      }
-    >();
+    type ProbeGroup = DesktopSummary["next_probe_groups"][number];
+    const groups = new Map<ProbeGroup["operation"], ProbeGroup>();
     for (const probe of report.next_probes) {
       const group = groups.get(probe.operation);
       if (group === undefined)
@@ -274,11 +237,10 @@ export const projectDesktopApplicationView = (
         });
       else group.count++;
     }
-    return ok({
-      kind: "summary" as const,
+    return completeSummaryView(
+      shared,
       view,
-      ...shared,
-      summary: {
+      {
         root: report.root,
         source_coverage: report.coverage,
         available_counts: {
@@ -292,35 +254,28 @@ export const projectDesktopApplicationView = (
         candidates: report.candidates.map(summarizeBasis),
         components: report.components.map(summarizeBasis),
         next_probe_groups: [...groups.values()],
+        deferred_probes: report.deferred_probes,
       },
-      coverage: completeWithinViewCoverage(report.files.length),
-    });
+      report.files.length,
+    );
   }
-  let rows: readonly DesktopViewRow[] = report[view.collection];
-  if (view.collection === "files" || view.collection === "omissions") {
-    const paths = view.paths === undefined ? undefined : new Set(view.paths);
-    const ids = view.collection === "files" ? view.file_ids : view.omission_ids;
-    const selected = ids === undefined ? undefined : new Set(ids);
-    const withIssues =
-      view.collection === "files" ? view.has_issues : undefined;
-    if (
-      paths !== undefined ||
-      selected !== undefined ||
-      withIssues !== undefined
-    )
-      rows = report[view.collection].filter(
-        (row) =>
-          (paths === undefined || paths.has(row.path)) &&
-          (selected === undefined ||
-            selected.has("file_id" in row ? row.file_id : row.omission_id)) &&
-          (withIssues === undefined ||
-            ("issues" in row && hasProbeIssues(row) === withIssues)),
-      );
-  }
-  if (view.collection === "candidates" && view.families !== undefined) {
-    const selected = new Set(view.families);
-    rows = report.candidates.filter((row) => selected.has(row.family));
-  }
+  const rows: readonly DesktopViewRow[] = report[view.collection];
+  const fileView = view.collection === "files" ? view : undefined;
+  const omissionView = view.collection === "omissions" ? view : undefined;
+  const byField = matchingViewFields<Record<string, unknown>>([
+    ["path", fileView?.paths ?? omissionView?.paths],
+    ["file_id", fileView?.file_ids],
+    ["omission_id", omissionView?.omission_ids],
+    ["family", view.collection === "candidates" ? view.families : undefined],
+  ]);
+  const hasIssues = fileView?.has_issues;
+  const matches =
+    hasIssues === undefined
+      ? byField
+      : (row: DesktopViewRow) =>
+          (byField?.(row) ?? true) &&
+          "issues" in row &&
+          row.issues.length > 0 === hasIssues;
   const idField = {
     files: "file_id",
     omissions: "omission_id",
@@ -332,21 +287,38 @@ export const projectDesktopApplicationView = (
     view.fields === undefined
       ? undefined
       : new Set<string>([idField, ...view.fields]);
-  const items = rows
-    .slice(view.offset, view.offset + view.limit)
-    .map((row) =>
-      fields === undefined
-        ? row
-        : Object.fromEntries(
-            Object.entries(row).filter(([field]) => fields.has(field)),
-          ),
-    );
-  return ok({
-    kind: "desktop-application" as const,
-    view,
+  const context = {
     ...shared,
+    kind: view.kind,
+    view,
     source_coverage: report.coverage,
-    items: desktopViewItemsSchema.parse(items),
-    coverage: pageViewCoverage(view.offset, items.length, rows.length),
+  };
+  const page = selectViewPageWithSingleRowFallback(
+    rows,
+    view,
+    {
+      matches,
+      project: (row) =>
+        fields === undefined
+          ? row
+          : pickFields(row as Record<string, unknown>, fields),
+    },
+    context,
+    `desktop application ${view.collection}`,
+  );
+  return ok({
+    ...context,
+    items: desktopViewItemsSchema.parse(page.items),
+    coverage: page.coverage,
   });
+}
+
+export const projectDesktopApplicationView = (
+  parent: AnalysisViewParent,
+  view: AdmittedView,
+) => {
+  const steps = projectDesktopApplicationViewSteps(parent, view);
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  return step.value;
 };

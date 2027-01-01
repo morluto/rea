@@ -1,19 +1,26 @@
+import { artifactSummaryViewFields } from "./analysisViewBase.js";
+import { indexedRow } from "./selectViewRows.js";
+import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
 import { z } from "zod";
-import { devicetreeSchema } from "../firmware/devicetree.js";
-import { err, ok } from "../result.js";
-import type { AnalysisViewParent } from "./analysisViewParent.js";
+import { devicetreeSchema, type Devicetree } from "../firmware/devicetree.js";
+import { cachedImmutableJsonIndex } from "../immutableJson.js";
+import { ok } from "../result.js";
 import {
-  assertOwnedView,
+  ownedView,
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
-import { analysisViewInputError } from "./analysisViewErrors.js";
-import { createAnalysisViewResultReader } from "./analysisViewParent.js";
+import { invalidAnalysisView } from "./analysisViewErrors.js";
 import {
-  boundedViewMessages,
-  completeWithinViewCoverage,
-  pageViewCoverage,
+  createReportProjector,
+  type AnalysisViewParent,
+} from "./analysisViewParent.js";
+import {
+  artifactReportContext,
+  boundedViewLimitationsSteps,
 } from "./analysisViewCoverage.js";
+import { readDevicetreeSummary } from "./devicetreeSummarySource.js";
+import { viewParentIdentity } from "./viewParentIdentity.js";
 
 export const devicetreeViewRequestSchema = z.strictObject({
   kind: z.literal("devicetree"),
@@ -47,114 +54,154 @@ const counts = {
   reference_count: z.int().nonnegative(),
   unresolved_reference_count: z.int().nonnegative(),
 };
-export const devicetreeSummarySchema = devicetreeSchema
-  .pick({ artifact: true, header: true, summary: true, coverage: true })
-  .extend(counts);
-/** Fixed-size page context; unbounded summary strings stay in the summary view. */
-export const devicetreePageContextSchema = devicetreeSchema
-  .pick({ artifact: true, header: true, coverage: true })
-  .extend({ ...counts, alias_count: z.int().nonnegative() });
-const readReport = createAnalysisViewResultReader(devicetreeSchema);
+const { artifact, header, summary, coverage } = devicetreeSchema.shape;
+export const devicetreeSummarySchema = z.strictObject({
+  artifact,
+  header,
+  summary,
+  coverage,
+  ...counts,
+});
+export const devicetreePageContextSchema = z.strictObject({
+  artifact,
+  header,
+  coverage,
+  ...counts,
+  alias_count: z.int().nonnegative(),
+});
+const countUnresolvedReferences = (
+  references: Devicetree["references"],
+): number => {
+  let count = 0;
+  for (const { target } of references) {
+    if (target === null) count += 1;
+  }
+  return count;
+};
+
+const unresolvedReferences = cachedImmutableJsonIndex((report: Devicetree) =>
+  countUnresolvedReferences(report.references),
+);
+const nodeIndexes = cachedImmutableJsonIndex((report: Devicetree) => {
+  const indexes = new Map<string, number>();
+  for (const [index, node] of report.nodes.entries())
+    indexes.set(node.path, index);
+  return indexes;
+});
+
+const findNodeIndex = (report: Devicetree, path: string): number => {
+  const indexes = nodeIndexes(report);
+  return indexes === undefined
+    ? report.nodes.findIndex((node) => node.path === path)
+    : (indexes.get(path) ?? -1);
+};
+
+const referenceLimitation =
+  "Binding-specific references, address translation and runtime hardware state are not established.";
+
+export function* projectDevicetreeSummarySteps(
+  parent: AnalysisViewParent,
+  view: SummaryAnalysisView,
+) {
+  const facts = yield* readDevicetreeSummary(parent);
+  if (!facts.ok) return facts;
+  const { summary, limitations } = facts.value;
+  return ok({
+    ...viewParentIdentity(parent, "inspect_devicetree"),
+    ...artifactSummaryViewFields(
+      view,
+      summary,
+      summary.coverage.examined_nodes,
+    ),
+    limitations: yield* boundedViewLimitationsSteps(parent, limitations),
+    unknowns: [referenceLimitation],
+  });
+}
+
+const projectDevicetreePage = createReportProjector(
+  devicetreeSchema,
+  ["devicetree"],
+  "Devicetree Evidence supports summary and devicetree views.",
+  (parent, view: z.output<typeof devicetreeViewRequestSchema>, r) => {
+    const context = {
+      artifact: r.artifact,
+      header: r.header,
+      coverage: r.coverage,
+      reservation_count: r.reservations.length,
+      reference_count: r.references.length,
+      unresolved_reference_count:
+        unresolvedReferences(r) ?? countUnresolvedReferences(r.references),
+    };
+    const shared = {
+      ...artifactReportContext(parent, "inspect_devicetree", r),
+      unknowns: [referenceLimitation],
+    };
+    if (view.collection === "properties" && view.path === undefined)
+      return invalidAnalysisView(
+        "A properties page requires an exact node path.",
+      );
+    if (
+      view.path !== undefined &&
+      view.collection !== "nodes" &&
+      view.collection !== "properties"
+    )
+      return invalidAnalysisView("path selects only nodes or properties.");
+    const nodeIndex =
+      view.path === undefined ? -1 : findNodeIndex(r, view.path);
+    const node = r.nodes[nodeIndex];
+    if (view.collection === "properties" && node === undefined)
+      return invalidAnalysisView(
+        "The selected node path is absent from this Evidence.",
+      );
+    const base = {
+      ...shared,
+      kind: "devicetree" as const,
+      view,
+      devicetree: { ...context, alias_count: r.summary.aliases.length },
+    };
+    const page = <Source, Row>(
+      rows: readonly Source[],
+      facet: string,
+      project: (row: Source, index: number) => Row,
+    ) =>
+      ok({
+        ...base,
+        ...selectViewPageWithSingleRowFallback(
+          rows,
+          view,
+          { matches: undefined, project },
+          base,
+          facet,
+        ),
+      });
+    if (view.collection === "properties" && node !== undefined)
+      return page(node.properties, "devicetree property", indexedRow);
+    if (view.collection === "nodes") {
+      const rows =
+        view.path === undefined ? r.nodes : node === undefined ? [] : [node];
+      return page(
+        rows,
+        "devicetree node",
+        ({ properties, ...entry }, index) => ({
+          ...indexedRow(entry, view.path === undefined ? index : nodeIndex),
+          property_count: properties.length,
+        }),
+      );
+    }
+    if (view.collection === "reservations")
+      return page(r.reservations, "devicetree reservation", indexedRow);
+    return page(r.references, "devicetree reference", indexedRow);
+  },
+);
+
 export const projectDevicetreeView = (
   parent: AnalysisViewParent,
-  view: AdmittedView,
+  admitted: AdmittedView,
 ) => {
-  const invalid = (message: string) =>
-    err(
-      analysisViewInputError([
-        { path: ["view"], reason: "invalid_value", message },
-      ]),
-    );
-  if (view.kind !== "summary" && view.kind !== "devicetree")
-    return invalid(
-      "Devicetree Evidence supports summary and devicetree views.",
-    );
-  assertOwnedView<
-    SummaryAnalysisView | z.output<typeof devicetreeViewRequestSchema>
-  >(view, "summary", "devicetree");
-  const parsed = readReport(parent);
-  if (!parsed.ok) return parsed;
-  const r = parsed.value;
-  const context = {
-    artifact: r.artifact,
-    header: r.header,
-    coverage: r.coverage,
-    reservation_count: r.reservations.length,
-    reference_count: r.references.length,
-    unresolved_reference_count: r.references.filter(
-      (ref) => ref.target === null,
-    ).length,
-  };
-  const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "inspect_devicetree" as const,
-    parent_digest: parent.evidenceId.slice(3),
-    artifact: { path: r.artifact.path, sha256: r.artifact.sha256 },
-    limitations: boundedViewMessages(
-      [...parent.limitations, ...r.limitations],
-      parent.evidenceId,
-      "limitations",
-    ),
-    unknowns: [
-      "Binding-specific references, address translation and runtime hardware state are not established.",
-    ],
-  };
-  if (view.kind === "summary")
-    return ok({
-      ...shared,
-      kind: "summary" as const,
-      view,
-      summary: { ...context, summary: r.summary },
-      coverage: completeWithinViewCoverage(r.nodes.length),
-    });
-  if (view.collection === "properties" && view.path === undefined)
-    return invalid("A properties page requires an exact node path.");
-  if (
-    view.path !== undefined &&
-    view.collection !== "nodes" &&
-    view.collection !== "properties"
-  )
-    return invalid("path selects only nodes or properties.");
-  const nodeIndex =
-    view.path === undefined
-      ? -1
-      : r.nodes.findIndex((n) => n.path === view.path);
-  const node = r.nodes[nodeIndex];
-  if (view.collection === "properties" && node === undefined)
-    return invalid("The selected node path is absent from this Evidence.");
-  // Slice retained rows before allocating projections; exact node selection keeps its original index.
-  const page = <T>(rows: readonly T[], originalIndex?: number) => ({
-    items: rows.slice(view.offset, view.offset + view.limit).map((row, i) => ({
-      ...row,
-      source_index: originalIndex ?? view.offset + i,
-    })),
-    total: rows.length,
-  });
-  const selectedNodes = page(
-    view.path === undefined ? r.nodes : node === undefined ? [] : [node],
-    view.path === undefined ? undefined : nodeIndex,
-  );
-  const selected =
-    view.collection === "nodes"
-      ? {
-          items: selectedNodes.items.map(({ properties, ...n }) => ({
-            ...n,
-            property_count: properties.length,
-          })),
-          total: selectedNodes.total,
-        }
-      : view.collection === "properties"
-        ? page(node?.properties ?? [])
-        : view.collection === "reservations"
-          ? page(r.reservations)
-          : page(r.references);
-  const { items, total } = selected;
-  return ok({
-    ...shared,
-    kind: "devicetree" as const,
-    view,
-    devicetree: { ...context, alias_count: r.summary.aliases.length },
-    items,
-    coverage: pageViewCoverage(view.offset, items.length, total),
-  });
+  const view = ownedView<SummaryAnalysisView>(admitted, "summary");
+  if (view === undefined) return projectDevicetreePage(parent, admitted);
+  const steps = projectDevicetreeSummarySteps(parent, view);
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  return step.value;
 };

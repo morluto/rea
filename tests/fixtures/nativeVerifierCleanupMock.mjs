@@ -4,7 +4,14 @@ import { promisify } from "node:util";
 const graph = {
   target_sha256: "a".repeat(64),
   seed: "0x1000",
-  procedures: [],
+  procedures: [
+    {
+      address: "0x1000",
+      evidence_id: "ev_" + "b".repeat(64),
+      provider: "ghidra",
+      analysis_profile_digest: "c".repeat(64),
+    },
+  ],
   nodes: [
     {
       id: "c",
@@ -60,19 +67,21 @@ const evidence = {
     },
   },
   normalized_result: graph,
+  evidence_links: ["ev_" + "b".repeat(64)],
 };
 
-/** Shared stand-in state for one native verifier cleanup process. */
-export const nativeCleanupState = {
-  fault: "none",
-  events: [],
-  workspace: undefined,
-  clientCloseCalls: 0,
-  transportCloseCalls: 0,
-  primary: new Error("inert connection failure"),
-  cleanup: new Error("inert client close failure"),
-  transportFailure: new Error("inert transport close failure"),
-};
+export const nativeCleanupState = {};
+export const resetNativeCleanup = (fault) =>
+  Object.assign(nativeCleanupState, {
+    fault,
+    events: [],
+    workspace: undefined,
+    clientCloseCalls: 0,
+    transportCloseCalls: 0,
+    primary: new Error("inert connection failure"),
+    cleanup: new Error("inert client close failure"),
+    transportFailure: new Error("inert transport close failure"),
+  });
 
 export const mkdir = fs.mkdir;
 export const readdir = fs.readdir;

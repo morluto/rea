@@ -30,7 +30,6 @@ import { errorMessage } from "../../kernel/errorMessage.js";
 const START = "start_build_computer";
 const MAX_KEY_BYTES = 1024 * 1024;
 
-/** The archive the build layer unpacks REA from, as the operator configured it. */
 const reaPayload = async (
   environment: Readonly<NodeJS.ProcessEnv>,
 ): Promise<ReaPayload> => {
@@ -58,11 +57,12 @@ const reaPayload = async (
   return { kind: "file", path };
 };
 
-/** An apt repository's key file, read whole once it is known to be a small regular file. */
 const readAptKey = async (path: string): Promise<Buffer> => {
   const refuse = (reason: string, cause?: unknown) =>
     new AnalysisInputError(START, {
       userMessage: `The apt key file ${path} ${reason}.`,
+      remediationAction:
+        "Name an apt key file that is a readable regular file of a signing key's size, then start the build computer again.",
       conformsToInputContract: true,
       ...(cause === undefined ? {} : { cause }),
     });
@@ -78,7 +78,6 @@ const readAptKey = async (path: string): Promise<Buffer> => {
   });
 };
 
-/** Write the request's build bundle into a private folder, which the computer's owner removes on close. */
 const writeBuildBundle = async (
   request: BuildRequest,
   payload: ReaPayload,
@@ -131,22 +130,12 @@ const writeBuildBundle = async (
   }
 };
 
-/**
- * Render a request's build bundle, with REA's payload from the operator's
- * configuration, into a private folder the caller owns and removes.
- */
 export const writeRequestBundle = async (
   request: BuildRequest,
   environment: Readonly<NodeJS.ProcessEnv>,
   resources: ArtifactResourceScope,
 ) => writeBuildBundle(request, await reaPayload(environment), resources);
 
-/**
- * The lock files in a bundle folder's seeds, as `envs/<name>/seed/<home
- * path>`; none when it has no seed. A bundle records no state directories, so
- * only a profile lock's name, LibreOffice's document lock or a `<file>.lck`
- * beside a seeded file counts here.
- */
 export const seededLockFiles = async (
   bundle: string,
 ): Promise<{

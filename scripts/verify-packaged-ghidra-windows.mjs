@@ -24,6 +24,10 @@ import {
   withVerifierCleanup,
 } from "./lib/verifier-cleanup.mjs";
 import { VerifierFixture } from "./lib/verifier-fixture.mjs";
+import {
+  completeEvidenceClient,
+  completeEvidenceToolInput,
+} from "./lib/complete-evidence.mjs";
 
 if (process.platform !== "win32" || process.arch !== "x64")
   throw new Error(
@@ -38,16 +42,12 @@ const [packageRootArgument, targetArgument, reportArgument] =
   fixtureArguments.filter(
     (argument) => !WINDOWS_GHIDRA_FIXTURE_FLAGS.includes(argument),
   );
-// Windows locks the loaded package-owned addon until the verifier exits.
-// Keep installation cleanup in a parent that never loads that addon.
 if (!internalWorkspace) {
-  // Windows children write beneath the root; a private root's DELETE handle would block them.
   const workspaceFixture = await VerifierFixture.open({
     prefix: "rea-packaged-ghidra-",
     private: false,
   });
   const ownedWorkspace = workspaceFixture.path;
-  // The package command owner releases the fixture after its commands close.
   const workspaceOwner = {
     path: ownedWorkspace,
     close: () => workspaceFixture.release(),
@@ -95,12 +95,9 @@ let commands;
 const closeCommands = () => commands?.close() ?? Promise.resolve();
 try {
   commands = await createPackageVerifierCommands({
-    // The parent owns removal after this process unloads the installed addon.
     workspace: { path: workspace, close: () => Promise.resolve() },
   });
   let packageRoot = resolve(packageRootArgument ?? ".");
-  // The default lane verifies the npm artifact in an isolated prefix. Explicit
-  // package roots support an already-installed artifact without a second install.
   if (packageRootArgument === undefined) {
     try {
       const packed = JSON.parse(
@@ -194,7 +191,6 @@ try {
   const runtimeParent = join(workspace, "runtime with spaces");
   await mkdir(runtimeParent);
   const callerDirectory = join(workspace, "caller cwd with spaces");
-  // Keep sorted for comparison with the final caller-directory listing.
   const scriptCollisions = [
     "ReaGhidraAnalysisOptions.java",
     "ReaGhidraApplySeeds.java",
@@ -298,10 +294,12 @@ try {
       cwd: callerDirectory,
       stderr: "pipe",
     });
-    const client = new Client({
-      name: "rea-packaged-windows-ghidra",
-      version: "1.0.0",
-    });
+    const client = completeEvidenceClient(
+      new Client({
+        name: "rea-packaged-windows-ghidra",
+        version: "1.0.0",
+      }),
+    );
     const closeClient = async () => {
       try {
         await client.close();
@@ -324,7 +322,10 @@ try {
         await writeFile(reportArgument, `${JSON.stringify(report)}\n`);
       const contract = TOOL_CONTRACTS.find((value) => value.name === name);
       assert.ok(contract !== undefined, `Missing canonical contract: ${name}`);
-      const argumentsParsed = contract.inputSchema.parse(arguments_);
+      const argumentsParsed = await completeEvidenceToolInput(
+        contract,
+        arguments_,
+      );
       const result = await client.callTool(
         { name, arguments: argumentsParsed },
         { timeout: 360_000 },
@@ -363,12 +364,13 @@ try {
       );
       report.bundleActivator = "ReaGhidraBundleActivator";
       assert.equal((await call("list_documents", {})).length, 1);
-      await call("list_names", {});
-      const procedures = await call("list_procedures", {});
+      await call("list_names", { detail: "complete" });
+      const procedures = await call("list_procedures", { detail: "complete" });
       assert.ok(procedures.length > 0);
       if (targetArgument === undefined) {
         const calleeAddress = fixture.calleeAddress;
         const calleeCode = await call("procedure_pseudo_code", {
+          detail: "complete",
           procedure: calleeAddress,
         });
         assert.match(calleeCode, /\b(?:42|0x2a)\b/iu);
@@ -376,22 +378,30 @@ try {
           const callerAddress = fixture.callerAddress;
           assert.ok(
             (
-              await call("procedure_callees", { procedure: callerAddress })
+              await call("procedure_callees", {
+                detail: "complete",
+                procedure: callerAddress,
+              })
             ).includes(calleeAddress),
           );
           assert.match(
-            await call("procedure_pseudo_code", { procedure: callerAddress }),
+            await call("procedure_pseudo_code", {
+              detail: "complete",
+              procedure: callerAddress,
+            }),
             /\+\s*1\b/u,
           );
         }
       }
       assert.ok((await call("list_segments", {})).length > 0);
-      await call("list_strings", {});
+      await call("list_strings", { detail: "complete" });
       const procedure =
         procedures.find((item) => item.procedure?.external === false) ??
         procedures[0];
       assert.ok(procedure !== undefined);
-      const loadImage = await call("inspect_native_load_image", {});
+      const loadImage = await call("inspect_native_load_image", {
+        detail: "complete",
+      });
       assert.equal(
         loadImage.status,
         "unsupported",
@@ -416,14 +426,21 @@ try {
       );
       await call("address_name", { address: procedure.address });
       assert.equal(
-        await call("procedure_address", { procedure: procedure.value }),
+        await call("procedure_address", {
+          detail: "complete",
+          procedure: procedure.value,
+        }),
         procedure.address,
       );
       await call("resolve_containing_procedure", {
+        detail: "complete",
         address: procedure.address,
       });
-      await call("search_procedures", { pattern: procedure.value });
-      await call("search_strings", { pattern: "rea" });
+      await call("search_procedures", {
+        detail: "complete",
+        pattern: procedure.value,
+      });
+      await call("search_strings", { detail: "complete", pattern: "rea" });
       report.byteSearch = await verifyWindowsGhidraByteSearch({
         invoke: call,
         sourceBytes,
@@ -468,7 +485,6 @@ try {
       await call("inspect_native_data_type", { type: "/undefined8" });
       await call("inspect_native_instruction", { address: procedure.address });
       await call("resolve_native_call_targets", { address: procedure.address });
-      // Explicit caller-selected targets need not contain our fixture instructions.
       const controlledTargets = [
         "rea-ghidra-windows.exe",
         "rea-ghidra-windows-x86.exe",
@@ -580,7 +596,6 @@ try {
       assert.deepEqual(await readdir(join(callerDirectory, name)), []);
     report.callerScriptCollisionsPreserved = true;
     report.runtimeCleanup = true;
-    // Only the parent can attest success after removing the installation.
     if (reportArgument !== undefined)
       await writeFile(reportArgument, `${JSON.stringify(report)}\n`);
     process.stdout.write(`${JSON.stringify(report)}\n`);

@@ -6,7 +6,9 @@ import {
   type ArtifactEntry,
   type ArtifactReader,
 } from "../../resources/ArtifactReader.js";
+import type { ArtifactOccurrence } from "../../domain/artifactGraph.js";
 import { scanReader } from "./scanReader.js";
+import type { ArtifactInventoryBoundEntry } from "./types.js";
 
 it.each(["entries", "declared bytes", "unknown bytes", "understated bytes"])(
   "bounds inventory acquisition by %s and retains completed members",
@@ -50,6 +52,10 @@ it.each(["entries", "declared bytes", "unknown bytes", "understated bytes"])(
       provenance: () => [],
       async close() {},
     };
+    const boundEntries = new Map<
+      ArtifactOccurrence,
+      ArtifactInventoryBoundEntry
+    >();
     const result = await scanReader(
       reader,
       [reader],
@@ -60,8 +66,12 @@ it.each(["entries", "declared bytes", "unknown bytes", "understated bytes"])(
         maximumEntries: scenario === "entries" ? 1 : 10,
         maximumBytes: 2,
       },
+      { kind: "members", boundEntries },
     );
     expect(result.occurrences).toHaveLength(1);
+    expect(boundEntries).toEqual(
+      new Map([[result.occurrences[0]!, { reader, entry }]]),
+    );
     expect(result.occurrences[0]?.hash_status).toBe("verified");
     expect(result.traversal.status).toBe("unknown");
     expect(opened).toBe(
@@ -85,10 +95,13 @@ const entry: ArtifactEntry = {
   limitations: [],
   adapterKey: "member",
 };
-const readerFailingWith = (failure: ArtifactReaderFailure): ArtifactReader => ({
+const readerFailingWith = (
+  failure: ArtifactReaderFailure,
+  limitations: readonly string[] = entry.limitations,
+): ArtifactReader => ({
   format: "asar",
   async *entries(_signal, options) {
-    yield entry;
+    yield { ...entry, limitations };
     options?.onCoverage?.({ status: "complete", limitations: [] });
   },
   async open() {
@@ -116,9 +129,44 @@ it("retains only producer-declared unavailable content as an unknown inventory f
     limitations: [failure.limitation],
   });
   expect(result.occurrences).toMatchObject([
-    { logical_path: "member", artifact_id: null, hash_status: "unavailable" },
+    {
+      logical_path: "member",
+      artifact_id: null,
+      hash_status: "unavailable",
+      limitations: [failure.limitation],
+    },
   ]);
 });
+
+it.for([
+  ["name", "size"],
+  ["read", "name", "size"],
+  ["name", "read", "size"],
+  ["name", "size", "read"],
+])(
+  "binds the read failure without reordering member notes in case %#",
+  async (notes) => {
+    const failure = new ArtifactEntryContentUnavailable(
+      "content unavailable",
+      "read",
+    );
+    const reader = readerFailingWith(failure, notes);
+    const readFailures = new Map<ArtifactOccurrence, string>();
+    const result = await scanReader(
+      reader,
+      [reader],
+      undefined,
+      "fail",
+      undefined,
+      undefined,
+      { kind: "extraction", readFailures },
+    );
+    expect(result.occurrences.map(({ limitations }) => limitations)).toEqual([
+      [...new Set([...notes, "read"])],
+    ]);
+    expect(readFailures).toEqual(new Map([[result.occurrences[0]!, "read"]]));
+  },
+);
 
 it("keeps known member enumeration complete when only its content is unavailable", async () => {
   const reader = readerFailingWith(

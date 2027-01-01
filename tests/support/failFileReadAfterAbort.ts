@@ -1,31 +1,16 @@
-import { open, type FileHandle } from "node:fs/promises";
-import { vi } from "vitest";
+import { stat } from "node:fs/promises";
+import { interceptFileHandles } from "./interceptFileHandles.js";
 
-type PositionalFileRead = (
-  this: FileHandle,
-  ...args: [Buffer, number, number, number | null]
-) => Promise<{ readonly bytesRead: number; readonly buffer: Buffer }>;
-
-/** Fail one selected descriptor read after aborting with an independently chosen reason. */
 export const failFileReadAfterAbort = async (
   path: string,
   controller: AbortController,
   abortReason: unknown,
   physicalCause: unknown,
 ): Promise<void> => {
-  const probe = await open(path, "r");
-  const identity = await probe.stat();
-  const prototype = Object.getPrototypeOf(probe) as {
-    read: PositionalFileRead;
-  };
-  await probe.close();
-  const originalRead = prototype.read;
+  const identity = await stat(path);
   let failed = false;
-  vi.spyOn(prototype, "read").mockImplementation(async function (
-    this: FileHandle,
-    ...args: [Buffer, number, number, number | null]
-  ) {
-    const current = await this.stat();
+  interceptFileHandles("read", async ({ handle, args, run }) => {
+    const current = await handle.stat();
     if (
       !failed &&
       current.dev === identity.dev &&
@@ -35,6 +20,6 @@ export const failFileReadAfterAbort = async (
       controller.abort(abortReason);
       throw physicalCause;
     }
-    return originalRead.call(this, ...args);
+    return run(...args);
   });
 };

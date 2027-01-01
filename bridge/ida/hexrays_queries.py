@@ -3,8 +3,8 @@
 REA sends this module followed by one `_rea_query(tool, arguments_json)`
 expression. Each query answers in the database-supervisor reply shape that
 REA's headless IDA profile already validates, so the TypeScript adapter owns
-interpretation while this module only observes the database. Nothing here
-renames, retypes, patches, saves, or navigates.
+interpretation. Health checks can finish pending auto-analysis in the private
+database. Nothing here renames, retypes, patches, saves, or navigates.
 
 Addresses cross the boundary as hexadecimal strings: REA decodes JSON numbers
 as doubles, which cannot represent every 64-bit address exactly.
@@ -32,10 +32,8 @@ import idc
 _BADADDR = ida_idaapi.BADADDR
 _HEX_ADDRESS = re.compile(r"^0x[0-9a-f]+$", re.IGNORECASE)
 
-# Paged reads rebuild their snapshot at offset 0, so one enumeration observes
-# one consistent list. REA finishes each enumeration before starting another,
-# so the lease retains only the most recent snapshot.
 _rea_pages = globals().setdefault("_rea_pages", {})
+_rea_imports_cache = globals().setdefault("_rea_imports_cache", {})
 
 
 def _hex(ea):
@@ -70,23 +68,41 @@ def _cursor(end, total):
 
 
 def health():
+    ready = bool(ida_auto.auto_is_ok())
+    if not ready:
+        ready = bool(ida_auto.auto_wait() and ida_auto.auto_is_ok())
     return {
         "status": "ok",
         "input_path": ida_nalt.get_input_file_path(),
         "input_sha256": (ida_nalt.retrieve_input_file_sha256() or b"").hex() or None,
         "idb_path": ida_loader.get_path(ida_loader.PATH_TYPE_IDB) or None,
         "imagebase": _hex(ida_nalt.get_imagebase()),
-        "auto_analysis_ready": bool(ida_auto.auto_is_ok()),
+        "auto_analysis_ready": ready,
         "module": ida_nalt.get_root_filename() or "",
     }
 
 
 def list_funcs(queries):
     offset, count = queries["offset"], queries["count"]
-    total = ida_funcs.get_func_qty()
-    end = min(offset + count, total)
-    data = [_function(ida_funcs.getn_func(i)) for i in range(offset, end)]
-    return [{"data": data, "next_offset": end if end < total else None}]
+    pattern = queries.get("filter")
+    if pattern is None:
+        total = ida_funcs.get_func_qty()
+        end = min(offset + count, total)
+        data = [_function(ida_funcs.getn_func(i)) for i in range(offset, end)]
+        return [{"data": data, "next_offset": end if end < total else None}]
+
+    def build():
+        matcher = re.compile(pattern)
+        result = []
+        for i in range(ida_funcs.get_func_qty()):
+            fn = _function(ida_funcs.getn_func(i))
+            if matcher.search(fn["name"]):
+                result.append(fn)
+        return result
+
+    matches = _snapshot(("funcs", pattern), offset, build)
+    end = min(offset + count, len(matches))
+    return [{"data": matches[offset:end], "next_offset": end if end < len(matches) else None}]
 
 
 def _lookup(query):
@@ -117,6 +133,18 @@ def find_regex(pattern, offset, limit):
     matches = _snapshot(("strings", pattern), offset, build)
     end = min(offset + limit, len(matches))
     return {"matches": matches[offset:end], "cursor": _cursor(end, len(matches))}
+
+
+def string_at(addr):
+    ea = _address(addr)
+    if ea is None:
+        return {"matches": [], "cursor": {"done": True}}
+    matches = [
+        {"addr": _hex(item.ea), "string": str(item)}
+        for item in idautils.Strings()
+        if item.ea == ea
+    ]
+    return {"matches": matches, "cursor": {"done": True}}
 
 
 def decompile(addr, offset, max_lines):
@@ -191,6 +219,9 @@ def disasm(addr, offset, max_instructions):
 
 
 def _imports():
+    cached = _rea_imports_cache.get("imports")
+    if cached is not None:
+        return cached
     found = {}
 
     def record(ea, name, ordinal):
@@ -199,13 +230,13 @@ def _imports():
 
     for index in range(ida_nalt.get_import_module_qty()):
         ida_nalt.enum_import_names(index, record)
+    _rea_imports_cache["imports"] = found
     return found
 
 
 def _call_instructions(f):
     insn = ida_ua.insn_t()
     for ea in idautils.FuncItems(f.start_ea):
-        # Inline data, such as a jump table, can decode as a call and refer to a function.
         if not idc.is_code(idc.get_full_flags(ea)):
             continue
         if not ida_ua.decode_insn(insn, ea) or not ida_idp.is_call_insn(insn):
@@ -224,7 +255,6 @@ def _function_entry_targets(f):
     targets = set()
     for ea in _call_instructions(f):
         for xref in idautils.XrefsFrom(ea, ida_xref.XREF_FAR):
-            # Data and jump references at a call site do not establish call edges.
             if not xref.iscode or (xref.type & ida_xref.XREF_MASK) not in (
                 ida_xref.fl_CN, ida_xref.fl_CF
             ):
@@ -237,23 +267,22 @@ def _function_entry_targets(f):
 
 def callees(addrs, limit):
     rows = []
+    imports = None
     for addr in addrs:
         f = _entry(addr)
         if f is None:
             rows.append({"callees": None, "error": "Not a function"})
             continue
-        imports = _imports()
         found = {}
         for to in _call_targets(f):
             if to in found:
                 continue
             callee = ida_funcs.get_func(to)
             if callee is not None:
-                # REA resolves an interior target to its containing function.
                 found[to] = {"addr": _hex(to), "name": _function(callee)["name"], "type": "internal"}
             else:
-                # Imports, pointer slots and code outside every function stay
-                # visible by address instead of being dropped.
+                if imports is None:
+                    imports = _imports()
                 name = imports.get(to) or ida_name.get_name(to) or _hex(to)
                 found[to] = {"addr": _hex(to), "name": name, "type": "external"}
         items = [found[to] for to in sorted(found)]
@@ -294,7 +323,6 @@ def xrefs_to(addrs, limit):
             continue
         seen = set()
         items = []
-        # Ordinary flow from the previous instruction is not a reference.
         for xref in idautils.XrefsTo(ea, ida_xref.XREF_FAR):
             kind = "code" if xref.iscode else "data"
             if (xref.frm, kind) in seen:
@@ -323,6 +351,7 @@ _REA_QUERIES = {
     "list_funcs": list_funcs,
     "lookup_funcs": lookup_funcs,
     "find_regex": find_regex,
+    "string_at": string_at,
     "decompile": decompile,
     "disasm": disasm,
     "callees": callees,

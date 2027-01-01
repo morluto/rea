@@ -1,3 +1,4 @@
+import { systemCodeFromError } from "../../kernel/reportedSystemCode.js";
 import { isAbsolute } from "node:path";
 import { getHeapStatistics } from "node:v8";
 
@@ -8,6 +9,8 @@ import {
   AnalysisInputError,
   AnalysisOutputError,
   AnalysisResourceConstraintError,
+  measuredHeapConstraint,
+  cancelledBy,
   type AnalysisInputIssue,
 } from "../../domain/analysisErrorCore.js";
 import type { JsonValue } from "../../domain/jsonValue.js";
@@ -41,56 +44,45 @@ import {
 import {
   ENVIRONMENT_EXPORT_OPERATION,
   planEnvironmentBundle,
-  registryPackageSource,
   type EnvironmentPackageSource,
 } from "./environmentBundle.js";
 import type { EnvironmentSource } from "./environmentSource.js";
 import { prepareServedState, type PreparedState } from "./environmentState.js";
 
-/** One input file read once: the bytes the bundle copies and the value they parse to. */
 export interface EnvironmentExportFile {
   readonly path: string;
   readonly bytes: Buffer;
   readonly value: unknown;
 }
 
-/** The manifest and capture files as read for authentication and copying. */
 export interface EnvironmentExportInputs {
   readonly manifest: EnvironmentExportFile;
   readonly evidence: EnvironmentExportFile;
 }
 
 export interface EnvironmentExportInput extends EnvironmentExportInputs {
-  /** The authenticated pair the bundle serves, loaded from the parsed values of the two files. */
   readonly source: EnvironmentSource;
-  /** The state already prepared under `name` from the evidence value; prepared here when absent. */
   readonly served?: PreparedState | undefined;
-  /** Refuse an existing directory and never create its parent; otherwise an empty directory is accepted. */
   readonly exclusiveDestination?: boolean | undefined;
-  /** Absolute bundle root; absent or empty. */
   readonly directory: string;
   readonly name?: string | undefined;
-  /** Absolute path of a packed CLI tarball the Dockerfile installs instead of the registry package. */
   readonly packageTarball?: string | undefined;
 }
 
-/** One written file with its size, as the command reports it. */
-export interface WrittenBundleFile {
+export type WrittenBundleFile = {
   readonly path: string;
   readonly bytes: number;
-}
+};
 
 export interface EnvironmentExportResult {
   readonly status: "exported";
   readonly directory: string;
   readonly name: string;
-  /** Tools the bundle serves. */
   readonly tool_count: number;
   readonly evidence_id: string;
   readonly manifest_evidence_id: string;
-  /** Whether the bundle serves from the state the export derived, as `environment-serve` reports it. */
   readonly state: PreparedState["report"];
-  readonly package_source: JsonValue;
+  readonly package_source: EnvironmentPackageSource;
   readonly files: readonly WrittenBundleFile[];
 }
 
@@ -101,31 +93,23 @@ const inputError = (
 ): AnalysisInputError =>
   new AnalysisInputError(operation, { userMessage }, [issue]);
 
-const systemCode = (cause: unknown): string | undefined =>
-  cause instanceof Error && "code" in cause && typeof cause.code === "string"
-    ? cause.code
-    : undefined;
-
-/** Recovery for a host write failure that may leave partial output behind. */
 const hostWriteFailure = (directory: string) => ({
   userMessage: `Writing the environment bundle to ${directory} failed on the host; the details name the cause and, when it failed on one bundle file, that file.`,
   remediationAction: `Resolve the reported host failure (for example, choose a shorter destination path or free disk space). Inspect ${directory} and remove any partial output this export wrote before retrying, since a retry refuses a non-empty directory.`,
   diagnostics: { output_directory: directory },
 });
 
-/** Recovery for a host failure reading the package tarball during the copy. */
 const hostReadFailure = (source: string, directory: string) => ({
   userMessage: `Reading ${source} failed on the host while writing the environment bundle to ${directory}; the details name the cause.`,
   remediationAction: `Resolve the reported host failure reading ${source}. Inspect ${directory} and remove any partial output this export wrote before retrying, since a retry refuses a non-empty directory.`,
   diagnostics: { output_directory: directory },
 });
 
-/** The host failure beneath a wrapper, whose message names its code and absolute path. */
 const hostSystemError = (cause: Error): Error | undefined => {
   const seen = new Set<unknown>([cause]);
   let current = cause.cause;
   while (current instanceof Error && !seen.has(current)) {
-    if (systemCode(current) !== undefined) return current;
+    if (systemCodeFromError(current) !== undefined) return current;
     seen.add(current);
     current = current.cause;
   }
@@ -145,7 +129,7 @@ const accessDeniedError = (
     seen.add(current);
     if (current instanceof BundleFileHostFailure)
       access = current.operation === "reading" ? "read" : "write";
-    const code = systemCode(current);
+    const code = systemCodeFromError(current);
     if (code === "EACCES" || code === "EPERM") {
       const options = {
         cause,
@@ -186,7 +170,6 @@ const accessDeniedError = (
   return undefined;
 };
 
-/** The absolute path a host failure beneath wrappers names, if it names one. */
 const hostFailurePath = (cause: unknown): string | undefined => {
   const seen = new Set<unknown>();
   let current = cause;
@@ -194,14 +177,13 @@ const hostFailurePath = (cause: unknown): string | undefined => {
     seen.add(current);
     if (current instanceof BundleFileHostFailure) return current.path;
     const path = Reflect.get(current, "path");
-    if (systemCode(current) !== undefined && typeof path === "string")
+    if (systemCodeFromError(current) !== undefined && typeof path === "string")
       return isAbsolute(path) ? path : undefined;
     current = current.cause;
   }
   return undefined;
 };
 
-/** A path that is not a readable regular file, including inline JSON text offered as one. */
 const NOT_A_FILE_CODES = new Set([
   "ENOENT",
   "EISDIR",
@@ -210,7 +192,6 @@ const NOT_A_FILE_CODES = new Set([
   "ENAMETOOLONG",
 ]);
 
-/** Refuse a whole read, native parse and owned snapshot traversal that cannot fit live heap headroom. */
 const headroomRefusal = (
   operation: string,
   path: string,
@@ -220,9 +201,8 @@ const headroomRefusal = (
   const requiredBytes = nativeJsonParseRequiredBytes(inputBytes, true);
   return requiredBytes <= heap.total_available_size
     ? undefined
-    : new AnalysisResourceConstraintError(
+    : measuredHeapConstraint(
         operation,
-        "memory",
         "Insufficient heap headroom to read, parse and seal the complete JSON file",
         {
           input_path: path,
@@ -231,11 +211,10 @@ const headroomRefusal = (
           available_heap_bytes: heap.total_available_size,
           heap_size_limit_bytes: heap.heap_size_limit,
         },
-        { remediationAction: JSON_INPUT_RESOURCE_REMEDIATION },
+        JSON_INPUT_RESOURCE_REMEDIATION,
       );
 };
 
-/** Measure and admit every serialized copy before allocating its buffer. */
 export const environmentExportEvidenceFile = async (
   role: "manifest" | "evidence",
   path: string,
@@ -254,7 +233,6 @@ export const environmentExportEvidenceFile = async (
   }
 };
 
-/** Parse and seal bytes the bundle will copy, so authentication reads exactly what ships. */
 export const environmentExportFile = async (
   role: "manifest" | "evidence",
   path: string,
@@ -292,7 +270,6 @@ export const environmentExportFile = async (
   return ok({ path, bytes, value: snapshot.value });
 };
 
-/** Read one input once: the same bytes are parsed for authentication and copied into the bundle. */
 export const readEnvironmentExportFile = async (
   role: "manifest" | "evidence",
   path: string,
@@ -302,8 +279,6 @@ export const readEnvironmentExportFile = async (
   const resources = new ArtifactResourceScope();
   let bytes: Buffer;
   try {
-    // Admit the whole read against the opened file's own size, before materializing the
-    // exact bytes the bundle copies.
     bytes = await readRegularFile(path, {
       resources,
       admit: (state) => {
@@ -349,7 +324,7 @@ export const readEnvironmentExportFile = async (
           `${path} changed while being read; retry with stable input files.`,
         ),
       );
-    if (NOT_A_FILE_CODES.has(systemCode(cause) ?? ""))
+    if (NOT_A_FILE_CODES.has(systemCodeFromError(cause) ?? ""))
       return err(
         inputError(
           operation,
@@ -371,7 +346,6 @@ export const readEnvironmentExportFile = async (
   return environmentExportFile(role, path, bytes, { operation, fieldPath });
 };
 
-/** Read both files once; the caller authenticates the parsed values and the export copies the same bytes. */
 export const readEnvironmentExportInputs = async (
   manifestPath: string,
   evidencePath: string,
@@ -383,12 +357,6 @@ export const readEnvironmentExportInputs = async (
   return ok({ manifest: manifest.value, evidence: evidence.value });
 };
 
-const packageSourceValue = (source: EnvironmentPackageSource): JsonValue =>
-  source.kind === "registry"
-    ? { kind: "registry", specifier: source.specifier }
-    : { kind: "tarball", path: source.path };
-
-/** A reader failure as an output refusal that keeps an unconfirmed cleanup bound to its owner. */
 const readerFailureError = (
   cause: ArtifactReaderFailure,
   directory: string | undefined,
@@ -407,8 +375,6 @@ const readerFailureError = (
       ...(cause.partialObservation === undefined
         ? {}
         : { partialObservation: cause.partialObservation }),
-      // Only a host failure gets host recovery; an integrity or other
-      // refusal keeps its own message without disk-space advice.
       ...(cause.cleanup !== undefined
         ? { cleanup: cause.cleanup }
         : directory === undefined
@@ -429,18 +395,37 @@ const readerFailureError = (
   return error;
 };
 
-/** The package tarball's size after the same complete read and integrity check export uses. */
 export const packageTarballBytes = async (
   path: string,
+  operation: string,
+  signal?: AbortSignal,
 ): Promise<Result<number, AnalysisError>> => {
   try {
     return ok(
-      await withBundleTarball(path, async (tarball) => {
-        await bundleTarballDigest(tarball);
-        return tarball.size;
-      }),
+      await withBundleTarball(
+        path,
+        async (tarball) => {
+          await bundleTarballDigest(tarball, signal);
+          return tarball.size;
+        },
+        signal,
+      ),
     );
   } catch (cause: unknown) {
+    if (signal?.aborted === true && cause === signal.reason)
+      return err(cancelledBy(operation, signal));
+    if (
+      signal?.aborted === true &&
+      cause instanceof ArtifactFileCleanupFailure &&
+      cause.cancellation !== undefined &&
+      Object.is(cause.cancellation.reason, signal.reason)
+    ) {
+      const cancellation = cancelledBy(operation, signal, {
+        cleanup: cause.cleanup,
+      }).retainSecondaryFailure(readerFailureError(cause, undefined));
+      bindArtifactFileCleanup(cause, cancellation);
+      return err(cancellation);
+    }
     if (cause instanceof AnalysisError) return err(cause);
     if (cause instanceof RegularFileChangedError)
       return err(changedArtifact(cause));
@@ -448,24 +433,18 @@ export const packageTarballBytes = async (
       return err(readerFailureError(cause, undefined));
     if (cause instanceof BundleFileHostFailure)
       return err(packageTarballRefusal(path, cause));
-    if (systemCode(cause) !== undefined)
+    if (systemCodeFromError(cause) !== undefined)
       return err(packageTarballRefusal(path, cause));
     throw cause;
   }
 };
 
-/** Export the authenticated pair as an agent environment bundle folder. */
 export const exportEnvironmentBundle = async (
   input: EnvironmentExportInput,
 ): Promise<Result<EnvironmentExportResult, AnalysisError>> => {
-  const packageSource: EnvironmentPackageSource =
-    input.packageTarball === undefined
-      ? registryPackageSource()
-      : { kind: "tarball", path: input.packageTarball };
-  // The bundle's server prepares the state at startup; preparing it here, once the name is checked, predicts what it serves.
-  const plan = planEnvironmentBundle(input.source, {
+  const plan = await planEnvironmentBundle(input.source, {
     name: input.name,
-    packageSource,
+    packageTarball: input.packageTarball,
     served: (name) =>
       input.served ??
       prepareServedState(input.source, input.evidence.value, {
@@ -479,8 +458,6 @@ export const exportEnvironmentBundle = async (
     files = await writeEnvironmentBundle(input, plan.value);
   } catch (cause: unknown) {
     if (cause instanceof AnalysisError) return err(cause);
-    // A refused bundle write names the path the host refused, which may be a
-    // nested file after earlier files were written into the directory.
     const denied = accessDeniedError(
       cause,
       hostFailurePath(cause) ?? input.directory,
@@ -496,7 +473,7 @@ export const exportEnvironmentBundle = async (
       return err(readerFailureError(cause, input.directory));
     if (
       cause instanceof BundleFileHostFailure ||
-      (cause instanceof Error && systemCode(cause) !== undefined)
+      (cause instanceof Error && systemCodeFromError(cause) !== undefined)
     )
       return err(
         new AnalysisOutputError(ENVIRONMENT_EXPORT_OPERATION, cause.message, {
@@ -517,7 +494,7 @@ export const exportEnvironmentBundle = async (
     evidence_id: input.source.evidenceId,
     manifest_evidence_id: input.source.manifestEvidenceId,
     state: plan.value.state,
-    package_source: packageSourceValue(plan.value.packageSource),
+    package_source: plan.value.packageSource,
     files,
   });
 };

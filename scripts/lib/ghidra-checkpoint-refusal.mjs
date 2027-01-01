@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
-/** Require the CLI's explicit refusal instead of accepting an unrelated failure. */
 export async function requireCheckpointCliRefusal(operation, expectedCode) {
   let refusal;
   try {
@@ -15,7 +14,6 @@ export async function requireCheckpointCliRefusal(operation, expectedCode) {
   return refusal;
 }
 
-/** Verify refusal before the caller restores its deliberately invalid manifest. */
 export async function assertCheckpointRefusalPreservesManifest(
   operation,
   manifestPath,

@@ -17,14 +17,12 @@ import {
 import { z } from "zod";
 import { errorMessage } from "../../kernel/errorMessage.js";
 
-/** Actual limits reported by the owned bridge after lowering inherited soft limits. */
 export const pwntoolsResourceLimitsSchema = z.strictObject({
   address_space_bytes: z.int().nonnegative(),
   cpu_seconds: z.int().nonnegative(),
   file_size_bytes: z.int().nonnegative(),
 });
 
-/** A report must fit this operation's selected ceilings, including raised budgets. */
 export const pwntoolsResourceLimitsSchemaFor = (
   limits: PwntoolsProducerLimits,
 ) =>
@@ -34,13 +32,11 @@ export const pwntoolsResourceLimitsSchemaFor = (
     file_size_bytes: z.int().nonnegative().max(limits.file_bytes),
   });
 
-/** A missing or invalid report leaves limits unknown and retains its read failure. */
 export interface PwntoolsLimitReport {
   readonly limits: z.output<typeof pwntoolsResourceLimitsSchema> | null;
   readonly failure: string | null;
 }
 
-/** Private failure-branch evidence; a bare launcher exit code is insufficient. */
 export interface PwntoolsFailureEvidence {
   readonly finalizationFailures?: Readonly<Record<string, string>>;
   readonly limits?: PwntoolsLimitReport;
@@ -50,7 +46,6 @@ export interface PwntoolsFailureEvidence {
   };
 }
 
-/** Read only bounded owned reports; unverified reserved statuses stay unclassified. */
 export const readPwntoolsFailureEvidence = async (
   cause: unknown,
   rootPath?: string,

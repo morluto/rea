@@ -9,9 +9,6 @@ import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
-// Chrome 156 / Playwright 1.58.2 follows a real HTTP 302 with this Location
-// to /next@name and retains the exact header in its exported HAR.
-// SAZ equivalents below are authored HTTP-message goldens, not Fiddler exports.
 const redirects = [
   {
     request: "http://example.test/start",
@@ -24,7 +21,6 @@ const redirects = [
     request: "http://source-user:source-pass@example.test/start",
     location: "http:next@name",
     retained: "http:next@name",
-    // Some producers retain the Location spelling in redirectURL as well.
     resolved: "http:next@name",
     retainedRedirect: "http:next@name",
   },
@@ -106,6 +102,9 @@ cliTest(
       const evidence = parseEvidence(output.json);
       const capture = webNetworkCaptureSchema.parse(evidence.normalized_result);
       expect(capture.total_records).toBe(redirects.length);
+      expect(capture.records.map(({ ordinal }) => ordinal)).toEqual([
+        0, 1, 2, 3,
+      ]);
       for (const [
         ordinal,
         { retained, retainedRedirect },
@@ -121,18 +120,41 @@ cliTest(
             ],
           },
         });
-        if (ordinal < 2)
-          expect(record.redactions).not.toContainEqual({
-            pointer: "/response/headers/0/value",
-            reason: "transport-credential",
-          });
+        const redirectRedactions = record.redactions.filter(
+          ({ pointer }) =>
+            pointer === "/response/headers/0/value" ||
+            pointer === "/response/redirectURL",
+        );
+        expect(redirectRedactions).toEqual(
+          ordinal < 2
+            ? []
+            : [
+                {
+                  pointer: "/response/headers/0/value",
+                  reason: "transport-credential",
+                },
+                ...(format === "har"
+                  ? [
+                      {
+                        pointer: "/response/redirectURL",
+                        reason: "transport-credential",
+                      },
+                    ]
+                  : []),
+              ],
+        );
       }
-      expect(JSON.stringify(capture)).not.toMatch(/source-pass|redirect-pass/u);
+      expect(JSON.stringify(output.json)).not.toMatch(
+        /source-pass|redirect-pass/u,
+      );
       const reply = await call("inspect_web_network_capture", {
         capture_path: path,
         format,
       });
       expect(reply.isError, JSON.stringify(reply)).not.toBe(true);
+      expect(JSON.stringify(reply.structuredContent)).not.toMatch(
+        /source-pass|redirect-pass/u,
+      );
       expect(parseEvidence(reply.structuredContent).evidence_id).toBe(
         evidence.evidence_id,
       );

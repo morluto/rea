@@ -12,7 +12,6 @@ import {
 import { NATIVE_COMMAND_OUTPUT_BUDGET_BYTES } from "../../domain/native/nativeCommandOutput.js";
 import type { NativeCommandCapture } from "../../providers/NativeCommandRunner.js";
 
-/** Translate classified parse failure into native command output failure. */
 export const parseLipoCapture = (
   capture: NativeCommandCapture,
   operation: "inspect_macho" | "list_architectures",

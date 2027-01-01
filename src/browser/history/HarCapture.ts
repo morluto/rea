@@ -16,28 +16,49 @@ import {
 import { createHarValidator } from "./HarSchema.js";
 import { HAR_CAPTURE_PROVIDER_IDENTITY } from "./CaptureProviderIdentities.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
+import { trimTrailing } from "../../kernel/trimEdges.js";
+import { setJsonProperty } from "../../kernel/setJsonProperty.js";
 
 type DecodedCapture = Omit<
   WebNetworkCapture,
   "artifact" | "format" | "runtime_attribution" | "limitations"
->;
+> & { limitations?: string[] };
 type Projection = Pick<
   WebNetworkCaptureRecord,
   "reported" | "numeric_literals" | "binary_fields" | "redactions"
 >;
 
-/** Decode a retained HAR, validating a disposable projection of source facts. */
+const validateHarDocument = (raw: unknown) =>
+  createHarValidator()(projectHar(raw, [], "validation").reported);
+
 export const decodeHarCapture = (
   text: string,
   sensitiveValues: readonly string[],
 ): DecodedCapture => {
   const raw = parseCaptureJson(text, "HAR");
-  const validation = projectHar(raw, [], "validation");
-  const adaptations = createHarValidator()(validation.reported);
+  const adaptations = validateHarDocument(raw);
   const ipv6Adaptation = adaptations.bracketedIpv6;
-  const timingAdaptation = adaptations.failedRequests;
-  const failedRequests = new Set(timingAdaptation?.entries);
+  const { unmeasuredTimings } = adaptations;
+  const unmeasuredTimingEntries = new Set(unmeasuredTimings?.entries);
   const adaptedIpv6Entries = new Set(ipv6Adaptation?.entries);
+  const emptyAddressAdaptation = adaptations.emptyServerAddress;
+  const emptyAddressEntries = new Set(emptyAddressAdaptation?.entries);
+  const emptyExpiryAdaptation = adaptations.emptyCookieExpiry;
+  const emptyExpiryEntries = new Set(emptyExpiryAdaptation?.entries);
+  const nullStringAdaptation = adaptations.nullStrings;
+  const nullStringEntries = new Set(nullStringAdaptation?.entries);
+  const {
+    firefoxOmissions,
+    negativeTimings,
+    unavailableTimings,
+    reqableOmissions,
+    failedRequests,
+  } = adaptations;
+  const firefoxOmissionEntries = new Set(firefoxOmissions?.entries);
+  const negativeTimingEntries = new Set(negativeTimings?.entries);
+  const unavailableTimingEntries = new Set(unavailableTimings?.entries);
+  const reqableOmissionEntries = new Set(reqableOmissions?.entries);
+  const failedRequestEntries = new Set(failedRequests?.entries);
   const ipv6Limitations =
     ipv6Adaptation === null
       ? []
@@ -66,7 +87,6 @@ export const decodeHarCapture = (
     "container",
   );
   const records = entries.map((entry, ordinal): WebNetworkCaptureRecord => {
-    // Validate each original record even when a structural ancestor excludes it.
     const projected = projectRecordedHarEntry(entry, sensitiveValues);
     const projection: Projection = recordsExcluded
       ? {
@@ -83,11 +103,54 @@ export const decodeHarCapture = (
         : { kind: "json-pointer", pointer: `/log/entries/${ordinal}` },
       ...projection,
       limitations: [
-        "HAR text without an encoding declaration is producer-decoded Unicode. Unsupported declared body encodings remain opaque; original body bytes remain unknown unless content explicitly uses valid base64. Declared sizes are preserved independently of retained bytes. mitmproxy 12.2.3 SaveHar may report null optional postData.text; that null is retained and omitted only from the upstream validation copy.",
+        "HAR text without an encoding declaration is producer-decoded Unicode. Unsupported declared body encodings remain opaque; original body bytes remain unknown unless content explicitly uses valid base64. Declared sizes are preserved independently of retained bytes. mitmproxy 12.2.3/12.3.1 SaveHar may report null optional postData.text; that null is retained and omitted only from the upstream validation copy.",
         ...(adaptedIpv6Entries.has(ordinal) ? ipv6Limitations : []),
-        ...(timingAdaptation !== null && failedRequests.has(ordinal)
+        ...(emptyAddressAdaptation !== null && emptyAddressEntries.has(ordinal)
           ? [
-              `This capture declares ${timingAdaptation.producer} and records a failed request with unavailable timings (-1). The original failure and timing sentinels are retained; only the validation copy substitutes nonnegative timings. Producer declarations are not authenticated.`,
+              `This capture declares ${emptyAddressAdaptation.producer} and reports an empty serverIPAddress. The empty value is retained; only the validation copy omits the optional field. The server address is unknown. Producer declarations are not authenticated.`,
+            ]
+          : []),
+        ...(emptyExpiryAdaptation !== null && emptyExpiryEntries.has(ordinal)
+          ? [
+              `This capture declares ${emptyExpiryAdaptation.producer} and reports a response cookie with an empty expires, which its HAR writer emits when it has no expiry date for the cookie. The empty value is retained; only the validation copy omits the optional field. Whether the cookie ends with the session is unknown: some WebKit versions also write an empty value for Max-Age, and REA excludes the Set-Cookie value that would tell. Producer declarations are not authenticated.`,
+            ]
+          : []),
+        ...(nullStringAdaptation !== undefined && nullStringEntries.has(ordinal)
+          ? [
+              `This capture declares ${nullStringAdaptation.producer} and reports null where HAR requires text, in one or more of request.postData.mimeType, response.statusText, response.redirectURL, response.content.mimeType or a response cookie's domain or comment. The nulls are retained; only the validation copy uses an empty string for required fields and omits the optional cookie fields. A null value is unknown, not empty. Producer declarations are not authenticated.`,
+            ]
+          : []),
+        ...(firefoxOmissions !== undefined &&
+        firefoxOmissionEntries.has(ordinal)
+          ? [
+              `This capture declares ${firefoxOmissions.producer} and leaves out values that HAR requires, in one or more of cache.afterRequest, timings, request.headersSize, response.headersSize or response.content.size. The recorded values are retained; only the validation copy omits the cache entry and fills in the others. A missing value is unknown, and a time of 0 with empty timings is not a measurement. Producer declarations are not authenticated.`,
+            ]
+          : []),
+        ...(negativeTimings !== undefined && negativeTimingEntries.has(ordinal)
+          ? [
+              `This capture declares ${negativeTimings.producer} and reports a negative timings.wait, or a negative timings.blocked other than -1, which its HAR writer can calculate for a redirect, a cached response or a request without a response. The recorded values are retained; only the validation copy replaces them. A negative time is not a measurement. Producer declarations are not authenticated.`,
+            ]
+          : []),
+        ...(unavailableTimings !== undefined &&
+        unavailableTimingEntries.has(ordinal)
+          ? [
+              `This capture declares ${unavailableTimings.producer} and reports -1 for one or more of timings.send, timings.wait or timings.receive, which HAR requires to be nonnegative. The recorded values are retained; only the validation copy replaces them. A time of -1 is unknown, not a measurement, and the other timings may be placeholders too. Producer declarations are not authenticated.`,
+            ]
+          : []),
+        ...(reqableOmissions !== undefined &&
+        reqableOmissionEntries.has(ordinal)
+          ? [
+              `This capture declares ${reqableOmissions.producer} and leaves out response.content.mimeType, or reports response.status 0 without response.statusText or with a time of -1. The recorded values are retained; only the validation copy fills them in. A missing media type is unknown, and a response with status 0 was not recorded, so its sizes are not measurements. Producer declarations are not authenticated.`,
+            ]
+          : []),
+        ...(failedRequests !== undefined && failedRequestEntries.has(ordinal)
+          ? [
+              `This capture declares ${failedRequests.producer} and reports response.status 0 with an empty response.content, which its HAR writer emits when it has no response to record, such as after a refused connection. The recorded values are retained; only the validation copy fills in the missing size and media type. The entry records no response. Producer declarations are not authenticated.`,
+            ]
+          : []),
+        ...(unmeasuredTimings !== null && unmeasuredTimingEntries.has(ordinal)
+          ? [
+              `This capture declares ${unmeasuredTimings.producer} and reports unavailable timings (-1) in one or more of time, timings.send, timings.wait or timings.receive. Its HAR writer leaves -1 where it measured nothing, such as for a failed or unfinished request, a WebSocket or an open event stream. The recorded values are retained; only the validation copy replaces them. A time of -1 is unknown, and the entry time can leave out parts that were not measured. Producer declarations are not authenticated.`,
             ]
           : []),
         ...(recordsExcluded
@@ -106,24 +169,84 @@ export const decodeHarCapture = (
       redactions: container.redactions,
       records_pointer: recordsExcluded ? null : "/log/entries",
     },
+    ...(adaptations.nullPageTimings === undefined
+      ? {}
+      : {
+          limitations: [
+            `This capture declares ${adaptations.nullPageTimings.producer} and reports null for onContentLoad or onLoad of one or more pages, which its HAR writer does when it recorded no such event for the page before the export. REA omits those optional fields only from its validation copy. A null page time is unknown, and requests that had not finished may be missing. Producer declarations are not authenticated.`,
+          ],
+        }),
     total_records: records.length,
     records,
   };
 };
 
-/** Project producer-owned HAR entry facts without pretending another format is a HAR document. */
 export const projectRecordedHarEntry = (
   value: unknown,
   sensitiveValues: readonly string[],
 ): Projection => projectHar(value, sensitiveValues, "entry");
 
-/** Relative HTTP paths belong only to entries, never similarly named container extensions. */
 const projectHar = (
   value: unknown,
   sensitiveValues: readonly string[],
   scope: "validation" | "container" | "entry",
 ): Projection => {
-  const redact = scope !== "validation";
+  const maxDepth = captureBudgets().depth;
+  if (scope === "validation") {
+    const path: string[] = [];
+    const buildPointer = (): string => {
+      let ptr = "";
+      for (let i = 0; i < path.length; i += 1)
+        ptr = capturePointer(ptr, path[i]!);
+      return ptr;
+    };
+    const visitValidation = (item: unknown, depth: number): JsonValue => {
+      if (depth > maxDepth)
+        throw new CaptureFormatError(
+          { name: "nesting-depth", maximum: maxDepth },
+          `HAR exceeds max_nesting_depth (${String(maxDepth)} levels).`,
+          buildPointer(),
+        );
+      if (item instanceof LosslessNumber)
+        return validationNumber(item.value, path);
+      if (
+        typeof item === "string" ||
+        item === null ||
+        typeof item === "boolean"
+      )
+        return item;
+      if (Array.isArray(item)) {
+        const out = new Array<JsonValue>(item.length);
+        for (let index = 0; index < item.length; index += 1) {
+          path.push(String(index));
+          out[index] = visitValidation(item[index], depth + 1);
+          path.pop();
+        }
+        return out;
+      }
+      if (captureObject(item)) {
+        const out: Record<string, JsonValue> = {};
+        for (const [key, child] of Object.entries(item)) {
+          path.push(key);
+          const projected = visitValidation(child, depth + 1);
+          path.pop();
+          setJsonProperty(out, key, projected);
+        }
+        return out;
+      }
+      throw new CaptureFormatError(
+        "malformed",
+        "HAR parser returned a non-JSON value.",
+        buildPointer(),
+      );
+    };
+    return {
+      reported: visitValidation(value, 0),
+      numeric_literals: [],
+      binary_fields: [],
+      redactions: [],
+    };
+  }
   const redactor = new CaptureRedaction(
     sensitiveValues,
     scope === "entry" ? value : undefined,
@@ -131,9 +254,7 @@ const projectHar = (
   const numeric_literals: Projection["numeric_literals"] = [];
   const binary_fields: Projection["binary_fields"] = [];
   const projectNumber = (item: LosslessNumber, pointer: string): JsonValue => {
-    // Evidence publishes an unsafe number as null; the schema must still judge it as a number.
-    if (!redact) return validationNumber(item.value);
-    const number = redactor.number(item, pointer, redact);
+    const number = redactor.number(item, pointer);
     if (number === null) return null;
     numeric_literals.push({
       pointer,
@@ -148,10 +269,10 @@ const projectHar = (
     depth: number,
     parent?: Readonly<Record<string, unknown>>,
   ): JsonValue => {
-    if (depth > captureBudgets().depth)
+    if (depth > maxDepth)
       throw new CaptureFormatError(
-        { name: "nesting-depth", maximum: captureBudgets().depth },
-        `HAR exceeds max_nesting_depth (${String(captureBudgets().depth)} levels).`,
+        { name: "nesting-depth", maximum: maxDepth },
+        `HAR exceeds max_nesting_depth (${String(maxDepth)} levels).`,
         pointer,
       );
     if (
@@ -167,8 +288,7 @@ const projectHar = (
         pointer === "/response/content/text" &&
         parent?.encoding === "base64"
       ) {
-        const bytes = decodeHarBase64(item, pointer);
-        const contentBase64 = bytes.toString("base64");
+        const { bytes, contentBase64 } = decodeHarBase64(item, pointer);
         const sha256 = sha256Hex(bytes);
         const hidden =
           redactor.sensitiveBytes(bytes) ||
@@ -206,47 +326,51 @@ const projectHar = (
           return null;
         }
       }
-      return redact
-        ? redactor.text(
-            item,
-            pointer,
-            scope === "entry"
-              ? redactor.harTransportUrl(pointer, parent)
-              : undefined,
-          )
-        : item;
+      return redactor.text(
+        item,
+        pointer,
+        scope === "entry"
+          ? redactor.harTransportUrl(pointer, parent)
+          : undefined,
+      );
     }
     if (item === null || typeof item === "boolean") return item;
     if (Array.isArray(item))
       return item.map((child, index) =>
         visit(child, capturePointer(pointer, String(index)), depth + 1),
       );
-    if (captureObject(item))
-      return Object.fromEntries(
-        Object.entries(item).flatMap(([key, child]) => {
-          if (
-            redact &&
-            sensitiveValues.some((literal) => key.includes(literal))
-          ) {
-            const beforeNumbers = numeric_literals.length;
-            const beforeBinaries = binary_fields.length;
-            const beforeRedactions = redactor.redactions.length;
-            visit(child, capturePointer(pointer, key), depth + 1, item);
-            numeric_literals.splice(beforeNumbers);
-            binary_fields.splice(beforeBinaries);
-            redactor.redactions.splice(beforeRedactions);
-            redactor.redactions.push({
-              pointer,
-              reason: "explicit-sensitive-value",
-              scope: "property-name",
-            });
-            return [];
-          }
-          return [
-            [key, visit(child, capturePointer(pointer, key), depth + 1, item)],
-          ];
-        }),
-      );
+    if (captureObject(item)) {
+      const checkSensitive = sensitiveValues.length > 0;
+      const out: Record<string, JsonValue> = {};
+      for (const [key, child] of Object.entries(item)) {
+        if (
+          checkSensitive &&
+          sensitiveValues.some((literal) => key.includes(literal))
+        ) {
+          const beforeNumbers = numeric_literals.length;
+          const beforeBinaries = binary_fields.length;
+          const beforeRedactions = redactor.redactions.length;
+          visit(child, capturePointer(pointer, key), depth + 1, item);
+          numeric_literals.splice(beforeNumbers);
+          binary_fields.splice(beforeBinaries);
+          redactor.redactions.splice(beforeRedactions);
+          redactor.redactions.push({
+            pointer,
+            reason: "explicit-sensitive-value",
+            scope: "property-name",
+          });
+          continue;
+        }
+        const value = visit(
+          child,
+          capturePointer(pointer, key),
+          depth + 1,
+          item,
+        );
+        setJsonProperty(out, key, value);
+      }
+      return out;
+    }
     throw new CaptureFormatError(
       "malformed",
       "HAR parser returned a non-JSON value.",
@@ -261,30 +385,34 @@ const projectHar = (
   };
 };
 
-/**
- * A JSON number lexeme as the validation copy carries it: its nearest double, unless rounding or
- * overflow erased a fractional part, so the schema's `integer` checks the lexeme, not the double.
- */
-const validationNumber = (literal: string): number => {
+const validationNumber = (literal: string, path: readonly string[]): number => {
   const nearest = Number(literal);
+  if (Number.isFinite(nearest)) {
+    if (!Number.isInteger(nearest)) return nearest;
+  } else if (
+    path.length === 5 &&
+    path[0] === "log" &&
+    path[1] === "entries" &&
+    path[3] === "timings"
+  ) {
+    return nearest;
+  }
   if (integerLexeme(literal)) return nearest;
-  if (Number.isFinite(nearest) && !Number.isInteger(nearest)) return nearest;
   return literal.startsWith("-") ? -0.5 : 0.5;
 };
 
-/** Whether a JSON number lexeme denotes an integer, decided from its digits and exponent. */
 const integerLexeme = (literal: string): boolean => {
   const match = /^-?(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/.exec(literal);
   if (match === null) return false;
   const [, whole = "", fraction = "", exponent = "0"] = match;
   const digits = `${whole}${fraction}`;
-  const significant = digits.replace(/0+$/, "");
-  if (/^0*$/.test(significant)) return true;
+  const significant = trimTrailing(digits, (character) => character === "0");
+  if (significant.length === 0) return true;
   const trailingZeros = digits.length - significant.length;
   return Number(exponent) - fraction.length + trailingZeros >= 0;
 };
 
-const decodeHarBase64 = (value: string, pointer: string): Buffer => {
+const decodeHarBase64 = (value: string, pointer: string) => {
   const compact = value.replace(/[\t\n\r ]/g, "");
   if (!isCanonicalBase64(compact))
     throw new CaptureFormatError(
@@ -292,5 +420,5 @@ const decodeHarBase64 = (value: string, pointer: string): Buffer => {
       "HAR content declares base64 but its text is not valid canonical base64 (ASCII whitespace is allowed).",
       pointer,
     );
-  return Buffer.from(compact, "base64");
+  return { bytes: Buffer.from(compact, "base64"), contentBase64: compact };
 };

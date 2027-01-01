@@ -21,12 +21,15 @@ import {
   AnalysisCancelledError,
   cancelledBy,
   carriedReason,
+  isAborted,
   OwnerCancellation,
 } from "../domain/analysisErrorCore.js";
 import { BrowserObservationError } from "../domain/browserObservationError.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
-import { ProviderCleanupError } from "../domain/providerCleanupError.js";
-import { analysisErrorWithCleanupFailure } from "../domain/analysisErrorCleanup.js";
+import {
+  analysisErrorWithCleanupFailure,
+  providerCleanupErrorFromFailures,
+} from "../domain/analysisErrorCleanup.js";
 import type { BrowserObservationOperation } from "../domain/browserObservationErrors.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { delayWithCancellation } from "../browser/CdpCaptureValues.js";
@@ -63,98 +66,71 @@ import {
 
 import { V8_INSPECTOR_PROVIDER_IDENTITY } from "./providerIdentity.js";
 
-/**
- * Admission and transport cleanup for one Inspector host. Providers are created
- * per operation; the host passes one admission so those providers share cleanup
- * without a process-global counter.
- */
 export class V8InspectorAdmission {
   readonly files = new ElectronFileScope();
   readonly connections = new CdpTargetSessionOwner();
   #activeOperations = 0;
-  #closing = false;
-  #closePromise: Promise<void> | undefined;
-  readonly #idleWaiters = new Set<() => void>();
+  #closing: Promise<void> | undefined;
+  #resolveIdle: (() => void) | undefined;
 
-  async run<Value>(
-    operation: BrowserObservationOperation,
-    work: () => Promise<Value>,
-  ): Promise<Value> {
-    if (this.#closing && this.#closePromise !== undefined)
-      await this.#closePromise;
-    if (this.#closing)
-      throw new ProviderAdapterError(
-        V8_INSPECTOR_PROVIDER_IDENTITY.id,
-        operation,
-        {
-          diagnostics: { reason: "provider_closing" },
-          userMessage: "Inspector provider cleanup is in progress.",
-        },
-      );
+  async run<Value>(work: () => Promise<Value>): Promise<Value> {
+    while (this.#closing !== undefined) await this.#closing;
     this.#activeOperations += 1;
     try {
       return await work();
     } finally {
       this.#activeOperations -= 1;
       if (this.#activeOperations === 0) {
-        for (const resolve of this.#idleWaiters) resolve();
-        this.#idleWaiters.clear();
+        this.#resolveIdle?.();
+        this.#resolveIdle = undefined;
       }
     }
   }
 
-  async close(): Promise<void> {
-    if (this.#closePromise !== undefined) return await this.#closePromise;
-    const attempt = this.#closeResources();
-    this.#closePromise = attempt;
-    try {
-      await attempt;
-    } finally {
-      if (this.#closePromise === attempt) this.#closePromise = undefined;
-    }
+  close(): Promise<void> {
+    if (this.#closing !== undefined) return this.#closing;
+    const idle =
+      this.#activeOperations === 0
+        ? Promise.resolve()
+        : new Promise<void>((resolve) => {
+            this.#resolveIdle = resolve;
+          });
+    this.#closing = idle
+      .then(() => this.#closeResources())
+      .finally(() => {
+        this.#closing = undefined;
+      });
+    return this.#closing;
   }
 
   async #closeResources(): Promise<void> {
-    this.#closing = true;
+    const failures: AnalysisError[] = [];
     try {
-      while (this.#activeOperations > 0)
-        await new Promise<void>((resolve) => this.#idleWaiters.add(resolve));
-      const failures: AnalysisError[] = [];
-      try {
-        await this.connections.retryPending();
-      } catch (cause: unknown) {
-        failures.push(providerError(cause, "observe_javascript_runtime"));
-      }
-      try {
-        await this.files.retryCleanup();
-      } catch (cause: unknown) {
-        failures.push(providerError(cause, "observe_javascript_runtime"));
-      }
-      if (failures.length === 0) return;
-      if (failures.length === 1) throw failures[0]!;
-      const cleanup = new ProviderCleanupError(
-        V8_INSPECTOR_PROVIDER_IDENTITY.id,
-        failures.flatMap(({ cleanupResources }) => cleanupResources),
-        { reason: "Inspector provider cleanup remains incomplete." },
-        {
-          operation: "observe_javascript_runtime",
-          cause: new AggregateError(
-            failures,
-            "Inspector provider cleanup owners remain unresolved.",
-          ),
-        },
-      );
-      cleanup.bindCleanupDependencies(failures);
-      throw cleanup;
-    } finally {
-      this.#closing = false;
+      await this.connections.retryPending();
+    } catch (cause: unknown) {
+      failures.push(providerError(cause, "observe_javascript_runtime"));
     }
+    try {
+      await this.files.retryCleanup();
+    } catch (cause: unknown) {
+      failures.push(providerError(cause, "observe_javascript_runtime"));
+    }
+    const [failure] = failures;
+    if (failure === undefined) return;
+    if (failures.length === 1) throw failure;
+    throw providerCleanupErrorFromFailures(
+      V8_INSPECTOR_PROVIDER_IDENTITY.id,
+      failures,
+      "Inspector provider cleanup remains incomplete.",
+      {
+        operation: "observe_javascript_runtime",
+        message: "Inspector provider cleanup owners remain unresolved.",
+      },
+    );
   }
 }
 
-/** Maximum decoded CDP message accepted while observing one Inspector target. */
 export const INSPECTOR_MAX_PAYLOAD_BYTES = 16 * 1024 * 1024;
-/** Aggregate retained metadata budget, including an estimate of JS object overhead. */
 export const INSPECTOR_MAX_RETAINED_METADATA_BYTES = 8 * 1024 * 1024;
 const RETAINED_OBJECT_OVERHEAD_BYTES = 512;
 
@@ -191,16 +167,10 @@ export interface CaptureState {
   readonly truncationReasons: Set<string>;
 }
 
-/** Attach-only provider; sends only Runtime.enable and Debugger.enable. */
 export class V8InspectorProvider implements JavaScriptRuntimeObservationPort {
   readonly #asarHeaderAdmission: AsarHeaderAdmission;
   readonly #admission: V8InspectorAdmission;
 
-  /**
-   * Header admission comes from the composition root's environment.
-   * Pass one {@link V8InspectorAdmission} when several providers must share
-   * transport cleanup. Omitted means this provider owns a fresh admission.
-   */
   constructor(
     asarHeaderAdmission: AsarHeaderAdmission = DEFAULT_ASAR_HEADER_ADMISSION,
     admission: V8InspectorAdmission = new V8InspectorAdmission(),
@@ -222,9 +192,7 @@ export class V8InspectorProvider implements JavaScriptRuntimeObservationPort {
     options: ExecutionOptions = {},
   ): Promise<Result<JavaScriptRuntimeTargetList, AnalysisError>> {
     try {
-      return await this.#admission.run("list_javascript_runtime_targets", () =>
-        this.#listTargets(input, options),
-      );
+      return await this.#admission.run(() => this.#listTargets(input, options));
     } catch (cause: unknown) {
       return err(providerError(cause, "list_javascript_runtime_targets"));
     }
@@ -355,9 +323,7 @@ export class V8InspectorProvider implements JavaScriptRuntimeObservationPort {
     options: ExecutionOptions = {},
   ): Promise<Result<JavaScriptRuntimeObservation, AnalysisError>> {
     try {
-      return await this.#admission.run("observe_javascript_runtime", () =>
-        this.#observe(input, options),
-      );
+      return await this.#admission.run(() => this.#observe(input, options));
     } catch (cause: unknown) {
       return err(providerError(cause, "observe_javascript_runtime"));
     }
@@ -480,10 +446,7 @@ export class V8InspectorProvider implements JavaScriptRuntimeObservationPort {
           cleanupFailure = cause;
         }
     }
-    // Cancellation can arrive after capture has completed while the owner is
-    // waiting for its bounded transport close. Preserve it as the primary
-    // result even when cleanup completed normally.
-    if (options.signal?.aborted === true && outcome?.ok === true) {
+    if (isAborted(options.signal) && outcome?.ok === true) {
       const cancellation = cancelledBy(
         "observe_javascript_runtime",
         options.signal,
@@ -733,8 +696,6 @@ const ingestContext = (
     return;
   }
   const previous = state.latestContexts.get(key);
-  // A lifecycle transition invalidates the old binding even if the new
-  // record cannot be retained within the metadata budget.
   state.latestContexts.delete(key);
   if (!created && previous !== undefined) {
     previous.state = "destroyed";
@@ -805,7 +766,6 @@ const waitForCapture = async (
       protocolFailure,
     ]);
   } finally {
-    // Cancel only this wait's timer. The caller owns and retains its signal.
     timerOwner.abort(OwnerCancellation.noLongerNeeded);
     removeDisconnect();
     removeProtocolFailure();

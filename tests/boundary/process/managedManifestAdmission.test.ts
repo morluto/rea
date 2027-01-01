@@ -247,8 +247,6 @@ it.each([0x7fff_ffff, 0x8000_0000])(
     value.manifest.target.sha256 = parsed.value.sha256;
     admission.capacityTarget = parsed.value;
     admission.capacityPath = value.path;
-    // Sparse metadata only: no large write, digest, allocation or physical read.
-    // If admission regresses, the first snapshot read throws before chunk growth.
     await truncate(value.path, size);
     if (size > 0x7fff_ffff)
       await expect(readFile(value.path)).rejects.toMatchObject({

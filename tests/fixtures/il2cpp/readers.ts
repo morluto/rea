@@ -4,7 +4,6 @@ import {
   readIl2cppMetadataSteps,
 } from "../../../src/il2cpp/Il2cppMetadataFile.js";
 
-/** Consume production reader steps synchronously, optionally observing each yield. */
 export const drain = <T>(steps: Generator<void, T>, onYield = () => {}): T => {
   for (;;) {
     const step = steps.next();

@@ -16,11 +16,6 @@ import {
   type WebBundleScriptAnalysis,
 } from "./webBundleScriptAnalysis.js";
 
-/**
- * Analyze one selected captured script without executing its source. A script
- * whose member-mutation phase is refused keeps its parse status and text
- * inferences; the caller states the refusal and its recovery.
- */
 export const analyzeCapturedWebScript = (
   script: IncludedScript,
   precision?: JavaScriptSemanticPrecisionInput,
@@ -69,6 +64,12 @@ export const analyzeCapturedWebScript = (
       endpoints: accumulator.endpoints,
       webmcp_declarations: accumulator.webMcp,
       unresolved_endpoints: accumulator.unresolvedEndpoints,
+      ...(accumulator.sdkClients.length > 0
+        ? { sdk_clients: accumulator.sdkClients }
+        : {}),
+      ...(accumulator.deferredSdkCalls.length > 0
+        ? { deferred_sdk_calls: accumulator.deferredSdkCalls }
+        : {}),
     },
     inferences: accumulator.inferences,
   });

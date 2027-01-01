@@ -1,3 +1,7 @@
+import type {
+  StateRecordFacts,
+  StateTimeline,
+} from "../environment/StateRecordChronology.js";
 import { z } from "zod";
 import type { AnalysisError } from "../analysisErrorBase.js";
 import { parseExactJson } from "../exactJsonNumber.js";
@@ -26,8 +30,6 @@ import {
   STATE_BODY_LIMIT_BYTES,
   type ParsedBody,
   type ParsedRequestBody,
-  type StateRecordFacts,
-  type StateTimeline,
 } from "./environmentStateRules.js";
 import {
   base64PrefixChars,
@@ -40,51 +42,84 @@ import {
   ENTRY_BYTES,
   RECORD_SCRATCH_BYTES,
   type RecordedRequestLine,
+  type RequestLineExclusion,
   textBytes,
 } from "./webNetworkRouteTemplates.js";
 
-/**
- * Levels the state's own nesting adds above a recorded value: Evidence, a `data/get` reply and a
- * JSON-RPC response hold a body's members about ten levels down, so a body must leave this much
- * room under the JSON depth limit to be sealed and served.
- */
 const STATE_NESTING_DEPTH = 16;
-// Number.MIN_VALUE milliseconds needs this many decimal places in seconds;
-// this also covers the whole-second digits of every finite number duration.
 const DURATION_DIGITS = 3 - Math.floor(Math.log10(Number.MIN_VALUE));
 
-/** A recorded response body as state JSON: a JSON-like media type, complete UTF-8 text within the state body limit, exact numbers; otherwise undefined. */
-export const stateBodyJson = (
-  contentType: string | null,
-  body: RecordedResponseBody,
-): JsonValue | undefined => {
-  if (
-    contentType === null ||
-    !isJsonLike(mediaTypeEssence(contentType)) ||
-    body.bodyText === null ||
-    body.bodyEncoding === "base64" ||
-    body.bodyCut === true ||
-    Buffer.byteLength(body.bodyText, "utf8") > STATE_BODY_LIMIT_BYTES
-  )
-    return undefined;
-  const value = parseExactJson(body.bodyText);
+const parseStateJsonText = (text: string): JsonValue | undefined => {
+  const value = parseExactJson(text);
   return value === undefined ||
     jsonValueExceedsDepth(value, MAX_JSON_DEPTH - STATE_NESTING_DEPTH)
     ? undefined
     : value;
 };
 
+const parseStateBodyJson = (
+  body: RecordedResponseBody,
+): JsonValue | undefined => {
+  if (
+    body.bodyText === null ||
+    body.bodyEncoding === "base64" ||
+    body.bodyCut === true ||
+    Buffer.byteLength(body.bodyText, "utf8") > STATE_BODY_LIMIT_BYTES
+  )
+    return undefined;
+  return parseStateJsonText(body.bodyText);
+};
+
+export const stateBodyJson = (
+  contentType: string | null,
+  body: RecordedResponseBody,
+): JsonValue | undefined =>
+  contentType !== null && isJsonLike(mediaTypeEssence(contentType))
+    ? parseStateBodyJson(body)
+    : undefined;
+
 const startSchema = z.object({ startedDateTime: z.string() });
 const durationSchema = z.object({ time: z.number().nonnegative() });
 const unlocatedWriteSchema = z.object({
   request: z.object({ method: z.string() }),
 });
+type UnlocatedWriteLine = Omit<
+  Extract<RecordedRequestLine, { kind: "line" }>,
+  "kind" | "origin"
+> & {
+  readonly origin: null;
+  readonly targetExclusion: "url-redacted" | "url-unparseable";
+};
+
+const unlocatedWriteLine = (
+  reported: unknown,
+  reason: RequestLineExclusion,
+): UnlocatedWriteLine | undefined => {
+  if (
+    reason !== "url-redacted" &&
+    reason !== "url-unparseable" &&
+    reason !== "request-unavailable"
+  )
+    return undefined;
+  const request = unlocatedWriteSchema.safeParse(reported);
+  if (!request.success) return undefined;
+  const line: UnlocatedWriteLine = {
+    method: request.data.request.method,
+    path: "",
+    query: undefined,
+    status: readRecordedResponseDeclaration(reported)?.status ?? null,
+    origin: null,
+    rawMime: "",
+    targetExclusion: reason === "url-redacted" ? reason : "url-unparseable",
+  };
+  return isStateWrite(line) ? line : undefined;
+};
+
 interface RecordEntry {
   readonly facts: StateRecordFacts;
-  /** Null for a write without a usable URL: its unknown target bounds every type. */
   readonly origin: string | null;
   readonly targetExclusion?: "url-redacted" | "url-unparseable";
-  readonly contentType: string;
+  readonly contentTypeEssence: string | null;
   readonly startInterpretation:
     | NonNullable<ReturnType<typeof readRecordedStart>>["interpretation"]
     | undefined;
@@ -109,7 +144,6 @@ const UNKNOWNS = [
   },
 ];
 
-/** The manifest's grouping plus the record facts and bodies the init state is extracted from. */
 export class EnvironmentStateAccumulator extends EnvironmentManifestAccumulator {
   readonly #entries = new Map<number, RecordEntry>();
   readonly #bodyReleases: (() => void)[] = [];
@@ -121,7 +155,6 @@ export class EnvironmentStateAccumulator extends EnvironmentManifestAccumulator 
     super(maximumBytes, true, rules, "Environment-state");
   }
 
-  /** The state publishes no body shapes. */
   protected override get reportsBodyShapes(): boolean {
     return false;
   }
@@ -129,10 +162,15 @@ export class EnvironmentStateAccumulator extends EnvironmentManifestAccumulator 
   protected override prepareRecordedRequestLine(
     record: WebNetworkCaptureRecord,
     line: RecordedRequestLine,
+    mime: string | null,
   ): Result<() => void, AnalysisError> {
+    const target =
+      line.kind === "line"
+        ? line
+        : unlocatedWriteLine(record.reported, line.reason);
+    if (target === undefined) return ok(() => undefined);
     const started = startSchema.safeParse(record.reported);
     const duration = durationSchema.safeParse(record.reported);
-    // Admit normalization and fraction parsing before materializing their strings.
     if (
       started.success &&
       !this.scratch(
@@ -145,7 +183,6 @@ export class EnvironmentStateAccumulator extends EnvironmentManifestAccumulator 
       ? readRecordedStart(started.data.startedDateTime)
       : undefined;
     const startInstant = reading?.instant;
-    // Keep the established millisecond interval policy independently of sorting.
     const startMs =
       startInstant === undefined
         ? undefined
@@ -155,8 +192,6 @@ export class EnvironmentStateAccumulator extends EnvironmentManifestAccumulator 
       startMs === undefined || !duration.success
         ? undefined
         : startMs + duration.data.time;
-    // Exact completion keeps arbitrary source precision. Reserve digit-array and
-    // string expansion before the shared decimal addition allocates them.
     if (
       startInstant !== undefined &&
       duration.success &&
@@ -180,8 +215,6 @@ export class EnvironmentStateAccumulator extends EnvironmentManifestAccumulator 
       end: endInstant,
       endMs: end !== undefined && Number.isFinite(end) ? end : undefined,
     };
-    // A fraction substring may retain its normalized timestamp's backing store,
-    // including trailing zeroes removed from the exact comparison value.
     const instantBytes =
       (started.success && startInstant !== undefined
         ? ENTRY_BYTES + textBytes(started.data.startedDateTime.length + 6)
@@ -189,29 +222,16 @@ export class EnvironmentStateAccumulator extends EnvironmentManifestAccumulator 
       (endInstant !== undefined && endInstant !== startInstant
         ? ENTRY_BYTES + textBytes(endInstant.fraction.length)
         : 0);
-    if (line.kind === "excluded")
-      return line.reason === "url-redacted" ||
-        line.reason === "url-unparseable" ||
-        line.reason === "request-unavailable"
-        ? this.#unlocatedWrite(
-            record,
-            line.reason === "url-redacted" ? "url-redacted" : "url-unparseable",
-            timing,
-            instantBytes,
-            reading?.interpretation,
-          )
-        : ok(() => undefined);
-    // The entry keeps the line's strings and a reference to the already admitted record.
     if (
       !this.retain(
         ENTRY_BYTES * 8 +
           instantBytes +
           textBytes(
-            line.method.length +
-              line.origin.length +
-              line.path.length +
-              (line.query?.length ?? 0) +
-              line.rawMime.length,
+            target.method.length +
+              (target.origin?.length ?? 0) +
+              target.path.length +
+              (target.query?.length ?? 0) +
+              target.rawMime.length,
           ),
       )
     )
@@ -220,77 +240,37 @@ export class EnvironmentStateAccumulator extends EnvironmentManifestAccumulator 
       this.#entries.set(record.ordinal, {
         facts: {
           ordinal: record.ordinal,
-          method: line.method,
-          path: line.path,
-          query: line.query === "" ? undefined : line.query,
-          status: line.status,
+          method: target.method,
+          path: target.path,
+          query: target.query === "" ? undefined : target.query,
+          status: target.status,
           timing,
         },
-        origin: line.origin,
-        contentType: line.rawMime,
+        origin: target.origin,
+        ...("targetExclusion" in target
+          ? { targetExclusion: target.targetExclusion }
+          : {}),
+        contentTypeEssence: mime,
         startInterpretation: reading?.interpretation,
         record,
       });
     });
   }
 
-  /** Prepare a successful write with unknown target, whose empty root relates to every type. */
-  #unlocatedWrite(
-    record: WebNetworkCaptureRecord,
-    reason: "url-redacted" | "url-unparseable",
-    timing: StateRecordFacts["timing"],
-    instantBytes: number,
-    startInterpretation: RecordEntry["startInterpretation"],
-  ): Result<() => void, AnalysisError> {
-    const parsed = unlocatedWriteSchema.safeParse(record.reported);
-    if (!parsed.success) return ok(() => undefined);
-    const status =
-      readRecordedResponseDeclaration(record.reported)?.status ?? null;
-    const facts: StateRecordFacts = {
-      ordinal: record.ordinal,
-      method: parsed.data.request.method,
-      path: "",
-      query: undefined,
-      status,
-      timing,
-    };
-    if (!isStateWrite(facts)) return ok(() => undefined);
-    if (
-      !this.retain(
-        ENTRY_BYTES * 8 + textBytes(facts.method.length) + instantBytes,
-      )
-    )
-      return this.overBudget();
-    return ok(() => {
-      this.#entries.set(record.ordinal, {
-        facts,
-        origin: null,
-        targetExclusion: reason,
-        contentType: "",
-        startInterpretation,
-        record,
-      });
-    });
-  }
-
-  /** Parse one retained response body as state JSON, charging its decoding and tree as temporary work. */
   #body(ordinal: number): ParsedBody | null {
     this.#bodyReleases.push(this.temporaryCheckpoint());
     const entry = this.#entries.get(ordinal);
-    // A body that is not JSON-like is refused before its decoding is charged.
-    if (entry === undefined || !isJsonLike(mediaTypeEssence(entry.contentType)))
+    if (entry === undefined || !isJsonLike(entry.contentTypeEssence))
       return { kind: "unusable" };
     const declaration = readRecordedResponseDeclaration(entry.record.reported);
     const content = declaration?.content;
     if (typeof content?.text !== "string") return { kind: "unusable" };
-    // Larger bodies are never parsed; within the limit, decoding copies at most the retained text and the tree is linear in it.
     const length = content.text.length;
     if (length > base64PrefixChars(STATE_BODY_LIMIT_BYTES))
       return { kind: "unusable" };
     if (!this.temporary(RECORD_SCRATCH_BYTES + textBytes(length) * 4))
       return null;
-    const value = stateBodyJson(
-      entry.contentType,
+    const value = parseStateBodyJson(
       readRecordedResponseBody(
         entry.record,
         STATE_BODY_LIMIT_BYTES,
@@ -300,7 +280,6 @@ export class EnvironmentStateAccumulator extends EnvironmentManifestAccumulator 
     return value === undefined ? { kind: "unusable" } : { kind: "json", value };
   }
 
-  /** Parse one recorded request body as state JSON, as response bodies are admitted. */
   #withRequestBody<T>(
     ordinal: number,
     use: (body: ParsedRequestBody) => T,
@@ -332,15 +311,18 @@ export class EnvironmentStateAccumulator extends EnvironmentManifestAccumulator 
     )
       return use({ kind: "absent" });
     if (
-      !isJsonLike(mediaTypeEssence(mimeType)) ||
+      text.length > STATE_BODY_LIMIT_BYTES ||
       Buffer.byteLength(text, "utf8") > STATE_BODY_LIMIT_BYTES
     )
       return use({ kind: "unusable" });
     const release = this.temporaryCheckpoint();
     try {
+      if (!this.temporary(textBytes(mimeType.length))) return null;
+      if (!isJsonLike(mediaTypeEssence(mimeType)))
+        return use({ kind: "unusable" });
       if (!this.temporary(RECORD_SCRATCH_BYTES + textBytes(text.length) * 4))
         return null;
-      const value = stateBodyJson(mimeType, { bodyText: text });
+      const value = parseStateJsonText(text);
       return use(
         value === undefined ? { kind: "unusable" } : { kind: "json", value },
       );
@@ -349,7 +331,6 @@ export class EnvironmentStateAccumulator extends EnvironmentManifestAccumulator 
     }
   }
 
-  /** State inference accepts a 204 or known decoded empty content, independently of manifest eligibility. */
   #emptyResponse(ordinal: number): boolean {
     const entry = this.#entries.get(ordinal);
     if (entry === undefined) return false;
@@ -357,7 +338,6 @@ export class EnvironmentStateAccumulator extends EnvironmentManifestAccumulator 
     return recordedResponseBodyIsEmpty(entry.record);
   }
 
-  /** Project the init state of the manifest's primary origin; records keep timeline order. */
   finishState() {
     const manifest = this.finish();
     if (!manifest.ok) return manifest;

@@ -2,9 +2,13 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { zstdCompressSync } from "node:zlib";
+import { buffer } from "node:stream/consumers";
 
 import { TextReader, Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js";
 import { expect, it, onTestFinished } from "vitest";
+import { z } from "zod";
+
+import { closedAfterTest } from "../../support/closedAfterTest.js";
 
 import { writeOrderedZip } from "../../fixtures/artifactEntryOrder.js";
 import { zstandardZipFixture } from "../../fixtures/zipZstandard.js";
@@ -12,7 +16,7 @@ import { inventoryArtifact } from "../../fixtures/artifactInventory.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import {
   createSingleEntryZip,
-  rewriteSingleEntryZipName,
+  rewriteZipMemberName,
 } from "../../fixtures/zipNames.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
@@ -26,6 +30,7 @@ import {
   artifactExtractionResultSchema,
   artifactInventoryResultSchema,
 } from "../../../src/domain/artifactGraph.js";
+import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { artifactInspectionResultSchema } from "../../../src/domain/artifactInspection.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { ZipArtifactReader } from "../../../src/resources/index.js";
@@ -110,9 +115,12 @@ it("does not publish a method-93 member with an incomplete final frame magic", a
   expect(result).toMatchObject({
     ok: false,
     error: {
-      _tag: "ArtifactOperationError",
-      reason: "format",
-      detail: "ZIP archive is malformed: Invalid compressed data",
+      _tag: "AnalysisTargetFailureError",
+      failure: {
+        kind: "malformed",
+        format: "zip",
+        detail: "ZIP archive is malformed: Invalid compressed data",
+      },
     },
   });
   expect(await readdir(root)).toEqual(["method93.zip"]);
@@ -220,7 +228,7 @@ it.each([
     const archive = await readFile(path);
     await writeFile(
       path,
-      rewriteSingleEntryZipName(archive, placeholderName, rawName, utf8Flag),
+      rewriteZipMemberName(archive, placeholderName, rawName, { utf8Flag }),
     );
 
     const inventory = await inventoryArtifact(path);
@@ -257,7 +265,7 @@ it
     const archive = await readFile(path);
     await writeFile(
       path,
-      rewriteSingleEntryZipName(archive, placeholderName, rawName, utf8Flag),
+      rewriteZipMemberName(archive, placeholderName, rawName, { utf8Flag }),
     );
     const target = await parseBinaryTarget(path);
     if (!target.ok) throw target.error;
@@ -302,6 +310,32 @@ it("retains original ZIP names when logical paths use NFC or omit current-direct
   });
   expect(byPath.get("unchanged.txt")).not.toHaveProperty("source_path");
 });
+
+it.each([
+  [Buffer.from("café.class"), "caf├⌐.class", "café.class"],
+  [Buffer.from("café.class", "latin1"), "cafΘ.class", null],
+] as const)(
+  "separates the JAR lookup name from the unflagged ZIP path %s",
+  async (raw, logicalPath, storedName) => {
+    const root = await createTestTempDirectory("rea-jar-stored-name-");
+    const path = join(root, "names.jar");
+    const name = "x".repeat(raw.length);
+    await writeFile(
+      path,
+      rewriteZipMemberName(zipArchive([{ name, data: "class" }]), name, raw, {
+        utf8Flag: false,
+      }),
+    );
+    const inventory = await inventoryArtifact(path);
+    expect(inventory.occurrences).toContainEqual(
+      expect.objectContaining({
+        logical_path: logicalPath,
+        format_metadata: { kind: "jar-entry", stored_name: storedName },
+        hash_status: "verified",
+      }),
+    );
+  },
+);
 
 it("preserves valid Info-ZIP Unicode Path overrides", async () => {
   const root = await createTestTempDirectory("rea-zip-unicode-path-");
@@ -350,12 +384,12 @@ it("rejects malformed UTF-8 in flagged ZIP member names", async () => {
   const archive = await readFile(path);
   await writeFile(
     path,
-    rewriteSingleEntryZipName(archive, "x.txt", malformedName, true),
+    rewriteZipMemberName(archive, "x.txt", malformedName, { utf8Flag: true }),
   );
 
   await expect(inventoryArtifact(path)).rejects.toMatchObject({
     name: "ArtifactReaderFailure",
-    reason: "format",
+    reason: "malformed",
     message: "ZIP filename is not valid UTF-8",
   });
 });
@@ -371,7 +405,7 @@ it("rejects malformed UTF-8 in a CRC-valid Unicode Path extra field", async () =
 
   await expect(inventoryArtifact(path)).rejects.toMatchObject({
     name: "ArtifactReaderFailure",
-    reason: "format",
+    reason: "malformed",
     message: "ZIP Unicode Path extra field is not valid UTF-8",
   });
 });
@@ -381,7 +415,9 @@ it("bounds a requested metadata read without rejecting the underlying valid ZIP"
   const path = join(root, "large-directory.zip");
   const name = `${"a".repeat(8192)}.class`;
   await writeOrderedZip(path, [name]);
-  const bounded = new ZipArtifactReader(path, "zip", 4096);
+  const bounded = new ZipArtifactReader(path, "zip", {
+    maximumMetadataReadBytes: 4096,
+  });
   const control = new ZipArtifactReader(path, "zip");
   const collect = async (reader: ZipArtifactReader): Promise<string[]> => {
     const names: string[] = [];
@@ -407,59 +443,53 @@ it("binds ZIP opens to the emitted entry metadata", async () => {
   await writer.add("second.txt", new TextReader("second bytes"));
   await writeFile(path, await writer.close());
 
-  const reader = new ZipArtifactReader(path, "zip");
-  try {
-    const entries = [];
-    for await (const entry of reader.entries()) entries.push(entry);
-    const first = entries[0];
-    const second = entries[1];
-    if (first === undefined || second === undefined)
-      throw new Error("Expected both ZIP entries");
+  const reader = closedAfterTest(new ZipArtifactReader(path, "zip"));
+  const entries = [];
+  for await (const entry of reader.entries()) entries.push(entry);
+  const first = entries[0];
+  const second = entries[1];
+  if (first === undefined || second === undefined)
+    throw new Error("Expected both ZIP entries");
 
-    const changedMetadata = {
-      reason: "integrity",
-      integrityCheck: "entry-metadata",
-    };
-    await expect(
-      reader.open({ ...second, adapterKey: "not-inventoried" }),
-    ).rejects.toMatchObject({
-      reason: "integrity",
-      integrityCheck: "foreign-entry",
-    });
-    await expect(
-      reader.open({ ...second, adapterKey: first.adapterKey }),
-    ).rejects.toMatchObject(changedMetadata);
-    await expect(
-      reader.open({ ...second, path: first.path }),
-    ).rejects.toMatchObject(changedMetadata);
-    await expect(
-      reader.open({ ...second, declaredSize: first.declaredSize }),
-    ).rejects.toMatchObject(changedMetadata);
-    await expect(
-      reader.open({
-        ...second,
-        sourceIdentity: {
-          device: 1n,
-          inode: 2n,
-          size: 3n,
-          mode: 4n,
-          mtimeNs: 5n,
-          ctimeNs: 6n,
-        },
-      }),
-    ).rejects.toMatchObject(changedMetadata);
-    const originalKey = second.adapterKey;
-    Reflect.set(second, "adapterKey", first.adapterKey);
-    await expect(reader.open(second)).rejects.toMatchObject(changedMetadata);
-    Reflect.set(second, "adapterKey", originalKey);
+  const changedMetadata = {
+    reason: "integrity",
+    integrityCheck: "entry-metadata",
+  };
+  await expect(
+    reader.open({ ...second, adapterKey: "not-inventoried" }),
+  ).rejects.toMatchObject({
+    reason: "integrity",
+    integrityCheck: "foreign-entry",
+  });
+  await expect(
+    reader.open({ ...second, adapterKey: first.adapterKey }),
+  ).rejects.toMatchObject(changedMetadata);
+  await expect(
+    reader.open({ ...second, path: first.path }),
+  ).rejects.toMatchObject(changedMetadata);
+  await expect(
+    reader.open({ ...second, declaredSize: first.declaredSize }),
+  ).rejects.toMatchObject(changedMetadata);
+  await expect(
+    reader.open({
+      ...second,
+      sourceIdentity: {
+        device: 1n,
+        inode: 2n,
+        size: 3n,
+        mode: 4n,
+        mtimeNs: 5n,
+        ctimeNs: 6n,
+      },
+    }),
+  ).rejects.toMatchObject(changedMetadata);
+  const originalKey = second.adapterKey;
+  Reflect.set(second, "adapterKey", first.adapterKey);
+  await expect(reader.open(second)).rejects.toMatchObject(changedMetadata);
+  Reflect.set(second, "adapterKey", originalKey);
 
-    const stream = await reader.open({ ...second });
-    const chunks: Buffer[] = [];
-    for await (const chunk of stream) chunks.push(Buffer.from(chunk));
-    expect(Buffer.concat(chunks).toString()).toBe("second bytes");
-  } finally {
-    await reader.close();
-  }
+  const stream = await reader.open({ ...second });
+  expect((await buffer(stream)).toString()).toBe("second bytes");
 });
 
 cliTest(
@@ -471,22 +501,10 @@ cliTest(
     await writer.add("x.txt", new TextReader("first bytes\n"), { level: 0 });
     await writer.add("y.txt", new TextReader("later bytes\n"), { level: 0 });
     const bytes = Buffer.from(await writer.close());
-    // zip.js refuses to produce duplicate names. Rename the second local and
-    // central-directory records without changing their data, sizes, or CRCs.
-    for (const [signature, headerSize] of [
-      [Buffer.from([0x50, 0x4b, 0x03, 0x04]), 30],
-      [Buffer.from([0x50, 0x4b, 0x01, 0x02]), 46],
-    ] as const) {
-      const first = bytes.indexOf(signature);
-      const second = bytes.indexOf(signature, first + 4);
-      if (first < 0 || second <= first)
-        throw new Error("Expected both ZIP member headers");
-      expect(
-        bytes.subarray(second + headerSize, second + headerSize + 5).toString(),
-      ).toBe("y.txt");
-      bytes.write("x.txt", second + headerSize);
-    }
-    await writeFile(path, bytes);
+    await writeFile(
+      path,
+      rewriteZipMemberName(bytes, "y.txt", "x.txt", { entryIndex: 1 }),
+    );
 
     const reader = new ZipArtifactReader(path, "zip");
     try {
@@ -502,10 +520,9 @@ cliTest(
         [first.value, "first bytes\n"],
         [second.value, "later bytes\n"],
       ] as const) {
-        const chunks: Buffer[] = [];
-        for await (const chunk of await reader.open({ ...entry }))
-          chunks.push(Buffer.from(chunk));
-        expect(Buffer.concat(chunks).toString()).toBe(expected);
+        expect((await buffer(await reader.open({ ...entry }))).toString()).toBe(
+          expected,
+        );
       }
     } finally {
       await reader.close();
@@ -573,26 +590,19 @@ it("can enumerate case-distinct ZIP members again without losing entry identity"
   await writer.add("X.txt", new TextReader("later bytes\n"), { level: 0 });
   await writeFile(path, await writer.close());
 
-  const reader = new ZipArtifactReader(path, "zip");
-  try {
-    for (let pass = 0; pass < 2; pass++) {
-      const entries = [];
-      for await (const entry of reader.entries()) entries.push(entry);
-      expect(entries.map(({ path: entryPath }) => entryPath)).toEqual([
-        "x.txt",
-        "X.txt",
-      ]);
-      const contents = [];
-      for (const entry of entries) {
-        const chunks: Buffer[] = [];
-        for await (const chunk of await reader.open({ ...entry }))
-          chunks.push(Buffer.from(chunk));
-        contents.push(Buffer.concat(chunks).toString());
-      }
-      expect(contents).toEqual(["first bytes\n", "later bytes\n"]);
+  const reader = closedAfterTest(new ZipArtifactReader(path, "zip"));
+  for (let pass = 0; pass < 2; pass++) {
+    const entries = [];
+    for await (const entry of reader.entries()) entries.push(entry);
+    expect(entries.map(({ path: entryPath }) => entryPath)).toEqual([
+      "x.txt",
+      "X.txt",
+    ]);
+    const contents = [];
+    for (const entry of entries) {
+      contents.push((await buffer(await reader.open({ ...entry }))).toString());
     }
-  } finally {
-    await reader.close();
+    expect(contents).toEqual(["first bytes\n", "later bytes\n"]);
   }
 });
 
@@ -615,7 +625,7 @@ it("rejects overlapping ZIP member data ranges through artifact inventory", asyn
 
   await expectInventoryFailure(
     path,
-    "format",
+    "malformed",
     "ZIP archive is malformed: Overlapping entry found",
   );
 });
@@ -646,7 +656,6 @@ it("preserves encrypted-member and malformed-compression observations", async ()
       hash_status: "unavailable",
     }),
   );
-  // REA does not decrypt entries, so complete extraction is unsupported.
   const extractionRoot = join(root, "encrypted-output");
   const extraction = await withArtifactClient(encryptedTarget.value, (client) =>
     client.execute("extract_artifact", { output_root: extractionRoot }),
@@ -654,8 +663,12 @@ it("preserves encrypted-member and malformed-compression observations", async ()
   expect(extraction).toMatchObject({
     ok: false,
     error: {
-      _tag: "AnalysisUnsupportedTargetError",
-      reason: expect.stringContaining("Archive entry secret.txt is encrypted"),
+      _tag: "AnalysisTargetFailureError",
+      failure: {
+        detail: expect.stringContaining(
+          "Archive entry secret.txt is encrypted",
+        ),
+      },
     },
   });
   await expect(readFile(extractionRoot)).rejects.toMatchObject({
@@ -664,28 +677,48 @@ it("preserves encrypted-member and malformed-compression observations", async ()
 
   const corruptPath = join(root, "corrupt-compression.zip");
   const corruptWriter = new ZipWriter(new Uint8ArrayWriter());
-  await corruptWriter.add("data.txt", new TextReader("evidence\n"));
+  await corruptWriter.add("data.txt", new TextReader("evidence\n".repeat(64)), {
+    compressionMethod: 8,
+  });
   await writeFile(corruptPath, await corruptWriter.close());
   const bytes = await readFile(corruptPath);
   const localFileHeaderSignature = Buffer.from([0x50, 0x4b, 0x03, 0x04]);
   const localHeader = bytes.indexOf(localFileHeaderSignature);
   if (localHeader < 0) throw new Error("Expected a ZIP local-file header");
+  expect(bytes.readUInt16LE(localHeader + 8)).toBe(8);
   const dataOffset =
     localHeader +
     30 +
     bytes.readUInt16LE(localHeader + 26) +
     bytes.readUInt16LE(localHeader + 28);
-  const firstByte = bytes[dataOffset];
-  if (firstByte === undefined) throw new Error("Expected ZIP member bytes");
-  bytes[dataOffset] = firstByte ^ 1;
+  bytes[dataOffset] = 0xff;
   await writeFile(corruptPath, bytes);
 
   await expectInventoryFailure(
     corruptPath,
-    "format",
-    "ZIP archive is malformed: Invalid compressed data",
+    "malformed",
+    /^ZIP archive is malformed: Invalid (?:compressed data|CRC32)$/u,
   );
 });
+
+it.each([
+  ["ordinary.zip", "META-INF/MANIFEST.MF"],
+  ["alias.jar", "./META-INF/MANIFEST.MF"],
+  ["class.jar", "App.class"],
+])(
+  "keeps CRC failures fatal for %s outside a stored JAR manifest",
+  async (filename, name) => {
+    const root = await createTestTempDirectory("rea-zip-crc-scope-");
+    const path = join(root, filename);
+    await writeFile(path, zipArchive([{ name, data: "damaged", crc: 0 }]));
+    await expect(
+      inventoryArtifact(path, { integrity: "record-and-continue" }),
+    ).rejects.toMatchObject({
+      reason: "malformed",
+      message: "ZIP archive is malformed: Invalid CRC32",
+    });
+  },
+);
 
 it("rejects a stored ZIP member whose payload disagrees with its CRC", async () => {
   const root = await createTestTempDirectory("rea-zip-crc-");
@@ -707,35 +740,38 @@ it("rejects a stored ZIP member whose payload disagrees with its CRC", async () 
   await writeFile(path, bytes);
   await expectInventoryFailure(
     path,
-    "format",
+    "malformed",
     "ZIP archive is malformed: Invalid CRC32",
   );
 });
 
-it.each([0x04034b50, 0x06064b50])(
-  "rejects a truncated ZIP signature %i through artifact inventory",
-  async (signature) => {
+it.each([
+  ["ZIP local file header", 0x04034b50, 30],
+  ["ZIP64 EOCD record", 0x06064b50, 56],
+] as const)(
+  "reports a cut %s as truncated through artifact inventory",
+  async (_label, signature, requiredBytes) => {
     const root = await createTestTempDirectory("rea-zip-malformed-");
     const path = join(root, "truncated.zip");
     const bytes = Buffer.alloc(4);
     bytes.writeUInt32LE(signature);
     await writeFile(path, bytes);
 
-    await expectInventoryFailure(
-      path,
-      "format",
-      "ZIP archive is malformed: File format is not recognized",
-    );
+    await expectInventoryFailure(path, "truncated", {
+      extent: { availableBytes: bytes.length, requiredBytes },
+    });
   },
 );
 
-it("reports an unsupported ZIP compression method as unavailable", async () => {
+it("reports a member with an unsupported compression method as unavailable and keeps its siblings", async () => {
   const root = await createTestTempDirectory("rea-zip-method-");
   const path = join(root, "lzma.zip");
   const writer = new ZipWriter(new Uint8ArrayWriter());
   await writer.add("data.txt", new TextReader("member bytes"), { level: 0 });
+  await writer.add("readme.txt", new TextReader("sibling bytes"), {
+    level: 0,
+  });
   const bytes = Buffer.from(await writer.close());
-  // Declare LZMA (14) in both headers; REA reads only stored and Deflate data.
   const localHeader = bytes.indexOf(Buffer.from([0x50, 0x4b, 0x03, 0x04]));
   const centralHeader = bytes.indexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]));
   if (localHeader < 0 || centralHeader < 0)
@@ -744,18 +780,225 @@ it("reports an unsupported ZIP compression method as unavailable", async () => {
   bytes.writeUInt16LE(14, centralHeader + 10);
   await writeFile(path, bytes);
 
-  await expectInventoryFailure(
-    path,
-    "unavailable",
-    "ZIP archive uses an unsupported feature: Compression method not supported",
+  const inventory = await inventoryArtifact(path);
+  const limitation =
+    "ZIP member compression method 14 is unsupported; no content hash or child artifact was produced.";
+  expect(inventory.occurrences).toContainEqual(
+    expect.objectContaining({
+      logical_path: "data.txt",
+      artifact_id: null,
+      hash_status: "unavailable",
+      limitations: [limitation],
+    }),
   );
+  expect(inventory.occurrences).toContainEqual(
+    expect.objectContaining({
+      logical_path: "readme.txt",
+      hash_status: "verified",
+    }),
+  );
+  expect(inventory.nodes).toContainEqual(
+    expect.objectContaining({
+      sha256: createHash("sha256").update("sibling bytes").digest("hex"),
+    }),
+  );
+  expect(inventory.coverage).toEqual({
+    scope: "container-entries",
+    status: "complete",
+  });
 });
 
-/** Inventory one archive through the provider and expect a typed failure. */
+cliTest(
+  "names an unreadable ZIP member and extracts the other files by following the advice",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-zip-unreadable-member-");
+    const path = join(root, "mixed.zip");
+    const readable = Array.from(
+      { length: 40 },
+      (_, index) => `file-${String(index)}.txt`,
+    ).sort();
+    await writeFile(
+      path,
+      zipArchive([
+        ...readable.map((name) => ({ name, data: `bytes of ${name}` })),
+        { name: "packed.txt", data: "opaque bytes", method: 12 },
+        { name: "sealed.jar", data: "opaque bytes", method: 14 },
+      ]),
+    );
+    const extract = (outputRoot: string, occurrenceIds: readonly string[]) =>
+      cli.run({
+        arguments: [
+          "extract-artifact",
+          path,
+          "--output-root",
+          outputRoot,
+          ...occurrenceIds.flatMap((id) => ["--occurrence-id", id]),
+          "--json",
+        ],
+      });
+    const inspected = await cli.run({
+      arguments: ["inspect-artifact", path, "--detail", "complete", "--json"],
+    });
+    expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(0);
+    const { occurrences } = artifactInventoryResultSchema.parse(
+      artifactInspectionResultSchema.parse(
+        parseEvidence(inspected.json).normalized_result,
+      ).substeps[0]?.evidence?.normalized_result,
+    );
+    const sealed = occurrences.find(
+      ({ logical_path }) => logical_path === "sealed.jar",
+    );
+    if (sealed === undefined) throw new Error("Expected sealed.jar");
+
+    const refusedRoot = join(root, "refused");
+    for (const [selection, name, method] of [
+      [[], "packed.txt", "method 12"],
+      [[sealed.occurrence_id], "sealed.jar", "method 14"],
+    ] as const) {
+      const refused = await extract(refusedRoot, selection);
+      expect(refused.exitCode, refused.stdout + refused.stderr).toBe(1);
+      const failure = unavailableExtractionSchema.parse(refused.json);
+      for (const text of [failure.message, failure.remediation.action]) {
+        expect(text).toContain(name);
+        expect(text).toContain(method);
+        expect(text).toContain("rea inspect-artifact with --detail complete");
+        expect(text).toContain("--occurrence-id");
+      }
+      await expect(readdir(refusedRoot)).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+    }
+
+    const outputRoot = join(root, "extracted");
+    const extracted = await extract(
+      outputRoot,
+      occurrences
+        .filter(
+          ({ entry_kind, hash_status, logical_path }) =>
+            entry_kind === "file" &&
+            hash_status !== "unavailable" &&
+            logical_path !== ".",
+        )
+        .map(({ occurrence_id }) => occurrence_id),
+    );
+    expect(extracted.exitCode, extracted.stdout + extracted.stderr).toBe(0);
+    expect((await readdir(outputRoot)).sort()).toEqual(readable);
+    expect(await readFile(join(outputRoot, "file-7.txt"), "utf8")).toBe(
+      "bytes of file-7.txt",
+    );
+  },
+);
+
+it("keeps the recovery advice when the unreadable ZIP member has a long multi-line name", async () => {
+  const root = await createTestTempDirectory("rea-zip-long-member-name-");
+  const path = join(root, "mixed.zip");
+  await writeFile(
+    path,
+    zipArchive([
+      { name: "good.txt", data: "readable bytes" },
+      {
+        name: `first\nsecond${"x".repeat(20_000)}`,
+        data: "opaque bytes",
+        method: 12,
+      },
+    ]),
+  );
+  const target = await parseBinaryTarget(path);
+  if (!target.ok) throw target.error;
+  const result = await withArtifactClient(target.value, (client) =>
+    client.execute("extract_artifact", { output_root: join(root, "out") }),
+  );
+  if (result.ok) throw new Error("Expected extraction to be refused");
+  const { message } = projectAnalysisError(result.error);
+  expect(message).toContain(String.raw`"first\nsecond`);
+  expect(message).toContain("method 12");
+  expect(message).toContain("inspect_artifact with detail complete");
+  expect(message).toContain("occurrence_ids");
+  expect(message.length).toBeLessThan(1_000);
+});
+
+cliTest(
+  "keeps the read failure ahead of a long legacy ZIP name note",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-zip-legacy-failure-");
+    const path = join(root, "legacy.zip");
+    const raw = Buffer.concat([
+      Buffer.of(0x82),
+      Buffer.from("x".repeat(235) + ".txt"),
+    ]);
+    const name = "x".repeat(raw.length);
+    const archive = zipArchive([{ name, data: "opaque bytes", method: 14 }]);
+    await writeFile(
+      path,
+      rewriteZipMemberName(archive, name, raw, { utf8Flag: false }),
+    );
+    const outputRoot = join(root, "out");
+    const refused = await cli.run({
+      arguments: [
+        "extract-artifact",
+        path,
+        "--output-root",
+        outputRoot,
+        "--json",
+      ],
+    });
+    expect(refused.exitCode, refused.stdout + refused.stderr).toBe(1);
+    const failure = unavailableExtractionSchema.parse(refused.json);
+    for (const text of [failure.message, failure.remediation.action]) {
+      expect(text).toContain("method 14");
+      expect(text).toContain("éxxx");
+      expect(text.length).toBeLessThan(1000);
+    }
+    await expect(readdir(outputRoot)).rejects.toMatchObject({ code: "ENOENT" });
+    const inventory = await inventoryArtifact(path);
+    expect(inventory.occurrences).toContainEqual(
+      expect.objectContaining({
+        hash_status: "unavailable",
+        limitations: [
+          expect.stringContaining(raw.toString("hex")),
+          expect.stringContaining("method 14"),
+        ],
+      }),
+    );
+  },
+);
+
+it("does not suggest selecting other files when a ZIP has no readable member", async () => {
+  const root = await createTestTempDirectory("rea-zip-no-readable-member-");
+  const path = join(root, "packed.zip");
+  await writeFile(
+    path,
+    zipArchive([{ name: "packed.txt", data: "opaque bytes", method: 12 }]),
+  );
+  const target = await parseBinaryTarget(path);
+  if (!target.ok) throw target.error;
+  const result = await withArtifactClient(target.value, (client) =>
+    client.execute("extract_artifact", { output_root: join(root, "out") }),
+  );
+  if (result.ok) throw new Error("Expected extraction to be refused");
+  const { message, remediation } = projectAnalysisError(result.error);
+  for (const text of [message, remediation.action]) {
+    expect(text).toContain("packed.txt");
+    expect(text).toContain("method 12");
+    expect(text).toContain("No other file at this level");
+    expect(text).not.toContain("occurrence_ids");
+  }
+});
+
+const unavailableExtractionSchema = z.object({
+  code: z.literal("artifact_operation_failed"),
+  message: z.string(),
+  remediation: z.object({ action: z.string() }),
+  details: z.object({ reason: z.literal("unavailable") }),
+});
+
 const expectInventoryFailure = async (
   path: string,
-  reason: string,
-  detail: string,
+  kind: "malformed" | "truncated",
+  expected:
+    | string
+    | RegExp
+    | { readonly extent: { availableBytes: number; requiredBytes: number } },
 ): Promise<void> => {
   const target = await parseBinaryTarget(path);
   if (!target.ok) throw target.error;
@@ -764,7 +1007,21 @@ const expectInventoryFailure = async (
   );
   expect(result).toMatchObject({
     ok: false,
-    error: { _tag: "ArtifactOperationError", reason, detail },
+    error: {
+      _tag: "AnalysisTargetFailureError",
+      failure: {
+        kind,
+        format: "zip",
+        ...(typeof expected === "object" && !(expected instanceof RegExp)
+          ? expected
+          : {
+              detail:
+                typeof expected === "string"
+                  ? expected
+                  : expect.stringMatching(expected),
+            }),
+      },
+    },
   });
 };
 
@@ -780,10 +1037,10 @@ const zipWithUnicodePath = (
   centralExtra: Uint8Array,
 ): Buffer => {
   const placeholder = "x".repeat(rawName.length);
-  return rewriteSingleEntryZipName(
+  return rewriteZipMemberName(
     zipArchive([{ name: placeholder, data: "member bytes", centralExtra }]),
     placeholder,
     rawName,
-    false,
+    { utf8Flag: false },
   );
 };

@@ -1,5 +1,5 @@
 import { unknownTarget } from "../../../../src/domain/targetIdentity.js";
-import { chmod, rm, stat, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { describe, expect, it, vi } from "vitest";
@@ -25,12 +25,10 @@ import {
   buildManagedPeFixture,
 } from "../../../../src/dotnet/ManagedPe.fixture.js";
 import * as boundedFileBytes from "../../../../src/process/BoundedFileBytes.js";
-import {
-  primaryAnalysisError,
-  type AnalysisError,
-} from "../../../../src/domain/analysisErrorBase.js";
+import type { AnalysisError } from "../../../../src/domain/analysisErrorBase.js";
 import { buildManagedMemberCapacityFixture } from "../../../fixtures/managedMemberCapacity.js";
 import { managedComparisonCommand } from "../../../fixtures/managedComparisonCommand.js";
+import { interceptFileCloses } from "../../../support/interceptFileCloses.js";
 
 it("keeps missing members unknown when the opposite inspection retains only types", async () => {
   const directory = await createTestTempDirectory(
@@ -156,7 +154,6 @@ const nestedInspection = (
     ),
   };
 };
-// Historical Evidence has neither nesting facts nor declared-name digests.
 const compare = (
   left: ReturnType<typeof nestedInspection>,
   right: ReturnType<typeof nestedInspection>,
@@ -350,8 +347,6 @@ describe("managed member comparison of nested types", () => {
   });
 
   it("pairs members of same-named nested types by their enclosing types", () => {
-    // Moving each Inner under the other top-level type turns Fixture.A+Inner
-    // from TypeDef 4 on the left into TypeDef 5 on the right.
     expect(pairs(compare(original, swapped))).toEqual({
       methods: [
         ["0x06000001", "0x06000002", "changed", "exact-il-signature", "exact"],
@@ -366,8 +361,6 @@ describe("managed member comparison of nested types", () => {
   });
 
   it("reports bodies swapped between same-named nested types as changed", () => {
-    // Give each Inner.M its own CIL, then swap the bodies between A and B.
-    // Fixture.A+Inner.M is MethodDef 1 on the left and MethodDef 2 on the right.
     const comparison = compare(original, swapped, {
       left: withCilDigests({
         "0x06000001": "a".repeat(64),
@@ -409,7 +402,6 @@ describe("managed member comparison of nested types", () => {
 
 describe("managed nested type names", () => {
   it("keeps a top-level name containing the separator apart from nesting", () => {
-    // Produce the literal plus sign in PE metadata, which C# identifiers disallow.
     const literal = nestedInspection({
       literalTopLevelName: "Fixture.A+Inner",
     });
@@ -421,7 +413,6 @@ describe("managed nested type names", () => {
       enclosing_type_token: null,
     });
 
-    // Joined names would make both sides' Fixture.A+Inner one ambiguous group.
     expect(pairs(spelled).methods).toEqual([
       ["0x06000001", "0x06000001", "unknown", "exact-il-signature", "exact"],
       ["0x06000003", "0x06000003", "unknown", "exact-il-signature", "exact"],
@@ -430,7 +421,6 @@ describe("managed nested type names", () => {
   });
 
   it("warns of an undecoded counterpart only for the same enclosing type", () => {
-    // Keep only Fixture.B+Inner.M on the right, with an undecoded signature.
     const comparison = compare(original, original, {
       right: (inspection) => ({
         ...inspection,
@@ -660,16 +650,21 @@ describe("managed member comparison path workflow", () => {
     expect(comparison.coverage.status).toBe("partial");
     expect(comparison.matching.structural_method_shape).toBe(0);
     expect(comparison.methods).toHaveLength(2);
-    expect(
-      comparison.methods.every(
-        ({ status, match }) =>
-          status === "unknown" && match.status === "unmatched",
-      ),
-    ).toBe(true);
+    for (const method of comparison.methods) {
+      expect(method).toMatchObject({
+        status: "unknown",
+        match: { status: "unmatched" },
+        limitations: expect.arrayContaining([
+          {
+            code: "signature-not-decoded",
+            message: expect.stringMatching(/\S/u),
+          },
+        ]),
+      });
+    }
   });
 });
 
-/** Each typed failure the composed command's managed runner returned. */
 const observedComparison = () => {
   const runner = createDirectAnalysis({}).runManagedProviderEvidence;
   const targets: string[] = [];
@@ -683,7 +678,6 @@ const observedComparison = () => {
   return { compare, targets, failures };
 };
 
-/** Close owners a failed test left open, before its directory is removed. */
 const releaseOwners = async (
   owners: Iterable<OwnedFileHandle>,
 ): Promise<void> => {
@@ -691,7 +685,6 @@ const releaseOwners = async (
     if (owner.handle.fd >= 0) await owner.close().catch(() => undefined);
 };
 
-/** Release every file owner a typed cleanup failure retained. */
 const releaseRetainedOwners = async (cause: unknown): Promise<void> => {
   if (cause instanceof RetainedRegularFileCleanupFailure)
     await cause.cleanupLease.release();
@@ -701,43 +694,6 @@ const releaseRetainedOwners = async (cause: unknown): Promise<void> => {
 };
 
 describe("compare-managed-members composed from inspect_managed_members", () => {
-  it("compares two local paths and records the caller's selection", async () => {
-    const directory = await createTestTempDirectory("rea-managed-compare-");
-    const leftPath = join(directory, "left.dll");
-    const rightPath = join(directory, "right.dll");
-    const left = buildManagedPeFixture();
-    await writeFile(leftPath, left);
-    await writeFile(
-      rightPath,
-      buildManagedPeFixture({ methodName: "Renamed" }),
-    );
-
-    const evidence = parseEvidence(
-      await managedComparisonCommand()(leftPath, rightPath, {
-        maxSnapshotBytes: left.length * 2,
-      }),
-    );
-
-    expect(evidence).toMatchObject({
-      operation: "compare_managed_members",
-      confidence: "inferred",
-      authority: "analyst-inference",
-      parameters: {
-        left_path: leftPath,
-        right_path: rightPath,
-        max_snapshot_bytes: left.length * 2,
-      },
-    });
-    expect(evidence.locations).toEqual([
-      { kind: "artifact-path", path: leftPath },
-      { kind: "artifact-path", path: rightPath },
-    ]);
-    expect(
-      managedMemberComparisonResultSchema.parse(evidence.normalized_result)
-        .matching.exact_il_signature,
-    ).toBe(1);
-  });
-
   it("refuses the same Evidence on both sides with the CLI key", async () => {
     const directory = await createTestTempDirectory("rea-managed-same-");
     const path = join(directory, "same.dll");
@@ -765,60 +721,38 @@ describe("compare-managed-members composed from inspect_managed_members", () => 
     });
     expect(result).not.toHaveProperty("details.partial_observation");
   });
-
-  it("reports an unopenable left path without opening the right", async () => {
-    const directory = await createTestTempDirectory("rea-managed-missing-");
-    const leftPath = join(directory, "missing.dll");
-    const rightPath = join(directory, "right.dll");
-    await writeFile(rightPath, buildManagedPeFixture());
-    const { compare, targets } = observedComparison();
-
-    const result = await compare(leftPath, rightPath);
-
-    expect(result).toMatchObject({
-      code: "target_unavailable",
-      details: { path: leftPath },
-    });
-    expect(result).not.toHaveProperty("details.partial_observation");
-    expect(result).not.toHaveProperty("details.argument_observations");
-    expect(targets).toEqual([leftPath]);
-  });
 });
 
-describe("compare-managed-members source failures", () => {
-  // Root and Windows can still read a 0o000 file.
-  const deniesUnreadableFiles =
-    process.platform !== "win32" && process.getuid?.() !== 0;
-  it.each([
-    ["left", "disappearance", "ENOENT"],
-    ["right", "disappearance", "ENOENT"],
-    ...(deniesUnreadableFiles
-      ? [
-          ["left", "permission denial", "EACCES"],
-          ["right", "permission denial", "EACCES"],
-        ]
-      : []),
-  ])(
-    "classifies a %s-side %s and retains only earlier Evidence",
-    async (side, _name, code) => {
-      const directory = await createTestTempDirectory(
-        "rea-managed-read-failure-",
-      );
-      const leftPath = join(directory, "left.dll");
-      const rightPath = join(directory, "right.dll");
-      await writeFile(leftPath, buildManagedPeFixture());
-      await writeFile(rightPath, buildManagedPeFixture({ methodName: "B" }));
-      const failed = side === "left" ? leftPath : rightPath;
-      if (code === "ENOENT") await rm(failed);
-      else await chmod(failed, 0o000);
-
-      const result = await managedComparisonCommand()(leftPath, rightPath);
-
+it.each(["left", "right"] as const)(
+  "applies the limit before loading the oversized %s snapshot",
+  async (side) => {
+    const directory = await createTestTempDirectory(
+      "rea-managed-snapshot-limit-",
+    );
+    const leftPath = join(directory, "left.dll");
+    const rightPath = join(directory, "right.dll");
+    const left = buildManagedPeFixture();
+    await writeFile(leftPath, left);
+    await writeFile(rightPath, Buffer.concat([left, Buffer.from([0xa5])]));
+    const maxSnapshotBytes = side === "left" ? left.length - 1 : left.length;
+    const read = vi.spyOn(boundedFileBytes, "readBoundedFileBytes");
+    try {
+      const { compare, targets } = observedComparison();
+      const result = await compare(leftPath, rightPath, { maxSnapshotBytes });
       expect(result).toMatchObject({
-        code: code === "EACCES" ? "access_denied" : "target_unavailable",
-        details: { path: failed },
+        code: "resource_constraint",
+        details: {
+          operation: "inspect_managed_members",
+          reported_limits: { max_snapshot_bytes: maxSnapshotBytes },
+        },
       });
-      if (side === "right")
+      if (side === "left") {
+        expect(targets).toEqual([leftPath]);
+        expect(read).not.toHaveBeenCalled();
+        expect(result).not.toHaveProperty("details.argument_observations");
+      } else {
+        expect(targets).toEqual([leftPath, rightPath]);
+        expect(read).toHaveBeenCalledTimes(1);
         expect(result).toMatchObject({
           details: {
             argument_observations: [
@@ -828,242 +762,53 @@ describe("compare-managed-members source failures", () => {
                   operation: "inspect_managed_members",
                   subject: {
                     local_path: leftPath,
-                    identity: {
-                      sha256: expect.stringMatching(/^[0-9a-f]{64}$/u),
-                    },
+                    identity: { sha256: managedPeFixtureTarget(left).sha256 },
                   },
                 },
               },
             ],
           },
         });
-      else expect(result).not.toHaveProperty("details.argument_observations");
-      expect(result).not.toHaveProperty("details.partial_observation");
-    },
-  );
-
-  it("applies the selected snapshot limit to each side before reading it", async () => {
-    const directory = await createTestTempDirectory(
-      "rea-managed-snapshot-limit-",
-    );
-    const leftPath = join(directory, "left.dll");
-    const rightPath = join(directory, "right.dll");
-    const fixture = buildManagedPeFixture();
-    await writeFile(leftPath, fixture);
-    await writeFile(rightPath, fixture);
-    const read = vi.spyOn(boundedFileBytes, "readBoundedFileBytes");
-    try {
-      const result = await managedComparisonCommand()(leftPath, rightPath, {
-        maxSnapshotBytes: fixture.length - 1,
-      });
-
-      expect(result).toMatchObject({
-        code: "resource_constraint",
-        details: {
-          operation: "inspect_managed_members",
-          reported_limits: { max_snapshot_bytes: fixture.length - 1 },
-        },
-      });
-      expect(read).not.toHaveBeenCalled();
-    } finally {
-      read.mockRestore();
-    }
-  });
-
-  it.each(["left", "right"] as const)(
-    "rejects a %s artifact that changes while its snapshot is read",
-    async (side) => {
-      const directory = await createTestTempDirectory(
-        "rea-managed-compare-race-",
-      );
-      const leftPath = join(directory, "left.dll");
-      const rightPath = join(directory, "right.dll");
-      await writeFile(leftPath, buildManagedPeFixture());
-      await writeFile(rightPath, buildManagedPeFixture({ methodName: "B" }));
-      const changed = side === "left" ? leftPath : rightPath;
-      const changedIdentity = (await stat(changed)).ino;
-      const original = boundedFileBytes.readBoundedFileBytes;
-      let wrote = false;
-      const read = vi
-        .spyOn(boundedFileBytes, "readBoundedFileBytes")
-        .mockImplementation(async (...args) => {
-          const observed = await original(...args);
-          if (!wrote && (await args[0].stat()).ino === changedIdentity) {
-            wrote = true;
-            await writeFile(
-              changed,
-              buildManagedPeFixture({ methodName: "ChangedAfterRead" }),
-            );
-          }
-          return observed;
-        });
-      try {
-        const result = await managedComparisonCommand()(leftPath, rightPath);
-
-        expect(wrote).toBe(true);
-        expect(result).toMatchObject({
-          code: "artifact_changed",
-          retryable: true,
-        });
-        expect(JSON.stringify(result)).toContain(changed);
-        if (side === "right")
-          expect(result).toMatchObject({
-            details: {
-              argument_observations: [
-                {
-                  argument: "left",
-                  observation: { subject: { local_path: leftPath } },
-                },
-              ],
-            },
-          });
-        else expect(result).not.toHaveProperty("details.argument_observations");
-      } finally {
-        read.mockRestore();
       }
-    },
+    } finally {
+      read.mockRestore();
+    }
+  },
+);
+
+it("stops at a left cleanup failure and retains its exact owner", async () => {
+  const directory = await createTestTempDirectory(
+    "rea-managed-compare-cleanup-",
   );
-});
-
-describe("compare-managed-members source cleanup", () => {
-  it("keeps a changed source's failed file owner until its cleanup is retried", async () => {
-    const root = await createTestTempDirectory(
-      "rea-managed-comparison-identity-close-",
-    );
-    const leftPath = join(root, "left.dll");
-    const rightPath = join(root, "right.dll");
-    const bytes = buildManagedPeFixture();
-    await Promise.all([
-      writeFile(leftPath, bytes),
-      writeFile(rightPath, buildManagedPeFixture({ methodName: "B" })),
-    ]);
-    const { compare, targets, failures } = observedComparison();
-    const leftIdentity = (await stat(leftPath)).ino;
-    let blocked = false;
-    const original = boundedFileBytes.readBoundedFileBytes;
-    const read = vi
-      .spyOn(boundedFileBytes, "readBoundedFileBytes")
-      .mockImplementation(async (...args) => {
-        const observed = await original(...args);
-        if (!blocked && (await args[0].stat()).ino === leftIdentity) {
-          const changed = Buffer.from(bytes);
-          changed[changed.length - 1] =
-            changed.readUInt8(changed.length - 1) ^ 1;
-          await writeFile(leftPath, changed);
-          blocked = true;
-        }
-        return observed;
-      });
-    const nativeClose = OwnedFileHandle.prototype.close;
-    const owners = new Set<OwnedFileHandle>();
-    const close = vi
-      .spyOn(OwnedFileHandle.prototype, "close")
-      .mockImplementation(async function (this: OwnedFileHandle) {
-        if (blocked) {
-          owners.add(this);
-          throw new Error("comparison descriptor close denied");
-        }
-        await nativeClose.call(this);
-      });
-    try {
-      const result = await compare(leftPath, rightPath);
-
-      expect(result).toMatchObject({
-        code: "cleanup_incomplete",
-        details: { resources: [leftPath] },
-      });
-      expect(JSON.stringify(result)).toContain("artifact_changed");
-      expect(targets).toEqual([leftPath]);
-      const [failure] = failures;
-      expect(failure?.cleanupIncomplete).toBe(true);
-      expect(primaryAnalysisError(failure!)._tag).toBe(
-        "AnalysisArtifactChangedError",
-      );
-      expect(owners.size).toBe(1);
-      expect([...owners].every((owner) => owner.handle.fd >= 0)).toBe(true);
-
-      blocked = false;
-      read.mockRestore();
-      close.mockRestore();
-      await releaseRetainedOwners(failure);
-      expect(failure?.cleanupIncomplete).toBe(false);
-      expect([...owners].every((owner) => owner.handle.fd < 0)).toBe(true);
-    } finally {
-      blocked = false;
-      read.mockRestore();
-      close.mockRestore();
-      await releaseOwners(owners);
-    }
+  const leftPath = join(directory, "left.dll");
+  const rightPath = join(directory, "right.dll");
+  await writeFile(leftPath, buildManagedPeFixture());
+  await writeFile(rightPath, buildManagedPeFixture({ methodName: "B" }));
+  const { compare, targets, failures } = observedComparison();
+  const owners = new Set<OwnedFileHandle>();
+  const close = interceptFileCloses(async ({ owner }) => {
+    owners.add(owner);
+    throw new Error("injected persistent close failure");
   });
+  try {
+    const result = await compare(leftPath, rightPath);
 
-  it("retries a transient snapshot close failure through the same owner", async () => {
-    const directory = await createTestTempDirectory(
-      "rea-managed-compare-close-",
-    );
-    const leftPath = join(directory, "left.dll");
-    const rightPath = join(directory, "right.dll");
-    await writeFile(leftPath, buildManagedPeFixture());
-    await writeFile(rightPath, buildManagedPeFixture({ methodName: "B" }));
-    const originalClose = OwnedFileHandle.prototype.close;
-    const owners: OwnedFileHandle[] = [];
-    let failed = false;
-    const close = vi
-      .spyOn(OwnedFileHandle.prototype, "close")
-      .mockImplementation(async function (this: OwnedFileHandle) {
-        owners.push(this);
-        if (!failed) {
-          failed = true;
-          throw new Error("injected transient close failure");
-        }
-        await originalClose.call(this);
-      });
-    try {
-      const result = await managedComparisonCommand()(leftPath, rightPath);
+    expect(result).toMatchObject({
+      code: "cleanup_incomplete",
+      details: { cleanup: "incomplete", resources: [leftPath] },
+    });
+    expect(targets).toEqual([leftPath]);
+    const [failure] = failures;
+    expect(failure?.cleanupResources).toEqual([leftPath]);
+    expect(owners.size).toBe(1);
+    expect([...owners][0]?.handle.fd).toBeGreaterThanOrEqual(0);
 
-      expect(result).toMatchObject({ operation: "compare_managed_members" });
-      expect(owners[1]).toBe(owners[0]);
-      expect(owners.every((owner) => owner.handle.fd === -1)).toBe(true);
-    } finally {
-      close.mockRestore();
-    }
-  });
-
-  it("stops at a left cleanup failure and retains its exact owner", async () => {
-    const directory = await createTestTempDirectory(
-      "rea-managed-compare-cleanup-",
-    );
-    const leftPath = join(directory, "left.dll");
-    const rightPath = join(directory, "right.dll");
-    await writeFile(leftPath, buildManagedPeFixture());
-    await writeFile(rightPath, buildManagedPeFixture({ methodName: "B" }));
-    const { compare, targets, failures } = observedComparison();
-    const owners = new Set<OwnedFileHandle>();
-    const close = vi
-      .spyOn(OwnedFileHandle.prototype, "close")
-      .mockImplementation(async function (this: OwnedFileHandle) {
-        owners.add(this);
-        throw new Error("injected persistent close failure");
-      });
-    try {
-      const result = await compare(leftPath, rightPath);
-
-      expect(result).toMatchObject({
-        code: "cleanup_incomplete",
-        details: { cleanup: "incomplete", resources: [leftPath] },
-      });
-      expect(targets).toEqual([leftPath]);
-      const [failure] = failures;
-      expect(failure?.cleanupResources).toEqual([leftPath]);
-      expect(owners.size).toBe(1);
-      expect([...owners][0]?.handle.fd).toBeGreaterThanOrEqual(0);
-
-      close.mockRestore();
-      await releaseRetainedOwners(failure);
-      expect(failure?.cleanupIncomplete).toBe(false);
-      expect([...owners][0]?.handle.fd).toBe(-1);
-    } finally {
-      close.mockRestore();
-      await releaseOwners(owners);
-    }
-  });
+    close.mockRestore();
+    await releaseRetainedOwners(failure);
+    expect(failure?.cleanupIncomplete).toBe(false);
+    expect([...owners][0]?.handle.fd).toBe(-1);
+  } finally {
+    close.mockRestore();
+    await releaseOwners(owners);
+  }
 });

@@ -9,7 +9,6 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 const execute = promisify(execFile);
 
-/** A tree holding the scanner under test and the modules it imports. */
 const scannerFixture = async (
   prefix: string,
 ): Promise<{ scanner: string; source: string; bridge: string }> => {
@@ -20,7 +19,6 @@ const scannerFixture = async (
   await Promise.all([mkdir(scripts), mkdir(source), mkdir(bridge)]);
   const scanner = join(scripts, "scan-todos.mjs");
   await copyFile(join(process.cwd(), "scripts/scan-todos.mjs"), scanner);
-  // The scanner resolves @babel/parser from the checkout that owns it.
   await symlink(
     join(process.cwd(), "node_modules"),
     join(root, "node_modules"),
@@ -58,7 +56,6 @@ describe("tech-debt marker scan", () => {
       stdout: "No tech-debt markers found.\n",
     });
 
-    // The earlier quoted marker must not consume the real one on the same line.
     await writeFile(
       join(source, "mixed.ts"),
       `export const sample = "${marker}: quoted"; // ${marker}: real store\n`,

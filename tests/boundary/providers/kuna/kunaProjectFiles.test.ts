@@ -1,6 +1,7 @@
-import { expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import {
+  createKunaProjectSourceScanner,
   parseKunaExportSummary,
   parseKunaInventory,
   scanKunaAssembly,
@@ -24,7 +25,6 @@ const SOURCE = [
   "",
 ].join("\n");
 
-/** Feed the text in fixed-size pieces so headers straddle chunk boundaries. */
 async function* chunked(
   text: string | Buffer,
   size: number,
@@ -35,7 +35,6 @@ async function* chunked(
 }
 
 it("splits Kuna's .c into function blocks at any chunk size", async () => {
-  // SOURCE is ASCII, so string offsets are byte offsets.
   const starts = [
     SOURCE.indexOf("// Function: main"),
     SOURCE.indexOf("// Function: operator new"),
@@ -79,6 +78,39 @@ it("splits Kuna's .c into function blocks at any chunk size", async () => {
   );
 });
 
+it("retains split UTF-8 headers and byte spans when the input buffer is reused", () => {
+  const preamble = "// generated\n";
+  const first = "// Function: café @ 0x10\nvoid a() {}\n";
+  const second = "// Function: 雪 @ 0x20\nvoid b() {}\n";
+  const source = Buffer.from(preamble + first + second);
+  const scanner = createKunaProjectSourceScanner({ decompiled: 2, failed: 0 });
+  const scratch = Buffer.alloc(1);
+  for (const byte of source) {
+    scratch[0] = byte;
+    scanner.push(scratch);
+    scratch.fill(0xff);
+  }
+  expect(scanner.finish()).toEqual({
+    ok: true,
+    value: [
+      {
+        name: "café",
+        address: "0x10",
+        cOffset: Buffer.byteLength(preamble),
+        cLength: Buffer.byteLength(first),
+        error: null,
+      },
+      {
+        name: "雪",
+        address: "0x20",
+        cOffset: Buffer.byteLength(preamble + first),
+        cLength: Buffer.byteLength(second),
+        error: null,
+      },
+    ],
+  });
+});
+
 it.each([
   [
     "a header count that disagrees with Kuna's summary",
@@ -103,12 +135,6 @@ it.each([
     "// Function: a @ 0x10\n\n// Function: b @ 0x10\n\n",
     { decompiled: 2, failed: 0 },
     "repeats address 0x10",
-  ],
-  [
-    "an overlong header line",
-    `// Function: ${"x".repeat(70_000)} @ 0x10\n`,
-    { decompiled: 1, failed: 0 },
-    "too long",
   ],
 ] as const)("refuses %s", async (_case, source, summary, reason) => {
   expect(await scanKunaProjectSource(chunked(source, 4096), summary)).toEqual({
@@ -138,7 +164,7 @@ it("reads the callable inventory, ignoring fields a later release adds", () => {
           {
             name: "_inflate",
             address: 4294995696,
-            address_hex: "0x100006ef0",
+            address_hex: "0x0100006ef0",
             aliases: ["inflate"],
             object_location: null,
             size: 252,
@@ -149,14 +175,17 @@ it("reads the callable inventory, ignoring fields a later release adds", () => {
     ),
   ).toEqual({
     ok: true,
-    value: [
-      {
-        name: "_inflate",
-        address: "0x100006ef0",
-        aliases: ["inflate"],
-        size: 252,
-      },
-    ],
+    value: {
+      functions: [
+        {
+          name: "_inflate",
+          address: "0x0100006ef0",
+          aliases: ["inflate"],
+          size: 252,
+        },
+      ],
+      bounds: null,
+    },
   });
   expect(parseKunaInventory("functions: 1")).toEqual({
     ok: false,
@@ -191,7 +220,6 @@ it("indexes code listings and data labels in Kuna's .asm", async () => {
   const scanned = await scanKunaAssembly(chunked(asm, 5));
   if (!scanned.ok) throw new Error(scanned.error);
   const main = scanned.value.code.get("0x1000");
-  // Offsets are bytes; the header's em dash is three of them.
   expect(
     Buffer.from(asm)
       .subarray(main?.offset, (main?.offset ?? 0) + (main?.length ?? 0))
@@ -211,6 +239,7 @@ it("indexes code listings and data labels in Kuna's .asm", async () => {
 
 it.each([
   {
+    format: ".c",
     scan: (bytes: Buffer) =>
       scanKunaProjectSource(chunked(bytes, 1), { decompiled: 1, failed: 0 }),
     prefix: '#include "sample.h"\n\n',
@@ -218,23 +247,17 @@ it.each([
     tail: " @ 0x1000\n",
   },
   {
+    format: ".asm",
     scan: (bytes: Buffer) => scanKunaAssembly(chunked(bytes, 1)),
     prefix: "; code\n",
     head: "",
     tail: ":  ; 0x1000",
   },
 ])(
-  "validates complete structural lines before indexing them",
+  "keeps replacement characters and split names in $format structural lines",
   async ({ scan, prefix, head, tail }) => {
     const bytesWithName = (name: Buffer) =>
       Buffer.concat([Buffer.from(prefix + head), name, Buffer.from(tail)]);
-    const invalid = await scan(bytesWithName(Buffer.from([0xff])));
-    expect(invalid).toEqual({
-      ok: false,
-      error: expect.stringContaining(
-        `the structural line at byte ${Buffer.byteLength(prefix)} is not valid UTF-8`,
-      ),
-    });
     const valid = await scan(bytesWithName(Buffer.from("�Δ")));
     const functions = valid.ok
       ? "code" in valid.value
@@ -246,3 +269,126 @@ it.each([
     ]);
   },
 );
+
+it("refuses inventory rows with an invalid address, alias or size", () => {
+  for (const invalid of [
+    { functions: [{ name: "x", address_hex: "0xABC", aliases: [], size: 0 }] },
+    { functions: [{ name: "x", address_hex: "0x10", aliases: [7], size: 0 }] },
+    { functions: [{ name: "x", address_hex: "0x10", aliases: [], size: -1 }] },
+    { functions: "not-an-array" },
+  ]) {
+    expect(parseKunaInventory(JSON.stringify(invalid))).toMatchObject({
+      ok: false,
+      error: expect.stringContaining(
+        "the function inventory does not match Kuna's document:",
+      ),
+    });
+  }
+});
+
+describe("Kuna streaming line-scanner chunk boundary parity", () => {
+  it("handles empty lines, overlong skipped lines, cross-chunk kept lines, and unterminated EOF lines across chunk sizes", async () => {
+    const padding = "x".repeat(70_000);
+    const body = `  ${padding}`;
+    const header = "entry:  ; 0x1000";
+    const asm = [
+      "",
+      header,
+      body,
+      "",
+      "; --- data ---",
+      "",
+      "g_val:  ; 0x2000 = dat_2000",
+    ].join("\n");
+    const expectedLen = Buffer.byteLength(`${header}\n${body}\n\n`);
+    for (const chunkSize of [1, 3, 17, 4096, 131_072]) {
+      const scanned = await scanKunaAssembly(chunked(asm, chunkSize));
+      if (!scanned.ok) throw new Error(scanned.error);
+      expect([...scanned.value.code.values()]).toEqual([
+        {
+          name: "entry",
+          address: "0x1000",
+          offset: 1,
+          length: expectedLen,
+        },
+      ]);
+      expect([...scanned.value.data]).toEqual([["0x2000", "g_val"]]);
+    }
+    const overlongHeader = `${header}\n// kept_${padding}\n`;
+    expect(await scanKunaAssembly(chunked(overlongHeader, 16))).toEqual({
+      ok: false,
+      error: `the line at byte ${String(Buffer.byteLength(`${header}\n`))} is too long`,
+    });
+  });
+});
+
+describe("Kuna streaming line-scanner single-chunk fast-path refusals", () => {
+  const padding = "x".repeat(70_000);
+
+  it.each([
+    {
+      format: ".c",
+      scan: (chunks: AsyncIterable<Buffer>) =>
+        scanKunaProjectSource(chunks, { decompiled: 2, failed: 0 }),
+      skippedPrefix: Buffer.from('#include "sample.h"\n'),
+      validLine: Buffer.from("// Function: ok @ 0x1000\n"),
+      malformedLine: Buffer.concat([
+        Buffer.from("// Function: "),
+        Buffer.from([0xff]),
+        Buffer.from(" @ 0x1010\n"),
+      ]),
+      overlongLine: Buffer.from(`// Function: ${padding} @ 0x1010\n`),
+    },
+    {
+      format: ".asm",
+      scan: (chunks: AsyncIterable<Buffer>) => scanKunaAssembly(chunks),
+      skippedPrefix: Buffer.from("  00001000: c3                        RET\n"),
+      validLine: Buffer.from("entry:  ; 0x1000\n"),
+      malformedLine: Buffer.concat([
+        Buffer.from("bad_"),
+        Buffer.from([0xff]),
+        Buffer.from(":  ; 0x1010\n"),
+      ]),
+      overlongLine: Buffer.from(`fn_${padding}:  ; 0x1010\n`),
+    },
+  ])(
+    "refuses single-chunk malformed UTF-8 and overlong kept $format lines with exact byte offsets",
+    async ({ scan, skippedPrefix, validLine, malformedLine, overlongLine }) => {
+      const cases = [
+        {
+          failingLine: malformedLine,
+          errorAt: (byteOffset: number) =>
+            `the structural line at byte ${String(byteOffset)} is not valid UTF-8`,
+        },
+        {
+          failingLine: overlongLine,
+          errorAt: (byteOffset: number) =>
+            `the line at byte ${String(byteOffset)} is too long`,
+        },
+      ] as const;
+      for (const { failingLine, errorAt } of cases) {
+        const singleChunk = Buffer.concat([validLine, failingLine]);
+        const singleExpected = { ok: false, error: errorAt(validLine.length) };
+        expect(await scan(chunked(singleChunk, singleChunk.length))).toEqual(
+          singleExpected,
+        );
+        expect(await scan(chunked(singleChunk, 7))).toEqual(singleExpected);
+        const unterminated = singleChunk.subarray(0, -1);
+        expect(await scan(chunked(unterminated, unterminated.length))).toEqual(
+          singleExpected,
+        );
+        expect(
+          await scan(
+            (async function* () {
+              yield skippedPrefix;
+              yield singleChunk;
+            })(),
+          ),
+        ).toEqual({
+          ok: false,
+          error: errorAt(skippedPrefix.length + validLine.length),
+        });
+      }
+    },
+  );
+});

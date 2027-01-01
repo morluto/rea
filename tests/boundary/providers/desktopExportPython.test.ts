@@ -35,7 +35,6 @@ import { withheldSettings } from "../../../src/domain/desktop/appWithheld.js";
 import { withheldSettingsClass } from "../../../src/domain/desktop/appExportWithheld.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
-/** Keep the exported Python helpers out of the host command-line size limit. */
 const execPython = async (
   args: string[],
   options: ExecFileSyncOptionsWithStringEncoding,
@@ -57,7 +56,6 @@ const execPython = async (
   );
 };
 
-/** The exported module's view format for each file, run with only its standard library imports. */
 const pythonFormats = async (files: readonly (readonly [string, string])[]) => {
   const imports = PYTHON_IMPORTS.split("\n")
     .filter((line) => !line.includes("agentenv_protocol"))
@@ -152,7 +150,6 @@ it("keeps JSON Lines holding a number it cannot read exactly as text, as REA doe
   );
 });
 
-/** The exported module's UTF-16 seed respelling of each file, from /home/ada to /home/user, as hex. */
 const pythonUtf16Respelled = async (files: readonly string[]) => {
   const imports = PYTHON_IMPORTS.split("\n")
     .filter((line) => !line.includes("agentenv_protocol"))
@@ -405,7 +402,11 @@ _ensure_state_aliases(home)
         stdio: "pipe",
       },
     ),
-  ).rejects.toThrow();
+  ).rejects.toMatchObject({
+    stderr: expect.stringContaining(
+      "FileExistsError: Cannot restore selected state alias; path already exists",
+    ),
+  });
   expect(await readFile(join(other, "settings"), "utf8")).toBe("preserve");
 
   const empty = join(root, "empty-home");
@@ -423,7 +424,6 @@ _ensure_state_aliases(home)
     await readFile(join(empty, ".config", "notes", "new.ini"), "utf8"),
   ).toBe("new settings");
 
-  // An older capture does not establish the missing target's kind.
   const unknown = join(root, "unknown-home");
   await mkdir(unknown);
   await execPython(["-I", "-B", "-c", program, emptySeed, unknown, "null"], {
@@ -437,7 +437,6 @@ _ensure_state_aliases(home)
   });
 });
 
-/** A stand-in xprop answering the root window list and each window's class and state from a table. */
 const fakeXprop = async (windows: Record<string, string>) => {
   const bin = await createTestTempDirectory("desktop-xprop-");
   const table = JSON.stringify(windows);
@@ -565,7 +564,6 @@ it.each([
   },
 );
 
-/** The exported module's JSON verdict for each text, with only its standard library imports: its view or its error. */
 const pythonJson = async (texts: readonly string[]) => {
   const imports = PYTHON_IMPORTS.split("\n")
     .filter((line) => !line.includes("agentenv_protocol"))
@@ -609,7 +607,6 @@ it("refuses the JSON numbers REA's state view refuses, as JSON with an error rat
   });
 });
 
-/** The exported module's format, view and error for each named text, and REA's for the same bytes. */
 const textViews = async (
   files: readonly (readonly [string, string])[],
   policy: DesktopViewPolicy = DESKTOP_VIEW_DEFAULTS,
@@ -644,6 +641,29 @@ for name, text in json.load(sys.stdin):
   });
   return { python, rea };
 };
+
+it("retains the same bounded text prefix and complete count in both readers", async () => {
+  const files = [
+    ["empty.txt", ""],
+    ["blank.txt", "\n"],
+    ["mixed.txt", "one\r\ntwo\n\n"],
+    ["literal.txt", "one\rtwo\u2028three\u0085four\r"],
+    ["many.txt", "event\r\n".repeat(20_000) + "last\r"],
+  ] as const;
+  const views = await textViews(files, desktopViewPolicy({ text_lines: 2 }));
+  expect(views.python).toEqual(views.rea);
+  expect(views.rea.map((view) => view.view)).toEqual([
+    { lines: [], line_count: 0, truncated: false },
+    { lines: [""], line_count: 1, truncated: false },
+    { lines: ["one", "two"], line_count: 3, truncated: true },
+    {
+      lines: ["one\rtwo\u2028three\u0085four\r"],
+      line_count: 1,
+      truncated: false,
+    },
+    { lines: ["event", "event"], line_count: 20_001, truncated: true },
+  ]);
+});
 
 it("applies the selected desktop view budgets equally in TypeScript and emitted Python", async () => {
   const files = [
@@ -749,7 +769,7 @@ it("reads text nested past Python's recursion limit as JSON only when all of it 
 });
 
 it("refuses JSON and key files over 4 MiB as REA does, telling JSON apart from text without parsing it", async () => {
-  const objects = `[{}${",{}".repeat(1_400_000)}]`;
+  const objects = `[{}${`,${" ".repeat(9)}{}`.repeat(355_000)}]`;
   const files = [
     ["objects.json", objects],
     ["objects", `${objects.slice(0, -1)}}`],
@@ -829,7 +849,6 @@ print(json.dumps({"deep": deep, "peak": peak, "edge": _deeper_than(nested, 501),
   ) as { deep: boolean; peak: number; edge: boolean; over: boolean };
 
   expect(result).toMatchObject({ deep: false, edge: false, over: true });
-  // Queuing each member of the 800,000-item list traced about 51 MB.
   expect(result.peak).toBeLessThan(1024 * 1024);
 });
 

@@ -5,6 +5,8 @@ import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory
 
 import { expect, it } from "vitest";
 
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+
 import { ArtifactReaderFailure } from "../resources/ArtifactReader.js";
 import { ArtifactResourceScope } from "../resources/ArtifactResourceScope.js";
 import type { StableArtifactFileSystem } from "../resources/readStableArtifact.js";
@@ -13,7 +15,7 @@ import { AnalysisCancelledError } from "../domain/analysisErrorCore.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import type { AnalysisPartialObservation } from "../domain/analysisErrorBase.js";
 import { captureSqliteDatabaseSnapshot } from "./SqliteDatabaseSnapshot.js";
-import { SQLITE_DATABASE_LIMITS } from "./SqliteDatabaseLimits.js";
+import { DEFAULT_SQLITE_INPUT_BYTES } from "../domain/sqlite/sqliteDatabase.js";
 import { sqliteDatabaseDialect } from "./SqliteDatabaseFailures.js";
 
 it("tags an exact caller reason at snapshot admission", async () => {
@@ -21,38 +23,34 @@ it("tags an exact caller reason at snapshot admission", async () => {
   const reason = { requested: "cancel at snapshot admission" };
   const controller = new AbortController();
   controller.abort(reason);
-  const resourceScope = new ArtifactResourceScope();
+  const resourceScope = closedAfterTest(new ArtifactResourceScope());
 
-  try {
-    const failure = await captureSqliteDatabaseSnapshot(
+  const failure = await captureSqliteDatabaseSnapshot(
+    join(workspace, "selected.db"),
+    join(workspace, "private"),
+    resourceScope,
+    controller.signal,
+  ).then(
+    () => {
+      throw new Error("Expected cancellation at snapshot admission");
+    },
+    (cause: unknown) => cause,
+  );
+  expect(failure).toBeInstanceOf(ArtifactReaderFailure);
+  expect(failure).toMatchObject({
+    reason: "cancelled",
+    cancellation: { reason },
+  });
+  const projected = classifyProviderFailure(
+    failure,
+    sqliteDatabaseDialect(
       join(workspace, "selected.db"),
-      join(workspace, "private"),
-      resourceScope,
+      "artifact-read",
       controller.signal,
-    ).then(
-      () => {
-        throw new Error("Expected cancellation at snapshot admission");
-      },
-      (cause: unknown) => cause,
-    );
-    expect(failure).toBeInstanceOf(ArtifactReaderFailure);
-    expect(failure).toMatchObject({
-      reason: "cancelled",
-      cancellation: { reason },
-    });
-    const projected = classifyProviderFailure(
-      failure,
-      sqliteDatabaseDialect(
-        join(workspace, "selected.db"),
-        "artifact-read",
-        controller.signal,
-      ),
-    );
-    expect(projected).toBeInstanceOf(AnalysisCancelledError);
-    expect(projected.cause).toBe(reason);
-  } finally {
-    await resourceScope.close();
-  }
+    ),
+  );
+  expect(projected).toBeInstanceOf(AnalysisCancelledError);
+  expect(projected.cause).toBe(reason);
 });
 
 it("keeps the exact caller reason when cancellation lands at final snapshot verification", async () => {
@@ -78,31 +76,27 @@ it("keeps the exact caller reason when cancellation lands at final snapshot veri
     },
     open: async (path, flags) => open(path, flags),
   };
-  const resourceScope = new ArtifactResourceScope();
+  const resourceScope = closedAfterTest(new ArtifactResourceScope());
 
-  try {
-    const failure = await captureSqliteDatabaseSnapshot(
-      databasePath,
-      privateRoot,
-      resourceScope,
-      controller.signal,
-      fileSystem,
-    ).then(
-      () => {
-        throw new Error("Expected cancellation during final verification");
-      },
-      (cause: unknown) => cause,
-    );
-    const projected = classifyProviderFailure(
-      failure,
-      sqliteDatabaseDialect(databasePath, "artifact-read", controller.signal),
-    );
-    expect(journalStats).toBe(2);
-    expect(projected).toBeInstanceOf(AnalysisCancelledError);
-    expect(projected.cause).toBe(reason);
-  } finally {
-    await resourceScope.close();
-  }
+  const failure = await captureSqliteDatabaseSnapshot(
+    databasePath,
+    privateRoot,
+    resourceScope,
+    controller.signal,
+    fileSystem,
+  ).then(
+    () => {
+      throw new Error("Expected cancellation during final verification");
+    },
+    (cause: unknown) => cause,
+  );
+  const projected = classifyProviderFailure(
+    failure,
+    sqliteDatabaseDialect(databasePath, "artifact-read", controller.signal),
+  );
+  expect(journalStats).toBe(2);
+  expect(projected).toBeInstanceOf(AnalysisCancelledError);
+  expect(projected.cause).toBe(reason);
 });
 
 it("reports filesystem sizes above the safe-integer range exactly before opening files", async () => {
@@ -136,63 +130,65 @@ it("reports filesystem sizes above the safe-integer range exactly before opening
     },
     open,
   };
-  const resourceScope = new ArtifactResourceScope();
+  const resourceScope = closedAfterTest(new ArtifactResourceScope());
 
-  try {
-    const failure = await captureSqliteDatabaseSnapshot(
-      databasePath,
-      privateRoot,
-      resourceScope,
-      undefined,
-      fileSystem,
-    ).then(
-      () => {
-        throw new Error("Expected the oversized snapshot to be refused");
-      },
-      (cause: unknown) => cause,
-    );
-    const projected = projectAnalysisError(
-      classifyProviderFailure(
-        failure,
-        sqliteDatabaseDialect(databasePath, "artifact-read"),
-      ),
-    );
-    expect(failure).toMatchObject({
-      _tag: "AnalysisResourceConstraintError",
-      operation: "inspect_sqlite_database",
-      resource: "file-size",
-      reportedLimits: {
-        sqlite_snapshot_input_bytes: SQLITE_DATABASE_LIMITS.inputBytes,
+  const failure = await captureSqliteDatabaseSnapshot(
+    databasePath,
+    privateRoot,
+    resourceScope,
+    undefined,
+    fileSystem,
+  ).then(
+    () => {
+      throw new Error("Expected the oversized snapshot to be refused");
+    },
+    (cause: unknown) => cause,
+  );
+  const projected = projectAnalysisError(
+    classifyProviderFailure(
+      failure,
+      sqliteDatabaseDialect(databasePath, "artifact-read"),
+    ),
+  );
+  expect(failure).toMatchObject({
+    _tag: "AnalysisResourceConstraintError",
+    operation: "inspect_sqlite_database",
+    resource: "file-size",
+    reportedLimits: {
+      sqlite_snapshot_input_bytes: DEFAULT_SQLITE_INPUT_BYTES,
+      observed_sqlite_snapshot_input_bytes: (
+        databaseBytes + walBytes
+      ).toString(),
+    },
+  });
+  expect(projected).toMatchObject({
+    code: "resource_constraint",
+    category: "resource_constraint",
+    retryable: false,
+    details: {
+      reported_limits: {
+        sqlite_snapshot_input_bytes: DEFAULT_SQLITE_INPUT_BYTES,
         observed_sqlite_snapshot_input_bytes: (
           databaseBytes + walBytes
         ).toString(),
       },
-      remediationAction: expect.stringContaining(
-        "smaller offline SQLite snapshot",
-      ),
-    });
-    expect(projected).toMatchObject({
-      code: "resource_constraint",
-      category: "resource_constraint",
-      retryable: false,
-      details: {
-        reported_limits: {
-          sqlite_snapshot_input_bytes: SQLITE_DATABASE_LIMITS.inputBytes,
-          observed_sqlite_snapshot_input_bytes: (
-            databaseBytes + walBytes
-          ).toString(),
-        },
+      limit: {
+        control_kind: "parameter",
+        parameter: "producer_limits.input_bytes",
+        effective_value: DEFAULT_SQLITE_INPUT_BYTES,
+        unit: "bytes",
+        minimum: 1,
+        maximum: Number.MAX_SAFE_INTEGER,
+        default_value: DEFAULT_SQLITE_INPUT_BYTES,
+        applies_at: "next_call",
       },
-      remediation: {
-        action: expect.stringContaining("supported export workflow"),
-      },
-    });
-    await expect(readdir(privateRoot)).rejects.toMatchObject({
-      code: "ENOENT",
-    });
-  } finally {
-    await resourceScope.close();
-  }
+      refusal: { kind: "adjustable_budget" },
+    },
+  });
+  expect(projected.details?.limit).not.toHaveProperty("required_value");
+  await expect(readdir(privateRoot)).rejects.toMatchObject({
+    code: "ENOENT",
+  });
 });
 
 it.each([
@@ -245,41 +241,53 @@ it.each([
         throw limitFailure;
       },
     };
-    const resourceScope = new ArtifactResourceScope();
+    const resourceScope = closedAfterTest(new ArtifactResourceScope());
 
-    try {
-      const failure = await captureSqliteDatabaseSnapshot(
-        databasePath,
-        join(workspace, "private"),
-        resourceScope,
-        undefined,
-        fileSystem,
-      ).then(
-        () => {
-          throw new Error("Expected the changed snapshot to be rejected");
-        },
-        (cause: unknown) => cause,
-      );
-      expect(failure).toMatchObject({ reason: "integrity" });
-      if (retainCleanup)
-        expect(failure).toMatchObject({
-          cleanup,
-          cause: expect.any(ArtifactReaderFailure),
-        });
-      expect(failure).toMatchObject({ partialObservation, details });
-      const projectedFailure = classifyProviderFailure(
-        failure,
-        sqliteDatabaseDialect(databasePath, "artifact-read"),
-      );
-      if (retainCleanup) {
-        expect(projectedFailure).toBeInstanceOf(ProviderCleanupError);
-        expect(projectedFailure).toMatchObject({
-          cleanupIncomplete: true,
-          cleanupResources: cleanup.resources,
-        });
-      }
-    } finally {
-      await resourceScope.close();
+    const failure = await captureSqliteDatabaseSnapshot(
+      databasePath,
+      join(workspace, "private"),
+      resourceScope,
+      undefined,
+      fileSystem,
+    ).then(
+      () => {
+        throw new Error("Expected the changed snapshot to be rejected");
+      },
+      (cause: unknown) => cause,
+    );
+    expect(failure).toMatchObject({ reason: "integrity" });
+    if (retainCleanup)
+      expect(failure).toMatchObject({
+        cleanup,
+        cause: expect.any(ArtifactReaderFailure),
+      });
+    else expect((failure as ArtifactReaderFailure).cause).toBe(primary);
+    expect(failure).toMatchObject({ partialObservation, details });
+    const projectedFailure = classifyProviderFailure(
+      failure,
+      sqliteDatabaseDialect(databasePath, "artifact-read"),
+    );
+    if (retainCleanup) {
+      expect(projectedFailure).toBeInstanceOf(ProviderCleanupError);
+      expect(projectedFailure).toMatchObject({
+        cleanupIncomplete: true,
+        cleanupResources: cleanup.resources,
+      });
+    } else {
+      expect(projectedFailure).toMatchObject({
+        _tag: "AnalysisArtifactChangedError",
+        cleanupIncomplete: false,
+        cleanupResources: [],
+      });
     }
+    expect(projectAnalysisError(projectedFailure)).toMatchObject({
+      code: retainCleanup ? "cleanup_incomplete" : "artifact_changed",
+      category: "integrity_mismatch",
+      details: {
+        operation: "inspect_sqlite_database",
+        path: databasePath,
+        integrity_check: "container-identity",
+      },
+    });
   },
 );

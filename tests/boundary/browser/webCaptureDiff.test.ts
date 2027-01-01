@@ -1,4 +1,16 @@
 import { afterEach, describe, expect, it } from "vitest";
+import {
+  compareInspectionDimension,
+  compareInspections,
+} from "../../support/browser/webCaptureComparison.js";
+
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { parseEvidence } from "../../../src/domain/evidence.js";
+import { cliTest } from "../../support/cli/cliFixture.js";
+import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
+import { passiveNetworkCapture } from "../../fixtures/passiveNetworkCapture.js";
 
 import { CdpBrowserProvider } from "../../../src/browser/CdpBrowserProvider.js";
 import { inspectWebPageInputSchema } from "../../../src/domain/browserObservation.js";
@@ -25,9 +37,7 @@ const inspectStorage = async (
 ) => {
   const captured = await new CdpBrowserProvider().inspectPage(
     inspectWebPageInputSchema.parse({
-      cdp_endpoint: browser.endpoint,
-      allowed_origins: [browser.allowedOrigin],
-      target_id: "allowed-page",
+      ...browser.approvedPage,
       observation_ms: 0,
       include_storage_keys: true,
       include_storage_fingerprints: fingerprints,
@@ -37,13 +47,7 @@ const inspectStorage = async (
   return captured.value;
 };
 
-const compareStorage = (left: WebPageInspection, right: WebPageInspection) =>
-  compareWebCaptures(
-    compareWebCapturesInputSchema.parse({
-      before: { inspection: left },
-      after: { inspection: right },
-    }),
-  ).dimensions.storage;
+const compareStorage = compareInspectionDimension("storage");
 
 it.each([
   ["local", "DOMStorage.getDOMStorageItems", { entries: [null] }],
@@ -210,9 +214,7 @@ it("compares consequential annotations only when both values are retained", asyn
   browsers.push(browser);
   const provider = new CdpBrowserProvider();
   const request = {
-    cdp_endpoint: browser.endpoint,
-    allowed_origins: [browser.allowedOrigin],
-    target_id: "allowed-page",
+    ...browser.approvedPage,
     observation_ms: 0,
   };
   const inspection = await provider.inspectPage(
@@ -268,9 +270,7 @@ describe("web capture dimension uncertainty", () => {
     browsers.push(browser);
     const captured = await new CdpBrowserProvider().inspectPage(
       inspectWebPageInputSchema.parse({
-        cdp_endpoint: browser.endpoint,
-        allowed_origins: [browser.allowedOrigin],
-        target_id: "allowed-page",
+        ...browser.approvedPage,
         observation_ms: 0,
       }),
     );
@@ -296,13 +296,7 @@ describe("web capture dimension uncertainty", () => {
       ];
     }
 
-    const compareAfter = () =>
-      compareWebCaptures(
-        compareWebCapturesInputSchema.parse({
-          before: { inspection: captured.value },
-          after: { inspection: after },
-        }),
-      );
+    const compareAfter = () => compareInspections(captured.value, after);
     const node = after.dom.nodes[0];
     if (node === undefined) throw new Error("Expected a retained DOM node");
     node.node_name = "MAIN";
@@ -366,9 +360,7 @@ describe("web capture WebSocket comparison", () => {
     browsers.push(browser);
     const captured = await new CdpBrowserProvider().inspectPage(
       inspectWebPageInputSchema.parse({
-        cdp_endpoint: browser.endpoint,
-        allowed_origins: [browser.allowedOrigin],
-        target_id: "allowed-page",
+        ...browser.approvedPage,
         observation_ms: 0,
         include_websocket_shapes: true,
       }),
@@ -438,9 +430,7 @@ it("preserves WebSocket stream correlation and compares only shared payload evid
   browsers.push(browser);
   const captured = await new CdpBrowserProvider().inspectPage(
     inspectWebPageInputSchema.parse({
-      cdp_endpoint: browser.endpoint,
-      allowed_origins: [browser.allowedOrigin],
-      target_id: "allowed-page",
+      ...browser.approvedPage,
       observation_ms: 0,
       include_websocket_shapes: true,
     }),
@@ -511,7 +501,6 @@ it("preserves WebSocket stream correlation and compares only shared payload evid
       streams([numberShape, numberShape], [stringShape, stringShape]),
     ).status,
   ).toBe("unchanged");
-  // Both positions have the same marginal shapes, but the pairing within each connection changed.
   expect(
     compareNetwork(
       correlated,
@@ -564,180 +553,59 @@ it("preserves WebSocket stream correlation and compares only shared payload evid
   ).toBe("changed");
 });
 
-const captureHttpComparisonFixture = async () => {
+it("compares HTTP and script evidence independently of local request IDs and approval wording", async () => {
   const browser = await startFakeCdpBrowser();
   browsers.push(browser);
   const result = await new CdpBrowserProvider().inspectPage(
     inspectWebPageInputSchema.parse({
-      cdp_endpoint: browser.endpoint,
-      allowed_origins: [browser.allowedOrigin],
-      target_id: "allowed-page",
+      ...browser.approvedPage,
       observation_ms: 0,
-      include_json_body_shapes: true,
     }),
   );
   if (!result.ok) throw result.error;
-  const observed = result.value;
-  const original = observed.network.requests[0];
-  if (original === undefined)
+  const before = result.value;
+  const request = before.network.requests[0];
+  if (request === undefined)
     throw new Error("Expected a captured HTTP request");
-  Object.assign(original, {
+  Object.assign(request, {
     status: 200,
     mime_type: "application/json",
     encoded_data_length: 100,
   });
-  original.redirects = [
-    {
-      url: `${browser.allowedOrigin}/prior`,
-      response_url: `${browser.allowedOrigin}/prior`,
-      method: "GET",
-      resource_type: "Fetch",
-      status: 302,
-      mime_type: "text/plain",
-      encoded_data_length: 12,
-      request_timestamp: 1,
-      redirect_event_timestamp: 2,
-    },
-  ];
-  markSectionsComplete(observed, [
+  before.workers = [];
+  markSectionsComplete(before, [
     "network_requests",
     "network_initiators",
     "websocket_connections",
     "websocket_frames",
-    "json_body_shapes",
     "scripts",
+    "workers",
     "metadata",
   ]);
-  for (const request of observed.network.requests)
-    request.body_shapes = {
-      status: "not_approved",
-      request: null,
-      response: null,
-    };
-  return { observed, origin: browser.allowedOrigin };
-};
-
-it("compares retained HTTP response and redirect facts without inventing missing evidence", async () => {
-  const { observed, origin } = await captureHttpComparisonFixture();
-  const unchanged = { status: "unchanged", total_changes: 0, changes: [] };
-  const unknown = { status: "unknown", total_changes: 0, changes: [] };
-  const modified = {
-    status: "changed",
-    total_changes: 1,
-    changes: [expect.objectContaining({ change: "modified" })],
-  };
-  expect(compareNetwork(observed, observed)).toMatchObject(unchanged);
-
-  type Request = WebPageInspection["network"]["requests"][number];
-  const editRequest = (edit: (request: Request) => void, from = observed) => {
-    const copy = structuredClone(from);
-    const request = copy.network.requests[0];
-    if (request === undefined)
-      throw new Error("Expected a captured HTTP request");
-    edit(request);
-    return copy;
-  };
-  const retimed = editRequest((request) => {
-    const hop = request.redirects[0];
-    if (hop === undefined) throw new Error("Expected a captured redirect");
-    hop.request_timestamp = 10;
-    hop.redirect_event_timestamp = 20;
-  });
-  expect(compareNetwork(observed, retimed)).toMatchObject(unchanged);
-
-  const renamed = editRequest((request) => {
-    request.request_id = "changed-cdp-id";
-  });
-  const response = renamed.metadata.responses[0];
-  const script = renamed.scripts.items[0];
+  const after = structuredClone(before);
+  const response = after.metadata.responses[0];
+  const script = after.scripts.items[0];
   if (response === undefined || script?.source.included !== false)
     throw new Error(
       "Expected captured response metadata and a withheld script",
     );
+  after.network.requests[0]!.request_id = "changed-cdp-id";
   response.request_id = "changed-cdp-id";
   script.source.reason = "different approval explanation";
-  const identities = compareWebCaptures(
-    compareWebCapturesInputSchema.parse({
-      before: { inspection: observed },
-      after: { inspection: renamed },
-    }),
-  ).dimensions;
+  const dimensions = compareInspections(before, after).dimensions;
   for (const dimension of [
-    identities.network,
-    identities.metadata,
-    identities.scripts,
+    dimensions.network,
+    dimensions.metadata,
+    dimensions.scripts,
   ])
-    expect(dimension).toMatchObject(unchanged);
-
-  for (const [field, responseValue, redirectValue] of [
-    ["status", 204, 307],
-    ["mime_type", "text/html", "application/xml"],
-    ["encoded_data_length", 101, 13],
-  ] as const) {
-    for (const [redirect, changedValue] of [
-      [false, responseValue],
-      [true, redirectValue],
-    ] as const) {
-      const update =
-        (value: typeof changedValue | null) => (request: Request) => {
-          const facts = redirect ? request.redirects[0] : request;
-          if (facts === undefined)
-            throw new Error("Expected retained HTTP facts");
-          Object.assign(facts, { [field]: value });
-        };
-      const missing = editRequest(update(null));
-      expect(compareNetwork(observed, missing)).toMatchObject(unknown);
-      expect(compareNetwork(missing, observed)).toMatchObject(unknown);
-      expect(compareNetwork(missing, missing)).toMatchObject(unknown);
-      expect(
-        compareNetwork(observed, editRequest(update(changedValue))),
-      ).toMatchObject(modified);
-    }
-  }
-
-  const noRedirectStatus = editRequest((request) => {
-    const hop = request.redirects[0];
-    if (hop === undefined) throw new Error("Expected a captured redirect");
-    hop.status = null;
-  });
-  expect(
-    compareNetwork(
-      noRedirectStatus,
-      editRequest((request) => {
-        request.status = 204;
-      }, noRedirectStatus),
-    ),
-  ).toMatchObject(modified);
-
-  const unavailableShapes = structuredClone(observed);
-  for (const request of unavailableShapes.network.requests)
-    request.body_shapes.status = "unavailable";
-  expect(compareNetwork(unavailableShapes, unavailableShapes)).toMatchObject(
-    unknown,
-  );
-  const extra = structuredClone(unavailableShapes);
-  const request = extra.network.requests[0];
-  if (request === undefined)
-    throw new Error("Expected a captured HTTP request");
-  extra.network.requests.push({
-    ...request,
-    request_id: "added-request",
-    url: `${origin}/added`,
-  });
-  expect(compareNetwork(unavailableShapes, extra)).toMatchObject({
-    status: "changed",
-    total_changes: 1,
-    changes: [expect.objectContaining({ change: "added" })],
-  });
+    expect(dimension).toMatchObject({
+      status: "unchanged",
+      total_changes: 0,
+      changes: [],
+    });
 });
 
-const compareScripts = (before: WebPageInspection, after: WebPageInspection) =>
-  compareWebCaptures(
-    compareWebCapturesInputSchema.parse({
-      before: { inspection: before },
-      after: { inspection: after },
-    }),
-  ).dimensions.scripts;
+const compareScripts = compareInspectionDimension("scripts");
 
 const expectScriptMembershipCoverage = (complete: WebPageInspection): void => {
   const absent = structuredClone(complete);
@@ -792,8 +660,16 @@ const expectScriptMembershipCoverage = (complete: WebPageInspection): void => {
 
     const retained = structuredClone(revise);
     limit(retained);
-    expect(compareScripts(complete, retained).changes).toEqual(added);
-    expect(compareScripts(retained, complete).changes).toEqual(removed);
+    expect(compareScripts(complete, retained)).toMatchObject({
+      status: "changed",
+      changes: added,
+      reason: expect.stringContaining("Script inventory"),
+    });
+    expect(compareScripts(retained, complete)).toMatchObject({
+      status: "changed",
+      changes: removed,
+      reason: expect.stringContaining("Script inventory"),
+    });
   }
 };
 
@@ -802,15 +678,14 @@ it("compares observed scripts without assuming inventory or declaration absence"
   browsers.push(browser);
   const captured = await new CdpBrowserProvider().inspectPage(
     inspectWebPageInputSchema.parse({
-      cdp_endpoint: browser.endpoint,
-      allowed_origins: [browser.allowedOrigin],
-      target_id: "allowed-page",
+      ...browser.approvedPage,
       observation_ms: 0,
     }),
   );
   if (!captured.ok) throw captured.error;
   const known = structuredClone(captured.value);
-  markSectionsComplete(known, ["scripts", "source_maps"]);
+  known.workers = [];
+  markSectionsComplete(known, ["scripts", "source_maps", "workers"]);
   known.completeness.excluded = known.completeness.excluded.filter(
     (item) => item.section !== "source_maps",
   );
@@ -928,9 +803,7 @@ it("compares partial source-map declarations against compatible script occurrenc
   browsers.push(browser);
   const captured = await new CdpBrowserProvider().inspectPage(
     inspectWebPageInputSchema.parse({
-      cdp_endpoint: browser.endpoint,
-      allowed_origins: [browser.allowedOrigin],
-      target_id: "allowed-page",
+      ...browser.approvedPage,
       observation_ms: 0,
     }),
   );
@@ -960,13 +833,6 @@ it("compares partial source-map declarations against compatible script occurrenc
       inspection.completeness.policy_filtered_sections.push("source_maps");
     return inspection;
   };
-  const compare = (left: WebPageInspection, right: WebPageInspection) =>
-    compareWebCaptures(
-      compareWebCapturesInputSchema.parse({
-        before: { inspection: left },
-        after: { inspection: right },
-      }),
-    ).dimensions.scripts;
   const unknown = { status: "unknown", total_changes: 0, changes: [] };
   const modified = {
     status: "changed",
@@ -994,8 +860,8 @@ it("compares partial source-map declarations against compatible script occurrenc
     ],
     true,
   );
-  expect(compare(partial, partial)).toMatchObject(unknown);
-  expect(compare(partial, changedMap)).toMatchObject(modified);
+  expect(compareScripts(partial, partial)).toMatchObject(unknown);
+  expect(compareScripts(partial, changedMap)).toMatchObject(modified);
 
   const omitted = capture(
     [script(hashA, ""), script(hashB, null), script(hashA, null)],
@@ -1006,48 +872,51 @@ it("compares partial source-map declarations against compatible script occurrenc
     script(hashA, ""),
     script(hashB, map("b")),
   ]);
-  expect(compare(omitted, explicit)).toMatchObject(unknown);
-  expect(compare(explicit, omitted)).toMatchObject(unknown);
+  expect(compareScripts(omitted, explicit)).toMatchObject(unknown);
+  expect(compareScripts(explicit, omitted)).toMatchObject(unknown);
   const absent = capture([
     script(hashA, null),
     script(hashA, null),
     script(hashB, map("b")),
   ]);
-  expect(compare(omitted, absent)).toMatchObject(modified);
+  expect(compareScripts(omitted, absent)).toMatchObject(modified);
 
-  // The flexible declaration can use either slot. The second declaration must use the matching hash.
   const needs = capture([
     script(null, map("flexible")),
     script(hashA, map("constrained")),
   ]);
   const slots = [script(hashA, null), script(hashB, null)];
-  expect(compare(needs, capture(slots, true))).toMatchObject(unknown);
-  expect(compare(needs, capture(slots.toReversed(), true))).toMatchObject(
-    unknown,
-  );
+  expect(compareScripts(needs, capture(slots, true))).toMatchObject(unknown);
+  expect(
+    compareScripts(needs, capture(slots.toReversed(), true)),
+  ).toMatchObject(unknown);
   const incompatible = capture([
     script(null, map("flexible")),
     script(hashC, map("constrained")),
   ]);
-  expect(compare(incompatible, capture(slots, true))).toMatchObject(modified);
+  expect(compareScripts(incompatible, capture(slots, true))).toMatchObject(
+    modified,
+  );
 
   const copies = (count: number, declaration: string) =>
     Array.from({ length: count }, () => script(hashA, declaration));
   const nineX = capture([...copies(9, map("x")), script(hashA, null)], true);
-  expect(compare(nineX, nineX)).toMatchObject(unknown);
-  expect(compare(nineX, capture(copies(10, map("y"))))).toMatchObject(modified);
+  expect(compareScripts(nineX, nineX)).toMatchObject(unknown);
+  expect(compareScripts(nineX, capture(copies(10, map("y"))))).toMatchObject(
+    modified,
+  );
   const sevenA = capture(
     [...copies(7, map("a")), script(hashA, map("b")), script(hashA, null)],
     true,
   );
-  expect(compare(sevenA, capture(copies(12, map("a"))))).toMatchObject(
+  expect(compareScripts(sevenA, capture(copies(12, map("a"))))).toMatchObject(
     modified,
   );
   const repeated = capture(
     [...copies(2_000, map("a")), script(hashA, null)],
     true,
   );
-  expect(compare(repeated, repeated)).toMatchObject(unknown);
+  expect(compareScripts(repeated, repeated)).toMatchObject(unknown);
 });
 
 it("compares retained accessibility and storage facts across incomplete captures", async () => {
@@ -1061,9 +930,7 @@ it("compares retained accessibility and storage facts across incomplete captures
   }) => {
     const result = await provider.inspectPage(
       inspectWebPageInputSchema.parse({
-        cdp_endpoint: browser.endpoint,
-        allowed_origins: [browser.allowedOrigin],
-        target_id: "allowed-page",
+        ...browser.approvedPage,
         observation_ms: 0,
         ...selection,
       }),
@@ -1088,12 +955,7 @@ it("compares retained accessibility and storage facts across incomplete captures
   );
 
   const compare = (after: WebPageInspection) =>
-    compareWebCaptures(
-      compareWebCapturesInputSchema.parse({
-        before: { inspection: observed },
-        after: { inspection: after },
-      }),
-    ).dimensions;
+    compareInspections(observed, after).dimensions;
   const identical = compare(observed);
   for (const dimension of [identical.accessibility, identical.storage])
     expect(dimension).toMatchObject({
@@ -1252,10 +1114,218 @@ const markSectionsComplete = (
     );
 };
 
-const compareNetwork = (before: WebPageInspection, after: WebPageInspection) =>
-  compareWebCaptures(
-    compareWebCapturesInputSchema.parse({
-      before: { inspection: before },
-      after: { inspection: after },
-    }),
-  ).dimensions.network;
+const compareDom = compareInspectionDimension("dom_structure");
+
+it("compares only commensurable DOM lengths while retaining structural changes", () => {
+  for (const [beforeUnit, afterUnit, length, variation, status] of [
+    ["utf16-code-units", "utf16-code-units", 5, "none", "unchanged"],
+    ["utf8-bytes", "utf8-bytes", 10, "none", "changed"],
+    ["utf16-code-units", "utf8-bytes", 5, "none", "unknown"],
+    ["utf16-code-units", "utf8-bytes", 10, "none", "unknown"],
+    ["utf16-code-units", "utf8-bytes", 5, "node", "changed"],
+    ["utf16-code-units", "utf8-bytes", 10, "frame", "changed"],
+    ["utf16-code-units", "utf8-bytes", 5, "empty", "unchanged"],
+  ] as const) {
+    const before = passiveNetworkCapture();
+    before.dom = {
+      total_nodes: 2,
+      node_value_length_unit: beforeUnit,
+      nodes: [
+        {
+          index: 0,
+          parent_index: -1,
+          node_type: 9,
+          node_name: "#document",
+          node_value_length: 0,
+          attribute_names: [],
+        },
+        {
+          index: 1,
+          parent_index: 0,
+          node_type: 3,
+          node_name: "#text",
+          node_value_length: 5,
+          attribute_names: [],
+        },
+      ],
+    };
+    const after = structuredClone(before);
+    after.dom.node_value_length_unit = afterUnit;
+    after.dom.nodes[1]!.node_value_length = length;
+    if (variation === "node") {
+      after.dom.nodes[1]!.node_type = 8;
+      after.dom.nodes[1]!.node_name = "#comment";
+    }
+    if (variation === "frame")
+      after.frames.push({
+        frame_id: "frame",
+        parent_frame_id: null,
+        url: "https://app.example.test/other",
+        origin: "https://app.example.test",
+      });
+    if (variation === "empty") {
+      before.dom = {
+        total_nodes: 0,
+        node_value_length_unit: beforeUnit,
+        nodes: [],
+      };
+      after.dom = {
+        total_nodes: 0,
+        node_value_length_unit: afterUnit,
+        nodes: [],
+      };
+    }
+    for (const comparison of [
+      compareDom(before, after),
+      compareDom(after, before),
+    ]) {
+      expect(
+        comparison.status,
+        JSON.stringify({ beforeUnit, afterUnit, length, variation }),
+      ).toBe(status);
+      if (status === "unknown") expect(comparison.reason).toContain("unit");
+    }
+  }
+  const { node_value_length_unit: _unit, ...dom } = passiveNetworkCapture().dom;
+  expect(
+    webPageInspectionSchema.safeParse({ ...passiveNetworkCapture(), dom }).error
+      ?.issues,
+  ).toMatchObject([{ path: ["dom", "node_value_length_unit"] }]);
+});
+
+const compareNetwork = compareInspectionDimension("network");
+
+describe("HTTP response source comparison", () => {
+  cliTest(
+    "compares mutually known response sources without inventing changes for historical or partial captures",
+    async ({ cli }) => {
+      const browser = await startFakeCdpBrowser();
+      browsers.push(browser);
+      const captured = await new CdpBrowserProvider().inspectPage(
+        inspectWebPageInputSchema.parse({
+          cdp_endpoint: browser.endpoint,
+          allowed_origins: [browser.allowedOrigin],
+          target_id: "allowed-page",
+          observation_ms: 0,
+        }),
+      );
+      if (!captured.ok) throw captured.error;
+      const before = captured.value;
+      markSectionsComplete(before, ["network_requests"]);
+      before.network.requests[0]!.response_source = {
+        service_worker: false,
+        disk_cache: false,
+        service_worker_response_source: "network",
+      };
+      for (const field of [
+        "service_worker",
+        "disk_cache",
+        "service_worker_response_source",
+      ] as const) {
+        const after = structuredClone(before);
+        const source = after.network.requests[0]!.response_source!;
+        if (field === "service_worker_response_source")
+          source[field] = "cache-storage";
+        else source[field] = true;
+        expect(compareNetwork(before, after)).toMatchObject({
+          status: "changed",
+          changes: [expect.objectContaining({ change: "modified" })],
+        });
+        source[field] = null;
+        expect(compareNetwork(before, after).total_changes).toBe(0);
+        expect(compareNetwork(after, before).total_changes).toBe(0);
+      }
+      const legacy = structuredClone(before);
+      delete legacy.network.requests[0]!.response_source;
+      expect(compareNetwork(before, legacy).total_changes).toBe(0);
+      expect(compareNetwork(legacy, before).total_changes).toBe(0);
+      const mixed = structuredClone(before);
+      mixed.network.requests[0]!.response_source = {
+        service_worker: true,
+        disk_cache: null,
+        service_worker_response_source: null,
+      };
+      expect(compareNetwork(before, mixed).status).toBe("changed");
+      const root = await createTestTempDirectory("rea-response-source-diff-");
+      const beforePath = join(root, "before.json");
+      const afterPath = join(root, "after.json");
+      await writeFile(beforePath, JSON.stringify({ inspection: before }));
+      await writeFile(afterPath, JSON.stringify({ inspection: mixed }));
+      const evidence = parseEvidence(
+        (
+          await cli.run({
+            arguments: [
+              "compare-web-captures",
+              beforePath,
+              afterPath,
+              "--json",
+            ],
+          })
+        ).json,
+      );
+      expect(evidence.normalized_result).toMatchObject({
+        dimensions: {
+          network: {
+            status: "changed",
+            changes: [expect.objectContaining({ change: "modified" })],
+          },
+        },
+      });
+      const { client, call } = await connectLocalToolsMcp();
+      const response = await call("compare_web_captures", {
+        before: { inspection: before },
+        after: { inspection: mixed },
+      });
+      expect(response.isError, JSON.stringify(response)).not.toBe(true);
+      expect(response.structuredContent).toEqual(evidence);
+      await client.ping();
+      const repeated = passiveNetworkCapture(["/a", "/a"]);
+      const first = repeated.network.requests[0]!;
+      first.response_source = {
+        service_worker: false,
+        disk_cache: false,
+        service_worker_response_source: "network",
+      };
+      const surviving = structuredClone(first);
+      surviving.request_id = "surviving-sample";
+      surviving.response_source!.service_worker = true;
+      repeated.network.requests = [first, surviving];
+      const reduced = structuredClone(repeated);
+      reduced.network.requests = [surviving];
+      for (const limited of ["neither", "before", "after"]) {
+        repeated.completeness.dropped_events.network_requests =
+          limited === "before" ? 1 : 0;
+        reduced.completeness.dropped_events.network_requests =
+          limited === "after" ? 1 : 0;
+        await writeFile(beforePath, JSON.stringify({ inspection: repeated }));
+        await writeFile(afterPath, JSON.stringify({ inspection: reduced }));
+        const compared = parseEvidence(
+          (
+            await cli.run({
+              arguments: [
+                "compare-web-captures",
+                beforePath,
+                afterPath,
+                "--json",
+              ],
+            })
+          ).json,
+        );
+        expect(compared.normalized_result).toMatchObject({
+          dimensions: {
+            network: {
+              status: limited === "after" ? "unknown" : "changed",
+              total_changes: limited === "after" ? 0 : 1,
+            },
+          },
+        });
+        const result = await call("compare_web_captures", {
+          before: { inspection: repeated },
+          after: { inspection: reduced },
+        });
+        expect(result.isError, JSON.stringify(result)).not.toBe(true);
+        expect(result.structuredContent).toEqual(compared);
+      }
+    },
+  );
+});

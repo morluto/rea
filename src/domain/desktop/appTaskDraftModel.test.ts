@@ -17,7 +17,6 @@ const STRING = "uMUM2QvoIZjRj";
 const INT = "uC0y4gxFPBxQT";
 const attribute = (id: string, name: string, type: string) =>
   `<ownedAttribute xmi:type="uml:Property" xmi:id="${id}" name="${name}" visibility="private" type="${type}"/>`;
-/** A model: data types, two classes of attributes, the class diagram's boxes, the id counter, and the tree view mirroring the model by id. */
 const model = (added: string, height: string, counter: string) =>
   `<xmi:XMI xmlns:xmi="x" xmlns:uml="u"><uml:Model xmi:id="m1" name="UML Model"><packagedElement xmi:type="uml:Model" xmi:id="Logical_View" name="Logical View"><uml:Package xmi:id="Datatypes" name="Datatypes"><packagedElement xmi:type="uml:DataType" xmi:id="${INT}" name="int"/><packagedElement xmi:type="uml:DataType" xmi:id="${STRING}" name="string"/></uml:Package><packagedElement xmi:type="uml:Class" xmi:id="u3dEaKzAZMUjj" name="Book">${attribute("unJOJYqtTrFmw", "title", STRING)}${attribute("ufuOeMM0RJQRU", "isbn", STRING)}</packagedElement><packagedElement xmi:type="uml:Class" xmi:id="u6wBR4Z5TqyET" name="Member">${attribute("u0xTeAOXDVGS9", "name", STRING)}${attribute("uJiGZsdCWAH42", "memberId", INT)}${added}</packagedElement><xmi:Extension extender="umbrello"><diagrams><diagram xmi.id="uOOLUpU1ZgvZX" name="class diagram"><widgets><classwidget xmi.id="u6wBR4Z5TqyET" localid="uiLi0eQjS7TpP" x="574" y="150" width="116" height="${height}"/><classwidget xmi.id="u3dEaKzAZMUjj" localid="uR6uLy6layctB" x="234" y="150" width="96" height="52"/></widgets></diagram></diagrams></xmi:Extension></packagedElement></uml:Model><xmi:Extension extender="umbrello"><docsettings uniqueid="${counter}"/><codegeneration lastobject="${counter}"/><listview><listitem id="Logical_View" type="801"><listitem id="${STRING}" type="829"/><listitem id="u6wBR4Z5TqyET" type="813"><listitem id="uJiGZsdCWAH42" type="814"/><listitem id="u0xTeAOXDVGS9" type="814"/>${added === "" ? "" : '<listitem id="ubcgF2AWfBmHh" type="814"/>'}</listitem></listitem></listview></xmi:Extension></xmi:XMI>`;
 const SEED = model("", "52", "uAmSta7YLvI1L");
@@ -72,7 +71,6 @@ describe("draftTaskFiles for a UML model, as Umbrello saves one", () => {
       "[name=listitem][@id=ubcgF2AWfBmHh]": "view_state",
       "[name=classwidget][@x=574]/attributes/height": "layout",
     });
-    // No selector names an element by an id of random case.
     expect(file.values.map(({ pointer }) => pointer).join()).not.toMatch(
       /xmi\.id=/u,
     );
@@ -95,25 +93,36 @@ describe("draftTaskFiles for a UML model, as Umbrello saves one", () => {
   });
 });
 
+const zippedModel = (
+  text: string,
+  others: readonly JsonValue[] = [],
+  reportedSize = text.length,
+): JsonValue => ({
+  entries: [
+    {
+      name: "library.xmi",
+      size: reportedSize,
+      sha256: "a".repeat(64),
+      format: "xml",
+      view: xml(text),
+      view_error: null,
+    },
+    ...others,
+  ],
+  entry_count: 1 + others.length,
+  truncated: false,
+});
+
 describe("draftTaskFiles for a zipped UML model", () => {
   it("checks the new attribute's type in a zipped model, whose data types only the archive's entries hold", () => {
     const ZIP = "Documents/library.zip";
-    const zipped = (text: string): JsonValue => ({
-      entries: [
-        {
-          name: "library.xmi",
-          size: text.length,
-          sha256: "a".repeat(64),
-          format: "xml",
-          view: xml(text),
-          view_error: null,
-        },
-      ],
-      entry_count: 1,
-      truncated: false,
-    });
     const [file] = draftOf({
-      [ZIP]: statePath("document", "zip", zipped(SEED), zipped(email(STRING))),
+      [ZIP]: statePath(
+        "document",
+        "zip",
+        zippedModel(SEED),
+        zippedModel(email(STRING)),
+      ),
     });
     const passes = (text: string) =>
       evaluateTaskChecks(
@@ -121,7 +130,7 @@ describe("draftTaskFiles for a zipped UML model", () => {
           ...check,
           id: `c${String(index)}`,
         })),
-        new Map([[ZIP, { format: "zip", view: zipped(text) }]]),
+        new Map([[ZIP, { format: "zip", view: zippedModel(text) }]]),
       ).map(({ passed }) => passed);
 
     const member = `/entries/[name=library.xmi]/view${MEMBER}`;
@@ -146,28 +155,21 @@ describe("draftTaskFiles for a zipped UML model", () => {
   });
   it("does not treat XML-shaped JSON in another entry as an XML type reference", () => {
     const declaration = `<packagedElement xmi:type="uml:DataType" xmi:id="${STRING}" name="string"/>`;
-    const zipped = (text: string): JsonValue => ({
-      entries: [
-        {
-          name: "library.xmi",
-          size: text.length,
-          sha256: "a".repeat(64),
-          format: "xml",
-          view: xml(text.replace(declaration, "")),
-          view_error: null,
-        },
-        {
-          name: "other.json",
-          size: 1,
-          sha256: "b".repeat(64),
-          format: "json",
-          view: { name: "type", attributes: { id: STRING }, children: [] },
-          view_error: null,
-        },
-      ],
-      entry_count: 2,
-      truncated: false,
-    });
+    const zipped = (text: string): JsonValue =>
+      zippedModel(
+        text.replace(declaration, ""),
+        [
+          {
+            name: "other.json",
+            size: 1,
+            sha256: "b".repeat(64),
+            format: "json",
+            view: { name: "type", attributes: { id: STRING }, children: [] },
+            view_error: null,
+          },
+        ],
+        text.length,
+      );
     const [file] = draftOf({
       "Documents/library.zip": statePath(
         "document",
@@ -188,25 +190,6 @@ describe("draftTaskFiles for a zipped UML model", () => {
 describe("draftTaskFiles beside wide archive entries", () => {
   it("drafts the zipped model's edit beside an entry holding a JSON array of 2,000,000 numbers, within the 4 MiB view limit", () => {
     const ZIP = "Documents/library.zip";
-    /** The model zipped as `library.xmi`, with `others` beside it. */
-    const zipped = (
-      text: string,
-      others: readonly JsonValue[] = [],
-    ): JsonValue => ({
-      entries: [
-        {
-          name: "library.xmi",
-          size: text.length,
-          sha256: "a".repeat(64),
-          format: "xml",
-          view: xml(text),
-          view_error: null,
-        },
-        ...others,
-      ],
-      entry_count: 1 + others.length,
-      truncated: false,
-    });
     const wide = {
       name: "samples.json",
       size: 4_000_001,
@@ -220,8 +203,8 @@ describe("draftTaskFiles beside wide archive entries", () => {
       [ZIP]: statePath(
         "document",
         "zip",
-        zipped(SEED, [wide]),
-        zipped(email(STRING), [wide]),
+        zippedModel(SEED, [wide]),
+        zippedModel(email(STRING), [wide]),
       ),
     });
 

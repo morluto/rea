@@ -29,13 +29,14 @@ assembly should use `inspect_managed_artifact`; it is not NativeAOT.
 
 ## Build and configure
 
-Bring your own supported Ghidra/JDK installation. This developer build needs
-existing `git`, `javac` and `jar`; it does not invoke Gradle, download toolchains,
-or change host configuration:
+Bring your own supported Ghidra/JDK installation. The build reads
+`GHIDRA_INSTALL_DIR` and accepts Ghidra 12.x (>=12.2). It needs existing `git`,
+`javac` 25 or newer and `jar`; `javac` compiles with `--release 25`. It does not
+invoke Gradle, download toolchains, or change host configuration:
 
 ```sh
 git submodule update --init third_party/ghidra-nativeaot
-npm run build:ghidra:nativeaot
+GHIDRA_INSTALL_DIR=/absolute/path/to/ghidra npm run build:ghidra:nativeaot
 export REA_GHIDRA_NATIVEAOT_JAR="$PWD/_reference/nativeaot-integration/extension/rea-ghidra-nativeaot.jar"
 ```
 
@@ -118,7 +119,10 @@ and serialized report JSON (4 MiB). These limits count the stated resources.
 They do not measure total process memory or MCP response delivery.
 
 Coverage counts work actually examined. Declared table sizes and unvisited
-tails do not become examined records. A budget stop yields partial output.
+tails do not become examined records. A budget stop yields partial output
+when the report fits. If even the required summary cannot fit, the parser
+returns `resource_constraint` with the fixed report allowance in bytes.
+Waiting for another analysis or increasing the MCP reply size cannot raise it.
 If discovery stops before it proves a unique System.Object root, zero
 recovered tables leaves their presence unknown. Snapshot I/O honors
 cancellation. The bounded synchronous parse checks cancellation before and

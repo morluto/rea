@@ -1,4 +1,3 @@
-/** Components of a complete dotted numeric macOS version, such as `12.4.1`. */
 const macosVersionComponents = (
   version: string | undefined,
 ): readonly number[] | undefined => {
@@ -10,16 +9,10 @@ const macosVersionComponents = (
     : undefined;
 };
 
-/** Parse the major release only when the complete macOS probe is a dotted numeric version. */
 export const macosMajorVersion = (
   version: string | undefined,
 ): number | undefined => macosVersionComponents(version)?.[0];
 
-/**
- * Whether a host version meets a declared minimum, comparing every component
- * numerically with absent trailing components as zero (`12` equals `12.0`).
- * Unknown when either value is not a complete dotted numeric version.
- */
 export const macosVersionMeetsMinimum = (
   hostVersion: string | undefined,
   minimumVersion: string,

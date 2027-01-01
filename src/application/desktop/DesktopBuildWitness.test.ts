@@ -15,7 +15,6 @@ import {
   AnalysisInputError,
 } from "../../domain/analysisErrorCore.js";
 import { SafeOutputTree } from "../../resources/SafeOutputTree.js";
-import { OwnedFileHandle } from "../../filesystem/OwnedFileHandle.js";
 import * as stableFile from "../../filesystem/readStableFileBytes.js";
 import { ProviderAdapterError } from "../../domain/providerAdapterError.js";
 import { SETTLE_TIMING } from "../../domain/desktop/appSettle.js";
@@ -33,6 +32,7 @@ import {
   DesktopBuildWitness,
   type WitnessedComputer,
 } from "./DesktopBuildWitness.js";
+import { interceptFileCloses } from "../../../tests/support/interceptFileCloses.js";
 
 const task = {
   name: "add-eggs",
@@ -55,10 +55,7 @@ const computer = {
   callTool: () => Promise.reject(new Error("uncalled")),
 } as WitnessedComputer;
 
-const witnessAt = async (
-  bundle: string,
-  reader: HostFileReader = readHostFile,
-) =>
+const witnessAt = (bundle: string, reader: HostFileReader = readHostFile) =>
   new DesktopBuildWitness(
     computer,
     new BuildComputerActionLog(),
@@ -66,42 +63,45 @@ const witnessAt = async (
     { bundle: { path: bundle }, readHostFile: reader },
   );
 
+const recordingWitness = (endRecording: WitnessedComputer["endRecording"]) =>
+  new DesktopBuildWitness(
+    {
+      ...computer,
+      appData: async () => [
+        {
+          kind: "data",
+          data: {
+            state: {
+              "Documents/today.txt": {
+                format: "text",
+                view: { lines: ["eggs"], line_count: 1, truncated: false },
+                error: null,
+              },
+            },
+          },
+        },
+      ],
+      startRecording: async () => ({
+        recording_id: "rec",
+        started_at: "2026-11-10T00:00:00.000Z",
+      }),
+      endRecording,
+      recordingSegments: async () => [],
+    },
+    new BuildComputerActionLog(),
+    { ...SETTLE_TIMING, windowMs: 0 },
+    { readHostFile },
+  );
+
 describe("bundle task reads", () => {
   it("keeps the selected record directory through failed-save retries", async () => {
     const directory = await createTestTempDirectory("witness-original-");
     const other = await createTestTempDirectory("witness-other-");
     let endAttempts = 0;
-    const witness = new DesktopBuildWitness(
-      {
-        ...computer,
-        appData: async () => [
-          {
-            kind: "data",
-            data: {
-              state: {
-                "Documents/today.txt": {
-                  format: "text",
-                  view: { lines: ["eggs"], line_count: 1, truncated: false },
-                  error: null,
-                },
-              },
-            },
-          },
-        ],
-        startRecording: async () => ({
-          recording_id: "rec",
-          started_at: "2026-11-10T00:00:00.000Z",
-        }),
-        endRecording: async () => {
-          if (++endAttempts === 1) throw new Error("recording busy");
-          return { recording_id: "rec", segments: [] };
-        },
-        recordingSegments: async () => [],
-      },
-      new BuildComputerActionLog(),
-      { ...SETTLE_TIMING, windowMs: 0 },
-      { readHostFile },
-    );
+    const witness = recordingWitness(async () => {
+      if (++endAttempts === 1) throw new Error("recording busy");
+      return { recording_id: "rec", segments: [] };
+    });
     const signal = new AbortController().signal;
     const first = await witness.check(
       { task, stage: "seed", directory },
@@ -119,8 +119,12 @@ describe("bundle task reads", () => {
     if (refused.ok) throw new Error("Expected directory refusal");
     expect(refused.error.userMessage).toContain(directory);
     expect(endAttempts).toBe(1);
-    await expect(access(join(directory, "witness.json"))).rejects.toThrow();
-    await expect(access(join(other, "witness.json"))).rejects.toThrow();
+    await expect(access(join(directory, "witness.json"))).rejects.toMatchObject(
+      { code: "ENOENT" },
+    );
+    await expect(access(join(other, "witness.json"))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
 
     const saved = await witness.check(
       { task, stage: "seed", directory },
@@ -144,8 +148,9 @@ describe("bundle task reads", () => {
     const directory = await createTestTempDirectory("witness-record-");
     const reason = new AnalysisInputError("caller", { userMessage: "stop" });
     const signal = AbortSignal.abort(reason);
-    const result = await witnessAt(bundle).then((witness) =>
-      witness.check({ task, stage: "seed", directory }, signal),
+    const result = await witnessAt(bundle).check(
+      { task, stage: "seed", directory },
+      signal,
     );
     expect(result.ok).toBe(false);
     if (result.ok) return;
@@ -155,16 +160,14 @@ describe("bundle task reads", () => {
     expect(result.error.cause).toBe(reason);
   });
 
-  it("returns an adapter error when the bundle path cannot be read", async () => {
+  it("returns an input error when the bundle path is a file", async () => {
     const root = await createTestTempDirectory("witness-bundle-file-");
     const bundle = join(root, "not-a-directory");
     await writeFile(bundle, "bundle");
     const directory = await createTestTempDirectory("witness-record-");
-    const result = await witnessAt(bundle).then((witness) =>
-      witness.check(
-        { task, stage: "seed", directory },
-        new AbortController().signal,
-      ),
+    const result = await witnessAt(bundle).check(
+      { task, stage: "seed", directory },
+      new AbortController().signal,
     );
     expect(result.ok).toBe(false);
     if (result.ok) return;
@@ -194,17 +197,15 @@ it("preserves a bundle read failure when cancellation follows during close", asy
   const read = vi
     .spyOn(stableFile, "readStableFileBytes")
     .mockRejectedValue(physical);
-  const close = OwnedFileHandle.prototype.close;
-  const closing = vi
-    .spyOn(OwnedFileHandle.prototype, "close")
-    .mockImplementation(async function (this: OwnedFileHandle) {
-      await close.call(this);
-      controller.abort(reason);
-    });
+  interceptFileCloses(async ({ close }) => {
+    await close();
+    controller.abort(reason);
+  });
   try {
-    const result = await (
-      await witnessAt(bundle)
-    ).check({ task, stage: "seed", directory }, controller.signal);
+    const result = await witnessAt(bundle).check(
+      { task, stage: "seed", directory },
+      controller.signal,
+    );
     expect(result.ok).toBe(false);
     if (result.ok) throw new Error("expected read failure");
     expect(result.error).toBeInstanceOf(ProviderAdapterError);
@@ -217,7 +218,6 @@ it("preserves a bundle read failure when cancellation follows during close", asy
     ]);
   } finally {
     read.mockRestore();
-    closing.mockRestore();
   }
 });
 
@@ -243,11 +243,9 @@ describe("bundle task reads with large inputs", () => {
       renderTaskVerifier(large, app),
     );
     const directory = await createTestTempDirectory("witness-record-");
-    const result = await witnessAt(bundle).then((witness) =>
-      witness.check(
-        { task: given, stage: "seed", directory },
-        new AbortController().signal,
-      ),
+    const result = await witnessAt(bundle).check(
+      { task: given, stage: "seed", directory },
+      new AbortController().signal,
     );
 
     expect(result.ok).toBe(false);
@@ -267,34 +265,7 @@ describe("published witness cancellation recovery", () => {
         recording_id: "rec",
         segments: [],
       }));
-      const witnessed = new DesktopBuildWitness(
-        {
-          ...computer,
-          appData: async () => [
-            {
-              kind: "data",
-              data: {
-                state: {
-                  "Documents/today.txt": {
-                    format: "text",
-                    view: { lines: ["eggs"], line_count: 1, truncated: false },
-                    error: null,
-                  },
-                },
-              },
-            },
-          ],
-          startRecording: async () => ({
-            recording_id: "rec",
-            started_at: "2026-11-10T00:00:00.000Z",
-          }),
-          endRecording,
-          recordingSegments: async () => [],
-        },
-        new BuildComputerActionLog(),
-        { ...SETTLE_TIMING, windowMs: 0 },
-        { readHostFile },
-      );
+      const witnessed = recordingWitness(endRecording);
       let isPublished = () => false;
       let publishedCloses = 0;
       const commit = SafeOutputTree.prototype.commit;
@@ -304,19 +275,16 @@ describe("published witness cancellation recovery", () => {
           isPublished = () => this.published;
           return commit.apply(this, args);
         });
-      const close = OwnedFileHandle.prototype.close;
-      const closing = vi
-        .spyOn(OwnedFileHandle.prototype, "close")
-        .mockImplementation(async function (this: OwnedFileHandle) {
-          if (!isPublished()) return close.call(this);
-          publishedCloses += 1;
-          if (closeFails) {
-            controller.abort(reason);
-            throw new Error("published witness close failed");
-          }
-          await close.call(this);
+      const closing = interceptFileCloses(async ({ close }) => {
+        if (!isPublished()) return close();
+        publishedCloses += 1;
+        if (closeFails) {
           controller.abort(reason);
-        });
+          throw new Error("published witness close failed");
+        }
+        await close();
+        controller.abort(reason);
+      });
       try {
         const result = await witnessed.check(
           { task, stage: "seed", directory },
@@ -360,7 +328,6 @@ describe("published witness cancellation recovery", () => {
       } finally {
         closing.mockRestore();
         committing.mockRestore();
-        // Retry any real retained witness owner even when an assertion fails.
         await witnessed.check(
           { task, stage: "seed", directory },
           new AbortController().signal,
@@ -370,7 +337,6 @@ describe("published witness cancellation recovery", () => {
   );
 });
 
-// Mode bits do not bind root, so a read-only folder is admitted there.
 const unwritable = process.getuid?.() === 0 ? [] : ["read-only folder"];
 
 describe.skipIf(process.platform === "win32")(
@@ -420,9 +386,6 @@ describe.skipIf(process.platform === "win32")(
         );
         expect(recordings).toBe(0);
 
-        // The refused seed opened no witness, so a fresh seed with a usable
-        // folder passes the folder check and reaches the bundle-task
-        // comparison instead of a directory or already-open refusal.
         const retry = await witness.check(
           { task, stage: "seed", directory: join(root, "record") },
           signal,
@@ -442,7 +405,7 @@ describe("injected HostFileReader port", () => {
   it("forwards bundle verification reads through the injected HostFileReader", async () => {
     const root = await createTestTempDirectory("witness-port-");
     const reader = vi.fn<HostFileReader>().mockResolvedValue("missing");
-    const withReader = await witnessAt(root, reader);
+    const withReader = witnessAt(root, reader);
     const missing = await withReader.check(
       { task, stage: "seed", directory: join(root, "record") },
       new AbortController().signal,

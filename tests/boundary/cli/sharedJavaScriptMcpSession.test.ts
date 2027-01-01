@@ -1,6 +1,6 @@
+import { createDeferred } from "../../fixtures/deferred.js";
 import { expect, test } from "vitest";
 
-import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import {
   cliTest,
   createSharedMcpSession,
@@ -10,8 +10,8 @@ import {
 import {
   analyzeJavaScriptDirectory,
   resolveJavaScriptApplicationMcpCall,
+  writeSessionApp,
 } from "../../support/cli/javascriptApplication.js";
-import { writeFixtureFiles } from "../../support/workspace/writeFixtureFiles.js";
 
 const unusedCli = {
   run: async () => {
@@ -50,20 +50,8 @@ test("uses the file session when the case does not own a server", async () => {
   expect(resolved).toBe(shared);
 });
 
-const writeApplication = async (prefix: string): Promise<string> => {
-  const root = await createTestTempDirectory(prefix);
-  await writeFixtureFiles(root, {
-    "package.json": JSON.stringify({ main: "main.cjs" }),
-    "main.cjs":
-      'const { BrowserWindow } = require("electron"); new BrowserWindow().loadFile("index.html");',
-    "index.html": "page",
-  });
-  return root;
-};
-
 let fileSession: SharedMcpCall | undefined;
 
-/** Record the first selected case and compare later cases when they also run. */
 const useFileSession = async (cli: TestCli): Promise<SharedMcpCall> => {
   const open = cli.sharedMcpCall;
   if (open === undefined)
@@ -74,30 +62,22 @@ const useFileSession = async (cli: TestCli): Promise<SharedMcpCall> => {
   return current;
 };
 
-const held = (): { gate: Promise<void>; release: () => void } => {
-  let release: () => void = () => {};
-  const gate = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  return { gate, release };
-};
-
 const fakeCall = (async () => ({
   isError: false,
 })) as unknown as SharedMcpCall;
 
 test("does not open a shared MCP server after file cleanup starts", async () => {
-  const startup = held();
+  const startup = createDeferred<void>();
   let opened = false;
   const session = createSharedMcpSession(async (_registerCleanup, isClosed) => {
-    await startup.gate;
+    await startup.promise;
     if (isClosed()) throw new Error("Shared MCP session is closed");
     opened = true;
     return fakeCall;
   });
   const opening = session.session.call();
   const closing = session.close();
-  startup.release();
+  startup.resolve();
   await closing;
   await expect(opening).rejects.toThrow("Shared MCP session is closed");
   expect(opened).toBe(false);
@@ -244,10 +224,10 @@ test("does not open another MCP server while failed cleanup is retained", async 
 });
 
 test("closes a shared MCP server registered after file cleanup starts", async () => {
-  const startup = held();
+  const startup = createDeferred<void>();
   let closedServer = false;
   const session = createSharedMcpSession(async (registerCleanup) => {
-    await startup.gate;
+    await startup.promise;
     registerCleanup(async () => {
       closedServer = true;
     });
@@ -255,7 +235,7 @@ test("closes a shared MCP server registered after file cleanup starts", async ()
   });
   const opening = session.session.call();
   const closing = session.close();
-  startup.release();
+  startup.resolve();
   await closing;
   await expect(opening).rejects.toThrow("Shared MCP session is closed");
   expect(closedServer).toBe(true);
@@ -266,7 +246,7 @@ cliTest(
   async ({ cli }) => {
     const first = await useFileSession(cli);
     expect(await useFileSession(cli)).toBe(first);
-    const root = await writeApplication("rea-shared-mcp-");
+    const root = await writeSessionApp("rea-shared-mcp-");
     const analyzed = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
     expect(
       analyzed.graph.nodes.some(({ kind }) => kind === "electron-renderer"),
@@ -278,7 +258,7 @@ cliTest(
   "reuses that stdio MCP session for a later case in the file",
   async ({ cli }) => {
     await useFileSession(cli);
-    const root = await writeApplication("rea-shared-mcp-later-");
+    const root = await writeSessionApp("rea-shared-mcp-later-");
     const analyzed = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
     expect(
       analyzed.graph.nodes.some(({ kind }) => kind === "electron-renderer"),

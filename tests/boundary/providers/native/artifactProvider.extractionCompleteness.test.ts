@@ -13,6 +13,11 @@ import { join } from "node:path";
 import { createPackage, createPackageWithOptions } from "@electron/asar";
 import { expect, it, onTestFinished, vi } from "vitest";
 
+import {
+  cArchiveExecutable,
+  PYTHON_39_MAGIC,
+  pyzArchive,
+} from "../../../../src/artifacts/pyinstaller/CArchive.fixture.js";
 import { parseBinaryTarget } from "../../../../src/application/BinaryTargetResolver.js";
 import {
   materializeArtifactInventory,
@@ -53,6 +58,95 @@ it.for([false, true])(
   },
 );
 
+it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "extracts readable files when a child directory is inaccessible",
+  async () => {
+    const root = await createTestTempDirectory("rea-extract-denied-");
+    const source = join(root, "source");
+    const denied = join(source, "private");
+    await mkdir(denied, { recursive: true });
+    await writeFile(join(source, "good.txt"), "retained bytes\n");
+    await writeFile(join(denied, "hidden.txt"), "hidden bytes\n");
+    await chmod(denied, 0);
+    onTestFinished(() => chmod(denied, 0o755));
+    const partial = await extractDirectory(source, join(root, "partial"));
+    expect(partial.coverage.status).toBe("unknown");
+    expect(partial.limitations).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining("private"),
+        expect.stringContaining("source traversal coverage is unknown"),
+      ]),
+    );
+    expect(partial.artifacts.map(({ relative_path }) => relative_path)).toEqual(
+      ["good.txt"],
+    );
+    expect(await readFile(join(root, "partial", "good.txt"), "utf8")).toBe(
+      "retained bytes\n",
+    );
+    await chmod(denied, 0o755);
+    const complete = await extractDirectory(source, join(root, "complete"));
+    expect(complete.coverage.status).toBe("complete");
+    expect(
+      await readFile(join(root, "complete", "private", "hidden.txt"), "utf8"),
+    ).toBe("hidden bytes\n");
+  },
+);
+
+it.each([false, true])(
+  "retains PYZ traversal coverage in extraction (opaque: %s)",
+  async (opaque) => {
+    const root = await createTestTempDirectory("rea-extract-pyz-");
+    const source = join(root, "fixture.exe");
+    const pyz = pyzArchive({
+      magic: opaque ? Buffer.alloc(4) : PYTHON_39_MAGIC,
+      modules: [],
+    });
+    const healthy = Buffer.from("retained sibling bytes\n");
+    await writeFile(
+      source,
+      cArchiveExecutable({
+        carrier: "pe",
+        layout: "2.1",
+        pythonVersion: 309,
+        members: [
+          { name: "PYZ.pyz", typeCode: "z", payload: pyz, compress: true },
+          {
+            name: "good.txt",
+            typeCode: "x",
+            payload: healthy,
+            compress: false,
+          },
+        ],
+      }),
+    );
+    const result = await extractDirectory(source, join(root, "output"));
+    const files = [
+      ...(opaque ? [["PYZ.pyz", pyz] as const] : []),
+      ["good.txt", healthy] as const,
+    ];
+    expect(result.coverage.status).toBe(opaque ? "unknown" : "complete");
+    expect(result.artifacts).toMatchObject(
+      files.map(([path, bytes]) => ({
+        relative_path: path,
+        sha256: createHash("sha256").update(bytes).digest("hex"),
+        bytes_written: bytes.length,
+      })),
+    );
+    for (const [path, bytes] of files)
+      expect((await readFile(join(root, "output", path))).equals(bytes)).toBe(
+        true,
+      );
+    expect(
+      result.limitations.some((value) =>
+        value.includes("PYZ archives remain opaque"),
+      ),
+    ).toBe(opaque);
+    expect(
+      result.limitations.some((value) => value.startsWith("All regular files")),
+    ).toBe(!opaque);
+  },
+);
+
 it.skipIf(process.platform !== "linux")(
   "retains newly unknown materialization traversal after a complete inventory",
   async () => {
@@ -90,7 +184,6 @@ it.each(["file", "directory"] as const)(
     const root = await createTestTempDirectory("rea-extract-missing-");
     const source = join(root, "source");
     await mkdir(join(source, "z"), { recursive: true });
-    // Equal bytes share an artifact node, but both occurrences must be copied.
     const bytes = Buffer.from("same bytes\n");
     await writeFile(join(source, "a.txt"), bytes);
     await writeFile(join(source, "z", "missing.txt"), bytes);
@@ -107,7 +200,7 @@ it.each(["file", "directory"] as const)(
       integrityCheck: "traversal-coverage",
       message: expect.stringContaining("z/missing.txt"),
     });
-    await expect(access(output)).rejects.toThrow();
+    await expect(access(output)).rejects.toMatchObject({ code: "ENOENT" });
     expect(
       createHash("sha256")
         .update(await readFile(join(source, "a.txt")))
@@ -133,7 +226,7 @@ it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
       integrityCheck: "traversal-coverage",
       message: expect.stringContaining("child/selected.txt"),
     });
-    await expect(access(output)).rejects.toThrow();
+    await expect(access(output)).rejects.toMatchObject({ code: "ENOENT" });
     await chmod(child, 0o755);
     expect(await readFile(join(child, "selected.txt"), "utf8")).toBe(
       "selected bytes\n",
@@ -154,7 +247,7 @@ it("still refuses a regular file added after inventory and rolls back", async ()
     integrityCheck: "inventory-node",
     message: expect.stringContaining("z.txt"),
   });
-  await expect(access(output)).rejects.toThrow();
+  await expect(access(output)).rejects.toMatchObject({ code: "ENOENT" });
 });
 
 it
@@ -220,7 +313,6 @@ it.each(["inventory", "materialization"] as const)(
             status: "unknown",
             limitations: [limitation],
           });
-        // A later complete observation must not erase established uncertainty.
         selection?.onCoverage?.({ status: "complete", limitations: [] });
       });
     try {
@@ -328,7 +420,7 @@ it("rolls back when cancellation arrives while closing the materialization reade
         controller.signal,
       ),
     ).rejects.toMatchObject({ reason: "cancelled" });
-    await expect(access(output)).rejects.toThrow();
+    await expect(access(output)).rejects.toMatchObject({ code: "ENOENT" });
   } finally {
     closeSpy.mockRestore();
   }
@@ -399,7 +491,7 @@ it("ignores unavailable members of a nested ASAR but refuses them as active entr
     category: "unavailable",
     details: { logical_path: "native/addon.node", unpacked: true },
   });
-  await expect(access(activeOutput)).rejects.toThrow();
+  await expect(access(activeOutput)).rejects.toMatchObject({ code: "ENOENT" });
 });
 
 const inventoriedExtraction = async (source: string, output: string) => {
@@ -418,7 +510,6 @@ const inventoriedExtraction = async (source: string, output: string) => {
     );
 };
 
-/** Raw directory completeness belongs to inventory/materialization, not file target admission. */
 const extractDirectory = async (source: string, output: string) => {
   const materialize = await inventoriedExtraction(source, output);
   return materialize();

@@ -12,13 +12,11 @@ import {
 } from "../domain/analysisErrorCore.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
-/** The selected launch spelling and the physical file whose bytes are fingerprinted. */
 export interface ArtifactCommandPath {
   readonly invocationPath: string;
   readonly resolvedPath: string;
 }
 
-/** Resolve identity without changing the caller's absolute executable selection. */
 export const selectArtifactCommandPath = async (
   invocationPath: string,
   signal?: AbortSignal,
@@ -29,7 +27,6 @@ export const selectArtifactCommandPath = async (
   return Object.freeze({ invocationPath, resolvedPath });
 };
 
-/** An invocation must still select the admitted physical executable. */
 export const assertArtifactCommandPath = async (
   selected: ArtifactCommandPath,
   operation: string,

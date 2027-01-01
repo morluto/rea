@@ -1,13 +1,8 @@
-import { describe, it } from "vitest";
 import { fileURLToPath } from "node:url";
-import { RuleTester } from "oxlint/plugins-dev";
+import { createRuleTester } from "../support/createRuleTester.js";
 import rule from "../../scripts/lint/rules/no-fixture-root-cleanup.mjs";
 
-RuleTester.describe = describe;
-RuleTester.it = it;
-const tester = new RuleTester({
-  languageOptions: { parserOptions: { lang: "ts" } },
-});
+const tester = createRuleTester();
 const filename = fileURLToPath(
   new URL("../boundary/ruleControl.test.ts", import.meta.url),
 );
@@ -50,6 +45,7 @@ tester.run("no-fixture-root-cleanup", rule, {
     `${imports} const root = await temp("owned-"); const alias = root; cleanup(() => remove(alias));`,
     `${imports} const root = await temp("owned-"); async function release() { await remove(root); } cleanup(release);`,
     `${imports} const root = await temp("owned-"); const release = () => remove(root); cleanup(release);`,
+    'import { createTestTempDirectory as temp } from "../fixtures/temporaryDirectory.js"; import { rm } from "node:fs/promises"; const root = await temp("owned-"); cleanup(release); function release() { return rm(root); } import { "afterEach" as cleanup } from "vitest";',
     `${imports} import { rmSync } from "node:fs"; const root = await temp("owned-"); cleanup(() => rmSync(root, {recursive: true}));`,
     `${imports} import { removeTestWorkspace as release } from "../support/workspace/workspaceFixture.js"; const root = await temp("owned-"); cleanup(() => release(root));`,
     `${imports} const root = await temp("owned-"); cleanup(async () => { await connection.close(); await remove(root, {recursive: true}); });`,

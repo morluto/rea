@@ -1,13 +1,8 @@
-/**
- * Entry file of the shared provider toolkit. Production code outside
- * src/resources imports the toolkit only from here; verify:module-boundaries
- * counts any other import as an import past the entry file. Export a name
- * here when a new outside use needs it.
- */
 export {
   admitAsarHeader,
   asarHeaderAdmissionFailure,
   asarHeaderAdmissionRecovery,
+  asarHeaderSlack,
   createAsarHeaderSignatureProbe,
   readAsarHeader,
   resolveAsarHeaderAdmission,
@@ -25,10 +20,16 @@ export {
   ArtifactFileSource,
   assertArtifactFileSelectedSource,
 } from "./ArtifactFileSource.js";
-export { translateArtifactFailure } from "./ArtifactOperationFailure.js";
+export {
+  artifactOperationReason,
+  artifactReaderTargetFailure,
+  translateArtifactFailure,
+  translateArtifactOperationFailure,
+} from "./ArtifactOperationFailure.js";
 export {
   ArtifactFileCancelled,
   ArtifactFileCleanupFailure,
+  ArtifactFileFailureGroup,
   artifactFileCancellationCause,
   artifactFileCompletion,
   artifactFilePrimaryFacts,
@@ -48,13 +49,28 @@ export {
   ArtifactEntryContentUnavailable,
   ArtifactReaderFailure,
   artifactFixedLimitFailure,
+  artifactFormatFailure,
+  malformedArtifact,
+  malformedArtifactFor,
+  truncatedArtifactFor,
+  truncatedArtifact,
+  unsupportedArtifact,
+  assertArtifactReadLength,
+  readFailureError,
   artifactPrimaryCleanupLeases,
   assertProducedEntry,
   copyArtifactEntry,
   sameArtifactEntry,
   sameArtifactSourceIdentity,
 } from "./ArtifactReader.js";
-export { artifactReaderLimitFailure } from "./ArtifactReaderLimits.js";
+export {
+  artifactReaderLimitFailure,
+  zipPackageConstraint,
+} from "./ArtifactReaderLimits.js";
+export {
+  admitArtifactExpansion,
+  ArtifactExpansionBudget,
+} from "./ArtifactExpansionAdmission.js";
 export type {
   ArtifactEntry,
   ArtifactFixedLimit,
@@ -84,35 +100,54 @@ export {
 export type {
   ArtifactCleanupAttempt,
   ArtifactResourceOwner,
+  RetainedResourceScope,
 } from "./ArtifactResourceScope.js";
 export {
-  imageFileSizeRemediation,
-  projectArtifactCloseFailure,
+  selectedFileRequirement,
+  closeArtifactScope,
+  artifactFileCleanupError,
+  withArtifactCleanupFailure,
+  artifactFileCancellationError,
   projectOwnedArtifactIdentityFailure,
   projectOwnedArtifactInputFailure,
   projectSelectedArtifactFileFailure,
   projectStableArtifactFailure,
   readerIntegrityFailure,
   stableArtifactInputFailure,
-  stableArtifactInputRecovery,
+  stableArtifactInputOptions,
 } from "./StableArtifactFailure.js";
 export type { RequestField } from "./StableArtifactFailure.js";
-export { selectedFileTargetError } from "./RegularFileErrorProjection.js";
-export { completedStableArtifactObservation } from "./StableArtifactObservation.js";
 export {
+  completedStableArtifactObservation,
+  type CompletedStableArtifact,
+} from "./StableArtifactObservation.js";
+export type {
+  TextFileOverwrite,
+  TextWriteCancellation,
+} from "./TextFileWrite.js";
+export {
+  checkTextFilePath,
   fileAccessFailureReason,
   writeTextFile,
   writeTextParts,
 } from "./TextFileWrite.js";
 export {
+  admittedByteSource,
   assertStableArtifactState,
   completedStableArtifact,
   completedStableArtifactStream,
+  readAdmittedRange,
   readStableArtifact,
   streamStableArtifact,
+  withStableArtifactHandle,
 } from "./readStableArtifact.js";
+export {
+  artifactFileCeilingConstraint,
+  artifactReadBudgetConstraint,
+} from "./artifactReadBudget.js";
 export type {
   StableArtifactFileSystem,
+  StableArtifactHandle,
   StableArtifactSnapshot,
   StableArtifactStream,
 } from "./readStableArtifact.js";
@@ -120,10 +155,24 @@ export {
   ArtifactPathRegistry,
   DestinationCaseCollisionFailure,
   DestinationPathUnrepresentableFailure,
+  absoluteArtifactPathBasename,
   annotateEnglishUnicodeCaseCollisions,
+  redundantSegmentsLimitation,
   hasDestinationPath,
   normalizeArtifactPath,
+  withoutRedundantSegments,
 } from "./ArtifactPaths.js";
+export { readMachoTargetEncryptionLimitations } from "./MachoTargetEncryption.js";
+export {
+  MachoTargetSourceVerificationFailure,
+  withMachoTargetSource,
+} from "./MachoTargetSource.js";
+export type { MachoTargetSource } from "./MachoTargetSource.js";
+export {
+  assertPathIdentity,
+  readDirectoryIdentity,
+  type DirectoryIdentity,
+} from "./SafeOutputTreeIdentity.js";
 export { SafeOutputTree } from "./SafeOutputTree.js";
 export {
   SafeOutputTreeDestinationRefusal,
@@ -145,11 +194,24 @@ export {
   withArtifactTargetIdentity,
 } from "./withArtifactTargetIdentity.js";
 export {
+  isZipFileEntry,
+  readBoundedZipMember,
+  readZipMemberData,
+  zipMemberSize,
+} from "./boundedZipMember.js";
+export { RandomAccessZipReader } from "./RandomAccessZipReader.js";
+export { Zip64TailReader } from "./Zip64TailReader.js";
+export {
   ZIP_READER_OPTIONS,
   ZipArtifactReader,
   decodeZipEntryText,
   zipEntryNameLimitations,
   zipEntryPath,
-  zipListingCoverage,
-  typedZipFailure,
+  checkZipPackageShortfall,
+  zipDirectoryRecords,
+  zipMemberCoverage,
+  zipReaderListingCoverage,
+  zipListingRecord,
+  throwZipPackageFailure,
+  ZIP_ZSTANDARD_WINDOW_CEILING,
 } from "./ZipArtifactReader.js";

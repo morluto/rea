@@ -1,12 +1,20 @@
-/** Output and status surfaces selected by the invocation's process owner. */
+export type CliCompletionInput =
+  | { readonly kind: "script" }
+  | { readonly kind: "silent" }
+  | {
+      readonly kind: "words";
+      readonly before: readonly string[];
+      readonly current: string;
+      readonly prefixLength: number;
+    };
+
 export interface CliServeOptions {
+  readonly completion?: CliCompletionInput | undefined;
   readonly stdout?: ((text: string) => void) | undefined;
   readonly exit?: ((code: number) => void) | undefined;
-  /** Retained for in-process callers; command environment is selected at composition. */
   readonly env?: Readonly<Record<string, string | undefined>> | undefined;
 }
 
-/** REA's flat command registry and its one-shot invocation boundary. */
 export interface CliInstance {
   readonly name: string;
   serve(

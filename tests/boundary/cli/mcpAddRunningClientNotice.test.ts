@@ -7,7 +7,6 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 import { registrationEnvironment } from "../../support/cli/registrationEnvironment.js";
 
-// The owner's own text; this test checks delivery, not wording.
 const QUIT_NOTICE = runningClientRewriteNotice({
   name: "claude_desktop",
   displayName: "Claude Desktop",
@@ -47,10 +46,8 @@ cliTest.skipIf(process.platform === "win32")(
       }),
     ]);
     expect(first.stderr).toContain(QUIT_NOTICE);
-    // The JSON report is unchanged: the notice is advice on stderr.
     expect(first.stdout).not.toContain(QUIT_NOTICE);
 
-    // An identical repeat writes nothing, so there is nothing to lose.
     const repeated = await run("claude-desktop");
     expect(repeated.exitCode, repeated.stderr).toBe(0);
     expect(repeated.stderr).not.toContain(QUIT_NOTICE);

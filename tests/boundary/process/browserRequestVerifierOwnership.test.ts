@@ -10,7 +10,6 @@ import { systemProcessOwnershipHost } from "../../../src/process/ProcessOwnershi
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { processTest } from "../../support/process/processFixture.js";
 
-// Records once if the lane's root disappears while this stand-in browser still runs.
 const browserSource = `
 import { appendFileSync, existsSync, readdirSync } from "node:fs";
 const rootExists = () => readdirSync(process.env.OWNER_TMP).some((name) => name.startsWith(process.env.OWNER_ROOT_PREFIX));
@@ -27,8 +26,6 @@ setTimeout(() => process.exit(0), 20000);
 process.send({ pid: process.pid });
 `;
 
-// Launches its browser in a new process group, as Playwright does, then overruns the
-// lane's output budget while still running.
 const cliSource = `
 import { spawn } from "node:child_process";
 import { writeFileSync } from "node:fs";
@@ -75,8 +72,6 @@ const releaseBrowser = async (release: string, ready: string) => {
   }
 };
 
-// The stand-in CLI and browser are authored; the lane, its owner, the private root
-// and process cleanup are real. No browser capture is simulated or claimed.
 for (const { name, module, verify, rootPrefix } of [
   {
     name: "request",
@@ -104,7 +99,6 @@ for (const { name, module, verify, rootPrefix } of [
       const events = join(root, "events.jsonl");
       const driver = join(root, "driver.mjs");
       const compiler = join(root, "compiler.mjs");
-      // This lifecycle probe stops at CLI failure, before browser or map proof.
       await writeFile(
         compiler,
         'export const version = "0.25.10"; export const transform = async (code) => ({ code, map: "{}" }); export const stop = () => {};',

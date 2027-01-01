@@ -15,7 +15,6 @@ import { err, ok, type Result } from "../domain/result.js";
 const executionOptions = (signal: AbortSignal | undefined) =>
   signal === undefined ? undefined : { signal };
 
-/** Resolve an explicit or provider-selected document without guessing among candidates. */
 export const resolveAnalysisDocument = async (
   analysis: AnalysisOperationPort,
   document: string | undefined,
@@ -85,7 +84,6 @@ export const resolveAnalysisDocument = async (
       );
 };
 
-/** Preserve the completed provider observation after validating document identity. */
 const completeSelection = (
   document: string,
   operation: "current_document" | "list_documents",

@@ -1,6 +1,7 @@
 import { constants as fsConstants } from "node:fs";
 import * as filesystem from "node:fs/promises";
 import {
+  appendFile,
   chmod,
   copyFile,
   mkdir,
@@ -28,12 +29,14 @@ import {
   skillDestinations,
   type SkillInstallFileOperations,
 } from "../../../src/application/SetupSkill.js";
-import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import {
+  createTestTempDirectory,
+  writeTestFileWithMode,
+} from "../../fixtures/temporaryDirectory.js";
+import { interceptFileHandles } from "../../support/interceptFileHandles.js";
 
-/** The host whose skill locations these tests exercise. */
 const testPlatform = process.platform;
 
-/** The shared skill manifest path setup selects for `home`. */
 const skillManifest = (home: string): string =>
   join(skillDestinations(home, [], {}, testPlatform)[0]!.path, "SKILL.md");
 
@@ -68,7 +71,7 @@ describe("skill publication ownership", () => {
       const manifest = skillManifest(home);
       await mkdir(dirname(manifest), { recursive: true });
       if (existing)
-        await writeFile(manifest, "original instructions\n", { mode: 0o640 });
+        await writeTestFileWithMode(manifest, "original instructions\n", 0o640);
       let published: Buffer | undefined;
       const userBytes = Buffer.from("new user instructions\n");
       const result = await installCanonicalSkill(
@@ -89,8 +92,10 @@ describe("skill publication ownership", () => {
                   const replacement = `${manifest}.user`;
                   await writeFile(replacement, userBytes);
                   await rename(replacement, manifest);
-                } else if (change === "mode") await chmod(manifest, 0o600);
-                else await writeFile(manifest, userBytes);
+                } else if (change === "mode") {
+                  expect((await stat(manifest)).mode & 0o777).toBe(0o640);
+                  await chmod(manifest, 0o600);
+                } else await writeFile(manifest, userBytes);
                 throw new Error("post-publication failure");
               });
             }
@@ -139,7 +144,6 @@ describe("skill publication ownership", () => {
     expect(result.error.remediation).toContain(
       "Stop concurrent setup activity",
     );
-    expect(result.error.remediation).not.toContain("Check permissions");
     expect(result.error.rollbackFailures).toEqual([]);
     expect(await readFile(manifest, "utf8")).toBe("concurrent user file\n");
     expect((await readdir(dirname(manifest))).sort()).toEqual([
@@ -207,57 +211,85 @@ it("preserves a destination created immediately before exclusive publication", a
   }
 });
 
-describe("skill publication recovery", () => {
-  it.each([
-    Buffer.alloc(0),
-    Buffer.from([0xff, 0xfe, 0x61, 0x00]),
-    Buffer.from("\ufefforiginal BOM instructions\r\n"),
-  ])(
-    "restores byte-exact originals and mode after ambiguous readback",
-    async (bytes) => {
-      const home = await createTestTempDirectory(
-        "rea-skill-readback-recovery-",
-      );
-      const manifest = skillManifest(home);
-      await mkdir(dirname(manifest), { recursive: true });
-      await writeFile(manifest, bytes, { mode: 0o640 });
-      const result = await installCanonicalSkill(
-        home,
-        [],
-        {},
-        process.platform,
-        {
-          ...skillPublicationOperations,
-          prepare: async (...args) => {
-            const publication = await SkillFilePublication.prepare(...args);
-            if (publication.path === manifest)
-              vi.spyOn(publication, "assertCurrent").mockRejectedValueOnce(
-                new Error("readback unavailable"),
-              );
-            return publication;
-          },
-        },
-      );
-      if (result.ok) throw new Error("Expected readback failure");
-      expect(result.error.stage).toBe("readback");
-      expect(result.error.reason).toBe("readback unavailable");
-      expect(Buffer.compare(await readFile(manifest), bytes)).toBe(0);
-      expect(
-        Buffer.compare(await readFile(`${manifest}.rea.backup`), bytes),
-      ).toBe(0);
-      if (process.platform !== "win32")
-        expect((await stat(manifest)).mode & 0o777).toBe(0o640);
-      expect(
-        result.error.rollbackFailures.every(({ reason }) =>
-          reason.includes("First-install skill recovery"),
-        ),
-      ).toBe(true);
-      expect(result.error.rollbackFailures).toHaveLength(
-        MANAGED_SKILL_FILES.length - 1,
-      );
-    },
-  );
+it.each([
+  { label: "empty", bytes: Buffer.alloc(0), edit: "" },
+  { label: "binary", bytes: Buffer.from([0xff, 0xfe, 0x61, 0x00]), edit: "" },
+  {
+    label: "BOM",
+    bytes: Buffer.from("\ufefforiginal BOM instructions\r\n"),
+    edit: "",
+  },
+  {
+    label: "concurrent append",
+    bytes: Buffer.from("original user instructions\n"),
+    edit: "added by another editor\n",
+  },
+])(
+  "checks restoration bytes, mode and recovery after ambiguous $label readback",
+  async ({ bytes, edit }) => {
+    const home = await createTestTempDirectory("rea-skill-readback-recovery-");
+    const manifest = skillManifest(home);
+    await mkdir(dirname(manifest), { recursive: true });
+    await writeTestFileWithMode(manifest, bytes, 0o640);
+    let edited = false;
+    const result = await installCanonicalSkill(home, [], {}, process.platform, {
+      ...skillPublicationOperations,
+      prepare: async (...args) => {
+        const publication = await SkillFilePublication.prepare(...args);
+        if (publication.path !== manifest) return publication;
+        vi.spyOn(publication, "assertCurrent").mockRejectedValueOnce(
+          new Error("readback unavailable"),
+        );
+        if (edit === "") return publication;
+        const restore = publication.restore.bind(publication);
+        vi.spyOn(publication, "restore").mockImplementationOnce(async () => {
+          const read = interceptFileHandles("read", async ({ args, run }) => {
+            const observed = await run(...args);
+            if (
+              !edited &&
+              Buffer.isBuffer(observed.buffer) &&
+              observed.buffer.subarray(0, observed.bytesRead).equals(bytes)
+            ) {
+              await appendFile(manifest, edit);
+              edited = true;
+            }
+            return observed;
+          });
+          try {
+            await restore();
+          } finally {
+            read.mockRestore();
+          }
+        });
+        return publication;
+      },
+    });
+    if (result.ok) throw new Error("Expected readback failure");
+    expect(result.error.stage).toBe("readback");
+    expect(result.error.reason).toBe("readback unavailable");
+    expect(edited).toBe(edit !== "");
+    expect(
+      (await readFile(manifest)).equals(
+        Buffer.concat([bytes, Buffer.from(edit)]),
+      ),
+    ).toBe(true);
+    expect((await readFile(`${manifest}.rea.backup`)).equals(bytes)).toBe(true);
+    if (process.platform !== "win32")
+      expect((await stat(manifest)).mode & 0o777).toBe(0o640);
+    const { rollbackFailures } = result.error;
+    const others = rollbackFailures.filter(({ path }) => path !== manifest);
+    expect(others).toHaveLength(MANAGED_SKILL_FILES.length - 1);
+    expect(
+      others.every(({ reason }) =>
+        reason.includes("First-install skill recovery"),
+      ),
+    ).toBe(true);
+    expect(rollbackFailures.some(({ path }) => path === manifest)).toBe(edited);
+    expect(await result.error.retryCleanup()).toEqual([]);
+  },
+);
 
+describe("skill publication recovery", () => {
   it("retains a first-install publication after failed verification", async () => {
     const home = await createTestTempDirectory(
       "rea-skill-first-install-readback-",

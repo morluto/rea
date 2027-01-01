@@ -548,11 +548,8 @@ it.skipIf(process.platform === "win32").each(["exited", "cancelled"] as const)(
       controller.abort("caller stopped");
     }
     const result = await operation;
-    // Adopt the exact cleanup lease before any outcome assertion can fail.
     if (result.cleanup.status === "pending") pending = result.cleanup;
     expect(result.outcome).toBe(outcome);
-    // The probe has settled despite refused cleanup; no abandoned output wait
-    // should keep its original deadline alive until a later cleanup retry.
     const deadlines = scheduled.mock.calls.flatMap((arguments_, index) =>
       arguments_[1] === 5000 ? [scheduled.mock.results[index]!.value] : [],
     );

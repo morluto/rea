@@ -28,7 +28,6 @@ it.each([
   'function invoke() { run("Map.prototype.get = fetch"); } const run = eval; invoke(); new Map().get("/accounts");',
   'function getRun() { return eval; } getRun()("Map.prototype.get = fetch"); new Map().get("/accounts");',
   'Reflect.apply(eval, null, ["Map.prototype.get = fetch"]); new Map().get("/accounts");',
-  // The lookup, not the constructor reference, bounds global-code timing.
   'const map = new Map(); eval("Map.prototype.get = fetch"); map.get("/accounts");',
   'const map = new Map(); Function("Map.prototype.get = fetch")(); map.get("/accounts");',
 ])(

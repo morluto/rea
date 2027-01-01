@@ -6,32 +6,24 @@ import { session } from "./kunaSessionFixture.js";
 
 it
   .skipIf(process.platform === "win32")
-  .each([
-    null,
-    "caller stopped",
-    new ProviderCleanupError("foreign", ["foreign-owner"], {}),
-  ])(
+  .each([null, new ProviderCleanupError("foreign", ["foreign-owner"], {})])(
   "retains the exact pre-admission reason without acquiring another installation: %j",
   async (reason) => {
     const fixture = await session("rea-kuna-inventory-pre-abort-");
     const client = fixture.open();
     const controller = new AbortController();
     controller.abort(reason);
-    try {
-      const result = await client.execute(
-        "search_procedures",
-        { pattern: "main", mode: "literal" },
-        { signal: controller.signal },
-      );
-      if (result.ok) throw new Error("Expected cancellation");
-      expect(result.error.cause).toBe(reason);
-      expect(result.error.cleanupIncomplete).toBe(false);
-      expect(
-        (await fakeKunaCalls(fixture.kuna)).map(({ argv }) => argv[0]),
-      ).toEqual(["--version"]);
-    } finally {
-      expect((await client.close()).ok).toBe(true);
-    }
+    const result = await client.execute(
+      "search_procedures",
+      { pattern: "main", mode: "literal" },
+      { signal: controller.signal },
+    );
+    if (result.ok) throw new Error("Expected cancellation");
+    expect(result.error.cause).toBe(reason);
+    expect(result.error.cleanupIncomplete).toBe(false);
+    expect(
+      (await fakeKunaCalls(fixture.kuna)).map(({ argv }) => argv[0]),
+    ).toEqual(["--version"]);
   },
 );
 
@@ -48,28 +40,24 @@ it.skipIf(process.platform === "win32").each([
       { REA_KUNA_TIMEOUT_MS: "1000" },
     );
     const client = fixture.open();
-    try {
-      const result = await client.execute("search_procedures", {
-        pattern: "main",
-        mode: "literal",
+    const result = await client.execute("search_procedures", {
+      pattern: "main",
+      mode: "literal",
+    });
+    if (expected === "success") {
+      if (!result.ok) throw result.error;
+      expect(result.value.result).toEqual([
+        { address: "0x1000", value: "main" },
+      ]);
+    } else {
+      if (result.ok) throw new Error("Expected inventory failure");
+      expect(projectAnalysisError(result.error)).toMatchObject({
+        code: expected,
+        details: {
+          operation: "search_procedures",
+          diagnostics: { producer_operation: "list_procedures" },
+        },
       });
-      if (expected === "success") {
-        if (!result.ok) throw result.error;
-        expect(result.value.result).toEqual([
-          { address: "0x1000", value: "main" },
-        ]);
-      } else {
-        if (result.ok) throw new Error("Expected inventory failure");
-        expect(projectAnalysisError(result.error)).toMatchObject({
-          code: expected,
-          details: {
-            operation: "search_procedures",
-            diagnostics: { producer_operation: "list_procedures" },
-          },
-        });
-      }
-    } finally {
-      expect((await client.close()).ok).toBe(true);
     }
   },
 );

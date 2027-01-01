@@ -55,8 +55,6 @@ const cases = [
 it.each(cases)(
   "keeps loader and selected member identity for $name",
   ({ prefix, body, host }) => {
-    // The mutable namespace default belongs to this VM fixture. Native created
-    // require functions retain their real Node behavior without patching builtins.
     const result = runInNewContext(body("base"), {
       make: createRequire,
       mod: { default: { createRequire } },

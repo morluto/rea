@@ -1,3 +1,4 @@
+import { noProviderEffects } from "../../fixtures/analysisExecution.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterAll, expect, it } from "vitest";
@@ -19,13 +20,9 @@ import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js
 const schemaValidation = createMcpSchemaValidation();
 afterAll(() => schemaValidation.clear());
 
-it.each([
-  { profile: "compact", state: "supported" },
-  { profile: "compact", state: "unknown" },
-  { profile: "compact", state: "unavailable" },
-] as const)(
-  "reports $state value flow without a resolver in $profile MCP",
-  async ({ profile, state }) => {
+it.each(["supported", "unknown", "unavailable"] as const)(
+  "reports %s value flow without a resolver in MCP",
+  async (state) => {
     const target = join(
       await createTestTempDirectory("flow-capability-"),
       "fixture.com",
@@ -50,15 +47,7 @@ it.each([
                     reason: "Fixture has no value flow.",
                   },
                 }),
-          effects: {
-            mutatesArtifact: false,
-            launchesProcess: false,
-            mayShowUi: false,
-            mayAccessNetwork: false,
-            mayWriteFilesystem: false,
-            changesPermissions: false,
-            requiresRoot: false,
-          },
+          effects: noProviderEffects(),
           limitations: [],
         },
       ],
@@ -102,8 +91,7 @@ it.each([
       serverOptions: {
         environment: {
           ...process.env,
-          REA_MCP_INPUT_SCHEMA_PROFILE: profile,
-          REA_MCP_OUTPUT_SCHEMA_PROFILE: profile,
+          REA_MCP_OUTPUT_SCHEMA_PROFILE: "compact",
         },
       },
     });

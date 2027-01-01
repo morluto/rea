@@ -7,6 +7,7 @@ target execution is required. Universal Mach-O files return one image per slice.
 ```sh
 rea inspect-binary-hardening /absolute/path/to/program --json
 rea inspect-binary-hardening /absolute/path/to/program --max-file-bytes 1048576 --json
+rea inspect-binary-hardening /absolute/path/to/program --max-table-entries 131072 --json
 ```
 
 MCP accepts `{ "path": "/absolute/path/to/program" }`. CLI paths may be relative
@@ -44,19 +45,33 @@ and debug directory presence, not signature validity or debug content. A
 directory whose address and size disagree is `unknown`.
 
 Mach-O rows read `MH_PIE`, `MH_ALLOW_STACK_EXECUTION`, `MH_NO_HEAP_EXECUTION`,
-an `__RESTRICT` segment, `LC_CODE_SIGNATURE` presence, encryption from the
+a `__restrict` section in an `__RESTRICT` segment (dyld ignores the segment
+without that section), `LC_CODE_SIGNATURE` presence, encryption from the
 existing encryption reader, the arm64e subtype, and a stack-protector import.
 `hardened_runtime` is `unknown` with `next_probe` `inspect_signature`.
 CodeDirectory flags stay with that tool.
 
-The report states presence of build-time features. It does not state
-exploitability. `inspect_binary_layout` is unchanged.
+The report states presence of build-time features, not exploitability.
 
-The default read budget is 64 MiB (`max_file_bytes`, ceiling 512 MiB). A changed
-file is refused. A malformed header, a Mach-O segment or encryption command that fails admission, or a program, section,
-or segment payload declared outside the file returns no partial report, except that one bad slice in a universal Mach-O leaves the other slices. A symbol table or
-symbol name over its budget leaves the import rows `unknown` and keeps the
-header rows. A GNU property note over its budget, or a compressed note section
+The default [read allowance](reference/limits-and-recovery.md#static-reader-read-allowance) is 64 MiB of reads (`max_file_bytes`, ceiling 512 MiB);
+files up to 512 MiB are admitted whatever their size. A changed
+file is refused. A malformed header, a Mach-O segment or encryption command that
+fails admission, or a program, section, or segment payload declared outside the
+file returns no partial report; in a universal Mach-O, one bad slice leaves the
+other slices. A symbol-name scan or a Mach-O symbol table that ends over its
+budget leaves the imports it has not found `unknown`; an import already found
+stays `enabled`. The header rows remain. A GNU property note over its budget, or a compressed note section
 that may hold one, leaves the CET and BTI/PAC rows `unknown` and keeps the header
-rows. A dynamic-table budget still fails the ELF report. The image is never
-executed.
+rows.
+
+REA rejects duplicate or descending property types within one GNU property
+note as malformed. Separate notes can describe the same feature. For
+example, when two x86 CET notes report feature words `0x1` and `0x2`,
+`inspect-binary-hardening --json` keeps the report. The `cet_ibt_shstk` row
+has `state` set to `unknown`. Its `basis` explains that the notes disagree. Two notes that
+both report `0x3` yield `enabled`.
+
+`max_table_entries` (`--max-table-entries`, 1 to 1,048,576, default
+65,536) bounds ELF dynamic/symbol tables and Mach-O `LC_SYMTAB` symbol scans; a
+dynamic table over `max_table_entries` fails the ELF report with structured
+`details.limit` naming the required entry count.

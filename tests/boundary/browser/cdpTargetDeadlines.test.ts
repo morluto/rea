@@ -1,11 +1,13 @@
+import { listenOnLoopback } from "../../support/listenOnLoopback.js";
 import { getEventListeners } from "node:events";
 import { MAX_NODE_TIMER_DELAY_MS } from "../../../src/domain/analysisResourceLimits.js";
 import { createServer, type Socket } from "node:net";
 
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 
 import { CdpBrowserProvider } from "../../../src/browser/CdpBrowserProvider.js";
 import { CdpConnection } from "../../../src/browser/CdpConnection.js";
+import { CdpTargetSessionOwner } from "../../../src/browser/CdpTargetSessionOwner.js";
 import { openCdpEndpoint } from "../../../src/browser/CdpTargetSession.js";
 import {
   PlaywrightScenarioServiceWorkers,
@@ -27,10 +29,13 @@ import { V8InspectorProvider } from "../../../src/inspector/V8InspectorProvider.
 import { startFakeCdpBrowser } from "../../fixtures/fakeCdpBrowser.js";
 import { startRuntimeBrowser } from "../../fixtures/webRuntime.js";
 import { startFakeV8Inspector } from "../../fixtures/inspector/fakeV8Inspector.js";
-import { phaseGate } from "../../support/lifecycleHarness.js";
+import {
+  observeOutcome,
+  phaseArrival,
+  phaseGate,
+} from "../../support/lifecycleHarness.js";
 import { waitFor } from "../../support/testWait.js";
 
-// Keep real socket scheduling; expire only a timer whose owning phase is ready.
 beforeEach(() => {
   vi.spyOn(globalThis, "setTimeout");
   vi.spyOn(globalThis, "clearTimeout");
@@ -61,7 +66,6 @@ const expireTimer = (milliseconds: number): void => {
   try {
     timer.callback();
   } finally {
-    // The observation callback resolves naturally without cancelling its timer.
     clearTimeout(timer.timer);
   }
 };
@@ -76,23 +80,23 @@ const expireEveryTimer = (milliseconds: number): void => {
 };
 
 const startStalledHandshake = async () => {
+  const request = phaseArrival();
   const sockets = new Set<Socket>();
   const server = createServer((socket) => {
     sockets.add(socket);
+    socket.once("data", () => request.arrive());
     socket.on("close", () => sockets.delete(socket));
     socket.resume();
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address();
-  if (address === null || typeof address === "string")
-    throw new Error("Expected a TCP address");
+  const address = await listenOnLoopback(server);
+  onTestFinished(async () => {
+    for (const socket of sockets) socket.destroy();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  });
   return {
+    request,
     sockets,
     url: (path: string) => `ws://127.0.0.1:${String(address.port)}${path}`,
-    close: async () => {
-      for (const socket of sockets) socket.destroy();
-      await new Promise<void>((resolve) => server.close(() => resolve()));
-    },
   };
 };
 
@@ -108,27 +112,37 @@ it.each([
   async ({ selected, effective }) => {
     const server = await startStalledHandshake();
     const controller = new AbortController();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const outcome = observeOutcome(
+      CdpConnection.connect(
+        server.url("/target"),
+        "inspect_web_page",
+        controller.signal,
+        selected === undefined ? undefined : { commandTimeoutMs: selected },
+      ),
+    );
     try {
-      const rejection = expect(
-        CdpConnection.connect(
-          server.url("/target"),
-          "inspect_web_page",
-          controller.signal,
-          selected === undefined ? undefined : { commandTimeoutMs: selected },
-        ),
-      ).rejects.toMatchObject({
-        reason: "timeout",
-        userMessage: expect.stringContaining(
-          `CDP WebSocket handshake exceeded its ${String(effective)} ms command_timeout_ms`,
-        ),
+      await server.request.reached(outcome, "stalled WebSocket handshake");
+      expect(vi.getTimerCount()).toBe(1);
+      await vi.advanceTimersByTimeAsync(effective - 1);
+      expect(server.sockets.size).toBe(1);
+      expect(getEventListeners(controller.signal, "abort")).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(getEventListeners(controller.signal, "abort")).toHaveLength(0);
+      expect(await outcome).toMatchObject({
+        ok: false,
+        cause: {
+          reason: "timeout",
+          userMessage: expect.stringContaining(
+            `CDP WebSocket handshake exceeded its ${String(effective)} ms command_timeout_ms`,
+          ),
+        },
       });
-      await waitFor(() => expect(server.sockets.size).toBe(1));
-      expireTimer(effective);
-      await rejection;
+      expect(vi.getTimerCount()).toBe(0);
       await waitFor(() => expect(server.sockets.size).toBe(0));
     } finally {
+      vi.useRealTimers();
       controller.abort();
-      await server.close();
     }
   },
 );
@@ -441,6 +455,15 @@ it("gives browser-socket attach its own command deadline after the handshake", a
       `CDP command Target.attachToTarget exceeded its ${String(commandTimeoutMs)} ms command_timeout_ms`,
     );
     expect(text).not.toContain("WebSocket handshake exceeded");
+    expect(projectAnalysisError(result.error)).toMatchObject({
+      code: "provider_timeout",
+      details: {
+        limit: {
+          parameter: "command_timeout_ms",
+          effective_value: commandTimeoutMs,
+        },
+      },
+    });
     await waitFor(() => expect(browser.activeConnectionCount()).toBe(0));
   } finally {
     controller.abort();
@@ -464,14 +487,11 @@ it("stops a stalled blocked-service-worker check before discovery", async () => 
       frames: () => [frame],
       isClosed: () => false,
       mainFrame: () => frame,
-    } as unknown as ConstructorParameters<
-      typeof PlaywrightScenarioServiceWorkers
-    >[0],
-    browser.endpoint,
+    },
+    browserObservationEndpointSchema.parse(browser.endpoint),
     "allowed-page",
     commandTimeoutMs,
   );
-  // Keep the monotonic deadline and its explicitly expired timer in sync.
   const clock = vi.spyOn(performance, "now").mockReturnValue(1_000);
   const pending = workers.initialize();
   try {
@@ -520,10 +540,8 @@ it("keeps blocked service-worker attachment outside the discovery deadline", asy
       frames: () => [frame],
       isClosed: () => false,
       mainFrame: () => frame,
-    } as unknown as ConstructorParameters<
-      typeof PlaywrightScenarioServiceWorkers
-    >[0],
-    browser.endpoint,
+    },
+    browserObservationEndpointSchema.parse(browser.endpoint),
     "allowed-page",
     commandTimeoutMs,
   );
@@ -549,18 +567,17 @@ it("reports a stalled browser-socket handshake on the discovery deadline", async
   const commandTimeoutMs = 25_000;
   const server = await startStalledHandshake();
   const controller = new AbortController();
+  const owner = new CdpTargetSessionOwner();
   const pending = openCdpEndpoint(
     browserObservationEndpointSchema.parse(
       server.url("/devtools/browser/stalled"),
     ),
     "list_browser_targets",
-    controller.signal,
-    discoveryTimeoutMs,
-    undefined,
-    commandTimeoutMs,
+    { owner, signal: controller.signal, discoveryTimeoutMs, commandTimeoutMs },
   ).catch((cause: unknown) => cause);
   try {
-    await waitFor(() => expect(server.sockets.size).toBe(1));
+    await server.request.reached(pending, "browser discovery handshake");
+    expect(server.sockets.size).toBe(1);
     expect(activeTimers(commandTimeoutMs)).toHaveLength(0);
     expireTimer(discoveryTimeoutMs);
     const failure = await pending;
@@ -575,11 +592,12 @@ it("reports a stalled browser-socket handshake on the discovery deadline", async
       `${String(WEB_RUNTIME_LIMITS.protocolBytes)}-byte browser-socket message budget`,
     );
     expect(text).not.toContain("8388608-byte discovery document budget");
+    expect(getEventListeners(controller.signal, "abort")).toHaveLength(0);
     await waitFor(() => expect(server.sockets.size).toBe(0));
   } finally {
     controller.abort();
     await pending;
-    await server.close();
+    await owner.close();
   }
 });
 
@@ -805,28 +823,42 @@ it("clamps browser-socket handshake timers at MAX_NODE_TIMER_DELAY_MS without 32
   }
 
   const server = await startStalledHandshake();
+  const owner = new CdpTargetSessionOwner();
+  const stalledController = new AbortController();
+  const opening = openCdpEndpoint(
+    browserObservationEndpointSchema.parse(
+      server.url("/devtools/browser/max-deadline"),
+    ),
+    "list_browser_targets",
+    {
+      owner,
+      signal: stalledController.signal,
+      discoveryTimeoutMs: MAX_NODE_TIMER_DELAY_MS,
+    },
+  ).catch((cause: unknown) => cause);
   try {
-    const pending = openCdpEndpoint(
-      browserObservationEndpointSchema.parse(
-        server.url("/devtools/browser/max-deadline"),
-      ),
-      "list_browser_targets",
-      undefined,
-      MAX_NODE_TIMER_DELAY_MS,
-    ).catch((cause: unknown) => cause);
-    await waitFor(() => expect(server.sockets.size).toBe(1));
+    await server.request.reached(opening, "maximum discovery handshake");
+    expect(server.sockets.size).toBe(1);
     expireEveryTimer(MAX_NODE_TIMER_DELAY_MS);
-    const failure = await pending;
+    const failure = await opening;
     expect(failure).toBeInstanceOf(BrowserObservationError);
     if (!(failure instanceof BrowserObservationError))
       throw new Error("Expected maximum discovery deadline failure");
     expect(failure.userMessage).toContain(
       `CDP browser-socket discovery exceeded its ${String(MAX_NODE_TIMER_DELAY_MS)} ms discovery_timeout_ms deadline`,
     );
-    expect(failure.remediationAction).toContain(
-      `discovery_timeout_ms is already at the maximum ${String(MAX_NODE_TIMER_DELAY_MS)} ms`,
+    const projected = projectAnalysisError(failure);
+    expect(projected.remediation?.action).toContain(
+      "discovery_timeout_ms is already at its maximum",
     );
+    expect(projected.remediation?.action).not.toContain("Pass a larger");
+    expect(getEventListeners(stalledController.signal, "abort")).toHaveLength(
+      0,
+    );
+    await waitFor(() => expect(server.sockets.size).toBe(0));
   } finally {
-    await server.close();
+    stalledController.abort();
+    await opening;
+    await owner.close();
   }
 });

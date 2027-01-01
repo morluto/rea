@@ -4,40 +4,26 @@ import { join } from "node:path";
 import { buildBinary } from "plist";
 import { afterEach, expect, it, vi } from "vitest";
 
-import {
-  InternalInvariantError,
-  invariantViolation,
-} from "../../domain/internalInvariant.js";
+import { closedAfterTest } from "../../../tests/support/closedAfterTest.js";
+
+import { InternalInvariantError } from "../../domain/internalInvariant.js";
 import { analyzeInterfaceBuilderBundle } from "./InterfaceBuilderAnalysis.js";
 import { inspectBundleKeyedArchive } from "./KeyedArchiveReader.js";
+import { parsePlistBinary } from "../../native/parsers/plist.js";
 import { ArtifactProvider } from "../ArtifactProvider.js";
 import { DeferredAnalysisClient } from "../../providers/DeferredAnalysisClient.js";
 import { ProviderAdapterError } from "../../domain/providerAdapterError.js";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 
-/**
- * No input reaches an invariant site today, so the shared binary plist
- * decoder is replaced with one that reports a broken internal assumption.
- */
 const decoder = vi.hoisted(() => ({ broken: false }));
 
 vi.mock(
-  "../../domain/apple/binaryPlistMaterializer.js",
+  import("../../domain/apple/binaryPlistMaterializer.js"),
   async (importOriginal) => {
-    const actual =
-      await importOriginal<
-        typeof import("../../domain/apple/binaryPlistMaterializer.js")
-      >();
-    return {
-      ...actual,
-      decodeBinaryPropertyList: (
-        ...args: Parameters<typeof actual.decodeBinaryPropertyList>
-      ) => {
-        if (decoder.broken)
-          throw invariantViolation("Binary plist source plan is missing");
-        return actual.decodeBinaryPropertyList(...args);
-      },
-    };
+    const actual = await importOriginal();
+    const { mockBinaryPlistInvariant } =
+      await import("../../../tests/fixtures/plistDecodeInvariant.js");
+    return mockBinaryPlistInvariant(actual, decoder);
   },
 );
 
@@ -53,6 +39,14 @@ const archive = Buffer.from(
     $top: { root: { CF$UID: 1 } },
   }),
 );
+
+it("rethrows an invariant violation instead of reporting plist output", () => {
+  const bytes = Buffer.from(buildBinary({ CFBundleIdentifier: "example" }));
+  expect(parsePlistBinary(bytes).ok).toBe(true);
+
+  decoder.broken = true;
+  expect(() => parsePlistBinary(bytes)).toThrow(InternalInvariantError);
+});
 
 it("rethrows an invariant violation instead of reporting a damaged keyed archive", async () => {
   const root = await createTestTempDirectory("rea-keyed-invariant-");
@@ -103,31 +97,27 @@ it.each([
     await writeFile(join(bundle, "Model.plist"), archive);
     await writeFile(join(bundle, "Panel.nib"), archive);
     const provider = new ArtifactProvider({}, "darwin");
-    // The deferred client is the adapter boundary every composed provider uses.
-    const client = new DeferredAnalysisClient(
-      () =>
-        Promise.resolve(
-          provider.createBundleResourceClient({
-            callerPath: bundle,
-            canonicalPath: bundle,
-            infoPlistPath: infoPlist,
-            layout: "root",
-            executableSha256: null,
-          }),
-        ),
-      provider.identity().id,
+    const client = closedAfterTest(
+      new DeferredAnalysisClient(
+        () =>
+          Promise.resolve(
+            provider.createBundleResourceClient({
+              callerPath: bundle,
+              canonicalPath: bundle,
+              infoPlistPath: infoPlist,
+              layout: "root",
+              executableSha256: null,
+            }),
+          ),
+        provider.identity().id,
+      ),
     );
-    try {
-      expect((await client.execute(operation, parameters)).ok).toBe(true);
+    expect((await client.execute(operation, parameters)).ok).toBe(true);
 
-      decoder.broken = true;
-      const result = await client.execute(operation, parameters);
-      if (result.ok)
-        throw new Error("Expected the defect to fail the operation");
-      expect(result.error).toBeInstanceOf(ProviderAdapterError);
-      expect(result.error.cause).toBeInstanceOf(InternalInvariantError);
-    } finally {
-      await client.close();
-    }
+    decoder.broken = true;
+    const result = await client.execute(operation, parameters);
+    if (result.ok) throw new Error("Expected the defect to fail the operation");
+    expect(result.error).toBeInstanceOf(ProviderAdapterError);
+    expect(result.error.cause).toBeInstanceOf(InternalInvariantError);
   },
 );

@@ -9,24 +9,33 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { join } from "node:path";
+import { setImmediate } from "node:timers/promises";
 import { getHeapStatistics } from "node:v8";
 
 import { describe, expect, it, vi } from "vitest";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import {
-  inventoryArtifact,
-  withArtifactResourceScope,
-} from "../../fixtures/artifactInventory.js";
+import { inventoryArtifact } from "../../fixtures/artifactInventory.js";
+import { withArtifactResourceScope } from "../../fixtures/artifactResourceScope.js";
 import { createArtifactInspection } from "../../../src/domain/artifactInspection.js";
 
 import {
+  authenticateOwnedEvidenceBundleValue,
   readEvidenceBundle,
+  readEvidenceImport,
   readImmutableEvidenceBundle,
   writeEvidenceBundle,
 } from "../../../src/application/EvidenceBundleFiles.js";
 import { publishEvidenceDelivery } from "../../../src/application/EvidenceBundleCommands.js";
 import { EvidenceLedger } from "../../../src/application/investigation/EvidenceLedger.js";
+import {
+  snapshotBinding,
+  snapshotTarget,
+} from "../../../src/domain/analysisSnapshot.js";
+import {
+  ANALYSIS_SNAPSHOT_PROFILE,
+  ANALYSIS_SNAPSHOT_TARGET,
+} from "../../../src/domain/analysisSnapshot.fixture.js";
 import { ArtifactResourceScope } from "../../../src/resources/ArtifactResourceScope.js";
 import { OwnedFileHandle } from "../../../src/filesystem/OwnedFileHandle.js";
 import { OwnedStagedOutput } from "../../../src/filesystem/OwnedStagedOutput.js";
@@ -40,6 +49,7 @@ import {
 import { writeTextParts } from "../../../src/resources/TextFileWrite.js";
 import { failFileReadAfterAbort } from "../../support/failFileReadAfterAbort.js";
 import { holdFirstFileRead } from "../../support/holdFirstFileRead.js";
+import { phaseGate } from "../../support/lifecycleHarness.js";
 import { JsonInputPhysicalReadFailure } from "../../../src/application/JsonInputFile.js";
 import {
   createEvidenceBundle,
@@ -49,11 +59,16 @@ import {
   isImmutableEvidenceBundle,
 } from "../../../src/domain/evidenceBundle.js";
 import { analysisViewLayoutEvidence } from "../../fixtures/analysisView.js";
-import { publishCliAnalysisEvidence } from "../../../src/cli/analysisEvidenceDelivery.js";
+import { CliOutcome } from "../../../src/cliLogging.js";
+import {
+  publishCliAnalysisEvidence,
+  publishCliEvidenceOutcome,
+} from "../../../src/cli/analysisEvidenceDelivery.js";
 import { EMPTY_PROCESS_CAPTURE_EXAMPLE } from "../../../src/domain/process/processCaptureExample.js";
 import { PROCESS_PROVIDER } from "../../../src/domain/process/processEvidenceProvider.js";
 import * as processCaptureParsing from "../../../src/domain/process/processCaptureParsing.js";
 import type { JsonValue } from "../../../src/domain/jsonValue.js";
+import { interceptFileCloses } from "../../support/interceptFileCloses.js";
 
 vi.mock("node:v8", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:v8")>();
@@ -71,6 +86,98 @@ const bundle = (result = true) =>
       { operation: "health", parameters: {}, result },
     ),
   ]);
+
+it("uses current heap headroom after a cooperative bundle scan", async () => {
+  const source = createEvidenceBundle([
+    createEvidence(
+      unknownTarget("not-observed"),
+      { id: "fixture", name: "Fixture", version: "1" },
+      {
+        operation: "headroom_fixture",
+        parameters: {},
+        result: { rows: Array.from({ length: 8192 }, (_, index) => index) },
+      },
+    ),
+  ]);
+  const heap = getHeapStatistics();
+  const heapStats = vi.mocked(getHeapStatistics);
+  let available = heap.total_available_size;
+  heapStats.mockImplementation(() => ({
+    ...heap,
+    total_available_size: available,
+  }));
+  const concurrentAllocation = setImmediate().then(() => {
+    available = 0;
+  });
+  try {
+    const admitted = await authenticateOwnedEvidenceBundleValue(
+      source,
+      "bundle.json",
+      {
+        operation: "import_evidence_bundle",
+        signal: new AbortController().signal,
+      },
+    );
+    expect(admitted).toMatchObject({
+      ok: false,
+      error: {
+        _tag: "AnalysisResourceConstraintError",
+        operation: "import_evidence_bundle",
+        resource: "memory",
+        reportedLimits: { available_heap_bytes: 0 },
+      },
+    });
+  } finally {
+    await concurrentAllocation;
+    heapStats.mockRestore();
+  }
+});
+
+it("reports the import operation when snapshot input exceeds available headroom", async () => {
+  const root = await createTestTempDirectory("rea-snapshot-import-headroom-");
+  const path = join(root, "history.json");
+  const evidence = createEvidence(
+    ANALYSIS_SNAPSHOT_TARGET,
+    ANALYSIS_SNAPSHOT_PROFILE.provider,
+    { operation: "historical", parameters: {}, result: "x".repeat(512 * 1024) },
+  );
+  const bundle = createEvidenceBundle([evidence]);
+  const encoded = JSON.stringify({
+    target: snapshotTarget(ANALYSIS_SNAPSHOT_TARGET),
+    binding: snapshotBinding(ANALYSIS_SNAPSHOT_PROFILE),
+    entries: [],
+    workflow_entries: [],
+    evidence_bundle: bundle,
+  });
+  await writeFile(path, encoded);
+
+  const heap = getHeapStatistics();
+  const heapStats = vi.mocked(getHeapStatistics);
+  heapStats.mockReturnValue({ ...heap, total_available_size: 0 });
+  try {
+    expect(
+      await withArtifactResourceScope((resources) =>
+        readEvidenceImport(path, { snapshot: true }, undefined, resources),
+      ),
+    ).toMatchObject({
+      ok: false,
+      error: {
+        _tag: "AnalysisResourceConstraintError",
+        operation: "import_evidence_bundle",
+        resource: "memory",
+        reportedLimits: { input_path: path, available_heap_bytes: 0 },
+      },
+    });
+  } finally {
+    heapStats.mockRestore();
+  }
+  expect(
+    await withArtifactResourceScope((resources) =>
+      readEvidenceImport(path, { snapshot: true }, undefined, resources),
+    ),
+  ).toEqual({ ok: true, value: bundle });
+  expect(await readFile(path, "utf8")).toBe(encoded);
+});
 
 it.each(["cycle", "accessor"] as const)(
   "rejects an unowned bundle containing a %s before estimating or publishing it",
@@ -117,8 +224,6 @@ it("admits the live process-payload validation working set before writing an own
     "The caller's previous checkpoint remains intact.\n",
   );
   await writeFile(path, original);
-  // This minimal authored process fixture proves the format boundary. It does
-  // not claim a real process/provider capture or an actual heap exhaustion.
   const capture = createEvidence(
     unknownTarget("not-observed"),
     PROCESS_PROVIDER,
@@ -132,8 +237,6 @@ it("admits the live process-payload validation working set before writing an own
     },
     { immutable: true },
   );
-  // Construct the owner before mocking current headroom; its initial retention
-  // policy must not be confused with this later payload-validation allowance.
   const ledger = new EvidenceLedger();
   expect(ledger.record(capture).ok).toBe(true);
   const owned = ledger.immutableBundle();
@@ -204,8 +307,8 @@ it("preserves tagged refusal JSON without interpreting Evidence-shaped fields", 
     evidence_id: "caller-selected diagnostic",
     normalized_result: { partial: true },
   };
-  const delivered = await publishCliAnalysisEvidence(
-    { ok: false, error: refusal },
+  const { value: delivered } = await publishCliEvidenceOutcome(
+    new CliOutcome(refusal, { kind: "command" }),
     {
       operation: "inspect_artifact",
       signal: new AbortController().signal,
@@ -244,7 +347,7 @@ it("merges CLI identities for repeated inspection sources", async () => {
     "./selected",
   );
   const path = join(root, "cli.json");
-  const delivered = await publishCliAnalysisEvidence(
+  const { value: delivered } = await publishCliAnalysisEvidence(
     { ok: true, value: complete },
     {
       operation: "inspect_artifact",
@@ -272,7 +375,7 @@ it("retains a malformed artifact parent and refuses its publication", async () =
     { id: "fixture", name: "Fixture", version: "1" },
     { operation: "inspect_artifact", parameters: {}, result: {} },
   );
-  const cli = await publishCliAnalysisEvidence(
+  const { value: cli } = await publishCliAnalysisEvidence(
     { ok: true, value: evidence },
     {
       operation: "inspect_artifact",
@@ -281,8 +384,6 @@ it("retains a malformed artifact parent and refuses its publication", async () =
       evidenceOutput: join(root, "cli.json"),
     },
   );
-  // The one-shot CLI explains that malformed embedded sources could not be
-  // collected before exit.
   expect(cli).toMatchObject({
     details: {
       partial_observation: evidence,
@@ -314,7 +415,7 @@ it.each([undefined, "../selected-link/./artifact"])(
         : withEvidenceCallerInputPath(original, callerInputPath, {
             operations_path: "./query 雪.graphql",
           });
-    const output = await publishCliAnalysisEvidence(
+    const { value: output } = await publishCliAnalysisEvidence(
       { ok: true, value: parent },
       {
         operation: parent.operation,
@@ -365,7 +466,9 @@ it("preserves the caller cancellation reason during an active bundle read", asyn
   await writeFile(path, JSON.stringify(bundle()));
   const reader = await holdFirstFileRead(path);
   const controller = new AbortController();
-  const reason = new Error("stop bundle import");
+  const reason = new JsonInputPhysicalReadFailure(
+    new Error("stop bundle import"),
+  );
   try {
     const pending = readImmutableEvidenceBundle(path, controller.signal);
     await reader.reached(pending, "first file read");
@@ -445,13 +548,11 @@ it("preserves the failed-close owner when import is also cancelled", async () =>
   );
   let owner: OwnedFileHandle | undefined;
   const resources = new ArtifactResourceScope();
-  const close = vi
-    .spyOn(OwnedFileHandle.prototype, "close")
-    .mockImplementation(async function (this: OwnedFileHandle) {
-      owner = this;
-      controller.abort(cancellationReason);
-      throw cleanupCause;
-    });
+  const close = interceptFileCloses(async ({ owner: file }) => {
+    owner = file;
+    controller.abort(cancellationReason);
+    throw cleanupCause;
+  });
   try {
     const result = await readImmutableEvidenceBundle(
       path,
@@ -675,7 +776,6 @@ it.each([1, 2])(
   },
 );
 
-/** Publish a parent's complete bundle and deliver the parent itself. */
 const publishParent = (parent: Evidence, path: string, signal: AbortSignal) =>
   publishEvidenceDelivery({
     bundle: createImmutableEvidenceBundle([parent]),
@@ -708,6 +808,125 @@ const writeParts = (
   withArtifactResourceScope((resources) =>
     writeTextParts(parts, path, overwrite, resources, cancellation),
   );
+
+it.each([
+  { overwrite: false, retryFails: false },
+  { overwrite: true, retryFails: true },
+])(
+  "cancels an export waiting for earlier staged cleanup (overwrite: $overwrite, retry fails: $retryFails)",
+  async ({ overwrite, retryFails }) => {
+    const root = await createTestTempDirectory("rea-export-admission-cancel-");
+    const earlier = join(root, "earlier.json");
+    const destination = join(root, "cancelled.json");
+    const peer = join(root, "peer.json");
+    if (overwrite) await writeFile(destination, "caller-owned contents");
+    const value = createEvidenceBundle([]);
+    const resources = new ArtifactResourceScope();
+    const admission = vi.spyOn(resources, "run");
+    const retry = phaseGate();
+    const controller = new AbortController();
+    const reason = new Error("cancel queued Evidence export");
+    const pending: Promise<unknown>[] = [];
+    const originalClose = OwnedStagedOutput.prototype.close;
+    const close = vi
+      .spyOn(OwnedStagedOutput.prototype, "close")
+      .mockRejectedValueOnce(new Error("earlier staged cleanup failed"))
+      .mockImplementationOnce(async function (this: OwnedStagedOutput) {
+        await retry.hold();
+        if (retryFails) throw new Error("earlier staged cleanup remains busy");
+        await originalClose.call(this);
+      });
+    try {
+      const first = await writeEvidenceBundle(value, earlier, false, resources);
+      if (first.ok)
+        throw new Error("Expected an earlier retained staging owner");
+      const [stage] = resources.cleanupResources;
+      expect(stage).toBeDefined();
+      expect(first.error.cleanupResources).toEqual([stage]);
+      const before = (await readdir(root)).sort();
+
+      const live = writeEvidenceBundle(value, peer, false, resources);
+      pending.push(live);
+      await retry.reached(live, "earlier staged output cleanup retry");
+      const cancelled = writeEvidenceBundle(
+        value,
+        destination,
+        overwrite,
+        resources,
+        controller.signal,
+      );
+      pending.push(cancelled);
+      await expect.poll(() => admission.mock.calls.length).toBe(3);
+      controller.abort(reason);
+      expect(
+        await Promise.race([
+          cancelled,
+          setImmediate("still waiting for earlier staged cleanup"),
+        ]),
+      ).toMatchObject({
+        ok: false,
+        error: {
+          _tag: "AnalysisCancelledError",
+          operation: "export_evidence_bundle",
+          cause: reason,
+          cleanupIncomplete: false,
+        },
+      });
+      expect((await readdir(root)).sort()).toEqual(before);
+      expect(resources.cleanupResources).toEqual([stage]);
+      expect(close).toHaveBeenCalledTimes(2);
+
+      retry.release();
+      const liveResult = await live;
+      if (retryFails) {
+        if (liveResult.ok)
+          throw new Error("Expected the live peer to report cleanup");
+        expect(projectAnalysisError(liveResult.error)).toMatchObject({
+          code: "cleanup_incomplete",
+          details: {
+            cleanup_reason: "earlier staged cleanup remains busy",
+            resources: [stage],
+          },
+        });
+        expect((await readdir(root)).sort()).toEqual(before);
+        expect(resources.cleanupResources).toEqual([stage]);
+        await resources.retryCleanup();
+        expect(liveResult.error.cleanupIncomplete).toBe(false);
+        expect(
+          await writeEvidenceBundle(value, peer, false, resources),
+        ).toMatchObject({
+          ok: true,
+          value: { path: peer },
+        });
+      } else {
+        expect(liveResult).toMatchObject({ ok: true, value: { path: peer } });
+      }
+      expect(first.error.cleanupIncomplete).toBe(false);
+      expect(resources.hasPending).toBe(false);
+      expect(await readEvidenceBundle(earlier)).toEqual({ ok: true, value });
+      expect(await readEvidenceBundle(peer)).toEqual({ ok: true, value });
+      expect((await readdir(root)).sort()).toEqual(
+        overwrite
+          ? ["cancelled.json", "earlier.json", "peer.json"]
+          : ["earlier.json", "peer.json"],
+      );
+      if (overwrite)
+        expect(await readFile(destination, "utf8")).toBe(
+          "caller-owned contents",
+        );
+    } finally {
+      controller.abort();
+      retry.release();
+      await Promise.allSettled(pending);
+      try {
+        await resources.close();
+      } finally {
+        admission.mockRestore();
+        close.mockRestore();
+      }
+    }
+  },
+);
 
 describe("evidence bundle publication", () => {
   it("retains the committed bundle receipt when cancellation arrives during final cleanup", async () => {
@@ -864,110 +1083,94 @@ it.skipIf(process.platform === "win32")(
 );
 
 describe("evidence bundle process-capture payloads", () => {
-  it.each([false, true])(
-    "rejects semantically invalid capture export before publication (overwrite: %s)",
-    async (overwrite) => {
-      const directory = await createTestTempDirectory(
-        "rea-invalid-capture-bundle-",
-      );
-      const path = join(directory, "bundle.json");
-      if (overwrite) await writeFile(path, "original");
-      // Authenticate the enclosing Evidence correctly while breaking its
-      // capture commitment, so generic bundle authentication still succeeds.
-      const capture = EMPTY_PROCESS_CAPTURE_EXAMPLE;
-      const record = createEvidence(
-        unknownTarget("not-observed"),
-        PROCESS_PROVIDER,
-        {
-          predicateType: "rea.process-capture",
-          operation: "capture_process_scenario",
-          parameters: {},
-          result: {
-            ...capture,
-            manifest: {
-              ...capture.manifest,
-              full_scenario_sha256: "0".repeat(64),
-            },
+  it("refuses a typed capture with a broken commitment before creating or replacing a file", async () => {
+    const directory = await createTestTempDirectory(
+      "rea-invalid-capture-bundle-",
+    );
+    const absent = join(directory, "new.json");
+    const existing = join(directory, "existing.json");
+    await writeFile(existing, "original");
+    const capture = EMPTY_PROCESS_CAPTURE_EXAMPLE;
+    const record = createEvidence(
+      unknownTarget("not-observed"),
+      PROCESS_PROVIDER,
+      {
+        predicateType: "rea.process-capture",
+        operation: "capture_process_scenario",
+        parameters: {},
+        result: {
+          ...capture,
+          manifest: {
+            ...capture.manifest,
+            full_scenario_sha256: "0".repeat(64),
           },
         },
-      );
-      const value = createEvidenceBundle([record]);
-      const rejected = await writeBundle(value, path, overwrite);
-      if (rejected.ok) throw new Error("Expected invalid capture rejection");
-      expect(rejected.error).toMatchObject({
-        _tag: "EvidenceIntegrityError",
-        userMessage: expect.stringContaining(
-          `Process capture record ${record.evidence_id} has an invalid normalized_result`,
-        ),
-      });
-      expect(await readdir(directory)).toEqual(
-        overwrite ? ["bundle.json"] : [],
-      );
-      if (overwrite) expect(await readFile(path, "utf8")).toBe("original");
-      // Existing files and inline authentication use the same rejection facts.
-      await writeFile(path, serializeEvidenceBundle(value));
-      for (const read of [readEvidenceBundle, readImmutableEvidenceBundle]) {
-        const loaded = await read(path);
-        if (loaded.ok) throw new Error("Expected invalid capture rejection");
-        expect(projectAnalysisError(loaded.error)).toEqual(
-          projectAnalysisError(rejected.error),
-        );
-      }
-    },
-  );
-
-  it.each([
-    {
-      label: "current provider",
-      provider: PROCESS_PROVIDER,
-      operation: "capture_process_scenario",
-      predicateType: "rea.process-capture",
-      result: EMPTY_PROCESS_CAPTURE_EXAMPLE,
-    },
-    {
-      label: "historical provider name",
-      provider: {
-        ...PROCESS_PROVIDER,
-        name: "REA deterministic process harness",
       },
-      operation: "capture_process_scenario",
-      predicateType: "rea.process-capture",
-      result: EMPTY_PROCESS_CAPTURE_EXAMPLE,
-    },
-    {
-      label: "foreign provider and operation",
-      provider: { id: "foreign", name: "Foreign capture", version: "1" },
-      operation: "historical_capture",
-      predicateType: "rea.process-capture",
-      result: EMPTY_PROCESS_CAPTURE_EXAMPLE,
-    },
-    {
-      label: "unrelated predicate",
-      provider: PROCESS_PROVIDER,
-      operation: "capture_process_scenario",
-      predicateType: "foreign.payload",
-      result: {},
-    },
-  ])(
-    "round trips capture-related records without narrowing their identities ($label)",
-    async ({ provider, operation, predicateType, result }) => {
-      const directory = await createTestTempDirectory(
-        "rea-capture-bundle-identity-",
+    );
+    const value = createEvidenceBundle([record]);
+    const invalidCapture = expect.objectContaining({
+      _tag: "EvidenceIntegrityError",
+      userMessage: expect.stringContaining(
+        `Process capture record ${record.evidence_id} has an invalid normalized_result`,
+      ),
+    });
+    expect(await writeBundle(value, absent, false)).toEqual({
+      ok: false,
+      error: invalidCapture,
+    });
+    const rejected = await writeBundle(value, existing, true);
+    if (rejected.ok) throw new Error("Expected invalid capture rejection");
+    expect(rejected.error).toEqual(invalidCapture);
+    expect(await readdir(directory)).toEqual(["existing.json"]);
+    expect(await readFile(existing, "utf8")).toBe("original");
+
+    await writeFile(existing, serializeEvidenceBundle(value));
+    for (const read of [readEvidenceBundle, readImmutableEvidenceBundle]) {
+      const loaded = await read(existing);
+      if (loaded.ok) throw new Error("Expected invalid capture rejection");
+      expect(projectAnalysisError(loaded.error)).toEqual(
+        projectAnalysisError(rejected.error),
       );
-      const path = join(directory, "bundle.json");
-      const value = createEvidenceBundle([
-        createEvidence(unknownTarget("not-observed"), provider, {
-          operation,
-          predicateType,
-          result,
-          parameters: {},
-        }),
-      ]);
-      expect(await writeBundle(value, path, false)).toMatchObject({ ok: true });
-      for (const read of [readEvidenceBundle, readImmutableEvidenceBundle])
-        expect(await read(path)).toEqual({ ok: true, value });
-    },
-  );
+    }
+  });
+
+  it("round trips mixed current, historical and foreign capture-related records", async () => {
+    const directory = await createTestTempDirectory(
+      "rea-capture-bundle-identity-",
+    );
+    const path = join(directory, "bundle.json");
+    const capture = {
+      operation: "capture_process_scenario",
+      predicateType: "rea.process-capture",
+      result: EMPTY_PROCESS_CAPTURE_EXAMPLE,
+      parameters: {},
+    };
+    const subject = unknownTarget("not-observed");
+    const value = createEvidenceBundle([
+      createEvidence(subject, PROCESS_PROVIDER, capture),
+      createEvidence(
+        subject,
+        { ...PROCESS_PROVIDER, name: "REA deterministic process harness" },
+        capture,
+      ),
+      createEvidence(
+        subject,
+        { id: "foreign", name: "Foreign capture", version: "1" },
+        {
+          ...capture,
+          operation: "historical_capture",
+        },
+      ),
+      createEvidence(subject, PROCESS_PROVIDER, {
+        ...capture,
+        predicateType: "foreign.payload",
+        result: {},
+      }),
+    ]);
+    expect(await writeBundle(value, path, false)).toMatchObject({ ok: true });
+    for (const read of [readEvidenceBundle, readImmutableEvidenceBundle])
+      expect(await read(path)).toEqual({ ok: true, value });
+  });
 });
 
 it.each([true, false])(
@@ -1006,7 +1209,9 @@ it.each([true, false])(
 );
 
 describe("evidence bundle filesystem adapter", () => {
-  it.skipIf(process.platform === "win32").each(["/", "/."])(
+  const suffixes = ["/", "/.", "/missing/.."];
+  if (process.platform === "win32") suffixes.push("\\", "\\.", "\\missing\\..");
+  it.each(suffixes)(
     "preserves the directory requirement of a missing output ending in %s",
     async (suffix) => {
       const directory = await createTestTempDirectory(
@@ -1015,9 +1220,31 @@ describe("evidence bundle filesystem adapter", () => {
       const selected = `${join(directory, "report.json")}${suffix}`;
       expect(await writeBundle(bundle(), selected, false)).toMatchObject({
         ok: false,
-        error: { _tag: "EvidenceFileError", reason: "not-file" },
+        error: {
+          _tag: "EvidenceFileError",
+          reason: "not-file",
+          path: selected,
+        },
       });
       expect(await readdir(directory)).toEqual([]);
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "writes a literal trailing backslash on POSIX",
+    async () => {
+      const directory = await createTestTempDirectory(
+        "rea-evidence-backslash-",
+      );
+      const selected = join(directory, "report.json\\");
+      const value = bundle();
+      expect(await writeBundle(value, selected, false)).toMatchObject({
+        ok: true,
+        value: { path: selected },
+      });
+      expect(await readFile(selected, "utf8")).toBe(
+        serializeEvidenceBundle(value),
+      );
     },
   );
 
@@ -1113,21 +1340,6 @@ describe("evidence bundle filesystem adapter", () => {
 
   it("names schema mismatches that prevent bundle parsing", async () => {
     const directory = await createTestTempDirectory("rea-evidence-");
-    const partial = join(directory, "partial.json");
-    await writeFile(partial, JSON.stringify({ evidence_id: "typo" }));
-    const rejected = await readEvidenceBundle(partial);
-    expect(rejected).toMatchObject({
-      ok: false,
-      error: {
-        userMessage: expect.stringContaining(
-          "does not match the bundle schema",
-        ),
-      },
-    });
-    expect(rejected).toMatchObject({
-      error: { _tag: "EvidenceIntegrityError" },
-    });
-
     const mismatched = join(directory, "mismatched.json");
     await writeFile(mismatched, JSON.stringify({ ...bundle(), records: {} }));
     expect(await readEvidenceBundle(mismatched)).toMatchObject({

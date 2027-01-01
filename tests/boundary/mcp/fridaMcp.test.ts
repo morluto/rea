@@ -1,3 +1,4 @@
+import { createDeferred } from "../../fixtures/deferred.js";
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import {
   canonicalOutputSchema,
@@ -16,7 +17,7 @@ import { expandToolAvailability } from "../../../src/contracts/toolOutputSchemaP
 import { FridaInstrumentationManager } from "../../../src/frida/FridaInstrumentationManager.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
-import { fridaSessionStatusSummaryViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
+import { fridaSessionStatusSummaryViewResultSchema } from "../../../src/domain/analysisView/summarySchemas/fridaSessionStatusSummarySchema.js";
 import { fridaSessionStatusSchema } from "../../../src/domain/fridaSessionStatus.js";
 import { evidenceBundleSummarySchema } from "../../../src/domain/evidenceRecordSummary.js";
 import { createEvidence, parseEvidence } from "../../../src/domain/evidence.js";
@@ -298,7 +299,6 @@ it("delivers Frida status summaries with complete retained Evidence for both tru
     expect(bundle.isError).not.toBe(true);
     expect(parseMcpEvidenceBundle(bundle).records).toContainEqual(parent);
     expect(session.evidenceById(parent.evidence_id)).toEqual(parent);
-    // Inline/file projection validates the owning result and exact source selection.
     const malformed = createEvidence(UNOBSERVED, parent.provider ?? undefined, {
       operation: parent.operation,
       parameters: { session_id: "00000000-0000-4000-8000-000000000099" },
@@ -364,6 +364,72 @@ const expectFridaProcessDiscovery = async (client: Client) => {
   });
 };
 
+it("pages Frida process discovery across changing enumeration order", async () => {
+  const first = { pid: 2, name: "first", identifier: null };
+  const second = { pid: 9, name: "second", identifier: null };
+  const last = { pid: 10, name: "last", identifier: null };
+  const initial = [last, first, second];
+  let enumerations = 0;
+  const provider = createFridaTestProvider({
+    async listProcesses(selector) {
+      const deviceId = selector.deviceId ?? "remote";
+      const processes =
+        deviceId === "empty"
+          ? []
+          : enumerations % 2 === 0
+            ? initial
+            : initial.toReversed();
+      enumerations += 1;
+      return { ok: true, value: { deviceId, processes, cleanupError: null } };
+    },
+  });
+  const session = createTestBinarySession(() => {
+    throw new Error("Binary provider must not start");
+  });
+  const server = createServer(
+    { kind: "session", session },
+    { fridaInstrumentation: provider },
+  );
+  const client = await connectFridaTestClient(server, session, "frida-pages");
+  const call = (args: {
+    device_id?: string;
+    limit?: number;
+    offset?: number;
+  }) =>
+    client.callTool({
+      name: "list_frida_processes",
+      arguments: { device_id: "local", ...args },
+    });
+  const schema = toolContract("list_frida_processes").outputSchema;
+  for (const [args, processes, total, truncated] of [
+    [{ limit: 1 }, [first], 3, true],
+    [{ offset: 1, limit: 1 }, [second], 3, true],
+    [{ offset: 1 }, [second, last], 3, true],
+    [{ offset: 3 }, [], 3, true],
+    [{ device_id: "empty", offset: 1 }, [], 0, false],
+    [{ limit: 3 }, [first, second, last], 3, false],
+  ] as const) {
+    const response = await call(args);
+    expect(response.isError).not.toBe(true);
+    expect(schema.parse(response.structuredContent)).toEqual({
+      device_id: "device_id" in args ? args.device_id : "local",
+      processes,
+      cleanup_error: null,
+      total_processes: total,
+      truncated,
+    });
+  }
+  const unpaged = await call({});
+  expect(schema.parse(unpaged.structuredContent)).toEqual({
+    device_id: "local",
+    processes: initial,
+    cleanup_error: null,
+  });
+  expect((await call({ limit: 0 })).isError).toBe(true);
+  expect((await call({ offset: -1 })).isError).toBe(true);
+  expect(enumerations).toBe(7);
+});
+
 const expectFridaSelectorGuidance = async (
   client: Client,
   tools: Awaited<ReturnType<Client["listTools"]>>["tools"],
@@ -373,7 +439,6 @@ const expectFridaSelectorGuidance = async (
     (tool) => tool.name === "list_frida_processes",
   );
   if (processTool === undefined) throw new Error("Missing Frida process tool");
-  // Compact input guidance is part of the tool description.
   expect(processTool.description).toMatch(
     /exactly one of device_id or remote/u,
   );
@@ -388,7 +453,6 @@ const expectFridaSelectorGuidance = async (
         .isError,
     ).not.toBe(true);
   }
-  // Runtime refinements enforce the choice that advertisement describes.
   for (const { args, reason } of [
     { args: {}, reason: "Select a device_id or a remote endpoint" },
     {
@@ -621,10 +685,7 @@ it("retains cancellation Evidence after the MCP client stops waiting", async () 
     throw new Error("Binary provider must not start");
   });
   const scriptLoad = phaseGate();
-  let markSessionClosed: (() => void) | undefined;
-  const sessionClosed = new Promise<void>((resolve) => {
-    markSessionClosed = resolve;
-  });
+  const sessionClosed = createDeferred<void>();
   const provider = createFridaTestProvider({
     async loadScript() {
       await scriptLoad.hold();
@@ -655,7 +716,7 @@ it("retains cancellation Evidence after the MCP client stops waiting", async () 
       };
     },
     async closeSession() {
-      markSessionClosed?.();
+      sessionClosed.resolve();
       return { ok: true, value: { targetResumeObserved: false } };
     },
   });
@@ -697,7 +758,7 @@ it("retains cancellation Evidence after the MCP client stops waiting", async () 
   controller.abort(new Error("cancel Frida observation"));
   scriptLoad.release();
   await expect(call).rejects.toThrow("cancel Frida observation");
-  await sessionClosed;
+  await sessionClosed.promise;
   await client.ping();
 
   const bundle = await client.callTool({

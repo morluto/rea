@@ -1,10 +1,16 @@
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { Client } from "@modelcontextprotocol/client";
+import {
+  getDefaultEnvironment,
+  StdioClientTransport,
+} from "@modelcontextprotocol/client/stdio";
 import {
   closeVerifierResources,
   withVerifierCleanup,
 } from "./verifier-cleanup.mjs";
+import { onceConfirmed } from "./verifier-fixture.mjs";
+import { completeEvidenceClient } from "./complete-evidence.mjs";
+import { createOwnedMcpStdioTransport } from "./owned-mcp-stdio.mjs";
 
-/** Share an in-flight SDK close, including one started during failed initialization. */
 export class VerifierStdioTransport extends StdioClientTransport {
   #closing;
 
@@ -18,7 +24,13 @@ export class VerifierStdioTransport extends StdioClientTransport {
   }
 }
 
-/** Own MCP transports from connection through discovery, use, and cleanup retry. */
+export function registerVerifierMcpCleanup(fixture, client, transport) {
+  return [
+    fixture.releaseAfter(onceConfirmed(() => client.close())),
+    fixture.releaseAfter(onceConfirmed(() => transport.close())),
+  ];
+}
+
 export function createVerifierMcpOwner() {
   const owned = new Set();
   const closeConnection = async (connection) => {
@@ -51,4 +63,81 @@ export function createVerifierMcpOwner() {
       );
     },
   };
+}
+
+async function createVerifierClient({
+  command,
+  args,
+  cwd,
+  env,
+  name,
+  version = "1",
+  onStderr,
+}) {
+  const transport = await createOwnedMcpStdioTransport({
+    command,
+    arguments: args,
+    cwd,
+    hostEnvironment: getDefaultEnvironment(),
+    env,
+    expectedCommand: null,
+    sweepTokenOwnedProcesses: true,
+    onStderr,
+  });
+  const client = completeEvidenceClient(new Client({ name, version }));
+  return { client, transport };
+}
+
+export async function withVerifierMcpClient({ commands, ...options }, probe) {
+  const { client, transport } = await createVerifierClient(options);
+  const close = async (owner, resource) => {
+    try {
+      await owner.close();
+    } catch (cause) {
+      commands?.adopt(owner, resource);
+      throw cause;
+    }
+  };
+  return withVerifierCleanup(
+    () => probe(client, transport),
+    [
+      () => close(client, "packaged MCP client"),
+      () => close(transport, "packaged MCP transport"),
+    ],
+  );
+}
+
+export async function withLoggedVerifierMcpClient(
+  { entrypoint, cwd, env, name },
+  useClient,
+) {
+  await withVerifierMcpClient(
+    {
+      command: process.execPath,
+      args: [entrypoint, "mcp"],
+      cwd,
+      env,
+      name,
+    },
+    async (client, transport) => {
+      try {
+        await client.connect(transport, { timeout: 30_000 });
+        await useClient(client);
+      } catch (cause) {
+        const stderr = transport.diagnostics()?.stderr;
+        if (stderr) process.stderr.write(stderr);
+        throw cause;
+      }
+    },
+  );
+}
+
+export async function withFixtureMcpClient({ fixture, ...options }, useClient) {
+  const { client, transport } = await createVerifierClient(options);
+  await withVerifierCleanup(async () => {
+    await client.connect(transport);
+    await useClient(client);
+  }, [
+    () => fixture.closeEarly([() => client.close(), () => transport.close()]),
+  ]);
 }

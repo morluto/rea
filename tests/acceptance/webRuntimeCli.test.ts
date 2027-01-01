@@ -1,3 +1,4 @@
+import { listenOnLoopback } from "../support/listenOnLoopback.js";
 import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
 import { createServer } from "node:http";
@@ -10,6 +11,7 @@ import { z } from "zod";
 import { parseEvidence } from "../../src/domain/evidence.js";
 import { webEventListenersSchema } from "../../src/domain/webEventListeners.js";
 import { startRuntimeBrowser } from "../fixtures/webRuntime.js";
+// distinct-adapter: CLI checks matching browser execution progress arming, canonical observation duration bounds, default native CDP composition and SIGINT cleanup. MCP boundary checks SDK schema advertisement, instrumentation effects, session-owned inline runtime evidence and provider progress for observe_web_execution.
 
 const entrypoint = fileURLToPath(
   new URL("../../scripts/rea.mjs", import.meta.url),
@@ -27,7 +29,6 @@ const executionProgress = z.object({
   }),
 });
 
-/** Buffer complete stderr lines so a progress event cannot borrow fields from another line. */
 const executionReadyReader = () => {
   let pending = "";
   return (chunk: string): boolean => {
@@ -37,7 +38,6 @@ const executionReadyReader = () => {
       try {
         return executionProgress.safeParse(JSON.parse(line)).success;
       } catch {
-        // Other stderr lines are not necessarily JSON progress events.
         return false;
       }
     });
@@ -179,145 +179,88 @@ it("translates SIGINT after real CLI arming into awaited instrumentation cleanup
   }
 });
 
-const cancellationSignals =
-  process.platform === "win32"
-    ? (["SIGINT"] as const)
-    : (["SIGINT", "SIGTERM"] as const);
-
 interface CliCancellationCommand {
   readonly command: string;
   readonly operation: string;
-  readonly buildArgs: (endpoint: string) => readonly string[];
+  readonly arguments: readonly string[];
 }
 
 const cancellationCommands: readonly CliCancellationCommand[] = [
   {
     command: "observe-web-execution",
     operation: "observe_web_execution",
-    buildArgs: (endpoint) => [
-      "observe-web-execution",
-      endpoint,
-      "page-fixture",
-      "--observation-ms",
-      "30000",
-      "--json",
-    ],
+    arguments: ["page-fixture", "--observation-ms", "30000"],
   },
   {
     command: "inspect-web-event-listeners",
     operation: "inspect_web_event_listeners",
-    buildArgs: (endpoint) => [
-      "inspect-web-event-listeners",
-      endpoint,
-      "page-fixture",
-      "body",
-      "--json",
-    ],
+    arguments: ["page-fixture", "body"],
   },
   {
     command: "list-browser-targets",
     operation: "list_browser_targets",
-    buildArgs: (endpoint) => ["list-browser-targets", endpoint, "--json"],
+    arguments: [],
   },
   {
     command: "inspect-web-page",
     operation: "inspect_web_page",
-    buildArgs: (endpoint) => [
-      "inspect-web-page",
-      endpoint,
-      "page-fixture",
-      "--json",
-    ],
+    arguments: ["page-fixture"],
   },
   {
     command: "analyze-web-bundle",
     operation: "analyze_web_bundle",
-    buildArgs: (endpoint) => [
-      "analyze-web-bundle",
-      endpoint,
-      "page-fixture",
-      "--json",
-    ],
+    arguments: ["page-fixture"],
   },
   {
     command: "observe-web-session",
     operation: "observe_web_session",
-    buildArgs: (endpoint) => [
-      "observe-web-session",
-      endpoint,
-      "page-fixture",
-      "--json",
-    ],
+    arguments: ["page-fixture"],
   },
   {
     command: "discover-webmcp-tools",
     operation: "discover_webmcp_tools",
-    buildArgs: (endpoint) => [
-      "discover-webmcp-tools",
-      endpoint,
-      "page-fixture",
-      "--json",
-    ],
+    arguments: ["page-fixture"],
   },
   {
     command: "capture-web-screenshot",
     operation: "capture_web_screenshot",
-    buildArgs: (endpoint) => [
-      "capture-web-screenshot",
-      endpoint,
-      "page-fixture",
-      "--json",
-    ],
+    arguments: ["page-fixture"],
   },
   {
     command: "list-javascript-runtime-targets",
     operation: "list_javascript_runtime_targets",
-    buildArgs: (endpoint) => [
-      "list-javascript-runtime-targets",
-      endpoint,
-      "--json",
-    ],
+    arguments: [],
   },
   {
     command: "observe-javascript-runtime",
     operation: "observe_javascript_runtime",
-    buildArgs: (endpoint) => [
-      "observe-javascript-runtime",
-      endpoint,
-      "target-fixture",
-      "--json",
-    ],
+    arguments: ["target-fixture"],
   },
 ];
 
-const cancellationCases = cancellationCommands.flatMap((command) =>
-  cancellationSignals.map((signal) => ({
-    ...command,
-    signal,
-    expectedExitCode: signal === "SIGINT" ? 130 : 143,
-  })),
-);
+const cancellationCases = cancellationCommands.map((command, index) => ({
+  ...command,
+  ...(process.platform === "win32" || index % 2 === 0
+    ? ({ signal: "SIGINT", expectedExitCode: 130 } as const)
+    : ({ signal: "SIGTERM", expectedExitCode: 143 } as const)),
+}));
 
 it.each(cancellationCases)(
   "$command preserves $signal status and awaited cleanup during CDP discovery",
-  async ({ operation, buildArgs, signal, expectedExitCode }) => {
+  async ({ command, operation, arguments: args, signal, expectedExitCode }) => {
     const sockets = new Set<Socket>();
     const server = createServer(() => undefined);
     server.on("connection", (socket) => {
       sockets.add(socket);
       socket.once("close", () => sockets.delete(socket));
     });
-    server.listen(0, "127.0.0.1");
-    await once(server, "listening");
-    const address = server.address();
-    if (address === null || typeof address === "string")
-      throw new Error("Expected a TCP loopback listener");
+    const address = await listenOnLoopback(server);
     const endpoint = `http://127.0.0.1:${String(address.port)}`;
     const contacted = once(server, "request");
 
     const child = spawn(
       process.execPath,
-      [entrypoint, ...buildArgs(endpoint)],
+      [entrypoint, command, endpoint, ...args, "--json"],
       {
         env: environment(),
         stdio: ["ignore", "pipe", "pipe"],

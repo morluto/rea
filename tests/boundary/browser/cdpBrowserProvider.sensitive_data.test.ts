@@ -22,9 +22,7 @@ describe("CdpBrowserProvider: passive evidence redaction", () => {
     const provider = new CdpBrowserProvider();
     const result = await provider.inspectPage(
       inspectWebPageInputSchema.parse({
-        cdp_endpoint: browser.endpoint,
-        allowed_origins: [browser.allowedOrigin],
-        target_id: "allowed-page",
+        ...browser.approvedPage,
         observation_ms: 0,
         include_storage_keys: true,
         include_storage_fingerprints: true,
@@ -168,9 +166,7 @@ describe("CdpBrowserProvider: page cookie scope", () => {
     trackBrowser(browser);
     const result = await new CdpBrowserProvider().inspectPage(
       inspectWebPageInputSchema.parse({
-        cdp_endpoint: browser.endpoint,
-        allowed_origins: [browser.allowedOrigin],
-        target_id: "allowed-page",
+        ...browser.approvedPage,
         observation_ms: 0,
         include_storage_keys: true,
         include_storage_fingerprints: true,
@@ -232,9 +228,7 @@ it("fingerprints decoded cache bytes and leaves malformed cache entries incomple
   });
   trackBrowser(browser);
   const input = inspectWebPageInputSchema.parse({
-    cdp_endpoint: browser.endpoint,
-    allowed_origins: [browser.allowedOrigin],
-    target_id: "allowed-page",
+    ...browser.approvedPage,
     observation_ms: 0,
     include_storage_keys: true,
     include_storage_fingerprints: true,
@@ -304,9 +298,7 @@ describe("CdpBrowserProvider: explicitly requested text and payload shapes", () 
     trackBrowser(browser);
     const result = await new CdpBrowserProvider().inspectPage(
       inspectWebPageInputSchema.parse({
-        cdp_endpoint: browser.endpoint,
-        allowed_origins: [browser.allowedOrigin],
-        target_id: "allowed-page",
+        ...browser.approvedPage,
         observation_ms: 0,
         include_console_text: true,
         include_json_body_shapes: true,
@@ -424,9 +416,7 @@ describe("CdpBrowserProvider: WebSocket connection projection", () => {
     trackBrowser(browser);
     const result = await new CdpBrowserProvider().inspectPage(
       inspectWebPageInputSchema.parse({
-        cdp_endpoint: browser.endpoint,
-        allowed_origins: [browser.allowedOrigin],
-        target_id: "allowed-page",
+        ...browser.approvedPage,
         observation_ms: 0,
       }),
     );
@@ -447,8 +437,7 @@ describe("CdpBrowserProvider: malformed approved payloads", () => {
       eventsBeforeReply: ["Network.enable"],
       commandResult: ({ method }) =>
         method === "Network.getResponseBody"
-          ? // Permissive base64 decoding skips the invalid characters and yields JSON.
-            { body: "e%%3%0%=", base64Encoded: true }
+          ? { body: "e%%3%0%=", base64Encoded: true }
           : undefined,
       binaryWebSocketEvent: true,
       invalidBinaryWebSocketEvent: true,
@@ -456,9 +445,7 @@ describe("CdpBrowserProvider: malformed approved payloads", () => {
     trackBrowser(browser);
     const result = await new CdpBrowserProvider().inspectPage(
       inspectWebPageInputSchema.parse({
-        cdp_endpoint: browser.endpoint,
-        allowed_origins: [browser.allowedOrigin],
-        target_id: "allowed-page",
+        ...browser.approvedPage,
         observation_ms: 0,
         include_json_body_shapes: true,
         include_websocket_shapes: true,
@@ -469,7 +456,6 @@ describe("CdpBrowserProvider: malformed approved payloads", () => {
     expect(result.value.network.requests[0]?.body_shapes).toMatchObject({
       status: "partial",
       request: expect.any(Object),
-      // The security-relevant claim: malformed base64 never yields a shape.
       response: null,
     });
     expect(

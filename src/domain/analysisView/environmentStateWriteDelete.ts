@@ -14,7 +14,6 @@ import {
 } from "./environmentStateWriteEffects.js";
 import { responseShapeOf } from "./environmentStateWriteExplain.js";
 
-/** Apply a recorded delete: the held entity leaves its collection, unless the call sent another query than serving pins, which may delete nothing. */
 export const applyDelete = (
   context: EffectContext,
   draft: WriteDraft,
@@ -29,7 +28,6 @@ export const applyDelete = (
       )
     : UNKNOWN;
 
-/** Remove the held entity a call names. */
 export const deleteEntity = (
   context: EffectContext,
   draft: WriteDraft,

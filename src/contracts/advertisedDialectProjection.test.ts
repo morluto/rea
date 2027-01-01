@@ -14,24 +14,51 @@ const project = (properties: Record<string, unknown>, root = {}) =>
     ...root,
   });
 
-/** Every canonical-valid value stays valid; the projection only widens. */
+const ajv = new Ajv2020({ strict: false });
+addFormats(ajv);
+
 const expectWidening = (
   canonical: Record<string, unknown>,
   values: readonly unknown[],
 ) => {
   const { schema } = project({ value: canonical });
-  const ajv = new Ajv2020({ strict: false });
-  addFormats(ajv);
   const validateCanonical = ajv.compile({
     type: "object",
     properties: { value: canonical },
   });
   const validateAdvertised = ajv.compile(schema);
-  for (const value of values)
-    if (validateCanonical({ value }))
-      expect(validateAdvertised({ value }), JSON.stringify(value)).toBe(true);
+  const valid = values.filter((value) => validateCanonical({ value }));
+  expect(valid).not.toHaveLength(0);
+  for (const value of valid)
+    expect(validateAdvertised({ value }), JSON.stringify(value)).toBe(true);
   return schema.properties as Record<string, unknown>;
 };
+
+it("keeps the outer property scope when flattening conditional allOf rules", () => {
+  const { schema } = project(
+    {
+      table: { type: "string" },
+      owner: { type: "string" },
+      include_bytecode: { type: "boolean" },
+    },
+    {
+      allOf: [
+        {
+          if: { required: ["owner"] },
+          then: { properties: { table: { const: "references" } } },
+        },
+        {
+          if: { required: ["include_bytecode"] },
+          then: { properties: { table: { const: "methods" } } },
+        },
+      ],
+    },
+  );
+  const validate = ajv.compile(schema);
+  expect(validate({ table: "references", owner: "app/Example" })).toBe(true);
+  expect(validate({ table: "methods", include_bytecode: true })).toBe(true);
+  expect(validate({ table: "methods", path: "Example.class" })).toBe(false);
+});
 
 it("does not move a closed allOf member's property scope onto another member", () => {
   expectWidening(
@@ -46,6 +73,16 @@ it("does not move a closed allOf member's property scope onto another member", (
       ],
     },
     [{ a: "x", b: "y" }],
+  );
+});
+
+it("does not join negated classes into a range neither member declared", () => {
+  expectWidening(
+    {
+      type: "string",
+      allOf: [{ pattern: "^[^a-]*$" }, { pattern: "^[^z]*$" }],
+    },
+    ["b", "bb"],
   );
 });
 
@@ -134,12 +171,21 @@ describe("portable advertised dialect projection", () => {
       { type: "number", minimum: 0.5 },
     ],
     [
-      "pattern-only allOf members",
+      "negated-class allOf patterns as one class",
       {
         type: "string",
-        allOf: [{ pattern: "^a[a-z]*$" }, { pattern: "^[a-z]*b$" }],
+        allOf: [{ pattern: "^[^\\x00]*$" }, { pattern: "^[^\\x0a]+$" }],
       },
-      { type: "string", pattern: "^a[a-z]*$" },
+      { type: "string", pattern: "^[^\\x00\\x0a]+$" },
+    ],
+    [
+      "allOf bounds as the tighter bound",
+      {
+        type: "integer",
+        maximum: 20,
+        allOf: [{ minimum: 1 }, { minimum: 3, maximum: 9 }],
+      },
+      { type: "integer", minimum: 3, maximum: 9 },
     ],
     [
       "pattern in its portable form",
@@ -196,6 +242,9 @@ describe("portable advertised dialect projection", () => {
       [1, 2],
       { k: "v" },
       "ab",
+      "17",
+      "😀",
+      "123e4567-e89b-12d3-a456-426614174000",
     ]);
     expect(properties.value).toEqual(expected);
   });
@@ -205,69 +254,226 @@ describe("portable advertised dialect projection", () => {
       view: {
         oneOf: [
           { type: "object", properties: { kind: { const: "a" } } },
-          { type: "object", properties: { kind: { const: "b" } } },
+          {
+            type: "object",
+            properties: { kind: { const: "b" }, extra: { type: "string" } },
+          },
         ],
       },
       limit: { type: ["integer", "null"], minimum: 1 },
     });
+    expect(schema).toHaveProperty("properties.view.type", "object");
+    expect(schema).toHaveProperty("properties.view.anyOf.length", 2);
+    const accepts = ajv.compile(schema);
+    expect(accepts({ view: { kind: "a" }, limit: null })).toBe(true);
+    expect(accepts({ view: { kind: "b", extra: "text" }, limit: 1 })).toBe(
+      true,
+    );
+    expect(accepts({ view: { kind: "b", extra: 1 } })).toBe(false);
+    expect(accepts({ view: { kind: "other" } })).toBe(false);
+    expect(accepts({ limit: 0 })).toBe(false);
+    expect(accepts({ limit: 1.5 })).toBe(false);
+    expect(
+      advertisedInputDialectViolations({ name: "probe", inputSchema: schema }),
+    ).toEqual([]);
+  });
+});
+
+it("moves the root description and dropped cross-field constraints to tool guidance", () => {
+  const projection = project(
+    {
+      table: { type: "string" },
+      row_limit: { type: "integer" },
+      ids: { type: "array", items: { type: "string" }, uniqueItems: true },
+      name: { type: "string", not: { enum: ["reserved"] } },
+    },
+    {
+      description: "Root guidance.",
+      dependentRequired: { row_limit: ["table"] },
+      if: { required: ["table"] },
+      then: { required: ["row_limit"] },
+    },
+  );
+  expect(projection.guidance).toEqual([
+    "Root guidance.",
+    "When row_limit is provided, also provide table.",
+    "`ids` entries must be distinct.",
+    '`name` must not be "reserved".',
+  ]);
+  expect(projection.schema).not.toHaveProperty("description");
+  expect(
+    advertisedInputDialectViolations({
+      name: "probe",
+      inputSchema: projection.schema,
+    }),
+  ).toEqual([]);
+});
+
+it("names constraints the dialect cannot carry in tool guidance", () => {
+  const projection = project({
+    name: {
+      type: "string",
+      allOf: [{ pattern: "^a[a-z]*$" }, { pattern: "^[a-z]*b$" }],
+    },
+    offset: { type: "integer", minimum: 0, multipleOf: 4096 },
+    query: { type: "string", maxLength: 8192 },
+    budget: { type: "number", exclusiveMinimum: 0 },
+  });
+  expect(projection.schema).toHaveProperty(
+    "properties.name.pattern",
+    "^a[a-z]*$",
+  );
+  expect(projection.guidance).toEqual([
+    "`name` must also match the pattern ^[a-z]*b$.",
+    "`offset` must be a multiple of 4096.",
+    "`query` must have at most 8192 characters.",
+    "`budget` must be greater than 0.",
+  ]);
+});
+
+it("names the literals of a dropped enum or const in tool guidance", () => {
+  const projection = project({
+    bits: { type: "number", enum: [4, 8, 16, 32, 64] },
+    level: { enum: [1, 2] },
+    confirm: { type: "boolean", const: true },
+    separator: { type: "string", enum: ["", ","] },
+    options: {
+      type: "object",
+      properties: { mode: { type: "integer", const: 0 } },
+    },
+    kind: { type: "string", enum: ["a", "b"] },
+  });
+  expect(projection.guidance).toEqual([
+    "`bits` must be 4, 8, 16, 32 or 64.",
+    "`level` must be 1 or 2.",
+    "`confirm` must be true.",
+    '`separator` must be "" or ",".',
+    "`options.mode` must be 0.",
+  ]);
+  expect(projection.schema.properties).toMatchObject({
+    bits: { type: "number" },
+    level: { type: "integer" },
+    kind: { type: "string", enum: ["a", "b"] },
+  });
+  expect(
+    (projection.schema.properties as Record<string, unknown>).bits,
+  ).not.toHaveProperty("enum");
+});
+
+it("bounds nested descriptions without splitting a surrogate pair", () => {
+  const description = `${"x".repeat(1022)}😀tail`;
+  const { schema } = project({ value: { type: "string", description } });
+  const value = (schema.properties as Record<string, Record<string, string>>)
+    .value!;
+  expect(value.description!.length).toBeLessThanOrEqual(1024);
+  expect(value.description!.endsWith("x…")).toBe(true);
+});
+
+describe("product-union factoring and safe-integer bounds", () => {
+  it("factors matching object union branches that differ only on one string enum", () => {
+    const { schema } = project({
+      target: {
+        anyOf: [
+          {
+            type: "object",
+            properties: { kind: { const: "whole" } },
+            required: ["kind"],
+            additionalProperties: false,
+          },
+          ...["volume", "section"].map((kind) => ({
+            type: "object",
+            properties: {
+              kind: { const: kind },
+              offset: { type: "integer", minimum: 0 },
+            },
+            required: ["kind", "offset"],
+            additionalProperties: false,
+          })),
+        ],
+      },
+      collapsed: {
+        oneOf: ["fast", "deep"].map((mode) => ({
+          type: "object",
+          properties: { mode: { const: mode }, limit: { type: "integer" } },
+          required: ["mode"],
+        })),
+      },
+    });
     expect(schema.properties).toEqual({
-      view: {
+      target: {
         type: "object",
         anyOf: [
           {
             type: "object",
-            properties: { kind: { type: "string", enum: ["a"] } },
+            properties: { kind: { type: "string", enum: ["whole"] } },
+            required: ["kind"],
+            additionalProperties: false,
           },
           {
             type: "object",
-            properties: { kind: { type: "string", enum: ["b"] } },
+            properties: {
+              kind: { type: "string", enum: ["volume", "section"] },
+              offset: { type: "integer", minimum: 0 },
+            },
+            required: ["kind", "offset"],
+            additionalProperties: false,
           },
         ],
       },
-      limit: { anyOf: [{ type: "integer", minimum: 1 }, { type: "null" }] },
+      collapsed: {
+        type: "object",
+        properties: {
+          mode: { type: "string", enum: ["fast", "deep"] },
+          limit: { type: "integer" },
+        },
+        required: ["mode"],
+      },
     });
-    // A nullable value is a typed branch or null, within the dialect.
     expect(
       advertisedInputDialectViolations({ name: "probe", inputSchema: schema }),
     ).toEqual([]);
   });
 
-  it("moves the root description and dropped cross-field constraints to tool guidance", () => {
-    const projection = project(
-      {
-        table: { type: "string" },
-        row_limit: { type: "integer" },
-        ids: { type: "array", items: { type: "string" }, uniqueItems: true },
-        name: { type: "string", not: { enum: ["reserved"] } },
+  it("keeps branches separate when descriptions or multiple fields differ", () => {
+    const branch = (a: string, description: string, b: string) => ({
+      type: "object",
+      properties: { a: { const: a, description }, b: { const: b } },
+      required: ["a", "b"],
+    });
+    const { schema } = project({
+      kept_separate: {
+        anyOf: [
+          branch("x", "First", "1"),
+          branch("y", "Second", "1"),
+          branch("z", "First", "2"),
+        ],
       },
-      {
-        description: "Root guidance.",
-        dependentRequired: { row_limit: ["table"] },
-        if: { required: ["table"] },
-        then: { required: ["row_limit"] },
-      },
-    );
-    expect(projection.guidance).toEqual([
-      "Root guidance.",
-      "When row_limit is provided, also provide table.",
-      "`ids` entries must be distinct.",
-      '`name` must not be "reserved".',
-    ]);
-    expect(projection.schema).not.toHaveProperty("description");
-    expect(
-      advertisedInputDialectViolations({
-        name: "probe",
-        inputSchema: projection.schema,
-      }),
-    ).toEqual([]);
+    });
+    expect(schema).toHaveProperty("properties.kept_separate.anyOf.length", 3);
   });
 
-  it("bounds nested descriptions without splitting a surrogate pair", () => {
-    const description = `${"x".repeat(1022)}😀tail`;
-    const { schema } = project({ value: { type: "string", description } });
-    const value = (schema.properties as Record<string, Record<string, string>>)
-      .value!;
-    expect(value.description!.length).toBeLessThanOrEqual(1024);
-    expect(value.description!.endsWith("x…")).toBe(true);
+  it("omits redundant JavaScript safe-integer bounds while keeping real bounds", () => {
+    const { schema } = project({
+      unbounded_int: {
+        type: "integer",
+        minimum: Number.MIN_SAFE_INTEGER,
+        maximum: Number.MAX_SAFE_INTEGER,
+      },
+      non_negative: {
+        type: "integer",
+        minimum: 0,
+        maximum: Number.MAX_SAFE_INTEGER,
+      },
+      bounded: {
+        type: "integer",
+        minimum: 1,
+        maximum: 100,
+      },
+    });
+    expect(schema.properties).toEqual({
+      unbounded_int: { type: "integer" },
+      non_negative: { type: "integer", minimum: 0 },
+      bounded: { type: "integer", minimum: 1, maximum: 100 },
+    });
   });
 });

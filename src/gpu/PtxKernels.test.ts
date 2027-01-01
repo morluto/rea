@@ -1,5 +1,9 @@
 import { expect, it } from "vitest";
-import { readPtxKernels, readPtxTarget } from "./PtxKernels.js";
+import {
+  createPtxVersionScanner,
+  readPtxKernels,
+  readPtxTarget,
+} from "./PtxKernels.js";
 it("recognizes directives outside comments and strings and preserves UTF-8 byte coordinates", () => {
   expect(readPtxTarget('".version 8.8\n.target sm_80\n"').recognized).toBe(
     false,
@@ -184,6 +188,23 @@ it("does not mistake an unsupported array extent identifier for the parameter na
   ]);
   expect(row!.coverage).toBe("partial");
 });
+it.each([
+  ["before the body", '.pragma "nounroll"; {'],
+  ["inside the body", '{ .pragma "nounroll";'],
+])("reads a percent-prefixed entry with a pragma %s", (_place, opening) => {
+  const entry = `.entry %k(.param .u32 input) ${opening} .reg .b32 %r<3>; ret; }`;
+  const [row] = [...readPtxKernels(entry, "object")];
+  expect(row).toMatchObject({
+    coverage: "complete",
+    kernel: {
+      name: "%k",
+      parameter_bytes: 4,
+      registers: { virtual: [{ type: ".b32", count: 3 }] },
+      location: { size: entry.length },
+    },
+  });
+});
+
 it("excludes call-prototype formals from entry virtual register counts", () => {
   const [row] = [
     ...readPtxKernels(
@@ -231,7 +252,13 @@ it("counts numeric percent-prefixed PTX register names", () => {
 it.each(["0", "%"])("rejects malformed PTX register identifier %s", (name) => {
   expect(() => [
     ...readPtxKernels(`.entry kernel() { .reg .b32 ${name}; ret; }`, "object"),
-  ]).toThrow();
+  ]).toThrow(
+    expect.objectContaining({
+      _tag: "ParseFailureError",
+      kind: "malformed",
+      message: "PTX register declaration has no type or name",
+    }),
+  );
 });
 it("does not round overflowing register totals or accept truncated ranges", () => {
   for (const declaration of [
@@ -262,19 +289,55 @@ it("retains overlong unsupported register type prefixes within the PTX text", ()
   expect(row!.coverage).toBe("partial");
 });
 it.each([
-  "/* unfinished",
-  ".entry broken(",
-  ".entry k",
-  ".entry k ) { ret; }",
-  ".entry k() {",
-  ".entry k() .pragma; { ret; }",
-  ".entry k() {.reg .u32 %x}",
-  ".entry k() {.reg %x;}",
-])("rejects incomplete PTX %s", (text) => {
-  expect(() => [...readPtxKernels(text, "object")]).toThrow();
+  ["/* unfinished", "Unterminated PTX comment"],
+  [".entry broken(", "Truncated PTX entry declaration"],
+  [".entry k", "Truncated PTX entry declaration"],
+  [".entry k ) { ret; }", "Malformed PTX entry name or parameters"],
+  [".entry k() {", "Truncated PTX entry declaration"],
+  [".entry k() .pragma; { ret; }", "Malformed PTX entry pragma"],
+  [".entry k() {.reg .u32 %x}", "Malformed PTX resource declaration"],
+  [".entry k() {.reg %x;}", "PTX register declaration has no type or name"],
+])("rejects incomplete PTX %s", (text, message) => {
+  expect(() => [...readPtxKernels(text, "object")]).toThrow(
+    expect.objectContaining({
+      _tag: "ParseFailureError",
+      kind: "malformed",
+      message,
+    }),
+  );
 });
 
 it("does not label unrelated malformed quoted text as a recognized PTX artifact", () => {
   expect(readPtxTarget('unrelated "unterminated').recognized).toBe(false);
   expect(readPtxTarget("/* unrelated unterminated").recognized).toBe(false);
+});
+
+it("does not preempt non-PTX recognition with max_token_bytes but enforces it after .version", () => {
+  expect(
+    readPtxTarget(
+      "this_is_plain_non_gpu_text_with_a_long_identifier_token_123",
+      16,
+    ).recognized,
+  ).toBe(false);
+  expect(() =>
+    readPtxTarget(
+      ".version 8.8\n.target sm_80\n.visible .entry very_long_kernel_name_exceeding_sixteen() { ret; }\n",
+      16,
+    ),
+  ).toThrow("PTX token exceeds the string budget");
+
+  const longZeroVersion = `.version ${"0".repeat(40)}8.${"0".repeat(40)}0\n.target sm_80\n`;
+  const scanner = createPtxVersionScanner();
+  expect(scanner.feed(Buffer.from(longZeroVersion))).toBe("yes");
+  expect(readPtxTarget(longZeroVersion)).toMatchObject({
+    recognized: true,
+    target: "sm_80",
+  });
+  expect(() => readPtxTarget(".version 8.8\n.target sm_80\n", 7)).toThrow(
+    "PTX token exceeds the string budget",
+  );
+  const overDefaultZeroVersion = `.version ${"0".repeat(70_000)}8.0\n.target sm_80\n`;
+  expect(() => readPtxTarget(overDefaultZeroVersion)).toThrow(
+    "PTX token exceeds the string budget",
+  );
 });

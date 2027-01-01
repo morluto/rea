@@ -1,12 +1,15 @@
-/** Serialized plist UID identity is separate from an ordinary dictionary's keys. */
 const plistUidValues = new WeakMap<object, number | undefined>();
 
-/** Decoders mark every dictionary with its format-defined reference identity. */
 export const markPlistDictionary = (value: object, uid?: number): void => {
   plistUidValues.set(value, uid);
 };
 
-/** Preserve source identity when a projection rebuilds dictionaries. */
+export const isPlistDictionary = (value: unknown): boolean =>
+  typeof value === "object" &&
+  value !== null &&
+  plistUidValues.has(value) &&
+  plistUidValues.get(value) === undefined;
+
 export const copyPlistUidIdentity = (
   source: object,
   projected: object,
@@ -15,7 +18,6 @@ export const copyPlistUidIdentity = (
     plistUidValues.set(projected, plistUidValues.get(source));
 };
 
-/** Source identity takes precedence over Foundation's XML CF$UID convention. */
 export const plistUidValue = (value: unknown): number | undefined => {
   if (value === null || typeof value !== "object" || Array.isArray(value))
     return undefined;

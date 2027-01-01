@@ -10,20 +10,15 @@ import {
   type AndroidManifestComponentInventory,
 } from "../domain/android/androidManifestComponents.js";
 
-/** Bounds keep a hostile manifest from exhausting the inspection. */
 export const ANDROID_MANIFEST_LIMITS = {
   components: 512,
   intentFilters: 32,
   intentValues: 64,
   authorities: 64,
-  /** Total bytes of resolved component names, bounding package amplification. */
   resolvedNameBytes: 1024 * 1024,
   authorityBytes: 1024 * 1024,
-  /** Total copied permission-value bytes, including inherited defaults. */
   permissionBytes: 1024 * 1024,
-  /** Total copied android:process bytes across projected declarations. */
   processBytes: 1024 * 1024,
-  /** Copied nested declaration values; complete text remains retained. */
   detailBytes: 1024 * 1024,
 } as const;
 
@@ -38,15 +33,11 @@ const unavailable = (
   limitations: [limitation],
 });
 
-/** Android application-ID grammar, with the platform package exception. */
 const hasSupportedAndroidPackageNameSyntax = (name: string): boolean =>
   name === "android" ||
   (name.length <= 223 &&
     /^[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+$/u.test(name));
 
-// DEX SimpleName permits digits at the start, '-', supplemental code points,
-// and (since format 040) spaces. A decoded manifest does not qualify DEX
-// version or class existence; accept the documented character union here.
 const dexSimpleNameCharacter =
   /^[A-Za-z0-9$_\- \u00a0-\u1fff\u2000-\u200a\u2010-\u2027\u202f-\ud7ff\ue000-\uffef\u{10000}-\u{10ffff}]$/u;
 
@@ -73,11 +64,6 @@ const hasSupportedDexBinaryClassNameSyntax = (name: string): boolean => {
 const containsUnresolvedToken = (value: string): boolean =>
   value.includes("@") || value.includes("?") || value.includes("${");
 
-/**
- * Android resolves a component name against the manifest package: a leading
- * dot or a name without any dot is relative to the package, while a dotted
- * name is already fully qualified.
- */
 const resolveAndroidComponentName = (
   packageName: string | null,
   declared: string,
@@ -92,8 +78,6 @@ const isComponentKind = (tag: string): tag is AndroidComponentKind =>
   (ANDROID_COMPONENT_KINDS as readonly string[]).includes(tag);
 
 const androidTargetSdkLevel = (targetSdk: string | null): number | null => {
-  // JADX prints TYPE_INT_HEX as 0x..., while TYPE_INT_DEC stays decimal.
-  // Both originate in an Android signed 32-bit resource integer.
   if (targetSdk === null || !/^(?:[0-9]+|0x[0-9a-f]+)$/iu.test(targetSdk))
     return null;
   const level = Number(targetSdk);
@@ -102,7 +86,6 @@ const androidTargetSdkLevel = (targetSdk: string | null): number | null => {
     : null;
 };
 
-/** Split a provider authorities declaration within its own bound. */
 const providerAuthorities = (
   declared: string,
   byteLimit: number,
@@ -138,12 +121,6 @@ const providerAuthorities = (
   return { authorities, truncated, bytes, malformed };
 };
 
-/**
- * Parse the decoded AndroidManifest XML text into a bounded, deterministic
- * component inventory. The projection is static: it reports declarations and
- * Android's documented export defaults, never merged-manifest or runtime
- * state.
- */
 export const parseAndroidManifestComponents = (
   manifestText: string,
   coverage: KnownCoverageStatus,
@@ -213,12 +190,9 @@ export const parseAndroidManifestComponents = (
   for (const child of children) {
     if (!isUnqualifiedXmlElement(child) || child.nodeName !== "uses-sdk")
       continue;
-    // Match the bridge's declaration owner: the last uses-sdk supplies values.
     targetSdkDeclared = androidAttribute(child, "targetSdkVersion") !== null;
     minimumSdkDeclared = androidAttribute(child, "minSdkVersion") !== null;
   }
-  // Empty protocol values can mean omission or an empty declared attribute.
-  // XML presence disambiguates them; an explicit unknown never becomes API 1.
   let effectiveTargetSdk = declaredTargetSdk;
   if (effectiveTargetSdk === null && !targetSdkDeclared) {
     effectiveTargetSdk = minimumSdk;
@@ -226,7 +200,6 @@ export const parseAndroidManifestComponents = (
       effectiveTargetSdk = "1";
   }
   const targetSdkLevel = androidTargetSdkLevel(effectiveTargetSdk);
-  // Parse the effective SDK once even when hundreds of providers share it.
   const providerDefault = targetSdkLevel === null ? null : targetSdkLevel <= 16;
   for (const node of children) {
     if (!isUnqualifiedXmlElement(node)) continue;
@@ -254,8 +227,6 @@ export const parseAndroidManifestComponents = (
       if (!isUnqualifiedXmlElement(child)) continue;
       const component = child;
       if (!isComponentKind(component.nodeName)) continue;
-      // Every declaration counts against the bound, named or not, so an
-      // unnamed flood cannot exceed it while still reporting complete.
       if (items.length + unnamed >= ANDROID_MANIFEST_LIMITS.components) {
         truncated = true;
         capacityTruncated = true;
@@ -287,8 +258,6 @@ export const parseAndroidManifestComponents = (
         truncated = true;
         capacityTruncated = true;
       }
-      // A huge manifest package would be copied into every resolved name;
-      // once the byte budget is spent, later names keep their declared form.
       const invalidDeclaredName =
         declared.length === 0 ||
         (!unresolvedName && !hasSupportedDexBinaryClassNameSyntax(declared));
@@ -392,9 +361,6 @@ export const parseAndroidManifestComponents = (
           effectivePermissionSource = "unknown";
           unresolvedPermissionTokens += 1;
         } else {
-          // Inherited application permission is the same string for every
-          // component. Measure it once at its owning boundary rather than
-          // rescanning a potentially large decoded value per inherited copy.
           const permissionBytes =
             declaredPermission === null
               ? (applicationPermissionBytes ?? 0)
@@ -448,9 +414,6 @@ export const parseAndroidManifestComponents = (
             : null;
       const exportedNonliteral =
         declaredExported !== null && exportedLiteral === null;
-      // Android discards an activity, alias or receiver filter that declares
-      // no action, while a service keeps it. Only kept filters select the
-      // export default and the API 31 explicit-export requirement.
       const keptFilters =
         component.nodeName === "service"
           ? details.filterCount > 0
@@ -472,7 +435,6 @@ export const parseAndroidManifestComponents = (
           component.nodeName === "activity-alias" ||
           component.nodeName === "service" ||
           component.nodeName === "receiver");
-      // The default only matters when android:exported is absent.
       if (
         component.nodeName === "provider" &&
         providerDefault === null &&
@@ -512,43 +474,34 @@ export const parseAndroidManifestComponents = (
     limitations.push(
       "The manifest declares no <application> element, so no components were projected.",
     );
-  // Dropped declarations mean the inventory is not the whole manifest.
-  if (unnamed > 0) {
-    limitations.push(
+  const addPartialLimitation = (message: string): void => {
+    limitations.push(message);
+    truncated = true;
+  };
+  if (unnamed > 0)
+    addPartialLimitation(
       `${String(unnamed)} component declaration(s) without android:name are omitted from the inventory.`,
     );
-    truncated = true;
-  }
-  if (invalidNames > 0) {
-    limitations.push(
+  if (invalidNames > 0)
+    addPartialLimitation(
       `${String(invalidNames)} component name value(s) are empty or do not fit DEX binary class-name syntax; the raw declaration is retained without resolving it as an identity.`,
     );
-    truncated = true;
-  }
-  if (packageHasInvalidWhitespace) {
-    limitations.push(
+  if (packageHasInvalidWhitespace)
+    addPartialLimitation(
       "The manifest package has surrounding whitespace; relative component names were not resolved against it.",
     );
-    truncated = true;
-  }
-  if (packageHasUnsupportedPackageSyntax) {
-    limitations.push(
+  if (packageHasUnsupportedPackageSyntax)
+    addPartialLimitation(
       "The manifest package does not fit the supported Java package-name syntax; package-relative component names were not resolved against it.",
     );
-    truncated = true;
-  }
-  if (providerPermissionOverridesUnknown > 0) {
-    limitations.push(
+  if (providerPermissionOverridesUnknown > 0)
+    addPartialLimitation(
       `${String(providerPermissionOverridesUnknown)} provider(s) declare android:readPermission or android:writePermission; operation-specific permission overrides are retained in the manifest text but are not projected.`,
     );
-    truncated = true;
-  }
-  if (malformedAuthoritySegments > 0) {
-    limitations.push(
+  if (malformedAuthoritySegments > 0)
+    addPartialLimitation(
       `${String(malformedAuthoritySegments)} provider authority segment(s) are empty or have surrounding whitespace; exact segments are retained and their registration is not established.`,
     );
-    truncated = true;
-  }
   if (providerDefaultsUnknown > 0)
     limitations.push(
       `${String(providerDefaultsUnknown)} provider(s) omit android:exported and the target SDK is unknown, so Android's export default for them is not established.`,
@@ -565,24 +518,18 @@ export const parseAndroidManifestComponents = (
     limitations.push(
       `${String(nonliteralGrantUriPermissions)} provider(s) set android:grantUriPermissions to a nonliteral boolean; the declared URI-grant state is unknown.`,
     );
-  if (unresolvedPackages > 0) {
-    limitations.push(
+  if (unresolvedPackages > 0)
+    addPartialLimitation(
       `${String(unresolvedPackages)} package-relative component name(s) remain unresolved because the manifest package is absent or contains a resource/placeholder token, or its syntax is unsupported; the declared name is retained.`,
     );
-    truncated = true;
-  }
-  if (unresolvedTargetActivities > 0) {
-    limitations.push(
+  if (unresolvedTargetActivities > 0)
+    addPartialLimitation(
       `${String(unresolvedTargetActivities)} activity-alias targetActivity value(s) are empty, malformed, unresolved against the manifest package, or do not match a preceding activity declaration; each exact declared value is retained.`,
     );
-    truncated = true;
-  }
-  if (unresolvedTokens > 0) {
-    limitations.push(
+  if (unresolvedTokens > 0)
+    addPartialLimitation(
       `${String(unresolvedTokens)} component name(s) contain an unresolved resource or manifest placeholder token; the declared name is retained without claiming a resolved identity.`,
     );
-    truncated = true;
-  }
   if (permissionBudgetLimited)
     limitations.push(
       `Projected component permission values are capped at ${String(ANDROID_MANIFEST_LIMITS.permissionBytes)} total bytes; omitted copies have permission_source "unknown".`,
@@ -603,12 +550,10 @@ export const parseAndroidManifestComponents = (
     limitations.push(
       `Projected component process declarations are capped at ${String(ANDROID_MANIFEST_LIMITS.processBytes)} total bytes; omitted values are null.`,
     );
-  if (unresolvedPermissionTokens > 0) {
-    limitations.push(
+  if (unresolvedPermissionTokens > 0)
+    addPartialLimitation(
       `${String(unresolvedPermissionTokens)} permission value(s) contain unresolved resource or manifest-placeholder tokens; their effective values are unknown.`,
     );
-    truncated = true;
-  }
   if (invalidExported > 0) {
     limitations.push(
       `${String(invalidExported)} component(s) with intent filters target API 31 or later and omit android:exported; Android requires an explicit value, so the inventory does not infer a default.`,
@@ -618,12 +563,10 @@ export const parseAndroidManifestComponents = (
     limitations.push(
       `${String(unknownFilteredExportDefaults)} filtered component(s) omit android:exported and the target SDK is unknown, so the applicable export rule is not established.`,
     );
-  if (unresolvedNames > 0) {
-    limitations.push(
+  if (unresolvedNames > 0)
+    addPartialLimitation(
       `${String(unresolvedNames)} component name(s) keep their declared form because the resolved-name byte budget (${String(ANDROID_MANIFEST_LIMITS.resolvedNameBytes)}) was exhausted.`,
     );
-    truncated = true;
-  }
   if (capacityTruncated)
     limitations.push(
       `The component inventory reached a capacity limit: ${String(ANDROID_MANIFEST_LIMITS.components)} declarations, ${String(ANDROID_MANIFEST_LIMITS.intentFilters)} filters or ${String(ANDROID_MANIFEST_LIMITS.intentValues)} values per component, ${String(ANDROID_MANIFEST_LIMITS.authorities)} authorities per provider, ${String(ANDROID_MANIFEST_LIMITS.authorityBytes)} total authority bytes, or ${String(ANDROID_MANIFEST_LIMITS.permissionBytes)} total permission bytes, or ${String(ANDROID_MANIFEST_LIMITS.processBytes)} total process bytes.`,

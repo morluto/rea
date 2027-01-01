@@ -5,6 +5,7 @@ import {
   binaryLayoutFixture,
   BINARY_LAYOUT_TEST_PROVIDER,
 } from "../../../tests/fixtures/binaryDiagnostics/layout.js";
+import { inspectionTestProvider } from "../../../tests/fixtures/binaryDiagnostics/inspectionProvider.js";
 import { AnalysisCapabilityUnavailableError } from "../../domain/analysisErrorCore.js";
 import { parseEvidence } from "../../domain/evidence.js";
 import { err, ok } from "../../domain/result.js";
@@ -17,15 +18,11 @@ it.each([
 ])(
   "rejects malformed selection before starting the provider: %j",
   async (input) => {
-    const service = new BinaryLayoutService({
-      inspectAndClose(input, options) {
-        return this.inspect(input, options);
-      },
-      identity: BINARY_LAYOUT_TEST_PROVIDER,
-      inspect: () => {
+    const service = new BinaryLayoutService(
+      inspectionTestProvider(BINARY_LAYOUT_TEST_PROVIDER, () => {
         throw new Error("must not run");
-      },
-    });
+      }),
+    );
     const result = await service.inspect(input);
     expect(result).toMatchObject({
       ok: false,
@@ -41,21 +38,16 @@ it.each([
   },
 );
 
-it("records the decoded layout once in its Evidence", async () => {
-  const layout = binaryLayoutFixture();
-  const service = new BinaryLayoutService({
-    inspectAndClose(input, options) {
-      return this.inspect(input, options);
-    },
-    identity: BINARY_LAYOUT_TEST_PROVIDER,
-    inspect: () => Promise.resolve(ok(layout)),
-  });
-  const result = await service.inspect({ path: layout.artifact.path });
-  if (!result.ok) throw result.error;
-  const evidence = parseEvidence(result.value);
-  expect(evidence.normalized_result).toEqual(layout);
-  expect(evidence.raw_result).toBeNull();
-});
+const serviceReturning = (
+  layout: ReturnType<typeof binaryLayoutFixture>,
+  onInspect?: () => void,
+) =>
+  new BinaryLayoutService(
+    inspectionTestProvider(BINARY_LAYOUT_TEST_PROVIDER, async () => {
+      onInspect?.();
+      return ok(layout);
+    }),
+  );
 
 it.each([
   [{ machine: "EM_X86_64", bits: 64, byte_order: "little" }, "x86_64"],
@@ -67,18 +59,13 @@ it.each([
   "names the reported %j machine in its Evidence subject",
   async (architecture, expected) => {
     const layout = { ...binaryLayoutFixture(), architecture };
-    const service = new BinaryLayoutService({
-      inspectAndClose(input, options) {
-        return this.inspect(input, options);
-      },
-      identity: BINARY_LAYOUT_TEST_PROVIDER,
-      inspect: () => Promise.resolve(ok(layout)),
-    });
+    const service = serviceReturning(layout);
     const result = await service.inspect({ path: layout.artifact.path });
     if (!result.ok) throw result.error;
-    expect(fileIdentity(parseEvidence(result.value).subject).architecture).toBe(
-      expected,
-    );
+    const evidence = parseEvidence(result.value);
+    expect(fileIdentity(evidence.subject).architecture).toBe(expected);
+    expect(evidence.normalized_result).toEqual(layout);
+    expect(evidence.raw_result).toBeNull();
   },
 );
 
@@ -88,13 +75,11 @@ it("preserves a provider's actionable unsupported reason", async () => {
     "inspect_binary_layout",
     "ELF core belongs to recorded-crash analysis.",
   );
-  const service = new BinaryLayoutService({
-    inspectAndClose(input, options) {
-      return this.inspect(input, options);
-    },
-    identity: BINARY_LAYOUT_TEST_PROVIDER,
-    inspect: () => Promise.resolve(err(failure)),
-  });
+  const service = new BinaryLayoutService(
+    inspectionTestProvider(BINARY_LAYOUT_TEST_PROVIDER, () =>
+      Promise.resolve(err(failure)),
+    ),
+  );
   expect(await service.inspect({ path: "/source.elf" })).toEqual(err(failure));
 });
 
@@ -103,16 +88,12 @@ it("preserves the caller's exact abort reason before invocation", async () => {
   const reason = Object.freeze({ requested: "layout-stop" });
   controller.abort(reason);
   let calls = 0;
-  const service = new BinaryLayoutService({
-    inspectAndClose(input, options) {
-      return this.inspect(input, options);
-    },
-    identity: BINARY_LAYOUT_TEST_PROVIDER,
-    inspect: () => {
+  const service = new BinaryLayoutService(
+    inspectionTestProvider(BINARY_LAYOUT_TEST_PROVIDER, () => {
       calls++;
       return Promise.resolve(ok(binaryLayoutFixture()));
-    },
-  });
+    }),
+  );
   const result = await service.inspect(
     { path: "/artifacts/source-owned.elf" },
     { signal: controller.signal },
@@ -127,16 +108,10 @@ it("preserves the caller's exact abort reason before invocation", async () => {
 
 it("retains the acquired observation when cancellation arrives during inspection", async () => {
   const controller = new AbortController();
-  const service = new BinaryLayoutService({
-    inspectAndClose(input, options) {
-      return this.inspect(input, options);
-    },
-    identity: BINARY_LAYOUT_TEST_PROVIDER,
-    inspect: () => {
-      controller.abort();
-      return Promise.resolve(ok(binaryLayoutFixture()));
-    },
-  });
+  const service = serviceReturning(binaryLayoutFixture(), () =>
+    controller.abort(),
+  );
+  const expected = binaryLayoutFixture();
   const late = await service.inspect(
     { path: "/artifacts/source-owned.elf" },
     { signal: controller.signal },
@@ -145,17 +120,17 @@ it("retains the acquired observation when cancellation arrives during inspection
     ok: false,
     error: {
       _tag: "AnalysisCancelledError",
-      capturedOutput: binaryLayoutFixture().diagnostics,
+      capturedOutput: expected.diagnostics,
       partialObservation: {
         operation: "inspect_binary_layout",
-        normalized_result: binaryLayoutFixture(),
+        normalized_result: expected,
       },
     },
   });
   if (!late.ok) {
     expect(parseEvidence(late.error.partialObservation)).toMatchObject({
       operation: "inspect_binary_layout",
-      normalized_result: binaryLayoutFixture(),
+      normalized_result: expected,
     });
   }
 });
@@ -186,40 +161,17 @@ it.each([
       flags: "0x5",
       permissions: { read: true, write: false, execute: true },
     });
-  const service = new BinaryLayoutService({
-    inspectAndClose(input, options) {
-      return this.inspect(input, options);
-    },
-    identity: BINARY_LAYOUT_TEST_PROVIDER,
-    inspect: () => Promise.resolve(ok(fixture)),
-  });
-  expect(
-    await service.inspect({ path: "/artifacts/source-owned.elf" }),
-  ).toMatchObject({
+  const input = { path: "/artifacts/source-owned.elf" };
+  const failure = {
     ok: false,
-    error: {
-      _tag: "AnalysisOutputError",
-      capturedOutput: fixture.diagnostics,
-    },
-  });
+    error: { _tag: "AnalysisOutputError", capturedOutput: fixture.diagnostics },
+  };
+  expect(await serviceReturning(fixture).inspect(input)).toMatchObject(failure);
   const controller = new AbortController();
-  const lateInvalid = await new BinaryLayoutService({
-    inspectAndClose(input, options) {
-      return this.inspect(input, options);
-    },
-    identity: BINARY_LAYOUT_TEST_PROVIDER,
-    inspect: () => {
-      controller.abort();
-      return Promise.resolve(ok(fixture));
-    },
-  }).inspect(
-    { path: "/artifacts/source-owned.elf" },
-    { signal: controller.signal },
-  );
-  expect(lateInvalid).toMatchObject({
-    ok: false,
-    error: { _tag: "AnalysisOutputError" },
-  });
+  const service = serviceReturning(fixture, () => controller.abort());
+  expect(
+    await service.inspect(input, { signal: controller.signal }),
+  ).toMatchObject(failure);
 });
 
 it.each([
@@ -244,62 +196,19 @@ it.each([
     size: "0x10",
     valid: false,
   },
-  {
-    type: "SHT_NOBITS",
-    backing: "none",
-    offset: "0xffffffffffffffff",
-    size: "0x2000",
-    valid: true,
-  },
-  {
-    type: "SHT_NOBITS",
-    backing: "file",
-    offset: "0x40",
-    size: "0x10",
-    valid: false,
-  },
-  {
-    type: 8,
-    backing: "none",
-    offset: "0xffffffffffffffff",
-    size: "0x2000",
-    valid: true,
-  },
-  {
-    type: 8,
-    backing: "file",
-    offset: "0x40",
-    size: "0x10",
-    valid: false,
-  },
-  {
-    type: "SHT_NULL",
-    backing: "none",
-    offset: "0xffffffffffffffff",
-    size: "0x2000",
-    valid: true,
-  },
-  {
-    type: "SHT_NULL",
-    backing: "file",
-    offset: "0x40",
-    size: "0x10",
-    valid: false,
-  },
-  {
-    type: 0,
-    backing: "none",
-    offset: "0xffffffffffffffff",
-    size: "0x2000",
-    valid: true,
-  },
-  {
-    type: 0,
-    backing: "file",
-    offset: "0x40",
-    size: "0x10",
-    valid: false,
-  },
+  ...(["SHT_NOBITS", 8, "SHT_NULL", 0] as const).flatMap(
+    (type) =>
+      [
+        {
+          type,
+          backing: "none",
+          offset: "0xffffffffffffffff",
+          size: "0x2000",
+          valid: true,
+        },
+        { type, backing: "file", offset: "0x40", size: "0x10", valid: false },
+      ] as const,
+  ),
   {
     type: 0x70000001,
     backing: "file",
@@ -346,13 +255,7 @@ it.each([
       entry_size: "0x0",
       file_backing: backing,
     });
-    const service = new BinaryLayoutService({
-      inspectAndClose(input, options) {
-        return this.inspect(input, options);
-      },
-      identity: BINARY_LAYOUT_TEST_PROVIDER,
-      inspect: async () => ok(layout),
-    });
+    const service = serviceReturning(layout);
     const result = await service.inspect({ path: layout.artifact.path });
     if (valid) {
       if (!result.ok) throw result.error;

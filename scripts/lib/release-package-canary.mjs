@@ -5,10 +5,11 @@ import { withVerifierCleanup } from "./verifier-cleanup.mjs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { DEFAULT_CATALOG_IDENTITY } from "../../dist/contracts/catalog/catalogIdentity.js";
+import { MCP_TARGET_FREE_ENVIRONMENT_OVERRIDES } from "../../dist/config/mcpTargetEnvironment.js";
+import { mergeEnvironmentOverrides } from "../../dist/process/snapshotEnvironment.js";
 import { verifyCompleteToolCatalog } from "./verify-package-core.mjs";
+import { completeEvidenceClient } from "./complete-evidence.mjs";
 
-/** Install the selected archive or registry specifier with an owned ten-minute deadline. */
 export async function installCanaryPackage(
   specifier,
   workspace,
@@ -37,7 +38,6 @@ export async function installCanaryPackage(
   return join(prefix, "node_modules", "rea-agents");
 }
 
-/** Exercise the same installed CLI/MCP contract before and after publication. */
 export async function verifyInstalledCanaryPackage(
   packageRoot,
   version,
@@ -59,14 +59,33 @@ export async function verifyInstalledCanaryPackage(
       timeout: 30000,
       maxBuffer: 16 * 1024 * 1024,
     });
+  return verifyCanaryMcp(launcher, workspace, { environment, commands });
+}
+
+export async function verifyCanaryMcp(
+  launcher,
+  workspace,
+  { environment, commands },
+) {
+  const targetFreeEnvironment = Object.fromEntries(
+    Object.entries(
+      mergeEnvironmentOverrides(
+        environment,
+        MCP_TARGET_FREE_ENVIRONMENT_OVERRIDES,
+        process.platform,
+      ),
+    ).filter(([, value]) => value !== undefined),
+  );
   const transport = new StdioClientTransport({
     command: process.execPath,
     args: [launcher, "mcp"],
     cwd: workspace,
-    env: environment,
+    env: targetFreeEnvironment,
     stderr: "pipe",
   });
-  const client = new Client({ name: "release-package-canary", version: "1" });
+  const client = completeEvidenceClient(
+    new Client({ name: "release-package-canary", version: "1" }),
+  );
   let stderr = "";
   transport.stderr?.on("data", (chunk) => {
     if (stderr.length < 16_384)
@@ -78,9 +97,11 @@ export async function verifyInstalledCanaryPackage(
     try {
       await owner.open(client, transport);
       const toolNames = await verifyCompleteToolCatalog(client);
+      const { TOOL_CONTRACTS } =
+        await import("../../dist/contracts/toolContracts.js");
       return {
         mcpTools: toolNames.length,
-        canonicalMcpTools: DEFAULT_CATALOG_IDENTITY.counts.mcp_tools,
+        canonicalMcpTools: TOOL_CONTRACTS.length,
       };
     } catch (cause) {
       throw new Error(`Installed package MCP verification failed: ${stderr}`, {

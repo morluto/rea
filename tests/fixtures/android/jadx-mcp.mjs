@@ -1,7 +1,10 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { z } from "zod";
-import { jadxBridgeIdentity } from "../../../src/android/JadxRelease.ts";
+import {
+  JADX_RELEASE,
+  jadxBridgeIdentity,
+} from "../../../src/android/JadxRelease.ts";
 
 const packagedBridgeVersion = () => {
   const identity = jadxBridgeIdentity();
@@ -9,11 +12,7 @@ const packagedBridgeVersion = () => {
   return identity.value.version;
 };
 
-// An actual child MCP server exercising the production stdio/process seam.
-// It is a protocol fixture, not evidence of JADX decompiler support.
 const mode = process.env.REA_FAKE_JADX_MODE ?? "normal";
-// A worker heap too small for the bridge stops the JVM before the handshake,
-// so the retained stderr is the only heap evidence.
 if (mode === "start-heap-exhausted") {
   process.stderr.write(
     'Exception in thread "main" java.lang.OutOfMemoryError: Java heap space\n',
@@ -36,16 +35,13 @@ const requestedCount = Number.parseInt(
 const generatedCount =
   Number.isInteger(requestedCount) && requestedCount >= 0
     ? requestedCount
-    : mode === "large-inventory"
-      ? 9000
-      : 400;
+    : 400;
 const classes = [
   "fixture.Target",
   ...Array.from(
     { length: generatedCount },
     (_, index) => `fixture.Class${index}`,
   ),
-  ...(mode === "duplicate-class-name" ? ["fixture.Target"] : []),
 ];
 const methods = [
   {
@@ -54,6 +50,7 @@ const methods = [
     signature: "onCreate(Bundle): void",
     dex_descriptor: "(Landroid/os/Bundle;)V",
     is_constructor: false,
+    access_flags: [],
     def_pos: 0,
   },
   {
@@ -62,6 +59,7 @@ const methods = [
     signature: "choose(String): void",
     dex_descriptor: "(Ljava/lang/String;)V",
     is_constructor: false,
+    access_flags: [],
     def_pos: 0,
   },
   {
@@ -70,6 +68,7 @@ const methods = [
     signature: "choose(int): void",
     dex_descriptor: "(I)V",
     is_constructor: false,
+    access_flags: [],
     def_pos: 0,
   },
 ];
@@ -79,7 +78,8 @@ const register = (name, handler) =>
   server.registerTool(name, { inputSchema: z.looseObject({}) }, handler);
 register("rea_jvm_status", () =>
   json({
-    engine_reported_version: mode === "engine-version" ? "0.7.0" : "0.7.1",
+    engine_reported_version:
+      mode === "engine-version" ? "0.7.0" : JADX_RELEASE.version,
     max_heap_bytes:
       mode === "heap-failure" || mode === "other-memory-failure"
         ? 67108864
@@ -152,6 +152,7 @@ register("rea_native_declarations", ({ path }) => {
       mode === "partial-native-inventory"
         ? ["Controlled unreadable second DEX member"]
         : [],
+    jna_registrations: [],
     manifest_splits: {
       status: "observed",
       required_split_types: [],
@@ -193,7 +194,7 @@ register("list_classes", ({ offset, limit, query = "" }) => {
     next_offset: nextOffset,
     offset,
     limit,
-    items: mode === "empty-page" ? [] : matching,
+    items: matching,
     ...(mode === "search-audit-metadata"
       ? {
           fixture_metadata: {
@@ -217,17 +218,16 @@ register("list_classes", ({ offset, limit, query = "" }) => {
 });
 register("get_class_summary", () =>
   json({
-    full_name: mode === "wrong-class" ? "fixture.Other" : "fixture.Target",
-    raw_name: mode === "wrong-class" ? "fixture.Other" : "fixture.Target",
+    full_name: "fixture.Target",
+    raw_name: "fixture.Target",
     name: "Target",
-    method_count: mode === "summary-error" ? -1 : methods.length,
+    method_count: methods.length,
     field_count: 0,
     inner_class_count: 0,
-    methods: mode === "summary-error" ? [] : methods,
+    methods: methods,
     fields: [],
     inner_classes: [],
     inner_class_raw_names: [],
-    ...(mode === "summary-error" ? { error: "summary timed out" } : {}),
   }),
 );
 register("get_method_body", ({ method_name, overload_index }) => {
@@ -243,15 +243,11 @@ register("get_method_body", ({ method_name, overload_index }) => {
     class_name: "fixture.Target",
     method_name,
     full_name: `fixture.Target.${method_name}`,
-    overload_index:
-      mode === "wrong-method" ? overload_index + 1 : overload_index,
+    overload_index,
     overload_count: method_name === "choose" ? 2 : 1,
-    dex_descriptor:
-      mode === "wrong-descriptor" || mode === "unavailable-wrong-descriptor"
-        ? "()V"
-        : selected.dex_descriptor,
+    dex_descriptor: selected.dex_descriptor,
   };
-  if (mode === "unavailable-body" || mode === "unavailable-wrong-descriptor")
+  if (mode === "unavailable-body")
     return json({
       ...identity,
       mode: "unavailable",
@@ -259,23 +255,10 @@ register("get_method_body", ({ method_name, overload_index }) => {
     });
   return json({
     ...identity,
-    mode:
-      mode === "smali" || mode === "selected-overload-smali" ? "smali" : "java",
-    fell_back: mode === "smali" || mode === "selected-overload-smali",
-    markers:
-      mode === "smali" || mode === "selected-overload-smali"
-        ? ["Method not decompiled"]
-        : mode === "native-method"
-          ? ["native_method"]
-          : [],
-    body:
-      mode === "smali" || mode === "selected-overload-smali"
-        ? `.method public ${method_name}${selected.dex_descriptor}\n    .registers 2\n    return-void\n.end method`
-        : mode === "native-method"
-          ? ""
-          : mode === "truncated"
-            ? "void onCreate(){}\n\n... [truncated: exceeds 18 bytes, total 100 bytes]"
-            : `void ${method_name}() { /* overload ${overload_index} */ }`,
+    mode: "java",
+    fell_back: false,
+    markers: [],
+    body: `void ${method_name}() { /* overload ${overload_index} */ }`,
   });
 });
 for (const name of ["get_xrefs_to_class", "get_xrefs_to_method"])
@@ -291,7 +274,7 @@ for (const name of ["get_xrefs_to_class", "get_xrefs_to_method"])
               (method) => method.name === method_name,
             )[overload_index]?.signature,
           }),
-      total: mode === "partial-xrefs" ? 2 : 1,
+      total: 1,
       count: 1,
       resolve_line: false,
       items: [
@@ -307,6 +290,4 @@ for (const name of ["get_xrefs_to_class", "get_xrefs_to_method"])
     }),
   );
 await server.connect(new StdioServerTransport());
-// A refused cleanup must leave a live process for verified fixture teardown.
-// Otherwise stdin EOF races the ownership scan with the server's natural exit.
 if (mode === "cleanup-failure") setInterval(() => {}, 1000);

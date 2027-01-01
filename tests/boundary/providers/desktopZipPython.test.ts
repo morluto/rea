@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 
 import { readZipView } from "../../../src/application/desktop/DesktopZipView.js";
 import type { DesktopTaskCheck } from "../../../src/domain/desktop/appTask.js";
+import { draftFile } from "../../../src/domain/desktop/appTaskDraft.fixture.js";
 import type { JsonValue } from "../../../src/domain/jsonValue.js";
 import { detectStateFormat } from "../../../src/domain/desktop/stateFormats.js";
 import {
@@ -22,6 +23,7 @@ import { zipEntryRefusal } from "../../../src/domain/desktop/zipView.js";
 import {
   desktopViewPolicy,
   pythonDesktopViewPolicy,
+  type DesktopViewPolicy,
 } from "../../../src/domain/desktop/desktopViewPolicy.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import {
@@ -29,6 +31,7 @@ import {
   expectSameFileViews,
   exportedPython,
   pythonFileViews,
+  typescriptFileView,
   writeFiles,
 } from "../../support/desktopExportPython.js";
 import {
@@ -40,37 +43,143 @@ import {
 const MIB = 1024 * 1024;
 const FIXTURES = join(import.meta.dirname, "../../fixtures/freecad");
 
-/** Archives as FreeCAD documents under the home. */
 const saved = (archives: readonly Buffer[]) =>
   archives.map((bytes) => ({ name: "plate.FCStd", bytes }));
 
-const expectSameViews = (archives: readonly Buffer[]) =>
-  expectSameFileViews(saved(archives));
+const expectSameViews = (
+  archives: readonly Buffer[],
+  policy?: DesktopViewPolicy,
+) => expectSameFileViews(saved(archives), policy);
 
-/** REA's view of an archive, once the exported module's is shown to be the same. */
-const sameView = async (archive: Buffer) => {
-  await expectSameViews([archive]);
-  const read = await readZipView(archive);
-  if (!read.ok) throw new Error(read.error);
-  return read.value;
+const sameView = async (archive: Buffer, policy?: DesktopViewPolicy) => {
+  const [file] = await expectSameViews([archive], policy);
+  if (file?.view == null) throw new Error(file?.error ?? "No ZIP view");
+  return file.view;
 };
 
-/** The exported module's zip view of an archive file, and the most memory reading it traced. */
+it("requires a unique archive name before accepting a drafted entry format", async () => {
+  const name = "saved/~state.json";
+  const seed = { name, data: '{"keep":1,"obsolete":true}' };
+  const clean = { name, data: '{"keep":1}' };
+  const broken = { name, data: '{"keep":1,"obsolete":' };
+  const other = { name: "other.txt", data: "kept" };
+  const file = "plate.FCStd";
+  const before = zipArchive([seed, other]);
+  const after = zipArchive([clean, other]);
+  const { suggested } = draftFile(
+    file,
+    "zip",
+    await sameView(before),
+    await sameView(after),
+  );
+  expect(suggested.map(({ kind }) => kind)).toEqual([
+    "file_present",
+    "value_absent",
+  ]);
+  const checks = suggested.map((check, i) => ({ ...check, id: String(i) }));
+  const results = await expectSameCheckResults(
+    file,
+    checks,
+    saved([
+      before,
+      after,
+      zipArchive([other, clean]),
+      zipArchive([broken]),
+      zipArchive([clean, broken]),
+      zipArchive([broken, clean]),
+      zipArchive([clean, clean]),
+      zipArchive([other, clean, other]),
+    ]),
+  );
+  expect(results.map((row) => row.every(({ passed }) => passed))).toEqual([
+    false,
+    true,
+    true,
+    false,
+    false,
+    false,
+    false,
+    true,
+  ]);
+});
+
+it("keeps metadata and nested record selectors independent of duplicate entry names", async () => {
+  const name = "state.json";
+  const records = [
+    { name: "item", format: "compact", value: 1 },
+    { name: "item", format: "full", value: 2 },
+  ];
+  const archive = zipArchive([
+    { name, data: JSON.stringify({ records }) },
+    { name, data: "partial" },
+  ]);
+  const file = "plate.FCStd";
+  const check = (
+    id: string,
+    pointer: string,
+    value: JsonValue,
+  ): DesktopTaskCheck => ({
+    id,
+    kind: "value_equals",
+    file,
+    pointer,
+    value,
+  });
+  const entry = "/entries/[format=json][name=state.json]";
+  const field = "/view/records/[name=item][format=full]/value";
+  const [results] = await expectSameCheckResults(
+    file,
+    [
+      check("metadata", `${entry}/format`, "json"),
+      check("indexed", `/entries/0${field}`, 2),
+      check("named", `${entry}${field}`, 2),
+      check("equivalent", `${entry}[name=${name}]${field}`, 2),
+    ],
+    saved([archive]),
+  );
+  expect(results?.map(({ passed }) => passed)).toEqual([
+    true,
+    true,
+    false,
+    false,
+  ]);
+});
+
 const pythonPeak = async (archive: Buffer) =>
   JSON.parse(
     exportedPython(
       `import tracemalloc
 tracemalloc.start()
-view = _view(Path(json.load(sys.stdin)[0]))["view"]
+file = _view(Path(json.load(sys.stdin)[0]))
 peak = tracemalloc.get_traced_memory()[1]
 tracemalloc.stop()
-print(json.dumps({"view": view, "peak": peak}))`,
+print(json.dumps({"file": file, "peak": peak}))`,
       await writeFiles(saved([archive])),
     ),
   ) as {
-    view: { entries: Record<string, JsonValue>[]; entry_count: number };
+    file: {
+      format: "zip";
+      truncated: boolean;
+      view: {
+        entries: Record<string, JsonValue>[];
+        entry_count: number;
+        truncated: boolean;
+      };
+    };
     peak: number;
   };
+
+const expectSameTrackedView = async (archive: Buffer) => {
+  const {
+    file: { truncated, ...file },
+    peak,
+  } = await pythonPeak(archive);
+  expect(file).toEqual(
+    await typescriptFileView({ name: "plate.FCStd", bytes: archive }),
+  );
+  expect(truncated).toBe(file.view.truncated);
+  return { file, peak };
+};
 
 const sqliteHeader = Buffer.concat([
   Buffer.from("SQLite format 3\0"),
@@ -124,8 +233,6 @@ it.each([
       },
       { name: "control.txt", data: "unaffected" },
     ]);
-    // The complete production decoder is the semantic control for the bounded
-    // preflight, including invalid final claims falling back to the raw name.
     const reader = new ZipReader(
       new Uint8ArrayReader(archive),
       ZIP_READER_OPTIONS,
@@ -189,14 +296,25 @@ it("refuses invalid UTF-8 in the selected Unicode claim while preserving an unre
   });
 });
 
-it("refuses a central extra field whose payload extends past the containing record's extra bytes", async () => {
+it("refuses incomplete extra-field headers and payloads before trusting a ZIP name", async () => {
   const name = "report.txt";
   const opaque = Buffer.from([0xfe, 0xca, 2, 0, 1]);
-  const unicode = unicodePathExtra(name, "renamed.txt");
+  const complete = unicodePathExtra(name, "renamed.txt");
+  const named = (centralExtra: Buffer) =>
+    zipArchive([{ name, data: "observed", centralExtra }]);
+  expect(await sameView(named(complete))).toMatchObject({
+    entry_count: 1,
+    entries: [{ name: "renamed.txt" }],
+  });
+  const unicode = Buffer.from(complete);
   unicode.writeUInt16LE(unicode.length - 3, 2);
   const archives = [
-    zipArchive([{ name, data: "observed", centralExtra: opaque }]),
-    zipArchive([{ name, data: "observed", centralExtra: unicode }]),
+    ...[1, 2, 3].map((length) =>
+      named(Buffer.concat([complete, Buffer.alloc(length)])),
+    ),
+    named(Buffer.alloc(1)),
+    named(opaque),
+    named(unicode),
     zipArchive([
       { name: "directory/", centralExtra: opaque },
       { name, data: "observed" },
@@ -228,11 +346,13 @@ it("excludes a final Unicode directory without consuming a retained file slot", 
       ]),
     },
     { name: "control.json", data: '{"kept":true}' },
+    { name: "later.txt", data: "after the selected limit" },
   ]);
-  expect(await sameView(archive)).toMatchObject({
+  const policy = desktopViewPolicy({ zip_entries: 1 });
+  expect(await sameView(archive, policy)).toMatchObject({
     entries: [{ name: "control.json", view: { kept: true } }],
-    entry_count: 1,
-    truncated: false,
+    entry_count: 2,
+    truncated: true,
   });
 });
 
@@ -251,14 +371,9 @@ describe("zip views in the exported module", () => {
       { name: "big.json", data: '{"id": 9007199254740993}' },
     ];
 
-    await expectSameViews([zipArchive(members)]);
-    const read = await readZipView(zipArchive(members));
-    expect(read).toMatchObject({
-      ok: true,
-      value: { entry_count: 9, truncated: false },
-    });
-    if (!read.ok) return;
-    expect(read.value).toMatchObject({
+    expect(await sameView(zipArchive(members))).toMatchObject({
+      entry_count: 9,
+      truncated: false,
       entries: [
         { name: "settings.json", format: "json", view: { zoom: 1.5 } },
         { name: "app.ini", format: "keyfile" },
@@ -287,7 +402,6 @@ describe("zip views in the exported module", () => {
   });
 
   it("refuses the same entries for the same reasons, and an archive it cannot read", async () => {
-    // A short declared size with the checksum of that prefix still leaves data the entry does not declare.
     const helCrc = crc32(Buffer.from("hel"));
     const archive = zipArchive([
       { name: "secret.txt", data: "x", flags: 1 },
@@ -311,9 +425,8 @@ describe("zip views in the exported module", () => {
       Buffer.alloc(60, 7),
     ]);
 
-    await expectSameViews([archive, damaged]);
-    const read = await readZipView(archive);
-    expect(read.ok && read.value).toMatchObject({
+    const [read, refusal] = await expectSameViews([archive, damaged]);
+    expect(read?.view).toMatchObject({
       entries: [
         { view_error: "encrypted, so it is not read", sha256: null },
         {
@@ -331,30 +444,11 @@ describe("zip views in the exported module", () => {
         { format: "text", view_error: null },
       ],
     });
-    expect(await readZipView(damaged)).toEqual({
-      ok: false,
+    expect(refusal).toEqual({
+      format: "zip",
+      view: null,
       error: "not a readable zip archive",
     });
-  });
-
-  it("lists at most 1,000 entries and counts the rest", async () => {
-    const archive = zipArchive(
-      Array.from({ length: 1002 }, (_, index) => ({
-        name: `n/${String(index)}.txt`,
-        data: String(index),
-        method: 0,
-      })),
-    );
-
-    await expectSameViews([archive]);
-    const read = await readZipView(archive);
-    expect(read.ok && read.value).toMatchObject({
-      entry_count: 1002,
-      truncated: true,
-    });
-    expect(
-      read.ok && (read.value as { entries: unknown[] }).entries,
-    ).toHaveLength(1000);
   });
 
   it("stops reading an archive at 64 MiB of entries, as the exported reader does", () => {
@@ -395,6 +489,36 @@ print(json.dumps([_zip_refusal(SimpleNamespace(flag_bits=0, compress_type=8, fil
   });
 });
 
+it("charges admitted bytes across the archive and still reads empty entries", async () => {
+  const archive = zipArchive([
+    { name: "over-entry.txt", data: "abc", method: 0 },
+    { name: "first.txt", data: "ab", method: 0 },
+    { name: "fills-budget.txt", data: "cd", method: 0 },
+    { name: "over-budget.txt", data: "e", method: 0 },
+    { name: "empty.txt", data: "", method: 0 },
+  ]);
+  const policy = desktopViewPolicy({ zip_bytes: 4, zip_entry_bytes: 2 });
+  expect(await sameView(archive, policy)).toMatchObject({
+    entry_count: 5,
+    truncated: false,
+    entries: [
+      {
+        name: "over-entry.txt",
+        sha256: null,
+        view_error: "larger than the 2 bytes an entry's view reads",
+      },
+      { name: "first.txt", view: { lines: ["ab"] }, view_error: null },
+      { name: "fills-budget.txt", view: { lines: ["cd"] }, view_error: null },
+      {
+        name: "over-budget.txt",
+        sha256: null,
+        view_error: "past the 4 bytes read from one archive",
+      },
+      { name: "empty.txt", size: 0, view_error: null },
+    ],
+  });
+});
+
 describe("zip directories in the exported module", () => {
   it("tells directories apart as zip.js does: by a final slash, a Unix mode or the MS-DOS attribute", async () => {
     const archive = zipArchive([
@@ -424,7 +548,6 @@ describe("zip directories in the exported module", () => {
       { name: "b.json", data: '{"b": 1}' },
     ];
 
-    // A classic record keeping its own values once left both readers short of the directory.
     for (const sentinels of [true, false])
       expect(
         await sameView(withZip64End(zipArchive(members), sentinels)),
@@ -456,8 +579,6 @@ describe("zip directories in the exported module", () => {
   );
 
   it("retains the fixed Zip64 fallback when a prefix shifts its relative locator", async () => {
-    // Keep a recognized ZIP opening for desktop format detection. Only the
-    // real recorded local entry and central directory contribute to the view.
     const prefix = Buffer.from("PK\x03\x04inert prefix");
     const archive = Buffer.concat([
       prefix,
@@ -515,7 +636,6 @@ describe("ZIP directory counts and volume admission in the exported module", () 
       await createTestTempDirectory("rea-zip64-count-"),
       "many.zip",
     );
-    // An independent writer emits an original Zip64 archive, not a decoder-copy fixture.
     execFileSync("python3", [
       "-I",
       "-B",
@@ -619,7 +739,6 @@ print(json.dumps(None if view is None else {
   });
 
   it("keeps the classic values when bytes before the end record only look like a Zip64 locator", async () => {
-    // The last name ends in a locator signature and 16 more bytes, which sit just before the end record.
     const name = `c-PK\u0006\u0007${"0".repeat(16)}`;
     const archive = zipArchive([
       { name: "a.txt", data: "a\n" },
@@ -633,21 +752,20 @@ print(json.dumps(None if view is None else {
   });
 
   it("lists the first 1,000 of 50,000 entries holding no more of the directory than those", async () => {
-    const archive = emptyEntriesArchive(50_000);
-    await expectSameViews([archive]);
+    const { file, peak } = await expectSameTrackedView(
+      emptyEntriesArchive(50_000),
+    );
 
-    const { view, peak } = await pythonPeak(archive);
-
-    expect(view.entries).toHaveLength(1000);
-    expect(view.entry_count).toBe(50_000);
-    // Parsing every record before the listing limit applied traced about 25 MiB here.
+    expect(file.view).toMatchObject({ entry_count: 50_000, truncated: true });
+    expect(file.view.entries).toHaveLength(1000);
+    expect(file.view.entries[0]?.name).toBe("e/0");
+    expect(file.view.entries.at(-1)?.name).toBe("e/999");
     expect(peak).toBeLessThan(4 * MIB);
   });
 });
 
 describe("zip entries the exported module cannot fully read", () => {
   it("reads an entry at most a byte past its declared size, so a forged small size holds no memory", async () => {
-    // 32 MiB of zeros deflate to about 32 KiB; the entry declares one byte.
     const archive = zipArchive([
       {
         name: "bomb.txt",
@@ -656,17 +774,16 @@ describe("zip entries the exported module cannot fully read", () => {
         crc: 0,
       },
     ]);
-    await expectSameViews([archive]);
+    const { file, peak } = await expectSameTrackedView(archive);
 
-    const { view, peak } = await pythonPeak(archive);
-
-    expect(view.entries[0]?.view_error).toBe("its compressed data is damaged");
-    // Reading the stream whole before clipping it traced about 77 MiB here.
+    expect(file.view.entries[0]?.view_error).toBe(
+      "its compressed data is damaged",
+    );
     expect(peak).toBeLessThan(4 * MIB);
   });
 
   it("refuses JSON and key file entries over 4 MiB before building their values, as REA does", async () => {
-    const objects = `[{}${",{}".repeat(1_400_000)}]`;
+    const objects = `[{}${`,${" ".repeat(9)}{}`.repeat(355_000)}]`;
     const archive = zipArchive([
       { name: "objects.json", data: objects, method: 0 },
       { name: "objects.txt", data: `${objects.slice(0, -1)}}`, method: 0 },
@@ -688,7 +805,6 @@ describe("zip entries the exported module cannot fully read", () => {
     const { peak } = await pythonPeak(
       zipArchive([{ name: "objects.json", data: objects, method: 0 }]),
     );
-    // Parsing the 4,200,004-byte entry before refusing it traced about 110 MB here.
     expect(peak).toBeLessThan(4 * objects.length);
   });
 
@@ -716,7 +832,6 @@ describe("zip entries the exported module cannot fully read", () => {
   });
 });
 
-/** A FreeCAD document zipped as FreeCAD saves it, with a shape and a thumbnail beside it. */
 const fcstd = async (version: string, end: "before" | "after") =>
   zipArchive([
     {
@@ -737,7 +852,6 @@ const fcstd = async (version: string, end: "before" | "after") =>
 const DOCUMENT = "/entries/[name=Document.xml]/view/root/children";
 const FILE = "Documents/plate.FCStd";
 
-/** The FreeCAD task's checks, by name: they hold in both versions' files. */
 const HOLE_CHECKS: DesktopTaskCheck[] = [
   {
     id: "cut",

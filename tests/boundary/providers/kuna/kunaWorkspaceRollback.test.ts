@@ -21,6 +21,7 @@ import { projectAnalysisError } from "../../../../src/domain/analysisErrorProjec
 import { phaseGate } from "../../../support/lifecycleHarness.js";
 import { session } from "./kunaSessionFixture.js";
 import { releaseOwnedCleanup } from "../../../support/cleanupRelease.js";
+import { interceptFileCloses } from "../../../support/interceptFileCloses.js";
 
 const it = test.skipIf(process.platform === "win32");
 
@@ -224,7 +225,6 @@ it.each([
       if (reason instanceof ProviderCleanupError) {
         expect((await commands.prepare()).ok).toBe(false);
         releaseOwnedCleanup(reason);
-        // Observe the settled cached failure before admitting a fresh allocation.
         const settled = await commands.prepare();
         expect(settled).toEqual({ ok: false, error: reason });
         expect(reason.cleanupIncomplete).toBe(false);
@@ -545,36 +545,29 @@ it.each(["source", "destination", "both"] as const)(
         return root;
       });
     const originalClose = OwnedFileHandle.prototype.close;
-    const close = vi
-      .spyOn(OwnedFileHandle.prototype, "close")
-      .mockImplementation(async function (this: OwnedFileHandle) {
-        const observed =
-          this.handle.fd < 0 ? undefined : fstatSync(this.handle.fd);
-        const input =
-          root === undefined
-            ? undefined
-            : join(root.path, basename(target.path));
-        const destination =
-          input !== undefined && existsSync(input)
-            ? statSync(input)
-            : undefined;
-        const isSource =
-          observed?.dev === sourceIdentity.dev &&
-          observed?.ino === sourceIdentity.ino;
-        const isDestination =
-          destination !== undefined &&
-          observed?.dev === destination.dev &&
-          observed?.ino === destination.ino;
-        if (
-          (side !== "destination" && isSource) ||
-          (side !== "source" && isDestination)
-        ) {
-          retained.add(this);
-          if (!allow)
-            throw new Error("controlled copy descriptor close refusal");
-        }
-        await originalClose.call(this);
-      });
+    const close = interceptFileCloses(async ({ owner, close }) => {
+      const observed =
+        owner.handle.fd < 0 ? undefined : fstatSync(owner.handle.fd);
+      const input =
+        root === undefined ? undefined : join(root.path, basename(target.path));
+      const destination =
+        input !== undefined && existsSync(input) ? statSync(input) : undefined;
+      const isSource =
+        observed?.dev === sourceIdentity.dev &&
+        observed?.ino === sourceIdentity.ino;
+      const isDestination =
+        destination !== undefined &&
+        observed?.dev === destination.dev &&
+        observed?.ino === destination.ino;
+      if (
+        (side !== "destination" && isSource) ||
+        (side !== "source" && isDestination)
+      ) {
+        retained.add(owner);
+        if (!allow) throw new Error("controlled copy descriptor close refusal");
+      }
+      await close();
+    });
     try {
       const result = await commands.prepare();
       if (result.ok) throw new Error("Expected workspace copy close failure");
@@ -593,8 +586,7 @@ it.each(["source", "destination", "both"] as const)(
       expect(result.error.cleanupIncomplete).toBe(true);
       allow = true;
       expect((await commands.close()).ok).toBe(true);
-      for (const owner of retained)
-        expect(() => fstatSync(owner.handle.fd)).toThrow();
+      for (const owner of retained) expect(owner.handle.fd).toBe(-1);
       expect(rootClose).toHaveBeenCalledOnce();
       expect(existsSync(root.path)).toBe(false);
       expect(result.error.cleanupIncomplete).toBe(false);

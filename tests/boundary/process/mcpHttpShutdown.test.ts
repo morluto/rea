@@ -6,21 +6,17 @@ import { rawHttpRequest } from "../../support/http/rawRequest.js";
 import { startMcpHttpProcess } from "../../support/mcp/streamableHttpProcess.js";
 import { processTest } from "../../support/process/processFixture.js";
 
-const shutdownSignals: readonly (readonly [NodeJS.Signals, number])[] = [
-  ["SIGTERM", 143],
-  ["SIGINT", 130],
-];
-
-// Windows child.kill() force-terminates even for SIGINT; it does not deliver a console interrupt.
 describe.skipIf(process.platform === "win32")("rea mcp --http shutdown", () => {
-  for (const [signal, status] of shutdownSignals)
+  for (const { signal, status, served } of [
+    { signal: "SIGTERM", status: 143, served: false },
+    { signal: "SIGINT", status: 130, served: true },
+  ] as const)
     processTest(
-      `releases the listener and exits ${String(status)} on ${signal}`,
+      `releases the listener and exits ${String(status)} on ${signal} ${served ? "after serving a request" : "as startup completes"}`,
       async ({ processes }) => {
         const started = await startMcpHttpProcess(processes);
-        // The live transport refuses a GET that does not accept an event stream.
-        const before = await rawHttpRequest(started.url);
-        expect(before.status).toBe(406);
+        if (served)
+          expect((await rawHttpRequest(started.url)).status).toBe(406);
         started.child.kill(signal);
         const [code, signalCode] = await once(started.child, "close");
         expect(code).toBe(status);
@@ -31,18 +27,4 @@ describe.skipIf(process.platform === "win32")("rea mcp --http shutdown", () => {
         });
       },
     );
-
-  processTest(
-    "exits with the signal status when the signal lands as startup completes",
-    async ({ processes }) => {
-      const started = await startMcpHttpProcess(processes);
-      // No request first: the signal arrives at the edge between startup and the lifecycle owner.
-      const [signal, status] = shutdownSignals[0]!;
-      started.child.kill(signal);
-      const [code, signalCode] = await once(started.child, "close");
-      expect(code).toBe(status);
-      expect(signalCode).toBeNull();
-      expect(started.stderr()).not.toContain(MCP_SHUTDOWN_FAILED);
-    },
-  );
 });

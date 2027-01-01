@@ -2,21 +2,18 @@ import { lstat, realpath, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { absoluteCallerPath } from "../filesystem/callerPath.js";
 
-/** Parsed repository locations shared by HEAD and local ignore-policy readers. */
 export interface ReferenceSourceGitDirectory {
   readonly repository: string;
   readonly gitDirectory: string;
   readonly commonDirectory: string;
 }
 
-/** A cancellation observed by the Git directory locator itself. */
 export class ReferenceSourceGitDirectoryCancelled extends Error {
   constructor(readonly reason: unknown) {
     super("Git directory lookup cancelled", { cause: reason });
   }
 }
 
-/** Locate the nearest repository without running Git or following config includes. */
 export const locateReferenceSourceGitDirectory = async (
   root: string,
   readText: (path: string) => Promise<string>,
@@ -46,8 +43,6 @@ export const locateReferenceSourceGitDirectory = async (
         cwd: repository,
       });
     }
-    // Derived joins and the Git library normalize paths lexically. Admit the
-    // physical directory first, while the source pointer stays in its file.
     const gitDirectory = await resolveGitDirectory(selectedGitDirectory);
     let common: string | undefined;
     try {
@@ -70,8 +65,6 @@ export const locateReferenceSourceGitDirectory = async (
 };
 
 const resolveGitDirectory = async (path: string): Promise<string> => {
-  // Darwin realpath can collapse file/.. even when native lookup rejects it.
-  // Admit the selected traversal before deriving paths for metadata consumers.
   if (!(await stat(path)).isDirectory())
     throw Object.assign(
       new Error(`Git metadata path is not a directory: ${path}`),

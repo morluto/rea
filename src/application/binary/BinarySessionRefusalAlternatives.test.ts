@@ -1,6 +1,10 @@
 import { describe, expect, it, onTestFinished } from "vitest";
 
-import { observed } from "../../../tests/fixtures/analysisExecution.js";
+import {
+  noProviderEffects,
+  createFixtureProviderIdentity,
+  observed,
+} from "../../../tests/fixtures/analysisExecution.js";
 import {
   createBinarySessionTargets,
   createTestBinarySession,
@@ -17,20 +21,7 @@ import type {
 import { buildCapabilityInventory } from "../CapabilityInventory.js";
 import { offeredOperationAlternatives } from "../OperationAlternatives.js";
 
-const IDENTITY = {
-  id: "fixture",
-  name: "Fixture analysis provider",
-  version: "1",
-} as const;
-const GENERIC =
-  "This analysis is unavailable for the current target. Choose another analysis or target.";
-
-/** The owning formatter's remediation for exactly these offered tools. */
-const remediationFor = (operation: string, offered: readonly string[]) =>
-  offeredOperationAlternatives(operation, (alternative) =>
-    offered.includes(alternative),
-  )?.remediation;
-
+const IDENTITY = createFixtureProviderIdentity();
 const capability = (
   operation: Exclude<AnalysisOperation, "health">,
   available = true,
@@ -44,19 +35,10 @@ const capability = (
         reason: `${operation} needs a loaded listing`,
       } as const)),
   cachePolicy: "live",
-  effects: {
-    mutatesArtifact: false,
-    launchesProcess: false,
-    mayShowUi: false,
-    mayAccessNetwork: false,
-    mayWriteFilesystem: false,
-    changesPermissions: false,
-    requiresRoot: false,
-  },
+  effects: noProviderEffects(),
   limitations: [],
 });
 
-/** A deep provider whose declared operations alone decide the offers. */
 const openSession = async (capabilities: readonly CapabilityDescriptor[]) => {
   const provider: AnalysisProvider = {
     identity: () => IDENTITY,
@@ -101,48 +83,34 @@ const offeredInDiscovery = async (
     .filter(({ name }) => name === "next_address" || name === "prev_address")
     .map((tool) => (tool.available ? undefined : tool.alternatives));
 
+it("does not suggest navigation substitutes for unrelated operations", () => {
+  expect(
+    offeredOperationAlternatives("list_procedures", () => true),
+  ).toBeUndefined();
+});
 describe("undeclared navigation refusals", () => {
-  it("describe only offered tools, what none establishes and the provider choice", () => {
-    const offered = offeredOperationAlternatives(
-      "prev_address",
-      (alternative) => alternative === "procedure_assembly",
-    );
-    expect(offered?.operations).toEqual(["procedure_assembly"]);
-    expect(offered?.remediation).toContain("procedure_assembly (");
-    expect(offered?.remediation).not.toMatch(
-      /inspect_native_instruction|read_function_instructions/u,
-    );
-    expect(offered?.remediation).toContain("executed control flow");
-    expect(offered?.remediation).toContain("prev_address itself");
-    expect(
-      offeredOperationAlternatives("list_procedures", () => true),
-    ).toBeUndefined();
-  });
-
   it("offer only alternatives the provider makes available", async () => {
     const session = await openSession([
       capability("inspect_native_instruction", false),
       capability("read_function_instructions"),
       capability("procedure_assembly"),
     ]);
-    for (const operation of ["next_address", "prev_address"] as const)
-      expect(await refusal(session, operation)).toMatchObject({
+    const alternatives = ["read_function_instructions", "procedure_assembly"];
+    for (const operation of ["next_address", "prev_address"] as const) {
+      const failure = await refusal(session, operation);
+      expect(failure).toMatchObject({
         code: "capability_unavailable",
-        remediation: {
-          action: remediationFor(operation, [
-            "read_function_instructions",
-            "procedure_assembly",
-          ]),
-        },
-        details: {
-          provider_id: "fixture",
-          operation,
-          alternatives: ["read_function_instructions", "procedure_assembly"],
-        },
+        details: { provider_id: "fixture", operation, alternatives },
       });
+      const action = failure.remediation.action;
+      for (const name of alternatives) expect(action).toContain(`${name} (`);
+      expect(action).not.toContain("inspect_native_instruction");
+      expect(action).toContain("executed control flow");
+      expect(action).toContain(`${operation} itself`);
+    }
     expect(await offeredInDiscovery(session)).toEqual([
-      ["read_function_instructions", "procedure_assembly"],
-      ["read_function_instructions", "procedure_assembly"],
+      alternatives,
+      alternatives,
     ]);
   });
 
@@ -157,9 +125,11 @@ describe("undeclared navigation refusals", () => {
       isOperationAdvertised: withoutListing,
     });
     expect(narrowed.details?.alternatives).toEqual(["procedure_assembly"]);
-    expect(narrowed.remediation.action).toBe(
-      remediationFor("next_address", ["procedure_assembly"]),
+    expect(narrowed.remediation.action).toContain("procedure_assembly (");
+    expect(narrowed.remediation.action).not.toMatch(
+      /inspect_native_instruction|read_function_instructions/u,
     );
+    expect(narrowed.remediation.action).toContain("executed control flow");
     expect(await offeredInDiscovery(session, withoutListing)).toEqual([
       ["procedure_assembly"],
       ["procedure_assembly"],
@@ -189,9 +159,13 @@ describe("undeclared navigation refusals", () => {
     const declared = await refusal(session, "next_address");
     expect(declared).toMatchObject({
       code: "capability_unavailable",
-      remediation: { action: GENERIC },
+      remediation: { action: expect.stringContaining("details.reason") },
       details: { reason: "next_address needs a loaded listing" },
     });
+    expect(declared.remediation.action).toContain("binary_session");
+    expect(declared.remediation.action).not.toContain(
+      "read_function_instructions",
+    );
     expect(declared.details).not.toHaveProperty("alternatives");
     const [next, previous] = await offeredInDiscovery(session);
     expect(next).toBeUndefined();

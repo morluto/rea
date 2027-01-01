@@ -22,13 +22,14 @@ const transientChildren = [
 ];
 
 it.each([
-  { phase: "initial", recover: false },
-  { phase: "initial", recover: true },
-  { phase: "event", recover: false },
-  { phase: "event", recover: true },
+  { phase: "initial", replay: "absent" },
+  { phase: "initial", replay: "valid" },
+  { phase: "initial", replay: "malformed" },
+  { phase: "event", replay: "absent" },
+  { phase: "event", replay: "valid" },
 ] as const)(
-  "keeps temporary document policy independent of URL encoding: $phase/$recover",
-  async ({ phase, recover }) => {
+  "keeps temporary document policy independent of URL encoding: $phase/$replay",
+  async ({ phase, replay }) => {
     let document = phase === "initial" ? "transient" : "old";
     const frames = (origin: string) =>
       transientChildren.map(({ id, location }) => ({
@@ -47,13 +48,6 @@ it.each([
         name: `read-${id}`,
         description,
         frameId: id,
-        inputSchema: {},
-        annotations: {
-          readOnly: true,
-          untrustedContent: true,
-          consequential: false,
-          autosubmit: false,
-        },
       }));
     const browser = await startFakeCdpBrowser({
       eventsBeforeReply: ["WebMCP.enable"],
@@ -87,12 +81,17 @@ it.each([
         ];
         document = "transient";
         if (phase === "event") events.push(...navigationEvents());
-        if (recover) {
+        if (replay !== "absent") {
           document = "fresh";
           events.push(...navigationEvents(), {
             method: "WebMCP.toolsAdded",
             sessionId,
-            params: { tools: registrations("Current registration") },
+            params: {
+              tools:
+                replay === "valid"
+                  ? registrations("Current registration")
+                  : transientChildren.map(({ id }) => ({ frameId: id })),
+            },
           });
         }
         return events;
@@ -115,7 +114,7 @@ it.each([
         left.name.localeCompare(right.name),
       ),
     ).toMatchObject(
-      recover
+      replay === "valid"
         ? transientChildren.map(({ id }) => ({
             name: `read-${id}`,
             frame_id: id,
@@ -127,12 +126,21 @@ it.each([
     expect(result.value.completeness.policy_filtered_sections).not.toContain(
       "webmcp_tools",
     );
-    const complete = recover && phase === "initial";
+    if (replay === "malformed")
+      expect(result.value.completeness.excluded).toEqual([
+        {
+          section: "webmcp_tools",
+          reason: "invalid_protocol_value",
+          count: transientChildren.length,
+        },
+      ]);
+    const complete = replay === "valid" && phase === "initial";
     expect(
       result.value.completeness.attach_limited_sections.includes(
         "webmcp_tools",
       ),
     ).toBe(!complete);
+    if (phase !== "initial" || replay === "malformed") return;
     const inspection = await provider.inspectPage(
       inspectWebPageInputSchema.parse(input),
     );
@@ -152,84 +160,8 @@ it.each([
   },
 );
 
-it("keeps near-miss temporary URLs outside the approved frame inventory", async () => {
-  const rejectedUrls = [
-    "about:blanker#details",
-    "about:srcdoc-other#details",
-    "about:blank?policy=1#details",
-    "https://foreign.invalid/child#about:blank",
-  ];
-  const childIds = rejectedUrls.map((_, index) => `excluded-${index}`);
-  const browser = await startFakeCdpBrowser({
-    eventsBeforeReply: ["WebMCP.enable"],
-    commandResult: ({ method }, origin) =>
-      method === "Page.getFrameTree"
-        ? {
-            frameTree: {
-              frame: {
-                id: "frame-main",
-                loaderId: "loader-frame-main",
-                url: origin + "/app",
-              },
-              childFrames: [...rejectedUrls, origin + "/child#about:blank"].map(
-                (url, index) => ({
-                  frame: {
-                    id: childIds[index] ?? "allowed",
-                    loaderId: `loader-${index}`,
-                    parentId: "frame-main",
-                    url,
-                  },
-                }),
-              ),
-            },
-          }
-        : undefined,
-    commandEvents: ({ method, sessionId }) =>
-      method === "WebMCP.enable"
-        ? [
-            {
-              method: "WebMCP.toolsAdded",
-              sessionId,
-              params: {
-                tools: [...childIds, "allowed"].map((id) => ({
-                  name: `read-${id}`,
-                  frameId: id,
-                })),
-              },
-            },
-          ]
-        : undefined,
-  });
-  trackBrowser(browser);
-  const result = await new CdpBrowserProvider().discoverWebMcpTools(
-    discoverWebMcpToolsInputSchema.parse({
-      cdp_endpoint: browser.endpoint,
-      allowed_origins: [browser.allowedOrigin],
-      target_id: "allowed-page",
-      observation_ms: 0,
-    }),
-  );
-  if (!result.ok) throw result.error;
-  expect(result.value.tools.items).toMatchObject([
-    {
-      name: "read-allowed",
-      frame_id: "allowed",
-      frame_url: browser.allowedOrigin + "/child#about:blank",
-    },
-  ]);
-  expect(result.value.completeness.policy_filtered_sections).toContain(
-    "webmcp_tools",
-  );
-  expect(result.value.completeness.attach_limited_sections).toContain(
-    "webmcp_tools",
-  );
-  expect(result.value.completeness.excluded).toEqual([
-    { section: "webmcp_tools", reason: "out_of_target_scope", count: 8 },
-  ]);
-});
-
 const discoverWithChildEvents = async (
-  childIds: readonly string[],
+  children: readonly (string | { readonly id: string; readonly url: string })[],
   events: (origin: string, sessionId: string | undefined) => CdpEvent[],
 ) => {
   const browser = await startFakeCdpBrowser({
@@ -243,14 +175,18 @@ const discoverWithChildEvents = async (
                 loaderId: "loader-frame-main",
                 url: origin + "/app",
               },
-              childFrames: childIds.map((id) => ({
-                frame: {
-                  id,
-                  parentId: "frame-main",
-                  loaderId: "loader-A",
-                  url: `${origin}/${id}`,
-                },
-              })),
+              childFrames: children.map((child) => {
+                const id = typeof child === "string" ? child : child.id;
+                const path = typeof child === "string" ? `/${id}` : child.url;
+                return {
+                  frame: {
+                    id,
+                    parentId: "frame-main",
+                    loaderId: "loader-A",
+                    url: path.startsWith("/") ? origin + path : path,
+                  },
+                };
+              }),
             },
           }
         : undefined,
@@ -268,6 +204,51 @@ const discoverWithChildEvents = async (
   );
   return { result, origin: browser.allowedOrigin };
 };
+
+it("keeps near-miss temporary URLs outside the approved frame inventory", async () => {
+  const rejectedUrls = [
+    "about:blanker#details",
+    "about:srcdoc-other#details",
+    "about:blank?policy=1#details",
+    "https://foreign.invalid/child#about:blank",
+  ];
+  const childIds = rejectedUrls.map((_, index) => `excluded-${index}`);
+  const { result, origin } = await discoverWithChildEvents(
+    [
+      ...rejectedUrls.map((url, index) => ({ id: `excluded-${index}`, url })),
+      { id: "allowed", url: "/child#about:blank" },
+    ],
+    (_origin, sessionId) => [
+      {
+        method: "WebMCP.toolsAdded",
+        sessionId,
+        params: {
+          tools: [...childIds, "allowed"].map((id) => ({
+            name: `read-${id}`,
+            frameId: id,
+          })),
+        },
+      },
+    ],
+  );
+  if (!result.ok) throw result.error;
+  expect(result.value.tools.items).toMatchObject([
+    {
+      name: "read-allowed",
+      frame_id: "allowed",
+      frame_url: origin + "/child#about:blank",
+    },
+  ]);
+  expect(result.value.completeness.policy_filtered_sections).toContain(
+    "webmcp_tools",
+  );
+  expect(result.value.completeness.attach_limited_sections).toContain(
+    "webmcp_tools",
+  );
+  expect(result.value.completeness.excluded).toEqual([
+    { section: "webmcp_tools", reason: "out_of_target_scope", count: 8 },
+  ]);
+});
 
 it("invalidates only registrations attributable to malformed committed frame facts", async () => {
   const cases = [
@@ -343,99 +324,75 @@ it("rejects discovery when a child commits as a new root", async () => {
   });
 });
 
-it("retains the child ancestry on same-document navigation so a parent detach removes its tools", async () => {
+it("retires registered and transient descendants when their parent detaches", async () => {
+  const { result } = await discoverWithChildEvents([], (origin, sessionId) => {
+    const navigate = (id: string, parentId: string, url: string): CdpEvent => ({
+      method: "Page.frameNavigated",
+      sessionId,
+      params: { frame: { id, parentId, url, loaderId: `loader-${id}` } },
+    });
+    return [
+      navigate("parent", "frame-main", origin + "/parent"),
+      navigate("child", "parent", origin + "/child"),
+      navigate("transient", "parent", "about:blank"),
+      {
+        method: "WebMCP.toolsAdded",
+        sessionId,
+        params: {
+          tools: [
+            { name: "current", frameId: "child" },
+            { name: "root", frameId: "frame-main" },
+          ],
+        },
+      },
+      {
+        method: "Page.navigatedWithinDocument",
+        sessionId,
+        params: { frameId: "child", url: origin + "/child#current" },
+      },
+      {
+        method: "Page.frameDetached",
+        sessionId,
+        params: { frameId: "parent" },
+      },
+    ];
+  });
+  if (!result.ok) throw result.error;
+  expect(result.value.tools.items).toMatchObject([{ name: "root" }]);
+  expect(result.value.completeness).toMatchObject({
+    status: "complete_within_window",
+    attach_limited_sections: [],
+    excluded: [],
+  });
+});
+
+it("retains the committed loader through same-document updates before a replacement", async () => {
   const { result } = await discoverWithChildEvents(
     ["child"],
     (origin, sessionId) => [
       {
         method: "WebMCP.toolsAdded",
         sessionId,
-        params: {
-          tools: [{ name: "current", frameId: "child", inputSchema: {} }],
-        },
+        params: { tools: [{ name: "old", frameId: "child", inputSchema: {} }] },
       },
       {
         method: "Page.navigatedWithinDocument",
         sessionId,
-        params: { frameId: "child", url: origin + "/child" },
+        params: { frameId: "child", url: origin + "/child#updated" },
       },
       {
-        method: "Page.frameDetached",
+        method: "Page.frameNavigated",
         sessionId,
-        params: { frameId: "frame-main" },
+        params: {
+          frame: {
+            id: "child",
+            parentId: "frame-main",
+            loaderId: "loader-B",
+            url: origin + "/child#updated",
+          },
+        },
       },
     ],
-  );
-  if (!result.ok) throw result.error;
-  expect(result.value.tools.items).toEqual([]);
-  expect(result.value.completeness.excluded).toEqual([]);
-});
-
-it("retains the committed loader through same-document updates before a replacement", async () => {
-  const browser = await startFakeCdpBrowser({
-    webMcpTools: true,
-    eventsBeforeReply: ["WebMCP.enable"],
-    commandResult: ({ method }, origin) =>
-      method === "Page.getFrameTree"
-        ? {
-            frameTree: {
-              frame: {
-                id: "frame-main",
-                loaderId: "loader-frame-main",
-                url: origin + "/app",
-              },
-              childFrames: [
-                {
-                  frame: {
-                    id: "child",
-                    parentId: "frame-main",
-                    loaderId: "loader-A",
-                    url: origin + "/child",
-                  },
-                },
-              ],
-            },
-          }
-        : undefined,
-    commandEvents: ({ method, sessionId }, origin) => {
-      if (method !== "WebMCP.enable") return undefined;
-      const scope = sessionId === undefined ? {} : { sessionId };
-      return [
-        {
-          method: "WebMCP.toolsAdded",
-          ...scope,
-          params: {
-            tools: [{ name: "old", frameId: "child", inputSchema: {} }],
-          },
-        },
-        {
-          method: "Page.navigatedWithinDocument",
-          ...scope,
-          params: { frameId: "child", url: origin + "/child#updated" },
-        },
-        {
-          method: "Page.frameNavigated",
-          ...scope,
-          params: {
-            frame: {
-              id: "child",
-              parentId: "frame-main",
-              loaderId: "loader-B",
-              url: origin + "/child#updated",
-            },
-          },
-        },
-      ];
-    },
-  });
-  trackBrowser(browser);
-  const result = await new CdpBrowserProvider().discoverWebMcpTools(
-    discoverWebMcpToolsInputSchema.parse({
-      cdp_endpoint: browser.endpoint,
-      allowed_origins: [browser.allowedOrigin],
-      target_id: "allowed-page",
-      observation_ms: 0,
-    }),
   );
   if (!result.ok) throw result.error;
   expect(result.value.tools.items).toEqual([]);
@@ -563,10 +520,6 @@ it("retains, removes, or marks registrations unverified according to each commit
   ]);
 });
 
-// Without a subframe in the initial tree, discovery starts with full
-// coverage, so only the unverified navigation can mark it limited. A frame
-// first seen through a same-document navigation has no known loader, so a
-// later commit cannot prove its tools belong to the new document.
 it.each([
   ["no loader", {}, true, "committed"],
   ["a known loader", { loaderId: "loader-A" }, false, "committed"],
@@ -579,27 +532,12 @@ it.each([
 ] as const)(
   "limits coverage for a live subframe's tools after a navigation with %s",
   async (_label, loader, limited, first) => {
-    const browser = await startFakeCdpBrowser({
-      webMcpTools: true,
-      eventsBeforeReply: ["WebMCP.enable"],
-      commandResult: ({ method }, origin) =>
-        method === "Page.getFrameTree"
-          ? {
-              frameTree: {
-                frame: {
-                  id: "frame-main",
-                  loaderId: "loader-frame-main",
-                  url: origin + "/app",
-                },
-              },
-            }
-          : undefined,
-      commandEvents: ({ method, sessionId }, origin) => {
-        if (method !== "WebMCP.enable") return undefined;
-        const scope = sessionId === undefined ? {} : { sessionId };
+    const { result } = await discoverWithChildEvents(
+      [],
+      (origin, sessionId) => {
         const child = (extra: Record<string, unknown>) => ({
           method: "Page.frameNavigated",
-          ...scope,
+          sessionId,
           params: {
             frame: {
               id: "child",
@@ -614,12 +552,12 @@ it.each([
             ? child({ loaderId: "loader-A" })
             : {
                 method: "Page.navigatedWithinDocument",
-                ...scope,
+                sessionId,
                 params: { frameId: "child", url: origin + "/child" },
               },
           {
             method: "WebMCP.toolsAdded",
-            ...scope,
+            sessionId,
             params: {
               tools: [{ name: "live", frameId: "child", inputSchema: {} }],
             },
@@ -627,15 +565,6 @@ it.each([
           child(loader),
         ];
       },
-    });
-    trackBrowser(browser);
-    const result = await new CdpBrowserProvider().discoverWebMcpTools(
-      discoverWebMcpToolsInputSchema.parse({
-        cdp_endpoint: browser.endpoint,
-        allowed_origins: [browser.allowedOrigin],
-        target_id: "allowed-page",
-        observation_ms: 0,
-      }),
     );
     if (!result.ok) throw result.error;
     expect(result.value.tools.items.map((tool) => tool.name)).toEqual(["live"]);

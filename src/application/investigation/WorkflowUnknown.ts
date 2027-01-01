@@ -5,7 +5,6 @@ import {
 import { err, ok, type Result } from "../../domain/result.js";
 import { UnknownRegistryError } from "../../domain/unknownRegistryError.js";
 
-/** Scope an automatic question to its immutable result before registry mutation. */
 export const workflowUnknownInput = (
   evidenceId: string,
   input: Omit<

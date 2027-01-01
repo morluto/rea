@@ -52,7 +52,6 @@ describe("service-worker API identity", () => {
   ])(
     "retains the expression when its module-relative URL is unknown: %s",
     (argument) => {
-      // The last case is a replaced URL constructor, not the platform intrinsic.
       const prefix =
         argument === 'new URL("./sw.js", import.meta.url)'
           ? "const URL = vendor; "

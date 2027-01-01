@@ -1,10 +1,11 @@
-import { BinaryReader } from "../binaryContainer.js";
+import { createBinaryReaderCache } from "../binaryContainer.js";
+import { truncatedElfRecord } from "../elfRecord.js";
 import { err, ok } from "../result.js";
+import { partitionPoint } from "../../kernel/partitionPoint.js";
 
 export const ELF_NOTE_HEADER_BYTES = 12;
 export type ElfNoteAlignment = 4 | 8;
 
-/** Which note section declarations can be walked at their raw file offsets. */
 export const elfNoteSectionStorage = (section: {
   readonly type: number;
   readonly compressed: boolean;
@@ -15,40 +16,52 @@ export const elfNoteSectionStorage = (section: {
       ? "compressed"
       : "uncompressed";
 
-/** ELF note padding follows binutils: only a declared alignment of 8 uses 8. */
-export const elfNoteAlignment = (
-  declared: number | bigint,
-): ElfNoteAlignment => (declared === 8 || declared === 8n ? 8 : 4);
+export const elfNoteAlignment = (declared: number | bigint): ElfNoteAlignment =>
+  declared === 8 || declared === 8n ? 8 : 4;
 
-/** Fixed ELF note words without interpreting the rest of the table. */
-export const readElfNoteHeader = (bytes: Uint8Array, littleEndian: boolean) => {
-  if (bytes.byteLength < ELF_NOTE_HEADER_BYTES)
+const littleEndianNoteReader = createBinaryReaderCache(true, "ELF note");
+const bigEndianNoteReader = createBinaryReaderCache(false, "ELF note");
+
+export const readElfNoteHeader = (
+  bytes: Uint8Array,
+  littleEndian: boolean,
+  offset = 0,
+  remaining = bytes.byteLength - offset,
+) => {
+  if (!Number.isSafeInteger(offset) || offset < 0 || offset > bytes.byteLength)
     return err({
       kind: "malformed" as const,
-      message: "ELF note header is truncated",
+      message: "Invalid ELF note header offset",
     });
-  const prefix = Buffer.isBuffer(bytes)
-    ? bytes
-    : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const reader = new BinaryReader(prefix, littleEndian, "ELF note");
+  if (!Number.isSafeInteger(remaining) || remaining < 0)
+    return err({
+      kind: "malformed" as const,
+      message: "Invalid ELF note table length",
+    });
+  const availableBytes = Math.min(bytes.byteLength - offset, remaining);
+  if (availableBytes < ELF_NOTE_HEADER_BYTES)
+    return truncatedElfRecord("ELF note header is truncated", {
+      availableBytes,
+      requiredBytes: ELF_NOTE_HEADER_BYTES,
+    });
+  const reader = littleEndian
+    ? littleEndianNoteReader(bytes)
+    : bigEndianNoteReader(bytes);
   return ok({
-    namesz: reader.u32(0),
-    descsz: reader.u32(4),
-    type: reader.u32(8),
+    namesz: reader.u32(offset),
+    descsz: reader.u32(offset + 4),
+    type: reader.u32(offset + 8),
   });
 };
 
-/**
- * Frame one note in the bytes left in its table. Align from the start of the
- * header. Preserve offsets on incomplete extents for bounded owner checks.
- */
 export const readElfNoteFrame = (
   bytes: Uint8Array,
   littleEndian: boolean,
   alignment: ElfNoteAlignment,
   remaining: number,
+  offset = 0,
 ) => {
-  const header = readElfNoteHeader(bytes, littleEndian);
+  const header = readElfNoteHeader(bytes, littleEndian, offset, remaining);
   if (!header.ok) return header;
   const { namesz, descsz, type } = header.value;
   const endOfName = ELF_NOTE_HEADER_BYTES + namesz;
@@ -66,9 +79,12 @@ export const readElfNoteFrame = (
   return ok({ namesz, descsz, type, descriptor, next, framing });
 };
 
-/** A short remainder after the last aligned note may be zero padding. */
-export const isElfNotePadding = (bytes: Uint8Array): boolean =>
-  bytes.every((byte) => byte === 0);
+export const isElfNotePadding = (bytes: Uint8Array): boolean => {
+  for (let i = 0; i < bytes.byteLength; i += 1) {
+    if (bytes[i] !== 0) return false;
+  }
+  return true;
+};
 
 export type ElfNoteSpan = { readonly offset: number; readonly size: number };
 
@@ -100,13 +116,10 @@ export const elfNoteSpanOverlapIndex = (spans: readonly ElfNoteSpan[]) => {
   }
   return ({ offset, size }: ElfNoteSpan): "none" | "covered" | "partial" => {
     if (size <= 0) return "none";
-    let low = 0;
-    let high = sorted.length;
-    while (low < high) {
-      const middle = (low + high) >>> 1;
-      if ((sorted[middle]?.offset ?? 0) < offset + size) low = middle + 1;
-      else high = middle;
-    }
+    const low = partitionPoint(
+      sorted.length,
+      (middle) => (sorted[middle]?.offset ?? 0) < offset + size,
+    );
     const span = sorted[low - 1];
     if (span === undefined || span.offset + span.size <= offset) return "none";
     return span.offset <= offset && span.offset + span.size >= offset + size

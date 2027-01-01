@@ -38,15 +38,11 @@ const observe = (relationshipCoverage: RelationshipCoverage) => {
 const schemaValidation = createMcpSchemaValidation();
 afterAll(() => schemaValidation.clear());
 
-const profiles = ["compact"] as const;
-it.each(profiles)("preserves directional gaps (%s)", async (profile) => {
+it("preserves directional gaps", async () => {
   const session = createTestBinarySession(() => {
     throw new Error("Offline call paths must not launch a provider");
   });
-  const server = createServer(
-    { kind: "session", session },
-    { environment: { ...process.env, REA_MCP_INPUT_SCHEMA_PROFILE: profile } },
-  );
+  const server = createServer({ kind: "session", session });
   const client = new Client(
     { name: "function-call-directions", version: "1" },
     { jsonSchemaValidator: schemaValidation },
@@ -56,9 +52,12 @@ it.each(profiles)("preserves directional gaps (%s)", async (profile) => {
   try {
     await server.connect(serverTransport);
     await client.connect(clientTransport);
-    const advertised = (await client.listTools()).tools.find(
-      ({ name }) => name === "build_call_path",
+    const { tools } = await client.listTools();
+    const callees = tools.find(({ name }) => name === "procedure_callees");
+    expect(callees?.description).toContain(
+      "relationship_coverage.discovery.callees.status",
     );
+    const advertised = tools.find(({ name }) => name === "build_call_path");
     if (advertised === undefined)
       throw new Error("Missing build_call_path contract");
     const ajv = schemaValidation.assertions;
@@ -122,8 +121,6 @@ it.each(profiles)("preserves directional gaps (%s)", async (profile) => {
           name: "build_call_path",
           arguments: malformed,
         });
-        // Source admission belongs to the Evidence owner in both profiles;
-        // malformed supplied records fail integrity instead of SDK validation.
         expect(parseMcpToolError(rejected)).toMatchObject({
           error: {
             code: "evidence_integrity_mismatch",
@@ -156,7 +153,6 @@ it.each(profiles)("preserves directional gaps (%s)", async (profile) => {
           ]),
         },
       });
-      // Each scenario owns its Evidence and residual-unknown ledger.
       const closed = await session.close();
       if (!closed.ok) throw closed.error;
     }

@@ -1,4 +1,6 @@
-import { createHash } from "node:crypto";
+import { u16, u32, u64 } from "../../tests/fixtures/apkSignature/integers.js";
+import { createHash, X509Certificate } from "node:crypto";
+import { deflateRawSync } from "node:zlib";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,22 +13,40 @@ import {
   APK_SIGNATURE_V3_ID,
   LEAF_CERTIFICATE,
   LEAF_SHA256,
+  OID_ECDSA_SHA256,
+  OID_SHA256,
   OPENSSL_BLOCK_ISSUER_SERIAL,
   ROOT_CERTIFICATE,
   ROOT_SHA256,
+  oid,
+  organizationalUnits,
   signedDataBlock,
   signerInfo,
+  tlv,
   v2SchemeValue,
+  zipEntryOffsets,
+  v3SchemeValue,
   withSigningBlock,
+  withSubject,
   zipWith,
 } from "../../tests/fixtures/apkSignature/v1SignatureBlock.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { ArtifactReaderFailure } from "../resources/ArtifactReader.js";
 import { apkSignatureResultSchema } from "../domain/apkSignature/apkSignatureReport.js";
 import { ApkSignatureProvider } from "./ApkSignatureProvider.js";
-import { APK_SIGNATURE_LIMITS } from "./ApkSignatureRelease.js";
+import { APK_SIGNATURE_BUDGETS } from "../domain/apkSignature/apkSignatureQuery.js";
+import { decodeV1SignerFromReader } from "./apkV1Signers.js";
 import { apkSignatureFailure } from "./apkSignatureFailures.js";
 import { apkSchemeValue } from "../../tests/fixtures/apkSignature/signingScheme.js";
+
+const LEAF_KEY_IDENTIFIED_SIGNER = tlv(
+  0x30,
+  tlv(0x02, Uint8Array.of(3)),
+  tlv(0x80, Buffer.from("eeee4ca425e9750d7ab95429abcc7c66a10869f8", "hex")),
+  tlv(0x30, oid(OID_SHA256)),
+  tlv(0x30, oid(OID_ECDSA_SHA256)),
+  tlv(0x04, Uint8Array.of(1, 2, 3)),
+);
 
 const zipOf = async (names: readonly string[]): Promise<Uint8Array> => {
   const writer = new ZipWriter(new Uint8ArrayWriter());
@@ -34,19 +54,10 @@ const zipOf = async (names: readonly string[]): Promise<Uint8Array> => {
   return writer.close();
 };
 
-const u16 = (v: number): number[] => [v & 0xff, (v >> 8) & 0xff];
-const u32 = (v: number): number[] => [
-  v & 0xff,
-  (v >> 8) & 0xff,
-  (v >> 16) & 0xff,
-  (v >>> 24) & 0xff,
-];
-const u64 = (v: number): number[] => [...u32(v), ...u32(0)];
 const lp = (b: readonly number[]): number[] => [...u32(b.length), ...b];
 const seq = (els: readonly (readonly number[])[]): number[] =>
   lp(els.flatMap((e) => lp(e)));
 
-/** [entries][signing block with the given pairs][central directory][EOCD]. */
 const syntheticSigned = (
   pairs: readonly { readonly id: number; readonly value: Uint8Array }[],
   options: {
@@ -70,7 +81,6 @@ const syntheticSigned = (
     Buffer.from("APK Sig Block 42", "latin1"),
   ]);
   if (options.corruptLeadingSize) block[0] = 0xff;
-  // An empty central directory unless a test declares (bogus) records in it.
   const cd =
     options.cdEntries === undefined
       ? Buffer.alloc(0)
@@ -101,13 +111,11 @@ const BOGUS_DIGEST = [
 ];
 const BOGUS_CERT = [0x30, 0x03, 1, 2, 3];
 
-/** A v2 value with one signer: bogus certificate bytes and a bogus SHA-256 digest. */
 const bogusV2Value = (): Uint8Array =>
   apkSchemeValue(
     Uint8Array.from([...seq([BOGUS_DIGEST]), ...seq([BOGUS_CERT]), ...seq([])]),
   );
 
-/** A v3-layout value whose one signer carries the given attributes. */
 const v3Value = (attributes: readonly (readonly number[])[]): Uint8Array =>
   apkSchemeValue(
     Uint8Array.from([
@@ -120,7 +128,6 @@ const v3Value = (attributes: readonly (readonly number[])[]): Uint8Array =>
     { min: 28, max: 0x7fffffff },
   );
 
-/** Length-prefix a large buffer without spreading it into a number array. */
 const lpBuf = (bytes: Uint8Array): Buffer =>
   Buffer.concat([Buffer.from(u32(bytes.length)), bytes]);
 
@@ -170,7 +177,6 @@ describe("ApkSignatureProvider without the Android SDK", () => {
     );
     expect(r.schemes.v2!.present).toBe(true);
     const signer = r.schemes.v2!.signers![0]!;
-    // Identity is the raw-DER fingerprint even when X.509 parsing fails.
     expect(signer.certificate).toEqual({
       sha256_fingerprint: createHash("sha256")
         .update(Uint8Array.from(BOGUS_CERT))
@@ -346,7 +352,6 @@ describe("ApkSignatureProvider v1 signers", () => {
       certificates: [],
       decode_error: expect.stringContaining("malformed PKCS#7") as string,
     });
-    // Two SignerInfos and nothing verified: no single signer certificate.
     expect(ambiguous?.certificate).toBeNull();
     expect(ambiguous?.signer_infos.map((i) => i.certificate_sha256)).toEqual([
       LEAF_SHA256,
@@ -355,6 +360,80 @@ describe("ApkSignatureProvider v1 signers", () => {
     expect(oversized?.decode_error).toContain("over the 1048576-byte bound");
     expect(r.posture.v1_signers_match_block_signers).toBeNull();
   });
+
+  it.each(["issuer-and-serial", "subject-key-identifier"] as const)(
+    "keeps the certificate unknown when distinct ones match one %s",
+    async (identifiedBy) => {
+      const alternate = withSubject(
+        LEAF_CERTIFICATE,
+        organizationalUnits(1, "Another certificate"),
+      );
+      const original = new X509Certificate(LEAF_CERTIFICATE);
+      const changed = new X509Certificate(alternate);
+      expect([changed.issuer, changed.serialNumber]).toEqual([
+        original.issuer,
+        original.serialNumber,
+      ]);
+      const bySerial = identifiedBy === "issuer-and-serial";
+      const signer = bySerial
+        ? signerInfo({ names: LEAF_CERTIFICATE })
+        : LEAF_KEY_IDENTIFIED_SIGNER;
+      for (const [certificates, expected] of [
+        [[LEAF_CERTIFICATE, alternate], null],
+        [[alternate, LEAF_CERTIFICATE], null],
+        [[LEAF_CERTIFICATE, LEAF_CERTIFICATE, alternate], null],
+        [[LEAF_CERTIFICATE, LEAF_CERTIFICATE], LEAF_SHA256],
+        [[ROOT_CERTIFICATE, LEAF_CERTIFICATE], LEAF_SHA256],
+      ] as const) {
+        const zip = await zipWith([
+          { name: "META-INF/CERT.SF", data: "Signature-Version: 1.0" },
+          {
+            name: "META-INF/CERT.EC",
+            data: signedDataBlock({ certificates, signerInfos: [signer] }),
+          },
+        ]);
+        const result = await provider.inspect({
+          path: await write(
+            "v1-identity.apk",
+            withSigningBlock(zip, [
+              {
+                id: APK_SIGNATURE_V2_ID,
+                value: v2SchemeValue(LEAF_CERTIFICATE),
+              },
+            ]),
+          ),
+        });
+        if (!result.ok) throw result.error;
+        const { schemes, posture } = apkSignatureResultSchema.parse(
+          result.value.result,
+        );
+        const [found] = schemes.v1.signers;
+        expect(found?.decode_error).toBeNull();
+        expect(
+          found?.certificates.map(
+            ({ sha256_fingerprint }) => sha256_fingerprint,
+          ),
+        ).toEqual(
+          certificates.map((bytes) =>
+            createHash("sha256").update(bytes).digest("hex"),
+          ),
+        );
+        expect({
+          certificate: found?.certificate?.sha256_fingerprint ?? null,
+          identified: found?.signer_infos[0]?.certificate_sha256,
+          agreement: posture.v1_signers_match_block_signers,
+          noted: result.value.limitations.some((note) =>
+            note.includes("multiple distinct certificates match"),
+          ),
+        }).toEqual({
+          certificate: expected,
+          identified: expected,
+          agreement: bySerial && expected !== null ? true : null,
+          noted: expected === null,
+        });
+      }
+    },
+  );
 
   it("bounds inflation by the per-block limit, not by the declared size", async () => {
     const zip = Buffer.from(
@@ -365,7 +444,6 @@ describe("ApkSignatureProvider v1 signers", () => {
         { name: "META-INF/E.RSA", data: OPENSSL_BLOCK_ISSUER_SERIAL },
       ]),
     );
-    // Under-declare both uncompressed sizes in the central directory.
     const cdOffset = zip.readUInt32LE(zip.length - 22 + 16);
     for (const name of ["META-INF/D.RSA", "META-INF/E.RSA"]) {
       const at = zip.indexOf(Buffer.from(name), cdOffset) - 46;
@@ -378,14 +456,13 @@ describe("ApkSignatureProvider v1 signers", () => {
     ]);
   });
 
-  it("refuses more v1 signers than a signed archive carries", async () => {
+  it("refuses more v1 signers than the budget allows, and succeeds when raised", async () => {
     const names = Array.from({ length: 33 }, (_, i) => [
       { name: `META-INF/S${String(i)}.SF`, data: "x" },
       { name: `META-INF/S${String(i)}.RSA`, data: "x" },
     ]).flat();
-    const result = await provider.inspect({
-      path: await write("v1-many.apk", await zipWith(names)),
-    });
+    const path = await write("v1-many.apk", await zipWith(names));
+    const result = await provider.inspect({ path });
     if (result.ok)
       throw new Error("Accepted an archive above the v1 signer limit");
     expect(projectAnalysisError(result.error)).toMatchObject({
@@ -393,11 +470,172 @@ describe("ApkSignatureProvider v1 signers", () => {
       retryable: false,
       details: {
         reported_limits: { max_v1_signers: 32 },
-        refusal: { kind: "fixed_ceiling", allowance_kind: "count" },
+        limit: {
+          control_kind: "parameter",
+          parameter: "max_v1_signers",
+          effective_value: 32,
+          required_value: 33,
+          unit: "count",
+          minimum: 1,
+          maximum: 512,
+          default_value: 32,
+          applies_at: "next_call",
+        },
       },
     });
+    const raised = await provider.inspect({ path, max_v1_signers: 33 });
+    expect(raised.ok, raised.ok ? "" : raised.error.message).toBe(true);
+    const tightened = await provider.inspect({ path, max_v1_signers: 2 });
+    expect(tightened.ok).toBe(false);
+    if (!tightened.ok)
+      expect(projectAnalysisError(tightened.error)).toMatchObject({
+        details: {
+          limit: {
+            parameter: "max_v1_signers",
+            effective_value: 2,
+            required_value: 33,
+          },
+        },
+      });
   });
 });
+
+const pairArchive = async (overrun = false): Promise<Uint8Array> => {
+  const bytes = Buffer.from(
+    withSigningBlock(
+      await zipOf(["AndroidManifest.xml"]),
+      Array.from({ length: 4097 }, () => ({
+        id: 0xffffffff,
+        value: new Uint8Array(),
+      })),
+    ),
+  );
+  if (overrun)
+    bytes.writeBigUInt64LE(5n, bytes.readUInt32LE(bytes.length - 6) - 36);
+  return bytes;
+};
+
+const v1EntryArchive = async (overrun = false): Promise<Uint8Array> => {
+  const bytes = Buffer.from(
+    await zipOf(
+      Array.from(
+        { length: 4097 },
+        (_, index) => `META-INF/F${String(index)}.SF`,
+      ),
+    ),
+  );
+  if (overrun)
+    bytes.writeUInt16LE(
+      0xffff,
+      zipEntryOffsets(bytes, "META-INF/F4096.SF").central + 28,
+    );
+  return bytes;
+};
+
+const crowdedV2 = (): Uint8Array => {
+  const signer = v2SchemeValue(LEAF_CERTIFICATE).subarray(4);
+  return Buffer.concat([
+    Buffer.from(u32(signer.length * 33)),
+    ...Array.from({ length: 33 }, () => signer),
+  ]);
+};
+
+const schemeArchive = async (
+  id: number,
+  value: Uint8Array,
+): Promise<Uint8Array> =>
+  withSigningBlock(await zipOf(["AndroidManifest.xml"]), [{ id, value }]);
+
+it.each([
+  {
+    parameter: "max_signing_block_pairs",
+    maximum: 65_536,
+    selected: 4096,
+    archive: () => pairArchive(),
+  },
+  {
+    parameter: "max_v1_signature_entries",
+    maximum: 65_536,
+    selected: 4096,
+    archive: () => v1EntryArchive(),
+  },
+  {
+    parameter: "max_signers",
+    maximum: 512,
+    selected: 32,
+    archive: () => schemeArchive(APK_SIGNATURE_V2_ID, crowdedV2()),
+  },
+  {
+    parameter: "max_lineage_nodes",
+    maximum: 512,
+    selected: 32,
+    archive: () =>
+      schemeArchive(
+        APK_SIGNATURE_V3_ID,
+        v3SchemeValue(
+          null,
+          Array.from({ length: 33 }, () => LEAF_CERTIFICATE),
+        ),
+      ),
+  },
+])(
+  "refuses one item past $parameter and accepts it when raised",
+  async ({ parameter, maximum, selected, archive }) => {
+    const path = await write(`${parameter}.apk`, await archive());
+    const refused = await provider.inspect({ path });
+    if (refused.ok) throw new Error(`Expected a ${parameter} refusal`);
+    const error = projectAnalysisError(refused.error);
+    expect(error).toMatchObject({
+      code: "resource_constraint",
+      retryable: false,
+      details: {
+        resource: "capacity",
+        limit: {
+          control_kind: "parameter",
+          parameter,
+          effective_value: selected,
+          unit: "count",
+          minimum: 1,
+          maximum,
+          default_value: selected,
+          applies_at: "next_call",
+        },
+      },
+    });
+    expect(error.details?.reported_limits).toEqual({ [parameter]: selected });
+    expect(error.details?.limit).not.toHaveProperty("required_value");
+    expect(error.remediation.action).toContain(parameter);
+    const raised = await provider.inspect({ path, [parameter]: selected + 1 });
+    if (!raised.ok) throw raised.error;
+  },
+);
+
+it.each([
+  {
+    name: "signing block pair",
+    archive: () => pairArchive(true),
+    reason: "pair length out of range",
+  },
+  {
+    name: "directory entry name",
+    archive: () => v1EntryArchive(true),
+    reason: "central-directory file name runs past the directory",
+  },
+])(
+  "reports an overrun $name as damage before the count limit",
+  async ({ archive, reason }) => {
+    const path = await write("overrun.apk", await archive());
+    const refused = await provider.inspect({ path });
+    if (refused.ok) throw new Error("Expected a malformed archive refusal");
+    expect(projectAnalysisError(refused.error)).toMatchObject({
+      code: "unsupported_target",
+      details: {
+        failure_kind: "malformed",
+        reason: expect.stringContaining(reason),
+      },
+    });
+  },
+);
 
 const registerSignatureInputAdmissionCases = () => {
   it("keeps only a non-regular path as input; reader I/O and defects are adapter errors", () => {
@@ -406,7 +644,7 @@ const registerSignatureInputAdmissionCases = () => {
     expect(
       tagOf(new ArtifactReaderFailure("path", "Expected a regular file")),
     ).toBe("AnalysisInputError");
-    for (const reason of ["io", "unavailable", "format"] as const)
+    for (const reason of ["io", "unavailable"] as const)
       expect(tagOf(new ArtifactReaderFailure(reason, "reader failed"))).toBe(
         "ProviderAdapterError",
       );
@@ -419,7 +657,7 @@ const registerSignatureInputAdmissionCases = () => {
     if (result.ok) return;
     expect(result.error._tag).toBe("AnalysisInputError");
     const text = JSON.stringify(result.error);
-    expect(text).toContain("No regular file can be read");
+    expect(text).toContain("Selected APK could not be read (ENOENT)");
     expect(text).not.toContain("no such file or directory, lstat");
   });
 
@@ -429,10 +667,67 @@ const registerSignatureInputAdmissionCases = () => {
     });
     expect(result.ok).toBe(false);
     if (result.ok) return;
-    expect(result.error._tag).toBe("AnalysisUnsupportedTargetError");
+    expect(result.error._tag).toBe("AnalysisTargetFailureError");
   });
 
-  it("reports a damaged supported Zip64 end record as input failure while accepting the intact and restored controls", async () => {
+  it.each(["P", "PK", "PK\x03", "PK\x05"])(
+    "reports an APK cut inside %j as a truncated ZIP signature",
+    async (signature) => {
+      const bytes = Buffer.from(signature, "latin1");
+      const result = await provider.inspect({
+        path: await write(`cut-signature-${bytes.length}.apk`, bytes),
+      });
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.error).toMatchObject({
+        _tag: "AnalysisTargetFailureError",
+        failure: {
+          kind: "truncated",
+          format: "zip",
+          detail: "APK ends inside its four-byte ZIP signature.",
+          offset: 0,
+          field: "header",
+          extent: { availableBytes: bytes.length, requiredBytes: 4 },
+        },
+      });
+    },
+  );
+
+  it.each([4, 21, 22, 29])(
+    "reports a ZIP local header cut at byte %i before looking for the directory",
+    async (length) => {
+      const bytes = Buffer.from(await zipOf(["entry.txt"])).subarray(0, length);
+      const result = await provider.inspect({
+        path: await write("cut-local.apk", bytes),
+      });
+      expect(result).toMatchObject({
+        ok: false,
+        error: {
+          failure: {
+            kind: "truncated",
+            format: "zip",
+            offset: 0,
+            field: "header",
+            extent: { availableBytes: length, requiredBytes: 30 },
+          },
+        },
+      });
+    },
+  );
+
+  it("keeps a short file that starts with a ZIP signature prefix unrecognized", async () => {
+    const result = await provider.inspect({
+      path: await write("near-signature.apk", "PK example"),
+    });
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error).toMatchObject({
+      _tag: "AnalysisTargetFailureError",
+      failure: { kind: "unrecognized", format: "zip" },
+    });
+  });
+
+  it("reports a damaged supported Zip64 end record as a malformed target while accepting the intact and restored controls", async () => {
     const classic = Buffer.from(await zipOf(["entry.txt"]));
     const endOffset = classic.length - 22;
     expect(classic.readUInt32LE(endOffset)).toBe(0x06054b50);
@@ -487,7 +782,7 @@ const registerSignatureInputAdmissionCases = () => {
     });
     expect(damaged.ok).toBe(false);
     if (!damaged.ok) {
-      expect(damaged.error._tag).toBe("AnalysisInputError");
+      expect(damaged.error._tag).toBe("AnalysisTargetFailureError");
       expect(JSON.stringify(damaged.error)).toContain(
         "invalid Zip64 EOCD signature",
       );
@@ -496,7 +791,7 @@ const registerSignatureInputAdmissionCases = () => {
 };
 
 const registerSigningStructureFailureCases = () => {
-  it("reports a malformed signing block as an input error", async () => {
+  it("reports a malformed signing block as a malformed target", async () => {
     const result = await provider.inspect({
       path: await write(
         "bad.apk",
@@ -507,7 +802,7 @@ const registerSigningStructureFailureCases = () => {
     });
     expect(result.ok).toBe(false);
     if (result.ok) return;
-    expect(result.error._tag).toBe("AnalysisInputError");
+    expect(result.error._tag).toBe("AnalysisTargetFailureError");
   });
 
   it("reports a malformed declared lineage instead of dropping it", async () => {
@@ -550,7 +845,7 @@ const registerSigningStructureFailureCases = () => {
     });
     expect(result.ok).toBe(false);
     if (result.ok) return;
-    expect(result.error._tag).toBe("AnalysisInputError");
+    expect(result.error._tag).toBe("AnalysisTargetFailureError");
     expect(JSON.stringify(result.error)).toContain(
       "Malformed ZIP central directory",
     );
@@ -571,7 +866,7 @@ const registerSigningStructureFailureCases = () => {
     });
     expect(result.ok).toBe(false);
     if (result.ok) return;
-    expect(result.error._tag).toBe("AnalysisInputError");
+    expect(result.error._tag).toBe("AnalysisTargetFailureError");
   });
 
   it("says why the digest was not recomputed when the EOCD does not follow the directory", async () => {
@@ -602,24 +897,37 @@ const registerSigningStructureFailureCases = () => {
       Buffer.from(seq([])),
     ]);
     const value = apkSchemeValue(signedData);
-    const result = await provider.inspect({
-      path: await write("huge.apk", syntheticSigned([{ id: V2, value }])),
-    });
+    const path = await write("huge.apk", syntheticSigned([{ id: V2, value }]));
+    const result = await provider.inspect({ path });
     if (result.ok)
       throw new Error("Accepted a report above the projection limit");
-    expect(projectAnalysisError(result.error)).toMatchObject({
+    const projected = projectAnalysisError(result.error);
+    expect(projected).toMatchObject({
       code: "resource_constraint",
       retryable: false,
       details: {
-        reported_limits: { max_output_bytes: APK_SIGNATURE_LIMITS.outputBytes },
-        refusal: {
-          kind: "fixed_ceiling",
-          allowance_kind: "report",
-          limit: APK_SIGNATURE_LIMITS.outputBytes,
+        reported_limits: {
+          max_output_bytes:
+            APK_SIGNATURE_BUDGETS.max_output_bytes.default_value,
+        },
+        limit: {
+          control_kind: "parameter",
+          parameter: "max_output_bytes",
+          effective_value: APK_SIGNATURE_BUDGETS.max_output_bytes.default_value,
           unit: "bytes",
+          minimum: 1,
+          maximum: 128 * 1024 * 1024,
+          default_value: APK_SIGNATURE_BUDGETS.max_output_bytes.default_value,
+          applies_at: "next_call",
         },
       },
     });
+    expect(projected.details?.limit).not.toHaveProperty("required_value");
+    const raised = await provider.inspect({
+      path,
+      max_output_bytes: 20 * 1024 * 1024,
+    });
+    expect(raised.ok, raised.ok ? "" : raised.error.message).toBe(true);
   });
 };
 
@@ -630,9 +938,6 @@ describe("ApkSignatureProvider failure surfaces", () => {
 
 describe("ApkSignatureProvider output budget", () => {
   it("counts the limitations, which repeat archive names, in the output budget", async () => {
-    // Five signers whose names escape to 6 JSON bytes per byte: the report
-    // alone fits, and the trailing-bytes note per signer, which repeats the
-    // block name, takes the emitted output past the budget.
     const archive = (trailing: number): Promise<Uint8Array> =>
       zipWith(
         Array.from({ length: 5 }, (_, i) => {
@@ -661,5 +966,185 @@ describe("ApkSignatureProvider output budget", () => {
     if (over.ok) return;
     expect(over.error._tag).toBe("AnalysisResourceConstraintError");
     expect(over.error.message).toContain("output budget");
+    const projected = projectAnalysisError(over.error);
+    const limit = projected.details?.limit;
+    expect(limit).toMatchObject({
+      control_kind: "parameter",
+      parameter: "max_output_bytes",
+      effective_value: APK_SIGNATURE_BUDGETS.max_output_bytes.default_value,
+      required_value: expect.any(Number),
+      applies_at: "next_call",
+    });
+    if (
+      typeof limit !== "object" ||
+      limit === null ||
+      Array.isArray(limit) ||
+      typeof limit.required_value !== "number"
+    )
+      throw new Error("Expected required_value on exact output budget limit");
+    const raised = await provider.inspect({
+      path: join(dir, "names-noted.apk"),
+      max_output_bytes: limit.required_value,
+    });
+    expect(raised.ok, raised.ok ? "" : raised.error.message).toBe(true);
+  });
+
+  it("enforces and raises max_file_bytes and max_scheme_elements", async () => {
+    const smallPath = await write(
+      "small-v2.apk",
+      syntheticSigned([{ id: V2, value: bogusV2Value() }]),
+    );
+    const fileRefused = await provider.inspect({
+      path: smallPath,
+      max_file_bytes: 16,
+    });
+    expect(fileRefused.ok).toBe(false);
+    if (!fileRefused.ok) {
+      const projected = projectAnalysisError(fileRefused.error);
+      expect(projected).toMatchObject({
+        code: "resource_constraint",
+        retryable: false,
+        details: {
+          reported_limits: { max_file_bytes: 16 },
+          limit: {
+            control_kind: "parameter",
+            parameter: "max_file_bytes",
+            effective_value: 16,
+            required_value: expect.any(Number),
+            unit: "bytes",
+            minimum: 1,
+            maximum: 4 * 1024 * 1024 * 1024,
+            default_value: 512 * 1024 * 1024,
+            applies_at: "next_call",
+          },
+        },
+      });
+      const limit = projected.details?.limit;
+      if (
+        typeof limit !== "object" ||
+        limit === null ||
+        Array.isArray(limit) ||
+        typeof limit.required_value !== "number"
+      )
+        throw new Error("Expected required_value on file-size budget limit");
+      const raised = await provider.inspect({
+        path: smallPath,
+        max_file_bytes: limit.required_value,
+      });
+      expect(raised.ok, raised.ok ? "" : raised.error.message).toBe(true);
+    }
+
+    const twoDigests = apkSchemeValue(
+      Uint8Array.from([
+        ...seq([BOGUS_DIGEST, BOGUS_DIGEST]),
+        ...seq([BOGUS_CERT]),
+        ...seq([]),
+      ]),
+    );
+    const elemPath = await write(
+      "two-digests.apk",
+      syntheticSigned([{ id: V2, value: twoDigests }]),
+    );
+    const elemRefused = await provider.inspect({
+      path: elemPath,
+      max_scheme_elements: 1,
+    });
+    expect(elemRefused.ok).toBe(false);
+    if (!elemRefused.ok) {
+      const projected = projectAnalysisError(elemRefused.error);
+      expect(projected).toMatchObject({
+        code: "resource_constraint",
+        retryable: false,
+        details: {
+          reported_limits: { max_digests: 1 },
+          limit: {
+            control_kind: "parameter",
+            parameter: "max_scheme_elements",
+            effective_value: 1,
+            unit: "count",
+            minimum: 1,
+            maximum: 65_536,
+            default_value: 4096,
+            applies_at: "next_call",
+          },
+        },
+      });
+      expect(projected.details?.limit).not.toHaveProperty("required_value");
+    }
+    const elemRaised = await provider.inspect({
+      path: elemPath,
+      max_scheme_elements: 2,
+    });
+    expect(elemRaised.ok, elemRaised.ok ? "" : elemRaised.error.message).toBe(
+      true,
+    );
   });
 });
+
+it.each([
+  { method: 8, padding: 0 },
+  { method: 8, padding: 64 * 1024 },
+  { method: 99, padding: 0 },
+])(
+  "limits V1 payload reads for compression method $method and padding $padding",
+  async ({ method, padding }) => {
+    const name = "META-INF/A.RSA";
+    const rawName = Buffer.from(name);
+    const uncompressedSize = 150_000;
+    const compressed = deflateRawSync(Buffer.alloc(uncompressedSize), {
+      level: 0,
+    });
+    const payload = Buffer.concat([compressed, Buffer.alloc(padding)]);
+    const bytes = Buffer.alloc(30 + rawName.length + payload.length);
+    const dataStart = 30 + rawName.length;
+    bytes.writeUInt32LE(0x04034b50, 0);
+    bytes.writeUInt16LE(method, 8);
+    bytes.writeUInt32LE(payload.length, 18);
+    bytes.writeUInt32LE(uncompressedSize, 22);
+    bytes.writeUInt16LE(rawName.length, 26);
+    rawName.copy(bytes, 30);
+    payload.copy(bytes, dataStart);
+    const reads: number[] = [];
+    const result = await decodeV1SignerFromReader(
+      {
+        size: bytes.length,
+        readRange: async (offset, length) => {
+          if (offset >= dataStart) reads.push(length);
+          return bytes.subarray(offset, offset + length);
+        },
+      },
+      {
+        signatureFile: "META-INF/A.SF",
+        duplicate: null,
+        block: {
+          name,
+          rawName,
+          flags: 0,
+          method,
+          crc32: 0,
+          compressedSize: payload.length,
+          uncompressedSize,
+          localHeaderOffset: 0,
+        },
+      },
+      bytes.length,
+    );
+    if (method === 8) {
+      expect(result.decoded).toMatchObject({
+        ok: false,
+        error: expect.stringContaining("malformed PKCS#7"),
+      });
+      expect(reads.length).toBeGreaterThan(1);
+      expect(Math.max(...reads)).toBeLessThanOrEqual(64 * 1024);
+      const readBytes = reads.reduce((total, count) => total + count, 0);
+      expect(readBytes).toBeGreaterThanOrEqual(compressed.length);
+      expect(readBytes).toBeLessThanOrEqual(payload.length);
+    } else {
+      expect(result.decoded).toEqual({
+        ok: false,
+        error: "compression method 99 is not supported",
+      });
+      expect(reads).toEqual([]);
+    }
+  },
+);

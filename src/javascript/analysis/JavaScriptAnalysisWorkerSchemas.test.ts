@@ -1,25 +1,28 @@
 import { expect, it } from "vitest";
 
+import { refusedAt } from "../../../tests/support/issueFacts.js";
+
 import {
   analyzeJavaScriptStaticSource,
   analyzeParsedJavaScriptStaticSource,
 } from "../../../tests/fixtures/javascriptStaticAnalysis.js";
 import { parseJavaScriptSource } from "../../domain/javascript/javascriptSourceParser.js";
 
-const analyzeCommonJsSource = (source: string) => {
-  const file = parseJavaScriptSource(source, "fixture.cjs");
-  if (file === null) throw new Error("Expected valid CommonJS fixture");
-  return analyzeParsedJavaScriptStaticSource(source, file);
-};
 import {
   javaScriptWorkerModuleHeaderSchema,
   javaScriptWorkerModuleRecordSchema,
   javaScriptWorkerStaticAnalysisSchema,
 } from "./JavaScriptAnalysisWorkerSchemas.js";
+import { webBundleScriptAnalysisSchema } from "../../domain/webBundleScriptAnalysis.js";
 import { analyzeJavaScriptSemantics } from "../../domain/javascript/javascriptSemanticAnalysis.js";
 import { getterExpansionSource } from "../../../tests/fixtures/javascriptGetterExpansion.js";
 import { aliasSelectionBudgetSource } from "../../../tests/fixtures/javascriptAliasSelectionBudget.js";
 
+const analyzeCommonJsSource = (source: string) => {
+  const file = parseJavaScriptSource(source, "fixture.cjs");
+  if (file === null) throw new Error("Expected valid CommonJS fixture");
+  return analyzeParsedJavaScriptStaticSource(source, file);
+};
 it("preserves independent static coverage and refuses facts without it", () => {
   const facts = analyzeJavaScriptStaticSource("require(moduleName);");
   expect(
@@ -28,18 +31,18 @@ it("preserves independent static coverage and refuses facts without it", () => {
     ),
   ).toEqual(facts);
   const { analysis_coverage: _coverage, ...unmeasured } = facts;
+  expect(refusedAt(javaScriptWorkerStaticAnalysisSchema, unmeasured)).toEqual([
+    "analysis_coverage",
+  ]);
   expect(
-    javaScriptWorkerStaticAnalysisSchema.safeParse(unmeasured).success,
-  ).toBe(false);
-  expect(
-    javaScriptWorkerStaticAnalysisSchema.safeParse({
+    refusedAt(javaScriptWorkerStaticAnalysisSchema, {
       ...facts,
       analysis_coverage: {
         ...facts.analysis_coverage,
         syntax: { status: "complete", error_count: -1 },
       },
-    }).success,
-  ).toBe(false);
+    }),
+  ).toEqual(["analysis_coverage.syntax.error_count"]);
 });
 
 it("transfers bounded alias selection coverage across the worker boundary", () => {
@@ -107,14 +110,14 @@ it("retains conditional CommonJS provenance and links across the worker boundary
   });
   expect(link).toMatchObject({ loaderAuthority: "candidate" });
   expect(
-    javaScriptWorkerModuleRecordSchema.safeParse({
+    refusedAt(javaScriptWorkerModuleRecordSchema, {
       kind: "binding",
       value: {
         ...binding,
         provenance: { ...binding?.provenance, status: "module", reason: null },
       },
-    }).success,
-  ).toBe(false);
+    }),
+  ).toEqual(["value.provenance.origins.0"]);
   for (const record of [
     { kind: "binding", value: binding },
     { kind: "module-link", value: link },
@@ -172,14 +175,18 @@ it("retains candidate endpoint interpretation across the worker boundary", () =>
   const serialized = JSON.parse(JSON.stringify(facts)) as unknown;
   expect(javaScriptWorkerStaticAnalysisSchema.parse(serialized)).toEqual(facts);
   expect(
-    javaScriptWorkerStaticAnalysisSchema.safeParse({
+    refusedAt(javaScriptWorkerStaticAnalysisSchema, {
       ...facts,
       endpoints: facts.endpoints.map((endpoint) => ({
         ...endpoint,
         interpretation: "confirmed",
       })),
-    }).success,
-  ).toBe(false);
+    }),
+  ).toEqual([
+    "endpoints.0.interpretation",
+    "endpoints.1.interpretation",
+    "endpoints.2.interpretation",
+  ]);
 });
 
 it("admits the current fingerprint version and refuses an incompatible one", () => {
@@ -206,9 +213,9 @@ it("admits the current fingerprint version and refuses an incompatible one", () 
       })),
     })),
   };
-  expect(javaScriptWorkerStaticAnalysisSchema.safeParse(old).success).toBe(
-    false,
-  );
+  expect(refusedAt(javaScriptWorkerStaticAnalysisSchema, old)).toEqual([
+    "bundler_registrations.0.modules.0.structural_fingerprint_algorithm",
+  ]);
 });
 
 it("preserves partial request targets through the strict worker schema", () => {
@@ -236,19 +243,87 @@ it("preserves scoped IPC receiver provenance and rejects malformed scope metadat
     ),
   ).toEqual(facts);
   const finding = facts.electron.ipc[0]!;
-  for (const receiver of [
-    { kind: "global", owner_location: finding.receiver?.owner_location },
-    { kind: "main-frame" },
-    { ...finding.receiver, runtime_frame_id: 42 },
-  ]) {
+  for (const [receiver, path] of [
+    [{ kind: "global", owner_location: finding.receiver?.owner_location }, ""],
+    [{ kind: "main-frame" }, ""],
+    [
+      { ...finding.receiver, runtime_frame_id: 42 },
+      ".receiver.runtime_frame_id",
+    ],
+  ] as const) {
     expect(
-      javaScriptWorkerStaticAnalysisSchema.safeParse({
+      refusedAt(javaScriptWorkerStaticAnalysisSchema, {
         ...facts,
         electron: {
           ...facts.electron,
           ipc: [{ ...finding, receiver }],
         },
-      }).success,
-    ).toBe(false);
+      }),
+    ).toEqual([`electron.ipc.0${path}`]);
+  }
+});
+
+it("preserves known and unknown SDK base URLs across worker messages", () => {
+  for (const extra of [
+    { base_url: "https://api.example.test/supabase/" },
+    {},
+  ]) {
+    const summary = {
+      profile: "supabase-js",
+      origins: ["https://api.example.test"],
+      exported_clients: [
+        {
+          export_name: "db",
+          binding_id: "fixture-db",
+          origin: "https://api.example.test",
+          ...extra,
+        },
+      ],
+      has_sdk_marker: true,
+    };
+    const worker = {
+      ...analyzeJavaScriptStaticSource(""),
+      sdk_clients: [summary],
+    };
+    const web = {
+      status: "analyzed",
+      script_key: "scr_" + "1".repeat(64),
+      parse_status: "parsed",
+      visited_ast_nodes: 0,
+      widened_return_references: false,
+      observations: {
+        edges: [],
+        routes: [],
+        endpoints: [],
+        webmcp_declarations: [],
+        unresolved_endpoints: [],
+        sdk_clients: [summary],
+      },
+      inferences: [],
+    };
+    expect(
+      javaScriptWorkerStaticAnalysisSchema.parse(
+        JSON.parse(JSON.stringify(worker)),
+      ),
+    ).toEqual(worker);
+    expect(
+      webBundleScriptAnalysisSchema.parse(JSON.parse(JSON.stringify(web))),
+    ).toEqual(web);
+    const invalid = {
+      ...summary,
+      exported_clients: [{ ...summary.exported_clients[0], base_url: 123 }],
+    };
+    expect(
+      refusedAt(javaScriptWorkerStaticAnalysisSchema, {
+        ...worker,
+        sdk_clients: [invalid],
+      }),
+    ).toEqual(["sdk_clients.0.exported_clients.0.base_url"]);
+    expect(
+      refusedAt(webBundleScriptAnalysisSchema, {
+        ...web,
+        observations: { ...web.observations, sdk_clients: [invalid] },
+      }),
+    ).toEqual(["observations.sdk_clients.0.exported_clients.0.base_url"]);
   }
 });

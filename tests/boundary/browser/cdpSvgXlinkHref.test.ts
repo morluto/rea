@@ -1,3 +1,4 @@
+import { listenOnLoopback } from "../../support/listenOnLoopback.js";
 import { existsSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
@@ -30,8 +31,6 @@ const chromeExecutable = [
     existsSync(candidate),
 );
 
-// Match the real-browser verifier: a cold Chrome launch on a loaded coverage
-// runner can exceed 20 seconds before publishing DevToolsActivePort.
 const CHROME_STARTUP_TIMEOUT_MS = 60_000;
 const CHROME_TEST_TIMEOUT_MS = CHROME_STARTUP_TIMEOUT_MS + 30_000;
 
@@ -57,12 +56,7 @@ const inspectChromePage = async ({
     });
     response.end(page);
   });
-  await new Promise<void>((resolve) => {
-    server.listen(0, "127.0.0.1", resolve);
-  });
-  const address = server.address();
-  if (address === null || typeof address === "string")
-    throw new Error("SVG fixture server did not bind a TCP port");
+  const address = await listenOnLoopback(server);
   const origin = `http://127.0.0.1:${String(address.port)}`;
   const pageUrl = `${origin}${pathname}`;
   let stderr = "";
@@ -116,10 +110,6 @@ const inspectChromePage = async ({
   }
 };
 
-// Issue 1586's page, plus the HTML, image, use, and foreign-origin cases the
-// real snapshot must distinguish. The XHTML page is the prefixed-svg gap
-// reported on PR 1602. The tests are skipped when no Chrome-family executable
-// is installed.
 const pageHtml = `<!doctype html><title>x</title>
 <svg width="10" height="10">
   <a id="s2" xlink:href="/xl-s2h"><text>s2</text></a>

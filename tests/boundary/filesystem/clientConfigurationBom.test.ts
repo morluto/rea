@@ -1,3 +1,4 @@
+import { expectResultValue } from "../../support/expectResultValue.js";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
@@ -17,8 +18,12 @@ import {
 import { systemUninstallHost } from "../../../src/application/Uninstall.js";
 import { supportedClients } from "../../../src/application/SupportedClients.js";
 import { supportedClientRegistrationProfile } from "../../fixtures/clientRegistrationProfile.js";
+import { currentClientRegistrationCommand } from "../../../src/application/ClientRegistrationIdentity.js";
 import { CURRENT_ENTRYPOINT_PATH } from "../../../src/process/CurrentEntrypointPath.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+
+const ownedCommand = currentClientRegistrationCommand();
+const staleOwnedCommand = ["npx", "-y", "rea-agents@6.6.0", "mcp"] as const;
 
 describe.each(["vscode", "copilot_cli", "opencode", "commandcode"])(
   "client configuration for %s",
@@ -62,7 +67,6 @@ describe.each(["vscode", "copilot_cli", "opencode", "commandcode"])(
         );
         const updated = await readFile(client.configPath, "utf8");
         if (client.format === "copilot_cli") {
-          // Copilot consumes strict JSON: source comments/BOM are grammar, not metadata.
           expect(() => JSON.parse(updated)).not.toThrow();
         } else {
           expect(
@@ -70,7 +74,8 @@ describe.each(["vscode", "copilot_cli", "opencode", "commandcode"])(
           ).toBe(true);
         }
         expect(
-          parseClientConfiguration(updated, client.format).document,
+          expectResultValue(parseClientConfiguration(updated, client.format))
+            .document,
         ).toEqual({
           label: "left\uFEFFright",
           [serversKey]: {
@@ -85,21 +90,22 @@ describe.each(["vscode", "copilot_cli", "opencode", "commandcode"])(
         expect(await inspectClientConfiguration(client, {}, command)).toEqual({
           status: "already_current",
         });
-        expect(
-          await readClientRegistrationStatuses(home, currentCommandPath, {
+        const statuses = await readClientRegistrationStatuses(
+          home,
+          currentCommandPath,
+          {
             platform: "linux",
             environment: {},
-          }),
-        ).toEqual([
-          {
-            client: name,
-            config_path: client.configPath,
-            state: "aligned",
-            command,
-            command_identity: "owned",
-            remediation: null,
           },
-        ]);
+        );
+        expect(statuses.find(({ client }) => client === name)).toEqual({
+          client: name,
+          config_path: client.configPath,
+          state: "aligned",
+          command,
+          command_identity: "owned",
+          remediation: null,
+        });
         expect(await configureClientConfiguration(client, {}, command)).toEqual(
           {
             status: "unchanged",
@@ -137,9 +143,13 @@ it.each(['\uFEFF{"servers": {"rea": @}}', '\uFEFF{"setting":\uFEFFtrue}'])(
     } as const;
     await writeFile(configPath, original);
     const invalidOffset = original.includes("@") ? original.indexOf("@") : 12;
-    expect(() => parseClientConfiguration(original, client.format)).toThrow(
-      `Invalid JSON/JSONC at offset ${invalidOffset}: InvalidSymbol`,
-    );
+    expect(parseClientConfiguration(original, client.format)).toMatchObject({
+      ok: false,
+      error: {
+        kind: "syntax",
+        detail: `Invalid JSON/JSONC at line 1 column ${invalidOffset + 1}: unexpected text`,
+      },
+    });
 
     expect(
       await inspectClientConfiguration(client, {}, ["rea", "mcp"]),
@@ -169,7 +179,7 @@ it("preserves BOM-prefixed JSONC values and comments through update and removal"
 
   if (CURRENT_ENTRYPOINT_PATH === undefined)
     throw new Error("test runner entrypoint is unavailable");
-  const firstCommand = ["rea", "mcp"];
+  const firstCommand = [...staleOwnedCommand];
   const updatedCommand = [process.execPath, CURRENT_ENTRYPOINT_PATH, "mcp"];
   expect(
     await configureClientConfiguration(client, {}, firstCommand),
@@ -178,7 +188,9 @@ it("preserves BOM-prefixed JSONC values and comments through update and removal"
     await configureClientConfiguration(client, {}, updatedCommand),
   ).toMatchObject({ status: "configured" });
   const updated = await readFile(client.configPath, "utf8");
-  expect(parseClientConfiguration(updated, client.format).servers).toEqual({
+  expect(
+    expectResultValue(parseClientConfiguration(updated, client.format)).servers,
+  ).toEqual({
     other: { command: "other\uFEFFtool" },
     rea: clientRegistrationEntry(client.format, updatedCommand, {}),
   });
@@ -192,8 +204,12 @@ it("preserves BOM-prefixed JSONC values and comments through update and removal"
   expect(removed).toContain("\r\n  // Keep prefix \uFEFF comment.\r\n");
   expect(removed).toContain("\r\n  // Keep suffix comment.\r\n");
   expect(removed).toContain("// Keep this unrelated registration.");
-  expect(parseClientConfiguration(removed, client.format).document).toEqual(
-    parseClientConfiguration(original, client.format).document,
+  expect(
+    expectResultValue(parseClientConfiguration(removed, client.format))
+      .document,
+  ).toEqual(
+    expectResultValue(parseClientConfiguration(original, client.format))
+      .document,
   );
   expect(
     Buffer.compare(
@@ -214,7 +230,7 @@ it.each(["", "\n  \n", "\uFEFF"])(
       throw new Error("missing Antigravity JSON config");
     await mkdir(dirname(client.configPath), { recursive: true });
     await writeFile(client.configPath, original);
-    const command = ["rea", "mcp"];
+    const command = [...ownedCommand];
 
     expect(await inspectClientConfiguration(client, {}, command)).toEqual({
       status: "update",
@@ -225,10 +241,101 @@ it.each(["", "\n  \n", "\uFEFF"])(
       backupPath: `${client.configPath}.rea.backup`,
     });
     expect(JSON.parse(await readFile(client.configPath, "utf8"))).toEqual({
-      mcpServers: { rea: clientRegistrationEntry(client.format, command, {}) },
+      mcpServers: {
+        rea: {
+          ...clientRegistrationEntry(client.format, command, {}),
+          timeoutSeconds: 450,
+        },
+      },
     });
     expect(await inspectClientConfiguration(client, {}, command)).toEqual({
       status: "already_current",
     });
+  },
+);
+
+it.each([
+  {
+    name: "vscode",
+    original: '// {"servers":{"other":{"command":"keep"}}}',
+    eol: "\n",
+  },
+  {
+    name: "zed",
+    original: "\uFEFF/* Keep these notes. */\r\n  // disabled",
+    eol: "\r\n",
+  },
+  { name: "cursor", original: "  /* local preferences */\n", eol: "\n" },
+])(
+  "keeps inactive settings through $name setup and removal",
+  async ({ name, original, eol }) => {
+    const home = await createTestTempDirectory("rea-client-jsonc-comments-");
+    const client = supportedClients(home, "linux", {}).find(
+      (candidate) => candidate.name === name,
+    );
+    if (client?.format === undefined) throw new Error(`missing ${name}`);
+    await mkdir(dirname(client.configPath), { recursive: true });
+    await writeFile(client.configPath, original);
+    const command = [...ownedCommand];
+
+    expect(await inspectClientConfiguration(client, {}, command)).toMatchObject(
+      { status: "update" },
+    );
+    expect(
+      await configureClientConfiguration(client, {}, command),
+    ).toMatchObject({ status: "configured" });
+    const updated = await readFile(client.configPath, "utf8");
+    const prefix = original.endsWith(eol) ? original : original + eol;
+    expect(updated.startsWith(prefix + "{" + eol)).toBe(true);
+    expect(
+      expectResultValue(parseClientConfiguration(updated, client.format))
+        .servers,
+    ).toEqual({
+      rea: expect.objectContaining(
+        clientRegistrationEntry(client.format, command, {}),
+      ),
+    });
+    expect(await configureClientConfiguration(client, {}, command)).toEqual({
+      status: "unchanged",
+    });
+    expect(await readFile(client.configPath, "utf8")).toBe(updated);
+    expect(await systemUninstallHost(home).removeClient(client)).toMatchObject({
+      status: "removed",
+    });
+    const removed = await readFile(client.configPath, "utf8");
+    expect(removed.startsWith(prefix)).toBe(true);
+    expect(
+      expectResultValue(parseClientConfiguration(removed, client.format))
+        .servers,
+    ).toEqual({});
+    expect(await readFile(`${client.configPath}.rea.backup`, "utf8")).toBe(
+      original,
+    );
+  },
+);
+
+it.each([
+  ["vscode", "// notes\n/* unfinished"],
+  ["vscode", "// notes\ninvalid"],
+  ["vscode", "// notes\n[]"],
+  ["claude_code", "// notes"],
+  ["copilot_cli", "// notes"],
+] as const)(
+  "refuses %s input %j without writing a backup",
+  async (name, original) => {
+    const home = await createTestTempDirectory("rea-client-jsonc-invalid-");
+    const client = supportedClients(home, "linux", {}).find(
+      (candidate) => candidate.name === name,
+    );
+    if (client?.format === undefined) throw new Error(`missing ${name}`);
+    await mkdir(dirname(client.configPath), { recursive: true });
+    await writeFile(client.configPath, original);
+    expect(
+      await configureClientConfiguration(client, {}, [...ownedCommand]),
+    ).toMatchObject({ status: "failed" });
+    expect(await readFile(client.configPath, "utf8")).toBe(original);
+    await expect(
+      readFile(`${client.configPath}.rea.backup`),
+    ).rejects.toMatchObject({ code: "ENOENT" });
   },
 );

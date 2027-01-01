@@ -62,10 +62,8 @@ describe("Budget", () => {
       return oldest;
     };
     expect(budget.chargeEvicting(6, evict)).toBe(true);
-    // 9 used: evicting 4 frees 5, still short of 6; evicting 3 makes room.
     expect(entries).toEqual([2]);
     expect(budget.used).toBe(8);
-    // Larger than the maximum: nothing is evicted.
     expect(budget.chargeEvicting(11, evict)).toBe(false);
     expect(entries).toEqual([2]);
     expect(budget.used).toBe(8);
@@ -93,4 +91,14 @@ describe("Budget", () => {
   it("rejects a malformed maximum", () => {
     expect(() => new Budget(-1)).toThrow(/maximum/u);
   });
+});
+
+it("refuses cumulative overcommit outside exact integer accounting without losing the prior charge", () => {
+  const budget = new Budget(1);
+  budget.chargeOverCommitting(Number.MAX_SAFE_INTEGER);
+  expect(() => budget.chargeOverCommitting(2)).toThrow(/safe integer/u);
+  expect(budget.used).toBe(Number.MAX_SAFE_INTEGER);
+  expect(budget.restore(1)).toBe(Number.MAX_SAFE_INTEGER - 1);
+  budget.refund(1);
+  expect(budget.tryCharge(1)).toBe(true);
 });

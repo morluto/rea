@@ -1,3 +1,4 @@
+import { createDeferred } from "../../fixtures/deferred.js";
 import { lstat, mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import { join, sep } from "node:path";
 import { Readable } from "node:stream";
@@ -6,10 +7,13 @@ import { buffer } from "node:stream/consumers";
 import { createPackage, listPackage, uncache } from "@electron/asar";
 import { describe, expect, it } from "vitest";
 
+import { closedAfterTest } from "../../support/closedAfterTest.js";
+
 import { ArtifactResourceScope } from "../../../src/resources/ArtifactResourceScope.js";
 import { inventoryArtifact } from "../../fixtures/artifactInventory.js";
 import { AsarArtifactReader } from "../../../src/artifacts/AsarArtifactReader.js";
 import { scanCanonicalArtifactInventoryInScope } from "../../../src/artifacts/inventory/scanCanonical.js";
+import { collectEntries } from "../../fixtures/artifactEntries.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { DirectoryArtifactReader } from "../../../src/resources/index.js";
 
@@ -43,23 +47,18 @@ describe("ASAR path boundary", () => {
     await writeFile(join(source, "nested", "main.js"), CONTENT);
     const archive = join(root, "paths.asar");
     await createPackage(source, archive);
-    const reader = new AsarArtifactReader(archive);
+    const reader = closedAfterTest(new AsarArtifactReader(archive));
 
-    try {
-      const entries = [];
-      for await (const entry of reader.entries()) entries.push(entry);
-      expect(entries.map(({ path, kind }) => [path, kind])).toEqual([
-        ["nested", "directory"],
-        ["nested/main.js", "file"],
-      ]);
-      const nestedFile = entries.find(({ path }) => path === "nested/main.js");
-      if (!nestedFile) throw new Error("Expected packed nested ASAR file");
-      expect((await buffer(await reader.open(nestedFile))).toString()).toBe(
-        CONTENT,
-      );
-    } finally {
-      await reader.close();
-    }
+    const entries = await collectEntries(reader);
+    expect(entries.map(({ path, kind }) => [path, kind])).toEqual([
+      ["nested", "directory"],
+      ["nested/main.js", "file"],
+    ]);
+    const nestedFile = entries.find(({ path }) => path === "nested/main.js");
+    if (!nestedFile) throw new Error("Expected packed nested ASAR file");
+    expect((await buffer(await reader.open(nestedFile))).toString()).toBe(
+      CONTENT,
+    );
   });
 
   it.skipIf(process.platform === "win32")(
@@ -72,18 +71,13 @@ describe("ASAR path boundary", () => {
       await symlink("nested/main.js", join(source, "alias.js"));
       const archive = join(root, "symlink.asar");
       await createPackage(source, archive);
-      const reader = new AsarArtifactReader(archive);
+      const reader = closedAfterTest(new AsarArtifactReader(archive));
 
-      try {
-        const entries = [];
-        for await (const entry of reader.entries()) entries.push(entry);
-        expect(entries.find(({ path }) => path === "alias.js")).toMatchObject({
-          kind: "symlink",
-          path: "alias.js",
-        });
-      } finally {
-        await reader.close();
-      }
+      const entries = await collectEntries(reader);
+      expect(entries.find(({ path }) => path === "alias.js")).toMatchObject({
+        kind: "symlink",
+        path: "alias.js",
+      });
     },
   );
 
@@ -96,19 +90,12 @@ describe("ASAR path boundary", () => {
       await writeFile(join(source, "literal\\name.js"), CONTENT);
       const archive = join(root, "backslash.asar");
       await createPackage(source, archive);
-      const reader = new AsarArtifactReader(archive);
+      const reader = closedAfterTest(new AsarArtifactReader(archive));
 
-      try {
-        const entries = [];
-        for await (const entry of reader.entries()) entries.push(entry);
-        const file = entries.find(({ path }) => path === "literal\\name.js");
-        if (!file) throw new Error("Expected literal-backslash ASAR entry");
-        expect((await buffer(await reader.open(file))).toString()).toBe(
-          CONTENT,
-        );
-      } finally {
-        await reader.close();
-      }
+      const entries = await collectEntries(reader);
+      const file = entries.find(({ path }) => path === "literal\\name.js");
+      if (!file) throw new Error("Expected literal-backslash ASAR entry");
+      expect((await buffer(await reader.open(file))).toString()).toBe(CONTENT);
     },
   );
 });
@@ -116,25 +103,21 @@ describe("ASAR path boundary", () => {
 describe("ASAR inventory freshness", () => {
   it("preserves native I/O failures for missing and directory-replaced archives", async () => {
     const { archive } = await archiveFixture();
-    const reader = new AsarArtifactReader(archive);
-    try {
-      await rm(archive);
-      await expect(
-        reader.entries()[Symbol.asyncIterator]().next(),
-      ).rejects.toMatchObject({
-        reason: "io",
-        cause: { code: "ENOENT" },
-      });
-      await mkdir(archive);
-      await expect(
-        reader.entries()[Symbol.asyncIterator]().next(),
-      ).rejects.toMatchObject({
-        reason: "io",
-        cause: { code: "EISDIR" },
-      });
-    } finally {
-      await reader.close();
-    }
+    const reader = closedAfterTest(new AsarArtifactReader(archive));
+    await rm(archive);
+    await expect(
+      reader.entries()[Symbol.asyncIterator]().next(),
+    ).rejects.toMatchObject({
+      reason: "io",
+      cause: { code: "ENOENT" },
+    });
+    await mkdir(archive);
+    await expect(
+      reader.entries()[Symbol.asyncIterator]().next(),
+    ).rejects.toMatchObject({
+      reason: "io",
+      cause: { code: "EISDIR" },
+    });
   });
 
   it.each(["archive", "bundle"] as const)(
@@ -169,18 +152,12 @@ describe("ASAR inventory freshness", () => {
 describe("ASAR snapshot operation ownership", () => {
   it("waits for preparation before close and cancels a queued caller", async () => {
     const fixture = await archiveFixture();
-    let allowRemoval: (() => void) | undefined;
-    let removalStarted: (() => void) | undefined;
-    const removalGate = new Promise<void>((resolve) => {
-      allowRemoval = resolve;
-    });
-    const removalStartedPromise = new Promise<void>((resolve) => {
-      removalStarted = resolve;
-    });
+    const removalGate = createDeferred<void>();
+    const removalStartedPromise = createDeferred<void>();
     const reader = new AsarArtifactReader(fixture.archive, {
       removeSnapshot: async (path) => {
-        removalStarted?.();
-        await removalGate;
+        removalStartedPromise.resolve();
+        await removalGate.promise;
         await rm(path, { recursive: true, force: true });
       },
     });
@@ -190,9 +167,12 @@ describe("ASAR snapshot operation ownership", () => {
     });
     const closing = reader.close();
     const controller = new AbortController();
+    controller.signal.addEventListener("abort", (event) => {
+      event.stopImmediatePropagation();
+    });
     try {
       const closeReachedRemoval = Promise.race([
-        removalStartedPromise,
+        removalStartedPromise.promise,
         closing.then(() => {
           throw new Error("close completed before snapshot removal began");
         }),
@@ -202,11 +182,11 @@ describe("ASAR snapshot operation ownership", () => {
       const queued = reader.prepareContainer(undefined, controller.signal);
       controller.abort();
       await expect(queued).rejects.toMatchObject({ reason: "cancelled" });
-      allowRemoval?.();
+      removalGate.resolve();
       await Promise.all([preparing, closing]);
       await expect(reader.prepareContainer()).resolves.toBeUndefined();
     } finally {
-      allowRemoval?.();
+      removalGate.resolve();
       await reader.close();
     }
   });
@@ -217,40 +197,36 @@ describe("ASAR captured-byte identity", () => {
     const fixture = await archiveFixture();
     const originalSize = (await lstat(fixture.archive)).size;
     const directory = new DirectoryArtifactReader(fixture.bundle);
-    const resourceScope = new ArtifactResourceScope();
-    try {
-      await expect(
-        resourceScope.run(() =>
-          scanCanonicalArtifactInventoryInScope(
-            fixture.bundle,
-            { resourceScope },
-            () => ({
-              format: directory.format,
-              entries: (signal) => directory.entries(signal),
-              provenance: () => directory.provenance(),
-              close: () => directory.close(),
-              async open(entry, signal) {
-                const source = await directory.open(entry, signal);
-                return Readable.from(
-                  (async function* () {
-                    yield* source;
-                    await fixture.replace();
-                    expect((await lstat(fixture.archive)).size).toBe(
-                      originalSize,
-                    );
-                  })(),
-                );
-              },
-            }),
-          ),
+    const resourceScope = closedAfterTest(new ArtifactResourceScope());
+    await expect(
+      resourceScope.run(() =>
+        scanCanonicalArtifactInventoryInScope(
+          fixture.bundle,
+          { resourceScope },
+          () => ({
+            format: directory.format,
+            entries: (signal) => directory.entries(signal),
+            provenance: () => directory.provenance(),
+            close: () => directory.close(),
+            async open(entry, signal) {
+              const source = await directory.open(entry, signal);
+              return Readable.from(
+                (async function* () {
+                  yield* source;
+                  await fixture.replace();
+                  expect((await lstat(fixture.archive)).size).toBe(
+                    originalSize,
+                  );
+                })(),
+              );
+            },
+          }),
         ),
-      ).rejects.toMatchObject({
-        reason: "integrity",
-        integrityCheck: "container-identity",
-      });
-    } finally {
-      await resourceScope.close();
-    }
+      ),
+    ).rejects.toMatchObject({
+      reason: "integrity",
+      integrityCheck: "container-identity",
+    });
   });
 
   it("isolates interleaved readers from replacement headers and packed bytes", async () => {
@@ -303,40 +279,36 @@ describe("ASAR captured-byte identity", () => {
         await rm(path, { recursive: true, force: true });
       },
     });
-    const resourceScope = new ArtifactResourceScope();
-    try {
-      const failure: unknown = await resourceScope
-        .run(() =>
-          scanCanonicalArtifactInventoryInScope(
-            fixture.archive,
-            { resourceScope },
-            () => reader,
-          ),
-        )
-        .catch((cause: unknown) => cause);
-      expect(failure).toMatchObject({
-        cleanup: { resources: [attempts[0]] },
-        partialObservation: {
-          kind: "artifact-inventory",
-          inventory: {
-            occurrences: expect.arrayContaining([
-              expect.objectContaining({
-                logical_path: "old.js",
-                hash_status: "verified",
-              }),
-            ]),
-          },
+    const resourceScope = closedAfterTest(new ArtifactResourceScope());
+    const failure: unknown = await resourceScope
+      .run(() =>
+        scanCanonicalArtifactInventoryInScope(
+          fixture.archive,
+          { resourceScope },
+          () => reader,
+        ),
+      )
+      .catch((cause: unknown) => cause);
+    expect(failure).toMatchObject({
+      cleanup: { resources: [attempts[0]] },
+      partialObservation: {
+        kind: "artifact-inventory",
+        inventory: {
+          occurrences: expect.arrayContaining([
+            expect.objectContaining({
+              logical_path: "old.js",
+              hash_status: "verified",
+            }),
+          ]),
         },
-      });
-      const root = attempts[0];
-      if (root === undefined) throw new Error("Expected owned snapshot");
-      expect((await lstat(root)).isDirectory()).toBe(true);
-      await resourceScope.close();
-      expect(attempts).toEqual([root, root]);
-      await expect(lstat(root)).rejects.toMatchObject({ code: "ENOENT" });
-    } finally {
-      await resourceScope.close();
-    }
+      },
+    });
+    const root = attempts[0];
+    if (root === undefined) throw new Error("Expected owned snapshot");
+    expect((await lstat(root)).isDirectory()).toBe(true);
+    await resourceScope.close();
+    expect(attempts).toEqual([root, root]);
+    await expect(lstat(root)).rejects.toMatchObject({ code: "ENOENT" });
   });
 });
 
@@ -396,8 +368,7 @@ describe("ASAR reader lifecycle", () => {
     const fixture = await archiveFixture();
     const reader = new AsarArtifactReader(fixture.archive);
     try {
-      const original = [];
-      for await (const entry of reader.entries()) original.push(entry);
+      const original = await collectEntries(reader);
       expect(original.map(({ path }) => path)).toEqual(["old.js"]);
       await reader.close();
       await expect(reader.open(original[0]!)).rejects.toMatchObject({

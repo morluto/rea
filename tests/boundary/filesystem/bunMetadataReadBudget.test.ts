@@ -1,11 +1,15 @@
+import { artifactFileByteSource } from "../../../src/artifacts/ArtifactFileRange.js";
 import { open, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it } from "vitest";
+
+import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { decodeBunModuleGraph } from "../../../src/artifacts/bun/BunModuleGraphMembers.js";
 import {
   elfAppendedBunPayload,
   locateBunGraphFixture,
   BUN_FIXTURE_TRAILER,
+  observeBunFixtureReads,
 } from "../../../src/artifacts/bun/BunStandalone.fixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
@@ -40,37 +44,27 @@ it("keeps scattered tiny metadata reads proportional to the graph instead of cac
     "app",
   );
   await writeFile(path, bytes);
-  const handle = await open(path, "r");
-  const read = handle.read.bind(handle);
+  const handle = closedAfterTest(await open(path, "r"));
   let bytesRead = 0;
   const guard = bytes.length * 2;
-  const counted = new Proxy(handle, {
-    get: (target, key) =>
-      key === "read"
-        ? async (...args: Parameters<typeof read>) => {
-            const result = await read(...args);
-            bytesRead += result.bytesRead;
-            if (bytesRead > guard)
-              throw new Error(
-                "Metadata read amplification crossed the owned test guard",
-              );
-            return result;
-          }
-        : Reflect.get(target, key),
+  const counted = observeBunFixtureReads(handle, (count) => {
+    bytesRead += count;
+    if (bytesRead > guard)
+      throw new Error(
+        "Metadata read amplification crossed the owned test guard",
+      );
   });
-  try {
-    const located = await locateBunGraphFixture(counted, bytes.length);
-    if (located.status !== "present" || located.graph === undefined)
-      throw new Error("Missing graph");
-    const decoded = await decodeBunModuleGraph(located.graph);
-    expect(decoded.modules).toHaveLength(count);
-    expect(
-      decoded.modules.every((module) => module.nameText.text === "a"),
-    ).toBe(true);
-    expect(bytesRead).toBeLessThan(guard);
-  } finally {
-    await handle.close();
-  }
+  const located = await locateBunGraphFixture(
+    artifactFileByteSource(counted, bytes.length),
+  );
+  if (located.status !== "present" || located.graph === undefined)
+    throw new Error("Missing graph");
+  const decoded = await decodeBunModuleGraph(located.graph);
+  expect(decoded.modules).toHaveLength(count);
+  expect(decoded.modules.every((module) => module.nameText.text === "a")).toBe(
+    true,
+  );
+  expect(bytesRead).toBeLessThan(guard);
 });
 
 it("refuses cumulative uncached metadata work before the next file read", async () => {
@@ -86,7 +80,7 @@ it("refuses cumulative uncached metadata work before the next file read", async 
     "app",
   );
   await writeFile(path, bytes);
-  const handle = await open(path, "r");
+  const handle = closedAfterTest(await open(path, "r"));
   let reads = 0;
   const read = handle.read.bind(handle);
   const counted = new Proxy(handle, {
@@ -98,24 +92,22 @@ it("refuses cumulative uncached metadata work before the next file read", async 
           }
         : Reflect.get(target, key),
   });
-  try {
-    const located = await locateBunGraphFixture(counted, bytes.length);
-    if (located.status !== "present" || located.graph === undefined)
-      throw new Error("Missing graph");
-    const graph = located.graph;
-    for (
-      let index = 0;
-      index < Math.floor((256 * 1024 * 1024) / rangeLength);
-      index++
-    )
-      await graph.data.read(0, rangeLength);
-    const admittedReads = reads;
-    await expect(graph.data.read(0, rangeLength)).rejects.toMatchObject({
-      reason: "limit",
-      boundary: "capacity",
-    });
-    expect(reads).toBe(admittedReads);
-  } finally {
-    await handle.close();
-  }
+  const located = await locateBunGraphFixture(
+    artifactFileByteSource(counted, bytes.length),
+  );
+  if (located.status !== "present" || located.graph === undefined)
+    throw new Error("Missing graph");
+  const graph = located.graph;
+  for (
+    let index = 0;
+    index < Math.floor((256 * 1024 * 1024) / rangeLength);
+    index++
+  )
+    await graph.data.read(0, rangeLength);
+  const admittedReads = reads;
+  await expect(graph.data.read(0, rangeLength)).rejects.toMatchObject({
+    reason: "limit",
+    boundary: "capacity",
+  });
+  expect(reads).toBe(admittedReads);
 });

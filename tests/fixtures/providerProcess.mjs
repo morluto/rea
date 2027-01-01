@@ -24,7 +24,6 @@ const write = (stream, data) =>
 
 switch (mode) {
   case "late-stderr": {
-    // Keep stderr open after leader exit. FD3 is the test's explicit release barrier.
     const writer = spawn(
       process.execPath,
       [

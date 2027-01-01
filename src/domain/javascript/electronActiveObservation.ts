@@ -22,7 +22,6 @@ const deepLinkUrlSchema = z
     try {
       return new URL(value).protocol.length > 0;
     } catch (cause: unknown) {
-      // Invalid input fails the refinement.
       void cause;
       return false;
     }
@@ -65,7 +64,6 @@ const actionSchema = z.discriminatedUnion("kind", [
   }),
 ]);
 
-/** Input for one explicit, provider-owned Electron runtime experiment. */
 export const electronActiveObservationInputSchema = z.strictObject({
   executable_path: absoluteLocalPathStringSchema.describe(
     "Absolute local filesystem path for the Electron executable; relative paths are rejected.",
@@ -91,7 +89,6 @@ export type ElectronActiveObservationInput = z.infer<
   typeof electronActiveObservationInputSchema
 >;
 
-/** Canonical active Electron event shared by the hook boundary and public timeline. */
 export const electronActiveTimelineEventSchema = z.strictObject({
   sequence: z.int().min(1),
   correlation_id: z.string().nullable(),
@@ -163,7 +160,6 @@ const ipcEventSchema = electronActiveTimelineEventSchema.extend({
   ]),
 });
 
-/** Process facts shared by the runtime boundary and retained active observation. */
 export const electronActiveProcessMetricSchema = z.strictObject({
   pid: z.int().min(1),
   type: z.string().min(1),
@@ -171,7 +167,6 @@ export const electronActiveProcessMetricSchema = z.strictObject({
   service_name: z.string().nullable(),
 });
 
-/** Window facts shared by the runtime boundary and retained active observation. */
 export const electronActiveWindowSchema = z.strictObject({
   window_id: z.string(),
   web_contents_id: z.string(),
@@ -223,7 +218,6 @@ const actionResultSchema = z.discriminatedUnion("status", [
   }),
 ]);
 
-/** Result of a provider-owned Electron runtime experiment. */
 export const electronActiveObservationResultSchema = z.strictObject({
   application: z.strictObject({
     executable_path: absolutePathSchema,
@@ -277,7 +271,6 @@ export type ElectronActiveObservationResult = z.infer<
   typeof electronActiveObservationResultSchema
 >;
 
-/** Observations collected before an Electron capture failed its cleanup boundary. */
 export interface ElectronActivePartialObservation {
   readonly kind: "electron-active-observation";
   readonly capture: Omit<ElectronActiveObservationResult, "application"> & {

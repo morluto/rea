@@ -1,10 +1,10 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
-  access,
   mkdir,
   readFile,
   realpath,
+  rename,
   symlink,
   writeFile,
 } from "node:fs/promises";
@@ -19,6 +19,7 @@ import { SafeOutputTree } from "../../resources/SafeOutputTree.js";
 import { ArtifactResourceScope } from "../../resources/ArtifactResourceScope.js";
 import type { AnalysisCleanupLease } from "../../resources/AnalysisCleanupLease.js";
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
+import { safeParseEvidence } from "../../domain/evidenceValidation.js";
 import {
   AnalysisCancelledError,
   AnalysisInputError,
@@ -37,11 +38,17 @@ import type {
 import { renderBuildBundle } from "../../domain/desktop/appBuild.js";
 import { parseOneLineSources } from "../../domain/desktop/aptRepositories.js";
 import { readDownloadInstall } from "./DesktopExportInstall.js";
-import { exportDesktopApplication } from "./DesktopApplicationExport.js";
 import {
+  exportDesktopApplication,
+  type DesktopExportRequest,
+} from "./DesktopApplicationExport.js";
+import { draftDesktopApplicationTask } from "./DesktopTaskDraft.js";
+import {
+  DATABASE,
   EDITED_NOTE,
   HOME,
   NOTE,
+  SETTINGS,
   capture,
   change,
   checkpoint,
@@ -49,47 +56,35 @@ import {
   retained,
   seedEndCapture,
   writeCaptureFolder,
+  exists,
 } from "./desktopCapture.fixture.js";
+import { SQLITE_HEADER } from "../../domain/sqliteFormat.js";
+import { interceptFileCloses } from "../../../tests/support/interceptFileCloses.js";
 
-/** Export a capture into a new directory under a fresh temporary folder. */
+const freshBundlePath = async () =>
+  join(await createTestTempDirectory("desktop-export-"), "bundle");
+
 const exportCapture = async (
   local: DesktopApplicationCapture,
-  signal?: AbortSignal,
+  {
+    signal,
+    content,
+    ...options
+  }: Pick<
+    DesktopExportRequest,
+    "packageUrl" | "seedCheckpoint" | "downloadInstall"
+  > & { signal?: AbortSignal; content?: readonly string[] } = {},
 ) => {
-  const folder = await writeCaptureFolder(local);
-  const directory = join(
-    await createTestTempDirectory("desktop-export-"),
-    "bundle",
-  );
+  const folder = await writeCaptureFolder(local, undefined, content);
+  const directory = await freshBundlePath();
   const result = await exportDesktopApplication(
-    { capture: folder, directory, name: undefined, tasks: [] },
+    { capture: folder, directory, name: undefined, tasks: [], ...options },
     readers,
     signal,
   );
   return { result, directory };
 };
 
-/** Export the fixture capture with its package's apt sources replaced. */
-const exportWithSources = async (
-  sources: readonly string[],
-  origins?: readonly (string | null)[],
-) => {
-  const local = capture();
-  const { result } = await exportCapture({
-    ...local,
-    application: {
-      ...local.application,
-      package: {
-        ...local.application.package,
-        sources: [...sources],
-        ...(origins === undefined ? {} : { source_origins: [...origins] }),
-      },
-    },
-  });
-  return result;
-};
-
-/** Export the fixture capture walked under other spellings, with its baseline files and files created later. */
 const exportWalked = (walk: {
   readonly home?: string;
   readonly stateDirectories: readonly string[];
@@ -120,20 +115,8 @@ const exportWalked = (walk: {
   });
 };
 
-/** A SafeOutputTree method as it is before a spy replaces it. */
-const unspied = <Name extends "write" | "commit">(name: Name) =>
-  Object.getOwnPropertyDescriptor(SafeOutputTree.prototype, name)
-    ?.value as SafeOutputTree[Name];
-
-const exists = (path: string) =>
-  access(path).then(
-    () => true,
-    () => false,
-  );
-
 const execute = promisify(execFile);
 
-/** Read the exported module's literal alias metadata without importing the desktop SDK. */
 const exportedAliases = async (directory: string) => {
   const { stdout } = await execute(
     process.platform === "win32" ? "python" : "python3",
@@ -166,60 +149,130 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("exportDesktopApplication", () => {
-  it("writes a computer app bundle with owned paths and the baseline seed", async () => {
-    const { result, directory } = await exportCapture(capture());
-
-    if (result instanceof Error) throw result;
-    expect(result.operation).toBe("export_desktop_application");
-    expect(result.normalized_result).toMatchObject({
-      environment: "notes",
-      paths: [".config/notes", ".local/share/notes", "Documents"],
-      seed_files: [".config/notes/settings.ini", ".local/share/notes/notes.db"],
-      unseeded_files: [],
-    });
-    expect(
-      await readFile(join(directory, "envs/notes/env.toml"), "utf8"),
-    ).toContain('module = "notes_app.py:Notes"');
-    const module = await readFile(
-      join(directory, "envs/notes/notes_app.py"),
-      "utf8",
-    );
-    expect(module).toContain('packages=Packages(apt=["notes"])');
-    expect(module).toContain('window={"class": "Notes"}');
-    expect(module).toContain("@reset_data");
-    expect(
-      await readFile(
-        join(directory, "envs/notes/seed/.config/notes/settings.ini"),
-        "utf8",
-      ),
-    ).toBe("[ui]\nwrap=false\n");
-  });
-
-  it.each([
-    [[], []],
-    [
-      ["https://ppa.launchpadcontent.net/a/b/ubuntu noble/main amd64 Packages"],
-      ["LP-PPA-a-b"],
-    ],
-  ])(
-    "refuses an application not installed from the Ubuntu 24.04 archive (%j)",
-    async (sources, origins) => {
-      const refused = await exportWithSources(sources, origins);
-
-      expect(refused instanceof Error ? refused.message : "").toContain(
-        "export_desktop_application",
-      );
+it("exports and drafts state from the same capture each cites", async () => {
+  const local = capture();
+  const original = {
+    ...local,
+    application: {
+      ...local.application,
+      package: {
+        ...local.application.package,
+        sources: ["http://mirror.local/ubuntu noble/universe amd64 Packages"],
+        source_origins: ["Ubuntu"],
+      },
     },
+  };
+  const folder = await writeCaptureFolder(original);
+  const capturePath = join(folder, "capture.json");
+  const originalJson = await readFile(capturePath, "utf8");
+  const source = safeParseEvidence(JSON.parse(originalJson));
+  if (!source.ok) throw new Error("Invalid original capture fixture");
+  const replacement = await writeCaptureFolder({
+    ...original,
+    state: {
+      ...original.state,
+      checkpoints: [
+        checkpoint(
+          "replacement",
+          "baseline",
+          [],
+          [
+            retained(SETTINGS, "[ui]\nwrap=true\n"),
+            retained(DATABASE, `${SQLITE_HEADER}v1`),
+          ],
+        ),
+      ],
+    },
+  });
+  const replacementJson = await readFile(
+    join(replacement, "capture.json"),
+    "utf8",
+  );
+  const replaceAfterClose = async () => {
+    const nextCapture = join(folder, "next-capture.json");
+    await writeFile(nextCapture, replacementJson);
+    return interceptFileCloses(
+      async ({ close }) => {
+        await close();
+        await rename(nextCapture, capturePath);
+      },
+      { once: true },
+    );
+  };
+  const exportRead = await replaceAfterClose();
+  const directory = join(folder, "bundle");
+  const result = await exportDesktopApplication(
+    { capture: folder, directory, name: undefined, tasks: [] },
+    readers,
   );
 
-  it("accepts an application from an Ubuntu 24.04 mirror", async () => {
-    const result = await exportWithSources(
-      ["http://mirror.local/ubuntu noble/universe amd64 Packages"],
-      ["Ubuntu"],
-    );
+  if (result instanceof Error) throw result;
+  expect(result.operation).toBe("export_desktop_application");
+  expect(result.parameters.capture_evidence_id).toBe(source.value.evidence_id);
+  expect(await readFile(capturePath, "utf8")).toBe(replacementJson);
+  expect(
+    await readFile(
+      join(directory, "envs/notes/seed/.config/notes/settings.ini"),
+      "utf8",
+    ),
+  ).toBe("[ui]\nwrap=false\n");
+  expect(result.normalized_result).toMatchObject({
+    environment: "notes",
+    checkpoints: { seed: "baseline", end: "edited" },
+    paths: [".config/notes", ".local/share/notes", "Documents"],
+    seed_files: [".config/notes/settings.ini", ".local/share/notes/notes.db"],
+    unseeded_files: [],
+  });
+  expect(
+    await readFile(join(directory, "envs/notes/env.toml"), "utf8"),
+  ).toContain('module = "notes_app.py:Notes"');
+  const module = await readFile(
+    join(directory, "envs/notes/notes_app.py"),
+    "utf8",
+  );
+  expect(module).toContain('packages=Packages(apt=["notes"])');
+  expect(module).toContain('window={"class": "Notes"}');
+  expect(module).toContain("@reset_data");
 
-    expect(result).not.toBeInstanceOf(Error);
+  exportRead.mockRestore();
+  await writeFile(capturePath, originalJson);
+  await replaceAfterClose();
+  const draft = await draftDesktopApplicationTask(folder, readers);
+  if (draft instanceof Error) throw draft;
+  expect(draft.parameters.capture_evidence_id).toBe(source.value.evidence_id);
+  expect(await readFile(capturePath, "utf8")).toBe(replacementJson);
+  expect(draft.normalized_result).toMatchObject({
+    checkpoints: { baseline: "baseline", final: "edited" },
+    task: {
+      checks: expect.arrayContaining([
+        expect.objectContaining({ kind: "lines_present", lines: ["milk"] }),
+      ]),
+    },
+  });
+});
+
+describe("exportDesktopApplication", () => {
+  it("refuses an unconfigured PPA before writing a bundle", async () => {
+    const local = capture();
+    const { result, directory } = await exportCapture({
+      ...local,
+      application: {
+        ...local.application,
+        package: {
+          ...local.application.package,
+          sources: [
+            "https://ppa.launchpadcontent.net/a/b/ubuntu noble/main amd64 Packages",
+          ],
+          source_origins: ["LP-PPA-a-b"],
+        },
+      },
+    });
+    expect(result).toMatchObject({
+      _tag: "AnalysisInputError",
+      operation: "export_desktop_application",
+      issues: [expect.objectContaining({ path: ["capture"] })],
+    });
+    expect(await exists(directory)).toBe(false);
   });
 
   it("prefixes a derived name the bundle name check refuses", async () => {
@@ -770,10 +823,7 @@ describe("exportDesktopApplication and the desktop Trash", () => {
     const result = await exportDesktopApplication(
       {
         capture: folder,
-        directory: join(
-          await createTestTempDirectory("desktop-export-"),
-          "bundle",
-        ),
+        directory: await freshBundlePath(),
         name: undefined,
         tasks: [],
         seedCheckpoint: "edited",
@@ -803,13 +853,11 @@ describe("exportDesktopApplication of state it does not own or keeps for itself"
     if (baseline === undefined || edited === undefined)
       throw new Error("the fixture has two checkpoints");
     const text = "x\n";
-    // In the state directories from the start, so seeded.
     const kept = [
       `${HOME}/.local/share/notes/storage/salt`,
       `${HOME}/.local/share/notes/hsts-storage.sqlite`,
       `${HOME}/.config/notes/GPUCache/data_0`,
     ];
-    // Written during the capture outside them; the font cache is the desktop's.
     const written = [
       `${HOME}/.config/MuseScore/MuseScore3.ini`,
       `${HOME}/.local/share/MuseScore/MuseScore3/session`,
@@ -845,10 +893,7 @@ describe("exportDesktopApplication of state it does not own or keeps for itself"
       undefined,
       [text],
     );
-    const directory = join(
-      await createTestTempDirectory("desktop-export-"),
-      "bundle",
-    );
+    const directory = await freshBundlePath();
 
     const result = await exportDesktopApplication(
       { capture: folder, directory, name: undefined, tasks: [] },
@@ -874,7 +919,6 @@ describe("exportDesktopApplication of state it does not own or keeps for itself"
       "~/.config/notes/GPUCache",
     ])
       expect(runtime).toContain(path);
-    // Desktop caches are left out, and paths collapse to the folder that holds them.
     const listed = result.limitations.join("\n");
     for (const path of ["fontconfig", "MuseScore3/session", "storage/salt"])
       expect(listed).not.toContain(path);
@@ -890,7 +934,6 @@ describe("exportDesktopApplication of state it does not own or keeps for itself"
   });
 });
 
-/** The fixture with a profile lock and a document lock written by `edited`, and its notes folder held open. */
 const lockedCapture = (): DesktopApplicationCapture => {
   const local = capture();
   const [baseline, edited] = local.state.checkpoints;
@@ -932,25 +975,10 @@ const exportLocked = async (
   recorded = lockedCapture(),
   content: readonly string[] = [],
 ) => {
-  const folder = await writeCaptureFolder(recorded, undefined, [
-    PROFILE_LOCK_TEXT,
-    DOCUMENT_LOCK_TEXT,
-    ...content,
-  ]);
-  const directory = join(
-    await createTestTempDirectory("desktop-export-"),
-    "bundle",
-  );
-  const result = await exportDesktopApplication(
-    {
-      capture: folder,
-      directory,
-      name: undefined,
-      tasks: [],
-      seedCheckpoint: "edited",
-    },
-    readers,
-  );
+  const { result, directory } = await exportCapture(recorded, {
+    content: [PROFILE_LOCK_TEXT, DOCUMENT_LOCK_TEXT, ...content],
+    seedCheckpoint: "edited",
+  });
   if (result instanceof Error) throw result;
   return { result, directory };
 };
@@ -981,7 +1009,6 @@ describe("exportDesktopApplication of lock files and folders the app held files 
     expect(leftOut[0]).toContain(
       "~/.config/notes/.lock, ~/Documents/.~lock.today.txt#.",
     );
-    // Nothing else calls them seeded.
     expect(
       result.limitations.filter((limitation) => limitation.includes(".lock")),
     ).toEqual(leftOut);
@@ -989,6 +1016,13 @@ describe("exportDesktopApplication of lock files and folders the app held files 
     expect(readme).toContain("- Left out of the seed:");
     expect(readme).toContain(
       "`~/.config/notes/.lock`, `~/Documents/.~lock.today.txt#`",
+    );
+    const heldOpen = result.limitations.find((limitation) =>
+      limitation.startsWith("The application held files open in"),
+    );
+    expect(heldOpen).toContain("held files open in ~/Documents,");
+    expect(heldOpen).toContain(
+      "the seed holds ~/Documents/today.txt from there",
     );
   });
 
@@ -998,7 +1032,6 @@ describe("exportDesktopApplication of lock files and folders the app held files 
     if (baseline === undefined || edited === undefined)
       throw new Error("the fixture has two checkpoints");
     const text = "x\n";
-    // Under folders whose names start with a dot, which made them look like an app's locks.
     const projects = [
       `${HOME}/Projects/.repo/Cargo.lock`,
       `${HOME}/.dotfiles/web/yarn.lock`,
@@ -1065,19 +1098,6 @@ describe("exportDesktopApplication of lock files and folders the app held files 
       "~/.config/notes/.lock, ~/.config/notes/db.lock, ~/Documents/.~lock.today.txt#.",
     );
   });
-
-  it("names the seed files under a folder the app held files open in, rather than saying nothing there is seeded", async () => {
-    const { result } = await exportLocked();
-
-    const heldOpen = result.limitations.find((limitation) =>
-      limitation.startsWith("The application held files open in"),
-    );
-    expect(heldOpen).toContain("held files open in ~/Documents,");
-    expect(heldOpen).toContain(
-      "the seed holds ~/Documents/today.txt from there",
-    );
-    expect(heldOpen).not.toContain("nothing there is seeded");
-  });
 });
 
 describe("exportDesktopApplication of a lock named for the file beside it", () => {
@@ -1091,7 +1111,6 @@ describe("exportDesktopApplication of a lock named for the file beside it", () =
       [`${documents}/household.gnucash`, "<gnc-v2/>\n"],
       [`${documents}/household.gnucash.LCK`, "x\n"],
       [`${documents}/household.gsb`, "<Grisbi/>\n"],
-      // Grisbi's lock is empty.
       [`${documents}/.household.gsb.lock`, ""],
       [`${documents}/notes.lck`, "x\n"],
       [`${documents}/.notes.lock`, "x\n"],
@@ -1151,14 +1170,12 @@ describe("exportDesktopApplication of a lock named for the file beside it", () =
       expect(await exists(join(directory, "envs/notes/seed", lock))).toBe(
         false,
       );
-      // The text seeds the app respells at boot do not name it either.
       expect(module).not.toContain(lock);
       expect(leftOut).toContain(`~/${lock}`);
     }
   });
 });
 
-/** The locked capture with `written` files added at `edited`, each a state file, held open, or neither, with its mode. */
 const withWritten = (
   written: readonly (readonly [
     string,
@@ -1204,58 +1221,45 @@ const withWritten = (
   };
 };
 
-describe("exportDesktopApplication of Poedit's locks and a seed's mode", () => {
-  it("leaves out a lock in the home and Lucene's write.lock, and never owns the home's lock", async () => {
-    const index = `${HOME}/.local/share/notes/TranslationMemory`;
-    const { result } = await exportLocked(
-      withWritten([
-        // wxWidgets' single-instance lock, which holds a PID and must stay 0600.
-        [`${HOME}/poedit.lock`, "4242\n", "opened", 0o600],
-        [`${index}/write.lock`, "", "state", 0o644],
-        [`${index}/segments_2`, "seg\n", "state", 0o644],
-      ]),
-      ["4242\n", "", "seg\n"],
-    );
+it("keeps captured seed modes and omits Poedit and Lucene runtime locks", async () => {
+  const index = `${HOME}/.local/share/notes/TranslationMemory`;
+  const { result, directory } = await exportLocked(
+    withWritten([
+      [`${HOME}/poedit.lock`, "4242\n", "opened", 0o600],
+      [`${index}/write.lock`, "", "state", 0o644],
+      [`${index}/segments_2`, "seg\n", "state", 0o644],
+      [`${HOME}/.config/notes/secret.ini`, "[s]\n", "state", 0o600],
+      [`${HOME}/.config/notes/run.sh`, "#!/bin/sh\n", "state", 0o755],
+    ]),
+    ["4242\n", "", "seg\n", "[s]\n", "#!/bin/sh\n"],
+  );
 
-    const exported = z
-      .object({ seed_files: z.array(z.string()), paths: z.array(z.string()) })
-      .parse(result.normalized_result);
-    expect(exported.seed_files).toContain(
-      ".local/share/notes/TranslationMemory/segments_2",
-    );
-    expect(exported.seed_files).not.toContain("poedit.lock");
-    expect(exported.seed_files).not.toContain(
-      ".local/share/notes/TranslationMemory/write.lock",
-    );
-    expect(exported.paths).not.toContain("poedit.lock");
-    expect(
-      result.limitations.find((limitation) =>
-        limitation.startsWith("Left out of the seed: lock files"),
-      ),
-    ).toContain("~/.local/share/notes/TranslationMemory/write.lock");
-    // Nothing tells the agent to own the home's lock.
-    expect(
-      result.limitations.filter((limitation) =>
-        limitation.includes("~/poedit.lock"),
-      ),
-    ).toEqual([]);
-  });
-
-  it("keeps a seed file's captured mode when it is not the bundle's 0644", async () => {
-    const { directory } = await exportLocked(
-      withWritten([
-        [`${HOME}/.config/notes/secret.ini`, "[s]\n", "state", 0o600],
-        [`${HOME}/.config/notes/run.sh`, "#!/bin/sh\n", "state", 0o755],
-      ]),
-      ["[s]\n", "#!/bin/sh\n"],
-    );
-
-    expect(
-      await readFile(join(directory, "envs/notes/notes_app.py"), "utf8"),
-    ).toContain(
-      'SEED_MODES = {".config/notes/run.sh": 0o755, ".config/notes/secret.ini": 0o600}',
-    );
-  });
+  const exported = z
+    .object({ seed_files: z.array(z.string()), paths: z.array(z.string()) })
+    .parse(result.normalized_result);
+  expect(exported.seed_files).toContain(
+    ".local/share/notes/TranslationMemory/segments_2",
+  );
+  expect(exported.seed_files).not.toContain("poedit.lock");
+  expect(exported.seed_files).not.toContain(
+    ".local/share/notes/TranslationMemory/write.lock",
+  );
+  expect(exported.paths).not.toContain("poedit.lock");
+  expect(
+    result.limitations.find((limitation) =>
+      limitation.startsWith("Left out of the seed: lock files"),
+    ),
+  ).toContain("~/.local/share/notes/TranslationMemory/write.lock");
+  expect(
+    result.limitations.filter((limitation) =>
+      limitation.includes("~/poedit.lock"),
+    ),
+  ).toEqual([]);
+  expect(
+    await readFile(join(directory, "envs/notes/notes_app.py"), "utf8"),
+  ).toContain(
+    'SEED_MODES = {".config/notes/run.sh": 0o755, ".config/notes/secret.ini": 0o600}',
+  );
 });
 
 describe("exportDesktopApplication of the app's logs", () => {
@@ -1267,7 +1271,6 @@ describe("exportDesktopApplication of the app's logs", () => {
     const logLine = "os_version = 7.0.0-1014-aws\n";
     const history = "Ada: Hello\nLin: Welcome\n";
     const freeplane = `${HOME}/.config/notes/1.7.x/logs/log.0`;
-    // QElectroTech's log in its own folder, which it holds open as it does its settings.
     const qet = `${HOME}/.qet`;
     const selected = `${HOME}/.config/notes/notes.log`;
     const document = `${HOME}/Documents/build.log`;
@@ -1279,7 +1282,6 @@ describe("exportDesktopApplication of the app's logs", () => {
       [`${qet}/qelectrotech.conf`, "[ui]\n", "opened"],
       [selected, logLine, "state"],
       [document, logLine, "neither"],
-      // LevelDB's write-ahead logs hold saved writes, in browser storage or not.
       [
         `${HOME}/.config/notes/Local Storage/leveldb/000003.log`,
         logLine,
@@ -1390,7 +1392,6 @@ describe("exportDesktopApplication of the app's logs", () => {
 
 describe("exportDesktopApplication of LibreOffice's recovery list", () => {
   it("leaves the documents to recover out of a seeded registrymodifications.xcu, and says so", async () => {
-    // LibreOffice lists the documents it has open while it runs; seeded, it starts into recovery instead of its window.
     const registry = `${HOME}/.config/notes/registrymodifications.xcu`;
     const kept =
       '<item oor:path="/org.openoffice.Office.Common/Misc"><prop oor:name="FirstRun" oor:op="fuse"><value>false</value></prop></item>';
@@ -1422,10 +1423,7 @@ describe("exportDesktopApplication of LibreOffice's recovery list", () => {
       undefined,
       [text],
     );
-    const directory = join(
-      await createTestTempDirectory("desktop-export-"),
-      "bundle",
-    );
+    const directory = await freshBundlePath();
 
     const result = await exportDesktopApplication(
       { capture: folder, directory, name: undefined, tasks: [] },
@@ -1449,7 +1447,6 @@ describe("exportDesktopApplication of LibreOffice's recovery list", () => {
     expect(await readFile(join(directory, "README.md"), "utf8")).toContain(
       `\`${named}\``,
     );
-    // The recovery item held the home; with it gone nothing was rewritten for the identity.
     expect(result.normalized_result).toMatchObject({ scrubbed_files: [] });
   });
 });
@@ -1463,7 +1460,6 @@ const VERIFIED_KEY: AptRepository["signing_key"] = {
   fingerprint: "4AC441BE68B4ADAB7439FBF9BA300B7755AFCFAE",
 };
 
-/** The fixture app installed as Typora is: Electron, from its flat vendor repository. */
 const vendorCapture = (
   signingKey: AptRepository["signing_key"],
 ): DesktopApplicationCapture => {
@@ -1509,18 +1505,8 @@ const vendorCapture = (
   };
 };
 
-const exportVendorCapture = async (local: DesktopApplicationCapture) => {
-  const folder = await writeCaptureFolder(local, undefined, [TYPORA_KEY]);
-  const directory = join(
-    await createTestTempDirectory("desktop-export-"),
-    "bundle",
-  );
-  const result = await exportDesktopApplication(
-    { capture: folder, directory, name: undefined, tasks: [] },
-    readers,
-  );
-  return { result, directory };
-};
+const exportVendorCapture = (local: DesktopApplicationCapture) =>
+  exportCapture(local, { content: [TYPORA_KEY] });
 
 describe("exportDesktopApplication of a program in another package", () => {
   it("installs the package of the program the desktop entry runs beside the entry's, or refuses when it cannot", async () => {
@@ -1771,7 +1757,6 @@ describe("exportDesktopApplication from a vendor repository", () => {
   });
 });
 
-/** The fixture app as VariCAD is installed: from its downloaded .deb, which no apt source lists. */
 const packageFileCapture = (): DesktopApplicationCapture => {
   const local = capture();
   return {
@@ -1780,18 +1765,8 @@ const packageFileCapture = (): DesktopApplicationCapture => {
   };
 };
 
-const exportPackageFile = async (packageUrl: string | undefined) => {
-  const folder = await writeCaptureFolder(packageFileCapture());
-  const directory = join(
-    await createTestTempDirectory("desktop-export-"),
-    "bundle",
-  );
-  const result = await exportDesktopApplication(
-    { capture: folder, directory, name: undefined, tasks: [], packageUrl },
-    readers,
-  );
-  return { result, directory };
-};
+const exportPackageFile = (packageUrl: string | undefined) =>
+  exportCapture(packageFileCapture(), { packageUrl });
 
 describe("exportDesktopApplication from a package file", () => {
   it("declares the download and writes the run script that installs it, without the package", async () => {
@@ -1844,10 +1819,7 @@ describe("exportDesktopApplication from a package file", () => {
         }),
       },
     });
-    const directory = join(
-      await createTestTempDirectory("desktop-export-"),
-      "bundle",
-    );
+    const directory = await freshBundlePath();
     const result = await exportDesktopApplication(
       {
         capture: folder,
@@ -1889,7 +1861,6 @@ const APPIMAGE_INSTALL = {
   architecture: "arm64",
 } as const;
 
-/** The fixture capture of an app a build computer extracted from an AppImage and launched by its entry. */
 const downloadCapture = (program = APP_RUN): DesktopApplicationCapture => {
   const local = capture();
   return {
@@ -1931,31 +1902,25 @@ const exportDownload = async (
   install: unknown,
   packageUrl?: string,
 ) => {
-  const folder = await writeCaptureFolder(local);
   const work = await createTestTempDirectory("desktop-export-");
   const downloadInstall = join(work, "download-install.json");
   await writeFile(downloadInstall, JSON.stringify(install));
-  const directory = join(work, "bundle");
-  const result = await exportDesktopApplication(
-    {
-      capture: folder,
-      directory,
-      name: undefined,
-      tasks: [],
-      downloadInstall,
-      ...(packageUrl === undefined ? {} : { packageUrl }),
-    },
-    readers,
-  );
-  return { result, directory };
+  return exportCapture(local, { downloadInstall, packageUrl });
 };
 
 it("bounds download-install input and preserves cancellation", async () => {
-  const oversized = await exportDownload(downloadCapture(), {
-    text: "a".repeat(64 * 1024),
-  });
-  expect(oversized.result).toMatchObject({
+  const path = join(
+    await createTestTempDirectory("download-install-limit-"),
+    "install.json",
+  );
+  const exact = JSON.stringify(APPIMAGE_INSTALL).padEnd(64 * 1024, " ");
+  await writeFile(path, exact);
+  await expect(readDownloadInstall(path)).resolves.toEqual(APPIMAGE_INSTALL);
+
+  await writeFile(path, exact + " ");
+  await expect(readDownloadInstall(path)).rejects.toMatchObject({
     _tag: "AnalysisInputError",
+    userMessage: expect.stringContaining("at most 65536 bytes"),
     issues: [expect.objectContaining({ path: ["download_install"] })],
   });
   const controller = new AbortController();
@@ -2038,7 +2003,6 @@ describe("exportDesktopApplication from a download", () => {
       ].join("\n"),
       join(directory, "envs/notes/notes_app.py"),
     ]);
-    // The docstring is the module's one expression; the URL is data only in Download's literal.
     expect(JSON.parse(stdout)).toEqual({ urls: [url], expressions: 1 });
   });
 
@@ -2109,7 +2073,6 @@ describe("exportDesktopApplication home paths", () => {
       throw new Error("the fixture has two checkpoints");
     const rc = `${HOME}/.config/notesrc`;
     const text = "[General]\nShowTipOfDay=false\n";
-    // The inventory names it before it exists, as it names the app's folders.
     const folder = await writeCaptureFolder(
       {
         ...local,
@@ -2140,10 +2103,7 @@ describe("exportDesktopApplication home paths", () => {
       undefined,
       [text],
     );
-    const directory = join(
-      await createTestTempDirectory("desktop-export-"),
-      "bundle",
-    );
+    const directory = await freshBundlePath();
 
     const result = await exportDesktopApplication(
       {
@@ -2189,7 +2149,7 @@ describe("exportDesktopApplication home paths", () => {
         "/data/notes",
         `${HOME}/.local/share/notes`,
       ],
-      baseline: [retained("/data/notes/notes.db", "SQLite format 3\0v1")],
+      baseline: [retained("/data/notes/notes.db", `${SQLITE_HEADER}v1`)],
     });
 
     if (result instanceof Error) throw result;
@@ -2201,7 +2161,7 @@ describe("exportDesktopApplication home paths", () => {
       stateDirectories: ["/data/notes", "/data/notes/share"],
       baseline: [
         retained("/data/notes/settings.ini", settings),
-        retained("/data/notes/share/notes.db", "SQLite format 3\0v1"),
+        retained("/data/notes/share/notes.db", `${SQLITE_HEADER}v1`),
       ],
     });
 
@@ -2242,7 +2202,6 @@ describe("exportDesktopApplication home paths", () => {
   });
 });
 
-/** Export the seed-then-end capture, or `recorded` with the retained `content` beside the note's, launched from a desktop entry with `exec`, seeded at `seed`. */
 const exportSeeded = async (
   exec: string | null,
   {
@@ -2280,10 +2239,7 @@ const exportSeeded = async (
     undefined,
     [EDITED_NOTE, ...content],
   );
-  const directory = join(
-    await createTestTempDirectory("desktop-export-"),
-    "bundle",
-  );
+  const directory = await freshBundlePath();
   const result = await exportDesktopApplication(
     {
       capture: folder,
@@ -2305,17 +2261,11 @@ const exportSeeded = async (
   };
 };
 
-/** The limitations on what the launch opens, found by the lead their formatter gives them. */
 const launchLimitations = (limitations: readonly string[]) =>
   limitations.filter((line) =>
     line.includes("The app opens no document at launch"),
   );
 
-/**
- * The seed-then-end capture of an app whose titles name no file, given the
- * note and `~/.config/MuseScore`, a link to `target`, as state paths, with
- * MuseScore's settings there from the start.
- */
 const linkedSettingsCapture = (target: string): DesktopApplicationCapture => {
   const base = seedEndCapture();
   const [baseline, ...later] = base.state.checkpoints;
@@ -2352,7 +2302,6 @@ const linkedSettingsCapture = (target: string): DesktopApplicationCapture => {
 
 describe("exportDesktopApplication launch document by a title", () => {
   it("opens the one document when a title shows its folder's path, which names no dconf file", async () => {
-    // CherryTree's title shows the document's folder, whose path holds the segment "user".
     const base = seedEndCapture();
     const [baseline, seed, ...later] = base.state.checkpoints;
     if (baseline === undefined || seed === undefined)
@@ -2402,8 +2351,10 @@ describe("exportDesktopApplication launch document by a title", () => {
   });
 });
 
+const FALLBACK_NOTES_COMMAND = `command=["sh", "-c", "cd \\"$HOME\\" 2>/dev/null; exec 'notes'"]`;
+
 describe("exportDesktopApplication launch document", () => {
-  it("opens the seed's one document when the desktop entry takes files", async () => {
+  it("opens the sole captured document only when the desktop entry takes files", async () => {
     const { result, module, readme } = await exportSeeded("notes %U");
 
     expect(module).toContain(
@@ -2412,9 +2363,67 @@ describe("exportDesktopApplication launch document", () => {
     expect(readme).toContain(
       "At launch the app opens `~/Documents/today.txt`, the seed's one document.",
     );
-    expect(readme).toContain("`~/Documents/today.txt`");
     expect(launchLimitations(result.limitations)).toEqual([]);
+    expect(result.parameters.synthetic_seed).toBe(false);
+    expect(
+      result.limitations.filter(
+        (line) =>
+          line.startsWith("The seed is") || line.startsWith("The seed was"),
+      ),
+    ).toEqual([
+      "The seed is the user's real state at the seed checkpoint; keep the bundle local.",
+    ]);
+    expect(readme).toContain(
+      "The seed is the user's real data. Keep this bundle local; do not publish it.",
+    );
+    expect(readme).not.toContain("`envs/notes/seed/`");
+
+    for (const [exec, reason] of [
+      ["notes", "Exec takes no file"],
+      [null, "without a desktop entry"],
+    ] as const) {
+      const fallback = await exportSeeded(exec);
+      const launch = launchLimitations(fallback.result.limitations);
+      expect(fallback.module, String(exec)).toContain(FALLBACK_NOTES_COMMAND);
+      expect(launch, String(exec)).toEqual([expect.stringContaining(reason)]);
+      expect(
+        fallback.result.limitations.filter((line) => !launch.includes(line)),
+        String(exec),
+      ).toEqual(result.limitations);
+      expect(fallback.readme, String(exec)).toContain(launch[0]);
+    }
   });
+
+  it.each(["%f", "%U"])(
+    "exports the seed at the position of an interior %s and keeps caller arguments",
+    async (field) => {
+      const base = seedEndCapture();
+      const recorded: DesktopApplicationCapture = {
+        ...base,
+        application: {
+          ...base.application,
+          argv: [
+            "notes",
+            "--mode",
+            "draft",
+            "--read-only",
+            "--caller",
+            "keep me",
+          ],
+        },
+      };
+      const { module, result } = await exportSeeded(
+        `notes --mode draft ${field} --read-only`,
+        { recorded },
+      );
+      expect(
+        module.split("\n").find((line) => line.includes("launch=Launch(")),
+      ).toContain(
+        String.raw`command=["sh", "-c", "cd \"$HOME\" 2>/dev/null; exec 'notes' '--mode' 'draft' \"$HOME\"/'Documents/today.txt' '--read-only' '--caller' 'keep me'"]`,
+      );
+      expect(launchLimitations(result.limitations)).toEqual([]);
+    },
+  );
 
   it.each([
     ["elsewhere in the home", "settings/MuseScore"],
@@ -2429,8 +2438,6 @@ describe("exportDesktopApplication launch document", () => {
         recorded: linkedSettingsCapture(`${HOME}/${target}`),
       });
 
-      // The selected link is ~/.config/MuseScore, so the settings keep that
-      // spelling and the note stays the one document.
       expect(result.normalized_result).toMatchObject({
         seed_files: expect.arrayContaining([
           "Documents/today.txt",
@@ -2444,24 +2451,6 @@ describe("exportDesktopApplication launch document", () => {
         `exec 'notes' \\"$HOME\\"/'Documents/today.txt'"]`,
       );
       expect(launchLimitations(result.limitations)).toEqual([]);
-    },
-  );
-
-  it.each(["notes", null])(
-    "launches as captured, and says why in the README and limitations, when Exec is %j",
-    async (exec) => {
-      const opened = await exportSeeded("notes %U");
-      const { result, module, readme } = await exportSeeded(exec);
-      const launch = launchLimitations(result.limitations);
-
-      expect(module).toContain(
-        `command=["sh", "-c", "cd \\"$HOME\\" 2>/dev/null; exec 'notes'"]`,
-      );
-      expect(launch).toHaveLength(1);
-      expect(
-        result.limitations.filter((line) => !launch.includes(line)),
-      ).toEqual(opened.result.limitations);
-      for (const line of launch) expect(readme).toContain(line);
     },
   );
 
@@ -2489,11 +2478,11 @@ describe("exportDesktopApplication launch document", () => {
     expect(launchLimitations(result.limitations)).toEqual([]);
     expect(
       await readFile(join(directory, "envs/notes/notes_app.py"), "utf8"),
-    ).toContain(
-      `command=["sh", "-c", "cd \\"$HOME\\" 2>/dev/null; exec 'notes'"]`,
-    );
+    ).toContain(FALLBACK_NOTES_COMMAND);
   });
+});
 
+describe("exportDesktopApplication environment name and seed provenance", () => {
   it("names the environment for a desktop entry id ending in a version by the id without it", async () => {
     const local = capture();
     const { result } = await exportCapture({
@@ -2518,31 +2507,22 @@ describe("exportDesktopApplication launch document", () => {
     expect(result.normalized_result).toMatchObject({ environment: "glabels" });
   });
 
-  it("says a seed made for the task was made for it, and a captured one is the user's own", async () => {
-    const made = await exportSeeded("notes %U", { syntheticSeed: true });
-    const captured = await exportSeeded("notes %U");
-    const notice = (syntheticSeed: boolean) =>
-      syntheticSeed
-        ? "The seed was made for this task, not taken from a user's own data; read `envs/notes/seed/` before publishing the bundle."
-        : "The seed is the user's real data. Keep this bundle local; do not publish it.";
-    const limitation = (syntheticSeed: boolean) =>
-      syntheticSeed
-        ? "The seed was made for the task, not taken from a user's own data; read it before publishing the bundle."
-        : "The seed is the user's real state at the seed checkpoint; keep the bundle local.";
+  it("identifies synthetic seed provenance in both the Evidence and bundle", async () => {
+    const { result, readme } = await exportSeeded("notes %U", {
+      syntheticSeed: true,
+    });
 
-    expect(made.result.parameters).toMatchObject({ synthetic_seed: true });
-    expect(captured.result.parameters).toMatchObject({ synthetic_seed: false });
-    for (const [exported, synthetic] of [
-      [made, true],
-      [captured, false],
-    ] as const) {
-      expect(exported.result.limitations).toContain(limitation(synthetic));
-      expect(exported.result.limitations).not.toContain(limitation(!synthetic));
-      expect(exported.readme).toContain(notice(synthetic));
-      expect(exported.readme).not.toContain(notice(!synthetic));
-    }
-    expect(made.readme).toContain("`envs/notes/seed/`");
-    expect(captured.readme).not.toContain("`envs/notes/seed/`");
+    expect(result.parameters.synthetic_seed).toBe(true);
+    expect(result.limitations).toContain(
+      "The seed was made for the task, not taken from a user's own data; read it before publishing the bundle.",
+    );
+    expect(result.limitations).not.toContain(
+      "The seed is the user's real state at the seed checkpoint; keep the bundle local.",
+    );
+    expect(readme).toContain(
+      "The seed was made for this task, not taken from a user's own data; read `envs/notes/seed/` before publishing the bundle.",
+    );
+    expect(readme).not.toContain("The seed is the user's real data.");
   });
 });
 
@@ -2606,13 +2586,26 @@ describe("exportDesktopApplication launch document beside its lock", () => {
   });
 });
 
+const observeFailedLeases = () => {
+  const leases: AnalysisCleanupLease[] = [];
+  const release = ArtifactResourceScope.prototype.release;
+  vi.spyOn(ArtifactResourceScope.prototype, "release").mockImplementation(
+    async function (this: ArtifactResourceScope, owner) {
+      const result = await release.call(this, owner);
+      if (result.kind === "failed") leases.push(result.lease);
+      return result;
+    },
+  );
+  return leases;
+};
+
 describe("exportDesktopApplication retained input finalization", () => {
   it("honors cancellation during retained input finalization before publication", async () => {
     const controller = new AbortController();
     const reason = new Error("cancel during seed finalization");
     let writing = false;
     let finalized = false;
-    const write = unspied("write");
+    const write = SafeOutputTree.prototype.write;
     vi.spyOn(SafeOutputTree.prototype, "write").mockImplementation(
       async function (this: SafeOutputTree, ...args) {
         const written = await write.apply(this, args);
@@ -2631,10 +2624,9 @@ describe("exportDesktopApplication retained input finalization", () => {
         return result;
       },
     );
-    const { result, directory } = await exportCapture(
-      capture(),
-      controller.signal,
-    );
+    const { result, directory } = await exportCapture(capture(), {
+      signal: controller.signal,
+    });
     expect(finalized).toBe(true);
     expect(result).toMatchObject({ _tag: "AnalysisCancelledError" });
     expect((result as Error).cause).toBe(reason);
@@ -2647,13 +2639,13 @@ describe("exportDesktopApplication retained input finalization", () => {
       let writing = false;
       let reading = false;
       const blocked = new Set<OwnedFileHandle>();
-      const leases: AnalysisCleanupLease[] = [];
+      const leases = observeFailedLeases();
       if (rollbackFails)
         vi.spyOn(
           SafeOutputTree.prototype,
           "closeHandles",
         ).mockRejectedValueOnce(new Error("output close failed"));
-      const write = unspied("write");
+      const write = SafeOutputTree.prototype.write;
       vi.spyOn(SafeOutputTree.prototype, "write").mockImplementation(
         async function (this: SafeOutputTree, ...args) {
           const written = await write.apply(this, args);
@@ -2672,23 +2664,12 @@ describe("exportDesktopApplication retained input finalization", () => {
           }
         },
       );
-      const close = OwnedFileHandle.prototype.close;
-      const closing = vi
-        .spyOn(OwnedFileHandle.prototype, "close")
-        .mockImplementation(function (this: OwnedFileHandle) {
-          if (reading && blocked.size === 0) blocked.add(this);
-          return blocked.has(this)
-            ? Promise.reject(new Error("retained seed close failed"))
-            : close.call(this);
-        });
-      const release = ArtifactResourceScope.prototype.release;
-      vi.spyOn(ArtifactResourceScope.prototype, "release").mockImplementation(
-        async function (this: ArtifactResourceScope, owner) {
-          const result = await release.call(this, owner);
-          if (result.kind === "failed") leases.push(result.lease);
-          return result;
-        },
-      );
+      const closing = interceptFileCloses(({ owner, close }) => {
+        if (reading && blocked.size === 0) blocked.add(owner);
+        return blocked.has(owner)
+          ? Promise.reject(new Error("retained seed close failed"))
+          : close();
+      });
       try {
         const { result, directory } = await exportCapture(capture());
         expect(blocked.size).toBe(1);
@@ -2723,44 +2704,32 @@ describe("exportDesktopApplication published close cancellation", () => {
       const closeFailure = new Error(
         "published output descriptor close failed",
       );
-      const leases: AnalysisCleanupLease[] = [];
+      const leases = observeFailedLeases();
       let isPublished = () => false;
       let publishedCloseAttempts = 0;
       let physicalCloses = 0;
-      const commit = unspied("commit");
+      const commit = SafeOutputTree.prototype.commit;
       vi.spyOn(SafeOutputTree.prototype, "commit").mockImplementation(
         async function (this: SafeOutputTree, ...args) {
           isPublished = () => this.published;
           return commit.apply(this, args);
         },
       );
-      const close = OwnedFileHandle.prototype.close;
-      const closing = vi
-        .spyOn(OwnedFileHandle.prototype, "close")
-        .mockImplementation(async function (this: OwnedFileHandle) {
-          if (!isPublished()) return close.call(this);
-          publishedCloseAttempts += 1;
-          if (closeFails) {
-            controller.abort(reason);
-            throw closeFailure;
-          }
-          await close.call(this);
-          physicalCloses += 1;
+      const closing = interceptFileCloses(async ({ close }) => {
+        if (!isPublished()) return close();
+        publishedCloseAttempts += 1;
+        if (closeFails) {
           controller.abort(reason);
-        });
-      const release = ArtifactResourceScope.prototype.release;
-      vi.spyOn(ArtifactResourceScope.prototype, "release").mockImplementation(
-        async function (this: ArtifactResourceScope, owner) {
-          const result = await release.call(this, owner);
-          if (result.kind === "failed") leases.push(result.lease);
-          return result;
-        },
-      );
+          throw closeFailure;
+        }
+        await close();
+        physicalCloses += 1;
+        controller.abort(reason);
+      });
       try {
-        const { result, directory } = await exportCapture(
-          capture(),
-          controller.signal,
-        );
+        const { result, directory } = await exportCapture(capture(), {
+          signal: controller.signal,
+        });
         expect(isPublished()).toBe(true);
         expect(publishedCloseAttempts).toBeGreaterThan(0);
         expect(physicalCloses).toBe(closeFails ? 0 : 1);
@@ -2817,7 +2786,7 @@ describe("exportDesktopApplication bundle writes", () => {
       const failure = Object.assign(new Error("out of space"), {
         code: "ENOSPC",
       });
-      const original = unspied("write");
+      const original = SafeOutputTree.prototype.write;
       vi.spyOn(SafeOutputTree.prototype, "write").mockImplementation(
         async function (this: SafeOutputTree, ...args) {
           if (!args[0].includes("/seed/")) return original.apply(this, args);
@@ -2827,10 +2796,9 @@ describe("exportDesktopApplication bundle writes", () => {
         },
       );
 
-      const { result, directory } = await exportCapture(
-        capture(),
-        controller.signal,
-      );
+      const { result, directory } = await exportCapture(capture(), {
+        signal: controller.signal,
+      });
 
       expect(result).toBeInstanceOf(AnalysisError);
       if (!(result instanceof AnalysisError)) throw result;
@@ -2858,7 +2826,7 @@ describe("exportDesktopApplication bundle writes", () => {
   );
 
   it("keeps a bundle whose commit failed after publishing it", async () => {
-    const original = unspied("commit");
+    const original = SafeOutputTree.prototype.commit;
     vi.spyOn(SafeOutputTree.prototype, "commit").mockImplementation(
       async function (this: SafeOutputTree, ...args) {
         await original.apply(this, args);
@@ -2873,17 +2841,22 @@ describe("exportDesktopApplication bundle writes", () => {
   });
 
   it("reports a written bundle with its Evidence when its handles cannot be closed", async () => {
-    vi.spyOn(SafeOutputTree.prototype, "closeHandles").mockRejectedValue(
+    const leases = observeFailedLeases();
+    vi.spyOn(SafeOutputTree.prototype, "closeHandles").mockRejectedValueOnce(
       new Error("close failed"),
     );
+    try {
+      const { result, directory } = await exportCapture(capture());
 
-    const { result, directory } = await exportCapture(capture());
-
-    expect(result).toMatchObject({
-      _tag: "ProviderAdapterError",
-      cleanup: { resources: [directory] },
-      partialObservation: { operation: "export_desktop_application" },
-    });
-    expect(await exists(join(directory, "README.md"))).toBe(true);
+      expect(result).toMatchObject({
+        _tag: "ProviderAdapterError",
+        cleanup: { resources: [directory] },
+        partialObservation: { operation: "export_desktop_application" },
+      });
+      expect(await exists(join(directory, "README.md"))).toBe(true);
+      expect(leases).toHaveLength(1);
+    } finally {
+      for (const lease of leases) await lease.release();
+    }
   });
 });

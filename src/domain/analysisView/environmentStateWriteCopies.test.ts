@@ -1,3 +1,4 @@
+import { instantMembers } from "./environmentStateWriteCopies.js";
 import { describe, expect, it, vi } from "vitest";
 
 import type { JsonObject, StateEntity } from "./environmentStateRules.js";
@@ -9,7 +10,6 @@ import {
 const START = Date.UTC(2026, 9, 18, 20, 48, 0);
 const ACCOUNT = "6ad52f2f4e2aff8fd";
 
-/** An entity the state holds in its type's only collection. */
 const held = (type: string, fields: JsonObject): StateEntity => ({
   type,
   collection: type,
@@ -99,10 +99,6 @@ it("finds the echoed members a wide body's constants hold without searching each
       `constant text ${String(index)}`,
     ]),
   );
-  // Each text is read once for the members it holds, with a few searches per
-  // field besides. Searching every text for every echoed member makes n^2
-  // searches; the spies stop such a search at the bound instead of letting it
-  // run on.
   const allowed = 16 * n;
   let searches = 0;
   const searched = (method: "includes" | "indexOf") => {
@@ -235,4 +231,43 @@ it("accepts an update's re-sent reference with any value, as the entity it names
     others: [],
   }).body;
   expect(body.accepted).toEqual(["title", "parentId"]);
+});
+
+it("bounds work for disjoint dates and includes both edges of the derived window", () => {
+  const day = 86400000;
+  const date = (n: number) =>
+    new Date(Date.UTC(2001, 0, 1) + n * day).toISOString();
+  const entity = Object.fromEntries(
+    Array.from({ length: 4096 }, (_, i) => ["event" + i, date(i)]),
+  );
+  const body = Object.fromEntries(
+    Array.from({ length: 4096 }, (_, i) => ["absent" + i, date(i + 5000)]),
+  );
+  const distanceBudget = Object.keys(body).length + Object.keys(entity).length;
+  const abs = Math.abs;
+  let distanceChecks = 0;
+  const distance = vi.spyOn(Math, "abs").mockImplementation((delta) => {
+    if (++distanceChecks > distanceBudget)
+      throw new Error(
+        "Derived date matching exceeded the distance-check budget",
+      );
+    return abs(delta);
+  });
+  let matched: Set<string>;
+  try {
+    matched = instantMembers(
+      {
+        ...body,
+        event0Start: date(-2),
+        event4095End: date(4097),
+        event0Early: date(-3),
+        unrelated: date(1),
+      },
+      entity,
+      Object.keys(entity).reverse(),
+    );
+  } finally {
+    distance.mockRestore();
+  }
+  expect([...matched]).toEqual(["event0Start", "event4095End"]);
 });

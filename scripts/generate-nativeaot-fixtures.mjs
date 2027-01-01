@@ -71,8 +71,6 @@ const name =
 const binary = join(output, "symbols", name);
 let symbols = "";
 if (process.platform === "linux") {
-  // Preserve the symbol table as an independent oracle while avoiding a full
-  // runtime DWARF import in this metadata-specific lane.
   run(process.env.REA_NATIVEAOT_STRIP ?? "strip", ["--strip-debug", binary]);
   symbols = run(process.env.REA_NATIVEAOT_NM ?? "nm", ["-n", binary]);
   await mkdir(join(output, "stripped"), { recursive: true });
@@ -139,7 +137,6 @@ await writeFile(
     2,
   ) + "\n",
 );
-// A source-built negative input, not a downloaded third-party target.
 if (process.platform === "linux") {
   const source = join(output, "ordinary.c");
   await writeFile(
@@ -153,8 +150,6 @@ if (process.platform === "linux") {
     "-o",
     join(output, "ordinary"),
   ]);
-  // Small source-built producer regressions run in seconds: no executable
-  // patching, large runtime import, or downloaded opaque negative inputs.
   const row = "struct Row { unsigned type, flags; const char *start, *end; };";
   const header =
     "struct Header { unsigned signature; unsigned short major, minor; unsigned flags; unsigned short count; unsigned char size, type; struct Row row; };";

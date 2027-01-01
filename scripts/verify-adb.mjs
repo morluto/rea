@@ -1,9 +1,9 @@
 import { execFile } from "node:child_process";
-import { createHash } from "node:crypto";
-import { readFile, stat } from "node:fs/promises";
+import { stat } from "node:fs/promises";
 import { join, posix } from "node:path";
 import { promisify } from "node:util";
 
+import { sha256File } from "./lib/verifier-file-sha256.mjs";
 import { AdbDeviceAnalysisService } from "../dist/application/adb/AdbDeviceAnalysisService.js";
 import { createAdbDeviceAnalysisProvider } from "../dist/composition/adb.js";
 import { closeVerifierResources } from "./lib/verifier-cleanup.mjs";
@@ -48,8 +48,6 @@ const run = async (operation, input) => {
   return result.value.normalized_result;
 };
 
-// Remove the verifier's own transfer probe with the provider-reported adb
-// client, then confirm through the directory listing that it is gone.
 const removeDeviceProbe = async (binary, serial, devicePath) => {
   const name = "verifier transfer probe removed";
   if (typeof binary !== "string" || binary === "") {
@@ -97,8 +95,6 @@ const verifyTransferRoundtrip = async ({
     overwrite: false,
   });
   if (pushed === null) return;
-  // A successful no-overwrite push proves the verifier created this exact
-  // destination; pull_adb_file deliberately retains device originals.
   try {
     check(
       "push reports matching device-side digest",
@@ -179,7 +175,6 @@ try {
       );
     }
 
-    // Observation tools: processes, window, display, settings, logcat.
     const processes = await run("list_adb_processes", { serial });
     if (processes !== null) {
       check(
@@ -258,8 +253,6 @@ try {
     });
     let pullCandidate = options.pull ?? null;
     if (packages !== null) {
-      // A third-party scope may legitimately be empty (clean emulator images);
-      // completeness is about unparsed lines, not row count.
       check(
         "third-party package listing reports complete coverage",
         packages.coverage === "complete",
@@ -294,9 +287,6 @@ try {
           output_directory: directory,
         });
         if (pull !== null) {
-          // Installed /data/app packages name their APKs base.apk and
-          // split_*.apk; system packages keep arbitrary names, so the lane
-          // checks a non-empty artifact set and verifies each file on disk.
           check(
             "pull returned a non-empty artifact set",
             pull.artifacts.length > 0,
@@ -306,9 +296,7 @@ try {
             const bytes = await stat(artifact.local_path).then(
               (info) => info.size,
             );
-            const digest = createHash("sha256")
-              .update(await readFile(artifact.local_path))
-              .digest("hex");
+            const digest = await sha256File(artifact.local_path);
             check(
               `artifact digest matches on disk: ${artifact.file_name}`,
               bytes === artifact.bytes && digest === artifact.sha256,
@@ -319,8 +307,6 @@ try {
       });
     }
 
-    // File transfer: push one lane-owned file, verify both digests, pull it
-    // back, then clean up the device copy through the same fixed argv surface.
     const transferRootFixture = await VerifierFixture.open({
       prefix: "rea-adb-transfer-",
       private: false,

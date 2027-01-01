@@ -273,11 +273,39 @@ it("indexes a wide body's repeated values once, and only when a string is left t
   expect(reads).toBe(0);
   expect(composer("e0")).toBeUndefined();
   expect(composer("e1")).toBeUndefined();
-  // One read per source to index them, once, and one per composed field.
   expect(reads).toBe(n + 2);
 });
 
 describe("slug spellings", () => {
+  it("uses the held URLs to choose how new titles will spell &", () => {
+    const infer = (title: string, url: string) =>
+      createdComposer(
+        { title: "Night Shift", url: "/notes/night-shift" },
+        [{ field: "title", rule: "echo" }],
+        [{ title, url }],
+      )("url");
+    const slug = { from: "title", as: "slug" };
+    expect(infer("Tide & Wind", "/notes/tide-and-wind")).toEqual({
+      field: "url",
+      rule: "composed",
+      parts: [{ text: "/notes/" }, { ...slug, ampersand: "and" }],
+    });
+    expect(infer("High Tide", "/notes/high-tide")).toEqual({
+      field: "url",
+      rule: "composed",
+      parts: [{ text: "/notes/" }, slug],
+    });
+  });
+
+  it("rejects a spelling that contradicts the URL just created", () => {
+    const compose = createdComposer(
+      { title: "Tide & Wind", url: "/notes/tide-wind" },
+      [{ field: "title", rule: "echo" }],
+      [{ title: "Sun & Sea", url: "/notes/sun-and-sea" }],
+    );
+    expect(compose("url")).toBeUndefined();
+  });
+
   it("spells & in a slug part as the word only when the part says so", () => {
     const parts = (ampersand?: "and") => [
       { text: "/dashboards/f/" },
@@ -358,7 +386,6 @@ describe("slug spellings", () => {
         .map((field) => ({ field, rule: "echo" }));
       return createdComposer(created, rules, held)("url");
     };
-    // Two folder values and four title values give eight combinations.
     expect(inferWithout("workspace")).toEqual({
       field: "url",
       rule: "composed",
@@ -369,7 +396,6 @@ describe("slug spellings", () => {
         { from: "title", as: "value" },
       ],
     });
-    // Three folder values and three title values give nine combinations.
     expect(inferWithout("name")).toBeUndefined();
   });
 });

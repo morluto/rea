@@ -7,13 +7,11 @@ import {
 import type { DesktopAppExportPlan } from "./appExport.js";
 import { INSTALL_SCRIPT } from "./appExportInstall.js";
 
-/** The package as apt takes it: `name`, or `name/release` for a vendor release. */
 export const installName = (plan: DesktopAppExportPlan): string =>
   plan.aptRelease === null
     ? plan.aptPackage
     : `${plan.aptPackage}/${plan.aptRelease}`;
 
-/** A download is fetched when the bundle is put and unpacked by its run script once the apt packages are in. */
 export const downloadDeclarations = ({
   download,
 }: Pick<DesktopAppExportPlan, "download">) =>
@@ -31,11 +29,9 @@ const installedFrom = (plan: DesktopAppExportPlan): string =>
         )
         .join(" and ");
 
-/** The kind of file a download is, as the README names it. */
 export const downloadKind = (download: DownloadInstall): string =>
   download.kind === "appimage" ? "AppImage" : "tarball";
 
-/** What the computer installs, and from where. */
 export const installs = (plan: DesktopAppExportPlan): string =>
   plan.download !== undefined
     ? `\`${plan.download.desktop_entry}\` from its ${downloadKind(plan.download)}, downloaded from

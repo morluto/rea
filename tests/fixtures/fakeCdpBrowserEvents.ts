@@ -2,6 +2,31 @@ import type { WebSocket } from "ws";
 
 import type { FakeCdpCommand, FakeOptions } from "./fakeCdpBrowserTypes.js";
 
+export const consoleEvents =
+  (
+    count: number,
+    finalLevel: "log" | "error" = "log",
+  ): NonNullable<FakeOptions["commandEvents"]> =>
+  (command, origin) => {
+    if (command.method !== "Runtime.enable") return undefined;
+    const session =
+      command.sessionId === undefined ? {} : { sessionId: command.sessionId };
+    return Array.from({ length: count }, (_, index) => ({
+      ...session,
+      method: "Runtime.consoleAPICalled",
+      params: {
+        type: index === count - 1 ? finalLevel : "log",
+        timestamp: index + 1,
+        args: [],
+        stackTrace: {
+          callFrames: [
+            { url: `${origin}/app.js`, lineNumber: 1, columnNumber: 1 },
+          ],
+        },
+      },
+    }));
+  };
+
 export const emitEvents = (
   socket: WebSocket,
   command: FakeCdpCommand,
@@ -154,13 +179,12 @@ const emitSessionTimeline = (
       timestamp: 10,
     });
     event(socket, "Page.frameNavigated", command.sessionId, {
+      type: "Navigation",
       frame: {
         id: "frame-main",
         loaderId: "loader-reload",
         url: allowed,
-        transitionType: "reload",
       },
-      timestamp: 11,
     });
     event(socket, "Page.navigatedWithinDocument", command.sessionId, {
       frameId: "frame-main",
@@ -274,13 +298,6 @@ const emitNetworkEvents = (
   options: FakeOptions,
 ): void => {
   if (command.method !== "Network.enable") return;
-  if (options.navigateDuringObservationUrl !== undefined)
-    event(socket, "Page.frameNavigated", command.sessionId, {
-      frame: {
-        id: "frame-main",
-        url: options.navigateDuringObservationUrl,
-      },
-    });
   const url = `http://127.0.0.1:${String(port)}/api?token=network-secret`;
   event(socket, "Network.requestWillBeSent", command.sessionId, {
     requestId: "request-1",
@@ -498,8 +515,6 @@ const emitCaptureNavigation = (
       : command.method === "Page.captureScreenshot"
         ? options.navigateDuringScreenshotUrl
         : undefined;
-  // Page capture navigation reports its new document's loader, as Chrome
-  // does; the screenshot one omits it, leaving the document unproven.
   if (navigationUrl !== undefined)
     event(socket, "Page.frameNavigated", command.sessionId, {
       frame: {

@@ -1,6 +1,6 @@
-import { appendFile, open, writeFile, type FileHandle } from "node:fs/promises";
+import { appendFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, it, onTestFinished, vi } from "vitest";
+import { expect, it, onTestFinished } from "vitest";
 import { machoImage } from "../../../../src/artifacts/apple/MachoImage.fixture.js";
 import type { AnalysisError } from "../../../../src/domain/analysisErrorBase.js";
 import { projectAnalysisError } from "../../../../src/domain/analysisErrorProjection.js";
@@ -12,8 +12,8 @@ import {
   nativeMachoTargetForFile,
 } from "../../../fixtures/nativeCommands.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
+import { interceptFileHandles } from "../../../support/interceptFileHandles.js";
 
-/** A thin arm64 image whose LC_ENCRYPTION_INFO_64 marks 0x4000-0x8000 as ciphertext. */
 const encryptedImage = (): Uint8Array => {
   const command = new Uint8Array(24);
   const view = new DataView(command.buffer);
@@ -71,7 +71,6 @@ it("reads encryption from the bound file and names the ciphertext bytes", async 
   );
 });
 
-/** Replay fixture output while appending to the target once lipo reads it. */
 class MutatingRunner extends NativeFixtureRunner {
   constructor(private readonly path: string) {
     super(thinLipo);
@@ -93,28 +92,22 @@ it("refuses facts when the file changes while the tools inspect it", async () =>
   });
 });
 
-/** Make only the admitted descriptor's close reject until released. */
 const failingClose = async (onClosed?: () => void) => {
-  const probe = await open(await writeTarget(), "r");
-  const prototype = Object.getPrototypeOf(probe) as FileHandle;
-  await probe.close();
   const state = { failing: onClosed === undefined, attempts: 0 };
-  const original = prototype.stat;
-  const stat = vi
-    .spyOn(prototype, "stat")
-    .mockImplementationOnce(async function (
-      this: FileHandle,
-      ...args: Parameters<FileHandle["stat"]>
-    ) {
-      const release = this.close.bind(this);
-      this.close = async () => {
+  const stat = interceptFileHandles(
+    "stat",
+    async ({ handle, args, run }) => {
+      const release = handle.close.bind(handle);
+      handle.close = async () => {
         state.attempts += 1;
         if (state.failing) throw new Error("macho target close failed");
         await release();
         onClosed?.();
       };
-      return Reflect.apply(original, this, args);
-    });
+      return run(...args);
+    },
+    { once: true },
+  );
   onTestFinished(() => {
     stat.mockRestore();
     state.failing = false;
@@ -122,7 +115,6 @@ const failingClose = async (onClosed?: () => void) => {
   return state;
 };
 
-/** The finished report survives a failure that arrives after the read completed. */
 const expectRetainedReport = (error: AnalysisError) => {
   const report = inspectMachoSchema.parse(
     (error.partialObservation as { normalized_result?: unknown } | undefined)

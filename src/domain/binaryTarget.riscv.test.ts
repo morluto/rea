@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseExecutableHeader } from "./binaryTarget.js";
+import { elf } from "./binaryTarget.fixture.js";
 
 const header = (
   little: boolean,
@@ -7,24 +8,7 @@ const header = (
   flags = 0x5,
   type = 2,
   machine = 243,
-): Buffer => {
-  const bytes = Buffer.alloc(bits === 32 ? 52 : 64);
-  bytes.set([0x7f, 0x45, 0x4c, 0x46, bits === 32 ? 1 : 2, little ? 1 : 2, 1]);
-  if (little) {
-    bytes.writeUInt16LE(type, 16);
-    bytes.writeUInt16LE(machine, 18);
-    bytes.writeUInt32LE(1, 20);
-    bytes.writeUInt16LE(bits === 32 ? 52 : 64, bits === 32 ? 40 : 52);
-    bytes.writeUInt32LE(flags, bits === 32 ? 36 : 48);
-  } else {
-    bytes.writeUInt16BE(type, 16);
-    bytes.writeUInt16BE(machine, 18);
-    bytes.writeUInt32BE(1, 20);
-    bytes.writeUInt16BE(bits === 32 ? 52 : 64, bits === 32 ? 40 : 52);
-    bytes.writeUInt32BE(flags, bits === 32 ? 36 : 48);
-  }
-  return bytes;
-};
+): Buffer => elf(bits === 32 ? 1 : 2, little ? 1 : 2, machine, { type, flags });
 
 describe("RISC-V ELF header boundaries", () => {
   it.each([

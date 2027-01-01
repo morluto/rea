@@ -1,6 +1,5 @@
 import { rename } from "node:fs/promises";
 
-/** Attempt the inode-preserving parent swap; Windows may refuse it while the child is open. */
 export const renameOpenParent = async (
   from: string,
   to: string,

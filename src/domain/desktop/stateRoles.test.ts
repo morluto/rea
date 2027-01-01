@@ -10,107 +10,88 @@ import {
   type DesktopRoleFacts,
 } from "./stateRoles.js";
 
+const desktopRoleFacts = (
+  overrides: Partial<DesktopRoleFacts>,
+): DesktopRoleFacts => ({
+  home: "/home/ada",
+  stateDirectories: [],
+  stateTails: [],
+  selectedRoots: [],
+  selections: [],
+  titles: [],
+  openedFiles: new Set(),
+  ...overrides,
+});
+
+type StateReason = Parameters<typeof stateRole>[0][number];
+
+const OPENED = "opened_by_application";
+const TITLE = "named_in_window_title";
+const SELECTED = "selected_path";
+const DIRECTORY = "state_directory";
+const SERVICE = "desktop_service";
+
 describe("stateRole", () => {
-  it("ranks application evidence above documents and shared desktop files", () => {
-    expect(stateRole(["state_directory"])).toBe("application_state");
-    expect(stateRole(["dconf_application_keys", "desktop_service"])).toBe(
-      "application_state",
-    );
-    expect(stateRole(["state_directory", "desktop_service"])).toBe(
-      "shared_desktop",
-    );
-    expect(stateRole(["named_in_window_title"])).toBe("document");
-    expect(stateRole(["desktop_service"])).toBe("shared_desktop");
-    expect(stateRole([])).toBe("unrelated");
+  it.each<[ReturnType<typeof stateRole>, readonly StateReason[]]>([
+    ["application_state", [DIRECTORY]],
+    ["application_state", ["dconf_application_keys", SERVICE]],
+    ["application_state", [OPENED]],
+    ["shared_desktop", [DIRECTORY, SERVICE]],
+    ["shared_desktop", [SERVICE]],
+    ["shared_desktop", [OPENED, SERVICE]],
+    ["shared_desktop", [OPENED, TITLE, SELECTED, "desktop_trash"]],
+    ["document", [TITLE]],
+    ["document", [OPENED, TITLE]],
+    ["document", [OPENED, SELECTED]],
+    ["unrelated", []],
+  ])("is %s for %j", (role, reasons) => {
+    expect(stateRole(reasons)).toBe(role);
   });
 
-  it("treats a file the application holds open as a document when a title or the caller names it", () => {
-    expect(stateRole(["opened_by_application", "named_in_window_title"])).toBe(
-      "document",
-    );
-    expect(stateRole(["opened_by_application", "selected_path"])).toBe(
-      "document",
-    );
-    expect(stateRole(["opened_by_application"])).toBe("application_state");
-    expect(stateRole(["opened_by_application", "desktop_service"])).toBe(
-      "shared_desktop",
-    );
-  });
-
-  it("makes a selected file a document, or the application's state under a hidden folder of the home", () => {
-    expect(
-      stateRole(["selected_path"], "Documents/Scores/Morning_Song.mscz"),
-    ).toBe("document");
-    expect(
-      stateRole(["selected_path"], ".config/MuseScore/MuseScore3.ini"),
-    ).toBe("application_state");
-    expect(stateRole(["selected_path"], ".museScorerc")).toBe(
-      "application_state",
-    );
-    expect(stateRole(["selected_path"], null)).toBe("document");
-    expect(
-      stateRole(
-        ["selected_path", "named_in_window_title"],
-        ".local/share/app/notes.txt",
-      ),
-    ).toBe("document");
-  });
-
-  it("keeps a lock the app holds under a selected folder from being a document, unless a title names it", () => {
-    expect(stateRole(["selected_path"], "Documents/.~lock.today.txt#")).toBe(
-      "application_state",
-    );
-    expect(stateRole(["selected_path"], "Documents/lockfile")).toBe(
-      "application_state",
-    );
-    // A sibling-lock name stays a document. A lone notes.lck is opened; one
-    // beside its file is left out of the seed by isLockFile.
-    expect(stateRole(["selected_path"], "Documents/.household.gsb.lock")).toBe(
-      "document",
-    );
-    expect(stateRole(["selected_path"], "Documents/plan.vym.lock")).toBe(
-      "document",
-    );
-    expect(
-      stateRole(["selected_path"], "Documents/household.gnucash.LCK"),
-    ).toBe("document");
-    expect(stateRole(["selected_path"], "Documents/notes.lck")).toBe(
-      "document",
-    );
-    expect(
-      stateRole(
-        ["selected_path", "named_in_window_title"],
-        "Documents/.~lock.today.txt#",
-      ),
-    ).toBe("document");
-  });
-
-  it("keeps a file in the desktop Trash shared, whatever else names it", () => {
-    expect(
-      stateRole([
-        "opened_by_application",
-        "named_in_window_title",
-        "selected_path",
-        "desktop_trash",
-      ]),
-    ).toBe("shared_desktop");
+  it.each([
+    ["document", null],
+    ["document", "Documents/Scores/Morning_Song.mscz"],
+    ["document", "Documents/.household.gsb.lock"],
+    ["document", "Documents/plan.vym.lock"],
+    ["document", "Documents/household.gnucash.LCK"],
+    ["document", "Documents/notes.lck"],
+    ["application_state", ".config/MuseScore/MuseScore3.ini"],
+    ["application_state", ".museScorerc"],
+    ["application_state", "Documents/.~lock.today.txt#"],
+    ["application_state", "Documents/lockfile"],
+  ])("is %s for the selected file %s unless a title names it", (role, path) => {
+    expect(stateRole([SELECTED], path)).toBe(role);
+    expect(stateRole([SELECTED, TITLE], path)).toBe("document");
   });
 });
+
+const captureOf = (
+  home: string,
+  state: object,
+  stateDirectories: readonly object[] = [],
+) =>
+  ({
+    host: { home },
+    application: { state_directories: stateDirectories },
+    state,
+    session: { windows: [], opened_files: [] },
+  }) as unknown as DesktopApplicationCapture;
 
 describe("roleFacts", () => {
   it("keeps a log the caller selected even when that path is also a state directory", () => {
     const home = "/home/ada";
     const log = `${home}/.notes.log`;
-    const facts = roleFacts({
-      host: { home },
-      application: { state_directories: [{ path: log }] },
-      state: {
-        content_roots: [log],
-        state_directories: [log],
-        selected_paths: [{ path: log, physical: log }],
-      },
-      session: { windows: [], opened_files: [] },
-    } as unknown as DesktopApplicationCapture);
+    const facts = roleFacts(
+      captureOf(
+        home,
+        {
+          content_roots: [log],
+          state_directories: [log],
+          selected_paths: [{ path: log, physical: log }],
+        },
+        [{ path: log }],
+      ),
+    );
 
     expect(facts.selectedRoots).toEqual([log]);
   });
@@ -118,15 +99,9 @@ describe("roleFacts", () => {
 
 describe("stateReasons", () => {
   it("matches a window title only where the file name stands on its own", () => {
-    const facts: DesktopRoleFacts = {
-      home: "/home/ada",
-      stateDirectories: [],
-      stateTails: [],
-      selectedRoots: [],
-      selections: [],
+    const facts = desktopRoleFacts({
       titles: ["*today.txt (~/Documents/plan.md) - Notes"],
-      openedFiles: new Set(),
-    };
+    });
     const reasons = (path: string) => stateReasons(facts, path, [], false);
 
     expect(reasons("/home/ada/Documents/today.txt")).toEqual([
@@ -139,8 +114,21 @@ describe("stateReasons", () => {
     expect(reasons("/home/ada/Documents/today.tx")).toEqual([]);
   });
 
+  it.each([
+    ["𐐀notes.txt", ["opened_by_application"]],
+    ["notes.txt𐐀", ["opened_by_application"]],
+    ["📄notes.txt", ["opened_by_application", "named_in_window_title"]],
+    ["notes.txt📄", ["opened_by_application", "named_in_window_title"]],
+  ])("attributes an opened file using the boundary in %s", (name, reasons) => {
+    const path = "/home/ada/notes.txt";
+    const facts = desktopRoleFacts({
+      titles: [`${name} - Editor`],
+      openedFiles: new Set([path]),
+    });
+    expect(stateReasons(facts, path, [], false)).toEqual(reasons);
+  });
+
   it("names a file by its whole name or path, never by a folder segment, a cache or a dconf database", () => {
-    // CherryTree shows the document's folder, whose path holds the segment "user".
     const cherry = [
       "home-notebook.ctd - /home/user/Documents - CherryTree 1.1.2",
     ];
@@ -154,7 +142,6 @@ describe("stateReasons", () => {
     expect(named("/home/user/.cache/app/home-notebook.ctd", cherry)).toBe(
       false,
     );
-    // A name without an extension still matches standing alone, or by its path.
     expect(named("/home/user/src/Makefile", ["Makefile - Editor"])).toBe(true);
     expect(named("/home/user/src/Makefile", ["~/src/Makefile - Editor"])).toBe(
       true,
@@ -170,30 +157,20 @@ describe("stateReasons", () => {
   it("matches the selected symlink spelling when the window names it", () => {
     const physical = "/home/ada/Music/blob.mscz";
     const selected = "/home/ada/.scores/current.mscz";
-    const facts: DesktopRoleFacts = {
-      home: "/home/ada",
-      stateDirectories: [],
-      stateTails: [],
+    const facts = desktopRoleFacts({
       selectedRoots: [physical],
       selections: [{ path: selected, physical }],
       titles: ["current.mscz - MuseScore"],
-      openedFiles: new Set(),
-    };
+    });
     const reasons = stateReasons(facts, physical, [], false);
     expect(reasons).toContain("named_in_window_title");
     expect(stateRole(reasons, ".scores/current.mscz")).toBe("document");
   });
 
   it("marks the desktop Trash, where a file the user deleted keeps its name", () => {
-    const facts: DesktopRoleFacts = {
-      home: "/home/ada",
-      stateDirectories: [],
-      stateTails: [],
-      selectedRoots: [],
-      selections: [],
+    const facts = desktopRoleFacts({
       titles: ["poster.svg - Inkscape"],
-      openedFiles: new Set(),
-    };
+    });
     const reasons = (path: string) => stateReasons(facts, path, [], false);
 
     expect(reasons("/home/ada/.local/share/Trash/files/poster.svg")).toEqual([
@@ -211,15 +188,10 @@ describe("stateReasons", () => {
 
 describe("stateReasons for state directories", () => {
   it("counts a folder beside a state directory whose name differs only in letter case, as GIMP's ~/.config/GIMP does", () => {
-    const facts: DesktopRoleFacts = {
-      home: "/home/ada",
+    const facts = desktopRoleFacts({
       stateDirectories: ["/data/ada/.config/gimp"],
       stateTails: [".config/gimp"],
-      selectedRoots: [],
-      selections: [],
-      titles: [],
-      openedFiles: new Set(),
-    };
+    });
     const reasons = (path: string) => stateReasons(facts, path, [], false);
 
     expect(reasons("/data/ada/.config/GIMP/2.10/sessionrc")).toEqual([
@@ -241,12 +213,9 @@ describe("sqliteSidecarRoots", () => {
     const wal = `${database}-wal`;
     const journal = `${database}-journal`;
     const sidecars = (roots: string[]) =>
-      roleFacts({
-        host: { home: "/home/ada" },
-        application: { state_directories: [] },
-        state: { content_roots: roots, selected_paths: [] },
-        session: { windows: [], opened_files: [] },
-      } as unknown as DesktopApplicationCapture).sqliteSidecars;
+      roleFacts(
+        captureOf("/home/ada", { content_roots: roots, selected_paths: [] }),
+      ).sqliteSidecars;
     expect(sidecars([database, wal, journal])).toEqual(new Set([wal, journal]));
     expect(sidecars([wal])).toEqual(new Set());
   });
@@ -256,19 +225,16 @@ describe("sqliteSidecarRoots", () => {
     const report = `${home}/Documents/report`;
     const journal = `${report}-journal`;
     const database = `${home}/Documents/books.db`;
-    const facts = roleFacts({
-      host: { home },
-      application: { state_directories: [] },
-      state: {
+    const facts = roleFacts(
+      captureOf(home, {
         content_roots: [report, journal, database, `${database}-journal`],
         selected_paths: [report, journal, database].map((path) => ({
           path,
           physical: path,
           kind: "file",
         })),
-      },
-      session: { windows: [], opened_files: [] },
-    } as unknown as DesktopApplicationCapture);
+      }),
+    );
     expect(facts.sqliteSidecars).toEqual(new Set([`${database}-journal`]));
     expect(facts.selectedRoots).toContain(journal);
     expect(
@@ -284,19 +250,16 @@ describe("sqliteSidecarRoots", () => {
     const report = `${home}/Projects/report`;
     const journal = `${home}/Projects/report-journal`;
     const database = `${home}/Documents/books.db`;
-    const facts = roleFacts({
-      host: { home },
-      application: { state_directories: [] },
-      state: {
+    const facts = roleFacts(
+      captureOf(home, {
         content_roots: [report, journal, database, `${database}-journal`],
         selected_paths: [
           { path: report, physical: report, kind: "directory" },
           { path: journal, physical: journal, kind: "directory" },
           { path: database, physical: database, kind: "file" },
         ],
-      },
-      session: { windows: [], opened_files: [] },
-    } as unknown as DesktopApplicationCapture);
+      }),
+    );
 
     expect(facts.sqliteSidecars).toEqual(new Set([`${database}-journal`]));
     expect(facts.selectedRoots).toEqual(
@@ -324,15 +287,10 @@ describe("isApplicationDconfGroup", () => {
 
 describe("stateReasons for a state directory the app names with its version", () => {
   it("counts TreeLine's ~/.treeline-3.1 beside ~/.treeline, and a numbered folder alike, never another app's longer name", () => {
-    const facts: DesktopRoleFacts = {
-      home: "/home/ada",
+    const facts = desktopRoleFacts({
       stateDirectories: ["/home/ada/.treeline"],
       stateTails: [".treeline"],
-      selectedRoots: [],
-      selections: [],
-      titles: [],
-      openedFiles: new Set(),
-    };
+    });
     const reasons = (path: string) => stateReasons(facts, path, [], false);
 
     expect(reasons("/home/ada/.treeline-3.1/settings.ini")).toEqual([

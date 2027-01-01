@@ -6,8 +6,6 @@ const cleanupDenial = vi.hoisted(() => ({
   reason: undefined as string | undefined,
 }));
 
-// Keep real process-group cleanup, then report the selected denial so the
-// doctor's late cleanup failure is observed without leaking the fixture.
 vi.mock("./process/ProcessOwnership.js", async (importOriginal) => {
   const original =
     await importOriginal<typeof import("./process/ProcessOwnership.js")>();

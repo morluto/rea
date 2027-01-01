@@ -14,12 +14,14 @@ import { createDirectAnalysis } from "../../src/composition/directAnalysis.js";
 import type { AnalysisError } from "../../src/domain/analysisErrorBase.js";
 import { type Evidence, parseEvidence } from "../../src/domain/evidence.js";
 import type { Result } from "../../src/domain/result.js";
+import { projectAppleApplicationEvidence } from "../../src/application/apple/AppleApplicationGraph.js";
+import type { EvidenceLookup } from "../../src/application/EvidenceInputResolver.js";
+import { ArtifactResourceScope } from "../../src/resources/index.js";
 import type { InventoryProjectionEvidenceResult } from "../../src/application/InventoryProjectionEvidence.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 
 const { runProviderAnalysis } = createDirectAnalysis({});
 
-/** Assert a projection succeeded and return its Evidence for schema parsing. */
 export const requireSuccessfulProjection = (
   result: Result<InventoryProjectionEvidenceResult, AnalysisError>,
 ): Evidence => {
@@ -27,7 +29,14 @@ export const requireSuccessfulProjection = (
   return result.value.evidence;
 };
 
-/** Write one synthetic ZIP application package from literal entries. */
+export const projectAppleApplication = (
+  input: unknown,
+  lookup?: EvidenceLookup,
+): Promise<Result<InventoryProjectionEvidenceResult, AnalysisError>> =>
+  projectAppleApplicationEvidence(input, lookup, {
+    resources: new ArtifactResourceScope(),
+  });
+
 export const writeApplicationZip = async (
   prefix: string,
   filename: string,
@@ -50,20 +59,16 @@ export const writeApplicationZip = async (
   return path;
 };
 
-/** Build inventory Evidence for a written package through the real pipeline. */
 export const inventoryApplicationPackage = async (
   path: string,
+  operation: "inventory_artifact" | "inspect_artifact" = "inventory_artifact",
 ): Promise<Evidence> =>
   parseEvidence(
-    await runProviderAnalysis(path, "inventory_artifact", {}).then(
+    await runProviderAnalysis(path, operation, {}).then(
       projectCliAnalysisResult,
     ),
   );
 
-/**
- * Project the same inventory Evidence twice and return the schema-parsed
- * result, failing when the two projections are not byte-identical.
- */
 export const requireDeterministicProjection = <Schema extends z.ZodType>(
   project: (input: {
     inventory_evidence: readonly Evidence[];
@@ -85,21 +90,11 @@ export const requireDeterministicProjection = <Schema extends z.ZodType>(
   return schema.parse(left.normalized_result);
 };
 
-/**
- * Build inventory Evidence from a ZIP that is neither an APK nor an IPA.
- * Both mobile projections must reject it with an AnalysisInputError.
- */
 export const createNonApplicationZipInventory = async (
   prefix: string,
 ): Promise<Evidence> => {
-  const root = await createTestTempDirectory(prefix);
-  const path = join(root, "fixture.zip");
-  const writer = new ZipWriter(new Uint8ArrayWriter());
-  await writer.add("one.js", new TextReader("one"));
-  await writeFile(path, await writer.close());
-  return parseEvidence(
-    await runProviderAnalysis(path, "inventory_artifact", {}).then(
-      projectCliAnalysisResult,
-    ),
-  );
+  const path = await writeApplicationZip(prefix, "fixture.zip", [
+    { path: "one.js", content: "one" },
+  ]);
+  return inventoryApplicationPackage(path);
 };

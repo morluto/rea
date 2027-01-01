@@ -369,8 +369,6 @@ const outcomeFindings = (
       );
       continue;
     }
-    // The contract has no run-pair identity. Compare every retained semantic variant,
-    // allowing repeated observations without inventing a pairing from input order.
     const variants = new Map<string, Set<"cli" | "mcp">>();
     for (const outcome of outcomes) {
       const semantic = JSON.stringify([

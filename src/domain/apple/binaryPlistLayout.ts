@@ -1,9 +1,5 @@
 import { err, ok, type Result } from "../result.js";
 
-/**
- * Preserve REA's source integer interpretation, including uint64
- * wrapping for unusual widths. Callers own byte-range and safe-number admission.
- */
 export const readBinaryPlistUnsigned64 = (
   bytes: Uint8Array,
   offset: number,
@@ -18,7 +14,19 @@ export const readBinaryPlistUnsigned64 = (
   return value;
 };
 
-/** Raw declarations tied to one source or decoder-copy byte representation. */
+export const writeBinaryPlistUnsigned = (
+  bytes: Uint8Array,
+  offset: number,
+  width: number,
+  value: bigint,
+): void => {
+  let remaining = value;
+  for (let byte = width - 1; byte >= 0; byte -= 1) {
+    bytes[offset + byte] = Number(remaining & 0xffn);
+    remaining >>= 8n;
+  }
+};
+
 export interface BinaryPlistLayout {
   readonly trailerOffset: number;
   readonly offsetWidth: number;
@@ -30,7 +38,6 @@ export interface BinaryPlistLayout {
   readonly objectOffsets: () => Generator<bigint>;
 }
 
-/** Observe declarations only; signature, bounds, capacities and reachability remain caller policy. */
 export const readBinaryPlistLayout = (
   bytes: Uint8Array,
 ): Result<

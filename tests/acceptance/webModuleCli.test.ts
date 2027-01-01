@@ -1,14 +1,11 @@
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import { providerlessMcp } from "../support/mcp/providerlessMcp.js";
 import { mkdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, onTestFinished } from "vitest";
+import { expect } from "vitest";
 import { createWebModuleTraceService } from "../../src/composition/webModules.js";
-import { createServer } from "../../src/server/createServer.js";
-import { createTestBinarySession } from "../fixtures/binarySession.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { webModuleArtifactsFixture } from "../fixtures/webModuleTrace.js";
 import { cliTest } from "../support/cli/cliFixture.js";
-import { createMcpSchemaValidation } from "../fixtures/mcpSchemaValidation.js";
 
 cliTest(
   "accepts zero-based numeric source indices and returns the same engine-free CLI/MCP trace",
@@ -49,7 +46,6 @@ cliTest(
       cwd: root,
       environment: {
         ...environment,
-        // This single CLI invocation cannot reuse a newly written cache.
         NODE_DISABLE_COMPILE_CACHE: "1",
       },
     });
@@ -69,28 +65,9 @@ cliTest(
         ],
       },
     });
-    const session = createTestBinarySession(() => {
-      throw new Error("no binary acquisition");
+    const { client } = await providerlessMcp({
+      webModuleTrace: createWebModuleTraceService(environment),
     });
-    const server = createServer(
-      { kind: "session", session },
-      {
-        webModuleTrace: createWebModuleTraceService(environment),
-      },
-    );
-    const client = new Client(
-      { name: "module-cli-parity", version: "1" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
-    );
-    onTestFinished(async () => {
-      await client.close();
-      await server.close();
-      await session.close();
-    });
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
-    await server.connect(serverTransport);
-    await client.connect(clientTransport);
     const response = await client.callTool({
       name: "trace_web_module_imports",
       arguments: { manifest_path: manifestPath, script_index: 0 },
@@ -98,9 +75,8 @@ cliTest(
     expect(response.isError).not.toBe(true);
     const expected = cliResponse.json;
     expect(response.structuredContent).toEqual(expected);
-    // The CLI renders native separators; MCP keeps the caller's spelling and
-    // still selects the same manifest root from a forward-slash Windows path.
     const forwardSlash = manifestPath.replaceAll("\\", "/");
+    if (forwardSlash === manifestPath) return;
     const forward = await client.callTool({
       name: "trace_web_module_imports",
       arguments: { manifest_path: forwardSlash, script_index: 0 },

@@ -1,3 +1,5 @@
+import { isAborted } from "../domain/analysisErrorCore.js";
+import { sameFileStatStamp } from "../filesystem/FileStatStamp.js";
 import { regularFileCancellation } from "../filesystem/OwnedRegularFile.js";
 import type { BigIntStats } from "node:fs";
 import type { FileHandle } from "node:fs/promises";
@@ -17,11 +19,7 @@ import {
   filesystemFailureDetail,
   safeSize,
 } from "./ReferenceSourceReaderErrors.js";
-import {
-  isAborted,
-  sameFile,
-  validateDirectory,
-} from "./ReferenceSourceReaderValidate.js";
+import { validateDirectory } from "./ReferenceSourceReaderValidate.js";
 import type { ReferenceSourceEntry } from "./ReferenceSourceReaderTypes.js";
 import type { StableFileRequest } from "./ReferenceSourceReaderTraversal.js";
 
@@ -69,7 +67,7 @@ const prepareFileRead = async (
     };
   }
   const before = await handle.stat({ bigint: true });
-  if (!sameFile(expected, before)) {
+  if (!sameFileStatStamp(expected, before)) {
     return {
       status: "failed",
       entry: entryFailure(
@@ -84,7 +82,6 @@ const prepareFileRead = async (
   return { status: "ready", before };
 };
 
-/** Read a stable-size file through its borrowed descriptor; growth is a change. */
 export const readFileContents = async (request: {
   readonly handle: {
     read(
@@ -113,7 +110,6 @@ export const readFileContents = async (request: {
           total,
         ),
       };
-    // One extra byte detects growth without allocating a full chunk at EOF.
     const remaining = request.expectedSize - BigInt(total);
     const chunkBytes =
       remaining >= BigInt(READ_CHUNK_BYTES)
@@ -180,7 +176,7 @@ const finalizeFileRead = async (
       total,
       parentAfter.localDiagnostic,
     );
-  if (!sameFile(parentBefore.stats, parentAfter.stats))
+  if (!sameFileStatStamp(parentBefore.stats, parentAfter.stats))
     return entryFailure(
       path,
       "file",
@@ -188,7 +184,7 @@ const finalizeFileRead = async (
       "Parent directory changed while file was read",
       total,
     );
-  if (!sameFile(before, after) || BigInt(total) !== after.size)
+  if (!sameFileStatStamp(before, after) || BigInt(total) !== after.size)
     return entryFailure(
       path,
       "file",

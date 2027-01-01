@@ -17,14 +17,16 @@ import { promisify } from "node:util";
 import { expect, it, vi } from "vitest";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { createDeferred } from "../../fixtures/deferred.js";
 import { writeFakeXcrun } from "../../fixtures/darwinHelperToolchain.js";
+import { withCacheOutsideInput } from "../../../src/filesystem/cacheWriteScope.js";
 import { waitFor } from "../../support/testWait.js";
 import {
-  aclListingGrantsWrite,
   createDarwinHelperCache,
   darwinHelperCacheDirectory,
   defaultDarwinHelperCacheDirectory,
 } from "../../../src/process/DarwinHelperCache.js";
+import { aclListingGrantsWrite } from "../../../src/process/PrivateCacheDirectory.js";
 import { createDarwinProcessRunTokenReader } from "../../../src/process/DarwinProcessRunTokenReader.js";
 import { createSystemProcessOwnershipHost } from "../../../src/process/ProcessOwnershipObservation.js";
 
@@ -38,7 +40,6 @@ const exists = (path: string): Promise<boolean> =>
     () => false,
   );
 
-/** One cache over fixture sources and toolchain, plus a helper to publish. */
 const fixtureCache = async (
   prefix: string,
   { rootParent = "cache", stalledLookups = false } = {},
@@ -61,6 +62,65 @@ const fixtureCache = async (
   return { directory, source, compiled, root, xcrun, create };
 };
 
+it.runIf(posix)(
+  "keeps helper lookup and publication outside linked input roots until the last overlapping request settles",
+  async () => {
+    const fixture = await fixtureCache("rea-helper-cache-input-");
+    const input = join(fixture.directory, "application");
+    await mkdir(input);
+    await symlink(input, dirname(fixture.root));
+    const cache = fixture.create();
+    const root = await realpath(input);
+    await withCacheOutsideInput(root, async () => {
+      expect(await cache.lookup()).toEqual({ kind: "unavailable" });
+      expect(await readdir(input)).toEqual([]);
+    });
+    const key = await missKey(cache);
+    const outside = await realpath(fixture.xcrun.sdk);
+    const publish = createDeferred<void>();
+    const first = withCacheOutsideInput(outside, async () => {
+      await publish.promise;
+      return cache.publish(key, fixture.compiled);
+    });
+    await withCacheOutsideInput(root, async () => {
+      const failure = new Error("aborted");
+      await expect(
+        withCacheOutsideInput(root, () => Promise.reject(failure)),
+      ).rejects.toBe(failure);
+      publish.resolve();
+      expect(await first).toBeUndefined();
+      expect(await readdir(fixture.root)).toEqual([]);
+    });
+    const executable = await cache.publish(key, fixture.compiled);
+    expect(executable).toBeDefined();
+    expect(await cache.lookup()).toEqual({ kind: "hit", executable });
+    await cache.close();
+  },
+);
+
+it.runIf(posix)(
+  "shares one cold compilation without caching inside a joining request's input",
+  async () => {
+    const fixture = await fixtureCache("rea-helper-cache-shared-");
+    const reader = createDarwinProcessRunTokenReader({
+      compiler: { kind: "xcrun", executable: fixture.xcrun.executable },
+      helperCacheDirectory: fixture.root,
+    });
+    const outside = await realpath(fixture.xcrun.sdk);
+    const inside = await realpath(fixture.directory);
+    try {
+      const first = withCacheOutsideInput(outside, () => reader.prepare());
+      const second = withCacheOutsideInput(inside, () => reader.prepare());
+      const [a, b] = await Promise.all([first, second]);
+      expect(a).toBe(b);
+      expect(await fixture.xcrun.compilations()).toBe(1);
+      expect(await exists(fixture.root)).toBe(false);
+    } finally {
+      await reader.close();
+    }
+  },
+);
+
 const missKey = async (
   cache: ReturnType<typeof createDarwinHelperCache>,
 ): Promise<string> => {
@@ -77,7 +137,6 @@ it.skipIf(!posix)(
     const keys = [await missKey(fixture.create())];
     await writeFile(fixture.source, "// helper source v2\n");
     keys.push(await missKey(fixture.create()));
-    // An in-place compiler or SDK update keeps paths but changes identity.
     await writeFile(fixture.xcrun.swiftc, "compiler v2 (longer)");
     keys.push(await missKey(fixture.create()));
     const later = new Date(Date.now() + 60_000);
@@ -124,11 +183,9 @@ it.skipIf(!posix)(
       const key = await missKey(cache);
       expect(await cache.publish(key, fixture.compiled), name).toBeDefined();
       await corrupt(join(fixture.root, key));
-      // Opening the FIFO must not wait for a writer.
       expect(await fixture.create().lookup(), name).toEqual({
         kind: "unavailable",
       });
-      // Removal could race another process that verified this path.
       expect(await exists(join(fixture.root, key)), name).toBe(true);
       await chmod(join(fixture.root, key), 0o700);
       await rm(join(fixture.root, key), { recursive: true, force: true });
@@ -157,7 +214,6 @@ it.skipIf(!posix)(
     );
     expect(await readdir(loose.root)).toEqual([]);
 
-    // Another user could rename the verified entry out of a shared parent.
     const shared = await fixtureCache("rea-helper-cache-shared-parent-", {
       rootParent: "shared/cache",
     });
@@ -229,7 +285,6 @@ it("shares a helper only for the default toolchain and an absolute home", () => 
       ...overrides,
     });
   expect(select({})).toBe("/Users/analyst/Library/Caches/rea/process-helper");
-  // An empty module cache setting keeps the default, as documented.
   expect(select({ moduleCachePath: "" })).toBe(
     "/Users/analyst/Library/Caches/rea/process-helper",
   );
@@ -240,13 +295,68 @@ it("shares a helper only for the default toolchain and an absolute home", () => 
 });
 
 it("keeps the caller's home path segments instead of normalizing them", () => {
-  // A symlink followed by `..` must resolve on the filesystem, not lexically.
   expect(defaultDarwinHelperCacheDirectory("/Users/analyst/link/../home")).toBe(
     "/Users/analyst/link/../home/Library/Caches/rea/process-helper",
   );
 });
 
-it.skipIf(!posix).each(["cache lookup", "reader preparation"] as const)(
+it.skipIf(!posix)(
+  "checks the selected Swift tools at discovery and compiles only for launch",
+  async () => {
+    const directory = await createTestTempDirectory("rea-helper-discovery-");
+    const xcrun = await writeFakeXcrun(directory);
+    await chmod(xcrun.swiftc, 0o755);
+    const host = createSystemProcessOwnershipHost("darwin", process.env, {
+      darwinCompiler: { kind: "xcrun", executable: xcrun.executable },
+    });
+    try {
+      await host.prepare?.(undefined, "discovery");
+      expect(await xcrun.compilations()).toBe(0);
+      await rm(xcrun.sdk, { recursive: true });
+      await expect(
+        host.prepare?.(undefined, "discovery"),
+      ).rejects.toMatchObject({
+        name: "DarwinProcessOwnershipInspectionError",
+      });
+      await mkdir(xcrun.sdk);
+      await host.prepare?.();
+      expect(await xcrun.compilations()).toBe(1);
+      await rm(xcrun.executable);
+      await host.prepare?.(undefined, "discovery");
+      expect(await xcrun.compilations()).toBe(1);
+    } finally {
+      await host.close?.();
+    }
+  },
+);
+
+it.skipIf(!posix)(
+  "checks a direct Swift compiler without running it and notices a repair",
+  async () => {
+    const directory = await createTestTempDirectory("rea-direct-toolchain-");
+    const xcrun = await writeFakeXcrun(directory);
+    const host = createSystemProcessOwnershipHost("darwin", {
+      REA_DARWIN_SWIFTC_PATH: xcrun.swiftc,
+      SDKROOT: xcrun.sdk,
+    });
+    try {
+      await expect(
+        host.prepare?.(undefined, "discovery"),
+      ).rejects.toMatchObject({
+        name: "DarwinProcessOwnershipInspectionError",
+      });
+      await chmod(xcrun.swiftc, 0o755);
+      await host.prepare?.(undefined, "discovery");
+      expect(await xcrun.compilations()).toBe(0);
+    } finally {
+      await host.close?.();
+    }
+  },
+);
+
+it
+  .skipIf(!posix)
+  .each(["cache lookup", "reader preparation", "toolchain discovery"] as const)(
   "cancels both stalled toolchain commands during %s",
   async (operation) => {
     const { create, xcrun, root } = await fixtureCache(
@@ -268,7 +378,9 @@ it.skipIf(!posix).each(["cache lookup", "reader preparation"] as const)(
     const result = (
       "lookup" in owner
         ? owner.lookup(controller.signal)
-        : owner.prepare(controller.signal)
+        : operation === "toolchain discovery"
+          ? owner.checkPrerequisites(controller.signal)
+          : owner.prepare(controller.signal)
     )
       .catch((cause: unknown) => cause)
       .finally(() => {
@@ -286,9 +398,21 @@ it.skipIf(!posix).each(["cache lookup", "reader preparation"] as const)(
         '["--show-sdk-path"]',
       ]);
       expect(settled).toBe(false);
+      let closed = false;
+      const closing =
+        operation === "toolchain discovery"
+          ? owner.close().then(() => {
+              closed = true;
+            })
+          : undefined;
+      if (closing !== undefined) {
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        expect(closed).toBe(false);
+      }
       const cancelledAt = performance.now();
       controller.abort(reason);
       const outcome = await result;
+      await closing;
       if (operation === "cache lookup")
         expect(outcome).toEqual({ kind: "unavailable" });
       else
@@ -296,7 +420,6 @@ it.skipIf(!posix).each(["cache lookup", "reader preparation"] as const)(
           _tag: "ProcessOwnershipInspectionCancelled",
           reason,
         });
-      // Cancellation wins while both commands are held past their acknowledgement.
       expect(performance.now() - cancelledAt).toBeLessThan(5_000);
       expect(await xcrun.compilations()).toBe(0);
     } finally {
@@ -314,7 +437,6 @@ it("rejects only ACL entries that allow another principal to write", () => {
     [" 0: FFFFEEEE-DDDD-CCCC-BBBB-AAAAFFFFFFFE allow write,append", true],
     [" 1: user:nobody inherited allow add_file,file_inherit", true],
   ] as const;
-  // Default macOS deny-delete entries must leave the cache available.
   for (const [entry, writable] of cases) {
     const listing = `drwx------+ 3 analyst  staff  96 31 Oct 09:00 /Users/analyst/x\n${entry}\n`;
     expect(aclListingGrantsWrite(listing), entry).toBe(writable);
@@ -357,7 +479,6 @@ it.skipIf(!onDarwin)(
       const cache = fixture.create();
       const key = await missKey(cache);
       expect(await cache.publish(key, fixture.compiled), name).toBeDefined();
-      // The default home ACL keeps sharing.
       await execFileAsync("/bin/chmod", [
         "+a",
         "group:everyone deny delete",
@@ -455,9 +576,7 @@ it.skipIf(!posix)(
     const second = create();
     try {
       expect(await second.prepare()).toBe(shared);
-      // The verified copy is refused at launch, as on a noexec volume.
       await chmod(shared, 0o600);
-      // Concurrent reads that both launched the shared copy both fall back.
       const reads = await Promise.all([
         second.read([fixtureProcess]),
         second.read([fixtureProcess]),
@@ -546,7 +665,6 @@ it.skipIf(!onDarwin)(
     expect(others).toEqual([]);
     const helper = join(cacheRoot, key ?? "", "reader");
     const published = await stat(helper);
-    // A compile would need a per-run root under TMPDIR; deny it.
     const noTemporary = join(home, "no-temporary");
     await mkdir(noTemporary, { mode: 0o500 });
     vi.stubEnv("TMPDIR", noTemporary);

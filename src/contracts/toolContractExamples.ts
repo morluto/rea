@@ -2,19 +2,13 @@ import type { JsonValue } from "../domain/jsonValue.js";
 import { UNKNOWN_CONTRACT_EXAMPLES } from "./unknownContractExamples.js";
 import { ARTIFACT_COMPARISON_EXAMPLE } from "./artifactComparisonExample.js";
 import { FUNCTION_COMPARISON_EXAMPLE } from "./functionComparisonExample.js";
-import {
-  INVESTIGATION_EXAMPLES,
-  PROCESS_CAPTURE_REFERENCE,
-  PROCESS_CAPTURE_RECONSTRUCTION,
-} from "./investigationExamples.js";
+import { INVESTIGATION_EXAMPLES } from "./investigationExamples.js";
 
-/** Canonical examples for contracts whose required inputs have no defaults. */
 export const TOOL_EXAMPLE_OVERRIDES: Readonly<
   Record<string, Readonly<Record<string, JsonValue>>>
 > = {
   ...UNKNOWN_CONTRACT_EXAMPLES,
   ...INVESTIGATION_EXAMPLES,
-  inspect_byte_entropy: { path: "/artifacts/firmware.bin" },
   goto_address: { address: "0x1000" },
   procedure_address: { procedure: "main" },
   procedure_assembly: { procedure: "main" },
@@ -23,11 +17,16 @@ export const TOOL_EXAMPLE_OVERRIDES: Readonly<
   procedure_info: { procedure: "main" },
   trace_native_values: { procedure: "0x1000" },
   inspect_native_data_type: { type: "/MyStruct" },
+  define_native_data_types: {
+    declarations: "struct session { int id; struct session *next; };",
+  },
   inspect_native_instruction: { address: "0x1000" },
   resolve_native_call_targets: { address: "0x1000" },
   read_function_instructions: { procedure: "main" },
   read_bytes: { address: "0x1000", length: 16 },
   search_bytes: { pattern: "48 8B ?? ?? 89" },
+  search_instructions: { scalar: "0x5a827999" },
+  derive_byte_signature: { address: "0x1000" },
   address_to_file_offset: { address: "0x1000" },
   procedure_references: { procedure: "main" },
   procedure_pseudo_code: { procedure: "main" },
@@ -40,6 +39,7 @@ export const TOOL_EXAMPLE_OVERRIDES: Readonly<
   set_comment: { address: "0x1000", comment: "validated entry point" },
   set_inline_comment: { address: "0x1000", comment: "calls parser" },
   unset_bookmark: { address: "0x1000" },
+  batch_decompile: { addresses: ["0x1000"] },
   get_call_graph: { address: "0x1000" },
   find_xrefs_to_name: { name: "malloc" },
   analyze_function: { procedure: "main" },
@@ -50,6 +50,10 @@ export const TOOL_EXAMPLE_OVERRIDES: Readonly<
   },
   analyze_swift_types: { category: "classes", pattern: "Account" },
   inspect_native_api: { procedure: "main" },
+  inspect_procedure_hardware_instructions: {
+    procedure: "Reset_Handler",
+    hardware_architecture: "arm",
+  },
   trace_feature: { query: "license" },
   trace_call_path: { start: "0x1000", goal: "0x1100" },
   trace_native_ui_action: { action: "buildTapped:" },
@@ -69,13 +73,34 @@ export const TOOL_EXAMPLE_OVERRIDES: Readonly<
     timeout_ms: 30_000,
     finalization_ms: 1_500,
   },
-  compare_process_captures: {
-    left: PROCESS_CAPTURE_REFERENCE,
-    right: PROCESS_CAPTURE_RECONSTRUCTION,
-  },
   compare_artifacts: {
     left: ARTIFACT_COMPARISON_EXAMPLE.left,
     right: ARTIFACT_COMPARISON_EXAMPLE.right,
+  },
+  cluster_artifacts: {
+    members: [
+      {
+        label: "left",
+        evidence: {
+          kind: "retained-evidence",
+          evidence_id: ARTIFACT_COMPARISON_EXAMPLE.left.evidence_id,
+        },
+      },
+      {
+        label: "left-repeat",
+        evidence: {
+          kind: "retained-evidence",
+          evidence_id: ARTIFACT_COMPARISON_EXAMPLE.left.evidence_id,
+        },
+      },
+      {
+        label: "right",
+        evidence: {
+          kind: "retained-evidence",
+          evidence_id: ARTIFACT_COMPARISON_EXAMPLE.right.evidence_id,
+        },
+      },
+    ],
   },
   match_native_functions: {
     left: { kind: "retained-evidence", evidence_id: `ev_${"1".repeat(64)}` },
@@ -88,33 +113,5 @@ export const TOOL_EXAMPLE_OVERRIDES: Readonly<
   compare_bundles: {
     left_bundle_path: "/tmp/left-evidence.json",
     right_bundle_path: "/tmp/right-evidence.json",
-  },
-  inspect_with_objdump: {
-    path: "/tmp/program",
-    operation: "disassemble",
-  },
-  execute_rizin_command: { path: "/tmp/program", command: "iI" },
-  list_frida_devices: {},
-  list_frida_processes: { device_id: "local" },
-  start_frida_session: { mode: "attach", device_id: "local", pid: 1234 },
-  load_frida_script: {
-    session_id: "00000000-0000-4000-8000-000000000001",
-    source_kind: "inline",
-    source: "send(Process.id);",
-  },
-  resume_frida_session: { session_id: "00000000-0000-4000-8000-000000000001" },
-  unload_frida_script: {
-    session_id: "00000000-0000-4000-8000-000000000001",
-    script_id: "00000000-0000-4000-8000-000000000002",
-  },
-  frida_session_status: { session_id: "00000000-0000-4000-8000-000000000001" },
-  close_frida_session: { session_id: "00000000-0000-4000-8000-000000000001" },
-  instrument_with_frida: {
-    mode: "attach",
-    device_id: "local",
-    pid: 1234,
-    source_kind: "inline",
-    source: "send(Process.id);",
-    duration_ms: 1_000,
   },
 };

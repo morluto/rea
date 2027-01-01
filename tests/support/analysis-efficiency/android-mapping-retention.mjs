@@ -1,9 +1,4 @@
 #!/usr/bin/env node
-// Engine-specific diagnostic; run separately from expensive repository checks.
-// Example (parent chooses an allowed CPU):
-// taskset -c CPU node --expose-gc --max-old-space-size=256 \
-//   tests/support/analysis-efficiency/android-mapping-retention.mjs --repo /absolute/caller/selected/worktree
-// No providers, target execution, repository writes, or subprocesses are used.
 import assert from "node:assert/strict";
 import { randomBytes, createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
@@ -57,8 +52,6 @@ const { unknownTarget } = await import(
 );
 const { EvidenceLedger } = await import(pathToFileURL(paths.ledger).href);
 
-// This explicit UTF-16 byte roundtrip owns new string storage. Concatenation,
-// slice(0), substring, template literals and structuredClone are not the control.
 function detach(value) {
   if (typeof value === "string")
     return Buffer.from(value, "utf16le").toString("utf16le");
@@ -72,8 +65,6 @@ function detach(value) {
 }
 
 function makeInput(paddingBytes, nonce) {
-  // Separate inputs have different valid names AND different ignored content;
-  // no shared giant literal, interned name, or same-input deduplication oracle.
   const pattern = Buffer.from(
     `# ignored_${nonce}_${"q".repeat(4000)}\n`,
     "ascii",
@@ -90,8 +81,6 @@ function makeInput(paddingBytes, nonce) {
       `    int ${originalMethod}() -> ${residualMethod}\n`,
     "ascii",
   );
-  // One decoded flat source, as in a file-buffer decode. Buffer storage itself
-  // is not retained; report external/arrayBuffers separately from heapUsed.
   return {
     text: Buffer.concat([padding, suffix]).toString("utf8"),
     originalClass,
@@ -101,7 +90,6 @@ function makeInput(paddingBytes, nonce) {
   };
 }
 
-// All text, index, query and assertion temporaries die on returning this frame.
 function selectedClaim(selection, detached, paddingBytes = INPUT_BYTES) {
   const nonce = randomBytes(20).toString("hex");
   const input = makeInput(paddingBytes, nonce);
@@ -160,8 +148,6 @@ const PROVIDER = {
 };
 function recordSelected(holder, detached, paddingBytes = INPUT_BYTES) {
   const claim = selectedClaim("both", detached, paddingBytes);
-  // Real production createEvidence -> immutable snapshot -> real ledger record.
-  // There is no JSON stringify/parse inserted as an artificial detachment.
   const evidence = createEvidence(
     unknownTarget("not-observed"),
     PROVIDER,
@@ -190,8 +176,6 @@ function clearRegexLastMatch() {
 
 async function settledMemory() {
   clearRegexLastMatch();
-  // Cross an event-loop checkpoint so completed per-input frames and buffers
-  // are dead, then collect repeatedly. No arbitrary wall-clock sleep ordering.
   for (let pass = 0; pass < 4; pass++) {
     await immediate();
     global.gc();
@@ -239,7 +223,6 @@ async function phase(label, selection, detached, ledger) {
   };
 }
 
-// Warm every exact operation before measuring, using only tiny unique inputs.
 function warm() {
   selectedClaim("class", false, 0);
   selectedClaim("method", true, 0);

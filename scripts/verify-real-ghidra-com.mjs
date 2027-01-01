@@ -2,12 +2,13 @@
 import { canonicalOutputSchema } from "./lib/canonical-output-schema.mjs";
 import { closeVerifierResources } from "./lib/verifier-cleanup.mjs";
 import assert from "node:assert/strict";
+import { assertGhidraLoadImagesEqual } from "./lib/ghidra-load-image-parity.mjs";
 import {
   requireMcpLifecycleResult,
   requireMcpOutput,
   requireMcpToolError,
 } from "./lib/mcp-verifier-results.mjs";
-import { createHash } from "node:crypto";
+import { sha256 as digest } from "./lib/conformance-fixtures.mjs";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,7 +18,7 @@ import { Ajv2020 } from "ajv/dist/2020.js";
 import { parseEvidence } from "../dist/domain/evidence.js";
 import { functionDossierSchema } from "../dist/domain/native/functionDossier.js";
 import { nativeInstructionSchema } from "../dist/domain/native/nativeInstruction.js";
-import { inspectVerifierGhidraInstallation } from "./lib/ghidra-installation-inspection.mjs";
+import { inspectVerifierGhidraFromEnvironment } from "./lib/ghidra-installation-inspection.mjs";
 import {
   buildDosComFixture,
   buildRejectedDosComFixture,
@@ -37,8 +38,8 @@ import {
   createVerifierMcpOwner,
   VerifierStdioTransport,
 } from "./lib/verifier-mcp-owner.mjs";
+import { completeEvidenceClient } from "./lib/complete-evidence.mjs";
 
-// This lane intentionally has no game paths, binary seeds or compiler dependency.
 if (process.argv.length !== 2)
   throw new Error("Usage: node scripts/verify-real-ghidra-com.mjs");
 if (!["linux", "darwin"].includes(process.platform))
@@ -49,13 +50,7 @@ if (process.env.GHIDRA_INSTALL_DIR === undefined)
   throw new Error(
     "verify:ghidra:com prerequisite missing: GHIDRA_INSTALL_DIR (bring your own Ghidra).",
   );
-const installation = await inspectVerifierGhidraInstallation({
-  environment: process.env,
-  installDir: process.env.GHIDRA_INSTALL_DIR,
-  ...(process.env.JAVA_HOME === undefined
-    ? {}
-    : { javaHome: process.env.JAVA_HOME }),
-});
+const installation = await inspectVerifierGhidraFromEnvironment(process.env);
 if (installation.status !== "available")
   throw new Error(
     `verify:ghidra:com prerequisite unavailable: ${JSON.stringify(installation)}`,
@@ -99,7 +94,6 @@ const env = {
     : { JAVA_HOME: process.env.JAVA_HOME }),
 };
 
-// The CLI shares one command owner, created before the lane starts a tool.
 const commands = await createVerifierCommands();
 const transport = new StdioClientTransport({
   command: process.execPath,
@@ -107,7 +101,9 @@ const transport = new StdioClientTransport({
   env: env,
   stderr: "pipe",
 });
-const client = new Client({ name: "rea-real-com-proof", version: "1" });
+const client = completeEvidenceClient(
+  new Client({ name: "rea-real-com-proof", version: "1" }),
+);
 let stderr = "";
 let connected = false;
 let verifierRun;
@@ -216,8 +212,6 @@ await withVerifierFixture(workspaceFixture, async () => {
       instruction.bytes.replaceAll(" ", "").toLowerCase(),
       fixture.entry_hex,
     );
-    // This NOP follows the entry's terminating INT 20h and is not reached by
-    // either function. It remains valid instruction bytes outside the listing.
     const unlistedAddress = fixture.unlisted;
     const unlistedBytes = await call("read_bytes", {
       address: unlistedAddress,
@@ -257,8 +251,6 @@ await withVerifierFixture(workspaceFixture, async () => {
       true,
       JSON.stringify(ajv.errors),
     );
-    // Evidence format 1 has no legacy `undecodable` status: an unlisted
-    // address is `not-in-listing`, and the relabelled record is refused.
     assert.equal(nativeInstructionSchema.safeParse(unlisted).success, true);
     assert.equal(
       nativeInstructionSchema.safeParse({ ...unlisted, status: "undecodable" })
@@ -307,16 +299,7 @@ await withVerifierFixture(workspaceFixture, async () => {
       unlisted,
     );
     const cliImage = await cli("inspect-native-load-image");
-    const stable = (x) => ({
-      ...x,
-      observations: {
-        ...x.observations,
-        source_files: x.observations.source_files.map(
-          ({ name: _name, ...file }) => file,
-        ),
-      },
-    });
-    assert.deepEqual(stable(cliImage.normalized_result), stable(image));
+    assertGhidraLoadImagesEqual(cliImage.normalized_result, image);
     assert.deepEqual(
       (
         await cli("read-bytes", fixture.entry, [
@@ -336,7 +319,6 @@ await withVerifierFixture(workspaceFixture, async () => {
       comment: "Regular\nUnicode 註記",
       inline_comment: "Inline finding",
     };
-    // Prime provider inventories and the session snapshot before edits.
     await call("list_names");
     const updated = await call("annotate_native_function", changes);
     assert.equal(updated.annotations.name, changes.name);
@@ -344,8 +326,6 @@ await withVerifierFixture(workspaceFixture, async () => {
     assert.equal(updated.annotations.inline_comment, changes.inline_comment);
     assert.equal(updated.dossier.procedure.name, changes.name);
     assert.ok(updated.dossier.pseudocode.includes(changes.name));
-    // Exercise the documented recovery through the public MCP catalog on real
-    // Ghidra, rather than assuming the provider exposes direct comment methods.
     const contextCall = async (name, args) => {
       const definition = tools.find((tool) => tool.name === name);
       assert.ok(definition, `${name} must be advertised`);
@@ -406,7 +386,10 @@ await withVerifierFixture(workspaceFixture, async () => {
     assert.equal(outside.comment.state, "unavailable");
     assert.match(outside.comment.remediation, /binary_session/u);
     assert.equal(
-      await call("procedure_address", { procedure: changes.name }),
+      await call("procedure_address", {
+        detail: "complete",
+        procedure: changes.name,
+      }),
       fixture.entry,
     );
     assert.equal(
@@ -565,10 +548,12 @@ async function verifyRejectedCom() {
   await writeFile(rejectedPath, rejectedFixture.bytes, { mode: 0o600 });
   const fallbackOwner = createVerifierMcpOwner();
   workspaceFixture.releaseAfter(() => fallbackOwner.close());
-  const rejectedClient = new Client({
-    name: "rea-real-com-fallback",
-    version: "1",
-  });
+  const rejectedClient = completeEvidenceClient(
+    new Client({
+      name: "rea-real-com-fallback",
+      version: "1",
+    }),
+  );
   const rejectedTransport = new VerifierStdioTransport({
     command: process.execPath,
     args: [entrypoint, "mcp"],
@@ -594,7 +579,7 @@ async function verifyRejectedCom() {
     const session = requireMcpLifecycleResult(opened, "open_binary");
     assert.equal(session.format, "dos-com");
     const response = await rejectedClient.callTool(
-      { name: "inspect_native_load_image", arguments: {} },
+      { name: "inspect_native_load_image", arguments: { detail: "complete" } },
       { timeout: 240000 },
     );
     const evidence = parseEvidence(
@@ -633,9 +618,6 @@ async function verifyRejectedCom() {
       .catch(() => undefined);
     await fallbackOwner.closeConnection(connection);
   }
-}
-function digest(bytes) {
-  return createHash("sha256").update(bytes).digest("hex");
 }
 async function call(name, args = {}) {
   const value = await client.callTool(

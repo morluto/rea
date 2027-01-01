@@ -94,7 +94,6 @@ const profileFacts = (
   };
 };
 
-/** One inventory owns the layout, extent and physical hash provenance for the report. */
 export const observeDartSnapshot = async (
   bytes: Buffer,
   signal?: AbortSignal,
@@ -136,7 +135,6 @@ export const observeDartSnapshot = async (
   const legacy = profileFacts(LEGACY, symbols, headers);
   const unified = profileFacts(UNIFIED, symbols, headers);
   const mixed = legacy.present.length > 0 && unified.present.length > 0;
-  // The transition assembler publishes both older names for each canonical role.
   const aliases =
     mixed &&
     unified.qualified &&
@@ -151,8 +149,6 @@ export const observeDartSnapshot = async (
   let selected: typeof legacy | null = null;
   if (!mixed) selected = legacy.present.length > 0 ? legacy : unified;
   else if (aliases) selected = unified;
-  // A bounded, matching-kind pool header can establish a sole usable source
-  // even if the other layout's names resolve to invalid data or to text alone.
   else if (legacy.poolUsable && !unified.qualified) selected = legacy;
   else if (unified.poolUsable && !legacy.qualified) selected = unified;
   const failures = inventory.failures.filter(

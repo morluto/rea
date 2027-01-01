@@ -29,7 +29,6 @@ let transformTypeScript;
  */
 const supportedTransform = () => {
   if (typeof nodeModule.stripTypeScriptTypes !== "function") return undefined;
-  // The declared type lacks transform mode; the probe below establishes it.
   const transform = /** @type {TransformTypeScript} */ (
     /** @type {unknown} */ (nodeModule.stripTypeScriptTypes)
   );

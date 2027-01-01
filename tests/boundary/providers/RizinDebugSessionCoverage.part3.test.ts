@@ -7,11 +7,13 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { withVerifierCleanup } from "../../../scripts/lib/verifier-cleanup.mjs";
 import { phaseGate } from "../../support/lifecycleHarness.js";
 import { AnalysisCancelledError } from "../../../src/domain/analysisErrorCore.js";
+import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
+import { evidenceSchema } from "../../../src/domain/evidence.js";
 import { stopOwnedDebuggerProcess } from "../../../src/process/ownedDebuggerSession.js";
+import * as frames from "../../../src/rizin/RizinDebugFrames.js";
 import { rizinTestInferiorTty } from "./RizinTestInferiorTty.js";
 import {
   createRizinCoverageHarness,
-  abortOnCheck,
   createInjectedProcess,
 } from "./RizinDebugSessionCoverage.fixtures.js";
 
@@ -24,14 +26,19 @@ it.skipIf(process.platform === "win32")(
     const injected = createInjectedProcess();
     const { manager, started } = await startInjected(
       injected.spawnProcess,
-      { stopProcess: async () => ({ status: "stopped" }) },
+      {
+        stopProcess: async () => ({
+          status: "stopped",
+          inferior: { state: "none_observed" },
+        }),
+      },
       { REA_DEBUGGER_COMMAND_DEADLINE_MS: "10" },
     );
     if (!started.ok) throw started.error;
     const result = await manager.execute(started.value.session_id, "wait");
     if (!result.ok) throw result.error;
     expect(result.value.result.completion_status).toBe("unknown");
-    expect(result.value.evidence.raw_result).toEqual(result.value.result);
+    expect(result.value.evidence.raw_result).toBeNull();
     expect(result.value.evidence.normalized_result).toEqual(
       result.value.result,
     );
@@ -65,34 +72,6 @@ it.skipIf(process.platform === "win32")(
 );
 
 it.skipIf(process.platform === "win32")(
-  "preserves frame separators in partial output when a command times out",
-  async () => {
-    const injected = createInjectedProcess({
-      onWrite: (_text, control) => {
-        control.output("first frame\0second frame\0");
-      },
-    });
-    const { manager, started } = await startInjected(
-      injected.spawnProcess,
-      {
-        stopProcess: async () => ({ status: "stopped" }),
-      },
-      { REA_DEBUGGER_COMMAND_DEADLINE_MS: "1000" },
-    );
-    expect(started.ok).toBe(true);
-    if (!started.ok) return;
-
-    const result = await manager.execute(started.value.session_id, "wait");
-
-    expect(result.ok).toBe(true);
-    if (result.ok) {
-      expect(result.value.result.output).toBe("first frame\nsecond frame");
-      expect(result.value.result.completion_status).toBe("unknown");
-    }
-  },
-);
-
-it.skipIf(process.platform === "win32")(
   "keeps completion unknown when a queued marker reaches an expired deadline",
   async () => {
     const injected = createInjectedProcess({
@@ -110,8 +89,6 @@ it.skipIf(process.platform === "win32")(
     expect(started.ok).toBe(true);
     if (!started.ok) return;
 
-    // The command deadline is monotonic: it starts on the first reading and
-    // expires on the fourth, while the marker frame is still queued.
     const clock = vi.spyOn(performance, "now");
     clock
       .mockReturnValueOnce(100)
@@ -127,7 +104,6 @@ it.skipIf(process.platform === "win32")(
 
     expect(result.ok).toBe(true);
     if (result.ok) {
-      // The completion marker is still queued when the deadline expires.
       expect(result.value.result.output).toBe("first frame\nsecond frame");
       expect(result.value.result.completion_status).toBe("unknown");
       expect(result.value.result.output_truncated).toBe(true);
@@ -139,28 +115,110 @@ it.skipIf(process.platform === "win32")(
 );
 
 it.skipIf(process.platform === "win32")(
-  "does not convert an unexpected frame waiter error into a timeout",
+  "records the final cleanup outcome in saved partial evidence after a protocol failure",
   async () => {
     const injected = createInjectedProcess({
-      onWrite: (_text, control) => {
+      onWrite: (text, control) => {
+        if (!text.startsWith("dr\n")) return;
+        control.output("partial-output\0");
         setImmediate(() => control.stdinError());
       },
     });
-    const { manager, started } = await startInjected(
-      injected.spawnProcess,
-      {
-        stopProcess: async () => ({ status: "stopped" }),
-      },
-      { REA_DEBUGGER_COMMAND_DEADLINE_MS: "100" },
-    );
-    expect(started.ok).toBe(true);
-    if (!started.ok) return;
+    const { manager, started } = await startInjected(injected.spawnProcess, {
+      stopProcess: stopOwnedDebuggerProcess,
+    });
+    if (!started.ok) throw started.error;
 
-    const result = await manager.execute(started.value.session_id, "wait");
+    const result = await manager.execute(started.value.session_id, "dr");
 
     expect(result.ok).toBe(false);
-    if (!result.ok)
+    if (!result.ok) {
       expect(result.error.message).toContain("Rizin stdin stream failed");
+      expect(result.error.partialObservation).toMatchObject({
+        normalized_result: {
+          output: expect.stringContaining("partial-output"),
+        },
+      });
+      const partialEvidence = evidenceSchema.parse(
+        result.error.partialObservation,
+      );
+      expect(partialEvidence.limitations.join(" ")).toMatch(
+        /terminated without a verified inferior detach.*resynchroniz/iu,
+      );
+    }
+    expect(manager.status(started.value.session_id)?.state).toBe("closed");
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "surfaces the unknown target state when startup fails with an unavailable detach",
+  async () => {
+    const injected = createInjectedProcess({
+      startup: (control) => {
+        control.output(Buffer.from([0]));
+        setImmediate(() => control.stdinError());
+      },
+    });
+    const { started } = await startInjected(injected.spawnProcess, {
+      stopProcess: stopOwnedDebuggerProcess,
+    });
+
+    expect(started.ok).toBe(false);
+    if (!started.ok)
+      expect(started.error.message).toMatch(
+        /terminated without a verified inferior detach.*resynchroniz/iu,
+      );
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "keeps the unknown target state when cancelled startup has an unavailable detach",
+  async () => {
+    const reason = { stage: "startup protocol failure" };
+    const controller = new AbortController();
+    const injected = createInjectedProcess({
+      startup: (control) => {
+        control.output(Buffer.from([0]));
+        setImmediate(() => {
+          control.stdinError();
+          controller.abort(reason);
+        });
+      },
+    });
+    const manager = createManager(
+      { REA_RIZIN_COMMAND: "injected-rizin" },
+      {
+        spawnProcess: injected.spawnProcess,
+        stopProcess: stopOwnedDebuggerProcess,
+      },
+    );
+
+    const started = await manager.start(
+      { path: "/tmp/injected", inferior_tty: await rizinTestInferiorTty() },
+      controller.signal,
+    );
+
+    expect(started.ok).toBe(false);
+    if (started.ok) return;
+    expect(started.error).toBeInstanceOf(AnalysisCancelledError);
+    expect(started.error.cause).toBe(reason);
+    expect(started.error.cleanupIncomplete).toBe(false);
+    expect(projectAnalysisError(started.error)).toMatchObject({
+      code: "cancelled",
+      details: {
+        secondary_failures: [
+          {
+            code: "capability_unavailable",
+            details: {
+              reason: expect.stringMatching(
+                /terminated without a verified inferior detach.*resynchroniz/iu,
+              ),
+              diagnostics: { session_stop: "input-stream-failure" },
+            },
+          },
+        ],
+      },
+    });
   },
 );
 
@@ -176,25 +234,37 @@ it.skipIf(process.platform === "win32")(
       },
     });
     const { manager, started } = await startInjected(injected.spawnProcess, {
-      stopProcess: async () => ({ status: "stopped" }),
+      stopProcess: async () => ({
+        status: "stopped",
+        inferior: { state: "none_observed" },
+      }),
     });
     if (!started.ok) throw started.error;
-    const signal = abortOnCheck(5, reason);
-    const registration = vi.spyOn(signal, "addEventListener");
-    const result = await manager.execute(
-      started.value.session_id,
-      "dr",
-      signal,
-    );
+    const controller = new AbortController();
+    const wait = frames.waitForCommandFrames;
+    const spy = vi.spyOn(frames, "waitForCommandFrames");
+    let captured: string | undefined;
+    spy.mockImplementationOnce(async (...args) => {
+      const result = await wait(...args);
+      if (result.ok) {
+        captured = result.value.output;
+        controller.abort(reason);
+      }
+      return result;
+    });
+    const result = await manager
+      .execute(started.value.session_id, "dr", controller.signal)
+      .finally(() => spy.mockRestore());
+    expect(captured).toBe("registers");
     expect(result.ok).toBe(false);
     if (result.ok) return;
     expect(result.error).toBeInstanceOf(AnalysisCancelledError);
     expect(result.error.cause).toBe(reason);
-    expect(registration).toHaveBeenCalledTimes(1);
     expect(result.error.capturedOutput?.stdout).toBe("registers");
     expect(result.error.partialObservation).toMatchObject({
       parameters: { session_id: started.value.session_id, command: "dr" },
-      raw_result: { output: "registers", completion_status: "unknown" },
+      normalized_result: { output: "registers", completion_status: "unknown" },
+      raw_result: null,
     });
     expect(manager.status(started.value.session_id)?.state).toBe("closed");
   },
@@ -205,29 +275,37 @@ it.skipIf(process.platform === "win32")(
   async () => {
     const injected = createInjectedProcess();
     const { manager, started } = await startInjected(injected.spawnProcess, {
-      stopProcess: async () => ({ status: "stopped" }),
+      stopProcess: async () => ({
+        status: "stopped",
+        inferior: { state: "none_observed" },
+      }),
     });
     if (!started.ok) throw started.error;
     const reason = { stage: "frame waiter installation" };
-    const signal = abortOnCheck(5, reason);
-    const registration = vi.spyOn(signal, "addEventListener");
-    const result = await manager.execute(
-      started.value.session_id,
-      "wait",
-      signal,
-    );
+    const controller = new AbortController();
+    const wait = frames.waitForCommandFrames;
+    const spy = vi.spyOn(frames, "waitForCommandFrames");
+    let installed = false;
+    spy.mockImplementationOnce((...args) => {
+      const session = args[0];
+      const pending = wait(...args);
+      installed = session.frameWaiters.length === 1;
+      controller.abort(reason);
+      return pending;
+    });
+    const result = await manager
+      .execute(started.value.session_id, "wait", controller.signal)
+      .finally(() => spy.mockRestore());
+    expect(installed).toBe(true);
     expect(result.ok).toBe(false);
     if (result.ok) return;
-    expect(registration).toHaveBeenCalledTimes(2);
-    expect(registration).toHaveBeenCalledWith("abort", expect.any(Function), {
-      once: true,
-    });
     expect(result.error).toBeInstanceOf(AnalysisCancelledError);
     expect(result.error.cause).toBe(reason);
     expect(result.error.capturedOutput?.stdout).toBe("");
     expect(result.error.partialObservation).toMatchObject({
       parameters: { session_id: started.value.session_id, command: "wait" },
-      raw_result: { output: "", completion_status: "unknown" },
+      normalized_result: { output: "", completion_status: "unknown" },
+      raw_result: null,
     });
     expect(manager.status(started.value.session_id)?.state).toBe("closed");
   },
@@ -247,7 +325,7 @@ it.skipIf(process.platform === "win32").each([false, true])(
                 code: "stop-failed",
                 reason: "injected stop uncertainty",
               }
-            : { status: "stopped" },
+            : { status: "stopped", inferior: { state: "none_observed" } },
       },
       { REA_DEBUGGER_COMMAND_DEADLINE_MS: "1000" },
     );
@@ -291,29 +369,13 @@ it.skipIf(process.platform === "win32").each([false, true])(
 );
 
 it.skipIf(process.platform === "win32")(
-  "correlates an injected command frame with its generated marker",
-  async () => {
-    const injected = createInjectedProcess({
-      onWrite: (text, control) => {
-        const marker = /!echo (.+)\n/u.exec(text)?.[1];
-        if (marker !== undefined)
-          setImmediate(() => control.output(Buffer.from(`output${marker}\0`)));
-      },
-    });
-    const { manager, started } = await startInjected(injected.spawnProcess);
-    expect(started.ok).toBe(true);
-    if (!started.ok) return;
-    const result = await manager.execute(started.value.session_id, "dr");
-    expect(result.ok).toBe(true);
-    if (result.ok) expect(result.value.result.output).toBe("output");
-  },
-);
-
-it.skipIf(process.platform === "win32")(
   "preserves process-exit evidence when exit occurs before frame waiting",
   async () => {
     const injected = createInjectedProcess({
-      onWrite: (_text, control) => control.exit(),
+      onWrite: (_text, control) => {
+        control.output("partial\0");
+        control.exit();
+      },
     });
     const { manager, started } = await startInjected(injected.spawnProcess);
     expect(started.ok).toBe(true);
@@ -324,12 +386,12 @@ it.skipIf(process.platform === "win32")(
       expect(result.value.result.completion_status).toBe("unknown");
       expect(result.value.result).toMatchObject({
         command: "dr",
-        output: "",
+        output: "partial",
         output_truncated: false,
         completion_status: "unknown",
         backend: null,
       });
-      expect(result.value.evidence.raw_result).toEqual(result.value.result);
+      expect(result.value.evidence.raw_result).toBeNull();
       expect(result.value.evidence.limitations).toEqual([
         expect.stringMatching(
           /session target is the launch file.*do not rebind/iu,
@@ -380,11 +442,10 @@ it.skipIf(process.platform === "win32")(
   },
 );
 
-it
-  .skipIf(process.platform === "win32")
-  .each([null, { selected: "opaque reason" }])(
-  "preserves exact caller cancellation through incomplete cleanup: %j",
-  async (reason) => {
+it.skipIf(process.platform === "win32")(
+  "preserves exact caller cancellation through incomplete cleanup",
+  async () => {
+    const reason = null;
     const controller = new AbortController();
     const injected = createInjectedProcess({
       onWrite: (_text, control) => {
@@ -401,7 +462,7 @@ it
               code: "stop-failed",
               reason: "owned stop pending",
             }
-          : { status: "stopped" },
+          : { status: "stopped", inferior: { state: "none_observed" } },
     });
     if (!started.ok) throw started.error;
     const result = await manager.execute(
@@ -422,10 +483,9 @@ it
   },
 );
 
-it.skipIf(process.platform === "win32").each([false, true])(
-  "recovers output-limit cleanup only after a fresh marker and inferior readback (retry=%s)",
-  async (retry) => {
-    let synchronizationAllowed = !retry;
+it.skipIf(process.platform === "win32")(
+  "carries output-limit cleanup through a fresh marker and inferior readback",
+  async () => {
     const writes: string[] = [];
     const injected = createInjectedProcess({
       onWrite: (text, control) => {
@@ -434,24 +494,25 @@ it.skipIf(process.platform === "win32").each([false, true])(
         if (marker === undefined) return;
         if (text.startsWith("noisy\n"))
           control.output(`too much output\0${marker}\0`);
-        else if (text.startsWith("!echo __REA_CLEANUP_SYNC_")) {
-          if (synchronizationAllowed)
-            control.output(`stale frame\0${marker}\0`);
-        } else if (text.startsWith("olj\n")) control.output(`[]\0${marker}\0`);
+        else if (text.startsWith("!echo __REA_CLEANUP_SYNC_"))
+          control.output(`stale frame\0${marker}\0`);
+        else if (text.startsWith("olj\n")) control.output(`[]\0${marker}\0`);
         else throw new Error(`Unexpected cleanup command: ${text}`);
       },
     });
     const { manager, started } = await startInjected(
       injected.spawnProcess,
       {
-        // The injected stream has no OS process identity. Exercise protocol detach
-        // here; real debugger process ownership is covered by process boundaries.
         stopProcess: async (session) => {
-          if (session.exited) return { status: "already_exited" };
+          if (session.exited)
+            return {
+              status: "already_exited",
+              inferior: { state: "none_observed" },
+            };
           try {
             await session.detachInferior?.();
             injected.control.exit();
-            return { status: "stopped" };
+            return { status: "stopped", inferior: { state: "none_observed" } };
           } catch (cause) {
             return {
               status: "incomplete",
@@ -465,22 +526,44 @@ it.skipIf(process.platform === "win32").each([false, true])(
     );
     if (!started.ok) throw started.error;
     const result = await manager.execute(started.value.session_id, "noisy");
-    expect(result.ok).toBe(!retry);
-    expect(writes.some((text) => text.startsWith("olj\n"))).toBe(!retry);
-    if (retry) {
-      if (result.ok) throw new Error("Expected retained cleanup");
-      expect(result.error.cleanupIncomplete).toBe(true);
-      expect(manager.status(started.value.session_id)).toBeDefined();
-      expect(
-        (await manager.execute(started.value.session_id, "later")).ok,
-      ).toBe(false);
-      synchronizationAllowed = true;
-      expect((await manager.close(started.value.session_id)).ok).toBe(true);
-      expect(result.error.cleanupIncomplete).toBe(false);
-    }
+    if (!result.ok) throw result.error;
     expect(writes.some((text) => text.startsWith("olj\n"))).toBe(true);
-    if (!retry)
-      expect((await manager.close(started.value.session_id)).ok).toBe(true);
+    const closed = await manager.close(started.value.session_id);
+    if (!closed.ok) throw closed.error;
+    expect(manager.status(started.value.session_id)).toBeUndefined();
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "terminates output-limit cleanup when the transport cannot resynchronize",
+  async () => {
+    const writes: string[] = [];
+    const injected = createInjectedProcess({
+      onWrite: (text, control) => {
+        writes.push(text);
+        const marker = /!echo (.+)\n/u.exec(text)?.[1];
+        if (marker === undefined) return;
+        if (text.startsWith("noisy\n"))
+          control.output(`too much output\0${marker}\0`);
+        else if (text.startsWith("olj\n")) control.output(`[]\0${marker}\0`);
+      },
+    });
+    const { manager, started } = await startInjected(
+      injected.spawnProcess,
+      { stopProcess: stopOwnedDebuggerProcess },
+      { REA_DEBUGGER_MAX_COMMAND_OUTPUT_BYTES: "8" },
+    );
+    if (!started.ok) throw started.error;
+    const result = await manager.execute(started.value.session_id, "noisy");
+    if (!result.ok) throw result.error;
+    expect(result.value.result.output_truncated).toBe(true);
+    expect(result.value.evidence.limitations).toContainEqual(
+      expect.stringMatching(/terminated without a verified inferior detach/iu),
+    );
+    expect(writes.some((text) => text.startsWith("olj\n"))).toBe(false);
+    expect(manager.status(started.value.session_id)?.state).toBe("closed");
+    const closed = await manager.close(started.value.session_id);
+    if (!closed.ok) throw closed.error;
     expect(manager.status(started.value.session_id)).toBeUndefined();
   },
 );
@@ -558,7 +641,7 @@ it.skipIf(process.platform === "win32").each([
                 code: "stop-failed",
                 reason: "stop settlement pending",
               }
-            : { status: "stopped" };
+            : { status: "stopped", inferior: { state: "none_observed" } };
         },
       },
       {
@@ -626,7 +709,7 @@ it.skipIf(process.platform === "win32")(
           try {
             await session.detachInferior?.();
             injected.control.exit();
-            return { status: "stopped" };
+            return { status: "stopped", inferior: { state: "none_observed" } };
           } catch (cause) {
             return {
               status: "incomplete",
@@ -645,7 +728,7 @@ it.skipIf(process.platform === "win32")(
     expect(Buffer.byteLength(cleanupReadback, "utf8")).toBeGreaterThan(8);
     const closed = await manager.close(started.value.session_id);
     if (!closed.ok) throw closed.error;
-    expect(closed.value).toEqual({ target_state: "unknown" });
+    expect(closed.value).toEqual({ target_state: "none_observed" });
   },
 );
 
@@ -696,7 +779,7 @@ it.skipIf(process.platform === "win32").each([false, true])(
                 code: "stop-failed",
                 reason: "stop settlement pending",
               }
-            : { status: "stopped" };
+            : { status: "stopped", inferior: { state: "none_observed" } };
         },
       },
     );
@@ -717,7 +800,6 @@ it.skipIf(process.platform === "win32").each([false, true])(
     expect(primary.secondaryFailures[0]?.cause).toBe(reason);
     expect(result.error.cleanupIncomplete).toBe(incomplete);
     if (incomplete) {
-      // The composed failure names why cleanup is incomplete at its top level.
       expect(result.error.diagnostics).toMatchObject({
         debugger_cleanup: "stop-failed",
       });

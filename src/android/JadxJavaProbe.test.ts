@@ -1,98 +1,35 @@
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { validateJadxConfiguration } from "./JadxConfiguration.js";
 import { DarwinProcessOwnershipInspectionError } from "../process/DarwinProcessRunTokenReader.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
-import { ArtifactResourceRetryFailure } from "../resources/ArtifactResourceScope.js";
-import { expect, it, vi } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 import { inspectJadxJava, type JadxJavaProbeOptions } from "./JadxJavaProbe.js";
+import { AnalysisError } from "../domain/analysisErrorBase.js";
+import { ProcessOwnershipInspectionCancelled } from "../process/ProcessInspectionCancellation.js";
+import { systemProcessOwnershipHost } from "../process/ProcessOwnershipObservation.js";
 import {
-  AnalysisError,
-  primaryAnalysisError,
-} from "../domain/analysisErrorBase.js";
-import {
-  ProcessOwnershipIdentityBatchFailure,
-  ProcessOwnershipInspectionCancelled,
-} from "../process/ProcessInspectionCancellation.js";
-import {
-  prepareProcessOwnershipInspection,
-  systemProcessOwnershipHost,
-} from "../process/ProcessOwnershipObservation.js";
-import type { OwnedProviderProcessSpawnOptions } from "../process/ProviderProcess.js";
-import { failedInspectionDescriptor } from "../../tests/fixtures/processInspectionCleanup.js";
+  expectJavaProbePreparationCleanup,
+  javaPreparationLauncher,
+} from "../../tests/support/process/javaProbePreparation.js";
 import { createInspectionResources } from "../../tests/fixtures/inspectionResources.js";
 import { spawnFailure } from "../../tests/support/process/spawnFailure.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
+import { phaseGate } from "../../tests/support/lifecycleHarness.js";
+import { ArtifactResourceScope } from "../resources/index.js";
 
 it.each([false, true])(
   "retains physical preparation instead of reporting a Java refusal (batch: %s)",
-  async (batch) => {
-    const descriptor = await failedInspectionDescriptor();
-    const resources = createInspectionResources();
-    const reason = { source: "inspection caller" };
-    const cause = batch
-      ? new ProcessOwnershipIdentityBatchFailure(
-          [
-            { pid: 41, requestIndex: 0, cause: descriptor.failure },
-            {
-              pid: 42,
-              requestIndex: 1,
-              cause: new ProcessOwnershipInspectionCancelled(reason),
-            },
-          ],
-          new Map(),
-        )
-      : descriptor.failure;
-    const prepare = vi
-      .spyOn(systemProcessOwnershipHost, "prepare")
-      .mockRejectedValue(cause);
-    // macOS prepares before launcher admission; other hosts prepare inside it.
-    // Keep that real admission step while recording that Java never starts.
-    const startJava = vi.fn(() => {
-      throw new Error("Java must not start");
-    });
-    const launcher = async (input: OwnedProviderProcessSpawnOptions) => {
-      await prepareProcessOwnershipInspection(input.signal);
-      return startJava();
-    };
-    try {
+  (batch) =>
+    expectJavaProbePreparationCleanup(batch, async (options) => {
       const result: unknown = await inspectJadxJava(
         "/selected/java",
         {},
-        { resourceOwner: resources.owner, launcher },
+        options,
       ).catch((cause: unknown) => cause);
       expect(result).toBeInstanceOf(AnalysisError);
       if (!(result instanceof AnalysisError)) throw result;
-      const primary = primaryAnalysisError(result);
-      expect(primary).toMatchObject({
-        _tag: "ProviderAdapterError",
-        diagnostics: { stage: "ownership_preparation" },
-      });
-      expect(primary.cause).toBe(cause);
-      if (batch)
-        expect(primary.secondaryFailures).toContainEqual(
-          expect.objectContaining({
-            _tag: "AnalysisCancelledError",
-            cause: reason,
-          }),
-        );
-      expect(primary.capturedOutput).toBeUndefined();
-      expect(primary.diagnostics).not.toHaveProperty("compiler_outcome");
-      expect(startJava).not.toHaveBeenCalled();
-      expect(result.cleanupResources).toEqual([descriptor.failure.path]);
-      await expect(resources.close()).rejects.toBeInstanceOf(
-        ArtifactResourceRetryFailure,
-      );
-      expect(result.cleanupIncomplete).toBe(true);
-      descriptor.allow();
-      await resources.close();
-      expect(result.cleanupIncomplete).toBe(false);
-      expect(descriptor.failure.owner.handle.fd).toBe(-1);
-    } finally {
-      prepare.mockRestore();
-      descriptor.allow();
-      await resources.close();
-      await descriptor.failure.owner.close();
-    }
-  },
+      return result;
+    }),
 );
 
 it("preserves the actual inspection cancellation record and opaque caller reason", async () => {
@@ -105,10 +42,7 @@ it("preserves the actual inspection cancellation record and opaque caller reason
   const startJava = vi.fn(() => {
     throw new Error("Java must not start");
   });
-  const launcher = async (input: OwnedProviderProcessSpawnOptions) => {
-    await prepareProcessOwnershipInspection(input.signal);
-    return startJava();
-  };
+  const launcher = javaPreparationLauncher(startJava);
   try {
     const result: unknown = await inspectJadxJava(
       "/selected/java",
@@ -136,21 +70,23 @@ it.each(["probe", "configuration"] as const)(
     const prepare = vi
       .spyOn(systemProcessOwnershipHost, "prepare")
       .mockResolvedValue(undefined);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
     const caller = new AbortController();
     let stopped: ProcessOwnershipInspectionCancelled | undefined;
     const options: JadxJavaProbeOptions = {
       resourceOwner: resources.owner,
       signal: caller.signal,
-      timeoutMs: 20,
       launcher: async (input) => {
         const signal = input.signal;
         if (signal === undefined)
           throw new Error("Expected owned deadline signal");
-        await new Promise<void>((resolve) => {
-          if (signal.aborted) resolve();
-          else
-            signal.addEventListener("abort", () => resolve(), { once: true });
-        });
+        await vi.advanceTimersByTimeAsync(9_999);
+        expect(signal.aborted).toBe(false);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(signal.aborted).toBe(true);
         stopped = new ProcessOwnershipInspectionCancelled(signal.reason);
         throw stopped;
       },
@@ -177,7 +113,7 @@ it.each(["probe", "configuration"] as const)(
           error: {
             code: "version_unresolved",
             kind: "java_probe",
-            diagnostics: { failure: "probe_terminated", deadline_ms: 20 },
+            diagnostics: { failure: "probe_terminated", deadline_ms: 10_000 },
             inspectionFailure: stopped,
           },
         });
@@ -248,7 +184,6 @@ it.each([
 
 it.each([
   ["EAGAIN", true, {}],
-  // The probe's arguments are fixed, so only the environment can shrink.
   ["E2BIG", false, { oversized_launch_input: "environment" }],
 ] as const)(
   "reports a host launch constraint %s as a resource constraint, not a Java refusal",
@@ -305,10 +240,7 @@ it("reports EMFILE during macOS ownership helper preparation as a resource const
       {},
       {
         resourceOwner: resources.owner,
-        launcher: async (input) => {
-          await prepareProcessOwnershipInspection(input.signal);
-          throw new Error("Java must not start");
-        },
+        launcher: javaPreparationLauncher(),
       },
     ).catch((cause: unknown) => cause);
     expect(result).toBeInstanceOf(AnalysisError);
@@ -328,3 +260,73 @@ it("reports EMFILE during macOS ownership helper preparation as a resource const
     await resources.close();
   }
 });
+
+it.each(["caller", "deadline", "both"] as const)(
+  "interrupts the Java module probe during retained cleanup (%s)",
+  async (origin) => {
+    const deadline = new AbortController();
+    const scope = new ArtifactResourceScope();
+    const cleanup = phaseGate();
+    scope.retain({
+      kind: "lease",
+      resource: "/retained/java-probe-resource",
+      lease: { release: () => cleanup.hold() },
+    });
+    const caller = new AbortController();
+    const reason = new Error("Java probe interrupted");
+    const startJava = vi.fn(() => {
+      throw new Error("Java must not start");
+    });
+    const probe = inspectJadxJava(
+      "/selected/java",
+      {},
+      {
+        resourceOwner: scope.forCloseOwners(),
+        operation: "inspect_android_package",
+        operationDeadline: { signal: deadline.signal, timeoutMs: 1500 },
+        signal: AbortSignal.any([caller.signal, deadline.signal]),
+        launcher: javaPreparationLauncher(startJava),
+      },
+    );
+    try {
+      await cleanup.reached(probe, "retained Java probe cleanup");
+      if (origin === "deadline") deadline.abort(reason);
+      else caller.abort(reason);
+      if (origin === "both") deadline.abort(new Error(reason.message));
+      const outcome = await Promise.race([
+        probe.catch((cause: unknown) => cause),
+        nextTurn("waiting for retained Java probe cleanup" as const),
+      ]);
+      if (!(outcome instanceof AnalysisError))
+        throw new Error("Expected a probe interruption", { cause: outcome });
+      expect(outcome._tag).toBe(
+        origin === "deadline"
+          ? "AnalysisTimeoutError"
+          : "AnalysisCancelledError",
+      );
+      expect(outcome).toMatchObject({ operation: "inspect_android_package" });
+      expect(outcome.cause).toBe(reason);
+      if (origin === "deadline")
+        expect(projectAnalysisError(outcome)).toMatchObject({
+          details: {
+            limit: {
+              setting: "jadx.operation_timeout_ms",
+              effective_value: 1500,
+              unit: "ms",
+            },
+          },
+          remediation: {
+            action: expect.stringContaining("update_analysis_settings"),
+          },
+        });
+      expect(startJava).not.toHaveBeenCalled();
+      expect(scope.hasPending).toBe(true);
+    } finally {
+      cleanup.release();
+      await probe.catch(() => undefined);
+      await scope.close();
+    }
+    expect(scope.hasPending).toBe(false);
+    expect(startJava).not.toHaveBeenCalled();
+  },
+);

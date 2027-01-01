@@ -9,7 +9,6 @@ import type {
 } from "../../domain/native/kernelModule.js";
 import type { Result } from "../../domain/result.js";
 
-/** Stable read and kernel-module metadata decoding, independent of a disassembler session. */
 export interface KernelModulePort {
   readonly identity: ProviderIdentity;
   close?(): Promise<void>;

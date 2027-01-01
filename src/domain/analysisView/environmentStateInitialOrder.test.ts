@@ -6,7 +6,6 @@ import type {
   StateObservation,
 } from "./environmentStateMerge.js";
 
-/** One sighting: a list line's entry at `index`, or an item read when `item`. */
 const sighting = (
   ordinal: number,
   index: number,
@@ -28,7 +27,6 @@ const entity = (id: string, ...observations: StateObservation[]) => ({
   observations,
 });
 
-/** The entities' ids in initial order once the whole lines rank them, given each line's query. */
 const ordered = (
   entities: ObservedEntity[],
   queries: Readonly<Record<number, string>>,
@@ -54,7 +52,6 @@ describe("initial order from whole lines", () => {
       6: "page=1",
     };
     const lines = Object.keys(queries).map(Number);
-    // Every line lists both; the earlier ones apply an order of their own.
     const at = (first: string) =>
       lines.map((ordinal) =>
         sighting(ordinal, (ordinal === 6) === (first === "b") ? 0 : 1),

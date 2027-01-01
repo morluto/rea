@@ -10,9 +10,6 @@ import { systemProcessOwnershipHost } from "../../../src/process/ProcessOwnershi
 import { liveProcesses } from "../../../src/process/ProcessOwnershipProcessTree.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
-// Stands in for /usr/bin/open -W: starts a detached app that inherits its
-// environment and exits once that app exits. Each stand-in records itself and
-// leaves when the test releases it, or expires.
 const standInPrelude = `
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 const config = JSON.parse(readFileSync(new URL("./config.json", import.meta.url), "utf8"));
@@ -43,9 +40,6 @@ record("fixture");
 writeSync(1, JSON.stringify({ pid: process.pid, window_id: 7 }) + "\\n");
 `;
 
-// Runs the actual verifier and observation mapping. Only the compiler and launcher
-// are replaced: the compiled helper is an authored script answering as the real
-// helper does, so this covers the lane's assertions and not native capture.
 const preloadSource = `
 import { chmodSync, copyFileSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire, syncBuiltinESMExports } from "node:module";
@@ -140,8 +134,6 @@ const runVerifier = async (helper: string, flags: readonly string[]) => {
     while ((await isLive(pid)) && performance.now() < deadline) await delay(25);
     return !(await isLive(pid));
   };
-  // Runs on a timeout or failed assertion too: the verifier cannot release a stand-in
-  // once killed, and its fixture would otherwise outlive the test until it expired.
   onTestFinished(async () => {
     child.kill("SIGKILL");
     await writeFile(paths.release, "");
@@ -172,7 +164,6 @@ const runVerifier = async (helper: string, flags: readonly string[]) => {
   };
 };
 
-// The verifier refuses other hosts before any fixture is created.
 const macosIt = it.skipIf(process.platform !== "darwin");
 
 macosIt(

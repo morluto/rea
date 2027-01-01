@@ -1,24 +1,16 @@
-/** What a synthetic little-endian ELF64 image declares in its dynamic segment. */
 export interface ElfImageSpec {
   readonly machine?: number;
   readonly needed?: readonly string[];
   readonly rpath?: string;
   readonly runpath?: string;
-  /** Extra DT_NEEDED entries naming the first needed string again. */
   readonly repeatNeeded?: number;
-  /** Without a PT_DYNAMIC segment, as a static executable. */
   readonly static?: boolean;
-  /** Leave the DT_NULL terminator out. */
   readonly unterminated?: boolean;
 }
 
 const HEADER = 64;
 const PROGRAM = 56;
 
-/**
- * A shared object laid out as the linker does for a small image: one PT_LOAD
- * mapping the file at address 0, a PT_DYNAMIC segment, and its string table.
- */
 export const elfImage = (spec: ElfImageSpec): Buffer => {
   const strings = ["", ...(spec.needed ?? [])];
   if (spec.rpath !== undefined) strings.push(spec.rpath);
@@ -81,7 +73,6 @@ export const elfImage = (spec: ElfImageSpec): Buffer => {
   return image;
 };
 
-/** A range reader over an in-memory image. */
 export const readImage =
   (image: Buffer) =>
   async (offset: number, length: number): Promise<Uint8Array> =>

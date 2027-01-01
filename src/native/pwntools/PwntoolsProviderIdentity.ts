@@ -1,4 +1,3 @@
-/** Verified unchanged upstream profile for the Linux ELF adapter. */
 export const PWNTOOLS_PROVIDER_IDENTITY = {
   id: "pwntools-elf",
   name: "REA pwntools ELF adapter",

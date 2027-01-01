@@ -2,8 +2,8 @@ import { vi } from "vitest";
 
 import type { AdbRunOutcome } from "../../../src/adb/AdbProcess.js";
 import { OwnedCommandFailure } from "../../../src/process/OwnedCommand.js";
+import type { ProviderProcessSupervisor } from "../../../src/process/ProviderProcess.js";
 
-/** What a scripted adb run printed and how it exited (0 unless given). */
 export interface AdbDoubleRun {
   readonly stdout?: Buffer | string;
   readonly stderr?: Buffer | string;
@@ -14,12 +14,6 @@ type AdbDoubleCommand = (
   arguments_: readonly string[],
 ) => Promise<AdbDoubleRun>;
 
-/**
- * Scripted adb runs for provider tests that exercise publication, snapshot
- * and cleanup ownership rather than process supervision. `version` answers
- * the client probe; `device` answers every device command. A rejection is a
- * run that failed without exiting.
- */
 export const adbDouble = {
   version: vi.fn<AdbDoubleCommand>(),
   device: vi.fn<AdbDoubleCommand>(),
@@ -28,7 +22,6 @@ export const adbDouble = {
 const bytes = (value: Buffer | string | undefined): Buffer =>
   Buffer.isBuffer(value) ? value : Buffer.from(value ?? "");
 
-/** Replaces `runAdbProcess` through `vi.mock` of `src/adb/AdbProcess.js`. */
 export const runAdbProcessDouble = async (
   _host: unknown,
   arguments_: readonly string[],
@@ -89,4 +82,47 @@ export const runAdbProcessDouble = async (
       },
     };
   }
+};
+
+export const unstoppedAdbCommand = (name: string) => {
+  let stoppable = false;
+  let stopAttempts = 0;
+  const reason = `${name} process group still running`;
+  const resources = [`rea-adb-${name}`, "pid:4242"];
+  const supervisor = {
+    stop: async () => {
+      stopAttempts += 1;
+      return stoppable
+        ? { status: "stopped" as const }
+        : { status: "incomplete" as const, reason };
+    },
+  } as unknown as ProviderProcessSupervisor;
+  return {
+    resources,
+    stopAttempts: () => stopAttempts,
+    isStoppable: () => stoppable,
+    allowStop: () => {
+      stoppable = true;
+    },
+    finishedWith: (text: string) =>
+      new OwnedCommandFailure(
+        "process",
+        "Command cleanup failed.",
+        {
+          exitCode: 0,
+          signal: null,
+          stdout: {
+            text,
+            bytes: Buffer.byteLength(text),
+            observedBytes: Buffer.byteLength(text),
+          },
+          stderr: { text: "", bytes: 0, observedBytes: 0 },
+          diagnosticTruncated: false,
+        },
+        reason,
+        undefined,
+        resources,
+        supervisor,
+      ),
+  };
 };

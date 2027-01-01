@@ -1,12 +1,18 @@
-import { crc32 } from "node:zlib";
+import { deflateSync } from "node:zlib";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { CdpBrowserProvider } from "../../../src/browser/CdpBrowserProvider.js";
-import { captureWebScreenshotInputSchema } from "../../../src/domain/webScreenshot.js";
+import { comparePngScreenshots } from "../../../src/domain/pngVisualDiff.js";
+import {
+  captureWebScreenshotInputSchema,
+  compareWebScreenshotsInputSchema,
+  createWebScreenshotArtifact,
+} from "../../../src/domain/webScreenshot.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import {
   startFakeCdpBrowser,
   type FakeOptions,
 } from "../../fixtures/fakeCdpBrowser.js";
+import { pngFromIdat } from "../../fixtures/pngChunk.js";
 import { frameNavigated } from "./cdpBrowserProvider.support.js";
 
 const captureWithFake = async (options: FakeOptions) => {
@@ -14,40 +20,46 @@ const captureWithFake = async (options: FakeOptions) => {
   onTestFinished(() => browser.close());
   const result = await new CdpBrowserProvider().captureScreenshot(
     captureWebScreenshotInputSchema.parse({
-      cdp_endpoint: browser.endpoint,
-      allowed_origins: [browser.allowedOrigin],
-      target_id: "allowed-page",
+      ...browser.approvedPage,
     }),
   );
   return { browser, result };
 };
 
-// These wire tests validate PNG headers; actual rendering has its own browser lane.
-const screenshotData = (width: number, height: number) => {
-  const bytes = Buffer.from(
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==",
-    "base64",
-  );
-  bytes.writeUInt32BE(width, 16);
-  bytes.writeUInt32BE(height, 20);
-  bytes.writeUInt32BE(crc32(bytes.subarray(12, 29)), 29);
-  return { data: bytes.toString("base64") };
+const viewportPng = (width: number, height: number, bottomRightRed = 255) => {
+  const stride = 1 + width * 4;
+  const rows = Buffer.alloc(stride * height, 255);
+  for (let y = 0; y < height; y += 1) rows[y * stride] = 0;
+  rows[rows.length - 4] = bottomRightRed;
+  return pngFromIdat(width, height, 6, deflateSync(rows));
 };
+
+const screenshotData = (width: number, height: number) => ({
+  data: viewportPng(width, height).toString("base64"),
+});
 
 const withCssViewport = (metrics: Readonly<Record<string, unknown>>) => ({
   ...metrics,
   cssVisualViewport: metrics.visualViewport,
 });
 
+const smallViewportMetrics: NonNullable<FakeOptions["commandResult"]> = ({
+  method,
+}) =>
+  method === "Page.getLayoutMetrics"
+    ? withCssViewport({
+        visualViewport: {
+          pageX: 0,
+          pageY: 0,
+          clientWidth: 2,
+          clientHeight: 2,
+          scale: 1,
+        },
+      })
+    : undefined;
+
 describe("screenshot authorization during metrics reads", () => {
   it("stops at either metrics read when navigation invalidates capture", async () => {
-    const viewport = {
-      pageX: 0,
-      pageY: 0,
-      clientWidth: 2,
-      clientHeight: 2,
-      scale: 1,
-    };
     const beforeAndAfter = [
       { read: 1, captures: 0 },
       { read: 2, captures: 1 },
@@ -85,10 +97,7 @@ describe("screenshot authorization during metrics reads", () => {
     let reads = 0;
     const browser = await startFakeCdpBrowser({
       eventsBeforeReply: ["Page.getLayoutMetrics"],
-      commandResult: ({ method }) =>
-        method === "Page.getLayoutMetrics"
-          ? withCssViewport({ visualViewport: viewport })
-          : undefined,
+      commandResult: smallViewportMetrics,
       commandEvents: (command, origin) =>
         command.method === "Page.getLayoutMetrics" &&
         scenario !== undefined &&
@@ -107,9 +116,7 @@ describe("screenshot authorization during metrics reads", () => {
     onTestFinished(() => browser.close());
     const provider = new CdpBrowserProvider();
     const input = captureWebScreenshotInputSchema.parse({
-      cdp_endpoint: browser.endpoint,
-      allowed_origins: [browser.allowedOrigin],
-      target_id: "allowed-page",
+      ...browser.approvedPage,
     });
     try {
       for (const transition of scenarios) {
@@ -183,9 +190,7 @@ describe("screenshot initial root identity", () => {
     onTestFinished(() => browser.close());
     const provider = new CdpBrowserProvider();
     const input = captureWebScreenshotInputSchema.parse({
-      cdp_endpoint: browser.endpoint,
-      allowed_origins: [browser.allowedOrigin],
-      target_id: "allowed-page",
+      ...browser.approvedPage,
     });
     try {
       const refusal = {
@@ -321,9 +326,7 @@ describe("screenshot viewport freshness", () => {
     });
     onTestFinished(() => browser.close());
     const input = captureWebScreenshotInputSchema.parse({
-      cdp_endpoint: browser.endpoint,
-      allowed_origins: [browser.allowedOrigin],
-      target_id: "allowed-page",
+      ...browser.approvedPage,
     });
     const provider = new CdpBrowserProvider();
     try {
@@ -423,6 +426,18 @@ describe("screenshot surface compatibility", () => {
     if (!result.ok) throw result.error;
     expect(result.value.viewport).toEqual({ width: 1295, height: 735 });
     expect(result.value.artifact.data_base64).toBe(image.data);
+    const comparison = comparePngScreenshots(
+      compareWebScreenshotsInputSchema.parse({
+        before: result.value.artifact,
+        after: createWebScreenshotArtifact(viewportPng(1295, 735, 0)),
+      }),
+    );
+    expect(comparison).toMatchObject({
+      status: "different",
+      compared_pixels: 1295 * 735,
+      changed_pixels: 1,
+      changed_bounds: { x: 1294, y: 734, width: 1, height: 1 },
+    });
     expect(
       browser.commands.filter(
         ({ method }) => method === "Page.captureScreenshot",
@@ -432,18 +447,7 @@ describe("screenshot surface compatibility", () => {
 
   it("refuses a clipped recovery that still omits visible content", async () => {
     const { browser, result } = await captureWithFake({
-      commandResult: ({ method }) =>
-        method === "Page.getLayoutMetrics"
-          ? withCssViewport({
-              visualViewport: {
-                pageX: 0,
-                pageY: 0,
-                clientWidth: 2,
-                clientHeight: 2,
-                scale: 1,
-              },
-            })
-          : undefined,
+      commandResult: smallViewportMetrics,
     });
     expect(result).toMatchObject({
       ok: false,
@@ -459,18 +463,7 @@ describe("screenshot surface compatibility", () => {
   it("does not retry a cropped surface after the target leaves scope", async () => {
     const { browser, result } = await captureWithFake({
       navigateDuringScreenshotUrl: "https://outside.test/",
-      commandResult: ({ method }) =>
-        method === "Page.getLayoutMetrics"
-          ? withCssViewport({
-              visualViewport: {
-                pageX: 0,
-                pageY: 0,
-                clientWidth: 2,
-                clientHeight: 2,
-                scale: 1,
-              },
-            })
-          : undefined,
+      commandResult: smallViewportMetrics,
     });
     expect(result).toMatchObject({
       ok: false,
@@ -542,9 +535,7 @@ it("rejects malformed viewport metrics at the relevant field before capture can 
   onTestFinished(() => browser.close());
   const provider = new CdpBrowserProvider();
   const input = captureWebScreenshotInputSchema.parse({
-    cdp_endpoint: browser.endpoint,
-    allowed_origins: [browser.allowedOrigin],
-    target_id: "allowed-page",
+    ...browser.approvedPage,
   });
   const screenshotCount = () =>
     browser.commands.filter(({ method }) => method === "Page.captureScreenshot")
@@ -614,9 +605,7 @@ it("rejects unreadable and self-parented root navigation before retrying a cropp
   onTestFinished(() => browser.close());
   const provider = new CdpBrowserProvider();
   const input = captureWebScreenshotInputSchema.parse({
-    cdp_endpoint: browser.endpoint,
-    allowed_origins: [browser.allowedOrigin],
-    target_id: "allowed-page",
+    ...browser.approvedPage,
   });
   try {
     for (const invalid of cases) {
@@ -723,6 +712,63 @@ it("preserves the screenshot when navigation events leave the selected document 
   expect(result.value.completeness.attach_limited_sections).toEqual([]);
 });
 
+describe("screenshot navigation precedence", () => {
+  const changes = [
+    {
+      name: "route",
+      reason: "target_changed",
+      frame: { id: "frame-main", loaderId: "loader-main" },
+    },
+    {
+      name: "unidentified",
+      reason: "protocol_error",
+      frame: { id: "frame-main", parentId: "frame-main" },
+    },
+    {
+      name: "outside",
+      reason: "target_not_allowed",
+      frame: {
+        id: "frame-main",
+        loaderId: "loader-main",
+        url: "https://outside.test/",
+      },
+    },
+    {
+      name: "replacement",
+      reason: "target_changed",
+      frame: { id: "frame-main", loaderId: "replacement" },
+    },
+  ] as const;
+  it.each(
+    changes.flatMap((first, i) =>
+      changes.map((second, j) => ({
+        first,
+        second,
+        reason: (i >= j ? first : second).reason,
+      })),
+    ),
+  )(
+    "keeps the stronger refusal for $first.name then $second.name",
+    async ({ first, second, reason }) => {
+      const { browser, result } = await captureWithFake({
+        eventsBeforeReply: ["Page.getLayoutMetrics"],
+        commandEvents: (command, origin) =>
+          command.method === "Page.getLayoutMetrics"
+            ? [first, second].map(({ frame }) =>
+                frameNavigated(command, { url: `${origin}/next`, ...frame }),
+              )
+            : undefined,
+      });
+      expect(result).toMatchObject({ ok: false, error: { reason } });
+      expect(
+        browser.commands.some(
+          ({ method }) => method === "Page.captureScreenshot",
+        ),
+      ).toBe(false);
+    },
+  );
+});
+
 it("rejects a changed root frame or loader even when the screenshot URL is unchanged", async () => {
   const replacements = [
     { id: "replacement-main", loaderId: "loader-main" },
@@ -744,9 +790,7 @@ it("rejects a changed root frame or loader even when the screenshot URL is uncha
   onTestFinished(() => browser.close());
   const provider = new CdpBrowserProvider();
   const input = captureWebScreenshotInputSchema.parse({
-    cdp_endpoint: browser.endpoint,
-    allowed_origins: [browser.allowedOrigin],
-    target_id: "allowed-page",
+    ...browser.approvedPage,
   });
   try {
     for (const changed of replacements) {
@@ -835,9 +879,7 @@ it("separates unreadable screenshot document URLs from known scope loss at each 
   onTestFinished(() => browser.close());
   const provider = new CdpBrowserProvider();
   const input = captureWebScreenshotInputSchema.parse({
-    cdp_endpoint: browser.endpoint,
-    allowed_origins: [browser.allowedOrigin],
-    target_id: "allowed-page",
+    ...browser.approvedPage,
   });
   try {
     for (const invalid of scenarios) {
@@ -871,9 +913,7 @@ it("rejects invalid screenshot replies without attempting a clipped capture", as
   onTestFinished(() => browser.close());
   const provider = new CdpBrowserProvider();
   const input = captureWebScreenshotInputSchema.parse({
-    cdp_endpoint: browser.endpoint,
-    allowed_origins: [browser.allowedOrigin],
-    target_id: "allowed-page",
+    ...browser.approvedPage,
   });
   const png = screenshotData(1, 1).data;
   const invalidHeader = Buffer.from(png, "base64");
@@ -888,7 +928,6 @@ it("rejects invalid screenshot replies without attempting a clipped capture", as
         data: 5,
         detail: { command: "Page.captureScreenshot", pointer: "/data" },
       },
-      // Keep the length divisible by four so this reaches the canonical byte check.
       { label: "noncanonical base64", data: `    ${png}` },
       { label: "invalid PNG header", data: invalidHeader.toString("base64") },
     ];
@@ -907,6 +946,94 @@ it("rejects invalid screenshot replies without attempting a clipped capture", as
         .poll(() => browser.activeConnectionCount(), { message: invalid.label })
         .toBe(0);
     }
+  } finally {
+    await provider.close();
+  }
+});
+
+it("describes refused documents without exposing out-of-scope URL values", async () => {
+  let frame: Record<string, unknown> = {
+    id: "frame-main",
+    loaderId: "loader-main",
+    url: "https://outside.example/page?token=frame-secret",
+  };
+  const browser = await startFakeCdpBrowser({
+    commandResult: ({ method }) =>
+      method === "Page.getFrameTree" ? { frameTree: { frame } } : undefined,
+  });
+  onTestFinished(() => browser.close());
+  const provider = new CdpBrowserProvider();
+  const input = captureWebScreenshotInputSchema.parse({
+    ...browser.approvedPage,
+  });
+  try {
+    const outOfScope = await provider.captureScreenshot(input);
+    expect(outOfScope).toMatchObject({
+      ok: false,
+      error: { reason: "target_not_allowed" },
+    });
+    if (outOfScope.ok) throw new Error("Expected out-of-scope refusal");
+    const outOfScopeMsg = projectAnalysisError(outOfScope.error).message;
+    expect(outOfScopeMsg).toContain(
+      "Observed document: HTTP(S) origin outside allowed_origins.",
+    );
+    expect(outOfScopeMsg).not.toContain("outside.example");
+    expect(outOfScopeMsg).not.toContain("frame-secret");
+
+    frame = {
+      id: "frame-main",
+      loaderId: "loader-main",
+      url: "chrome-error://chromewebdata/",
+      unreachableUrl: `${browser.allowedOrigin}/private-path?secret=1`,
+    };
+    const errorPage = await provider.captureScreenshot(input);
+    expect(errorPage).toMatchObject({
+      ok: false,
+      error: { reason: "target_not_allowed" },
+    });
+    if (errorPage.ok) throw new Error("Expected error-page refusal");
+    const errorPageMsg = projectAnalysisError(errorPage.error).message;
+    expect(errorPageMsg).toContain(
+      "Observed document: Chrome navigation error.",
+    );
+    expect(errorPageMsg).toContain(
+      `Failed navigation: ${browser.allowedOrigin}.`,
+    );
+    expect(errorPageMsg).not.toContain("private-path");
+    expect(errorPageMsg).not.toContain("secret=1");
+
+    frame = {
+      id: "frame-main",
+      loaderId: "loader-main",
+      url: "blob:https://outside.example/id",
+    };
+    const blobPage = await provider.captureScreenshot(input);
+    expect(blobPage).toMatchObject({
+      ok: false,
+      error: { reason: "target_not_allowed" },
+    });
+    if (blobPage.ok) throw new Error("Expected blob refusal");
+    const blobMsg = projectAnalysisError(blobPage.error).message;
+    expect(blobMsg).toContain("Observed document: blob: document.");
+    expect(blobMsg).not.toContain("outside.example");
+
+    frame = {
+      id: "frame-main",
+      loaderId: "loader-main",
+      url: "data:text/plain,opaque-content",
+      unreachableUrl: "invalid-unreachable-value",
+    };
+    const opaque = await provider.captureScreenshot(input);
+    expect(opaque).toMatchObject({
+      ok: false,
+      error: { reason: "target_not_allowed" },
+    });
+    if (opaque.ok) throw new Error("Expected opaque-document refusal");
+    const opaqueMsg = projectAnalysisError(opaque.error).message;
+    expect(opaqueMsg).toContain("Observed document: data: document.");
+    expect(opaqueMsg).toContain("Failed navigation: unrecognized URL.");
+    expect(opaqueMsg).not.toContain("opaque-content");
+    expect(opaqueMsg).not.toContain("invalid-unreachable-value");
   } finally {
     await provider.close();
   }

@@ -59,6 +59,7 @@ it("retains provider metadata in a late-cancellation observation", async () => {
   const relationshipCoverage = {
     status: "unknown",
     reason: "Recording relationships are not reported.",
+    limited_directions: ["callers", "callees"] as ["callers", "callees"],
   } as const;
   const execution = createAnalysisExecution(report, provider, {
     subject,
@@ -88,6 +89,7 @@ it("retains provider metadata in a late-cancellation observation", async () => {
   expect(result.error.cause).toBe(reason);
   expect(result.error.partialObservation).toMatchObject({
     operation: "decode_signal_recording",
+    normalized_result: report,
     raw_result: rawResult,
     analysis_profile: profile,
     relationship_coverage: relationshipCoverage,

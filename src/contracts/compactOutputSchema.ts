@@ -3,21 +3,15 @@ import {
   inlineWithinBudget,
   isSchemaObject,
   jsonValueSchema,
+  pruneSchemaBeyondDepth,
   reduceToShallowProperties,
   schemaDepth,
   serializedBytes,
-  stripAnnotations,
 } from "./compactJsonSchema.js";
-
-// Output schemas dominate a complete `tools/list` frame. The compact profile
-// bounds each advertised output contract so frame-capped hosts can finish the
-// handshake, while canonical result validation and `structuredContent` stay
-// unchanged. Every projection is a widening: a valid canonical result always
-// satisfies the advertised schema.
+import { JsonSchemaReferences } from "./jsonSchemaReferences.js";
 
 export type AdvertisedOutputSchemaPresentation = "inline" | "reduced";
 
-/** Budget selected by the caller for compact MCP output-schema presentation. */
 export interface CompactOutputSchemaPresentation {
   readonly budgetBytes: number;
 }
@@ -30,49 +24,121 @@ export interface CompactedOutputSchema {
 const OUTPUT_REDUCED_ANNOTATION =
   "Advertised in reduced form by the compact output schema profile; the server still validates complete canonical results.";
 
-/**
- * Drop the canonical contract's content-bound `$id` and anchors. The compact
- * bytes differ from the canonical schema the identity was derived from, so
- * retaining that identity would misstate what the advertised document is.
- * References are already inlined, so no identity is needed to resolve them.
- */
-const withoutContentBoundIdentity = (
+const COMPOSITION_KEYWORDS = ["oneOf", "anyOf", "allOf"] as const;
+type CompositionKeyword = (typeof COMPOSITION_KEYWORDS)[number];
+
+const compositionKeyword = (
   schema: Record<string, unknown>,
-): Record<string, unknown> => {
-  const { $id: _id, $anchor: _anchor, ...advertised } = schema;
-  return advertised;
+): CompositionKeyword | undefined =>
+  COMPOSITION_KEYWORDS.find((keyword) => {
+    const members = schema[keyword];
+    return (
+      Array.isArray(members) &&
+      members.length > 0 &&
+      members.every((member) => isSchemaObject(member))
+    );
+  });
+
+const shallowCompositionMember = (
+  member: Record<string, unknown>,
+  references: JsonSchemaReferences,
+): Record<string, unknown> | undefined => {
+  let resolved = member;
+  if (typeof member.$ref === "string") {
+    const target = references.resolve(references.rootScope, member.$ref);
+    if (target.kind !== "target" || !isSchemaObject(target.value))
+      return undefined;
+    resolved = target.value;
+  }
+  if (resolved.type !== "object" && !isSchemaObject(resolved.properties))
+    return jsonValueSchema();
+  const reduced = reduceToShallowProperties(
+    resolved,
+    OUTPUT_REDUCED_ANNOTATION,
+    references,
+  );
+  const own =
+    typeof resolved.description === "string" ? resolved.description : undefined;
+  delete reduced.description;
+  if (own !== undefined) reduced.description = own;
+  return reduced;
 };
 
-/**
- * Render an advertised output schema within a per-schema byte budget. The
- * complete validation structure is kept when it fits; otherwise the root
- * property shape and first-level types remain and nested detail is elided.
- * The registered canonical schema still validates every delivered result.
- */
+const reduceObjectComposition = (
+  schema: Record<string, unknown>,
+  keyword: CompositionKeyword,
+  references: JsonSchemaReferences,
+): Record<string, unknown> | undefined => {
+  const members = schema[keyword];
+  if (!Array.isArray(members)) return undefined;
+  const reduced: Record<string, unknown>[] = [];
+  for (const member of members) {
+    if (!isSchemaObject(member)) return undefined;
+    const shape = shallowCompositionMember(member, references);
+    if (shape === undefined) return undefined;
+    reduced.push(shape);
+  }
+  const description = [
+    typeof schema.description === "string" ? schema.description : undefined,
+    OUTPUT_REDUCED_ANNOTATION,
+  ]
+    .filter((text) => text !== undefined)
+    .join(" ");
+  return {
+    ...(typeof schema.$schema === "string" ? { $schema: schema.$schema } : {}),
+    ...(schema.type === "object" ? { type: "object" } : {}),
+    ...(description === "" ? {} : { description }),
+    [keyword === "allOf" ? "allOf" : "anyOf"]: reduced,
+  };
+};
+
+const inlineOutput = (
+  schema: Record<string, unknown>,
+): CompactedOutputSchema => {
+  const { $id: _id, $anchor: _anchor, ...advertised } = schema;
+  return { schema: advertised, presentation: "inline" };
+};
+
 export const compactAdvertisedOutputSchema = (
   schema: Record<string, unknown>,
   budgetBytes: number,
 ): CompactedOutputSchema => {
-  const inline = inlineWithinBudget(stripAnnotations(schema), budgetBytes);
+  const references = new JsonSchemaReferences(schema);
+  const inline = inlineWithinBudget(schema, budgetBytes, {
+    stripAnnotations: true,
+    references,
+  });
   if (inline !== undefined && schemaDepth(inline) <= COMPACT_SCHEMA_MAX_DEPTH)
-    return {
-      schema: withoutContentBoundIdentity(inline),
-      presentation: "inline",
-    };
-  // Every REA output contract is an object at the root. A non-object root still
-  // advertises an accepting shape rather than a projection that could reject
-  // valid canonical output.
+    return inlineOutput(inline);
+  if (inline !== undefined) {
+    const pruned = pruneSchemaBeyondDepth(inline);
+    if (
+      pruned !== undefined &&
+      schemaDepth(pruned) <= COMPACT_SCHEMA_MAX_DEPTH &&
+      serializedBytes(pruned) <= budgetBytes
+    )
+      return inlineOutput(pruned);
+  }
+  const keyword =
+    schema.type === "object" && !isSchemaObject(schema.properties)
+      ? compositionKeyword(schema)
+      : undefined;
+  const composed =
+    keyword === undefined
+      ? undefined
+      : reduceObjectComposition(schema, keyword, references);
+  if (
+    composed !== undefined &&
+    serializedBytes(composed) <= budgetBytes &&
+    schemaDepth(composed) <= COMPACT_SCHEMA_MAX_DEPTH
+  )
+    return { schema: composed, presentation: "reduced" };
   const reduced =
     schema.type === "object" || isSchemaObject(schema.properties)
-      ? reduceToShallowProperties(schema, OUTPUT_REDUCED_ANNOTATION)
+      ? reduceToShallowProperties(schema, OUTPUT_REDUCED_ANNOTATION, references)
       : jsonValueSchema();
   if (serializedBytes(reduced) <= budgetBytes)
-    return {
-      schema: withoutContentBoundIdentity(reduced),
-      presentation: "reduced",
-    };
-  // A root description can itself be large; keep the advertisement inside the
-  // budget instead of carrying it into a shape with no nested detail left.
+    return { schema: reduced, presentation: "reduced" };
   const minimal = reduceToShallowProperties(
     { type: "object" },
     OUTPUT_REDUCED_ANNOTATION,
@@ -84,7 +150,6 @@ export const compactAdvertisedOutputSchema = (
   };
 };
 
-/** Return the JSON schema clients receive for the selected output presentation. */
 export const presentAdvertisedOutputSchema = (
   schema: Record<string, unknown>,
   compactPresentation: CompactOutputSchemaPresentation | undefined,

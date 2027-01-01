@@ -32,7 +32,6 @@ const commandTraceSchema = z.object({
 const fixtureUrl = (name: string) =>
   fileURLToPath(new URL(`../../fixtures/wasm/${name}`, import.meta.url));
 
-/** Real shell/Node launchers with authored WABT output, not installed WABT engines. */
 const createFixture = async () => {
   const root = await createTestTempDirectory("rea-wabt-launcher-");
   const artifact = join(root, "selected module.wasm");
@@ -169,8 +168,6 @@ cliTest.skipIf(process.platform === "win32")(
         true,
       );
     } finally {
-      // The authored shim self-exits even on the unfixed cleanup-refusal path.
-      // Observe its actual process lifetime; token-owned cleanup can use SIGKILL.
       const commands = (await readFile(fixture.trace, "utf8"))
         .trim()
         .split("\n")

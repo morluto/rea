@@ -15,9 +15,6 @@ await writeFile(path, "regular file\n");
 const expected = await lstat(path);
 await unlink(path);
 execFileSync("mkfifo", [path]);
-// This invokes the production lstat-to-open hashing seam with a known captured
-// regular-file identity. The owner test bounds this child so an O_RDONLY FIFO
-// regression cannot hang Vitest.
 const outcome = await hashFile(path, expected, 1_000);
 if (
   outcome.state !== "omitted" ||

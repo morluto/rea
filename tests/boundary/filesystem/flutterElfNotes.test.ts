@@ -1,6 +1,7 @@
-import { open, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { open } from "node:fs/promises";
 import { expect, it, vi } from "vitest";
+
+import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { readElfBuildIds } from "../../../src/flutter/ElfBuildId.js";
 import {
   elfNote,
@@ -11,7 +12,10 @@ import {
   appendElfRanges,
   engineFixtureImage,
 } from "../../../src/flutter/FlutterBuild.fixture.js";
-import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { createTestTempFile } from "../../fixtures/temporaryDirectory.js";
+
+const writeEngine = (prefix: string, contents: Buffer) =>
+  createTestTempFile(prefix, "engine.so", contents);
 
 const note = Buffer.from(
   "040000000800000003000000474e55000123456789abcdef",
@@ -36,9 +40,7 @@ it.each([32, 64] as const)(
           ]),
         });
         if (table === "section") image.writeUInt32LE(1, bits === 64 ? 64 : 52);
-        const root = await createTestTempDirectory("rea-flutter-alignment-");
-        const path = join(root, "engine.so");
-        await writeFile(path, image);
+        const path = await writeEngine("rea-flutter-alignment-", image);
         const file = await open(path, "r");
         try {
           expect(
@@ -67,7 +69,6 @@ it.each(
       if (bits === 64) encoded.writeBigUInt64LE(0n, noteSection + 32);
       else encoded.writeUInt32LE(0, noteSection + 20);
     }
-    // Engine metadata parsing also requires a program directory.
     const compressed = appendElfRanges(encoded, "program", [
       { type: 1, offset: 0, size: 0 },
     ]);
@@ -76,29 +77,23 @@ it.each(
       "section",
       [{ type: 7, offset: compressed.length, size: note.length }],
     );
-    const root = await createTestTempDirectory("rea-flutter-compressed-notes-");
-    const path = join(root, "engine.so");
-    await writeFile(path, bytes);
-    const file = await open(path, "r");
+    const path = await writeEngine("rea-flutter-compressed-notes-", bytes);
+    const file = closedAfterTest(await open(path, "r"));
     const read = vi.spyOn(file, "read");
-    try {
-      expect(await readElfBuildIds(file, bytes.length, undefined)).toEqual({
-        candidates: ["0123456789abcdef"],
-        failures: [{ reason: "Compressed ELF note sections are unsupported" }],
-      });
-      const storedOffset =
-        bits === 64
-          ? Number(compressed.readBigUInt64LE(noteSection + 24))
-          : compressed.readUInt32LE(noteSection + 16);
-      expect(read).not.toHaveBeenCalledWith(
-        expect.anything(),
-        expect.anything(),
-        expect.anything(),
-        storedOffset,
-      );
-    } finally {
-      await file.close();
-    }
+    expect(await readElfBuildIds(file, bytes.length, undefined)).toEqual({
+      candidates: ["0123456789abcdef"],
+      failures: [{ reason: "Compressed ELF note sections are unsupported" }],
+    });
+    const storedOffset =
+      bits === 64
+        ? Number(compressed.readBigUInt64LE(noteSection + 24))
+        : compressed.readUInt32LE(noteSection + 16);
+    expect(read).not.toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      expect.anything(),
+      storedOffset,
+    );
   },
 );
 
@@ -110,8 +105,6 @@ it.each(
 )(
   "keys shared $bits-bit note ranges by effective alignment (p_align $program, sh_addralign $section)",
   async ({ bits, program, section, reads }) => {
-    // 24-byte IDs pad identically at four and eight bytes, so only the range
-    // key decides whether the second declaration is read.
     const ids = ["11".repeat(24), "22".repeat(24)];
     const image = elfNoteFixture({
       bits,
@@ -130,21 +123,14 @@ it.each(
     };
     writeAlignment(header + (bits === 64 ? 48 : 28), program);
     writeAlignment(noteSection + (bits === 64 ? 48 : 32), section);
-    const root = await createTestTempDirectory("rea-flutter-alignment-");
-    const path = join(root, "engine.so");
-    await writeFile(path, image);
-    const file = await open(path, "r");
+    const path = await writeEngine("rea-flutter-alignment-", image);
+    const file = closedAfterTest(await open(path, "r"));
     const read = vi.spyOn(file, "read");
-    try {
-      expect(await readElfBuildIds(file, image.length, undefined)).toEqual({
-        candidates: ids,
-        failures: [],
-      });
-      // Header prefix, both tables, then one read per distinct note range.
-      expect(read.mock.calls.length).toBe(reads);
-    } finally {
-      await file.close();
-    }
+    expect(await readElfBuildIds(file, image.length, undefined)).toEqual({
+      candidates: ids,
+      failures: [],
+    });
+    expect(read.mock.calls.length).toBe(reads);
   },
 );
 
@@ -168,21 +154,15 @@ it.each([
         size: 1,
       })),
     );
-    const root = await createTestTempDirectory("rea-flutter-notes-");
-    const path = join(root, "engine.so");
-    await writeFile(path, image);
-    const file = await open(path, "r");
+    const path = await writeEngine("rea-flutter-notes-", image);
+    const file = closedAfterTest(await open(path, "r"));
     const read = vi.spyOn(file, "read");
-    try {
-      const result = await readElfBuildIds(file, image.length, undefined);
-      expect(result.candidates).toEqual(["0123456789abcdef"]);
-      expect(result.failures).toContainEqual({
-        reason: expect.stringContaining("note-range"),
-      });
-      expect(read.mock.calls.length).toBeLessThanOrEqual(1027);
-    } finally {
-      await file.close();
-    }
+    const result = await readElfBuildIds(file, image.length, undefined);
+    expect(result.candidates).toEqual(["0123456789abcdef"]);
+    expect(result.failures).toContainEqual({
+      reason: expect.stringContaining("note-range"),
+    });
+    expect(read.mock.calls.length).toBeLessThanOrEqual(1027);
   },
 );
 
@@ -197,18 +177,12 @@ it("deduplicates shared program/section notes and skips empty ranges before char
     "section",
     ranges,
   );
-  const root = await createTestTempDirectory("rea-flutter-notes-");
-  const path = join(root, "engine.so");
-  await writeFile(path, image);
-  const file = await open(path, "r");
+  const path = await writeEngine("rea-flutter-notes-", image);
+  const file = closedAfterTest(await open(path, "r"));
   const read = vi.spyOn(file, "read");
-  try {
-    expect(await readElfBuildIds(file, image.length, undefined)).toEqual({
-      candidates: ["0123456789abcdef"],
-      failures: [],
-    });
-    expect(read.mock.calls.length).toBe(4);
-  } finally {
-    await file.close();
-  }
+  expect(await readElfBuildIds(file, image.length, undefined)).toEqual({
+    candidates: ["0123456789abcdef"],
+    failures: [],
+  });
+  expect(read.mock.calls.length).toBe(4);
 });

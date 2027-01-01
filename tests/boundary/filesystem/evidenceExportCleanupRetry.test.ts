@@ -1,5 +1,5 @@
 import { EVIDENCE_FORMAT_REVISION } from "../../../src/domain/evidenceFormat.js";
-import { readdir, rm, writeFile } from "node:fs/promises";
+import { readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { expect, it, vi } from "vitest";
@@ -8,8 +8,6 @@ import { exportEvidenceBundleCommand } from "../../../src/application/EvidenceBu
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
-// Host filesystems cannot fail publication and then one staging removal on
-// demand; every other export step runs on the real filesystem.
 const fault = vi.hoisted(() => ({
   publication: false,
   stagingRemovalFailures: 0,
@@ -121,6 +119,5 @@ it.each([
     });
   } finally {
     Object.assign(fault, { publication: false, stagingRemovalFailures: 0 });
-    await rm(root, { recursive: true, force: true });
   }
 });

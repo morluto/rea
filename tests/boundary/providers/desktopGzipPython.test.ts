@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import { gzipSync } from "node:zlib";
 
 import { describe, expect, it } from "vitest";
@@ -25,7 +24,6 @@ const HEADLINE: DesktopTaskCheck = {
   value: "Summer Bake Sale",
 };
 
-/** Inkscape's saves of the poster, before and after the headline was changed, compressed as its `.svgz`. */
 const posters = () =>
   savedEnds("inkscape", "poster.svg", "poster.svgz", (bytes) =>
     gzipSync(bytes),
@@ -62,8 +60,7 @@ it("reads and checks BOM-signed UTF-16 project files in either byte order", asyn
       bytes: Buffer.from('\ufeff{"zoom":1.5}', "utf16le"),
     },
   ];
-  await expectSameFileViews(files);
-  const views = await Promise.all(files.map(typescriptFileView));
+  const views = await expectSameFileViews(files);
   expect(views.map(({ format }) => format)).toEqual([
     "xml",
     "xml",
@@ -102,11 +99,9 @@ describe("gzip files in the exported module", () => {
   it("reads a compressed drawing as the view of the drawing inside, and grades it alike", async () => {
     const files = await posters();
     const [, plain] = await savedEnds("inkscape", "poster.svg");
-    const [, after] = files;
-    if (plain === undefined || after === undefined) throw new Error("fixture");
-
-    await expectSameFileViews(files);
-    expect(await typescriptFileView(after)).toEqual({
+    if (plain === undefined) throw new Error("fixture");
+    const [, after] = await expectSameFileViews(files);
+    expect(after).toEqual({
       ...(await typescriptFileView(plain)),
       compression: "gzip",
     });
@@ -119,7 +114,6 @@ describe("gzip files in the exported module", () => {
     const files = [
       { name: "Budget.gnumeric", bytes: gnumeric },
       {
-        // gzip(1)'s header: a file name and modification time.
         name: "named.gnumeric",
         bytes: Buffer.concat([
           Buffer.from([0x1f, 0x8b, 8, 8, 1, 2, 3, 4, 0, 3]),
@@ -149,12 +143,11 @@ describe("gzip files in the exported module", () => {
       { name: "bomb.xml", bytes: bomb },
       {
         name: "large.txt",
-        bytes: gzipSync(randomBytes(9 * MIB).toString("hex")),
+        bytes: gzipSync(Buffer.alloc(16 * MIB + 1), { level: 0 }),
       },
     ];
 
-    await expectSameFileViews(files);
-    const views = await Promise.all(files.map(typescriptFileView));
+    const views = await expectSameFileViews(files);
     expect(views.map(({ format, error }) => [format, error ?? null])).toEqual([
       ["xml", null],
       ["xml", null],
@@ -175,7 +168,6 @@ describe("gzip files in the exported module", () => {
   });
 
   it("reads a stream of many members a piece at a time, so the end of each copies no more than that piece", async () => {
-    // 80,000 empty members: no output, so neither limit stops the read.
     const empty = gzipSync(Buffer.alloc(0));
     const file = {
       name: "notes",

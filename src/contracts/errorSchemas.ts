@@ -2,14 +2,18 @@ import { z } from "zod";
 
 import { analysisErrorProjectionSchema } from "../domain/analysisErrorProjectionSchema.js";
 
-/** CLI label and input diagnostics surrounding the strict canonical error projection. */
+const cliInputReasonSchema = z.enum([
+  "invalid-json",
+  "read-failed",
+  "too-large",
+]);
+export type CliInputReason = z.infer<typeof cliInputReasonSchema>;
+
 export const analysisCliErrorEnvelopeSchema = z
   .object({
     error: z.string().min(1),
     input_path: z.string().optional(),
-    input_reason: z
-      .enum(["invalid-json", "read-failed", "too-large"])
-      .optional(),
+    input_reason: cliInputReasonSchema.optional(),
   })
   .passthrough()
   .superRefine((value, context) => {
@@ -28,8 +32,3 @@ export const analysisCliErrorEnvelopeSchema = z
       });
     }
   });
-
-/** JSON Schema document used by generated API documentation and clients. */
-export const analysisErrorJsonSchema = z.toJSONSchema(
-  analysisErrorProjectionSchema,
-);

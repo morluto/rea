@@ -1,12 +1,12 @@
+import { listenCutterServer } from "../../fixtures/cutterBridgeProtocol.js";
 import { createServer } from "node:net";
 import { createHmac, randomUUID } from "node:crypto";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { serveCli } from "./cliServeHarness.js";
+import { createCaseCli, serveCli } from "./cliServeHarness.js";
 import { cutterDiscoveryLimitations } from "../../../src/domain/cutterDiscovery.js";
 import {
   spawnOwnedProviderProcess,
@@ -15,15 +15,6 @@ import {
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 const SESSION_ID = "27d3e3f1-f1e5-49ae-91ec-95af1f343a5a";
-const listen = async (
-  server: ReturnType<typeof createServer>,
-): Promise<number> => {
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address();
-  if (address === null || typeof address === "string")
-    throw new Error("Expected an ephemeral TCP listener");
-  return address.port;
-};
 
 describe("Cutter CLI commands", () => {
   let directory: string | undefined;
@@ -43,7 +34,6 @@ describe("Cutter CLI commands", () => {
     });
 
     expect(result.exitCode).toBe(0);
-    // The CLI projects the shared discovery owner's limitation unchanged.
     const limitations = cutterDiscoveryLimitations("no_live_bridge_found");
     expect(limitations).not.toEqual([]);
     expect(JSON.parse(result.stdout)).toMatchObject({
@@ -67,7 +57,7 @@ describe("Cutter CLI commands", () => {
         socket.on("close", () => sockets.delete(socket));
         socket.resume();
       });
-      const port = await listen(server);
+      const port = await listenCutterServer(server);
       for (let index = 0; index < 9; index += 1) {
         const id = randomUUID();
         await writeFile(
@@ -101,8 +91,6 @@ describe("Cutter CLI commands", () => {
         ownsProcessLifetime: true,
       });
       try {
-        // Probes that time out close their sockets, so only a full concurrent
-        // wave holds eight open at once.
         await expect.poll(() => sockets.size).toBe(8);
         launched.process.kill("SIGINT");
         expect(await supervisor.waitForExit(5_000)).toBe(true);
@@ -137,7 +125,6 @@ describe("Cutter CLI commands", () => {
         operation: "cutter_command",
         issues: [
           {
-            // Projected from its contract, so the issue names the CLI key.
             path: ["sessionId"],
             message:
               "Cutter bridge session is unavailable or stale; list sessions again and select an available session.",
@@ -236,7 +223,7 @@ describe("Cutter CLI command output flags", () => {
         connection.end(`${JSON.stringify({ response, proof })}\n`);
       });
     });
-    const port = await listen(server);
+    const port = await listenCutterServer(server);
     await writeFile(
       join(directory, `cutter-${process.pid}-${SESSION_ID}.json`),
       JSON.stringify({
@@ -253,19 +240,26 @@ describe("Cutter CLI command output flags", () => {
       { mode: 0o600 },
     );
 
-    const result = await serveCli(
-      ["cutter-command", SESSION_ID, "000", "pdi", "--json-output"],
-      { REA_CUTTER_BRIDGE_DIR: directory },
-    );
+    const serveCase = createCaseCli({ REA_CUTTER_BRIDGE_DIR: directory });
+    const result = await serveCase([
+      "cutter-command",
+      SESSION_ID,
+      "000",
+      "pdi",
+      "--json-output",
+    ]);
 
     expect(result.exitCode).toBe(0);
     expect(commandJsonModes).toEqual([true]);
     expect(result.stdout).toContain("answer: 42");
 
-    const formatted = await serveCli(
-      ["cutter-command", SESSION_ID, "0", "pdi", "--json"],
-      { REA_CUTTER_BRIDGE_DIR: directory },
-    );
+    const formatted = await serveCase([
+      "cutter-command",
+      SESSION_ID,
+      "0",
+      "pdi",
+      "--json",
+    ]);
     expect(formatted.exitCode).toBe(0);
     expect(commandJsonModes).toEqual([true, false]);
     expect(() => JSON.parse(formatted.stdout)).not.toThrow();
@@ -278,10 +272,13 @@ describe("Cutter CLI command output flags", () => {
       [["--json-output=false", "--json"], false],
       [["--json-output=true", "--json"], true],
     ] as const) {
-      const selected = await serveCli(
-        ["cutter-command", SESSION_ID, "0", "pdi", ...flags],
-        { REA_CUTTER_BRIDGE_DIR: directory },
-      );
+      const selected = await serveCase([
+        "cutter-command",
+        SESSION_ID,
+        "0",
+        "pdi",
+        ...flags,
+      ]);
       expect(selected.exitCode).toBe(0);
       expect(commandJsonModes.at(-1)).toBe(expected);
       if (flags.some((flag) => flag === "--json"))
@@ -290,10 +287,13 @@ describe("Cutter CLI command output flags", () => {
 
     const commandsBeforeRejectedFlags = commandJsonModes.length;
     for (const flag of ["--json=true", "--json=false"]) {
-      const rejected = await serveCli(
-        ["cutter-command", SESSION_ID, "0", "pdi", flag],
-        { REA_CUTTER_BRIDGE_DIR: directory },
-      );
+      const rejected = await serveCase([
+        "cutter-command",
+        SESSION_ID,
+        "0",
+        "pdi",
+        flag,
+      ]);
       expect(rejected.exitCode).toBe(1);
       expect(rejected.stdout).toContain("Unknown flag: --json");
     }

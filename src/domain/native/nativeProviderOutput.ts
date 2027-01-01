@@ -4,7 +4,6 @@ import { err, type Result } from "../result.js";
 import { AnalysisOutputError } from "../analysisErrorCore.js";
 import type { JsonValue } from "../jsonValue.js";
 
-/** Issues kept per refusal; the count still reports every issue. */
 const MAX_CONTRACT_ISSUES = 16;
 
 const jsonKind = (value: unknown): string =>
@@ -29,14 +28,9 @@ const valueAt = (value: unknown, path: readonly PropertyKey[]): unknown => {
 interface LocatedIssue {
   readonly issue: z.core.$ZodIssue;
   readonly path: readonly PropertyKey[];
-  /** The union option index chosen at each enclosing failed union. */
   readonly branches: readonly number[];
 }
 
-/**
- * Replace each failed union with the issues of every option it tried, located
- * at their full path, so a nested field failure stays named.
- */
 const locatedIssues = (
   issues: readonly z.core.$ZodIssue[],
   prefix: readonly PropertyKey[] = [],
@@ -51,12 +45,6 @@ const locatedIssues = (
       : [{ issue, path, branches }];
   });
 
-/**
- * Name the fields a provider reply failed its contract on. Each issue carries
- * only its field path, Zod issue code, the expected kind and the observed JSON
- * kind, never reported text, so the diagnostic is safe to return to callers.
- * Issues inside a failed union carry the option index at each union level.
- */
 export const outputContractDiagnostics = (
   cause: z.ZodError,
   value?: unknown,

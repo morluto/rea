@@ -20,10 +20,8 @@ import { inspectMachoSchema } from "../../../src/domain/native/nativeInspection.
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
-/** More exports than one call can receive as arguments on V8's default stack. */
 const EXPORTS = 130_000;
 
-/** Recreate the example's Mach-O Evidence with `count` exports, keeping its matching first row. */
 const machoExports = (count: number): Evidence => {
   const [source] = MANAGED_NATIVE_VERIFICATION_EXAMPLE.native_observations;
   if (source === undefined) throw new Error("Missing native example");
@@ -60,7 +58,6 @@ const machoExports = (count: number): Evidence => {
   );
 };
 
-/** P/Invoke outcomes, apart from the native record identity they cite. */
 const outcomes = (
   result: ManagedNativeVerificationResult,
   native: Evidence,

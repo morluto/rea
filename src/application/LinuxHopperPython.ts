@@ -25,12 +25,10 @@ const runtimeSchema = z.object({
   ]),
 });
 
-/** Facts reported by the isolated system interpreter, without a GUI launch. */
 export type LinuxHopperPythonRuntime = z.infer<typeof runtimeSchema> & {
   readonly interpreter: "/usr/bin/python3";
 };
 
-/** A failed inspection does not establish that a shared library is absent. */
 export class LinuxHopperPythonError extends Error {
   readonly _tag = "LinuxHopperPythonError";
 
@@ -48,8 +46,6 @@ export class LinuxHopperPythonError extends Error {
   }
 }
 
-// Isolate caller Python paths/site hooks and disable bytecode writes. Inspect
-// the distribution interpreter that the package manager installs, not PATH.
 const query = `import ctypes, json, os, sys, sysconfig
 directory = sysconfig.get_config_var("LIBDIR")
 name = sysconfig.get_config_var("INSTSONAME")
@@ -70,9 +66,6 @@ const runtimeCommand = {
   args: ["-I", "-S", "-B", "-c", query],
 } as const;
 
-// AbortSignal changes while an awaited process runs, despite its readonly type.
-
-/** Fresh, bounded inspection; package or interpreter changes must be observable. */
 export const inspectLinuxHopperPythonRuntime = async (
   environment: Readonly<NodeJS.ProcessEnv>,
   signal?: AbortSignal,
@@ -140,7 +133,6 @@ export const inspectLinuxHopperPythonRuntime = async (
   });
 };
 
-/** Explain a known failed load separately from an unknown configuration. */
 export const linuxHopperPythonUnavailable = (
   library: Exclude<
     LinuxHopperPythonRuntime["library"],

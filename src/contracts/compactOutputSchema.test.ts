@@ -1,10 +1,28 @@
-import { Ajv2020 } from "ajv/dist/2020.js";
 import { describe, expect, it } from "vitest";
 
-import { compactAdvertisedOutputSchema } from "./compactOutputSchema.js";
+import {
+  schemaBytes,
+  validatorFor,
+} from "./advertisedSchemaValidator.fixture.js";
+import { schemaDepth } from "./compactJsonSchema.js";
+import {
+  compactAdvertisedOutputSchema,
+  presentAdvertisedOutputSchema,
+} from "./compactOutputSchema.js";
+import { COMPACT_OUTPUT_SCHEMA_BUDGET_BYTES } from "./mcpSchemaPresentation.js";
+import { advertisedOutputJsonSchema } from "./toolSchemaMetadata.js";
+import { toolContract } from "./toolContracts.js";
 
-const serializedBytes = (value: unknown): number =>
-  Buffer.byteLength(JSON.stringify(value), "utf8");
+const ajv = validatorFor();
+const deepProperty = (typed: boolean) => {
+  let nested: Record<string, unknown> = { type: "string" };
+  for (let i = 0; i < 9; i++)
+    nested = {
+      ...(typed ? { type: "object" } : {}),
+      properties: { child: nested },
+    };
+  return nested;
+};
 
 const annotatedSchema = {
   type: "object",
@@ -49,6 +67,53 @@ const referencedSchema = {
 } as const;
 
 describe("compact advertised output schema", () => {
+  it("keeps nullable integers valid when a deep sibling triggers pruning", () => {
+    const { schema, presentation } = compactAdvertisedOutputSchema(
+      {
+        type: "object",
+        properties: {
+          count: { type: ["integer", "null"] },
+          deep: deepProperty(true),
+        },
+        required: ["count", "deep"],
+      },
+      100_000,
+    );
+    expect(presentation).toBe("inline");
+    const validate = ajv.compile(schema);
+    expect(validate({ count: 5, deep: {} })).toBe(true);
+    expect(validate({ count: null, deep: {} })).toBe(true);
+    expect(validate({ count: 1.5, deep: {} })).toBe(false);
+    expect(schemaBytes(schema)).toBeLessThanOrEqual(100_000);
+  });
+
+  it("keeps untyped deep schemas accepting every value after pruning", () => {
+    const { schema, presentation } = compactAdvertisedOutputSchema(
+      {
+        type: "object",
+        properties: { deep: deepProperty(false) },
+        required: ["deep"],
+      },
+      100_000,
+    );
+    expect(schema.required).toEqual(["deep"]);
+    expect(schema.type).toBe("object");
+    expect(schema).toHaveProperty(
+      "properties.deep.properties.child.properties.child.properties.child",
+      {},
+    );
+    expect(schemaDepth(schema)).toBe(8);
+    expect(presentation).toBe("inline");
+    const validate = ajv.compile(schema);
+    for (const value of [null, 1, "text", false, [], { nested: true }]) {
+      let deep: unknown = value;
+      for (let depth = 0; depth <= 3; depth++) {
+        expect(validate({ deep }), JSON.stringify({ deep })).toBe(true);
+        deep = { child: deep };
+      }
+    }
+  });
+
   it("drops nested annotation prose while keeping the root guidance and validation", () => {
     const { schema, presentation } = compactAdvertisedOutputSchema(
       structuredClone(annotatedSchema),
@@ -56,13 +121,9 @@ describe("compact advertised output schema", () => {
     );
     expect(presentation).toBe("inline");
     expect(schema.description).toBe("Root result guidance stays.");
-    const value = (schema.properties as Record<string, unknown>)
-      .value as Record<string, unknown>;
-    expect(value).toEqual({ type: "string" });
-    const nested = (schema.properties as Record<string, unknown>)
-      .nested as Record<string, unknown>;
-    expect(nested.description).toBeUndefined();
-    expect(nested.required).toEqual(["count"]);
+    expect(schema).toHaveProperty("properties.value", { type: "string" });
+    expect(schema).not.toHaveProperty("properties.nested.description");
+    expect(schema).toHaveProperty("properties.nested.required", ["count"]);
     expect(schema.required).toEqual(["value", "nested"]);
     expect(schema.additionalProperties).toBe(false);
   });
@@ -76,9 +137,10 @@ describe("compact advertised output schema", () => {
     expect(schema.$defs).toBeUndefined();
     expect(schema.$id).toBeUndefined();
     expect(schema.$schema).toBe("https://json-schema.org/draft/2020-12/schema");
-    const entries = (schema.properties as Record<string, unknown>)
-      .entries as Record<string, unknown>;
-    expect(entries.items).toMatchObject({ type: "object" });
+    const validate = ajv.compile(schema);
+    expect(validate({ entries: [{ name: "entry" }] })).toBe(true);
+    expect(validate({ entries: [{}] })).toBe(false);
+    expect(validate({ entries: ["entry"] })).toBe(false);
   });
 
   it("keeps a non-object root accepting every JSON value when it cannot fit", () => {
@@ -96,9 +158,128 @@ describe("compact advertised output schema", () => {
       128,
     );
     expect(presentation).toBe("reduced");
-    expect(serializedBytes(schema)).toBeLessThanOrEqual(128);
-    const validate = new Ajv2020({ strict: false }).compile(schema);
+    expect(schemaBytes(schema)).toBeLessThanOrEqual(128);
+    const validate = ajv.compile(schema);
     expect(validate(["anything"])).toBe(true);
     expect(validate({ also: "anything" })).toBe(true);
+  });
+});
+
+describe("compact object-union output schemas", () => {
+  it("uses the listed root type when reducing a wide output union", () => {
+    const branch = {
+      type: "object",
+      properties: Object.fromEntries(
+        Array.from({ length: 40 }, (_, index) => [
+          `field_${index}`,
+          { type: "string", description: `field ${index} `.repeat(30) },
+        ]),
+      ),
+      additionalProperties: false,
+    };
+    const wide = { oneOf: [branch, branch] };
+    const compacted = presentAdvertisedOutputSchema(
+      { type: "object", ...wide },
+      { budgetBytes: 256 },
+    );
+    const unstamped = presentAdvertisedOutputSchema(wide, { budgetBytes: 256 });
+    expect(compacted.type).toBe("object");
+    expect(unstamped).toEqual({
+      type: ["null", "boolean", "object", "array", "number", "string"],
+      items: {},
+    });
+  });
+
+  it("keeps an object-stamped union's alternatives when the canonical schema cannot inline", () => {
+    const canonical = advertisedOutputJsonSchema(
+      toolContract("search_guidance"),
+    );
+    expect(canonical.type).toBeUndefined();
+    expect(Array.isArray(canonical.oneOf)).toBe(true);
+    const { schema, presentation } = compactAdvertisedOutputSchema(
+      { type: "object", ...canonical },
+      COMPACT_OUTPUT_SCHEMA_BUDGET_BYTES,
+    );
+    expect(presentation).toBe("reduced");
+    expect(schema.properties).toBeUndefined();
+    expect(schema.type).toBe("object");
+    const alternatives = schema.anyOf as Record<string, unknown>[];
+    expect(alternatives.length).toBeGreaterThan(1);
+    expect(
+      alternatives.every(
+        (branch) =>
+          branch.type === "object" &&
+          typeof (branch.properties as Record<string, unknown> | undefined)
+            ?.status === "object",
+      ),
+    ).toBe(true);
+    const validate = ajv.compile(schema);
+    for (const [status, message] of [
+      ["bundle_unavailable", "The guidance bundle is not installed."],
+      ["stale_continuation", "The continuation no longer matches this bundle."],
+    ])
+      expect(
+        validate({
+          status,
+          source: "installed_rea_guidance",
+          content_kind: "documentation",
+          message,
+        }),
+        status,
+      ).toBe(true);
+    expect(validate([])).toBe(false);
+    expect(schemaBytes(schema)).toBeLessThanOrEqual(
+      COMPACT_OUTPUT_SCHEMA_BUDGET_BYTES,
+    );
+  });
+
+  it("keeps an already object-typed workflow union's alternatives", () => {
+    const { schema, presentation } = compactAdvertisedOutputSchema(
+      advertisedOutputJsonSchema(toolContract("guided_workflows")),
+      COMPACT_OUTPUT_SCHEMA_BUDGET_BYTES,
+    );
+    expect(presentation).toBe("reduced");
+    expect(schema.type).toBe("object");
+    expect(schema.properties).toBeUndefined();
+    const alternatives = schema.anyOf as Record<string, unknown>[];
+    expect(alternatives).toHaveLength(2);
+    const validate = ajv.compile(schema);
+    expect(
+      validate({
+        action: "list",
+        workflows: [
+          {
+            workflow_id: "inspect",
+            description: "Inspect one artifact.",
+            arguments: [],
+          },
+        ],
+      }),
+    ).toBe(true);
+    expect(
+      validate({
+        action: "render",
+        workflow_id: "inspect",
+        rendered_prompt: "Inspect the artifact.",
+      }),
+    ).toBe(true);
+    expect(validate([])).toBe(false);
+    expect(schemaBytes(schema)).toBeLessThanOrEqual(
+      COMPACT_OUTPUT_SCHEMA_BUDGET_BYTES,
+    );
+  });
+
+  it("keeps a fitting object-stamped union inline, including the object type", () => {
+    const canonical = advertisedOutputJsonSchema(
+      toolContract("read_guidance_section"),
+    );
+    const { schema, presentation } = compactAdvertisedOutputSchema(
+      { type: "object", ...canonical },
+      COMPACT_OUTPUT_SCHEMA_BUDGET_BYTES,
+    );
+    expect(presentation).toBe("inline");
+    expect(schema.type).toBe("object");
+    expect(Array.isArray(schema.oneOf)).toBe(true);
+    expect(schema.$id).toBeUndefined();
   });
 });

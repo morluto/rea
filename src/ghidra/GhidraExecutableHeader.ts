@@ -1,6 +1,5 @@
 import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
 import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
-import type { GhidraExecutableHeaderProbe } from "./GhidraInstallation.js";
 import type { GhidraInstallationFileOptions } from "./GhidraInstallationProperties.js";
 import { err, ok, type Result } from "../domain/result.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
@@ -10,10 +9,13 @@ import { readStableFilePrefix } from "../filesystem/readStableFileBytes.js";
 import { ghidraFileDialect } from "./GhidraFileArtifacts.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
 
-/** Only this prefix is examined; the remainder is never retained or read. */
+export interface GhidraExecutableHeaderProbe {
+  readonly bytes: Buffer;
+  readonly size: number;
+}
+
 const GHIDRA_EXECUTABLE_HEADER_BYTES = 4096;
 
-/** Retain complete prefix observations independently of final descriptor cleanup. */
 export const readGhidraExecutableHeader = async (
   path: string,
   options: GhidraInstallationFileOptions,

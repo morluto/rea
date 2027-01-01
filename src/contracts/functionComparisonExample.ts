@@ -71,7 +71,6 @@ const observe = (digit: string, text: string) =>
     },
   );
 
-/** Canonical explicit function pair used in public contract examples. */
 export const FUNCTION_COMPARISON_EXAMPLE = {
   left: observe("0", "return 0;"),
   right: observe("1", "return 1;"),

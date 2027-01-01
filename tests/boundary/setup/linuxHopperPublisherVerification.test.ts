@@ -1,3 +1,4 @@
+import { createDeferred } from "../../fixtures/deferred.js";
 import { linuxHopperReleaseCacheDirectory } from "../../../src/application/LinuxHopperCacheDirectory.js";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -43,6 +44,7 @@ import * as leases from "../../../src/process/HopperLease.js";
 import * as nativeCommands from "../../../src/process/ExecFileOutput.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { createTestProcessRegistry } from "../../support/process/processFixture.js";
+import { interceptFileCloses } from "../../support/interceptFileCloses.js";
 
 const run = promisify(execFile);
 const verifySignature = signatures.verifyDetachedPgpSignature;
@@ -56,7 +58,6 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-/** Real native archives and cryptography; substitute only the test publisher identity. */
 const fixture = async (family: "deb" | "arch" = "deb") => {
   const directory = await createTestTempDirectory("rea-linux-publisher-");
   const packageRoot = join(directory, "package-root");
@@ -254,6 +255,41 @@ it.each([false, true])(
   },
 );
 
+it("reports the current release and selected-path recovery for an unmatched launcher", async () => {
+  const root = await createTestTempDirectory("rea-linux-launcher-mismatch-");
+  const launcher = join(root, "inert-launcher");
+  await writeFile(launcher, "unmatched launcher bytes");
+  const publisher = new LinuxHopperPublisher(
+    { XDG_CACHE_HOME: root },
+    async () => "deb",
+  );
+  const release = feedRelease();
+  const network = vi.fn(
+    async () => new Response(JSON.stringify({ "Ubuntu / Mint": release })),
+  );
+  vi.stubGlobal("fetch", network);
+  try {
+    const result = await publisher.inspectLauncher(launcher);
+    expect(result).toMatchObject({
+      ok: false,
+      error: { reason: "unsupported_hopper_build" },
+    });
+    if (result.ok) throw new Error("Expected a launcher mismatch");
+    expect(result.error.message).toContain(`(${release.version})`);
+    expect(result.error.message).toContain(
+      "Unset or update HOPPER_LAUNCHER_PATH",
+    );
+    expect(result.error.message).toContain("rea setup --install-hopper");
+    expect(network).toHaveBeenCalledOnce();
+    expect(network).toHaveBeenCalledWith(
+      HOPPER_RELEASES_URL,
+      expect.any(Object),
+    );
+  } finally {
+    await publisher.close();
+  }
+});
+
 it("rejects malformed UTF-8 fetched release metadata without repairing a vendor value", async () => {
   const root = await createTestTempDirectory("rea-linux-feed-bytes-");
   const publisher = new LinuxHopperPublisher(
@@ -283,6 +319,47 @@ it("rejects malformed UTF-8 fetched release metadata without repairing a vendor 
 });
 
 describe("Linux signed package retention boundary", () => {
+  linux(
+    "reports a package download failure after the current release matches the launcher",
+    async () => {
+      const f = await fixture();
+      const response = vi.fn(async (input: string | URL | Request) => {
+        const url =
+          typeof input === "string"
+            ? input
+            : input instanceof URL
+              ? input.href
+              : input.url;
+        if (url === HOPPER_RELEASES_URL)
+          return new Response(
+            JSON.stringify({
+              "Ubuntu / Mint": f.release,
+              Fedora: {
+                ...f.release,
+                filename: f.release.filename.replace(".deb", ".rpm"),
+              },
+              Arch: {
+                ...f.release,
+                filename: f.release.filename.replace(".deb", ".pkg.tar.xz"),
+              },
+            }),
+          );
+        expect(url).toBe(f.release.filename);
+        return new Response("unavailable", { status: 503 });
+      });
+      vi.stubGlobal("fetch", response);
+      try {
+        expect(await f.publisher.inspectLauncher(f.launcher)).toMatchObject({
+          ok: false,
+          error: { reason: "download" },
+        });
+        expect(response).toHaveBeenCalledTimes(2);
+      } finally {
+        await f.publisher.close();
+      }
+    },
+  );
+
   linux(
     "rejects a cryptographically valid package signed by another publisher",
     async () => {
@@ -337,8 +414,6 @@ describe("Linux signed package retention boundary", () => {
         expect(Object.hasOwn(cached.release, "__proto__")).toBe(true);
         expect(cached.release["__proto__"]).toEqual(vendor);
         await f.publisher.close();
-        // A new instance alone still shares process-local cryptographic proofs.
-        // Reload the owner and assert actual PGP and native payload inspection.
         vi.resetModules();
         const coldSignatures =
           await import("../../../src/process/DetachedPgpSignature.js");
@@ -445,8 +520,6 @@ linux.each([
       ok: false,
     });
     expect(network).not.toHaveBeenCalled();
-    // An explicitly approved fresh package can repair this entry while
-    // preserving the original evidence and keeping ordinary reads strict.
     expect(
       await f.publisher.retainVerifiedArchive(verifiedArchive, f.archive),
     ).toEqual({ ok: true, value: undefined });
@@ -527,15 +600,12 @@ linux.each([false, true])(
         }),
       ]);
       expect(ready).toEqual({ held: true });
-      let notifyBusy: (() => void) | undefined;
-      const busy = new Promise<void>((resolve) => {
-        notifyBusy = resolve;
-      });
+      const busy = createDeferred<void>();
       const acquire = leases.acquireHopperReleaseCacheLease;
       vi.spyOn(leases, "acquireHopperReleaseCacheLease").mockImplementation(
         async (input) => {
           const observed = await acquire(input);
-          if (!observed.acquired) notifyBusy?.();
+          if (!observed.acquired) busy.resolve();
           return observed;
         },
       );
@@ -545,7 +615,7 @@ linux.each([false, true])(
         controller.signal,
       );
       await Promise.race([
-        busy,
+        busy.promise,
         retention.then(() => {
           throw new Error("Retention bypassed the other process's cache lease");
         }),
@@ -706,7 +776,6 @@ linux(
       ).toMatchObject({
         ok: false,
         error: {
-          // The signature verified; only the feed's launcher digest differs.
           reason: "launcher_digest_mismatch",
           message: expect.stringContaining(f.release.main_exe_hash),
         },
@@ -826,20 +895,17 @@ portableTar(
     let failTargetClose = true;
     const targetSize = (await stat(f.launcher)).size;
     let temporaryRoot: string | undefined;
-    const originalFileClose = OwnedFileHandle.prototype.close;
-    const fileClose = vi
-      .spyOn(OwnedFileHandle.prototype, "close")
-      .mockImplementation(async function (this: OwnedFileHandle) {
-        if ((await this.handle.stat()).size === targetSize) {
-          targetCloseAttempts += 1;
-          if (failTargetClose) {
-            events.push(`hash-close-failed-${targetCloseAttempts}`);
-            throw new Error("Fixture extracted launcher close unavailable");
-          }
-          events.push("hash-close-retried");
+    const fileClose = interceptFileCloses(async ({ owner, close }) => {
+      if ((await owner.handle.stat()).size === targetSize) {
+        targetCloseAttempts += 1;
+        if (failTargetClose) {
+          events.push(`hash-close-failed-${targetCloseAttempts}`);
+          throw new Error("Fixture extracted launcher close unavailable");
         }
-        return originalFileClose.call(this);
-      });
+        events.push("hash-close-retried");
+      }
+      return close();
+    });
     const originalRootClose = PrivateRuntimeRoot.prototype.close;
     const originalRootCreate = PrivateRuntimeRoot.create;
     const rootCreate = vi
@@ -869,7 +935,10 @@ portableTar(
       expect(targetCloseAttempts).toBeGreaterThanOrEqual(2);
       expect(events).not.toContain("temporary-root-close");
       const attemptsBeforeClose = targetCloseAttempts;
-      await expect(f.publisher.close()).rejects.toThrow();
+      await expect(f.publisher.close()).rejects.toMatchObject({
+        reason: "unavailable",
+        cleanup: { reason: "Fixture extracted launcher close unavailable" },
+      });
       expect(targetCloseAttempts).toBeGreaterThan(attemptsBeforeClose);
       expect(events).not.toContain("temporary-root-close");
       expect(temporaryRoot).toBeDefined();
@@ -973,14 +1042,11 @@ it("retries a launcher hash descriptor after a transient close failure", async (
   const publisher = new LinuxHopperPublisher({}, async () => undefined);
   const closeCause = new Error("Fixture hash descriptor close unavailable");
   const owners: OwnedFileHandle[] = [];
-  const originalClose = OwnedFileHandle.prototype.close;
-  const close = vi
-    .spyOn(OwnedFileHandle.prototype, "close")
-    .mockImplementation(async function (this: OwnedFileHandle) {
-      owners.push(this);
-      if (owners.length === 1) throw closeCause;
-      return originalClose.call(this);
-    });
+  const close = interceptFileCloses(async ({ owner, close }) => {
+    owners.push(owner);
+    if (owners.length === 1) throw closeCause;
+    return close();
+  });
   try {
     await expect(publisher.hashLauncher(launcher)).resolves.toBe(sha256(bytes));
     expect(close).toHaveBeenCalledTimes(2);
@@ -1014,32 +1080,30 @@ portableTar(
     let allowHashClose = false;
     let hashCloseAttempts = 0;
     const originalClose = OwnedFileHandle.prototype.close;
-    const close = vi
-      .spyOn(OwnedFileHandle.prototype, "close")
-      .mockImplementation(async function (this: OwnedFileHandle) {
-        const observed = await this.handle.stat();
-        if (
-          metadataOwner === undefined &&
-          observed.dev === metadataIdentity.dev &&
-          observed.ino === metadataIdentity.ino
-        ) {
-          metadataOwner = this;
-          await metadataClose.hold();
-        }
-        if (
-          hashActive &&
-          hashOwner === undefined &&
-          observed.dev === launcherIdentity.dev &&
-          observed.ino === launcherIdentity.ino
-        )
-          hashOwner = this;
-        if (this === hashOwner) {
-          hashCloseAttempts += 1;
-          if (!allowHashClose)
-            throw new Error("Fixture descriptor close temporarily unavailable");
-        }
-        return await originalClose.apply(this);
-      });
+    const close = interceptFileCloses(async ({ owner }) => {
+      const observed = await owner.handle.stat();
+      if (
+        metadataOwner === undefined &&
+        observed.dev === metadataIdentity.dev &&
+        observed.ino === metadataIdentity.ino
+      ) {
+        metadataOwner = owner;
+        await metadataClose.hold();
+      }
+      if (
+        hashActive &&
+        hashOwner === undefined &&
+        observed.dev === launcherIdentity.dev &&
+        observed.ino === launcherIdentity.ino
+      )
+        hashOwner = owner;
+      if (owner === hashOwner) {
+        hashCloseAttempts += 1;
+        if (!allowHashClose)
+          throw new Error("Fixture descriptor close temporarily unavailable");
+      }
+      return await originalClose.apply(owner);
+    });
     const inspection = f.publisher.inspectLauncher(f.launcher);
     await withVerifierCleanup(async () => {
       await metadataClose.reached(inspection, "metadata close");

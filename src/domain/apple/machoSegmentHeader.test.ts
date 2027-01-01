@@ -12,7 +12,7 @@ const formats = [
 ] as const;
 
 it.each(formats)(
-  "retains exact raw segment facts (wide=$wide, littleEndian=$littleEndian)",
+  "retains exact raw segment facts and bounds (wide=$wide, littleEndian=$littleEndian)",
   ({ wide, littleEndian, headerSize }) => {
     const backing = Buffer.alloc(headerSize + 19, 0xa5);
     const bytes = backing.subarray(7, 7 + headerSize);
@@ -38,15 +38,33 @@ it.each(formats)(
       view.setUint32(protections + index * 4, value, littleEndian),
     );
     const before = Buffer.from(backing);
-    // A borrowed window may include following command bytes; only fixed fields belong here.
     const parsed = readMachoSegmentHeader(
       backing.subarray(7),
       wide,
       littleEndian,
     );
+    const exact = readMachoSegmentHeader(bytes, wide, littleEndian);
+    for (let length = 0; length < headerSize; length++)
+      expect(
+        readMachoSegmentHeader(
+          backing.subarray(7, 7 + length),
+          wide,
+          littleEndian,
+        ),
+      ).toEqual({
+        ok: false,
+        error: {
+          kind: "truncated",
+          extent: { availableBytes: length, requiredBytes: headerSize },
+          message: expect.stringContaining(
+            `${String(length)} bytes available, ${String(headerSize)} required`,
+          ),
+        },
+      });
     expect(backing.equals(before)).toBe(true);
     if (!parsed.ok) throw new Error(parsed.error.message);
     backing.fill(0);
+    expect(exact).toEqual(parsed);
     const { nameBytes, ...facts } = parsed.value;
     expect(nameBytes.equals(names)).toBe(true);
     expect(facts).toEqual({
@@ -63,27 +81,6 @@ it.each(formats)(
   },
 );
 
-it.each(formats)(
-  "refuses every incomplete fixed segment record (wide=$wide, littleEndian=$littleEndian)",
-  ({ wide, littleEndian, headerSize }) => {
-    const backing = Buffer.alloc(headerSize + 7, 0xff);
-    for (let length = 0; length < headerSize; length++)
-      expect(
-        readMachoSegmentHeader(
-          backing.subarray(7, 7 + length),
-          wide,
-          littleEndian,
-        ),
-      ).toEqual({
-        ok: false,
-        error: {
-          kind: "malformed",
-          message: expect.stringContaining("truncated"),
-        },
-      });
-  },
-);
-
 it("admits a segment's VM sizes, section table and file range", () => {
   const segment = {
     address: 0x1000n,
@@ -95,16 +92,43 @@ it("admits a segment's VM sizes, section table and file range", () => {
     sectionCount: 1,
     flags: 0,
   };
-  const admit = (facts: typeof segment, commandBytes = 152, image = 24) =>
-    admitMachoSegmentCommand(facts, commandBytes, 64, image);
+  const admit = (
+    facts: typeof segment,
+    commandBytes = 152,
+    image = 24,
+    bits: 32 | 64 = 64,
+  ) => admitMachoSegmentCommand(facts, commandBytes, bits, image);
   expect(admit(segment)).toMatchObject({
     ok: true,
     value: { unmapped: false },
   });
-  expect(admit({ ...segment, memorySize: 15n }).ok).toBe(false);
-  expect(admit(segment, 151).ok).toBe(false);
-  expect(admit(segment, 152, 23).ok).toBe(false);
-  // A segment with no file bytes owns no file range, wherever fileoff points.
+  expect(admit({ ...segment, memorySize: 15n })).toMatchObject({
+    ok: false,
+    error: { kind: "malformed", code: "file-exceeds-vm" },
+  });
+  for (const protection of [0, 1])
+    expect(admit({ ...segment, memorySize: 0n, protection })).toMatchObject({
+      ok: true,
+      value: { unmapped: true, zeroFill: null },
+    });
+  expect(admit({ ...segment, address: (1n << 64n) - 16n })).toMatchObject({
+    ok: false,
+    error: { kind: "malformed", code: "vm-overflow" },
+  });
+  expect(
+    admit({ ...segment, address: 0xffff_fff0n, headerSize: 56 }, 124, 24, 32),
+  ).toMatchObject({
+    ok: false,
+    error: { kind: "malformed", code: "vm-overflow" },
+  });
+  expect(admit(segment, 151)).toMatchObject({
+    ok: false,
+    error: { kind: "malformed", code: "section-table-overflow" },
+  });
+  expect(admit(segment, 152, 23)).toMatchObject({
+    ok: false,
+    error: { kind: "malformed", code: "file-range-overflow" },
+  });
   expect(admit({ ...segment, fileOffset: 1n << 40n, fileSize: 0n }).ok).toBe(
     true,
   );

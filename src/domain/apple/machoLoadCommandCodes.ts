@@ -1,11 +1,5 @@
-/** loader.h `LC_REQ_DYLD`: dyld must understand a command carrying this bit. */
 export const LC_REQ_DYLD = 0x80000000;
 
-/**
- * Mach-O load-command codes from `<mach-o/loader.h>`, keyed by their header
- * names. This is the one table of these values; parsers and projections import
- * it instead of redefining the codes they read.
- */
 export const LC = {
   SEGMENT: 0x1,
   SYMTAB: 0x2,
@@ -72,6 +66,5 @@ const NAMES: ReadonlyMap<number, string> = new Map(
   Object.entries(LC).map(([name, code]) => [code, `LC_${name}`]),
 );
 
-/** The `<mach-o/loader.h>` name of a known load-command code, such as `LC_UUID`. */
 export const machoLoadCommandName = (code: number): string | undefined =>
   NAMES.get(code);

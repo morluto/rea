@@ -31,7 +31,6 @@ it("recovers the same finite candidate set with a source-owned precision budget"
   expect(value.values).toHaveLength(512);
   expect(value.values).toContain("value_511");
   expect(recovered.coverage.resourceLimits).toBeUndefined();
-  // A later source does not inherit a previous source's caller choice.
   expect(
     onlyBinding(analyzeJavaScriptSemantics(source), "selected").value,
   ).toMatchObject({
@@ -73,8 +72,6 @@ it("distinguishes wrapper work recovery from unchanged unsupported or cyclic syn
       expect.stringContaining("semantic_precision.wrapper_visits=1"),
     ]),
   );
-  // The examination records the control by contract field; adapters name
-  // their own option for it, so no limitation names a CLI flag.
   expect(bounded.analysis_coverage.examination.controls).toEqual([
     {
       control_kind: "parameter",

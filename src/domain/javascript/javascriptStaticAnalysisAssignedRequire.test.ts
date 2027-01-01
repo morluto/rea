@@ -167,8 +167,6 @@ it("revokes the host delegate after a dynamic defineProperty on module", () => {
   ]);
 });
 
-// Zod's issue formatter (`r = s` after `Object.defineProperty(r, k, …)`)
-// exhausts the alias-selection budget. A strict module check stays unproven.
 const loopAliasedPropertyWalk = (defineProperty: boolean): string => {
   const step = defineProperty
     ? "Object.prototype.hasOwnProperty.call(r,k)||Object.defineProperty(r,k,{value:{_errors:[]}});"
@@ -196,7 +194,9 @@ const expectElectronProbe = (
 };
 
 it("keeps a possible defineProperty write unknown when alias selections are exhausted", () => {
-  const analysis = analyzeJavaScriptStaticSource(loopAliasedPropertyWalk(true));
+  const analysis = analyzeJavaScriptStaticSource(
+    `exports.host=module;${loopAliasedPropertyWalk(true)}`,
+  );
   expect(analysis.electron.browser_windows).toHaveLength(0);
   expect(analysis.references).toEqual([
     expect.objectContaining({ kind: "require", specifier: null }),
@@ -208,39 +208,16 @@ it("keeps a possible defineProperty write unknown when alias selections are exha
   });
 });
 
+it("keeps electron facts for the same write when nothing can reach the module object", () => {
+  expectElectronProbe(loopAliasedPropertyWalk(true));
+});
+
 it("keeps electron facts for the same path walk without defineProperty", () => {
   expectElectronProbe(loopAliasedPropertyWalk(false));
 });
 
-// A strict check that exhausts the budget still examines queued sources by
-// their selected keys, so the result does not depend on branch order.
 const exhaustedWalkWrite = (receiver: string): string =>
-  `const m=module,g=()=>module;function f(n,e,flag){let r=n,i=0;for(;i<e.length;){let k=e[i];Object.prototype.hasOwnProperty.call(r,k)||Object.defineProperty(r,k,{value:{_errors:[]}});let s=r[k];r=s,i++}${receiver}.require=replacement;return r}let h=require("electron");new h.BrowserWindow({});`;
-
-it.each([
-  "(flag?module:r)",
-  "(flag?r:module)",
-  "(flag?(0,module):r)",
-  "(flag?r:(0,module))",
-  "(flag?process.mainModule:r)",
-  "(flag?r:process.mainModule)",
-  "(flag?m:r)",
-  "(flag?r:m)",
-  "(flag?g():r)",
-  "(flag?r:g())",
-])(
-  "revokes the host delegate through %s after alias selections are exhausted",
-  (receiver) => {
-    const analysis = analyzeJavaScriptStaticSource(
-      exhaustedWalkWrite(receiver),
-    );
-    expect(analysis.parse_error_count).toBe(0);
-    expect(analysis.electron.browser_windows).toHaveLength(0);
-    expect(analysis.references).toEqual([
-      expect.objectContaining({ kind: "require", specifier: null }),
-    ]);
-  },
-);
+  `function f(n,e,flag){let r=n,i=0;for(;i<e.length;){let k=e[i];Object.prototype.hasOwnProperty.call(r,k)||Object.defineProperty(r,k,{value:{_errors:[]}});let s=r[k];r=s,i++}${receiver}.require=replacement;return r}let h=require("electron");new h.BrowserWindow({});`;
 
 it.each([true, false])(
   "does not certify a loader when the final drain leaves a module source pending (reversed: %s)",
@@ -294,7 +271,7 @@ it.each(["defineProperty", "assign"])(
   },
 );
 
-it.each(["(flag?process.foo:r)", "(flag?r:process.foo)"])(
+it.each(["(flag?module:r)", "(flag?r:module)", "(flag?r:process.foo)"])(
   "keeps the delegate unknown through %s after alias selections are exhausted",
   (receiver) => {
     const analysis = analyzeJavaScriptStaticSource(

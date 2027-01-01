@@ -35,13 +35,11 @@ const referenceTargetPath = (
   let value: unknown = root;
   for (const token of tokens) {
     path += Array.isArray(value) ? `[${token}]` : `.${token}`;
-    // The reference owner already established this exact pointer's target.
     value = Reflect.get(value as object, token);
   }
   return path;
 };
 
-/** Ordered schema positions for native-client checks; instance literals remain opaque. */
 export function* clientSchemaPositions(
   schema: unknown,
 ): IterableIterator<ClientSchemaPosition> {
@@ -76,8 +74,6 @@ export function* clientSchemaPositions(
     }
   }
   yield* visit(schema, "$");
-  // Resolve after ordinary positions so an existing inline diagnostic keeps
-  // its encounter order. External/dynamic/ambiguous targets stay unknown.
   for (const { scope, target } of new JsonSchemaReferences(
     schema,
   ).references()) {

@@ -9,8 +9,6 @@ const signature = (raw: string, resolved: string | null) =>
 
 describe("managed signature identity", () => {
   it("keeps a raw digest apart from an equal resolved digest", () => {
-    // An undecodable blob can hold another signature's resolved preimage, so
-    // its raw digest can equal that signature's resolved digest.
     expect(signatureIdentity(signature(digest, null))).not.toBe(
       signatureIdentity(signature("cd".repeat(32), digest)),
     );

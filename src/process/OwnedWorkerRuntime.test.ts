@@ -2,6 +2,7 @@ import { access } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { expect, it, vi } from "vitest";
 import { withVerifierCleanup } from "../../scripts/lib/verifier-cleanup.mjs";
+import { testWaitDeadline } from "../../tests/support/testWait.js";
 import { phaseGate } from "../../tests/support/lifecycleHarness.js";
 
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
@@ -53,7 +54,7 @@ it("waits for an admitted late handshake before closing its process and root", a
     expect(stop).toHaveBeenCalledTimes(1);
     expect(runtime.supervisor).toBeUndefined();
     expect(runtime.rootPath).toBeUndefined();
-    await expect(access(rootPath)).rejects.toThrow();
+    await expect(access(rootPath)).rejects.toMatchObject({ code: "ENOENT" });
   }, [
     initialization.release,
     async () => {
@@ -66,53 +67,25 @@ it("waits for an admitted late handshake before closing its process and root", a
   ]);
 });
 
-it("resolves a bound cleanup error after shared pending-owner retry succeeds", async () => {
-  let failCleanup = true;
-  const runtime = new OwnedWorkerRuntime(
-    runtimeOptions({
-      launcher: async (options) => {
-        const spawned = await spawnOwnedProviderProcess(options);
-        return {
-          ...spawned,
-          cleanup: async () => {
-            if (failCleanup) {
-              failCleanup = false;
-              return { cleaned: false, reason: "controlled cleanup retry" };
-            }
-            return spawned.cleanup === undefined
-              ? cleanupOwnedProcessGroup(spawned.ownership)
-              : spawned.cleanup();
-          },
-        };
+const retryableLauncher =
+  (
+    denied: () => boolean,
+    beforeRelease?: () => Promise<void>,
+  ): typeof spawnOwnedProviderProcess =>
+  async (options) => {
+    const spawned = await spawnOwnedProviderProcess(options);
+    return {
+      ...spawned,
+      cleanup: async () => {
+        if (denied())
+          return { cleaned: false, reason: "controlled incomplete stop" };
+        await beforeRelease?.();
+        return spawned.cleanup === undefined
+          ? cleanupOwnedProcessGroup(spawned.ownership)
+          : spawned.cleanup();
       },
-    }),
-  );
-  await withVerifierCleanup(async () => {
-    await runtime.start(startOptions());
-    const rootPath = runtime.rootPath;
-    const error = new ProviderCleanupError("owned-worker-test", [], {
-      reason: "controlled cleanup retry",
-    });
-    await expect(runtime.stop()).resolves.toMatchObject({
-      status: "incomplete",
-    });
-    runtime.bindCleanupFailure(error);
-    expect(error.cleanupIncomplete).toBe(true);
-    expect(error.cleanupResources).toContain(rootPath);
-
-    await OwnedWorkerRuntime.retryPending();
-
-    expect(error.cleanupIncomplete).toBe(false);
-    expect(error.cleanupResources).toEqual([]);
-    expect(runtime.rootPath).toBeUndefined();
-    await expect(access(rootPath as string)).rejects.toThrow();
-  }, [
-    () => {
-      failCleanup = false;
-    },
-    () => runtime.close(),
-  ]);
-});
+    };
+  };
 
 it("observes request-stream errors and resets them for a fresh child", async () => {
   const runtime = new OwnedWorkerRuntime(runtimeOptions());
@@ -133,58 +106,49 @@ it("observes request-stream errors and resets them for a fresh child", async () 
   }
 });
 
-it("retains pending ownership when best-effort stdin.end throws after an incomplete stop", async () => {
+it("resolves bound cleanup on retry when stdin.end throws during an incomplete stop", async () => {
   let failCleanup = true;
   const runtime = new OwnedWorkerRuntime(
     runtimeOptions({
-      launcher: async (options) => {
-        const spawned = await spawnOwnedProviderProcess(options);
-        return {
-          ...spawned,
-          cleanup: async () => {
-            if (failCleanup)
-              return { cleaned: false, reason: "controlled incomplete stop" };
-            return spawned.cleanup === undefined
-              ? cleanupOwnedProcessGroup(spawned.ownership)
-              : spawned.cleanup();
-          },
-        };
-      },
+      launcher: retryableLauncher(() => failCleanup),
     }),
   );
-  await runtime.start(startOptions());
-  const rootPath = runtime.rootPath;
-  const stdin = runtime.supervisor?.launch.process.stdin;
-  if (stdin === undefined || stdin === null)
-    throw new Error("Owned child request stream is unavailable");
-  const originalEnd = stdin.end.bind(stdin);
-  Object.defineProperty(stdin, "end", {
-    configurable: true,
-    value: () => {
-      throw new Error("controlled stdin.end failure");
-    },
-  });
   try {
-    await expect(runtime.stop()).resolves.toMatchObject({
-      status: "incomplete",
+    await runtime.start(startOptions());
+    const rootPath = runtime.rootPath;
+    const stdin = runtime.supervisor?.launch.process.stdin;
+    if (!stdin) throw new Error("Owned child request stream is unavailable");
+    const end = vi.spyOn(stdin, "end").mockImplementation(() => {
+      throw new Error("controlled stdin.end failure");
     });
+    try {
+      await expect(runtime.stop()).resolves.toMatchObject({
+        status: "incomplete",
+        reason: "controlled incomplete stop",
+      });
+      expect(end).toHaveBeenCalled();
+    } finally {
+      end.mockRestore();
+    }
     expect(runtime.hasPendingCleanup).toBe(true);
-    failCleanup = false;
-    Object.defineProperty(stdin, "end", {
-      configurable: true,
-      value: originalEnd,
+    const error = new ProviderCleanupError("owned-worker-test", [], {
+      reason: "controlled incomplete stop",
     });
+    runtime.bindCleanupFailure(error);
+    expect(error.cleanupIncomplete).toBe(true);
+    expect(error.cleanupResources).toContain(rootPath);
+    failCleanup = false;
 
     await OwnedWorkerRuntime.retryPending();
 
+    expect(error.cleanupIncomplete).toBe(false);
+    expect(error.cleanupResources).toEqual([]);
     expect(runtime.hasPendingCleanup).toBe(false);
     expect(runtime.rootPath).toBeUndefined();
-    await expect(access(rootPath as string)).rejects.toThrow();
-  } finally {
-    Object.defineProperty(stdin, "end", {
-      configurable: true,
-      value: originalEnd,
+    await expect(access(rootPath as string)).rejects.toMatchObject({
+      code: "ENOENT",
     });
+  } finally {
     failCleanup = false;
     await runtime.close();
   }
@@ -194,19 +158,7 @@ it("binds a late cleanup projection to its released root epoch after runtime reu
   let failCleanup = true;
   const runtime = new OwnedWorkerRuntime(
     runtimeOptions({
-      launcher: async (options) => {
-        const spawned = await spawnOwnedProviderProcess(options);
-        return {
-          ...spawned,
-          cleanup: async () => {
-            if (failCleanup)
-              return { cleaned: false, reason: "controlled old-epoch cleanup" };
-            return spawned.cleanup === undefined
-              ? cleanupOwnedProcessGroup(spawned.ownership)
-              : spawned.cleanup();
-          },
-        };
-      },
+      launcher: retryableLauncher(() => failCleanup),
     }),
   );
   let oldCleanupError: OwnedWorkerRuntimeCleanupError | undefined;
@@ -229,7 +181,9 @@ it("binds a late cleanup projection to its released root epoch after runtime reu
     failCleanup = false;
     await OwnedWorkerRuntime.retryPending();
     expect(runtime.rootPath).toBeUndefined();
-    await expect(access(oldRoot as string)).rejects.toThrow();
+    await expect(access(oldRoot as string)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
 
     await runtime.start(startOptions());
     const newRoot = runtime.rootPath;
@@ -260,19 +214,7 @@ it("routes shared cleanup retry through the registered higher-level owner", asyn
   let runtime: OwnedWorkerRuntime;
   runtime = new OwnedWorkerRuntime(
     runtimeOptions({
-      launcher: async (options) => {
-        const spawned = await spawnOwnedProviderProcess(options);
-        return {
-          ...spawned,
-          cleanup: async () => {
-            if (failCleanup)
-              return { cleaned: false, reason: "controlled delegated cleanup" };
-            return spawned.cleanup === undefined
-              ? cleanupOwnedProcessGroup(spawned.ownership)
-              : spawned.cleanup();
-          },
-        };
-      },
+      launcher: retryableLauncher(() => failCleanup),
       retryCleanup: async () => {
         delegateCalls += 1;
         if (!allowOwnerClose)
@@ -291,7 +233,6 @@ it("routes shared cleanup retry through the registered higher-level owner", asyn
       "higher-level owner still retains a descriptor",
     );
     expect(delegateCalls).toBe(1);
-    // A retained supervisor is not permission to bypass its dependent owner.
     await expect(runtime.start(startOptions())).rejects.toThrow(
       "higher-level owner still retains a descriptor",
     );
@@ -305,7 +246,9 @@ it("routes shared cleanup retry through the registered higher-level owner", asyn
 
     expect(delegateCalls).toBe(3);
     expect(runtime.rootPath).toBeUndefined();
-    await expect(access(rootPath as string)).rejects.toThrow();
+    await expect(access(rootPath as string)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
   } finally {
     allowOwnerClose = true;
     failCleanup = false;
@@ -315,22 +258,25 @@ it("routes shared cleanup retry through the registered higher-level owner", asyn
 
 it("runs deferred delegated cleanup before registering a pending start acquisition", async () => {
   let runtime: OwnedWorkerRuntime;
-  let delegatedClose: Promise<void> | undefined;
-  let delegateTimedOut = false;
+
   runtime = new OwnedWorkerRuntime(
     runtimeOptions({
       retryCleanup: async () => {
         await new Promise<void>((resolve) => setImmediate(resolve));
-        delegatedClose = runtime.close();
         let timer: NodeJS.Timeout | undefined;
-        const outcome = await Promise.race([
-          delegatedClose.then(() => "closed" as const),
-          new Promise<"timeout">((resolve) => {
-            timer = setTimeout(() => resolve("timeout"), 250);
-          }),
-        ]);
-        if (timer !== undefined) clearTimeout(timer);
-        delegateTimedOut = outcome === "timeout";
+        try {
+          await Promise.race([
+            runtime.close(),
+            new Promise<never>((_, reject) => {
+              timer = setTimeout(
+                () => reject(new Error("Delegated close blocked by start")),
+                testWaitDeadline(),
+              );
+            }),
+          ]);
+        } finally {
+          clearTimeout(timer);
+        }
       },
     }),
   );
@@ -344,10 +290,86 @@ it("runs deferred delegated cleanup before registering a pending start acquisiti
       _tag: "ProcessAdmissionError",
       code: "runtime_closing",
     });
-    expect(delegateTimedOut).toBe(false);
-    await delegatedClose;
+    expect(runtime.hasPendingCleanup).toBe(false);
     expect(runtime.rootPath).toBeUndefined();
   } finally {
     await runtime.close();
   }
 });
+
+it("keeps terminal close intact when close() races start() during pending cleanup retry", async () => {
+  let failCleanup = true;
+  const runtime = new OwnedWorkerRuntime(
+    runtimeOptions({
+      launcher: retryableLauncher(() => failCleanup),
+    }),
+  );
+  try {
+    await runtime.start(startOptions());
+    expect(await runtime.stop()).toMatchObject({ status: "incomplete" });
+    expect(runtime.hasPendingCleanup).toBe(true);
+
+    failCleanup = false;
+    const restarting = runtime.start(startOptions());
+    const closing = runtime.close();
+    await closing;
+    await expect(restarting).rejects.toMatchObject({
+      _tag: "ProcessAdmissionError",
+      code: "runtime_closing",
+    });
+    expect(runtime.hasPendingCleanup).toBe(false);
+    expect(runtime.rootPath).toBeUndefined();
+  } finally {
+    failCleanup = false;
+    await runtime.close();
+  }
+});
+
+it("allows concurrent start() to wait for cohort cleanup retry without failing as runtime_closing", async () => {
+  let failCleanup = true;
+  const cleanupGate = phaseGate();
+  const runtime = new OwnedWorkerRuntime(
+    runtimeOptions({
+      launcher: retryableLauncher(() => failCleanup, cleanupGate.hold),
+    }),
+  );
+  try {
+    await runtime.start(startOptions());
+    expect(await runtime.stop()).toMatchObject({ status: "incomplete" });
+    failCleanup = false;
+    const cohortRetry = runtime.retryCohort();
+    await cleanupGate.reached(cohortRetry, "cohort cleanup hold");
+    const starting = runtime.start(startOptions());
+    cleanupGate.release();
+    await cohortRetry;
+    await expect(starting).resolves.toBeUndefined();
+  } finally {
+    cleanupGate.release();
+    await runtime.close();
+  }
+});
+
+it.each(["close", "stop"] as const)(
+  "shares cleanup when supervisor stop synchronously calls runtime %s",
+  async (operation) => {
+    const runtime = new OwnedWorkerRuntime(runtimeOptions());
+    try {
+      await runtime.start(startOptions());
+      const supervisor = runtime.supervisor;
+      if (!supervisor) throw new Error("Missing worker");
+      const stop = supervisor.stop.bind(supervisor);
+      let nested: Promise<unknown> | undefined;
+      const spy = vi.spyOn(supervisor, "stop").mockImplementationOnce(() => {
+        nested = runtime[operation]();
+        return stop();
+      });
+      const outer = runtime[operation]();
+      await outer;
+      await nested;
+      expect(nested).toBe(outer);
+      expect(spy).toHaveBeenCalledTimes(1);
+    } finally {
+      await runtime.close();
+    }
+  },
+);

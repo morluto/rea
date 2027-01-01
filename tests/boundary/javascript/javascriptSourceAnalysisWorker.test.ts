@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
@@ -19,21 +18,37 @@ import { JAVASCRIPT_MEMBER_MUTATION_WORK_LIMIT } from "../../../src/domain/javas
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { spawnOwnedProviderProcess } from "../../../src/process/ProviderProcess.js";
 import { javaScriptWorkerMemoryLimitBytes } from "../../../src/process/JavaScriptWorkerMemoryLimit.js";
-import type { JavaScriptArtifactFile } from "../../../src/domain/javascript/javascriptArtifactFiles.js";
+import { javaScriptWorkerSource as source } from "../../fixtures/javascriptWorkerSource.js";
 
-const source = (path: string, value: string): JavaScriptArtifactFile => ({
-  path,
-  sha256: createHash("sha256").update(value).digest("hex"),
-  container_sha256: "1".repeat(64),
-  bytes: Buffer.byteLength(value),
-  inventory_artifact_id: "fixture-source",
-  kind: "javascript",
-  unpacked: false,
-  text: { included: true, value },
-});
-
-/** The Job Object limit the worker requests for its 128 MiB heap budget, if any. */
 const processLimit = javaScriptWorkerMemoryLimitBytes(128);
+
+const budget = { nodes: 100, unknowns: 100 };
+
+const observedLaunches = ({ serial = false } = {}) => {
+  const launches: number[] = [];
+  const exited = new Set<number>();
+  const exits = new Map<number, Promise<void>>();
+  const launcher: typeof spawnOwnedProviderProcess = async (request) => {
+    const previous = launches.at(-1);
+    if (serial && previous !== undefined) await exits.get(previous);
+    const spawned = await spawnOwnedProviderProcess(request);
+    const pid = spawned.process.pid;
+    if (pid === undefined)
+      throw new Error("Owned analyzer has no observed PID");
+    exits.set(
+      pid,
+      new Promise((resolve) => {
+        spawned.process.once("exit", () => {
+          exited.add(pid);
+          resolve();
+        });
+      }),
+    );
+    launches.push(pid);
+    return spawned;
+  };
+  return { launches, exited, exits, launcher };
+};
 
 it("reuses one real owned analyzer while retaining distinct source identities and exported returns", async () => {
   const launches: number[] = [];
@@ -114,7 +129,6 @@ it("reuses one real owned analyzer while retaining distinct source identities an
 
 it("applies a changed member-mutation allowance to the next analysis on the same scope", async () => {
   const scope = new ArtifactResourceScope();
-  // Four conditional self-selections before one member write (#8294).
   const file = source(
     "allowance.js",
     [
@@ -145,10 +159,7 @@ it("applies a changed member-mutation allowance to the next analysis on the same
         { scope },
       );
       try {
-        const result = await worker.analyze(file, {
-          nodes: 100,
-          unknowns: 100,
-        });
+        const result = await worker.analyze(file, budget);
         if (allowance === undefined) {
           if (!result.ok) throw result.error.error;
           continue;
@@ -197,10 +208,7 @@ it("recovers finite primitive alternatives after changing precision on the same 
         { scope },
       );
       try {
-        const result = await worker.analyze(file, {
-          nodes: 100,
-          unknowns: 100,
-        });
+        const result = await worker.analyze(file, budget);
         if (!result.ok) throw result.error.error;
         const value = result.value.module?.callables[0]?.returnSites[0]?.value;
         if (selected === undefined) {
@@ -229,26 +237,7 @@ it("recovers finite primitive alternatives after changing precision on the same 
 
 it("reuses one owned worker across analyses on the same resource scope", async () => {
   const scope = new ArtifactResourceScope();
-  const launches: number[] = [];
-  const exits = new Map<number, Promise<void>>();
-  const launcher: typeof spawnOwnedProviderProcess = async (request) => {
-    const previous = launches.at(-1);
-    if (previous !== undefined) await exits.get(previous);
-    const spawned = await spawnOwnedProviderProcess(request);
-    const pid = spawned.process.pid;
-    if (pid === undefined)
-      throw new Error("Owned analyzer has no observed PID");
-    exits.set(
-      pid,
-      new Promise((resolve) => {
-        spawned.process.once("exit", () => {
-          resolve();
-        });
-      }),
-    );
-    launches.push(pid);
-    return spawned;
-  };
+  const { launches, launcher } = observedLaunches({ serial: true });
   const limits = { heapMb: 128, timeoutMs: 30_000 };
   const first = source("first.mjs", "export const observed = 1;");
   const second = source("second.mjs", "export const observed = 2;");
@@ -260,10 +249,7 @@ it("reuses one owned worker across analyses on the same resource scope", async (
         launcher,
       });
       try {
-        const result = await worker.analyze(file, {
-          nodes: 100,
-          unknowns: 100,
-        });
+        const result = await worker.analyze(file, budget);
         if (!result.ok) throw result.error.error;
         expect(result.value.javascript.parse_status).toBe("complete");
       } finally {
@@ -277,10 +263,7 @@ it("reuses one owned worker across analyses on the same resource scope", async (
       { scope, launcher },
     );
     try {
-      const result = await replaced.analyze(first, {
-        nodes: 100,
-        unknowns: 100,
-      });
+      const result = await replaced.analyze(first, budget);
       if (!result.ok) throw result.error.error;
       expect(result.value.javascript.parse_status).toBe("complete");
     } finally {
@@ -293,10 +276,7 @@ it("reuses one owned worker across analyses on the same resource scope", async (
       launcher,
     });
     try {
-      const result = await reopened.analyze(first, {
-        nodes: 100,
-        unknowns: 100,
-      });
+      const result = await reopened.analyze(first, budget);
       if (!result.ok) throw result.error.error;
     } finally {
       await reopened.close();
@@ -309,26 +289,7 @@ it("reuses one owned worker across analyses on the same resource scope", async (
 
 it("keeps a worker parked while a limit change closes the previous process", async () => {
   const scope = new ArtifactResourceScope();
-  const launches: number[] = [];
-  const exited = new Set<number>();
-  const exits = new Map<number, Promise<void>>();
-  const launcher: typeof spawnOwnedProviderProcess = async (request) => {
-    const spawned = await spawnOwnedProviderProcess(request);
-    const pid = spawned.process.pid;
-    if (pid === undefined)
-      throw new Error("Owned analyzer has no observed PID");
-    exits.set(
-      pid,
-      new Promise((resolve) => {
-        spawned.process.once("exit", () => {
-          exited.add(pid);
-          resolve();
-        });
-      }),
-    );
-    launches.push(pid);
-    return spawned;
-  };
+  const { launches, exits, exited, launcher } = observedLaunches();
   const limits = { heapMb: 128, timeoutMs: 30_000 };
   const file = source("parked.mjs", "export const observed = 1;");
   const originalClose = JavaScriptAnalysisWorker.prototype.close;
@@ -342,7 +303,7 @@ it("keeps a worker parked while a limit change closes the previous process", asy
       scope,
       launcher,
     });
-    const first = await initial.analyze(file, { nodes: 100, unknowns: 100 });
+    const first = await initial.analyze(file, budget);
     if (!first.ok) throw first.error.error;
     await initial.close();
     const replacedPid = launches[0];
@@ -369,10 +330,7 @@ it("keeps a worker parked while a limit change closes the previous process", asy
       scope,
       launcher,
     });
-    const concurrentResult = await concurrent.analyze(file, {
-      nodes: 100,
-      unknowns: 100,
-    });
+    const concurrentResult = await concurrent.analyze(file, budget);
     if (!concurrentResult.ok) throw concurrentResult.error.error;
     await concurrent.close();
     const parkedPid = launches[1];
@@ -381,10 +339,7 @@ it("keeps a worker parked while a limit change closes the previous process", asy
 
     workerClose.release();
     const extra = await replacement;
-    const extraResult = await extra.analyze(file, {
-      nodes: 100,
-      unknowns: 100,
-    });
+    const extraResult = await extra.analyze(file, budget);
     if (!extraResult.ok) throw extraResult.error.error;
     const extraPid = launches[2];
     if (extraPid === undefined)
@@ -416,28 +371,7 @@ it("keeps a worker parked while a limit change closes the previous process", asy
 
 it("does not start a replacement when closing the previous worker fails", async () => {
   const scope = new ArtifactResourceScope();
-  const launches: number[] = [];
-  const exited = new Set<number>();
-  const exits = new Map<number, Promise<void>>();
-  const launcher: typeof spawnOwnedProviderProcess = async (request) => {
-    const previous = launches.at(-1);
-    if (previous !== undefined) await exits.get(previous);
-    const spawned = await spawnOwnedProviderProcess(request);
-    const pid = spawned.process.pid;
-    if (pid === undefined)
-      throw new Error("Owned analyzer has no observed PID");
-    exits.set(
-      pid,
-      new Promise((resolve) => {
-        spawned.process.once("exit", () => {
-          exited.add(pid);
-          resolve();
-        });
-      }),
-    );
-    launches.push(pid);
-    return spawned;
-  };
+  const { launches, exited, launcher } = observedLaunches({ serial: true });
   const limits = { heapMb: 128, timeoutMs: 30_000 };
   const file = source("replaced.mjs", "export const observed = 1;");
   const originalClose = JavaScriptAnalysisWorker.prototype.close;
@@ -447,7 +381,7 @@ it("does not start a replacement when closing the previous worker fails", async 
       scope,
       launcher,
     });
-    const first = await initial.analyze(file, { nodes: 100, unknowns: 100 });
+    const first = await initial.analyze(file, budget);
     if (!first.ok) throw first.error.error;
     await initial.close();
     const replacedPid = launches[0];
@@ -477,10 +411,7 @@ it("does not start a replacement when closing the previous worker fails", async 
       { scope, launcher },
     );
     try {
-      const result = await replacement.analyze(file, {
-        nodes: 100,
-        unknowns: 100,
-      });
+      const result = await replacement.analyze(file, budget);
       if (!result.ok) throw result.error.error;
     } finally {
       await replacement.close();
@@ -501,7 +432,7 @@ it("reports an actual startup deadline and closes its owned resources before sub
   const file = source("app.mjs", "export const observed = 7;");
   const expired = new JavaScriptAnalysisWorker({ heapMb: 128, timeoutMs: 1 });
   try {
-    const result = await expired.analyze(file, { nodes: 100, unknowns: 100 });
+    const result = await expired.analyze(file, budget);
     if (result.ok)
       throw new Error(
         "A one-millisecond fresh process deadline unexpectedly completed",
@@ -515,7 +446,7 @@ it("reports an actual startup deadline and closes its owned resources before sub
   }
   const next = new JavaScriptAnalysisWorker({ heapMb: 128, timeoutMs: 30_000 });
   try {
-    const result = await next.analyze(file, { nodes: 100, unknowns: 100 });
+    const result = await next.analyze(file, budget);
     if (!result.ok) throw result.error.error;
     expect(result.value.javascript.parse_status).toBe("complete");
   } finally {
@@ -549,7 +480,7 @@ it("preserves a failed owned cleanup retry when the next caller cancels before a
   const next = new JavaScriptAnalysisWorker({ heapMb: 128, timeoutMs: 30_000 });
   try {
     const file = source("app.mjs", "export const observed = 7;");
-    const first = await worker.analyze(file, { nodes: 100, unknowns: 100 });
+    const first = await worker.analyze(file, budget);
     if (!first.ok) throw first.error.error;
     const closing = worker.close();
     await expect(closing).rejects.toBeInstanceOf(ProviderCleanupError);
@@ -569,7 +500,7 @@ it("preserves a failed owned cleanup retry when the next caller cancels before a
     });
     releaseAllowed = true;
     await worker.close();
-    const recovered = await next.analyze(file, { nodes: 100, unknowns: 100 });
+    const recovered = await next.analyze(file, budget);
     if (!recovered.ok) throw recovered.error.error;
     expect(recovered.value.javascript.parse_status).toBe("complete");
   } finally {
@@ -617,7 +548,7 @@ it("ends worker stdin and unreferences process handles when cleanup reports insp
   );
   try {
     const file = source("app.mjs", "export const observed = 7;");
-    const result = await worker.analyze(file, { nodes: 100, unknowns: 100 });
+    const result = await worker.analyze(file, budget);
     if (!result.ok) throw result.error.error;
     const closing = worker.close();
     await expect(closing).rejects.toBeInstanceOf(ProviderCleanupError);
@@ -704,8 +635,6 @@ catch (error) {
   }
 });
 
-// The real server reports a parent-declined semantic budget through its
-// resource frame.
 it("formats a real worker's declined semantic budget once", async () => {
   const worker = new JavaScriptAnalysisWorker(
     { heapMb: 128, timeoutMs: 30_000 },
@@ -754,7 +683,6 @@ it("formats a real worker's declined semantic budget once", async () => {
   }
 });
 
-// The handshake mirrors the real server: only Node.js reports an enforced V8 heap limit.
 const resourceFailureWorker = (
   heapLimit: string,
   failure: { readonly resource: string; readonly limits: unknown } = {
@@ -810,7 +738,6 @@ it("reports the worker heap limit only when the runtime enforces V8 heap flags",
 });
 
 it("sends the accepted member-mutation allowance and names its setting on refusal", async () => {
-  // The fixture reports the allowance the parent sent, as the real worker does.
   const worker = new JavaScriptAnalysisWorker(
     {
       heapMb: 128,
@@ -853,7 +780,9 @@ require("node:readline").createInterface({ input: process.stdin }).once("line", 
       },
     });
     expect(error.fixedAllowance).toBeUndefined();
-    expect(error.remediationAction).toContain("update_analysis_settings");
+    expect(projectAnalysisError(error).remediation.action).toContain(
+      "update_analysis_settings",
+    );
   } finally {
     await worker.close();
   }
@@ -875,9 +804,6 @@ it("rejects a worker heap report that contradicts the launching runtime", async 
   }
 });
 
-// The launcher runs a real child without a job limit, so any artifact can run
-// it, and its handle reports the notification an owned Windows job records
-// before exit. Bun exits 3 (panic) or 1 (exception) at a reached job limit.
 it.each([true, false])(
   "classifies a worker exit by the job memory notification (reached: %s)",
   async (reached) => {
@@ -1003,3 +929,79 @@ it("keeps wrapped route ancestry, navigation and unknown named parents in the re
     await worker.close();
   }
 });
+
+it.each([
+  ["preload-discovery", "before", 1],
+  ["preload-discovery", "after", 1],
+  ["analysis", "before", 2],
+  ["analysis", "after", 2],
+] as const)(
+  "after a %s member-mutation refusal %s an accepted source, the next checkout uses %i launch(es)",
+  async (purpose, order, expectedLaunches) => {
+    const scope = new ArtifactResourceScope();
+    const launches: number[] = [];
+    const launcher: typeof spawnOwnedProviderProcess = async (request) => {
+      const spawned = await spawnOwnedProviderProcess(request);
+      if (spawned.process.pid !== undefined) launches.push(spawned.process.pid);
+      return spawned;
+    };
+    const limits = {
+      heapMb: 128,
+      timeoutMs: 30_000,
+      memberMutationAllowance: { aliasStates: 8, source: "runtime" } as const,
+    };
+    const refused = source(
+      "refused.js",
+      [
+        "function probe(input, env) { var m; if (env.first) m = env.first.info;",
+        ...Array.from(
+          { length: 4 },
+          (_, index) =>
+            `if (/case${String(index)}/.test(input)) m = m[${String(index % 2)}];`,
+        ),
+        "m[1] = input.length; return m; } module.exports = probe;",
+      ].join(" "),
+    );
+    const accepted = source("accepted.js", "module.exports = 1;");
+    try {
+      const first = await createJavaScriptSourceAnalysis(limits, 2, {
+        scope,
+        launcher,
+      });
+      try {
+        const capacity = { nodes: 0, unknowns: 0 };
+        const analyze = (file: typeof accepted) =>
+          first.analyze(
+            file,
+            capacity,
+            undefined,
+            undefined,
+            "commonjs",
+            purpose,
+          );
+        for (const file of order === "before"
+          ? [refused, accepted]
+          : [accepted, refused]) {
+          const result = await analyze(file);
+          if (file === accepted && !result.ok) throw result.error.error;
+          if (file === refused) expect(result.ok).toBe(false);
+        }
+      } finally {
+        await first.close();
+      }
+      const next = await createJavaScriptSourceAnalysis(limits, 1, {
+        scope,
+        launcher,
+      });
+      try {
+        const result = await next.analyze(accepted, budget);
+        if (!result.ok) throw result.error.error;
+      } finally {
+        await next.close();
+      }
+      expect(launches).toHaveLength(expectedLaunches);
+    } finally {
+      await scope.close();
+    }
+  },
+);

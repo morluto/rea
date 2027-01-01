@@ -1,5 +1,10 @@
 import { timerDurationMsSchema } from "../analysisResourceLimits.js";
 import { z } from "zod";
+import {
+  parameterBudgetLimitFor,
+  parameterBudgetSchema,
+  type ParameterBudget,
+} from "../parameterBudget.js";
 import { knownCoverageStatusSchema } from "../coverage.js";
 import { digestSchema } from "../digests.js";
 import { jsonValueSchema, type JsonValue } from "../jsonValue.js";
@@ -7,13 +12,28 @@ import { absoluteLocalPathStringSchema } from "../localPath.js";
 
 const bytes = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 const range = z.strictObject({ offset: bytes, length: bytes.positive() });
-/** Default analysis phase budget, excluding queue admission and publication. */
 export const DEFAULT_FIRMWARE_ANALYSIS_TIMEOUT_MS = 120_000;
-/** Largest staging file-byte budget the schema accepts. */
+export const DEFAULT_FIRMWARE_PUBLICATION_TIMEOUT_MS = 120_000;
 export const MAX_FIRMWARE_STAGING_BYTES = 512 * 1024 * 1024;
-/** Largest staging entry budget the schema accepts. */
 export const MAX_FIRMWARE_STAGING_ENTRIES = 100_000;
-/** Largest extraction depth the input contract accepts. */
+export const FIRMWARE_STAGING_BUDGETS = {
+  max_output_bytes: {
+    minimum: 1,
+    maximum: MAX_FIRMWARE_STAGING_BYTES,
+    default_value: 256 * 1024 * 1024,
+    unit: "bytes",
+  },
+  max_output_files: {
+    minimum: 1,
+    maximum: MAX_FIRMWARE_STAGING_ENTRIES,
+    default_value: 10_000,
+    unit: "count",
+  },
+} as const satisfies Record<string, ParameterBudget>;
+
+export const firmwareStagingBudgetLimit = parameterBudgetLimitFor(
+  FIRMWARE_STAGING_BUDGETS,
+);
 export const MAX_FIRMWARE_EXTRACTION_DEPTH = 10;
 const target = {
   path: absoluteLocalPathStringSchema.describe(
@@ -26,7 +46,6 @@ const target = {
     ),
 };
 
-/** Explicit firmware inspection and extraction intent, independent of engines. */
 export const firmwareInputSchemas = {
   inspect_firmware_regions: z.strictObject(target),
   extract_firmware: z.strictObject({
@@ -44,40 +63,29 @@ export const firmwareInputSchemas = {
       .max(MAX_FIRMWARE_EXTRACTION_DEPTH)
       .default(3)
       .describe("Extraction depth; reaching it yields partial analysis"),
-    max_output_bytes: z
-      .number()
-      .int()
-      .min(1)
-      .max(MAX_FIRMWARE_STAGING_BYTES)
-      .default(256 * 1024 * 1024)
-      .describe(
-        "Staging file-byte budget, checked during extraction; transient overshoot is possible",
-      ),
-    max_output_files: z
-      .number()
-      .int()
-      .min(1)
-      .max(MAX_FIRMWARE_STAGING_ENTRIES)
-      .default(10_000)
-      .describe("Staging entry budget, including directories and links"),
+    max_output_bytes: parameterBudgetSchema(
+      FIRMWARE_STAGING_BUDGETS.max_output_bytes,
+    ).describe(
+      "Staging file-byte budget, checked during extraction; transient overshoot is possible",
+    ),
+    max_output_files: parameterBudgetSchema(
+      FIRMWARE_STAGING_BUDGETS.max_output_files,
+    ).describe("Staging entry budget, including directories and links"),
     publication_timeout_ms: timerDurationMsSchema
-      .default(120_000)
+      .default(DEFAULT_FIRMWARE_PUBLICATION_TIMEOUT_MS)
       .describe(
         "Publication and final cleanup budget in milliseconds, started after extraction and inventory; increase for a slow destination",
       ),
   }),
 } as const;
 
-/** Supported firmware operations. */
 export type FirmwareOperation = keyof typeof firmwareInputSchemas;
-/** Correlated, validated firmware request. */
 export type FirmwareRequest = {
   [Name in FirmwareOperation]: {
     operation: Name;
     input: z.infer<(typeof firmwareInputSchemas)[Name]>;
   };
 }[FirmwareOperation];
-/** Validate the operation with its exact input contract. */
 export const firmwareRequestSchema = z.discriminatedUnion("operation", [
   z.strictObject({
     operation: z.literal("inspect_firmware_regions"),
@@ -97,7 +105,6 @@ const engine = z.strictObject({
   source_revision: z.null(),
   worker_count: z.literal(1),
 });
-/** Execution metadata every firmware result carries. */
 export const firmwareExecutionBudgetSchema = z.object({
   analysis_timeout_ms: timerDurationMsSchema.describe(
     "Actual analysis phase budget in milliseconds",
@@ -111,11 +118,8 @@ const chunk = z.strictObject({
   handler: z.string().nullable(),
   encrypted: z.boolean().nullable(),
   root_file_range: range.nullable(),
-  /** The producer reported an extraction error or missing dependency for this chunk. */
   extraction_failed: z.boolean(),
 });
-/** One unextracted region or failing task/stage, with a supported continuation
- * using already configured capabilities when one exists. */
 export const extractionGap = z.strictObject({
   kind: z.enum([
     "missing-extractor-dependency",
@@ -126,29 +130,22 @@ export const extractionGap = z.strictObject({
     "extractor-failure",
     "unpublished-entry",
   ]),
-  /** Logical task path from the producer report; `$output/…` for unpublished entries. */
   input_path: z.string(),
   relative_path: z.string().nullable(),
   handler: z.string().nullable(),
-  /** Reported chunk or multi-file stage identity; it does not imply a byte range. */
   provider_id: z.string().nullable(),
   range: range.nullable(),
   root_file_range: range.nullable(),
-  /** Extractor executables named by the producer; empty when it named none. */
   dependencies: z.array(z.string()),
-  /** Lookup key in the result's extraction_continuations table. */
   continuation_id: z.string(),
 });
 
-/** Completed firmware result retained when private-runtime cleanup cannot be confirmed. */
-export interface FirmwarePartialObservation {
+export type FirmwarePartialObservation = {
   readonly kind: "firmware";
   readonly result: JsonValue;
-  /** Completed producer data, artifact identity and analysis metadata. */
   readonly provenance?: JsonValue;
-}
+};
 
-/** Portable results retain reported boundaries, unknowns and extraction lineage. */
 export const firmwareResultSchemas = {
   inspect_firmware_regions: z.strictObject({
     ...firmwareExecutionBudgetSchema.shape,
@@ -175,8 +172,6 @@ export const firmwareResultSchemas = {
     coverage: knownCoverageStatusSchema,
     files: z.array(
       z.strictObject({
-        // Producer-relative identity retains source spelling; `path` identifies
-        // the actual published file after destination name normalization.
         relative_path: z.string(),
         path: z.string(),
         size: bytes,
@@ -193,7 +188,6 @@ export const firmwareResultSchemas = {
         relative_path: z.string(),
         kind: z.enum(["symlink", "special"]),
         link_target: z.string().nullable(),
-        // Older retained Evidence may lack raw target bytes.
         link_target_hex: z
           .string()
           .regex(/^(?:[0-9a-f]{2})*$/u)
@@ -213,7 +207,6 @@ export const firmwareResultSchemas = {
     depth_limited_paths: z.array(z.string()),
     diagnostics: z.array(jsonValueSchema),
     extraction_gaps: z.array(extractionGap),
-    /** Each distinct recovery instruction is serialized once, shared by gap ID. */
     extraction_continuations: z.array(
       z.strictObject({ id: z.string(), instruction: z.string() }),
     ),

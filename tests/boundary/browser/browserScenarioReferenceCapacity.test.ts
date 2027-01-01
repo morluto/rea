@@ -5,7 +5,6 @@ import { browserScenarioReferences } from "../../fixtures/browserScenarioReferen
 it.each(["query", "storage", "session-storage", "cookie"] as const)(
   "preserves a declared %s reference list wider than call arguments",
   (placement) => {
-    // Forked tests share the CLI/MCP main-thread stack, unlike domain threads.
     const count = 130_000;
     const parsed = browserScenarioSchema.parse(
       browserScenarioReferences(placement, count),

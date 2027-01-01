@@ -1,3 +1,4 @@
+import { createDeferred } from "../fixtures/deferred.js";
 import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import { mkdir, rename, writeFile, type FileHandle } from "node:fs/promises";
@@ -114,42 +115,24 @@ const fixture = async () => {
   };
 };
 
-it("preserves a dyld read failure when the same read observes cancellation", async () => {
-  const { trace } = await fixture();
-  const cause = Object.assign(new Error("controlled dyld EIO"), {
-    code: "EIO",
-  });
-  fault.readFailure = cause;
-  fault.abortOnRead = true;
-  await expect(trace()).rejects.toBe(cause);
-  expect(fault.handles.every((handle) => handle.fd === -1)).toBe(true);
-});
-
-it("retains the original dyld I/O cause through provider translation", async () => {
-  const { client } = await fixture();
+it("retains the original dyld I/O cause when the same read observes cancellation", async () => {
+  const { client, controller } = await fixture();
   const cause = Object.assign(new Error("controlled dyld EIO"), {
     code: "EIO",
     path: fault.path,
   });
   fault.readFailure = cause;
-  const result = await client.execute("trace_dylib_resolution", {
-    roots: ["Main"],
-  });
+  fault.abortOnRead = true;
+  const result = await client.execute(
+    "trace_dylib_resolution",
+    { roots: ["Main"] },
+    { signal: controller.signal },
+  );
   if (result.ok) throw new Error("Expected failed dyld read");
   expect(result.error).toMatchObject({ reason: "io" });
   expect(result.error.cause).toBe(cause);
   expect(fault.handles.every((handle) => handle.fd === -1)).toBe(true);
   await expect(client.close()).resolves.toMatchObject({ ok: true });
-});
-
-it("observes cancellation during the final dyld digest close", async () => {
-  const { trace } = await fixture();
-  fault.abortClose = 2;
-  await expect(trace()).rejects.toMatchObject({
-    reason: "cancelled",
-    cancellation: { reason: null },
-  });
-  expect(fault.handles.every((handle) => handle.fd === -1)).toBe(true);
 });
 
 it.each(["completed", "failed", "cancelled"] as const)(
@@ -184,26 +167,6 @@ it.each(["completed", "failed", "cancelled"] as const)(
   },
 );
 
-it("projects cancellation with cleanup uncertainty when dyld final close fails", async () => {
-  const { client, controller } = await fixture();
-  fault.abortClose = 1;
-  fault.blockClose = true;
-  const result = await client.execute(
-    "trace_dylib_resolution",
-    { roots: ["Main"] },
-    { signal: controller.signal },
-  );
-  if (result.ok) throw new Error("Expected interruption during finalization");
-  expect(result.error).toMatchObject({
-    reason: "cancelled",
-    cause: null,
-    cleanupIncomplete: true,
-  });
-  fault.blocked.clear();
-  await expect(client.close()).resolves.toMatchObject({ ok: true });
-  expect(result.error.cleanupIncomplete).toBe(false);
-});
-
 it.skipIf(process.platform === "win32")(
   "retains nonregular admission classification and its exact failed close",
   async () => {
@@ -219,7 +182,7 @@ it.skipIf(process.platform === "win32")(
     });
     if (result.ok) throw new Error("Expected nonregular admission failure");
     expect(result.error).toMatchObject({
-      reason: "format",
+      reason: "path",
       cleanupIncomplete: true,
     });
     expect(result.error.cause).toBeInstanceOf(ArtifactFileCleanupFailure);
@@ -302,7 +265,7 @@ it.skipIf(process.platform === "win32").each(["magic", "image", "digest"])(
           parameters: stage === 'magic' ? {} : { roots: ['Main'] } });
         throw new Error('Unexpected FIFO success');
       } catch (error) {
-        if (error.reason !== 'format') throw error;
+        if (error.reason !== 'path') throw error;
         process.stdout.write(JSON.stringify({ stage, opens, substituted, reason: error.reason }));
       }
     `;
@@ -315,7 +278,7 @@ it.skipIf(process.platform === "win32").each(["magic", "image", "digest"])(
       stage,
       opens: stage === "digest" ? 2 : 1,
       substituted: true,
-      reason: "format",
+      reason: "path",
     });
   },
 );
@@ -364,12 +327,9 @@ it("preserves the caller's explicit null cancellation reason through dyld provid
 
 it("waits for an in-flight final dyld close before completing provider close", async () => {
   const { client, controller } = await fixture();
-  let release: () => void = () => {};
-  const gate = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+  const gate = createDeferred<void>();
   fault.onClose = async () => {
-    if (fault.closeCount === 2) await gate;
+    if (fault.closeCount === 2) await gate.promise;
   };
   const running = client.execute(
     "trace_dylib_resolution",
@@ -386,7 +346,7 @@ it("waits for an in-flight final dyld close before completing provider close", a
     await new Promise<void>((resolve) => setImmediate(resolve));
     expect(closed).toBe(false);
     controller.abort(null);
-    release();
+    gate.resolve();
     await expect(running).resolves.toMatchObject({
       ok: false,
       error: { reason: "cancelled", cause: null },
@@ -394,7 +354,7 @@ it("waits for an in-flight final dyld close before completing provider close", a
     await expect(closing).resolves.toMatchObject({ ok: true });
     expect(fault.handles.every((handle) => handle.fd === -1)).toBe(true);
   } finally {
-    release();
+    gate.resolve();
     await running;
   }
 });

@@ -38,10 +38,6 @@ export type WebBundleAnalysisWorkerPort = Pick<
   "analyze" | "close"
 >;
 
-/**
- * One host's web-analyzer permit and failed-cleanup set. Independent
- * admissions do not share a reservation.
- */
 export class WebBundleAnalysisAdmission {
   readonly workers = new WebBundleWorkerCleanup();
   #active: IsolatedWebBundleAnalyzer | undefined;
@@ -72,7 +68,6 @@ export class WebBundleAnalysisAdmission {
   }
 }
 
-/** Own one bundle's sequential analysis and finalization through provider close. */
 export class IsolatedWebBundleAnalyzer {
   readonly #admission: WebBundleAnalysisAdmission;
   #closed = false;
@@ -93,7 +88,6 @@ export class IsolatedWebBundleAnalyzer {
         new WebBundleAnalysisWorker(heapMb, undefined, admission.workers));
   }
 
-  /** Reserve capacity before capture, so concurrent captures cannot retain source inventories. */
   async reserve(): Promise<Result<void, AnalysisError>> {
     if (this.#closed)
       return err(
@@ -109,7 +103,6 @@ export class IsolatedWebBundleAnalyzer {
           { measuredExhaustion: true },
         ),
       );
-    // Claim the slot before awaiting cleanup so another host cannot pass the check.
     this.#admission.hold(this);
     try {
       for (const owner of this.#admission.pending())

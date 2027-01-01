@@ -1,21 +1,20 @@
+import { createDeferred } from "../fixtures/deferred.js";
+import { providerlessMcp } from "../support/mcp/providerlessMcp.js";
 import { holdFirstFileRead } from "../support/holdFirstFileRead.js";
 import { AnalysisCancelledError } from "../../src/domain/analysisErrorCore.js";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setImmediate } from "node:timers";
-import { afterEach, expect, it, onTestFinished, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { resolveSourceToBundleReference } from "../../src/application/javascript/SourceToBundleReference.js";
 import { requireAuthenticationHeadroom } from "../../src/application/JsonAuthenticationHeadroom.js";
 import * as workflow from "../../src/application/javascript/JavaScriptApplicationWorkflowService.js";
-import { historicalSourceGraphSchema } from "../../src/domain/referenceSourceGraph.js";
+import { historicalSourceGraphStructureSchema } from "../../src/domain/referenceSourceGraph.js";
 import { ArtifactResourceScope } from "../../src/resources/ArtifactResourceScope.js";
 import { SOURCE_TO_BUNDLE_COMPARISON_EXAMPLE } from "../../src/contracts/javascript/javascriptApplicationWorkflowExamples.js";
-import { createServer } from "../../src/server/createServer.js";
+import { projectAnalysisError } from "../../src/domain/analysisErrorProjection.js";
 import { ToolResultDelivery } from "../../src/server/ToolResultDelivery.js";
-import { createTestBinarySession } from "../fixtures/binarySession.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
-import { createMcpSchemaValidation } from "../fixtures/mcpSchemaValidation.js";
 
 vi.mock("../../src/application/JsonAuthenticationHeadroom.js", { spy: true });
 vi.mock(
@@ -79,6 +78,36 @@ it("reports graph headroom before invalid reference data", async () => {
   expect(resources.hasPending).toBe(false);
 });
 
+it("reports a graph file whose entries contradict its root commitment as an integrity failure", async () => {
+  const root = await createTestTempDirectory("rea-source-tampered-");
+  const path = join(root, "graph.json");
+  await writeFile(
+    path,
+    JSON.stringify({
+      ...SOURCE_TO_BUNDLE_COMPARISON_EXAMPLE.reference,
+      root_sha256: "0".repeat(64),
+    }),
+  );
+  const resources = new ArtifactResourceScope();
+  try {
+    const resolved = await resolveSourceToBundleReference(
+      { kind: "file", path },
+      undefined,
+      resources,
+    );
+    if (resolved.ok) throw new Error("Expected a commitment refusal");
+    const projected = projectAnalysisError(resolved.error);
+    expect(projected).toMatchObject({
+      code: "evidence_integrity_mismatch",
+      category: "integrity_mismatch",
+      retryable: false,
+    });
+    expect(projected).not.toHaveProperty("recovery");
+  } finally {
+    await resources.close();
+  }
+});
+
 it("attributes file-I/O cancellation to the comparison and preserves its exact cause", async () => {
   const root = await createTestTempDirectory("rea-reference-io-cancel-");
   const path = join(root, "graph.json");
@@ -123,16 +152,17 @@ it.each(["validation", "comparison"] as const)(
     const controller = new AbortController();
     const before = session.exportEvidenceBundle();
     if (stage === "validation") {
-      const parse = historicalSourceGraphSchema.safeParse;
-      vi.spyOn(historicalSourceGraphSchema, "safeParse").mockImplementationOnce(
-        (value) => {
-          const parsed = parse(value);
-          setImmediate(() =>
-            controller.abort(new Error("cancel during graph validation")),
-          );
-          return parsed;
-        },
-      );
+      const parse = historicalSourceGraphStructureSchema.safeParse;
+      vi.spyOn(
+        historicalSourceGraphStructureSchema,
+        "safeParse",
+      ).mockImplementationOnce((value) => {
+        const parsed = parse(value);
+        setImmediate(() =>
+          controller.abort(new Error("cancel during graph validation")),
+        );
+        return parsed;
+      });
     } else {
       const actual = await vi.importActual<typeof workflow>(
         "../../src/application/javascript/JavaScriptApplicationWorkflowService.js",
@@ -147,10 +177,7 @@ it.each(["validation", "comparison"] as const)(
         return compared;
       });
     }
-    let settle: (() => void) | undefined;
-    const settled = new Promise<void>((resolve) => {
-      settle = resolve;
-    });
+    const settled = createDeferred<void>();
     const errorDelivery = ToolResultDelivery.prototype.toErrorToolResult;
     vi.spyOn(
       ToolResultDelivery.prototype,
@@ -165,7 +192,7 @@ it.each(["validation", "comparison"] as const)(
         error instanceof AnalysisCancelledError &&
         error.operation === "compare_source_to_bundle"
       )
-        settle?.();
+        settled.resolve();
       return result;
     });
     const evidenceDelivery = ToolResultDelivery.prototype.toEvidenceToolResult;
@@ -174,7 +201,7 @@ it.each(["validation", "comparison"] as const)(
       "toEvidenceToolResult",
     ).mockImplementation(function (this: ToolResultDelivery, ...args) {
       const result = evidenceDelivery.apply(this, args);
-      if (args[1].name === "compare_source_to_bundle") settle?.();
+      if (args[1].name === "compare_source_to_bundle") settled.resolve();
       return result;
     });
     const pending = client
@@ -194,7 +221,7 @@ it.each(["validation", "comparison"] as const)(
         (cause: unknown) => cause,
       );
     expect(await pending).toBeInstanceOf(Error);
-    await settled;
+    await settled.promise;
     expect(session.exportEvidenceBundle()).toEqual(before);
     await expect(client.ping()).resolves.toEqual({});
   },
@@ -207,21 +234,6 @@ const connectedComparison = async () => {
     path,
     JSON.stringify(SOURCE_TO_BUNDLE_COMPARISON_EXAMPLE.reference),
   );
-  const session = createTestBinarySession(() => {
-    throw new Error("Comparison must not start a native provider");
-  });
-  const server = createServer({ kind: "session", session });
-  const client = new Client(
-    { name: "source-cancel", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  onTestFinished(async () => {
-    await client.close();
-    await server.close();
-    await session.close();
-  });
-  const [a, b] = InMemoryTransport.createLinkedPair();
-  await server.connect(b);
-  await client.connect(a);
+  const { client, session } = await providerlessMcp();
   return { client, session, path };
 };

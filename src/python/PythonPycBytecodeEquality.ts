@@ -473,7 +473,6 @@ const INLINE_CACHE_ENTRIES_BY_MAGIC: ReadonlyMap<
   ),
 ]);
 
-/** Preserve CPython's bytecode-size check and omit only cache code units. */
 export const pythonPycBytecodeIdentity = (
   bytecode: Buffer,
   magic: number,

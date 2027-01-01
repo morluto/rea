@@ -107,7 +107,7 @@ const dataCountDump = [
   "Section Details:",
   "",
 ].join("\n");
-it("accepts an unpadded DataCount row and still rejects malformed output and bad ranges", () => {
+it("accepts an unpadded DataCount row", () => {
   const parsed = parseWabtOutput(dataCountDump, dataCountModuleBytes, []);
   expect(parsed.sections.map(({ kind }) => kind)).toEqual([
     "Type",
@@ -126,50 +126,48 @@ it("accepts an unpadded DataCount row and still rejects malformed output and bad
     description: "count: 1",
   });
   expect(parsed.headers).toContain(`\n${unpaddedDataCountRow}\n`);
+});
+
+it.each([
+  ["a row without a range", unpaddedDataCountRow, "DataCount count: 1"],
+  ["a repeated heading", unpaddedDataCountRow, "Sections:"],
+  [
+    "a row without a space before its description",
+    unpaddedDataCountRow,
+    "DataCount start=0x00000023 end=0x00000024 (size=0x00000001)count: 1",
+  ],
+])("refuses %s as an unrecognized section row", (_name, row, replacement) => {
   expect(() =>
     parseWabtOutput(
-      dataCountDump.replace(unpaddedDataCountRow, "DataCount count: 1"),
+      dataCountDump.replace(row, replacement),
       dataCountModuleBytes,
       [],
     ),
   ).toThrow(refused("unrecognized_section_row"));
-  expect(() =>
-    parseWabtOutput(
-      dataCountDump.replace(unpaddedDataCountRow, "Sections:"),
-      dataCountModuleBytes,
-      [],
+});
+
+it.each([
+  [
+    "a size that disagrees with its range",
+    dataCountDump.replace("(size=0x00000001)", "(size=0x00000002)"),
+    dataCountModuleBytes,
+  ],
+  [
+    "overlapping sections",
+    dataCountDump.replace(
+      "DataCount start=0x00000023 end=0x00000024 (size=0x00000001)",
+      "DataCount start=0x00000020 end=0x00000021 (size=0x00000001)",
     ),
-  ).toThrow(refused("unrecognized_section_row"));
-  expect(() =>
-    parseWabtOutput(
-      dataCountDump.replace(
-        unpaddedDataCountRow,
-        "DataCount start=0x00000023 end=0x00000024 (size=0x00000001)count: 1",
-      ),
-      dataCountModuleBytes,
-      [],
-    ),
-  ).toThrow(refused("unrecognized_section_row"));
-  expect(() =>
-    parseWabtOutput(
-      dataCountDump.replace("(size=0x00000001)", "(size=0x00000002)"),
-      dataCountModuleBytes,
-      [],
-    ),
-  ).toThrow(refused("section_ranges"));
-  expect(() =>
-    parseWabtOutput(
-      dataCountDump.replace(
-        "DataCount start=0x00000023 end=0x00000024 (size=0x00000001)",
-        "DataCount start=0x00000020 end=0x00000021 (size=0x00000001)",
-      ),
-      dataCountModuleBytes,
-      [],
-    ),
-  ).toThrow(refused("section_ranges"));
-  expect(() =>
-    parseWabtOutput(dataCountDump, dataCountModuleBytes - 1, []),
-  ).toThrow(refused("section_ranges"));
+    dataCountModuleBytes,
+  ],
+  ["a section past the module", dataCountDump, dataCountModuleBytes - 1],
+])("refuses %s as bad section ranges", (_name, dump, moduleBytes) => {
+  expect(() => parseWabtOutput(dump, moduleBytes, [])).toThrow(
+    refused("section_ranges"),
+  );
+});
+
+it("refuses a dump without its section heading", () => {
   expect(() =>
     parseWabtOutput(
       dataCountDump.replace(
@@ -303,7 +301,9 @@ it("preserves leading U+FEFF as custom-name data, not a debug-name marker", () =
     "",
   ]);
   expect(parsed.debugModuleNames).toEqual([]);
-  expect(() => parseWabtWat('(module (@custom "\\ff" "payload"))')).toThrow();
+  expect(() => parseWabtWat('(module (@custom "\\ff" "payload"))')).toThrow(
+    expect.objectContaining({ code: "ERR_ENCODING_INVALID_ENCODED_DATA" }),
+  );
 });
 it("extracts recorded WAT forms and refuses malformed outer framing", async () => {
   const text = await readFile(
@@ -353,8 +353,6 @@ it("keeps exact local, ambiguous URL, computed and unparseable glue distinct", (
 
 it("retains .wasm references in glue whose conditional arrows only parse as JavaScript", () => {
   const candidates = ["/app/module.wasm"];
-  // TypeScript grammar reads `n===0?H=>(x):H=>(y)` as a return type, so the
-  // unnamed-source fallback fails the file; the .js filename selects JavaScript.
   const conditional = associateWasmGlue(
     'const pick=n===0?H=>({start:H.startY}):H=>({start:H.startX});\nfetch("./module.wasm");\n',
     "/app/glue.js",
@@ -434,7 +432,6 @@ it.each([
   ["\n", 2],
   ["\r", 2],
   ["\r\n", 2],
-  // JSON.stringify leaves LS and PS literal, so they advance the source line.
   ["\u2028", 3],
   ["\u2029", 3],
 ] as const)(
@@ -525,4 +522,95 @@ it.each([
       },
     ],
   });
+});
+
+it("parses many sections with large details and matches indexed glue references", () => {
+  let cursor = 8;
+  const rows: string[] = [];
+  const names: string[] = [];
+  for (let i = 0; i < 60; i++) {
+    const start = cursor + 2;
+    const end = start + 16;
+    rows.push(
+      `   Custom start=0x${start.toString(16).padStart(8, "0")} end=0x${end.toString(16).padStart(8, "0")} (size=0x00000010) "s${i}"`,
+    );
+    names.push(`s${i}\0ignored`);
+    cursor = end;
+  }
+  const dump = [
+    "",
+    "module.wasm:\tfile format wasm 0x1",
+    "",
+    "Sections:",
+    "",
+    ...rows,
+    "",
+    "Section Details:",
+    "",
+    "x".repeat(200_000),
+  ].join("\n");
+  const parsed = parseWabtOutput(dump, cursor, names);
+  expect(parsed.sections).toHaveLength(60);
+  expect(parsed.sections[59]).toEqual({
+    kind: "Custom",
+    start: cursor - 16,
+    end: cursor,
+    bytes: 16,
+    description: '"s59"',
+  });
+
+  const candidates = ["/app/a.wasm", "/other/a.wasm", "/other/b.wasm"];
+  const glue = associateWasmGlue(
+    'fetch("A.WASM#frag"); fetch("./a.wasm"); fetch("https://cdn.example/b.WASM?q=1");',
+    "/app/glue.js",
+    candidates,
+  );
+  expect(glue.references).toMatchObject([
+    {
+      value: "A.WASM#frag",
+      association: "unresolved",
+      candidate_paths: [],
+    },
+    {
+      value: "./a.wasm",
+      association: "local-path-candidate",
+      candidate_paths: ["/app/a.wasm"],
+    },
+    {
+      value: "https://cdn.example/b.WASM?q=1",
+      association: "unresolved",
+      candidate_paths: [],
+    },
+  ]);
+  const upperGlue = associateWasmGlue(
+    'fetch("./A.WASM"); fetch("https://cdn.example/a.wasm?q=1");',
+    "/app/glue.js",
+    ["/app/A.WASM", "/other/a.wasm"],
+  );
+  expect(upperGlue.references).toMatchObject([
+    {
+      value: "./A.WASM",
+      association: "local-path-candidate",
+      candidate_paths: ["/app/A.WASM"],
+    },
+    {
+      value: "https://cdn.example/a.wasm?q=1",
+      association: "basename-candidates",
+      candidate_paths: ["/other/a.wasm"],
+    },
+  ]);
+
+  const decorated = associateWasmGlue(
+    'class C { m(@dec("./a.wasm") x) {} }',
+    "/app/glue.js",
+    ["/app/a.wasm"],
+  );
+  expect(decorated.parse_status).toBe("complete");
+  expect(decorated.references).toMatchObject([
+    {
+      value: "./a.wasm",
+      association: "local-path-candidate",
+      candidate_paths: ["/app/a.wasm"],
+    },
+  ]);
 });

@@ -1,4 +1,4 @@
-import { projectCliAnalysisResult } from "./projectCliAnalysisResult.js";
+import { cliOutcomeFromResult, cliFailureOutcome } from "../cliLogging.js";
 import type { z } from "zod";
 
 import type { JavaScriptRuntimeObservationPort } from "../ports/javascript/JavaScriptRuntimeObservationPort.js";
@@ -11,10 +11,8 @@ import { JAVASCRIPT_RUNTIME_OBSERVATION_TOOL_CONTRACTS } from "../contracts/java
 import { V8InspectorAdmission } from "../inspector/V8InspectorProvider.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import type { Evidence } from "../domain/evidence.js";
-import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import type { Result } from "../domain/result.js";
 import { finishAnalysisCommand } from "./finishAnalysisCommand.js";
-import type { JsonValue } from "../domain/jsonValue.js";
 import type { Logger } from "pino";
 import { contractNamed } from "./contractCliDescription.js";
 import {
@@ -24,15 +22,12 @@ import {
 } from "./contractCommand.js";
 import type { CliInstance } from "./types.js";
 
-/** Register CLI equivalents of passive V8 Inspector tools. */
 export const registerJavaScriptRuntimeObservationCommands = (
   cli: CliInstance,
   logger: Logger,
   environment: Readonly<Record<string, string | undefined>>,
 ): void => {
   const admission = new V8InspectorAdmission();
-  // Admit the contract input, then observe through a disposable Inspector
-  // provider whose close the command awaits.
   const observe =
     <Schema extends z.ZodType>(
       contract: { readonly name: string; readonly inputSchema: Schema },
@@ -44,7 +39,11 @@ export const registerJavaScriptRuntimeObservationCommands = (
     ) =>
     async (_input: unknown, context: ContractCommandContext) => {
       const admitted = admittedContractInput(context);
-      if (!admitted.ok) return cliError(admitted.error);
+      if (!admitted.ok)
+        return cliFailureOutcome(
+          admitted.error,
+          "JavaScript runtime observation failed",
+        );
       const input = admitted.value as z.output<Schema>;
       const { signal } = context;
       const provider = createJavaScriptRuntimeObservationProvider(
@@ -59,7 +58,7 @@ export const registerJavaScriptRuntimeObservationCommands = (
         contract.name,
         signal,
         "V8 Inspector resources",
-      ).then(projectCliAnalysisResult);
+      ).then(cliOutcomeFromResult);
     };
   const endpoint = {
     name: "endpoint",
@@ -108,10 +107,3 @@ export const registerJavaScriptRuntimeObservationCommands = (
     observe(observeRuntime, observeJavaScriptRuntime),
   );
 };
-
-const cliError = (
-  error: Parameters<typeof projectAnalysisError>[0],
-): JsonValue => ({
-  error: "JavaScript runtime observation failed",
-  ...projectAnalysisError(error),
-});

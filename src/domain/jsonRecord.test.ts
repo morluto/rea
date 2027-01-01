@@ -115,7 +115,7 @@ it("preserves input schema projection for a normalizing transform", () => {
   );
   expect(() =>
     z.toJSONSchema(jsonRecordSchema(value), { io: "output" }),
-  ).toThrow();
+  ).toThrow("Transforms cannot be represented in JSON Schema");
 });
 
 it("preserves record projection and runtime ownership through schema clones", () => {

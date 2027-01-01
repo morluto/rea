@@ -1,5 +1,3 @@
-// Exercise the actual verifier entrypoint with a fixture compiler and authored
-// SDK/transport failures. The fixture root and command owner remain real.
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { chmod, writeFile } from "node:fs/promises";
@@ -10,8 +8,6 @@ import { setTimeout as delay } from "node:timers/promises";
 import { createVerifierCommands } from "../../scripts/lib/verify-commands.mjs";
 import { importVerifierSource } from "../../scripts/lib/verifier-source-loader.mjs";
 
-// VerifierFixture loads its root through the verifier source loader, so the
-// close observer patches that same module instance.
 const { PrivateRuntimeRoot } = await importVerifierSource(
   new URL("../../src/process/PrivateRuntimeRoot.ts", import.meta.url).href,
   import.meta.url,
@@ -48,19 +44,15 @@ const state = {
     }
   },
   createTransport() {
-    if (fails("transport-constructor"))
-      throw new Error("transport constructor fault");
     let closed = false;
     return {
       async start() {
         if (closed) throw new Error("Transport closed before handshake");
         events.push("transport-start");
-        if (fails("handshake")) throw new Error("handshake fault");
       },
       async close() {
         events.push("transport-close");
         if (fails("transport-close")) throw new Error("transport close fault");
-        // A close promise is the completion boundary, not its initial call.
         await delay(20);
         closed = true;
         events.push("transport-settled");

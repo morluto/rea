@@ -5,36 +5,36 @@ import {
 import { redactExplicitText } from "../domain/explicitSensitiveValues.js";
 import type { CallToAction } from "./outputEnvelope.js";
 
-// Joined tokens replay only as plain words in every supported shell. Quoting
-// is shell-specific, and a redacted command cannot be replayed faithfully.
 const PLAIN_SHELL_WORD = /^(?!=)[\w./+=:,-]+$/u;
 
-/** One owner for unknown-command text and safe, declaration-aware guidance. */
 export const unknownCommandReply = ({
   name,
+  invocation = name,
   scope = [],
   global,
   commandIndex,
   suggestion,
+  keepsArguments = true,
   additionalCommands = [],
 }: {
   readonly name: string;
+  readonly invocation?: string;
   readonly scope?: readonly string[];
   readonly global: CliGlobalArguments;
   readonly commandIndex: number;
   readonly suggestion: string | undefined;
+  readonly keepsArguments?: boolean;
   readonly additionalCommands?: CallToAction["commands"];
 }) => {
   const sensitive = declaredSensitiveValues(global.command);
   const text = (value: string): string => redactExplicitText(value, sensitive);
   const parent = [name, ...scope].join(" ");
   const unknown = global.command[commandIndex]!;
-  const corrected = [
-    name,
-    ...global.arguments.map((token, index) =>
-      index === global.commandIndices[commandIndex] ? suggestion : token,
-    ),
-  ];
+  const corrected = keepsArguments
+    ? global.arguments.map((token, index) =>
+        index === global.commandIndices[commandIndex] ? suggestion : token,
+      )
+    : [...scope, suggestion];
   const replayable =
     suggestion !== undefined &&
     corrected.every(
@@ -44,8 +44,11 @@ export const unknownCommandReply = ({
         text(token) === token,
     );
   const commands = [
-    ...(replayable ? [{ command: corrected.join(" ") }] : []),
-    { command: `${parent} --help`, description: "see all available commands" },
+    ...(replayable ? [{ command: [invocation, ...corrected].join(" ") }] : []),
+    {
+      command: `${[invocation, ...scope].join(" ")} --help`,
+      description: "see all available commands",
+    },
   ];
   return {
     command: text(unknown),

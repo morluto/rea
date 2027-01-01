@@ -1,3 +1,4 @@
+import { MAX_NODE_TIMER_DELAY_MS } from "../domain/analysisResourceLimits.js";
 import { execFile } from "node:child_process";
 import { access, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -5,10 +6,16 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
+import { processHasStopped } from "../../tests/support/process/observePosixProcess.js";
+import {
+  observeOutcome,
+  settledCause,
+} from "../../tests/support/lifecycleHarness.js";
 import { testWaitDeadline } from "../../tests/support/testWait.js";
 
 import {
   execFileBytes,
+  execFileFailureCapturedOutput,
   execFileOutput,
   execFileOutputFailure,
 } from "./ExecFileOutput.js";
@@ -31,6 +38,37 @@ const waitForFile = async (path: string): Promise<boolean> => {
     () => true,
     () => false,
   );
+};
+
+const inheritedPipes = async (exitCode: number, output?: string) => {
+  const directory = await createTestTempDirectory("rea-exec-exit-pipes-");
+  const exited = join(directory, "root-exited");
+  const release = join(directory, "release");
+  const descendant = [
+    'const fs = require("node:fs");',
+    "const parent = Number(process.argv[1]);",
+    "let reported = false;",
+    "const timer = setInterval(() => {",
+    "  try { if (!reported) process.kill(parent, 0); } catch (error) {",
+    '    if (error.code !== "ESRCH") throw error;',
+    `    fs.writeFileSync(${JSON.stringify(exited)}, "");`,
+    "    reported = true;",
+    "  }",
+    `  if (!fs.existsSync(${JSON.stringify(release)})) return;`,
+    `  process.stdout.write(${JSON.stringify(output ?? "")});`,
+    "  clearInterval(timer);",
+    "}, 10);",
+    "setTimeout(() => process.exit(1), 30000).unref();",
+  ].join("\n");
+  const program = [
+    'const { spawn } = require("node:child_process");',
+    `spawn(process.execPath, ["-e", ${JSON.stringify(descendant)}, String(process.pid)], { stdio: ["ignore","inherit","inherit"] }).unref();`,
+    output === undefined
+      ? 'process.stdout.write("done");'
+      : 'process.stderr.write("root diagnostic");',
+    `process.exitCode = ${exitCode};`,
+  ].join("\n");
+  return { program, exited, release };
 };
 
 it.each([undefined, "SIGTERM"] as const)(
@@ -70,6 +108,7 @@ it.each([undefined, "SIGTERM"] as const)(
       { timeout: 2_000, ...(stopSignal === undefined ? {} : { stopSignal }) },
     );
     expect(result.stdout).toBe("input closed");
+    expect(result).not.toHaveProperty("completedPid");
   },
 );
 
@@ -82,19 +121,24 @@ it("rejects a lifetime pipe without a stoppable command", async () => {
 });
 
 describe("execFileOutput", () => {
+  it.each([undefined, "SIGTERM"] as const)(
+    "reports the completed child's own PID on request with stop signal %s",
+    async (stopSignal) => {
+      const result = await execFileOutput(
+        process.execPath,
+        ["-e", "process.stdout.write(String(process.pid))"],
+        {
+          includeCompletedPid: true,
+          ...(stopSignal === undefined ? {} : { stopSignal }),
+        },
+      );
+      expect(result.completedPid).toBe(Number(result.stdout));
+    },
+  );
+
   it("ignores non-Error and incomplete failure metadata", () => {
     expect(execFileOutputFailure("failure")).toBeUndefined();
     expect(execFileOutputFailure(new Error("failure"))).toBeUndefined();
-  });
-
-  it("recognizes the execFile output limit code as truncated output", () => {
-    const failure = Object.assign(new Error("output limit"), {
-      stdout: "partial stdout",
-      stderr: "partial stderr",
-      code: "ERR_CHILD_PROCESS_STDIO_MAXBUFFER",
-    });
-
-    expect(execFileOutputFailure(failure)?.outputTruncated).toBe(true);
   });
 
   it.each([undefined, "SIGTERM"] as const)(
@@ -116,20 +160,6 @@ describe("execFileOutput", () => {
     },
   );
 
-  it("reports raw byte counts when UTF-8 decoding changes the captured text", async () => {
-    const result = await execFileOutput(process.execPath, [
-      "-e",
-      "process.stdout.write(Buffer.from([0x61, 0xff])); process.stderr.write(Buffer.from([0xe2, 0x82, 0xac]));",
-    ]);
-
-    expect(result).toMatchObject({
-      stdout: "a�",
-      stderr: "€",
-      stdoutBytes: 2,
-      stderrBytes: 3,
-    });
-  });
-
   it("captures output larger than Node's default execFile limit", async () => {
     const marker = "tail-marker";
     const result = await execFileOutput(process.execPath, [
@@ -141,14 +171,19 @@ describe("execFileOutput", () => {
     expect(result.stdout.endsWith(marker)).toBe(true);
   });
 
-  it("enforces a caller supplied output bound", async () => {
-    await expect(
+  it("reports the caller's output bound as truncation", async () => {
+    const failure = await settledCause(
       execFileOutput(
         process.execPath,
         ["-e", 'process.stdout.write("x".repeat(1024))'],
         { maxBuffer: 64 },
       ),
-    ).rejects.toMatchObject({ code: "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" });
+    );
+    expect(execFileOutputFailure(failure)).toMatchObject({
+      code: "ERR_CHILD_PROCESS_STDIO_MAXBUFFER",
+      outputTruncated: true,
+      stdout: "x".repeat(64),
+    });
   });
 
   it.skipIf(process.platform === "win32").each(["stdout", "stderr"] as const)(
@@ -164,8 +199,6 @@ describe("execFileOutput", () => {
         "setInterval(() => {}, 1000);",
         `process.${stream}.write("x".repeat(4096));`,
       ].join("\n");
-      // Hold the parent's deadline until the real child confirms overflow's
-      // stop signal. Startup speed cannot reorder the tested interruptions.
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
       const execution = execFileOutput(process.execPath, ["-e", script], {
         maxBuffer: 64,
@@ -183,7 +216,7 @@ describe("execFileOutput", () => {
           [`${stream}Bytes`]: 64,
         });
         const pid = Number(await readFile(identity, "utf8"));
-        expect(() => process.kill(pid, 0)).toThrow();
+        expect(await processHasStopped(pid)).toBe(true);
       } finally {
         await vi.runAllTimersAsync();
         vi.useRealTimers();
@@ -249,7 +282,6 @@ describe("execFileOutput cancellation lifecycle", () => {
       const directory = await createTestTempDirectory("rea-exec-stop-");
       const ready = join(directory, "ready");
       const stopped = join(directory, "stopped");
-      // The child records the signal it received only after a cleanup delay.
       const script = [
         'const fs = require("node:fs");',
         'for (const name of ["SIGINT", "SIGTERM"])',
@@ -324,13 +356,32 @@ describe("execFileOutput cancellation lifecycle", () => {
   );
 });
 
+it.each([undefined, "SIGTERM"] as const)(
+  "rejects timer overflow before spawn and accepts the maximum delay (stop signal %s)",
+  async (stopSignal) => {
+    const options = stopSignal === undefined ? {} : { stopSignal };
+    const command = "/nonexistent/rea-command";
+    await expect(
+      execFileOutput(command, [], {
+        ...options,
+        timeout: MAX_NODE_TIMER_DELAY_MS + 1,
+      }),
+    ).rejects.toMatchObject({ code: "ERR_OUT_OF_RANGE" });
+    await expect(
+      execFileOutput(command, [], {
+        ...options,
+        timeout: MAX_NODE_TIMER_DELAY_MS,
+      }),
+    ).rejects.toMatchObject({ code: "ENOENT" });
+  },
+);
+
 describe.skipIf(process.platform === "win32")(
   "execFileOutput stop signal at a timeout",
   () => {
     it.each([-1, Number.NaN, 1.5, Number.POSITIVE_INFINITY, 2 ** 53])(
       "refuses a malformed timeout (%s) in both modes before starting the command",
       async (timeout) => {
-        // Starting this command would fail with ENOENT instead.
         await expect(
           execFileOutput("/nonexistent/rea-command", [], {
             timeout,
@@ -352,8 +403,6 @@ describe.skipIf(process.platform === "win32")(
       const ready = join(directory, "ready");
       const stopped = join(directory, "stopped");
       const release = join(directory, "release");
-      // Publish the signal by rename so the poller never reads a created but
-      // still-empty file while the child is alive.
       const script = [
         'const fs = require("node:fs");',
         'for (const name of ["SIGINT", "SIGTERM"]) process.on(name, () => {',
@@ -412,7 +461,6 @@ const descendantCommand = async (pid: number): Promise<string> => {
   });
 };
 
-/** Signal only a still-running descendant whose command line contains `marker`. */
 const stopOwnedDescendant = async (
   pid: number,
   marker: string,
@@ -443,7 +491,6 @@ describe.skipIf(process.platform === "win32")(
       const release = join(directory, "release");
       const finished = join(directory, "finished.json");
       await mkdir(scratch);
-      // The stop signal reaches the whole group; this descendant outlives it.
       const childSource = [
         'const fs = require("node:fs");',
         'process.on("SIGTERM", () => {});',
@@ -570,7 +617,6 @@ describe.skipIf(process.platform === "win32")(
         await writeFile(release, "")
           .then(() => vi.runAllTimersAsync())
           .finally(() => vi.useRealTimers());
-        // Settlement is the behavior under test. Join the real descendant independently.
         try {
           if (!(await waitForFile(finished))) {
             const pid = Number(await readFile(pidPath, "utf8").catch(() => ""));
@@ -664,7 +710,6 @@ describe.skipIf(process.platform === "win32")(
       try {
         expect(await waitForFile(ready)).toBe(true);
         controller.abort("caller stopped");
-        // Both processes ignore SIGTERM; only the grace SIGKILL ends them.
         await vi.advanceTimersByTimeAsync(5_000);
         vi.useRealTimers();
         let timer: NodeJS.Timeout | undefined;
@@ -690,27 +735,62 @@ describe.skipIf(process.platform === "win32")(
   },
 );
 
-describe("execFileOutput failure metadata", () => {
-  it("preserves raw byte counts on a failed command with invalid UTF-8", async () => {
-    const failure: unknown = await execFileOutput(process.execPath, [
+describe("execFileOutput decoding", () => {
+  it("reports raw byte counts when UTF-8 decoding changes the captured text", async () => {
+    const result = await execFileOutput(process.execPath, [
       "-e",
-      "process.stdout.write(Buffer.from([0x61, 0xff])); process.stderr.write(Buffer.from([0xe2, 0x82, 0xac])); process.exitCode = 7;",
-    ]).then(
-      () => undefined,
-      (cause: unknown) => cause,
-    );
+      "process.stdout.write(Buffer.from([0x61, 0xff])); process.stderr.write(Buffer.from([0xe2, 0x82, 0xac]));",
+    ]);
 
-    expect(execFileOutputFailure(failure)).toMatchObject({
+    expect(result).toMatchObject({
       stdout: "a�",
       stderr: "€",
       stdoutBytes: 2,
       stderrBytes: 3,
-      code: 7,
+      stdoutInvalidUtf8: true,
     });
-    expect(execFileOutputFailure(failure)).not.toHaveProperty("spawnFailed");
+    expect(result).not.toHaveProperty("stderrInvalidUtf8");
   });
-  // Without stopSignal the command takes Node's execFile; adb always passes
-  // one and takes the owned spawn route. Both throw ENOTDIR synchronously.
+});
+
+describe("execFileOutput failure metadata", () => {
+  it.each([
+    { route: "execFile", options: {} },
+    { route: "spawn", options: { stopSignal: "SIGTERM" as const } },
+  ])(
+    "preserves raw byte counts and marks invalid UTF-8 on a failed command through $route",
+    async ({ options }) => {
+      const failure = await settledCause(
+        execFileOutput(
+          process.execPath,
+          [
+            "-e",
+            "process.stdout.write(Buffer.from([0x61, 0xff])); process.stderr.write(Buffer.from([0xe2, 0x82, 0xac])); process.exitCode = 7;",
+          ],
+          options,
+        ),
+      );
+
+      const projected = execFileOutputFailure(failure);
+      expect(projected).toMatchObject({
+        stdout: "a�",
+        stderr: "€",
+        stdoutBytes: 2,
+        stderrBytes: 3,
+        code: 7,
+        stdoutInvalidUtf8: true,
+      });
+      expect(projected).not.toHaveProperty("stderrInvalidUtf8");
+      expect(projected).not.toHaveProperty("spawnFailed");
+      if (projected === undefined) throw new Error("Expected a failure");
+      expect(execFileFailureCapturedOutput(projected)).toMatchObject({
+        stdout_invalid_utf8: true,
+      });
+      expect(execFileFailureCapturedOutput(projected)).not.toHaveProperty(
+        "stderr_invalid_utf8",
+      );
+    },
+  );
   it.skipIf(process.platform === "win32").each([
     { route: "execFile", options: {} },
     { route: "spawn", options: { stopSignal: "SIGTERM" as const } },
@@ -720,13 +800,8 @@ describe("execFileOutput failure metadata", () => {
       const root = await createTestTempDirectory("rea-exec-enotdir-");
       const file = join(root, "regular");
       await writeFile(file, "");
-      const failure: unknown = await execFileOutput(
-        join(file, "adb"),
-        ["version"],
-        options,
-      ).then(
-        () => undefined,
-        (cause: unknown) => cause,
+      const failure = await settledCause(
+        execFileOutput(join(file, "adb"), ["version"], options),
       );
 
       expect(failure).toMatchObject({ code: "ENOTDIR", syscall: "spawn" });
@@ -745,11 +820,8 @@ describe("execFileOutput failure metadata", () => {
   );
 
   it("leaves a synchronous argument validation error unadmitted", async () => {
-    const failure: unknown = await execFileOutput(process.execPath, [
-      "nul\0byte",
-    ]).then(
-      () => undefined,
-      (cause: unknown) => cause,
+    const failure = await settledCause(
+      execFileOutput(process.execPath, ["nul\0byte"]),
     );
 
     expect(failure).toMatchObject({ code: "ERR_INVALID_ARG_VALUE" });
@@ -771,6 +843,21 @@ describe("execFileOutput failure metadata", () => {
       signal: null,
       killed: false,
       outputTruncated: true,
+    });
+  });
+  it("reports no exit status in captured output that was not fully collected", () => {
+    const failure = execFileOutputFailure(
+      Object.assign(new Error("owned output collection failed"), {
+        stdout: "partial stdout",
+        stderr: "",
+        code: 0,
+        collectionFailure: true,
+      }),
+    );
+    if (failure === undefined) throw new Error("Expected failure metadata");
+    expect(execFileFailureCapturedOutput(failure)).toMatchObject({
+      stdout: "partial stdout",
+      exit_code: null,
     });
   });
 });
@@ -832,52 +919,27 @@ describe("execFileOutput cancellation provenance", () => {
   it.skipIf(process.platform === "win32").each([null, "caller stopped"])(
     "keeps a successful exit when the caller aborts with %s while a descendant holds the pipes",
     async (reason) => {
-      const directory = await createTestTempDirectory("rea-exec-late-abort-");
-      const exited = join(directory, "exited");
-      const release = join(directory, "release");
-      // The descendant inherits the pipes and holds them until released.
-      const descendant = [
-        'const fs = require("node:fs");',
-        `const poll = setInterval(() => { if (fs.existsSync(${JSON.stringify(release)})) clearInterval(poll); }, 10);`,
-        "setTimeout(() => clearInterval(poll), 30000).unref();",
-      ].join("\n");
-      // The launcher exits on its own, leaving the descendant running.
-      const script = [
-        'const { spawn } = require("node:child_process");',
-        'const fs = require("node:fs");',
-        `spawn(process.execPath, ["-e", ${JSON.stringify(descendant)}], { stdio: ["ignore", "inherit", "inherit"] }).unref();`,
-        'process.stdout.write("done", () => {',
-        `  fs.writeFileSync(${JSON.stringify(exited)}, "");`,
-        "  process.exit(0);",
-        "});",
-      ].join("\n");
+      const { program, exited, release } = await inheritedPipes(0);
       const controller = new AbortController();
-      const execution = execFileOutput(process.execPath, ["-e", script], {
+      let settled = false;
+      const execution = execFileOutput(process.execPath, ["-e", program], {
         signal: controller.signal,
+      }).finally(() => {
+        settled = true;
       });
-      const settled = execution.then(
-        () => "settled",
-        () => "settled",
-      );
+      const outcome = observeOutcome(execution);
       try {
         expect(await waitForFile(exited)).toBe(true);
-        // The direct child has exited; its descendant still holds the pipes,
-        // so the command has not completed when the caller aborts.
-        expect(
-          await Promise.race([
-            settled,
-            new Promise((resolve) => setTimeout(resolve, 100, "pending")),
-          ]),
-        ).toBe("pending");
+        expect(settled).toBe(false);
         controller.abort(reason);
       } finally {
-        // Join the command even when a readiness assertion failed, so the
-        // descendant sees the release before the temporary directory goes.
         await writeFile(release, "");
-        await settled;
+        await outcome;
       }
-      const result = await execution;
-      expect(result.stdout).toBe("done");
+      expect(await outcome).toMatchObject({
+        ok: true,
+        value: { stdout: "done" },
+      });
     },
   );
 });
@@ -915,28 +977,10 @@ it.skipIf(process.platform === "win32").each([
 ] as const)(
   "owns root exit $code before inherited-pipe $action",
   async ({ code, action }) => {
-    const directory = await createTestTempDirectory("rea-exec-exit-pipes-");
-    const exited = join(directory, "root-exited");
-    const release = join(directory, "release");
-    const descendant = [
-      'const fs = require("node:fs");',
-      "const parent = Number(process.argv[1]);",
-      "const timer = setInterval(() => {",
-      "  try { process.kill(parent, 0); } catch {",
-      `    fs.writeFileSync(${JSON.stringify(exited)}, "");`,
-      "  }",
-      `  if (!fs.existsSync(${JSON.stringify(release)})) return;`,
-      `  process.stdout.write(${JSON.stringify(action === "overflow" ? "x".repeat(64) : "late")});`,
-      "  clearInterval(timer); process.exit(0);",
-      "}, 10);",
-      "setTimeout(() => process.exit(0), 5000).unref();",
-    ].join("\n");
-    const program = [
-      'const { spawn } = require("node:child_process");',
-      `spawn(process.execPath, ["-e", ${JSON.stringify(descendant)}, String(process.pid)], { stdio: "inherit" }).unref();`,
-      'process.stderr.write("root diagnostic");',
-      `process.exit(${code});`,
-    ].join("\n");
+    const { program, exited, release } = await inheritedPipes(
+      code,
+      action === "overflow" ? "x".repeat(64) : "late",
+    );
     const controller = new AbortController();
     let settled = false;
     const execution = execFileOutput(process.execPath, ["-e", program], {
@@ -972,3 +1016,26 @@ it.skipIf(process.platform === "win32").each([
     }
   },
 );
+
+it("stops an owned command even when another listener stops abort propagation", async () => {
+  const controller = new AbortController();
+  controller.signal.addEventListener(
+    "abort",
+    (event) => event.stopImmediatePropagation(),
+    { once: true },
+  );
+  const reason = new Error("cancel command");
+  const execution = execFileOutput(
+    process.execPath,
+    ["-e", "process.stdout.write('finished')"],
+    {
+      signal: controller.signal,
+      stopSignal: "SIGTERM",
+    },
+  );
+  controller.abort(reason);
+  await expect(execution).rejects.toMatchObject({
+    _tag: "ExecFileOutputCancelledError",
+    cause: reason,
+  });
+});

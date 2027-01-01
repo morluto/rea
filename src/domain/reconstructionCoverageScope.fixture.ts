@@ -180,7 +180,6 @@ const cases: {
     change: (coverage) => [conflictingPackageProof(coverage, "unknown")],
   },
 ];
-/** Small authenticated synthetic workspaces shared by domain and public workflows. */
 export const reconstructionCoverageScopeCases = () =>
   cases.map(({ change, ...expectation }) => {
     const coverage = completeReconstructionCoverageData();

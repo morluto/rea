@@ -1,3 +1,4 @@
+import { createDeferred } from "../../tests/fixtures/deferred.js";
 import { expect, it } from "vitest";
 
 import { SetupCleanupOwner } from "./SetupCleanupOwner.js";
@@ -22,6 +23,30 @@ const errorSources = (error: unknown): ReadonlySet<unknown> => {
       pending.push(value.cleanupPrimary, ...value.secondaryFailures);
   }
   return seen;
+};
+
+const delegatedCleanupFixture = () => {
+  const source = new ProviderCleanupError("fixture", ["/independent"], {});
+  const sourceLease = new AnalysisCleanupLease(async () => {}, [
+    "/independent",
+  ]);
+  new AnalysisCleanupLeaseGroup(source, [sourceLease]);
+  let calls = 0;
+  const owner = new SetupCleanupOwner([
+    {
+      close: async () => {
+        calls++;
+        if (calls === 1)
+          return {
+            reason: "delegated work pending",
+            resources: ["/delegated"],
+          };
+        if (calls === 2) return source;
+        return undefined;
+      },
+    },
+  ]);
+  return { owner, source, sourceLease, closeCalls: () => calls };
 };
 
 it("updates every report through mixed cleanup outcomes and exact retries", async () => {
@@ -87,15 +112,12 @@ it("keeps opaque cleanup unresolved without inventing paths or retaining release
 
 it("starts child finalization synchronously and shares concurrent closes", async () => {
   let calls = 0;
-  let complete: (() => void) | undefined;
-  const gate = new Promise<void>((resolve) => {
-    complete = resolve;
-  });
+  const gate = createDeferred<void>();
   const owner = new SetupCleanupOwner([
     {
       close: () => {
         calls++;
-        return gate;
+        return gate.promise;
       },
     },
   ]);
@@ -108,7 +130,7 @@ it("starts child finalization synchronously and shares concurrent closes", async
   });
   await Promise.resolve();
   expect(secondSettled).toBe(false);
-  complete?.();
+  gate.resolve();
   expect(await first).toBeUndefined();
   expect(await second).toBeUndefined();
   expect(await owner.close()).toBeUndefined();
@@ -167,10 +189,7 @@ it.each(["group", "direct"])(
     const lease = new AnalysisCleanupLease(async () => {}, ["/shared"]);
     if (binding === "direct") lease.bindCleanupError(source);
     else new AnalysisCleanupLeaseGroup(source, [lease]);
-    let finish: (() => void) | undefined;
-    const gate = new Promise<void>((resolve) => {
-      finish = resolve;
-    });
+    const gate = createDeferred<void>();
     let sourceCalls = 0;
     const owner = new SetupCleanupOwner([
       {
@@ -179,11 +198,11 @@ it.each(["group", "direct"])(
           throw source;
         },
       },
-      { close: () => gate },
+      { close: () => gate.promise },
     ]);
     const closing = owner.close();
     await lease.release();
-    finish?.();
+    gate.resolve();
     expect(await closing).toBeUndefined();
     expect(await owner.close()).toBeUndefined();
     expect(sourceCalls).toBe(1);
@@ -193,26 +212,8 @@ it.each(["group", "direct"])(
 it.each(["pending", "already recovered"] as const)(
   "keeps delegated cleanup pending when the next report has an independent owner: %s",
   async (timing) => {
-    const source = new ProviderCleanupError("fixture", ["/independent"], {});
-    const sourceLease = new AnalysisCleanupLease(async () => {}, [
-      "/independent",
-    ]);
-    new AnalysisCleanupLeaseGroup(source, [sourceLease]);
-    let calls = 0;
-    const owner = new SetupCleanupOwner([
-      {
-        close: async () => {
-          calls++;
-          if (calls === 1)
-            return {
-              reason: "delegated work pending",
-              resources: ["/delegated"],
-            };
-          if (calls === 2) return source;
-          return undefined;
-        },
-      },
-    ]);
+    const { owner, source, sourceLease, closeCalls } =
+      delegatedCleanupFixture();
     const first = await owner.close();
     if (timing === "already recovered") await sourceLease.release();
     const second = await owner.close();
@@ -223,7 +224,7 @@ it.each(["pending", "already recovered"] as const)(
     expect(first?.cleanupResources).toEqual(["/delegated"]);
     expect(second?.cleanupResources).toEqual(["/delegated"]);
     expect(await owner.close()).toBeUndefined();
-    expect(calls).toBe(3);
+    expect(closeCalls()).toBe(3);
     expect(first?.cleanupIncomplete).toBe(false);
     expect(second?.cleanupIncomplete).toBe(false);
   },
@@ -251,26 +252,7 @@ it("keeps an immutable ownerless source snapshot while its owned report recovers
 });
 
 it("keeps both authorities pending when the callback succeeds before its independent source", async () => {
-  const source = new ProviderCleanupError("fixture", ["/independent"], {});
-  const sourceLease = new AnalysisCleanupLease(async () => {}, [
-    "/independent",
-  ]);
-  new AnalysisCleanupLeaseGroup(source, [sourceLease]);
-  let calls = 0;
-  const owner = new SetupCleanupOwner([
-    {
-      close: async () => {
-        calls++;
-        if (calls === 1)
-          return {
-            reason: "delegated work pending",
-            resources: ["/delegated"],
-          };
-        if (calls === 2) return source;
-        return undefined;
-      },
-    },
-  ]);
+  const { owner, source, sourceLease, closeCalls } = delegatedCleanupFixture();
   const first = await owner.close();
   const second = await owner.close();
   const third = await owner.close();
@@ -280,10 +262,10 @@ it("keeps both authorities pending when the callback succeeds before its indepen
     expect(report?.cleanupResources).toEqual(["/independent"]);
   }
   expect(await owner.close()).toBeDefined();
-  expect(calls).toBe(3);
+  expect(closeCalls()).toBe(3);
   await sourceLease.release();
   expect(await owner.close()).toBeUndefined();
-  expect(calls).toBe(3);
+  expect(closeCalls()).toBe(3);
   for (const report of [first, second, third])
     expect(report?.cleanupIncomplete).toBe(false);
 });
@@ -434,11 +416,40 @@ it("retains earlier independent owner evidence alongside the latest retry cause"
   const owner = new SetupCleanupOwner([
     { close: async () => (++calls === 1 ? firstSource : secondSource) },
   ]);
-  await owner.close();
+  const first = await owner.close();
   const latest = await owner.close();
   expect(errorSources(latest).has(firstSource)).toBe(true);
   expect(errorSources(latest).has(secondSource)).toBe(true);
   await firstLease.release();
+  for (const report of [first, latest]) {
+    expect(report?.cleanupIncomplete).toBe(true);
+    expect(report?.cleanupResources).toEqual(["/second"]);
+  }
   await secondLease.release();
+  expect(first?.cleanupIncomplete).toBe(false);
+  expect(latest?.cleanupIncomplete).toBe(false);
   expect(await owner.close()).toBeUndefined();
+});
+
+it("shares shutdown even when a child reenters during synchronous sealing", async () => {
+  let calls = 0;
+  let nested: Promise<AnalysisError | undefined> | undefined;
+  const owner = new SetupCleanupOwner([
+    {
+      close: async () => {
+        calls++;
+        if (calls === 1) {
+          nested = owner.close();
+          return "cleanup pending";
+        }
+        return undefined;
+      },
+    },
+  ]);
+  const closing = owner.close();
+  expect(calls).toBe(1);
+  expect(nested).toBe(closing);
+  expect((await closing)?.cleanupIncomplete).toBe(true);
+  expect(await owner.close()).toBeUndefined();
+  expect(calls).toBe(2);
 });

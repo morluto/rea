@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { sha256 } from "../support/sha256.js";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
@@ -12,10 +12,6 @@ import { artifactExtractionResultSchema } from "../../src/domain/artifactGraph.j
 import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
 import { createTestTempDirectory } from "./temporaryDirectory.js";
 
-const sha256 = (bytes: Uint8Array): string =>
-  createHash("sha256").update(bytes).digest("hex");
-
-/** Self-owned Mach-O headers; lipo reads these bytes without executing the target. */
 export const createArmSliceFixture = async () => {
   const root = await createTestTempDirectory("rea-arm-slices-");
   const path = join(root, "universal");
@@ -34,7 +30,6 @@ export const createArmSliceFixture = async () => {
   return { path, bytes, slices };
 };
 
-/** Assert byte-backed slice identity independently of the reader's reconciliation. */
 export const expectArmSliceInventory = (
   value: unknown,
   fixture: Awaited<ReturnType<typeof createArmSliceFixture>>,
@@ -79,14 +74,12 @@ export const expectArmSliceInventory = (
   return inventory.manifest;
 };
 
-/** Verify every output's actual bytes, its reported digest, and the unchanged input. */
 export const expectArmSliceExtraction = async (
   value: unknown,
   fixture: Awaited<ReturnType<typeof createArmSliceFixture>>,
 ) => {
   const extracted = artifactExtractionResultSchema.parse(value);
   expect(extracted.containment_verified).toBe(true);
-  // Inventory and materialization each acquire their own lipo observation.
   expect(extracted.provenance).toHaveLength(2);
   expect(extracted.provenance).toEqual(
     expect.arrayContaining([

@@ -1,6 +1,9 @@
 import { expect, it } from "vitest";
 
-import { SemanticPropertyPathCoverage } from "./javascriptSemanticPropertyPaths.js";
+import {
+  joinSemanticPropertyPaths,
+  SemanticPropertyPathCoverage,
+} from "./javascriptSemanticPropertyPaths.js";
 
 it("covers deeper capture history only below the same captured receiver", () => {
   const coverage = new SemanticPropertyPathCoverage();
@@ -75,4 +78,17 @@ it("lets an escaped root cover every deeper capture", () => {
   const coverage = new SemanticPropertyPathCoverage();
   expect(coverage.retain([])).toBe(true);
   expect(coverage.retain(["child"], ["captured"])).toBe(false);
+});
+
+it("preserves exclusion order and array bounds when joining wide rest selections", () => {
+  const keys = Array.from({ length: 4096 }, (_, i) => "attr" + String(i));
+  const left = [{ excludedKeys: [...keys, "left"], startIndex: 4 }];
+  const right = [
+    { excludedKeys: [...keys.toReversed(), "right"], startIndex: 2 },
+  ];
+  expect(joinSemanticPropertyPaths(left, right)).toEqual([
+    { excludedKeys: keys, startIndex: 2 },
+  ]);
+  const covering = [{ excludedKeys: keys, startIndex: 1 }];
+  expect(joinSemanticPropertyPaths(covering, left)).toBe(covering);
 });

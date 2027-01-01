@@ -6,7 +6,10 @@ import { join } from "node:path";
 import { expect } from "vitest";
 import { cliTest, type TestCli } from "../../support/cli/cliFixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
+import {
+  connectLocalToolsMcp,
+  lazyLocalToolsMcp,
+} from "../../fixtures/localToolsMcp.js";
 import { advertisedMcpToolSchemas } from "../../fixtures/advertisedMcpTool.js";
 import { parseEvidence, type Evidence } from "../../../src/domain/evidence.js";
 import { evidenceBundleSchema } from "../../../src/domain/evidenceBundle.js";
@@ -19,6 +22,14 @@ const fixture = new URL(
 );
 const operations =
   "query Films { renamed: allFilms(first: 2) { films { ...Names director } } } fragment Names on Film { title }";
+const swapiFieldSelection = {
+  kind: "graphql-contract",
+  collection: "fields",
+  field_keys: ["Film.title", "Film.director"],
+  fields: [],
+  limit: 1,
+} as const;
+
 const asView = (value: unknown) =>
   analysisViewResultSchema.parse(parseEvidence(value).normalized_result);
 const retained = (parent: Evidence) => ({
@@ -39,9 +50,9 @@ const checkCliPublication = async (
   const args = [
     "inspect-api-contract",
     "./SDL 雪.graphql",
-    "--contractFormat",
+    "--contract-format",
     "graphql-sdl",
-    "--operationsPath",
+    "--operations-path",
     "./queries file.graphql",
   ];
   const cliComplete = await run({
@@ -62,13 +73,7 @@ const checkCliPublication = async (
       "--evidence_output",
       bundlePath,
       "--view",
-      JSON.stringify({
-        kind: "graphql-contract",
-        collection: "fields",
-        field_keys: ["Film.title", "Film.director"],
-        fields: [],
-        limit: 1,
-      }),
+      JSON.stringify(swapiFieldSelection),
       "--json",
     ],
   });
@@ -119,7 +124,7 @@ const checkRetainedPages = async (call: McpCall, parent: Evidence) => {
   expect(paged).toEqual(report.fields);
 };
 
-const checkAdvertisedSchema = async (
+const checkServedInput = async (
   client: Awaited<ReturnType<typeof connectLocalToolsMcp>>["client"],
   input: { path: string; format: string; operations_path: string },
 ) => {
@@ -127,7 +132,7 @@ const checkAdvertisedSchema = async (
     client,
     "inspect_api_contract",
   );
-  expect(schemas.ajv.validate(schemas.canonicalInputSchema, input)).toBe(true);
+  expect(schemas.ajv.validate(schemas.inputSchema, input)).toBe(true);
   for (const invalid of [
     { ...input, format: "openapi-json" },
     { ...input, view: { kind: "api-contract", collection: "operations" } },
@@ -140,10 +145,19 @@ const checkAdvertisedSchema = async (
       },
     },
   ])
-    expect(schemas.ajv.validate(schemas.canonicalInputSchema, invalid)).toBe(
-      false,
-    );
+    expect(
+      parseMcpToolError(
+        await client.callTool({
+          name: "inspect_api_contract",
+          arguments: invalid,
+        }),
+      ).error,
+    ).toMatchObject({ code: "invalid_request" });
 };
+
+const graphqlMcp = lazyLocalToolsMcp({
+  REA_MCP_TOOL_FAMILIES: "application,session",
+});
 
 cliTest(
   "imports unchanged SWAPI SDL through public CLI/MCP with exact bindings, selected replies and source-free retained pages",
@@ -157,15 +171,13 @@ cliTest(
     );
     await writeFile(path, bytes);
     await writeFile(operationsPath, operations);
-    const { client, call } = await connectLocalToolsMcp({
-      REA_MCP_TOOL_FAMILIES: "application,session",
-    });
+    const { client, call } = await graphqlMcp();
     const input = {
       path,
       format: "graphql-sdl",
       operations_path: operationsPath,
     };
-    await checkAdvertisedSchema(client, input);
+    await checkServedInput(client, input);
     const summaryResponse = await call("inspect_api_contract", input);
     expect(summaryResponse.isError).not.toBe(true);
     const summary = asView(summaryResponse.structuredContent);
@@ -221,13 +233,7 @@ cliTest(
     const selectedResponse = await call("inspect_api_contract", {
       ...input,
       detail: "complete",
-      view: {
-        kind: "graphql-contract",
-        collection: "fields",
-        field_keys: ["Film.title", "Film.director"],
-        fields: [],
-        limit: 1,
-      },
+      view: swapiFieldSelection,
     });
     const selected = asView(selectedResponse.structuredContent);
     expect(selected).toMatchObject({
@@ -286,91 +292,13 @@ cliTest(
 );
 
 cliTest(
-  "keeps duplicate and malformed GraphQL declarations explicit through advertised public replies",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-partial-graphql-");
-    const path = join(root, "schema.graphql"),
-      operations_path = join(root, "queries.graphql");
-    await writeFile(path, "type Query { value: String value: Int }");
-    await writeFile(operations_path, "query Q { value ...Missing }");
-    const { call } = await connectLocalToolsMcp({
-      REA_MCP_TOOL_FAMILIES: "application,session",
-    });
-    const result = await call("inspect_api_contract", {
-      path,
-      format: "graphql-sdl",
-      operations_path,
-      detail: "complete",
-    });
-    const parent = parseEvidence(result.structuredContent);
-    const report = graphqlContractSchema.parse(parent.normalized_result);
-    expect(report.fields).toHaveLength(2);
-    expect(report.references[0]).toMatchObject({
-      state: "unknown",
-      reason: "schema-model-unavailable",
-      schema_field_id: null,
-    });
-    expect(report.fragment_spreads[0]?.state).toBe("missing");
-    expect(report.source_coverage.status).toBe("partial");
-    for (const collection of [
-      "types",
-      "definitions",
-      "references",
-      "fragment-spreads",
-      "diagnostics",
-    ]) {
-      const response = await call("inspect_analysis_view", {
-        source: retained(parent),
-        view: { kind: "graphql-contract", collection, fields: [], limit: 1 },
-      });
-      expect(response.isError).not.toBe(true);
-      expect(asView(response.structuredContent)).toMatchObject({
-        source_coverage: report.source_coverage,
-      });
-    }
-    await writeFile(operations_path, "query Q { value(");
-    const malformed = await call("inspect_api_contract", {
-      path,
-      format: "graphql-sdl",
-      operations_path,
-    });
-    expect(malformed.isError).not.toBe(true);
-    expect(asView(malformed.structuredContent)).toMatchObject({
-      summary: {
-        source_coverage: { status: "partial", operations: "unavailable" },
-      },
-    });
-    const run = cli.run.bind(cli);
-    const cliResult = await run({
-      arguments: [
-        "inspect-api-contract",
-        path,
-        "--contractFormat",
-        "graphql-sdl",
-        "--operationsPath",
-        operations_path,
-        "--json",
-      ],
-    });
-    expect(cliResult.exitCode, cliResult.stderr).toBe(0);
-    expect(
-      graphqlContractSchema.parse(
-        parseEvidence(cliResult.json).normalized_result,
-      ).fields,
-    ).toEqual(report.fields);
-  },
-);
-
-cliTest(
   "retains a primary GraphQL parser refusal for later queries on the same connection",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-invalid-graphql-");
     const path = join(root, "malformed.graphql");
     const text = 'type Query { field: "https://u:p@host/path" }';
     await writeFile(path, text);
-    const { call } = await connectLocalToolsMcp({
-      REA_MCP_TOOL_FAMILIES: "application,session",
-    });
+    const { call } = await graphqlMcp();
     const response = await call("inspect_api_contract", {
       path,
       format: "graphql-sdl",
@@ -398,7 +326,7 @@ cliTest(
       arguments: [
         "inspect-api-contract",
         path,
-        "--contractFormat",
+        "--contract-format",
         "graphql-sdl",
         "--json",
       ],

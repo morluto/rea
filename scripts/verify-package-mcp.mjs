@@ -9,13 +9,14 @@ import { dirname, join } from "node:path";
 import { readFile, realpath, rm } from "node:fs/promises";
 
 import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { PRODUCT_IDENTITY } from "../dist/identity.js";
 import { resolveMcpStartupBudgets } from "../dist/config/mcpStartupBudgets.js";
 import { parseEvidence } from "../dist/domain/evidence.js";
 import * as prompts from "./verify-package-prompts.mjs";
 import { verifyCompleteToolCatalog } from "./lib/verify-package-core.mjs";
 import { withVerifierCleanup } from "./lib/verifier-cleanup.mjs";
+import { createOwnedMcpStdioTransport } from "./lib/owned-mcp-stdio.mjs";
+import { completeEvidenceClient } from "./lib/complete-evidence.mjs";
 
 const verifyMcpToolsAndPrompts = async (client, mcpOptions) => {
   await verifyCompleteToolCatalog(client, mcpOptions);
@@ -103,7 +104,7 @@ const verifyMcpNonLinuxCurrentDocument = async (
   const batch = await client.callTool(
     {
       name: "batch_decompile",
-      arguments: { addresses: ["0x1000"] },
+      arguments: { detail: "complete", addresses: ["0x1000"] },
     },
     mcpOptions,
   );
@@ -121,7 +122,6 @@ const verifyMcpNonLinuxCurrentDocument = async (
 
 const verifyMcpBinaryLifecycle = async (client, mcpOptions) => {
   await verifyMcpOpenAndBind(client, mcpOptions);
-  // Completion never starts a provider; only an ordinary operation readies it.
   await prompts.verifyPromptCompletion(client, mcpOptions, []);
   if (process.platform === "linux") {
     await verifyMcpLinuxToolAvailability(client, mcpOptions);
@@ -171,7 +171,7 @@ const verifyMcpInlineArtifactEvidence = async (
   let outputRoot;
   try {
     const inspected = await client.callTool(
-      { name: "inspect_artifact", arguments: {} },
+      { name: "inspect_artifact", arguments: { detail: "complete" } },
       mcpOptions,
     );
     assert.notEqual(inspected.structuredContent, undefined);
@@ -240,7 +240,6 @@ const verifyMcpInlineArtifactEvidence = async (
   }
 };
 
-/** Check CLI diagnostics, then verify catalog and Evidence through the installed plugin. */
 export async function verifyPackageMcp({
   commands,
   cli,
@@ -263,22 +262,19 @@ export async function verifyPackageMcp({
   )
     throw new Error("packaged production MCP doctor failed");
   const scriptsDirectory = dirname(await realpath(cli));
-  const transport = new StdioClientTransport({
+  const transport = await createOwnedMcpStdioTransport({
     command: process.execPath,
-    args: [
+    arguments: [
       join(scriptsDirectory, "plugin-mcp-launcher.mjs"),
       PRODUCT_IDENTITY.packageVersion,
     ],
-    env: {
-      ...environment,
-    },
-    stderr: "pipe",
+    hostEnvironment: environment,
+    expectedCommand: null,
+    sweepTokenOwnedProcesses: true,
   });
-  let mcpStderr = "";
-  transport.stderr?.on("data", (chunk) => {
-    mcpStderr += chunk.toString();
-  });
-  const client = new Client({ name: "package-smoke", version: "1.0.0" });
+  const client = completeEvidenceClient(
+    new Client({ name: "package-smoke", version: "1.0.0" }),
+  );
   await withVerifierCleanup(async () => {
     try {
       await client.connect(transport);
@@ -294,7 +290,8 @@ export async function verifyPackageMcp({
       );
       await verifyMcpEvidenceBundle(client, mcpOptions, evidenceRoot);
     } catch (cause) {
-      throw new Error(`packaged MCP smoke failed: ${mcpStderr}`, { cause });
+      const stderr = transport.diagnostics()?.stderr ?? "";
+      throw new Error(`packaged MCP smoke failed: ${stderr}`, { cause });
     }
   }, [
     async () => {

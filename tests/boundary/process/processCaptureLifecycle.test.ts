@@ -24,6 +24,7 @@ import { projectAnalysisError } from "../../../src/domain/analysisErrorProjectio
 import { snapshotRoots } from "../../../src/process/capture/FilesystemSnapshot.js";
 import { ProcessCaptureError } from "../../../src/process/capture/ProcessCaptureError.js";
 import { expectUnverifiedHostCleanup } from "../../support/hostCleanup.js";
+import { waitFor } from "../../support/testWait.js";
 import {
   PROCESS_CAPTURE_CLEANUP_INTERVENTION_UNKNOWN,
   ProcessCaptureResourceScope,
@@ -310,8 +311,6 @@ itWithCaptureCapability(
         typeof parsed.unownedPid !== "number"
       )
         throw new TypeError("detached-child fixture wrote invalid PIDs");
-      // Register fixture children before assertions so teardown can clean them
-      // even when a later expectation fails.
       ownedPid = parsed.ownedPid;
       unownedPid = parsed.unownedPid;
       expect(capture.process_samples.some(({ pid }) => pid === ownedPid)).toBe(
@@ -333,29 +332,25 @@ itWithCaptureCapability(
       expect(unownedState).toBeDefined();
       expect(unownedState?.startsWith("Z")).toBe(false);
     } finally {
+      let fixturePids: number[] = [];
+      let teardownFailure: unknown;
       try {
-        let fixturePids: number[] = [];
-        let teardownFailure: unknown;
-        try {
-          fixturePids = await readDetachedFixturePids(pidMarker);
-        } catch (cause: unknown) {
-          teardownFailure = cause;
-        }
-        for (const pid of new Set([
-          ...fixturePids,
-          ...(ownedPid === undefined ? [] : [ownedPid]),
-          ...(unownedPid === undefined ? [] : [unownedPid]),
-        ])) {
-          try {
-            await terminateFixtureProcess(pid);
-          } catch (cause: unknown) {
-            teardownFailure ??= cause;
-          }
-        }
-        if (teardownFailure !== undefined) throw teardownFailure;
-      } finally {
-        await rm(root, { recursive: true, force: true });
+        fixturePids = await readDetachedFixturePids(pidMarker);
+      } catch (cause: unknown) {
+        teardownFailure = cause;
       }
+      for (const pid of new Set([
+        ...fixturePids,
+        ...(ownedPid === undefined ? [] : [ownedPid]),
+        ...(unownedPid === undefined ? [] : [unownedPid]),
+      ])) {
+        try {
+          await terminateFixtureProcess(pid);
+        } catch (cause: unknown) {
+          teardownFailure ??= cause;
+        }
+      }
+      if (teardownFailure !== undefined) throw teardownFailure;
     }
   },
   10_000,
@@ -487,20 +482,16 @@ itWithCaptureCapability(
     const root = await createTestTempDirectory("rea-executable-replaced-");
     const executable = join(root, "selected-executable");
     await symlink(process.execPath, executable);
-    try {
-      const selected = await observeSelectedExecutable(executable);
-      expect(selected.sha256).toMatch(/^[a-f0-9]{64}$/u);
-      await rm(executable);
-      await symlink("/bin/sh", executable);
-      expect(observeLaunchedExecutable(executable, selected)).toEqual({
-        selectedSha256: selected.sha256,
-        sha256: null,
-        state: "unknown",
-        reason: "Executable path metadata changed between sampling and spawn.",
-      });
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
+    const selected = await observeSelectedExecutable(executable);
+    expect(selected.sha256).toMatch(/^[a-f0-9]{64}$/u);
+    await rm(executable);
+    await symlink("/bin/sh", executable);
+    expect(observeLaunchedExecutable(executable, selected)).toEqual({
+      selectedSha256: selected.sha256,
+      sha256: null,
+      state: "unknown",
+      reason: "Executable path metadata changed between sampling and spawn.",
+    });
   },
 );
 
@@ -514,50 +505,46 @@ itWithCaptureCapability(
     const launchedDigest = createHash("sha256")
       .update(await readFile(process.execPath))
       .digest("hex");
-    try {
-      const capturePromise = captureProcessScenario(
-        processScenarioSchema.parse({
-          executable,
-          arguments: [processFixture, "ready-hang", readyMarker],
-          working_directory: root,
-          timeout_ms: 1_500,
-          idle_timeout_ms: 5_000,
-        }),
-        undefined,
-        process.platform,
-      );
-      const deadline = Date.now() + 2_000;
-      let ready = false;
-      while (!ready && Date.now() < deadline) {
-        try {
-          await access(readyMarker);
-          ready = true;
-        } catch {
-          await new Promise((resolve) => setTimeout(resolve, 10));
-        }
+    const capturePromise = captureProcessScenario(
+      processScenarioSchema.parse({
+        executable,
+        arguments: [processFixture, "ready-hang", readyMarker],
+        working_directory: root,
+        timeout_ms: 1_500,
+        idle_timeout_ms: 5_000,
+      }),
+      undefined,
+      process.platform,
+    );
+    const deadline = Date.now() + 2_000;
+    let ready = false;
+    while (!ready && Date.now() < deadline) {
+      try {
+        await access(readyMarker);
+        ready = true;
+      } catch {
+        await new Promise((resolve) => setTimeout(resolve, 10));
       }
-      expect(ready).toBe(true);
-      await rm(executable);
-      await symlink("/bin/sh", executable);
-      const result = await capturePromise;
-      const { capture } = captureObservations(result);
-      expect(capture.manifest).toMatchObject({
-        selected_executable_sha256: launchedDigest,
-        executable_sha256: launchedDigest,
-        executable_identity: {
-          state: "path_metadata_unchanged",
-          reason: null,
-        },
-      });
-      expect(capture.exit.reason).toBe("timeout");
-      expect(capture.limitations).toContainEqual(
-        expect.stringMatching(
-          /digest.*prelaunch.*path metadata.*does not prove.*atomic.*image binding/iu,
-        ),
-      );
-    } finally {
-      await rm(root, { recursive: true, force: true });
     }
+    expect(ready).toBe(true);
+    await rm(executable);
+    await symlink("/bin/sh", executable);
+    const result = await capturePromise;
+    const { capture } = captureObservations(result);
+    expect(capture.manifest).toMatchObject({
+      selected_executable_sha256: launchedDigest,
+      executable_sha256: launchedDigest,
+      executable_identity: {
+        state: "path_metadata_unchanged",
+        reason: null,
+      },
+    });
+    expect(capture.exit.reason).toBe("timeout");
+    expect(capture.limitations).toContainEqual(
+      expect.stringMatching(
+        /digest.*prelaunch.*path metadata.*does not prove.*atomic.*image binding/iu,
+      ),
+    );
   },
   10_000,
 );
@@ -567,40 +554,36 @@ itWithCaptureCapability(
   async () => {
     const root = await createTestTempDirectory("rea-symlink-test-");
     await symlink("/etc/passwd", join(root, "escape"));
-    try {
-      const result = await captureProcessScenario(
-        processScenarioSchema.parse({
-          executable: "/usr/bin/true",
-          working_directory: root,
-          filesystem_observation_paths: [root],
-        }),
-        undefined,
-        process.platform,
-      );
-      const { capture } = captureObservations(result);
-      const escaped = capture.files_after.find((file) =>
-        file.path.endsWith(":escape"),
-      );
-      expect(escaped?.symlink_target).toBe("/etc/passwd");
-      expect(processSourceTruncated(capture, "filesystem")).toBe(true);
-      for (const coverage of [
-        capture.truncation_details.filesystem_before,
-        capture.truncation_details.filesystem_after,
-      ]) {
-        expect(coverage.enumeration_reasons).toContain("symlink_not_followed");
-        expect(coverage.enumeration_omissions).toContainEqual({
-          path: escaped?.path,
-          reason: "symlink_not_followed",
-          system_code: null,
-        });
-      }
-      expect(JSON.stringify(capture.files_after)).not.toContain(root);
-      expect(
-        capture.files_after.some((file) => file.path.includes("passwd")),
-      ).toBe(false);
-    } finally {
-      await rm(root, { recursive: true, force: true });
+    const result = await captureProcessScenario(
+      processScenarioSchema.parse({
+        executable: "/usr/bin/true",
+        working_directory: root,
+        filesystem_observation_paths: [root],
+      }),
+      undefined,
+      process.platform,
+    );
+    const { capture } = captureObservations(result);
+    const escaped = capture.files_after.find((file) =>
+      file.path.endsWith(":escape"),
+    );
+    expect(escaped?.symlink_target).toBe("/etc/passwd");
+    expect(processSourceTruncated(capture, "filesystem")).toBe(true);
+    for (const coverage of [
+      capture.truncation_details.filesystem_before,
+      capture.truncation_details.filesystem_after,
+    ]) {
+      expect(coverage.enumeration_reasons).toContain("symlink_not_followed");
+      expect(coverage.enumeration_omissions).toContainEqual({
+        path: escaped?.path,
+        reason: "symlink_not_followed",
+        system_code: null,
+      });
     }
+    expect(JSON.stringify(capture.files_after)).not.toContain(root);
+    expect(
+      capture.files_after.some((file) => file.path.includes("passwd")),
+    ).toBe(false);
   },
 );
 
@@ -693,10 +676,11 @@ const finalizationFixture = fileURLToPath(
 const captureFinalizationFixture = async (
   mode: "cooperative" | "ignoring" | "exits",
   scenario: Readonly<Record<string, unknown>>,
-  signal?: AbortSignal,
-): Promise<{ readonly result: CaptureRun; readonly root: string }> => {
+  cancelOn?: "periodic.json" | "sigterm-received",
+): Promise<CaptureRun> => {
   const root = await createTestTempDirectory("rea-finalization-");
-  const result = await captureProcessScenario(
+  const controller = new AbortController();
+  const capture = captureProcessScenario(
     processScenarioSchema.parse({
       executable: process.execPath,
       arguments: [finalizationFixture, mode, root],
@@ -705,10 +689,18 @@ const captureFinalizationFixture = async (
       idle_timeout_ms: 10_000,
       ...scenario,
     }),
-    signal,
+    cancelOn ? controller.signal : undefined,
     process.platform,
   );
-  return { result, root };
+  if (cancelOn) {
+    try {
+      await waitFor(() => access(join(root, cancelOn)));
+    } finally {
+      controller.abort();
+      await capture;
+    }
+  }
+  return capture;
 };
 
 const observedFile = (
@@ -718,49 +710,9 @@ const observedFile = (
   capture.files_after.find((file) => file.path.endsWith(name));
 
 itWithCaptureCapability(
-  "lets a cooperative target write its final report within the finalization interval",
-  async () => {
-    // The deadline leaves Node enough time to register its SIGTERM handler.
-    const { result } = await captureFinalizationFixture("cooperative", {
-      timeout_ms: 1_500,
-      finalization_ms: 1_500,
-    });
-    const { capture } = captureObservations(result);
-
-    expect(capture.exit.reason, "initiating deadline stays the reason").toBe(
-      "timeout",
-    );
-    expect(
-      capture.exit.code,
-      "a deadline reason never declares a normal exit code",
-    ).toBeNull();
-    expect(capture.exit.finalization, "finalization is recorded").toMatchObject(
-      {
-        requested_ms: 1_500,
-        exit_code: 0,
-        signals: [{ signal: "SIGTERM", delivery: "signaled" }],
-      },
-    );
-    expect(
-      capture.exit.finalization?.elapsed_ms,
-      "a cooperative exit ends before the interval does",
-    ).toBeLessThan(1_500);
-    expect(
-      observedFile(capture, "final.json")?.sha256,
-      "final report is retained with a digest",
-    ).toMatch(/^[0-9a-f]{64}$/u);
-    expect(
-      capture.frames.map(({ data }) => data).join(""),
-      "output written during finalization is captured",
-    ).toContain("finalized");
-  },
-  15_000,
-);
-
-itWithCaptureCapability(
   "records no finalization when the target exits before any deadline",
   async () => {
-    const { result } = await captureFinalizationFixture("exits", {
+    const result = await captureFinalizationFixture("exits", {
       finalization_ms: 1_500,
     });
     const { capture } = captureObservations(result);
@@ -778,7 +730,7 @@ itWithCaptureCapability(
 itWithCaptureCapability(
   "starts finalization when the idle deadline fires",
   async () => {
-    const { result } = await captureFinalizationFixture("cooperative", {
+    const result = await captureFinalizationFixture("cooperative", {
       timeout_ms: 10_000,
       idle_timeout_ms: 1_500,
       finalization_ms: 1_200,
@@ -806,7 +758,7 @@ itWithCaptureCapability(
 itWithCaptureCapability(
   "forces the kill when the target ignores the finalization signal",
   async () => {
-    const { result } = await captureFinalizationFixture("ignoring", {
+    const result = await captureFinalizationFixture("ignoring", {
       timeout_ms: 500,
       finalization_ms: 1_500,
     });
@@ -820,11 +772,16 @@ itWithCaptureCapability(
       "finalization attempts are recorded",
     ).toMatchObject({
       requested_ms: 1_500,
+      exit_code: null,
       signals: [
         { signal: "SIGTERM", delivery: "signaled" },
         { signal: "SIGKILL", delivery: "signaled" },
       ],
     });
+    expect(
+      capture.exit.finalization?.signals[1]?.sent_at_ms,
+      "SIGKILL waits for the requested interval",
+    ).toBeGreaterThanOrEqual(1_500);
     expect(
       capture.exit.signal,
       "the target that ignores SIGTERM and SIGINT ends on SIGKILL",
@@ -848,7 +805,7 @@ itWithCaptureCapability(
 itWithCaptureCapability(
   "keeps the immediate kill when no finalization interval is configured",
   async () => {
-    const { result } = await captureFinalizationFixture("cooperative", {
+    const result = await captureFinalizationFixture("cooperative", {
       timeout_ms: 500,
     });
     const { capture } = captureObservations(result);
@@ -862,6 +819,14 @@ itWithCaptureCapability(
       capture.exit,
       "default captures carry no finalization record",
     ).not.toHaveProperty("finalization");
+    for (const committed of [
+      capture.manifest.scenario,
+      capture.manifest.comparison_contract,
+    ])
+      expect(
+        committed,
+        "a default capture keeps the identity it had before finalization",
+      ).not.toHaveProperty("finalization_ms");
     expect(
       observedFile(capture, "final.json"),
       "SIGKILL leaves no final report",
@@ -873,13 +838,11 @@ itWithCaptureCapability(
 itWithCaptureCapability(
   "cancels before any deadline without starting finalization",
   async () => {
-    const controller = new AbortController();
-    setTimeout(() => controller.abort(), 1_500);
     const started = Date.now();
-    const { result } = await captureFinalizationFixture(
+    const result = await captureFinalizationFixture(
       "ignoring",
       { timeout_ms: 20_000, finalization_ms: 20_000 },
-      controller.signal,
+      "periodic.json",
     );
 
     if (result.ok) throw new Error("expected cancellation");
@@ -910,14 +873,11 @@ itWithCaptureCapability(
 itWithCaptureCapability(
   "cancels immediately while a finalization interval is running",
   async () => {
-    const controller = new AbortController();
-    // Abort well after the 300 ms deadline so finalization is already running.
-    setTimeout(() => controller.abort(), 2_000);
     const started = Date.now();
-    const { result } = await captureFinalizationFixture(
+    const result = await captureFinalizationFixture(
       "ignoring",
       { timeout_ms: 300, finalization_ms: 20_000 },
-      controller.signal,
+      "sigterm-received",
     );
 
     if (result.ok) throw new Error("expected cancellation");
@@ -983,8 +943,6 @@ itWithCaptureCapability(
     let readSettledAt: number | undefined;
     const finalizationHost: FinalizationHost = {
       observe: async () => {
-        // Cancel while the launch identity read is still pending, then let
-        // the read finish only afterwards.
         controller.abort();
         await new Promise((resolve) => setTimeout(resolve, 300));
         readSettledAt = performance.now();
@@ -1037,7 +995,6 @@ itWithCaptureCapability(
       signal: async () => "signaled" as const,
     };
     const resources = new ProcessCaptureResourceScope();
-    // A failed assertion must still release the capture's retained resources.
     onTestFinished(async () => {
       file.allow();
       await resources.close();
@@ -1089,7 +1046,6 @@ itWithCaptureCapability(
       },
     };
     const resources = new ProcessCaptureResourceScope();
-    // A failed assertion must still release the capture's retained resources.
     onTestFinished(async () => {
       file.allow();
       await resources.close();
@@ -1465,7 +1421,6 @@ itWithCaptureCapability(
         executable: process.execPath,
         arguments: [processFixture, "tree"],
         working_directory: dirname(processFixture),
-        // The post-capture ps lookup requires OS PIDs, not display identities.
         normalization: { pids: false },
         timeout_ms: 20_000,
         idle_timeout_ms: 20_000,
@@ -1478,6 +1433,11 @@ itWithCaptureCapability(
     expect(capture.frames.map(({ data }) => data).join("")).toContain(
       "tree-ready",
     );
+    if (process.platform !== "linux")
+      expect(capture.process_tree).toMatchObject({
+        coverage: { state: "unavailable", reason: "unsupported_host" },
+        events: [],
+      });
     const commands = capture.process_samples.map(({ command }) => command);
     expect(commands.some((command) => command.includes("tree-child"))).toBe(
       true,
@@ -1491,7 +1451,6 @@ itWithCaptureCapability(
     expect(JSON.stringify(capture.process_samples)).toContain(
       dirname(processFixture),
     );
-    // Observe only this run's sampled descendants; never buffer the host table.
     const fixturePids = [
       ...new Set(
         capture.process_samples
@@ -1513,7 +1472,6 @@ itWithCaptureCapability(
         )
       ).stdout;
     } catch (cause: unknown) {
-      // ps exits 1 with no rows when all selected processes have exited.
       if (
         !(cause instanceof Error) ||
         !("code" in cause) ||

@@ -1,4 +1,6 @@
-import { pipeline, Transform, type Readable } from "node:stream";
+import { isAborted } from "../domain/analysisErrorCore.js";
+import { addAbortListener } from "node:events";
+import { pipeline, Readable, Transform } from "node:stream";
 
 import {
   ArtifactReaderFailure,
@@ -15,14 +17,13 @@ export interface ArtifactMemberLifecycle {
   verify(check: (signal: AbortSignal) => Promise<unknown>): Promise<void>;
 }
 
-/** Close and caller cancellation share one ordering for a reader's member streams. */
 export class ArtifactStreamLifecycle {
   readonly #shutdown = new AbortController();
 
   constructor(private readonly label: string) {}
 
   get closed(): boolean {
-    return this.#shutdown.signal.aborted;
+    return isAborted(this.#shutdown.signal);
   }
 
   close(): void {
@@ -59,13 +60,37 @@ export class ArtifactStreamLifecycle {
             throw cancellationFailure(READER_CLOSED);
           throw cause;
         }
-        if (signal.aborted) throw cancellationFailure(signal.reason);
+        if (isAborted(signal)) throw cancellationFailure(signal.reason);
       },
     };
   }
 }
 
-/** Verify the member's byte count and source before stream completion. */
+export type DecodedMemberReadState = "idle" | "pending" | "failed";
+
+export const decodedArtifactMemberSource = (
+  { signal, cancellationFailure }: ArtifactMemberLifecycle,
+  produce: (
+    onStateChange: (state: DecodedMemberReadState) => void,
+  ) => AsyncIterable<Buffer>,
+): Readable => {
+  let readState: DecodedMemberReadState = "idle";
+  const source = Readable.from(
+    produce((state) => {
+      readState = state;
+    }),
+    { objectMode: false },
+  );
+  const onAbort = (): void => {
+    if (readState === "idle" && !source.destroyed)
+      source.destroy(cancellationFailure(signal.reason));
+  };
+  const listener = addAbortListener(signal, onAbort);
+  source.once("close", () => listener[Symbol.dispose]());
+  if (isAborted(signal)) onAbort();
+  return source;
+};
+
 export const checkedArtifactMemberStream = (
   entry: ArtifactEntry,
   label: string,
@@ -96,9 +121,8 @@ export const checkedArtifactMemberStream = (
   });
 };
 
-/** Keep the carrier and buffered output owned through production and retirement. */
 export const ownArtifactStream = (
-  source: Readable,
+  source: Readable | undefined,
   output: Transform,
   {
     scope,
@@ -106,9 +130,11 @@ export const ownArtifactStream = (
     signal,
     cancellationFailure,
     label,
+    decode,
   }: {
     readonly scope: ArtifactResourceScope;
     readonly streams?: Set<Readable>;
+    readonly decode?: Transform;
     readonly signal: AbortSignal | undefined;
     readonly cancellationFailure: (reason: unknown) => Error;
     readonly label: string;
@@ -116,37 +142,76 @@ export const ownArtifactStream = (
 ): void => {
   output.on("error", () => undefined);
   streams?.add(output);
+  if (decode !== undefined) {
+    decode.on("error", () => undefined);
+    streams?.add(decode);
+  }
   let producerComplete = false;
+  let sourceRetired = false;
+  const upstream = decode ?? source;
+  const cancelRetiredSourceDecode = (): boolean => {
+    if (
+      decode === undefined ||
+      !sourceRetired ||
+      !isAborted(signal) ||
+      decode.destroyed ||
+      decode.readableEnded
+    )
+      return false;
+    decode.destroy(cancellationFailure(signal.reason));
+    return true;
+  };
+  const canRetireOnAbort = (): boolean =>
+    producerComplete ||
+    (upstream?.readableEnded === true &&
+      !upstream.errored &&
+      output.writableLength > 0);
   const onAbort = (): void => {
-    // Active I/O and validation own failure precedence; cancellation also
-    // retires buffered output after production completes.
-    if (!producerComplete || output.destroyed) return;
+    if (cancelRetiredSourceDecode()) return;
+    if (!canRetireOnAbort() || output.destroyed) return;
     output.destroy(cancellationFailure(signal?.reason));
+  };
+  const onUpstreamEnd = (): void => {
+    if (isAborted(signal)) onAbort();
   };
   const retired = new Promise<void>((resolve) => {
     output.once("close", () => {
       streams?.delete(output);
-      signal?.removeEventListener("abort", onAbort);
+      if (decode !== undefined) streams?.delete(decode);
+      listener?.[Symbol.dispose]();
+      upstream?.removeListener("end", onUpstreamEnd);
       resolve();
     });
   });
-  signal?.addEventListener("abort", onAbort, { once: true });
-  if (signal?.aborted) onAbort();
+  if (decode !== undefined)
+    source?.once("close", () => {
+      sourceRetired = true;
+      cancelRetiredSourceDecode();
+    });
+  const listener =
+    signal === undefined ? undefined : addAbortListener(signal, onAbort);
+  upstream?.once("end", onUpstreamEnd);
+  if (isAborted(signal)) onAbort();
   output.once("finish", () => {
-    // A successful writable finish follows the transform's final validation.
-    // Pipeline retirement may follow later while readable bytes remain buffered.
     producerComplete = true;
-    if (signal?.aborted) onAbort();
+    if (isAborted(signal)) onAbort();
   });
   void scope
     .run(async () => {
       await Promise.all([
         new Promise<void>((resolve) => {
-          pipeline(source, output, () => {
+          const done = (): void => {
             producerComplete = true;
-            if (signal?.aborted) onAbort();
+            if (isAborted(signal)) onAbort();
             resolve();
-          });
+          };
+          if (source === undefined)
+            process.nextTick(() => {
+              if (output.destroyed) resolve();
+              else output.end(() => resolve());
+            });
+          else if (decode === undefined) pipeline(source, output, done);
+          else pipeline(source, decode, output, done);
         }),
         retired,
       ]);

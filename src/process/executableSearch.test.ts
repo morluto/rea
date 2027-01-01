@@ -13,11 +13,14 @@ describe("posixPathCandidates", () => {
         workingDirectory: "/work",
       }),
     ]).toEqual([
-      { path: "/usr/bin/tool", relativeEntry: false },
-      { path: "/work/tool", relativeEntry: true },
-      { path: "/work/bin/tool", relativeEntry: true },
-      // `..` stays for the filesystem to resolve after a symbolic link.
-      { path: "/opt/x/../y/tool", relativeEntry: false },
+      { path: "/usr/bin/tool", relativeEntry: false, entry: "/usr/bin" },
+      { path: "/work/tool", relativeEntry: true, entry: "" },
+      { path: "/work/bin/tool", relativeEntry: true, entry: "bin" },
+      {
+        path: "/opt/x/../y/tool",
+        relativeEntry: false,
+        entry: "/opt/./x/../y/",
+      },
     ]);
   });
 
@@ -26,8 +29,9 @@ describe("posixPathCandidates", () => {
       ...posixPathCandidates("tool", ":bin:/usr/bin", {
         relativeEntries: "skip",
       }),
-    ]).toEqual([{ path: "/usr/bin/tool", relativeEntry: false }]);
-    // An empty PATH is one empty entry: the working directory.
+    ]).toEqual([
+      { path: "/usr/bin/tool", relativeEntry: false, entry: "/usr/bin" },
+    ]);
     expect([
       ...posixPathCandidates("tool", "", { relativeEntries: "skip" }),
     ]).toEqual([]);
@@ -36,25 +40,7 @@ describe("posixPathCandidates", () => {
         relativeEntries: "resolve",
         workingDirectory: "/work",
       }),
-    ]).toEqual([{ path: "/work/tool", relativeEntry: true }]);
-  });
-
-  it("resolves no entry after the one the caller stops at", () => {
-    // Resolving `.` without a working directory reads this process's
-    // directory, which may have been removed; an earlier match must not
-    // depend on it.
-    const cwd = vi.spyOn(process, "cwd").mockImplementation(() => {
-      throw new Error("ENOENT: uv_cwd");
-    });
-    try {
-      const [first] = posixPathCandidates("java", "/jdk/bin:.", {
-        relativeEntries: "resolve",
-      });
-      expect(first).toEqual({ path: "/jdk/bin/java", relativeEntry: false });
-      expect(cwd).not.toHaveBeenCalled();
-    } finally {
-      cwd.mockRestore();
-    }
+    ]).toEqual([{ path: "/work/tool", relativeEntry: true, entry: "" }]);
   });
 
   it("skips relative entries once the working directory is removed and searches later ones", () => {
@@ -62,11 +48,33 @@ describe("posixPathCandidates", () => {
       throw new Error("ENOENT: uv_cwd");
     });
     try {
+      const [first] = posixPathCandidates("java", "/jdk/bin:.", {
+        relativeEntries: "resolve",
+      });
+      expect(first?.path).toBe("/jdk/bin/java");
+      expect(cwd).not.toHaveBeenCalled();
+
       expect([
         ...posixPathCandidates("java", ".::/jdk/bin", {
           relativeEntries: "resolve",
         }),
-      ]).toEqual([{ path: "/jdk/bin/java", relativeEntry: false }]);
+      ]).toEqual([
+        { path: "/jdk/bin/java", relativeEntry: false, entry: "/jdk/bin" },
+      ]);
+      expect([
+        ...posixPathCandidates("java", "..:/jdk/bin", {
+          relativeEntries: "resolve",
+          unreadableWorkingDirectory: "as-written",
+        }),
+      ]).toEqual([
+        {
+          path: "../java",
+          relativeEntry: true,
+          entry: "..",
+          unresolved: { cause: expect.any(Error) },
+        },
+        { path: "/jdk/bin/java", relativeEntry: false, entry: "/jdk/bin" },
+      ]);
       const windows = windowsPathCandidates("java", {
         PATH: "bin;C:\\jdk\\bin",
         PATHEXT: ".EXE",
@@ -86,11 +94,24 @@ describe("posixPathCandidates", () => {
         relativeEntries: "skip",
       }),
     ]).toEqual([
-      { path: "/a/ghidra", relativeEntry: false },
-      { path: "/a/ghidraRun", relativeEntry: false },
-      { path: "/b/ghidra", relativeEntry: false },
-      { path: "/b/ghidraRun", relativeEntry: false },
+      { path: "/a/ghidra", relativeEntry: false, entry: "/a" },
+      { path: "/a/ghidraRun", relativeEntry: false, entry: "/a" },
+      { path: "/b/ghidra", relativeEntry: false, entry: "/b" },
+      { path: "/b/ghidraRun", relativeEntry: false, entry: "/b" },
     ]);
+  });
+
+  it("reads a working-directory reader only when a relative entry is reached", () => {
+    const workingDirectory = vi.fn(() => "/work");
+    const candidates = posixPathCandidates("tool", "/usr/bin:bin", {
+      relativeEntries: "resolve",
+      workingDirectory,
+    });
+    expect(candidates.next().value).toMatchObject({ path: "/usr/bin/tool" });
+    expect(workingDirectory).not.toHaveBeenCalled();
+    expect(candidates.next().value).toMatchObject({ path: "/work/bin/tool" });
+    expect(candidates.next().done).toBe(true);
+    expect(workingDirectory).toHaveBeenCalledOnce();
   });
 });
 
@@ -142,11 +163,54 @@ describe("windowsPathCandidates", () => {
     expect(paths("npm.cmd", environment, { cwd: "C:\\" })).toEqual([]);
   });
 
+  it("excludes non-image, non-batch PATHEXT extensions even when allowBatch is true", () => {
+    const environment = {
+      PATH: "C:\\tools",
+      PATHEXT: ".COM;.EXE;.BAT;.CMD;.VBS;.JS;.MSC;.PY",
+    };
+    expect(
+      paths("apktool", environment, { cwd: "C:\\", allowBatch: true }),
+    ).toEqual([
+      "C:\\tools\\apktool.COM",
+      "C:\\tools\\apktool.EXE",
+      "C:\\tools\\apktool.BAT",
+      "C:\\tools\\apktool.CMD",
+    ]);
+    expect(
+      paths("script.vbs", environment, { cwd: "C:\\", allowBatch: true }),
+    ).toEqual([]);
+    expect(
+      paths("apktool.", environment, { cwd: "C:\\", allowBatch: true }),
+    ).toEqual([]);
+  });
+
+  it("appends PATHEXT when a command's dot is part of its name, as Windows does", () => {
+    const environment = { PATH: "C:\\Python", PATHEXT: ".COM;.EXE;.BAT;.CMD" };
+    expect(paths("python3.12", environment, { cwd: "C:\\" })).toEqual([
+      "C:\\Python\\python3.12.COM",
+      "C:\\Python\\python3.12.EXE",
+    ]);
+    expect(paths("python3.12.exe", environment, { cwd: "C:\\" })).toEqual([
+      "C:\\Python\\python3.12.exe",
+    ]);
+    expect(
+      paths("tool.com", { PATH: "C:\\bin", PATHEXT: ".EXE" }, { cwd: "C:\\" }),
+    ).toEqual(["C:\\bin\\tool.com"]);
+    expect(
+      windowsPathCandidates("pip3.12", {
+        PATH: "C:\\bin",
+        PATHEXT: ".EXE;C:\\bad",
+      }),
+    ).toEqual({
+      ok: false,
+      error: { kind: "invalid_extension", extension: "C:\\bad" },
+    });
+  });
+
   it("uses the selected working drive for a root-relative command", () => {
     expect(
       paths("\\bin\\tool", { PATHEXT: ".EXE" }, { cwd: "Z:\\work" }),
     ).toEqual(["Z:\\bin\\tool.EXE"]);
-    // A UNC working directory roots it at the share, as Win32 does.
     expect(
       paths(
         "\\bin\\tool",

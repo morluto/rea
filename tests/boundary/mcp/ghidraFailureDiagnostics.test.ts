@@ -63,7 +63,7 @@ it("preserves queue failure diagnostics through the provider, CLI adapter and SD
       return result.value.result;
     });
     expect(process.exitCode).toBe(1);
-    const parsed = analysisErrorProjectionSchema.parse(cli);
+    const parsed = analysisErrorProjectionSchema.parse(cli.value);
     expect(parsed).toMatchObject({
       code: "execution_failure",
       details: {
@@ -153,7 +153,7 @@ it.each(
     const lease = new AnalysisCleanupLease(async () => {}, [path]);
     lease.bindCleanupError(cleanup);
     const reason = { caller: "snapshot-finalization" };
-    const failure = new GhidraSessionError(
+    const failure = GhidraSessionError.create(
       kind,
       "Controlled snapshot finalization failure",
       {},
@@ -185,9 +185,11 @@ it.each(
       );
       expect(providerResult.error.cleanupIncomplete).toBe(true);
       const cli = analysisErrorProjectionSchema.parse(
-        await logCliCommand(silentLogger, "inspect", async () => {
-          throw providerResult.error;
-        }),
+        (
+          await logCliCommand(silentLogger, "inspect", async () => {
+            throw providerResult.error;
+          })
+        ).value,
       );
       expect(cli).toMatchObject({
         code: "cleanup_incomplete",

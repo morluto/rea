@@ -109,9 +109,30 @@ it("fails on Knip configuration errors and removes a stale candidate report", as
 });
 
 it.each([
-  "not JSON",
-  '{"issues":[{"file":"src/facts.ts","exports":[{"name":42}]}]}',
-  '{"issues":[{"file":"src/facts.ts","unrecognized":[]}]}',
-])("rejects malformed checker output: %s", (text) => {
-  expect(() => parseProductionReachabilityReport(text)).toThrow();
+  ["not JSON", expect.any(SyntaxError)],
+  [
+    '{"issues":[{"file":"src/facts.ts","exports":[{"name":42}]}]}',
+    expect.objectContaining({
+      issues: [
+        expect.objectContaining({
+          code: "invalid_type",
+          path: ["issues", 0, "exports", 0, "name"],
+        }),
+      ],
+    }),
+  ],
+  [
+    '{"issues":[{"file":"src/facts.ts","unrecognized":[]}]}',
+    expect.objectContaining({
+      issues: [
+        expect.objectContaining({
+          code: "unrecognized_keys",
+          keys: ["unrecognized"],
+          path: ["issues", 0],
+        }),
+      ],
+    }),
+  ],
+])("rejects malformed checker output: %s", (text, refusal) => {
+  expect(() => parseProductionReachabilityReport(text)).toThrow(refusal);
 });

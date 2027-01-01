@@ -2,11 +2,14 @@ import { describe, expect, it } from "vitest";
 
 import {
   admitWitnessStage,
-  stageVerdict,
+  assessWitnessStage,
   type WitnessActionLog,
   type WitnessStageRecord,
 } from "./buildWitness.js";
 import type { ComputerAction } from "./computerActions.js";
+
+const stageVerdict = (...args: Parameters<typeof assessWitnessStage>) =>
+  assessWitnessStage(...args).verdict;
 
 type Logged = {
   readonly action: ComputerAction;
@@ -18,7 +21,6 @@ const action = (
   outcome: Logged["outcome"] = "applied",
 ): Logged => ({ action: name, outcome });
 
-/** The log the witness reads of these actions, in order: their count and the last applied of each kind. */
 const logOf = (actions: readonly Logged[]): WitnessActionLog => ({
   total: actions.length,
   lastApplied: Object.fromEntries(
@@ -86,7 +88,6 @@ describe("build witness rules", () => {
         seed,
       ),
     ).toBe("held");
-    // A reset that left the near miss fails a check, but not as the seed did.
     expect(
       stageVerdict(
         "after_reset",
@@ -94,7 +95,6 @@ describe("build witness rules", () => {
         seed,
       ),
     ).toBe("not_held");
-    // A view unread after the reset cannot show the difference.
     expect(
       stageVerdict(
         "after_reset",
@@ -123,7 +123,6 @@ describe("build witness rules", () => {
       expect(stageVerdict(stage, [passing, unread], seed)).toBe("undecided");
       expect(stageVerdict(stage, [unread, failing], seed)).toBe("held");
     }
-    // after_reset must read every check. An unread one does not match the seed.
     expect(stageVerdict("after_reset", [passing, unread], seed)).toBe(
       "undecided",
     );
@@ -142,7 +141,6 @@ describe("build witness rules", () => {
     });
     const seed = [staged("seed", 1)];
     const log = [action("screenshot")];
-    // Only looking and waiting since the seed is no edit.
     expect(
       admit(seed, "after_edit", [
         ...log,
@@ -168,7 +166,6 @@ describe("build witness rules", () => {
     expect(admit(edited, "near_miss", [...acted, action("key")])).toMatchObject(
       { ok: true },
     );
-    // A reset must be the last change before the check after it.
     expect(
       admit(nearMiss, "after_reset", [...acted, action("key"), action("type")]),
     ).toMatchObject({
@@ -209,15 +206,15 @@ describe("build witness reset compared with an unreadable seed", () => {
     const seed = [{ ...staged("seed", 0), results: [unread, failing] }];
     const passed = { id: "note", passed: true, description: "" };
     const eggsPass = { id: "eggs", passed: true, description: "" };
-    expect(stageVerdict("after_reset", [passed, failing], seed)).toBe(
-      "undecided",
-    );
+    expect(
+      assessWitnessStage("after_reset", [passed, failing], seed),
+    ).toMatchObject({ verdict: "undecided", unreadSeed: ["note"] });
     expect(stageVerdict("after_reset", [unread, failing], seed)).toBe(
       "undecided",
     );
-    expect(stageVerdict("after_reset", [passed, eggsPass], seed)).toBe(
-      "not_held",
-    );
+    expect(
+      assessWitnessStage("after_reset", [passed, eggsPass], seed),
+    ).toMatchObject({ verdict: "not_held", unrestored: ["eggs"] });
   });
 });
 
@@ -282,7 +279,6 @@ describe("build witness edits", () => {
 
   it("never takes a reset as the edit or the near miss", () => {
     const seed = [staged("seed", 0)];
-    // An edit made only of a reset, or undone by one, is no edit.
     expect(admit(seed, "after_edit", [action("reset")])).toMatchObject({
       ok: false,
       error: expect.stringContaining("act on the app"),
@@ -292,7 +288,6 @@ describe("build witness edits", () => {
     ).toMatchObject({ ok: false });
     const edited = [...seed, staged("after_edit", 1)];
     const log = [action("type")];
-    // Reset after a passing edit, check near_miss on the seed: refused.
     expect(admit(edited, "near_miss", [...log, action("reset")])).toMatchObject(
       { ok: false, error: expect.stringContaining("reset") },
     );
@@ -304,7 +299,6 @@ describe("build witness edits", () => {
         action("screenshot"),
       ]),
     ).toMatchObject({ ok: false });
-    // A near miss made after a reset is still a change of the app.
     expect(
       admit(edited, "near_miss", [...log, action("reset"), action("type")]),
     ).toEqual({ ok: true, value: 3 });

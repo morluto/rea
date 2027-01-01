@@ -27,9 +27,6 @@ cliTest(
         join(directory, "main.js"),
         `const accel = 0.001; let speed = 6; const state = { speed: 6 }; export function update() { ${body} }`,
       );
-      // The compiled CLI prepares Darwin ownership helpers; hosts that select
-      // a matching SDK explicitly must pass that selection through, as the
-      // other compiled-CLI lifecycle tests do.
       const environment: { readonly SDKROOT: string } | Record<string, never> =
         process.env.SDKROOT === undefined
           ? {}
@@ -66,8 +63,6 @@ cliTest(
             node.label === label,
         ),
       ).toBe(true);
-      // Later property reads remain uncertain after a mutable write. Follow
-      // candidates explicitly rather than upgrading their pre-existing resolution.
       await writeFile(
         queryFile,
         JSON.stringify({

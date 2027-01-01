@@ -66,11 +66,8 @@ it
         release = file.close.bind(file);
         file.close = async () => {
           attempts++;
-          // Both initial close and staged-directory retirement fail. The command
-          // owner must retain this exact handle and try again during final close.
           if (fault && (outcome === "persistent" || attempts <= 2))
             throw new Error("controlled descriptor close refusal");
-          // The staging directory must still exist at successful descriptor close.
           expect((await stat(dirname(database))).isDirectory()).toBe(true);
           await release?.();
         };

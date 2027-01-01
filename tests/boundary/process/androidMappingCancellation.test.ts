@@ -1,3 +1,4 @@
+import { createDeferred } from "../../fixtures/deferred.js";
 import { createHash } from "node:crypto";
 import { stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -5,10 +6,9 @@ import { expect, it, onTestFinished, vi } from "vitest";
 import { parseBinaryTarget } from "../../../src/application/BinaryTargetResolver.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { OwnedFileHandle } from "../../../src/filesystem/OwnedFileHandle.js";
-import {
-  createJadxProtocolFixture,
-  verifyJadxFixtureCleanup,
-} from "../../fixtures/android/jadx.js";
+import { expectProviderLaunchCleanup } from "../../support/process/expectProviderLaunchCleanup.js";
+import { createJadxProtocolFixture } from "../../fixtures/android/jadx.js";
+import { interceptFileCloses } from "../../support/interceptFileCloses.js";
 
 it.each(
   (["caller", "deadline"] as const).flatMap((first) =>
@@ -26,7 +26,6 @@ it.each(
     const mapping = join(dirname(apk), "mapping.txt");
     const mappingText = "example.Original -> fixture.Target:\n";
     await writeFile(mapping, mappingText);
-    // Resolve the actual APK admission before the descriptor seam is active.
     const target = await parseBinaryTarget(apk);
     if (!target.ok) throw target.error;
     const identity = await stat(mapping);
@@ -34,46 +33,33 @@ it.each(
     const deadline = new AbortController();
     const callerReason = { caller: "mapping cancellation during final close" };
     const deadlineReason = new Error("controlled mapping operation deadline");
-    let entered: () => void = () => {};
-    const closing = new Promise<void>((resolve) => {
-      entered = resolve;
-    });
-    let release: () => void = () => {};
-    const held = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    // Also release the gate if an assertion or the enclosing test times out,
-    // so the fixture's provider shutdown can join the owned file operation.
-    onTestFinished(release);
+    const closing = createDeferred<void>();
+    const held = createDeferred<void>();
+    onTestFinished(() => held.resolve());
     const owners: OwnedFileHandle[] = [];
     let failClose = cleanupFails;
     const cleanupCause = new Error(
       "controlled mapping descriptor close failure",
     );
-    const originalClose = OwnedFileHandle.prototype.close;
-    const close = vi
-      .spyOn(OwnedFileHandle.prototype, "close")
-      .mockImplementation(async function (this: OwnedFileHandle) {
-        const observed = await this.handle.stat();
-        if (
-          observed.dev === identity.dev &&
-          observed.ino === identity.ino &&
-          owners.length === 0
-        ) {
-          owners.push(this);
-          entered();
-          await held;
-        }
-        if (
-          observed.dev === identity.dev &&
-          observed.ino === identity.ino &&
-          failClose
-        )
-          throw cleanupCause;
-        await originalClose.call(this);
-      });
-    // Match the existing JADX startup deadline tests: control only the timer
-    // signal, while the real mapping reader, file and cleanup remain active.
+    const close = interceptFileCloses(async ({ owner, close }) => {
+      const observed = await owner.handle.stat();
+      if (
+        observed.dev === identity.dev &&
+        observed.ino === identity.ino &&
+        owners.length === 0
+      ) {
+        owners.push(owner);
+        closing.resolve();
+        await held.promise;
+      }
+      if (
+        observed.dev === identity.dev &&
+        observed.ino === identity.ino &&
+        failClose
+      )
+        throw cleanupCause;
+      await close();
+    });
     const clock = vi
       .spyOn(AbortSignal, "timeout")
       .mockReturnValueOnce(deadline.signal);
@@ -92,7 +78,7 @@ it.each(
         { signal: caller.signal },
       );
       await Promise.race([
-        closing,
+        closing.promise,
         pending.then(() => {
           throw new Error(
             "Mapping ended before its descriptor finalization checkpoint",
@@ -110,7 +96,7 @@ it.each(
       }
       expect(caller.signal.aborted).toBe(true);
       expect(deadline.signal.aborted).toBe(true);
-      release();
+      held.resolve();
       const result = await pending;
       if (result.ok)
         throw new Error(
@@ -152,13 +138,13 @@ it.each(
       expect(launches).toHaveLength(0);
     } finally {
       failClose = false;
-      release();
+      held.resolve();
       caller.abort("test cleanup");
       deadline.abort("test cleanup");
       try {
         await pending;
         await provider.close();
-        await verifyJadxFixtureCleanup(launches);
+        await expectProviderLaunchCleanup(launches);
       } finally {
         close.mockRestore();
         clock.mockRestore();

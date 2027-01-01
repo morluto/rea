@@ -84,7 +84,6 @@ it("loads an extensionless JSON target only through CommonJS require", async () 
     policy: { secretPatterns: [] },
   });
   if (!result.ok) throw result.error;
-  // ESM, unlike the CommonJS loader, requires the explicit `.json` extension.
   expect(result.value.relationships).toEqual([
     {
       from_path: "main.cjs",

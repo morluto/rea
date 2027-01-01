@@ -9,7 +9,6 @@ import type { PrivateRuntimeRoot } from "../process/PrivateRuntimeRoot.js";
 import type { ProviderProcessSupervisor } from "../process/ProviderProcess.js";
 import { OwnedCommandFailure } from "../process/OwnedCommand.js";
 
-/** A private runtime cannot be removed until every retained command has stopped. */
 export class WabtRuntime {
   readonly lease: AnalysisCleanupLease;
   readonly path: string;
@@ -47,7 +46,6 @@ export class WabtRuntime {
     }, [root.path]);
   }
 
-  /** Adopt only the supervisor supplied by the command boundary, never a PID or label. */
   retainCommandFailure(
     cause: unknown,
     failure: AnalysisError,

@@ -44,6 +44,7 @@ def probe(path, socket_path, mode):
 
     listening = threading.Event()
     first_client_prepared = threading.Event()
+    accepted = threading.Semaphore(0)
 
     class ProbeListener(socket.socket):
         def listen(self, backlog):
@@ -51,6 +52,11 @@ def probe(path, socket_path, mode):
             listening.set()
             if mode != "initial-expiry":
                 assert first_client_prepared.wait(2), f"{mode}: probe did not prepare the first client"
+
+        def accept(self):
+            pair = super().accept()
+            accepted.release()
+            return pair
 
     bridge["socket"] = SimpleNamespace(
         socket=ProbeListener, AF_UNIX=socket.AF_UNIX,
@@ -82,6 +88,12 @@ def probe(path, socket_path, mode):
             if "event" not in value:
                 return value
 
+    def queue_successor(method):
+        assert accepted.acquire(timeout=2), f"{mode}: bridge did not accept the current client"
+        successor, successor_file = connect()
+        send(successor_file, method)
+        return successor, successor_file
+
     def finish(shutdown_count):
         worker.join(2)
         assert not worker.is_alive(), f"{mode}: bridge pinned its execution thread"
@@ -93,20 +105,16 @@ def probe(path, socket_path, mode):
     if mode == "initial-expiry":
         return finish(0)
 
-    # The first accept budget starts only after the fixture has queued its
-    # first connection. The shipped bridge still owns all accept/read deadlines.
     client, file = connect()
     if mode == "silent-expiry":
         first_client_prepared.set()
-        # connect() can finish while the peer is still in the listen backlog.
-        # Observe the bridge expiring the silent connection before waiting
-        # for its separate reconnect grace period to release the listener.
         with client, file:
             client.settimeout(5)
             assert file.read(1) == b"", "Silent bridge connection did not close without a reply"
             return finish(0)
     send(file, "health", "foreign-token" if mode == "unauthorized" else "owned-token")
     first_client_prepared.set()
+    rejected_successor = queue_successor("health") if mode == "unauthorized" else None
     if mode == "lost-reply":
         assert entered.wait(2)
     elif mode == "unauthorized":
@@ -116,12 +124,12 @@ def probe(path, socket_path, mode):
     if mode == "lost-shutdown-reply":
         send(file, "shutdown_document")
         assert entered.wait(2)
+        successor, successor_file = queue_successor("shutdown_document")
         client.shutdown(socket.SHUT_RDWR)
         file.close()
         client.close()
         release.set()
-        client, file = connect()
-        send(file, "shutdown_document")
+        client, file = successor, successor_file
         assert reply(file)["result"]["document_closed"] is True
         file.close()
         client.close()
@@ -130,12 +138,14 @@ def probe(path, socket_path, mode):
         time.sleep(0.3)
         send(file, "health")
         assert reply(file)["result"]["run_id"] == "owned-run"
+    successor = (
+        None if mode == "expiry" else rejected_successor or queue_successor("health")
+    )
     file.close()
     client.close()
     release.set()
-    if mode != "expiry":
-        client, file = connect()
-        send(file, "health")
+    if successor is not None:
+        client, file = successor
         assert reply(file)["result"]["run_id"] == "owned-run"
         send(file, "shutdown_document", params={"unconfirmed": True})
         assert reply(file)["result"]["document_closed"] is False

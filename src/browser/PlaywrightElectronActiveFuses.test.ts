@@ -13,7 +13,7 @@ import {
   universalFuseImage,
 } from "../../tests/fixtures/electron/fuseImage.js";
 import { ArtifactReaderFailure } from "../resources/ArtifactReader.js";
-import { AnalysisUnsupportedTargetError } from "../domain/analysisErrorCore.js";
+import { AnalysisTargetFailureError } from "../domain/analysisErrorCore.js";
 import { assertNodeCliInspectArgumentsSupported } from "./PlaywrightElectronActiveFuses.js";
 
 const thinWithInspectState = (state: "enabled" | "removed") => {
@@ -36,10 +36,10 @@ describe("Electron inspect argument preflight", () => {
       await expect(
         assertNodeCliInspectArgumentsSupported(path),
       ).rejects.toMatchObject({
-        _tag: "AnalysisUnsupportedTargetError",
+        _tag: "AnalysisTargetFailureError",
         operation: "capture_electron_scenario",
         path,
-        remediationAction: expect.stringContaining("inspect_electron_page"),
+        related: { operations: ["inspect_electron_page"] },
       });
     },
   );
@@ -97,17 +97,15 @@ describe("Electron inspect argument preflight", () => {
     await mkdir(join(appBundle, "Contents", "MacOS"), { recursive: true });
     await mkdir(frameworkDir, { recursive: true });
 
-    // Launcher binary has no sentinel:
     await writeFile(launcherBinary, Buffer.from("dummy launcher binary"));
 
-    // Framework binary has the disabled fuse wire:
     const frameworkBinary = join(frameworkDir, "Electron Framework");
     await writeFile(frameworkBinary, thinFuseImage(OBSIDIAN_FUSE_BYTES).bytes);
 
     await expect(
       assertNodeCliInspectArgumentsSupported(launcherBinary),
     ).rejects.toMatchObject({
-      _tag: "AnalysisUnsupportedTargetError",
+      _tag: "AnalysisTargetFailureError",
       operation: "capture_electron_scenario",
       path: launcherBinary,
     });
@@ -116,7 +114,6 @@ describe("Electron inspect argument preflight", () => {
   it("evaluates matching architecture slice in universal Mach-O binary", async () => {
     const root = await createTestTempDirectory("rea-fuse-preflight-");
     const binaryPath = join(root, "universal-app");
-    // universalFuseImage has left (x86_64) disabled, right (arm64) enabled
     const image = universalFuseImage();
     await writeFile(binaryPath, image.bytes);
 
@@ -127,7 +124,7 @@ describe("Electron inspect argument preflight", () => {
     } else {
       await expect(
         assertNodeCliInspectArgumentsSupported(binaryPath),
-      ).rejects.toThrow(AnalysisUnsupportedTargetError);
+      ).rejects.toThrow(AnalysisTargetFailureError);
     }
   });
 });

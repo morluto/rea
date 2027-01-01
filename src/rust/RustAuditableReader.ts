@@ -1,6 +1,14 @@
+import { isRecord } from "../kernel/isRecord.js";
 import { nodeCodecResult } from "../kernel/nodeCodecResult.js";
+import { systemCodeFromError } from "../kernel/reportedSystemCode.js";
+import type { ZstandardFramePause } from "../domain/compression/zstandardExactFrame.js";
 import { inflateSync } from "node:zlib";
 import { z } from "zod";
+import {
+  cappedInflateBytes,
+  resolveRustDependencyBudgets,
+  type RustDependencyBudgets,
+} from "../domain/rust/rustDependencyBudget.js";
 import { RUST_PRODUCER_DEFAULTS } from "../domain/rust/rustResourceLimits.js";
 import {
   cyclicDependencyIndices,
@@ -12,40 +20,31 @@ import {
   decodeLimit,
   malformedInput,
   ParseFailureError,
+  truncatedInput,
 } from "../domain/parseFailure.js";
 import { parseJsonWithDuplicatePolicy } from "../domain/jsonDuplicateMember.js";
 import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
 
-/** Compressed zlib stream limit. */
-const RUST_SECTION_BYTES = 1024 * 1024;
-/** Inflated JSON may grow by at most this multiple of the compressed stream. */
-export const RUST_INFLATE_RATIO = 64;
-/** Absolute inflated JSON limit, applied together with the ratio. */
-export const RUST_UNCOMPRESSED_BYTES = 8 * 1024 * 1024;
-
 const JSON_DEPTH = 32;
-const packageSchema = z.strictObject({
-  name: z.string().min(1),
-  version: z.string().min(1),
-  source: z.string().min(1),
-  kind: z.enum(["runtime", "build"]).optional(),
-  dependencies: z.array(z.int().nonnegative()).optional(),
-  features: z.array(z.string().min(1)).optional(),
-  root: z.boolean().optional(),
-});
+interface AuditablePackage {
+  readonly name: string;
+  readonly version: string;
+  readonly source: string;
+  readonly kind?: "runtime" | "build" | undefined;
+  readonly dependencies?: number[] | undefined;
+  readonly features?: string[] | undefined;
+  readonly root?: boolean | undefined;
+}
+interface AuditableDocument {
+  readonly format?: number | undefined;
+  readonly packages: readonly AuditablePackage[];
+}
 const documentVersionSchema = z.object({
   format: z.int().nonnegative().max(0xffff_ffff).optional(),
 });
-const documentSchema = documentVersionSchema
-  .extend({
-    packages: z.array(packageSchema),
-  })
-  .strict();
 
-/** The ParseFailure format of `cargo auditable` dependency sections. */
 export const RUST_AUDITABLE_FORMAT = "rust-auditable";
 
-/** Malformed section bytes, keeping the decoder or schema failure that showed it. */
 const malformedSection = (detail: string, cause: unknown) =>
   new ParseFailureError(
     { kind: "malformed", format: RUST_AUDITABLE_FORMAT, detail },
@@ -54,35 +53,120 @@ const malformedSection = (detail: string, cause: unknown) =>
 
 export const RUST_AUDITABLE_GRAPH_LIMIT = "dependency graph output bytes";
 
-const compressedSectionLimit = (required: number) =>
+const parserBudgets = (
+  options: AuditableSectionOptions,
+): RustDependencyBudgets =>
+  resolveRustDependencyBudgets({
+    ...(options.compressedBytes === undefined
+      ? {}
+      : { max_compressed_dependency_bytes: options.compressedBytes }),
+    ...(options.inflatedBytes === undefined
+      ? {}
+      : { max_inflated_dependency_bytes: options.inflatedBytes }),
+    ...(options.inflateRatio === undefined
+      ? {}
+      : { max_dependency_inflate_ratio: options.inflateRatio }),
+  });
+
+const compressedSectionLimit = (
+  budgets: RustDependencyBudgets,
+  required?: number,
+) =>
   decodeLimit(
     RUST_AUDITABLE_FORMAT,
-    "Dependency section exceeds the 1 MiB compressed limit",
+    `Dependency section exceeds max_compressed_dependency_bytes (${String(budgets.compressedBytes)})`,
     {
-      name: "compressed dependency bytes",
-      maximum: RUST_SECTION_BYTES,
-      required,
+      name: "max_compressed_dependency_bytes",
+      maximum: budgets.compressedBytes,
+      ...(required === undefined ? {} : { required }),
     },
   );
 
-/** Parsed section payload. Cycles are listed and are not walked. */
-export const readAuditableSection = (
+const assertAuditableSectionSize = (
+  sectionBytes: number,
+  budgets: RustDependencyBudgets,
+  peFileAlignment?: number,
+): void => {
+  if (sectionBytes === 0)
+    throw malformedInput(RUST_AUDITABLE_FORMAT, "Dependency section is empty");
+  if (sectionBytes > budgets.compressedBytes && peFileAlignment === undefined)
+    throw compressedSectionLimit(budgets, sectionBytes);
+};
+
+interface AuditableSectionOptions {
+  readonly peFileAlignment?: number | undefined;
+  readonly maxOutputBytes?: number | undefined;
+  readonly compressedBytes?: number | undefined;
+  readonly inflatedBytes?: number | undefined;
+  readonly inflateRatio?: number | undefined;
+}
+
+type InflatedDependency = {
+  readonly bytes: Buffer;
+  readonly compressedBytes: number;
+};
+
+export const readAuditableSectionFromReader = async (
+  sectionName: RustAuditableMetadata["section_name"],
+  { offset, size }: { readonly offset: number; readonly size: number },
+  readRange: (offset: number, length: number) => Promise<Buffer>,
+  pause: ZstandardFramePause,
+  options: AuditableSectionOptions = {},
+): Promise<RustAuditableMetadata> => {
+  const budgets = parserBudgets(options);
+  assertAuditableSectionSize(size, budgets, options.peFileAlignment);
+  const read = async (at: number, length: number): Promise<Buffer> => {
+    const bytes = await readRange(at, length);
+    if (bytes.length !== length)
+      throw truncatedInput(
+        RUST_AUDITABLE_FORMAT,
+        "Dependency section read ended early",
+        {
+          offset: at + bytes.length,
+          field: "section",
+          ...(bytes.length < length
+            ? {
+                extent: { availableBytes: bytes.length, requiredBytes: length },
+              }
+            : {}),
+        },
+      );
+    return bytes;
+  };
+  const prefix = await read(offset, Math.min(size, budgets.compressedBytes));
+  const inflated = inflateSectionPrefix(
+    prefix,
+    size,
+    options.peFileAlignment,
+    budgets,
+    offset,
+  );
+  assertZeroPadding(prefix.subarray(inflated.compressedBytes));
+  for (let checked = prefix.length; checked < size;) {
+    await pause();
+    const length = Math.min(64 * 1024, size - checked);
+    assertZeroPadding(await read(offset + checked, length));
+    checked += length;
+  }
+  return projectAuditableSection(
+    sectionName,
+    offset,
+    size,
+    inflated,
+    options,
+    budgets,
+  );
+};
+
+const projectAuditableSection = (
   sectionName: RustAuditableMetadata["section_name"],
   fileOffset: number,
-  bytes: Buffer,
-  options: {
-    readonly peFileAlignment?: number | undefined;
-    readonly maxOutputBytes?: number | undefined;
-  } = {},
+  storedBytes: number,
+  inflated: InflatedDependency,
+  options: AuditableSectionOptions,
+  budgets: RustDependencyBudgets,
 ): RustAuditableMetadata => {
-  if (bytes.length === 0)
-    throw malformedInput(RUST_AUDITABLE_FORMAT, "Dependency section is empty");
-  if (
-    bytes.length > RUST_SECTION_BYTES &&
-    options.peFileAlignment === undefined
-  )
-    throw compressedSectionLimit(bytes.length);
-  const inflated = inflateSection(bytes, options.peFileAlignment);
+  assertInflationRatio(inflated, budgets);
   const document = parseDocument(
     inflated.bytes,
     options.maxOutputBytes ?? RUST_PRODUCER_DEFAULTS.output_bytes,
@@ -92,7 +176,7 @@ export const readAuditableSection = (
   return {
     section_name: sectionName,
     file_offset: fileOffset,
-    section_bytes: bytes.length,
+    section_bytes: storedBytes,
     compressed_bytes: inflated.compressedBytes,
     uncompressed_bytes: inflated.bytes.length,
     format_version: document.format ?? null,
@@ -108,19 +192,19 @@ export const readAuditableSection = (
   };
 };
 
-const inflateSection = (
+const inflateSectionPrefix = (
   bytes: Buffer,
+  storedBytes: number,
   peFileAlignment: number | undefined,
-): {
-  readonly bytes: Buffer;
-  readonly compressedBytes: number;
-} => {
-  // Keep inflate allocation bounded before consumed input is known. PE storage
-  // can include zero alignment bytes, so the ratio is checked after decoding.
-  const allocationMaximum = Math.min(
-    RUST_UNCOMPRESSED_BYTES,
-    bytes.length * RUST_INFLATE_RATIO,
+  budgets: RustDependencyBudgets,
+  sectionOffset: number,
+): InflatedDependency => {
+  const allocationMaximum = cappedInflateBytes(
+    storedBytes,
+    budgets.inflateRatio,
+    budgets.inflatedBytes,
   );
+  const storageBounded = allocationMaximum < budgets.inflatedBytes;
   let result: ReturnType<typeof nodeCodecResult>;
   try {
     result = nodeCodecResult(
@@ -130,73 +214,112 @@ const inflateSection = (
       }),
     );
   } catch (cause) {
-    // Only a padded section whose storage-derived allowance is below the fixed
-    // cap is bounded by its storage size; otherwise the fixed cap applies.
+    const code = systemCodeFromError(cause);
+    if (code === "Z_BUF_ERROR") {
+      if (
+        bytes.length === budgets.compressedBytes &&
+        bytes.length < storedBytes
+      )
+        throw compressedSectionLimit(budgets);
+      throw truncatedInput(
+        RUST_AUDITABLE_FORMAT,
+        "Dependency section zlib stream is truncated before its end",
+        { offset: sectionOffset, field: "section", cause },
+      );
+    }
     throw inflateFailure(
       cause,
+      code,
+      budgets,
       allocationMaximum,
-      peFileAlignment !== undefined &&
-        peFileAlignment > 0 &&
-        allocationMaximum < RUST_UNCOMPRESSED_BYTES,
+      storageBounded,
     );
   }
   const compressedBytes = result.consumedBytes;
-  if (compressedBytes > RUST_SECTION_BYTES)
-    throw compressedSectionLimit(compressedBytes);
-  if (peFileAlignment !== undefined && peFileAlignment > 0) {
-    const padding = bytes.subarray(compressedBytes);
-    const alignedRawSize =
-      Math.ceil(compressedBytes / peFileAlignment) * peFileAlignment;
-    if (bytes.length !== alignedRawSize || padding.some((byte) => byte !== 0))
-      throw malformedInput(
-        RUST_AUDITABLE_FORMAT,
-        "Dependency section has bytes after the zlib stream",
-      );
-  } else if (compressedBytes !== bytes.length) {
-    throw malformedInput(
-      RUST_AUDITABLE_FORMAT,
-      "Dependency section has bytes after the zlib stream",
-    );
-  }
-  const compressedMaximum = Math.min(
-    RUST_UNCOMPRESSED_BYTES,
-    compressedBytes * RUST_INFLATE_RATIO,
+  if (compressedBytes > budgets.compressedBytes)
+    throw compressedSectionLimit(budgets, compressedBytes);
+  const expectedStoredBytes =
+    peFileAlignment !== undefined && peFileAlignment > 0
+      ? Math.ceil(compressedBytes / peFileAlignment) * peFileAlignment
+      : compressedBytes;
+  if (storedBytes !== expectedStoredBytes) throw unexpectedTrailingBytes();
+  return { bytes: result.buffer, compressedBytes };
+};
+
+const unexpectedTrailingBytes = () =>
+  malformedInput(
+    RUST_AUDITABLE_FORMAT,
+    "Dependency section has bytes after the zlib stream",
   );
-  if (result.buffer.length > compressedMaximum)
+
+const assertZeroPadding = (bytes: Buffer): void => {
+  if (bytes.some((byte) => byte !== 0)) throw unexpectedTrailingBytes();
+};
+
+const assertInflationRatio = (
+  { bytes, compressedBytes }: InflatedDependency,
+  budgets: RustDependencyBudgets,
+): void => {
+  if (bytes.length > budgets.inflatedBytes)
     throw decodeLimit(
       RUST_AUDITABLE_FORMAT,
-      "Inflated dependency JSON exceeds the size limit",
+      `Inflated dependency JSON exceeds max_inflated_dependency_bytes (${String(budgets.inflatedBytes)})`,
       {
-        name: "inflated dependency JSON bytes",
-        maximum: compressedMaximum,
-        required: result.buffer.length,
+        name: "max_inflated_dependency_bytes",
+        maximum: budgets.inflatedBytes,
+        required: bytes.length,
       },
     );
-  return { bytes: result.buffer, compressedBytes };
+  const ratioMaximum = cappedInflateBytes(
+    compressedBytes,
+    budgets.inflateRatio,
+    budgets.inflatedBytes,
+  );
+  if (bytes.length > ratioMaximum)
+    throw decodeLimit(
+      RUST_AUDITABLE_FORMAT,
+      `Inflated dependency JSON exceeds max_dependency_inflate_ratio (${String(budgets.inflateRatio)}) times the consumed compressed stream`,
+      {
+        name: "max_dependency_inflate_ratio",
+        maximum: budgets.inflateRatio,
+        ...(compressedBytes > 0
+          ? { required: Math.ceil(bytes.length / compressedBytes) }
+          : {}),
+      },
+    );
 };
 
 const inflateFailure = (
   cause: unknown,
-  maximum: number,
+  code: string | undefined,
+  budgets: RustDependencyBudgets,
+  allocationMaximum: number,
   storageBounded: boolean,
 ): Error => {
-  const code =
-    cause instanceof Error && "code" in cause ? String(cause.code) : "";
-  if (code === "ERR_BUFFER_TOO_LARGE")
+  if (code === "ERR_BUFFER_TOO_LARGE") {
+    if (storageBounded)
+      return decodeLimit(
+        RUST_AUDITABLE_FORMAT,
+        `Inflated dependency JSON exceeds the ${String(allocationMaximum)}-byte allocation from the padded section's storage size and max_dependency_inflate_ratio (${String(budgets.inflateRatio)}); the zlib stream length is unknown until it inflates`,
+        {
+          name: "max_dependency_inflate_ratio",
+          maximum: budgets.inflateRatio,
+        },
+        { cause },
+      );
     return decodeLimit(
       RUST_AUDITABLE_FORMAT,
-      // The stream length is unknown until inflate finishes, so a padded PE
-      // section is bounded by its storage size; say so instead of implying the
-      // smaller limit derived from the consumed stream.
-      storageBounded
-        ? `Inflated dependency JSON exceeds the ${String(maximum)}-byte allowance derived from the padded section's storage size; the zlib stream length is unknown until it inflates, so the smaller stream-based limit could not be applied first`
-        : "Inflated dependency JSON exceeds the size limit",
-      { name: "inflated dependency JSON bytes", maximum },
+      `Inflated dependency JSON exceeds max_inflated_dependency_bytes (${String(budgets.inflatedBytes)})`,
+      {
+        name: "max_inflated_dependency_bytes",
+        maximum: budgets.inflatedBytes,
+      },
       { cause },
     );
+  }
   if (
     code === "ERR_TRAILING_JUNK_AFTER_STREAM_END" ||
-    code.startsWith("Z_") ||
+    code?.startsWith("Z_") ||
     code === "ERR_INVALID_ARG_TYPE"
   )
     return malformedInput(
@@ -209,7 +332,7 @@ const inflateFailure = (
 const parseDocument = (
   bytes: Buffer,
   maxOutputBytes: number,
-): z.infer<typeof documentSchema> => {
+): AuditableDocument => {
   let text: string;
   try {
     text = decodeStrictUtf8(bytes, "strip-signature");
@@ -217,7 +340,6 @@ const parseDocument = (
     throw malformedSection("Dependency JSON is not valid UTF-8", cause);
   }
   assertDepth(text);
-  // JSON.parse keeps the last of a repeated field; the format allows one.
   const decoded = parseJsonWithDuplicatePolicy(text, "reject");
   if (!decoded.ok) {
     if (decoded.duplicate !== undefined)
@@ -235,27 +357,16 @@ const parseDocument = (
       version.error,
     );
   admitGraphExpansion(value, maxOutputBytes);
-  // One malformed package must fail before Zod retains an issue for every field.
-  rejectMalformedPackages(value);
-  const parsed = documentSchema.safeParse(value);
-  if (!parsed.success)
-    throw malformedSection(
-      "Dependency JSON does not match the package schema",
-      parsed.error,
-    );
-  return parsed.data;
+  return parseValidatedDocument(value, version.data.format);
 };
 
-// These are lower bounds on the required normalized representation, not
-// guessed per-object heap sizes. Count source arrays before Zod clones them,
-// normalization builds edge objects, or SCC analysis creates reverse edges.
 const MIN_PACKAGE_OUTPUT_BYTES = JSON.stringify({
   name: "a",
   version: "a",
   source: "a",
   kind: null,
   dependencies: [],
-  features: null,
+  features: [],
   root: true,
 }).length;
 const MIN_EDGE_OUTPUT_BYTES = JSON.stringify({
@@ -289,36 +400,29 @@ const admitGraphExpansion = (value: unknown, maxOutputBytes: number): void => {
     edges * MIN_EDGE_OUTPUT_BYTES + Math.max(0, edges - 1);
   admit();
   for (const pkg of packages) {
-    // Shape and index validity remain owned by documentSchema/rootIndex.
-    if (
-      typeof pkg === "object" &&
-      pkg !== null &&
-      "features" in pkg &&
-      Array.isArray(pkg.features) &&
-      pkg.features.every((feature) => typeof feature === "string")
+    if (typeof pkg !== "object" || pkg === null) continue;
+    const features = "features" in pkg ? pkg.features : undefined;
+    if (features === undefined) {
+      minimumBytes += 2;
+    } else if (
+      Array.isArray(features) &&
+      features.every((feature) => typeof feature === "string")
     ) {
       const featureBudget =
-        maxOutputBytes - minimumBytes - currentEdgeBytes() + 4;
-      const featureBytes = jsonValueByteLength(
-        pkg.features as string[],
-        featureBudget,
-      );
-      minimumBytes += featureBytes - 4;
-      admit();
+        maxOutputBytes - minimumBytes - currentEdgeBytes() + 2;
+      minimumBytes +=
+        jsonValueByteLength(features as string[], featureBudget) - 2;
     }
-    if (
-      typeof pkg !== "object" ||
-      pkg === null ||
-      !("dependencies" in pkg) ||
-      !Array.isArray(pkg.dependencies)
-    )
-      continue;
-    const count = pkg.dependencies.length;
-    edges += count;
-    minimumBytes += Math.max(0, count * 2 - 1);
+    if ("dependencies" in pkg && Array.isArray(pkg.dependencies)) {
+      const count = pkg.dependencies.length;
+      edges += count;
+      minimumBytes += Math.max(0, count * 2 - 1);
+    }
     admit();
   }
 };
+
+const DOCUMENT_FIELDS = new Set(["format", "packages"]);
 
 const PACKAGE_FIELDS = new Set([
   "name",
@@ -330,35 +434,43 @@ const PACKAGE_FIELDS = new Set([
   "root",
 ]);
 
-const rejectMalformedPackages = (value: unknown): void => {
-  if (
-    typeof value !== "object" ||
-    value === null ||
-    !("packages" in value) ||
-    !Array.isArray(value.packages)
-  )
-    return;
-  for (const [index, pkg] of value.packages.entries()) {
-    if (!packageRecord(pkg))
+const hasOnlyFields = (
+  value: unknown,
+  fields: ReadonlySet<string>,
+): value is Record<string, unknown> =>
+  isRecord(value) && Object.keys(value).every((key) => fields.has(key));
+
+const optionalArrayOf = (
+  value: unknown,
+  accepts: (entry: unknown) => boolean,
+): boolean =>
+  value === undefined || (Array.isArray(value) && value.every(accepts));
+
+const parseValidatedDocument = (
+  value: unknown,
+  format: number | undefined,
+): AuditableDocument => {
+  if (!hasOnlyFields(value, DOCUMENT_FIELDS) || !Array.isArray(value.packages))
+    throw malformedInput(
+      RUST_AUDITABLE_FORMAT,
+      "Dependency JSON does not match the package schema",
+    );
+  const packages: readonly unknown[] = value.packages;
+  for (let index = 0; index < packages.length; index += 1) {
+    if (!packageRecord(packages[index]))
       throw malformedInput(
         RUST_AUDITABLE_FORMAT,
         `Dependency package ${String(index)} does not match the package schema`,
       );
   }
+  return {
+    ...(format === undefined ? {} : { format }),
+    packages: packages as readonly AuditablePackage[],
+  };
 };
 
-const packageRecord = (
-  pkg: unknown,
-): pkg is {
-  readonly dependencies?: readonly unknown[];
-  readonly features?: readonly unknown[];
-} => {
-  if (typeof pkg !== "object" || pkg === null || Array.isArray(pkg))
-    return false;
-  const record = pkg as Record<string, unknown>;
-  for (const key of Object.keys(record)) {
-    if (!PACKAGE_FIELDS.has(key)) return false;
-  }
+const packageRecord = (record: unknown): record is AuditablePackage => {
+  if (!hasOnlyFields(record, PACKAGE_FIELDS)) return false;
   if (
     !nonEmptyString(record.name) ||
     !nonEmptyString(record.version) ||
@@ -371,22 +483,14 @@ const packageRecord = (
     record.kind !== "build"
   )
     return false;
-  if (record.root !== undefined && typeof record.root !== "boolean")
-    return false;
-  const dependencies = record.dependencies;
-  if (
-    dependencies !== undefined &&
-    (!Array.isArray(dependencies) ||
-      !dependencies.every(
-        (entry) =>
-          typeof entry === "number" && Number.isInteger(entry) && entry >= 0,
-      ))
-  )
-    return false;
-  const features = record.features;
   return (
-    features === undefined ||
-    (Array.isArray(features) && features.every(nonEmptyString))
+    (record.root === undefined || typeof record.root === "boolean") &&
+    optionalArrayOf(
+      record.dependencies,
+      (entry) =>
+        typeof entry === "number" && Number.isSafeInteger(entry) && entry >= 0,
+    ) &&
+    optionalArrayOf(record.features, nonEmptyString)
   );
 };
 
@@ -397,30 +501,31 @@ const assertDepth = (text: string): void => {
   let depth = 0;
   let quoted = false;
   let escaped = false;
-  for (const char of text) {
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
     if (quoted) {
       if (escaped) escaped = false;
-      else if (char === "\\") escaped = true;
-      else if (char === '"') quoted = false;
+      else if (code === 0x5c) escaped = true;
+      else if (code === 0x22) quoted = false;
       continue;
     }
-    if (char === '"') {
+    if (code === 0x22) {
       quoted = true;
       continue;
     }
-    if (char === "{" || char === "[") {
+    if (code === 0x7b || code === 0x5b) {
       depth += 1;
       if (depth > JSON_DEPTH)
         throw malformedInput(
           RUST_AUDITABLE_FORMAT,
           "Dependency JSON nesting exceeds 32 levels",
         );
-    } else if ((char === "}" || char === "]") && depth > 0) depth -= 1;
+    } else if ((code === 0x7d || code === 0x5d) && depth > 0) depth -= 1;
   }
 };
 
 const normalizePackages = (
-  packages: z.infer<typeof documentSchema>["packages"],
+  packages: readonly AuditablePackage[],
 ): RustPackage[] =>
   packages.map((pkg) => ({
     name: pkg.name,

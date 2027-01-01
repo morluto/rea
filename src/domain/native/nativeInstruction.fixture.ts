@@ -1,6 +1,5 @@
 import type { JsonValue } from "../jsonValue.js";
 
-/** Wire-boundary controls; these do not establish real Ghidra behavior. */
 export const compactReference = () => ({
   source_address: "0x401000",
   target_address: "0x402000",

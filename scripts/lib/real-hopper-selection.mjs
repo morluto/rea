@@ -1,6 +1,5 @@
 import { HOPPER_PROVIDER_IDENTITY } from "../../dist/hopper/HopperProviderMetadata.js";
 
-/** Verify the selected Hopper candidate and concrete provider binding. */
 export const requireHopperSelection = (status, expected) => {
   const candidates = status.analysis_provider_candidates;
   const hopper = Array.isArray(candidates)

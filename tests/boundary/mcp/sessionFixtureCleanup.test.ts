@@ -1,7 +1,7 @@
 import { stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { expect, vi, type OnTestFinishedHandler } from "vitest";
+import { expect, type OnTestFinishedHandler } from "vitest";
 
 import { closeVerifierResources } from "../../../scripts/lib/verifier-cleanup.mjs";
 import { AnalysisError } from "../../../src/domain/analysisErrorBase.js";
@@ -11,6 +11,7 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { openArtifactTarget } from "../../support/mcp/artifactSession.js";
 import { mcpTest } from "../../support/mcp/mcpFixture.js";
 import { openProductionTarget } from "../../support/mcp/productionSession.js";
+import { interceptFileCloses } from "../../support/interceptFileCloses.js";
 
 mcpTest.for([
   { name: "production", open: openProductionTarget },
@@ -21,8 +22,6 @@ mcpTest.for([
     const directory = await createTestTempDirectory(
       "rea-session-fixture-cleanup-",
     );
-    // Descriptor ownership needs real target bytes, without selecting an
-    // installed deep-analysis engine whose availability varies by host.
     const path = join(directory, "target.plist");
     await writeFile(path, '<?xml version="1.0"?><plist><dict/></plist>');
     const identity = await stat(path);
@@ -41,26 +40,21 @@ mcpTest.for([
       );
       if (cleanup === undefined)
         throw new Error("Session fixture did not register teardown");
-      const nativeClose = OwnedFileHandle.prototype.close;
       const closeFailure = new Error("controlled fixture target close denial");
-      const close = vi
-        .spyOn(OwnedFileHandle.prototype, "close")
-        .mockImplementation(async function (this: OwnedFileHandle) {
-          if (retained === undefined && this.handle.fd >= 0) {
-            const observed = await this.handle.stat();
-            if (observed.dev === identity.dev && observed.ino === identity.ino)
-              retained = this;
-          }
-          if (this === retained && denied) {
-            deniedAttempts += 1;
-            throw closeFailure;
-          }
-          await nativeClose.call(this);
-        });
+      const close = interceptFileCloses(async ({ owner, close }) => {
+        if (retained === undefined && owner.handle.fd >= 0) {
+          const observed = await owner.handle.stat();
+          if (observed.dev === identity.dev && observed.ino === identity.ino)
+            retained = owner;
+        }
+        if (owner === retained && denied) {
+          deniedAttempts += 1;
+          throw closeFailure;
+        }
+        await close();
+      });
       restoreClose = () => close.mockRestore();
 
-      // A successful admission has already closed its read descriptor. Reopen
-      // the same target to leave a real failed close owned by this session.
       const failedOpen = parseMcpToolError(
         await client.callTool({ name: "open_binary", arguments: { path } }),
       );

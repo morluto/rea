@@ -2,8 +2,7 @@ import {
   fileIdentity,
   fileSubjectDisplay,
 } from "../../fixtures/evidenceSubject.js";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
@@ -168,7 +167,6 @@ it("resolves comparison arrays and process pairs with complete source lineage", 
   expect(parseEvidence(pair.structuredContent)).toEqual(
     PROCESS_COMPARISON_EVIDENCE,
   );
-  // Neither selected comparison has to be pre-inserted: inline admission owns it.
   const inline = await client.callTool({
     name: "correlate_static_and_runtime",
     arguments: INVESTIGATION_EXAMPLES.correlate_static_and_runtime,

@@ -1,3 +1,4 @@
+import { decode } from "@toon-format/toon";
 import { expect } from "vitest";
 
 import { HOST_PLATFORM } from "../../../src/platform/HostPlatform.js";
@@ -134,5 +135,90 @@ cliTest(
     expect(unsafe.exitCode).toBe(1);
     expect(unsafe.stdout).not.toContain("rea inspect-web-network-capture ");
     expect(unsafe.stdout).toContain("rea --help");
+  },
+);
+
+cliTest(
+  "an unknown command's schema request answers in the selected format",
+  async ({ cli }) => {
+    const result = await cli.run({
+      arguments: ["inspect-nothing", "--schema", "--json"],
+    });
+    expect(result.exitCode).toBe(1);
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      code: "COMMAND_NOT_FOUND",
+    });
+  },
+);
+
+cliTest.skipIf(HOST_PLATFORM.platform === "win32")(
+  "terminal argument errors preserve details for explicit output requests",
+  async ({ cli }) => {
+    const invalid = ["setup", "--dry-run", "--skill=maybe"];
+    const usage = await cli.run({ arguments: invalid, terminal: true });
+    expect(usage.exitCode).toBe(1);
+    expect(usage.stdout).toContain("See below for usage.");
+    const counted = await cli.run({
+      arguments: [...invalid, "--token-count"],
+      terminal: true,
+    });
+    expect(counted.exitCode).toBe(1);
+    expect(counted.stdout.trim()).toMatch(/^\d+$/u);
+    const skillError = {
+      ok: false,
+      error: {
+        code: "VALIDATION_ERROR",
+        fieldErrors: [
+          { path: "skill", code: "invalid_type", expected: "boolean" },
+        ],
+      },
+    };
+    const full = await cli.run({
+      arguments: [...invalid, "--full-output"],
+      terminal: true,
+    });
+    expect(full.exitCode).toBe(1);
+    expect(decode(full.stdout)).toMatchObject(skillError);
+    const jsonFull = await cli.run({
+      arguments: [...invalid, "--json", "--full-output"],
+      terminal: true,
+    });
+    expect(jsonFull.exitCode).toBe(1);
+    expect(JSON.parse(jsonFull.stdout)).toMatchObject(skillError);
+    const filtered = await cli.run({
+      arguments: [...invalid, "--filter-output", "status"],
+      terminal: true,
+    });
+    expect(filtered.exitCode).toBe(1);
+    expect(decode(filtered.stdout)).toMatchObject(skillError.error);
+  },
+);
+
+cliTest.skipIf(HOST_PLATFORM.platform === "win32")(
+  "writes only the selected setup status to a terminal",
+  async ({ cli }) => {
+    const result = await cli.run({
+      arguments: ["setup", "--dry-run", "--filter-output", "status"],
+      terminal: true,
+    });
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout.trim()).toBe("planned");
+  },
+);
+
+cliTest.skipIf(HOST_PLATFORM.platform === "win32").for([
+  { arguments_: ["missing-fixture"], code: "COMMAND_NOT_FOUND" },
+  { arguments_: ["missing-fixture", "--schema"], code: "COMMAND_NOT_FOUND" },
+  { arguments_: ["inspect-artifact", "--mcp"], code: "MCP_MODE_REMOVED" },
+  { arguments_: ["mcp", "missing-fixture"], code: "COMMAND_NOT_FOUND" },
+])(
+  "keeps a structured terminal diagnostic for filtered discovery ($arguments_)",
+  async ({ arguments_, code }, { cli }) => {
+    const result = await cli.run({
+      arguments: [...arguments_, "--filter-output", "status"],
+      terminal: true,
+    });
+    expect(result.exitCode).toBe(1);
+    expect(decode(result.stdout)).toMatchObject({ code });
   },
 );

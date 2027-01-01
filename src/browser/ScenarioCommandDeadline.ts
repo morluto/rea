@@ -1,6 +1,9 @@
 import { MAX_NODE_TIMER_DELAY_MS } from "../domain/analysisResourceLimits.js";
 import { createRequire } from "node:module";
 import { BrowserObservationError } from "../domain/browserObservationError.js";
+import { Deadline } from "../domain/deadline.js";
+import { RetryableClose } from "../kernel/RetryableClose.js";
+import type { JsonValue } from "../domain/jsonValue.js";
 import {
   browserDeadlineRetry,
   cdpCommandDeadlineRecovery,
@@ -17,29 +20,28 @@ type ScenarioCommandDeadlinePhase =
   | Extract<CdpCommandDeadlinePhase, "handshake" | "command">
   | "launch";
 
+interface PendingScenarioCommand {
+  readonly operation: Promise<unknown>;
+  readonly release: RetryableClose;
+}
+
 const pendingScenarioCommands = new WeakMap<
   BrowserObservationError,
-  Promise<unknown>
+  PendingScenarioCommand
 >();
 
-/** Selected scenario CDP deadline, or today's 20000 ms default when omitted. */
 export const scenarioCommandTimeoutMs = (
   scenario: Pick<BrowserScenario, "command_timeout_ms">,
 ): number => selectedCdpCommandTimeoutMs(scenario.command_timeout_ms);
 
 const playwrightTimedOut = (cause: unknown): cause is Error => {
   if (!(cause instanceof Error) || cause.name !== "TimeoutError") return false;
-  // Check the public producer type without loading Playwright at MCP startup.
   const { errors } = createRequire(import.meta.url)(
     "playwright-core",
   ) as typeof import("playwright-core");
   return cause instanceof errors.TimeoutError;
 };
 
-/**
- * `capture-browser-scenario` accepts only scenario JSON, so recovery names
- * `command_timeout_ms` there and does not advertise a CLI flag.
- */
 const scenarioCommandDeadlineRecovery = (
   timeoutMs: number,
   phase: ScenarioCommandDeadlinePhase,
@@ -59,20 +61,15 @@ const scenarioCommandDeadlineRecovery = (
   };
 };
 
-/** The scenario command still running after this deadline rejection, if any. */
 export const scenarioCommandPending = (
   cause: unknown,
-): Promise<unknown> | undefined =>
+): PendingScenarioCommand | undefined =>
   cause instanceof BrowserObservationError
     ? pendingScenarioCommands.get(cause)
     : undefined;
 
-/**
- * Observe a timed-out scenario command through completion.
- * The result stays with its caller; this does not close or detach it.
- */
 export const settleScenarioCommand = async (cause: unknown): Promise<void> => {
-  await scenarioCommandPending(cause)?.catch(() => undefined);
+  await scenarioCommandPending(cause)?.operation.catch(() => undefined);
 };
 
 const releasableCommandResult = (
@@ -82,47 +79,34 @@ const releasableCommandResult = (
   readonly detach?: () => Promise<unknown>;
 } => typeof value === "object" && value !== null;
 
-/** Close or detach a browser, context, or session that arrives after its deadline. */
 export const releaseLateScenarioCommand = async (
   cause: unknown,
 ): Promise<void> => {
   const pending = scenarioCommandPending(cause);
   if (pending === undefined) return;
-  let value: unknown;
-  try {
-    value = await pending;
-  } catch {
-    return;
-  }
-  if (!releasableCommandResult(value)) return;
-  if (typeof value.detach === "function") {
-    await value.detach();
-    return;
-  }
-  if (typeof value.close === "function") await value.close();
+  return pending.release.run(async () => {
+    const value = await pending.operation.catch(() => undefined);
+    if (!releasableCommandResult(value)) return;
+    if (typeof value.detach === "function") await value.detach();
+    else if (typeof value.close === "function") await value.close();
+  });
 };
 
-/**
- * Bound browser startup, a CDP handshake or a command by the scenario deadline.
- * The underlying operation stays reachable after a timeout so its owner can
- * close the returned handle or restore a mutation that lands late.
- * Playwright's own timeout, when it rejects first, is reported as that deadline.
- */
 export const withScenarioCommandDeadline = async <T>(
   work: () => Promise<T>,
   timeoutMs: number,
   phase: ScenarioCommandDeadlinePhase,
   method?: string,
   launchExecutablePath?: string,
+  additionalDiagnostics: Readonly<Record<string, JsonValue>> = {},
 ): Promise<T> => {
+  const budget = Deadline.after(timeoutMs);
   let operation: Promise<T>;
   try {
     operation = work();
   } catch (cause: unknown) {
     operation = Promise.reject(cause);
   }
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let settled = false;
   const deadlineFailure = (cause?: Error): BrowserObservationError => {
     const deadline = scenarioCommandDeadlineRecovery(timeoutMs, phase, method);
     return new BrowserObservationError(OPERATION, "timeout", {
@@ -130,48 +114,53 @@ export const withScenarioCommandDeadline = async <T>(
       remediationAction: deadline.remediationAction,
       cause,
       diagnostics: {
+        ...additionalDiagnostics,
         phase,
         command_timeout_ms: timeoutMs,
+        elapsed_ms: budget.elapsedMs(),
         ...(launchExecutablePath === undefined
           ? {}
           : { executable_path: launchExecutablePath }),
         ...(method === undefined ? {} : { method }),
-        // Discovered CDP URLs can carry transport userinfo in Playwright's
-        // native message. Preserve that cause without projecting it here.
         ...(cause === undefined || phase !== "launch"
           ? {}
           : { producer_message: cause.message }),
       },
     });
   };
-  try {
-    return await new Promise<T>((resolve, reject) => {
-      const fail = (cause: unknown): void => {
-        if (settled) return;
-        settled = true;
-        reject(cause);
-      };
-      timer = setTimeout(() => {
-        const timeout = deadlineFailure();
-        pendingScenarioCommands.set(timeout, operation);
-        fail(timeout);
-      }, timeoutMs);
-      operation.then(
-        (value) => {
-          if (settled) return;
-          settled = true;
-          resolve(value);
-        },
-        (cause: unknown) => {
-          if (playwrightTimedOut(cause)) {
-            fail(deadlineFailure(cause));
-            return;
-          }
-          fail(cause);
-        },
-      );
-    });
-  } finally {
-    if (timer !== undefined) clearTimeout(timer);
-  }
+  return new Promise<T>((resolve, reject) => {
+    let timedOut: BrowserObservationError | undefined;
+    const expire = (): BrowserObservationError => {
+      const error = deadlineFailure();
+      timedOut = error;
+      pendingScenarioCommands.set(error, {
+        operation,
+        release: new RetryableClose(),
+      });
+      reject(error);
+      return error;
+    };
+    const timer = setTimeout(expire, budget.remainingMs());
+    const onTime = (outcome: "resolved" | "rejected"): boolean => {
+      clearTimeout(timer);
+      if (timedOut === undefined && !budget.expired()) return true;
+      const error = timedOut ?? expire();
+      error.retainDiagnostics({
+        operation_settled_elapsed_ms: budget.elapsedMs(),
+        operation_settled: outcome,
+      });
+      return false;
+    };
+    operation.then(
+      (value) => {
+        if (onTime("resolved")) resolve(value);
+      },
+      (cause: unknown) => {
+        if (timedOut === undefined && playwrightTimedOut(cause)) {
+          clearTimeout(timer);
+          reject(deadlineFailure(cause));
+        } else if (onTime("rejected")) reject(cause);
+      },
+    );
+  });
 };

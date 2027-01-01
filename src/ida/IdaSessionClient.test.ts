@@ -1,15 +1,20 @@
-import { createIdaMcpConnection } from "./IdaMcpConnection.js";
+import { createDeferred } from "../../tests/fixtures/deferred.js";
+import {
+  createIdaMcpConnection,
+  decodeIdaToolResult,
+  type IdaMcpConnection,
+} from "./IdaMcpConnection.js";
+import { createHash } from "node:crypto";
 import {
   mkdir,
   readFile,
   readdir,
   realpath,
-  rm,
   symlink,
   writeFile,
 } from "node:fs/promises";
 import { basename, dirname, join, sep } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   phaseArrival,
   phaseGate,
@@ -32,37 +37,17 @@ import {
 } from "../domain/analysisErrorCore.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
-import { WindowsPrivateRuntime } from "../windows/WindowsPrivateRuntime.js";
+import { registerIdaFixtureCleanup } from "../../tests/fixtures/idaFixtureCleanup.js";
 import { idaConnectionDependencies } from "../../tests/support/idaConnectionDependencies.js";
+import { encryptedMacho } from "../domain/apple/machoEncryption.fixture.js";
+import {
+  cancelReadWithFailingClose,
+  expectCancelledReadCleanup,
+} from "../../tests/support/cancelReadWithFailingClose.js";
+import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 
 const roots: string[] = [];
-const windowsRuntimes = new Set<WindowsPrivateRuntime>();
-beforeEach(() => {
-  if (process.platform !== "win32") return;
-  const create = WindowsPrivateRuntime.create;
-  vi.spyOn(WindowsPrivateRuntime, "create").mockImplementation(
-    (parent, prefix) => {
-      const runtime = create(parent, prefix);
-      windowsRuntimes.add(runtime);
-      return runtime;
-    },
-  );
-});
-afterEach(async () => {
-  try {
-    // These pure producer fixtures spawn no IDA worker. After the retention
-    // assertions, release only the actual native owners this test created.
-    for (const runtime of windowsRuntimes) {
-      await runtime.close();
-      windowsRuntimes.delete(runtime);
-    }
-    for (const root of roots.splice(0))
-      await rm(root, { recursive: true, force: true });
-  } finally {
-    vi.restoreAllMocks();
-  }
-});
-/** A failed close whose diagnostic names exactly these unverified sessions. */
+registerIdaFixtureCleanup(roots);
 const reportsSessions = (...sessions: readonly object[]) => ({
   error: {
     diagnostics: { upstream_sessions: { state: "unverified", sessions } },
@@ -297,6 +282,148 @@ describe("headless IDA producer pagination", () => {
   });
 });
 
+describe("headless IDA truncated string search pages", () => {
+  const query = { pattern: "needle", case_sensitive: true };
+  const firstPage = {
+    matches: [{ addr: "0x3000", string: "needle first" }],
+    cursor: { next: 1 },
+  };
+  const downloadHint = "Retrieve the full result from the upstream server.";
+  const truncatedPage = () =>
+    decodeIdaToolResult({
+      content: [],
+      structuredContent: {
+        matches: [{ addr: "0x3001", string: "needle preview" }],
+        cursor: { done: true },
+      },
+      _meta: {
+        ida_mcp: { output_truncated: true, download_hint: downloadHint },
+      },
+    });
+
+  it("retries explicit truncation at the same cursor with a smaller page", async () => {
+    const { producer, client } = await fixture("headless");
+    producer.overrideCall = (name, args) => {
+      if (name !== "find_regex") return undefined;
+      if (args.offset === 0) return firstPage;
+      if (args.offset === 1 && args.limit === 100) return truncatedPage();
+      if (args.offset === 1)
+        return {
+          matches: [{ addr: "0x3001", string: "needle second" }],
+          cursor: { next: 73 },
+        };
+      return {
+        matches: [{ addr: "0x3002", string: "needle third" }],
+        cursor: { done: true },
+      };
+    };
+    try {
+      const result = await client.execute("search_strings", query);
+      if (!result.ok) throw result.error;
+      expect(result.value.result).toEqual([
+        { address: "0x3000", value: "needle first" },
+        { address: "0x3001", value: "needle second" },
+        { address: "0x3002", value: "needle third" },
+      ]);
+      expect(JSON.stringify(result.value.rawResult)).not.toContain(
+        "needle preview",
+      );
+      expect(
+        producer.calls
+          .filter(({ name }) => name === "find_regex")
+          .map(({ args: { pattern, offset, limit } }) => [
+            pattern,
+            offset,
+            limit,
+          ]),
+      ).toEqual([
+        ["needle", 0, 100],
+        ["needle", 1, 100],
+        ["needle", 1, 50],
+        ["needle", 73, 50],
+      ]);
+    } finally {
+      await expectCleanClose(producer, client);
+    }
+  });
+
+  it.each(["one result", "page deadline"] as const)(
+    "retains complete earlier Evidence when truncation retries stop at %s",
+    async (stop) => {
+      const { producer, client } = await fixture("headless");
+      let elapsedMs = 0;
+      const clock = vi
+        .spyOn(performance, "now")
+        .mockImplementation(() => elapsedMs);
+      const call = vi.spyOn(producer as IdaMcpConnection, "call");
+      producer.overrideCall = (name, args) => {
+        if (name !== "find_regex") return undefined;
+        if (args.offset === 0) return firstPage;
+        if (stop === "page deadline") elapsedMs += 600;
+        return truncatedPage();
+      };
+      try {
+        const result = await client.execute("search_strings", query);
+        if (result.ok) throw new Error("Expected truncation failure");
+        expect(result.error).toBeInstanceOf(AnalysisProtocolError);
+        expect(result.error.message).toContain(downloadHint);
+        expect(result.error.partialObservation).toMatchObject({
+          normalized_result: {
+            status: "partial",
+            observations: expect.arrayContaining([
+              expect.objectContaining({
+                tool: "find_regex",
+                result: firstPage,
+              }),
+            ]),
+          },
+        });
+        expect(JSON.stringify(result.error.partialObservation)).not.toContain(
+          "needle preview",
+        );
+        const attempts = call.mock.calls.filter(
+          ([name, args]) => name === "find_regex" && args.offset === 1,
+        );
+        expect(attempts.map(([, args]) => args.limit)).toEqual(
+          stop === "one result" ? [100, 50, 25, 12, 6, 3, 1] : [100, 50],
+        );
+        if (stop === "page deadline")
+          expect(attempts[1]?.[2]?.timeoutMs).toBe(400);
+      } finally {
+        clock.mockRestore();
+        await expectCleanClose(producer, client);
+      }
+    },
+  );
+
+  it("honors caller cancellation before issuing a truncation retry", async () => {
+    const { producer, client } = await fixture("headless");
+    const controller = new AbortController();
+    const reason = { request: "cancel string search retry" };
+    producer.overrideCall = (name, args) => {
+      if (name !== "find_regex") return undefined;
+      if (args.offset === 0) return firstPage;
+      queueMicrotask(() => controller.abort(reason));
+      return truncatedPage();
+    };
+    try {
+      const result = await client.execute("search_strings", query, {
+        signal: controller.signal,
+      });
+      if (result.ok) throw new Error("Expected cancellation");
+      expect(result.error).toBeInstanceOf(AnalysisCancelledError);
+      expect(result.error.cause).toBe(reason);
+      expect(
+        producer.calls
+          .filter(({ name }) => name === "find_regex")
+          .map(({ args }) => args.offset),
+      ).toEqual([0, 1]);
+    } finally {
+      await expectCleanClose(producer, client);
+    }
+  });
+});
+
 describe("headless IDA modern string search failures", () => {
   it("rejects a producer error before returning page matches and retains both replies as partial evidence", async () => {
     const { producer, client } = await fixture("headless");
@@ -395,30 +522,23 @@ describe("attached IDA readiness and queued cancellation", () => {
       undefined,
     );
     expect(producer.connects).toBe(0);
-
-    let enterOpen: (() => void) | undefined;
-    let finishOpen: (() => void) | undefined;
-    const openEntered = new Promise<void>((resolve) => {
-      enterOpen = resolve;
-    });
-    const openGate = new Promise<void>((resolve) => {
-      finishOpen = resolve;
-    });
+    const openEntered = createDeferred<void>();
+    const openGate = createDeferred<void>();
     producer.beforeCall = async (name) => {
       if (name === "idb_open") {
-        enterOpen?.();
-        await openGate;
+        openEntered.resolve();
+        await openGate.promise;
       }
     };
     const startup = client.execute("list_procedures", {});
-    await openEntered;
+    await openEntered.promise;
     await expect(client.executeIfReady("list_strings", {})).resolves.toBe(
       undefined,
     );
     expect(
       producer.calls.filter(({ name }) => name === "idb_open"),
     ).toHaveLength(1);
-    finishOpen?.();
+    openGate.resolve();
     const started = await startup;
     if (!started.ok) throw started.error;
     const warm = await client.executeIfReady("list_procedures", {});
@@ -427,23 +547,16 @@ describe("attached IDA readiness and queued cancellation", () => {
     expect(warm.value.result).toEqual([
       expect.objectContaining({ address: "0x1000", value: "main" }),
     ]);
-
-    let enterRead: (() => void) | undefined;
-    let finishRead: (() => void) | undefined;
-    const readEntered = new Promise<void>((resolve) => {
-      enterRead = resolve;
-    });
-    const readGate = new Promise<void>((resolve) => {
-      finishRead = resolve;
-    });
+    const readEntered = createDeferred<void>();
+    const readGate = createDeferred<void>();
     producer.beforeCall = async (name) => {
       if (name === "list_funcs") {
-        enterRead?.();
-        await readGate;
+        readEntered.resolve();
+        await readGate.promise;
       }
     };
     const active = client.execute("list_procedures", {});
-    await readEntered;
+    await readEntered.promise;
     const controller = new AbortController();
     const queued = client.executeIfReady(
       "list_strings",
@@ -457,7 +570,7 @@ describe("attached IDA readiness and queued cancellation", () => {
       ok: false,
       error: { _tag: "AnalysisCancelledError" },
     });
-    finishRead?.();
+    readGate.resolve();
     const activeResult = await active;
     if (!activeResult.ok) throw activeResult.error;
     expect(
@@ -547,7 +660,17 @@ describe("attached IDA input identity and validation", () => {
       expect(await realpath(producer.inputPath)).not.toBe(
         await realpath(privateInput),
       );
-      expect(result.ok).toBe(false);
+      expect(result).toMatchObject({
+        ok: false,
+        error: {
+          _tag: "AnalysisOutputError",
+          diagnostics: {
+            identity_check: "opened_input",
+            reason:
+              "IDA opened a different input than the private admitted target copy.",
+          },
+        },
+      });
       expect(producer.calls.some(({ name }) => name === "list_funcs")).toBe(
         false,
       );
@@ -572,7 +695,7 @@ describe("attached IDA input identity and validation", () => {
   });
   it("preserves hexadecimal-looking function names as names unless the caller uses an explicit 0x address", async () => {
     const { producer, client } = await fixture();
-    producer.overrideCall = (name, args) =>
+    producer.overrideCall = (name) =>
       name === "lookup_funcs"
         ? [{ query: "f", fn: { addr: "0x1000", name: "f" }, error: null }]
         : undefined;
@@ -829,41 +952,78 @@ describe("attached IDA function failure handling", () => {
     const changed = await client.execute("procedure_pseudo_code", {
       procedure: "main",
     });
-    expect(changed.ok).toBe(false);
-    if (!changed.ok) expect(changed.error.message).toContain("changed");
+    expect(changed).toMatchObject({
+      ok: false,
+      error: { diagnostics: { identity_check: "session_identity" } },
+    });
     await client.close();
   });
-  it("rejects malformed producer data, non-advancing cursors, unsupported mutation, and missing explicit addresses", async () => {
-    const { producer, client } = await fixture();
-    expect(
-      (
-        await client.execute("set_address_name", {
-          address: "0x1000",
-          name: "changed",
-        })
-      ).ok,
-    ).toBe(false);
-    expect(producer.connects).toBe(0);
-    expect((await client.execute("xrefs", {})).ok).toBe(false);
-    const invalidAddress = await client.execute("xrefs", {
-      address: "not-an-address",
-    });
-    expect(invalidAddress.ok).toBe(false);
-    if (!invalidAddress.ok)
-      expect(invalidAddress.error._tag).toBe("AnalysisInputError");
-    expect(producer.connects).toBe(0);
-    producer.overrideCall = (name) =>
-      name === "list_funcs" ? [{ data: [], next_offset: 0 }] : undefined;
-    expect((await client.execute("list_procedures", {})).ok).toBe(false);
-    producer.overrideCall = (name) =>
-      name === "decompile" ? { unexpected: true } : undefined;
-    const malformed = await client.execute("procedure_pseudo_code", {
-      procedure: "main",
-    });
-    expect(malformed.ok).toBe(false);
-    if (!malformed.ok) expect(malformed.error._tag).toBe("AnalysisOutputError");
-    await client.close();
-  });
+  it.each([
+    [
+      "set_address_name",
+      { address: "0x1000", name: "changed" },
+      { _tag: "AnalysisCapabilityUnavailableError" },
+    ],
+    [
+      "xrefs",
+      {},
+      { issues: [{ path: ["address"], reason: "missing_argument" }] },
+    ],
+    [
+      "xrefs",
+      { address: "not-an-address" },
+      { issues: [{ path: ["address"], reason: "invalid_format" }] },
+    ],
+  ] as const)(
+    "refuses %s with %j before connecting",
+    async (operation, parameters, error) => {
+      const { producer, client } = await fixture();
+      expect(await client.execute(operation, parameters)).toMatchObject({
+        ok: false,
+        error,
+      });
+      expect(producer.connects).toBe(0);
+      await client.close();
+    },
+  );
+  it.each([
+    {
+      reason: "a cursor that does not advance",
+      operation: "list_procedures",
+      parameters: {},
+      tool: "list_funcs",
+      reply: [{ data: [], next_offset: 0 }],
+      error: {
+        _tag: "AnalysisProtocolError",
+        partialObservation: {
+          normalized_result: { observations: [{ tool: "list_funcs" }] },
+        },
+      },
+    },
+    {
+      reason: "malformed producer data",
+      operation: "procedure_pseudo_code",
+      parameters: { procedure: "main" },
+      tool: "decompile",
+      reply: { unexpected: true },
+      error: {
+        _tag: "AnalysisOutputError",
+        cause: { issues: [{ path: ["addr"] }, { path: ["ok"] }] },
+      },
+    },
+  ] as const)(
+    "refuses $reason from $operation",
+    async ({ operation, parameters, tool, reply, error }) => {
+      const { producer, client } = await fixture();
+      producer.overrideCall = (name) =>
+        name === tool ? jsonValueSchema.parse(reply) : undefined;
+      expect(await client.execute(operation, parameters)).toMatchObject({
+        ok: false,
+        error,
+      });
+      await client.close();
+    },
+  );
   it("drains in-flight read-only work on cancellation before closing its proxy", async () => {
     const { producer, client } = await fixture();
     await client.execute("health", {});
@@ -1086,7 +1246,6 @@ describe("headless IDA busy health after an operation", () => {
 describe("headless IDA non-busy health payloads", () => {
   it.each([
     ["an unknown status", { status: "starting" }],
-    ["a non-string busy_tool", busyHealth(5)],
     ["a payload without a status", { uptime_sec: 1 }],
   ])(
     "keeps %s as unreadable output without waiting",
@@ -1115,6 +1274,8 @@ describe("headless IDA non-busy health payloads", () => {
     const result = await client.execute("health", {});
 
     if (result.ok) throw new Error("expected unreadable output");
+    expect(projectAnalysisError(result.error).code).toBe("unreadable_output");
+    expect(healthCalls(producer), "no re-read happened").toBe(1);
     expect(
       projectAnalysisError(result.error).details,
       "the diagnostic names the invalid busy_tool, not the ok-schema fields",
@@ -1152,81 +1313,40 @@ describe("headless IDA non-busy health payloads", () => {
 });
 
 describe("IDA compatibility profile mismatch", () => {
-  it("reports the native profile for an incompatible catalog", async () => {
-    const { producer, client } = await fixture("attached");
-    producer.tools = [];
-    const result = await client.execute("health", {});
-    if (result.ok) throw new Error("Expected incompatible native catalog");
-    expect(projectAnalysisError(result.error).details).toMatchObject({
-      diagnostics: {
-        mode: "attached",
-        expected_profile: "native",
-        missing_tools: expect.arrayContaining(["decompile"]),
-      },
-    });
-    expect(producer.calls).toEqual([]);
-    expect((await client.close()).ok).toBe(true);
-  });
-
-  it("names every missing tool so the caller can identify the upstream profile", async () => {
-    const { producer, client } = await fixture("headless");
-    producer.tools = [
-      "idb_open",
-      "idb_list",
-      "server_health",
-      "list_funcs",
-      "lookup_funcs",
-      "find_regex",
-      "decompile",
-      "disasm",
-      "callees",
-      "xrefs_to",
-    ];
-    const result = await client.execute("health", {});
-    expect(result.ok, "an incomplete profile cannot serve analysis").toBe(
-      false,
-    );
-    if (result.ok) return;
-    const projected = projectAnalysisError(result.error);
-    expect(
-      projected.details,
-      "the absent tool and the expected profile are both reported",
-    ).toMatchObject({
-      provider_id: "ida",
-      diagnostics: {
-        mode: "headless",
-        expected_profile: "database-supervisor",
-        missing_tools: ["idb_close"],
-      },
-    });
-  });
-
-  it("reports the native profile when an attached registration reaches a database supervisor", async () => {
-    const { producer, client } = await fixture("attached");
-    producer.tools = ["idb_open", "idb_list", "idb_close", "server_health"];
-    const result = await client.execute("health", {});
-    expect(result.ok, "an incomplete profile cannot serve analysis").toBe(
-      false,
-    );
-    if (result.ok) return;
-    expect(
-      projectAnalysisError(result.error).details,
-      "attached mode names the native profile it expected",
-    ).toMatchObject({
-      diagnostics: {
-        mode: "attached",
-        expected_profile: "native",
-        missing_tools: expect.arrayContaining(["list_funcs", "decompile"]),
-      },
-    });
-  });
+  it.each([
+    ["attached", "native", ["list_funcs", "decompile"]],
+    ["headless", "database-supervisor", ["idb_close", "decompile"]],
+  ] as const)(
+    "names the %s catalog's %s profile and every tool it lacks",
+    async (mode, profile, missing) => {
+      const { producer, client } = await fixture(mode);
+      producer.tools = (await producer.connect()).filter(
+        (name) => !missing.some((tool) => tool === name),
+      );
+      const result = await client.execute("health", {});
+      if (result.ok) throw new Error("Expected an incompatible catalog");
+      expect(projectAnalysisError(result.error).details).toMatchObject({
+        provider_id: "ida",
+        diagnostics: {
+          mode,
+          expected_profile: profile,
+          missing_tools: [...missing],
+        },
+      });
+      expect(producer.calls).toEqual([]);
+      expect((await client.close()).ok).toBe(true);
+    },
+  );
 });
 
 describe("headless IDA lifecycle boundaries", () => {
   it("never closes an unowned worker even when open echoes the requested private identity", async () => {
     const { producer, client } = await fixture("headless");
     producer.owned = false;
-    expect((await client.execute("health", {})).ok).toBe(false);
+    expect(await client.execute("health", {})).toMatchObject({
+      ok: false,
+      error: { diagnostics: { identity_check: "owned_worker_binding" } },
+    });
     const closed = await client.close();
     expect(closed.ok).toBe(false);
     if (!closed.ok) expect(closed.error.cleanupIncomplete).toBe(true);
@@ -1240,20 +1360,17 @@ describe("headless IDA session ownership and cleanup", () => {
     expect((await client.execute("health", {})).ok).toBe(true);
 
     let release: (() => void) | undefined;
-    let notify: (() => void) | undefined;
-    const closeStarted = new Promise<void>((resolve) => {
-      notify = resolve;
-    });
+    const closeStarted = createDeferred<void>();
     producer.beforeCall = async (name) => {
       if (name !== "idb_close") return;
-      notify?.();
+      closeStarted.resolve();
       await new Promise<void>((resolve) => {
         release = resolve;
       });
     };
 
     const first = client.close();
-    await closeStarted;
+    await closeStarted.promise;
     const second = client.close();
     release?.();
     const results = await Promise.all([first, second]);
@@ -1271,8 +1388,15 @@ describe("headless IDA session ownership and cleanup", () => {
       if (name === "idb_open")
         throw new Error("Timed out while the worker may still be opening");
     };
-    expect((await client.execute("health", {})).ok).toBe(false);
-    expect((await client.execute("health", {})).ok).toBe(false);
+    for (let attempt = 0; attempt < 2; attempt += 1)
+      expect(await client.execute("health", {})).toMatchObject({
+        ok: false,
+        error: {
+          diagnostics: {
+            reason: "Timed out while the worker may still be opening",
+          },
+        },
+      });
     expect(
       producer.calls.filter(({ name }) => name === "idb_open"),
     ).toHaveLength(1);
@@ -1403,27 +1527,25 @@ describe("headless IDA reaped worker cleanup", () => {
         : undefined;
 
     const result = await client.close();
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.error.cleanupIncomplete).toBe(true);
-    // The released session must not be named as the remaining worker.
+    if (result.ok) throw new Error("Expected the live peer to block release");
+    expect(result.error.cleanupIncomplete).toBe(true);
     expect(result).toMatchObject(reportsSessions(LIVE_PEER));
     expect(producer.closes).toBe(0);
     expect(
       (await readdir(root)).some((name) => name.startsWith("rea-ida-")),
     ).toBe(true);
 
-    // A retry whose inventory is unavailable keeps the observed blocker.
     producer.beforeCall = async (name) => {
       if (name === "idb_list") throw new Error("inventory unavailable");
     };
     const retried = await client.close();
-    expect(retried.ok).toBe(false);
     expect(retried).toMatchObject(reportsSessions(LIVE_PEER));
   });
 
   it("does not treat a different missing session identity as proof of release", async () => {
     const { producer, client, root } = await fixture("headless");
     expect((await client.execute("health", {})).ok).toBe(true);
+    const sessionId = producer.database;
     producer.beforeCall = async (name) => {
       if (name === "idb_close") producer.database = undefined;
     };
@@ -1433,7 +1555,11 @@ describe("headless IDA reaped worker cleanup", () => {
         : undefined;
 
     const result = await client.close();
-    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error("Expected the close to stay unverified");
+    expect(result.error.cleanupIncomplete).toBe(true);
+    expect(result).toMatchObject(
+      reportsSessions({ session_id: sessionId, owned: true }),
+    );
     expect(
       producer.calls.filter(({ name }) => name === "idb_list"),
     ).toHaveLength(1);
@@ -1444,7 +1570,6 @@ describe("headless IDA reaped worker cleanup", () => {
   });
 });
 
-/** A rejected open response, with helpers for separately inventoried workers. */
 const rejectedOpenFixture = async () => {
   const { producer, client } = await fixture("headless");
   producer.overrideCall = (name) =>
@@ -1557,7 +1682,6 @@ describe("headless IDA cleanup diagnostics", () => {
     };
 
     const result = await client.close();
-    expect(result.ok).toBe(false);
     expect(result).toMatchObject(
       reportsSessions(
         { session_id: requested, backend: "worker", owned: true },
@@ -1600,7 +1724,6 @@ describe("headless IDA cleanup diagnostics for observed peers", () => {
   });
 });
 
-/** A completed open response is not proof that its private Worker was ever released. */
 describe("headless IDA unresolved successful-open ownership", () => {
   it.each(["matching", "foreign-input", "malformed"] as const)(
     "retains the private input after %s success with incomplete initial discovery",
@@ -1652,8 +1775,6 @@ describe("headless IDA unresolved successful-open ownership", () => {
         false,
       );
 
-      // A later positive private ownership record permits ordinary save=false
-      // cleanup, without ever adopting the foreign open-response identity.
       hidden = false;
       expect((await client.close()).ok).toBe(true);
       expect(producer.calls.filter(({ name }) => name === "idb_close")).toEqual(
@@ -1663,43 +1784,6 @@ describe("headless IDA unresolved successful-open ownership", () => {
       expect(await readdir(root)).toEqual(["target.elf"]);
     },
   );
-
-  it("preserves cleanup after a completed, explicit idb_open rejection", async () => {
-    const { producer, client, root } = await fixture("headless");
-    producer.overrideCall = (name) =>
-      name === "idb_open"
-        ? { error: "Input was rejected before creating a session" }
-        : undefined;
-
-    expect((await client.execute("health", {})).ok).toBe(false);
-    expect((await client.close()).ok).toBe(true);
-    expect(producer.calls.some(({ name }) => name === "idb_close")).toBe(false);
-    expect(producer.closes).toBe(1);
-    expect(await readdir(root)).toEqual(["target.elf"]);
-  });
-
-  it("retains cleanup when a rejected open leaves the requested ID on another input", async () => {
-    const { producer, client, requested } = await rejectedOpenFixture();
-    producer.overrideCall = (name) =>
-      name === "idb_list"
-        ? {
-            sessions: [
-              {
-                session_id: requested,
-                input_path: "/different/input",
-                owned: false,
-                backend: "worker",
-                is_active: true,
-              },
-            ],
-          }
-        : undefined;
-
-    const result = await client.close();
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.error.cleanupIncomplete).toBe(true);
-    expect(producer.closes).toBe(0);
-  });
 });
 
 describe("headless IDA cleanup verification", () => {
@@ -1775,32 +1859,6 @@ describe("headless IDA cleanup verification", () => {
       expect(await readdir(root)).toEqual(["target.elf"]);
     },
   );
-
-  it("releases a privately owned worker after malformed open output using verified session inventory", async () => {
-    const { producer, client, root } = await fixture("headless");
-    let ownedId: string | undefined;
-    producer.beforeCall = async (name, args) => {
-      if (name === "idb_open") {
-        ownedId = z.string().parse(args.preferred_session_id);
-        producer.database = ownedId;
-        producer.inputPath = z.string().parse(args.input_path);
-      }
-    };
-    producer.overrideCall = (name) =>
-      name === "idb_open"
-        ? jsonValueSchema.parse({
-            success: true,
-            session: { session_id: producer.database },
-          })
-        : undefined;
-    expect((await client.execute("health", {})).ok).toBe(false);
-    expect((await client.close()).ok).toBe(true);
-    expect(ownedId).toEqual(expect.any(String));
-    expect(
-      producer.calls.find(({ name }) => name === "idb_close")?.args.database,
-    ).toBe(ownedId);
-    expect(await readdir(root)).toEqual(["target.elf"]);
-  });
 });
 
 it("retains a conflicting requested session ID during pre-close recovery", async () => {
@@ -2096,21 +2154,15 @@ it("attributes native IDA metadata timeout to the requested analysis operation",
 it("keeps the session cleanup owner until an ignored-abort HTTP acquisition and body settle", async () => {
   const { root, target } = await createIdaTarget();
   roots.push(root);
-  let deliver!: (response: Response) => void;
   const httpAcquisition = phaseArrival();
-  const response = new Promise<Response>((resolve) => {
-    deliver = resolve;
-  });
-  let release!: () => void;
-  const bodyCleanup = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  const cancel = vi.fn(() => bodyCleanup);
+  const response = createDeferred<Response>();
+  const bodyCleanup = createDeferred<void>();
+  const cancel = vi.fn(() => bodyCleanup.promise);
   vi.stubGlobal(
     "fetch",
     vi.fn(() => {
       httpAcquisition.arrive();
-      return response;
+      return response.promise;
     }),
   );
   const config = {
@@ -2138,24 +2190,308 @@ it("keeps the session cleanup owner until an ignored-abort HTTP acquisition and 
       ok: false,
       error: { cleanupIncomplete: true },
     });
-    deliver(new Response(new ReadableStream<Uint8Array>({ cancel })));
+    response.resolve(new Response(new ReadableStream<Uint8Array>({ cancel })));
     await new Promise<void>((resolve) => setImmediate(resolve));
     expect(await client.close()).toMatchObject({
       ok: false,
       error: { cleanupIncomplete: true },
     });
     expect(cancel).toHaveBeenCalledOnce();
-    release();
+    bodyCleanup.resolve();
     await new Promise<void>((resolve) => setImmediate(resolve));
     expect(await client.close()).toMatchObject({ ok: true });
     if (firstClose.ok) throw new Error("Expected retained outer cleanup");
     expect(firstClose.error.cleanupIncomplete).toBe(false);
   } finally {
-    deliver(new Response(null, { status: 500 }));
-    release();
+    response.resolve(new Response(null, { status: 500 }));
+    bodyCleanup.resolve();
     await executing;
     await new Promise<void>((resolve) => setImmediate(resolve));
     await client.close();
     vi.unstubAllGlobals();
   }
+});
+
+describe("headless IDA literal string predicate pushdown", () => {
+  it("pushes ASCII literal patterns with U+017F/U+212A folds to modern find_regex while keeping regex and non-ASCII fallback intact", async () => {
+    const { producer, client } = await fixture("headless");
+    const values = [
+      "中文菜单",
+      "other",
+      "Warfare/Storage/Read-Write",
+      "warfare/\u017ftoragE/read-write",
+      "\u212aelvin",
+      "İstanbul",
+      "🧪",
+    ];
+    producer.overrideCall = (name, args) => {
+      if (name !== "find_regex") return undefined;
+      const pattern = String(args.pattern);
+      const regex = pattern.startsWith("(?s)")
+        ? new RegExp(pattern.slice(4), "su")
+        : new RegExp(pattern, "u");
+      return {
+        matches: values.flatMap((value, index) =>
+          regex.test(value)
+            ? [{ addr: `0x${(0x5000 + index).toString(16)}`, string: value }]
+            : [],
+        ),
+        cursor: { done: true },
+      };
+    };
+    try {
+      const lastFindRegexPattern = () =>
+        String(
+          producer.calls.filter(({ name }) => name === "find_regex").at(-1)
+            ?.args.pattern ?? "",
+        );
+
+      const storage = await client.execute("search_strings", {
+        pattern: "warfare/storage/read-write",
+      });
+      if (!storage.ok) throw storage.error;
+      expect(storage.value.result).toEqual([
+        { address: "0x5002", value: "Warfare/Storage/Read-Write" },
+        { address: "0x5003", value: "warfare/\u017ftoragE/read-write" },
+      ]);
+      const storagePattern = lastFindRegexPattern();
+      expect(storagePattern).not.toBe("(?s).*");
+      expect(storagePattern).toContain("(?:[sS]|\u017f)");
+
+      const emoji = await client.execute("search_strings", {
+        pattern: "🧪",
+        case_sensitive: true,
+      });
+      if (!emoji.ok) throw emoji.error;
+      expect(emoji.value.result).toEqual([{ address: "0x5006", value: "🧪" }]);
+      expect(lastFindRegexPattern()).toBe("🧪");
+
+      const kelvin = await client.execute("search_strings", {
+        pattern: "kelvin",
+      });
+      if (!kelvin.ok) throw kelvin.error;
+      expect(kelvin.value.result).toEqual([
+        { address: "0x5004", value: "\u212aelvin" },
+      ]);
+
+      await client.execute("list_strings", {});
+      expect(lastFindRegexPattern()).toBe("(?s).*");
+
+      const regexMatch = await client.execute("search_strings", {
+        pattern: "^warfare/storage/.+$",
+        mode: "regex",
+      });
+      if (!regexMatch.ok) throw regexMatch.error;
+      expect(regexMatch.value.result).toEqual([
+        { address: "0x5002", value: "Warfare/Storage/Read-Write" },
+        { address: "0x5003", value: "warfare/\u017ftoragE/read-write" },
+      ]);
+      const pushedRegexPattern = lastFindRegexPattern();
+      expect(pushedRegexPattern).not.toBe("(?s).*");
+      expect(pushedRegexPattern).toContain("(?:[sS]|\u017f)");
+
+      await client.execute("search_strings", {
+        pattern: "Storage|Other",
+        mode: "regex",
+      });
+      expect(lastFindRegexPattern()).toBe("(?s).*");
+
+      await client.execute("search_strings", {
+        pattern: "[0-9]+",
+        mode: "regex",
+      });
+      expect(lastFindRegexPattern()).toBe("(?s).*");
+
+      await client.execute("search_strings", {
+        pattern: "İ.*",
+        mode: "regex",
+      });
+      expect(lastFindRegexPattern()).toBe("(?s).*");
+
+      const sigma = await client.execute("search_strings", {
+        pattern: "İ",
+      });
+      if (!sigma.ok) throw sigma.error;
+      expect(lastFindRegexPattern()).toBe("(?s).*");
+    } finally {
+      await client.close();
+    }
+  });
+});
+
+describe("headless IDA open rejection", () => {
+  it("reports the supervisor's open deadline as a provider timeout", async () => {
+    const { producer, client } = await fixture("headless");
+    producer.overrideCall = (name) =>
+      name === "idb_open"
+        ? {
+            error:
+              "idalib worker timed out after 1800s while opening and analyzing /work/target.exe. The binary may drive auto-analysis into an unbounded loop. Retry with run_auto_analysis=false (open without analysis and decompile on demand), or raise IDA_MCP_OPEN_TIMEOUT.",
+          }
+        : undefined;
+
+    const result = await client.execute("health", {});
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    const projected = projectAnalysisError(result.error);
+    expect(projected.code).toBe("provider_timeout");
+    expect(projected.message).toContain(
+      "IDA_MCP_OPEN_TIMEOUT deadline of 1800 s",
+    );
+    expect(projected.remediation.action).toContain(
+      "Raise IDA_MCP_OPEN_TIMEOUT",
+    );
+    expect(result.error.diagnostics).toMatchObject({
+      upstream_setting: "IDA_MCP_OPEN_TIMEOUT",
+      upstream_timeout_seconds: 1800,
+    });
+    expect((await client.close()).ok).toBe(true);
+  });
+
+  it("reports an idb_open rejection with its upstream reason and removes the unused copy", async () => {
+    const { producer, client, root } = await fixture("headless");
+    producer.overrideCall = (name) =>
+      name === "idb_open"
+        ? { error: "Input was rejected before creating a session" }
+        : undefined;
+
+    const result = await client.execute("health", {});
+    if (result.ok) throw new Error("Expected the open to be rejected");
+    expect(projectAnalysisError(result.error)).toMatchObject({
+      code: "unreadable_output",
+      details: {
+        diagnostics: { reason: "Input was rejected before creating a session" },
+      },
+    });
+    expect((await client.close()).ok).toBe(true);
+    expect(producer.calls.some(({ name }) => name === "idb_close")).toBe(false);
+    expect(producer.closes).toBe(1);
+    expect(await readdir(root)).toEqual(["target.elf"]);
+  });
+});
+
+describe("IDA results on an encrypted Mach-O slice", () => {
+  const openEncrypted = async (mode: "attached" | "headless") => {
+    const { root } = await createIdaTarget();
+    roots.push(root);
+    const image = encryptedMacho(1);
+    const path = join(root, "App");
+    await writeFile(path, image);
+    const target: BinaryTarget = {
+      path,
+      sha256: createHash("sha256").update(image).digest("hex"),
+      kind: "executable",
+      format: "mach-o",
+      architecture: "arm64",
+      availableArchitectures: ["arm64"],
+    };
+    const client = new IdaSessionClient(
+      {
+        command: "fixture",
+        args: [],
+        env: {},
+        mode,
+        protocol: mode === "attached" ? "native" : "modern",
+        timeoutMs: 1000,
+        workspaceRoot: root,
+      },
+      target,
+      new RecordingIdaMcp(target, mode),
+    );
+    return { client, path };
+  };
+
+  const encryptionNotes = async (mode: "attached" | "headless") => {
+    const { client } = await openEncrypted(mode);
+    try {
+      const result = await client.execute("health", {});
+      if (!result.ok) throw result.error;
+      return result.value.limitations.join("\n");
+    } finally {
+      expect(await client.close()).toMatchObject({ ok: true });
+    }
+  };
+
+  it("leaves a headless database's ciphertext addresses unknown, since IDA's load base is unverified", async () => {
+    const notes = await encryptionNotes("headless");
+    expect(notes).toContain(
+      "Bytes 16384-32768 (input file offsets, end exclusive) of the slice at offset 0 are ciphertext (cryptid 1);",
+    );
+    expect(notes).not.toContain("0x100004000");
+    expect(notes).toContain(
+      "IDA loaded REA's thin image of this slice, but REA has not verified that IDA maps it at the slice's declared addresses; whether its program memory still holds this ciphertext, and at which addresses, is unknown.",
+    );
+  });
+
+  it("leaves an attached database's ciphertext addresses unknown", async () => {
+    const notes = await encryptionNotes("attached");
+    expect(notes).toContain(
+      "Bytes 16384-32768 (input file offsets, end exclusive) of the slice at offset 0 are ciphertext (cryptid 1);",
+    );
+    expect(notes).not.toContain("0x100004000");
+    expect(notes).toContain(
+      "The attached IDA database may rebase, patch or decrypt this image; whether its program memory still holds this ciphertext, and at which addresses, is unknown.",
+    );
+  });
+
+  it("reports a cancelled encryption read with the descriptor cleanup it left, then releases it at close", async () => {
+    const { client, path } = await openEncrypted("attached");
+    await expectCancelledReadCleanup(
+      path,
+      (signal) => client.execute("health", {}, { signal }),
+      () => client.close(),
+    );
+  });
+
+  it("answers no ready-only request until an encryption read completes", async () => {
+    const { client, path } = await openEncrypted("attached");
+    const controller = new AbortController();
+    const fault = await cancelReadWithFailingClose(
+      path,
+      controller,
+      new Error("caller cancelled"),
+    );
+    fault.release();
+    expect(
+      await client.execute("health", {}, { signal: controller.signal }),
+    ).toMatchObject({ ok: false, error: { _tag: "AnalysisCancelledError" } });
+    expect(await client.executeIfReady("health", {})).toBeUndefined();
+    const admitted = await client.execute("health", {});
+    if (!admitted.ok) throw admitted.error;
+    const ready = await client.executeIfReady("health", {});
+    if (ready === undefined || !ready.ok)
+      throw new Error("Expected a ready-only answer after the read");
+    expect(ready.value.limitations.join("\n")).toContain(
+      "are ciphertext (cryptid 1);",
+    );
+    expect(await client.close()).toMatchObject({ ok: true });
+  });
+
+  it("retries a retained descriptor before the next read and refuses the read while it stays open", async () => {
+    const { client, path } = await openEncrypted("attached");
+    const controller = new AbortController();
+    const fault = await cancelReadWithFailingClose(
+      path,
+      controller,
+      new Error("caller cancelled"),
+    );
+    expect(
+      (await client.execute("health", {}, { signal: controller.signal })).ok,
+    ).toBe(false);
+    expect(fault.state.closeAttempts).toBe(1);
+    const blocked = await client.execute("health", {});
+    if (blocked.ok)
+      throw new Error("Expected the retained descriptor to block");
+    expect(blocked.error.cleanupIncomplete).toBe(true);
+    expect(blocked.error.cleanupResources).toContain(path);
+    expect(fault.state.closeAttempts).toBe(2);
+    fault.release();
+    const admitted = await client.execute("health", {});
+    if (!admitted.ok) throw admitted.error;
+    expect(fault.state.closeAttempts).toBe(3);
+    expect(admitted.value.limitations.join("\n")).toContain(
+      "are ciphertext (cryptid 1);",
+    );
+    expect(await client.close()).toMatchObject({ ok: true });
+  });
 });

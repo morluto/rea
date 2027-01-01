@@ -15,7 +15,6 @@ fs.promises.rm = async function (path, ...args) {
   observed = true;
   if (process.env.REA_TEST_CANCEL_DURING_CLEANUP === "1")
     process.kill(process.pid, "SIGINT");
-  // Give the CLI signal handler a turn while real resource cleanup is pending.
   await new Promise((resolve) => setTimeout(resolve, 100));
   await remove.call(this, path, ...args);
   await fs.promises.writeFile(

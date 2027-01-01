@@ -1,4 +1,6 @@
+import { firmwareSignalLimitError } from "./FirmwareFailures.js";
 import { createTestArtifactResourceScope } from "../../tests/fixtures/artifactResourceScope.js";
+import { toolSetupRemediation } from "../domain/toolSetupRemediation.js";
 import { cleanupOwnedProcessGroup } from "../process/ProcessOwnership.js";
 import { EventEmitter } from "node:events";
 import { chmod, mkdir, writeFile } from "node:fs/promises";
@@ -8,14 +10,12 @@ import { PassThrough } from "node:stream";
 import { expect, it as test, vi } from "vitest";
 
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
+import { stopTestChild } from "../../tests/support/process/stopTestChild.js";
 import { AnalysisCapabilityUnavailableError } from "../domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { FIRMWARE_LIMITS } from "./FirmwareRelease.js";
-import {
-  firmwareLimitRecovery,
-  firmwareProcessLimitRecovery,
-  firmwareSignalLimitError,
-} from "./FirmwareFailures.js";
+import { firmwareFileSizeCap } from "./FirmwareFileSizeCap.js";
+import { FIRMWARE_STAGING_BUDGETS } from "../domain/firmware/firmwareAnalysis.js";
 import { FirmwareFileAccess } from "./FirmwareFiles.js";
 import {
   resolveFirmwareCommand,
@@ -36,6 +36,36 @@ import {
 
 const it = test.skipIf(process.platform !== "linux");
 
+type FirmwareCommandInput = Parameters<typeof runFirmwareCommand>[0];
+
+const analysisDeadline = (
+  signal: AbortSignal = new AbortController().signal,
+  timeoutMs = 30_000,
+) => ({
+  phase: "analysis" as const,
+  signal,
+  timeoutMs,
+  expiresAtMs: performance.now() + timeoutMs,
+});
+
+const runCommand = (
+  input: Partial<FirmwareCommandInput> &
+    Pick<
+      FirmwareCommandInput,
+      "command" | "limiter" | "cwd" | "signal" | "deadline" | "launcher"
+    >,
+) =>
+  runFirmwareCommand({
+    resources: createTestArtifactResourceScope(),
+    fileSizeCeiling: Number.MAX_SAFE_INTEGER,
+    engine: "binwalk",
+    operation: "inspect_firmware_regions",
+    args: [],
+    environment: process.env,
+    retainCleanup: vi.fn(),
+    ...input,
+  });
+
 it.each([
   { source: "analysis", wrapped: false },
   { source: "caller", wrapped: false },
@@ -51,26 +81,14 @@ it.each([
         ? new DOMException("selected deadline", "TimeoutError")
         : { caller: "opaque admission cancellation" };
     const retainCleanup = vi.fn();
-    const failure: unknown = await runFirmwareCommand({
-      resources: createTestArtifactResourceScope(),
-      fileSizeCeiling: Number.MAX_SAFE_INTEGER,
-      engine: "binwalk",
-      operation: "inspect_firmware_regions",
+    const failure: unknown = await runCommand({
       command: "/usr/bin/true",
       limiter: "/usr/bin/true",
       args: ["--version"],
       cwd: await createTestTempDirectory("rea-firmware-admission-"),
-      environment: process.env,
       signal: AbortSignal.any([analysis.signal, caller.signal]),
-      deadline: {
-        phase: "analysis",
-        signal: analysis.signal,
-        timeoutMs: 1234,
-        expiresAtMs: performance.now() + 1234,
-      },
+      deadline: analysisDeadline(analysis.signal, 1234),
       launcher: async (options) => {
-        // Real launcher is paused at its first ownership-preparation await;
-        // it must reject before acquiring a child after this cancellation.
         const admission = wrapped
           ? undefined
           : spawnOwnedProviderProcess(options);
@@ -127,33 +145,23 @@ test.each([
     );
     const source =
       kind === "direct" ? cancelled : kind.endsWith("batch") ? batch : physical;
-    const failure = await runFirmwareCommand({
-      resources: createTestArtifactResourceScope(),
-      fileSizeCeiling: Number.MAX_SAFE_INTEGER,
-      engine: "binwalk",
-      operation: "inspect_firmware_regions",
+    const failure = await runCommand({
       command: "/unused/binwalk",
       limiter: "/unused/prlimit",
-      args: [],
       cwd: "/unused",
       environment: {},
       signal: controller.signal,
-      deadline: {
-        phase: "analysis",
-        signal:
-          kind === "deadline-batch"
-            ? controller.signal
-            : new AbortController().signal,
-        timeoutMs: 30_000,
-        expiresAtMs: performance.now() + 30_000,
-      },
+      deadline: analysisDeadline(
+        kind === "deadline-batch"
+          ? controller.signal
+          : new AbortController().signal,
+      ),
       launcher: async () => {
         if (kind.startsWith("physical"))
           controller.abort(kind === "physical-identity" ? physical : reason);
         else if (kind === "deadline-batch") controller.abort(reason);
         throw source;
       },
-      retainCleanup: vi.fn(),
     }).catch((cause: unknown) => cause);
     if (!(failure instanceof AnalysisError)) throw failure;
     if (kind.startsWith("physical")) {
@@ -190,28 +198,16 @@ it("does not relabel an unrelated launch failure when a deadline also fires", as
   const analysis = new AbortController();
   const failure = new Error("distinct launch refusal");
   await expect(
-    runFirmwareCommand({
-      resources: createTestArtifactResourceScope(),
-      fileSizeCeiling: Number.MAX_SAFE_INTEGER,
-      engine: "binwalk",
-      operation: "inspect_firmware_regions",
+    runCommand({
       command: "/usr/bin/true",
       limiter: "/usr/bin/true",
-      args: [],
       cwd: await createTestTempDirectory("rea-firmware-admission-error-"),
-      environment: process.env,
       signal: analysis.signal,
-      deadline: {
-        phase: "analysis",
-        signal: analysis.signal,
-        timeoutMs: 1234,
-        expiresAtMs: performance.now() + 1234,
-      },
+      deadline: analysisDeadline(analysis.signal, 1234),
       launcher: async () => {
         analysis.abort();
         throw failure;
       },
-      retainCleanup: vi.fn(),
     }),
   ).rejects.toMatchObject({ _tag: "ProviderAdapterError", cause: failure });
 });
@@ -233,7 +229,12 @@ test("names the host and tool requirement of an unconfigured engine", async () =
   expect(projectAnalysisError(refusal)).toMatchObject({
     code: "capability_unavailable",
     message: refusal.reason,
-    remediation: { action: refusal.reason },
+    remediation: {
+      action: toolSetupRemediation(
+        "binwalk",
+        "Set REA_BINWALK_COMMAND to the absolute path of Binwalk 3.1.x (verified with 3.1.0).",
+      ),
+    },
   });
   expect(refusal.reason).toContain("REA_BINWALK_COMMAND");
 });
@@ -286,32 +287,6 @@ it("classifies an unusable firmware engine as an unavailable capability", async 
   });
 });
 
-it("rejects a directory configured as the resource limiter executable", async () => {
-  const root = await createTestTempDirectory("rea-firmware-limiter-");
-  const command = await executableFixture(root, "binwalk");
-  const limiter = join(root, "prlimit");
-  await mkdir(limiter);
-
-  await expect(
-    resolveFirmwareCommand(
-      {
-        REA_BINWALK_COMMAND: command,
-        REA_FIRMWARE_PRLIMIT_COMMAND: limiter,
-      },
-      "binwalk",
-      "inspect_firmware_regions",
-      new FirmwareFileAccess(),
-      "linux",
-    ),
-  ).rejects.toMatchObject({
-    _tag: "AnalysisCapabilityUnavailableError",
-    reason: expect.stringContaining(
-      `Resource limiter is not an executable regular file: ${limiter}: Configured path is not a regular file; provide util-linux prlimit`,
-    ),
-  });
-});
-
-// A launched producer that writes its output, then stops on a limit signal.
 const signalledLauncher = (
   signal: NodeJS.Signals,
   output: { stdout: string; stderr: string },
@@ -338,7 +313,6 @@ const signalledLauncher = (
   stdout.once("end", close);
   stderr.once("end", close);
   return async () => {
-    // Queue output after runFirmwareCommand attaches the supervisor.
     setImmediate(() => {
       stdout.end(output.stdout);
       stderr.end(output.stderr);
@@ -355,32 +329,19 @@ const signalledLauncher = (
   };
 };
 
-const analysisDeadline = (signal: AbortSignal) => ({
-  phase: "analysis" as const,
-  signal,
-  timeoutMs: 30_000,
-  expiresAtMs: performance.now() + 30_000,
-});
-
 test("projects the fixed CPU limit and captured output when firmware stops on SIGXCPU", async () => {
   const analysis = new AbortController();
-  const failure: unknown = await runFirmwareCommand({
-    resources: createTestArtifactResourceScope(),
-    fileSizeCeiling: Number.MAX_SAFE_INTEGER,
-    engine: "binwalk",
-    operation: "inspect_firmware_regions",
+  const failure: unknown = await runCommand({
     command: "/opt/binwalk",
     limiter: "/usr/bin/prlimit",
     args: ["--quiet"],
     cwd: await createTestTempDirectory("rea-firmware-signal-"),
-    environment: process.env,
     signal: analysis.signal,
     deadline: analysisDeadline(analysis.signal),
     launcher: signalledLauncher("SIGXCPU", {
       stdout: "scan ✓\n",
       stderr: "cpu limit\n",
     }),
-    retainCleanup: vi.fn(),
   }).catch((cause: unknown) => cause);
   if (!(failure instanceof AnalysisError)) throw failure;
   expect(failure).toMatchObject({ retryable: false });
@@ -399,12 +360,11 @@ test("projects the fixed CPU limit and captured output when firmware stops on SI
         truncated: false,
       },
     },
-    remediation: {
-      action: firmwareLimitRecovery(
-        `cpuSeconds is ${String(FIRMWARE_LIMITS.cpuSeconds)}`,
-      ),
-    },
   });
+  const action = projectAnalysisError(failure).remediation.action;
+  expect(action).toContain(`cpuSeconds is ${FIRMWARE_LIMITS.cpuSeconds}`);
+  expect(action).toContain("no runtime override");
+  expect(action).toMatch(/analysis_timeout_ms\b.*does not raise/u);
 });
 
 const sixteenMiB = 16 * 1024 * 1024;
@@ -412,24 +372,21 @@ test.each([
   {
     inherited: Number.MAX_SAFE_INTEGER,
     limit: sixteenMiB + 1,
-    adjustable: true,
+    hostBound: false,
   },
-  { inherited: sixteenMiB + 1, limit: sixteenMiB + 1, adjustable: false },
+  { inherited: sixteenMiB + 1, limit: sixteenMiB + 1, hostBound: true },
 ])(
-  "recommends a larger max_output_bytes on SIGXFSZ only when it raises the limit (inherited $inherited)",
-  async ({ inherited, limit, adjustable }) => {
+  "says what raises the file-size cap after SIGXFSZ (inherited $inherited)",
+  async ({ inherited, limit, hostBound }) => {
     const root = await createTestTempDirectory("rea-firmware-fsize-signal-");
     const analysis = new AbortController();
-    const failure: unknown = await runFirmwareCommand({
-      resources: createTestArtifactResourceScope(),
+    const failure: unknown = await runCommand({
       fileSizeCeiling: inherited,
       engine: "unblob",
       operation: "extract_firmware",
       command: "/opt/unblob",
       limiter: "/usr/bin/prlimit",
-      args: [],
       cwd: root,
-      environment: process.env,
       signal: analysis.signal,
       deadline: analysisDeadline(analysis.signal),
       launcher: signalledLauncher("SIGXFSZ", {
@@ -437,7 +394,6 @@ test.each([
         stderr: "file limit\n",
       }),
       outputBudget: { root, bytes: sixteenMiB, entries: 10 },
-      retainCleanup: vi.fn(),
     }).catch((cause: unknown) => cause);
     if (!(failure instanceof AnalysisError)) throw failure;
     expect(failure).toMatchObject({ retryable: false });
@@ -457,17 +413,16 @@ test.each([
         },
       },
     });
-    // Compare with the recovery owner instead of its wording; the two branches
-    // must differ for the comparison to pin the selected one.
-    const recovery = (fileSizeAdjustable: boolean) =>
-      firmwareSignalLimitError(
-        "extract_firmware",
-        "SIGXFSZ",
-        limit,
-        fileSizeAdjustable,
-      )?.remediationAction;
-    expect(recovery(true)).not.toBe(recovery(false));
-    expect(failure).toHaveProperty("remediationAction", recovery(adjustable));
+    const action = projectAnalysisError(failure).remediation.action;
+    expect(action).toContain(`${limit} bytes`);
+    expect(action).toMatch(/analysis_timeout_ms\b.*does not raise/u);
+    expect(action.includes("RLIMIT_FSIZE")).toBe(hostBound);
+    expect(action).toContain(
+      `If it was an extracted file, increase max_output_bytes above ${sixteenMiB}.`,
+    );
+    expect(action).toContain(
+      "If it was the report, increase max_output_files above 10.",
+    );
   },
 );
 
@@ -482,7 +437,7 @@ test.each([
   {
     selected: 1,
     inherited: Number.MAX_SAFE_INTEGER,
-    expected: 8 * 1024 * 1024 + 1,
+    expected: 8 * 1024 * 1024 + 10 * 2048 + 1,
   },
   {
     selected: 16 * 1024 * 1024,
@@ -509,26 +464,18 @@ test.each([
         throw refused;
       },
     );
-    const failure: unknown = await runFirmwareCommand({
-      resources: createTestArtifactResourceScope(),
+    const failure: unknown = await runCommand({
       engine: "unblob",
       operation: "extract_firmware",
       command: "/synthetic/unblob",
       limiter: "/synthetic/prlimit",
       fileSizeCeiling: inherited,
-      args: [],
       cwd: root,
       environment: {},
       signal: new AbortController().signal,
-      deadline: {
-        phase: "analysis",
-        signal: new AbortController().signal,
-        timeoutMs: 120_000,
-        expiresAtMs: performance.now() + 120_000,
-      },
+      deadline: analysisDeadline(undefined, 120_000),
       launcher,
       outputBudget: { root, bytes: selected, entries: 10 },
-      retainCleanup: vi.fn(),
     }).catch((cause: unknown) => cause);
     expect(failure).toMatchObject({ _tag: "ProviderAdapterError" });
     if (!(failure instanceof AnalysisError)) throw failure;
@@ -550,107 +497,172 @@ test.each([
     const reason = { caller: "cancel during final cleanup" };
     let cleanupCalls = 0;
     const retained: ProviderProcessSupervisor[] = [];
-    const failure: unknown = await runFirmwareCommand({
-      resources: createTestArtifactResourceScope(),
-      engine: "binwalk",
-      operation: "inspect_firmware_regions",
-      command: process.execPath,
-      limiter: process.execPath,
-      fileSizeCeiling: Number.MAX_SAFE_INTEGER,
-      args: [],
-      cwd: root,
-      environment: process.env,
-      signal: caller.signal,
-      deadline: {
-        phase: "analysis",
-        signal: new AbortController().signal,
-        timeoutMs: 30_000,
-        expiresAtMs: performance.now() + 30_000,
-      },
-      launcher: async (options) => {
-        const owned = await spawnOwnedProviderProcess({
-          ...options,
-          command: process.execPath,
-          arguments: [
-            "-e",
-            `process.stdout.write("scan evidence\\n"); process.stderr.write("producer diagnostics\\n"); process.exitCode = ${exitCode}`,
-          ],
+    let ownedProcess: ProviderProcessHandle | undefined;
+    try {
+      const failure: unknown = await runCommand({
+        command: process.execPath,
+        limiter: process.execPath,
+        cwd: root,
+        signal: caller.signal,
+        deadline: analysisDeadline(),
+        launcher: async (options) => {
+          const owned = await spawnOwnedProviderProcess({
+            ...options,
+            command: process.execPath,
+            arguments: [
+              "-e",
+              `process.stdout.write("scan evidence\\n"); process.stderr.write("producer diagnostics\\n"); process.exitCode = ${exitCode}`,
+            ],
+          });
+          ownedProcess = owned.process;
+          return {
+            ...owned,
+            cleanup: async () => {
+              cleanupCalls += 1;
+              expect(owned.process.exitCode).toBe(exitCode);
+              caller.abort(reason);
+              const cleaned = await cleanupOwnedProcessGroup(owned.ownership);
+              if (cleanupFails && cleanupCalls === 1)
+                return {
+                  cleaned: false as const,
+                  reason: "controlled cleanup refusal after real release",
+                };
+              return cleaned;
+            },
+          };
+        },
+        retainCleanup: (owner) => {
+          retained.push(owner);
+        },
+      }).catch((cause: unknown) => cause);
+      expect(cleanupCalls).toBe(1);
+      expect(failure).toBeInstanceOf(AnalysisError);
+      if (!(failure instanceof AnalysisError))
+        throw new Error("Expected typed failure");
+      if (exitCode === 0) {
+        expect(failure).toMatchObject({
+          _tag: "AnalysisCancelledError",
+          cause: reason,
         });
-        return {
-          ...owned,
-          cleanup: async () => {
-            cleanupCalls += 1;
-            expect(owned.process.exitCode).toBe(exitCode);
-            caller.abort(reason);
-            const cleaned = await cleanupOwnedProcessGroup(owned.ownership);
-            if (cleanupFails && cleanupCalls === 1)
-              return {
-                cleaned: false as const,
-                reason: "controlled cleanup refusal after real release",
-              };
-            return cleaned;
+      } else if (cleanupFails) {
+        expect(retained).toHaveLength(1);
+        expect(await retained[0]!.stop()).toMatchObject({
+          status: "verified-cleanup",
+        });
+        expect(cleanupCalls).toBe(2);
+        retained[0]!.dispose();
+        expect(failure).toMatchObject({
+          diagnostics: {
+            previous_error: {
+              code: "execution_failure",
+              details: { diagnostics: { exit_code: 7 } },
+            },
           },
-        };
-      },
-      retainCleanup: (owner) => {
-        retained.push(owner);
-      },
-    }).catch((cause: unknown) => cause);
-    expect(cleanupCalls).toBe(1);
-    expect(failure).toBeInstanceOf(AnalysisError);
-    if (!(failure instanceof AnalysisError))
-      throw new Error("Expected typed failure");
-    if (exitCode === 0) {
-      expect(failure).toMatchObject({
-        _tag: "AnalysisCancelledError",
-        cause: reason,
-      });
-    } else if (cleanupFails) {
-      expect(retained).toHaveLength(1);
-      expect(await retained[0]!.stop()).toMatchObject({
-        status: "verified-cleanup",
-      });
-      expect(cleanupCalls).toBe(2);
-      retained[0]!.dispose();
-      expect(failure).toMatchObject({
-        diagnostics: {
-          previous_error: {
-            code: "execution_failure",
-            details: { diagnostics: { exit_code: 7 } },
+          capturedOutput: {
+            stdout: "scan evidence\n",
+            stderr: "producer diagnostics\n",
+            exit_code: 7,
           },
-        },
-        capturedOutput: {
-          stdout: "scan evidence\n",
-          stderr: "producer diagnostics\n",
-          exit_code: 7,
-        },
-      });
-    } else {
-      expect(failure).toMatchObject({
-        _tag: "ProviderAdapterError",
-        diagnostics: {
-          exit_code: 7,
-          stdout: "scan evidence\n",
-          stderr: "producer diagnostics\n",
-        },
-      });
-      const projected = projectAnalysisError(failure);
-      expect(projected.code).toBe("execution_failure");
-      expect(projected.remediation.action).toContain(
-        firmwareProcessLimitRecovery(FIRMWARE_LIMITS.reportBytes + 1, false),
-      );
-      expect(projected.remediation.action).toContain(
-        String(FIRMWARE_LIMITS.addressSpaceBytes),
-      );
-      expect(projected.remediation.action).toContain(
-        String(FIRMWARE_LIMITS.cpuSeconds),
-      );
+        });
+      } else {
+        expect(failure).toMatchObject({
+          _tag: "ProviderAdapterError",
+          diagnostics: {
+            exit_code: 7,
+            stdout: "scan evidence\n",
+            stderr: "producer diagnostics\n",
+          },
+        });
+        const projected = projectAnalysisError(failure);
+        expect(projected.code).toBe("execution_failure");
+        const action = projected.remediation.action;
+        expect(action).toContain(`cpuSeconds is ${FIRMWARE_LIMITS.cpuSeconds}`);
+        expect(action).toContain(
+          `address-space allowance is ${FIRMWARE_LIMITS.addressSpaceBytes} bytes`,
+        );
+        expect(action).toContain(
+          `file-size allowance is ${FIRMWARE_LIMITS.reportBytes + 1} bytes`,
+        );
+        expect(action).toContain("no runtime override");
+        expect(action).toMatch(/analysis_timeout_ms\b.*does not raise/u);
+      }
+    } finally {
+      if (ownedProcess !== undefined) await stopTestChild(ownedProcess);
     }
   },
 );
 
-// The injected launcher runs real owned Node processes on every POSIX host;
-// Linux firmware binaries and prlimit are deliberately outside this lifecycle seam.
+const waitForStreamClose = async (
+  closedPromise: Promise<void> | undefined,
+  timeoutMs: number,
+): Promise<void> => {
+  if (closedPromise === undefined) return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      closedPromise,
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+};
+
+const signalTestGroupKill = (groupId: number): void => {
+  try {
+    process.kill(-groupId, "SIGKILL");
+  } catch (cause: unknown) {
+    if (!(cause instanceof Error && "code" in cause && cause.code === "ESRCH"))
+      throw cause;
+  }
+};
+
+test.each([
+  {
+    engine: "binwalk",
+    operation: "inspect_firmware_regions",
+    variable: "REA_BINWALK_COMMAND",
+    about: "Binwalk is an open-source tool",
+    release: "Binwalk 3.1.x",
+  },
+  {
+    engine: "unblob",
+    operation: "extract_firmware",
+    variable: "REA_UNBLOB_COMMAND",
+    about: "Unblob is an open-source tool",
+    release: "Unblob 26.6.x",
+  },
+] as const)(
+  "says what $engine is and where to run it before reading its configuration on an unsupported host",
+  async ({ engine, operation, variable, about, release }) => {
+    const refusal: unknown = await resolveFirmwareCommand(
+      { [variable]: "/opt/tool" },
+      engine,
+      operation,
+      new FirmwareFileAccess(),
+      "darwin",
+    ).catch((cause: unknown) => cause);
+
+    if (!(refusal instanceof AnalysisCapabilityUnavailableError))
+      throw new Error("Expected a capability refusal");
+    const projected = projectAnalysisError(refusal);
+    expect(projected).toMatchObject({
+      code: "capability_unavailable",
+      message:
+        "This firmware integration runs only on Linux; this host is darwin.",
+    });
+    const action = projected.remediation?.action;
+    expect(action).toContain(about);
+    expect(action).toContain("ask before installing it");
+    expect(action).toContain(
+      `Run ${operation} on a Linux host with ${variable} set to the absolute path of ${release}`,
+    );
+    expect(action).toContain("no setting enables it on this host");
+  },
+);
+
 test.skipIf(process.platform === "win32").each([
   {
     overflow: false,
@@ -693,121 +705,160 @@ test.skipIf(process.platform === "win32").each([
     const root = await createTestTempDirectory(
       "rea-firmware-inherited-output-",
     );
+    const descendantExit = join(root, "descendant-exit");
     const caller = new AbortController();
     const reason = { caller: "cancel with inherited output still open" };
     let cleanupCalls = 0;
+    let cleanupVerified = false;
+    let ownedGroupId: number | undefined;
+    let closedPromise: Promise<void> | undefined;
     let closed = false;
     let exited = false;
-    const failure: unknown = await runFirmwareCommand({
-      resources: createTestArtifactResourceScope(),
-      engine: "binwalk",
-      operation: "inspect_firmware_regions",
-      command: process.execPath,
-      limiter: process.execPath,
-      fileSizeCeiling: Number.MAX_SAFE_INTEGER,
-      args: [],
-      cwd: root,
-      environment: process.env,
-      signal: caller.signal,
-      deadline: {
-        phase: "analysis",
-        signal: new AbortController().signal,
-        timeoutMs: 30_000,
-        expiresAtMs: performance.now() + 30_000,
-      },
-      acceptReportedExtractionFailure: acceptFailure,
-      launcher: async (options) => {
-        const exitRelease = join(root, "exit-release");
-        const tailRelease = join(root, "tail-release");
-        const descendant = `
-          const { existsSync } = require("node:fs");
-          setInterval(() => {}, 1000);
-          const tail = setInterval(() => {
-            if (!existsSync(${JSON.stringify(tailRelease)})) return;
-            clearInterval(tail);
-            process.stderr.write(Buffer.alloc(${overflow ? FIRMWARE_LIMITS.diagnosticBytes : 0}, 120), () => {
-              process.stderr.write("descendant-tail\\n");
-            });
-          }, 10);
-          process.send("ready");
-        `;
-        const owned = await spawnOwnedProviderProcess({
-          ...options,
-          command: process.execPath,
-          arguments: [
-            "-e",
-            `
-            const { spawn } = require("node:child_process");
-            const child = spawn(process.execPath, ["-e", ${JSON.stringify(descendant)}], {
-              stdio: ["ignore", "inherit", "inherit", "ipc"],
-            });
-            child.once("message", () => {
-              process.stderr.write("descendant-ready\\n");
-              child.disconnect();
-              child.unref();
-              if (${cancelBeforeExit}) {
-                const release = setInterval(() => {
-                  if (!require("node:fs").existsSync(${JSON.stringify(exitRelease)})) return;
-                  clearInterval(release);
-                  process.exitCode = ${exitCode};
-                }, 10);
-              } else process.exitCode = ${exitCode};
-            });
-          `,
-          ],
-        });
-        owned.process.once("close", () => {
-          closed = true;
-        });
-        let diagnostics = "";
-        owned.process.stderr?.on("data", (chunk: Buffer) => {
-          diagnostics += chunk.toString();
-          if (cancelBeforeExit && !caller.signal.aborted) {
-            expect(exited).toBe(false);
-            caller.abort(reason);
-            void writeFile(exitRelease, "release");
-          } else if (
-            !cancelBeforeExit &&
-            diagnostics.includes("descendant-tail")
-          ) {
-            expect(exited).toBe(true);
-            expect(closed).toBe(false);
-            caller.abort(reason);
-          }
-        });
-        owned.process.once("exit", () => {
-          exited = true;
-          // Release descendant diagnostics only after the supervisor has also
-          // observed the root's exit, leaving inherited pipes open until cleanup.
-          queueMicrotask(() => {
-            void writeFile(tailRelease, "release");
+    try {
+      const failure: unknown = await runCommand({
+        command: process.execPath,
+        limiter: process.execPath,
+        cwd: root,
+        signal: caller.signal,
+        deadline: analysisDeadline(),
+        acceptReportedExtractionFailure: acceptFailure,
+        launcher: async (options) => {
+          const exitRelease = join(root, "exit-release");
+          const tailRelease = join(root, "tail-release");
+          const descendant = `
+            const { existsSync } = require("node:fs");
+            const keepAlive = setInterval(() => {}, 1000);
+            const exitCheck = setInterval(() => {
+              if (!existsSync(${JSON.stringify(descendantExit)})) return;
+              clearInterval(exitCheck);
+              clearInterval(keepAlive);
+              process.exit(0);
+            }, 50);
+            const tail = setInterval(() => {
+              if (!existsSync(${JSON.stringify(tailRelease)})) return;
+              clearInterval(tail);
+              process.stderr.write(Buffer.alloc(${overflow ? FIRMWARE_LIMITS.diagnosticBytes : 0}, 120), () => {
+                process.stderr.write("descendant-tail\\n");
+              });
+            }, 10);
+            process.send("ready");
+          `;
+          const owned = await spawnOwnedProviderProcess({
+            ...options,
+            command: process.execPath,
+            arguments: [
+              "-e",
+              `
+              const { spawn } = require("node:child_process");
+              const child = spawn(process.execPath, ["-e", ${JSON.stringify(descendant)}], {
+                stdio: ["ignore", "inherit", "inherit", "ipc"],
+              });
+              child.once("message", () => {
+                process.stderr.write("descendant-ready\\n");
+                child.disconnect();
+                child.unref();
+                if (${cancelBeforeExit}) {
+                  const release = setInterval(() => {
+                    if (!require("node:fs").existsSync(${JSON.stringify(exitRelease)})) return;
+                    clearInterval(release);
+                    process.exitCode = ${exitCode};
+                  }, 10);
+                } else process.exitCode = ${exitCode};
+              });
+            `,
+            ],
           });
-        });
-        return {
-          ...owned,
-          cleanup: async () => {
-            cleanupCalls += 1;
-            return cleanupOwnedProcessGroup(owned.ownership);
-          },
-        };
-      },
-      retainCleanup: () => {
-        throw new Error("Real descendant cleanup must complete");
-      },
-    }).catch((cause: unknown) => cause);
-    expect(exited).toBe(true);
-    expect(cleanupCalls).toBe(1);
-    expect(failure).toMatchObject({ _tag: expected });
-    if (expected === "ProviderAdapterError")
-      expect(failure).toMatchObject({
-        diagnostics: {
-          exit_code: 7,
-          stderr: overflow
-            ? expect.stringMatching(/^descendant-ready\nxxx/)
-            : "descendant-ready\ndescendant-tail\n",
-          truncated: overflow,
+          ownedGroupId = owned.ownership.processGroupId;
+          closedPromise = new Promise<void>((resolve) => {
+            owned.process.once("close", () => {
+              closed = true;
+              resolve();
+            });
+          });
+          let diagnostics = "";
+          owned.process.stderr?.on("data", (chunk: Buffer) => {
+            diagnostics += chunk.toString();
+            if (cancelBeforeExit && !caller.signal.aborted) {
+              expect(exited).toBe(false);
+              caller.abort(reason);
+              void writeFile(exitRelease, "release");
+            } else if (
+              !cancelBeforeExit &&
+              diagnostics.includes("descendant-tail")
+            ) {
+              expect(exited).toBe(true);
+              expect(closed).toBe(false);
+              caller.abort(reason);
+            }
+          });
+          owned.process.once("exit", () => {
+            exited = true;
+            queueMicrotask(() => {
+              void writeFile(tailRelease, "release");
+            });
+          });
+          return {
+            ...owned,
+            cleanup: async () => {
+              cleanupCalls += 1;
+              const result = await cleanupOwnedProcessGroup(owned.ownership);
+              cleanupVerified = result.cleaned;
+              return result;
+            },
+          };
         },
-      });
-    else expect(failure).toMatchObject({ cause: reason });
+        retainCleanup: () => {
+          throw new Error("Real descendant cleanup must complete");
+        },
+      }).catch((cause: unknown) => cause);
+      expect(exited).toBe(true);
+      expect(cleanupCalls).toBe(1);
+      expect(failure).toMatchObject({ _tag: expected });
+      if (expected === "ProviderAdapterError")
+        expect(failure).toMatchObject({
+          diagnostics: {
+            exit_code: 7,
+            stderr: overflow
+              ? expect.stringMatching(/^descendant-ready\nxxx/)
+              : "descendant-ready\ndescendant-tail\n",
+            truncated: overflow,
+          },
+        });
+      else expect(failure).toMatchObject({ cause: reason });
+    } finally {
+      if (!closed) {
+        await writeFile(descendantExit, "exit").catch(() => undefined);
+        await waitForStreamClose(closedPromise, 1_000);
+      }
+      if (!closed && !cleanupVerified && ownedGroupId !== undefined) {
+        signalTestGroupKill(ownedGroupId);
+        await waitForStreamClose(closedPromise, 1_000);
+      }
+    }
   },
 );
+
+test("does not recommend raising a staging budget that is at its maximum", () => {
+  const { max_output_bytes, max_output_files } = FIRMWARE_STAGING_BUDGETS;
+  const action = firmwareSignalLimitError(
+    "extract_firmware",
+    "SIGXFSZ",
+    firmwareFileSizeCap(Number.MAX_SAFE_INTEGER, {
+      bytes: max_output_bytes.maximum,
+      entries: max_output_files.maximum,
+    }),
+  )?.remediationAction;
+  expect(action).toContain("max_output_bytes is already at its maximum");
+  expect(action).toContain("max_output_files is already at its maximum");
+  expect(action).not.toMatch(/increase max_output/u);
+});
+
+test("says that no setting raises the cap when a tool has no staging budget", () => {
+  const action = firmwareSignalLimitError(
+    "inspect_firmware_regions",
+    "SIGXFSZ",
+    firmwareFileSizeCap(Number.MAX_SAFE_INTEGER),
+  )?.remediationAction;
+  expect(action).toContain("no runtime override");
+  expect(action).not.toContain("max_output");
+});

@@ -23,7 +23,6 @@ it("preserves observed WebSocket frames and tracks unknown opcode and payload fa
   );
   const socket = events.webSocketConnectionsById.get("socket");
   if (socket === undefined) throw new Error("Expected the approved WebSocket");
-  // Each row states the retained opcode, size and shape after the raw fields.
   const cases = [
     ["continuation", { opcode: 0, payloadData: "" }, 0, 0, "binary"],
     ["missing opcode", { payloadData: "" }, null, null, null],
@@ -85,4 +84,34 @@ it("preserves observed WebSocket frames and tracks unknown opcode and payload fa
       socket,
     ).success,
   ).toBe(true);
+});
+
+it("drops WebSocket connections to origins that were not approved", () => {
+  const events = new CdpCaptureEvents(
+    inspectWebPageInputSchema.parse({
+      cdp_endpoint: "http://127.0.0.1:9222",
+      allowed_origins: ["https://example.test"],
+      target_id: "page",
+    }),
+    new Set(["https://example.test"]),
+  );
+  for (const [requestId, url] of [
+    ["approved", "wss://example.test/live"],
+    ["other-host", "wss://outside.invalid/live"],
+    ["other-scheme", "ws://example.test/live"],
+  ])
+    events.ingest(
+      receiveCdpEvent({
+        method: "Network.webSocketCreated",
+        params: { requestId, url },
+      }),
+    );
+  expect([...events.webSocketConnectionsById.keys()]).toEqual(["approved"]);
+  expect(events.completeness.snapshot().excluded).toEqual([
+    {
+      section: "websocket_connections",
+      reason: "disallowed_origin",
+      count: 2,
+    },
+  ]);
 });

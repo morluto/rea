@@ -3,15 +3,15 @@ import { z } from "zod";
 import type { TargetFormatHint } from "../targetFormats.js";
 import { ESP_PARTITION_TABLE_SECTOR_BYTES } from "./espPartitionTable.js";
 
-/** A 32-bit flash address written as `0x`-prefixed hexadecimal. */
-export const espFlashAddressSchema = z.string().regex(/^0x[0-9a-fA-F]{1,8}$/u, {
-  message: "must be a hexadecimal flash address of the form 0x…",
-});
+export const espFlashAddressSchema = z
+  .string()
+  .regex(/^0[xX][0-9a-fA-F]{1,8}$/u, {
+    message: "must be a hexadecimal flash address with a 0x or 0X prefix",
+  });
 
 export const parseEspFlashAddress = (text: string): number =>
   Number.parseInt(text.slice(2), 16);
 
-/** Describe the format and flash-input pairing without performing I/O. */
 export const espFlashSelectionError = (input: {
   readonly format?: TargetFormatHint | undefined;
   readonly flashOffset?: number | undefined;

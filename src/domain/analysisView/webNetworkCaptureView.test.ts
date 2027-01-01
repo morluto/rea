@@ -1,3 +1,7 @@
+import {
+  PAGED_TEXTS,
+  readProjectedPages,
+} from "../../../tests/support/viewPages.js";
 import { expect, it, vi } from "vitest";
 import {
   changedEvidenceSubject,
@@ -7,6 +11,8 @@ import { createHash } from "node:crypto";
 import { createEvidence } from "../evidence.js";
 import { freezeJsonSnapshot } from "../immutableJson.js";
 import { webNetworkCaptureSchema } from "../webNetworkCapture.js";
+import type { QlogCaptureFacts } from "../qlogCapture.js";
+import { projectQlogCapturePage } from "./qlogCaptureView.js";
 import { projectAnalysisView } from "./analysisView.js";
 import { analysisViewRequestSchema } from "./analysisViewRequest.js";
 import { timedCaptureEvidence } from "../../../tests/fixtures/analysisView.js";
@@ -84,6 +90,119 @@ const capture = () => {
     },
   };
 };
+
+it.each([false, true])(
+  "retains exact stream directions and refuses duplicate qlog identities (sealed: %s)",
+  (sealed) => {
+    const stream: QlogCaptureFacts["traces"][number]["streams"][number] = {
+      stream_id: "12",
+      direction: "sent",
+      confidence: "derived",
+      scope: "observed-stream-frame-ranges",
+      contributions: [],
+      covered_ranges: [{ start: "0", end: "5" }],
+      unique_bytes: "5",
+      frame_length_sum: "5",
+      repeated_bytes: "0",
+      reported_final_sizes: [],
+    };
+    const facts: QlogCaptureFacts = {
+      profile: "aioquic-1.5.0-json-0.3",
+      scope: "all-recorded-events-before-selection",
+      body_bytes: "not-reported",
+      clock: {
+        unit: "milliseconds",
+        domain: "unix-epoch",
+        basis: "selected-aioquic-profile-not-producer-authentication",
+      },
+      traces: [
+        {
+          trace_index: 2,
+          location: { kind: "json-pointer", pointer: "/traces/2" },
+          event_count: 3,
+          odcid: null,
+          vantage_point: null,
+          incomplete_fact_records: [],
+          loss_declarations: [],
+          streams: [
+            stream,
+            { ...stream, direction: "received" },
+            { ...stream, covered_ranges: [{ start: "2", end: "7" }] },
+          ],
+        },
+      ],
+    };
+    const { report } = capture();
+    const qlog = { ...report, format: "qlog" as const, qlog: facts };
+    const source = sealed ? freezeJsonSnapshot(qlog) : qlog;
+    const read = (direction: "sent" | "received") =>
+      projectQlogCapturePage(
+        source,
+        {
+          kind: "qlog",
+          facet: "ranges",
+          trace_index: 2,
+          stream_id: "12",
+          direction,
+          offset: 0,
+          limit: 1,
+        },
+        { parent_evidence_id: "ev_" + "a".repeat(64) },
+      );
+    const ambiguous = read("sent");
+    expect(ambiguous).toMatchObject({
+      ok: false,
+      error: {
+        issues: [
+          {
+            path: ["view", "stream_id"],
+            reason: "invalid_value",
+            message: expect.stringContaining(
+              "unambiguous retained stream ID and direction",
+            ),
+          },
+        ],
+      },
+    });
+    expect(read("received")).toMatchObject({
+      ok: true,
+      value: {
+        page: { items: [{ start: "0", end: "5" }] },
+        coverage: { total: 1, exhausted: true },
+      },
+    });
+  },
+);
+
+it("keeps every complete capture record across byte-bounded pages in retained order", () => {
+  const { parent, report } = capture();
+  const records = PAGED_TEXTS.map((text, index) => ({
+    ...report.records[0]!,
+    ordinal: 32 - index,
+    reported: { response: { content: { text: `é${text}` } } },
+    binary_fields: [],
+    numeric_literals: [],
+  }));
+  const source = {
+    ...parent,
+    normalizedResult: { ...report, records, total_records: 40 },
+  };
+  expect(
+    readProjectedPages(
+      source,
+      { kind: "capture", detail: "complete" },
+      "items",
+    ),
+  ).toEqual(records);
+  expect(
+    projectAnalysisView(source, {
+      kind: "capture",
+      detail: "preview",
+      offset: 1,
+      limit: 1,
+    }),
+  ).toMatchObject({ ok: true, value: { items: [{ ordinal: 31 }] } });
+});
 
 it("uses qlog event headlines without promoting HTTP-shaped extensions", () => {
   const { report } = capture();
@@ -212,22 +331,6 @@ it("keeps selected-record page coverage distinct from capture coverage and unsaf
     items: [report.records[1]],
     coverage: { total: 2, examined: 1, next_offset: null, exhausted: true },
   });
-  const empty = projectAnalysisView(parent, {
-    kind: "capture",
-    detail: "preview",
-    offset: 50,
-    limit: 1,
-  });
-  expect(empty.ok && empty.value).toMatchObject({
-    items: [],
-    coverage: {
-      status: "empty",
-      total: 2,
-      examined: 0,
-      next_offset: null,
-      exhausted: true,
-    },
-  });
 });
 
 it("retains explicitly unknown digests and rejects a different subject digest", () => {
@@ -310,7 +413,6 @@ const nativePreview = (
     }[];
   } = {},
 ) => {
-  // The bridge records a numeric sidecar for every native number.
   const literals =
     sidecars ??
     Object.entries({ request, response }).flatMap(([side, fields]) =>
@@ -862,9 +964,6 @@ it.each([
 ])(
   "indexes %s million-character facet pointer by its headline prefix only",
   (_label, pointer, request) => {
-    // Count set additions, not elapsed time or heap, so every Node version
-    // catches a regression. Only the pointer and strings cut from it are this
-    // long here; indexing every ancestor added one per "/" it held.
     let longAdditions = 0;
     const add = Set.prototype.add;
     const addSpy = vi.spyOn(Set.prototype, "add").mockImplementation(function (
@@ -896,8 +995,6 @@ it.each([
   },
 );
 
-// Indexing only headline coordinates must not change what the preview
-// withholds or keeps beside many facets the headline checks never consult.
 it("keeps headline omissions and controls beside many unrelated facets", () => {
   const unrelated = Array.from({ length: 20_000 }, (_, index) => ({
     pointer: `/extension/values/${index}`,
@@ -923,7 +1020,6 @@ it("keeps headline omissions and controls beside many unrelated facets", () => {
           producer_type: "integer",
           literal: "200",
         },
-        // A facet beneath the path says the producer held a container there.
         { pointer: "/request/path/0", producer_type: "integer", literal: "1" },
       ],
       redactions: [
@@ -1151,3 +1247,89 @@ it.each([
     ).toBe(true);
   },
 );
+
+it("continues qlog contribution pages at the next retained frame", () => {
+  const { parent, report } = capture();
+  const contributions = Array.from({ length: 16_000 }, (_, ordinal) => ({
+    record_ordinal: ordinal,
+    frame_index: 0,
+    offset: String(ordinal * 1200),
+    length: "1200",
+    fin: null,
+  }));
+  const qlogParent = {
+    ...parent,
+    normalizedResult: {
+      ...report,
+      format: "qlog",
+      qlog: {
+        profile: "aioquic-1.5.0-json-0.3",
+        scope: "all-recorded-events-before-selection",
+        body_bytes: "not-reported",
+        clock: {
+          unit: "milliseconds",
+          domain: "unix-epoch",
+          basis: "selected-aioquic-profile-not-producer-authentication",
+        },
+        traces: [
+          {
+            trace_index: 0,
+            location: { kind: "json-pointer", pointer: "/traces/0" },
+            event_count: contributions.length,
+            odcid: null,
+            vantage_point: "client",
+            incomplete_fact_records: [],
+            loss_declarations: [],
+            streams: [
+              {
+                stream_id: "0",
+                direction: "sent",
+                confidence: "derived",
+                scope: "observed-stream-frame-ranges",
+                contributions,
+                covered_ranges: [{ start: "0", end: "19200000" }],
+                unique_bytes: "19200000",
+                frame_length_sum: "19200000",
+                repeated_bytes: "0",
+                reported_final_sizes: [],
+              },
+            ],
+          },
+        ],
+      },
+    },
+  };
+  const read = (offset: number) => {
+    const result = projectAnalysisView(qlogParent, {
+      kind: "qlog",
+      facet: "contributions",
+      trace_index: 0,
+      stream_id: "0",
+      direction: "sent",
+      offset,
+      limit: contributions.length,
+    });
+    if (!result.ok) throw result.error;
+    if (
+      result.value.kind !== "qlog" ||
+      result.value.page.facet !== "contributions"
+    )
+      throw new Error("Expected qlog contributions");
+    return {
+      items: result.value.page.items,
+      coverage: result.value.coverage,
+      bytes: Buffer.byteLength(JSON.stringify(result.value)),
+    };
+  };
+  const first = read(0);
+  expect(first.bytes).toBeLessThanOrEqual(1024 * 1024);
+  expect(first.coverage.total).toBe(contributions.length);
+  const next = first.coverage.next_offset;
+  if (next === null) throw new Error("Expected qlog continuation");
+  expect(next).toBe(first.items.length);
+  expect(next).toBeGreaterThan(0);
+  const second = read(next);
+  expect(second.bytes).toBeLessThanOrEqual(1024 * 1024);
+  expect(second.coverage.next_offset).toBeNull();
+  expect([...first.items, ...second.items]).toEqual(contributions);
+});

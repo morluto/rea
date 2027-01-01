@@ -13,7 +13,6 @@ import {
 export const HOPPER_CALLER_SCAN_BUDGET_SETTING =
   "REA_HOPPER_CALLER_SCAN_BUDGET_MS";
 
-/** Effective caller-scan budget and where its milliseconds came from. */
 export interface HopperCallerScanBudget {
   readonly setting: typeof HOPPER_CALLER_SCAN_BUDGET_SETTING;
   readonly milliseconds: number;
@@ -32,7 +31,6 @@ export const defaultHopperCallerScanBudget = (): HopperCallerScanBudget => ({
   maximumMilliseconds: MAX_NODE_TIMER_DELAY_MS,
 });
 
-/** Record whether the launch environment supplied the budget. */
 export const hopperCallerScanBudgetFromEnvironment = (
   configured: string | undefined,
   milliseconds: number,
@@ -42,7 +40,6 @@ export const hopperCallerScanBudgetFromEnvironment = (
   source: configured === undefined ? "default" : "setting",
 });
 
-/** Budget record for a caller that already resolved the millisecond count. */
 export const hopperCallerScanBudgetForMilliseconds = (
   milliseconds: number,
 ): HopperCallerScanBudget =>
@@ -55,7 +52,6 @@ export const hopperCallerScanBudgetForMilliseconds = (
 
 const fixedAllowanceRecovery = `This release has no runtime override for the ${String(HOPPER_CALLER_PAGE_ALLOWANCE_BYTES)} byte instruction, native-caller, and page allowances or the ${String(HOPPER_CALLER_SCAN_RETENTION_BYTES)} byte retention budget. hopper.caller_scan_budget_ms does not raise them.`;
 
-/** Structured facts for the scan time budget. The sentence is display text. */
 const hopperCallerScanLimit = (budget: HopperCallerScanBudget) =>
   analysisSettingLimit(
     "hopper.caller_scan_budget_ms",
@@ -63,7 +59,6 @@ const hopperCallerScanLimit = (budget: HopperCallerScanBudget) =>
     budget.source,
   );
 
-/** Environment recovery for a caller-scan limit. Domain facts stay separate. */
 export const hopperCallerScanRecovery = (
   facts: HopperCallerScanFacts,
   budget: HopperCallerScanBudget,

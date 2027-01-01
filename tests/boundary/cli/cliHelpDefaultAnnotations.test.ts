@@ -1,31 +1,9 @@
 import { describe, expect, it } from "vitest";
 
 import { createCli } from "../../../src/cli.js";
+import { artifactInventoryInputSchema } from "../../../src/contracts/artifactToolContracts.js";
+import { serveInProcessCli as serve } from "../../support/cli/serveInProcessCli.js";
 
-type CliInstance = ReturnType<typeof createCli>;
-
-const serve = async (
-  cli: CliInstance,
-  argv: readonly string[],
-): Promise<{ readonly stdout: string; readonly exitCode: number }> => {
-  let stdout = "";
-  let exitCode = 0;
-  await cli.serve([...argv], {
-    env: {},
-    exit: (code) => {
-      exitCode = code;
-    },
-    stdout: (text) => {
-      stdout += text;
-    },
-  });
-  return { stdout, exitCode };
-};
-
-/**
- * Options whose owning field already declares a schema default. The help
- * renderer appends that default, so the description must not restate it.
- */
 const singleDefaultOptions: readonly {
   readonly command: string;
   readonly options: readonly string[];
@@ -42,11 +20,11 @@ const singleDefaultOptions: readonly {
   },
   {
     command: "decode-signal-recording",
-    options: ["--line_offset", "--line_limit"],
+    options: ["--line-offset", "--line-limit"],
   },
   {
     command: "inspect-packet-capture",
-    options: ["--match_offset", "--match_limit"],
+    options: ["--match-offset", "--match-limit"],
   },
   {
     command: "inspect-packet-fields",
@@ -61,6 +39,33 @@ const optionLine = (help: string, option: string): string | undefined => {
     .find((candidate) => candidate.trimStart().startsWith(`${option} `));
   return line?.trim();
 };
+
+it.each(["inspect-artifact", "extract-artifact"])(
+  "keeps %s help aligned with the artifact limit contract",
+  async (command) => {
+    const { stdout, exitCode } = await serve(createCli({}), [
+      command,
+      "--help",
+    ]);
+    expect(exitCode).toBe(0);
+    expect(optionLine(stdout, "--artifact-limits")).toContain(
+      artifactInventoryInputSchema.shape.artifact_limits.description,
+    );
+  },
+);
+
+it("shows capture help even when the decoder heap setting is invalid", async () => {
+  const cli = createCli({
+    REA_LOG_LEVEL: "silent",
+    REA_CAPTURE_DECODER_OLD_GENERATION_MIB: "7",
+  });
+  const { stdout, exitCode } = await serve(cli, [
+    "inspect-web-network-capture",
+    "--help",
+  ]);
+  expect(exitCode).toBe(0);
+  expect(stdout).toContain("inspect-web-network-capture");
+});
 
 it("explains standalone Evidence import in command help", async () => {
   const { stdout, exitCode } = await serve(createCli({}), [

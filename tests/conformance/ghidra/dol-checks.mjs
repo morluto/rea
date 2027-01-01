@@ -4,12 +4,10 @@ import { promisify } from "node:util";
 import { FIXTURE_TOOLS, fixtureCommand } from "./fixture-toolchain.mjs";
 
 const execute = promisify(execFile);
-// Stock language is the default; the Gekko override is checked only when installed.
 export const STOCK_LANGUAGE = "PowerPC:BE:32:default";
 export const GEKKO_LANGUAGE = "PowerPC:BE:32:Gekko_Broadway";
 const hex = (value) => `0x${BigInt(value).toString(16)}`;
 
-/** Fixture symbol names, read from the ELF symbol table by GNU readelf (never hard-coded addresses). */
 export const DOL_SYMBOLS = [
   "rea_ppc_entry",
   "rea_ppc_leaf",
@@ -18,7 +16,6 @@ export const DOL_SYMBOLS = [
   "rea_dol_tail",
 ];
 
-/** Independent DOL reader: header fields only, no REA parser. */
 export function parseDolHeaderIndependent(bytes) {
   assert.ok(bytes.length >= 0x100, "DOL shorter than its header");
   const slots = (kind, count, offsetBase, addressBase, sizeBase) =>
@@ -61,7 +58,6 @@ export function parseDolHeaderIndependent(bytes) {
   };
 }
 
-/** Parse GNU readelf program headers and the symbols this fixture needs. */
 export function parseReadelfDolSource(text) {
   const loads = [
     ...text.matchAll(
@@ -103,7 +99,6 @@ export function parseReadelfDolSource(text) {
   };
 }
 
-/** Independent GNU readelf reader for the ELF the DOL was converted from. */
 export async function inspectReadelfDolSource(elfPath) {
   const command = fixtureCommand(FIXTURE_TOOLS.ppcReadelf);
   const options = {
@@ -131,7 +126,6 @@ export async function inspectReadelfDolSource(elfPath) {
   };
 }
 
-/** Uncovered parts of the BSS range (BSS is only in gaps outside data slots). */
 export function uncoveredBss(bss, dataSlots) {
   const gaps = [];
   let cursor = BigInt(bss.address);
@@ -155,7 +149,6 @@ export function uncoveredBss(bss, dataSlots) {
   }));
 }
 
-/** Compare every DOL section and the BSS against the independent ELF reading. */
 export function assertDolAgainstElf(dol, dolBytes, elfBytes, elf, fixture) {
   const dataSlots = dol.sections.filter((s) => s.kind === "data");
   const textSlots = dol.sections.filter((s) => s.kind === "text");
@@ -207,7 +200,6 @@ export function assertDolAgainstElf(dol, dolBytes, elfBytes, elf, fixture) {
     Number(elf.symbols.rea_ppc_entry),
     "DOL entry differs from the ELF entry symbol",
   );
-  // The uncovered BSS gap runs from the end of data slot 0 to the tail segment.
   const gapStart = BigInt(rw[0].address) + BigInt(rw[0].fileSize);
   const gapEnd = tail;
   assert.deepEqual(
@@ -240,7 +232,6 @@ export function assertDolAgainstElf(dol, dolBytes, elfBytes, elf, fixture) {
   return { gaps, bss_overlaps: overlap.map((slot) => slot.index) };
 }
 
-/** Verify the Ghidra load-image attestation for the DOL fixture. */
 export function assertDolLoadImage(image, { sha256, languageId }) {
   assert.equal(image.status, "verified", `Load image status ${image.status}`);
   assert.equal(image.language_id, languageId);
@@ -258,7 +249,6 @@ export function assertDolLoadImage(image, { sha256, languageId }) {
   );
 }
 
-/** Recovered entry is the header entry, labeled __start by the pre-script. */
 export function assertDolEntryProcedure(procedures, entryAddress) {
   const entry = procedures.find((p) => BigInt(p.address) === entryAddress);
   assert.ok(entry, "No procedure at the DOL entry");
@@ -270,14 +260,12 @@ export function assertDolEntryProcedure(procedures, entryAddress) {
   return entry;
 }
 
-/** Memory bytes read through Ghidra must match the source fixture bytes. */
 export function assertDolGlobal(bytesHex) {
   assert.equal(bytesHex, "11223344", "rea_dol_global bytes");
 }
 export function assertDolTail(bytesHex) {
   assert.equal(bytesHex, "00000001", "rea_dol_tail first word");
 }
-/** Gap bytes are uninitialized in Ghidra: no file-backed bytes may be readable there. */
 export function assertDolGap(read) {
   assert.equal(
     read.returned_bytes,

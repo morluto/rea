@@ -1,22 +1,6 @@
-import { readFileSync } from "node:fs";
-import { relative } from "node:path";
-import { fileURLToPath } from "node:url";
-
-const root = fileURLToPath(new URL("../../../", import.meta.url));
-/**
- * Files that predate the rule, with their count of untyped constructions. A
- * count may only shrink: the rule reports a file above or below its entry.
- */
-const baseline = JSON.parse(
-  readFileSync(
-    new URL("./typed-resource-refusal-baseline.json", import.meta.url),
-    "utf8",
-  ),
-);
-
-/** Option keys that type a resource constraint's recovery. */
 const TYPED_KEYS = new Set([
   "fixedAllowance",
+  "hostCapacity",
   "limit",
   "remediationAction",
   "measuredExhaustion",
@@ -29,10 +13,6 @@ const keyName = (property) =>
       ? String(property.key.value)
       : undefined;
 
-/**
- * Options typed elsewhere (a helper call, a variable or a spread) are trusted;
- * the rule flags only constructions that visibly name no recovery.
- */
 const isTyped = (options) => {
   if (options === undefined) return false;
   if (options.type !== "ObjectExpression") return true;
@@ -52,17 +32,10 @@ export default {
     schema: [],
     messages: {
       untyped:
-        "Type this resource constraint: pass fixedAllowanceOptions(...) for a fixed ceiling, an AnalysisSettingLimit `limit` for an adjustable budget, an authored remediationAction, or measuredExhaustion: true for an observed exhaustion or occupied admission.",
-      stale:
-        "typed-resource-refusal-baseline.json allows {{allowed}} untyped resource constraints in this file but {{actual}} remain; lower the entry to {{actual}}.",
+        "Type this resource constraint: pass fixedAllowanceOptions(...) for a fixed ceiling, hostCapacity for a launch-derived capacity, an AnalysisSettingLimit `limit` for an adjustable budget, an authored remediationAction, or measuredExhaustion: true for an observed exhaustion or occupied admission.",
     },
   },
   create(context) {
-    const filename = relative(
-      root,
-      context.physicalFilename ?? context.filename,
-    ).replaceAll("\\", "/");
-    const untyped = [];
     return {
       NewExpression(node) {
         if (
@@ -70,22 +43,8 @@ export default {
           node.callee.name !== "AnalysisResourceConstraintError"
         )
           return;
-        if (!isTyped(node.arguments[4])) untyped.push(node);
-      },
-      "Program:exit"(program) {
-        const allowed = baseline[filename] ?? 0;
-        if (untyped.length > allowed)
-          for (const node of untyped)
-            context.report({ node, messageId: "untyped" });
-        else if (untyped.length < allowed)
-          context.report({
-            node: program,
-            messageId: "stale",
-            data: {
-              allowed: String(allowed),
-              actual: String(untyped.length),
-            },
-          });
+        if (!isTyped(node.arguments[4]))
+          context.report({ node, messageId: "untyped" });
       },
     };
   },

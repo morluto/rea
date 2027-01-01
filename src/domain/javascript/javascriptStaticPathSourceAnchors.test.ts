@@ -75,3 +75,89 @@ it.each([false, true])(
     ]);
   },
 );
+
+const analyzeModuleAnchorConsumers = (setup: string, expression: string) => {
+  const analysis = analyzeCommonJsStaticFixture(`
+    import path from "node:path";import{Worker}from "node:worker_threads";
+    const{BrowserWindow,utilityProcess}=require("electron");${setup}
+    new BrowserWindow({webPreferences:{preload:${expression}}});
+    new BrowserWindow().loadFile(${expression});
+    utilityProcess.fork(${expression});
+    new Worker(${expression});
+  `);
+  expect(analysis.parse_error_count).toBe(0);
+  return {
+    preload: analysis.electron.browser_windows.map((w) => w.preload_path),
+    renderer: analysis.role_paths
+      .filter(({ role }) => role === "renderer")
+      .map(({ path, path_base }) => [path, path_base ?? null]),
+    utility: analysis.electron.utility_processes.map((u) => u.module_path),
+    worker: analysis.references
+      .filter(({ kind }) => kind === "worker")
+      .map(({ specifier, path_base }) => [specifier, path_base ?? null]),
+  };
+};
+
+const moduleAnchored = {
+  preload: ["x.js", null],
+  renderer: [["x.js", "source-directory"]],
+  utility: ["x.js"],
+  worker: [["x.js", "source-directory"]],
+};
+
+const moduleUnknown = {
+  preload: [null, null],
+  renderer: [],
+  utility: [null],
+  worker: [[null, null]],
+};
+
+it.each([
+  ["", 'path.join(import.meta.dirname, "x.js")'],
+  ["", 'path.resolve(runtimeBase, import.meta.dirname, "x.js")'],
+  ["", 'import.meta.dirname + "/x.js"'],
+  ["", '`${import.meta["dirname"]}/x.js`'],
+  ["", 'path.join(path.dirname(import.meta.filename), "x.js")'],
+  ["const __dirname=import.meta.dirname;", 'path.join(__dirname, "x.js")'],
+  ["const file=import.meta.filename;", 'path.join(path.dirname(file), "x.js")'],
+])("anchors %s%s at the module directory", (setup, expression) => {
+  expect(analyzeModuleAnchorConsumers(setup, expression)).toEqual(
+    moduleAnchored,
+  );
+});
+
+it.each([
+  ["", 'import.meta.dirname + "x.js"'],
+  ["", 'path.join("prefix", import.meta.dirname, "x.js")'],
+  ["", 'path.join(import.meta.filename, "x.js")'],
+  ["", 'path.join(path.dirname(import.meta.dirname), "x.js")'],
+  [
+    'import.meta.dirname="/elsewhere";',
+    'path.join(import.meta.dirname, "x.js")',
+  ],
+  [
+    'Object.defineProperty(import.meta,"dirname",{value:"/elsewhere"});',
+    'path.join(import.meta.dirname, "x.js")',
+  ],
+  [
+    'Reflect.set(import.meta,"dirname","/elsewhere");',
+    'path.join(import.meta.dirname, "x.js")',
+  ],
+  ["delete import.meta.dirname;", 'path.join(import.meta.dirname, "x.js")'],
+  [
+    'Object.assign(import.meta,{dirname:"/elsewhere"});',
+    'path.join(import.meta.dirname, "x.js")',
+  ],
+  [
+    'const meta=import.meta;meta.dirname="/elsewhere";',
+    'path.join(import.meta.dirname, "x.js")',
+  ],
+  [
+    'import.meta.filename="/elsewhere/main.js";',
+    'path.join(path.dirname(import.meta.filename), "x.js")',
+  ],
+])("keeps %s%s unknown", (setup, expression) => {
+  expect(analyzeModuleAnchorConsumers(setup, expression)).toEqual(
+    moduleUnknown,
+  );
+});

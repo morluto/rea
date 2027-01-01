@@ -1,7 +1,7 @@
+import { listenOnLoopback } from "../../tests/support/listenOnLoopback.js";
 import { createServer } from "node:http";
-import { once } from "node:events";
 
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { downloadHopperPackage } from "./HopperDownload.js";
 
@@ -147,11 +147,7 @@ it.each([null, false, { caller: "cancel" }] as const)(
       response.writeHead(200);
       response.write("first chunk");
     });
-    server.listen(0, "127.0.0.1");
-    await once(server, "listening");
-    const address = server.address();
-    if (address === null || typeof address === "string")
-      throw new Error("Expected a TCP listener");
+    const address = await listenOnLoopback(server);
     const controller = new AbortController();
     const nativeFetch = globalThis.fetch;
     vi.stubGlobal("fetch", async (_url: string, options: RequestInit) => {
@@ -176,3 +172,69 @@ it.each([null, false, { caller: "cancel" }] as const)(
     }
   },
 );
+
+describe("downloadHopperPackage redirect origin", () => {
+  const redirectResponse = (location: string): Response =>
+    new Response(null, { status: 302, headers: { location } });
+
+  it("returns the bytes for a direct response", async () => {
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValue(new Response("payload", { status: 200 }));
+    vi.stubGlobal("fetch", fetch);
+
+    const result = await downloadHopperPackage(
+      "https://www.hopperapp.com/download",
+    );
+    expect(result).toEqual({ ok: true, value: Buffer.from("payload") });
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("returns the bytes when redirects stay on the requested origin", async () => {
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(redirectResponse("/releases/pkg.deb"))
+      .mockResolvedValueOnce(
+        redirectResponse("https://www.hopperapp.com/final/pkg.deb"),
+      )
+      .mockResolvedValueOnce(new Response("payload", { status: 200 }));
+    vi.stubGlobal("fetch", fetch);
+
+    const result = await downloadHopperPackage(
+      "https://www.hopperapp.com/download",
+    );
+    expect(result).toEqual({ ok: true, value: Buffer.from("payload") });
+    expect(fetch.mock.calls.map(([input]) => input)).toEqual([
+      "https://www.hopperapp.com/download",
+      "https://www.hopperapp.com/releases/pkg.deb",
+      "https://www.hopperapp.com/final/pkg.deb",
+    ]);
+  });
+
+  it.each([
+    ["first", []],
+    ["later", ["/releases/pkg.deb"]],
+  ])(
+    "refuses a %s hop to another origin without requesting it",
+    async (_hop, earlier) => {
+      const fetch = vi.fn<typeof globalThis.fetch>();
+      for (const hop of [...earlier, "https://cdn.example.net/pkg.deb"])
+        fetch.mockResolvedValueOnce(redirectResponse(hop));
+      fetch.mockResolvedValueOnce(new Response("payload", { status: 200 }));
+      vi.stubGlobal("fetch", fetch);
+
+      const result = await downloadHopperPackage(
+        "https://www.hopperapp.com/download",
+      );
+      expect(result).toEqual({
+        ok: false,
+        error: {
+          url: "https://www.hopperapp.com/download",
+          kind: "url_refused",
+          refusal: "redirect_cross_origin",
+        },
+      });
+      expect(fetch).toHaveBeenCalledTimes(earlier.length + 1);
+    },
+  );
+});

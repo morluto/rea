@@ -1,4 +1,4 @@
-import { access, mkdir, open, readFile, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { createPackage } from "@electron/asar";
@@ -10,15 +10,9 @@ import { ArtifactReaderFailure } from "../../../../src/resources/ArtifactReader.
 import { AsarArtifactReader } from "../../../../src/artifacts/AsarArtifactReader.js";
 import { SafeOutputTree } from "../../../../src/resources/SafeOutputTree.js";
 import { ProviderCleanupError } from "../../../../src/domain/providerCleanupError.js";
+import { interceptFileHandles } from "../../../support/interceptFileHandles.js";
+import { createDeferred } from "../../../fixtures/deferred.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
-
-const deferred = () => {
-  let resolve: () => void = () => {};
-  const promise = new Promise<void>((resolvePromise) => {
-    resolve = resolvePromise;
-  });
-  return { promise, resolve };
-};
 
 const createArchive = async () => {
   const root = await createTestTempDirectory("rea-artifact-cleanup-retry-");
@@ -74,7 +68,7 @@ it("retains a failed reader close, blocks new work, and retries the same reader"
       cleanup: { resources: [expect.stringContaining("artifact reader")] },
     },
   });
-  await expect(access(output)).rejects.toThrow();
+  await expect(access(output)).rejects.toMatchObject({ code: "ENOENT" });
   expect(closeOwners).toHaveLength(2);
 
   const blocked = await client.execute("inventory_artifact", {});
@@ -163,7 +157,7 @@ it("retains a failed rollback owner and preserves the materialization failure", 
   expect(await client.close()).toMatchObject({ ok: true });
   expect(rollbackOwners).toHaveLength(2);
   expect(rollbackOwners[1]).toBe(rollbackOwners[0]);
-  await expect(access(output)).rejects.toThrow();
+  await expect(access(output)).rejects.toMatchObject({ code: "ENOENT" });
 });
 
 it("retains a tree whose setup failed after root identity was captured", async () => {
@@ -171,24 +165,19 @@ it("retains a tree whose setup failed after root identity was captured", async (
   const output = join(root, "output");
   const blocker = join(output, "unowned.txt");
   const client = await createClient(archive);
-  const prototypeHandle = await open(join(root, "prototype-handle"), "w");
-  const handlePrototype = Object.getPrototypeOf(prototypeHandle) as Pick<
-    typeof prototypeHandle,
-    "chmod"
-  >;
-  await prototypeHandle.close();
-  await rm(join(root, "prototype-handle"));
   onTestFinished(async () => {
     vi.restoreAllMocks();
     await rm(blocker, { force: true });
     await client.close();
   });
-  vi.spyOn(handlePrototype, "chmod").mockImplementationOnce(async function (
-    this: typeof prototypeHandle,
-  ) {
-    await writeFile(blocker, "keep until owner retry");
-    throw new Error("injected output setup failure");
-  });
+  interceptFileHandles(
+    "chmod",
+    async () => {
+      await writeFile(blocker, "keep until owner retry");
+      throw new Error("injected output setup failure");
+    },
+    { once: true },
+  );
 
   const extraction = await client.execute("extract_artifact", {
     output_root: output,
@@ -204,7 +193,7 @@ it("retains a tree whose setup failed after root identity was captured", async (
   expect(await readFile(blocker, "utf8")).toBe("keep until owner retry");
   await rm(blocker);
   expect(await client.close()).toMatchObject({ ok: true });
-  await expect(access(output)).rejects.toThrow();
+  await expect(access(output)).rejects.toMatchObject({ code: "ENOENT" });
 });
 
 it("waits for admitted extraction before close and rejects later work", async () => {
@@ -212,8 +201,8 @@ it("waits for admitted extraction before close and rejects later work", async ()
   const output = join(root, "output");
   const client = await createClient(archive);
   const originalWrite = SafeOutputTree.prototype.write;
-  const started = deferred();
-  const finish = deferred();
+  const started = createDeferred<void>();
+  const finish = createDeferred<void>();
   let writeCalls = 0;
   let closeFinished = false;
   onTestFinished(async () => {

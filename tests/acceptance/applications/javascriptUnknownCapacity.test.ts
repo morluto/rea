@@ -1,7 +1,7 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
-import { toolContract } from "../../../src/contracts/toolContracts.js";
+import { JAVASCRIPT_APPLICATION_CONTRACT } from "../../../src/contracts/javascript/javascriptApplicationContract.js";
 import { javascriptApplicationAnalysisResultSchema } from "../../../src/domain/javascript/javascriptApplicationAnalysis.js";
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -22,7 +22,6 @@ cliTest(
       max_semantic_unknowns: 3,
       max_semantic_unknowns_per_file: 2,
     };
-    const contract = toolContract("analyze_javascript_application");
     const output = await cli.run({
       arguments: [
         "analyze-javascript-application",
@@ -40,7 +39,9 @@ cliTest(
       ],
     });
     expect(output.exitCode).toBe(0);
-    const evidence = contract.outputSchema.parse(output.json);
+    const evidence = JAVASCRIPT_APPLICATION_CONTRACT.outputSchema.parse(
+      output.json,
+    );
     expect(evidence.parameters).toMatchObject(options);
     const result = javascriptApplicationAnalysisResultSchema.parse(
       evidence.normalized_result,
@@ -51,8 +52,6 @@ cliTest(
       truncated: true,
       omitted_nodes: 0,
     });
-    // The graph records the unknown ceilings that stopped retention by
-    // contract field; the CLI names their options outside the record.
     const controls = result.semantic_graph.coverage.controls ?? [];
     expect(controls.length).toBeGreaterThan(0);
     for (const control of controls)
@@ -65,11 +64,13 @@ cliTest(
     ).toBe(29);
     const { client } = await connectLocalToolsMcp();
     const response = await client.callTool({
-      name: contract.name,
+      name: JAVASCRIPT_APPLICATION_CONTRACT.name,
       arguments: { input_path: root, detail: "complete", ...options },
     });
     expect(response.isError, JSON.stringify(response)).not.toBe(true);
-    const mcp = contract.outputSchema.parse(response.structuredContent);
+    const mcp = JAVASCRIPT_APPLICATION_CONTRACT.outputSchema.parse(
+      response.structuredContent,
+    );
     expect(mcp.parameters).toEqual(evidence.parameters);
     expect(mcp.evidence_id).toBe(evidence.evidence_id);
     expect(mcp.normalized_result).toEqual(evidence.normalized_result);

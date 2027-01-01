@@ -1,42 +1,12 @@
-import { findBinding } from "../bindings.mjs";
-
-const unwrap = (node) =>
-  node?.type === "ChainExpression" ? node.expression : node;
-
-const propertyName = (member) => {
-  if (!member?.computed && member?.property?.type === "Identifier")
-    return member.property.name;
-  if (member?.computed && member.property?.type === "Literal")
-    return member.property.value;
-  return undefined;
-};
-
-/** The `vitest` import specifier a local identifier is bound to, if any. */
-const vitestImport = (sourceCode, identifier) => {
-  const definition = findBinding(sourceCode, identifier)?.defs[0];
-  if (definition?.type !== "ImportBinding") return undefined;
-  const declaration = definition.parent ?? definition.node.parent;
-  if (declaration?.source?.value !== "vitest") return undefined;
-  return definition.node;
-};
-
-/** Whether `node` is Vitest's `name` export: `name` or `vitest.name`. */
-const isVitestExport = (sourceCode, node, name) => {
-  const target = unwrap(node);
-  if (target?.type === "Identifier") {
-    const specifier = vitestImport(sourceCode, target);
-    return (
-      specifier?.type === "ImportSpecifier" &&
-      (specifier.imported.name ?? specifier.imported.value) === name
-    );
-  }
-  return (
-    target?.type === "MemberExpression" &&
-    propertyName(target) === name &&
-    target.object?.type === "Identifier" &&
-    vitestImport(sourceCode, target.object)?.type === "ImportNamespaceSpecifier"
-  );
-};
+import {
+  constInitializer,
+  createExpressionUnwrapper,
+  findBinding,
+  isModuleExport,
+  isVitestExport,
+  propertyName,
+  unwrap,
+} from "../bindings.mjs";
 
 const isVitestMethod = (sourceCode, callee, receiver, method) => {
   const member = unwrap(callee);
@@ -52,11 +22,6 @@ const keyName = (property) => {
   return property.key.type === "Literal" ? property.key.value : undefined;
 };
 
-/**
- * A wait timeout the call may set: a number or other non-literal options, an
- * options `timeout` (including a literal computed key), or a spread whose
- * properties the rule cannot see.
- */
 const explicitTimeout = (options) => {
   if (options === undefined) return undefined;
   if (options.type !== "ObjectExpression") return options;
@@ -70,6 +35,74 @@ const explicitTimeout = (options) => {
   );
 };
 
+const unwrapValue = createExpressionUnwrapper(
+  "ChainExpression",
+  "TSAsExpression",
+  "TSNonNullExpression",
+  "TSSatisfiesExpression",
+  "TSTypeAssertion",
+);
+
+const isEventWait = (sourceCode, call) =>
+  call?.type === "CallExpression" &&
+  call.arguments.length >= 3 &&
+  (isModuleExport(sourceCode, call.callee, "node:events", "once") ||
+    isModuleExport(sourceCode, call.callee, "events", "once"));
+
+const onlyEventOptions = (sourceCode, variable) =>
+  variable.references.every(({ init, identifier }) => {
+    if (init) return true;
+    let call = identifier.parent;
+    while (unwrapValue(call) === identifier) call = call.parent;
+    return (
+      isEventWait(sourceCode, call) &&
+      unwrapValue(call.arguments[2]) === identifier
+    );
+  });
+
+const resolvedValue = (sourceCode, expression) => {
+  const node = unwrapValue(expression);
+  if (node?.type !== "Identifier") return node;
+  const variable = findBinding(sourceCode, node);
+  const value = unwrapValue(constInitializer(variable));
+  if (
+    value?.type === "ObjectExpression" &&
+    !onlyEventOptions(sourceCode, variable)
+  )
+    return;
+  return value;
+};
+
+const eventSignal = (sourceCode, expression) => {
+  const options = resolvedValue(sourceCode, expression);
+  if (options?.type !== "ObjectExpression") return;
+  for (let i = options.properties.length - 1; i >= 0; i--) {
+    const property = options.properties[i];
+    if (property.type !== "Property") return;
+    const name = keyName(property);
+    if (name === undefined) return;
+    if (name === "signal") return resolvedValue(sourceCode, property.value);
+  }
+};
+
+const fixedEventTimeout = (sourceCode, call) => {
+  if (!isEventWait(sourceCode, call)) return;
+  const timeout = eventSignal(sourceCode, call.arguments[2]);
+  if (timeout?.type !== "CallExpression") return;
+  const callee = unwrap(timeout.callee);
+  if (
+    callee?.type !== "MemberExpression" ||
+    propertyName(callee) !== "timeout" ||
+    callee.object.type !== "Identifier" ||
+    callee.object.name !== "AbortSignal" ||
+    findBinding(sourceCode, callee.object)?.defs.length
+  )
+    return;
+  const delay = resolvedValue(sourceCode, timeout.arguments[0]);
+  if (delay?.type === "Literal" && typeof delay.value === "number")
+    return timeout;
+};
+
 export default {
   meta: {
     type: "problem",
@@ -79,6 +112,8 @@ export default {
     },
     schema: [],
     messages: {
+      eventTimeout:
+        "Use AbortSignal.timeout(testWaitDeadline()) for Node event waits. Import testWaitDeadline from tests/support/testWait.ts.",
       viWaitFor:
         "vi.waitFor defaults to a one-second host-speed guess; use waitFor from tests/support/testWait.ts, which the test deadline policy bounds.",
       pollTimeout:
@@ -91,6 +126,11 @@ export default {
       CallExpression(node) {
         if (isVitestMethod(sourceCode, node.callee, "vi", "waitFor")) {
           context.report({ node, messageId: "viWaitFor" });
+          return;
+        }
+        const eventTimeout = fixedEventTimeout(sourceCode, node);
+        if (eventTimeout !== undefined) {
+          context.report({ node: eventTimeout, messageId: "eventTimeout" });
           return;
         }
         if (!isVitestMethod(sourceCode, node.callee, "expect", "poll")) return;

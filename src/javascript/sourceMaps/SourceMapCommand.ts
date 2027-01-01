@@ -1,22 +1,32 @@
 import {
+  AbortedWait,
+  waitForAbortable,
+} from "../../process/AbortablePromise.js";
+import {
   WEB_SOURCE_MAP_LIMITS,
+  sourceMapBudgetLimit,
   sourceMapLimitSelection,
   sourceMapLimitRecovery,
   type SourceMapLimits,
 } from "../../domain/sourceMapLimits.js";
 import { randomUUID } from "node:crypto";
-import { writeFile } from "node:fs/promises";
+import { addAbortListener } from "node:events";
+import { unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
 import { AnalysisCleanupRelease } from "../../domain/analysisCleanupRelease.js";
-import { analysisErrorWithCleanupFailure } from "../../domain/analysisErrorCleanup.js";
+import {
+  analysisErrorWithCleanupFailure,
+  withProjectedCleanupResources,
+} from "../../domain/analysisErrorCleanup.js";
 import { analysisErrorWithCancellation } from "../../domain/analysisErrorCancellation.js";
 import {
   AnalysisOutputError,
   AnalysisResourceConstraintError,
   AnalysisTimeoutError,
+  OwnerCancellation,
   cancelledBy,
   carriedReason,
 } from "../../domain/analysisErrorCore.js";
@@ -39,11 +49,15 @@ import {
 } from "../../domain/runtimeControlUnavailableError.js";
 import { ProviderStartupDeadline } from "../../process/ProviderDeadline.js";
 import { javaScriptWorkerMemoryLimitBytes } from "../../process/JavaScriptWorkerMemoryLimit.js";
-import { cleanupOwnedProcessGroup } from "../../process/ProcessOwnership.js";
+import {
+  cleanupOwnedProcessGroup,
+  type ProcessOwnershipHost,
+} from "../../process/ProcessOwnership.js";
 import {
   ProviderProcessSupervisor,
   spawnOwnedProviderProcess,
   type OwnedProviderProcessSpawnOptions,
+  type ProviderProcessDiagnostic,
   type ProviderProcessExitObservation,
   type ProviderProcessSnapshot,
   type SpawnedOwnedProviderProcess,
@@ -58,29 +72,28 @@ import { errorMessage } from "../../kernel/errorMessage.js";
 
 const OPERATION = "trace_web_source_location";
 const PROVIDER = "source-map-decoder";
-/** Launcher seam retains the actual codec protocol and ownership supervisor. */
 export type SourceMapCodecLauncher = (
   options: OwnedProviderProcessSpawnOptions,
 ) => Promise<SpawnedOwnedProviderProcess>;
-/** Runtime implementations establish privacy before returning an owned directory. */
 export interface SourceMapCodecRuntime {
   readonly path: string;
   close(): Promise<void>;
 }
-/** Replaceable acquisition boundaries for an owned codec operation. */
 export interface SourceMapDecoderDependencies {
   readonly launcher?: SourceMapCodecLauncher;
   readonly createRuntime?: () => Promise<SourceMapCodecRuntime>;
   readonly environment?: Readonly<NodeJS.ProcessEnv>;
-  /** Prepare host inspection outside the codec deadline, using its typed cancellation outcome. */
-  readonly prepareOwnership?: (signal?: AbortSignal) => Promise<void>;
+  readonly prepareOwnership?: ProcessOwnershipHost["prepare"];
+}
+
+export interface SourceMapCodecSession {
+  codec?: OwnedCodec | undefined;
 }
 
 export interface SourceMapCleanupOwner {
   close(): Promise<ProviderCleanupError | undefined>;
 }
 
-/** The caller retains retry authority independently of the returned error. */
 export interface SourceMapCleanupRetention {
   owner?: SourceMapCleanupOwner | undefined;
 }
@@ -113,7 +126,6 @@ export class SourceMapCleanupFailure extends ProviderCleanupError {
   }
 }
 
-/** Interpret a trusted codec reply, then release its process and private root. */
 export const runSourceMapCommand = async (
   request: string,
   path: string,
@@ -122,6 +134,7 @@ export const runSourceMapCommand = async (
   retainedCleanup: SourceMapCleanupRetention,
   decodeTimeoutMs: number = DEFAULT_WEB_SOURCE_MAP_DECODE_TIMEOUT_MS,
   limits: SourceMapLimits = WEB_SOURCE_MAP_LIMITS,
+  session?: SourceMapCodecSession,
 ): Promise<Result<WebSourceMapReport, AnalysisError>> => {
   try {
     await (dependencies.prepareOwnership ?? prepareProcessOwnershipInspection)(
@@ -159,12 +172,32 @@ export const runSourceMapCommand = async (
     const owner = new PreparationCleanup(preparation, path);
     retainedCleanup.owner = owner;
     return err(
-      analysisErrorWithCleanupFailure(
-        primary,
+      withProjectedCleanupResources(
+        analysisErrorWithCleanupFailure(
+          primary,
+          preparation.cleanupFailure,
+          OPERATION,
+        ),
         preparation.cleanupFailure,
-        OPERATION,
-      ).bindCleanupDependencies([preparation.cleanupFailure], owner),
+        owner,
+      ),
     );
+  }
+  const previous = session?.codec;
+  if (session !== undefined) session.codec = undefined;
+  if (previous !== undefined && !previous.canReuse(limits)) {
+    const cleanup = await previous.close();
+    if (cleanup !== undefined) {
+      retainedCleanup.owner = previous;
+      return err(
+        options?.signal?.aborted
+          ? analysisErrorWithCancellation(
+              cleanup,
+              cancelledBy(OPERATION, options.signal),
+            )
+          : cleanup,
+      );
+    }
   }
   const deadline = new ProviderStartupDeadline(
     decodeTimeoutMs,
@@ -176,7 +209,9 @@ export const runSourceMapCommand = async (
     deadline,
     decodeTimeoutMs,
     limits,
+    session !== undefined,
   );
+  if (previous?.canReuse(limits)) command.adopt(previous);
   let result: Result<WebSourceMapReport, AnalysisError>;
   try {
     const started = await command.start(request);
@@ -193,6 +228,10 @@ export const runSourceMapCommand = async (
   } finally {
     command.dispose();
     deadline.dispose();
+  }
+  if (session !== undefined && result.ok && !options?.signal?.aborted) {
+    session.codec = command;
+    return result;
   }
   const cleanup = await command.close();
   const observation = result.ok ? result.value : undefined;
@@ -212,15 +251,14 @@ export const runSourceMapCommand = async (
   return completed.ok
     ? err(cleanup)
     : err(
-        analysisErrorWithCleanupFailure(
-          completed.error,
+        withProjectedCleanupResources(
+          analysisErrorWithCleanupFailure(completed.error, cleanup, OPERATION),
           cleanup,
-          OPERATION,
-        ).bindCleanupDependencies([cleanup], command),
+          command,
+        ),
       );
 };
 
-/** Keep the exact Darwin helper owner available after failed preparation cleanup. */
 class PreparationCleanup implements SourceMapCleanupOwner {
   constructor(
     readonly preparation: DarwinProcessOwnershipInspectionError,
@@ -238,65 +276,123 @@ class PreparationCleanup implements SourceMapCleanupOwner {
       if (this.preparation.cleanupOwner !== undefined)
         await this.preparation.cleanupOwner.close();
     } catch (cause: unknown) {
-      return new SourceMapCleanupFailure(cleanup.cleanupResources, {
-        map_path: this.path,
-        cleanup_failures: [errorMessage(cause)],
-      }).bindCleanupDependencies([cleanup], this);
+      return withProjectedCleanupResources(
+        new SourceMapCleanupFailure(cleanup.cleanupResources, {
+          map_path: this.path,
+          cleanup_failures: [errorMessage(cause)],
+        }),
+        cleanup,
+        this,
+      );
     }
     return cleanup.cleanupIncomplete
-      ? new SourceMapCleanupFailure(cleanup.cleanupResources, {
-          map_path: this.path,
-          cleanup_failures: [
-            "Ownership preparation cleanup remains incomplete",
-          ],
-        }).bindCleanupDependencies([cleanup], this)
+      ? withProjectedCleanupResources(
+          new SourceMapCleanupFailure(cleanup.cleanupResources, {
+            map_path: this.path,
+            cleanup_failures: [
+              "Ownership preparation cleanup remains incomplete",
+            ],
+          }),
+          cleanup,
+          this,
+        )
       : undefined;
   }
 }
 
 class OwnedCodec implements SourceMapCleanupOwner {
-  readonly #runId = `rea-source-map-${randomUUID()}`;
+  #runId = `rea-source-map-${randomUUID()}`;
   #runtime: SourceMapCodecRuntime | undefined;
   #supervisor: ProviderProcessSupervisor | undefined;
-  /** Reported by every close failure until a later close releases the codec. */
+  #dispatch: { owner: OwnedCodec } | undefined;
+  #resolveReply!: () => void;
+  readonly #reply = new Promise<void>((resolve) => {
+    this.#resolveReply = resolve;
+  });
+  #requestPath: string | undefined;
   #cleanupRelease: AnalysisCleanupRelease | undefined;
   #outcome: CodecOutcome | undefined;
   #drainStop: CodecPhysicalObservation | undefined;
-  readonly #onInterruption: () => void;
+  readonly #wakeController = new AbortController();
+  #abortSubscription: Disposable | undefined;
   constructor(
     readonly path: string,
     readonly dependencies: SourceMapDecoderDependencies,
     readonly deadline: ProviderStartupDeadline,
     readonly decodeTimeoutMs: number,
     readonly limits: SourceMapLimits,
+    readonly persistent: boolean,
   ) {
-    this.#onInterruption = () => this.#observeInterruption();
     if (deadline.signal.aborted) this.#observeInterruption();
     else
-      deadline.signal.addEventListener("abort", this.#onInterruption, {
-        once: true,
-      });
+      this.#abortSubscription = addAbortListener(deadline.signal, () =>
+        this.#observeInterruption(),
+      );
   }
 
-  /** Stop recording event order after an outcome has been selected. */
   dispose(): void {
-    this.deadline.signal.removeEventListener("abort", this.#onInterruption);
+    this.#abortSubscription?.[Symbol.dispose]();
+    this.#abortSubscription = undefined;
+  }
+
+  canReuse(limits: SourceMapLimits): boolean {
+    return (
+      this.#supervisor !== undefined &&
+      this.#outcome === undefined &&
+      this.limits.codecHeapMiB === limits.codecHeapMiB &&
+      this.limits.outputBytes === limits.outputBytes
+    );
+  }
+
+  adopt(previous: OwnedCodec): void {
+    this.#runId = previous.#runId;
+    this.#runtime = previous.#runtime;
+    this.#supervisor = previous.#supervisor;
+    this.#dispatch = previous.#dispatch;
+    if (this.#dispatch !== undefined) this.#dispatch.owner = this;
+    this.#supervisor?.resetOutput();
+    previous.#runtime = undefined;
+    previous.#supervisor = undefined;
+    previous.#dispatch = undefined;
   }
 
   async start(request: string): Promise<Result<void, AnalysisError>> {
     this.check();
-    this.#runtime = await (
+    this.#runtime ??= await (
       this.dependencies.createRuntime ??
       (() => PrivateRuntimeRoot.create({ prefix: "rea-source-map-" }))
     )();
     this.check();
     const requestPath = join(this.#runtime.path, "request.json");
+    this.#requestPath = requestPath;
     await writeFile(requestPath, request, {
       flag: "wx",
       mode: 0o600,
       signal: this.deadline.signal,
     });
     this.check();
+    if (this.#supervisor === undefined) {
+      const launched = await this.#launch(this.#runtime.path, requestPath);
+      if (!launched.ok) return launched;
+    }
+    if (this.persistent) {
+      this.check();
+      const stdin = this.#supervisor?.launch.process.stdin;
+      if (!stdin) throw new Error("Codec request stream is unavailable");
+      stdin.write(
+        JSON.stringify({
+          path: requestPath,
+          limits: sourceMapLimitSelection(this.limits),
+        }) + "\n",
+      );
+    }
+    return ok(undefined);
+  }
+
+  async #launch(
+    cwd: string,
+    requestPath: string,
+  ): Promise<Result<void, AnalysisError>> {
     const environment: NodeJS.ProcessEnv = {
       ...(this.dependencies.environment ?? process.env),
       UV_THREADPOOL_SIZE: "1",
@@ -311,11 +407,15 @@ class OwnedCodec implements SourceMapCleanupOwner {
         "--single-threaded",
         "--stack_size=2048",
         fileURLToPath(new URL("./SourceMapCodecProcess.js", import.meta.url)),
-        requestPath,
-        JSON.stringify(sourceMapLimitSelection(this.limits)),
+        ...(this.persistent
+          ? ["--session"]
+          : [
+              requestPath,
+              JSON.stringify(sourceMapLimitSelection(this.limits)),
+            ]),
       ],
       runId: this.#runId,
-      cwd: this.#runtime.path,
+      cwd,
       hostEnvironment: environment,
       ...(javaScriptWorkerMemoryLimitBytes(this.limits.codecHeapMiB) === null
         ? {}
@@ -325,6 +425,7 @@ class OwnedCodec implements SourceMapCleanupOwner {
             )!,
           }),
       signal: this.deadline.signal,
+      ...(this.persistent ? { stdin: "pipe" as const } : {}),
     };
     let spawned: SpawnedOwnedProviderProcess;
     try {
@@ -334,13 +435,14 @@ class OwnedCodec implements SourceMapCleanupOwner {
     } catch (cause: unknown) {
       this.#observeInterruption();
       if (this.#outcome?.kind === "timeout") return err(this.failure(cause));
-      // Only the process owner can say the rejection was caused by cancellation.
       return err(
         isProcessOwnershipInspectionCancellation(cause)
           ? cancelledBy(OPERATION, carriedReason(cause.reason))
           : classifyProviderFailure(cause, this.#failureDialect()),
       );
     }
+    const dispatch: { owner: OwnedCodec } = { owner: this };
+    this.#dispatch = dispatch;
     this.#supervisor = new ProviderProcessSupervisor(
       {
         ...spawned,
@@ -350,47 +452,80 @@ class OwnedCodec implements SourceMapCleanupOwner {
           (() => cleanupOwnedProcessGroup(spawned.ownership)),
       },
       {
-        maxDiagnosticBytes: this.limits.outputBytes + 1024 * 1024,
-        onDiagnostic: (event) => {
-          if (
-            event.type === "exit" &&
-            (event.code !== 0 || event.signal !== null)
-          )
-            this.#recordPhysicalFailure({
-              kind: "exit",
-              exit: { code: event.code, signal: event.signal },
-            });
-          if (event.type === "error") {
-            this.#recordPhysicalFailure({
-              kind: "process-error",
-              message: event.message,
-              cause: event.cause ?? new Error(event.message),
-            });
-          }
-          if (
-            event.type === "output" &&
-            (event.truncated === true ||
-              event.totalBytes >
-                (event.stream === "stdout"
-                  ? this.limits.outputBytes
-                  : 1024 * 1024))
-          ) {
-            this.#recordPhysicalFailure({
-              kind: "output-limit",
-              stream: event.stream,
-            });
-          }
-        },
+        maxDiagnosticBytes:
+          this.limits.outputBytes + 1024 * 1024 + Number(this.persistent),
+        onDiagnostic: (event) => dispatch.owner.#onDiagnostic(event),
       },
     );
+    if (this.persistent) {
+      spawned.process.stdout?.on("data", (chunk: Buffer | string) => {
+        if (
+          typeof chunk === "string" ? chunk.endsWith("\n") : chunk.at(-1) === 10
+        ) {
+          dispatch.owner.#resolveReply();
+        }
+      });
+      spawned.process.stdin?.on("error", (cause: Error) => {
+        dispatch.owner.#recordPhysicalFailure({
+          kind: "process-error",
+          message: cause.message,
+          cause,
+        });
+      });
+    }
     return ok(undefined);
+  }
+
+  #onDiagnostic(event: ProviderProcessDiagnostic): void {
+    if (
+      event.type === "exit" &&
+      (this.persistent || event.code !== 0 || event.signal !== null)
+    )
+      this.#recordPhysicalFailure({
+        kind: "exit",
+        exit: { code: event.code, signal: event.signal },
+      });
+    if (event.type === "error")
+      this.#recordPhysicalFailure({
+        kind: "process-error",
+        message: event.message,
+        cause: event.cause ?? new Error(event.message),
+      });
+    if (
+      event.type === "output" &&
+      (event.truncated === true ||
+        event.totalBytes >
+          (event.stream === "stdout"
+            ? this.limits.outputBytes + Number(this.persistent)
+            : 1024 * 1024))
+    )
+      this.#recordPhysicalFailure({
+        kind: "output-limit",
+        stream: event.stream,
+      });
   }
 
   async collect(): Promise<string> {
     const supervisor = this.#supervisor;
     if (supervisor === undefined)
       throw new Error("Codec process was not acquired");
-    while (!(await supervisor.waitForOutputClose(50))) {
+    const wakeSignal = AbortSignal.any([
+      this.deadline.signal,
+      this.#wakeController.signal,
+    ]);
+    if (this.persistent) {
+      const completed = await waitForAbortable(this.#reply, wakeSignal);
+      if (completed instanceof AbortedWait) this.check();
+      this.check();
+      const snapshot = supervisor.snapshot();
+      if (snapshot.memoryLimitReached === true)
+        throw this.#memoryLimitFailure(snapshot);
+      await unlink(this.#requestPath!);
+      this.check();
+      supervisor.resetOutput();
+      return snapshot.stdout.text.slice(0, -1);
+    }
+    while (!(await supervisor.waitForOutputClose(undefined, wakeSignal))) {
       const outcome = this.#outcome;
       if (
         outcome?.kind !== "physical" ||
@@ -402,7 +537,6 @@ class OwnedCodec implements SourceMapCleanupOwner {
     }
     this.check();
     const snapshot = supervisor.snapshot();
-    // No partial codec result exists; a reached limit fails the whole trace.
     if (snapshot.memoryLimitReached === true)
       throw this.#memoryLimitFailure(snapshot);
     return snapshot.stdout.text;
@@ -476,6 +610,11 @@ class OwnedCodec implements SourceMapCleanupOwner {
       this.#outcome = { kind: "physical", observation };
     else if (observation.kind !== "exit" && this.#drainStop === undefined)
       this.#drainStop = observation;
+    if (
+      (this.persistent || observation.kind !== "exit") &&
+      !this.#wakeController.signal.aborted
+    )
+      this.#wakeController.abort(OwnerCancellation.noLongerNeeded);
   }
 
   #physicalFailure(observation: CodecPhysicalObservation): AnalysisError {
@@ -551,6 +690,14 @@ class OwnedCodec implements SourceMapCleanupOwner {
         ? "Codec output exceeds its complete-evidence budget."
         : "Codec diagnostic output exceeds its 1048576-byte allowance.",
       {
+        ...(stream === "stdout"
+          ? {
+              limit: sourceMapBudgetLimit(
+                "output_bytes",
+                this.limits.outputBytes,
+              ),
+            }
+          : {}),
         remediationAction:
           stream === "stdout"
             ? sourceMapLimitRecovery("output_bytes", this.limits.outputBytes)
@@ -594,6 +741,7 @@ class OwnedCodec implements SourceMapCleanupOwner {
         ),
       },
       {
+        limit: sourceMapBudgetLimit("codec_heap_mib", this.limits.codecHeapMiB),
         capturedOutput: {
           stdout: "",
           stderr: snapshot.stderr.text,
@@ -601,15 +749,10 @@ class OwnedCodec implements SourceMapCleanupOwner {
             snapshot.diagnosticTruncated === true ||
             !(this.#supervisor?.observedOutputClose() ?? false),
         },
-        remediationAction: sourceMapLimitRecovery(
-          "codec_heap_mib",
-          this.limits.codecHeapMiB,
-        ),
       },
     );
   }
 
-  /** Current ownership, independent of historical cleanup diagnostics. */
   get cleanupResources(): readonly string[] {
     return [
       ...(this.#supervisor === undefined ? [] : [this.#runId]),

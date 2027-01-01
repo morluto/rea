@@ -1,3 +1,5 @@
+import type { NativeCommandCapture } from "../providers/NativeCommandRunner.js";
+import type { NativeCommandInvocation } from "../domain/native/nativeInspection.js";
 import {
   buildVersionCommand,
   CPU,
@@ -12,8 +14,21 @@ import {
   assertSelectedMachoSlice,
   resolveSelectedMachoSlice,
 } from "./NativeMachoSelectedSlice.js";
-import type { NativeMachoSource } from "./NativeMachoSource.js";
+import type { MachoTargetSource } from "../resources/index.js";
 import type { ResolvedMachoSlice } from "./NativeMachoSelectedSlice.js";
+
+export const inspectionInvocation = (
+  capture: NativeCommandCapture,
+): NativeCommandInvocation => ({
+  tool: capture.tool,
+  command: [capture.executable, ...capture.arguments],
+  tool_version: capture.toolVersion,
+  version_reason: capture.versionReason,
+  executable_sha256: capture.executableSha256,
+  exit: { code: capture.exitCode, signal: capture.signal },
+  stdout_bytes: capture.stdoutBytes,
+  stderr_bytes: capture.stderrBytes,
+});
 
 interface InspectionFatRow {
   readonly offset: number;
@@ -23,7 +38,6 @@ interface InspectionFatRow {
   readonly image: Uint8Array;
 }
 
-/** Build independent on-disk FAT declarations for the resolver exercised by inspection. */
 export const inspectionFatContext = (
   image = inspectionImage(),
   rows: readonly InspectionFatRow[] = [
@@ -56,9 +70,8 @@ export const inspectionFatContext = (
   return inspectionFatBytesContext(bytes);
 };
 
-/** Inspect and resolve from the same FAT bytes supplied by a test. */
 export const inspectionFatBytesContext = (bytes: Uint8Array) => {
-  const source: NativeMachoSource = {
+  const source: MachoTargetSource = {
     bytes: bytes.length,
     readSlice: async (_start, _size, offset, length) =>
       bytes.subarray(offset, offset + length),
@@ -91,7 +104,6 @@ export const inspectionFatBytesContext = (bytes: Uint8Array) => {
   };
 };
 
-/** Synthetic on-disk command records consumed by the production binary reader. */
 export const inspectionImage = (
   options: {
     readonly uuids?: readonly string[];
@@ -135,7 +147,6 @@ export const inspectionReader =
   () =>
     readMachoCommandNames(readerOf(image), image.length, 1024 * 1024, 10000);
 
-/** Encryption facts for inspections whose assertions do not involve them. */
 export const unreadEncryption = () =>
   Promise.resolve({
     status: "unread",

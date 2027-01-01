@@ -20,9 +20,15 @@ records authorization for that candidate, then publishes to npm. The public
 GitHub release and final tag are created only after the npm checks pass. MCP
 Registry publication follows GitHub. Every step uses the same reviewed commit.
 After qualification, a separate runner with read-only repository/actions
-permissions restores the retained tarball and verifier runtime. It installs
-that exact archive into an empty prefix, then exercises CLI help/discovery and
-the real stdio MCP catalog/session contract. Installation finishes before the
+permissions restores the retained tarball and verifier runtime. This runner
+and the published-package verifier are Ubuntu jobs with a shared sparse checkout.
+They keep root install inputs, patches, the preparation action, verifier scripts
+and their source dependencies. Unrelated application, adapter and composition
+trees, nested verifier and fixture scripts, Vitest suites, test helpers, authored
+skills and the changelog stay out of these checkouts. The rehearsal runner
+installs that exact archive into an empty
+prefix, then exercises CLI help/discovery and the real stdio MCP
+catalog/session contract. Installation finishes before the
 protocol deadline begins, with dependency lifecycle scripts disabled. The npm
 publisher downloads the original qualified archive and manifest, validates their
 source/run/attempt,
@@ -36,13 +42,19 @@ job rebuilds or repacks the archive.
 This rehearsal checks package consumption on the Linux release runner;
 qualification retains its broader native-host and real-provider checks.
 
+The npm publisher checks out only its package metadata, configuration and
+built-in validation scripts. MCP publication keeps its metadata checker and
+local action. Recovery loads the current action separately from the verified
+release's `server.json`. Keep these sparse selections aligned with their script
+imports when changing publication helpers.
+
 Before publishing, npm lookup failures and malformed metadata stop the job.
 An existing version must match the qualified tarball's SHA-512 and intended
 `latest`/`next` dist-tag before it can be reused. Publication never overwrites
 an existing version or silently changes a dist-tag. After publication, confirmed
-registry absence is polled every 30 seconds for a 75-minute retry window. This
-covers the roughly 55 minutes between npm accepting 6.10.1 and the registry
-recording it. Lookup errors and content or tag mismatches fail immediately. If
+registry absence is polled every 30 seconds. A single 75-minute deadline covers
+both requests and polling delays, and each request keeps its 30-second cap.
+Lookup errors and content or tag mismatches fail immediately. If
 visibility takes longer, rerun the failed jobs in the original workflow once the
 package appears. A separate post-publication job with read-only
 repository/actions permissions verifies registry bytes and tags, then installs
@@ -68,19 +80,21 @@ the original run after a partial publication.
 
 ## Check the packed catalog with client engines
 
-rea-agents 6.9.0 advertised a pattern that RE2 and Rust's `regex` cannot
-compile, so clients rejected the whole tools list
-([#10830](https://github.com/morluto/rea/issues/10830)). Release qualification
-runs `ci.yml` on the release revision, and its build job checks the advertised
-catalog with every client engine and, in full qualification, Python
+A client that cannot compile one advertised pattern can reject the whole tools
+list. Release qualification runs `ci.yml` on the release revision, and its build
+job checks the advertised catalog with every client engine and, in full qualification, Python
 `jsonschema`; a refusal fails qualification, so publication does not start.
 
 To check the archive itself, for example when auditing a release or
 investigating a client report, install the exact qualified archive: the
-`package.tgz` in the release run's `verified-release-package` artifact, which
-the publish job uploads unchanged. A root `npm pack` is not that archive; it
-lacks the release manifest, `npm-shrinkwrap.json` and bundled dependencies. The
-check needs Go and Python 3.10 or later on the host. It runs in a subshell, so
+`package.tgz` in the release run's `verified-release-package` artifact.
+The Linux x64 `package-e2e` job uploads it during full qualification with
+seven days of retention. The npm publisher downloads that same archive.
+If the artifact is missing, check the qualification job and artifact expiry.
+A root `npm pack` lacks the release manifest, `npm-shrinkwrap.json` and bundled
+dependencies.
+
+The check needs Go and Python 3.10 or later on the host. It runs in a subshell, so
 its cleanup trap removes the archive, installed package and Python engines on
 success or failure without replacing your shell's own trap.
 
@@ -154,6 +168,11 @@ gh workflow run release-recovery.yml --ref main \
   -f version=6.5.0 -f release_run_id=38564502044
 ```
 
+Recovery uses a sparse controller checkout with complete commit and tag history.
+It keeps source, scripts, install hooks and npm inputs, and omits docs, website
+and Vitest suites. The released-source checkout stays complete so its registry
+metadata checker runs from the selected release revision.
+
 Select the existing version and its original automatic Release run. Recovery
 requires that run's successful exact-source CI gate plus a successful npm write
 or registry-byte verification. It recognizes verification in either the older
@@ -165,6 +184,9 @@ and verifier runtime. Expired or missing artifacts stop recovery. The archive's 
 original run/attempt and Node version must match, and its SHA-512 must equal
 npm's published integrity. The corrected controller runs the public CLI, MCP
 catalog/session and previous-version update canary against that released runtime.
+If the release channel has advanced to a newer version, recovery still verifies
+the requested version's package and exercises its updater against the current
+stable `latest`.
 The installation completes before MCP's handshake begins; dependency lifecycle
 scripts are disabled as in the installed-package verifier.
 
@@ -182,8 +204,9 @@ the optional manual path below. It retains explicit prepare and publish phases.
 
 Automatic main proposals and manual checkpoint preparation use
 `scripts/release-proposal.mjs` with the pinned release-please dependency.
-The controller applies `patches/release-please+17.3.0.patch` only when invoked;
-normal dependency installation and published-package installation do not apply it.
+Source checkout preparation applies `patches/release-please+17.11.2.patch`.
+The controller also checks and applies it when invoked. After the patch changes,
+run `npm ci` to replace an older patched dependency in a source checkout.
 The patch avoids commit-file backfills, associated PR file lists and path splitting
 for a single root Node package with the default changelog, default or
 always-bump-minor versioning, no path exclusions and no explicit plugins. Other
@@ -193,6 +216,17 @@ and `BEGIN_COMMIT_OVERRIDE` needs the merged PR body. Skipped file lists remain
 unknown rather than being reported as empty. The controller sizes commit search
 from the complete selected Git history, and a missing known release boundary
 fails before proposal creation.
+
+When files are omitted, each history page requests one associated PR per commit
+and checks whether more exist. If any commit has more associations or lacks a
+definitive pagination result, the controller discards that page and reads the
+same cursor with the original limit of ten PRs per commit. This preserves
+page-wide merge attribution and the remaining retry budget. File attribution
+always uses the original limit.
+
+On pushes to main, the proposal job fetches every commit and only the current
+tree. Keep the local commit count independent of paths. Reading older trees
+would require another fetch after checkout has removed its credentials.
 
 History-page reads retry GitHub's canonical internal GraphQL response error within
 the existing five-retry budget and exponential backoff. Each retry uses the same
@@ -257,9 +291,12 @@ checks an inventory when present, requires its target to equal the reviewed
 merge's first parent, and compares the freshly fetched PR body to the changelog.
 It rejects changes outside the release metadata paths and stale credit records
 before any tag or publication. Review the diffs within allowed metadata paths
-as well, especially package dependencies and scripts. Existing candidates without inventories retain their current
-checks. Merging still starts publication; a notes edit does not authorize a
-merge or release by itself.
+as well, especially package dependencies and scripts. For the GitHub Actions
+example, the checker accepts the new package version in the npm install command
+and requires the rest of the file to match the reviewed base.
+Existing candidates without inventories retain their current checks. Merging
+still starts publication; a notes edit does not authorize a merge or release
+by itself.
 
 The checker supports inline Release Please PR bodies up to GitHub's 65,536
 character limit, including the surrounding header/footer. Overflow-link PR
@@ -288,15 +325,12 @@ registry metadata or changelog disagrees with that version before creating a tag
 ### Compatibility and version selection
 
 Before publishing a candidate, review its changelog's breaking changes and the
-migration notes for the release being prepared. The
-[6.1 to 6.2 migration guide](../migrations/migration-6.2.md) records that release's changes;
-it is a historical reference, not the compatibility checklist for later releases.
+migration notes for the release being prepared.
 
 REA uses Release Please's `always-bump-minor` strategy: every release increments
 minor and resets patch, including releases with breaking changes. For example,
 the next release after 6.0.0 is 6.1.0. Version numbers use the SemVer format,
-but a minor increment does not promise backward compatibility. Review the
-changelog's breaking-change section and migration notes before upgrading.
+but a minor increment does not promise backward compatibility.
 
 The supported public surface includes documented CLI commands/options, MCP tool
 names and input/result contracts, saved evidence formats and supported runtime
@@ -400,7 +434,7 @@ records the actual release commit. Before npm publication, the workflow validate
 the dispatch, qualifies and rehearses the selected revision, and rechecks that
 the branch tip still equals the dispatch SHA. Registry jobs run only during
 `publish`. A GitHub tag pointing to a different commit stops MCP publication.
-See [npm's provenance implementation](https://github.com/npm/cli/blob/v11.16.0/workspaces/libnpmpublish/lib/provenance.js)
+See [npm's provenance implementation](https://github.com/npm/cli/blob/v11.21.3/workspaces/libnpmpublish/lib/provenance.js)
 for the use of GitHub's workflow ref and commit SHA.
 
 Full qualification builds the bundled Windows controls and verifies the packaged
@@ -418,6 +452,11 @@ Record these outcomes separately:
 
 - GitHub release and tag, including the resolved commit SHA.
 - npm's exact version and integrity, with the published-package canary passed.
+- The Windows x64 addon SHA-256 from the published npm package. Verify the
+  archive against `dist.integrity`, hash `rea-windows-x64.node` and compare
+  the result with `artifactSha256` in its manifest. Add the version and
+  matching digest to the [Windows addon table](https://github.com/morluto/rea/blob/main/native/windows/README.md#published-windows-x64-addon-digests)
+  when updating main after publication.
 - MCP Registry's exact server version and matching npm package version.
 
 A GitHub tag alone does not establish npm or MCP Registry publication.
@@ -450,8 +489,9 @@ The synchronization must include `.release-please-manifest.json`,
 server declaration (`.codex-plugin/mcp.json`), the Cursor Marketplace manifest
 (`.cursor-plugin/plugin.json`) and server pin (`mcp.json`), both
 marketplaces (`.claude-plugin/marketplace.json` and
-`.agents/plugins/marketplace.json`), and the versioned documentation examples. Run
-`npm run docs:generate`, `npm run docs:check`, and the release configuration
+`.agents/plugins/marketplace.json`), the GitHub Actions example
+(`examples/github-actions/rea-analysis.yml`), and the versioned documentation
+examples. Run `npm run docs:generate`, `npm run docs:check`, and the release configuration
 tests against the combined tree. After the merge, verify that the released
 tag is an ancestor of main:
 

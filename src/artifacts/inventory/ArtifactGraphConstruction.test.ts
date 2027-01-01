@@ -1,27 +1,40 @@
 import { describe, expect, it } from "vitest";
+import { javaClassFile } from "../../../tests/fixtures/javaClassFile.js";
+import { MAX_JVM_CLASS_IDENTITY_BYTES } from "../../domain/java/jvmClassFile.js";
 
 import {
   CPU,
   arArchive,
   fatImage,
+  fatSliceRange,
   machoImage,
 } from "../apple/MachoImage.fixture.js";
 import {
   createArtifactEdges,
   classifyArtifactContent,
   createOccurrence,
-  indexDestinationOccurrencesByPath,
+  indexNonRootParentArtifacts,
+  indexSourceMapTargets,
+  materializeDirectoryNodes,
   resolveOccurrenceParents,
+  rekeyOccurrences,
 } from "./ArtifactGraphConstruction.js";
-import { createArtifactClassificationProbe } from "../ArtifactClassificationProbe.js";
-import { ArtifactReaderFailure } from "../../resources/ArtifactReader.js";
 import {
-  translateArtifactFailure,
-  createAsarHeaderSignatureProbe,
-} from "../../resources/index.js";
+  ARTIFACT_CLASSIFICATION_PREFIX_BYTES,
+  createArtifactClassificationProbe,
+} from "../ArtifactClassificationProbe.js";
+import { amigaObjectFile } from "../../domain/amigaHunk.fixture.js";
+import { prefetchFixture } from "../windows/Prefetch.fixture.js";
+import { ArtifactReaderFailure } from "../../resources/ArtifactReader.js";
+import { translateArtifactFailure } from "../../resources/index.js";
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 import { artifactIdForContent } from "../../domain/artifactIdentity.js";
-import { pe } from "../../domain/binaryTarget.fixture.js";
+import type { ArtifactNode } from "../../domain/artifactGraph.js";
+import { digestCanonicalValue } from "../../domain/canonicalDigest.js";
+import {
+  dosMzWithHeaderPadding,
+  pe,
+} from "../../domain/binaryTarget.fixture.js";
 import { parseExecutableHeader } from "../../domain/binaryTarget.js";
 import {
   minimalElfImage,
@@ -29,6 +42,7 @@ import {
 } from "../../../tests/fixtures/nativeHeaders.js";
 import type { ArtifactEntry } from "../../resources/ArtifactReader.js";
 import { dfuseFile } from "../../domain/firmware/dfuse.fixture.js";
+import { buildIso9660Image } from "../../domain/iso9660/iso9660.fixture.js";
 import {
   RP2040_FAMILY,
   patternBytes,
@@ -45,10 +59,57 @@ import {
 } from "../../../tests/fixtures/espImage.js";
 import { devicetreeFixture } from "../../domain/firmware/devicetree.fixture.js";
 import { fitFixture } from "../fit/FitImage.fixture.js";
-import {
-  fullAndroidOtaPayload,
-  v1AndroidOtaPayload,
-} from "../../domain/firmware/androidOtaPayload.fixture.js";
+import { twoVolumeUbiImage } from "../../domain/firmware/ubiImage.fixture.js";
+import { sampleAndroidVbmeta } from "../../domain/firmware/androidVbmeta.fixture.js";
+
+const classOf = (...input: Parameters<typeof classifyArtifactBytesAtPath>) => {
+  const { kind, format } = classifyArtifactBytesAtPath(...input);
+  return [kind, format];
+};
+
+const classifyChunks = (path: string, ...chunks: readonly Uint8Array[]) => {
+  const probe = createArtifactClassificationProbe();
+  for (const chunk of chunks) probe.write(chunk);
+  const size = chunks.reduce((total, chunk) => total + chunk.length, 0);
+  return classifyArtifactContent(path, probe.finish(size), size);
+};
+
+it("retains an Amiga unit name that passes the classification prefix", () => {
+  const bytes = amigaObjectFile([
+    {
+      name: "a".repeat(ARTIFACT_CLASSIFICATION_PREFIX_BYTES),
+      hunks: [{ type: "code", bytes: Buffer.from([0x4e, 0x75, 0x00, 0x00]) }],
+    },
+  ]);
+  const probe = createArtifactClassificationProbe();
+  probe.write(bytes);
+  const evidence = probe.finish(bytes.length);
+  expect(evidence.prefix.length).toBeGreaterThan(
+    ARTIFACT_CLASSIFICATION_PREFIX_BYTES,
+  );
+  expect(classifyArtifactContent("obj.o", evidence, bytes.length).format).toBe(
+    "amiga-hunk",
+  );
+});
+
+it.each([
+  ["data.bin", "resource", "file"],
+  ["empty.asar", "resource", "file"],
+  ["empty.map", "source-map", "source-map"],
+  ["empty.js", "javascript", "javascript-bundle"],
+  ["empty.plist", "plist", "plist"],
+] as const)(
+  "keeps the path role when %s contains no bytes",
+  (path, kind, format) => {
+    const evidence = createArtifactClassificationProbe().finish(0);
+    expect(classifyArtifactContent(path, evidence, 0)).toEqual({
+      kind,
+      format,
+      contentFormat: "file",
+      contentArchitecture: null,
+    });
+  },
+);
 
 it("joins only observed PE signature bytes across stream chunks", () => {
   const bytes = pe(0x8664, 8190);
@@ -89,19 +150,16 @@ it("retains a PE record whose optional header crosses the retained prefix", () =
   ).toBe("pe");
 });
 
-it("classifies original DOS header padding as an executable", () => {
-  const bytes = Buffer.alloc(128);
-  bytes.write("MZ", 0, "ascii");
-  bytes.writeUInt16LE(128, 2);
-  bytes.writeUInt16LE(1, 4);
-  bytes.writeUInt16LE(2, 6);
-  bytes.writeUInt16LE(4, 8);
-  bytes.writeUInt16LE(28, 24);
-  bytes.write("ABCD", 60, "ascii");
-  expect(classifyArtifactBytesAtPath("legacy.exe", bytes)).toEqual({
-    kind: "executable",
-    format: "dos-mz",
+it("keeps PE format when target admission cannot identify the architecture", () => {
+  expect(classifyChunks("native.exe", pe(0xffff))).toMatchObject({
+    contentFormat: "pe",
+    contentArchitecture: null,
   });
+});
+
+it("classifies original DOS header padding as an executable", () => {
+  const bytes = dosMzWithHeaderPadding();
+  expect(classOf("legacy.exe", bytes)).toEqual(["executable", "dos-mz"]);
 });
 
 describe("native header admission", () => {
@@ -124,10 +182,7 @@ describe("native header admission", () => {
     { name: "Mach-O with corrupt load commands", bytes: corruptCommands() },
   ])("refuses $name as target resolution does", ({ bytes }) => {
     expect(parseExecutableHeader(bytes, "arm64").ok).toBe(false);
-    expect(classifyArtifactBytesAtPath("program", bytes)).toEqual({
-      kind: "unknown",
-      format: "unknown",
-    });
+    expect(classOf("program", bytes)).toEqual(["unknown", "unknown"]);
   });
 
   it.each([
@@ -148,24 +203,20 @@ describe("native header admission", () => {
 it("projects the parsed ASAR header size when admission rejects an archive", () => {
   const bytes = asarHeaderBytes("{}", { padding: Buffer.alloc(8, 0x20) });
   const headerBytes = bytes.readUInt32LE(4);
-  const probe = createAsarHeaderSignatureProbe({
+  const probe = createArtifactClassificationProbe({
     maximumBytes: headerBytes - 1,
     source: "setting",
   });
   probe.write(bytes);
-  const asarHeader = probe.finish(bytes.length);
-  expect(asarHeader).toMatchObject({
+  const evidence = probe.finish(bytes.length);
+  expect(evidence.asarHeader).toMatchObject({
     state: "limit",
     extents: { headerBytes },
   });
 
   let failure: unknown;
   try {
-    classifyArtifactContent(
-      "app.asar",
-      { prefix: bytes, asarHeader },
-      bytes.length,
-    );
+    classifyArtifactContent("app.asar", evidence, bytes.length);
   } catch (cause) {
     failure = cause;
   }
@@ -174,7 +225,7 @@ it("projects the parsed ASAR header size when admission rejects an archive", () 
     throw new Error("ASAR admission failure was not classified");
 
   const projected = projectAnalysisError(
-    translateArtifactFailure("inspect_artifact", failure),
+    translateArtifactFailure("inspect_artifact", "/selected/artifact", failure),
   );
   expect(projected.details?.limit).toMatchObject({
     required_value: headerBytes,
@@ -248,6 +299,35 @@ it("preserves a positive storage declaration without reader format", () => {
   expect(occurrence.unpacked).toBe(true);
 });
 
+it("finalizes duplicate and forward parent references by their scan identities", () => {
+  const rootId = artifactIdForContent("a".repeat(64));
+  const parent = createOccurrence(entry("dir", "directory"), "dir", null);
+  const filePath = "dir/file";
+  const duplicate = (ordinal: number, parentId: string) =>
+    createOccurrence(entry(filePath, "file"), filePath, parentId, {
+      duplicateOrdinal: ordinal,
+    });
+  const first = duplicate(0, parent.occurrence_id);
+  const second = duplicate(1, parent.occurrence_id);
+  const unresolved = createOccurrence(
+    entry("other", "file"),
+    "other",
+    "unavailable-parent",
+  );
+
+  rekeyOccurrences(rootId, [first, second, parent, unresolved]);
+
+  expect(first.parent_occurrence_id).toBe(parent.occurrence_id);
+  expect(second.parent_occurrence_id).toBe(parent.occurrence_id);
+  expect(unresolved.parent_occurrence_id).toBe("unavailable-parent");
+  expect(first.occurrence_id).toBe(
+    "occ_9783c192e3d446d344413189fe51143c64b9e021c213ea1901ec458b02e7f978",
+  );
+  expect(second.occurrence_id).toBe(
+    "occ_10660f980aeb94ea266b181dfa8e6a31cae11bf684c3a7e1756d2b4e12baef02",
+  );
+});
+
 describe("occurrence parent ownership", () => {
   it("selects the nearest unique nested parent", () => {
     const outer = createOccurrence(entry("a", "directory"), "a", null);
@@ -255,13 +335,36 @@ describe("occurrence parent ownership", () => {
     const file = createOccurrence(entry("a/b/file", "file"), "a/b/file", null);
     const occurrences = [outer, inner, file];
 
-    resolveOccurrenceParents(
-      occurrences,
-      indexDestinationOccurrencesByPath(occurrences),
-      new Set(),
-    );
+    resolveOccurrenceParents(occurrences, new Set());
 
     expect(file.parent_occurrence_id).toBe(inner.occurrence_id);
+  });
+
+  it("uses an expanded container among repeated paths and preserves metadata bindings", () => {
+    const path = "app.asar";
+    const unexpanded = createOccurrence(entry(path, "file"), path, null);
+    const expanded = createOccurrence(entry(path, "file"), path, null, {
+      duplicateOrdinal: 1,
+    });
+    const fact = createOccurrence(
+      entry(path, "metadata"),
+      path,
+      expanded.occurrence_id,
+      { duplicateOrdinal: 2 },
+    );
+    const childPath = "app.asar/main.js";
+    const child = createOccurrence(entry(childPath, "file"), childPath, null);
+
+    const occurrences = [unexpanded, expanded, fact, child];
+    const resolution = resolveOccurrenceParents(
+      occurrences,
+      new Set([expanded.occurrence_id, fact.occurrence_id]),
+    );
+
+    expect(child.parent_occurrence_id).toBe(expanded.occurrence_id);
+    expect(fact.parent_occurrence_id).toBe(expanded.occurrence_id);
+    expect(resolution.unknownParentOccurrences.size).toBe(0);
+    expect(resolution.limitations).toEqual([]);
   });
 
   it("leaves a child unparented when duplicate directories make ownership ambiguous", () => {
@@ -274,11 +377,7 @@ describe("occurrence parent ownership", () => {
     const file = createOccurrence(entry("a/file", "file"), "a/file", null);
     const occurrences = [first, second, file];
 
-    const resolution = resolveOccurrenceParents(
-      occurrences,
-      indexDestinationOccurrencesByPath(occurrences),
-      new Set(),
-    );
+    const resolution = resolveOccurrenceParents(occurrences, new Set());
 
     expect(file.parent_occurrence_id).toBeNull();
     expect(resolution.unknownParentOccurrences.has(file)).toBe(true);
@@ -290,6 +389,49 @@ describe("occurrence parent ownership", () => {
       "unavailable",
     ]);
   });
+});
+
+it("materializes nested directory identities from deepest to shallowest", () => {
+  const outer = createOccurrence(entry("outer", "directory"), "outer", null);
+  const inner = createOccurrence(
+    entry("outer/inner", "directory"),
+    "outer/inner",
+    outer.occurrence_id,
+  );
+  const file = createOccurrence(
+    entry("outer/inner/content", "file"),
+    "outer/inner/content",
+    inner.occurrence_id,
+  );
+  file.artifact_id = artifactIdForContent("a".repeat(64));
+  const nodes = new Map<string, ArtifactNode>();
+
+  materializeDirectoryNodes([outer, inner, file], nodes);
+
+  expect(inner.hash_status).toBe("verified");
+  expect(outer.hash_status).toBe("verified");
+  expect(inner.artifact_id).not.toBeNull();
+  expect(outer.artifact_id).not.toBeNull();
+  expect(nodes.get(inner.artifact_id!)?.sha256).toBe(
+    digestCanonicalValue({
+      kind: "directory",
+      children: [
+        { name: "content", artifact_id: file.artifact_id, entry_kind: "file" },
+      ],
+    }),
+  );
+  expect(nodes.get(outer.artifact_id!)?.sha256).toBe(
+    digestCanonicalValue({
+      kind: "directory",
+      children: [
+        {
+          name: "inner",
+          artifact_id: inner.artifact_id,
+          entry_kind: "directory",
+        },
+      ],
+    }),
+  );
 });
 
 describe("source-map artifact relationships", () => {
@@ -326,10 +468,21 @@ describe("source-map artifact relationships", () => {
         directory.occurrence_id,
       );
       sourceMap.artifact_id = contentId("3");
+      const metadata = createOccurrence(
+        entry("app/main.js", "metadata"),
+        "app/main.js",
+        directory.occurrence_id,
+      );
+      metadata.artifact_id = contentId("5");
 
+      const occurrences = [directory, sourceMap, metadata, ...targets];
+      expect(indexSourceMapTargets(occurrences)).toEqual(
+        new Map([["app/main.js", targets]]),
+      );
       const result = createArtifactEdges(
         contentId("4"),
-        [directory, ...targets, sourceMap],
+        occurrences,
+        indexNonRootParentArtifacts(occurrences),
         "complete",
       );
       const edge = result.edges.find(
@@ -365,9 +518,11 @@ describe("source-map artifact relationships", () => {
     );
     directory.artifact_id = contentId("3");
 
+    const occurrences = [archive, script, directory];
     const { edges, limitations } = createArtifactEdges(
       contentId("4"),
-      [archive, script, directory],
+      occurrences,
+      indexNonRootParentArtifacts(occurrences),
       "complete",
     );
 
@@ -385,6 +540,44 @@ describe("source-map artifact relationships", () => {
     });
     expect(limitations).toEqual([]);
   });
+});
+
+it("indexes only referenced non-root parents after occurrence identities are fixed", () => {
+  const root = createOccurrence(entry(".", "file"), ".", null);
+  const parent = createOccurrence(
+    entry("folder", "directory"),
+    "folder",
+    root.occurrence_id,
+  );
+  parent.artifact_id = artifactIdForContent("1".repeat(64));
+  const unread = createOccurrence(
+    entry("folder/unread", "directory"),
+    "folder/unread",
+    parent.occurrence_id,
+  );
+  const path = "folder/unread/file";
+  const child = createOccurrence(
+    entry(path, "file"),
+    path,
+    unread.occurrence_id,
+  );
+  const sibling = createOccurrence(
+    entry("top", "file"),
+    "top",
+    root.occurrence_id,
+  );
+
+  expect(
+    indexNonRootParentArtifacts(
+      [child, sibling, unread, parent, root],
+      root.occurrence_id,
+    ),
+  ).toEqual(
+    new Map([
+      [unread.occurrence_id, null],
+      [parent.occurrence_id, parent.artifact_id],
+    ]),
+  );
 });
 
 const fat = (wide = false): Buffer =>
@@ -432,28 +625,47 @@ const expectStreamedFatClassification = (testCase: {
 };
 
 describe("bounded FAT inventory classification", () => {
+  it("keeps a confirmed universal image when its slice count resembles a JVM version", () => {
+    const slice = { cpu: CPU.arm64, bytes: machoImage({ cpu: CPU.arm64 }) };
+    const image = fatImage(Array.from({ length: 45 }, () => slice));
+    const size = MAX_JVM_CLASS_IDENTITY_BYTES + 1;
+    const probe = createArtifactClassificationProbe(undefined, "member");
+    probe.write(image);
+    const padding = Buffer.alloc(64 * 1024);
+    while (probe.length < size)
+      probe.write(padding.subarray(0, size - probe.length));
+    const evidence = probe.finish(size);
+    expect(evidence.jvmClassScanLimited).toBe(true);
+    expect(classifyArtifactContent("native.class", evidence, size)).toEqual({
+      kind: "executable",
+      format: "mach-o-universal",
+      contentFormat: "mach-o-universal",
+      contentArchitecture: null,
+    });
+  });
+
+  it("identifies complete class bytes without relying on a class suffix", () => {
+    const bytes = javaClassFile(0, true);
+    expect(classOf("renamed", bytes)).toEqual(["resource", "jvm-class"]);
+    expect(
+      classifyArtifactBytesAtPath("truncated.class", bytes.subarray(0, -1)),
+    ).not.toMatchObject({ format: "jvm-class" });
+  });
+
   it("requires the complete table and an observed slice header", () => {
     const bytes = fat();
     for (const length of [4, 7, 8, 27]) {
       expect(
-        classifyArtifactBytesAtPath(
-          "native",
-          bytes.subarray(0, length),
-          bytes.length,
-        ),
-      ).toEqual({ kind: "unknown", format: "unknown" });
+        classOf("native", bytes.subarray(0, length), bytes.length),
+      ).toEqual(["unknown", "unknown"]);
     }
     expect(
-      classifyArtifactBytesAtPath(
-        "native.class",
-        bytes.subarray(0, 28),
-        bytes.length,
-      ),
-    ).toEqual({ kind: "unknown", format: "unknown" });
-    expect(classifyArtifactBytesAtPath("native.class", bytes)).toEqual({
-      kind: "executable",
-      format: "mach-o-universal",
-    });
+      classOf("native.class", bytes.subarray(0, 28), bytes.length),
+    ).toEqual(["unknown", "unknown"]);
+    expect(classOf("native.class", bytes)).toEqual([
+      "executable",
+      "mach-o-universal",
+    ]);
   });
 
   it("does not classify known-CPU FAT archive slices as Mach-O", () => {
@@ -464,10 +676,7 @@ describe("bounded FAT inventory classification", () => {
         { cpu: CPU.arm64, bytes: archive },
       ]),
     );
-    expect(classifyArtifactBytesAtPath("libfat.a", bytes)).toEqual({
-      kind: "unknown",
-      format: "unknown",
-    });
+    expect(classOf("libfat.a", bytes)).toEqual(["unknown", "unknown"]);
   });
 
   it.each([
@@ -483,28 +692,19 @@ describe("bounded FAT inventory classification", () => {
   ] as const)("keeps %s unknown", (_label, mutate) => {
     const bytes = fat();
     mutate(bytes);
-    expect(classifyArtifactBytesAtPath("native", bytes)).toEqual({
-      kind: "unknown",
-      format: "unknown",
-    });
+    expect(classOf("native", bytes)).toEqual(["unknown", "unknown"]);
   });
 
   it("does not infer Mach-O from an out-of-bounds architecture count", () => {
     const bytes = fat();
     bytes.writeUInt32BE(0xffffffff, 4);
-    expect(classifyArtifactBytesAtPath("native", bytes)).toEqual({
-      kind: "resource",
-      format: "file",
-    });
+    expect(classOf("native", bytes)).toEqual(["resource", "file"]);
   });
 
   it("does not lose unsafe FAT64 range values to number conversion", () => {
     const bytes = fat(true);
     bytes.writeBigUInt64BE(BigInt(Number.MAX_SAFE_INTEGER) + 1n, 16);
-    expect(classifyArtifactBytesAtPath("native", bytes)).toEqual({
-      kind: "unknown",
-      format: "unknown",
-    });
+    expect(classOf("native", bytes)).toEqual(["unknown", "unknown"]);
   });
 
   it("requires valid ranges for every declared slice", () => {
@@ -515,26 +715,20 @@ describe("bounded FAT inventory classification", () => {
       ]),
     );
     bytes.writeUInt32BE(bytes.length, 40);
-    expect(classifyArtifactBytesAtPath("native", bytes)).toEqual({
-      kind: "unknown",
-      format: "unknown",
-    });
+    expect(classOf("native", bytes)).toEqual(["unknown", "unknown"]);
   });
 
   it("requires observed slice magic for an unknown CPU type", () => {
     const cpu = { type: 0x12345678, subtype: 0 };
     const bytes = Buffer.from(fatImage([{ cpu, bytes: machoImage({ cpu }) }]));
-    expect(
-      classifyArtifactBytesAtPath(
-        "native",
-        bytes.subarray(0, 28),
-        bytes.length,
-      ),
-    ).toEqual({ kind: "unknown", format: "unknown" });
-    expect(classifyArtifactBytesAtPath("native", bytes)).toEqual({
-      kind: "executable",
-      format: "mach-o-universal",
-    });
+    expect(classOf("native", bytes.subarray(0, 28), bytes.length)).toEqual([
+      "unknown",
+      "unknown",
+    ]);
+    expect(classOf("native", bytes)).toEqual([
+      "executable",
+      "mach-o-universal",
+    ]);
   });
 
   it("classifies distant FAT headers from bounded streaming observations", () => {
@@ -563,83 +757,77 @@ describe("bounded FAT inventory classification", () => {
 });
 
 it("keeps byte content format separate from path-specific package role", () => {
-  const probe = createArtifactClassificationProbe();
-  probe.write(Buffer.from("PK\x03\x04", "binary"));
   expect(
-    classifyArtifactContent("application.apk", probe.finish(4), 4),
+    classifyChunks("application.apk", Buffer.from("PK\x03\x04", "binary")),
   ).toEqual({
     kind: "container",
     format: "apk",
     contentFormat: "zip",
+    contentArchitecture: null,
   });
 });
 
 it("classifies nested HEX and S-record content as containers by bytes", () => {
   expect(
-    classifyArtifactBytesAtPath(
+    classOf(
       "firmware/update.txt",
       Buffer.from(":0300300002337A1E\n:00000001FF\n"),
     ),
-  ).toEqual({ kind: "container", format: "intel-hex" });
+  ).toEqual(["container", "intel-hex"]);
   expect(
-    classifyArtifactBytesAtPath(
-      "firmware/app.s19",
-      Buffer.from("S00600004844521B\n"),
-    ),
-  ).toEqual({ kind: "container", format: "srec" });
+    classOf("firmware/app.s19", Buffer.from("S00600004844521B\n")),
+  ).toEqual(["container", "srec"]);
   expect(
-    classifyArtifactBytesAtPath(
-      "firmware/bad.hex",
-      Buffer.from(":0300300002337A1F\n"),
-    ),
-  ).toEqual({ kind: "resource", format: "file" });
+    classOf("firmware/bad.hex", Buffer.from(":0300300002337A1F\n")),
+  ).toEqual(["resource", "file"]);
 });
 
-it("classifies nested Android OTA payloads as containers by CrAU magic", () => {
-  expect(
-    classifyArtifactBytesAtPath("ota/payload.bin", fullAndroidOtaPayload()),
-  ).toEqual({
-    kind: "container",
-    format: "android-ota-payload",
-  });
-  expect(
-    classifyArtifactBytesAtPath("ota/payload.bin", v1AndroidOtaPayload()),
-  ).toEqual({
-    kind: "resource",
-    format: "file",
-  });
+it("classifies nested UBI images as containers by a valid UBI# header", () => {
+  const image = twoVolumeUbiImage();
+  expect(classOf("nand/rootfs.ubi", image)).toEqual(["container", "ubi-image"]);
+  image.writeUInt32BE(0, 60);
+  expect(classOf("nand/rootfs.ubi", image)).toEqual(["resource", "file"]);
+});
+
+it("classifies a standalone vbmeta image by AVB0 magic", () => {
+  expect(classOf("vbmeta.img", sampleAndroidVbmeta())).toEqual([
+    "container",
+    "android-vbmeta",
+  ]);
+  expect(classOf("boot.img", Buffer.from("AVBf"))).toEqual([
+    "resource",
+    "file",
+  ]);
 });
 
 it("classifies nested ESP images as containers by bytes", () => {
   const image = espImage({ segments: ESP32C3_APP_SEGMENTS });
-  expect(classifyArtifactBytesAtPath("ota/update.dat", image)).toEqual({
-    kind: "container",
-    format: "esp-image",
-  });
-  // An unsupported ESP8266 image is a plain file, not a container.
-  expect(classifyArtifactBytesAtPath("esp8266.bin", esp8266Image())).toEqual({
-    kind: "resource",
-    format: "file",
-  });
+  expect(classOf("ota/update.dat", image)).toEqual(["container", "esp-image"]);
+  expect(classOf("esp8266.bin", esp8266Image())).toEqual(["resource", "file"]);
+});
+
+it("classifies a Prefetch header by its version tag and signature", () => {
+  const prefetch = prefetchFixture({ version: "23" });
+  expect(classOf("CUSTOM.PF", prefetch)).toEqual([
+    "container",
+    "windows-prefetch",
+  ]);
+  const noSignature = Buffer.from(prefetch);
+  noSignature[4] = 0x00;
+  expect(classOf("CUSTOM.PF", noSignature)).toEqual(["resource", "file"]);
 });
 
 it("classifies nested UF2 by block magics and DfuSe by prefix and suffix", () => {
   const uf2 = uf2File(uf2Image(RP2040_FAMILY, 0x1000_0000, patternBytes(300)));
-  expect(classifyArtifactBytesAtPath("firmware/update.bin", uf2)).toEqual({
-    kind: "container",
-    format: "uf2",
-  });
-  expect(
-    classifyArtifactBytesAtPath("firmware/short.uf2", uf2.subarray(0, 511)),
-  ).toEqual({ kind: "resource", format: "file" });
+  expect(classOf("firmware/update.bin", uf2)).toEqual(["container", "uf2"]);
+  expect(classOf("firmware/short.uf2", uf2.subarray(0, 511))).toEqual([
+    "resource",
+    "file",
+  ]);
   const dfu = dfuseFile({
     targets: [{ alternateSetting: 0, elements: [{ address: 0, data: [1] }] }],
   });
-  // The prefix alone is not DfuSe; the suffix is observed at the stream end.
-  expect(classifyArtifactBytesAtPath("firmware/update.dfu", dfu)).toEqual({
-    kind: "resource",
-    format: "file",
-  });
+  expect(classOf("firmware/update.dfu", dfu)).toEqual(["resource", "file"]);
   const probe = createArtifactClassificationProbe();
   for (let offset = 0; offset < dfu.length; offset += 5)
     probe.write(dfu.subarray(offset, offset + 5));
@@ -650,7 +838,6 @@ it("classifies nested UF2 by block magics and DfuSe by prefix and suffix", () =>
       dfu.length,
     ),
   ).toMatchObject({ kind: "container", format: "dfuse" });
-  // Bytes the probe never saw may follow, so it reports no suffix at all.
   const partial = probe.finish(dfu.length + 1);
   expect(partial.suffix).toBeUndefined();
   expect(
@@ -658,15 +845,42 @@ it("classifies nested UF2 by block magics and DfuSe by prefix and suffix", () =>
   ).toMatchObject({ format: "file" });
 });
 
+it("classifies an ISO 9660 image by its sector 16 descriptor, under any name", () => {
+  const { bytes } = buildIso9660Image({
+    files: [{ path: "a.txt", bytes: Buffer.from("a") }],
+  });
+  expect(classOf("media/disk.bin", bytes)).toEqual(["container", "iso9660"]);
+  expect(classOf("media/disk", bytes.subarray(0, 32_768 + 6))).toEqual([
+    "container",
+    "iso9660",
+  ]);
+  expect(classOf("media/disk.iso", bytes.subarray(0, 32_768 + 5))).toEqual([
+    "resource",
+    "file",
+  ]);
+  const splitAt = 32_768 + 3;
+  const truncated = createArtifactClassificationProbe();
+  truncated.write(bytes.subarray(0, splitAt));
+  expect(truncated.finish(splitAt).iso9660Descriptor).toBeUndefined();
+
+  const split = createArtifactClassificationProbe();
+  split.write(bytes.subarray(0, splitAt));
+  split.write(bytes.subarray(splitAt));
+  expect(split.finish(bytes.length).iso9660Descriptor).toEqual(
+    bytes.subarray(32_768, 32_768 + 6),
+  );
+
+  const damaged = Buffer.from(bytes);
+  damaged.write("CD002", 32_769, "latin1");
+  expect(classOf("media/disk.iso", damaged)).toEqual(["resource", "file"]);
+});
+
 it("classifies a $MFT stream by its FILE record header, under any name", () => {
   const mft = Buffer.alloc(2_048);
   mft.write("FILE", 0, "latin1");
   mft.writeUInt32LE(1024, 28);
   for (const path of ["evidence/$MFT", "evidence/mft.raw", "evidence/records"])
-    expect(classifyArtifactBytesAtPath(path, mft)).toEqual({
-      kind: "executable",
-      format: "ntfs-mft",
-    });
+    expect(classOf(path, mft)).toEqual(["executable", "ntfs-mft"]);
 });
 
 it("leaves plain content beginning with FILE unclassified as MFT", () => {
@@ -680,7 +894,7 @@ it("leaves plain content beginning with FILE unclassified as MFT", () => {
   });
 });
 
-it("classifies a FIT by a /images node within the first 4 KiB", () => {
+it("classifies FIT only with a complete top-level images name in the probe", () => {
   const images = [{ name: "kernel", data: Buffer.from("kernel") }];
   const late = devicetreeFixture({
     name: "",
@@ -695,22 +909,75 @@ it("classifies a FIT by a /images node within the first 4 KiB", () => {
     ["firmware/boot.itb", fitFixture({ images })],
     ["firmware/boot", configurationsFirst],
   ] as const)
-    expect(classifyArtifactBytesAtPath(path, bytes)).toEqual({
-      kind: "container",
-      format: "fit",
-    });
-  for (const bytes of [
-    devicetreeFixture(),
-    fitFixture({ images, version: 15 }),
-    late,
-  ])
-    expect(classifyArtifactBytesAtPath("firmware/board.dtb", bytes)).toEqual({
-      kind: "resource",
-      format: "file",
-    });
+    expect(classOf(path, bytes)).toEqual(["container", "fit"]);
+  const split = late.indexOf(Buffer.from("images\0")) + 3;
+  const probe = createArtifactClassificationProbe();
+  probe.write(late.subarray(0, split));
+  expect(
+    classifyArtifactContent(
+      "firmware/boot.itb",
+      probe.finish(late.length),
+      late.length,
+    ).format,
+  ).toBe("devicetree");
+  probe.write(late.subarray(split));
+  expect(
+    classifyArtifactContent(
+      "firmware/board.dtb",
+      probe.finish(late.length),
+      late.length,
+    ),
+  ).toMatchObject({ kind: "container", format: "fit" });
+  expect(classOf("firmware/board.dtb", devicetreeFixture())).toEqual([
+    "resource",
+    "devicetree",
+  ]);
+  expect(
+    classOf("firmware/board.dtb", fitFixture({ images, version: 15 })),
+  ).toEqual(["resource", "file"]);
 });
 
 describe("FAT prefix observation coverage", () => {
+  it("recognizes a preview JVM class with a split header", () => {
+    const bytes = javaClassFile();
+    bytes.writeUInt16BE(0xffff, 4);
+    const probe = createArtifactClassificationProbe(undefined, "member");
+    probe.write(bytes.subarray(0, 8));
+    probe.write(bytes.subarray(8));
+
+    const evidence = probe.finish(bytes.length);
+    expect(evidence.fatHeader).toMatchObject({
+      state: "not-fat",
+      jvmClass: { minor_version: 0xffff },
+    });
+    expect(
+      classifyArtifactContent("renamed", evidence, bytes.length).format,
+    ).toBe("jvm-class");
+  });
+
+  it("observes a FAT table and thin header split across chunks", () => {
+    const bytes = fatImage([{ cpu: CPU.arm64, bytes: machoImage({}) }]);
+    const { offset } = fatSliceRange(bytes, 0);
+    const probe = createArtifactClassificationProbe();
+    let previous = 0;
+    for (const end of [4, 12, offset + 2, offset + 7, bytes.length]) {
+      probe.write(bytes.subarray(previous, end));
+      previous = end;
+    }
+
+    const evidence = probe.finish(bytes.length);
+    expect(evidence.fatHeader.state).toBe("parsed");
+    expect(evidence.fatSliceHeadersByOffset.get(offset)?.magic).toBe(
+      0xcffaedfe,
+    );
+    expect(
+      classifyArtifactContent("native", evidence, bytes.length),
+    ).toMatchObject({
+      format: "mach-o-universal",
+      contentFormat: "mach-o-universal",
+    });
+  });
+
   it("does not invent an observation for a header beyond the retained prefix", () => {
     const bytes = Buffer.alloc(8_224);
     bytes.writeUInt32BE(0xcafebabe, 0);
@@ -734,12 +1001,9 @@ describe("FAT prefix observation coverage", () => {
     probe.write(bytes.subarray(0, 8_192));
     const evidence = probe.finish(bytes.length);
 
-    expect(
-      evidence.fatSliceHeaders?.sliceHeadersByOffset.get(4_096)?.magic,
-    ).toBe(0xcffaedfe);
-    expect(evidence.fatSliceHeaders?.sliceHeadersByOffset.has(8_192)).toBe(
-      false,
-    );
+    expect(evidence.fatHeader.state).toBe("parsed");
+    expect(evidence.fatSliceHeadersByOffset.get(4_096)?.magic).toBe(0xcffaedfe);
+    expect(evidence.fatSliceHeadersByOffset.has(8_192)).toBe(false);
   });
 });
 
@@ -748,32 +1012,63 @@ describe("bounded FAT inventory classification", () => {
     "keeps invalid or contradictory file size %s unknown",
     (size) => {
       const bytes = fat();
-      expect(classifyArtifactBytesAtPath("native", bytes, size)).toEqual({
-        kind: "unknown",
-        format: "unknown",
-      });
+      expect(classOf("native", bytes, size)).toEqual(["unknown", "unknown"]);
     },
   );
 });
+
+it("classifies a streamed XML plist whose prolog passes the retained prefix", () => {
+  const prolog = `<?xml version="1.0"?><!--${" ".repeat(9_000)}-->`;
+  const probe = createArtifactClassificationProbe();
+  const plist = Buffer.from(`${prolog}<plist version="1.0"><dict/></plist>`);
+  for (let offset = 0; offset < plist.length; offset += 4_096)
+    probe.write(plist.subarray(offset, offset + 4_096));
+  const evidence = probe.finish(plist.length);
+  expect(evidence.xmlPlistSignature).toBe(true);
+  expect(
+    classifyArtifactContent("state.archive", evidence, plist.length),
+  ).toMatchObject({ kind: "plist", format: "plist" });
+  const other = createArtifactClassificationProbe();
+  const root = Buffer.from(`${prolog}<root><plist/></root>`);
+  other.write(root);
+  expect(other.finish(root.length).xmlPlistSignature).toBe(false);
+});
+
+it.each([
+  ["<plist", "/", true],
+  ["<plist", "[", false],
+  ["<!DOCTYPE plist", "[", true],
+  ["<!DOCTYPE plist", "/", false],
+])(
+  "classifies a plist name split before its delimiter (%s, %s)",
+  (name, delimiter, expected) => {
+    const probe = createArtifactClassificationProbe();
+    probe.write(Buffer.from(name));
+    probe.write(Buffer.from(delimiter));
+    expect(probe.finish(name.length + delimiter.length).xmlPlistSignature).toBe(
+      expected,
+    );
+  },
+);
 
 it("preserves path-selected inventory roles for XML content", () => {
   const xml = Buffer.from(
     '<?xml version="1.0"?><plist version="1.0"><dict/></plist>',
   );
-  expect(classifyArtifactBytesAtPath("state.archive", xml)).toEqual({
-    kind: "plist",
-    format: "plist",
-  });
-  expect(classifyArtifactBytesAtPath("state.js", xml)).toEqual({
-    kind: "javascript",
-    format: "javascript-bundle",
-  });
-  expect(classifyArtifactBytesAtPath("state.map", xml)).toEqual({
-    kind: "source-map",
-    format: "source-map",
-  });
-  expect(classifyArtifactBytesAtPath("state.asar", xml)).toEqual({
+  expect(classOf("state.archive", xml)).toEqual(["plist", "plist"]);
+  expect(classOf("state.js", xml)).toEqual(["javascript", "javascript-bundle"]);
+  expect(classOf("state.map", xml)).toEqual(["source-map", "source-map"]);
+  expect(classOf("state.asar", xml)).toEqual(["resource", "file"]);
+});
+
+it.each(["", "node=labé "])("classifies auditd with node prefix %j", (node) => {
+  const bytes = Buffer.from(
+    node + "type=SYSCALL msg=audit(1700000000.123:1000): success=yes\n",
+  );
+  expect(classifyChunks("/var/log/audit/audit.log", bytes)).toEqual({
     kind: "resource",
-    format: "file",
+    format: "auditd-log",
+    contentFormat: "auditd-log",
+    contentArchitecture: null,
   });
 });

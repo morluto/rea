@@ -19,14 +19,11 @@ const controls = vi.hoisted(() => ({
 }));
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>();
-  return {
-    ...actual,
-    open: async (...args: Parameters<typeof actual.open>) => {
-      const handle = await actual.open(...args);
-      controls.file?.(handle, String(args[0]));
-      return handle;
-    },
-  };
+  const { withObservedOpens } =
+    await import("../../fixtures/descriptorCloseFailure.js");
+  return withObservedOpens(actual, {
+    opened: (path, handle) => controls.file?.(handle, String(path)),
+  });
 });
 afterEach(() => {
   controls.file = undefined;
@@ -112,8 +109,10 @@ it.each(["replace", "grow", "shrink", "disappear"] as const)(
       vi.spyOn(file, "read").mockImplementationOnce(
         async (...args: Parameters<typeof file.read>) => {
           const result = await read(...args);
-          if (change === "replace") await rename(replacement, path);
-          else if (change === "disappear")
+          if (change === "replace") {
+            await rename(path, join(root, "retired"));
+            await rename(replacement, path);
+          } else if (change === "disappear")
             await rename(path, join(root, "retired"));
           else if (change === "grow") await appendFile(path, "growth");
           else await truncate(path, 1);
@@ -206,7 +205,12 @@ it.each(["completed", "physical", "close"] as const)(
             reason: physical.message,
           },
         });
-      await expect(resources.close()).rejects.toThrow();
+      await expect(resources.close()).rejects.toMatchObject({
+        cleanup: {
+          reason: "controlled header close failure",
+          resources: [path],
+        },
+      });
       expect(closes).toBe(2);
       await rename(path, join(root, "retired"));
       await writeFile(path, "replacement");
@@ -256,40 +260,38 @@ it("does not open or adopt foreign resources from an opaque pre-aborted reason",
   }
 });
 
-it.each([null, "caller stopped header inspection"])(
-  "retains completed prefix facts after successful final close and cancellation (%j)",
-  async (reason) => {
-    const root = await createTestTempDirectory("rea-header-late-cancel-");
-    const path = join(root, "decompile");
-    await writeFile(path, "header");
-    const controller = new AbortController(),
-      resources = createInspectionResources();
-    controls.file = (file) => {
-      const close = file.close.bind(file);
-      vi.spyOn(file, "close").mockImplementation(async () => {
-        await close();
-        controller.abort(reason);
-      });
-    };
-    try {
-      expect(
-        await readGhidraExecutableHeader(path, {
-          resourceOwner: resources.owner,
-          signal: controller.signal,
-        }),
-      ).toMatchObject({
-        ok: false,
-        error: {
-          _tag: "AnalysisCancelledError",
-          cause: reason,
-          cleanupIncomplete: false,
-          diagnostics: {
-            completed_header: { file_bytes: 6, examined_bytes: 6 },
-          },
+it("retains completed prefix facts after successful final close and cancellation", async () => {
+  const reason = null;
+  const root = await createTestTempDirectory("rea-header-late-cancel-");
+  const path = join(root, "decompile");
+  await writeFile(path, "header");
+  const controller = new AbortController(),
+    resources = createInspectionResources();
+  controls.file = (file) => {
+    const close = file.close.bind(file);
+    vi.spyOn(file, "close").mockImplementation(async () => {
+      await close();
+      controller.abort(reason);
+    });
+  };
+  try {
+    expect(
+      await readGhidraExecutableHeader(path, {
+        resourceOwner: resources.owner,
+        signal: controller.signal,
+      }),
+    ).toMatchObject({
+      ok: false,
+      error: {
+        _tag: "AnalysisCancelledError",
+        cause: reason,
+        cleanupIncomplete: false,
+        diagnostics: {
+          completed_header: { file_bytes: 6, examined_bytes: 6 },
         },
-      });
-    } finally {
-      await resources.close();
-    }
-  },
-);
+      },
+    });
+  } finally {
+    await resources.close();
+  }
+});

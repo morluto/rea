@@ -3,23 +3,17 @@ import type { AnalysisControlLimit } from "./analysisSettings.js";
 import { z } from "zod";
 import { constants as bufferConstants } from "node:buffer";
 import { commandEvidenceDetailSchema } from "./commandObservation.js";
+import type { EvidenceProvider } from "./evidence.js";
 import { localPathStringSchema } from "./localPath.js";
 import { RAW_BINARY_ENTRY_POINT } from "./rawBinary.js";
 import { rejectUnpairedSurrogates } from "./stringPatterns.js";
 
-/** Omitted one-shot objdump/rizin wall clock. Preflight shares it; the command gets it again. */
 export const DEFAULT_REVERSE_COMMAND_TIMEOUT_MS = 120_000;
 
-/** Combined stdout/stderr admission, before UTF-8 decoding and Evidence expansion. */
 export const DEFAULT_REVERSE_COMMAND_OUTPUT_BYTES = 16 * 1024 * 1024;
-/** Both raw and normalized output are JSON-escaped in one Evidence string. */
 export const MAX_REVERSE_COMMAND_OUTPUT_BYTES = Math.floor(
   (bufferConstants.MAX_STRING_LENGTH - 1024 * 1024) / (2 * 6),
 );
-/**
- * The per-call control that bounded a one-shot command's captured output,
- * named by its contract field; each adapter names the option that sets it.
- */
 export const reverseCommandOutputLimit = (
   bytes: number,
 ): AnalysisControlLimit => ({
@@ -42,7 +36,6 @@ const reverseCommandOutputBytesSchema = z
     `Combined stdout/stderr byte budget before decoding (default ${String(DEFAULT_REVERSE_COMMAND_OUTPUT_BYTES)}, range 1..${String(MAX_REVERSE_COMMAND_OUTPUT_BYTES)}). Applies on the next call without restarting REA. The maximum reserves JSON-escaping space for both Evidence mirrors under Node's single-string ceiling. Reaching it stops collection and requests provider termination; completion remains unknown. Confirm effects and cleanup before repeating a command. Does not raise the MCP client's receive buffer.`,
   );
 
-/** Per-call deadline for one-shot objdump and rizin commands. */
 const reverseCommandTimeoutSchema = timerDurationMsSchema
   .exactOptional()
   .describe(
@@ -93,7 +86,6 @@ const objdumpArchitecturesInputSchema = z.strictObject({
   ...commandExecutionFields,
 });
 
-/** Caller-selected native selection and independent Evidence delivery. */
 export const objdumpInputSchema = z.discriminatedUnion("operation", [
   objdumpArtifactInputSchema.extend({ detail: commandEvidenceDetailSchema }),
   objdumpDisassemblyInputSchema.extend({ detail: commandEvidenceDetailSchema }),
@@ -102,8 +94,6 @@ export const objdumpInputSchema = z.discriminatedUnion("operation", [
   }),
 ]);
 
-// Rizin owns its arch and CPU vocabulary, and the plugins differ between
-// builds, so REA checks only the spelling. Rizin sets no length limit.
 const rizinNameSchema = z
   .string()
   .regex(
@@ -111,7 +101,8 @@ const rizinNameSchema = z
     "must be a Rizin name: letters, digits, '_', '.', '+' or '-', starting with a letter or digit",
   );
 
-/** Caller-selected Rizin command against one local artifact. */
+const RIZIN_ASM_BITS = [4, 8, 16, 32, 64] as const;
+
 export const rizinInputSchema = z
   .object({
     path: localPathStringSchema,
@@ -127,15 +118,11 @@ export const rizinInputSchema = z
       .describe(
         "Rizin arch plugin, passed as -a, such as arm. Plugins differ between builds; e asm.arch=? lists them.",
       ),
-    // Rizin's widest decoders are 64-bit.
     asm_bits: z
-      .number()
-      .int()
-      .min(1)
-      .max(64)
+      .literal(RIZIN_ASM_BITS)
       .exactOptional()
       .describe(
-        "Rizin asm.bits, passed as -b, such as 16 for Thumb. Omitted, Rizin's default applies.",
+        "Rizin asm.bits, passed as -b: 4, 8, 16, 32 or 64, such as 16 for Thumb. Omitted, Rizin's default applies.",
       ),
     asm_cpu: rizinNameSchema
       .exactOptional()
@@ -160,3 +147,14 @@ export type ObjdumpSelection =
   | z.input<typeof objdumpDisassemblyInputSchema>
   | z.input<typeof objdumpArchitecturesInputSchema>;
 export type RizinInput = z.output<typeof rizinInputSchema>;
+
+export interface ProviderToolIdentification {
+  readonly identity: EvidenceProvider;
+  readonly limitations: readonly string[];
+}
+
+export interface ProviderVersionProbe {
+  readonly arguments: readonly string[];
+  readonly identify: (banner: string) => ProviderToolIdentification | undefined;
+  readonly assumedIdentity: string;
+}

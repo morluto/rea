@@ -290,12 +290,23 @@ describe("source-map section-boundary candidates", () => {
 });
 
 describe("source-map layout admission", () => {
-  it.each(["g", "!", "AA", "D"])(
-    "rejects malformed VLQ/components: %s",
-    (mappings) => {
-      expect(() => trace({ ...leaf, mappings })).toThrow();
-    },
-  );
+  it.each([
+    ["g", "Source-map VLQ ends with an unfinished continuation."],
+    ["!", expect.stringContaining('"mappings"')],
+    ["AA", "Source-map segment requires one, four or five VLQ components."],
+    [
+      "D",
+      "Decoded local or absolute position, source index or name index is invalid.",
+    ],
+  ])("rejects malformed VLQ/components: %s", (mappings, message) => {
+    expect(() => trace({ ...leaf, mappings })).toThrow(
+      expect.objectContaining({
+        _tag: "ParseFailureError",
+        kind: "malformed",
+        message,
+      }),
+    );
+  });
   it.each([",", ",AAAA", "AAAA,,A", "AAAA,", "AAAA,;A"])(
     "rejects empty mapping segments around commas: %s",
     (mappings) => {
@@ -306,6 +317,70 @@ describe("source-map layout admission", () => {
   );
   it("validates regular-map source indexes after reusing its decoded rows", () => {
     expect(() => trace({ ...leaf, mappings: "ACAA" })).toThrow(/index/u);
+  });
+  const sectioned = (first: unknown, start: number, next: number) => ({
+    version: 3,
+    sections: [
+      { offset: { line: 0, column: start }, map: first },
+      { offset: { line: 0, column: next }, map: leaf },
+    ],
+  });
+  const empty = { version: 3, sources: [], names: [], mappings: "" };
+  it.each([
+    [empty, 0],
+    [empty, 1],
+    [
+      {
+        version: 3,
+        sections: [{ offset: { line: 0, column: 0 }, map: empty }],
+      },
+      0,
+    ],
+  ])("skips an empty section before a mapped one (%#)", (first, column) => {
+    const report = trace(sectioned(first, 0, column), { line: 1, column });
+    expect(report.lookup.matched_generated_position).toEqual({
+      line: 1,
+      column,
+    });
+    expect(report.matches).toMatchObject([
+      { section_path: [1], content: { text: "original" } },
+    ]);
+  });
+  it.each([
+    ["overlap", { ...leaf, mappings: "AAAA,CAAA" }, 0, 0],
+    ["nondecreasing", empty, 1, 0],
+  ])("refuses invalid section offsets: %s", (message, first, start, next) => {
+    expect(() => trace(sectioned(first, start, next))).toThrow(
+      new RegExp(message, "u"),
+    );
+  });
+  it.each([2, null, undefined, "3"])(
+    "refuses nested section maps of version %j",
+    (version) => {
+      const nested = {
+        version,
+        sections: [{ offset: { line: 0, column: 0 }, map: leaf }],
+      };
+      expect(() => trace(sectioned(nested, 0, 1))).toThrow(
+        /not a version 3 map\. Section path: \[0\]\./u,
+      );
+    },
+  );
+  it("resolves sources against the map URL when sourceRoot is empty", () => {
+    const report = trace({
+      ...leaf,
+      sourceRoot: "",
+      sources: ["../src/a.ts", "webpack://app/./src/b.ts", "dir//c.ts"],
+      sourcesContent: null,
+      mappings: "AAAA,ACAA,ACAA",
+    });
+    expect(report.matches).toMatchObject(
+      [
+        "https://app.test/src/a.ts",
+        "webpack://app/src/b.ts",
+        "https://app.test/maps/dir//c.ts",
+      ].map((resolved_url) => ({ reported_source_root: "", resolved_url })),
+    );
   });
   it("reports the actual malformed section offset constraint", () => {
     expect(() =>
@@ -364,3 +439,44 @@ it.each(["ggggggEAAA", "gggggggBAAA"])(
     ).toThrow(/32-bit/u);
   },
 );
+
+describe("binary search on dense single-line source maps", () => {
+  it("resolves exact, gap, tail, duplicate, and prior-line fallback positions", () => {
+    const denseMappings = `AAAA,${Array.from({ length: 1999 }, () => "EAAE").join(",")};UAAA`;
+    const denseMap = {
+      version: 3,
+      sources: ["dense.ts"],
+      names: [],
+      mappings: denseMappings,
+    };
+    const firstMatchAt = (line: number, column: number) =>
+      trace(denseMap, { line, column }).matches[0];
+    expect(firstMatchAt(1, 2469)).toMatchObject({
+      reported_source: "dense.ts",
+      original_position: { line: 1, column: 2468 },
+    });
+    expect(firstMatchAt(1, 5000)).toMatchObject({
+      original_position: { line: 1, column: 3998 },
+    });
+    expect(firstMatchAt(2, 1)).toMatchObject({
+      original_position: { line: 1, column: 3998 },
+    });
+    const duplicateColumnMap = {
+      version: 3,
+      sources: ["dup.ts"],
+      names: [],
+      mappings: "AAAA,AAEC,AAAC",
+    };
+    expect(
+      trace(duplicateColumnMap, { line: 1, column: 0 }).matches.map((m) =>
+        m.state === "mapped"
+          ? [m.original_position.line, m.original_position.column]
+          : null,
+      ),
+    ).toEqual([
+      [1, 0],
+      [3, 1],
+      [3, 2],
+    ]);
+  });
+});

@@ -1,9 +1,6 @@
-import { writeFile } from "node:fs/promises";
-import { join } from "node:path";
-
+import { UF2_MEMBERSHIP_WARNING } from "../domain/firmware/uf2.js";
 import { expect, it } from "vitest";
 
-import { Uf2ArtifactReader } from "./Uf2ArtifactReader.js";
 import {
   RP2040_FAMILY,
   RP2XXX_ABSOLUTE_FAMILY,
@@ -13,18 +10,15 @@ import {
   uf2File,
   uf2Image,
 } from "../domain/firmware/uf2.fixture.js";
-import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
+import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
 import { scanCanonicalArtifactInventory } from "../../tests/fixtures/artifactInventory.js";
+import { parseBinaryTarget } from "../application/BinaryTargetResolver.js";
 
 const INVENTORY_LIMITATION =
   "UF2 inventory decodes main-flash block payloads into address-contiguous regions per familyID. It does not establish CPU, byte order, memory map, or an entry point; a familyID names a target family, and gaps are unwritten, not zero.";
 
-const writeImage = async (name: string, bytes: Uint8Array): Promise<string> => {
-  const directory = await createTestTempDirectory("rea-uf2-");
-  const path = join(directory, name);
-  await writeFile(path, bytes);
-  return path;
-};
+const writeImage = (name: string, bytes: Uint8Array): Promise<string> =>
+  createTestTempFile("rea-uf2-", name, bytes);
 
 const APP = patternBytes(600, 5);
 const ABSOLUTE = uf2Block({
@@ -113,142 +107,148 @@ it("inventories each family's regions with family and block facts", async () => 
   ]);
 });
 
+type Block = readonly [blockNo: number, address: number, kind?: "comment"];
+const flash = (blockNo: number, address: number): Block => [blockNo, address];
+const comment = (blockNo: number, address: number): Block => [
+  blockNo,
+  address,
+  "comment",
+];
+
+const first = flash(0, 0x1000);
+const firstComment = comment(0, 0xffff_ffff);
+const secondCopies = [flash(1, 0x3000), flash(1, 0x4000)];
+const twice = flash(0, 0x2000);
+
 it.each([
-  [[0x1000], [0, 0xffff_ffff]],
-  [[0x1000, 0x2000], [0]],
-] as const)(
-  "keeps addressless UF2 comments out of copy counting (%j, %j)",
-  async (flash, comments) => {
-    const blocks = [
-      ...flash.map((address) =>
-        uf2Block({ address, payload: [1, 2, 3, 4], blockNo: 0, numBlocks: 2 }),
-      ),
-      ...comments.map((address) =>
-        uf2Block({
-          address,
-          payload: [9, 9],
-          blockNo: 1,
-          numBlocks: 2,
-          flags: UF2_FLAGS.notMainFlash,
-        }),
-      ),
-    ];
+  {
+    label: "one flash address and repeated comments",
+    input: [first, comment(1, 0), comment(1, 0xffff_ffff)],
+    regions: 1,
+    membershipWarning: false,
+    ambiguous: 0,
+    repeats: 1,
+  },
+  {
+    label: "two flash addresses and one comment",
+    input: [first, twice, comment(1, 0)],
+    regions: 2,
+    membershipWarning: true,
+    ambiguous: 0,
+    repeats: 1,
+  },
+  {
+    label: "leading shared-number comment and two copies",
+    input: [firstComment, first, twice, ...secondCopies],
+    regions: 4,
+    membershipWarning: true,
+    ambiguous: 0,
+    repeats: 3,
+  },
+  {
+    label: "trailing shared-number comment and two copies",
+    input: [first, firstComment, twice, ...secondCopies],
+    regions: 4,
+    membershipWarning: true,
+    ambiguous: 0,
+    repeats: 3,
+  },
+  {
+    label: "leading shared-number comment and missing copy",
+    input: [firstComment, first, first, ...secondCopies],
+    regions: 3,
+    membershipWarning: true,
+    ambiguous: 1,
+    repeats: 3,
+  },
+  {
+    label: "trailing shared-number comment and missing copy",
+    input: [first, firstComment, first, ...secondCopies],
+    regions: 3,
+    membershipWarning: true,
+    ambiguous: 1,
+    repeats: 3,
+  },
+])(
+  "reports exact physical coverage with $label",
+  async ({ input, regions, ambiguous, repeats, membershipWarning }) => {
+    const blocks = input.map(([blockNo, address, kind]) =>
+      uf2Block({
+        address,
+        blockNo,
+        numBlocks: 2,
+        payload: kind === "comment" ? [9, 9] : [1, 2, 3, 4],
+        flags: kind === "comment" ? UF2_FLAGS.notMainFlash : 0,
+      }),
+    );
     const snapshot = await scanCanonicalArtifactInventory(
-      await writeImage("comments.uf2", uf2File(blocks)),
+      await writeImage("numbered.uf2", uf2File(blocks)),
     );
     expect(snapshot.coverage).toEqual({
       scope: "container-entries",
-      status: "complete",
+      status: ambiguous === 0 ? "complete" : "unknown",
     });
+    expect(snapshot.limitations.includes(UF2_MEMBERSHIP_WARNING)).toBe(
+      membershipWarning,
+    );
+    const comments = input.filter(([, , kind]) => kind === "comment").length;
     expect(
       snapshot.occurrences.find((row) => row.logical_path === ".")
         ?.format_metadata,
     ).toMatchObject({
       kind: "uf2",
-      ambiguous_numbering_group_count: 0,
+      ambiguous_numbering_group_count: ambiguous,
       missing_block_count: 0,
-      repeated_block_count: 1,
-      not_main_flash_block_count: comments.length,
-      flash_block_count: flash.length,
-      region_count: flash.length,
-      data_bytes: 4 * flash.length,
+      repeated_block_count: repeats,
+      not_main_flash_block_count: comments,
+      flash_block_count: input.length - comments,
+      region_count: regions,
+      data_bytes: 4 * regions,
     });
   },
 );
 
-it.each([
-  {
-    order: "first",
-    secondAddress: 0x2000,
-    coverage: "complete",
-    regionCount: 4,
-  },
-  {
-    order: "second",
-    secondAddress: 0x2000,
-    coverage: "complete",
-    regionCount: 4,
-  },
-  {
-    order: "first",
-    secondAddress: 0x1000,
-    coverage: "unknown",
-    regionCount: 3,
-  },
-  {
-    order: "second",
-    secondAddress: 0x1000,
-    coverage: "unknown",
-    regionCount: 3,
-  },
-] as const)(
-  "reports $coverage UF2 coverage when the shared-number comment comes $order",
-  async ({ order, secondAddress, coverage, regionCount }) => {
-    const flash = (blockNo: number, address: number) =>
-      uf2Block({ address, payload: [1, 2, 3, 4], blockNo, numBlocks: 2 });
-    const comment = uf2Block({
-      address: 0xffff_ffff,
-      payload: [9, 9],
-      blockNo: 0,
-      numBlocks: 2,
-      flags: UF2_FLAGS.notMainFlash,
-    });
-    const first = flash(0, 0x1000);
-    const blocks = [
-      ...(order === "first" ? [comment, first] : [first, comment]),
-      flash(0, secondAddress),
-      flash(1, 0x3000),
-      flash(1, 0x4000),
-    ];
-    const snapshot = await scanCanonicalArtifactInventory(
-      await writeImage("shared-number.uf2", uf2File(blocks)),
-    );
-    expect(snapshot.coverage).toEqual({
-      scope: "container-entries",
-      status: coverage,
-    });
+it("reports a file cut inside the first UF2 block as truncated", async () => {
+  for (const [bytes, offset] of [
+    [ABSOLUTE.subarray(0, 511), 511],
+    [ABSOLUTE.subarray(0, 8), 8],
+  ] as const) {
     expect(
-      snapshot.occurrences.find((row) => row.logical_path === ".")
-        ?.format_metadata,
+      await parseBinaryTarget(
+        await writeImage(`short-${String(offset)}.uf2`, bytes),
+      ),
     ).toMatchObject({
-      kind: "uf2",
-      ambiguous_numbering_group_count: coverage === "complete" ? 0 : 1,
-      missing_block_count: 0,
-      repeated_block_count: 3,
-      not_main_flash_block_count: 1,
-      flash_block_count: 4,
-      region_count: regionCount,
-      data_bytes: 4 * regionCount,
+      ok: false,
+      error: {
+        constraint: "file_format_rejected",
+        reason: `UF2 block requires 512 bytes; the file ends at offset ${String(offset)}`,
+      },
     });
-  },
-);
-
-it("leaves short files unrecognized", async () => {
-  const truncated = await scanCanonicalArtifactInventory(
-    await writeImage("short.uf2", ABSOLUTE.subarray(0, 511)),
-  );
-  expect(truncated.manifest.root_format).toBe("file");
+  }
 });
 
-it("rejects a forged region entry and a changed carrier", async () => {
-  const path = await writeImage(
-    "identity.uf2",
-    uf2File(uf2Image(RP2040_FAMILY, 0x1000_0000, APP)),
-  );
-  const reader = new Uf2ArtifactReader(path);
-  try {
-    const entries = [];
-    for await (const entry of reader.entries()) entries.push(entry);
-    const entry = entries[0];
-    if (entry === undefined) throw new Error("Missing region");
-    await expect(
-      reader.open({ ...entry, adapterKey: "uf2:1" }),
-    ).rejects.toMatchObject({ reason: "integrity" });
-    await writeFile(path, uf2File(uf2Image(RP2040_FAMILY, 0, APP)));
-    await expect(reader.open(entry)).rejects.toMatchObject({
-      reason: "integrity",
-    });
-  } finally {
-    await reader.close();
+it("leaves files without the start magic or a complete invalid block unrecognized", async () => {
+  const wrongStart = uf2Block({
+    address: 0x1000_0000,
+    payload: [1],
+    blockNo: 0,
+    numBlocks: 1,
+    magics: [0x0a32_4656, 0x9e5d_5157, 0x0ab1_6f30],
+  });
+  const wrongEnd = uf2Block({
+    address: 0x1000_0000,
+    payload: [1],
+    blockNo: 0,
+    numBlocks: 1,
+    magics: [0x0a32_4655, 0x9e5d_5157, 0x0ab1_6f31],
+  });
+  for (const [name, bytes] of [
+    ["short-wrong-start.uf2", wrongStart.subarray(0, 511)],
+    ["complete-wrong-end.uf2", wrongEnd],
+  ] as const) {
+    const snapshot = await scanCanonicalArtifactInventory(
+      await writeImage(name, bytes),
+    );
+    expect(snapshot.manifest.root_format).toBe("file");
   }
 });

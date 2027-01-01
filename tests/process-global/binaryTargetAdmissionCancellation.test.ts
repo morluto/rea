@@ -1,3 +1,4 @@
+import { createDeferred } from "../fixtures/deferred.js";
 import type { FileHandle } from "node:fs/promises";
 import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -17,7 +18,6 @@ const admission = vi.hoisted(() => ({
   afterStat: undefined as ((count: number) => Promise<void>) | undefined,
 }));
 
-// Inject failures and cancellation timing only on the selected real descriptor.
 vi.mock("node:fs/promises", async (importOriginal) => {
   const fs = await importOriginal<typeof import("node:fs/promises")>();
   return {
@@ -112,12 +112,13 @@ it.each([
   "classifies $name cancellation at descriptor stat $checkpoint and closes the file",
   async ({ checkpoint, reason }) => {
     const { path, controller } = await fixture(checkpoint, reason);
-    // A valid selected load reaches the second stat during hash finalization.
     const resolved = await parseBinaryTarget(path, {
       signal: controller.signal,
-      formatHint: "raw-binary",
-      architecture: "x86",
-      entryPoint: "0x1000",
+      loadSelection: {
+        format: "raw-binary",
+        architecture: "x86",
+        entryPoint: "0x1000",
+      },
     });
     if (resolved.ok) throw new Error("cancelled target was admitted");
     expect(projectAnalysisError(resolved.error)).toMatchObject({
@@ -163,9 +164,11 @@ it.each([
       admission.closeFailure = new Error("descriptor close failed");
     const resolved = await parseBinaryTarget(path, {
       signal: controller.signal,
-      formatHint: "raw-binary",
-      architecture: "x86",
-      entryPoint: "0x1000",
+      loadSelection: {
+        format: "raw-binary",
+        architecture: "x86",
+        entryPoint: "0x1000",
+      },
     });
     if (resolved.ok) throw new Error("Expected the physical stat failure");
     const primary = resolved.error.cleanupPrimary ?? resolved.error;
@@ -319,45 +322,39 @@ it("settles SDK cancellation at the admission boundary and reuses the same MCP c
   });
   const session = createTestBinarySession(createClient);
   const harness = await createApplicationMcpHarness({ session });
-  let resume = () => {};
-  const resumed = new Promise<void>((resolve) => {
-    resume = resolve;
-  });
-  let reached = () => {};
-  const firstStat = new Promise<void>((resolve) => {
-    reached = resolve;
-  });
-  let finished = (_result: unknown) => {};
-  const completed = new Promise<unknown>((resolve) => {
-    finished = resolve;
-  });
-  let cancelled = () => {};
-  const serverCancelled = new Promise<void>((resolve) => {
-    cancelled = resolve;
-  });
+  const resumed = createDeferred<void>();
+  const firstStat = createDeferred<void>();
+  const completed = createDeferred<unknown>();
+  const serverCancelled = createDeferred<void>();
   const open = session.open.bind(session);
   vi.spyOn(session, "open").mockImplementation((input, options) => {
-    options?.signal?.addEventListener("abort", cancelled, { once: true });
+    options?.signal?.addEventListener(
+      "abort",
+      () => serverCancelled.resolve(),
+      {
+        once: true,
+      },
+    );
     return open(input, options).then(
       (result) => {
-        finished(result);
+        completed.resolve(result);
         return result;
       },
       (cause: unknown) => {
-        finished(cause);
+        completed.resolve(cause);
         throw cause;
       },
     );
   });
   onTestFinished(async () => {
-    resume();
+    resumed.resolve();
     vi.restoreAllMocks();
     await harness.close();
   });
   admission.afterStat = async (count) => {
     if (count === 1) {
-      reached();
-      await resumed;
+      firstStat.resolve();
+      await resumed.promise;
     }
   };
   const { client } = harness;
@@ -373,15 +370,15 @@ it("settles SDK cancellation at the admission boundary and reuses the same MCP c
       () => "completed",
       (cause: unknown) => cause,
     );
-  await firstStat;
+  await firstStat.promise;
   await client.ping();
   controller.abort(new Error("SDK target cancellation"));
   expect(await request).toMatchObject({
     message: expect.stringContaining("SDK target cancellation"),
   });
-  await serverCancelled;
-  resume();
-  const settled = await completed;
+  await serverCancelled.promise;
+  resumed.resolve();
+  const settled = await completed.promise;
   expect(settled).toMatchObject({
     ok: false,
     error: {

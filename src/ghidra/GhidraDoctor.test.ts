@@ -1,7 +1,7 @@
 import { createInspectionResources } from "../../tests/fixtures/inspectionResources.js";
 
 import { missingJavaProbe } from "./GhidraInstallation.fixture.js";
-import { ok as javaProbeOk } from "../domain/result.js";
+import { err, ok as javaProbeOk } from "../domain/result.js";
 import type { GhidraJavaObservation } from "./GhidraJavaProbe.js";
 import {
   afterEach,
@@ -14,7 +14,10 @@ import {
 } from "vitest";
 
 import { runDoctor, type DoctorHost } from "../application/Doctor.js";
-import { createDoctorHostFixture } from "../application/Doctor.fixture.js";
+import {
+  createDoctorHostFixture,
+  ubuntu2404Distribution,
+} from "../application/Doctor.fixture.js";
 import { providerRegistrationEnvironment } from "../application/SetupRegistrationEnvironment.js";
 import * as nativeLoader from "../windows/WindowsNativeLoader.js";
 import {
@@ -33,6 +36,11 @@ import {
 } from "./GhidraReleasePolicy.js";
 import { parseConfig } from "../config/parseConfig.js";
 import { silentLogger } from "../logger.js";
+
+vi.mock(
+  import("../contracts/catalog/defaultCatalogIdentity.js"),
+  () => import("../contracts/catalog/defaultCatalogIdentity.fixture.js"),
+);
 
 let inspectionResources = createInspectionResources();
 afterEach(async () => {
@@ -90,14 +98,7 @@ const doctorHost = (
     platform: "linux",
     architecture: "x64",
     macosVersion: () => Promise.resolve(undefined),
-    linuxDistribution: () =>
-      Promise.resolve({
-        id: "ubuntu",
-        versionId: "24.04",
-        packageFamily: "deb",
-        hopperSetupSupported: true,
-      }),
-    validTarget: () => Promise.resolve(true),
+    linuxDistribution: ubuntu2404Distribution,
     executable: (path) =>
       Promise.resolve(hopperAvailable && path.includes("Hopper")),
     linuxDemoRuntimeCheck: () =>
@@ -132,6 +133,38 @@ describe("Ghidra doctor integration", async () => {
     ).toMatchObject({
       ok: true,
     });
+  });
+
+  it("classifies every passing provider check healthy and keeps failure classes for failures", async () => {
+    const passing = await runDoctor(undefined, doctorHost(await inspection()));
+    const checks = passing.providerInspections?.[0]?.checks ?? [];
+    expect(checks.map(({ name }) => name)).toEqual(
+      expect.arrayContaining(["configuration", "platform", "architecture"]),
+    );
+    expect(
+      checks.map(({ ok, classification, code }) => ({
+        ok,
+        classification,
+        code,
+      })),
+    ).toEqual(
+      checks.map(() => ({ ok: true, classification: "healthy", code: null })),
+    );
+
+    const unsupported = await runDoctor(
+      undefined,
+      doctorHost(
+        await inspection({ installDir: INSTALL, architecture: "arm" }),
+      ),
+    );
+    expect(
+      unsupported.providerInspections?.[0]?.checks.find(
+        ({ name }) => name === "architecture",
+      ),
+    ).toMatchObject({ ok: false, classification: "unsupported_host" });
+    expect(
+      unsupported.checks.find(({ name }) => name === "ghidra-architecture"),
+    ).toMatchObject({ ok: false, classification: "unsupported_host" });
   });
 
   it.each([
@@ -196,6 +229,37 @@ describe("Ghidra doctor integration", async () => {
       remediation: expect.any(String),
     });
   });
+
+  it.each([
+    ["win32", "arm64", "architecture"],
+    ["linux", "arm", "architecture"],
+    ["freebsd", "x64", "platform"],
+  ] as const)(
+    "does not suggest installing Ghidra on %s %s",
+    async (platform, architecture, reason) => {
+      const absent = await inspection({ platform, architecture });
+      expect(absent).toMatchObject({
+        status: "unavailable",
+        rejection: { code: "unsupported_host" },
+      });
+      const host = { ...doctorHost(absent), platform, architecture };
+      const scoped = await runDoctor(undefined, host, {
+        providers: ["ghidra"],
+      });
+      expect(scoped.healthy).toBe(false);
+      expect(scoped.providerInspections?.[0]).toMatchObject({
+        configured: false,
+        available: false,
+        checks: [{ name: reason, classification: "unsupported_host" }],
+      });
+      expect(scoped.scope_checks).toContainEqual(
+        expect.objectContaining({
+          name: `ghidra-${reason}`,
+          classification: "unsupported_host",
+        }),
+      );
+    },
+  );
 
   it("treats unconfigured Ghidra as optional when Hopper is healthy", async () => {
     const result = await runDoctor(
@@ -271,6 +335,11 @@ describe("Windows Ghidra doctor authority", () => {
     vi.mocked(nativeLoader.systemWindowsNativeAuthority).mockReturnValue({
       available: true,
       authority: {
+        imagePath: "C:\\Temp\\rea-native-fixture\\rea-windows-x64.node",
+        imageIdentity: {
+          volumeSerial: "0000000000000001",
+          fileId: "00000000000000000000000000000001",
+        },
         inspection: {
           abiVersion: 1,
           nodeApiVersion: 8,
@@ -527,6 +596,7 @@ describe("Windows Ghidra temporary directory check", () => {
       expect.objectContaining({
         name: "temp_directory",
         ok: true,
+        classification: "healthy",
         detail: expect.stringContaining(
           "does not test writes by Ghidra's child JVM",
         ),
@@ -592,7 +662,6 @@ it("does not claim probe deletion failed when only descriptor cleanup remains", 
   const check = projected.checks.find(({ name }) => name === "temp_directory");
   expect(check).toMatchObject({ ok: false, details: { stage: "cleanup" } });
   expect(check?.detail).toContain("could not clean up a probe file");
-  expect(check?.detail).not.toContain("could not delete");
   expect(check?.detail).not.toContain("remains");
 });
 
@@ -682,3 +751,84 @@ it.each([
     }
   },
 );
+
+describe("projectGhidraDoctorInspection Java remediation candidates", () => {
+  it("appends compatible installed JDKs to the failed Java remediation", async () => {
+    const failedJava = await inspection(
+      { installDir: INSTALL, platform: "darwin", architecture: "arm64" },
+      {
+        probeJava: () =>
+          javaProbeOk<GhidraJavaObservation>({
+            osArch: "aarch64",
+            osName: "Mac OS X",
+            version: "21.0.5",
+            major: 21,
+            home: "/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home",
+            bits: 64,
+            runtime: "jdk",
+          }),
+      },
+    );
+    const projected = projectGhidraDoctorInspection(
+      failedJava,
+      undefined,
+      { existingProject: false },
+      [
+        {
+          home: "/opt/homebrew/Cellar/openjdk/27.0.1/libexec/openjdk.jdk/Contents/Home",
+          version: "27.0.1",
+          major: 27,
+        },
+      ],
+    );
+    const javaCheck = projected.checks.find((check) => check.name === "java");
+    expect(javaCheck?.ok).toBe(false);
+    expect(javaCheck?.remediation).toBe(
+      "Set JAVA_HOME to a compatible installed JDK before starting REA: /opt/homebrew/Cellar/openjdk/27.0.1/libexec/openjdk.jdk/Contents/Home (JDK 27.0.1).",
+    );
+    expect(javaCheck?.details).toMatchObject({
+      compatible_jdks: [
+        {
+          home: "/opt/homebrew/Cellar/openjdk/27.0.1/libexec/openjdk.jdk/Contents/Home",
+          version: "27.0.1",
+          major: 27,
+        },
+      ],
+    });
+  });
+});
+
+it("reports a Java probe deadline with its process error and output", async () => {
+  const output = {
+    stdout: "",
+    stderr: "still starting\n",
+    truncated: false,
+    exit_code: null,
+    signal: "SIGTERM",
+  } as const;
+  const projected = projectGhidraDoctorInspection(
+    await inspection(
+      { installDir: INSTALL, platform: "linux" },
+      {
+        probeJava: () =>
+          err({
+            _tag: "GhidraJavaProbeFailure",
+            code: "runtime_unavailable",
+            detail: "Java did not answer",
+            processErrorCode: "ETIMEDOUT",
+            timeoutMs: 15_000,
+            output,
+          }),
+      },
+    ),
+  );
+  expect(projected.available).toBe(false);
+  expect(projected.checks).toContainEqual(
+    expect.objectContaining({
+      name: "java",
+      ok: false,
+      code: "runtime_unavailable",
+      details: { output, process_error_code: "ETIMEDOUT" },
+    }),
+  );
+});

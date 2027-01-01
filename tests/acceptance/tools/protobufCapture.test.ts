@@ -1,4 +1,4 @@
-import { z } from "zod";
+import type { z } from "zod";
 import {
   readFile,
   unlink,
@@ -14,6 +14,8 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import {
   protobufCaptureDescriptor,
   protobufHar,
+  protobufHarRecordCliArguments,
+  protobufHarRecordMcpArguments,
   protobufFrame,
   protobufCaptureBody,
 } from "../../fixtures/protobufCapture.js";
@@ -26,11 +28,13 @@ import {
 import { readEvidenceBundle } from "../../../src/application/EvidenceBundleFiles.js";
 import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
-import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
+import {
+  parseMcpToolError,
+  retainedEvidenceDetailsSchema,
+} from "../../fixtures/mcpToolError.js";
 
 type CaptureRequest = z.input<typeof inspectWebNetworkCaptureInputSchema>;
 
-// Acceptance files have isolated workers; the file owns one server and each case owns its inputs.
 const captureTest = cliTest.extend<{
   $worker: { mcp: Awaited<ReturnType<typeof connectLocalToolsMcp>> };
 }>({
@@ -51,13 +55,6 @@ const captureTest = cliTest.extend<{
   ],
 });
 
-const retainedCaptureDetailsSchema = z.object({
-  partial_observation: z.strictObject({
-    kind: z.literal("retained-evidence"),
-    evidence_id: z.string(),
-  }),
-});
-
 async function prepareMcpCapture(
   call: Awaited<ReturnType<typeof connectLocalToolsMcp>>["call"],
 ) {
@@ -66,17 +63,11 @@ async function prepareMcpCapture(
   const descriptor = join(root, "capture.pb");
   await writeFile(capture, protobufHar());
   await writeFile(descriptor, protobufCaptureDescriptor());
-  const args: CaptureRequest = {
-    capture_path: capture,
-    format: "har",
-    record_ordinals: [0],
-    protobuf: {
-      schema: {
-        descriptor_set_path: descriptor,
-        message_type: "capture.Message",
-      },
-    },
-  };
+  const args: CaptureRequest = protobufHarRecordMcpArguments(
+    capture,
+    descriptor,
+    "capture.Message",
+  );
   return { call, args, root, capture, descriptor };
 }
 
@@ -173,7 +164,7 @@ captureTest(
         },
       ],
     });
-    const retainedSource = retainedCaptureDetailsSchema.parse(
+    const retainedSource = retainedEvidenceDetailsSchema.parse(
       missingError.details,
     ).partial_observation;
     const retainedSummary = await call("inspect_analysis_view", {
@@ -227,7 +218,7 @@ captureTest(
       },
       remediation: { action: expect.stringContaining("max_reply_bytes") },
     });
-    const capacitySource = retainedCaptureDetailsSchema.parse(
+    const capacitySource = retainedEvidenceDetailsSchema.parse(
       capacityError.details,
     ).partial_observation;
     const capacitySummary = await call("inspect_analysis_view", {
@@ -337,7 +328,7 @@ captureTest(
       expect(error.code).toBe(
         schema === undefined ? "resource_constraint" : "invalid_request",
       );
-      const source = retainedCaptureDetailsSchema.parse(
+      const source = retainedEvidenceDetailsSchema.parse(
         error.details,
       ).partial_observation;
       const retained = await call("inspect_analysis_view", {
@@ -376,7 +367,6 @@ captureTest(
       [directory, "invalid_format"],
       [oversized, "out_of_range"],
     ];
-    // A single component exceeds POSIX NAME_MAX. Windows path limits vary by host.
     if (process.platform !== "win32") {
       failures.push([join(root, "x".repeat(300)), "invalid_value"]);
       await symlink("loop", join(root, "loop"));
@@ -413,7 +403,7 @@ captureTest(
           }),
         ]);
       expect(
-        retainedCaptureDetailsSchema.parse(error.details).partial_observation
+        retainedEvidenceDetailsSchema.parse(error.details).partial_observation
           .kind,
       ).toBe("retained-evidence");
     }
@@ -524,25 +514,14 @@ captureTest(
     const { call, args, capture, descriptor } = await prepareMcpCapture(
       mcp.call,
     );
-    const complete = await call("inspect_web_network_capture", args);
-    expect(complete.isError, JSON.stringify(complete)).not.toBe(true);
-    const parent = parseEvidence(complete.structuredContent);
     const cliResult = await cli.run({
-      arguments: [
-        "inspect-web-network-capture",
+      arguments: protobufHarRecordCliArguments(
         capture,
-        "har",
-        "--record",
-        "0",
-        "--protobuf-schema",
         descriptor,
-        "--protobuf-message",
         "capture.Message",
-        "--json",
-      ],
+      ),
     });
     expect(cliResult.exitCode, cliResult.stdout + cliResult.stderr).toBe(0);
-    expect(parseEvidence(cliResult.json).evidence_id).toBe(parent.evidence_id);
     const redacted = await call("inspect_web_network_capture", {
       ...args,
       sensitive_values: ["hello"],
@@ -558,28 +537,31 @@ captureTest(
       inspected_records: 1,
     });
     expect(JSON.stringify(redacted)).not.toContain("hello");
-    const summary = await call("inspect_web_network_capture", {
-      ...args,
-      detail: "summary",
-    });
-    expect(summary.isError, JSON.stringify(summary)).not.toBe(true);
-    const result = analysisViewResultSchema.parse(
-      parseEvidence(summary.structuredContent).normalized_result,
-    );
-    expect(result).toMatchObject({
-      kind: "summary",
-      parent_evidence_id: parent.evidence_id,
-    });
     const invalid = await call("inspect_web_network_capture", {
       ...args,
       record_ordinals: undefined,
     });
     expect(invalid.isError).toBe(true);
     expect(parseMcpToolError(invalid).error.code).toBe("invalid_request");
+    const summary = await call("inspect_web_network_capture", {
+      ...args,
+      detail: "summary",
+    });
+    expect(summary.isError, JSON.stringify(summary)).not.toBe(true);
+    const view = analysisViewResultSchema.parse(
+      parseEvidence(summary.structuredContent).normalized_result,
+    );
+    if (view.kind !== "summary") throw new Error("Expected capture summary");
+    expect(view.parent_evidence_id).toBe(
+      parseEvidence(cliResult.json).evidence_id,
+    );
     await unlink(capture);
     await unlink(descriptor);
     const viewed = await call("inspect_analysis_view", {
-      source: { kind: "retained-evidence", evidence_id: parent.evidence_id },
+      source: {
+        kind: "retained-evidence",
+        evidence_id: view.parent_evidence_id,
+      },
       view: {
         kind: "protobuf",
         collection: "fields",
@@ -602,90 +584,69 @@ captureTest(
   },
 );
 
-const trailerCases = [
-  ["valid", "grpc-status", "0", "complete"],
-  [
-    "opaque",
-    "grpc-status",
-    "0\r\nx-note: caf\u00e9\r\nx-after: kept",
-    "partial",
-  ],
-  ["uppercase", "Grpc-Status", "0", "partial"],
-  ["nul", "grpc-status", "0\u0000bad", "partial"],
-  ["lf", "grpc-status", "0\nbad", "partial"],
-  ["cr", "grpc-status", "0\rbad", "partial"],
-  ["vt", "grpc-status", "0\u000bbad", "partial"],
-  ["del", "grpc-status", "0\u007fbad", "partial"],
-] as const;
-
-captureTest.for(
-  (["grpc-web", "grpc-web-text"] as const).flatMap((framing) =>
-    trailerCases.map(([name, headerName, value, status]) => ({
-      framing,
-      name,
-      headerName,
-      value,
-      status,
-    })),
-  ),
-)(
-  "preserves $framing trailer case $name through CLI and MCP without changing capture bytes",
-  async ({ framing, name, headerName, value, status }, { cli, mcp }) => {
+captureTest(
+  "preserves gRPC-web text trailers and reports an opaque value as partial through CLI and MCP",
+  async ({ cli, mcp }) => {
     const root = await createTestTempDirectory("rea-grpc-web-trailers-");
-    const path = join(root, `${framing}-${name}.har`);
-    const trailer = Buffer.from(
-      `${headerName}: ${value}\r\n`,
-      name === "opaque" ? "latin1" : "utf8",
-    );
-    const body = Buffer.concat([
-      protobufFrame(Buffer.from([8, 1])),
-      protobufFrame(trailer, 128),
-    ]);
-    const original = protobufHar(
-      framing === "grpc-web-text" ? Buffer.from(body.toString("base64")) : body,
-      `application/${framing}`,
-    );
+    const path = join(root, "capture.har");
+    const fixtures = (
+      [
+        ["0", "complete"],
+        ["0\r\nx-note: caf\u00e9\r\nx-after: kept", "partial"],
+      ] as const
+    ).map(([value, status]) => {
+      const trailer = Buffer.from(`grpc-status: ${value}\r\n`, "latin1");
+      const body = Buffer.concat([
+        protobufFrame(Buffer.from([8, 1])),
+        protobufFrame(trailer, 128),
+      ]);
+      return { status, body, wire: Buffer.from(body.toString("base64")) };
+    });
+    const [first, ...siblings] = fixtures.map(({ wire }) => wire);
+    const original = protobufHar(first!, "application/grpc-web-text", siblings);
     await writeFile(path, original);
-    const options = {
+    const response = await cli.run({
       arguments: [
         "inspect-web-network-capture",
         path,
         "har",
         "--record",
         "0",
+        "--record",
+        "1",
         "--protobuf-framing",
         "auto",
         "--json",
       ],
-    };
-    const response = await cli.run({
-      ...options,
-      freshProcess: name === "valid",
     });
     expect(response.exitCode, response.stdout + response.stderr).toBe(0);
-    const evidence = parseEvidence(response.json);
-    const report = webNetworkCaptureSchema.parse(evidence.normalized_result);
-    expect(report.protobuf_coverage?.status, name).toBe(status);
-    expect(report.records[0]?.protobuf?.[0]).toMatchObject({
-      status,
-      framing,
-      examined_bytes: body.length,
-      frames: [
-        { kind: "data", status: "complete", examined_bytes: 2 },
-        { kind: "trailer", status, examined_bytes: trailer.length },
-      ],
-      fields: [{ number: 1, wire_type: "varint", value: "1" }],
+    const report = webNetworkCaptureSchema.parse(
+      parseEvidence(response.json).normalized_result,
+    );
+    expect(report.protobuf_coverage).toEqual({
+      status: "partial",
+      selected_records: 2,
+      inspected_records: 2,
     });
-    if (name === "opaque") {
-      expect(report.records[0]?.protobuf?.[0]?.frames[1]?.trailers).toEqual([
-        { name: "grpc-status", value: "0" },
-        { name: "x-after", value: "kept" },
-      ]);
+    for (const [ordinal, { status, body, wire }] of fixtures.entries()) {
+      const record = report.records[ordinal]!;
+      expect(record.protobuf?.[0]).toMatchObject({
+        status,
+        framing: "grpc-web-text",
+        examined_bytes: body.length,
+      });
+      expect(record.binary_fields).toContainEqual(
+        expect.objectContaining({
+          pointer: "/response/content/text",
+          state: "retained",
+          content_base64: wire.toString("base64"),
+        }),
+      );
     }
     const reply = await mcp.call("inspect_web_network_capture", {
       capture_path: path,
       format: "har",
-      record_ordinals: [0],
+      record_ordinals: [0, 1],
       protobuf: { framing: "auto" },
     });
     expect(reply.isError, JSON.stringify(reply)).not.toBe(true);

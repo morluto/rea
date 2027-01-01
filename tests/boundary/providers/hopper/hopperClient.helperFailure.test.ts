@@ -12,6 +12,7 @@ import { expect, it, onTestFinished } from "vitest";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
 
 import { AnalysisError } from "../../../../src/domain/analysisErrorBase.js";
+import { analysisErrorProjectionSchema } from "../../../../src/domain/analysisErrorProjectionSchema.js";
 import { projectAnalysisError } from "../../../../src/domain/analysisErrorProjection.js";
 import { ok } from "../../../../src/domain/result.js";
 import type {
@@ -22,8 +23,6 @@ import { HopperApplicationLauncher } from "../../../../src/hopper/BridgeLauncher
 import { HopperClient } from "../../../../src/hopper/HopperClient.js";
 import { acquireHopperTargetLease } from "../../../../src/hopper/HopperLease.js";
 
-// Failure assertions keep the external document unknown. Teardown then publishes
-// this run's authenticated bridge so normal cleanup can release its runtime/lease.
 const trackFailedHelperClient = (
   launcher: BridgeLauncher,
   startupTimeoutMs = 10_000,
@@ -144,8 +143,6 @@ it.skipIf(process.platform !== "darwin")(
       `process.stderr.write(${JSON.stringify(spotlightReport)}, () => process.exit(3));`,
     );
     const loaderArgs = [helperPath, "--"];
-    // Simulate a verified native helper at the launcher provenance boundary;
-    // publisher verification itself has real codesign boundary coverage.
     const native = new HopperApplicationLauncher(
       {
         environment: {},
@@ -253,7 +250,9 @@ it("classifies a pre-handoff Apple Events denial as not retryable from the same 
     },
   });
   if (failed.ok) throw new Error("Expected Apple Events denial");
-  expect(projectAnalysisError(failed.error)).toMatchObject({
+  const projected = projectAnalysisError(failed.error);
+  expect(analysisErrorProjectionSchema.parse(projected)).toEqual(projected);
+  expect(projected).toMatchObject({
     code: "provider_unavailable",
     category: "unavailable",
     retryable: false,

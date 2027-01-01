@@ -178,7 +178,6 @@ cliTest(
   },
 );
 
-// Anchoring must not turn an empty selection into the working directory.
 cliTest.for(["analyze-javascript-application", "analyze"])(
   "%s rejects an empty path instead of analyzing the working directory",
   async (command, { cli }) => {

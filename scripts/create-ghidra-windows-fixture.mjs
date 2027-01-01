@@ -1,6 +1,6 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { writeWindowsGhidraByteSearchFixture } from "./lib/ghidra-windows-byte-search.mjs";
 
 import {
@@ -8,8 +8,7 @@ import {
   windowsGhidraFixtureOptions,
 } from "./lib/ghidra-windows-fixture-options.mjs";
 
-const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-// Source-owned static fixtures: no compiler, target loading or execution.
+const fixtures = [];
 for (const architecture of WINDOWS_GHIDRA_FIXTURE_ARCHITECTURES) {
   for (const dll of [false, true]) {
     const x86 = architecture === "x86";
@@ -20,7 +19,6 @@ for (const architecture of WINDOWS_GHIDRA_FIXTURE_ARCHITECTURES) {
       ...(dll ? ["--dll"] : []),
     ]);
     const pe32 = fixture.pe32;
-    const output = resolve(root, "build", "fixtures", fixture.filename);
     const bytes = Buffer.alloc(dll ? 1024 : 1536);
     const peOffset = 0x80;
     const optionalHeader = peOffset + 24;
@@ -31,7 +29,6 @@ for (const architecture of WINDOWS_GHIDRA_FIXTURE_ARCHITECTURES) {
     bytes.write("MZ", 0, "ascii");
     bytes.writeUInt32LE(peOffset, 0x3c);
     bytes.write("PE\0\0", peOffset, "binary");
-    // The fixture descriptor owns COFF machine, width and function coordinates.
     bytes.writeUInt16LE(fixture.machine, peOffset + 4);
     bytes.writeUInt16LE(dll ? 1 : 2, peOffset + 6);
     bytes.writeUInt16LE(optionalHeaderSize, peOffset + 20);
@@ -40,7 +37,6 @@ for (const architecture of WINDOWS_GHIDRA_FIXTURE_ARCHITECTURES) {
       peOffset + 22,
     );
 
-    // ARM64 PE uses the PE32+ optional header (magic 0x20b), like x86-64.
     bytes.writeUInt16LE(pe32 ? 0x10b : 0x20b, optionalHeader);
     bytes.writeUInt32LE(0x200, optionalHeader + 4);
     if (!dll) bytes.writeUInt32LE(0x200, optionalHeader + 8);
@@ -78,10 +74,7 @@ for (const architecture of WINDOWS_GHIDRA_FIXTURE_ARCHITECTURES) {
     bytes.writeUInt32LE(0x200, sectionTable + 20);
     bytes.writeUInt32LE(0x6000_0020, sectionTable + 36);
 
-    // EXE entry returns zero. DLL caller adds one to the callee's 42.
     if (arm) {
-      // ARMNT uses Thumb instructions and low-bit-tagged PE entry/export RVAs.
-      // PUSH keeps SP aligned and preserves LR across BL from 0x1002 to 0x1020.
       bytes.set(
         [
           0x10,
@@ -99,11 +92,9 @@ for (const architecture of WINDOWS_GHIDRA_FIXTURE_ARCHITECTURES) {
       );
       bytes.set([0x2a, 0x20, 0x70, 0x47], 0x220);
     } else if (arm64) {
-      // Preserve the caller's frame/link registers across BL. The callee
-      // starts at RVA 0x1020, outside the five-instruction caller.
       const instructions = [
         0xa9bf7bfd, // STP X29, X30, [SP, #-16]!
-        0x94000007, // BL +0x1c from RVA 0x1004 to RVA 0x1020
+        0x94000007,
         dll ? 0x11000400 : 0x52800000, // ADD W0,W0,#1 / MOV W0,#0
         0xa8c17bfd, // LDP X29, X30, [SP], #16
         0xd65f03c0, // RET
@@ -120,15 +111,13 @@ for (const architecture of WINDOWS_GHIDRA_FIXTURE_ARCHITECTURES) {
       );
       bytes.set(
         x86 && !dll
-          ? [0xb8, 0x2a, 0, 0, 0, 0xe8, 0x66, 0, 0, 0, 0xc3]
+          ? [0xe8, 0x6b, 0, 0, 0, 0xb8, 0x2a, 0, 0, 0, 0xc3]
           : [0xb8, 0x2a, 0, 0, 0, 0xc3],
         0x210,
       );
     }
 
     if (x86 && !dll) {
-      // A statically analyzed Borland-style SEH registration whose handler
-      // entry is referenced but is not part of the registering function body.
       bytes.set(
         [
           0x55, // PUSH EBP
@@ -185,30 +174,30 @@ for (const architecture of WINDOWS_GHIDRA_FIXTURE_ARCHITECTURES) {
             "ba00204000", // MOV EDX, address: DATA only.
             "a100204000", // MOV EAX, [address]: READ.
             "a304204000", // MOV [address], EAX: WRITE.
-            "ba10204000", // Indexed base, unknown ECX.
+            "ba10204000",
             "85db", // TEST EBX, EBX: two candidate bases.
-            "7405", // JZ over the alternate base.
+            "7405",
             "ba18204000", // MOV EDX, alternate base.
             "c6040a01", // MOV byte [EDX + ECX], 1.
             "ffd7", // CALL EDI: unknown target.
             "c3",
           ]
         : arm
-          ? ["7047"] // Thumb return; x86 reference-flow controls do not apply.
+          ? ["7047"]
           : arm64
             ? [
                 "010000b0", // ADRP X1, .data page (RVA 0x2000): DATA.
                 "200040b9", // LDR W0, [X1]: READ.
                 "200000b9", // STR W0, [X1]: WRITE.
-                "c0035fd6", // RET.
+                "c0035fd6",
               ]
             : [
                 "488d15d90f0000", // LEA RDX, [RIP + displacement]: DATA.
                 "8b05d30f0000", // MOV EAX, [RIP + displacement]: READ.
                 "8905d10f0000", // MOV [RIP + displacement], EAX: WRITE.
-                "488d15d60f0000", // Indexed base, unknown RCX.
+                "488d15d60f0000",
                 "85db", // TEST EBX, EBX: two candidate bases.
-                "7407", // JZ over the alternate base.
+                "7407",
                 "488d15d30f0000", // LEA RDX, alternate base.
                 "c6040a01", // MOV byte [RDX + RCX], 1.
                 "41ffd0", // CALL R8: unknown target.
@@ -221,7 +210,6 @@ for (const architecture of WINDOWS_GHIDRA_FIXTURE_ARCHITECTURES) {
     }
 
     if (dll) {
-      // Export both functions; an entry-point-free library is discovered by exports.
       bytes.writeUInt32LE(0x1040, directories);
       bytes.writeUInt32LE(0x130, directories + 4);
       const exports = 0x240;
@@ -245,8 +233,27 @@ for (const architecture of WINDOWS_GHIDRA_FIXTURE_ARCHITECTURES) {
 
     writeWindowsGhidraByteSearchFixture(bytes);
 
+    fixtures.push({ filename: fixture.filename, bytes });
+  }
+}
+
+export function createWindowsGhidraFixtures() {
+  return fixtures.map(({ filename, bytes }) => ({
+    filename,
+    bytes: Buffer.from(bytes),
+  }));
+}
+
+if (
+  process.argv[1] !== undefined &&
+  pathToFileURL(resolve(process.argv[1])).href === import.meta.url
+) {
+  const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+  const primaryFilename = windowsGhidraFixtureOptions([]).filename;
+  for (const { filename, bytes } of fixtures) {
+    const output = resolve(root, "build", "fixtures", filename);
     await mkdir(dirname(output), { recursive: true });
     await writeFile(output, bytes);
-    if (architecture === "x86_64" && !dll) process.stdout.write(`${output}\n`);
+    if (filename === primaryFilename) process.stdout.write(`${output}\n`);
   }
 }

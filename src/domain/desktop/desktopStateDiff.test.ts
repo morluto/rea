@@ -64,11 +64,25 @@ describe("diffDesktopStates", () => {
     expect(differences[0]?.kind).toBe("modified");
   });
 
-  it("ignores directory time changes caused by their entries", () => {
+  it.each([{ inode: "1:9" }, { mode: 0o700 }])(
+    "reports a directory modified when only %j changes",
+    (change) => {
+      const before = directory("1");
+      const after = { ...before, ...change };
+      expect(
+        diffDesktopStates(walk([["/h/d", before]]), walk([["/h/d", after]])),
+      ).toEqual({
+        differences: [{ path: "/h/d", kind: "modified", before, after }],
+        unconfirmed: 0,
+      });
+    },
+  );
+
+  it("ignores directory time and size changes caused by their entries", () => {
     expect(
       diffDesktopStates(
         walk([["/h/d", directory("1")]]),
-        walk([["/h/d", directory("2")]]),
+        walk([["/h/d", { ...directory("2"), size: 8192 }]]),
       ).differences,
     ).toEqual([]);
   });
@@ -115,7 +129,6 @@ describe("diffDesktopStates", () => {
   });
 
   it("counts paths whose parent a walk did not list as unconfirmed, not created or deleted", () => {
-    // /h/e could not be listed before and /h/d could not be listed after.
     const { differences, unconfirmed } = diffDesktopStates(
       walk(
         [
@@ -146,5 +159,14 @@ describe("isWithinAny", () => {
     expect(isWithinAny("/h/.config/app", ["/h/.config/app"])).toBe(true);
     expect(isWithinAny("/h/.config/app/x", ["/h/.config/app"])).toBe(true);
     expect(isWithinAny("/h/.config/apple", ["/h/.config/app"])).toBe(false);
+  });
+});
+
+it("stops at uncovered relative paths without inventing one-letter ancestors", () => {
+  const before = { ...walk([["old", file()]]), roots: new Set(["n"]) };
+  const after = walk([["new/item", file()]]);
+  expect(diffDesktopStates(before, after)).toEqual({
+    differences: [],
+    unconfirmed: 2,
   });
 });

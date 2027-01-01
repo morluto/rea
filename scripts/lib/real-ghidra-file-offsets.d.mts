@@ -8,7 +8,6 @@ export interface GhidraFileOffsetVerification {
   readonly cleanup: "complete";
 }
 
-/** Exercise file coordinates through public CLI/MCP using a source-owned PE fixture. */
 export function verifyGhidraFileOffsets(
   targetPath: string,
   entrypoint: string,

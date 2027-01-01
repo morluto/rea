@@ -11,7 +11,6 @@ import {
   symlink,
   writeFile,
 } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { afterEach, expect, it, vi } from "vitest";
@@ -116,10 +115,29 @@ import { ProcessCaptureError } from "../../../src/process/capture/ProcessCapture
 import { classifyFilesystemEffects } from "../../../src/process/capture/ProcessFilesystemEffects.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
-const trackedRoot = async (): Promise<string> => {
-  const root = await createTestTempDirectory("rea-snapshot-handle-owner-");
-  return root;
+const trackedRoot = (): Promise<string> =>
+  createTestTempDirectory("rea-snapshot-handle-owner-");
+
+const inputFile = async (bytes: string): Promise<string> => {
+  const path = join(await trackedRoot(), "input");
+  await writeFile(path, bytes);
+  injected.filePath = path;
+  return path;
 };
+
+const sha256 = (bytes: string): string =>
+  createHash("sha256").update(bytes).digest("hex");
+
+const failureOf = (operation: () => Promise<unknown>): Promise<unknown> =>
+  operation().then(
+    () => {
+      throw new Error("Expected the observation to fail");
+    },
+    (cause: unknown) => cause,
+  );
+
+const expectFileClosed = () =>
+  expect(injected.nativeFileStat?.()).rejects.toMatchObject({ code: "EBADF" });
 
 type DirectoryReadCallback = (
   error: NodeJS.ErrnoException | null,
@@ -127,12 +145,57 @@ type DirectoryReadCallback = (
 ) => void;
 type DirectoryCloseCallback = (error?: NodeJS.ErrnoException | null) => void;
 
+const directoryCloseFailure = () => {
+  const originalClose = Dir.prototype.close;
+  let ownedDirectory: Dir | undefined;
+  let nativeClose: ((callback: DirectoryCloseCallback) => void) | undefined;
+  function closeWithFailure(this: Dir): Promise<void>;
+  function closeWithFailure(this: Dir, callback: DirectoryCloseCallback): void;
+  function closeWithFailure(
+    this: Dir,
+    callback?: DirectoryCloseCallback,
+  ): void | Promise<void> {
+    const boundClose = originalClose.bind(this);
+    if (this !== injected.directory) {
+      if (callback !== undefined) return boundClose(callback);
+      return new Promise<void>((resolve, reject) =>
+        boundClose((error) =>
+          error === undefined || error === null ? resolve() : reject(error),
+        ),
+      );
+    }
+    ownedDirectory = this;
+    nativeClose ??= (done: DirectoryCloseCallback) =>
+      originalClose.call(this, done);
+    if (callback !== undefined) {
+      queueMicrotask(() => callback(injected.directoryCloseFailure));
+      return;
+    }
+    return Promise.reject(injected.directoryCloseFailure);
+  }
+  return {
+    close: closeWithFailure,
+    restore: () => {
+      Dir.prototype.close = originalClose;
+      injected.directory = ownedDirectory;
+      injected.nativeDirectoryClose = nativeClose;
+      return ownedDirectory;
+    },
+  };
+};
+
 const scenarioFor = (root: string) =>
   processScenarioSchema.parse({
     executable: process.execPath,
     working_directory: root,
     filesystem_observation_paths: [root],
   });
+
+const snapshotIn = (
+  scope: ProcessCaptureResourceScope,
+  path: string,
+  signal?: AbortSignal,
+) => snapshotRoots(scenarioFor(path), signal, undefined, { cleanup: scope });
 
 const expectSnapshotFailure = (cause: unknown) => {
   expect(cause).toBeInstanceOf(Error);
@@ -212,19 +275,11 @@ afterEach(async () => {
 });
 
 it("retains a completed file hash and its exact descriptor owner when close fails", async () => {
-  const root = await trackedRoot();
-  const path = join(root, "input");
   const bytes = "retained file bytes";
-  await writeFile(path, bytes);
-  injected.filePath = path;
+  const path = await inputFile(bytes);
   injected.fileCloseFailure = new Error("injected file close denial");
 
-  let cause: unknown;
-  try {
-    await snapshotRoots(scenarioFor(path));
-  } catch (error: unknown) {
-    cause = error;
-  }
+  const cause = await failureOf(() => snapshotRoots(scenarioFor(path)));
 
   expect(cause).not.toBe(injected.fileCloseFailure);
   const failure = expectSnapshotFailure(cause);
@@ -233,37 +288,27 @@ it("retains a completed file hash and its exact descriptor owner when close fail
     expect.objectContaining({
       path: "root_0:.",
       type: "file",
-      sha256: createHash("sha256").update(bytes).digest("hex"),
+      sha256: sha256(bytes),
     }),
   ]);
-  const [lease] = failure.cleanupLeases;
-  expect(lease).toBeDefined();
-  if (lease === undefined) throw new Error("file cleanup lease missing");
+  const lease = failure.cleanupLeases[0]!;
   await expect(injected.nativeFileStat?.()).resolves.toMatchObject({
     isFile: expect.any(Function),
   });
   injected.fileCloseFailure = undefined;
   await lease.release();
   expect(lease.released).toBe(true);
-  await expect(injected.nativeFileStat?.()).rejects.toMatchObject({
-    code: "EBADF",
-  });
+  await expectFileClosed();
 });
 
 it("exposes a completed direct hash outcome while retaining its failed descriptor close", async () => {
-  const root = await trackedRoot();
-  const path = join(root, "input");
   const bytes = "direct hash outcome bytes";
-  await writeFile(path, bytes);
-  injected.filePath = path;
+  const path = await inputFile(bytes);
   injected.fileCloseFailure = new Error("injected direct hash close denial");
   const scope = new ProcessCaptureResourceScope();
-  let cause: unknown;
-  try {
-    await hashFile(path, await stat(path), 1024, undefined, scope);
-  } catch (error: unknown) {
-    cause = error;
-  }
+  const cause = await failureOf(async () =>
+    hashFile(path, await stat(path), 1024, undefined, scope),
+  );
 
   expect(cause).toBeInstanceOf(ProcessCaptureReadFailure);
   const failure = cause as ProcessCaptureReadFailure<{
@@ -274,7 +319,7 @@ it("exposes a completed direct hash outcome while retaining its failed descripto
     kind: "completed",
     value: {
       state: "hashed",
-      sha256: createHash("sha256").update(bytes).digest("hex"),
+      sha256: sha256(bytes),
     },
   });
   expect(failure.cleanupCause).toBe(injected.fileCloseFailure);
@@ -285,27 +330,17 @@ it("exposes a completed direct hash outcome while retaining its failed descripto
   injected.fileCloseFailure = undefined;
   await scope.retryCleanup();
   expect(failure.cleanupIncomplete).toBe(false);
-  await expect(injected.nativeFileStat?.()).rejects.toMatchObject({
-    code: "EBADF",
-  });
+  await expectFileClosed();
   await scope.close();
 });
 
 it("preserves a primary file stat failure when descriptor close also fails", async () => {
-  const root = await trackedRoot();
-  const path = join(root, "input");
-  await writeFile(path, "retained file bytes");
+  const path = await inputFile("retained file bytes");
   const primary = new Error("injected file stat failure");
-  injected.filePath = path;
   injected.fileStatFailure = primary;
   injected.fileCloseFailure = new Error("injected file close denial");
 
-  let cause: unknown;
-  try {
-    await snapshotRoots(scenarioFor(path));
-  } catch (error: unknown) {
-    cause = error;
-  }
+  const cause = await failureOf(() => snapshotRoots(scenarioFor(path)));
 
   expect(cause).not.toBe(injected.fileCloseFailure);
   const failure = expectSnapshotFailure(cause);
@@ -317,35 +352,25 @@ it("preserves a primary file stat failure when descriptor close also fails", asy
     completeRoots: [],
     coverage: { enumeration_truncated: true },
   });
-  const [lease] = failure.cleanupLeases;
-  expect(lease).toBeDefined();
-  if (lease === undefined) throw new Error("file cleanup lease missing");
+  const lease = failure.cleanupLeases[0]!;
   injected.fileCloseFailure = undefined;
   await lease.release();
   expect(lease.released).toBe(true);
-  await expect(injected.nativeFileStat?.()).rejects.toMatchObject({
-    code: "EBADF",
-  });
+  await expectFileClosed();
 });
 
 it("keeps the physical file error primary when cancellation arrives during failed close", async () => {
-  const root = await trackedRoot();
-  const path = join(root, "input");
-  await writeFile(path, "primary file and close cancellation");
+  const path = await inputFile("primary file and close cancellation");
   const primary = new Error("injected physical file stat failure");
   const reason = new Error("cancel during final file close");
-  injected.filePath = path;
   injected.fileStatFailure = primary;
   injected.fileCloseFailure = new Error("injected file close denial");
   const controller = new AbortController();
   injected.abortOnClose = () => controller.abort(reason);
   const scope = new ProcessCaptureResourceScope();
-  let cause: unknown;
-  try {
-    await hashFile(path, await stat(path), 1024, controller.signal, scope);
-  } catch (error: unknown) {
-    cause = error;
-  }
+  const cause = await failureOf(async () =>
+    hashFile(path, await stat(path), 1024, controller.signal, scope),
+  );
 
   expect(cause).toBeInstanceOf(ProcessCaptureReadFailure);
   const failure = cause as ProcessCaptureReadFailure<unknown>;
@@ -384,16 +409,9 @@ it("keeps a completed file hash in the partial snapshot when cancellation arrive
   const reason = new Error("cancel during snapshot file close");
   injected.abortOnClose = () => controller.abort(reason);
   const scope = new ProcessCaptureResourceScope();
-  let cause: unknown;
-  try {
-    await scope.run(() =>
-      snapshotRoots(scenarioFor(root), controller.signal, undefined, {
-        cleanup: scope,
-      }),
-    );
-  } catch (error: unknown) {
-    cause = error;
-  }
+  const cause = await failureOf(() =>
+    scope.run(() => snapshotIn(scope, root, controller.signal)),
+  );
 
   expect(cause).toBeInstanceOf(ProcessCaptureSnapshotFailure);
   const failure = cause as ProcessCaptureSnapshotFailure;
@@ -407,7 +425,7 @@ it("keeps a completed file hash in the partial snapshot when cancellation arrive
   expect(failure.snapshot?.files).toContainEqual(
     expect.objectContaining({
       path: "root_0:a-first",
-      sha256: createHash("sha256").update(firstBytes).digest("hex"),
+      sha256: sha256(firstBytes),
     }),
   );
   expect(failure.snapshot?.files).not.toContainEqual(
@@ -435,16 +453,9 @@ it("keeps a completed file hash when cancellation arrives during confirmed close
   const reason = new Error("cancel during confirmed snapshot file close");
   injected.abortOnClose = () => controller.abort(reason);
   const scope = new ProcessCaptureResourceScope();
-  let cause: unknown;
-  try {
-    await scope.run(() =>
-      snapshotRoots(scenarioFor(root), controller.signal, undefined, {
-        cleanup: scope,
-      }),
-    );
-  } catch (error: unknown) {
-    cause = error;
-  }
+  const cause = await failureOf(() =>
+    scope.run(() => snapshotIn(scope, root, controller.signal)),
+  );
 
   expect(cause).toBeInstanceOf(ProcessCaptureSnapshotFailure);
   const failure = cause as ProcessCaptureSnapshotFailure;
@@ -458,7 +469,7 @@ it("keeps a completed file hash when cancellation arrives during confirmed close
   expect(failure.snapshot?.files).toContainEqual(
     expect.objectContaining({
       path: "root_0:a-first",
-      sha256: createHash("sha256").update(firstBytes).digest("hex"),
+      sha256: sha256(firstBytes),
     }),
   );
   expect(failure.cleanupLeases).toEqual([]);
@@ -472,21 +483,11 @@ it.each([
 ])(
   "keeps cleanup incomplete for a $label descriptor close rejection",
   async ({ rejection }) => {
-    const root = await trackedRoot();
-    const path = join(root, "input");
-    await writeFile(path, "non-Error close rejection bytes");
-    injected.filePath = path;
+    const path = await inputFile("non-Error close rejection bytes");
     injected.fileCloseRejectionEnabled = true;
     injected.fileCloseRejection = rejection;
     const scope = new ProcessCaptureResourceScope();
-    let cause: unknown;
-    try {
-      await snapshotRoots(scenarioFor(path), undefined, undefined, {
-        cleanup: scope,
-      });
-    } catch (error: unknown) {
-      cause = error;
-    }
+    const cause = await failureOf(() => snapshotIn(scope, path));
 
     expect(cause).toBeInstanceOf(ProcessCaptureSnapshotFailure);
     const failure = cause as ProcessCaptureSnapshotFailure;
@@ -515,48 +516,17 @@ it("retains the full directory snapshot and exact directory owner when close fai
   await writeFile(join(child, "payload"), "complete observation");
   injected.directoryPath = child;
   injected.directoryCloseFailure = new Error("injected directory close denial");
-  const originalClose = Dir.prototype.close;
+  const directoryClose = directoryCloseFailure();
   let ownedDirectory: Dir | undefined;
-  let nativeClose: ((callback: DirectoryCloseCallback) => void) | undefined;
-  function closeWithFailure(this: Dir): Promise<void>;
-  function closeWithFailure(this: Dir, callback: DirectoryCloseCallback): void;
-  function closeWithFailure(
-    this: Dir,
-    callback?: DirectoryCloseCallback,
-  ): void | Promise<void> {
-    const boundClose = originalClose.bind(this);
-    if (this !== injected.directory) {
-      if (callback !== undefined) return boundClose(callback);
-      return new Promise<void>((resolve, reject) =>
-        boundClose((error) =>
-          error === undefined || error === null ? resolve() : reject(error),
-        ),
-      );
-    }
-    ownedDirectory = this;
-    nativeClose ??= (done: DirectoryCloseCallback) =>
-      originalClose.call(this, done);
-    if (callback !== undefined) {
-      queueMicrotask(() => callback(injected.directoryCloseFailure));
-      return;
-    }
-    return Promise.reject(injected.directoryCloseFailure);
-  }
-  Dir.prototype.close = closeWithFailure;
+  Dir.prototype.close = directoryClose.close;
   const scope = new ProcessCaptureResourceScope();
   let cause: unknown;
   try {
-    await scope.run(() =>
-      snapshotRoots(scenarioFor(root), undefined, undefined, {
-        cleanup: scope,
-      }),
-    );
+    await scope.run(() => snapshotIn(scope, root));
   } catch (error: unknown) {
     cause = error;
   } finally {
-    Dir.prototype.close = originalClose;
-    injected.directory = ownedDirectory;
-    injected.nativeDirectoryClose = nativeClose;
+    ownedDirectory = directoryClose.restore();
   }
 
   expect(cause).not.toBe(injected.directoryCloseFailure);
@@ -592,9 +562,7 @@ it("preserves a primary directory read failure when final close also fails", asy
   injected.directoryCloseFailure = new Error("injected directory close denial");
   const primary = new Error("injected directory read failure");
   const originalRead = Dir.prototype.read;
-  const originalClose = Dir.prototype.close;
-  let ownedDirectory: Dir | undefined;
-  let nativeClose: ((callback: DirectoryCloseCallback) => void) | undefined;
+  const directoryClose = directoryCloseFailure();
   function failRead(this: Dir): Promise<Dirent | null>;
   function failRead(this: Dir, callback: DirectoryReadCallback): void;
   function failRead(
@@ -615,32 +583,8 @@ it("preserves a primary directory read failure when final close also fails", asy
     }
     return Promise.reject(primary);
   }
-  function closeWithFailure(this: Dir): Promise<void>;
-  function closeWithFailure(this: Dir, callback: DirectoryCloseCallback): void;
-  function closeWithFailure(
-    this: Dir,
-    callback?: DirectoryCloseCallback,
-  ): void | Promise<void> {
-    const boundClose = originalClose.bind(this);
-    if (this !== injected.directory) {
-      if (callback !== undefined) return boundClose(callback);
-      return new Promise<void>((resolve, reject) =>
-        boundClose((error) =>
-          error === undefined || error === null ? resolve() : reject(error),
-        ),
-      );
-    }
-    ownedDirectory = this;
-    nativeClose ??= (done: DirectoryCloseCallback) =>
-      originalClose.call(this, done);
-    if (callback !== undefined) {
-      queueMicrotask(() => callback(injected.directoryCloseFailure));
-      return;
-    }
-    return Promise.reject(injected.directoryCloseFailure);
-  }
   Dir.prototype.read = failRead;
-  Dir.prototype.close = closeWithFailure;
+  Dir.prototype.close = directoryClose.close;
   let cause: unknown;
   try {
     await snapshotRoots(scenarioFor(selected));
@@ -648,9 +592,7 @@ it("preserves a primary directory read failure when final close also fails", asy
     cause = error;
   } finally {
     Dir.prototype.read = originalRead;
-    Dir.prototype.close = originalClose;
-    injected.directory = ownedDirectory;
-    injected.nativeDirectoryClose = nativeClose;
+    directoryClose.restore();
   }
 
   expect(cause).not.toBe(injected.directoryCloseFailure);
@@ -676,16 +618,7 @@ it("keeps a later file hash, blocks scope admission on the first file owner, the
   injected.filePath = first;
   injected.fileCloseFailure = new Error("injected first file close denial");
   const scope = new ProcessCaptureResourceScope();
-  let cause: unknown;
-  try {
-    await scope.run(() =>
-      snapshotRoots(scenarioFor(root), undefined, undefined, {
-        cleanup: scope,
-      }),
-    );
-  } catch (error: unknown) {
-    cause = error;
-  }
+  const cause = await failureOf(() => scope.run(() => snapshotIn(scope, root)));
 
   expect(cause).not.toBe(injected.fileCloseFailure);
   const failure = expectSnapshotFailure(cause);
@@ -693,56 +626,42 @@ it("keeps a later file hash, blocks scope admission on the first file owner, the
     expect.arrayContaining([
       expect.objectContaining({
         path: "root_0:a-first",
-        sha256: createHash("sha256").update(firstBytes).digest("hex"),
+        sha256: sha256(firstBytes),
       }),
       expect.objectContaining({
         path: "root_0:b-second",
-        sha256: createHash("sha256").update(secondBytes).digest("hex"),
+        sha256: sha256(secondBytes),
       }),
     ]),
   );
   expect(failure.cleanupLeases).toHaveLength(1);
   expect(injected.openedPaths).toEqual([first, second]);
 
-  await expect(
-    scope.run(() =>
-      snapshotRoots(scenarioFor(root), undefined, undefined, {
-        cleanup: scope,
-      }),
-    ),
-  ).rejects.toMatchObject({ cleanupIncomplete: true });
+  await expect(scope.run(() => snapshotIn(scope, root))).rejects.toMatchObject({
+    cleanupIncomplete: true,
+  });
   expect(injected.openedPaths).toEqual([first, second]);
 
   injected.fileCloseFailure = undefined;
   await scope.retryCleanup();
   expect(failure.cleanupIncomplete).toBe(false);
-  await expect(
-    scope.run(() =>
-      snapshotRoots(scenarioFor(root), undefined, undefined, {
-        cleanup: scope,
-      }),
-    ),
-  ).resolves.toMatchObject({ files: expect.any(Array) });
+  await expect(scope.run(() => snapshotIn(scope, root))).resolves.toMatchObject(
+    { files: expect.any(Array) },
+  );
   expect(injected.openedPaths).toEqual([first, second, first, second]);
   await scope.close();
 });
 
 it("preserves an IO failure that arrives with cancellation before descriptor cleanup", async () => {
-  const root = await trackedRoot();
-  const path = join(root, "input");
-  await writeFile(path, "failed metadata with late cancellation");
+  const path = await inputFile("failed metadata with late cancellation");
   const primary = new Error("physical metadata failure");
   const reason = new Error("cancelled while metadata rejected");
   const controller = new AbortController();
-  injected.filePath = path;
   injected.fileStatFailure = primary;
   injected.abortOnStat = () => controller.abort(reason);
-  let failure: unknown;
-  try {
-    await hashFile(path, await stat(path), 1024, controller.signal);
-  } catch (cause: unknown) {
-    failure = cause;
-  }
+  const failure = await failureOf(async () =>
+    hashFile(path, await stat(path), 1024, controller.signal),
+  );
   expect(failure).toBeInstanceOf(ProcessCaptureReadFailure);
   expect(failure).toMatchObject({
     cause: primary,
@@ -759,11 +678,8 @@ it("preserves an IO failure that arrives with cancellation before descriptor cle
 it.each([false, true])(
   "preserves complete root-file coverage after close-time cancellation (close denied: %s)",
   async (denied) => {
-    const root = await trackedRoot();
-    const path = join(root, "input");
     const bytes = "all selected snapshot facts completed";
-    await writeFile(path, bytes);
-    injected.filePath = path;
+    const path = await inputFile(bytes);
     injected.fileCloseFailure = denied
       ? new Error("close denied after full root read")
       : undefined;
@@ -771,16 +687,9 @@ it.each([false, true])(
     const reason = new Error("cancelled during final root-file close");
     injected.abortOnClose = () => controller.abort(reason);
     const scope = new ProcessCaptureResourceScope();
-    let failure: unknown;
-    try {
-      await scope.run(() =>
-        snapshotRoots(scenarioFor(path), controller.signal, undefined, {
-          cleanup: scope,
-        }),
-      );
-    } catch (cause: unknown) {
-      failure = cause;
-    }
+    const failure = await failureOf(() =>
+      scope.run(() => snapshotIn(scope, path, controller.signal)),
+    );
     expect(failure).toBeInstanceOf(ProcessCaptureSnapshotFailure);
     expect(failure).toMatchObject({
       cause: reason,
@@ -792,7 +701,7 @@ it.each([false, true])(
         coverage: { enumeration_truncated: false },
         files: [
           expect.objectContaining({
-            sha256: createHash("sha256").update(bytes).digest("hex"),
+            sha256: sha256(bytes),
           }),
         ],
       },
@@ -850,10 +759,8 @@ it.skipIf(process.platform === "win32").for([
       if (genuineCancellation) {
         controller.abort(reason);
       } else if (code === "EACCES") {
-        // Enumeration and leaf metadata succeeded before search permission is removed.
         await chmod(selected, 0o444);
       } else {
-        // Produce EINVAL after symlink metadata was read.
         await rm(interrupted);
         await writeFile(interrupted, "replacement regular file");
       }

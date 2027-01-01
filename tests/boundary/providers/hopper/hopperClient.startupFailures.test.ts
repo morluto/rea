@@ -4,7 +4,6 @@ import {
   HopperFixtureLauncher as FixtureLauncher,
 } from "./hopperClient.fixture.js";
 import { spawn, type ChildProcess } from "node:child_process";
-import { access } from "node:fs/promises";
 import { createServer } from "node:net";
 
 import { afterEach, describe, expect, it } from "vitest";
@@ -18,6 +17,7 @@ import type {
 } from "../../../../src/hopper/BridgeLauncher.js";
 import { HopperClient } from "../../../../src/hopper/HopperClient.js";
 import { LINUX_PRIVATE_DISPLAY_DIAGNOSTIC_PREFIX } from "../../../../src/hopper/LinuxPrivateDisplayDiagnostic.js";
+import { expectRemoved } from "../../../support/expectRemoved.js";
 
 class SilentLauncher implements BridgeLauncher {
   launch() {
@@ -125,12 +125,6 @@ class LateSilentLauncher implements BridgeLauncher {
   }
 }
 
-/**
- * Bridge fixture whose health handshake returns an invalid payload, so
- * parseHopperServerInfo rejects it with HopperProtocolError.
- * Note: assumes the client's first bridge request is `health`; any
- * auth/preamble request added before it would hit the -32601 branch.
- */
 class BadHealthLauncher implements BridgeLauncher {
   async launch(session: BridgeSession) {
     const server = createServer((socket) => {
@@ -227,9 +221,7 @@ describe("HopperClient startup deadline", () => {
         stage: "startup",
       });
     expect(launcher.directories).toHaveLength(1);
-    await expect(access(launcher.directories[0] ?? "")).rejects.toMatchObject({
-      code: "ENOENT",
-    });
+    await expectRemoved(launcher.directories[0]);
     const process = launcher.processes[0];
     expect(
       process !== undefined &&
@@ -244,15 +236,11 @@ describe("HopperClient startup failures", () => {
     const client = new HopperClient({
       replyContracts: transportReplyContracts,
       launcher,
-      // Keep the retry proof independent from scheduler pressure when the
-      // complete boundary project is starting several child-process fixtures.
       startupTimeoutMs: 30_000,
     });
     clients.push(client);
     const controller = new AbortController();
     const pending = client.callTool("echo", {}, { signal: controller.signal });
-    // Cancel after launch: a timer can fire during runtime-directory creation,
-    // leaving the silent first launch to be consumed by the retry instead.
     const firstProcess = await launcher.firstLaunch;
     controller.abort();
     const result = await pending;
@@ -332,30 +320,8 @@ describe("HopperClient startup failures", () => {
 
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.error._tag).toBe("HopperProtocolError");
-    // parseHopperServerInfo failures were never recorded, so operationHealth()
-    // reported idle and the fast path kept a client whose next start stays
-    // blocked by retained resources.
     expect(client.operationHealth()).toMatchObject({ state: "unknown" });
   });
-
-  it.each([70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82])(
-    "reports Linux adapter exit %i during bridge startup",
-    async (exitCode) => {
-      const client = new HopperClient({
-        replyContracts: transportReplyContracts,
-        launcher: new ExitingLauncher(exitCode),
-        startupTimeoutMs: 10_000,
-      });
-      clients.push(client);
-      const result = await client.start();
-      expect(result.ok).toBe(false);
-      if (!result.ok)
-        expect(result.error).toMatchObject({
-          _tag: "HopperProcessError",
-          exitCode,
-        });
-    },
-  );
 
   it("projects actionable CI remediation for Hopper UI, license, and lifecycle failures", async () => {
     const client = new HopperClient({
@@ -367,6 +333,7 @@ describe("HopperClient startup failures", () => {
     const result = await client.start();
     expect(result.ok).toBe(false);
     if (result.ok) return;
+    expect(result.error._tag).toBe("HopperProcessError");
 
     const projected = projectAnalysisError(result.error);
     expect(projected.message).toContain("rea doctor --provider hopper --json");

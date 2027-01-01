@@ -7,9 +7,8 @@ import {
 import { createJavaScriptSourceAnalysis } from "../../src/javascript/analysis/JavaScriptSourceAnalysis.js";
 import type { ArtifactResourceScope } from "../../src/resources/ArtifactResourceScope.js";
 import type { JavaScriptArtifactFileSet } from "../../src/domain/javascript/javascriptArtifactFiles.js";
-import { withArtifactResourceScope } from "./artifactInventory.js";
+import { withReusableJavaScriptScopeForTest } from "../support/reusableJavaScriptScope.js";
 
-/** Analyze inert fixture sources through the real worker and join its owning scope. */
 const analyzeArtifactFilesInScope = async (
   fileSet: JavaScriptArtifactFileSet,
   scope: ArtifactResourceScope,
@@ -44,7 +43,6 @@ const analyzeArtifactFilesInScope = async (
   return { analysis: outcome.analysis, projection };
 };
 
-/** Reuse a healthy worker across analyses owned by the same test. */
 export const withArtifactFileAnalyzer = <T>(
   operation: (
     analyze: (
@@ -52,7 +50,7 @@ export const withArtifactFileAnalyzer = <T>(
     ) => ReturnType<typeof analyzeArtifactFilesInScope>,
   ) => Promise<T>,
 ): Promise<T> =>
-  withArtifactResourceScope((scope) =>
+  withReusableJavaScriptScopeForTest((scope) =>
     operation((fileSet) => analyzeArtifactFilesInScope(fileSet, scope)),
   );
 

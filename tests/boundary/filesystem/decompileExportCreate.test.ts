@@ -1,11 +1,9 @@
 import { lstat, readFile, stat, writeFile, unlink } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
-// Host filesystems cannot fail chmod on one new directory on demand; every
-// other creation step runs on the real filesystem.
 const failChmodFor = vi.hoisted(() => ({
   path: undefined as string | undefined,
   journalClose: undefined as string | undefined,
@@ -13,6 +11,10 @@ const failChmodFor = vi.hoisted(() => ({
   cleanupPath: undefined as string | undefined,
   beforeLeasePath: undefined as string | undefined,
   beforeLease: undefined as (() => Promise<void>) | undefined,
+  renumberDirectories: false,
+  renumbered: new Set<string>(),
+  functionsCreateMode: undefined as number | undefined,
+  swapFunctionsDevice: false,
 }));
 
 vi.mock("node:fs/promises", async (importOriginal) => {
@@ -52,10 +54,46 @@ vi.mock("node:fs/promises", async (importOriginal) => {
       }
       return actual.unlink(...args);
     },
+    lstat: (async (
+      path: Parameters<typeof actual.lstat>[0],
+      options?: { bigint?: boolean },
+    ) => {
+      const metadata = await actual.lstat(path, options);
+      if (metadata.isDirectory() && failChmodFor.renumbered.has(String(path))) {
+        metadata.ino =
+          typeof metadata.ino === "bigint"
+            ? metadata.ino + 1n
+            : metadata.ino + 1;
+        if (
+          failChmodFor.swapFunctionsDevice &&
+          basename(String(path)) === "functions"
+        )
+          metadata.dev =
+            typeof metadata.dev === "bigint"
+              ? metadata.dev + 1n
+              : metadata.dev + 1;
+      }
+      return metadata;
+    }) as typeof actual.lstat,
+    mkdir: async (
+      path: Parameters<typeof actual.mkdir>[0],
+      options?: Parameters<typeof actual.mkdir>[1],
+    ) => {
+      const created = await actual.mkdir(path, options);
+      const mode = failChmodFor.functionsCreateMode;
+      if (mode !== undefined && basename(String(path)) === "functions")
+        await actual.chmod(path, mode);
+      return created;
+    },
     chmod: async (path: Parameters<typeof actual.chmod>[0], mode: number) => {
       if (path === failChmodFor.path)
         throw Object.assign(new Error("denied"), { code: "EPERM" });
       await actual.chmod(path, mode);
+      if (
+        failChmodFor.renumberDirectories &&
+        (await actual.lstat(path)).isDirectory()
+      )
+        failChmodFor.renumbered.add(String(path));
       if (path === failChmodFor.beforeLeasePath) {
         const hook = failChmodFor.beforeLease;
         failChmodFor.beforeLease = undefined;
@@ -93,6 +131,10 @@ afterEach(() => {
   failChmodFor.cleanupPath = undefined;
   failChmodFor.beforeLeasePath = undefined;
   failChmodFor.beforeLease = undefined;
+  failChmodFor.renumberDirectories = false;
+  failChmodFor.renumbered.clear();
+  failChmodFor.functionsCreateMode = undefined;
+  failChmodFor.swapFunctionsDevice = false;
   vi.restoreAllMocks();
 });
 
@@ -110,7 +152,6 @@ describe("decompile export creation", () => {
     expect(opened.ok).toBe(false);
     if (opened.ok) return;
     expect(opened.error.userMessage).toContain("could not be secured");
-    // A fresh export can be retried at the same path.
     await expect(stat(root)).rejects.toMatchObject({ code: "ENOENT" });
     failChmodFor.path = undefined;
     const retried = await DecompileExport.open({
@@ -128,7 +169,6 @@ describe("decompile export creation", () => {
     failChmodFor.cleanupPath = journal;
     let resumedTag: string | undefined;
     failChmodFor.beforeCleanup = async () => {
-      // The original header is valid when the competing run tries to resume.
       expect(
         JSON.parse((await readFile(journal, "utf8")).trim()),
       ).toMatchObject({ kind: "header" });
@@ -180,6 +220,101 @@ describe("decompile export creation", () => {
     expect(resumed.ok).toBe(true);
     if (resumed.ok) expect((await resumed.value.close()).ok).toBe(true);
   });
+
+  it.skipIf(process.platform === "win32")(
+    "removes its functions directory after failed initialization on a mount that renumbers directories on chmod",
+    async () => {
+      const parent = await createTestTempDirectory("rea-decompile-renumber-");
+      const root = join(parent, "out");
+      failChmodFor.renumberDirectories = true;
+      failChmodFor.path = join(root, "decompile-journal.jsonl");
+      const opened = await DecompileExport.open({
+        placement: { mode: "create", root },
+        identity,
+      });
+      expect(opened.ok).toBe(false);
+      if (opened.ok) return;
+      expect(opened.error.cleanupIncomplete).toBe(false);
+      expect(failChmodFor.renumbered).not.toContain(join(root, "functions"));
+      await expect(stat(root)).rejects.toMatchObject({ code: "ENOENT" });
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "removes a functions directory whose mode repair renumbers it",
+    async () => {
+      const parent = await createTestTempDirectory("rea-decompile-renumber-");
+      const root = join(parent, "out");
+      const functions = join(root, "functions");
+      failChmodFor.renumberDirectories = true;
+      failChmodFor.functionsCreateMode = 0o2750;
+      failChmodFor.path = join(root, "decompile-journal.jsonl");
+      const opened = await DecompileExport.open({
+        placement: { mode: "create", root },
+        identity,
+      });
+      expect(opened.ok).toBe(false);
+      if (opened.ok) return;
+      expect(opened.error.cleanupIncomplete).toBe(false);
+      expect(failChmodFor.renumbered).toContain(functions);
+      await expect(stat(root)).rejects.toMatchObject({ code: "ENOENT" });
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "leaves the functions directory owner-only after a mode repair that renumbers it",
+    async () => {
+      const parent = await createTestTempDirectory("rea-decompile-renumber-");
+      const root = join(parent, "out");
+      const functions = join(root, "functions");
+      failChmodFor.renumberDirectories = true;
+      failChmodFor.functionsCreateMode = 0o2750;
+      const opened = await DecompileExport.open({
+        placement: { mode: "create", root },
+        identity,
+      });
+      expect(opened.ok).toBe(true);
+      if (!opened.ok) return;
+      try {
+        const metadata = await lstat(functions);
+        expect(metadata.isSymbolicLink()).toBe(false);
+        expect(metadata.isDirectory()).toBe(true);
+        expect(metadata.mode & 0o7777).toBe(0o700);
+        expect(failChmodFor.renumbered).toContain(functions);
+      } finally {
+        expect((await opened.value.close()).ok).toBe(true);
+      }
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "does not remove a functions directory whose device changed during mode repair",
+    async () => {
+      const parent = await createTestTempDirectory("rea-decompile-renumber-");
+      const root = join(parent, "out");
+      const functions = join(root, "functions");
+      failChmodFor.renumberDirectories = true;
+      failChmodFor.functionsCreateMode = 0o2750;
+      failChmodFor.swapFunctionsDevice = true;
+      const resources = new SessionResources();
+      const opened = await DecompileExport.open({
+        placement: { mode: "create", root },
+        identity,
+        resourceScope: resources.resourceScope,
+      });
+      try {
+        expect(opened.ok).toBe(false);
+        if (!opened.ok) expect(opened.error.cleanupIncomplete).toBe(true);
+        expect((await lstat(functions)).isDirectory()).toBe(true);
+        expect((await lstat(root)).isDirectory()).toBe(true);
+      } finally {
+        failChmodFor.renumbered.delete(functions);
+        if (opened.ok) await opened.value.close();
+        expect((await resources.closeFileResources()).ok).toBe(true);
+      }
+      await expect(stat(root)).rejects.toMatchObject({ code: "ENOENT" });
+    },
+  );
 
   it("preserves unexpected files and keeps initialization cleanup owned until a retry", async () => {
     const parent = await createTestTempDirectory("rea-decompile-cleanup-");
@@ -266,7 +401,7 @@ describe("decompile journal ownership", () => {
         failure: { code: "fixture", message: "original failure" },
         limitations: ["original caveat"],
       };
-      const appended = opened.value.append(record);
+      const appended = opened.value.append([record]);
       record.address = "0x2000";
       record.body.reason = "changed body";
       record.failure.message = "changed failure";
@@ -305,6 +440,48 @@ describe("decompile journal ownership", () => {
           failure: { code: "fixture", message: "original failure" },
           limitations: ["original caveat"],
         },
+      ]);
+    } finally {
+      expect((await opened.value.close()).ok).toBe(true);
+    }
+  });
+
+  it("appends the records before an invalid one and reports the invalid record", async () => {
+    const parent = await createTestTempDirectory("rea-decompile-batch-");
+    const root = join(parent, "out");
+    const opened = await DecompileExport.open({
+      placement: { mode: "create", root },
+      identity,
+    });
+    expect(opened.ok).toBe(true);
+    if (!opened.ok) return;
+    try {
+      const record = (address: string) => ({
+        address,
+        name: null,
+        status: "failed" as const,
+        body: { available: false as const, reason: "fixture" },
+        failure: { code: "fixture", message: "fixture" },
+      });
+      const appended = await opened.value.append([
+        record("0x1000"),
+        { ...record("0x2000"), relative_path: "../outside.c" },
+        record("0x3000"),
+      ]);
+      expect(appended.ok).toBe(false);
+      expect(opened.value.record("0x1000")).toMatchObject({
+        address: "0x1000",
+      });
+      expect(opened.value.record("0x2000")).toBeUndefined();
+      expect(opened.value.record("0x3000")).toBeUndefined();
+      const lines = (
+        await readFile(join(root, "decompile-journal.jsonl"), "utf8")
+      )
+        .trimEnd()
+        .split("\n");
+      expect(lines.map((line) => JSON.parse(line).address)).toEqual([
+        undefined,
+        "0x1000",
       ]);
     } finally {
       expect((await opened.value.close()).ok).toBe(true);

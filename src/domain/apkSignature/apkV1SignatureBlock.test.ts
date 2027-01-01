@@ -10,6 +10,7 @@ import {
   withSerial,
   withSubjectKeyIdentifiers,
   LEAF_CERTIFICATE,
+  LEAF_KEY_IDENTIFIER,
   LEAF_SHA256,
   OID_ECDSA_SHA256,
   OID_SHA256,
@@ -23,7 +24,6 @@ import {
 } from "../../../tests/fixtures/apkSignature/v1SignatureBlock.js";
 import { decodeV1SignatureBlock } from "./apkV1SignatureBlock.js";
 
-// Fixed input boundaries exercise the decoder without importing its internal limits.
 const MAX_V1_BLOCK_CERTIFICATES = 32;
 const MAX_V1_SIGNER_INFOS = 32;
 const MAX_ASN1_ELEMENTS = 65_536;
@@ -60,6 +60,103 @@ it.each([
     ).toMatchObject({ ok: false, error: { kind: "malformed-pkcs7" } });
   },
 );
+
+describe("CMS version fields", () => {
+  const issuer = signerInfo({ names: LEAF_CERTIFICATE });
+  const blockWithVersion = (versionBytes: Uint8Array) =>
+    signedDataBlock({
+      versionBytes,
+      certificates: [LEAF_CERTIFICATE],
+      signerInfos: [issuer],
+    });
+
+  it.each([1, 3, 4, 5])(
+    "recognizes SignedData version %i at the version field",
+    (version) => {
+      expect(
+        decoded(blockWithVersion(Uint8Array.of(version))).signerInfos,
+      ).toMatchObject([
+        { identifiedBy: "issuer-and-serial", certificateIndex: 0 },
+      ]);
+    },
+  );
+
+  it.each([0, 2, 6])("rejects unsupported SignedData version %i", (version) => {
+    expect(errorOf(blockWithVersion(Uint8Array.of(version)))).toEqual({
+      kind: "malformed-pkcs7",
+      detail: `SignedData version ${String(version)} is outside the supported set`,
+    });
+  });
+
+  it.each(
+    [[], [0xff], [0, 1], [1, 0], [3, 0]].map((bytes) => ({
+      bytes: Uint8Array.from(bytes),
+    })),
+  )("rejects invalid version bytes $bytes in either field", ({ bytes }) => {
+    const second = signerInfo({ names: LEAF_CERTIFICATE, versionBytes: bytes });
+    const mixed = signedDataBlock({
+      certificates: [LEAF_CERTIFICATE],
+      signerInfos: [issuer, second],
+    });
+    expect(errorOf(blockWithVersion(bytes))).toEqual({
+      kind: "malformed-pkcs7",
+      detail: "SignedData version is not a nonnegative single-octet integer",
+    });
+    expect(errorOf(mixed)).toEqual({
+      kind: "malformed-pkcs7",
+      detail: "signerInfo 1 version is not a nonnegative single-octet integer",
+    });
+  });
+
+  it.each([0, 2, 3, 4])("rejects issuer-and-serial version %i", (version) => {
+    const info = signerInfo({
+      names: LEAF_CERTIFICATE,
+      versionBytes: Uint8Array.of(version),
+    });
+    expect(
+      errorOf(
+        signedDataBlock({
+          certificates: [LEAF_CERTIFICATE],
+          signerInfos: [info],
+        }),
+      ),
+    ).toEqual({
+      kind: "malformed-pkcs7",
+      detail: `signerInfo 0 version ${String(version)} does not match its issuer-and-serial identifier`,
+    });
+  });
+
+  it.each(
+    [
+      tlv(0x80, LEAF_KEY_IDENTIFIER),
+      tlv(0xa0, tlv(0x04, LEAF_KEY_IDENTIFIER)),
+    ].map((identifier) => ({ identifier })),
+  )(
+    "requires version 3 for a subject-key identifier $identifier",
+    ({ identifier }) => {
+      const keyBlock = (version: number) =>
+        signedDataBlock({
+          versionBytes: Uint8Array.of(3),
+          certificates: [LEAF_CERTIFICATE],
+          signerInfos: [
+            signerInfo({
+              names: LEAF_CERTIFICATE,
+              identifier,
+              versionBytes: Uint8Array.of(version),
+            }),
+          ],
+        });
+      expect(decoded(keyBlock(3)).signerInfos).toMatchObject([
+        { identifiedBy: "subject-key-identifier", certificateIndex: 0 },
+      ]);
+      expect(errorOf(keyBlock(1))).toEqual({
+        kind: "malformed-pkcs7",
+        detail:
+          "signerInfo 0 version 1 does not match its subject-key identifier",
+      });
+    },
+  );
+});
 
 describe("v1 signature block (PKCS#7 SignedData)", () => {
   it("names the leaf an OpenSSL SignerInfo identifies by issuer and serial", () => {
@@ -127,7 +224,6 @@ describe("v1 signature block (PKCS#7 SignedData)", () => {
       certificates: [LEAF_CERTIFICATE],
       signerInfos: [signerInfo({ names: LEAF_CERTIFICATE })],
     });
-    // Re-wrap the outer ContentInfo with an indefinite length.
     const definite = decoded(inner);
     const header = inner[1]! > 0x80 ? 2 + (inner[1]! & 0x7f) : 2;
     const ber = indefinite(0x30, inner.subarray(header));
@@ -171,7 +267,6 @@ describe("v1 signature block (PKCS#7 SignedData)", () => {
         }),
       ).kind,
     ).toBe("malformed-pkcs7");
-    // An unterminated indefinite length must not be read as complete.
     expect(errorOf(Uint8Array.from([0x30, 0x80, 0x05, 0x00])).kind).toBe(
       "malformed-pkcs7",
     );
@@ -214,7 +309,6 @@ describe("v1 signature block (PKCS#7 SignedData)", () => {
       resource: "asn1-elements",
       limit: MAX_ASN1_ELEMENTS,
     });
-    // Deep nesting is bounded before recursion can exhaust the stack.
     let nested: Uint8Array = Uint8Array.from([0x05, 0x00]);
     for (let i = 0; i < 64; i += 1) nested = indefinite(0x30, nested);
     expect(errorOf(nested)).toEqual({
@@ -247,6 +341,45 @@ it.each([
   );
   expect(block.certificates.map(sha256)).toEqual([LEAF_SHA256]);
   expect(block.signerInfos[0]?.certificateIndex).toBe(0);
+});
+
+it.each([
+  ["primitive", tlv(0x80, LEAF_KEY_IDENTIFIER)],
+  ["constructed", tlv(0xa0, tlv(0x04, LEAF_KEY_IDENTIFIER))],
+])(
+  "names the leaf a %s subjectKeyIdentifier SignerIdentifier identifies",
+  (_form, identifier) => {
+    const block = decoded(
+      signedDataBlock({
+        certificates: [LEAF_CERTIFICATE],
+        signerInfos: [signerInfo({ names: LEAF_CERTIFICATE, identifier })],
+      }),
+    );
+    expect(block.signerInfos).toEqual([
+      {
+        identifiedBy: "subject-key-identifier",
+        certificateIndex: 0,
+        digestAlgorithmOid: OID_SHA256,
+        signatureAlgorithmOid: OID_ECDSA_SHA256,
+      },
+    ]);
+  },
+);
+
+it("rejects non-OCTET children inside a constructed subjectKeyIdentifier", () => {
+  expect(
+    errorOf(
+      signedDataBlock({
+        certificates: [LEAF_CERTIFICATE],
+        signerInfos: [
+          signerInfo({
+            names: LEAF_CERTIFICATE,
+            identifier: tlv(0xa0, tlv(0x02, Uint8Array.of(1))),
+          }),
+        ],
+      }),
+    ).kind,
+  ).toBe("malformed-pkcs7");
 });
 
 it("rejects non-OCTET children inside a constructed signature", () => {
@@ -314,7 +447,6 @@ it("matches supported issuer strings across encodings and RDN attribute order, p
     ),
   ).toBeNull();
   expect(identify(withIssuer(ROOT_CERTIFICATE, equivalent))).toBeNull();
-  // Unsupported string forms never become equal merely from display similarity.
   expect(
     identify(
       withIssuer(
@@ -326,8 +458,6 @@ it("matches supported issuer strings across encodings and RDN attribute order, p
 });
 
 it("matches v1 signer serials by signed INTEGER value, preserving raw certificates", () => {
-  // apksig tolerates redundant sign padding, although DER requires minimal
-  // encoding. A sign octet remains significant when the next high bit differs.
   const identify = (certificate: Uint8Array, serial: Uint8Array) => {
     const block = decoded(
       signedDataBlock({
@@ -361,7 +491,6 @@ it("matches v1 signer serials by signed INTEGER value, preserving raw certificat
     expect(identify(paddedCertificate, canonical)).toBe(0);
     expect(identify(paddedCertificate, padded)).toBe(0);
   }
-  // 0x00 0x80 is +128; a bare 0x80 is -128. 0xff 0x7f is -129, not 0x7f.
   expect(
     identify(
       withSerial(LEAF_CERTIFICATE, tlv(0x02, Uint8Array.of(0x00, 0x80))),
@@ -490,4 +619,53 @@ it("names no certificate whose extensions repeat subjectKeyIdentifier", () => {
   const block = named(repeated);
   expect(block.signerInfos[0]?.certificateIndex).toBeNull();
   expect(block.certificates.map(sha256)).toEqual([sha256(repeated)]);
+});
+
+describe("CMS encapsulated content type", () => {
+  const block = (encapsulatedContentType: Uint8Array) =>
+    signedDataBlock({
+      encapsulatedContentType,
+      certificates: [LEAF_CERTIFICATE],
+      signerInfos: [signerInfo({ names: LEAF_CERTIFICATE })],
+    });
+
+  it.each([
+    ["missing", new Uint8Array(), "eContentType is missing"],
+    [
+      "mistagged",
+      tlv(0x04, Uint8Array.of(0x2a)),
+      "eContentType has tag 0x4, expected 0x6",
+    ],
+    ["empty", tlv(0x06), "eContentType is empty"],
+    [
+      "truncated",
+      tlv(0x06, Uint8Array.of(0x2a, 0x81)),
+      "eContentType is truncated",
+    ],
+    [
+      "non-minimal",
+      tlv(0x06, Uint8Array.of(0x2a, 0x80, 0)),
+      "eContentType is non-minimal",
+    ],
+  ] as const)(
+    "refuses a %s identifier on detached content",
+    (_kind, encoded, detail) => {
+      expect(errorOf(block(encoded))).toEqual({
+        kind: "malformed-pkcs7",
+        detail,
+      });
+    },
+  );
+
+  it("uses the CMS identifier allowance without restricting the content type to a known value", () => {
+    const encoded = (size: number) => tlv(0x06, new Uint8Array(size).fill(1));
+    expect(decoded(block(encoded(64))).signerInfos).toMatchObject([
+      { identifiedBy: "issuer-and-serial", certificateIndex: 0 },
+    ]);
+    expect(errorOf(block(encoded(65)))).toEqual({
+      kind: "budget-exceeded",
+      resource: "oid-bytes",
+      limit: 64,
+    });
+  });
 });

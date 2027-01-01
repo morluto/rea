@@ -24,11 +24,6 @@ const ambiguousGgmlType = (id: number, candidates: string): GgmlType => [
   },
 ];
 
-/** Modern names/sizes: ggml da8e2a54 enum and block sizeof assertions.
- * Historical collisions: llama.cpp b1500/b1803/b1871/b2100/b2172/b2221/
- * b2253/b2275/b2300. Their GGUF v3 / quantization v2 do not select a layout.
- * A common row multiple is necessary, but need not be a known storage block.
- */
 const GGML_TYPES: Readonly<Record<number, GgmlType>> = {
   0: ["F32", 1, 4],
   1: ["F16", 1, 2],
@@ -37,9 +32,6 @@ const GGML_TYPES: Readonly<Record<number, GgmlType>> = {
   6: ["Q5_0", 32, 22],
   7: ["Q5_1", 32, 24],
   8: ["Q8_0", 32, 34],
-  // llama.cpp b1500 (57ad015d) uses two float32 scales (40 bytes), while
-  // ggml da8e2a54 uses two float16 scales (36 bytes). Both declare
-  // GGUF version 3 and quantization version 2; neither selects the layout.
   9: [
     "Q8_1",
     32,
@@ -71,17 +63,20 @@ const GGML_TYPES: Readonly<Record<number, GgmlType>> = {
   28: ["F64", 1, 8],
   29: ["IQ1_M", 256, 56],
   30: ["BF16", 1, 2],
+  31: ["Q4_0_4_4", 32, 18],
+  32: ["Q4_0_4_8", 32, 18],
+  33: ["Q4_0_8_8", 32, 18],
   34: ["TQ1_0", 256, 54],
   35: ["TQ2_0", 256, 66],
   39: ["MXFP4", 32, 17],
   40: ["NVFP4", 64, 36],
   41: ["Q1_0", 128, 18],
   42: ["Q2_0", 64, 18],
+  43: ["F8_E4M3", 1, 1],
 };
 
 export const ggmlType = (id: number): GgmlType | undefined => GGML_TYPES[id];
 
-/** safetensors e246a256 Dtype::bitsize, including packed sub-byte types. */
 const SAFETENSORS_BITS: Readonly<Record<string, number>> = {
   BOOL: 8,
   F4: 4,

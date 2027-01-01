@@ -3,10 +3,6 @@ import { ArtifactReaderFailure } from "./ArtifactReader.js";
 import type { ArtifactResourceScope } from "./ArtifactResourceScope.js";
 import { hashStableRootArtifact } from "./StableRootArtifact.js";
 
-/**
- * The `container-identity` failure for a selected target whose observed
- * digest no longer matches the one the session admitted.
- */
 export const targetDigestChangedFailure = (
   subject: string,
   expected: string,
@@ -15,10 +11,13 @@ export const targetDigestChangedFailure = (
   new ArtifactReaderFailure(
     "integrity",
     `Active ${subject} digest changed: expected ${expected}, observed ${observed}`,
-    { integrityCheck: "container-identity" },
+    {
+      integrityCheck: "admitted-identity",
+      userMessage:
+        "The selected file no longer matches the digest this session admitted. Reopen the selected artifact, then retry.",
+    },
   );
 
-/** Bind live resource reads to the target identity established by the session. */
 export const withArtifactTargetIdentity = async <T>(
   target: BinaryTarget,
   resources: ArtifactResourceScope,

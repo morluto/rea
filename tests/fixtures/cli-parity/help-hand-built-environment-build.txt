@@ -10,23 +10,26 @@ Arguments:
   directory  Bundle directory to create; must be absent or empty, nothing is overwritten; omit only with --dry-run
 
 Options:
-  --name <string>               Env folder and env id (kebab-case); default the manifest's name, or the capture file's name when the origin is a loopback or IP address
-  --template-rule <array>       Opt-in template rule; repeat to select several. Replaces the default after-uid-literal, opaque-token, sibling-variance and prefix-variance
-  --format-rules-only           Apply only the four format rules, the views' own default
-  --package-tarball <string>    Packed rea-agents tarball (npm pack) copied into the env folder and installed by the Dockerfile instead of the registry package pinned to this version
-  --dry-run                     Run every stage and report, but write nothing
-  --capture-timeout-ms <value>  Capture wall-clock deadline in milliseconds (default 30000), from decoder start through process exit. Omitted means 30000 and applies on the next capture. deadlineExpired returns no partial capture. Does not raise the separately selected max_input_bytes, max_reply_bytes or max_nesting_depth budgets.
+  --name <string>                                                                                          Env folder and env id (kebab-case); default the manifest's name, or the capture file's name when the origin is a loopback or IP address
+  --template-rule <after-uid-literal|opaque-token|sibling-variance|sibling-pair-variance|prefix-variance>  Opt-in template rule; repeat to select several. Replaces the default after-uid-literal, opaque-token, sibling-variance and prefix-variance
+  --format-rules-only                                                                                      Apply only the four format rules, the views' own default
+  --package-tarball <string>                                                                               Packed rea-agents tarball (npm pack) copied into the env folder and installed by the Dockerfile instead of the registry package pinned to this version
+  --dry-run                                                                                                Run every stage and report, but write nothing
+  --capture-timeout-ms <value>                                                                             Capture wall-clock deadline in milliseconds (default 30000), from decoder start through process exit. Omitted means 30000 and applies on the next capture. deadlineExpired returns no partial capture. Does not raise the separately selected max_input_bytes, max_reply_bytes or max_nesting_depth budgets.
+  --max-projection-bytes <value>                                                                           Maximum bytes charged for the admitted capture, retained facts and temporary work of this projection; default 96 MiB, maximum 1 GiB. A refusal reports it as details.limit.
 
 Custom Global Options:
   --timings  Write measured command timing to stderr.
 
 Global Options:
+  --columns <fields>                          Comma-separated row fields for --format csv or tsv, in output order
   --filter-output <keys>                      Filter output by key paths (e.g. foo,bar.baz,a[0,3])
   --format <toon|json|yaml|md|jsonl|csv|tsv>  Output format
   --full-output                               Show full output envelope
   --help                                      Show help
   --json                                      Shorthand for --format json
   --llms, --llms-full                         Print LLM-readable manifest
+  --no-retain                                 Write no over-budget result to the retained-Evidence cache
   --schema                                    Show JSON Schema for command
   --token-count                               Print token count of output (instead of output)
   --token-limit <n>                           Limit output to n tokens

@@ -1,7 +1,6 @@
 import { z } from "zod";
 import { jsonObjectSchema, type JsonValue } from "./jsonValue.js";
 
-/** Own every JSON map key, then validate and retain each value's normalized facts. */
 export const jsonRecordSchema = <Value extends JsonValue>(
   valueSchema: z.ZodType<Value>,
   keySchema: z.ZodString = z.string(),
@@ -34,8 +33,6 @@ export const jsonRecordSchema = <Value extends JsonValue>(
       return invalid ? z.NEVER : Object.fromEntries(entries);
     },
   );
-  // Zod clones reconstruct from the definition. Install projection in the
-  // constructor so descriptions, metadata and checks retain the same owner.
   const JsonRecord = z.core.$constructor<typeof schema>(
     "JsonRecord",
     (instance, definition) => {

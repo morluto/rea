@@ -1,3 +1,4 @@
+import { createDeferred } from "../../tests/fixtures/deferred.js";
 import {
   controlledCleanup,
   phaseGate,
@@ -7,17 +8,18 @@ import type { BrowserContext, Page, Request, Response } from "playwright-core";
 import { capturePlaywrightStepArtifacts } from "./PlaywrightScenarioArtifacts.js";
 import { resolveScenarioSecrets } from "../../tests/fixtures/browserScenarioSecrets.js";
 import {
-  failBrowserScenarioOperation,
+  failBrowserOpen,
   PlaywrightScenarioBrowserCleanupOwner,
 } from "./PlaywrightScenarioBrowser.js";
 import { AnalysisCleanupLease } from "../resources/AnalysisCleanupLease.js";
-// Fake-backed composition coverage; real browser verification lives in
-// `npm run verify:browser`.
 import { describe, expect, it, vi } from "vitest";
+
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
 
 import type { BrowserScenarioSessionPort } from "./BrowserScenarioSessionPort.js";
 import { PlaywrightBrowserScenarioProvider } from "./PlaywrightBrowserScenarioProvider.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
+import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { primaryAnalysisError } from "../domain/analysisErrorBase.js";
 import { PlaywrightScenarioEvents } from "./PlaywrightScenarioEvents.js";
 import { sanitizeBrowserUrl } from "../domain/browserObservation.js";
@@ -29,7 +31,6 @@ import type { BrowserScenarioAction } from "../domain/browserScenarioValues.js";
 import {
   browserStepArtifactsSchema,
   type BrowserScenarioEvent,
-  type BrowserScenarioEventFamily,
   type BrowserStepArtifacts,
 } from "../domain/browserScenarioCaptureValues.js";
 import { PLAYWRIGHT_RESPONSE_BODY_PROVENANCE_LIMITATION } from "../domain/browserNetworkEvidence.js";
@@ -140,6 +141,7 @@ class FakeSession implements BrowserScenarioSessionPort {
   captureCalls = 0;
   onPerform: (() => void) | undefined;
   onClose: (() => void) | undefined;
+  captureFinalized?: () => boolean;
   eventGaps: readonly string[] = [];
   storageGaps: readonly string[] = [];
   eventItems: readonly BrowserScenarioEvent[] = [];
@@ -549,6 +551,86 @@ describe("PlaywrightBrowserScenarioProvider cleanup", () => {
   });
 });
 
+it.each([false, true])(
+  "returns a completed capture after cleanup failure only when finalization settled (%s)",
+  async (finalized) => {
+    const session = new FakeSession("launch", {
+      close: new Error("browser close timed out"),
+    });
+    session.captureFinalized = () => finalized;
+    const provider = new PlaywrightBrowserScenarioProvider(async () => session);
+    try {
+      const result = await provider.captureScenario(scenario());
+      if (finalized) {
+        if (!result.ok) throw result.error;
+        expect(result.value.browser.cleanup).toBe("incomplete");
+        expect(result.value.completeness.status).toBe("complete");
+        expect(result.value.limitations).toContain(
+          "Browser cleanup could not be confirmed: browser close timed out. Reported resources may remain: browser_transport.",
+        );
+        await expect(provider.close()).rejects.toMatchObject({
+          cleanupIncomplete: true,
+        });
+      } else {
+        if (result.ok) throw new Error("Expected unfinished capture");
+        expect(result.error.cleanupIncomplete).toBe(true);
+        expect(result.error.partialObservation).toMatchObject({
+          capture: { browser: { cleanup: "incomplete" } },
+        });
+        expect(result.error.partialObservation).not.toHaveProperty(
+          "capture.completeness.status",
+          "complete",
+        );
+      }
+    } finally {
+      session.close = async () => "terminated-owned-process";
+      await provider.close();
+    }
+  },
+);
+
+it("preserves event gaps when finalized capture cleanup is incomplete", async () => {
+  const session = new FakeSession("launch", {
+    close: new Error("browser close timed out"),
+  });
+  session.captureFinalized = () => true;
+  session.eventGaps = ["Selected response content was unavailable."];
+  const provider = new PlaywrightBrowserScenarioProvider(async () => session);
+  try {
+    const result = await provider.captureScenario(scenario());
+    if (!result.ok) throw result.error;
+    expect(result.value.completeness).toMatchObject({
+      equality_eligible: false,
+      missing_sections: ["events"],
+    });
+  } finally {
+    session.close = async () => "terminated-owned-process";
+    await provider.close();
+  }
+});
+
+it("redacts finalized capture cleanup diagnostics through the session owner", async () => {
+  const session = new FakeSession("launch", {
+    close: new ProviderCleanupError("fixture", ["secret-profile"], {
+      reason: "secret close failed",
+    }),
+  });
+  session.captureFinalized = () => true;
+  const provider = new PlaywrightBrowserScenarioProvider(async () => session);
+  try {
+    const result = await provider.captureScenario(scenario());
+    if (!result.ok) throw result.error;
+    expect(result.value.limitations).toContain(
+      "Browser cleanup could not be confirmed: [REDACTED] close failed. Reported resources may remain: [REDACTED]-profile.",
+    );
+    expect(JSON.stringify(result.value)).not.toContain("secret-profile");
+    expect(JSON.stringify(result.value)).not.toContain("secret close failed");
+  } finally {
+    session.close = async () => "terminated-owned-process";
+    await provider.close();
+  }
+});
+
 describe("PlaywrightBrowserScenarioProvider operation failures", () => {
   it.each([{ cleanupFails: false }, { cleanupFails: true }])(
     "retains typed partial data when operation fails and cleanupFails=$cleanupFails",
@@ -735,48 +817,44 @@ describe("PlaywrightBrowserScenarioProvider request cancellation", () => {
           caller.abort(reason);
           throw refusal;
         });
-      const provider = new PlaywrightBrowserScenarioProvider(
-        async () => session,
+      const provider = closedAfterTest(
+        new PlaywrightBrowserScenarioProvider(async () => session),
       );
-      try {
-        const result = await provider.captureScenario(scenario(), {
-          signal: caller.signal,
-        });
-        if (result.ok) throw new Error("Expected final-close cancellation");
-        expect(result.error).toMatchObject({
-          cleanupIncomplete: refused,
-          cleanupResources: refused ? ["browser_transport"] : [],
-          partialObservation: {
-            kind: "browser-scenario-observation",
-            capture: {
-              browser: {
-                cleanup: refused ? "incomplete" : "terminated-owned-process",
-              },
-              steps: [{ status: "completed" }, { status: "completed" }],
+      const result = await provider.captureScenario(scenario(), {
+        signal: caller.signal,
+      });
+      if (result.ok) throw new Error("Expected final-close cancellation");
+      expect(result.error).toMatchObject({
+        cleanupIncomplete: refused,
+        cleanupResources: refused ? ["browser_transport"] : [],
+        partialObservation: {
+          kind: "browser-scenario-observation",
+          capture: {
+            browser: {
+              cleanup: refused ? "incomplete" : "terminated-owned-process",
             },
+            steps: [{ status: "completed" }, { status: "completed" }],
           },
+        },
+      });
+      expect(primaryAnalysisError(result.error)).toBeInstanceOf(
+        AnalysisCancelledError,
+      );
+      expect(primaryAnalysisError(result.error).cause).toBe(reason);
+      expect(close).toHaveBeenCalledOnce();
+      if (refused) {
+        close.mockRejectedValueOnce(refusal);
+        await expect(provider.close()).rejects.toMatchObject({
+          operation: "capture_browser_scenario",
+          cleanupIncomplete: true,
+          cleanupResources: ["browser_transport"],
         });
-        expect(primaryAnalysisError(result.error)).toBeInstanceOf(
-          AnalysisCancelledError,
-        );
-        expect(primaryAnalysisError(result.error).cause).toBe(reason);
-        expect(close).toHaveBeenCalledOnce();
-        if (refused) {
-          close.mockRejectedValueOnce(refusal);
-          await expect(provider.close()).rejects.toMatchObject({
-            operation: "capture_browser_scenario",
-            cleanupIncomplete: true,
-            cleanupResources: ["browser_transport"],
-          });
-          expect(result.error.cleanupIncomplete).toBe(true);
-        }
-        await provider.close();
-        expect(result.error.cleanupIncomplete).toBe(false);
-        expect(projectAnalysisError(result.error).code).toBe("cancelled");
-        expect(close).toHaveBeenCalledTimes(refused ? 3 : 1);
-      } finally {
-        await provider.close();
+        expect(result.error.cleanupIncomplete).toBe(true);
       }
+      await provider.close();
+      expect(result.error.cleanupIncomplete).toBe(false);
+      expect(projectAnalysisError(result.error).code).toBe("cancelled");
+      expect(close).toHaveBeenCalledTimes(refused ? 3 : 1);
     },
   );
 });
@@ -1038,15 +1116,12 @@ it.each([false, true])(
   "follows late browser acknowledgement without another retry (cancelled during close: %s)",
   async (cancelled) => {
     vi.useFakeTimers();
-    let acknowledge: () => void = () => {};
-    const acknowledgement = new Promise<void>((resolve) => {
-      acknowledge = resolve;
-    });
+    const acknowledgement = createDeferred<void>();
     const caller = new AbortController();
     const reason = { caller: "during final browser close" };
     const owner = new PlaywrightScenarioBrowserCleanupOwner({
       closeBrowser: (disconnectAtBoundary) =>
-        disconnectAtBoundary(() => acknowledgement),
+        disconnectAtBoundary(() => acknowledgement.promise),
       removeProfile: undefined,
     });
     const session = new FakeSession("launch");
@@ -1066,7 +1141,7 @@ it.each([false, true])(
       if (result.ok) throw new Error("Expected timed out cleanup response");
       expect(result.error.cleanupIncomplete).toBe(true);
       const partial = result.error.partialObservation;
-      acknowledge();
+      acknowledgement.resolve();
       await owner.cleanupLease.release();
       expect(result.error).toMatchObject({
         cleanupIncomplete: false,
@@ -1080,7 +1155,7 @@ it.each([false, true])(
         expect(primaryAnalysisError(result.error).cause).toBe(reason);
       }
     } finally {
-      acknowledge();
+      acknowledgement.resolve();
       await provider.close();
       vi.useRealTimers();
     }
@@ -1101,7 +1176,7 @@ it("retains a profile-only opening lease without adding transport labels or wait
   const provider = new PlaywrightBrowserScenarioProvider(
     async (_scenario, options) => {
       try {
-        return await failBrowserScenarioOperation(lease, primary);
+        return await failBrowserOpen(lease, primary);
       } catch (cause: unknown) {
         options.retainCleanup?.(lease);
         throw cause;
@@ -1169,9 +1244,13 @@ it("keeps an earlier physical failure primary when final cleanup also observes c
   }
 });
 
-it.each([false, true])(
-  "keeps planned secret screenshots unavailable through success and cleanup failure (failure: %s)",
-  async (cleanupFailure) => {
+it.each([
+  { cleanupFailure: false, finalized: true },
+  { cleanupFailure: true, finalized: false },
+  { cleanupFailure: true, finalized: true },
+])(
+  "keeps planned secret screenshots unavailable (cleanup failure: $cleanupFailure, finalized: $finalized)",
+  async ({ cleanupFailure, finalized }) => {
     const input = browserScenarioSchema.parse({
       ...scenario({ captures: ["screenshot"] }),
       actions: [
@@ -1192,6 +1271,7 @@ it.each([false, true])(
       "launch",
       cleanupFailure ? { close: new Error("cleanup failed") } : {},
     );
+    session.captureFinalized = () => finalized;
     session.capture = async (requested) =>
       capturePlaywrightStepArtifacts({
         context: {} as BrowserContext,
@@ -1210,7 +1290,7 @@ it.each([false, true])(
         missing_sections: ["screenshot"],
       },
     };
-    if (cleanupFailure)
+    if (cleanupFailure && !finalized)
       expect(result).toMatchObject({
         ok: false,
         error: { partialObservation: { capture: { steps: [step, step] } } },
@@ -1278,3 +1358,31 @@ it.each(["clean", "pending", "queued"] as const)(
     }
   },
 );
+
+it("reports a browser open failure whose cleanup already released as that failure alone", async () => {
+  const primary = new ProviderAdapterError("playwright", "browser_open", {
+    diagnostics: { reason: "launch refused" },
+  });
+  let opens = 0;
+  let release = true;
+  const provider = new PlaywrightBrowserScenarioProvider(
+    async (_scenario, options) => {
+      opens += 1;
+      const lease = new AnalysisCleanupLease(async () => {
+        if (!release) throw new Error("profile still busy");
+      }, ["browser profile"]);
+      options.retainCleanup?.(lease);
+      await lease.release().catch(() => undefined);
+      throw primary;
+    },
+  );
+  const clean = await provider.captureScenario(scenario());
+  expect(clean).toEqual({ ok: false, error: primary });
+  release = false;
+  const retained = await provider.captureScenario(scenario());
+  if (retained.ok) throw new Error("Expected retained cleanup");
+  expect(retained.error.cleanupIncomplete).toBe(true);
+  expect(opens).toBe(2);
+  release = true;
+  await provider.close();
+});

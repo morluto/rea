@@ -22,7 +22,6 @@ import {
 } from "../resources/index.js";
 import { UEFI_PROVIDER_IDENTITY } from "./UefiProviderIdentity.js";
 
-/** Provider-specific reporting for a bounded decode and its stable artifact reads. */
 export const uefiFailureDialect = (
   operation: UefiOperation,
   path: string,
@@ -50,6 +49,7 @@ export const uefiFailureDialect = (
     file: {
       path,
       description: "UEFI artifact",
+      retainCompletedIdentity: true,
       fileSize: (cause, details) =>
         new AnalysisInputError(operation, { ...details, cause }, [
           { path: ["path"], reason: "out_of_range", message: cause.message },

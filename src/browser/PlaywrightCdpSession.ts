@@ -17,23 +17,11 @@ import {
   type CdpRegisteredEventOf,
 } from "./protocol/CdpEvents.js";
 
-/**
- * A Playwright CDP session that sends only registered commands and admits each
- * reply with its result schema, like `CdpConnection.send`. This module is the
- * only place that opens a raw Playwright CDP session (`rea/no-raw-cdp-session`).
- */
 export interface PlaywrightCdpSession {
   send<M extends CdpCommand>(
     method: M,
     params?: CdpCommandParams<M>,
   ): Promise<CdpCommandResult<M>>;
-  /**
-   * Subscribe to one registered event. Its payload is parsed once by the
-   * schema in `protocol/CdpEvents.ts`, as on `CdpConnection`. Returns the
-   * unsubscribe function. A listener that throws fails the session like a
-   * protocol error on `CdpConnection`: later events are not delivered and
-   * later commands reject with that failure as the cause.
-   */
   on<E extends CdpEventName>(
     event: E,
     listener: (event: CdpRegisteredEventOf<E>) => void,
@@ -48,13 +36,16 @@ const registeredSession = (
   // Playwright emits events from its connection's message callback, so a
   // listener exception must not propagate into it.
   let failure: BrowserObservationError | undefined;
+  let closed = false;
+  session.once("close", () => {
+    closed = true;
+  });
   return {
     send: async (method, params) => {
       if (failure !== undefined) throw failure;
       assertCdpCommand(method, operation);
       return admitCdpReply(
         method,
-        // Playwright types each reply by an unchecked cast; the schema decides it.
         await session.send(method satisfies CdpProtocolMethod, params as never),
         operation,
       );
@@ -78,11 +69,18 @@ const registeredSession = (
         session.off(event, receive);
       };
     },
-    detach: () => session.detach(),
+    detach: async () => {
+      if (closed) return;
+      try {
+        await session.detach();
+        closed = true;
+      } catch (cause: unknown) {
+        if (!closed) throw cause;
+      }
+    },
   };
 };
 
-/** Attach a registered-command CDP session to one page. */
 export const newPlaywrightCdpSession = async (
   context: Pick<BrowserContext, "newCDPSession">,
   page: Page,

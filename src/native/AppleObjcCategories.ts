@@ -1,10 +1,12 @@
 import { malformedInput } from "../domain/parseFailure.js";
 import { expectedAppleMetadataReadFailure } from "./AppleMetadataReadFailure.js";
 import type { ObjcSwiftMetadata } from "../domain/native/objcSwiftMetadata.js";
-import type { PointerResolution } from "../domain/apple/appleMachoFixups.js";
 import type { Section } from "../domain/apple/appleMachoSelection.js";
 import type { ObjcDispatchReaders } from "./AppleObjcDispatchFacets.js";
-import { readObjcPropertiesOf } from "./AppleObjcProperties.js";
+import {
+  inspectUndecodedClassPropertyList,
+  readObjcPropertiesOf,
+} from "./AppleObjcProperties.js";
 import {
   issue,
   type DecodeIssue,
@@ -15,7 +17,6 @@ import { errorMessage } from "../kernel/errorMessage.js";
 
 const CLASS_SYMBOL = /^_OBJC_(?:META)?CLASS_\$_(.+)$/u;
 
-/** External class name from a bound `_OBJC_CLASS_$_Name` symbol. */
 export const boundClassName = (
   read: Pick<ObjcDispatchReaders, "bound">,
   field: bigint,
@@ -24,11 +25,6 @@ export const boundClassName = (
   return bound === undefined ? undefined : CLASS_SYMBOL.exec(bound.symbol)?.[1];
 };
 
-/**
- * Why a category's class reference names no class: it is null, or bound to a
- * symbol other than `_OBJC_CLASS_$_`, such as the `_$s…CN` metadata symbol
- * of a Swift class in another module.
- */
 const unnamedClassReference = (
   read: Pick<ObjcDispatchReaders, "bound">,
   field: bigint,
@@ -40,17 +36,23 @@ const unnamedClassReference = (
     : `Category ${category} class reference is bound to ${bound.symbol}, which is not read as an Objective-C class name`;
 };
 
-/** `objc_image_info` flag: this image's `category_t` records end in `_classProperties`. */
+const CATEGORY_LISTS: ReadonlySet<string> = new Set([
+  "__objc_catlist",
+  "__objc_catlist2",
+]);
+
+const isSwiftClassStub = (
+  read: Pick<ObjcDispatchReaders, "resolvePointer">,
+  address: bigint,
+): boolean => {
+  const isa = read.resolvePointer(address);
+  return isa.kind === "raw" && isa.target >= 1n && isa.target < 16n;
+};
+
 const HAS_CATEGORY_CLASS_PROPERTIES = 1 << 6;
 
-/** Size of `objc_image_info`: a version word, then the flags word. */
 const IMAGE_INFO_SIZE = 8;
 
-/**
- * Whether this image's `category_t` records end in `_classProperties`. Images
- * built before the field existed end at `instanceProperties`, so the bytes
- * after it are a field only when an image info declares them.
- */
 type ClassPropertyDeclaration =
   | { readonly kind: "absent" | "declared" }
   | {
@@ -59,12 +61,6 @@ type ClassPropertyDeclaration =
       readonly reason: string;
     };
 
-/**
- * Read the image's declaration once for every category. Same-named image
- * infos are read together and one that declares the field decides. An image
- * info that cannot be read, or is too short to hold its flags, leaves the
- * field's presence unknown rather than absent.
- */
 const readClassPropertyDeclaration = (
   read: Pick<ObjcDispatchReaders, "u32">,
   imageInfos: readonly Section[],
@@ -95,13 +91,6 @@ const readClassPropertyDeclaration = (
   return unknown ?? { kind: "absent" };
 };
 
-/**
- * Why a category's `_classProperties` list is unaccounted for, or null when
- * the record has none. Only a raw or rebased zero is a null list: a bound
- * field names a list in another image, and a zero whose fixups are unknown
- * may be either. A field that cannot be resolved is reported at its address
- * so the category keeps the facts already decoded.
- */
 const categoryClassPropertyIssue = (
   read: Pick<ObjcDispatchReaders, "resolvePointer">,
   declaration: ClassPropertyDeclaration,
@@ -119,41 +108,25 @@ const categoryClassPropertyIssue = (
     );
   if (declaration.kind === "unknown")
     return unreadable(declaration.location, declaration.reason);
-  let list: PointerResolution;
-  try {
-    list = read.resolvePointer(field);
-  } catch (cause: unknown) {
-    if (expectedAppleMetadataReadFailure(cause) === null) throw cause;
-    return unreadable(field, errorMessage(cause));
-  }
-  if (list.kind === "unsupported") return unreadable(field, list.reason);
-  if (list.kind === "unknown" && list.raw === 0n)
-    return unreadable(field, list.reason);
-  if ((list.kind === "raw" || list.kind === "rebase") && list.target === 0n)
-    return null;
+  const list = inspectUndecodedClassPropertyList(read, field);
+  if (list.kind === "absent") return null;
+  if (list.kind === "unreadable") return unreadable(field, list.reason);
   return issue(
     "objc_properties_categories",
     "category_class_properties_not_decoded",
-    list.kind === "bind"
-      ? `Category ${name} class property list is bound to ${list.symbol} and is not decoded`
-      : `Category ${name} class property list is not decoded`,
+    list.symbol === undefined
+      ? `Category ${name} class property list is not decoded`
+      : `Category ${name} class property list is bound to ${list.symbol} and is not decoded`,
     `0x${field.toString(16)}`,
   );
 };
 
-/**
- * Decode `__objc_catlist` `category_t` records:
- * name, cls, instanceMethods, classMethods, protocols, instanceProperties.
- * A declared `_classProperties` list is reported, not decoded: the public
- * property shape has no class/instance discriminator.
- */
 export const decodeObjcCategories = (input: {
   readonly sections: readonly Section[];
   readonly read: ObjcDispatchReaders;
   readonly result: ObjcSwiftMetadata;
   readonly issues: DecodeIssue[];
   readonly admit: () => boolean;
-  /** Decode a method list into implementations attributed to the category. */
   readonly methods: (
     list: bigint,
     className: string,
@@ -161,12 +134,10 @@ export const decodeObjcCategories = (input: {
     category: string,
     onTruncated?: () => void,
   ) => string[];
-  /** Read the protocol-list pointer field, retaining known names on failure. */
   readonly protocolList: (
     field: bigint,
     onTruncated?: () => void,
   ) => ObjcProtocolListResult;
-  /** Name of a class defined in this image, from its class_ro_t. */
   readonly localClassName: (address: bigint) => string;
 }): number => {
   const { read, result } = input;
@@ -175,8 +146,8 @@ export const decodeObjcCategories = (input: {
     read,
     input.sections.filter(({ name }) => name === "__objc_imageinfo"),
   );
-  for (const section of input.sections.filter(
-    ({ name }) => name === "__objc_catlist",
+  for (const section of input.sections.filter(({ name }) =>
+    CATEGORY_LISTS.has(name),
   )) {
     if (section.size % 8 !== 0)
       throw new BinaryFormatFailure(
@@ -200,11 +171,18 @@ export const decodeObjcCategories = (input: {
         let className = external ?? null;
         if (external === undefined && local !== 0n)
           try {
-            className = input.localClassName(local);
+            if (isSwiftClassStub(read, local))
+              input.issues.push(
+                issue(
+                  "objc_properties_categories",
+                  "category_class_unresolved",
+                  `Category ${name} class reference 0x${local.toString(16)} is a Swift class stub, which is not read as an Objective-C class name`,
+                  `0x${(category + 8n).toString(16)}`,
+                ),
+              );
+            else className = input.localClassName(local);
           } catch (cause: unknown) {
             if (expectedAppleMetadataReadFailure(cause) === null) throw cause;
-            // The category's own name and methods do not depend on its owner;
-            // keep them and report the unreadable class reference.
             input.issues.push(
               issue(
                 "objc_properties_categories",

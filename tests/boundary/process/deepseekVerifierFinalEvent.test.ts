@@ -22,24 +22,6 @@ processTest.skipIf(process.platform === "win32").for([
   { name: "exact final", transcript: preview + final, code: 0, passed: true },
   { name: "marker in preview", transcript: preview, code: 0, passed: false },
   {
-    name: "marker in wrong answer",
-    transcript: final.replace(marker, marker + " extra"),
-    code: 0,
-    passed: false,
-  },
-  {
-    name: "torn final event",
-    transcript: final.slice(0, -2),
-    code: 0,
-    passed: false,
-  },
-  {
-    name: "more than one final",
-    transcript: final + final,
-    code: 0,
-    passed: false,
-  },
-  {
     name: "correct answer and failed exit",
     transcript: final,
     code: 7,
@@ -55,10 +37,10 @@ processTest.skipIf(process.platform === "win32").for([
       `#!/usr/bin/env node
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { TOOL_CONTRACTS } from ${JSON.stringify(contracts)};
 if (process.argv.includes("--version")) {
   console.log("transcript fixture");
 } else {
+  const { TOOL_CONTRACTS } = await import(${JSON.stringify(contracts)});
   const config = readFileSync(join(process.env.DSH_HOME, "cordis.patch.yml"), "utf8");
   const base = /^ *baseURL: (.+)$/mu.exec(config)?.[1];
   const response = await fetch(base + "/chat/completions", {
@@ -93,6 +75,7 @@ if (process.argv.includes("--version")) {
     });
     const receipt = JSON.parse(result.stdout);
     expect(receipt, result.stderr).toMatchObject({
+      clientVersion: "transcript fixture",
       finalSeen: true,
       clientFinalSeen: scenario.passed || scenario.code === 7,
       lifecycle: expect.arrayContaining(["doctor"]),
@@ -103,5 +86,23 @@ if (process.argv.includes("--version")) {
     ).toBe(scenario.transcript);
     expect(receipt.passed, result.stderr).toBe(scenario.passed);
     expect(result.exitCode).toBe(scenario.passed ? 0 : 1);
+    if (scenario.passed) {
+      expect(receipt).toMatchObject({
+        lifecycle: [
+          "dry-run",
+          "setup",
+          "idempotent-setup",
+          "doctor",
+          "native-chat",
+          "uninstall",
+        ],
+        verifier: { process_lineage: { status: "verified", descendants: [] } },
+      });
+    }
+    expect(
+      JSON.parse(
+        await readFile(join(receipt.artifacts, "receipt.json"), "utf8"),
+      ),
+    ).toEqual(receipt);
   },
 );

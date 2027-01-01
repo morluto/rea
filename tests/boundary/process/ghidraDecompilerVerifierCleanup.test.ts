@@ -33,8 +33,6 @@ processTest
       "../../../dist/ghidra/GhidraReleasePolicy.js",
       import.meta.url,
     ).href;
-    // Execute the production entry point and its real filesystem cleanup.
-    // Substitute only the two external prerequisites; no Ghidra is launched.
     const commandSource = `
       export * from ${JSON.stringify(`${commandUrl}?cleanup-test-original`)};
       import { OwnedCommandFailure } from ${JSON.stringify(`${commandUrl}?cleanup-test-original`)};

@@ -1,3 +1,4 @@
+import { createDeferred } from "../../../tests/fixtures/deferred.js";
 import { STATE_INTAKE_LIMIT_BYTES } from "../../application/environment/environmentStateDocument.js";
 import {
   Client,
@@ -6,8 +7,7 @@ import {
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { awaitAcknowledgement } from "../../../tests/fixtures/lifecycleAcknowledgement.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   phaseArrival,
   phaseGate,
@@ -60,25 +60,24 @@ import {
   type ServeEnvironmentOptions,
 } from "./serveEnvironment.js";
 import { DEFAULT_STATE_INTAKE, type StateIntake } from "./stateIntake.js";
+import { interceptFileCloses } from "../../../tests/support/interceptFileCloses.js";
 
 const { source, state } = environmentStateServeInputs();
 
-/** The initial state as a rea-state/v1 document with user 2 renamed. */
-const renamedDocument = () => {
+const renamedDocument = (login = "renamed") => {
   const document = structuredClone(new EnvironmentStateStore(state).snapshot());
   return {
     rea_state: {
       ...document.rea_state,
       entities: document.rea_state.entities.map((entity) =>
         entity.type === "/api/users" && entity.id === "2"
-          ? { ...entity, fields: { ...entity.fields, login: "renamed" } }
+          ? { ...entity, fields: { ...entity.fields, login } }
           : entity,
       ),
     },
   };
 };
 
-/** A data plane over a fresh store, posting raw bodies to its route; `stopped` is the server's stop signal. */
 const dataPlane = (
   intake: Partial<StateIntake> = {},
   stopped?: AbortSignal,
@@ -130,7 +129,6 @@ const dataPlane = (
 const loginOf = (store: EnvironmentStateStore) =>
   store.entity("/api/users", "/api/users", "2")?.fields.login;
 
-/** The `file://` uri of a fresh file holding the renamed document. */
 const renamedStateUri = async (): Promise<string> => {
   const root = await createTestTempDirectory("rea-environment-state-close-");
   const path = join(root, "state.json");
@@ -138,26 +136,17 @@ const renamedStateUri = async (): Promise<string> => {
   return pathToFileURL(path).href;
 };
 
-/** Fail every close of the first state file opened while `failing()` holds, recording its owner; restored when the test ends. */
 const failFirstFileClose = (failing: () => boolean = () => true) => {
   const owners: OwnedFileHandle[] = [];
-  const close = OwnedFileHandle.prototype.close;
-  const spy = vi
-    .spyOn(OwnedFileHandle.prototype, "close")
-    .mockImplementation(async function (this: OwnedFileHandle) {
-      if (owners.length === 0) owners.push(this);
-      if (this === owners[0] && failing())
-        throw new Error("injected state file close failure");
-      await close.call(this);
-    });
-  onTestFinished(async () => {
-    spy.mockRestore();
-    for (const owner of owners) if (owner.handle.fd >= 0) await owner.close();
+  interceptFileCloses(async ({ owner, close }) => {
+    if (owners.length === 0) owners.push(owner);
+    if (owner === owners[0] && failing())
+      throw new Error("injected state file close failure");
+    await close();
   });
   return owners;
 };
 
-/** A `data/add` message loading the document an https uri names. */
 const addByUri = (
   id: number,
   uri = "https://state.example.test/state.json",
@@ -168,7 +157,6 @@ const addByUri = (
   params: { parts: [{ kind: "file", file: { uri } }] },
 });
 
-/** A fetcher that reports each call and the signal it was given, then answers only when `answer` settles. */
 const heldFetcher = (answer: () => Promise<Response>) => {
   const signals: AbortSignal[] = [];
   const fetching = phaseArrival();
@@ -255,18 +243,13 @@ describe("state data plane", () => {
       },
     });
     expect(loginOf(plane.store)).toBe("probe");
-    // Numbers parsing or serialization would alter are refused where they sit.
     const body = JSON.stringify({
       jsonrpc: "2.0",
       id: 2,
       method: "data/add",
       params: { parts: [{ kind: "data", data: renamedDocument() }] },
     });
-    for (const altered of [
-      '"login":9007199254740993',
-      // Exact in this spelling, but data/get would write it as digits it could not load again.
-      '"login":1e20',
-    ]) {
+    for (const altered of ['"login":9007199254740993', '"login":1e20']) {
       const reply = await plane.post(
         body.replace('"login":"renamed"', altered),
       );
@@ -537,7 +520,6 @@ describe("state data plane timing and order", () => {
         },
       },
     ]);
-    // The get arrived with the add, before the reset, so it reports the loaded state.
     const notification = await reset;
     expect(notification.status).toBe(202);
     expect(await notification.text()).toBe("");
@@ -546,7 +528,6 @@ describe("state data plane timing and order", () => {
 });
 
 describe("state data plane cancellation", () => {
-  /** A download that never answers on its own and outlives any test. */
   const stalled = () =>
     heldFetcher(() => new Promise<Response>(() => undefined));
 
@@ -587,7 +568,6 @@ describe("state data plane cancellation", () => {
       },
     ]);
     expect(held.signals.map((signal) => signal.aborted)).toEqual([true]);
-    // The queued reset never ran, and nothing runs after the stop.
     expect(loginOf(plane.store)).toBe("renamed");
     await expect(plane.call("data/reset")).resolves.toMatchObject({
       error: { data: { reason: "cancelled" } },
@@ -610,192 +590,136 @@ describe("state data plane cancellation", () => {
     });
     expect(held.signals[0]?.aborted).toBe(true);
     expect(loginOf(plane.store)).toBe("probe");
-    // Other callers' calls still run.
     await expect(
       plane.add({ kind: "data", data: renamedDocument() }),
     ).resolves.toMatchObject({ result: {} });
   });
 });
 
-describe("state data plane response budget", () => {
-  it("measures oversized batch replies without stringifying them whole and leaves room for reset", async () => {
-    const document = renamedDocument();
-    const large = {
-      rea_state: {
-        ...document.rea_state,
-        entities: document.rea_state.entities.map((entity) =>
-          entity.type === "/api/users" && entity.id === "2"
-            ? {
-                ...entity,
-                fields: {
-                  ...entity.fields,
-                  login: "x".repeat(Math.ceil(MAX_RPC_RESPONSE_BYTES / 3)),
-                },
-              }
-            : entity,
-        ),
+it("bounds a data/get batch with exact refusal sizes and applies a later reset", async () => {
+  const plane = dataPlane();
+  const prefix = 'élan\t😀"';
+  const get = (id: number | string) => ({
+    jsonrpc: "2.0",
+    id,
+    method: "data/get",
+  });
+  const snapshotReply = (id: number | string) => ({
+    jsonrpc: "2.0",
+    id,
+    result: { parts: [{ kind: "data", data: plane.store.snapshot() }] },
+  });
+  const resetSnapshot = snapshotReply("after reset");
+  await expect(
+    plane.add({ kind: "data", data: renamedDocument(prefix) }),
+  ).resolves.toMatchObject({ result: {} });
+  const refusalIds = Array.from(
+    { length: 96 },
+    (_, index) => `réplique "${index}😀"`,
+  );
+  const baseBytes = (id: number | string) =>
+    Buffer.byteLength(JSON.stringify(snapshotReply(id)), "utf8");
+  const fill =
+    Math.floor((MAX_RPC_RESPONSE_BYTES - 100) / 3) - baseBytes(refusalIds[0]!);
+  const refusalSizes = refusalIds.map((id) => baseBytes(id) + fill);
+  const login = prefix + "x".repeat(fill);
+  const root = await createTestTempDirectory("rea-environment-state-budget-");
+  const path = join(root, "large.json");
+  await writeFile(path, JSON.stringify(renamedDocument(login)));
+  await expect(
+    plane.add({ kind: "file", file: { uri: pathToFileURL(path).href } }),
+  ).resolves.toMatchObject({ result: {} });
+
+  const stringify = JSON.stringify;
+  let largeValueEncodes = 0;
+  const encoding = vi.spyOn(JSON, "stringify").mockImplementation((...args) => {
+    const [value] = args;
+    if (
+      typeof value === "object" &&
+      value !== null &&
+      "result" in value &&
+      typeof value.result === "object" &&
+      "id" in value &&
+      typeof value.id === "string" &&
+      refusalIds.includes(value.id)
+    )
+      throw new Error("a refused reply was stringified whole");
+    if (
+      typeof value === "string" &&
+      value.startsWith(prefix) &&
+      ++largeValueEncodes > 2
+    )
+      throw new Error("a refused reply encoded its loaded data");
+    return stringify(...args);
+  });
+  let response: Response;
+  try {
+    response = await plane.postRaw([
+      get(1),
+      get(2),
+      ...refusalIds.map(get),
+      { jsonrpc: "2.0", id: "reset", method: "data/reset" },
+      get(resetSnapshot.id),
+    ]);
+  } finally {
+    encoding.mockRestore();
+  }
+  expect(response.status).toBe(200);
+  const text = await response.text();
+  expect(Buffer.byteLength(text, "utf8")).toBeLessThanOrEqual(
+    MAX_RPC_RESPONSE_BYTES,
+  );
+  const replies: Record<string, unknown>[] = JSON.parse(
+    text,
+    (key, value: unknown) =>
+      key === "login" && typeof value === "string" && value.length > 1024
+        ? value === login
+        : value,
+  );
+  expect(replies.map((reply) => Object.keys(reply).sort())).toEqual(
+    replies.map((reply) =>
+      "error" in reply
+        ? ["error", "id", "jsonrpc"]
+        : ["id", "jsonrpc", "result"],
+    ),
+  );
+  expect(replies).toMatchObject([
+    ...[1, 2].map((id) => ({
+      jsonrpc: "2.0",
+      id,
+      result: {
+        parts: [
+          {
+            kind: "data",
+            data: {
+              rea_state: {
+                entities: expect.arrayContaining([
+                  expect.objectContaining({
+                    id: "2",
+                    type: "/api/users",
+                    fields: expect.objectContaining({ login: true }),
+                  }),
+                ]),
+              },
+            },
+          },
+        ],
       },
-    };
-    const root = await createTestTempDirectory("rea-environment-state-budget-");
-    const path = join(root, "large.json");
-    await writeFile(path, JSON.stringify(large));
-    const plane = dataPlane();
-    await expect(
-      plane.add({ kind: "file", file: { uri: pathToFileURL(path).href } }),
-    ).resolves.toMatchObject({ result: {} });
-    const get = (id: number) => ({ jsonrpc: "2.0", id, method: "data/get" });
-    const replyBytes = Buffer.byteLength(
-      JSON.stringify({
-        jsonrpc: "2.0",
-        id: 3,
-        result: { parts: [{ kind: "data", data: plane.store.snapshot() }] },
-      }),
-    );
-    const stringify = vi.spyOn(JSON, "stringify");
-    try {
-      const response = await plane.postRaw([
-        get(1),
-        get(2),
-        get(3),
-        get(4),
-        { jsonrpc: "2.0", id: 5, method: "data/reset" },
-      ]);
-      expect(response.status).toBe(200);
-      const text = await response.text();
-      expect(Buffer.byteLength(text)).toBeLessThanOrEqual(
-        MAX_RPC_RESPONSE_BYTES,
-      );
-      const refusal = {
+    })),
+    ...refusalIds.map((id, index) => ({
+      jsonrpc: "2.0",
+      id,
+      error: {
         code: -32000,
         data: {
           max_response_bytes: MAX_RPC_RESPONSE_BYTES,
-          reply_bytes: replyBytes,
+          reply_bytes: refusalSizes[index],
         },
-      };
-      expect(
-        stringify.mock.calls.some(
-          ([value]) =>
-            typeof value === "object" &&
-            value !== null &&
-            "result" in value &&
-            typeof value.result === "object" &&
-            "id" in value &&
-            (value.id === 3 || value.id === 4),
-        ),
-      ).toBe(false);
-      expect(JSON.parse(text)).toMatchObject([
-        { id: 1, result: { parts: [{ kind: "data" }] } },
-        { id: 2, result: { parts: [{ kind: "data" }] } },
-        { id: 3, error: refusal },
-        { id: 4, error: refusal },
-        { id: 5, result: {} },
-      ]);
-      expect(loginOf(plane.store)).toBe("probe");
-    } finally {
-      stringify.mockRestore();
-    }
-  });
-});
-
-describe("repeated state reads", () => {
-  it("reuses the encoded size of a state for refused repeated data/get calls", async () => {
-    const plane = dataPlane();
-    const document = renamedDocument();
-    const large = {
-      rea_state: {
-        ...document.rea_state,
-        entities: document.rea_state.entities.map((entity) =>
-          entity.type === "/api/users" && entity.id === "2"
-            ? {
-                ...entity,
-                fields: { ...entity.fields, large: "x".repeat(1024 * 1024) },
-              }
-            : entity,
-        ),
       },
-    };
-    await plane.add({ kind: "data", data: large });
-    const fields = plane.store
-      .snapshot()
-      .rea_state.entities.find((entity) => entity.id === "2")?.fields;
-    if (fields === undefined) throw new Error("Expected the loaded entity");
-
-    const originalKeys = Object.keys;
-    let fieldEnumerations = 0;
-    const keys = vi.spyOn(Object, "keys").mockImplementation((value) => {
-      if (value === fields) fieldEnumerations += 1;
-      return originalKeys(value);
-    });
-    try {
-      const batch = await plane.post(
-        Array.from({ length: 100 }, (_, index) => ({
-          jsonrpc: "2.0",
-          id: index + 1,
-          method: "data/get",
-        })),
-      );
-      expect(
-        (batch.json as { error?: unknown }[]).filter((reply) => reply.error),
-      ).not.toHaveLength(0);
-      expect(fieldEnumerations).toBeLessThan(65);
-      expect(Buffer.byteLength(JSON.stringify(batch.json))).toBeLessThanOrEqual(
-        MAX_RPC_RESPONSE_BYTES,
-      );
-    } finally {
-      keys.mockRestore();
-    }
-  });
-});
-
-describe("state data plane response budget reserve", () => {
-  it("keeps room for every later refusal and the batch's framing, so the body never passes the budget", async () => {
-    const document = renamedDocument();
-    const withLogin = (login: string) => ({
-      rea_state: {
-        ...document.rea_state,
-        entities: document.rea_state.entities.map((entity) =>
-          entity.type === "/api/users" && entity.id === "2"
-            ? { ...entity, fields: { ...entity.fields, login } }
-            : entity,
-        ),
-      },
-    });
-    const plane = dataPlane();
-    await plane.add({ kind: "data", data: withLogin("") });
-    const base = Buffer.byteLength(
-      JSON.stringify({
-        jsonrpc: "2.0",
-        id: 1,
-        result: { parts: [{ kind: "data", data: plane.store.snapshot() }] },
-      }),
-    );
-    // Three reads that alone fall 100 bytes short of the budget.
-    const login = "x".repeat(
-      Math.floor((MAX_RPC_RESPONSE_BYTES - 100) / 3) - base,
-    );
-    const root = await createTestTempDirectory(
-      "rea-environment-state-reserve-",
-    );
-    const path = join(root, "large.json");
-    await writeFile(path, JSON.stringify(withLogin(login)));
-    await plane.add({ kind: "file", file: { uri: pathToFileURL(path).href } });
-    const ids = Array.from({ length: 23 }, (_, index) => index + 1);
-    const batch = await plane.post(
-      ids.map((id) => ({ jsonrpc: "2.0", id, method: "data/get" })),
-    );
-    // The third read would leave no room for the twenty refusals after it.
-    expect((batch.json as unknown[]).slice(0, 3)).toMatchObject([
-      { id: 1, result: {} },
-      { id: 2, result: {} },
-      { id: 3, error: { code: -32000 } },
-    ]);
-    expect((batch.json as { id: number }[]).map((reply) => reply.id)).toEqual(
-      ids,
-    );
-    expect(Buffer.byteLength(JSON.stringify(batch.json))).toBeLessThanOrEqual(
-      MAX_RPC_RESPONSE_BYTES,
-    );
-  });
+    })),
+    { jsonrpc: "2.0", id: "reset", result: {} },
+    resetSnapshot,
+  ]);
 });
 
 const served: ServedEnvironment[] = [];
@@ -803,7 +727,6 @@ afterEach(async () => {
   await Promise.all(served.splice(0).map((entry) => entry.close()));
 });
 
-/** Serve a state on a loopback port until the test ends. */
 const serveState = async (
   inputs: ReturnType<typeof environmentStateServeInputs>,
   options: Pick<ServeEnvironmentOptions, "fetchState"> = {},
@@ -819,7 +742,6 @@ const serveState = async (
   return entry.value;
 };
 
-/** Run `use` with an MCP client, after checking it lists the card's tools, then end its session. */
 const withClient = async (
   environment: ServedEnvironment,
   use: (client: Client) => Promise<void>,
@@ -1041,22 +963,12 @@ describe("state response cleanup", () => {
   });
 
   it("retains a late response cleanup after an earlier successful stop", async () => {
-    let giveResponse!: (response: Response) => void;
-    const gate = new Promise<Response>((resolve) => {
-      giveResponse = resolve;
-    });
-    const held = heldFetcher(() => gate);
-    let release!: () => void;
-    let acknowledge!: () => void;
-    const cleanup = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const entered = new Promise<void>((resolve) => {
-      acknowledge = resolve;
-    });
+    const download = phaseGate<void, Response>();
+    const entered = phaseArrival();
+    const cleanup = createDeferred<void>();
     const environment = await serveState(
       { source, state },
-      { fetchState: held.fetchState },
+      { fetchState: () => download.hold() },
     );
     const answered = fetch(new URL(ENVIRONMENT_RPC_PATH, environment.url), {
       method: "POST",
@@ -1065,29 +977,29 @@ describe("state response cleanup", () => {
       signal: AbortSignal.timeout(10_000),
     }).catch(() => undefined);
     try {
-      await held.fetching(answered, "state fetch admission");
+      await download.reached(answered, "state fetch admission");
       await environment.close();
-      giveResponse(
+      download.release(
         new Response(
           new ReadableStream<Uint8Array>({
             cancel() {
-              acknowledge();
-              return cleanup;
+              entered.arrive();
+              return cleanup.promise;
             },
           }),
         ),
       );
-      await awaitAcknowledgement(entered, cleanup, "late response cleanup");
+      await entered.reached(cleanup.promise, "late response cleanup");
       await expect(environment.close()).rejects.toMatchObject({
         _tag: "AnalysisOutputError",
         cleanupIncomplete: true,
         diagnostics: { cleanup_stages: ["state-responses"] },
       });
-      release();
+      cleanup.resolve();
       await expect(environment.close()).resolves.toBeUndefined();
     } finally {
-      giveResponse(new Response(null, { status: 500 }));
-      release();
+      download.release(new Response(null, { status: 500 }));
+      cleanup.resolve();
       await answered;
       await environment.close();
     }
@@ -1110,7 +1022,6 @@ describe("serveEnvironment state file cleanup", () => {
       () => "closed",
     );
     await held.fetching(answered, "state fetch admission");
-    // The download's own limit is 30 s; stopping must not wait for it.
     const started = performance.now();
     await environment.close();
     expect(performance.now() - started).toBeLessThan(10_000);
@@ -1145,7 +1056,6 @@ describe("serveEnvironment state file cleanup", () => {
     await expect(add({ kind: "file", file: { uri } })).resolves.toMatchObject({
       error: { code: -32000, message: expect.stringContaining("still open") },
     });
-    // Documents that need no file still load.
     await expect(
       add({ kind: "data", data: renamedDocument() }),
     ).resolves.toMatchObject({ result: {} });
@@ -1160,7 +1070,6 @@ describe("serveEnvironment state file cleanup", () => {
     failing = false;
     await expect(environment.close()).resolves.toBeUndefined();
     expect(owners[0]?.handle.fd).toBe(-1);
-    // The earlier report reads the confirmed release instead of staying open.
     expect(reported).toMatchObject({ cleanupIncomplete: false });
   });
 });

@@ -1,5 +1,5 @@
 import { lstat, opendir, realpath, stat } from "node:fs/promises";
-import { extname, join, sep } from "node:path";
+import { basename, extname, join, sep } from "node:path";
 
 import { z } from "zod";
 
@@ -12,12 +12,14 @@ import { analysisErrorWithCancellation } from "../domain/analysisErrorCancellati
 import { isPlistDecodeBudgetFailure } from "../domain/apple/propertyListDecodeBudget.js";
 import { decodeInfoPlistValue } from "../domain/apple/infoPlist.js";
 import { BinaryTargetError } from "../domain/configurationErrors.js";
+import { InternalInvariantError } from "../domain/internalInvariant.js";
 import { decodeLimit, ParseFailureError } from "../domain/parseFailure.js";
 import { isPathWithinRoot } from "../domain/localPath.js";
 import type {
   BundleResourceRoot,
   ResolvedAppBundleResourceRoot,
 } from "../domain/apple/bundleResourceRoot.js";
+import type { BundleExecutableSelection } from "../domain/apple/bundleExecutableProvenance.js";
 import {
   INFO_PLIST_DECODE_MIB,
   openableAppleBundleExtension,
@@ -27,6 +29,7 @@ import { absoluteCallerPath } from "../filesystem/callerPath.js";
 import { regularFileCancellation } from "../filesystem/OwnedRegularFile.js";
 import type { ArtifactResourceScope } from "../resources/index.js";
 import { errorMessage } from "../kernel/errorMessage.js";
+import { sha256Hex } from "../kernel/sha256Hex.js";
 
 import {
   bindRegularFileCleanup,
@@ -36,7 +39,6 @@ import {
   retryRegularFileCleanup,
 } from "../process/RegularFileRead.js";
 
-/** Match the native plist inspector's input allowance, independent of decoding. */
 const BUNDLE_INFO_PLIST_INPUT_BYTES = 64 * 1024 * 1024;
 
 const bundlePlistCancellation = (reason: unknown): AnalysisCancelledError =>
@@ -65,7 +67,6 @@ export const readBundleInfoPlist = (
     },
   });
 
-/** Where one app bundle layout keeps its Info.plist and program file. */
 interface BundleLayout {
   readonly name: BundleResourceRoot["layout"];
   readonly plist: readonly string[];
@@ -74,14 +75,12 @@ interface BundleLayout {
 }
 
 const BUNDLE_LAYOUTS: readonly BundleLayout[] = [
-  // macOS bundles keep both under Contents.
   {
     name: "contents",
     plist: ["Contents", "Info.plist"],
     programs: ["Contents", "MacOS"],
     programsLabel: "Contents/MacOS",
   },
-  // iOS-style bundles, as extracted from an IPA, keep both at the root.
   {
     name: "root",
     plist: ["Info.plist"],
@@ -90,8 +89,6 @@ const BUNDLE_LAYOUTS: readonly BundleLayout[] = [
   },
 ];
 
-// A macOS framework keeps the selected version's resources and program file
-// under Versions/Current; its root holds only symbolic links into it.
 const VERSIONED_FRAMEWORK_LAYOUTS: readonly BundleLayout[] = [
   ...BUNDLE_LAYOUTS,
   {
@@ -102,10 +99,6 @@ const VERSIONED_FRAMEWORK_LAYOUTS: readonly BundleLayout[] = [
   },
 ];
 
-// A flattened framework, as Electron and Gecko apps ship it, is one version
-// directory without the Versions wrapper: Resources/Info.plist beside the
-// program file. Its Resources is a real directory, not the versioned layout's
-// root link into Versions/Current, so the two layouts are never both read.
 const FLATTENED_FRAMEWORK_LAYOUTS: readonly BundleLayout[] = [
   ...BUNDLE_LAYOUTS,
   {
@@ -116,13 +109,12 @@ const FLATTENED_FRAMEWORK_LAYOUTS: readonly BundleLayout[] = [
   },
 ];
 
-/** A resolved bundle program file and the Info.plist that declared it. */
 export interface ResolvedAppBundle {
   readonly executable: string;
   readonly infoPlist?: string;
+  readonly bundleExecutableSelection?: BundleExecutableSelection;
 }
 
-/** Filesystem operations used by the resolver, injectable for boundary tests. */
 interface AppBundleFileSystem {
   readonly readFile: (path: string) => Promise<Buffer>;
   readonly realpath: (path: string) => Promise<string>;
@@ -134,38 +126,24 @@ interface AppBundleResolutionOptions {
   readonly signal?: AbortSignal | undefined;
 }
 
-/**
- * Resolve an app bundle directory to its declared program file. macOS and
- * flat iOS-style layouts are read directly. An iOS app installed on a Mac is
- * a wrapper whose `Wrapper` directory holds the iOS bundle; that bundle is
- * found by listing `Wrapper`, never by following the `WrappedBundle` link.
- */
 const resolveAppBundleExecutable = async (
   path: string,
   fileSystem: AppBundleFileSystem,
   options: AppBundleResolutionOptions,
 ): Promise<Result<ResolvedAppBundle, BinaryTargetError>> => {
-  try {
-    const layout = await presentLayout(path);
-    if (layout !== undefined)
-      return await resolveLayoutExecutable(path, layout, fileSystem, options);
-    const wrapped = await wrappedBundle(path);
-    if (wrapped !== undefined) {
-      const wrappedLayout = await presentLayout(wrapped);
-      if (wrappedLayout !== undefined)
-        return await resolveLayoutExecutable(
-          wrapped,
-          wrappedLayout,
-          fileSystem,
-          options,
-        );
-    }
-  } catch (cause: unknown) {
-    if (cause instanceof AnalysisCancelledError) throw cause;
-    if (cause instanceof BinaryTargetError) return err(cause);
-    return err(
-      new BinaryTargetError(path, errorReason(cause, path), { cause }),
-    );
+  const layout = await presentLayout(path);
+  if (layout !== undefined)
+    return resolveLayoutExecutable(path, layout, fileSystem, options);
+  const wrapped = await wrappedBundle(path);
+  if (wrapped !== undefined) {
+    const wrappedLayout = await presentLayout(wrapped);
+    if (wrappedLayout !== undefined)
+      return resolveLayoutExecutable(
+        wrapped,
+        wrappedLayout,
+        fileSystem,
+        options,
+      );
   }
   return err(
     new BinaryTargetError(
@@ -180,14 +158,6 @@ const resolveAppBundleExecutable = async (
   );
 };
 
-/**
- * Resolve an extension, framework, XPC service, system extension or loadable
- * bundle directory to its declared program file. An app keeps its own
- * resolution, including the iOS-on-Mac Wrapper. Other types read the macOS
- * Contents layout or the flat root layout, and frameworks also read the
- * versioned layout. Exactly one layout may declare the bundle, and its
- * Info.plist must stay inside the bundle; the program file is never guessed.
- */
 export const resolveAppleBundleExecutable = async (
   path: string,
   options: AppBundleResolutionOptions = {},
@@ -197,24 +167,12 @@ export const resolveAppleBundleExecutable = async (
       readBundleInfoPlist(plistPath, options.signal),
     realpath,
   };
-  if (extname(path).toLowerCase() === ".app")
-    return resolveAppBundleExecutable(path, fileSystem, options);
+  const isApp = extname(path).toLowerCase() === ".app";
   try {
+    if (isApp)
+      return await resolveAppBundleExecutable(path, fileSystem, options);
     const layout = await declaredBundleLayout(path, fileSystem.realpath);
     if (!layout.ok) return layout;
-    if (layout.value === undefined)
-      return err(
-        new BinaryTargetError(
-          path,
-          `bundle Info.plist was not found in any supported layout: ${path}`,
-          {
-            constraint: "bundle_info_plist_missing",
-            probedPaths: (await bundleLayouts(path)).map((candidate) =>
-              join(path, ...candidate.plist),
-            ),
-          },
-        ),
-      );
     return await resolveLayoutExecutable(
       path,
       layout.value,
@@ -223,6 +181,7 @@ export const resolveAppleBundleExecutable = async (
     );
   } catch (cause: unknown) {
     if (cause instanceof AnalysisCancelledError) throw cause;
+    if (cause instanceof InternalInvariantError) throw cause;
     if (cause instanceof BinaryTargetError) return err(cause);
     return err(
       new BinaryTargetError(path, errorReason(cause, path), { cause }),
@@ -239,16 +198,11 @@ const bundleLayouts = async (
     : FLATTENED_FRAMEWORK_LAYOUTS;
 };
 
-/**
- * The one layout whose Info.plist declares a bundle other than an app, or
- * undefined when none does. A framework with Versions but no Versions/Current,
- * Info.plist files in more than one layout, or an Info.plist that leaves the
- * bundle fail closed instead of selecting a layout.
- */
 const declaredBundleLayout = async (
   path: string,
   canonicalize: AppBundleFileSystem["realpath"],
-): Promise<Result<BundleLayout | undefined, BinaryTargetError>> => {
+  callerPath = path,
+): Promise<Result<BundleLayout, BinaryTargetError>> => {
   const layouts = await bundleLayouts(path);
   if (layouts === VERSIONED_FRAMEWORK_LAYOUTS) {
     const current = join(path, "Versions", "Current");
@@ -269,7 +223,19 @@ const declaredBundleLayout = async (
     if (await layoutPlistPresent(join(path, ...layout.plist)))
       present.push(layout);
   const [layout, ...others] = present;
-  if (layout === undefined) return ok(undefined);
+  if (layout === undefined)
+    return err(
+      new BinaryTargetError(
+        callerPath,
+        `bundle Info.plist was not found in any supported layout: ${callerPath}`,
+        {
+          constraint: "bundle_info_plist_missing",
+          probedPaths: (await bundleLayouts(path)).map((candidate) =>
+            join(path, ...candidate.plist),
+          ),
+        },
+      ),
+    );
   if (others.length > 0)
     return err(
       new BinaryTargetError(
@@ -296,10 +262,6 @@ const declaredBundleLayout = async (
   return ok(layout);
 };
 
-/**
- * Resolve only the root and Info.plist layout needed for read-only resource
- * inspection. This intentionally does not require or guess CFBundleExecutable.
- */
 export const findAppBundleResourceRoot = async (
   path: string,
   options: { readonly cwd?: string } = {},
@@ -311,8 +273,6 @@ export const findAppBundleResourceRoot = async (
     options.cwd === undefined ? {} : { cwd: options.cwd },
   );
   try {
-    // Admit the selected spelling before Darwin realpath can collapse file/..
-    // into a different, otherwise valid bundle resource root.
     await stat(callerPath);
     const canonicalInput = await realpath(callerPath);
     const extension = extname(canonicalInput).toLowerCase();
@@ -320,23 +280,12 @@ export const findAppBundleResourceRoot = async (
       extension !== ".app" &&
       openableAppleBundleExtension(extension) !== undefined
     ) {
-      const declared = await declaredBundleLayout(canonicalInput, realpath);
+      const declared = await declaredBundleLayout(
+        canonicalInput,
+        realpath,
+        callerPath,
+      );
       if (!declared.ok) return declared;
-      // An admitted bundle type without Info.plist is a native admission
-      // failure, not an application directory for other routes.
-      if (declared.value === undefined)
-        return err(
-          new BinaryTargetError(
-            callerPath,
-            `bundle Info.plist was not found in any supported layout: ${callerPath}`,
-            {
-              constraint: "bundle_info_plist_missing",
-              probedPaths: (await bundleLayouts(canonicalInput)).map((layout) =>
-                join(canonicalInput, ...layout.plist),
-              ),
-            },
-          ),
-        );
       return ok({
         callerPath,
         canonicalPath: canonicalInput,
@@ -371,7 +320,6 @@ export const findAppBundleResourceRoot = async (
   }
 };
 
-/** Require a discovered bundle layout while preserving typed read failures. */
 export const resolveAppBundleResourceRoot = async (
   path: string,
   options: { readonly cwd?: string } = {},
@@ -396,11 +344,6 @@ const presentLayout = async (
   return undefined;
 };
 
-/**
- * Whether a layout's Info.plist exists. Readable symlinks count, as they did
- * when the plist was read directly; any failure other than absence, such as
- * a permission denial, is left for the caller to report.
- */
 const layoutPlistPresent = async (path: string): Promise<boolean> => {
   try {
     return (await stat(path)).isFile();
@@ -416,7 +359,6 @@ const layoutPlistPresent = async (path: string): Promise<boolean> => {
   }
 };
 
-/** Whether a directory entry, including a dangling link, exists. */
 const entryPresent = async (path: string): Promise<boolean> => {
   try {
     await lstat(path);
@@ -452,7 +394,6 @@ const errorReason = (cause: unknown, path: string): string =>
       ? `app bundle path is missing: ${path}`
       : `could not inspect app bundle path ${path}`;
 
-/** The single real `.app` directory inside an iOS-on-Mac `Wrapper`. */
 const wrappedBundle = async (bundle: string): Promise<string | undefined> => {
   const wrapper = join(bundle, "Wrapper");
   try {
@@ -513,8 +454,6 @@ const readLayoutPlist = async (
     if (!(cause instanceof RetainedRegularFileCleanupFailure))
       return err(plistReadFailure(path, noun, cause, signal));
 
-    // The target resolver already tracks this operation. Retry only the owned
-    // descriptor, since re-entering scope admission could wait on this read.
     const failure = cause as RetainedRegularFileCleanupFailure<Buffer>;
     const retry =
       resources === undefined
@@ -574,7 +513,6 @@ const resolveLayoutExecutable = async (
   options: AppBundleResolutionOptions,
 ): Promise<Result<ResolvedAppBundle, BinaryTargetError>> => {
   const plistPath = join(bundle, ...layout.plist);
-  // Reasons for an app keep their established wording.
   const noun = extname(bundle).toLowerCase() === ".app" ? "app" : "bundle";
   const plist = await readLayoutPlist(
     plistPath,
@@ -590,6 +528,7 @@ const resolveLayoutExecutable = async (
       decodeInfoPlistValue(plist.value, ["CFBundleExecutable"]),
     );
   } catch (cause: unknown) {
+    if (cause instanceof InternalInvariantError) throw cause;
     if (isPlistDecodeBudgetFailure(cause))
       return err(
         new BinaryTargetError(
@@ -608,8 +547,6 @@ const resolveLayoutExecutable = async (
         `${noun} Info.plist is malformed, unsupported, or lacks CFBundleExecutable: ${plistPath}${cause instanceof Error ? ` (${cause.message})` : ""}`,
         {
           cause,
-          // A bundle without code, such as a resource bundle, declares no
-          // program file; the open does not guess one from its contents.
           ...(cause instanceof UndeclaredBundleExecutable
             ? {
                 constraint: "bundle_executable_undeclared" as const,
@@ -653,7 +590,32 @@ const resolveLayoutExecutable = async (
           { constraint: "bundle_path_escapes", probedPaths: [executable] },
         ),
       );
-    return ok({ executable: canonicalExecutable, infoPlist: plistPath });
+    const extension = extname(canonicalBundle);
+    const frameworkName =
+      extension.toLowerCase() === ".framework"
+        ? basename(canonicalBundle, extension)
+        : undefined;
+    return ok({
+      executable: canonicalExecutable,
+      infoPlist: plistPath,
+      bundleExecutableSelection: {
+        canonical_path: canonicalBundle,
+        layout: layout.name,
+        info_plist_sha256: sha256Hex(plist.value),
+        declared_executable: name,
+        ...(layout.name === "versioned-framework"
+          ? { version_directory: canonicalPrograms }
+          : {}),
+        ...(frameworkName === undefined
+          ? {}
+          : {
+              framework: {
+                directory_name: frameworkName,
+                matches_declared_executable: frameworkName === name,
+              },
+            }),
+      },
+    });
   } catch (cause: unknown) {
     return err(
       new BinaryTargetError(
@@ -678,7 +640,6 @@ const resolveLayoutExecutable = async (
   }
 };
 
-/** The Info.plist decoded but declares no string CFBundleExecutable. */
 class UndeclaredBundleExecutable extends Error {}
 
 const executableName = (value: unknown): string => {
@@ -690,7 +651,6 @@ const executableName = (value: unknown): string => {
 
 const executableEntrySchema = z.looseObject({ CFBundleExecutable: z.string() });
 
-/** Names are one local path component; backslash is literal on POSIX hosts. */
 const isSafeExecutableName = (name: string): boolean =>
   name.length > 0 &&
   name !== "." &&

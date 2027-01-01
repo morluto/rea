@@ -160,7 +160,6 @@ const READINESS_OBLIGATION_LEDGER = (() => {
   };
 })();
 
-/** Complete synthetic input for the repository's evaluator conformance checks. */
 export const RECONSTRUCTION_READINESS_EXAMPLE: ReconstructionReadinessInput = {
   identity: {
     cli_version: "2.4.0",

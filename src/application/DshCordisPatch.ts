@@ -1,20 +1,33 @@
-import { validateRegistrationEnvironment } from "./RegistrationEnvironmentValidation.js";
+import {
+  validateRegistrationEnvironment,
+  type ValidatedRegistrationEnvironment,
+} from "./RegistrationEnvironmentValidation.js";
 import {
   isAlias,
   isMap,
   isNode,
+  isScalar,
   isSeq,
   type Node,
   type YAMLMap,
   type YAMLSeq,
 } from "yaml";
-import type { Environment } from "../config/environment.js";
 import { ConfigurationError } from "../domain/configurationErrors.js";
 import { err, ok, type Result } from "../domain/result.js";
 import type { ClientConfigurationDocument } from "./ClientConfigurationDocument.js";
-import { CordisExpression, DshCordisYaml } from "./DshCordisYaml.js";
-import { mergeEnvironmentOverrides } from "../process/snapshotEnvironment.js";
+import {
+  CordisDocumentError,
+  CordisExpression,
+  DshCordisYaml,
+} from "./DshCordisYaml.js";
+import { mergeRegistrationEnvironment } from "./UserConfigurationLocation.js";
 import { isRecord } from "../kernel/isRecord.js";
+import {
+  CLIENT_DEADLINE_EXPRESSION,
+  planClientDeadlines,
+  type ClientDeadline,
+} from "./ClientDeadlines.js";
+import type { McpToolTimeoutInputs } from "../config/mcpStartupPolicy.js";
 
 export const DSH_ENTRY_ID = "rea-mcp";
 export const DSH_CLIENT_PACKAGE = "@deepseek-ai/dsh-mcp-client";
@@ -37,7 +50,12 @@ interface OwnedInsertion {
   readonly groups: ReadonlyMap<number, OwnedInsertion>;
 }
 
-/** One interpretation of identity, ordered patch applicability and source nodes. */
+interface InsertionInspection {
+  readonly insertion: OwnedInsertion | undefined;
+  readonly unknownStructure: boolean;
+  readonly malformedStructure: boolean;
+}
+
 export class DshCordisDocument {
   readonly #yaml: DshCordisYaml;
   readonly #operations: readonly PatchOperation[];
@@ -54,7 +72,7 @@ export class DshCordisDocument {
     this.#yaml = new DshCordisYaml(text);
     const root = this.#yaml.document.contents;
     if (!isSeq(root))
-      throw new ConfigurationError("Cordis patches must be a list");
+      throw new CordisDocumentError("Cordis patches must be a list");
     const operations: PatchOperation[] = [];
     let insertions = 0;
     let groupOwnership: string | undefined;
@@ -70,9 +88,12 @@ export class DshCordisDocument {
       const inserted = this.#yaml.resolve(insertionSource);
       const targetId = this.#id(map);
       const direct = !isSeq(inserted) && targetId === DSH_ENTRY_ID;
-      const insertion = isSeq(inserted)
+      const inspected = isSeq(inserted)
         ? this.#inspectInsertion(inserted, insertionSource)
         : undefined;
+      const insertion = inspected?.insertion;
+      this.#unknownStructure ||= inspected?.unknownStructure === true;
+      this.#malformedStructure ||= inspected?.malformedStructure === true;
       const insertedValue = this.#yaml.value(inserted);
       if (insertedValue instanceof CordisExpression)
         this.#unknownStructure = true;
@@ -93,7 +114,6 @@ export class DshCordisDocument {
         }
       } else if (direct) {
         if (insertions === 0) continue;
-        // Cordis uses name as a selector, not a rename operation.
         const selector = this.#yaml.value(this.#yaml.field(map, "name"));
         if (
           selector instanceof CordisExpression ||
@@ -109,19 +129,19 @@ export class DshCordisDocument {
     this.#operations = operations;
     this.#insertions = insertions;
     this.#editabilityError = this.#unknownStructure
-      ? new ConfigurationError(
+      ? new CordisDocumentError(
           "Expression-backed Cordis patches have unknown structure; use literal patches before setup",
         )
       : this.#malformedStructure
-        ? new ConfigurationError(
+        ? new CordisDocumentError(
             "Malformed Cordis patches cannot be edited safely; use mapping entries and insert lists before setup",
           )
         : groupOwnership !== undefined
-          ? new ConfigurationError(
+          ? new CordisDocumentError(
               `Cordis REA insertion ${groupOwnership}; use a direct insertion before setup`,
             )
           : this.#unknownSelector
-            ? new ConfigurationError(
+            ? new CordisDocumentError(
                 "Expression-backed Cordis name selectors have unknown applicability; use literal selectors before setup",
                 {
                   settings: [
@@ -134,7 +154,6 @@ export class DshCordisDocument {
               )
             : undefined;
     const config = this.#field("config");
-    // Ownership survives malformed config so uninstall can remove the source row.
     this.config =
       insertions === 0 ? undefined : isPatchRecord(config) ? config : {};
   }
@@ -146,38 +165,58 @@ export class DshCordisDocument {
   #inspectInsertion(
     list: YAMLSeq<unknown>,
     source: unknown,
-  ): OwnedInsertion | undefined {
+  ): InsertionInspection {
+    let unknownStructure = false;
+    let malformedStructure = false;
     const ownedRows = new Map<number, YAMLMap<unknown, unknown>>();
     const groups = new Map<number, OwnedInsertion>();
     for (const [index, source] of list.items.entries()) {
       const row = this.#map(source);
       if (row === undefined) {
         if (this.#yaml.value(source) instanceof CordisExpression)
-          this.#unknownStructure = true;
-        else this.#malformedStructure = true;
+          unknownStructure = true;
+        else malformedStructure = true;
         continue;
       }
       if (this.#id(row) === DSH_ENTRY_ID) {
         ownedRows.set(index, row);
         continue;
       }
-      // Only a Cordis group gives its config list entry identity.
-      if (this.#yaml.value(this.#yaml.field(row, "group")) !== true) continue;
+      const group = this.#yaml.value(this.#yaml.field(row, "group"));
+      if (group !== true && !(group instanceof CordisExpression)) continue;
       const configSource = this.#yaml.field(row, "config");
       const config = this.#yaml.resolve(configSource);
-      if (!isSeq(config)) continue;
+      if (!isSeq(config)) {
+        if (
+          isScalar(config) &&
+          this.#yaml.value(config) instanceof CordisExpression
+        )
+          unknownStructure = true;
+        continue;
+      }
       const nested = this.#inspectInsertion(config, configSource);
-      if (nested !== undefined) groups.set(index, nested);
+      unknownStructure ||= nested.unknownStructure;
+      if (group === true) {
+        malformedStructure ||= nested.malformedStructure;
+        if (nested.insertion !== undefined) groups.set(index, nested.insertion);
+      } else {
+        unknownStructure ||= nested.insertion !== undefined;
+      }
     }
-    return ownedRows.size > 0 || groups.size > 0
-      ? { source, list, ownedRows, groups }
-      : undefined;
+    return {
+      insertion:
+        ownedRows.size > 0 || groups.size > 0
+          ? { source, list, ownedRows, groups }
+          : undefined,
+      unknownStructure,
+      malformedStructure,
+    };
   }
 
   #id(map: YAMLMap | undefined): unknown {
     const id = this.#yaml.value(this.#yaml.field(map, "id"));
     if (id instanceof CordisExpression)
-      throw new ConfigurationError(
+      throw new CordisDocumentError(
         "Expression-backed Cordis IDs have unknown ownership; use literal IDs before changing registrations",
       );
     return id;
@@ -216,16 +255,14 @@ export class DshCordisDocument {
     );
   }
 
-  /** Validate literals without treating expression source as an environment value. */
   environment(
     overrides: Readonly<Record<string, string>>,
     validation: "fragment" | "effective",
     platform: NodeJS.Platform,
   ): Result<
-    {
+    ValidatedRegistrationEnvironment & {
       readonly values: Readonly<Record<string, string>>;
-      readonly configuration: Environment;
-      readonly unresolvedSettings: ReadonlySet<string>;
+      readonly sourceValues: Readonly<Record<string, unknown>>;
     },
     ConfigurationError
   > {
@@ -263,9 +300,12 @@ export class DshCordisDocument {
       );
     const literals: Record<string, string> = Object.create(null);
     const unresolvedSettings = new Set<string>();
-    for (const [key, value] of Object.entries(
-      mergeEnvironmentOverrides<unknown>(raw ?? {}, overrides, platform),
-    )) {
+    const { values: sourceValues } = mergeRegistrationEnvironment(
+      raw ?? {},
+      overrides,
+      platform,
+    );
+    for (const [key, value] of Object.entries(sourceValues)) {
       if (value instanceof CordisExpression) {
         unresolvedSettings.add(key);
         continue;
@@ -291,7 +331,7 @@ export class DshCordisDocument {
       platform,
     );
     return validated.ok
-      ? ok({ values: literals, ...validated.value })
+      ? ok({ values: literals, sourceValues, ...validated.value })
       : validated;
   }
 
@@ -299,29 +339,34 @@ export class DshCordisDocument {
     command: readonly string[],
     overrides: Readonly<Record<string, string>>,
     platform: NodeJS.Platform,
-    toolCallTimeoutMs?: number,
+    deadlines?: {
+      readonly declared: readonly ClientDeadline[];
+      readonly inputs: McpToolTimeoutInputs;
+    },
   ): Result<Record<string, unknown>, ConfigurationError> {
     if (this.#editabilityError !== undefined)
       return err(this.#editabilityError);
     const environment = this.environment(overrides, "effective", platform);
     if (!environment.ok) return environment;
-    const env = mergeEnvironmentOverrides<unknown>(
-      isPatchRecord(this.config?.env) ? this.config.env : {},
-      overrides,
-      platform,
-    );
+    const env = environment.value.sourceValues;
     const desired = { ...this.config, ...dshClientRegistrationEntry(command) };
     delete desired.env;
     if (Object.keys(env).length > 0) desired.env = env;
-    if (
-      toolCallTimeoutMs !== undefined &&
-      dshToolCallTimeout(this.config?.toolCallTimeoutMs) === undefined
-    )
-      desired.toolCallTimeoutMs = toolCallTimeoutMs;
+    if (deadlines !== undefined)
+      for (const { write } of planClientDeadlines(
+        deadlines.declared,
+        Object.fromEntries(
+          Object.entries(this.config ?? {}).map(([key, value]) => [
+            key,
+            dshDeadlineValue(value),
+          ]),
+        ),
+        deadlines.inputs,
+      ))
+        if (write !== undefined) desired[write.setting.key] = write.value;
     return ok(desired);
   }
 
-  /** Plan every replacement from source snapshots before changing an output tree. */
   serialize(edit?: DshCordisRegistration): string {
     const desired = edit?.desired;
     if (
@@ -331,7 +376,7 @@ export class DshCordisDocument {
       throw this.#editabilityError;
     const root = this.#yaml.document.contents;
     if (!isSeq(root))
-      throw new ConfigurationError("Cordis patches must be a list");
+      throw new CordisDocumentError("Cordis patches must be a list");
     const replacements = new Map<unknown, unknown>();
     const invalidated = new Set(
       this.#operations.flatMap((op) =>
@@ -349,18 +394,16 @@ export class DshCordisDocument {
       if (op.insertion === undefined) continue;
       const copy = this.#detachContainer(op.source, invalidated);
       if (!isMap(copy))
-        throw new ConfigurationError("Cordis operation is not a mapping");
+        throw new CordisDocumentError("Cordis operation is not a mapping");
       const inserted = this.#detachContainer(op.insertion.source, invalidated);
       if (!isSeq(inserted))
-        throw new ConfigurationError("Cordis insertion is not a list");
+        throw new CordisDocumentError("Cordis insertion is not a list");
       copy.set("insert", inserted);
       this.#editInsertion(inserted, op.insertion, invalidated, () => {
         if (carried || edit === undefined) return undefined;
         carried = true;
         return this.#entry(edit.desired, edit.platform, invalidated);
       });
-      // Cordis still treats an empty insert list as an insert operation.
-      // Dropping the list would activate the other fields as direct overrides.
       const kept =
         inserted.items.length > 0 ||
         (this.#id(op.map) !== DSH_ENTRY_ID &&
@@ -372,7 +415,7 @@ export class DshCordisDocument {
     const output = this.#yaml.document.clone();
     const outputRoot = output.contents;
     if (!isSeq(outputRoot))
-      throw new ConfigurationError("Cordis patches must be a list");
+      throw new CordisDocumentError("Cordis patches must be a list");
     outputRoot.items = root.items.flatMap((source) => {
       const copy = replacements.has(source)
         ? replacements.get(source)
@@ -387,10 +430,9 @@ export class DshCordisDocument {
           ],
         }) as never,
       );
-    return output.toString({ lineWidth: 0 });
+    return output.toString();
   }
 
-  /** Edit this use of an aliased container without changing other uses. */
   #detachContainer(source: unknown, invalidated: ReadonlySet<Node>): unknown {
     const copy = this.#yaml.detach(this.#yaml.resolve(source), invalidated);
     if (isAlias(source) && isNode(copy)) {
@@ -424,10 +466,10 @@ export class DshCordisDocument {
         ? this.#detachContainer(source, invalidated)
         : entry;
       if (!isMap(group))
-        throw new ConfigurationError("Cordis group is not a mapping");
+        throw new CordisDocumentError("Cordis group is not a mapping");
       const config = this.#detachContainer(nested.source, invalidated);
       if (!isSeq(config))
-        throw new ConfigurationError("Cordis group config is not a list");
+        throw new CordisDocumentError("Cordis group config is not a list");
       this.#editInsertion(config, nested, invalidated);
       group.set("config", config);
       return [group];
@@ -441,7 +483,7 @@ export class DshCordisDocument {
   ): YAMLMap<unknown, unknown> {
     const entry = this.#yaml.detach(this.#entryNode, invalidated);
     if (!isMap(entry))
-      throw new ConfigurationError("Cordis entry is not a mapping");
+      throw new CordisDocumentError("Cordis entry is not a mapping");
     this.#yaml.setValue(entry, "id", DSH_ENTRY_ID);
     this.#yaml.setValue(entry, "name", DSH_CLIENT_PACKAGE);
     entry.delete("disabled");
@@ -455,12 +497,13 @@ export class DshCordisDocument {
         ? this.#yaml.document.createNode({})
         : this.#yaml.detach(sourceConfig, invalidated);
     if (!isMap(config))
-      throw new ConfigurationError(
+      throw new CordisDocumentError(
         "Cordis registration config is not a mapping",
       );
-    // Caller nodes keep their tags and spelling; only literal launcher values change.
     for (const key of LAUNCHER_KEYS)
       this.#yaml.setValue(config, key, desired[key]);
+    if (desired.toolLoading !== this.config?.toolLoading)
+      this.#yaml.setValue(config, "toolLoading", desired.toolLoading);
     if (typeof desired.toolCallTimeoutMs === "number")
       this.#yaml.setValue(
         config,
@@ -475,15 +518,13 @@ export class DshCordisDocument {
           ? this.#yaml.document.createNode({})
           : this.#yaml.detach(env, invalidated);
       if (!isMap(nextEnv))
-        throw new ConfigurationError("Cordis environment is not a mapping");
+        throw new CordisDocumentError("Cordis environment is not a mapping");
       for (const pair of [...nextEnv.items]) {
         const key = this.#yaml.key(pair.key);
         if (Object.hasOwn(desiredEnv, key)) {
           this.#yaml.renameKey(nextEnv, pair, key);
           continue;
         }
-        // Windows environment names match case-insensitively, so a caller's
-        // spelling of a desired name is kept rather than duplicated.
         const alias =
           platform === "win32"
             ? Object.keys(desiredEnv).find(
@@ -503,7 +544,6 @@ export class DshCordisDocument {
   }
 }
 
-/** REA's desired entry and the platform whose environment names it uses. */
 export interface DshCordisRegistration {
   readonly desired: Record<string, unknown>;
   readonly platform: NodeJS.Platform;
@@ -519,7 +559,7 @@ export const dshDocument = (
   document: Record<string, unknown>,
 ): DshCordisDocument => {
   if (!(document.cordis instanceof DshCordisDocument))
-    throw new ConfigurationError("Missing Cordis document owner");
+    throw new CordisDocumentError("Missing Cordis document owner");
   return document.cordis;
 };
 export const parseDshCordisDocument = (
@@ -545,18 +585,11 @@ export const serializeDshDocument = (
   document: Record<string, unknown>,
 ): string => {
   if (!(document.cordis instanceof DshCordisEdit))
-    throw new ConfigurationError("Missing Cordis edit plan");
+    throw new CordisDocumentError("Missing Cordis edit plan");
   return document.cordis.source.serialize(document.cordis.registration);
 };
-/** Read a positive literal deadline or null for a caller-owned expression of unknown value. */
-export const dshToolCallTimeout = (
-  value: unknown,
-): number | null | undefined => {
-  if (value instanceof CordisExpression) return null;
-  return typeof value === "number" && Number.isFinite(value) && value > 0
-    ? value
-    : undefined;
-};
+export const dshDeadlineValue = (value: unknown): unknown =>
+  value instanceof CordisExpression ? CLIENT_DEADLINE_EXPRESSION : value;
 
 export const dshClientRegistrationEntry = (
   command: readonly string[],

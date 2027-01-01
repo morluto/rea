@@ -35,6 +35,23 @@ type InjectedSpawnProcess = NonNullable<
   RizinTestManagerOptions["spawnProcess"]
 >;
 
+export const rizinCommandLoop = (
+  reply: string,
+  readyFrame = '"\\0"',
+): string => `process.stdout.write(${readyFrame});
+let input = "";
+process.stdin.setEncoding("utf8");
+process.stdin.on("data", (chunk) => {
+  input += chunk;
+  for (;;) {
+    const boundary = input.indexOf("\\n");
+    if (boundary < 0) break;
+    const line = input.slice(0, boundary);
+    input = input.slice(boundary + 1);
+    ${reply}
+  }
+});`;
+
 export const incompleteStop: typeof stopOwnedDebuggerProcess = async (
   session,
   name,
@@ -195,14 +212,11 @@ export const createRizinCoverageHarness = (
     ) => ReturnType<ProviderProcessSupervisor["stop"]>;
   } = {},
 ) => {
-  let latestDirectory: string | undefined;
   const directories = new Set<string>();
   const managers: RizinDebugSessionManager[] = [];
   const ownedProcesses = new Set<ProviderProcessSupervisor>();
   const spawnOwnedProcess: InjectedSpawnProcess = async (options) => {
     const launched = await spawnOwnedProviderProcess(options);
-    // The fixture owns these fake children independently of the manager's
-    // intentionally uncertain debugger/inferior lifecycle.
     ownedProcesses.add(
       new ProviderProcessSupervisor(
         { ...launched, ownsProcessLifetime: true },
@@ -228,7 +242,6 @@ export const createRizinCoverageHarness = (
   ): Promise<string> => {
     const directory = await mkdtemp(join(tmpdir(), "rea-rizin-coverage-"));
     directories.add(directory);
-    latestDirectory = directory;
     const provider = join(directory, "fake-rizin.mjs");
     await writeFile(provider, `${shebang}\n${body}\n`);
     await chmod(provider, 0o700);
@@ -289,21 +302,16 @@ export const createRizinCoverageHarness = (
         ownedProcesses.delete(supervisor);
       }
     }
-    // Keep ownership and fixture files available when cleanup needs a retry.
     if (failures.length > 0)
       throw new AggregateError(failures, "Fake Rizin fixture cleanup failed");
     for (const directory of directories) {
       await rm(directory, { recursive: true, force: true });
       directories.delete(directory);
     }
-    latestDirectory = undefined;
   };
-  const missingProviderPath = (): string =>
-    join(latestDirectory!, "does-not-exist");
   return {
     cleanup,
     makeProvider,
-    missingProviderPath,
     start,
     startInjected,
     createManager,

@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { realpath } from "node:fs/promises";
 
-/** Verify caller provenance separately from the resolved artifact identity. */
 export const assertJavaScriptApplicationInputPaths = async (
   evidence,
   inputPath,

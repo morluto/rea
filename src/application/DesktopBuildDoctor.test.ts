@@ -1,10 +1,20 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { SUPPORTED_NODE_VERSION_PROSE } from "../domain/runtimeVersion.js";
-import { createDoctorHostFixture } from "./Doctor.fixture.js";
+import { createDoctorHostFixture, scopeChecksOf } from "./Doctor.fixture.js";
 import { runDoctor, type DoctorHost } from "./Doctor.js";
 import type { DoctorCheck } from "../ports/DoctorProviderInspection.js";
 import type { DesktopBuildFacts } from "../ports/DesktopBuildHost.js";
+
+const registration = (
+  facts: Partial<DesktopBuildFacts["registrations"][number]> = {},
+) => ({
+  client: "claude_code" as const,
+  registered: true,
+  unrecorded: [],
+  unresolved: [],
+  ...facts,
+});
 
 const ready: DesktopBuildFacts = {
   ps: { found: true, detail: "/usr/bin/ps" },
@@ -22,9 +32,7 @@ const ready: DesktopBuildFacts = {
     source: "cache",
     status: "current",
   },
-  registrations: [
-    { client: "claude_code", registered: true, unrecorded: [], unresolved: [] },
-  ],
+  registrations: [registration()],
   environmentSettings: [],
   solveEndpoint: "LITELLM_BASE_URL and LITELLM_API_KEY",
   leftoverContainers: [],
@@ -52,7 +60,7 @@ const failed = async (
 ): Promise<DoctorCheck & { readonly remediation: string }> => {
   const report = await diagnose(host);
   expect(report.healthy).toBe(false);
-  const check = report.scope_checks.find(
+  const check = scopeChecksOf(report).find(
     (candidate) => candidate.name === name,
   );
   expect(check).toMatchObject({ ok: false });
@@ -65,7 +73,7 @@ describe("rea doctor --provider desktop_build", () => {
 
     expect(report.healthy).toBe(true);
     expect(
-      report.scope_checks
+      scopeChecksOf(report)
         .map(({ name }) => name)
         .filter((name) => name.startsWith("desktop_build-")),
     ).toEqual([
@@ -241,24 +249,15 @@ describe("desktop build registration checks", () => {
     const report = await diagnose(
       buildHost({
         registrations: [
-          {
-            client: "claude_code",
-            registered: true,
-            unrecorded: [],
-            unresolved: [],
-            runner: { status: "current" },
-          },
-          {
+          registration({ runner: { status: "current" } }),
+          registration({
             client: "cursor",
-            registered: true,
-            unrecorded: [],
-            unresolved: [],
             runner: { status: "stale", version: "0.0.1" },
-          },
+          }),
         ],
       }),
     );
-    const check = report.scope_checks.find(
+    const check = scopeChecksOf(report).find(
       ({ name }) => name === "desktop_build-agent-env",
     );
     expect(check).toMatchObject({
@@ -270,17 +269,12 @@ describe("desktop build registration checks", () => {
     const report = await diagnose(
       buildHost({
         registrations: [
-          {
-            client: "claude_code",
-            registered: true,
-            unrecorded: [],
-            unresolved: ["REA_AGENT_ENV_COMMAND"],
-          },
+          registration({ unresolved: ["REA_AGENT_ENV_COMMAND"] }),
         ],
       }),
     );
     expect(
-      report.scope_checks.find(
+      scopeChecksOf(report).find(
         ({ name }) => name === "desktop_build-agent-env",
       ),
     ).toMatchObject({
@@ -293,19 +287,15 @@ describe("desktop build registration checks", () => {
     const report = await diagnose(
       buildHost({
         registrations: [
-          {
-            client: "claude_code",
-            registered: true,
-            unrecorded: [],
-            unresolved: [],
+          registration({
             differing: ["REA_AGENT_ENV_COMMAND"],
             runner: { status: "current" },
-          },
+          }),
         ],
       }),
     );
     expect(
-      report.scope_checks.find(
+      scopeChecksOf(report).find(
         ({ name }) => name === "desktop_build-registration",
       ),
     ).toMatchObject({
@@ -323,15 +313,7 @@ describe("desktop build registration settings", () => {
     ]) {
       const check = await failed(
         buildHost({
-          registrations: [
-            {
-              client: "claude_code",
-              registered: true,
-              unrecorded: [],
-              unresolved: [],
-              ...fact,
-            },
-          ],
+          registrations: [registration({ ...fact })],
         }),
         "desktop_build-registration",
       );
@@ -344,15 +326,12 @@ describe("desktop build registration settings", () => {
     const check = await failed(
       buildHost({
         registrations: [
-          {
-            client: "claude_code",
-            registered: true,
+          registration({
             unrecorded: [
               "REA_DOCKER_COMMAND",
               "REA_BUILD_COMPUTER_REA_ARCHIVE",
             ],
-            unresolved: [],
-          },
+          }),
         ],
         environmentSettings: ["REA_DOCKER_COMMAND"],
       }),
@@ -378,17 +357,12 @@ describe("desktop build registration settings", () => {
     const report = await diagnose(
       buildHost({
         registrations: [
-          {
-            client: "claude_code",
-            registered: true,
-            unrecorded: ["REA_AGENT_ENV_COMMAND"],
-            unresolved: [],
-          },
+          registration({ unrecorded: ["REA_AGENT_ENV_COMMAND"] }),
         ],
         environmentSettings: ["REA_AGENT_ENV_COMMAND"],
       }),
     );
-    expect(report.scope_checks).toContainEqual(
+    expect(scopeChecksOf(report)).toContainEqual(
       expect.objectContaining({ name: "desktop_build-registration", ok: true }),
     );
   });

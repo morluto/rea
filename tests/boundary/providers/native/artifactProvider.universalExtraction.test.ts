@@ -70,5 +70,5 @@ it("routes universal Mach-O extraction through slice inventory", async () => {
     },
   });
   expect(sliceReader.reached).toHaveBeenCalledOnce();
-  await expect(access(output)).rejects.toThrow();
+  await expect(access(output)).rejects.toMatchObject({ code: "ENOENT" });
 });

@@ -1,3 +1,5 @@
+import { QueuedProviderClose } from "../../providers/QueuedProviderClose.js";
+import { toolSetupRemediation } from "../../domain/toolSetupRemediation.js";
 import { snapshotEnvironment } from "../../process/snapshotEnvironment.js";
 import { HOST_PLATFORM } from "../../platform/HostPlatform.js";
 import {
@@ -25,7 +27,7 @@ import {
   cancelledBy,
 } from "../../domain/analysisErrorCore.js";
 import { BrowserObservationError } from "../../domain/browserObservationError.js";
-import { jsonObjectSchema } from "../../domain/jsonValue.js";
+import { ownedJsonObjectSchema } from "../../domain/jsonValue.js";
 import { ProviderAdapterError } from "../../domain/providerAdapterError.js";
 import { ProviderCleanupError } from "../../domain/providerCleanupError.js";
 import { err, ok, type Result } from "../../domain/result.js";
@@ -73,7 +75,6 @@ interface ModuleResolverBrowser extends Pick<Browser, "version" | "close"> {
     Pick<BrowserContext, "route"> & { newPage(): Promise<ModuleResolverPage> }
   >;
 }
-/** Production launch seam: only the adapter knows the browser API. */
 export type ModuleResolverLauncher = (
   options: LaunchOptions,
 ) => Promise<ModuleResolverBrowser>;
@@ -94,11 +95,8 @@ const moduleResolverFailure = (
     },
   });
 
-/** Use native import.meta.resolve in an owned context with locally fulfilled requests. */
 export class NativeModuleResolver implements WebModuleResolutionPort {
-  #tail: Promise<void> = Promise.resolve();
-  #closing = false;
-  #closePromise: Promise<void> | undefined;
+  readonly #closeState = new QueuedProviderClose();
   #pendingCleanup: AnalysisCleanupLease | undefined;
 
   readonly environment: Readonly<Record<string, string | undefined>>;
@@ -106,7 +104,6 @@ export class NativeModuleResolver implements WebModuleResolutionPort {
   constructor(
     environment: Readonly<Record<string, string | undefined>>,
     readonly launcher: ModuleResolverLauncher = launch,
-    // The host Chromium launches on; defaults to the running host.
     private readonly platform: NodeJS.Platform = HOST_PLATFORM.platform,
   ) {
     this.environment = snapshotEnvironment(environment, platform);
@@ -116,15 +113,10 @@ export class NativeModuleResolver implements WebModuleResolutionPort {
     input: Parameters<WebModuleResolutionPort["resolve"]>[0],
     options?: ExecutionOptions,
   ): ReturnType<WebModuleResolutionPort["resolve"]> {
-    if (this.#closing) return Promise.resolve(err(this.#closedError()));
-    const operation = this.#tail.then(() =>
-      this.#closing ? err(this.#closedError()) : this.#resolve(input, options),
+    return this.#closeState.run(
+      () => this.#resolve(input, options),
+      () => err(this.#closedError()),
     );
-    this.#tail = operation.then(
-      () => undefined,
-      () => undefined,
-    );
-    return operation;
   }
 
   async #resolve(
@@ -147,6 +139,10 @@ export class NativeModuleResolver implements WebModuleResolutionPort {
           {
             userMessage:
               "Provide an absolute REA_BROWSER_EXECUTABLE for a caller-supplied Chromium browser supporting import.meta.resolve. REA installs no browser.",
+            remediationAction: toolSetupRemediation(
+              "chromium",
+              "Set REA_BROWSER_EXECUTABLE to the absolute path of a Chromium-based browser that supports import.meta.resolve.",
+            ),
             ...(executable === undefined
               ? {}
               : { diagnostics: { executable } }),
@@ -265,8 +261,6 @@ export class NativeModuleResolver implements WebModuleResolutionPort {
             : moduleResolverFailure(
                 cause,
                 executable,
-                // Only an unresolved sandboxed launch can be a sandbox failure;
-                // later engine failures keep the default recovery guidance.
                 launched || !chromiumSandbox
                   ? undefined
                   : chromiumLaunchRemediation(true),
@@ -317,17 +311,7 @@ export class NativeModuleResolver implements WebModuleResolutionPort {
   }
 
   async close(): Promise<void> {
-    this.#closing = true;
-    this.#closePromise ??= this.#tail
-      .then(async () => {
-        const failure = await this.#retryCleanup();
-        if (failure !== undefined) throw failure;
-      })
-      .catch((cause: unknown) => {
-        this.#closePromise = undefined;
-        throw cause;
-      });
-    return this.#closePromise;
+    return this.#closeState.close(() => this.#retryCleanup());
   }
 
   #closedError(): AnalysisError {
@@ -427,8 +411,6 @@ const resolveInBrowser = async (
           resource_type: request.resourceType(),
           effect: "blocked",
         });
-        // Playwright's default network error code, named so the abort-reason
-        // guard sees an argument rather than a bare AbortController abort.
         await route.abort("failed");
       }
     }),
@@ -506,7 +488,7 @@ const resolveInBrowser = async (
     engine,
     resolutions: parsed.data.entries.map((entry) => entry.resolution),
     diagnostics,
-    rawResult: jsonObjectSchema.parse({
+    rawResult: ownedJsonObjectSchema.parse({
       native_report: parsed.data,
       requests,
       diagnostics,

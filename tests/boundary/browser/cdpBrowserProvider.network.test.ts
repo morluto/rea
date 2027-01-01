@@ -18,9 +18,7 @@ const inspectResponseBodies = async (options: FakeOptions) => {
   trackBrowser(browser);
   const result = await new CdpBrowserProvider().inspectPage(
     inspectWebPageInputSchema.parse({
-      cdp_endpoint: browser.endpoint,
-      allowed_origins: [browser.allowedOrigin],
-      target_id: "allowed-page",
+      ...browser.approvedPage,
       observation_ms: 0,
       include_json_body_shapes: true,
     }),
@@ -486,9 +484,7 @@ it("keeps malformed requests and empty identities out of the passive inventory",
   trackBrowser(browser);
   const result = await new CdpBrowserProvider().inspectPage(
     inspectWebPageInputSchema.parse({
-      cdp_endpoint: browser.endpoint,
-      allowed_origins: [browser.allowedOrigin],
-      target_id: "allowed-page",
+      ...browser.approvedPage,
       observation_ms: 0,
     }),
   );
@@ -499,6 +495,7 @@ it("keeps malformed requests and empty identities out of the passive inventory",
       url: `${browser.allowedOrigin}/valid`,
       method: "GET",
       status: null,
+      mime_type: null,
       encoded_data_length: null,
       initiator: expect.objectContaining({ type: "future-protocol-type" }),
     }),
@@ -597,9 +594,7 @@ describe("malformed reused CDP request IDs", () => {
     trackBrowser(browser);
     const result = await new CdpBrowserProvider().inspectPage(
       inspectWebPageInputSchema.parse({
-        cdp_endpoint: browser.endpoint,
-        allowed_origins: [browser.allowedOrigin],
-        target_id: "allowed-page",
+        ...browser.approvedPage,
         observation_ms: 0,
         include_json_body_shapes: true,
       }),
@@ -729,9 +724,7 @@ describe("CDP network length metadata", () => {
     trackBrowser(browser);
     const result = await new CdpBrowserProvider().inspectPage(
       inspectWebPageInputSchema.parse({
-        cdp_endpoint: browser.endpoint,
-        allowed_origins: [browser.allowedOrigin],
-        target_id: "allowed-page",
+        ...browser.approvedPage,
         observation_ms: 0,
       }),
     );
@@ -809,8 +802,6 @@ const scopedRedirectEvents: NonNullable<FakeOptions["commandEvents"]> = (
     }),
     response("inside", finalUrl),
     request("outbound", `${origin}/leaving`, "POST", 10),
-    // The continuation alone must retire the prior row. A terminal
-    // response could independently discard it and hide that failure.
     request("outbound", "https://private.example.test/redirected", "GET", 11, {
       url: `${origin}/leaving`,
       status: 302,
@@ -843,9 +834,7 @@ it("retains redirect hops only while their requests remain in scope", async () =
   trackBrowser(browser);
   const result = await new CdpBrowserProvider().inspectPage(
     inspectWebPageInputSchema.parse({
-      cdp_endpoint: browser.endpoint,
-      allowed_origins: [browser.allowedOrigin],
-      target_id: "allowed-page",
+      ...browser.approvedPage,
       observation_ms: 0,
     }),
   );
@@ -870,6 +859,11 @@ it("retains redirect hops only while their requests remain in scope", async () =
           encoded_data_length: 23,
           request_timestamp: 7,
           redirect_event_timestamp: 8,
+          response_source: {
+            service_worker: null,
+            disk_cache: null,
+            service_worker_response_source: null,
+          },
         },
         {
           url: `${origin}/intermediate`,
@@ -881,6 +875,11 @@ it("retains redirect hops only while their requests remain in scope", async () =
           encoded_data_length: 27,
           request_timestamp: 8,
           redirect_event_timestamp: 9,
+          response_source: {
+            service_worker: null,
+            disk_cache: null,
+            service_worker_response_source: null,
+          },
         },
       ],
     }),

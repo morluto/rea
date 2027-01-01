@@ -3,6 +3,7 @@ import { join } from "node:path";
 
 import { describe, expect, it, vi } from "vitest";
 
+import { expectResultError } from "../../../tests/support/expectResultValue.js";
 import { AnalysisCleanupLease } from "../../resources/AnalysisCleanupLease.js";
 import { ProviderAdapterError } from "../../domain/providerAdapterError.js";
 import { retryPublishedCleanup } from "./DesktopBuildWitness.js";
@@ -50,20 +51,16 @@ describe("published witness cleanup", () => {
       userMessage: "handles open",
       cleanup: { reason: "handles open", resources: ["/tmp/witness"] },
     });
-    const lease = new AnalysisCleanupLease(async () => {
-      throw new Error("still open");
-    }, ["/tmp/witness"]);
+    const close = vi.fn().mockRejectedValue(new Error("still open"));
+    const lease = new AnalysisCleanupLease(close, ["/tmp/witness"]);
     lease.bindCleanupError(published);
-    const failClose = async () => {
-      throw new Error("still open");
-    };
-    const again = await retryPublishedCleanup(published, failClose);
-    const third = await retryPublishedCleanup(published, failClose);
-    expect(again.ok).toBe(false);
-    expect(third.ok).toBe(false);
-    if (again.ok || third.ok) return;
-    expect(again.error).toBe(published);
-    expect(third.error).toBe(published);
+    for (const attempt of [1, 2]) {
+      const result = await retryPublishedCleanup(published, () =>
+        lease.release(),
+      );
+      expect(expectResultError(result)).toBe(published);
+      expect(close).toHaveBeenCalledTimes(attempt);
+    }
     expect(published.cleanup?.resources).toEqual(["/tmp/witness"]);
     expect(lease.released).toBe(false);
   });
@@ -87,7 +84,7 @@ describe("writeWitnessRecord", () => {
     expect(first.error.userMessage).toContain("recording busy");
     await expect(
       access(join(ended.directory, "witness.json")),
-    ).rejects.toThrow();
+    ).rejects.toMatchObject({ code: "ENOENT" });
 
     const second = await writeWitnessRecord(computer, ended, log, { signal });
     expect(second.kind).toBe("saved");
@@ -113,7 +110,7 @@ describe("writeWitnessRecord", () => {
     expect(first.manifest).toEqual(manifest);
     await expect(
       access(join(ended.directory, "witness.json")),
-    ).rejects.toThrow();
+    ).rejects.toMatchObject({ code: "ENOENT" });
 
     const second = await writeWitnessRecord(computer, ended, log, {
       signal,

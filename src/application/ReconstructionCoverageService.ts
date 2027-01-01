@@ -11,7 +11,6 @@ import type { Result } from "../domain/result.js";
 
 const OPERATION = "evaluate_reconstruction_coverage";
 
-/** Evaluate inline reconstruction coverage against a named boundary. */
 export const evaluateReconstructionCoverage = (
   rawInput: unknown,
   nowEpochMs = Date.now(),

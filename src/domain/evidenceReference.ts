@@ -7,13 +7,11 @@ import {
   declareEvidenceReferenceAlternative,
 } from "./evidenceInputContract.js";
 
-/** Exact reference to Evidence already retained by the current session. */
 export const retainedEvidenceReferenceSchema = z.strictObject({
   kind: z.literal("retained-evidence"),
   evidence_id: prefixedDigestSchema("ev"),
 });
 
-/** One completed Evidence record read from a local Evidence file or bundle. */
 export const evidenceFileReferenceSchema = z.strictObject({
   kind: z.literal("evidence-file"),
   path: absoluteLocalPathStringSchema.describe(
@@ -28,18 +26,11 @@ export const evidenceFileReferenceSchema = z.strictObject({
 
 import { evidenceSchema } from "./evidence.js";
 
-/** Portable observation or exact retained identity; semantic authentication follows admission. */
 export const evidenceInputSchema = declareEvidenceInput(
   z.union([evidenceSchema, retainedEvidenceReferenceSchema]),
 );
 export type EvidenceInput = z.output<typeof evidenceInputSchema>;
 
-/**
- * Advertise `declaration` for a borrowed parser. Zod rebuilds a derived schema,
- * such as one returned by `.describe()`, from its definition through the
- * instance constructor, so the projection belongs to that constructor rather
- * than to one instance.
- */
 const advertisedAs = <Schema extends z.ZodType>(
   schema: Schema,
   declaration: z.ZodType,
@@ -58,14 +49,12 @@ const advertisedAs = <Schema extends z.ZodType>(
   return new Borrowed(schema._zod.def);
 };
 
-/** Borrow a selected inline record until its resource and format owner admits it. */
 export const borrowEvidenceInput = () =>
   declareBorrowedEvidenceInput(
     advertisedAs(z.unknown().nonoptional(), evidenceInputSchema),
     evidenceInputSchema,
   );
 
-/** Borrow array width too; its service must admit capacity before resolution. */
 export const borrowEvidenceArray = () => {
   const declaration = z.array(evidenceInputSchema);
   return declareBorrowedEvidenceInput(
@@ -74,7 +63,6 @@ export const borrowEvidenceArray = () => {
   );
 };
 
-/** Evidence input, or one record read from a local Evidence file or bundle. */
 export const evidenceSourceInputSchema = declareEvidenceReferenceAlternative(
   z.union([...evidenceInputSchema.options, evidenceFileReferenceSchema]),
 );

@@ -10,12 +10,16 @@ import {
 import { advertisedInputJsonSchema } from "../../../src/contracts/toolSchemaMetadata.js";
 import { advertiseTool } from "../../../src/contracts/advertisedTool.js";
 import { createCatalogDigests } from "../../../src/contracts/catalog/catalogIdentity.js";
+import { analysisSettingIds } from "../../../src/domain/analysisSettingDefinitions.js";
+import { fetchedSourceMapLimitsSchema } from "../../../src/domain/sourceMapLimits.js";
 import { processScenarioSchema } from "../../../src/domain/process/processScenario.js";
 import { EvidenceMcpServer } from "../../../src/server/EvidenceMcpServer.js";
 import { createToolResultDelivery } from "../../../src/server/toolResult.js";
 import { toolRegistrationOptions } from "../../../src/server/toolRegistrationOptions.js";
+import { schemaBytes } from "../../../src/contracts/advertisedSchemaValidator.fixture.js";
 import { createTestMcp } from "../../support/mcp/mcpFixture.js";
 import { arrayItemSchemaError } from "../../fixtures/mcpClientSchemaConstraints.js";
+import { servedToolCatalog } from "../../fixtures/servedToolCatalog.js";
 import {
   advertisedToolPresentation,
   COMPACT_INPUT_SCHEMA_BUDGET_BYTES,
@@ -27,9 +31,6 @@ interface AdvertisedTool {
   readonly outputSchema?: Record<string, unknown> | undefined;
   readonly description?: string | undefined;
 }
-
-const serializedBytes = (value: unknown): number =>
-  Buffer.byteLength(JSON.stringify(value), "utf8");
 
 const listToolsThroughTransport = async (
   server: EvidenceMcpServer,
@@ -60,7 +61,6 @@ const compactServer = (): EvidenceMcpServer =>
     createToolResultDelivery(STDIO_DEFAULT_MAX_BUFFER_SIZE),
   );
 
-/** Canonical input contracts, before the compact presentation. */
 const canonicalTools = (): readonly AdvertisedTool[] =>
   TOOL_CONTRACTS.map((contract) => ({
     name: contract.name,
@@ -73,6 +73,22 @@ it("advertises compact inputs and guidance with matching default catalog identit
   const compactTools = await listToolsThroughTransport(compact);
   expect(compactTools).toHaveLength(TOOL_CONTRACTS.length);
   const byName = new Map(compactTools.map((tool) => [tool.name, tool]));
+  const comparison = byName.get("compare_artifacts");
+  for (const source of ['kind:"path"', "evidence-file", "retained-evidence"])
+    expect(comparison?.description).toContain(source);
+  expect(comparison?.description).toContain(
+    "Pass summaries whose complete parent is in this session or bundle.",
+  );
+  expect(byName.get("cluster_artifacts")?.description).toContain(
+    "Pass summaries whose parent is complete.",
+  );
+  expect(comparison?.description).toContain("inspect_analysis_view");
+  expect(comparison?.description).toContain("artifact-comparison");
+  expect(comparison?.inputSchema).toMatchObject({
+    properties: {
+      detail: { description: expect.stringContaining("parent_evidence_id") },
+    },
+  });
   for (const contract of TOOL_CONTRACTS) {
     const tool = byName.get(contract.name);
     const expected = advertiseTool(
@@ -89,13 +105,13 @@ it("advertises compact inputs and guidance with matching default catalog identit
 
   const identity = createCatalogDigests();
   expect(compact.catalogIdentity.digests).toEqual(identity);
-  // Examples are absent from the advertised catalog and its identity.
-  const withoutExamples = TOOL_CONTRACTS.map((contract) =>
-    contract.examples.length === 0 ? contract : { ...contract, examples: [] },
-  );
-  expect(createCatalogDigests(withoutExamples).tools_sha256).toBe(
-    identity.tools_sha256,
-  );
+  for (const tool of compactTools)
+    expect(tool.inputSchema, tool.name).not.toHaveProperty("examples");
+  expect(
+    compactTools.filter(({ description }) =>
+      description?.includes("Example arguments: "),
+    ).length,
+  ).toBeGreaterThan(0);
 });
 
 it("detects missing client-required items in nested array alternatives", () => {
@@ -111,8 +127,6 @@ it("detects missing client-required items in nested array alternatives", () => {
   expect(arrayItemSchemaError(malformed, "injected")).toBe(
     "injected.properties.payload.items: tool parameters array type must have items",
   );
-  // `items: false` is valid JSON Schema, but the targeted Copilot
-  // normalizer rejects it because it requires a truthy items schema.
   expect(arrayItemSchemaError({ type: "array", items: false }, "closed")).toBe(
     "closed: tool parameters array type must have items",
   );
@@ -165,8 +179,6 @@ it("keeps SDK-converted and canonical schemas valid and accepting canonical exam
         arrayItemSchemaError(tool.inputSchema, tool.name),
         `${profile} profile: ${tool.name}`,
       ).toBeUndefined();
-      // Literal portability of the listed schemas is checked with every
-      // other dialect rule in advertisedDialect.test.ts.
       expect(
         ajv.validateSchema(tool.inputSchema),
         `${profile} profile, ${tool.name}: ${ajv.errorsText(ajv.errors)}`,
@@ -266,13 +278,10 @@ it("states dependency keywords as prose in the listed tool description", async (
   const sqlite = canonicalTools().find(
     ({ name }) => name === "inspect_sqlite_database",
   );
-  // The registered schema keeps the canonical keyword.
   expect(sqlite?.inputSchema).toHaveProperty(
     ["dependentRequired", "row_limit"],
     ["table"],
   );
-  // The listed tool description carries the sentences, which Codex keeps
-  // when it strips descriptions inside a schema above 5,000 bytes.
   const compactSqlite = compactTools.find(
     ({ name }) => name === "inspect_sqlite_database",
   );
@@ -292,9 +301,6 @@ it("retains parameter types and avoids client-side reference expansion", async (
   registerCatalog(server);
   const tools = await listToolsThroughTransport(server);
   for (const tool of tools) {
-    // Kimi Code 2.1.1 expands references and defaults description-only
-    // properties to string. Inline schemas with explicit shallow types
-    // avoid both conversions for the structurally oversized tools.
     expect(JSON.stringify(tool.inputSchema), tool.name).not.toContain(
       '"$ref":',
     );
@@ -360,9 +366,18 @@ describe("MCP compact input schema canonical enforcement", () => {
       executable: "node",
       environment: { REA_PROCESS_RUN_ID: "caller-value" },
     };
+    const reservedWithTrailingNewline = {
+      executable: "node",
+      environment: { "REA_PROCESS_RUN_ID\n": "caller-value" },
+    };
     expect(validate(valid)).toBe(true);
     expect(processScenarioSchema.safeParse(valid).success).toBe(true);
+    expect(advertised.description).toContain("REA_PROCESS_RUN_ID is reserved");
     expect(processScenarioSchema.safeParse(reserved).success).toBe(false);
+    expect(validate(reservedWithTrailingNewline)).toBe(true);
+    expect(
+      processScenarioSchema.safeParse(reservedWithTrailingNewline).success,
+    ).toBe(true);
     const result = await client.callTool({
       name: contract.name,
       arguments: reserved,
@@ -372,8 +387,6 @@ describe("MCP compact input schema canonical enforcement", () => {
   });
 
   it("compacts plain standard schemas that are not Zod instances", async () => {
-    // Mirrors the inspect_web_network_capture binding: a plain standard schema reusing
-    // the advertised projection while owning its own permissive validator.
     const server = compactServer();
     const contract = TOOL_CONTRACTS.find(
       ({ name }) => name === "inspect_web_network_capture",
@@ -397,7 +410,7 @@ describe("MCP compact input schema canonical enforcement", () => {
     const advertised = tools.find(({ name }) => name === contract.name);
     if (advertised === undefined)
       throw new Error("Network capture tool was not advertised");
-    expect(serializedBytes(advertised.inputSchema)).toBeLessThanOrEqual(
+    expect(schemaBytes(advertised.inputSchema)).toBeLessThanOrEqual(
       COMPACT_INPUT_SCHEMA_BUDGET_BYTES,
     );
     const ajv = new Ajv2020({ strict: false, validateFormats: false });
@@ -495,7 +508,34 @@ it("keeps root detail guidance so callers can choose bounded summaries", async (
   expect(Object.keys(expected)).toEqual(
     expect.arrayContaining(["inspect_artifact", "inspect_macho"]),
   );
-  expect(detailGuidance(compactTools)).toEqual(expected);
+  const served = detailGuidance(compactTools);
+  expect(served).toEqual(expected);
+  const recovery = "details.reported_limits.agent_budget.next";
+  const page = "Page with kind evidence-json.";
+  const view = "inspect_analysis_view kind evidence-json.";
+  for (const [name, instruction] of [
+    ["inspect_python_wheel", page],
+    ["inspect_nuget_nupkg", page],
+    ["inspect_baml", page],
+    ["inventory_managed_features", view],
+    ["recover_protobuf_descriptors", view],
+    ["inspect_managed_artifact", "inspect_analysis_view kind managed."],
+  ] as const) {
+    const description = compactTools.find(
+      (tool) => tool.name === name,
+    )?.description;
+    expect(description, name).toContain(instruction);
+    if (name === "inspect_managed_artifact") {
+      expect(description).toContain("delivery.next");
+      expect(description).toContain("delivery.rerun");
+    }
+    expect(description, name).not.toContain(recovery);
+    expect(served[name], name).toContain(recovery);
+    expect(served[name], name).toContain("inspect_analysis_view");
+    expect(served[name], name).toContain(
+      "normalized_result.parent_evidence_id",
+    );
+  }
 });
 
 it.each([
@@ -547,3 +587,87 @@ it.each([
     }
   },
 );
+
+it("advertises the opt-in required by fetched source map limits", async () => {
+  const name = "analyze_web_bundle";
+  const tool = (await servedToolCatalog()).find((entry) => entry.name === name);
+  const schema = toolContract(name).inputSchema;
+  const target = {
+    cdp_endpoint: "http://127.0.0.1:9222",
+    target_id: "fixture",
+  };
+  const input = { ...target, source_map_limits: { fetch_bytes: 100 } };
+  expect(schema.safeParse(input).success).toBe(false);
+  expect(schema.safeParse({ ...input, fetch_source_maps: false }).success).toBe(
+    false,
+  );
+  expect(schema.safeParse({ ...input, fetch_source_maps: true }).success).toBe(
+    true,
+  );
+  expect(
+    schema.safeParse({ ...target, source_map_fetch_timeout_ms: 1000 }),
+  ).toMatchObject({ success: true, data: { fetch_source_maps: false } });
+  const limits = tool?.inputSchema.properties?.source_map_limits;
+  for (const key of Object.keys(fetchedSourceMapLimitsSchema.shape))
+    expect(limits).toMatchObject({ description: expect.stringContaining(key) });
+  expect(limits).toMatchObject({
+    description: expect.stringMatching(
+      /requires fetch_source_maps.*true.*fetch_bytes/iu,
+    ),
+  });
+});
+
+it("serves every input schema within Codex's compaction threshold with setting IDs enumerated", async () => {
+  const served = await servedToolCatalog();
+  for (const tool of served)
+    expect(schemaBytes(tool.inputSchema), tool.name).toBeLessThanOrEqual(5_000);
+  const bundle = served.find(({ name }) => name === "analyze_web_bundle");
+  expect(bundle?.inputSchema).toMatchObject({
+    properties: {
+      detail: { enum: ["complete", "summary"] },
+      cdp_endpoint: { pattern: expect.any(String) },
+      discovery_timeout_ms: { minimum: 1 },
+      target_id: { description: expect.stringContaining("CDP target") },
+    },
+  });
+  expect(bundle?.description).toContain(
+    "`include_script_sources` must be true",
+  );
+  for (const key of ["include_console_text", "include_script_sources"])
+    expect(bundle?.inputSchema.properties?.[key]).not.toHaveProperty(
+      "description",
+    );
+  const settings = served.find(
+    ({ name }) => name === "update_analysis_settings",
+  );
+  expect(settings?.inputSchema).toMatchObject({
+    properties: {
+      changes: {
+        items: {
+          properties: {
+            setting: { enum: analysisSettingIds },
+            action: { enum: ["set", "reset"] },
+          },
+          required: ["setting", "action"],
+        },
+      },
+    },
+  });
+  const validate = new Ajv2020({ strict: false }).compile(
+    settings!.inputSchema,
+  );
+  const reset = {
+    changes: [{ setting: "asar.max_header_bytes", action: "reset" }],
+  };
+  expect(validate(reset)).toBe(true);
+  expect(
+    validate({ changes: [{ setting: "unknown.setting", action: "reset" }] }),
+  ).toBe(false);
+  const contract = toolContract("update_analysis_settings");
+  expect(contract.inputSchema.safeParse(reset).success).toBe(true);
+  expect(
+    contract.inputSchema.safeParse({
+      changes: [{ setting: "asar.max_header_bytes", action: "set", value: 0 }],
+    }).success,
+  ).toBe(false);
+});

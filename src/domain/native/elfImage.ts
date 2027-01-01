@@ -2,8 +2,9 @@ import type { FileMapping, ZeroFillMapping } from "../virtualFileMapping.js";
 import { admitElfLoadSegment, elfLoadSpans } from "../elfProgramHeader.js";
 import {
   declaredFileRange,
+  requireBinaryFileOffset,
+  truncatedBinaryFileRange,
   BinaryFormatFailure,
-  BinaryReader,
   type BinaryContainer,
   type ElfDynamicSegment,
   type ImageSection,
@@ -14,16 +15,58 @@ import type { ZstandardFramePause } from "../compression/zstandardExactFrame.js"
 import type { CooperativeElfSectionNameDecoder } from "./elfSectionNameTable.js";
 import {
   readElfDirectoryFromBuffer,
-  readElfDirectoryFromBufferCooperative,
+  readElfDirectoryFromReader,
   type ElfSectionDirectory,
 } from "./nativeSectionDirectory.js";
+import { bufferByteSource, type ByteSource } from "../byteSource.js";
+import type { NativeDirectoryBudgets } from "./nativeStructureBudget.js";
 
-export const readElfImageFromDirectory = (
-  bytes: Buffer,
+type ElfSection = Extract<ImageSection, { format: "elf" }>;
+
+export const elfSectionFitsFile = (
+  section: ElfSection,
+  fileLength: number,
+): boolean => {
+  const { offset, size } = section.declared_range;
+  return (
+    offset >= 0n &&
+    size >= 0n &&
+    offset <= BigInt(fileLength) &&
+    size <= BigInt(fileLength) - offset
+  );
+};
+
+export const elfSectionLocation = (
+  section: ElfSection,
+): { offset: number; bytes: number } | null => {
+  if (!elfSectionFitsFile(section, Number.MAX_SAFE_INTEGER)) return null;
+  return {
+    offset: Number(section.declared_range.offset),
+    bytes: Number(section.declared_range.size),
+  };
+};
+
+const requireElfLoadRange = (
+  fileSize: number,
+  offset: bigint,
+  size: bigint,
+): void => {
+  if (size === 0n) return;
+  const field = "ELF load segment";
+  const start = requireBinaryFileOffset(fileSize, offset, "elf", field);
+  if (size > BigInt(fileSize - start))
+    throw truncatedBinaryFileRange(fileSize, size, {
+      format: "elf",
+      field,
+      offset: start,
+    });
+};
+
+export const readElfImageFromDirectorySize = (
+  fileSize: number,
   directory: ElfSectionDirectory,
 ): Extract<BinaryContainer, { format: "elf" }> => {
   const { bits } = directory;
-  const reader = new BinaryReader(bytes, directory.little, "elf");
   const mappings: FileMapping[] = [];
   const loadRegions: LoadRegion[] = [];
   const executableMappings: FileMapping[] = [];
@@ -35,7 +78,6 @@ export const readElfImageFromDirectory = (
       dynamicSegments.push(program);
       continue;
     }
-    // PT_INTERP and GNU program headers are not load segments.
     if (program.type !== 1) continue;
     const {
       flags,
@@ -53,7 +95,7 @@ export const readElfImageFromDirectory = (
     const admitted = admitElfLoadSegment(span, bits);
     if (!admitted.ok)
       throw new BinaryFormatFailure("malformed", admitted.error.message);
-    if (size !== 0n) reader.fileRange(fileOffset, size, "ELF load segment");
+    requireElfLoadRange(fileSize, fileOffset, size);
     const { fileBacked: mapping, zeroFill } = elfLoadSpans(span);
     if (mapping !== undefined) {
       mappings.push(mapping);
@@ -69,7 +111,7 @@ export const readElfImageFromDirectory = (
     if (zeroFill !== undefined) zeroFills.push(zeroFill);
   }
   for (const section of directory.sections) {
-    const range = declaredFileRange(bytes.length, section.offset, section.size);
+    const range = declaredFileRange(fileSize, section.offset, section.size);
     const { file_backed, compressed } = section;
     const read_only =
       section.type === 1 &&
@@ -101,7 +143,7 @@ export const readElfImageFromDirectory = (
     },
     architecture: architectureForElfMachine(directory.machine),
     bits,
-    byte_order: reader.little ? "little" : "big",
+    byte_order: directory.little ? "little" : "big",
     mappings,
     load_regions: loadRegions,
     executable_mappings: executableMappings,
@@ -113,7 +155,12 @@ export const readElfImageFromDirectory = (
   };
 };
 
-/** Map ELF machine identifiers to stable architecture names. */
+export const readElfImageFromDirectory = (
+  bytes: Buffer,
+  directory: ElfSectionDirectory,
+): Extract<BinaryContainer, { format: "elf" }> =>
+  readElfImageFromDirectorySize(bytes.length, directory);
+
 export const architectureForElfMachine = (machine: number): string => {
   const architecture = elfArchitecture(machine);
   if (architecture !== undefined) {
@@ -140,36 +187,39 @@ export const architectureForElfMachine = (machine: number): string => {
   }
 };
 
-/** Read ELF sections and file-backed program mappings without interpreting language metadata. */
 export const readElfImage = (
   bytes: Buffer,
   operation: string,
-  maximumSourceAndDecodedNamesBytes?: number,
+  budgets?: NativeDirectoryBudgets,
 ): Extract<BinaryContainer, { format: "elf" }> =>
   readElfImageFromDirectory(
     bytes,
-    readElfDirectoryFromBuffer(
-      bytes,
-      operation,
-      maximumSourceAndDecodedNamesBytes,
-    ),
+    readElfDirectoryFromBuffer(bytes, operation, budgets),
   );
 
-/** Same image as {@link readElfImage}. Section names yield through `pause`. */
 export const readElfImageCooperative = async (
   bytes: Buffer,
   operation: string,
   pause: ZstandardFramePause,
-  maximumSourceAndDecodedNamesBytes?: number,
+  budgets?: NativeDirectoryBudgets,
   decode?: CooperativeElfSectionNameDecoder,
 ): Promise<Extract<BinaryContainer, { format: "elf" }>> =>
-  readElfImageFromDirectory(
-    bytes,
-    await readElfDirectoryFromBufferCooperative(
-      bytes,
-      pause,
-      operation,
-      maximumSourceAndDecodedNamesBytes,
-      decode,
-    ),
+  readElfImageFromReader(
+    bufferByteSource(bytes),
+    operation,
+    pause,
+    budgets,
+    decode,
+  );
+
+export const readElfImageFromReader = async (
+  source: ByteSource,
+  operation: string,
+  pause: ZstandardFramePause,
+  budgets?: NativeDirectoryBudgets,
+  decode?: CooperativeElfSectionNameDecoder,
+): Promise<Extract<BinaryContainer, { format: "elf" }>> =>
+  readElfImageFromDirectorySize(
+    source.size,
+    await readElfDirectoryFromReader(source, pause, operation, budgets, decode),
   );

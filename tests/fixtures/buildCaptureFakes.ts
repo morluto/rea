@@ -17,7 +17,6 @@ import { buildComputerFakes, connectBuildServer } from "./buildComputerMcp.js";
 import { fakeBuildComputerRea } from "./fakeBuildComputerRea.js";
 import { createTestTempDirectory } from "./temporaryDirectory.js";
 
-/** The task the agent writes for the seed-and-end capture. */
 export const BUILD_TASK = {
   name: "add-eggs",
   prompt: "Add eggs to today's list and save it.",
@@ -25,7 +24,6 @@ export const BUILD_TASK = {
     { kind: "lines_present", file: "Documents/today.txt", lines: ["eggs"] },
   ],
 };
-/** A request for an app from the Ubuntu archive. */
 export const BUILD_REQUEST = {
   kind: "request",
   desktop_entry: "org.example.notes",
@@ -33,7 +31,6 @@ export const BUILD_REQUEST = {
 };
 const ENDS = ["--seed-checkpoint", "seed", "--end-checkpoint", "end"];
 
-/** The app's package as the capture records it, the URL the export downloads its file from, if it needs one, the download it was installed from, if any, and the packages it installs beside the app. */
 interface CapturedInstall {
   readonly package?: DesktopPackage;
   readonly packageUrl?: string;
@@ -41,7 +38,6 @@ interface CapturedInstall {
   readonly extraPackages?: readonly string[];
 }
 
-/** A task the export takes with the checkpoint it is checked at. */
 interface BuildTaskAtEnd {
   readonly task: unknown;
   readonly end_checkpoint: string;
@@ -222,7 +218,6 @@ const buildRealCliOutputDirectories = async (
     withheld,
     "--json",
   ]);
-  // A refusal prints its error; the exit code alone does not tell them apart.
   expect(
     Object.hasOwn(JSON.parse(exported.stdout) as object, "code"),
     exported.stdout,
@@ -244,11 +239,6 @@ const buildRealCliOutputDirectories = async (
 
 let cachedDefaultCliSnapshot: Promise<DefaultCliOutputSnapshot> | undefined;
 
-/**
- * What the real CLI writes for a capture made between seed and end, by
- * default `seedEndCapture`: the draft, and the export with BUILD_TASK, or
- * `tasks` each at its end checkpoint, which must succeed unless `exportRefused`.
- */
 const realCliOutputs = async (
   install: CapturedInstall | undefined,
   recorded: DesktopApplicationCapture | undefined,
@@ -335,22 +325,6 @@ const realCliOutputs = async (
   };
 };
 
-/**
- * A REA server whose build computers run REA's controller on this host
- * against a REA stand-in printing the real CLI's outputs. `dropReplies`
- * names controller commands, in order, whose reply is lost after they run;
- * `env` adds to the stand-in's environment; `install` replaces the captured
- * package, the archive's `notes`, and names the packages the real export
- * installs beside it; `screenshotDelaysMs` delays the computer's
- * screenshots in order and `jpegScreenshotData` supplies encoded JPEG
- * screenshot replies. `recorded` replaces what the capture records, with
- * `exportRefused` when its export refuses BUILD_TASK, or `tasks` in its
- * place, and `extraContent` the
- * retained bytes it holds beyond the note's; `selected` is what it records
- * when given exactly the `--state-path` of `path`, under the home;
- * `serverEnv` adds to the REA server's environment, and `exportArgs` to the
- * real export's arguments.
- */
 export const buildCaptureFakes = async (
   options: {
     readonly dropReplies?: string[];

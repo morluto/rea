@@ -2,6 +2,7 @@ import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { withCommandCancellation } from "./commandCancellation.js";
 import { z } from "zod";
 
+import { omitEnvironmentSettings } from "../process/snapshotEnvironment.js";
 import type { DoctorScope } from "../application/Doctor.js";
 import {
   DESKTOP_BUILD_PROVIDER_ID,
@@ -15,6 +16,11 @@ import { isUninstallFailure } from "../application/UninstallFailure.js";
 import { homeDirectoryFromEnvironment } from "../config/homeDirectory.js";
 import { localPathStringSchema } from "../domain/localPath.js";
 import {
+  MCP_TOOL_PACKS,
+  type McpToolPackId,
+} from "../contracts/mcpToolPacks.js";
+import { ConfigurationError } from "../domain/configurationErrors.js";
+import {
   mcpToolFamiliesSchema,
   toolFamiliesConstraint,
 } from "../config/mcpToolFamilies.js";
@@ -24,8 +30,10 @@ import {
   type McpToolCatalogProfile,
 } from "../config/mcpToolCatalogProfile.js";
 import {
+  chooseInteractiveToolPack,
   confirmInteractiveSetup,
-  renderSetupDryRun,
+  createSetupJourney,
+  renderSetupPlan,
   renderInteractiveSetupResult,
   renderSetupProgress,
 } from "./interactiveSetup.js";
@@ -33,29 +41,35 @@ import { PRODUCT_IDENTITY } from "../identity.js";
 import { logCliCommand } from "../cliLogging.js";
 import { CLI_COMMANDS } from "../contracts/cliCommandNames.js";
 import type { Logger } from "pino";
+import { CLI_REPORT_WITH_TABLES_FORMATS } from "./cliOutput.js";
 import { registerCliCommand } from "./commandRegistry.js";
+import { cliInvocation } from "../application/ClientRegistrationIdentity.js";
+import { doctorSummary } from "./doctorSummary.js";
+import { confirmUninstall, uninstallSummary } from "./interactiveUninstall.js";
+import { updateSummary } from "./updateSummary.js";
 import type { CliInstance } from "./types.js";
-import { SUPPORTED_CLIENT_DEFINITIONS } from "../application/SupportedClients.js";
+import { skillClientSchema, supportedClientSchema } from "./clientNameInput.js";
 
-const supportedClientIds = SUPPORTED_CLIENT_DEFINITIONS.map(({ name }) => name);
-const supportedClientSchema = z.enum(supportedClientIds);
-const skillClientSchema = z.union([z.literal("shared"), supportedClientSchema]);
-
-/** Register setup, doctor, uninstall, and update CLI commands. */
 export const registerSetupCommands = (
   cli: CliInstance,
   logger: Logger,
   environment: Readonly<NodeJS.ProcessEnv>,
+  savedDefaults: ReadonlySet<string> | undefined,
 ): void => {
-  registerSetupCommand(cli, logger, environment);
-  registerDoctorCommand(cli, logger, environment);
-  registerMaintenanceCommands(cli, logger, environment);
+  registerSetupCommand(cli, logger, environment, savedDefaults);
+  registerDoctorCommand(cli, logger, environment, savedDefaults);
+  registerMaintenanceCommands(
+    cli,
+    logger,
+    omitEnvironmentSettings(environment, savedDefaults),
+  );
 };
 
 const registerSetupCommand = (
   cli: CliInstance,
   logger: Logger,
   environment: Readonly<NodeJS.ProcessEnv>,
+  savedDefaults: ReadonlySet<string> | undefined,
 ): void => {
   registerCliCommand(cli, CLI_COMMANDS.setup, {
     description: "Configure agent integrations and optional analysis providers",
@@ -89,6 +103,12 @@ const registerSetupCommand = (
         .array(skillClientSchema)
         .default([])
         .describe("Existing client skill destination to update; repeatable"),
+      toolPack: z
+        .enum(["choose", ...MCP_TOOL_PACKS.map(({ id }) => id)] as const)
+        .optional()
+        .describe(
+          "Choose a smaller set of tools by task. Use choose for a guided choice, or all to restore all current families. Restart the client after setup.",
+        ),
       toolFamilies: z
         .string()
         .optional()
@@ -99,7 +119,13 @@ const registerSetupCommand = (
           { message: toolFamiliesConstraint },
         )
         .describe(
-          "Comma-separated tool families this registration advertises; omit to preserve the saved selection, or advertise every tool if none is saved. To restore every tool, remove REA_MCP_TOOL_FAMILIES from the client's registration and restart the client.",
+          "Comma-separated tool families. Add views to page through saved results. Omit both options to keep the saved selection or start with every tool.",
+        ),
+      dshToolLoading: z
+        .enum(["eager", "on-demand"])
+        .optional()
+        .describe(
+          "With --client dsh, load definitions up front (eager) or reuse them as needed (on-demand). On-demand selects the full server catalog. Restart DSH after changing this setting.",
         ),
       toolCatalogProfile: mcpToolCatalogProfileSchema
         .optional()
@@ -126,13 +152,20 @@ const registerSetupCommand = (
         .describe("Use sequential accessible setup prompts"),
     }),
     alias: { yes: "y" },
-    run: ({ options, formatExplicit }) =>
+    reportFormats: ({ yes, dryRun }) =>
+      yes && !dryRun ? CLI_REPORT_WITH_TABLES_FORMATS : undefined,
+    run: ({ options, structuredOutput, stdoutIsTerminal }) =>
       withCommandCancellation((signal) =>
         logCliCommand(
           logger,
           CLI_COMMANDS.setup,
           () =>
-            runSetupCommand({ options, formatExplicit }, environment, signal),
+            runSetupCommand(
+              { options, structuredOutput, stdoutIsTerminal },
+              environment,
+              signal,
+              savedDefaults,
+            ),
           isSetupFailure,
         ),
       ),
@@ -143,6 +176,7 @@ const registerDoctorCommand = (
   cli: CliInstance,
   logger: Logger,
   environment: Readonly<NodeJS.ProcessEnv>,
+  savedDefaults: ReadonlySet<string> | undefined,
 ): void => {
   registerCliCommand(cli, CLI_COMMANDS.doctor, {
     description: "Check whether REA is ready",
@@ -165,20 +199,40 @@ const registerDoctorCommand = (
         .optional()
         .describe("Require the installed REA skill identity to be aligned"),
     }),
-    run: ({ options }) =>
+    run: ({ options, presentInTerminal }) =>
       withCommandCancellation((signal) =>
-        logCliCommand(logger, "doctor", async () => {
-          const [{ runDoctorOwned }, { createSystemDoctorHost }] =
-            await Promise.all([
-              import("../application/Doctor.js"),
-              import("../doctorRuntime.js"),
-            ]);
-          return runDoctorOwned(
-            options.target,
-            createSystemDoctorHost(environment, signal),
-            doctorScope(options),
-          );
-        }),
+        logCliCommand(
+          logger,
+          "doctor",
+          async () => {
+            const [{ runDoctorOwned }, { createSystemDoctorHost }] =
+              await Promise.all([
+                import("../application/Doctor.js"),
+                import("../doctorRuntime.js"),
+              ]);
+            const report = await runDoctorOwned(
+              options.target,
+              createSystemDoctorHost(
+                environment,
+                signal,
+                HOST_PLATFORM,
+                savedDefaults,
+              ),
+              doctorScope(options),
+            );
+            presentInTerminal?.(
+              doctorSummary(report, {
+                invocation: cliInvocation(environment, HOST_PLATFORM.platform),
+                tools: {
+                  platform: HOST_PLATFORM.platform,
+                  offerHopper: HOST_PLATFORM.platform === "darwin",
+                },
+              }),
+            );
+            return report;
+          },
+          (report) => (report.healthy ? false : "completedReport"),
+        ),
       ),
   });
 };
@@ -191,27 +245,57 @@ const registerMaintenanceCommands = (
   registerCliCommand(cli, CLI_COMMANDS.uninstall, {
     description: "Remove REA-owned agent configuration and skill files",
     options: z.object({
+      project: localPathStringSchema
+        .optional()
+        .describe(
+          "Remove owned registrations from supported project configuration files in this directory only",
+        ),
       purgeData: z
         .boolean()
         .default(false)
         .describe("Also remove REA caches and state"),
+      yes: z
+        .boolean()
+        .default(false)
+        .describe("Remove without asking first in a terminal"),
     }),
-    run: ({ options }) =>
+    alias: { yes: "y" },
+    run: ({ options, stdoutIsTerminal, presentInTerminal }) =>
       logCliCommand(
         logger,
         "uninstall",
         async () => {
+          if (options.project !== undefined && options.purgeData)
+            throw new ConfigurationError(
+              "--project cannot be combined with --purge-data.",
+            );
           const { runUninstall, systemUninstallHost } =
             await import("../application/Uninstall.js");
-          return runUninstall(
+          const result = await runUninstall(
             options.purgeData,
             systemUninstallHost(
               homeDirectoryFromEnvironment(environment, HOST_PLATFORM.platform),
               undefined,
               environment,
               HOST_PLATFORM.platform,
+              undefined,
+              options.project,
             ),
+            !options.yes &&
+              presentInTerminal !== undefined &&
+              hasInteractiveTerminal(stdoutIsTerminal)
+              ? confirmUninstall
+              : undefined,
           );
+          presentInTerminal?.(
+            uninstallSummary(result, {
+              globalCommand:
+                cliInvocation(environment, HOST_PLATFORM.platform) ===
+                PRODUCT_IDENTITY.cliBinary,
+              project: options.project,
+            }),
+          );
+          return result;
         },
         isUninstallFailure,
       ),
@@ -219,7 +303,8 @@ const registerMaintenanceCommands = (
   registerCliCommand(cli, CLI_COMMANDS.update, {
     description:
       "Update this REA installation and verify the installed release",
-    run: ({ formatExplicit }) =>
+    reportFormats: CLI_REPORT_WITH_TABLES_FORMATS,
+    run: ({ structuredOutput, presentInTerminal }) =>
       logCliCommand(
         logger,
         CLI_COMMANDS.update,
@@ -228,7 +313,7 @@ const registerMaintenanceCommands = (
             import("../application/Update.js"),
             import("../application/UpdateRuntime.js"),
           ]);
-          return runUpdate(
+          const result = await runUpdate(
             PRODUCT_IDENTITY.packageVersion,
             systemUpdateHost(
               undefined,
@@ -236,8 +321,15 @@ const registerMaintenanceCommands = (
               environment,
               HOST_PLATFORM.platform,
             ),
-            formatExplicit ? "structured" : "human",
+            structuredOutput ? "structured" : "human",
           );
+          presentInTerminal?.(
+            updateSummary(result, {
+              invocation: cliInvocation(environment, HOST_PLATFORM.platform),
+              platform: HOST_PLATFORM.platform,
+            }),
+          );
+          return result;
         },
         isUpdateFailure,
       ),
@@ -252,6 +344,8 @@ interface SetupCommandOptions {
   readonly client: readonly string[];
   readonly skillClient: readonly string[];
   readonly toolFamilies?: string | undefined;
+  readonly toolPack?: McpToolPackId | "choose" | undefined;
+  readonly dshToolLoading?: SetupOptions["dshToolLoading"];
   readonly toolCatalogProfile?: McpToolCatalogProfile | undefined;
   readonly allDetected: boolean;
   readonly skill?: boolean | undefined;
@@ -262,14 +356,37 @@ interface SetupCommandOptions {
 const runSetupCommand = async (
   input: {
     readonly options: SetupCommandOptions;
-    readonly formatExplicit: boolean;
+    readonly structuredOutput: boolean;
+    readonly stdoutIsTerminal: boolean;
   },
   environment: Readonly<NodeJS.ProcessEnv>,
   signal: AbortSignal,
+  savedDefaults: ReadonlySet<string> | undefined,
 ) => {
   const { options } = input;
-  const interactive = setupIsInteractive(options, input.formatExplicit);
-  const hasExplicitScope = setupHasExplicitScope(options);
+  const interactive = setupIsInteractive(
+    options,
+    input.structuredOutput,
+    input.stdoutIsTerminal,
+  );
+  if (options.dshToolLoading !== undefined && !options.client.includes("dsh"))
+    throw new ConfigurationError("--dsh-tool-loading requires --client dsh.");
+  if (
+    options.dshToolLoading === "on-demand" &&
+    options.toolCatalogProfile === "hot-cold"
+  )
+    throw new ConfigurationError(
+      "Use --tool-catalog-profile full with --dsh-tool-loading on-demand.",
+    );
+  if (options.toolPack !== undefined && options.toolFamilies !== undefined)
+    throw new ConfigurationError(
+      "Choose either --tool-pack or --tool-families.",
+    );
+  if (options.toolPack === "choose" && !interactive)
+    throw new ConfigurationError(
+      "The tool picker needs an interactive terminal. Specify a pack directly, for example --tool-pack web.",
+    );
+  const journey = createSetupJourney();
   const [{ runSetup }, { systemSetupHost }, { createSystemDoctorHost }] =
     await Promise.all([
       import("../application/Setup.js"),
@@ -277,20 +394,36 @@ const runSetupCommand = async (
       import("../doctorRuntime.js"),
     ]);
   const result = await runSetup(
-    { ...setupRunOptions(input, interactive, hasExplicitScope), signal },
-    systemSetupHost(createSystemDoctorHost(environment, signal), environment),
+    { ...setupRunOptions(input, interactive), signal },
+    systemSetupHost(
+      createSystemDoctorHost(
+        environment,
+        signal,
+        HOST_PLATFORM,
+        savedDefaults,
+        "user",
+      ),
+      environment,
+      savedDefaults,
+    ),
     interactive
       ? (actions, context) =>
-          confirmInteractiveSetup(actions, options.accessible, context, signal)
+          confirmInteractiveSetup(
+            actions,
+            options.accessible,
+            context,
+            signal,
+            journey,
+          )
       : undefined,
   );
-  if (interactive) renderInteractiveSetupResult(result, environment);
-  // Setup's output is agent-only, which incur hides when stdout is a terminal
-  // and no format was chosen, so that terminal gets a rendered summary instead.
-  else if (!input.formatExplicit && process.stdout.isTTY === true) {
+  if (interactive) renderInteractiveSetupResult(result, environment, journey);
+  else if (!input.structuredOutput && input.stdoutIsTerminal) {
     if (result.status === "planned")
-      renderSetupDryRun(result.plannedActions, result.remediation);
-    else renderInteractiveSetupResult(result, environment);
+      renderSetupPlan(result, "Dry run complete. No changes were made.");
+    else if (result.status === "needs_confirmation")
+      renderSetupPlan(result, "No changes were made.");
+    else renderInteractiveSetupResult(result, environment, journey);
   }
   return result;
 };
@@ -298,97 +431,92 @@ const runSetupCommand = async (
 const setupRunOptions = (
   input: {
     readonly options: SetupCommandOptions;
-    readonly formatExplicit: boolean;
+    readonly structuredOutput: boolean;
   },
   interactive: boolean,
-  hasExplicitScope: boolean,
 ): SetupOptions => {
   const { options } = input;
-  const desktopBuild = desktopBuildSelected(options);
+  const desktopBuild = options.desktopBuild || options.installAgentenv;
+  const skillClients =
+    options.skill === true &&
+    !options.allDetected &&
+    !desktopBuild &&
+    options.client.length === 0 &&
+    options.skillClient.length === 0 &&
+    options.toolFamilies === undefined &&
+    options.toolPack === undefined &&
+    options.toolCatalogProfile === undefined
+      ? ["shared"]
+      : options.skillClient;
+  const hasSkillClients = skillClients.length > 0;
+  const hasSelectedClients = options.client.length > 0 || hasSkillClients;
   const agentIntegrationSelected =
-    options.allDetected ||
-    options.client.length > 0 ||
-    options.skillClient.length > 0 ||
-    desktopBuild;
-  const hasSelectedClients =
-    hasExplicitScope &&
-    (options.client.length > 0 || options.skillClient.length > 0);
+    options.allDetected || hasSelectedClients || desktopBuild;
+  const hasExplicitScope =
+    agentIntegrationSelected ||
+    options.skill !== undefined ||
+    options.installHopper;
+  const installSkill = options.skill ?? agentIntegrationSelected;
   return {
     approved: options.yes && !options.dryRun,
     installHopper: options.installHopper,
-    structured: input.formatExplicit || options.dryRun,
+    structured: input.structuredOutput || options.dryRun,
     dryRun: options.dryRun,
     allDetectedClients: options.allDetected,
     proposeHopper: interactive || options.installHopper,
-    ...desktopBuildOptions(options),
+    ...(desktopBuild
+      ? { desktopBuild: true, installAgentenv: options.installAgentenv }
+      : {}),
     ...(hasSelectedClients ? { clientIds: options.client } : {}),
-    ...(options.skillClient.length > 0
-      ? { skillClientIds: options.skillClient }
-      : {}),
-    ...(hasExplicitScope
-      ? { installSkill: options.skill ?? agentIntegrationSelected }
-      : {}),
+    ...(hasSkillClients ? { skillClientIds: skillClients } : {}),
+    ...(hasExplicitScope ? { installSkill } : {}),
+    ...(options.toolPack === undefined ? {} : { toolPack: options.toolPack }),
     ...(options.toolFamilies === undefined
       ? {}
       : { toolFamilies: options.toolFamilies }),
+    ...(options.dshToolLoading === undefined
+      ? {}
+      : { dshToolLoading: options.dshToolLoading }),
     ...(options.toolCatalogProfile === undefined
       ? {}
       : { toolCatalogProfile: options.toolCatalogProfile }),
-    ...(interactive ? { onProgress: renderSetupProgress } : {}),
+    ...(interactive
+      ? {
+          onProgress: renderSetupProgress,
+          chooseToolPack: (signal?: AbortSignal) =>
+            chooseInteractiveToolPack(options.accessible, signal),
+        }
+      : {}),
     ...(hasSelectedClients && !options.allDetected
       ? {
           readinessScope: {
             clients: options.client,
-            ...(options.skillClient.length > 0
-              ? { skillClients: options.skillClient }
-              : {}),
-            providers: setupProviders(options),
-            skill: options.skill ?? agentIntegrationSelected,
+            ...(hasSkillClients ? { skillClients } : {}),
+            providers: [
+              ...(options.installHopper ? ["hopper"] : []),
+              ...(desktopBuild ? [DESKTOP_BUILD_PROVIDER_ID] : []),
+            ],
+            skill: installSkill,
           },
         }
       : {}),
   };
 };
 
-/** `--install-agentenv` implies `--desktop-build`. */
-const desktopBuildSelected = (options: SetupCommandOptions): boolean =>
-  options.desktopBuild || options.installAgentenv;
-
-const desktopBuildOptions = (
-  options: SetupCommandOptions,
-): Pick<SetupOptions, "desktopBuild" | "installAgentenv"> =>
-  desktopBuildSelected(options)
-    ? { desktopBuild: true, installAgentenv: options.installAgentenv }
-    : {};
-
-/** Providers whose readiness the selected setup requires. */
-const setupProviders = (options: SetupCommandOptions): readonly string[] => [
-  ...(options.installHopper ? ["hopper"] : []),
-  ...(desktopBuildSelected(options) ? [DESKTOP_BUILD_PROVIDER_ID] : []),
-];
-
 const setupIsInteractive = (
   options: SetupCommandOptions,
-  formatExplicit: boolean,
+  structuredOutput: boolean,
+  stdoutIsTerminal: boolean,
 ): boolean =>
   !options.yes &&
   !options.dryRun &&
-  !formatExplicit &&
-  hasInteractiveTerminal();
+  !structuredOutput &&
+  hasInteractiveTerminal(stdoutIsTerminal);
 
-const hasInteractiveTerminal = (): boolean =>
+const hasInteractiveTerminal = (stdoutIsTerminal: boolean): boolean =>
   process.stdin.isTTY === true &&
-  process.stdout.isTTY === true &&
+  stdoutIsTerminal &&
   process.stderr.isTTY === true;
-
-const setupHasExplicitScope = (options: SetupCommandOptions): boolean =>
-  options.allDetected ||
-  options.client.length > 0 ||
-  options.skillClient.length > 0 ||
-  options.skill !== undefined ||
-  options.installHopper ||
-  options.desktopBuild ||
-  options.installAgentenv;
 
 const doctorScope = (options: {
   readonly client: readonly string[];

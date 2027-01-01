@@ -1,3 +1,4 @@
+import { listenOnLoopback } from "../support/listenOnLoopback.js";
 import { createVerifierHttpServer } from "../../scripts/lib/verifier-http-server.mjs";
 import { z } from "zod";
 import type { JsonValue } from "../../src/domain/jsonValue.js";
@@ -15,7 +16,6 @@ const messageSchema = z.object({
     .optional(),
 });
 
-/** Real HTTP MCP transport; close drains admitted catalog/tool callbacks, preserving handled 500 replies. */
 export const startJebMcpFixture = async (
   respond: (tool: string) => JsonValue | Promise<JsonValue>,
   catalogReply?: JsonValue | (() => JsonValue | Promise<JsonValue>),
@@ -75,10 +75,7 @@ export const startJebMcpFixture = async (
       }
     },
   );
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address();
-  if (address === null || typeof address === "string")
-    throw new Error("Expected TCP fixture listener");
+  const address = await listenOnLoopback(server);
   return {
     endpoint: `http://127.0.0.1:${address.port}/mcp`,
     requests,

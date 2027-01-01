@@ -8,7 +8,6 @@ import {
   rethrowProcessOwnershipInspectionFailure,
 } from "./ProcessInspectionCancellation.js";
 
-/** procfs extents are synthetic: read to EOF through an owned descriptor. */
 export const readProcessInspectionFile = async (
   path: string,
   signal?: AbortSignal,

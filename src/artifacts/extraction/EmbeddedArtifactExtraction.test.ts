@@ -344,7 +344,6 @@ it.each(
       .mockImplementation(async function (this: { close(): Promise<void> }) {
         await originalClose.call(this);
         if (++closes === 1) {
-          // Moving the parent leaves the admitted regular file's metadata intact.
           const swap = await renameOpenParent(
             selectedDirectory,
             join(directory, "admitted"),

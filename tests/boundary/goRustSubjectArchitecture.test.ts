@@ -10,7 +10,10 @@ import { RustBinaryProvider } from "../../src/rust/RustBinaryProvider.js";
 import { AnalysisOutputError } from "../../src/domain/analysisErrorCore.js";
 import type { MachoSliceArchitecture } from "../../src/domain/apple/machoTargetSelection.js";
 import { createGoBinaryFixture } from "../fixtures/go/image.js";
-import { createRustImage } from "../fixtures/rust/image.js";
+import {
+  createRustImage,
+  createRustWasmModule,
+} from "../fixtures/rust/image.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import {
   CPU_ARM64,
@@ -51,6 +54,47 @@ it.each([
     }
   },
 );
+
+it("keeps arm64_32, PE and WebAssembly identities in Rust subjects", async () => {
+  const root = await createTestTempDirectory("rea-rust-subject-");
+  const watch = createRustImage({
+    format: "macho",
+    omitSection: true,
+    includeRustc: false,
+  });
+  watch.writeUInt32LE(0x0200000c, 4);
+  const provider = new RustBinaryProvider();
+  const service = new RustBinaryService(provider);
+  const inspect = async (name: string, bytes: Buffer) => {
+    const path = join(root, name);
+    await writeFile(path, bytes);
+    const result = await service.inspect({ path });
+    if (!result.ok) throw result.error;
+    return result.value;
+  };
+  expect(await inspect("watchos", watch)).toMatchObject({
+    subject: { identity: { format: "mach-o", architecture: "arm64_32" } },
+    normalized_result: {
+      architecture: "arm64_32",
+      bits: 64,
+      auditable_metadata: null,
+      rustc_commit: null,
+    },
+  });
+  expect(
+    await inspect("module.dll", createRustImage({ format: "pe" })),
+  ).toMatchObject({ subject: { identity: { format: "pe" } } });
+  expect(await inspect("module.wasm", createRustWasmModule())).toMatchObject({
+    subject: { identity: { format: "file", architecture: null } },
+    normalized_result: {
+      format: "wasm",
+      architecture: "wasm",
+      bits: null,
+      byte_order: "little",
+    },
+  });
+  await provider.close();
+});
 
 it("refuses a Go or Rust report whose slice does not answer the requested architecture", async () => {
   const root = await createTestTempDirectory("rea-metadata-slice-");
@@ -95,8 +139,6 @@ it("refuses a Go or Rust report whose slice does not answer the requested archit
         }),
     },
   ];
-  // A reader that returns another slice than the request names is refused:
-  // the arm64 slice for arm64e, or a slice of another CPU family.
   for (const { path, service } of targets) {
     for (const [requested, read, accepted] of [
       ["arm64e", "arm64e", true],

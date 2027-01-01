@@ -4,7 +4,6 @@ import { readdir, readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { promisify } from "node:util";
 import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { toolContract } from "../dist/contracts/toolContracts.js";
 import { ArtifactResourceScope } from "../dist/resources/ArtifactResourceScope.js";
 import { requireMcpOutput } from "./lib/mcp-verifier-results.mjs";
@@ -14,6 +13,8 @@ import {
   VerifierFixture,
   withVerifierFixture,
 } from "./lib/verifier-fixture.mjs";
+import { completeEvidenceClient } from "./lib/complete-evidence.mjs";
+import { createOwnedMcpStdioTransport } from "./lib/owned-mcp-stdio.mjs";
 
 const options = parseArguments(process.argv.slice(2));
 if (options.help) {
@@ -32,7 +33,6 @@ const expectations =
   options.expectations === null
     ? null
     : JSON.parse(await readFile(options.expectations, "utf8"));
-// This is a shared test parent, not a leased provider-owned Windows runtime.
 const rootFixture = await VerifierFixture.open({
   prefix: "rea-flutter-verifier-",
   private: false,
@@ -48,29 +48,30 @@ Object.assign(environment, {
   TMP: root,
   TEMP: root,
 });
-const client = new Client({ name: "flutter-verifier", version: "1" });
-const transport = new StdioClientTransport({
-  command: process.execPath,
-  args: [entrypoint, "mcp"],
-  env: environment,
-  stderr: "pipe",
-});
+const client = completeEvidenceClient(
+  new Client({ name: "flutter-verifier", version: "1" }),
+);
 const execute = promisify(execFile);
-// Server shutdown retries retained provider cleanup and settles before the
-// fixture removes the root; snapshots left under it fail the run and keep it.
-rootFixture.releaseAfter(async () => {
-  await closeVerifierResources([
-    () => client.close(),
-    () => transport.close(),
-    () => resources.close(),
-  ]);
-  assert.deepEqual(
-    await readdir(root),
-    [],
-    `Provider snapshots remain under ${root}`,
-  );
-});
 await withVerifierFixture(rootFixture, async () => {
+  const transport = await createOwnedMcpStdioTransport({
+    command: process.execPath,
+    arguments: [entrypoint, "mcp"],
+    hostEnvironment: environment,
+    expectedCommand: null,
+    sweepTokenOwnedProcesses: true,
+  });
+  rootFixture.releaseAfter(async () => {
+    await closeVerifierResources([
+      () => client.close(),
+      () => transport.close(),
+      () => resources.close(),
+    ]);
+    assert.deepEqual(
+      await readdir(root),
+      [],
+      `Provider snapshots remain under ${root}`,
+    );
+  });
   await client.connect(transport);
   const apk = resolve(options.apk);
   const identity = await hashVerifierFile(apk, resources);
@@ -119,7 +120,6 @@ await withVerifierFixture(rootFixture, async () => {
       "[unverified] Exact engine labels and their absence need --expectations JSON\n",
     );
   }
-  // The same checks apply to the default selection and each remaining ABI.
   const preferred = await run("inspect_dart_aot", { path: apk });
   assert.ok(
     abis.some((abi) => abi.abi === preferred.abi),

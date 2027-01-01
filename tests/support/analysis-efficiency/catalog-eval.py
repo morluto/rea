@@ -220,8 +220,6 @@ def main():
     revision = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=root, text=True).strip()
     matrix = []
     for repetition in range(args.repetitions):
-        # Reverse both mode and arm ordering on alternating rounds to expose
-        # order/cache effects. Every invocation still has a fresh client/server.
         for mode in args.modes[::1 if repetition % 2 == 0 else -1]:
             for arm in ['none', 'all', 'selected'][::1 if repetition % 2 == 0 else -1]:
                 matrix.append({'repetition': repetition + 1, 'mode': mode, 'arm': arm})

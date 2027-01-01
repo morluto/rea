@@ -5,7 +5,10 @@ import { expect, it } from "vitest";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 import { dumpDconfDatabase } from "../../desktop/DconfDatabaseReader.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
-import { desktopApplicationStateSchema } from "../../domain/desktop/desktopState.js";
+import {
+  desktopApplicationStateSchema,
+  type DconfViewFailure,
+} from "../../domain/desktop/desktopState.js";
 import type { Evidence } from "../../domain/evidence.js";
 import { inspectDesktopApplicationState } from "./DesktopApplicationState.js";
 import {
@@ -37,48 +40,52 @@ const dconfCapture = async () => {
   );
 };
 
-const expectLaunchRefusal = (
+const expectReadRefusal = (
   evidence: Evidence | AnalysisError,
-  command: string,
+  failure: DconfViewFailure,
+  error: string | ReturnType<typeof expect.stringMatching>,
 ) => {
   if (!("normalized_result" in evidence)) throw evidence;
   const state = desktopApplicationStateSchema.parse(evidence.normalized_result);
-  expect(state.paths).toEqual([
-    expect.objectContaining({
+  expect(state.paths).toMatchObject([
+    {
       home_path: ".config/dconf/user",
       versions: [
-        expect.objectContaining({
+        {
           format: "dconf",
           view: null,
-          view_failure: {
-            kind: "launch-failed",
-            code: "EACCES",
-            exit_code: null,
-            command,
-            stderr: null,
-          },
-        }),
+          view_error: error,
+          view_failure: failure,
+        },
       ],
-    }),
+    },
   ]);
 };
 
-it("carries a classified dconf failure into state Evidence", async () => {
-  const command = "/selected/dconf";
-  const folder = await dconfCapture();
-  const evidence = await inspectDesktopApplicationState(folder, {
+it.each([
+  {
+    kind: "descriptor-unavailable",
+    code: "ENOENT",
+    exitCode: null,
+    command: null,
+    stderr: null,
+    error: "descriptor path unavailable",
+  },
+  {
+    kind: "exited",
+    code: null,
+    exitCode: 17,
+    command: "/tools/dconf",
+    stderr: "bad profile",
+    error: "dconf dump failed",
+  },
+] as const)("retains $kind diagnostics without an empty view", async (dump) => {
+  const evidence = await inspectDesktopApplicationState(await dconfCapture(), {
     ...readers,
-    dconf: async () => ({
-      ok: false,
-      error: "execution denied",
-      kind: "launch-failed",
-      code: "EACCES",
-      exitCode: null,
-      command,
-      stderr: null,
-    }),
+    dconf: async () => ({ ok: false, ...dump }),
   });
-  expectLaunchRefusal(evidence, command);
+  const { error, exitCode, ...details } = dump;
+  expectReadRefusal(evidence, { ...details, exit_code: exitCode }, error);
 });
 
 it.skipIf(process.platform !== "linux")(
@@ -93,6 +100,16 @@ it.skipIf(process.platform !== "linux")(
       dconf: (database, signal) =>
         dumpDconfDatabase(database, { REA_DCONF_COMMAND: command }, signal),
     });
-    expectLaunchRefusal(evidence, command);
+    expectReadRefusal(
+      evidence,
+      {
+        kind: "launch-failed",
+        code: "EACCES",
+        exit_code: null,
+        command,
+        stderr: null,
+      },
+      expect.stringMatching(/\S/u),
+    );
   },
 );

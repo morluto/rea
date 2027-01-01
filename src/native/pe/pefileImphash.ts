@@ -6,10 +6,8 @@ import type {
 } from "../../domain/native/peImports.js";
 import { PEFILE_ORDINAL_NAMES } from "./pefileOrdinalNames.js";
 
-/** IMAGE_IMPORT_DESCRIPTOR size. */
 export const IMPORT_DESCRIPTOR_BYTES = 20;
 
-/** pefile 2024.8.26 parsing constants that change which rows its import hash sees. */
 const PEFILE_MAX_NAME_BYTES = 0x200;
 export const PEFILE_MAX_IMPORT_SYMBOLS = 0x2000;
 const PEFILE_MAX_REPEATED_ADDRESSES = 15;
@@ -25,10 +23,8 @@ const stripImportExtension = (name: string): string => {
   return lower;
 };
 
-/** pefile `ordlookup.ordLookup(dll, ordinal, make_name=True)`. */
 const pefileOrdinalName = (dll: string, ordinal: number): string => {
   const key = dll.toLowerCase();
-  // Own keys only: "constructor" and "__proto__" are valid DLL names.
   const names = Object.hasOwn(PEFILE_ORDINAL_NAMES, key)
     ? PEFILE_ORDINAL_NAMES[key]
     : undefined;
@@ -41,11 +37,6 @@ const withheld = (reason: string): PeImports["imphash"] => ({
   reason,
 });
 
-/**
- * Why pefile would read a different row sequence from this complete
- * descriptor than the one reported, or null when both agree. Mirrors
- * `PE.get_import_table` and `PE.parse_imports` bounds and validity rules.
- */
 const pefileTableDivergence = (
   dll: PeImportDll,
   bits: 32 | 64,
@@ -88,7 +79,6 @@ const pefileTableDivergence = (
   return addresses === null ? null : `${label} ${addresses}`;
 };
 
-/** One lookup entry pefile would drop, truncate at or discard its table for. */
 const rowDivergence = (
   row: PeImportFunction,
   thunk: bigint,
@@ -98,9 +88,6 @@ const rowDivergence = (
   if (thunk >= tableRva && thunk <= entryRva)
     return "has a thunk that points into its own lookup table; pefile truncates there.";
   if (row.ordinal !== null) {
-    // Pinned pefile 2024.8.26 masks only 31 bits for both widths. In PE32+
-    // it ignores reserved bits 31–62; retain that compatibility behavior and
-    // the source thunk, without asserting that a loader accepts those bits.
     if ((thunk & 0x7fffffffn) > 0xffffn)
       return "has an ordinal thunk whose low 31-bit payload exceeds 16 bits; pefile discards the table.";
     return row.ordinal === 0 ? "imports ordinal 0, which pefile omits." : null;
@@ -114,7 +101,6 @@ const rowDivergence = (
     : null;
 };
 
-/** pefile's repeated-address and address-spread table rejection heuristics. */
 const addressDivergence = (named: readonly bigint[]): string | null => {
   const sets = { low: new Set<bigint>(), high: new Set<bigint>() };
   let repeated = 0;
@@ -136,22 +122,15 @@ const addressDivergence = (named: readonly bigint[]): string | null => {
   return null;
 };
 
-/** Parser facts pefile's row selection depends on beyond the reported rows. */
 export interface PefileImphashFacts {
   readonly mappingCompatibility: boolean;
-  /** Issues recorded while reading the standard import table. */
   readonly standardIssues: number;
-  /** First descriptor pefile's import symbol cap truncates, if any. */
   readonly truncatedDescriptor: number | null;
   readonly bits: 32 | 64;
   readonly directoryRva: number;
   readonly fileBytes: number;
 }
 
-/**
- * pefile `PE.get_imphash()` over a complete standard import table, or an
- * explicit reason when the reported rows are not the sequence pefile hashes.
- */
 export const pefileImphash = (
   imports: readonly PeImportDll[],
   {

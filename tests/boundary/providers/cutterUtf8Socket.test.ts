@@ -1,3 +1,4 @@
+import { listenOnLoopback } from "../../support/listenOnLoopback.js";
 import type { Socket } from "node:net";
 import { chmod } from "node:fs/promises";
 import { expect, it } from "vitest";
@@ -52,8 +53,6 @@ it.each([
           return;
         }
         if (phase === "response" && invalid) {
-          // Preserve the existing peer's real HMAC over its logical payload, but
-          // replace one encoded scalar with a malformed byte on the socket wire.
           const end = connection.end.bind(connection);
           connection.end = (chunk: unknown) => {
             if (typeof chunk !== "string" && !(chunk instanceof Uint8Array))
@@ -98,10 +97,7 @@ it.each([
         };
       }
     });
-    await new Promise<void>((resolve) => peer.listen(0, "127.0.0.1", resolve));
-    const address = peer.address();
-    if (address === null || typeof address === "string")
-      throw new Error("Missing private socket endpoint");
+    const address = await listenOnLoopback(peer);
     await writeDescriptor(root, SESSION, address.port, TOKEN);
     const client = new CutterBridgeClient({ REA_CUTTER_BRIDGE_DIR: root });
     try {

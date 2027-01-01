@@ -1,5 +1,9 @@
+import {
+  callStructured,
+  connectFixtureClient,
+} from "../../support/mcp/mcpFixture.js";
+import { parseEvidence } from "../../../src/domain/evidence.js";
 import { join } from "node:path";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { afterEach, describe, expect, it } from "vitest";
 import { PROCEDURES, inventory, jsonResult } from "./enhancedToolsHarness.js";
 
@@ -10,32 +14,26 @@ import { SESSION_TOOL_CONTRACTS } from "../../../src/contracts/sessionToolContra
 import { TOOL_CONTRACTS } from "../../../src/contracts/toolContracts.js";
 import type {} from "../../../src/domain/jsonValue.js";
 import { createServer } from "../../../src/server/createServer.js";
-import { observed as ok } from "../../fixtures/analysisExecution.js";
+import {
+  createFixtureProviderIdentity,
+  observed as ok,
+} from "../../fixtures/analysisExecution.js";
 import { createAnalysisExecution } from "../../../src/ports/AnalysisProvider.js";
 import { ok as resultOk, err } from "../../../src/domain/result.js";
 import { AnalysisCapabilityUnavailableError } from "../../../src/domain/analysisErrorCore.js";
 import { nativeDispatchMetadataResultSchema } from "../../../src/domain/native/objcSwiftMetadata.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 const targetObservation = (value: unknown) =>
   resultOk(
-    createAnalysisExecution(
-      value,
-      {
-        id: "fixture",
-        name: "Fixture analysis provider",
-        version: "1",
+    createAnalysisExecution(value, createFixtureProviderIdentity(), {
+      subject: {
+        path: "/fixture.app",
+        sha256: "a".repeat(64),
+        format: "mach-o",
+        architecture: "arm64",
       },
-      {
-        subject: {
-          path: "/fixture.app",
-          sha256: "a".repeat(64),
-          format: "mach-o",
-          architecture: "arm64",
-        },
-      },
-    ),
+    }),
   );
 
 const functionDossier = {
@@ -225,16 +223,11 @@ afterEach(async () => {
 
 const connect = async (analysis: AnalysisOperationPort = fixturePort()) => {
   const server = createServer({ kind: "fixed", analysis });
-  const client = new Client(
+  return connectFixtureClient(
+    server,
     { name: "enhanced-test", version: "1.0.0" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
+    resources,
   );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  resources.push(client, server);
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
-  return client;
 };
 
 // oxlint-disable-next-line max-lines-per-function -- keep the complete production registration checks together.
@@ -270,7 +263,6 @@ describe("enhanced MCP tools", () => {
       ["analyze_swift_types", { category: "classes", pattern: "Fixture" }],
       ["find_xrefs_to_name", { name: "entry" }],
       ["binary_overview", {}],
-      // This server retains no Evidence, so the complete dossier is the deliverable shape.
       ["analyze_function", { procedure: "0x1", detail: "complete" }],
       ["inspect_native_api", { procedure: "0x1" }],
       ["trace_feature", { query: "hello" }],
@@ -337,6 +329,12 @@ describe("enhanced MCP tools", () => {
       total: 2,
       succeeded: 2,
       failed: 0,
+      remaining: 0,
+    });
+    const expectedUnreportedCalleeCoverage = () => ({
+      status: "unknown",
+      reason: "Provider did not report relationship coverage.",
+      limited_directions: ["callees"],
     });
     expect(results[3]).toEqual({
       graph: {
@@ -345,11 +343,7 @@ describe("enhanced MCP tools", () => {
             address: "0x1",
             status: "ok",
             calls: ["0x2", "0x3"],
-            limitations: ["Provider did not report relationship coverage."],
-            relationship_coverage: {
-              status: "unknown",
-              reason: "Provider did not report relationship coverage.",
-            },
+            relationship_coverage: expectedUnreportedCalleeCoverage(),
           },
         ],
         "1": [
@@ -357,21 +351,13 @@ describe("enhanced MCP tools", () => {
             address: "0x2",
             status: "ok",
             calls: ["0x1"],
-            limitations: ["Provider did not report relationship coverage."],
-            relationship_coverage: {
-              status: "unknown",
-              reason: "Provider did not report relationship coverage.",
-            },
+            relationship_coverage: expectedUnreportedCalleeCoverage(),
           },
           {
             address: "0x3",
             status: "ok",
             calls: [],
-            limitations: ["Provider did not report relationship coverage."],
-            relationship_coverage: {
-              status: "unknown",
-              reason: "Provider did not report relationship coverage.",
-            },
+            relationship_coverage: expectedUnreportedCalleeCoverage(),
           },
         ],
       },
@@ -456,7 +442,6 @@ describe("enhanced MCP tools", () => {
         ]),
       },
     });
-    // A fixed adapter has no session to retain source Evidence for the trace.
     expect(results[13]).toMatchObject({
       error: {
         code: "capability_unavailable",
@@ -472,6 +457,37 @@ describe("enhanced MCP tools", () => {
     expect(JSON.stringify(results[14])).not.toContain("pseudo:");
   });
 });
+
+it.each([
+  ["trace_feature", { query: "hello" }, { case_sensitive: false }],
+  ["get_call_graph", { address: "0x1" }, { direction: "forward" }],
+  [
+    "trace_call_path",
+    { start: "0x1", goal: "0x2", max_depth: 2 },
+    { direction: "forward" },
+  ],
+  ["get_objc_classes", {}, { pattern: "" }],
+] as const)(
+  "distinguishes omitted and explicit defaults in %s Evidence",
+  async (name, selected, defaults) => {
+    const client = await connect();
+    const delivery =
+      name === "trace_feature" || name === "get_call_graph"
+        ? { detail: "complete" }
+        : {};
+    const read = async (parameters: Record<string, unknown>) =>
+      parseEvidence(
+        await callStructured(client, name, { ...parameters, ...delivery }),
+      );
+    const explicit = { ...selected, ...defaults };
+    const omitted = await read(selected);
+    const specified = await read(explicit);
+    expect(omitted.parameters).toEqual(selected);
+    expect(specified.parameters).toEqual(explicit);
+    expect(omitted.normalized_result).toEqual(specified.normalized_result);
+    expect(omitted.evidence_id).not.toBe(specified.evidence_id);
+  },
+);
 
 it("retains unlocated provider symbols through the advertised native dispatch MCP contract", async () => {
   const ordinary = fixturePort();

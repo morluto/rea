@@ -4,43 +4,46 @@ import { join } from "node:path";
 
 import { parseFragment, type DefaultTreeAdapterTypes } from "parse5";
 import { createMarkdownRenderer, disposeMdItInstance } from "vitepress";
-import { afterAll, expect } from "vitest";
+import { afterAll, expect, it } from "vitest";
 
-import { toolContract } from "../../../src/contracts/toolContracts.js";
+import { INSPECT_MODEL_ARTIFACT_CONTRACT } from "../../../src/contracts/model/modelToolContracts.js";
 import { createEvidence } from "../../../src/domain/evidence.js";
 import { createEvidenceBundle } from "../../../src/domain/evidenceBundle.js";
 import { modelArtifactSchema } from "../../../src/domain/model/modelArtifact.js";
-import { renderCliDocument } from "../../../src/cliOutput.js";
+import { renderCliDocument } from "../../../src/cli/cliOutput.js";
 import { safetensorsFixture } from "../../fixtures/model/model.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
+import { renderedCells, renderedText } from "../../support/cli/renderedText.js";
 
 afterAll(() => disposeMdItInstance());
 
-const renderedCells = (html: string): string[] => {
-  const text = (node: DefaultTreeAdapterTypes.Node): string =>
-    node.nodeName === "#text" && "value" in node
-      ? node.value
-      : "childNodes" in node
-        ? node.childNodes.map(text).join("")
-        : "";
-  const cells: string[] = [];
-  const visit = (node: DefaultTreeAdapterTypes.Node): void => {
-    if ("tagName" in node && (node.tagName === "th" || node.tagName === "td"))
-      cells.push(text(node));
-    else if ("childNodes" in node) node.childNodes.forEach(visit);
-  };
-  visit(parseFragment(html));
-  return cells;
+const writeLiteralBundle = async (path: string, result: unknown) => {
+  const record = createEvidence(
+    unknownTarget("not-observed"),
+    { id: "fixture", name: "Fixture", version: "1" },
+    { operation: "ordinary-json", parameters: {}, result },
+  );
+  const saved = JSON.stringify(createEvidenceBundle([record]));
+  await writeFile(path, saved);
+  return saved;
 };
 
+const renderLiteralRecord = (result: unknown) =>
+  renderCliDocument(
+    { records: { "0": { normalized_result: result } } },
+    "md",
+    false,
+  );
+
+const literalBundleArgs = (path: string) => [
+  "inspect-evidence-bundle",
+  JSON.stringify({ path, detail: "complete" }),
+  "--filter-output",
+  "records.0.normalized_result",
+];
+
 const tableColumnByHeader = (html: string, header: string): string[] => {
-  const text = (node: DefaultTreeAdapterTypes.Node): string =>
-    node.nodeName === "#text" && "value" in node
-      ? node.value
-      : "childNodes" in node
-        ? node.childNodes.map(text).join("")
-        : "";
   const descendants = (
     node: DefaultTreeAdapterTypes.Node,
     tagName: string,
@@ -60,7 +63,7 @@ const tableColumnByHeader = (html: string, header: string): string[] => {
         (node): node is DefaultTreeAdapterTypes.Element =>
           "tagName" in node && (node.tagName === "th" || node.tagName === "td"),
       )
-      .map(text);
+      .map(renderedText);
 
   for (const table of descendants(parseFragment(html), "table")) {
     const rows = descendants(table, "tr");
@@ -100,6 +103,13 @@ cliTest(
       " mixed\t ": " mixed\t ",
       "\u00a0name": "\u00a0value\u00a0",
       name: "value",
+      "\vname": "\vvalue",
+      "name\v": "value\v",
+      "internal\vname": "internal\vvalue",
+      "\fname": "\fvalue",
+      "name\f": "value\f",
+      "\f \u00a0": "\u202f \f",
+      "internal\fname": "internal\fvalue",
       "\u202fname": "\u202fvalue\u202f",
       "\u2003name": "\u2003value\u2003",
       "\u2028name": "\u2028value\u2028",
@@ -131,19 +141,8 @@ cliTest(
       ...edgeSpaceEntries,
     };
     const result = { scalar: { [literal]: literal }, rows: [row] };
-    const record = createEvidence(
-      unknownTarget("not-observed"),
-      { id: "fixture", name: "Fixture", version: "1" },
-      { operation: "ordinary-json", parameters: {}, result },
-    );
-    const saved = JSON.stringify(createEvidenceBundle([record]));
-    await writeFile(path, saved);
-    const base = [
-      "inspect-evidence-bundle",
-      JSON.stringify({ path, detail: "complete" }),
-      "--filter-output",
-      "records.0.normalized_result",
-    ];
+    const saved = await writeLiteralBundle(path, result);
+    const base = literalBundleArgs(path);
     const json = await cli.run({ arguments: [...base, "--json"] });
     const markdown = await cli.run({ arguments: [...base, "--format", "md"] });
     expect(json.exitCode, json.stderr).toBe(0);
@@ -152,7 +151,6 @@ cliTest(
       records: { "0": { normalized_result: result } },
     });
     expect(await readFile(path, "utf8")).toBe(saved);
-    // Intraword underscores cannot form emphasis, so identifiers stay readable.
     expect(markdown.stdout).toContain(" source_index ");
     expect(markdown.stdout).toContain(
       " x__y__z \\_a_b\\_ 中_文 snake_case\\_ ",
@@ -181,12 +179,38 @@ cliTest(
     expect(html).toContain("left|right\\path<br>next");
     expect(html).not.toMatch(/<(?:em|strong|s|code|img)(?:\s|>)/u);
 
-    // Standalone reports share the same table owner as command output.
     expect(
       renderedCells(renderer.render(renderCliDocument(result, "md", false))),
     ).toEqual(expectedCells);
   },
 );
+
+it("keeps a long Markdown cell without padding every other row to its width", async () => {
+  const root = await createTestTempDirectory("rea-markdown-wide-");
+  const rows = Array.from({ length: 96 }, (_, id) => ({
+    id,
+    note: id === 10 ? " a|b <T> ".repeat(512) : "ok",
+  }));
+  const markdown = renderLiteralRecord({ rows });
+  expect(markdown.length).toBeLessThan(8 * JSON.stringify(rows).length);
+  const renderer = await createMarkdownRenderer(root, { linkify: false });
+  expect(renderedCells(renderer.render(markdown), "data")).toEqual(
+    rows.flatMap(({ id, note }) => [String(id), note]),
+  );
+});
+
+it("keeps sparse records in order without expanding missing fields into a grid", async () => {
+  const root = await createTestTempDirectory("rea-markdown-sparse-");
+  const rows = Array.from({ length: 128 }, (_, id) => ({
+    id,
+    [`source_${id}`]: { label: "a|b", enabled: false },
+  }));
+  const markdown = renderLiteralRecord({ rows });
+  expect(markdown.length).toBeLessThan(8 * JSON.stringify(rows).length);
+  const renderer = await createMarkdownRenderer(root, { linkify: false });
+  const cells = renderedCells(renderer.render(markdown), "data");
+  expect(cells.map((cell) => JSON.parse(cell))).toEqual(rows);
+});
 
 cliTest(
   "renders long internal Unicode whitespace within the CLI deadline",
@@ -194,24 +218,12 @@ cliTest(
     const root = await createTestTempDirectory("rea-markdown-long-whitespace-");
     const path = join(root, "bundle.json");
     const literal = `left${"\u00a0\u202f\u2003".repeat(80_000)}right`;
-    const record = createEvidence(
-      unknownTarget("not-observed"),
-      { id: "fixture", name: "Fixture", version: "1" },
-      {
-        operation: "ordinary-json",
-        parameters: {},
-        result: { rows: [{ [literal]: literal }] },
-      },
-    );
-    const saved = JSON.stringify(createEvidenceBundle([record]));
-    await writeFile(path, saved);
-    // The parent enforces this deadline even if the CLI is stuck in a regexp.
+    const saved = await writeLiteralBundle(path, {
+      rows: [{ [literal]: literal }],
+    });
     const markdown = await cli.run({
       arguments: [
-        "inspect-evidence-bundle",
-        JSON.stringify({ path, detail: "complete" }),
-        "--filter-output",
-        "records.0.normalized_result",
+        ...literalBundleArgs(path),
         "--format",
         "md",
         "--full-output",
@@ -219,7 +231,6 @@ cliTest(
     });
     expect(markdown.exitCode, markdown.stderr).toBe(0);
     const renderer = await createMarkdownRenderer(root, { linkify: false });
-    // Full output also includes metadata tables; check the Evidence column.
     const column = tableColumnByHeader(
       renderer.render(markdown.stdout),
       literal,
@@ -253,74 +264,47 @@ cliTest(
   },
 );
 
-cliTest(
-  "keeps scalar markers, edge spaces, and emoji-like names literal in rendered reports",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-markdown-literal-markers-");
-    const path = join(root, "bundle.json");
-    const result = {
-      container: "::: details",
-      trailing: "archive ",
-      trailingTab: "archive\t",
-      trailingMixed: "archive \t ",
-      emoji: ":)",
-      shortcuts: ":smile: :D :-( ;) ;-() x-) X-) 8-) B-) <3 &amp;",
-      rows: [{ value: ":)", nested: { path: ";) :smile: 8-)" } }],
-      after: "still visible",
-    };
-    const record = createEvidence(
-      unknownTarget("not-observed"),
-      { id: "fixture", name: "Fixture", version: "1" },
-      { operation: "ordinary-json", parameters: {}, result },
+it("keeps scalar markers, edge spaces, and emoji-like names literal in rendered reports", async () => {
+  const root = await createTestTempDirectory("rea-markdown-literal-markers-");
+  const result = {
+    container: "::: details",
+    trailing: "archive ",
+    trailingTab: "archive\t",
+    "page\f": "\farchive\f",
+    page: "archive",
+    trailingMixed: "archive \t ",
+    "\u7ae0\u3000": "\u3000\u7ae0\u3000",
+    "\u7ae0": "\u7ae0",
+    "\u00a0note\u202f": "\u00a0 \ttext\u202f\ufeff",
+    nextLine: "\u0085text\u0085",
+    emoji: ":)",
+    shortcuts: ":smile: :D :-( ;) ;-() x-) X-) 8-) B-) <3 &amp;",
+    rows: [{ value: ":)", nested: { path: ";) :smile: 8-)" } }],
+    after: "still visible",
+  };
+  const renderer = await createMarkdownRenderer(root, { linkify: false });
+  const html = renderer.render(renderLiteralRecord(result));
+  const children = parseFragment(html).childNodes;
+  for (const [key, value] of Object.entries(result).filter(
+    ([, value]) => typeof value === "string",
+  )) {
+    const index = children.findIndex(
+      (node) =>
+        "tagName" in node &&
+        node.tagName === "h2" &&
+        renderedText(node)
+          .replace(/ \u200b$/u, "")
+          .endsWith(`.${key}`),
     );
-    await writeFile(path, JSON.stringify(createEvidenceBundle([record])));
-    const base = [
-      "inspect-evidence-bundle",
-      JSON.stringify({ path, detail: "complete" }),
-      "--filter-output",
-      "records.0.normalized_result",
-    ];
-    const markdown = await cli.run({
-      arguments: [...base, "--format", "md"],
-    });
-    const json = await cli.run({ arguments: [...base, "--json"] });
-    expect(markdown.exitCode, markdown.stderr).toBe(0);
-    expect(json.exitCode, json.stderr).toBe(0);
-    expect(JSON.parse(json.stdout)).toEqual({
-      records: { "0": { normalized_result: result } },
-    });
-    const renderer = await createMarkdownRenderer(root, { linkify: false });
-    const html = renderer.render(markdown.stdout);
-    const text = (node: DefaultTreeAdapterTypes.Node): string =>
-      node.nodeName === "#text" && "value" in node
-        ? node.value
-        : "childNodes" in node
-          ? node.childNodes.map(text).join("")
-          : "";
-    const children = parseFragment(html).childNodes;
-    for (const [key, value] of Object.entries(result).filter(
-      ([, value]) => typeof value === "string",
-    )) {
-      const index = children.findIndex(
-        (node) =>
-          "tagName" in node &&
-          node.tagName === "h2" &&
-          text(node).replaceAll("\u200b", "").trim().endsWith(`.${key}`),
-      );
-      expect(index, key).toBeGreaterThanOrEqual(0);
-      const body = children.slice(index + 1).find((node) => "tagName" in node);
-      expect(body && "tagName" in body ? body.tagName : undefined, key).toBe(
-        "p",
-      );
-      expect(body ? text(body) : undefined, key).toBe(value);
-    }
-    expect(html).not.toMatch(/<(?:details|ol|li)(?:\s|>)/u);
-    expect(renderedCells(html)).toContain(
-      JSON.stringify(result.rows[0]?.nested),
-    );
-    expect(renderedCells(html)).toContain(":)");
-  },
-);
+    expect(index, key).toBeGreaterThanOrEqual(0);
+    const body = children.slice(index + 1).find((node) => "tagName" in node);
+    expect(body && "tagName" in body ? body.tagName : undefined, key).toBe("p");
+    expect(body ? renderedText(body) : undefined, key).toBe(value);
+  }
+  expect(html).not.toMatch(/<(?:details|ol|li)(?:\s|>)/u);
+  expect(renderedCells(html)).toContain(JSON.stringify(result.rows[0]?.nested));
+  expect(renderedCells(html)).toContain(":)");
+});
 
 cliTest(
   "preserves safetensors identifier edge spaces in rendered CLI tables",
@@ -352,7 +336,7 @@ cliTest(
     expect(json.exitCode, json.stderr).toBe(0);
     expect(markdown.exitCode, markdown.stderr).toBe(0);
 
-    const response = toolContract("inspect_model_artifact").outputSchema.parse(
+    const response = INSPECT_MODEL_ARTIFACT_CONTRACT.outputSchema.parse(
       json.json,
     );
     const report = modelArtifactSchema.parse(response.normalized_result);
@@ -371,65 +355,53 @@ cliTest(
   },
 );
 
-cliTest(
-  "preserves literal scalar, array, and heading Evidence facts",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-markdown-literal-text-");
-    const path = join(root, "bundle.json");
-    const literal = "**literal** [source](wrong) <T> &copy;";
-    const heading = "**key**\n# injected";
-    const result = {
-      [heading]: literal,
-      list: [literal],
-      bullet: "- literal",
-      numbered: "1. literal",
-      numberedBare: "1.",
-      parenBare: "1)",
-      rule: "---",
-      indented: "    literal\n- next\n# heading",
-      nested: { value: 1 },
-    };
-    const record = createEvidence(
-      unknownTarget("not-observed"),
-      { id: "fixture", name: "Fixture", version: "1" },
-      { operation: "ordinary-json", parameters: {}, result },
-    );
-    await writeFile(path, JSON.stringify(createEvidenceBundle([record])));
-    const base = [
-      "inspect-evidence-bundle",
-      JSON.stringify({ path, detail: "complete" }),
-      "--filter-output",
-      "records.0.normalized_result",
-    ];
-    const markdown = await cli.run({
-      arguments: [...base, "--format", "md"],
+it("preserves literal scalar, array, and heading Evidence facts", async () => {
+  const root = await createTestTempDirectory("rea-markdown-literal-text-");
+  const literal = "**literal** [source](wrong) <T> &copy;";
+  const heading = "**key**\n# injected";
+  const result = {
+    [heading]: literal,
+    list: [literal],
+    bullet: "- literal",
+    numbered: "1. literal",
+    numberedBare: "1.",
+    parenBare: "1)",
+    rule: "---",
+    indented: "    literal\n- next\n# heading",
+    nested: { value: 1 },
+  };
+  const renderer = await createMarkdownRenderer(root, { linkify: false });
+  for (const document of [
+    renderLiteralRecord(result),
+    renderCliDocument(result, "md", false),
+  ]) {
+    const html = renderer.render(document);
+    expect(renderedText(parseFragment(html))).toContain(literal);
+    expect(html).toContain("**key**<br># injected");
+    expect(html).toContain("literal<br>- next<br># heading");
+    expect(html).toContain("<p>1.</p>");
+    expect(html).toContain("<p>1)</p>");
+    expect(html).not.toMatch(/<(?:strong|em|ul|ol|li|T|pre|hr)(?:\s|>)/u);
+    expect(html).not.toContain('href="wrong"');
+    expect(html).not.toContain("<h1");
+  }
+});
+
+it("scales linearly when escaping Markdown headings with long leading whitespace", () => {
+  const medianMs = (spaces: number) => {
+    const result = { [`${" ".repeat(spaces)}x`]: { value: 1 } };
+    const times = Array.from({ length: 3 }, () => {
+      const started = performance.now();
+      const markdown = renderLiteralRecord(result);
+      const elapsed = performance.now() - started;
+      expect(markdown).toContain(
+        `## records.0.normalized_result.${" ".repeat(spaces)}x`,
+      );
+      return elapsed;
     });
-    const json = await cli.run({ arguments: [...base, "--json"] });
-    expect(markdown.exitCode, markdown.stderr).toBe(0);
-    expect(json.exitCode, json.stderr).toBe(0);
-    expect(JSON.parse(json.stdout)).toEqual({
-      records: { "0": { normalized_result: result } },
-    });
-    const renderer = await createMarkdownRenderer(root, { linkify: false });
-    for (const document of [
-      markdown.stdout,
-      renderCliDocument(result, "md", false),
-    ]) {
-      const html = renderer.render(document);
-      const text = (node: DefaultTreeAdapterTypes.Node): string =>
-        node.nodeName === "#text" && "value" in node
-          ? node.value
-          : "childNodes" in node
-            ? node.childNodes.map(text).join("")
-            : "";
-      expect(text(parseFragment(html))).toContain(literal);
-      expect(html).toContain("**key**<br># injected");
-      expect(html).toContain("literal<br>- next<br># heading");
-      expect(html).toContain("<p>1.</p>");
-      expect(html).toContain("<p>1)</p>");
-      expect(html).not.toMatch(/<(?:strong|em|ul|ol|li|T|pre|hr)(?:\s|>)/u);
-      expect(html).not.toContain('href="wrong"');
-      expect(html).not.toContain("<h1");
-    }
-  },
-);
+    return times.sort((a, b) => a - b)[1]!;
+  };
+  medianMs(8);
+  const small = medianMs(10_000);
+  expect(medianMs(30_000) / Math.max(small, 1)).toBeLessThan(5);
+});

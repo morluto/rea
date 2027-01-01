@@ -181,6 +181,7 @@ it("Ghidra verifier probes await the shared owned inspection contract", async ()
   );
   const paths = [
     ...names.map((name) => `scripts/${name}`),
+    "scripts/verify-ghidra-loader-relocation.mjs",
     "scripts/lib/real-ghidra-namespace-annotations.mjs",
   ];
   const probes: string[] = [];
@@ -200,6 +201,8 @@ it("Ghidra verifier probes await the shared owned inspection contract", async ()
         [
           "inspectGhidraInstallation",
           "inspectVerifierGhidraInstallation",
+          "inspectVerifierGhidraFromEnvironment",
+          "requireVerifierGhidraInstallation",
         ].includes(node.expression.text)
       ) {
         probes.push(path);
@@ -208,7 +211,7 @@ it("Ghidra verifier probes await the shared owned inspection contract", async ()
             path,
             reason: "installation result was not awaited",
           });
-        if (node.expression.text !== "inspectVerifierGhidraInstallation")
+        if (node.expression.text === "inspectGhidraInstallation")
           violations.push({
             path,
             reason: "inspection has no shared cleanup owner",
@@ -479,7 +482,6 @@ it("Ghidra verifier awaits native prerequisite rejection before creating target 
       encoding: "utf8",
       timeout: 10_000,
       env: {
-        // Keep native process inspectors available; the selected JDK and Ghidra are absent.
         PATH: process.env.PATH ?? "",
         HOME: root,
         USERPROFILE: root,

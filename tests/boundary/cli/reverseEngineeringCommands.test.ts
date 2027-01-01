@@ -4,7 +4,6 @@ import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import pino from "pino";
 import { z } from "zod";
 import { afterEach, expect, it, vi } from "vitest";
-import { rm } from "node:fs/promises";
 
 import { registerReverseEngineeringCommands } from "../../../src/cli/reverseEngineeringCommands.js";
 import {
@@ -35,6 +34,7 @@ import {
 import type { CliInstance } from "../../../src/cli/types.js";
 import type { ReverseEngineeringService } from "../../../src/application/reverse/ReverseEngineeringService.js";
 import { releaseOwnedCleanup } from "../../support/cleanupRelease.js";
+import { findsNoExecutable } from "../../support/reverseEngineeringService.js";
 
 const originalExitCode = process.exitCode;
 
@@ -79,8 +79,9 @@ const runObjdump = async (
   )?.definition;
   if (command === undefined)
     throw new Error("objdump CLI command was not registered");
-  return command.run({
-    formatExplicit: false,
+  const outcome = await command.run({
+    structuredOutput: false,
+    stdoutIsTerminal: false,
     args: { path, operation: selection.operation ?? "file_headers" },
     options: {
       followDebugLinks: false,
@@ -93,6 +94,7 @@ const runObjdump = async (
         : { commandTimeoutMs: selection.commandTimeoutMs }),
     },
   });
+  return outcome.value;
 };
 
 it("forwards the selected native symbol to the shared workflow", async () => {
@@ -159,8 +161,9 @@ it("lists objdump architectures without inventing an artifact path", async () =>
   if (command === undefined)
     throw new Error("architecture command was not registered");
 
-  const result = await command.run({
-    formatExplicit: false,
+  const { value: result } = await command.run({
+    structuredOutput: false,
+    stdoutIsTerminal: false,
     args: {},
     options: { detail: "complete" },
   });
@@ -189,23 +192,26 @@ it("lists objdump architectures without inventing an artifact path", async () =>
 });
 
 it("promotes only complete production cleanup-only Evidence after CLI cleanup retry", async () => {
-  const { directory, path } = await createArtifact();
+  const { path } = await createArtifact();
   const owner = {
     stop: vi.fn(async () => ({ status: "verified-cleanup" as const })),
   } as unknown as ProviderProcessSupervisor;
   const service = new CoreReverseEngineeringService({
     commands: createReverseEngineeringCommandPort({}),
-    runOwned: vi.fn(async () => {
-      throw new OwnedCommandFailure(
-        "process",
-        "Cleanup after process completion was incomplete.",
-        providerSnapshot(),
-        "provider process still running",
-        undefined,
-        ["owned-run"],
-        owner,
-      );
-    }),
+    processes: {
+      lookup: findsNoExecutable,
+      runOwned: vi.fn(async () => {
+        throw new OwnedCommandFailure(
+          "process",
+          "Cleanup after process completion was incomplete.",
+          providerSnapshot(),
+          "provider process still running",
+          undefined,
+          ["owned-run"],
+          owner,
+        );
+      }),
+    },
   });
   const inspect = service.inspectWithObjdump.bind(service);
   let producedCleanupFailure: AnalysisOutputError | undefined;
@@ -249,28 +255,30 @@ it("promotes only complete production cleanup-only Evidence after CLI cleanup re
     expect(owner.stop).toHaveBeenCalledOnce();
   } finally {
     await service.close().catch(() => undefined);
-    await rm(directory, { recursive: true, force: true });
   }
 });
 
 it("preserves an operation timeout and unknown partial Evidence after cleanup retry", async () => {
-  const { directory, path } = await createArtifact();
+  const { path } = await createArtifact();
   const owner = {
     stop: vi.fn(async () => ({ status: "verified-cleanup" as const })),
   } as unknown as ProviderProcessSupervisor;
   const service = new CoreReverseEngineeringService({
     commands: createReverseEngineeringCommandPort({}),
-    runOwned: vi.fn(async () => {
-      throw new OwnedCommandFailure(
-        "timeout",
-        "Provider command timed out.",
-        providerSnapshot({ exitCode: null }),
-        "provider process still running",
-        undefined,
-        ["owned-run"],
-        owner,
-      );
-    }),
+    processes: {
+      lookup: findsNoExecutable,
+      runOwned: vi.fn(async () => {
+        throw new OwnedCommandFailure(
+          "timeout",
+          "Provider command timed out.",
+          providerSnapshot({ exitCode: null }),
+          "provider process still running",
+          undefined,
+          ["owned-run"],
+          owner,
+        );
+      }),
+    },
   });
   let timeout: AnalysisTimeoutError | undefined;
   const inspect = service.inspectWithObjdump.bind(service);
@@ -297,7 +305,6 @@ it("preserves an operation timeout and unknown partial Evidence after cleanup re
     expect(timeout).toBeInstanceOf(AnalysisTimeoutError);
     expect(timeout?.cleanupIncomplete).toBe(false);
     expect(owner.stop).toHaveBeenCalledOnce();
-    // The service names the contract field; the CLI adds the flag that sets it.
     expect(timeout?.limit).toMatchObject({
       control_kind: "parameter",
       parameter: "command_timeout_ms",
@@ -315,7 +322,6 @@ it("preserves an operation timeout and unknown partial Evidence after cleanup re
     });
   } finally {
     await service.close().catch(() => undefined);
-    await rm(directory, { recursive: true, force: true });
   }
 });
 
@@ -387,18 +393,20 @@ it("returns cancellation with the completed observation when the caller interrup
   expect(process.exitCode).toBe(130);
 });
 
+const failObjdumpClose = async () => {
+  throw new ProviderCleanupError(
+    "objdump.command",
+    ["owned-run"],
+    { reason: "process cleanup remains incomplete" },
+    { operation: "inspect_with_objdump" },
+  );
+};
+
 it("retains completed objdump Evidence when final cleanup fails", async () => {
   const evidence = observation("complete");
   const result = await runObjdump({
     inspectWithObjdump: async () => ok(evidence),
-    close: async () => {
-      throw new ProviderCleanupError(
-        "objdump.command",
-        ["owned-run"],
-        { reason: "process cleanup remains incomplete" },
-        { operation: "inspect_with_objdump" },
-      );
-    },
+    close: failObjdumpClose,
   });
 
   expect(result).toMatchObject({
@@ -415,14 +423,7 @@ it("retains an unexpected operation failure and an independent cleanup failure",
     inspectWithObjdump: async () => {
       throw new AnalysisTimeoutError("inspect_with_objdump", 1_000);
     },
-    close: async () => {
-      throw new ProviderCleanupError(
-        "objdump.command",
-        ["owned-run"],
-        { reason: "process cleanup remains incomplete" },
-        { operation: "inspect_with_objdump" },
-      );
-    },
+    close: failObjdumpClose,
   });
 
   expect(result).toMatchObject({
@@ -498,7 +499,8 @@ it.each([false, true])(
       throw new Error("Rizin CLI command was not registered");
 
     await command.run({
-      formatExplicit: false,
+      structuredOutput: false,
+      stdoutIsTerminal: false,
       args: { path: "./sample.bin", command: "dr" },
       options: { inferiorTty: "/dev/pts/7" },
     });
@@ -548,7 +550,6 @@ it.each([false, true])(
   },
 );
 
-/** The one-shot command reports the retained debugger and why its stop is unconfirmed. */
 const retainedRizinCleanup = {
   retained_debugger_pids: [4242],
   debugger_cleanup_codes: ["stop-failed"],
@@ -650,8 +651,9 @@ it.each(["incomplete", "interrupt", "control"] as const)(
       throw new Error("Rizin CLI command was not registered");
     try {
       process.exitCode = 0;
-      const result = await command.run({
-        formatExplicit: false,
+      const { value: result } = await command.run({
+        structuredOutput: false,
+        stdoutIsTerminal: false,
         args: { path: "./sample.bin", command: "dr" },
         options: { inferiorTty: "/dev/pts/7" },
       });

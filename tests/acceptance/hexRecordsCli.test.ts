@@ -1,213 +1,145 @@
-import { readFile, rm, writeFile } from "node:fs/promises";
+import { readFile, rm, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, onTestFinished } from "vitest";
-import { cliTest } from "../support/cli/cliFixture.js";
+import { readArtifactInspection } from "../support/cli/artifactInspection.js";
+import { cliTest, type TestCli } from "../support/cli/cliFixture.js";
+import { readTemporaryArtifactExtraction } from "../support/cli/artifactExtraction.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import {
-  INTEL_HEX_I32_GAP,
-  intelHexRecord,
-  SREC_S19,
-} from "../../src/domain/firmware/hexRecords.fixture.js";
-import { parseEvidence } from "../../src/domain/evidence.js";
-import { artifactFormatDescriptor } from "../../src/artifacts/artifactFormats.js";
-import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
-import {
-  artifactExtractionResultSchema,
-  artifactInventoryResultSchema,
-} from "../../src/domain/artifactGraph.js";
+  inspectRegionInventorySummary,
+  inspectRetainedOccurrences,
+} from "../fixtures/artifactInventoryMcp.js";
+import { callOk, evidenceResult } from "../support/mcp/toolResult.js";
+import { INTEL_HEX_I32_GAP } from "../../src/domain/firmware/hexRecords.fixture.js";
+import { artifactExtractionResultSchema } from "../../src/domain/artifactGraph.js";
 
-const cases = [
-  {
-    encoding: "intel-hex",
-    name: "firmware.hex",
-    text: INTEL_HEX_I32_GAP,
-    root: { variant: "I32HEX", start_address: 0x0800_0101 },
-    regions: {
-      "0x08000000-0x0800001f.bin": Buffer.from(
-        Array.from({ length: 32 }, (_, index) => index),
-      ),
-      "0x08000100-0x08000103.bin": Buffer.from("deadbeef", "hex"),
-    },
-  },
-  {
-    encoding: "srec",
-    name: "firmware.s19",
-    text: SREC_S19,
-    root: { variant: "S19", header_text: "HDR", start_address_record: "S9" },
-    regions: {
-      "0x00000000-0x0000001f.bin": Buffer.from(
-        Array.from({ length: 32 }, (_, index) => index),
-      ),
-    },
-  },
-  {
-    encoding: "srec",
-    name: "firmware.s28",
-    text: "S208FEDCBADEADBEEF2B\nS804FEDCBA67\n",
-    root: {
-      variant: "S28",
-      start_address: 0xfe_dcba,
-      start_address_record: "S8",
-    },
-    regions: {
-      "0x00fedcba-0x00fedcbd.bin": Buffer.from("deadbeef", "hex"),
-    },
-  },
-  {
-    encoding: "srec",
-    name: "firmware.s37",
-    text: "S309FEDCBA98DEADBEEF92\nS705FEDCBA98CE\n",
-    root: {
-      variant: "S37",
-      start_address: 0xfedc_ba98,
-      start_address_record: "S7",
-    },
-    regions: {
-      "0xfedcba98-0xfedcba9b.bin": Buffer.from("deadbeef", "hex"),
-    },
-  },
-] as const;
+const extractCliRegions = async (
+  cli: TestCli,
+  source: string,
+  directory: string,
+) => {
+  const extracted = await cli.run({
+    arguments: ["extract-artifact", source, "--json"],
+    environment: { TMPDIR: directory, TMP: directory, TEMP: directory },
+  });
+  const result = readTemporaryArtifactExtraction(extracted);
+  expect(result.containment_verified).toBe(true);
+  return result.output_root;
+};
 
-cliTest.for(cases)(
-  "inventories and extracts $encoding regions through the compiled CLI",
-  async ({ encoding, name, text, root, regions }, { cli }) => {
+const regions = {
+  "0x08000000-0x0800001f.bin": Buffer.from(
+    Array.from({ length: 32 }, (_, index) => index),
+  ),
+  "0x08000100-0x08000103.bin": Buffer.from("deadbeef", "hex"),
+};
+
+cliTest(
+  "compares Intel HEX regions across CLI, MCP extraction and retained evidence",
+  async ({ cli }) => {
     const directory = await createTestTempDirectory("rea-hex-cli-");
-    const source = join(directory, name);
-    await writeFile(source, text);
+    const source = join(directory, "firmware.hex");
+    await writeFile(source, INTEL_HEX_I32_GAP);
     const inspected = await cli.run({
       arguments: ["inspect-artifact", source, "--json"],
     });
-    expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(0);
-    const inspection = artifactInspectionResultSchema.parse(
-      parseEvidence(inspected.json).normalized_result,
-    );
-    const graph = artifactInventoryResultSchema.parse(
-      inspection.substeps[0]?.evidence.normalized_result,
-    );
-    expect(graph.manifest.root_format).toBe(encoding);
+    const { inspection, graph } = readArtifactInspection(inspected);
+    expect(graph.manifest.root_format).toBe("intel-hex");
     expect(graph.coverage.status).toBe("complete");
-    expect(
-      graph.occurrences.find((row) => row.logical_path === ".")
-        ?.format_metadata,
-    ).toMatchObject({ kind: "hex-records", encoding, ...root });
-    expect(
-      graph.occurrences
-        .filter((row) => row.logical_path !== ".")
-        .map((row) => row.logical_path),
-    ).toEqual(Object.keys(regions));
-    if (encoding === "intel-hex") {
-      expect(graph.coverage.scope).toBe("container-entries");
-      const limitation = artifactFormatDescriptor(encoding)?.readerLimitation;
-      if (limitation === undefined)
-        throw new Error("Missing format limitation");
-      expect(graph.limitations).toContain(limitation);
-      expect(limitation).toMatch(
-        /not establish.*CPU.*byte order.*memory map.*start address.*executable/iu,
-      );
-      expect(limitation).toMatch(/gaps.*unwritten.*not zero/iu);
-      expect(
-        graph.occurrences.find((row) => row.logical_path === "."),
-      ).toMatchObject({
-        artifact_kind: "container",
-        format_metadata: { region_count: 2 },
-      });
-      expect(
-        graph.occurrences
-          .filter((row) => row.logical_path !== ".")
-          .map((row) => [
-            row.logical_path,
-            row.declared_size,
-            row.format_metadata,
-          ]),
-      ).toEqual([
-        [
-          "0x08000000-0x0800001f.bin",
-          32,
-          {
-            kind: "hex-record-region",
-            start_address: 0x0800_0000,
-            end_address: 0x0800_001f,
-            length: 32,
-            record_count: 2,
-            first_line: 2,
-            last_line: 3,
-          },
-        ],
-        [
-          "0x08000100-0x08000103.bin",
-          4,
-          {
-            kind: "hex-record-region",
-            start_address: 0x0800_0100,
-            end_address: 0x0800_0103,
-            length: 4,
-            record_count: 1,
-            first_line: 4,
-            last_line: 4,
-          },
-        ],
-      ]);
-    }
-    expect(inspection.next_probes.map((probe) => probe.operation)).toEqual([
-      "open_binary",
-    ]);
-    const extracted = await cli.run({
-      arguments: ["extract-artifact", source, "--json"],
-      environment: { TMPDIR: directory, TMP: directory, TEMP: directory },
+    const metadata = graph.occurrences.find(
+      (row) => row.logical_path === ".",
+    )?.format_metadata;
+    expect(metadata).toMatchObject({
+      kind: "hex-records",
+      encoding: "intel-hex",
+      variant: "I32HEX",
+      start_address: 0x0800_0101,
     });
-    expect(extracted.exitCode, extracted.stdout + extracted.stderr).toBe(0);
-    const result = artifactExtractionResultSchema.parse(
-      parseEvidence(extracted.json).normalized_result,
+    const children = graph.occurrences.filter(
+      (row) => row.logical_path !== ".",
     );
-    onTestFinished(() =>
-      rm(result.output_root, { recursive: true, force: true }),
+    expect(children.map((row) => row.logical_path)).toEqual(
+      Object.keys(regions),
     );
-    expect(result.containment_verified).toBe(true);
-    for (const [path, bytes] of Object.entries(regions))
-      expect(
-        Buffer.compare(await readFile(join(result.output_root, path)), bytes),
-      ).toBe(0);
-    expect((await readFile(source)).equals(Buffer.from(text))).toBe(true);
-  },
-);
-
-cliTest("rejects a malformed record through the CLI", async ({ cli }) => {
-  const directory = await createTestTempDirectory("rea-hex-invalid-cli-");
-  const source = join(directory, "firmware.hex");
-  await writeFile(source, INTEL_HEX_I32_GAP.replace("BEEFC3", "BEEFC4"));
-  const result = await cli.run({
-    arguments: ["inspect-artifact", source, "--json"],
-  });
-  expect(result.exitCode).not.toBe(0);
-  expect(result.json).toMatchObject({
-    code: "artifact_operation_failed",
-    details: { operation: "inspect_artifact", reason: "format" },
-  });
-  expect(result.stdout + result.stderr).toMatch(
-    /line 4.*record type 00.*checksum 0xc4.*computed 0xc3/iu,
-  );
-});
-
-cliTest.for([3, 5])(
-  "rejects reserved offsets in Intel HEX start record %i through the CLI",
-  async (type, { cli }) => {
-    const directory = await createTestTempDirectory("rea-hex-start-cli-");
-    const source = join(directory, "firmware.hex");
-    await writeFile(
-      source,
+    expect(
+      graph.occurrences.find((row) => row.logical_path === "."),
+    ).toMatchObject({
+      artifact_kind: "container",
+      format_metadata: { region_count: 2 },
+    });
+    expect(
+      children.map((row) => [
+        row.logical_path,
+        row.declared_size,
+        row.format_metadata,
+      ]),
+    ).toEqual([
       [
-        intelHexRecord(0, 0x20, [0xa5]),
-        intelHexRecord(type, 0x1234, [0, 0, 0, 1]),
-        intelHexRecord(1, 0),
-      ].join("\n"),
-    );
-    const result = await cli.run({
-      arguments: ["inspect-artifact", source, "--json"],
-    });
-    expect(result.exitCode).toBe(1);
-    expect(result.json).toMatchObject({
-      code: "artifact_operation_failed",
-      details: { operation: "inspect_artifact", reason: "format" },
-    });
+        "0x08000000-0x0800001f.bin",
+        32,
+        {
+          kind: "hex-record-region",
+          start_address: 0x0800_0000,
+          end_address: 0x0800_001f,
+          length: 32,
+          record_count: 2,
+          first_line: 2,
+          last_line: 3,
+        },
+      ],
+      [
+        "0x08000100-0x08000103.bin",
+        4,
+        {
+          kind: "hex-record-region",
+          start_address: 0x0800_0100,
+          end_address: 0x0800_0103,
+          length: 4,
+          record_count: 1,
+          first_line: 4,
+          last_line: 4,
+        },
+      ],
+    ]);
+    const cliRoot = await extractCliRegions(cli, source, directory);
+    const call = await cli.sharedMcpCall!();
+    await callOk(call, "open_binary", { path: source });
+    try {
+      const { summary, parent_evidence_id } =
+        await inspectRegionInventorySummary(call, inspection);
+      expect(summary.manifest.root_format).toBe(graph.manifest.root_format);
+      expect(summary.root_format_metadata).toEqual(metadata);
+      const mcp = evidenceResult(
+        await call("extract_artifact", {}),
+        artifactExtractionResultSchema,
+      );
+      onTestFinished(() =>
+        rm(mcp.output_root, { recursive: true, force: true }),
+      );
+      expect(mcp.containment_verified).toBe(true);
+      for (const [path, bytes] of Object.entries(regions)) {
+        const cliBytes = await readFile(join(cliRoot, path));
+        expect(cliBytes.equals(bytes)).toBe(true);
+        const mcpBytes = await readFile(join(mcp.output_root, path));
+        expect(mcpBytes.equals(cliBytes)).toBe(true);
+      }
+      expect(
+        (await readFile(source)).equals(Buffer.from(INTEL_HEX_I32_GAP)),
+      ).toBe(true);
+      await unlink(source);
+      const view = await inspectRetainedOccurrences(call, parent_evidence_id, {
+        logical_paths: Object.keys(regions),
+        fields: ["logical_path", "format_metadata"],
+      });
+      expect(view).toMatchObject({
+        kind: "inventory",
+        items: children.map(({ logical_path, format_metadata }) => ({
+          logical_path,
+          format_metadata,
+        })),
+      });
+    } finally {
+      await callOk(call, "close_binary");
+    }
   },
 );

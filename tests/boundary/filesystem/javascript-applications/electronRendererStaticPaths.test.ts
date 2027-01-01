@@ -1,36 +1,24 @@
-import { mkdir, writeFile } from "node:fs/promises";
-import { join } from "node:path";
-
 import { expect, it } from "vitest";
 
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
 import { analyzeJavaScriptApplication } from "../../../support/javascriptApplicationScope.js";
+import { writeFixtureFiles } from "../../../support/workspace/writeFixtureFiles.js";
 import { javascriptApplicationAnalysisResultSchema } from "../../../../src/domain/javascript/javascriptApplicationAnalysis.js";
 
 it("distinguishes module-anchored and application-relative BrowserWindow loadFile calls", async () => {
   const root = await createTestTempDirectory("rea-renderer-static-path-");
-  await mkdir(join(root, "src"));
-  await Promise.all([
-    writeFile(
-      join(root, "package.json"),
-      JSON.stringify({ main: "src/main.cjs" }),
-    ),
-    writeFile(
-      join(root, "src", "main.cjs"),
-      `const path = require('node:path');
+  await writeFixtureFiles(root, {
+    "package.json": JSON.stringify({ main: "src/main.cjs" }),
+    "src/main.cjs": `const path = require('node:path');
 const { BrowserWindow } = require('electron');
 new BrowserWindow().loadFile(path.join(__dirname, 'anchored.html'));
 new BrowserWindow().loadFile('literal.html');
 new BrowserWindow().loadFile(runtimePage);`,
-    ),
-    writeFile(
-      join(root, "src", "anchored.html"),
-      "actual source-anchored page",
-    ),
-    writeFile(join(root, "anchored.html"), "wrong app-root decoy"),
-    writeFile(join(root, "literal.html"), "actual app-root page"),
-    writeFile(join(root, "src", "literal.html"), "wrong source-relative decoy"),
-  ]);
+    "src/anchored.html": "actual source-anchored page",
+    "anchored.html": "wrong app-root decoy",
+    "literal.html": "actual app-root page",
+    "src/literal.html": "wrong source-relative decoy",
+  });
   const result = await analyzeJavaScriptApplication({
     input_path: root,
     format: "directory",

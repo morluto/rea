@@ -3,7 +3,7 @@ import { z } from "zod";
 
 import { AnalysisInputError } from "../domain/analysisErrorCore.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
-import type { Evidence } from "../domain/evidence.js";
+import { indexEvidenceById, type Evidence } from "../domain/evidence.js";
 import {
   readEvidenceBundle,
   type EvidenceBundle,
@@ -16,13 +16,11 @@ import {
 import { err, ok, type Result } from "../domain/result.js";
 
 const OPERATION = "build_reconstruction_obligation_ledger";
-/** The ledger parser admits the bundle itself after this envelope. */
 export const reconstructionObligationLedgerRequestSchema =
   reconstructionObligationLedgerInputSchema.extend({
     evidence_bundle: z.unknown(),
   });
 
-/** Authenticated bundle and its single request-owned record index. */
 export interface ReconstructionObligationSources {
   readonly bundle: EvidenceBundle;
   readonly records: ReadonlyMap<string, Evidence>;
@@ -34,7 +32,6 @@ export interface ResolvedReconstructionObligationRequest {
   readonly manifest: ReconstructionObligationManifest;
 }
 
-/** Authenticate the source bundle and bind every selected review reference. */
 export const resolveReconstructionObligationLedgerRequest = (
   input: unknown,
 ): Result<ResolvedReconstructionObligationRequest, AnalysisError> => {
@@ -49,9 +46,7 @@ export const resolveReconstructionObligationLedgerRequest = (
     path: ["evidence_bundle"],
   });
   if (!bundle.ok) return bundle;
-  const records = new Map(
-    bundle.value.records.map((record) => [record.evidence_id, record]),
-  );
+  const records = indexEvidenceById(bundle.value.records);
   for (const [
     index,
     obligation,
