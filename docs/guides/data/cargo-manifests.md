@@ -109,7 +109,9 @@ Before edition 2024, Cargo ignores an underscore table when the hyphenated
 table appears in the same place. For example, with both `[dev-dependencies]`
 and `[dev_dependencies]`, only the first is used. REA lists the entries of
 both and records `invalid-dependency-table` at `/dev_dependencies`. Check
-`diagnostics` before counting those entries as dependencies.
+`diagnostics` before counting those entries as dependencies. When the edition
+is inherited or unreadable, the message says that Cargo either ignores or
+rejects the table, depending on the edition.
 
 The report always spells the dependency field `default_features`. In
 `Cargo.toml`, use `default-features`. For example, an entry in the package's

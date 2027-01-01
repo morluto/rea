@@ -330,10 +330,14 @@ driver = "1"
   });
 
   it.each([
-    { edition: 'edition = "2015"', reason: "Cargo ignores" },
-    { edition: 'edition = "2021"', reason: "Cargo ignores" },
-    { edition: "edition.workspace = true", reason: "Cargo ignores" },
-    { edition: 'edition = "2024"', reason: "does not support" },
+    { edition: 'edition = "2015"', reason: /^Cargo ignores/u },
+    { edition: 'edition = "2021"', reason: /^Cargo ignores/u },
+    {
+      edition: "edition.workspace = true",
+      reason:
+        /Before edition 2024, Cargo ignores.*From edition 2024, Cargo rejects/u,
+    },
+    { edition: 'edition = "2024"', reason: /does not support/u },
   ])(
     "diagnoses each legacy table declared beside its replacement with $edition",
     ({ edition, reason }) => {
@@ -359,7 +363,7 @@ unused = "1"
         pointers.map((source_pointer) => ({
           code: "invalid-dependency-table",
           source_pointer,
-          message: expect.stringContaining(reason),
+          message: expect.stringMatching(reason),
         })),
       );
       expect([...keyedByPointer(value).keys()]).toEqual(

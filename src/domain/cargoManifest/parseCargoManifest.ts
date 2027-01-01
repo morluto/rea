@@ -759,14 +759,17 @@ export function* parseCargoManifestSteps(
   for (const dependencyTable of dependencyTables) {
     yield;
     const { legacy } = dependencyTable;
-    const unsupported = inventory.packageLegacyStatus === "unsupported";
+    const status = inventory.packageLegacyStatus;
+    const unsupported = status === "unsupported";
     if (legacy !== undefined && (unsupported || legacy.ignored)) {
       const recorded = inventory.diagnostic(
         "invalid-dependency-table",
         dependencyTable.pointer,
         unsupported
           ? `Cargo edition 2024 or later does not support "${legacy.name}". Use "${legacy.replacement}".`
-          : `Cargo ignores "${legacy.name}" when "${legacy.replacement}" is declared beside it.`,
+          : status === "unknown"
+            ? `The package edition is inherited or unreadable. Before edition 2024, Cargo ignores "${legacy.name}" when "${legacy.replacement}" is declared beside it. From edition 2024, Cargo rejects it.`
+            : `Cargo ignores "${legacy.name}" when "${legacy.replacement}" is declared beside it.`,
       );
       if (!recorded.ok) return recorded;
     }
