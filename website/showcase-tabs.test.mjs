@@ -549,9 +549,7 @@ await test("the mobile header keeps the keyboard focus outline inside its scroll
       await page.addScriptTag({
         path: fileURLToPath(new URL("public/assets/main.js", import.meta.url)),
       });
-      await page.locator(".brand").focus();
-      for (const link of await page.locator(".navigation a").all()) {
-        await page.keyboard.press("Tab");
+      const assertVisibleOutline = async (link) => {
         const { focused, space, outline, label } = await link.evaluate(
           (element) => {
             const clip = element.closest(".navigation").getBoundingClientRect();
@@ -577,6 +575,16 @@ await test("the mobile header keeps the keyboard focus outline inside its scroll
           space >= outline,
           `${label} has ${space}px for a ${outline}px outline`,
         );
+      };
+      const links = await page.locator(".navigation a").all();
+      await page.locator(".brand").focus();
+      for (const link of links) {
+        await page.keyboard.press("Tab");
+        await assertVisibleOutline(link);
+      }
+      for (const link of links.slice(0, -1).reverse()) {
+        await page.keyboard.press("Shift+Tab");
+        await assertVisibleOutline(link);
       }
     });
   }
