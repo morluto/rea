@@ -615,3 +615,51 @@ it("keeps MCUboot magic prefixes that are not the whole file unrecognized", () =
     })?.format,
   ).not.toBe("mcuboot");
 });
+
+it("reports nonzero dependency TLV padding bytes as unknown coverage while keeping decoded entries", async () => {
+  const payload = Buffer.from([0x01, 0x02, 0x03, 0x04]);
+  const protectedDep = Buffer.alloc(12);
+  protectedDep[0] = 1;
+  protectedDep[1] = 0x5a;
+  protectedDep[4] = 2;
+  protectedDep[5] = 1;
+  protectedDep.writeUInt16LE(3, 6);
+  protectedDep.writeUInt32LE(4, 8);
+
+  const unprotectedDep = Buffer.alloc(12);
+  unprotectedDep[0] = 2;
+  unprotectedDep[2] = 0xab;
+  unprotectedDep[3] = 0xcd;
+  unprotectedDep[4] = 3;
+
+  const image = buildMcubootImage({
+    headerSize: 32,
+    payload,
+    protectedTlvs: [{ type: 0x40, value: protectedDep }],
+    unprotectedTlvs: [{ type: 0x40, value: unprotectedDep }],
+  });
+
+  const expectedFirstPadOffset = 32 + payload.length + 4 + 4 + 1;
+  const path = await writeMcuboot("dep-pad.bin", image);
+  const snapshot = await scanCanonicalArtifactInventory(path);
+
+  expect(snapshot.coverage.status).toBe("unknown");
+  expect(snapshot.limitations).toContain(
+    `3 nonzero padding byte(s) in MCUboot dependency TLV(s), starting at file offset ${String(expectedFirstPadOffset)}, were not decoded.`,
+  );
+  expect(
+    snapshot.occurrences.find((row) => row.logical_path === "."),
+  ).toMatchObject({
+    format_metadata: {
+      dependencies: [
+        { image_id: 1, version_text: "2.1.3+4" },
+        { image_id: 2, version_text: "3.0.0+0" },
+      ],
+    },
+  });
+  expect(
+    snapshot.occurrences
+      .filter((row) => row.logical_path !== ".")
+      .map((row) => row.logical_path),
+  ).toEqual(["payload.bin", "protected-tlv.bin", "tlv.bin"]);
+});

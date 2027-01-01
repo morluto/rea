@@ -159,6 +159,13 @@ export class McubootArtifactReader extends PositionalArtifactReader<McubootMetad
     const unfilledPadding = headerPadding.findIndex(
       (byte) => byte !== paddingFill,
     );
+    const dependencyPaddingNonzeroBytes =
+      (protectedArea?.dependencyPaddingNonzeroBytes ?? 0) +
+      (unprotectedArea?.dependencyPaddingNonzeroBytes ?? 0);
+    const firstDependencyPaddingOffset =
+      protectedArea?.firstDependencyPaddingOffset ??
+      unprotectedArea?.firstDependencyPaddingOffset ??
+      null;
 
     const encryptionTlvs = [
       ...new Set([
@@ -210,6 +217,10 @@ export class McubootArtifactReader extends PositionalArtifactReader<McubootMetad
     if (unfilledPadding !== -1)
       limitations.push(
         `The ${String(headerPadding.length)} byte(s) between the MCUboot image_header and the payload are neither all 0x00 nor all 0xff, with the first byte that breaks the fill at file offset ${String(MCUBOOT_HEADER_MIN_BYTES + unfilledPadding)}. These bytes are not exposed as entries.`,
+      );
+    if (firstDependencyPaddingOffset !== null)
+      limitations.push(
+        `${String(dependencyPaddingNonzeroBytes)} nonzero padding byte(s) in MCUboot dependency TLV(s), starting at file offset ${String(firstDependencyPaddingOffset)}, were not decoded.`,
       );
     if (trailingBytes > 0)
       limitations.push(
@@ -307,6 +318,7 @@ export class McubootArtifactReader extends PositionalArtifactReader<McubootMetad
           hasInvalidDigest ||
           firstNonErased !== undefined ||
           unfilledPadding !== -1 ||
+          firstDependencyPaddingOffset !== null ||
           encrypted
             ? "unknown"
             : "complete",

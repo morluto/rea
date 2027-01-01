@@ -158,7 +158,10 @@ Bytes from offset 32 up to `ih_hdr_size` are header padding. `imgtool
 option, `imgtool` requires zeros there. Padding that is entirely `0x00` or
 `0xff` is not reported. Anything else, including a fill from another
 `--erased-val`, adds a limitation with the offset of the first byte that breaks
-the fill and leaves coverage `unknown`.
+the fill and leaves coverage `unknown`. Nonzero bytes in the three reserved
+padding bytes (`_pad1`, `_pad2`) between `image_id` and `image_min_version` in
+a `DEPENDENCY` (`0x40`) TLV record likewise add a limitation naming the byte
+count and first file offset and leave coverage `unknown`.
 
 For an unencrypted, uncompressed image, extract `payload.bin` and pass it to
 `open_binary` with `format: "raw-binary"` and the target CPU architecture.
