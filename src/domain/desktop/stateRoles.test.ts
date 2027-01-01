@@ -189,33 +189,36 @@ describe("titleMatcher with many titles and changes", () => {
     expect(named("/home/ada/Archive/Photo (64).jpg")).toBe(false);
   });
 
-  it("narrows repeated filenames by their folders without losing bare names", () => {
-    const titles = [
-      ...Array.from(
-        { length: 64 },
-        (_, i) => `~/project/pkg-${i}/index.ts - Editor`,
-      ),
-      "/opt/pkg-0/index.ts - Editor",
-      "index.ts/subdir vs ~/one/README.md",
-      "~/two/README.md vs README.md",
-      "~/one/x - Editor",
-      "x - Editor",
-    ];
-    const named = titleMatcher("/home/ada", titles, [
-      { path: "/home/ada/project", physical: "/home/ada/work" },
-    ]);
-    const paths = Array.from(
-      { length: 128 },
-      (_, i) => `/home/ada/build/pkg-${i}/index.ts`,
-    );
-    expectBoundedMisses(named, paths, titles.length);
-    expect(named("/home/ada/work/pkg-63/index.ts")).toBe(true);
-    expect(named("/home/ada/work/pkg-64/index.ts")).toBe(false);
-    expect(named("/opt/pkg-0/index.ts")).toBe(true);
-    expect(named("/other/README.md")).toBe(true);
-    expect(named("/home/ada/.cache/README.md")).toBe(false);
-    expect(named("/other/x")).toBe(false);
-  });
+  it.each(["index.ts", "Meeting Notes.md", "Q1 Plan.md"])(
+    "narrows repeated %s by folder without losing bare names",
+    (name) => {
+      const titles = [
+        ...Array.from(
+          { length: 64 },
+          (_, i) => `~/project/pkg-${i}/${name} - Editor`,
+        ),
+        `/opt/pkg-0/${name} - Editor`,
+        "index.ts/subdir vs ~/one/README.md",
+        "~/two/README.md vs README.md",
+        "~/one/x - Editor",
+        "x - Editor",
+      ];
+      const named = titleMatcher("/home/ada", titles, [
+        { path: "/home/ada/project", physical: "/home/ada/work" },
+      ]);
+      const paths = Array.from(
+        { length: 128 },
+        (_, i) => `/home/ada/build/pkg-${i}/${name}`,
+      );
+      expectBoundedMisses(named, paths, titles.length);
+      expect(named(`/home/ada/work/pkg-63/${name}`)).toBe(true);
+      expect(named(`/home/ada/work/pkg-64/${name}`)).toBe(false);
+      expect(named(`/opt/pkg-0/${name}`)).toBe(true);
+      expect(named("/other/README.md")).toBe(true);
+      expect(named("/home/ada/.cache/README.md")).toBe(false);
+      expect(named("/other/x")).toBe(false);
+    },
+  );
 
   it("keeps exact path and filename boundaries across a long title history", () => {
     const physical = "/home/ada/work";
@@ -229,6 +232,11 @@ describe("titleMatcher with many titles and changes", () => {
         ...titles,
         "~/project/x - Editor",
         "新建 1.txt - Editor",
+        "新建 2.txt - Editor",
+        "~/project/新建 3.txt - Editor",
+        "(draft) Notes.md - Editor",
+        "~/project/draft - Editor",
+        "~/other/draft - Editor",
         "𐐀e\u0301.md - Editor",
         "notes.txt.bak - Editor",
         "~/other/readme.md - Editor",
@@ -244,7 +252,9 @@ describe("titleMatcher with many titles and changes", () => {
       expect(named(`/home/ada/elsewhere/${i}.ts`)).toBe(false);
     }
     expect(named(`${physical}/x`)).toBe(true);
-    expect(named(`${physical}/新建 1.txt`)).toBe(true);
+    expect(named("/other/新建 1.txt")).toBe(true);
+    expect(named("/other/(draft) Notes.md")).toBe(true);
+    expect(named("/other/新建 3.txt")).toBe(false);
     expect(named(`${physical}/𐐀e\u0301.md`)).toBe(true);
     expect(named(`${physical}/e\u0301.md`)).toBe(false);
     expect(named(`${physical}/notes.txt`)).toBe(false);

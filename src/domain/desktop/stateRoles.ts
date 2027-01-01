@@ -165,7 +165,8 @@ export const roleFacts = (
 const FILENAME_CHARACTER = /[\p{L}\p{M}\p{N}._~-]/u;
 
 const FILENAME_RUNS = new RegExp(`${FILENAME_CHARACTER.source}+`, "gu");
-const SIMPLE_FILENAME = new RegExp(`^${FILENAME_RUNS.source}$`, "u");
+const LEADING_PART = new RegExp(`^${FILENAME_RUNS.source}`, "u");
+const MIN_BARE_NAME = 3;
 const MIN_INDEXED_TITLES = 32;
 const MIN_INDEXED_PATHS = 32;
 const MAX_INDEXED_PARTS = 16_384;
@@ -184,7 +185,6 @@ const indexTitles = (titles: readonly string[]): TitleIndex | undefined => {
     for (const match of title.matchAll(FILENAME_RUNS)) {
       const part = match[0];
       if (
-        part.length >= 3 &&
         title[match.index - 1] !== "/" &&
         title[match.index + part.length] !== "/"
       )
@@ -231,12 +231,13 @@ const candidateTitles = (
   { parts, bareTitles }: TitleIndex,
 ) => {
   let spelling = name;
-  if (SIMPLE_FILENAME.test(name)) {
-    const matches = parts.get(name);
+  const first = LEADING_PART.exec(name)?.[0];
+  if (first !== undefined) {
+    const matches = parts.get(first);
     if (matches === undefined || matches?.length === 1) return matches;
-    const bare = bareTitles.get(name);
-    if (bare !== undefined) return bare;
-    spelling = path;
+    const bare = bareTitles.get(first);
+    if (bare === undefined || name.length < MIN_BARE_NAME) spelling = path;
+    else if (first === name) return bare;
   }
   for (const part of spelling.match(FILENAME_RUNS) ?? []) {
     const matches = parts.get(part);
@@ -259,7 +260,7 @@ const namedInTitles = (
   if (candidates === undefined) return false;
   const matches = (title: string) =>
     title.includes(name) &&
-    ((name.length >= 3 && spelledIn(title, name)) ||
+    ((name.length >= MIN_BARE_NAME && spelledIn(title, name)) ||
       (relative !== null && spelledIn(title, `~/${relative}`)) ||
       spelledIn(title, path));
   return (candidates ?? titles).some(matches);
