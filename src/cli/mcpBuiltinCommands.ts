@@ -72,6 +72,8 @@ export const reportUnknownMcpSubcommand = (
   if (
     entry !== "mcp" ||
     !subcommand ||
+    global.flags.has("--help") ||
+    global.flags.has("-h") ||
     MCP_SUBCOMMANDS.has(subcommand) ||
     arguments_.some(
       (token, index) =>

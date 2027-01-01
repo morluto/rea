@@ -565,15 +565,9 @@ const discoveryAnswer = (
   const mcp = integrationIndex(command, cli.name, "mcp");
   if (mcp >= 0) {
     const subcommand = command[mcp + 1];
-    if (!subcommand) {
-      const name = `${cli.name} mcp`;
-      if (flags.has("--schema") && !help)
-        return discoveryFailureAnswer(name, global, invocation, {
-          code: "PARSE_ERROR",
-          message: `--schema requires a subcommand. Use '${name} add --schema' for the registration schema or '${name} --help' for available commands.`,
-        });
-      return answer(
-        formatCommandListHelp(name, {
+    const helpPage = () =>
+      answer(
+        formatCommandListHelp(`${cli.name} mcp`, {
           description: MCP_GROUP_DESCRIPTION,
           commands: [...MCP_SUBCOMMANDS].map(([name, { description }]) => ({
             name,
@@ -582,14 +576,23 @@ const discoveryAnswer = (
           globalOptions: { formats: CLI_DOCUMENT_OUTPUT_FORMATS },
         }),
       );
+    if (!subcommand) {
+      const name = `${cli.name} mcp`;
+      if (flags.has("--schema") && !help)
+        return discoveryFailureAnswer(name, global, invocation, {
+          code: "PARSE_ERROR",
+          message: `--schema requires a subcommand. Use '${name} add --schema' for the registration schema or '${name} --help' for available commands.`,
+        });
+      return helpPage();
     }
-    return help && subcommand === "doctor"
+    if (!help) return undefined;
+    return subcommand === "doctor"
       ? answer(
           formatCommandHelp(`${cli.name} mcp doctor`, {
             description: MCP_SUBCOMMANDS.get("doctor")!.description,
           }),
         )
-      : undefined;
+      : helpPage();
   }
   if (flags.has("--version") && !help)
     return answer(PRODUCT_IDENTITY.packageVersion);

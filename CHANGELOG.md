@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Show the `mcp` group help when `--help` or `-h` follows an unknown or mistyped MCP subcommand instead of reporting `COMMAND_NOT_FOUND`.
+
 - Let a cancelled JVM member page read return while a previous file close is retried. [#26916](https://github.com/morluto/rea/pull/26916) Thanks @XiaoBinGan.
 
 - Let cancelled ELF note, dependency, unwind, build-config and kernel-module inspections return while a previous file close finishes. [#26897](https://github.com/morluto/rea/pull/26897) Thanks @XiaoBinGan.
