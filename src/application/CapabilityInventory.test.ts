@@ -160,6 +160,22 @@ const entry = (
   return found;
 };
 
+const declared = (
+  operations: readonly string[],
+  unavailable: Readonly<Record<string, string>> = {},
+) => [
+  ...operations.map((operation) => ({
+    operation,
+    available: true,
+    reason: null,
+  })),
+  ...Object.entries(unavailable).map(([operation, reason]) => ({
+    operation,
+    available: false,
+    reason,
+  })),
+];
+
 it("reports the active resource session's dispatch policy without limiting independent tools", () => {
   const resourceStatus = {
     ...status({ open: true }),
@@ -503,59 +519,21 @@ describe("compact tool availability", () => {
     const availableIndex = compact.groups.findIndex((group) => group.available);
     if (availableIndex < 0) throw new Error("Expected an available tool group");
 
-    const malformedInventories = [
-      {
-        ...compact,
-        groups: compact.groups.map((group, index) =>
-          index === 0
-            ? { ...group, effects: [...group.effects, "unknown_effect"] }
-            : group,
-        ),
-      },
-      {
-        ...compact,
-        groups: compact.groups.map((group, index) =>
-          index === 0
-            ? {
-                ...group,
-                annotations: [...group.annotations, "unknown_hint"],
-              }
-            : group,
-        ),
-      },
-      {
-        ...compact,
-        groups: compact.groups.map((group, index) =>
-          index === 0 ? { ...group, names: [] } : group,
-        ),
-      },
-      {
-        ...compact,
-        groups: compact.groups.map((group, index) =>
-          index === 0 ? { ...group, names: [""] } : group,
-        ),
-      },
-      {
-        ...compact,
-        groups: compact.groups.map((group, index) =>
-          index === availableIndex
-            ? { ...group, reason: "provider_missing" }
-            : group,
-        ),
-      },
-      {
-        ...compact,
-        groups: compact.groups.map((group, index) =>
-          index === availableIndex
-            ? { ...group, remediation: "unexpected remediation" }
-            : group,
-        ),
-      },
-    ];
-    for (const malformed of malformedInventories)
-      expect(toolAvailabilityInventory.safeParse(malformed).success).toBe(
-        false,
-      );
+    for (const [index, change] of [
+      [0, { effects: [...firstGroup.effects, "unknown_effect"] }],
+      [0, { annotations: [...firstGroup.annotations, "unknown_hint"] }],
+      [0, { names: [] }],
+      [0, { names: [""] }],
+      [availableIndex, { reason: "provider_missing" }],
+      [availableIndex, { remediation: "unexpected remediation" }],
+    ] as const) {
+      const groups: unknown[] = [...compact.groups];
+      groups[index] = { ...compact.groups[index], ...change };
+      expect(
+        toolAvailabilityInventory.safeParse({ ...compact, groups }).success,
+        JSON.stringify(change),
+      ).toBe(false);
+    }
 
     const inheritedGroup = compact.groups.find(
       (group) => group.client_requirements === undefined,
@@ -582,11 +560,11 @@ describe("compact tool availability", () => {
 });
 
 it("reports target restrictions for navigation modes even when providers are declared", () => {
-  const capabilities = [
+  const capabilities = declared([
     "current_document",
     "current_address",
     "resolve_containing_procedure",
-  ].map((operation) => ({ operation, available: true, reason: null }));
+  ]);
   for (const kind of ["artifact", "archive"] as const) {
     const navigation = entry(
       "get_navigation_context",
@@ -624,15 +602,11 @@ describe("partial navigation availability", () => {
     });
   });
   it("allows explicit documents when the provider has no current-document getter", () => {
-    const capabilities = [
+    const capabilities = declared([
       "current_document",
       "current_address",
       "resolve_containing_procedure",
-    ].map((operation) => ({
-      operation,
-      available: true,
-      reason: null,
-    }));
+    ]);
     expect(
       entry("get_navigation_context", openExecutableStatus(capabilities)),
     ).toMatchObject({
@@ -762,170 +736,112 @@ it("reports host denial before target mismatch but keeps composed workflow prere
   ).toBe("target_required");
 });
 
-describe("binary_overview capability requirements", () => {
-  it("admits a native overview without requiring full inventory operations", () => {
-    expect(
-      entry(
-        "binary_overview",
-        openExecutableStatus([
-          {
-            operation: "read_binary_inventory_summary",
-            available: true,
-            reason: null,
-          },
-        ]),
-      ),
-    ).toMatchObject({ available: true, reason: "available" });
-  });
-  it("admits a provider with current_document and other mandatory capabilities", () => {
-    const capabilities = [
-      "current_document",
-      "list_procedures",
-      "list_strings",
-    ].map((operation) => ({ operation, available: true, reason: null }));
-    expect(
-      entry("binary_overview", openExecutableStatus(capabilities)),
-    ).toMatchObject({
+describe("workflow capability requirements", () => {
+  it.each([
+    [
+      "binary_overview with only an inventory summary",
+      "binary_overview",
+      declared(["read_binary_inventory_summary"]),
+    ],
+    [
+      "binary_overview with current_document",
+      "binary_overview",
+      declared(["current_document", "list_procedures", "list_strings"]),
+    ],
+    [
+      "binary_overview with list_documents",
+      "binary_overview",
+      declared(["list_documents", "list_procedures", "list_strings"]),
+    ],
+    [
+      "binary_overview with an unavailable segment facet",
+      "binary_overview",
+      declared(["list_documents", "list_procedures", "list_strings"], {
+        list_segments: "This upstream profile does not expose segments.",
+      }),
+    ],
+    [
+      "trace_feature without owner lookup",
+      "trace_feature",
+      declared(["search_strings", "search_procedures", "xrefs"]),
+    ],
+  ] as const)("admits %s", (_label, name, capabilities) => {
+    expect(entry(name, openExecutableStatus(capabilities))).toMatchObject({
       available: true,
       reason: "available",
       remediation: null,
     });
   });
 
-  it("admits a provider with list_documents and other mandatory capabilities", () => {
-    const capabilities = [
-      "list_documents",
-      "list_procedures",
-      "list_strings",
-    ].map((operation) => ({ operation, available: true, reason: null }));
-    expect(
-      entry("binary_overview", openExecutableStatus(capabilities)),
-    ).toMatchObject({
-      available: true,
-      reason: "available",
-      remediation: null,
-    });
-  });
-
-  it("reports document selection remediation when neither current_document nor list_documents is declared", () => {
-    const capabilities = [
-      "list_segments",
-      "list_procedures",
-      "list_strings",
-    ].map((operation) => ({ operation, available: true, reason: null }));
-    expect(
-      entry("binary_overview", openExecutableStatus(capabilities)),
-    ).toMatchObject({
-      available: false,
-      reason: "provider_missing",
-      remediation: expect.stringMatching(
-        /configure.*provider.*current_document.*list_documents/i,
-      ),
-    });
-  });
-
-  it("keeps binary overview available when a declared segment facet is unavailable", () => {
-    const capabilities = [
+  it.each([
+    [
+      "binary_overview without document selection",
+      "binary_overview",
+      declared(["list_segments", "list_procedures", "list_strings"]),
       {
-        operation: "list_segments",
-        available: false,
-        reason: "This upstream profile does not expose segment enumeration.",
+        reason: "provider_missing",
+        remediation: expect.stringMatching(
+          /configure.*provider.*current_document.*list_documents/iu,
+        ),
       },
-      { operation: "list_documents", available: true, reason: null },
-      { operation: "list_procedures", available: true, reason: null },
-      { operation: "list_strings", available: true, reason: null },
-    ];
-    expect(
-      entry("binary_overview", openExecutableStatus(capabilities)),
-    ).toMatchObject({ available: true, reason: "available" });
-  });
-
-  it("reports provider_unavailable when declared document selection capability is unavailable", () => {
-    const capabilities = [
-      { operation: "list_segments", available: true, reason: null },
+    ],
+    [
+      "binary_overview with unavailable document selection",
+      "binary_overview",
+      declared(["list_segments", "list_procedures", "list_strings"], {
+        current_document: "Document view is closed",
+      }),
       {
-        operation: "current_document",
-        available: false,
-        reason: "Document view is closed",
+        reason: "provider_unavailable",
+        remediation: expect.stringMatching(/^Document view is closed$/u),
       },
-      { operation: "list_procedures", available: true, reason: null },
-      { operation: "list_strings", available: true, reason: null },
-    ];
-    expect(
-      entry("binary_overview", openExecutableStatus(capabilities)),
-    ).toMatchObject({
-      available: false,
-      reason: "provider_unavailable",
-      remediation: "Document view is closed",
-    });
-  });
-});
-
-describe("trace_feature requirements", () => {
-  const capabilities = (operations: readonly string[]) =>
-    operations.map((operation) => ({
-      operation,
-      available: true,
-      reason: null,
-    }));
-
-  it("remains available when owner lookup is unavailable", () => {
-    expect(
-      entry(
-        "trace_feature",
-        openExecutableStatus(
-          capabilities(["search_strings", "search_procedures", "xrefs"]),
-        ),
-      ),
-    ).toMatchObject({ available: true, reason: "available" });
-  });
-
-  it("needs the search operations the workflow actually calls", () => {
-    expect(
-      entry(
-        "trace_feature",
-        openExecutableStatus(
-          capabilities([
-            "search_strings",
-            "search_procedures",
-            "xrefs",
-            "resolve_containing_procedure",
-          ]),
-        ),
-      ),
-    ).toMatchObject({ available: true, reason: "available" });
-  });
-
-  it.each(["search_strings", "search_procedures"])(
-    "is unavailable without %s",
-    (missing) => {
-      const operations = [
-        "search_strings",
-        "search_procedures",
+    ],
+    [
+      "trace_feature without search_strings",
+      "trace_feature",
+      declared(["search_procedures", "xrefs", "resolve_containing_procedure"]),
+      {
+        reason: "provider_missing",
+        remediation: expect.stringMatching(/search_strings/u),
+      },
+    ],
+    [
+      "trace_feature without search_procedures",
+      "trace_feature",
+      declared(["search_strings", "xrefs", "resolve_containing_procedure"]),
+      {
+        reason: "provider_missing",
+        remediation: expect.stringMatching(/search_procedures/u),
+      },
+    ],
+    [
+      "trace_feature without xrefs",
+      "trace_feature",
+      declared(["search_strings", "search_procedures"]),
+      {
+        reason: "provider_missing",
+        remediation: expect.stringMatching(/xrefs/u),
+      },
+    ],
+    [
+      "trace_feature with only list operations",
+      "trace_feature",
+      declared([
+        "list_strings",
+        "list_procedures",
         "xrefs",
         "resolve_containing_procedure",
-      ].filter((operation) => operation !== missing);
-
-      expect(
-        entry("trace_feature", openExecutableStatus(capabilities(operations))),
-      ).toMatchObject({ available: false, reason: "provider_missing" });
-    },
-  );
-
-  it("is unavailable when only the list operations exist", () => {
-    expect(
-      entry(
-        "trace_feature",
-        openExecutableStatus(
-          capabilities([
-            "list_strings",
-            "list_procedures",
-            "xrefs",
-            "resolve_containing_procedure",
-          ]),
-        ),
-      ),
-    ).toMatchObject({ available: false, reason: "provider_missing" });
+      ]),
+      {
+        reason: "provider_missing",
+        remediation: expect.stringMatching(/search_strings/u),
+      },
+    ],
+  ] as const)("refuses %s", (_label, name, capabilities, refusal) => {
+    expect(entry(name, openExecutableStatus(capabilities))).toMatchObject({
+      available: false,
+      ...refusal,
+    });
   });
 });
 
@@ -1179,7 +1095,7 @@ describe("summary tool availability", () => {
 });
 
 describe("declared contract availability", () => {
-  const declared = TOOL_CONTRACTS.flatMap((contract) =>
+  const contracts = TOOL_CONTRACTS.flatMap((contract) =>
     "availability" in contract && contract.availability !== undefined
       ? [{ name: contract.name, availability: contract.availability }]
       : [],
@@ -1204,7 +1120,7 @@ describe("declared contract availability", () => {
         fridaInstrumentation: failed,
       },
     });
-    const standalone = declared.filter(
+    const standalone = contracts.filter(
       ({ availability }) => availability === "standalone",
     );
     expect(standalone.length).toBeGreaterThan(0);
@@ -1254,7 +1170,7 @@ describe("declared contract availability", () => {
   });
 
   it("refuses each host-restricted declaration on an unsupported host before its configuration", () => {
-    const hosted = declared.flatMap(({ name, availability }) =>
+    const hosted = contracts.flatMap(({ name, availability }) =>
       typeof availability === "string" ? [] : [{ name, ...availability }],
     );
     expect(hosted.length).toBeGreaterThan(0);

@@ -1,10 +1,14 @@
 import { createHash } from "node:crypto";
 import { expect, it } from "vitest";
-import { windowsNativeArtifactFixture } from "../../tests/fixtures/windowsNativeArtifact.js";
+import {
+  windowsDelayImportFixture,
+  windowsNativeArtifactFixture,
+} from "../../tests/fixtures/windowsNativeArtifact.js";
 import {
   createWindowsNativeManifest,
   parseWindowsNativeManifest,
   validateWindowsNativeArtifact,
+  validateWindowsNativeDelayImports,
 } from "./windowsNativeArtifact.js";
 
 it("produces and admits the exact manifest/byte identity", () => {
@@ -124,3 +128,200 @@ it.each([2, 32, 63, 64])(
     });
   },
 );
+
+type DelayImports = ReturnType<typeof windowsDelayImportFixture>;
+
+const separateHandleSection = ({
+  bytes,
+  section,
+  descriptors,
+}: DelayImports) => {
+  const extended = Buffer.alloc(bytes.length + 8);
+  bytes.copy(extended);
+  extended.writeUInt16LE(3, 70);
+  extended.writeUInt32LE(0x4000_0040, section + 36);
+  const handles = section + 80;
+  extended.write(".data", handles, "ascii");
+  extended.writeUInt32LE(8, handles + 8);
+  extended.writeUInt32LE(0x3000, handles + 12);
+  extended.writeUInt32LE(8, handles + 16);
+  extended.writeUInt32LE(bytes.length, handles + 20);
+  extended.writeUInt32LE(0xc000_0040, handles + 36);
+  extended.writeUInt32LE(0x3000, descriptors + 8);
+  return extended;
+};
+
+it.each<[string, (file: DelayImports) => Buffer | void]>([
+  ["a complete table", () => undefined],
+  [
+    "a module handle in the zero-filled section tail",
+    ({ bytes, section, descriptors }) => {
+      bytes.writeUInt32LE(200, section + 8);
+      bytes.writeUInt32LE(0x10c0, descriptors + 8);
+    },
+  ],
+  [
+    "a module handle that crosses into the zero-filled tail",
+    ({ bytes, section, descriptors }) => {
+      bytes.writeUInt32LE(200, section + 8);
+      bytes.writeUInt32LE(0x10bc, descriptors + 8);
+    },
+  ],
+  [
+    "a directory that ends without an empty descriptor",
+    ({ bytes, directory }) => {
+      bytes.writeUInt32LE(32, directory + 4);
+    },
+  ],
+  ["read-only names beside a writable module handle", separateHandleSection],
+])("admits delay imports with %s", (_label, change) => {
+  const file = windowsDelayImportFixture();
+  const bytes = change(file) ?? file.bytes;
+  expect(validateWindowsNativeDelayImports(bytes)).toEqual({
+    ok: true,
+    value: undefined,
+  });
+});
+
+const MODULE_HANDLE = "module handle outside writable PE data";
+const ADDRESS_TABLE = "address table outside writable PE data";
+const UNSUPPORTED = "unsupported bound/unload/timestamp delay-import fields";
+
+it.each<[string, string, (file: DelayImports) => void]>([
+  [
+    "a nonzero module handle that crosses into the zero-filled tail",
+    MODULE_HANDLE,
+    ({ bytes, section, descriptors }) => {
+      bytes.writeUInt32LE(200, section + 8);
+      bytes.writeUInt32LE(0x10bc, descriptors + 8);
+      bytes[descriptors + 188] = 1;
+    },
+  ],
+  [
+    "a nonzero low module handle byte",
+    MODULE_HANDLE,
+    ({ bytes, descriptors }) => {
+      bytes.writeBigUInt64LE(1n, descriptors + 160);
+    },
+  ],
+  [
+    "a nonzero high module handle byte",
+    MODULE_HANDLE,
+    ({ bytes, descriptors }) => {
+      bytes.writeBigUInt64LE(1n << 56n, descriptors + 160);
+    },
+  ],
+  [
+    "a module handle past its section",
+    MODULE_HANDLE,
+    ({ bytes, descriptors }) => {
+      bytes.writeUInt32LE(0x10c0, descriptors + 8);
+    },
+  ],
+  [
+    "a module handle in a read-only section",
+    MODULE_HANDLE,
+    ({ bytes, section }) => {
+      bytes.writeUInt32LE(0x4000_0040, section + 36);
+    },
+  ],
+  [
+    "a bound import table",
+    UNSUPPORTED,
+    ({ bytes, descriptors }) => {
+      bytes.writeUInt32LE(1, descriptors + 20);
+    },
+  ],
+  [
+    "an unload table",
+    UNSUPPORTED,
+    ({ bytes, descriptors }) => {
+      bytes.writeUInt32LE(1, descriptors + 24);
+    },
+  ],
+  [
+    "a timestamp",
+    UNSUPPORTED,
+    ({ bytes, descriptors }) => {
+      bytes.writeUInt32LE(1, descriptors + 28);
+    },
+  ],
+  [
+    "a DLL name past its section",
+    "unreadable or unterminated delay-import DLL name",
+    ({ bytes, descriptors }) => {
+      bytes.writeUInt32LE(0x10c0, descriptors + 4);
+    },
+  ],
+  [
+    "a second descriptor past the declared directory",
+    "unterminated delay-import directory",
+    ({ bytes, directory, descriptors }) => {
+      bytes.writeUInt32LE(32, directory + 4);
+      bytes.writeUInt32LE(1, descriptors + 32);
+    },
+  ],
+  [
+    "an address table past its file data",
+    ADDRESS_TABLE,
+    ({ bytes, delaySection }) => {
+      bytes.writeUInt32LE(40, delaySection + 8);
+    },
+  ],
+  [
+    "an address table in a read-only section",
+    ADDRESS_TABLE,
+    ({ bytes, delaySection }) => {
+      bytes.writeUInt32LE(0x4000_0040, delaySection + 36);
+    },
+  ],
+  [
+    "an address table in an unreadable section",
+    ADDRESS_TABLE,
+    ({ bytes, delaySection }) => {
+      bytes.writeUInt32LE(0x8000_0040, delaySection + 36);
+    },
+  ],
+  [
+    "a directory in an unreadable section",
+    "unreadable delay-import directory",
+    ({ bytes, section }) => {
+      bytes.writeUInt32LE(0x8000_0040, section + 36);
+    },
+  ],
+  [
+    "nonzero address table padding",
+    ADDRESS_TABLE,
+    ({ bytes }) => {
+      bytes[bytes.length - 1] = 1;
+    },
+  ],
+  [
+    "an address table shorter than its name table",
+    ADDRESS_TABLE,
+    ({ bytes, delaySlots }) => {
+      bytes.writeBigUInt64LE(0n, delaySlots + 8);
+    },
+  ],
+  [
+    "an empty import name",
+    ADDRESS_TABLE,
+    ({ bytes, descriptors }) => {
+      bytes[descriptors + 106] = 0;
+    },
+  ],
+  [
+    "no directory",
+    "no valid delay-import directory",
+    ({ bytes, directory }) => {
+      bytes.fill(0, directory, directory + 8);
+    },
+  ],
+])("rejects delay imports with %s", (_label, message, change) => {
+  const file = windowsDelayImportFixture();
+  change(file);
+  expect(validateWindowsNativeDelayImports(file.bytes)).toMatchObject({
+    ok: false,
+    error: { message: expect.stringContaining(message) },
+  });
+});

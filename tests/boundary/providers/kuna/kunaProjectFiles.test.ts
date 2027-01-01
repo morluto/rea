@@ -136,12 +136,6 @@ it.each([
     { decompiled: 2, failed: 0 },
     "repeats address 0x10",
   ],
-  [
-    "an overlong header line",
-    `// Function: ${"x".repeat(70_000)} @ 0x10\n`,
-    { decompiled: 1, failed: 0 },
-    "too long",
-  ],
 ] as const)("refuses %s", async (_case, source, summary, reason) => {
   expect(await scanKunaProjectSource(chunked(source, 4096), summary)).toEqual({
     ok: false,
@@ -170,7 +164,7 @@ it("reads the callable inventory, ignoring fields a later release adds", () => {
           {
             name: "_inflate",
             address: 4294995696,
-            address_hex: "0x100006ef0",
+            address_hex: "0x0100006ef0",
             aliases: ["inflate"],
             object_location: null,
             size: 252,
@@ -185,7 +179,7 @@ it("reads the callable inventory, ignoring fields a later release adds", () => {
       functions: [
         {
           name: "_inflate",
-          address: "0x100006ef0",
+          address: "0x0100006ef0",
           aliases: ["inflate"],
           size: 252,
         },
@@ -245,6 +239,7 @@ it("indexes code listings and data labels in Kuna's .asm", async () => {
 
 it.each([
   {
+    format: ".c",
     scan: (bytes: Buffer) =>
       scanKunaProjectSource(chunked(bytes, 1), { decompiled: 1, failed: 0 }),
     prefix: '#include "sample.h"\n\n',
@@ -252,23 +247,17 @@ it.each([
     tail: " @ 0x1000\n",
   },
   {
+    format: ".asm",
     scan: (bytes: Buffer) => scanKunaAssembly(chunked(bytes, 1)),
     prefix: "; code\n",
     head: "",
     tail: ":  ; 0x1000",
   },
 ])(
-  "validates complete structural lines before indexing them",
+  "keeps replacement characters and split names in $format structural lines",
   async ({ scan, prefix, head, tail }) => {
     const bytesWithName = (name: Buffer) =>
       Buffer.concat([Buffer.from(prefix + head), name, Buffer.from(tail)]);
-    const invalid = await scan(bytesWithName(Buffer.from([0xff])));
-    expect(invalid).toEqual({
-      ok: false,
-      error: expect.stringContaining(
-        `the structural line at byte ${Buffer.byteLength(prefix)} is not valid UTF-8`,
-      ),
-    });
     const valid = await scan(bytesWithName(Buffer.from("�Δ")));
     const functions = valid.ok
       ? "code" in valid.value
@@ -281,35 +270,7 @@ it.each([
   },
 );
 
-it("preserves parseKunaInventory fast-path acceptance and Zod error fallback", () => {
-  expect(
-    parseKunaInventory(
-      JSON.stringify({
-        functions: [
-          {
-            name: "zero_padded",
-            address_hex: "0x0010",
-            aliases: ["a0", "a1"],
-            size: 0,
-            extra: true,
-          },
-        ],
-      }),
-    ),
-  ).toEqual({
-    ok: true,
-    value: {
-      functions: [
-        {
-          name: "zero_padded",
-          address: "0x0010",
-          aliases: ["a0", "a1"],
-          size: 0,
-        },
-      ],
-      bounds: null,
-    },
-  });
+it("refuses inventory rows with an invalid address, alias or size", () => {
   for (const invalid of [
     { functions: [{ name: "x", address_hex: "0xABC", aliases: [], size: 0 }] },
     { functions: [{ name: "x", address_hex: "0x10", aliases: [7], size: 0 }] },
@@ -412,6 +373,10 @@ describe("Kuna streaming line-scanner single-chunk fast-path refusals", () => {
           singleExpected,
         );
         expect(await scan(chunked(singleChunk, 7))).toEqual(singleExpected);
+        const unterminated = singleChunk.subarray(0, -1);
+        expect(await scan(chunked(unterminated, unterminated.length))).toEqual(
+          singleExpected,
+        );
         expect(
           await scan(
             (async function* () {

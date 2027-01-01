@@ -34,6 +34,7 @@ import { registerNativeCallCommands } from "./nativeCallCommands.js";
 import { NATIVE_TOOL_CONTRACTS } from "../contracts/native/nativeToolContracts.js";
 import { registerContractCommand } from "./contractCommand.js";
 import { runOnSessionTarget } from "./contractCommandRunners.js";
+import { PRODUCER_LIMITS_HELP } from "./producerLimitsOption.js";
 
 const nativeRegistrar = (
   cli: CliInstance,
@@ -97,7 +98,9 @@ const registerNativeUiCommands = (register: NativeRegistrar): void => {
     description:
       "Sample one already-running Windows PE process read-only by PID (memory, CPU, threads, handles, GDI/USER, modules)",
     sessionTarget: { description: "Local Windows PE executable path" },
+    jsonText: ["producer_limits"],
     fields: {
+      producer_limits: { description: PRODUCER_LIMITS_HELP },
       pid: { description: "Existing Windows application PID" },
       duration_ms: {
         description:

@@ -1,23 +1,15 @@
-import {
-  canonicalOutputSchema,
-  withCanonicalOutputSchema,
-} from "../../fixtures/canonicalOutputSchema.js";
-import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { canonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { INLINE_EVIDENCE_MCP_ENVIRONMENT } from "../../../scripts/lib/mcp-verification-environment.mjs";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { mkdir, writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
-import { afterAll, expect, onTestFinished } from "vitest";
+import { join } from "node:path";
+import { expect } from "vitest";
 
 import { toolContract } from "../../../src/contracts/toolContracts.js";
+import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest, type TestCli } from "../../support/cli/cliFixture.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
-
-const schemaValidation = createMcpSchemaValidation();
-afterAll(() => schemaValidation.clear());
 
 const compareContract = toolContract("compare_application_versions");
 const analyzeContract = toolContract("analyze_javascript_application");
@@ -58,55 +50,11 @@ const runJson = async (
     },
   });
 };
-const connectMcp = async (root: string) => {
-  const client = new Client(
-    {
-      name: "application-input-identities",
-      version: "1",
-    },
-    { jsonSchemaValidator: schemaValidation },
-  );
-  const transport = new StdioClientTransport({
-    command: process.execPath,
-    args: [resolve("scripts/rea.mjs"), "mcp"],
-    cwd: root,
-    env: {
-      PATH: process.env.PATH ?? "",
-      HOME: root,
-      XDG_CONFIG_HOME: join(root, "config"),
-      XDG_CACHE_HOME: join(root, "cache"),
-      REA_LOG_LEVEL: "silent",
-      ...INLINE_EVIDENCE_MCP_ENVIRONMENT,
-    },
-  });
-  onTestFinished(async () => {
-    try {
-      await client.close();
-    } finally {
-      await transport.close();
-    }
-  });
-  await client.connect(transport);
-  const tools = new Map(
-    (await client.listTools()).tools.map((tool) => [tool.name, tool]),
-  );
-  const call = (name: string, arguments_: Record<string, unknown> = {}) => {
-    const definition = tools.get(name);
-    if (definition === undefined)
-      throw new Error(`Missing advertised tool ${name}`);
-    return client.callTool(
-      { name, arguments: arguments_ },
-      { toolDefinition: withCanonicalOutputSchema(definition) },
-    );
-  };
-  return { client, tools, call };
-};
-
 type Application = ReturnType<typeof analyzeContract.outputSchema.parse>;
 type WorkflowContext = {
   cli: TestCli;
   root: string;
-  call: Awaited<ReturnType<typeof connectMcp>>["call"];
+  call: Awaited<ReturnType<typeof connectLocalToolsMcp>>["call"];
   application: Application;
   other: Application;
   reference: { kind: string; evidence_id: string };
@@ -347,7 +295,10 @@ cliTest(
       join(right, "main.mjs"),
       "export function get() { return { observed: 2 }; }\n",
     );
-    const { client, tools, call } = await connectMcp(root);
+    const { client, call } = await connectLocalToolsMcp(
+      INLINE_EVIDENCE_MCP_ENVIRONMENT,
+    );
+    const { tools } = await client.listTools();
     const first = await call("analyze_javascript_application", {
       detail: "complete",
       input_path: left,
@@ -378,7 +329,7 @@ cliTest(
       "compare_javascript_export_shapes",
       "trace_application_feature",
     ]) {
-      const definition = tools.get(name);
+      const definition = tools.find((tool) => tool.name === name);
       if (definition === undefined) throw new Error("Missing workflow schema");
       expect(ajv.validateSchema(definition.inputSchema)).toBe(true);
       const { $schema, ...outputKeywords } = canonicalOutputSchema(
@@ -451,7 +402,7 @@ cliTest(
       ).isError,
     ).not.toBe(true);
     await client.ping();
-    expect((await call("close_binary")).isError).not.toBe(true);
+    expect((await call("close_binary", {})).isError).not.toBe(true);
     await client.ping();
   },
 );

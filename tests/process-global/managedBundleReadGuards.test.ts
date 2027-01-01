@@ -1,6 +1,6 @@
+import { providerlessMcp } from "../support/mcp/providerlessMcp.js";
 import { unknownTarget } from "../../src/domain/targetIdentity.js";
 import { getHeapStatistics } from "node:v8";
-import { createServer } from "../../src/server/createServer.js";
 import { parseMcpToolError } from "../fixtures/mcpToolError.js";
 import { loadNativeMatchingBundleSources } from "../../src/application/native/NativeMatchingBundleSources.js";
 import { NativeMatchingAdmission } from "../../src/application/native/NativeMatchingAdmission.js";
@@ -11,7 +11,6 @@ import {
   parseEvidence,
   evidenceSubjectInput,
 } from "../../src/domain/evidence.js";
-import { createTestBinarySession } from "../fixtures/binarySession.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
@@ -23,7 +22,6 @@ import { requireAuthenticationHeadroomSteps } from "../../src/application/JsonAu
 import { SOURCE_TO_BUNDLE_COMPARISON_EXAMPLE } from "../../src/contracts/javascript/javascriptApplicationWorkflowExamples.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { holdFirstFileRead } from "../support/holdFirstFileRead.js";
-import { linkFixtureClient } from "../support/mcp/mcpFixture.js";
 
 vi.mock("../../src/application/JsonAuthenticationHeadroom.js", { spy: true });
 vi.mock("node:v8", { spy: true });
@@ -66,29 +64,16 @@ it.each(["compare_bundles", "match_native_functions"])(
           operation,
         });
       } else {
-        const session = createTestBinarySession(() => {
-          throw new Error("Comparison must not open a target");
+        const { client, session } = await providerlessMcp();
+        const result = await client.callTool({
+          name: operation,
+          arguments: { left_bundle_path: path, right_bundle_path: path },
         });
-        const server = createServer({ kind: "session", session });
-        const client = await linkFixtureClient(server, {
-          name: "bundle-operation-refusal",
-          version: "1",
+        expect(result.isError).toBe(true);
+        expect(parseMcpToolError(result)).toMatchObject({
+          error: { code: "resource_constraint", details: { operation } },
         });
-        try {
-          const result = await client.callTool({
-            name: operation,
-            arguments: { left_bundle_path: path, right_bundle_path: path },
-          });
-          expect(result.isError).toBe(true);
-          expect(parseMcpToolError(result)).toMatchObject({
-            error: { code: "resource_constraint", details: { operation } },
-          });
-          expect(session.exportEvidenceBundle().records).toEqual([]);
-        } finally {
-          await client.close();
-          await server.close();
-          await session.close();
-        }
+        expect(session.exportEvidenceBundle().records).toEqual([]);
       }
     } finally {
       vi.mocked(requireAuthenticationHeadroomSteps).mockImplementation(

@@ -38,6 +38,7 @@ export const readReferenceSourceVcs = async (
   resources: ArtifactResourceScope,
   signal?: AbortSignal,
 ): Promise<Result<ReferenceSourceVcsInfo, ReferenceSourceReaderError>> => {
+  if (isAborted(signal)) return ok(unknownVcs());
   try {
     return await resources.run(async () => {
       try {
@@ -46,7 +47,7 @@ export const readReferenceSourceVcs = async (
         if (cause instanceof ArtifactReaderFailure) throw cause;
         return ok(unknownVcs());
       }
-    });
+    }, signal);
   } catch (cause: unknown) {
     if (!(cause instanceof ArtifactReaderFailure)) throw cause;
     return err({

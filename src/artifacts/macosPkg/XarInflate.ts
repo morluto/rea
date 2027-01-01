@@ -1,8 +1,6 @@
 import type { Transform } from "node:stream";
 import * as zlib from "node:zlib";
 
-import { Budget } from "../../domain/budget.js";
-
 import {
   MACOS_PKG_FORMAT,
   macosPkgLimitFailure,
@@ -13,7 +11,7 @@ import { err, ok, type Result } from "../../domain/result.js";
 import { nodeCodecResult } from "../../kernel/nodeCodecResult.js";
 import { reportedSystemCode } from "../../kernel/reportedSystemCode.js";
 import {
-  chargeArtifactExpansion,
+  ArtifactExpansionBudget,
   ArtifactReaderFailure,
   malformedArtifact,
 } from "../../resources/index.js";
@@ -173,7 +171,7 @@ export const createBoundedXarInflate = (
   archivedBytes: number,
 ): Transform => {
   const inflate = zlib.createInflate();
-  const budget = new Budget(maxOutputBytes);
+  const budget = new ArtifactExpansionBudget(maxOutputBytes, "memory");
   const push = inflate.push.bind(inflate);
   inflate.push = ((chunk: unknown, encoding?: BufferEncoding) => {
     if (chunk === null && inflate.bytesWritten < archivedBytes) {
@@ -191,12 +189,7 @@ export const createBoundedXarInflate = (
       return false;
     }
     if (chunk !== null && chunk !== undefined) {
-      const refusal = chargeArtifactExpansion(
-        budget,
-        (chunk as Buffer).length,
-        "memory",
-        "lower-bound",
-      );
+      const refusal = budget.charge((chunk as Buffer).length, "lower-bound");
       if (refusal !== undefined) {
         inflate.destroy(refusal);
         return false;

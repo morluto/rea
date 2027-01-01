@@ -15,7 +15,7 @@ interface PathInputCase {
   readonly issuePath: readonly string[];
 }
 
-const createMcp = async (firmwareCalls: string[], profile?: "compact") => {
+const createMcp = async (firmwareCalls: string[]) => {
   const session = createTestBinarySession(() => {
     throw new Error("Invalid path input must not acquire a binary provider");
   });
@@ -23,7 +23,6 @@ const createMcp = async (firmwareCalls: string[], profile?: "compact") => {
     { kind: "session", session },
     {
       logger: silentLogger,
-      environment: { ...process.env, REA_MCP_INPUT_SCHEMA_PROFILE: profile },
       firmwareAnalysis: {
         execute: async (request) => {
           firmwareCalls.push(request.operation);

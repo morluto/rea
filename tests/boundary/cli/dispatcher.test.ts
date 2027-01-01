@@ -214,6 +214,58 @@ describe("runtime admission dispatch", () => {
   );
 });
 
+describe("a command that does not complete", () => {
+  for (const mode of ["throw", "warn", "none"])
+    workspaceCliTest(
+      `fails when the runtime rejects under --unhandled-rejections=${mode}`,
+      async ({ processes, workspace }) => {
+        await installCliRuntime(
+          workspace,
+          'throw new Error("fixture runtime failed to load");\n',
+        );
+        const result = await processes.run(
+          process.execPath,
+          [
+            `--unhandled-rejections=${mode}`,
+            workspace.path("scripts/rea.mjs"),
+            "fixture",
+          ],
+          { cwd: workspace.root },
+        );
+        expect(result.exitCode).toBe(1);
+        expect(result.stdout).toBe("");
+        expect(result.stderr).toContain("fixture runtime failed to load");
+      },
+    );
+
+  for (const { ending, serve, exitCode, stderr } of [
+    {
+      ending: "fails when the process runs out of work first",
+      serve: "new Promise(() => {})",
+      exitCode: 13,
+      stderr: "REA stopped before the command finished.\n",
+    },
+    {
+      ending: "keeps an explicit exit",
+      serve: "process.exit()",
+      exitCode: 0,
+      stderr: "",
+    },
+  ])
+    workspaceCliTest(ending, async ({ processes, workspace }) => {
+      await installCliRuntime(
+        workspace,
+        `export const closeCliResources = () => {}; export const createCli = () => ({ serve: () => ${serve} });\n`,
+      );
+      const result = await processes.run(
+        process.execPath,
+        [workspace.path("scripts/rea.mjs"), "fixture"],
+        { cwd: workspace.root },
+      );
+      expect(result).toMatchObject({ exitCode, stdout: "", stderr });
+    });
+});
+
 describe("executable dispatcher", () => {
   workspaceCliTest(
     "does not append recovery output after stdout has begun",

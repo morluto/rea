@@ -82,7 +82,7 @@ export class FirmwareArchitectureCandidatesProvider implements FirmwareArchitect
             },
           );
         return ok(report);
-      });
+      }, options?.signal);
     } catch (cause) {
       return err(
         candidateScanFailure(

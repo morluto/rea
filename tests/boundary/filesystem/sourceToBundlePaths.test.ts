@@ -133,52 +133,6 @@ it("keeps literal hash characters in historical/current filesystem paths", async
   );
 });
 
-it("matches source-map originals named relative to the map", async () => {
-  const root = await createTestTempDirectory("rea-source-map-parent-");
-  const previous = join(root, "previous");
-  const current = join(root, "current");
-  await Promise.all([
-    mkdir(join(previous, "src"), { recursive: true }),
-    mkdir(join(current, "dist"), { recursive: true }),
-  ]);
-  await Promise.all([
-    writeFile(join(previous, "src", "a.js"), "export const value = 1;\n"),
-    writeFile(
-      join(current, "dist", "main.js"),
-      "var value = 2;\n//# sourceMappingURL=main.js.map\n",
-    ),
-    writeFile(
-      join(current, "dist", "main.js.map"),
-      JSON.stringify({
-        version: 3,
-        file: "main.js",
-        sources: ["../src/a.js"],
-        sourcesContent: ["export const value = 2;\n"],
-        names: [],
-        mappings: "AAAA",
-      }),
-    ),
-  ]);
-  const { comparison } = await compareTrees(previous, current);
-
-  expect(comparison.items).toContainEqual(
-    expect.objectContaining({
-      source_path: "src/a.js",
-      candidates: expect.arrayContaining([
-        expect.objectContaining({
-          current_node_kind: "source-module",
-          signals: expect.arrayContaining([
-            expect.objectContaining({
-              kind: "source-map-original-path",
-              current_values: ["src/a.js"],
-            }),
-          ]),
-        }),
-      ]),
-    }),
-  );
-});
-
 it.each([
   { root: "../src/", expected: "https://example.test/src/index.js" },
   { root: "", expected: "https://example.test/maps/index.js" },

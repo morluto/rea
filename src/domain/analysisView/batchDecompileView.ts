@@ -19,7 +19,7 @@ import {
 import { analysisErrorProjectionSchema } from "../analysisErrorProjectionSchema.js";
 import { ok } from "../result.js";
 import {
-  boundedViewLimitations,
+  selectViewLimitations,
   boundedViewMessages,
 } from "./analysisViewCoverage.js";
 import {
@@ -280,10 +280,11 @@ export const projectBatchDecompileView = createReportProjector(
   ["summary", "batch-decompile"],
   "batch_decompile Evidence supports summary and batch-decompile views of items or pseudocode.",
   (parent, view: SummaryAnalysisView | BatchDecompileViewRequest, batch) => {
+    const limitations = selectViewLimitations(parent);
     const sharedFor = (unknownIdentity: number, pageOmission?: string) => ({
       ...viewParentIdentity(parent, OPERATION),
       artifact: parent.artifact ?? null,
-      limitations: boundedViewLimitations(parent),
+      limitations: limitations.messages,
       unknowns: boundedViewMessages([], parent.evidenceId, "unknowns", [
         ...(pageOmission === undefined ? [] : [pageOmission]),
         ...(unknownIdentity === 0
@@ -316,7 +317,7 @@ export const projectBatchDecompileView = createReportProjector(
         {
           ...context,
           ...summary,
-          limitation_count: new Set(parent.limitations).size,
+          limitation_count: limitations.count,
         },
       );
       if (

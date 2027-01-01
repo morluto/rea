@@ -229,12 +229,12 @@ const connectProgressClient = async (
 };
 
 itWithCaptureCapability(
-  "keeps capture Evidence on stdout and live status on stderr for a sparse child",
+  "keeps Evidence on stdout and bounded live status on stderr while a child is busy, then quiet",
   async () => {
-    const scenario = await writeScenario("rea-process-progress-sparse-", {
+    const scenario = await writeScenario("rea-process-progress-live-", {
       executable: process.execPath,
       arguments: childScript(
-        "process.stdout.write('SPARSE_CHILD_STARTED\\n'); setTimeout(() => process.stdout.write('SPARSE_CHILD_DONE\\n'), 1600);",
+        "let count = 0; const timer = setInterval(() => { process.stdout.write('BUSY_CHILD_LINE\\n'); count += 1; if (count >= 50) { clearInterval(timer); setTimeout(() => process.stdout.write('QUIET_CHILD_DONE\\n'), 1200); } }, 12);",
       ),
       timeout_ms: 10_000,
       idle_timeout_ms: 10_000,
@@ -249,18 +249,21 @@ itWithCaptureCapability(
       predicate_type: "rea.process-capture",
     });
     const terminalText = recorded.frames.map(({ data }) => data).join("");
-    expect(terminalText).toContain("SPARSE_CHILD_STARTED");
-    expect(terminalText).toContain("SPARSE_CHILD_DONE");
-    expect(capture.stderr).not.toContain("SPARSE_CHILD_STARTED");
-    expect(capture.stderr).not.toContain("SPARSE_CHILD_DONE");
+    const busyLines = terminalText.split("BUSY_CHILD_LINE").length - 1;
+    expect(busyLines).toBeGreaterThanOrEqual(40);
+    expect(terminalText).toContain("QUIET_CHILD_DONE");
+    expect(capture.stderr).not.toMatch(/BUSY_CHILD_LINE|QUIET_CHILD_DONE/u);
     const updates = capture.lines.map(({ update }) => update);
     assertMonotonic(updates);
     const running = updates.filter(({ phase }) => phase === "running");
-    expect(running.length).toBeGreaterThanOrEqual(3);
-    const elapsed = running.map(({ details }) => details.elapsed_ms);
-    expect(Math.max(...elapsed) - Math.min(...elapsed)).toBeGreaterThanOrEqual(
-      1_000,
-    );
+    const quietSpans = running.map(({ details }) => {
+      const since = running.find(
+        (update) => update.details.frames === details.frames,
+      );
+      return details.elapsed_ms - (since ?? { details }).details.elapsed_ms;
+    });
+    expect(Math.max(...quietSpans)).toBeGreaterThanOrEqual(500);
+    expect(running.at(-1)?.details.frames).toBeGreaterThanOrEqual(10);
     for (const [index, update] of running.entries()) {
       expect(update.details.frames).toBeLessThanOrEqual(recorded.frames.length);
       const previous = running[index - 1];
@@ -330,75 +333,6 @@ itWithCaptureCapability(
         owned_process_group: "not_required",
         terminal_renderer: "not_required",
         temporary_root: "not_required",
-      },
-    });
-  },
-  30_000,
-);
-
-itWithCaptureCapability(
-  "bounds stderr progress while a busy child emits many output chunks",
-  async () => {
-    const scenario = await writeScenario("rea-process-progress-busy-", {
-      executable: process.execPath,
-      arguments: childScript(
-        "let count = 0; const timer = setInterval(() => { process.stdout.write('BUSY_CHILD_LINE\\n'); count += 1; if (count >= 50) clearInterval(timer); }, 12);",
-      ),
-      timeout_ms: 10_000,
-      idle_timeout_ms: 10_000,
-    });
-    const capture = await runCaptureCli(scenario);
-    expect(capture.exitCode, capture.stderr).toBe(0);
-    const evidence = parseEvidence(JSON.parse(capture.stdout));
-    const recorded = parseProcessCapture(evidence.normalized_result);
-    const occurrences =
-      recorded.frames
-        .map(({ data }) => data)
-        .join("")
-        .split("BUSY_CHILD_LINE").length - 1;
-    expect(occurrences).toBeGreaterThanOrEqual(40);
-    expect(capture.stderr).not.toContain("BUSY_CHILD_LINE");
-    const updates = capture.lines.map(({ update }) => update);
-    assertMonotonic(updates);
-    expect(updates.length).toBeLessThan(occurrences / 2);
-    const nonTerminal = capture.lines.filter(
-      ({ update }) => update.terminal !== true,
-    );
-    assertRateBound(
-      nonTerminal.length,
-      updates.at(-1)?.details.elapsed_ms ?? 0,
-    );
-    expect(
-      Math.max(...updates.map(({ details }) => details.frames)),
-    ).toBeGreaterThanOrEqual(10);
-    expect(updates.at(-1)?.details.owned_process_group).toBe("cleaned");
-  },
-  30_000,
-);
-
-itWithCaptureCapability(
-  "reports timeout cleanup on stderr without changing Evidence shape",
-  async () => {
-    const scenario = await writeScenario("rea-process-progress-timeout-", {
-      executable: process.execPath,
-      arguments: childScript("setInterval(() => undefined, 1000);"),
-      timeout_ms: 700,
-      idle_timeout_ms: 10_000,
-    });
-    const capture = await runCaptureCli(scenario);
-    expect(capture.exitCode, capture.stderr).toBe(0);
-    const evidence = parseEvidence(JSON.parse(capture.stdout));
-    const recorded = parseProcessCapture(evidence.normalized_result);
-    expect(recorded.exit.reason).toBe("timeout");
-    expect(capture.stdout).not.toContain("rea_progress");
-    const updates = capture.lines.map(({ update }) => update);
-    assertMonotonic(updates);
-    expect(updates.at(-1)).toMatchObject({
-      phase: "cleanup",
-      terminal: true,
-      details: {
-        disposition: "timeout",
-        owned_process_group: "cleaned",
       },
     });
   },

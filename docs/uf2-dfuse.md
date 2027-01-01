@@ -161,6 +161,7 @@ second block adds no new bytes.
 | An invalid block                                              | Excluded; coverage is unknown and a limitation names the first one and its offset              |
 | A partial final block                                         | Excluded; coverage is unknown and the file may be truncated                                    |
 | Block numbers at or above the block count                     | Payloads are kept; coverage is unknown                                                         |
+| Undefined flag bits                                           | Coverage is unknown; the limitation names the bits, first affected block, and byte offset      |
 | Not-main-flash blocks (`0x1`)                                 | Excluded from regions; count and bytes are reported; their numbering can still change coverage |
 | File-container blocks (`0x1000`)                              | Excluded from regions; their files are not reconstructed, so coverage is unknown               |
 | MD5 (`0x4000`) and extension-tag (`0x8000`) blocks            | Counted and reported as a limitation; neither is decoded or verified                           |

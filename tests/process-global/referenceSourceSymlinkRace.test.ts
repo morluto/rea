@@ -57,6 +57,7 @@ import {
   readFile,
   rename,
   unlink,
+  utimes,
   writeFile,
   symlink,
 } from "node:fs/promises";
@@ -162,6 +163,7 @@ it.skipIf(process.platform === "win32").each(["contents", "root"] as const)(
     await mkdir(root);
     const source = join(root, "source.txt");
     await writeFile(source, "already observed source");
+    if (changed === "contents") await utimes(root, 1, 1);
     race.directory = root;
     race.afterDirectoryClose = () =>
       changed === "contents"

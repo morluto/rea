@@ -256,6 +256,42 @@ function publicTrace(plan: Plan, maxNodes = 12, maxEdges = 500) {
   })();
 }
 
+const trace = async (...args: Parameters<typeof publicTrace>) => {
+  const response = await publicTrace(...args);
+  expect(response.isError, JSON.stringify(response)).not.toBe(true);
+  return traceFrom(response);
+};
+
+const route = (
+  relation: string,
+  resolution: "observed" | "inferred" | "unresolved",
+  target: string | null,
+  source?: {
+    readonly provider?: typeof identity;
+    readonly site: string;
+    readonly call_reference?: object;
+  },
+) =>
+  expect.objectContaining({
+    from: "native:function:0x1000",
+    to: target === null ? null : `native:function:${target}`,
+    relation,
+    resolution,
+    ...(source === undefined
+      ? {}
+      : {
+          evidence: expect.arrayContaining([
+            expect.objectContaining({
+              provider: source.provider ?? identity,
+              location: expect.objectContaining({ address: source.site }),
+              ...(source.call_reference === undefined
+                ? {}
+                : { call_reference: source.call_reference }),
+            }),
+          ]),
+        }),
+  });
+
 const traceFrom = (result: { structuredContent?: unknown }) =>
   z
     .object({
@@ -313,7 +349,7 @@ it.each([
         artifact_sha256: sha256,
       },
     ];
-    const response = await publicTrace({
+    const result = await trace({
       ui,
       action: "runAction:",
       maxDepth: 4,
@@ -331,9 +367,7 @@ it.each([
         },
       ],
     });
-    expect(response.isError, JSON.stringify(response)).not.toBe(true);
-    const trace = traceFrom(response);
-    const handler = trace.nodes.find(
+    const handler = result.nodes.find(
       ({ id }) => id === "native:function:0x10000077c",
     );
     expect(handler?.location).toEqual({
@@ -342,7 +376,7 @@ it.each([
     });
     expect(handler?.evidence).toEqual(recordEvidence);
     expect(
-      trace.edges.find(({ relation }) => relation === "objc_dispatch")
+      result.edges.find(({ relation }) => relation === "objc_dispatch")
         ?.evidence,
     ).toEqual(expect.arrayContaining(recordEvidence));
     expect(recordEvidence[0]?.location).toEqual(recordLocation);
@@ -350,104 +384,80 @@ it.each([
 );
 
 it("keeps typed callsite evidence and distinct fallback-provider routes for mixed reference kinds", async () => {
-  const response = await publicTrace({});
-  expect(response.isError).not.toBe(true);
-  const trace = traceFrom(response);
-  expect(trace.target_sha256).toBe(sha256);
-  expect(trace.edges).toEqual(
+  const { target_sha256, edges } = await trace({});
+  expect(target_sha256).toBe(sha256);
+  expect(edges).toEqual(
     expect.arrayContaining([
-      expect.objectContaining({
-        from: "native:function:0x1000",
-        to: "native:function:0x2000",
-        relation: "direct_call",
-        resolution: "observed",
-        evidence: expect.arrayContaining([
-          expect.objectContaining({
-            provider: identity,
-            location: expect.objectContaining({ address: "0x1004" }),
-          }),
-        ]),
-      }),
-      expect.objectContaining({
-        from: "native:function:0x1000",
-        to: "native:function:0x3000",
-        relation: "provider_call",
-        resolution: "inferred",
-        evidence: expect.arrayContaining([
-          expect.objectContaining({
-            provider: fallback,
-            location: expect.objectContaining({ address: "0x1000" }),
-          }),
-        ]),
+      route("direct_call", "observed", "0x2000", { site: "0x1004" }),
+      route("provider_call", "inferred", "0x3000", {
+        provider: fallback,
+        site: "0x1000",
       }),
     ]),
   );
 });
 
 it.each(["unavailable", "output"] as const)(
-  "retains known observed routes when fallback enumeration has %s failure",
-  async (failure) => {
-    const response = await publicTrace({ fallbackFailure: failure });
-    expect(response.isError).not.toBe(true);
-    const trace = traceFrom(response);
-    expect(trace.edges).toContainEqual(
-      expect.objectContaining({
-        from: "native:function:0x1000",
-        to: "native:function:0x2000",
-        relation: "direct_call",
-        resolution: "observed",
-        evidence: expect.arrayContaining([
-          expect.objectContaining({
-            provider: identity,
-            location: expect.objectContaining({ address: "0x1004" }),
+  "retains typed and partial routes when fallback enumeration has %s failure",
+  async (fallbackFailure) => {
+    const call = partialCall("direct", 2);
+    for (const [references, expected] of [
+      [
+        mixedReferences(),
+        route("direct_call", "observed", "0x2000", { site: "0x1004" }),
+      ],
+      [
+        completeReferences([ref("0x1004", "0x2000", false, call, "0x2fff")]),
+        route("provider_call", "observed", "0x2fff", {
+          site: "0x1004",
+          call_reference: expect.objectContaining({
+            ...call,
+            source_address: "0x1004",
+            target_address: "0x2000",
           }),
-        ]),
-      }),
-    );
-    expect(trace.unresolved).toContainEqual(
-      expect.objectContaining({
-        from: "native:function:0x1000",
-        to: null,
-        relation: "provider_call",
-        resolution: "unresolved",
-        reason:
-          failure === "unavailable"
-            ? expect.stringMatching(/unavailable.*target/iu)
-            : expect.stringContaining("result REA could not read"),
-        limitations: expect.arrayContaining([
-          "The provider could not complete callee enumeration.",
-        ]),
-      }),
-    );
+        }),
+      ],
+    ] as const) {
+      const { edges, unresolved } = await trace({
+        references,
+        fallbackFailure,
+      });
+      expect(edges).toContainEqual(expected);
+      expect(unresolved).toContainEqual(
+        route("provider_call", "unresolved", null),
+      );
+      expect(unresolved).toContainEqual(
+        expect.objectContaining({
+          reason:
+            fallbackFailure === "unavailable"
+              ? expect.stringMatching(/unavailable.*target/iu)
+              : expect.stringContaining("result REA could not read"),
+          limitations: expect.arrayContaining([
+            "The provider could not complete callee enumeration.",
+          ]),
+        }),
+      );
+    }
   },
 );
 
 it("deduplicates fallback overlap without erasing multiple typed callsites", async () => {
-  const response = await publicTrace({
+  const { edges } = await trace({
     references: mixedReferences([
       ref("0x1004", "0x2000"),
       ref("0x100c", "0x2000"),
     ]),
     callees: ["0x2000", "0x3000"],
   });
-  expect(response.isError).not.toBe(true);
-  const trace = traceFrom(response);
-  const typedEdges = trace.edges.filter(
-    (edge) => edge.to === "native:function:0x2000",
-  );
-  expect(typedEdges).toHaveLength(2);
-  expect(
-    typedEdges
-      .map((edge) => edge.evidence.flatMap((item) => item.location?.address))
-      .flat(),
-  ).toEqual(expect.arrayContaining(["0x1004", "0x100c"]));
-  expect(
-    trace.edges.filter(
-      (edge) =>
-        edge.to === "native:function:0x2000" &&
-        edge.relation === "provider_call",
+  const overlap = edges.filter(({ to }) => to === "native:function:0x2000");
+  expect(overlap).toHaveLength(2);
+  expect(overlap).toEqual(
+    expect.arrayContaining(
+      ["0x1004", "0x100c"].map((site) =>
+        route("direct_call", "observed", "0x2000", { site }),
+      ),
     ),
-  ).toHaveLength(0);
+  );
 });
 
 it.each([
@@ -458,11 +468,7 @@ it.each([
       ref("0x1008", "0x3000"),
     ]),
     callees: [],
-    firstRelation: "direct_call",
-    firstTarget: "native:function:0x2000",
-    firstResolution: "observed",
-    firstProvider: identity,
-    firstSite: "0x1004",
+    kept: route("direct_call", "observed", "0x2000", { site: "0x1004" }),
   },
   {
     relation: "indirect_call",
@@ -471,75 +477,46 @@ it.each([
       ref("0x1008", "0x3000", true),
     ]),
     callees: [],
-    firstRelation: "direct_call",
-    firstTarget: "native:function:0x2000",
-    firstResolution: "observed",
-    firstProvider: identity,
-    firstSite: "0x1004",
+    kept: route("direct_call", "observed", "0x2000", { site: "0x1004" }),
   },
   {
     relation: "provider_call",
     references: noClassifiedReferences,
     callees: ["0x2000", "0x3000"],
-    firstRelation: "provider_call",
-    firstTarget: "native:function:0x2000",
-    firstResolution: "inferred",
-    firstProvider: fallback,
-    firstSite: "0x1000",
+    kept: route("provider_call", "inferred", "0x2000", {
+      provider: fallback,
+      site: "0x1000",
+    }),
   },
-] as const)(
+])(
   "preserves $relation when node bounds omit a route",
-  async ({
-    relation,
-    callees,
-    references,
-    firstRelation,
-    firstTarget,
-    firstResolution,
-    firstProvider,
-    firstSite,
-  }) => {
-    const response = await publicTrace({ references, callees }, 2);
-    expect(response.isError).not.toBe(true);
-    const trace = traceFrom(response);
-    expect(trace.unresolved).toContainEqual(
+  async ({ relation, callees, references, kept }) => {
+    const result = await trace({ references, callees }, 2);
+    expect(result.unresolved).toContainEqual(
+      route(relation, "unresolved", null),
+    );
+    expect(result.unresolved).toContainEqual(
       expect.objectContaining({
-        from: "native:function:0x1000",
-        to: null,
         relation,
-        resolution: "unresolved",
         reason: "native_trace_node_bound_reached",
       }),
     );
-    expect(trace.edges).toContainEqual(
-      expect.objectContaining({
-        from: "native:function:0x1000",
-        to: firstTarget,
-        relation: firstRelation,
-        resolution: firstResolution,
-        evidence: expect.arrayContaining([
-          expect.objectContaining({
-            provider: firstProvider,
-            location: expect.objectContaining({ address: firstSite }),
-          }),
-        ]),
-      }),
-    );
-    expect(trace.truncated).toBe(true);
-    expect(trace.coverage).toContainEqual(
+    expect(result.edges).toContainEqual(kept);
+    expect(result.truncated).toBe(true);
+    expect(result.coverage).toContainEqual(
       expect.objectContaining({
         facet: "static_native_calls",
         status: "partial",
       }),
     );
-    expect(trace.limitations).toContain(
+    expect(result.limitations).toContain(
       "Static analysis does not prove that an authored UI action is reachable or executed at runtime.",
     );
   },
 );
 
 it("retains separate omitted callsites when routes share a target", async () => {
-  const response = await publicTrace(
+  const result = await trace(
     {
       references: completeReferences([
         ref("0x1004", "0x2000"),
@@ -550,37 +527,13 @@ it("retains separate omitted callsites when routes share a target", async () => 
     },
     2,
   );
-  expect(response.isError).not.toBe(true);
-  const trace = traceFrom(response);
-  expect(trace.unresolved).toEqual(
+  expect(result.unresolved).toEqual(
     expect.arrayContaining([
-      expect.objectContaining({
-        from: "native:function:0x1000",
-        to: null,
-        relation: "indirect_call",
-        resolution: "unresolved",
-        evidence: expect.arrayContaining([
-          expect.objectContaining({
-            provider: identity,
-            location: expect.objectContaining({ address: "0x1008" }),
-          }),
-        ]),
-      }),
-      expect.objectContaining({
-        from: "native:function:0x1000",
-        to: null,
-        relation: "direct_call",
-        resolution: "unresolved",
-        evidence: expect.arrayContaining([
-          expect.objectContaining({
-            provider: identity,
-            location: expect.objectContaining({ address: "0x100c" }),
-          }),
-        ]),
-      }),
+      route("indirect_call", "unresolved", null, { site: "0x1008" }),
+      route("direct_call", "unresolved", null, { site: "0x100c" }),
     ]),
   );
-  expect(trace.truncated).toBe(true);
+  expect(result.truncated).toBe(true);
 });
 
 it("keeps cancellation terminal when fallback enumeration is cancelled", async () => {
@@ -604,34 +557,23 @@ it.each([
   "retains raw $classification CallReference facts without inventing generic flags",
   async ({ classification, provider_type }) => {
     const call = partialCall(classification, provider_type);
-    const response = await publicTrace({
+    const { edges } = await trace({
       references: completeReferences([
         ref("0x1004", "0x2000", false, call, "0x2fff"),
       ]),
       callees: [],
     });
-    expect(response.isError).not.toBe(true);
-    const trace = traceFrom(response);
-    expect(trace.edges).toContainEqual(
-      expect.objectContaining({
-        from: "native:function:0x1000",
-        to: "native:function:0x2fff",
-        relation: "provider_call",
-        resolution: "observed",
-        evidence: expect.arrayContaining([
-          expect.objectContaining({
-            provider: identity,
-            location: expect.objectContaining({ address: "0x1004" }),
-            call_reference: {
-              ...call,
-              source_address: "0x1004",
-              target_address: "0x2000",
-            },
-          }),
-        ]),
+    expect(edges).toContainEqual(
+      route("provider_call", "observed", "0x2fff", {
+        site: "0x1004",
+        call_reference: {
+          ...call,
+          source_address: "0x1004",
+          target_address: "0x2000",
+        },
       }),
     );
-    expect(trace.edges.some((edge) => edge.relation === "objc_dispatch")).toBe(
+    expect(edges.some(({ relation }) => relation === "objc_dispatch")).toBe(
       false,
     );
   },
@@ -639,80 +581,26 @@ it.each([
 
 it("deduplicates fallback overlap while preserving CallReference site and provider", async () => {
   const call = partialCall("direct", 2);
-  const response = await publicTrace({
+  const { edges } = await trace({
     references: completeReferences([ref("0x1004", "0x2000", false, call)]),
     callees: ["0x2000", "0x3000"],
   });
-  expect(response.isError).not.toBe(true);
-  const trace = traceFrom(response);
-  const targetEdges = trace.edges.filter(
-    (edge) => edge.to === "native:function:0x2000",
-  );
-  expect(targetEdges).toHaveLength(1);
-  expect(targetEdges[0]).toMatchObject({
-    relation: "provider_call",
-    resolution: "observed",
-    evidence: [
-      expect.objectContaining({
-        provider: identity,
-        location: expect.objectContaining({ address: "0x1004" }),
-        call_reference: expect.objectContaining({
-          classification: "direct",
-          provider_type: 2,
-          provenance: "hopper-public-python-api:CallReference",
-          source_address: "0x1004",
-          target_address: "0x2000",
-        }),
+  const overlap = edges.filter(({ to }) => to === "native:function:0x2000");
+  expect(overlap).toEqual([
+    route("provider_call", "observed", "0x2000", {
+      site: "0x1004",
+      call_reference: expect.objectContaining({
+        ...call,
+        source_address: "0x1004",
+        target_address: "0x2000",
       }),
-    ],
-  });
+    }),
+  ]);
+  expect(overlap[0]?.evidence).toHaveLength(1);
 });
 
-it.each(["unavailable", "output"] as const)(
-  "preserves partial CallReference evidence when fallback has %s failure",
-  async (fallbackFailure) => {
-    const call = partialCall("direct", 2);
-    const response = await publicTrace({
-      references: completeReferences([
-        ref("0x1004", "0x2000", false, call, "0x2fff"),
-      ]),
-      fallbackFailure,
-    });
-    expect(response.isError).not.toBe(true);
-    const trace = traceFrom(response);
-    expect(trace.edges).toContainEqual(
-      expect.objectContaining({
-        to: "native:function:0x2fff",
-        relation: "provider_call",
-        resolution: "observed",
-        evidence: expect.arrayContaining([
-          expect.objectContaining({
-            provider: identity,
-            location: expect.objectContaining({ address: "0x1004" }),
-            call_reference: expect.objectContaining({
-              ...call,
-              source_address: "0x1004",
-              target_address: "0x2000",
-            }),
-          }),
-        ]),
-      }),
-    );
-    expect(trace.unresolved).toContainEqual(
-      expect.objectContaining({
-        to: null,
-        relation: "provider_call",
-        resolution: "unresolved",
-        limitations: expect.arrayContaining([
-          "The provider could not complete callee enumeration.",
-        ]),
-      }),
-    );
-  },
-);
-
 it("keeps partial CallReference evidence on a node-bound unresolved edge", async () => {
-  const response = await publicTrace(
+  const { unresolved } = await trace(
     {
       references: completeReferences([
         ref("0x1004", "0x2000", false, partialCall("direct", 2)),
@@ -722,30 +610,21 @@ it("keeps partial CallReference evidence on a node-bound unresolved edge", async
     },
     2,
   );
-  expect(response.isError).not.toBe(true);
-  const trace = traceFrom(response);
-  expect(trace.unresolved).toContainEqual(
-    expect.objectContaining({
-      relation: "provider_call",
-      resolution: "unresolved",
-      evidence: expect.arrayContaining([
-        expect.objectContaining({
-          provider: identity,
-          location: expect.objectContaining({ address: "0x1008" }),
-          call_reference: expect.objectContaining({
-            classification: "unknown",
-            provider_type: 99,
-            source_address: "0x1008",
-            target_address: "0x3000",
-          }),
-        }),
-      ]),
+  expect(unresolved).toContainEqual(
+    route("provider_call", "unresolved", null, {
+      site: "0x1008",
+      call_reference: expect.objectContaining({
+        classification: "unknown",
+        provider_type: 99,
+        source_address: "0x1008",
+        target_address: "0x3000",
+      }),
     }),
   );
 });
 
 it("reports malformed partial CallReference as unreadable route evidence", async () => {
-  const response = await publicTrace({
+  const result = await trace({
     references: {
       reference_kinds_available: false,
       references: [
@@ -763,10 +642,8 @@ it("reports malformed partial CallReference as unreadable route evidence", async
     },
     fallbackFailure: "unavailable",
   });
-  expect(response.isError).not.toBe(true);
-  const trace = traceFrom(response);
-  expect(trace.edges).toEqual([]);
-  expect(trace.unresolved).toContainEqual(
+  expect(result.edges).toEqual([]);
+  expect(result.unresolved).toContainEqual(
     expect.objectContaining({
       relation: "provider_call",
       resolution: "unresolved",
@@ -778,7 +655,7 @@ it("reports malformed partial CallReference as unreadable route evidence", async
 it.each([2, 12])(
   "retains original endpoints on a shared edge at the edge bound (maxNodes=%s)",
   async (maxNodes) => {
-    const response = await publicTrace(
+    const result = await trace(
       {
         references: completeReferences(
           [
@@ -798,9 +675,7 @@ it.each([2, 12])(
       maxNodes,
       2,
     );
-    expect(response.isError).not.toBe(true);
-    const trace = traceFrom(response);
-    const evidence = [...trace.edges, ...trace.unresolved].flatMap(
+    const evidence = [...result.edges, ...result.unresolved].flatMap(
       (edge) => edge.evidence,
     );
     expect(evidence.map((item) => item.call_reference)).toEqual(
@@ -827,7 +702,7 @@ it.each([
       ref("0x1004", "0x2000"),
       ref("0x1004", "0x2008", false, partialCall("unknown", 99), "0x2000"),
     ];
-    const response = await publicTrace(
+    const result = await trace(
       {
         references: completeReferences([
           ref("0x1008", "0x3000"),
@@ -837,9 +712,7 @@ it.each([
       },
       maxNodes,
     );
-    expect(response.isError).not.toBe(true);
-    const trace = traceFrom(response);
-    const routes = [...trace.edges, ...trace.unresolved].filter((edge) =>
+    const routes = [...result.edges, ...result.unresolved].filter((edge) =>
       edge.evidence.some((item) => item.location.address === "0x1004"),
     );
     expect(routes.map((edge) => edge.relation).sort()).toEqual([

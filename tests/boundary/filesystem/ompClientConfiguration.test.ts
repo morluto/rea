@@ -1,3 +1,4 @@
+import { inspectClientConfiguration } from "../../../src/application/SetupClientConfiguration.js";
 import { currentClientRegistrationCommand } from "../../../src/application/ClientRegistrationIdentity.js";
 import { mkdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -65,10 +66,16 @@ it.each([
   ["OMP_PROFILE", "lpt0"],
   ["OMP_PROFILE", "a".repeat(65)],
   ["PI_PROFILE", "Bad Name"],
-])("refuses the OMP profile %s=%s", (name, profile) => {
-  expect(ompPath({ [name]: profile })?.configPathError).toContain(
+])("refuses the OMP profile %s=%s", async (name, profile) => {
+  const client = ompPath({ [name]: profile });
+  if (client === undefined) throw new Error("missing OMP client");
+  expect(client.configPathError).toContain(
     `Invalid OMP profile ${JSON.stringify(profile)}`,
   );
+  expect(await inspectClientConfiguration(client, {}, command)).toEqual({
+    status: "invalid",
+    remediation: client.configPathError,
+  });
 });
 
 it("ignores an invalid legacy profile when OMP selects its default", () => {

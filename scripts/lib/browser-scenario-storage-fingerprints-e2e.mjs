@@ -1,17 +1,11 @@
-import {
-  browserVerifierMcpClient,
-  browserVerifierMcpTransport,
-} from "./browser-verifier-mcp.mjs";
 import assert from "node:assert/strict";
-import { requireMcpEvidenceBundle } from "./mcp-verifier-results.mjs";
 import { createHash } from "node:crypto";
-import { fileURLToPath } from "node:url";
 
 import { parseEvidence } from "../../dist/domain/evidence.js";
 import { artifactCliEvidence, artifactMcpCall } from "./artifact-e2e.mjs";
-import { scenarioProfiles } from "./browser-scenario-verifier.mjs";
-import { withVerifierCleanup } from "./verifier-cleanup.mjs";
+import { withScenarioMcpClient } from "./browser-scenario-verifier.mjs";
 import { completeEvidenceToolArguments } from "./complete-evidence.mjs";
+import { requireMcpEvidenceBundle } from "./mcp-verifier-results.mjs";
 
 const secretVariable = "REA_BROWSER_FINGERPRINT_VERIFIER_SECRET";
 const secret = "rea-storage-fingerprint-private";
@@ -133,23 +127,15 @@ export async function verifyScenarioStorageFingerprints(
   origin,
   runScenarioCli,
 ) {
-  const previousSecret = process.env[secretVariable];
-  const profilesBefore = await scenarioProfiles();
-  process.env[secretVariable] = secret;
-  const transport = browserVerifierMcpTransport(
-    fileURLToPath(new URL("../rea.mjs", import.meta.url)),
-    process.env,
+  const env = { ...process.env, [secretVariable]: secret };
+  const cli = await verifyValues(
+    (value) => runScenarioCli(scenarioFor(executable, origin, value), env),
+    (before, after) =>
+      artifactCliEvidence("compare-web-captures", JSON.stringify(before), [
+        JSON.stringify(after),
+      ]),
   );
-  const client = browserVerifierMcpClient("browser-storage-fingerprints-e2e");
-  return withVerifierCleanup(async () => {
-    const cli = await verifyValues(
-      (value) => runScenarioCli(scenarioFor(executable, origin, value)),
-      (before, after) =>
-        artifactCliEvidence("compare-web-captures", JSON.stringify(before), [
-          JSON.stringify(after),
-        ]),
-    );
-    await client.connect(transport);
+  const verifyMcp = async (client) => {
     const call = async (name, arguments_) => {
       const result = await artifactMcpCall(client, {
         name,
@@ -212,18 +198,10 @@ export async function verifyScenarioStorageFingerprints(
       retained_evidence: true,
       versionless_captures_unknown: true,
     };
-  }, [
-    () => {
-      if (previousSecret === undefined) delete process.env[secretVariable];
-      else process.env[secretVariable] = previousSecret;
-    },
-    () => client.close(),
-    () => transport.close(),
-    async () =>
-      assert.ok(
-        [...(await scenarioProfiles())].every((profile) =>
-          profilesBefore.has(profile),
-        ),
-      ),
-  ]);
+  };
+  return withScenarioMcpClient(
+    "browser-storage-fingerprints-e2e",
+    env,
+    verifyMcp,
+  );
 }

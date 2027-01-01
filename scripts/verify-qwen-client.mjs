@@ -11,10 +11,9 @@ import {
   realpath,
   symlink,
 } from "node:fs/promises";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
-import { isPathWithinRoot } from "../dist/domain/localPath.js";
 import { createVerifierCommands } from "./lib/verify-commands.mjs";
 import { saveVerifierCommandOutput } from "./lib/verifier-command-output.mjs";
 import { withVerifierCleanup } from "./lib/verifier-cleanup.mjs";
@@ -38,6 +37,7 @@ import {
   qwenToolResponseText,
 } from "./verify/clients/qwen-evidence.mjs";
 import { VerifierFixture } from "./lib/verifier-fixture.mjs";
+import { verifyClientSetup } from "./verify/clients/setup.mjs";
 
 const repo = fileURLToPath(new URL("..", import.meta.url));
 const runtimeRoot = process.env.REA_VERIFY_RUNTIME_ROOT ?? repo;
@@ -71,7 +71,12 @@ const profile = join(lab, "selected profile");
 const account = join(lab, "account");
 const runtime = join(profile, "runtime");
 const workspace = join(lab, "workspace");
-const sharedSkills = join(account, ".agents", "skills");
+const skillDirectory = join(
+  account,
+  ".agents",
+  "skills",
+  "reverse-engineer-anything",
+);
 let clientVersion = null;
 let fixture;
 let passed = false;
@@ -137,59 +142,34 @@ await withVerifierCleanup(async () => {
       null,
       2,
     );
-    await writeFile(join(profile, "settings.json"), original);
-    for (const step of [
-      ["setup", "--client", "qwen_code", "--dry-run"],
-      ["setup", "--client", "qwen_code", "--yes"],
-      ["doctor", "--client", "qwen_code", "--skill"],
-    ]) {
-      const response = await commands.exec(
-        process.execPath,
-        [join(runtimeRoot, "scripts/rea.mjs"), ...step, "--json"],
-        { env: baseEnvironment, cwd: repo, timeout: 60_000, stdin: "pipe" },
-      );
-      const result = JSON.parse(response.stdout);
-      if (step.includes("--dry-run"))
-        assert(
-          result.plannedActions.every(
-            (a) =>
-              isAbsolute(a.target) &&
-              ((relative(profile, a.target) !== "" &&
-                isPathWithinRoot(profile, a.target)) ||
-                (relative(sharedSkills, a.target) !== "" &&
-                  isPathWithinRoot(sharedSkills, a.target))),
-          ),
-        );
-      await writeFile(
-        join(
-          lab,
-          `${step[0]}${step.includes("--dry-run") ? "-plan" : ""}.json`,
-        ),
-        response.stdout,
-      );
-    }
-    assert.equal(
-      await readFile(join(profile, "settings.json.rea.backup"), "utf8"),
+    const configPath = join(profile, "settings.json");
+    await writeFile(configPath, original);
+    let configured;
+    await verifyClientSetup({
+      client: "qwen_code",
+      commands,
+      runtimeRoot,
+      environment: baseEnvironment,
+      workspace: repo,
+      lab,
+      configPath,
       original,
-    );
-    const configured = JSON.parse(
-      await readFile(join(profile, "settings.json"), "utf8"),
-    );
+      skillDirectory,
+      checkConfigured: (text) => {
+        configured = JSON.parse(text);
+        assert.deepEqual(configured.model, { name: "rea-client-fixture" });
+        assert.equal(configured.skills, undefined);
+        assert.deepEqual(configured.mcpServers.other, {
+          command: "unrelated-server",
+          disabled: true,
+        });
+      },
+    });
     registrationCommand = [
       configured.mcpServers.rea.command,
       ...configured.mcpServers.rea.args,
     ];
-    assert.deepEqual(configured.model, { name: "rea-client-fixture" });
-    assert.equal(configured.skills, undefined);
-    assert.deepEqual(configured.mcpServers.other, {
-      command: "unrelated-server",
-      disabled: true,
-    });
-    const skillFile = join(
-      sharedSkills,
-      "reverse-engineer-anything",
-      "SKILL.md",
-    );
+    const skillFile = join(skillDirectory, "SKILL.md");
     const normalizedSkill = (await readFile(skillFile, "utf8"))
       .replace(/^\uFEFF/u, "")
       .replace(/\r\n|\r/gu, "\n");
@@ -238,7 +218,7 @@ await withVerifierCleanup(async () => {
         const messages = body.messages ?? [];
         const toolResponseText = (callId) =>
           qwenToolResponseText(messages, callId);
-        const expectedSkill = `Base directory for this skill: ${join(sharedSkills, "reverse-engineer-anything")}\nImportant: ALWAYS resolve absolute paths from this base directory when working with skills.\n\n${expectedSkillBody}\n`;
+        const expectedSkill = `Base directory for this skill: ${skillDirectory}\nImportant: ALWAYS resolve absolute paths from this base directory when working with skills.\n\n${expectedSkillBody}\n`;
         if (skillRead?.callId !== undefined && !selectedSkillLoaded) {
           const reply = toolResponseText(skillRead.callId);
           assert(reply, "Qwen did not return the requested skill file read.");

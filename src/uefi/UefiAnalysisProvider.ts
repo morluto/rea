@@ -541,7 +541,7 @@ export class UefiAnalysisProvider implements UefiAnalysisPort {
       return finishObservation(
         completedInspection ?? this.#inspect(request, snapshot.sha256, scan),
       );
-    });
+    }, signal);
   }
 
   #inspect(

@@ -162,6 +162,7 @@ const SERVICE_FILES = [
   ["Sparkle", "auto-update", "Sparkle.framework"],
   ["WinSparkle", "auto-update", "WinSparkle.dll"],
   ["electron-updater configuration", "auto-update", "resources/app-update.yml"],
+  ["SDL", "ui-framework", "SDL2.dll"],
 ] as const;
 
 it.each(SERVICE_FILES)(

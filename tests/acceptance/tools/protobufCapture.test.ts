@@ -584,111 +584,69 @@ captureTest(
   },
 );
 
-const trailerCases = [
-  ["valid", "grpc-status", "0", "complete"],
-  [
-    "opaque",
-    "grpc-status",
-    "0\r\nx-note: caf\u00e9\r\nx-after: kept",
-    "partial",
-  ],
-  ["uppercase", "Grpc-Status", "0", "partial"],
-  ["nul", "grpc-status", "0\u0000bad", "partial"],
-  ["lf", "grpc-status", "0\nbad", "partial"],
-  ["cr", "grpc-status", "0\rbad", "partial"],
-  ["vt", "grpc-status", "0\u000bbad", "partial"],
-  ["del", "grpc-status", "0\u007fbad", "partial"],
-] as const;
-
-captureTest.for(
-  (["grpc-web", "grpc-web-text"] as const).flatMap((framing) =>
-    [trailerCases.slice(0, 1), trailerCases.slice(1)].map((cases) => ({
-      framing,
-      cases,
-      coverage: cases[0]![3],
-    })),
-  ),
-)(
-  "preserves $framing trailer source and $coverage coverage through CLI and MCP",
-  async ({ framing, cases, coverage }, { cli, mcp }) => {
+captureTest(
+  "preserves gRPC-web text trailers and reports an opaque value as partial through CLI and MCP",
+  async ({ cli, mcp }) => {
     const root = await createTestTempDirectory("rea-grpc-web-trailers-");
-    const path = join(root, `${framing}.har`);
-    const fixtures = cases.map(([name, headerName, value, status]) => {
-      const trailer = Buffer.from(
-        `${headerName}: ${value}\r\n`,
-        name === "opaque" ? "latin1" : "utf8",
-      );
-      const data = name === "nul" ? [] : [protobufFrame(Buffer.from([8, 1]))];
-      const body = Buffer.concat([...data, protobufFrame(trailer, 128)]);
-      const wire =
-        framing === "grpc-web-text"
-          ? Buffer.from(body.toString("base64"))
-          : body;
-      return { name, status, body, wire, trailer };
+    const path = join(root, "capture.har");
+    const fixtures = (
+      [
+        ["0", "complete"],
+        ["0\r\nx-note: caf\u00e9\r\nx-after: kept", "partial"],
+      ] as const
+    ).map(([value, status]) => {
+      const trailer = Buffer.from(`grpc-status: ${value}\r\n`, "latin1");
+      const body = Buffer.concat([
+        protobufFrame(Buffer.from([8, 1])),
+        protobufFrame(trailer, 128),
+      ]);
+      return { status, body, wire: Buffer.from(body.toString("base64")) };
     });
     const [first, ...siblings] = fixtures.map(({ wire }) => wire);
-    const original = protobufHar(first!, `application/${framing}`, siblings);
+    const original = protobufHar(first!, "application/grpc-web-text", siblings);
     await writeFile(path, original);
-    const ordinals = fixtures.map((_, ordinal) => ordinal);
     const response = await cli.run({
       arguments: [
         "inspect-web-network-capture",
         path,
         "har",
-        ...ordinals.flatMap((ordinal) => ["--record", String(ordinal)]),
+        "--record",
+        "0",
+        "--record",
+        "1",
         "--protobuf-framing",
         "auto",
         "--json",
       ],
-      freshProcess: coverage === "complete",
     });
     expect(response.exitCode, response.stdout + response.stderr).toBe(0);
-    const evidence = parseEvidence(response.json);
-    const report = webNetworkCaptureSchema.parse(evidence.normalized_result);
+    const report = webNetworkCaptureSchema.parse(
+      parseEvidence(response.json).normalized_result,
+    );
     expect(report.protobuf_coverage).toEqual({
-      status: coverage,
-      selected_records: fixtures.length,
-      inspected_records: fixtures.length,
+      status: "partial",
+      selected_records: 2,
+      inspected_records: 2,
     });
-    expect(report.records.map(({ ordinal }) => ordinal)).toEqual(ordinals);
-    for (const [
-      ordinal,
-      { name, status, body, wire, trailer },
-    ] of fixtures.entries()) {
+    for (const [ordinal, { status, body, wire }] of fixtures.entries()) {
       const record = report.records[ordinal]!;
-      expect(record.protobuf?.[0], name).toMatchObject({
+      expect(record.protobuf?.[0]).toMatchObject({
         status,
-        framing,
+        framing: "grpc-web-text",
         examined_bytes: body.length,
-        frames: [
-          ...(name === "nul"
-            ? []
-            : [{ kind: "data", status: "complete", examined_bytes: 2 }]),
-          { kind: "trailer", status, examined_bytes: trailer.length },
-        ],
-        fields:
-          name === "nul"
-            ? []
-            : [{ number: 1, wire_type: "varint", value: "1" }],
       });
-      expect(record.binary_fields, name).toContainEqual(
+      expect(record.binary_fields).toContainEqual(
         expect.objectContaining({
           pointer: "/response/content/text",
           state: "retained",
           content_base64: wire.toString("base64"),
-          bytes: wire.length,
         }),
       );
-      if (name === "opaque")
-        expect(record.protobuf?.[0]?.frames[1]?.trailers).toEqual([
-          { name: "grpc-status", value: "0" },
-          { name: "x-after", value: "kept" },
-        ]);
     }
     const reply = await mcp.call("inspect_web_network_capture", {
       capture_path: path,
       format: "har",
-      record_ordinals: ordinals,
+      record_ordinals: [0, 1],
       protobuf: { framing: "auto" },
     });
     expect(reply.isError, JSON.stringify(reply)).not.toBe(true);

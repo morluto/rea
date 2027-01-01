@@ -125,7 +125,7 @@ export const APPLICATION_TOOL_CONTRACTS = [
     name: "search_guidance",
     ...toolContractMetadata("search_guidance", toolEffects()),
     description:
-      "Find installed REA workflow guidance by query words. Returns ranked sections, pages and locators for read_guidance_section; every non-generic word must match, with direct section matches ranked before matches spread across children. Reads documentation only, without accessing a target or provider.",
+      "Search installed REA docs without a target or provider. Every non-generic word must match. Direct hits outrank matches across subsections. Pass locators to read_guidance_section. Reuse next_cursor as cursor with the same query until absent.",
     kind: "application",
     inputSchema: searchGuidanceInputSchema,
     outputSchema: searchGuidanceOutputSchema,

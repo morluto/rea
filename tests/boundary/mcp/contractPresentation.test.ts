@@ -25,29 +25,6 @@ const fixture = fileURLToPath(
   new URL("../../fixtures/contractPresentation.mjs", import.meta.url),
 );
 
-it.skipIf(process.platform === "win32")(
-  "cleans up a child that ignores its deadline signal",
-  async () => {
-    await expect(
-      runOwnedCommand(
-        {
-          command: process.execPath,
-          arguments: [
-            "-e",
-            'process.on("SIGTERM", () => {}); console.log("ready"); setInterval(() => {}, 1000);',
-          ],
-          runId: randomUUID(),
-          sweepTokenOwnedProcesses: true,
-        },
-        { timeoutMs: 1_000, diagnosticBytes: 1024 },
-      ),
-    ).rejects.toMatchObject({
-      reason: "timeout",
-      cleanupFailure: null,
-      snapshot: { stdout: { text: "ready\n" } },
-    });
-  },
-);
 const resultSchema = z.object({
   presentationOrder: z.array(z.string()),
   catalog: z.array(

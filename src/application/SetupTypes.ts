@@ -114,6 +114,8 @@ export interface SetupHost extends HostPlatform {
   skillDestinations(clientIds: readonly string[]): readonly SkillDestination[];
   readonly registrationCommand: readonly string[];
   readonly registrationCommandBlocker?: string;
+  readonly cliInvocation: string;
+  readonly elevatedSetupNotice?: string;
   readonly nodeVersion: string;
   macosVersion(): Promise<string | undefined>;
   linuxDistribution(): Promise<LinuxDistribution | undefined>;
@@ -162,6 +164,7 @@ export interface SetupResult {
   readonly clients: Readonly<Record<string, ClientConfigurationResult>>;
   readonly doctor: SetupDoctorSummary;
   readonly clientStates: readonly SetupClientState[];
+  readonly notice?: string;
   readonly remediation?: string;
   readonly nextStep?: SetupNextStep;
   readonly code?: SetupFailureCode;
@@ -212,6 +215,7 @@ export interface SetupClientState {
     | "foreign"
     | "invalid"
     | "unknown";
+  readonly remediation?: string;
 }
 
 export const SYSTEM_PACKAGE_MANAGER_TARGET = "system package manager";
@@ -251,6 +255,7 @@ export interface SetupOptions {
   readonly chooseToolPack?: (
     signal?: AbortSignal,
   ) => Promise<McpToolPackId | "keep" | "cancel">;
+  readonly dshToolLoading?: SetupClient["dshToolLoading"];
   readonly toolCatalogProfile?: McpToolCatalogProfile;
   readonly readinessScope?: DoctorScope;
   readonly dryRun?: boolean;
@@ -279,6 +284,7 @@ export interface SetupConfirmationContext {
   readonly selectedClientIds: readonly string[];
   readonly clientSelectionAllowed: boolean;
   readonly remediation?: string;
+  readonly notice?: string;
 }
 
 export type SetupConfirmation = (

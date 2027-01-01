@@ -8,7 +8,10 @@ import { mavenGradleReportLimits } from "./mavenGradleMetadata.js";
 export const MAVEN_POM_NAMESPACE_PREFIX = "http://maven.apache.org/POM/";
 
 export const decodeMavenGradleText = (bytes: Uint8Array): string =>
-  decodeXmlPlistText(bytes, ["iso-8859-1"]);
+  decodeXmlPlistText(bytes, {
+    singleByte: ["iso-8859-1"],
+    allowBomlessUtf16: true,
+  });
 
 export class MavenProjectIdentity {
   #unqualified = false;
