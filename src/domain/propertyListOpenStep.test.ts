@@ -199,3 +199,20 @@ it.each([
     expect(decodeOpenStepPropertyList(text)).toEqual(expected);
   },
 );
+
+it.each([
+  ['{ key = "\\U"; }', 11],
+  ['{ key = "\\UZZZZ"; }', 11],
+  ['{ key = "\\Ud800\\U"; }', 17],
+] as const)(
+  "refuses OpenStep Unicode escapes without hex digits in %s",
+  (text, position) => {
+    expect(syntaxFailure(() => decodeOpenStepPropertyList(text))).toMatchObject(
+      {
+        name: "OpenStepPropertyListError",
+        code: "invalid_unicode_escape",
+        position,
+      },
+    );
+  },
+);

@@ -14,6 +14,7 @@ const OPEN_STEP_SYNTAX_CODES = [
   "unterminated_array",
   "expected_separator",
   "unexpected_character",
+  "invalid_unicode_escape",
 ] as const;
 
 const NEXT_STEP_LATIN_TABLE: readonly number[] = [
@@ -46,7 +47,10 @@ const readUnicodeEscape = (content: string, start: number) => {
   return { value, end };
 };
 
-export const decodeOpenStepQuotedString = (token: string): string => {
+export const decodeOpenStepQuotedString = (
+  token: string,
+  sourceOffset = 0,
+): string => {
   parseOpenStep(token);
   const content = token.slice(1, -1);
   let result = "";
@@ -86,6 +90,11 @@ export const decodeOpenStepQuotedString = (token: string): string => {
         break;
       case "U": {
         const { value: num, end } = readUnicodeEscape(content, i);
+        if (end === i)
+          throw new OpenStepPropertyListError(
+            "invalid_unicode_escape",
+            sourceOffset + 1 + i,
+          );
         i = end;
         if (num >= 0xd800 && num <= 0xdbff) {
           if (content[i] === "\\" && content[i + 1] === "U") {
@@ -272,7 +281,7 @@ export const decodeOpenStepPropertyList = (
     if (!dictionaryKey) assertDepth(depth);
     const token = text.slice(start, cursor);
     if (character === '"') {
-      return decodeOpenStepQuotedString(token);
+      return decodeOpenStepQuotedString(token, start);
     }
     return character === "<" ? parseOpenStep(token) : token;
   };
