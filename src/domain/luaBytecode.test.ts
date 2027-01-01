@@ -107,9 +107,7 @@ describe("Lua chunk loader prefixes", () => {
       expect(
         layout.regions.map((region) => region.metadata.code.offset),
       ).toEqual(
-        plain.regions.map(
-          (region) => region.metadata.code.offset + bom.length,
-        ),
+        plain.regions.map((region) => region.metadata.code.offset + bom.length),
       );
       expect(layout.complete).toBe(true);
     },
