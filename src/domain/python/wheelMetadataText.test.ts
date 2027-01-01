@@ -198,6 +198,36 @@ it.each([
   expect(readRecord(`${row}\n`)).toEqual({ rows: [], malformedRows: 1 });
 });
 
+it("counts an unterminated final RECORD row as malformed", () => {
+  const complete = '"demo/a,b.py",sha256=AAAA,1';
+  const unterminated = 'demo-1.0.dist-info/RECORD,,"';
+  expect(readRecord(`${complete}\n${unterminated}`)).toEqual({
+    rows: [
+      {
+        path: "demo/a,b.py",
+        algorithm: "sha256",
+        digest: "AAAA",
+        size: 1,
+      },
+    ],
+    malformedRows: 1,
+  });
+});
+
+it("reads a quoted RECORD field that closes at EOF without a trailing newline", () => {
+  expect(readRecord('"demo/a,b.py",sha256=AAAA,"1"')).toEqual({
+    rows: [
+      {
+        path: "demo/a,b.py",
+        algorithm: "sha256",
+        digest: "AAAA",
+        size: 1,
+      },
+    ],
+    malformedRows: 0,
+  });
+});
+
 it("yields within a long quoted RECORD field without dropping the following row", () => {
   const path = `demo/${"a".repeat(12_000)},name.py`;
   const steps = pythonWheelRecordSteps(`"${path}",,\r\ndemo/b.py,,\r\n`);

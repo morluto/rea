@@ -135,6 +135,7 @@ function* csvRows(
   text: string,
 ): Generator<
   | { readonly fields: string[]; readonly count: number }
+  | undefined
   | typeof PYTHON_WHEEL_RECORD_CHECKPOINT,
   void
 > {
@@ -187,6 +188,10 @@ function* csvRows(
     }
   }
   if (rowStarted) {
+    if (quoted) {
+      yield undefined;
+      return;
+    }
     endField();
     yield { fields, count };
   }
@@ -201,6 +206,10 @@ export function* pythonWheelRecordSteps(
   for (const row of csvRows(text)) {
     if (row === PYTHON_WHEEL_RECORD_CHECKPOINT) {
       yield row;
+      continue;
+    }
+    if (row === undefined) {
+      yield undefined;
       continue;
     }
     const { fields, count } = row;
