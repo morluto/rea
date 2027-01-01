@@ -316,6 +316,7 @@ for (const rowBytes of [1_100_000, 6_000_000]) {
       }
       expect(second).toMatchObject({
         parent_evidence_id: parent.evidence_id,
+        byte_limited: true,
         coverage: { total: 3, examined: 1, next_offset: 2 },
       });
       const last = await readView({ ...view, offset: 2 });
