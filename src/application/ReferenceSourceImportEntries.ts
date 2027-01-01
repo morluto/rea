@@ -265,7 +265,6 @@ const selectDeclarationCandidate = (
     (!directoryReference && isJavaScriptSourcePath(normalized))
   )
     return undefined;
-  // TypeScript splits at the last dot of the file name, also in ".env".
   const extensionDeclaration = normalized.replace(
     /(?:\.[^./]*)?$/u,
     (extension) => `.d${extension}.ts`,
