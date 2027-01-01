@@ -558,6 +558,29 @@ it.each([
   },
 );
 
+it("inspects Lua bytecode after a hash-prefixed first line", async () => {
+  const firstLine = Buffer.from("#!/usr/bin/lua\n");
+  const bytecode = Buffer.from(
+    "G0x1YVEAAQQEBAgEAAAAAAAAAAAAAAAAAAACAgQAAAAFAAAAQUAAABxAAAEeAIAAAgAAAAQGAAAAcHJpbnQACQcAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "base64",
+  );
+  const inspected = await inspectBytes(
+    "script.luac",
+    Buffer.concat([firstLine, bytecode]),
+  );
+  expect(inspected.format).toBe("lua-bytecode");
+  expect(inspected.metadata()).toMatchObject({
+    kind: "lua-bytecode",
+    version: "5.1",
+    header_bytes: firstLine.length + 12,
+    prototype_count: 1,
+    trailing_bytes: 0,
+  });
+  expect(inspected.occurrence("prototypes/0000/code.bin")).toMatchObject({
+    source_location: { offset: firstLine.length + 32, length: 16 },
+  });
+});
+
 it.each([false, true])(
   "preserves MQL resource-tail coverage (nonzero: %s)",
   async (nonzero) => {
