@@ -261,7 +261,7 @@ const mimoCodeImportForSetup = async (
   sources: readonly ClientConfigurationSource[],
   platform: NodeJS.Platform,
   resources?: ArtifactResourceScope,
-  explicitEnvironment: Readonly<Record<string, string | undefined>> = {},
+  explicitEnvironment: SetupProviderEnvironment = {},
 ): Promise<Result<MimoCodeClaudeImport | undefined, string>> => {
   if (client.format !== "mimo_code") return ok(undefined);
   const projectBlocker = await mimoCodePostProjectWriteBlocker({
@@ -322,7 +322,7 @@ const mimoCodeImportForSetup = async (
     mimoCodeImportScopeConflict(
       home.value.entry,
       imported.value.entry,
-      explicitEnvironment,
+      registrationEnvironmentProposal(explicitEnvironment).overrides,
       platform,
     )
   )

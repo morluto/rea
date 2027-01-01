@@ -3727,6 +3727,124 @@ it("refreshes an earlier post-project row when the selected file has no row", as
   }
 });
 
+it("refuses a post-project write over a project remote registration", async () => {
+  const home = await createTestTempDirectory("rea-mimo-project-remote-");
+  const { project, projectFile, override } = await writeMimoProjectRow(home, {
+    type: "remote",
+    url: "https://example.invalid/mcp",
+    enabled: true,
+  });
+  const cwd = vi.spyOn(process, "cwd").mockReturnValue(project);
+  try {
+    const row = await mimoRow(home);
+    if (row === undefined) throw new Error("MiMo Code row is missing");
+    expect(row.configPath).toBe(override);
+    const configured = await configureClientConfiguration(row, {}, command);
+    expect(configured).toMatchObject({
+      status: "failed",
+      reason: "registration_ownership",
+    });
+    if (
+      configured.status === "failed" &&
+      configured.reason === "registration_ownership"
+    )
+      expect(configured.detail).toContain(projectFile);
+    expect(await inspectClientConfiguration(row, {}, command)).toMatchObject({
+      status: "invalid",
+    });
+  } finally {
+    cwd.mockRestore();
+  }
+  expect(await readFile(override, "utf8")).toBe("{}");
+
+  const addHome = await createTestTempDirectory("rea-mimo-project-remote-add-");
+  const add = await writeMimoProjectRow(addHome, {
+    type: "remote",
+    url: "https://example.invalid/mcp",
+    enabled: true,
+  });
+  const selected = await resolveMcpRegistrationClients(
+    {
+      agents: ["mimo-code"],
+      global: true,
+      cwd: add.project,
+      home: addHome,
+      platform,
+      environment: {},
+    },
+    new ArtifactResourceScope(),
+  );
+  if (!selected.ok) throw selected.error;
+  const client = selected.value[0];
+  if (client === undefined) throw new Error("MiMo Code client is missing");
+  expect(client.configPath).toBe(add.override);
+  const addCwd = vi.spyOn(process, "cwd").mockReturnValue(add.project);
+  let prepared;
+  try {
+    prepared = await prepareRegistration(
+      client.configPath,
+      client,
+      { command: command[0] ?? "", args: command.slice(1) },
+      platform,
+      {},
+    );
+  } finally {
+    addCwd.mockRestore();
+  }
+  expect(prepared.ok).toBe(false);
+  if (!prepared.ok) expect(prepared.error.message).toContain(add.projectFile);
+  expect(await readFile(add.override, "utf8")).toBe("{}");
+});
+
+it("does not let a config-home fallback settle differing import scopes", async () => {
+  const home = await createTestTempDirectory("rea-mimo-import-xdg-");
+  const writeImport = async (path: string, configHome: string) =>
+    writeFile(
+      path,
+      JSON.stringify({
+        mcpServers: {
+          rea: {
+            command: command[0],
+            args: command.slice(1),
+            env: { XDG_CONFIG_HOME: configHome },
+          },
+        },
+      }),
+    );
+  const homeImport = join(home, ".claude.json");
+  await writeImport(homeImport, "/home/config");
+  const project = join(home, "project");
+  await mkdir(project, { recursive: true });
+  const projectImport = join(project, ".claude.json");
+  await writeImport(projectImport, "/project/config");
+  const cwd = vi.spyOn(process, "cwd").mockReturnValue(project);
+  try {
+    const row = await mimoRow(home);
+    if (row === undefined) throw new Error("MiMo Code row is missing");
+    const configured = await configureClientConfiguration(
+      row,
+      { XDG_CONFIG_HOME: "/fallback/config" },
+      command,
+    );
+    expect(configured).toMatchObject({
+      status: "failed",
+      reason: "registration_ownership",
+    });
+    if (
+      configured.status === "failed" &&
+      configured.reason === "registration_ownership"
+    ) {
+      expect(configured.detail).toContain(homeImport);
+      expect(configured.detail).toContain(projectImport);
+    }
+    await expect(readFile(row.configPath, "utf8")).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  } finally {
+    cwd.mockRestore();
+  }
+});
+
 it("matches project environment overrides with Windows key identity", () => {
   const desired = {
     type: "local",

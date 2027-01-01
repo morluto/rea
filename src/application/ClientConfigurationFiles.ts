@@ -1752,6 +1752,15 @@ export const mimoCodeNormalizedEntryDocument = (
   };
 };
 
+const mimoCodeOwnedLocalEntry = (
+  entry: unknown,
+  owned: (entry: unknown) => boolean,
+): boolean =>
+  isRecord(entry) &&
+  (entry.type === undefined || entry.type === "local") &&
+  !Object.hasOwn(entry, "url") &&
+  owned(entry);
+
 export const mimoCodeNativeRegistration = (
   sources: readonly ClientConfigurationSource[],
 ): { readonly row: boolean; readonly launcher: boolean } => {
@@ -2001,7 +2010,7 @@ export const mimoCodeBaselineWriteClient = async (
       projectMerged === undefined
         ? undefined
         : effectiveClientServer(projectMerged, PRODUCT_IDENTITY.mcpServerKey);
-    if (!owned(projectEntry)) return ok({ client });
+    if (!mimoCodeOwnedLocalEntry(projectEntry, owned)) return ok({ client });
   }
   if (targetEntry === undefined) {
     const earlierPath = earlierOverrides.findLast(
@@ -2011,7 +2020,8 @@ export const mimoCodeBaselineWriteClient = async (
     )?.sourcePath;
     return ok({
       client: { ...client, configPath: lowerPath },
-      ...(earlierPath === undefined || !owned(mergedEntry)
+      ...(earlierPath === undefined ||
+      !mimoCodeOwnedLocalEntry(mergedEntry, owned)
         ? {}
         : { refreshClient: { ...client, configPath: earlierPath } }),
     });
@@ -2172,7 +2182,7 @@ export const mimoCodePostProjectWriteBlocker = async ({
     merged === undefined
       ? undefined
       : effectiveClientServer(merged, PRODUCT_IDENTITY.mcpServerKey);
-  if (owned(entry)) return ok(undefined);
+  if (mimoCodeOwnedLocalEntry(entry, owned)) return ok(undefined);
   if (
     isRecord(entry) &&
     !Object.hasOwn(entry, "command") &&
