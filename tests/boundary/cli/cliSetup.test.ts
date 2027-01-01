@@ -975,7 +975,7 @@ describe("setup review", () => {
     (toolCatalogProfile) => {
       const plan = [{ ...actions[0], toolCatalogProfile }];
       const text = rendered(() =>
-        renderSetupPlan(plan, undefined, "Dry run complete."),
+        renderSetupPlan({ plannedActions: plan }, "Dry run complete."),
       );
       expect(text).toContain(`Tool catalog profile — ${toolCatalogProfile}`);
     },
