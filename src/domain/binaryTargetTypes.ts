@@ -110,6 +110,8 @@ export type HeaderArchitecture = Exclude<
   (typeof HEADER_ARCHITECTURE_EXCLUSIONS)[number]
 >;
 
+export type MachOArchitecture = HeaderArchitecture | "arm64_32";
+
 export type MipsElfLimitation =
   | {
       readonly kind: "truncated_section_table";
@@ -373,7 +375,7 @@ export type BinaryTarget =
       readonly executableRole?: never;
       readonly managed?: never;
     })
-  | (ExecutableTarget & {
+  | (ExecutableTarget<MachOArchitecture> & {
       readonly format: "mach-o-universal";
       readonly universalSlice: UniversalMachOSlice;
       readonly universalSlices?: readonly UniversalMachOSliceIdentity[];
