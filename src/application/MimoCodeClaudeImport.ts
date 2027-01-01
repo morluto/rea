@@ -160,12 +160,7 @@ export const mimoCodeImportScopeConflict = (
   explicitEnvironment: Readonly<Record<string, string | undefined>>,
   platform: NodeJS.Platform,
 ): boolean => {
-  if (
-    homeEntry.timeout !== undefined &&
-    projectEntry.timeout !== undefined &&
-    homeEntry.timeout !== projectEntry.timeout
-  )
-    return true;
+  if (homeEntry.timeout !== projectEntry.timeout) return true;
   const homeEnvironment = stringRecord(homeEntry.environment) ?? {};
   const projectEnvironment = stringRecord(projectEntry.environment) ?? {};
   const explicit = new Set(
@@ -173,18 +168,18 @@ export const mimoCodeImportScopeConflict = (
       environmentKey(key, platform),
     ),
   );
-  const projectByKey = new Map(
-    Object.entries(projectEnvironment).map(([key, value]) => [
-      environmentKey(key, platform),
-      value,
-    ]),
-  );
-  return Object.entries(homeEnvironment).some(([key, value]) => {
-    const identity = environmentKey(key, platform);
-    return (
-      !explicit.has(identity) &&
-      projectByKey.has(identity) &&
-      projectByKey.get(identity) !== value
+  const byIdentity = (environment: Record<string, string>) =>
+    new Map(
+      Object.entries(environment).map(([key, value]) => [
+        environmentKey(key, platform),
+        value,
+      ]),
     );
-  });
+  const homeByKey = byIdentity(homeEnvironment);
+  const projectByKey = byIdentity(projectEnvironment);
+  return [...new Set([...homeByKey.keys(), ...projectByKey.keys()])].some(
+    (identity) =>
+      !explicit.has(identity) &&
+      homeByKey.get(identity) !== projectByKey.get(identity),
+  );
 };

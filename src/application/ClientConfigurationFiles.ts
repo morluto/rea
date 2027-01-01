@@ -1994,8 +1994,19 @@ export const mimoCodeBaselineWriteClient = async (
         : effectiveClientServer(projectMerged, PRODUCT_IDENTITY.mcpServerKey);
     if (!owned(projectEntry)) return ok({ client });
   }
-  if (targetEntry === undefined)
-    return ok({ client: { ...client, configPath: lowerPath } });
+  if (targetEntry === undefined) {
+    const earlierPath = earlierOverrides.findLast(
+      (source) =>
+        effectiveClientServer(source, PRODUCT_IDENTITY.mcpServerKey) !==
+        undefined,
+    )?.sourcePath;
+    return ok({
+      client: { ...client, configPath: lowerPath },
+      ...(earlierPath === undefined || !owned(mergedEntry)
+        ? {}
+        : { refreshClient: { ...client, configPath: earlierPath } }),
+    });
+  }
   const lowerMerged = mergeClientConfigurationDocuments(lowerSources, platform);
   const lowerEntry =
     lowerMerged === undefined

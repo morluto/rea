@@ -2071,6 +2071,99 @@ it("refuses to collapse differing home and project import settings into one glob
   }
 });
 
+it("refuses to drop home-only import settings when the project import omits them", async () => {
+  const writeImports = async (home: string) => {
+    const homeImport = join(home, ".claude.json");
+    await writeFile(
+      homeImport,
+      JSON.stringify({
+        mcpServers: {
+          rea: {
+            command: command[0],
+            args: command.slice(1),
+            env: { GHIDRA_INSTALL_DIR: "/home/ghidra" },
+            timeout: 111,
+          },
+        },
+      }),
+    );
+    const project = join(home, "project");
+    await mkdir(project, { recursive: true });
+    const projectImport = join(project, ".claude.json");
+    await writeFile(
+      projectImport,
+      JSON.stringify({
+        mcpServers: {
+          rea: { command: command[0], args: command.slice(1) },
+        },
+      }),
+    );
+    return { homeImport, project, projectImport };
+  };
+
+  const home = await createTestTempDirectory("rea-mimo-import-home-only-");
+  const fixture = await writeImports(home);
+  const cwd = vi.spyOn(process, "cwd").mockReturnValue(fixture.project);
+  try {
+    const row = await mimoRow(home);
+    if (row === undefined) throw new Error("MiMo Code row is missing");
+    const configured = await configureClientConfiguration(row, {}, command);
+    expect(configured).toMatchObject({
+      status: "failed",
+      reason: "registration_ownership",
+    });
+    if (
+      configured.status === "failed" &&
+      configured.reason === "registration_ownership"
+    ) {
+      expect(configured.detail).toContain(fixture.homeImport);
+      expect(configured.detail).toContain(fixture.projectImport);
+    }
+    await expect(readFile(row.configPath, "utf8")).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  } finally {
+    cwd.mockRestore();
+  }
+
+  const addHome = await createTestTempDirectory(
+    "rea-mimo-import-home-only-add-",
+  );
+  const add = await writeImports(addHome);
+  const selected = await resolveMcpRegistrationClients(
+    {
+      agents: ["mimo-code"],
+      global: true,
+      cwd: add.project,
+      home: addHome,
+      platform,
+      environment: {},
+    },
+    new ArtifactResourceScope(),
+  );
+  if (!selected.ok) throw selected.error;
+  const client = selected.value[0];
+  if (client === undefined) throw new Error("MiMo Code client is missing");
+  const addCwd = vi.spyOn(process, "cwd").mockReturnValue(add.project);
+  let prepared;
+  try {
+    prepared = await prepareRegistration(
+      client.configPath,
+      client,
+      { command: command[0] ?? "", args: command.slice(1) },
+      platform,
+      {},
+    );
+  } finally {
+    addCwd.mockRestore();
+  }
+  expect(prepared.ok).toBe(false);
+  if (!prepared.ok) {
+    expect(prepared.error.message).toContain(add.homeImport);
+    expect(prepared.error.message).toContain(add.projectImport);
+  }
+});
+
 it("lets an explicit provider path settle differing import scopes in setup", async () => {
   const home = await createTestTempDirectory("rea-mimo-import-explicit-");
   await writeFile(
@@ -3336,6 +3429,79 @@ it("carries the baseline and post-project targets through setup inspection", asy
       mcp: { rea: Record<string, unknown> };
     };
     expect(repaired.mcp.rea).toMatchObject({ command, enabled: true });
+  } finally {
+    cwd.mockRestore();
+  }
+});
+
+it("refreshes an earlier post-project row when the selected file has no row", async () => {
+  const home = await createTestTempDirectory("rea-mimo-earlier-stale-");
+  const { project, override } = await writeMimoProjectRow(home, {
+    environment: { GHIDRA_INSTALL_DIR: "/project/ghidra" },
+  });
+  const earlier = join(home, ".mimocode", "mimocode.json");
+  await writeFile(
+    earlier,
+    JSON.stringify({
+      mcp: {
+        rea: {
+          type: "local",
+          command: ["npx", "-y", "rea-agents@1.0.0", "mcp"],
+          enabled: false,
+        },
+      },
+    }),
+  );
+  const baseline = join(home, ".config", "mimocode", "mimocode.jsonc");
+  const environment = { GHIDRA_INSTALL_DIR: "/chosen/ghidra" };
+  const cwd = vi.spyOn(process, "cwd").mockReturnValue(project);
+  try {
+    const row = await mimoRow(home);
+    if (row === undefined) throw new Error("MiMo Code row is missing");
+    expect(row.configPath).toBe(override);
+    const inspection = await inspectClientConfiguration(
+      row,
+      environment,
+      command,
+    );
+    expect(inspection).toMatchObject({
+      status: "update",
+      targetClient: { configPath: earlier },
+      additionalTargetPath: baseline,
+      targets: [
+        { path: baseline, operation: "create" },
+        {
+          path: earlier,
+          operation: "update",
+          backupPath: expect.stringContaining(earlier),
+        },
+      ],
+    });
+    if (inspection.status === "invalid")
+      throw new Error(inspection.remediation);
+    expect(
+      await configureClientConfiguration(
+        inspection.targetClient ?? row,
+        environment,
+        command,
+      ),
+    ).toMatchObject({ status: "configured" });
+    const refreshed = parseJsonc(await readFile(earlier, "utf8")) as {
+      mcp: { rea: Record<string, unknown> };
+    };
+    expect(refreshed.mcp.rea).toMatchObject({ command, enabled: true });
+    expect(refreshed.mcp.rea.environment).toBeUndefined();
+    expect(parseJsonc(await readFile(override, "utf8"))).toEqual({});
+    const written = parseJsonc(await readFile(baseline, "utf8")) as {
+      mcp: { rea: Record<string, unknown> };
+    };
+    expect(written.mcp.rea).toMatchObject({
+      command,
+      environment: { GHIDRA_INSTALL_DIR: "/chosen/ghidra" },
+    });
+    expect(
+      await inspectClientConfiguration(row, environment, command),
+    ).toMatchObject({ status: "already_current" });
   } finally {
     cwd.mockRestore();
   }
