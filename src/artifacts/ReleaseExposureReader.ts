@@ -77,6 +77,7 @@ import { nodeShebang } from "./releaseExposure/nodeShebang.js";
 import {
   diskPath,
   entryPath,
+  isInsideSquashfs,
   packageAncestor,
   type InventoryOccurrence,
 } from "./releaseExposure/occurrencePaths.js";
@@ -661,6 +662,7 @@ const scanOccurrences = async (
       location,
       packageFormat:
         packaged === undefined ? null : asPackageFormat(formatOf(packaged)),
+      insideSquashfs: isInsideSquashfs(occurrence, byId, formatOf),
       read: (budget) =>
         readOccurrence(
           input,
@@ -945,6 +947,8 @@ interface MemberView {
   readonly declaredSize: number | null;
   readonly location: string;
   readonly packageFormat: PackageFormat | null;
+  /** Set for a file in a SquashFS image, which is no package but has only its bound reader. */
+  readonly insideSquashfs?: boolean;
   readonly read: ReadMember;
 }
 
@@ -1139,7 +1143,7 @@ const examineMember = async (
   const native = asNativeFormat(member.format) !== null;
   if (member.encrypted) noteUnreadMember(state, member);
   else if (native) {
-    if (packageFormat !== null)
+    if (packageFormat !== null || listed.insideSquashfs)
       readable = await examinePackagedBinary(state, member, context);
   } else if (map) readable = await examineMapMember(state, member, context);
   else if (isText(member.logical, member.kind))

@@ -6254,6 +6254,27 @@ describe("ReleaseExposureReader inventory reuse regressions", () => {
     expect(scanned.pdb).toMatchObject({ examined: 1, failed: 0, paths: [] });
   });
 
+  it("reads PE debug records inside a SquashFS image", async () => {
+    const root = await createTestTempDirectory("rea-release-squashfs-pe-");
+    const imagePath = join(root, "rootfs.sqfs");
+    const pdbPath = "C:\\build\\app.pdb";
+    await writeFile(
+      imagePath,
+      buildSquashfsImage([
+        {
+          kind: "file",
+          name: "app.exe",
+          data: pe(0x8664, 64, 0x0002, false, { pdbPath }),
+        },
+      ]),
+    );
+    expect((await inspect(imagePath)).pdb).toMatchObject({
+      examined: 1,
+      failed: 0,
+      paths: [pdbPath],
+    });
+  });
+
   it("never opens host paths from SquashFS absolute source_path entries while reading normal on-disk members", async () => {
     const root = await createTestTempDirectory(
       "rea-release-squashfs-host-path-",

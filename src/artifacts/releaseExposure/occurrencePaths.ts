@@ -35,6 +35,24 @@ export const packageAncestor = (
   return undefined;
 };
 
+/** Whether the occurrence is a file inside a SquashFS image, which only its bound reader can open. */
+export const isInsideSquashfs = (
+  occurrence: InventoryOccurrence,
+  byId: Map<string, InventoryOccurrence>,
+  formatOf: (occurrence: InventoryOccurrence) => string,
+): boolean => {
+  const seen = new Set<string>();
+  let parentId = occurrence.parent_occurrence_id;
+  while (parentId !== null && !seen.has(parentId)) {
+    seen.add(parentId);
+    const parent = byId.get(parentId);
+    if (parent === undefined) return false;
+    if (formatOf(parent) === "squashfs") return true;
+    parentId = parent.parent_occurrence_id;
+  }
+  return false;
+};
+
 export const isOnDiskOccurrence = (
   input: OccurrenceRootTarget,
   occurrence: InventoryOccurrence,
