@@ -228,18 +228,24 @@ export class LongMemoryProvider implements MemoryProvider {
     try {
       await memory.close();
     } catch (cause) {
-      return this.#cleanupRelease.bind(
+      const release = this.#cleanupRelease;
+      const resources = [
+        this.#options.db_path ??
+          (this.#options.store === "sqlite"
+            ? "longmemory sqlite store"
+            : "in-memory store"),
+      ];
+      return release.bind(
         new ProviderCleanupError(
           PROVIDER_ID,
-          [
-            this.#options.db_path ??
-              (this.#options.store === "sqlite"
-                ? "longmemory sqlite store"
-                : "in-memory store"),
-          ],
+          resources,
           { reason: errorMessage(cause) },
           { operation: CLOSE_OPERATION, cause },
-        ),
+        ).bindCleanupResourceOwner({
+          get cleanupResources() {
+            return release.cleanupReleased ? [] : resources;
+          },
+        }),
       );
     }
     this.#instance = undefined;

@@ -38,9 +38,13 @@ describe("LongMemoryProvider lifecycle", () => {
       providerId: "longmemory",
       operation: "close_memory",
       cleanupIncomplete: true,
+      cleanupResources: ["in-memory store"],
     });
     await expect(provider.close()).resolves.toBeUndefined();
-    expect(failure).toMatchObject({ cleanupIncomplete: false });
+    expect(failure).toMatchObject({
+      cleanupIncomplete: false,
+      cleanupResources: [],
+    });
     expect(mocks.close).toHaveBeenCalledTimes(2);
   });
 
