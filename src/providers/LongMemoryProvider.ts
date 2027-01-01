@@ -8,12 +8,14 @@ import {
   type JsonValue,
 } from "../domain/jsonValue.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
+import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { err, ok, type Result } from "../domain/result.js";
-import { RetryableClose } from "../kernel/RetryableClose.js";
+import { errorMessage } from "../kernel/errorMessage.js";
 import {
   classifyProviderFailure,
   type ProviderFailureDialect,
 } from "./classifyProviderFailure.js";
+import { QueuedProviderClose } from "./QueuedProviderClose.js";
 import type {
   MemoryIngestInput,
   MemoryIngestResult,
@@ -25,6 +27,7 @@ import type {
 const PROVIDER_ID = "longmemory";
 const INGEST_OPERATION = "memory_ingest";
 const RECALL_OPERATION = "memory_recall";
+const CLOSE_OPERATION = "close_memory";
 
 export interface LongMemoryProviderOptions {
   readonly store?: "sqlite";
@@ -116,7 +119,7 @@ const recallResult = (
 
 export class LongMemoryProvider implements MemoryProvider {
   readonly #options: LongMemoryProviderOptions;
-  readonly #closeAttempt = new RetryableClose();
+  readonly #closeState = new QueuedProviderClose();
   #instance: Promise<LongMemoryInstance> | undefined;
 
   constructor(options: LongMemoryProviderOptions = {}) {
@@ -139,7 +142,25 @@ export class LongMemoryProvider implements MemoryProvider {
     );
   }
 
-  async ingest(
+  ingest(
+    input: MemoryIngestInput,
+  ): Promise<Result<MemoryIngestResult, AnalysisError>> {
+    return this.#closeState.run(
+      () => this.#ingest(input),
+      () => err(this.#closedError(INGEST_OPERATION)),
+    );
+  }
+
+  recall(
+    input: MemoryRecallInput,
+  ): Promise<Result<MemoryRecallResult, AnalysisError>> {
+    return this.#closeState.run(
+      () => this.#recall(input),
+      () => err(this.#closedError(RECALL_OPERATION)),
+    );
+  }
+
+  async #ingest(
     input: MemoryIngestInput,
   ): Promise<Result<MemoryIngestResult, AnalysisError>> {
     const loaded = await this.#load(INGEST_OPERATION);
@@ -157,7 +178,7 @@ export class LongMemoryProvider implements MemoryProvider {
     }
   }
 
-  async recall(
+  async #recall(
     input: MemoryRecallInput,
   ): Promise<Result<MemoryRecallResult, AnalysisError>> {
     const loaded = await this.#load(RECALL_OPERATION);
@@ -175,14 +196,49 @@ export class LongMemoryProvider implements MemoryProvider {
     }
   }
 
-  async close(): Promise<void> {
+  close(): Promise<void> {
+    return this.#closeState.close(() => this.#retryCleanup());
+  }
+
+  #closedError(operation: string): AnalysisCapabilityUnavailableError {
+    return new AnalysisCapabilityUnavailableError(
+      PROVIDER_ID,
+      operation,
+      "the provider has been closed",
+      {
+        userMessage: "LongMemory has been closed.",
+        remediationAction:
+          "Create a new LongMemory provider before ingesting or recalling memory.",
+        retry: "never",
+      },
+    );
+  }
+
+  async #retryCleanup(): Promise<AnalysisError | undefined> {
     const pending = this.#instance;
-    if (pending === undefined) return;
-    await this.#closeAttempt.run(async () => {
-      const memory = await pending.catch(() => undefined);
-      await memory?.close();
-      if (this.#instance === pending) this.#instance = undefined;
-    });
+    if (pending === undefined) return undefined;
+    const memory = await pending.catch(() => undefined);
+    if (memory === undefined) {
+      this.#instance = undefined;
+      return undefined;
+    }
+    try {
+      await memory.close();
+    } catch (cause) {
+      return new ProviderCleanupError(
+        PROVIDER_ID,
+        [
+          this.#options.db_path ??
+            (this.#options.store === "sqlite"
+              ? "longmemory sqlite store"
+              : "in-memory store"),
+        ],
+        { reason: errorMessage(cause) },
+        { operation: CLOSE_OPERATION, cause },
+      );
+    }
+    this.#instance = undefined;
+    return undefined;
   }
 }
 

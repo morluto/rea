@@ -1,7 +1,3 @@
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-
 import { afterEach, describe, expect, it } from "vitest";
 
 import {
@@ -11,23 +7,14 @@ import {
 
 describe("LongMemoryProvider", () => {
   const providers: LongMemoryProvider[] = [];
-  let directory: string | undefined;
 
   afterEach(async () => {
     await Promise.all(providers.map((provider) => provider.close()));
     providers.length = 0;
-    if (directory !== undefined)
-      await rm(directory, { recursive: true, force: true });
-    directory = undefined;
   });
 
   it("recalls an ingested preference without leaking another store", async () => {
-    directory = await mkdtemp(join(tmpdir(), "rea-longmemory-"));
-    const provider = createLongMemoryProvider({
-      store: "sqlite",
-      db_path: join(directory, "primary.db"),
-      user_id: "alice",
-    });
+    const provider = createLongMemoryProvider({ user_id: "alice" });
     providers.push(provider);
 
     const ingested = await provider.ingest({
@@ -47,11 +34,7 @@ describe("LongMemoryProvider", () => {
       "I prefer TypeScript",
     );
 
-    const unrelated = createLongMemoryProvider({
-      store: "sqlite",
-      db_path: join(directory, "unrelated.db"),
-      user_id: "alice",
-    });
+    const unrelated = createLongMemoryProvider({ user_id: "alice" });
     providers.push(unrelated);
 
     const unrelatedRecall = await unrelated.recall({
