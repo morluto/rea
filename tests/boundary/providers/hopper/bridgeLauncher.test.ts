@@ -1,7 +1,14 @@
 import { createHash, randomUUID } from "node:crypto";
 import { ChildProcess, execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { access, chmod, open, readFile, writeFile } from "node:fs/promises";
+import {
+  access,
+  chmod,
+  open,
+  readFile,
+  writeFile,
+  type FileHandle,
+} from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
@@ -9,6 +16,8 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
+import { setImmediate as nextTurn } from "node:timers/promises";
+import { phaseGate } from "../../../support/lifecycleHarness.js";
 import {
   expectResultError,
   expectResultValue,
@@ -731,4 +740,80 @@ it("ordinary executable launches pass a verified private image with configured l
   expect(Buffer.compare(await readFile(preparedPath), selected)).toBe(0);
   await supervisor.stop();
   expect(await launcher.cleanup()).toEqual({ ok: true, value: null });
+});
+
+it("cancels a launch waiting for retained Hopper image cleanup", async () => {
+  const directory = await createTestTempDirectory(
+    "rea-hopper-image-cleanup-cancel-",
+  );
+  const targetPath = join(directory, "target");
+  const source = Buffer.from("fixture target bytes");
+  await writeFile(targetPath, source);
+  let allowClose = false;
+  const handles: FileHandle[] = [];
+  const imageFileSystem = {
+    async open(
+      path: Parameters<typeof open>[0],
+      flags: Parameters<typeof open>[1],
+      mode?: Parameters<typeof open>[2],
+    ) {
+      const handle = await open(path, flags, mode);
+      if (String(path) === targetPath && flags === "r") {
+        handles.push(handle);
+        const close = handle.close.bind(handle);
+        handle.close = async () => {
+          if (!allowClose) throw new Error("Fixture image source close denied");
+          await close();
+        };
+      }
+      return handle;
+    },
+  };
+  const retry = phaseGate();
+  const launcher = new HopperApplicationLauncher(
+    {
+      ...options("/missing/hopper"),
+      targetPath,
+      targetSha256: createHash("sha256").update(source).digest("hex"),
+    },
+    { platform: "win32", imageFileSystem },
+  );
+  const session = bridgeSession(directory);
+  try {
+    const blocked = await launcher.launch(session);
+    expect(blocked).toMatchObject({ ok: false });
+    const sourceHandle = handles.at(-1);
+    if (sourceHandle === undefined) throw new Error("Missing image source");
+    allowClose = true;
+    const close = sourceHandle.close.bind(sourceHandle);
+    sourceHandle.close = async () => {
+      await retry.hold();
+      await close();
+    };
+    const controller = new AbortController();
+    const reason = new Error("cancelled while retained image closes");
+    const pending = launcher.launch(session, { signal: controller.signal });
+    try {
+      await retry.reached(pending, "retained image cleanup retry");
+      controller.abort(reason);
+      const outcome = await Promise.race([
+        pending,
+        nextTurn("waiting for retained cleanup" as const),
+      ]);
+      if (typeof outcome === "string") throw new Error(outcome);
+      expect(outcome).toMatchObject({
+        ok: false,
+        error: { _tag: "HopperCancelledError", cause: reason },
+      });
+      expect(sourceHandle.fd).toBeGreaterThanOrEqual(0);
+    } finally {
+      retry.release();
+    }
+    expect(await launcher.cleanup()).toEqual({ ok: true, value: null });
+    expect(sourceHandle.fd).toBe(-1);
+  } finally {
+    allowClose = true;
+    retry.release();
+    await launcher.cleanup();
+  }
 });

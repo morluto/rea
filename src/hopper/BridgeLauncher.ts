@@ -256,23 +256,29 @@ export class HopperApplicationLauncher implements BridgeLauncher {
               ? {}
               : { fileSystem: this.dependencies.imageFileSystem }),
           };
-          prepared = await this.#preparedImageResources.run(() =>
-            preparedImage === undefined
-              ? prepareHopperExecutableImage(
-                  this.options.targetPath,
-                  sourceSha256,
-                  join(session.directory, "image.executable"),
-                  copyOptions,
-                )
-              : prepareHopperMachOImage(
-                  this.options.targetPath,
-                  sourceSha256,
-                  preparedImage.image,
-                  join(session.directory, "image.macho"),
-                  copyOptions,
-                ),
+          prepared = await this.#preparedImageResources.run(
+            () =>
+              preparedImage === undefined
+                ? prepareHopperExecutableImage(
+                    this.options.targetPath,
+                    sourceSha256,
+                    join(session.directory, "image.executable"),
+                    copyOptions,
+                  )
+                : prepareHopperMachOImage(
+                    this.options.targetPath,
+                    sourceSha256,
+                    preparedImage.image,
+                    join(session.directory, "image.macho"),
+                    copyOptions,
+                  ),
+            options.signal,
+            (reason) => {
+              throw new HopperCancelledError(reason);
+            },
           );
         } catch (cause: unknown) {
+          if (cause instanceof HopperCancelledError) return err(cause);
           const failure = new HopperStartError({
             cause,
             userMessage: `Previous Hopper image cleanup remains incomplete: ${errorMessage(cause)}`,
