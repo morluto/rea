@@ -85,8 +85,7 @@ class FakeGhidraClient implements AnalysisClient {
           state: this.healthState,
           stage: null,
           retryAction:
-            this.healthState === "exited" ||
-            this.healthState === "unreachable"
+            this.healthState === "exited" || this.healthState === "unreachable"
               ? "restart_provider"
               : this.healthState === "busy"
                 ? "wait"
