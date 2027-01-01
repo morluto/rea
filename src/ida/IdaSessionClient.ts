@@ -483,7 +483,11 @@ export class IdaSessionClient implements AnalysisClient {
         throw cancelledBy(operation, options?.signal);
       return ok(
         createAnalysisExecution(result, IDA_PROVIDER_IDENTITY, {
-          rawResult: this.#operationRawResult(runner, before, after),
+          rawResult: this.#operationRawResult(
+            runner.completedObservations(),
+            before,
+            after,
+          ),
           limitations: [...this.#limitations(), ...runner.limitations],
           ...(runner.relationshipCoverage === undefined
             ? {}
@@ -634,7 +638,7 @@ export class IdaSessionClient implements AnalysisClient {
       metadataBefore !== undefined
     ) {
       const rawResult = this.#operationRawResult(
-        runner,
+        runner.raw,
         metadataBefore,
         metadataAfter,
       );
@@ -915,7 +919,7 @@ export class IdaSessionClient implements AnalysisClient {
   }
 
   #operationRawResult(
-    runner: IdaOperationRunner,
+    observations: readonly IdaRawObservation[],
     metadataBefore: JsonValue,
     metadataAfter: JsonValue | undefined,
   ) {
@@ -923,7 +927,7 @@ export class IdaSessionClient implements AnalysisClient {
       upstream: this.connection.serverInfo(),
       metadata_before: metadataBefore,
       ...(metadataAfter === undefined ? {} : { metadata_after: metadataAfter }),
-      observations: ownedJsonValueSchema.parse(runner.raw),
+      observations: ownedJsonValueSchema.parse(observations),
       ...(this.#hexRaysOpenedBackend === undefined
         ? {}
         : { worker_backend: this.#hexRaysOpenedBackend }),

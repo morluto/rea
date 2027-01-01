@@ -398,9 +398,12 @@ describe("headless IDA operation failures", () => {
         normalized_result: {
           status: "partial",
           failed_operation: operation,
-          observations: observedTools.map((observed) =>
-            observed === tool ? { tool, result: response } : { tool: observed },
-          ),
+          observations: observedTools.map((observed) => {
+            if (observed === tool) return { tool, result: response };
+            return observed === "decompile"
+              ? { tool: observed, result: { code: producer.pseudocode } }
+              : { tool: observed };
+          }),
           metadata_before: expect.any(Object),
           target_binding: { status: "not_verified" },
         },

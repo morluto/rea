@@ -206,11 +206,17 @@ it.each(["initialize", "transport"])(
 describe("headless IDA producer pagination", () => {
   it("follows reported cursors for modern inventories, pseudocode, and bare-hex assembly without losing pages", async () => {
     const { producer, client } = await fixture("headless");
+    const firstRef = { addr: "0x3000", name: "first_ref" };
+    const secondRef = { addr: "0x3010", name: "second_ref" };
     producer.overrideCall = (name, args) => {
       const first = args.offset === 0;
       const cursor = first ? { next: 1 } : { done: true };
       if (name === "decompile")
-        return { code: first ? "first line" : "second line", cursor };
+        return {
+          code: first ? "first line" : "second line",
+          cursor,
+          refs: [first ? firstRef : secondRef],
+        };
       if (name === "disasm")
         return {
           asm: {
@@ -264,6 +270,21 @@ describe("headless IDA producer pagination", () => {
     if (!result.ok) throw result.error;
     const dossier = functionDossierSchema.parse(result.value.result);
     expect(dossier.pseudocode).toBe("first line\nsecond line");
+    expect(
+      z
+        .object({
+          observations: z.array(
+            z.object({ tool: z.string(), result: z.unknown() }),
+          ),
+        })
+        .parse(result.value.rawResult)
+        .observations.filter(({ tool }) => tool === "decompile")
+        .map((observation) => observation.result),
+      "completed Evidence carries the decompiled text once, in its result",
+    ).toEqual([
+      { cursor: { next: 1 }, refs: [firstRef] },
+      { cursor: { done: true }, refs: [secondRef] },
+    ]);
     expect(dossier.assembly).toEqual(["0x1000: push rbp", "0x1001: ret"]);
     expect(dossier).toMatchObject({
       procedure: {

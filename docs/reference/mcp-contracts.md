@@ -211,6 +211,11 @@ attestation continues to use the bridge reply locally before Evidence
 projection. Read function results from `normalized_result`; older retained
 Evidence keeps its original representation and identity.
 
+IDA pseudocode results keep the decompiled text only in `normalized_result`.
+Each `decompile` reply in `raw_result.observations` retains its other fields,
+such as the page cursor. When an operation fails, its partial Evidence retains
+complete replies.
+
 Artifact source-map filename relationships require a unique, identified regular
 file at the sibling path. A known directory cannot be the mapped file; the map
 retains its actual container relation. This admission does not establish source

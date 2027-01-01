@@ -463,8 +463,17 @@ describe("Hex-Rays IDA MCP session", () => {
       ).toBe(true);
       expect(result.value.rawResult).toMatchObject({ worker_backend: backend });
       const raw = result.value.rawResult as {
-        observations: { tool: string; arguments: { query: string } }[];
+        observations: {
+          tool: string;
+          arguments: { query: string };
+          result: JsonValue;
+        }[];
       };
+      expect(
+        raw.observations.find(
+          ({ arguments: args }) => args.query === "decompile",
+        )?.result,
+      ).not.toHaveProperty("code");
       expect(raw.observations.map(({ tool }) => tool)).toEqual(
         raw.observations.map(() => "execute_python"),
       );
