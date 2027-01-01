@@ -1,24 +1,28 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { DesktopApplicationCapture } from "./desktopCapture.js";
 import {
   isApplicationDconfGroup,
-  namedInTitles,
+  titleMatcher,
   roleFacts,
+  selectedHomePath,
   stateReasons,
   stateRole,
   type DesktopRoleFacts,
 } from "./stateRoles.js";
 
-const desktopRoleFacts = (
-  overrides: Partial<DesktopRoleFacts>,
-): DesktopRoleFacts => ({
+const desktopRoleFacts = ({
+  titles = [],
+  ...overrides
+}: Partial<DesktopRoleFacts> & {
+  titles?: readonly string[];
+}): DesktopRoleFacts => ({
   home: "/home/ada",
   stateDirectories: [],
   stateTails: [],
   selectedRoots: [],
   selections: [],
-  titles: [],
+  namedInTitle: titleMatcher("/home/ada", titles, overrides.selections ?? []),
   openedFiles: new Set(),
   ...overrides,
 });
@@ -97,6 +101,154 @@ describe("roleFacts", () => {
   });
 });
 
+describe("titleMatcher with many titles and changes", () => {
+  const expectBoundedMisses = (
+    named: (path: string) => boolean,
+    paths: readonly string[],
+    titleCount: number,
+  ) => {
+    const includes = vi.spyOn(String.prototype, "includes");
+    let found: boolean;
+    let scans: number;
+    try {
+      found = paths.some(named);
+      scans = includes.mock.calls.length;
+    } finally {
+      includes.mockRestore();
+    }
+
+    expect(found).toBe(false);
+    expect(scans).toBeLessThan((paths.length * titleCount) / 2);
+  };
+
+  it("avoids scanning every window title for each unrelated save", () => {
+    const titles = Array.from(
+      { length: 64 },
+      (_, i) => `~/Photos/Photo (${i}).jpg - Viewer`,
+    );
+    const named = titleMatcher("/home/ada", titles, []);
+    const paths = Array.from({ length: titles.length }, (_, i) => [
+      `/home/ada/build/${i}.js`,
+      `/home/ada/Photos/Photo (${i + titles.length}).jpg`,
+      `/home/ada/Archive/Photo (${i}).jpg`,
+    ]).flat();
+    expectBoundedMisses(named, paths, titles.length);
+    expect(named("/home/ada/Photos/Photo (63).jpg")).toBe(true);
+  });
+
+  it("narrows saved and modified titles for the same numbered photos", () => {
+    const titles = Array.from({ length: 64 }, (_, i) => [
+      `~/Photos/Photo (${i}).jpg - Editor`,
+      `*~/Photos/Photo (${i}).jpg - Editor`,
+    ]).flat();
+    titles.push(
+      "~/Other/Photo (0).jpg - Editor",
+      "~/Other/Photo (64).jpg - Editor",
+      "~/Photos/Photo (64).jpg - Editor",
+    );
+    const named = titleMatcher("/home/ada", titles, [
+      { path: "/home/ada/Photos", physical: "/home/ada/work" },
+    ]);
+    const paths = Array.from(
+      { length: 128 },
+      (_, i) => `/home/ada/Archive/${i}/Photo (${i % 64}).jpg`,
+    );
+    expectBoundedMisses(named, paths, titles.length);
+    expect(named("/home/ada/work/Photo (64).jpg")).toBe(true);
+    expect(named("/home/ada/Other/Photo (0).jpg")).toBe(true);
+    expect(named("/home/ada/Archive/Photo (64).jpg")).toBe(false);
+  });
+
+  it.each(["index.ts", "Meeting Notes.md", "Q1 Plan.md"])(
+    "narrows repeated %s by folder without losing bare names",
+    (name) => {
+      const titles = [
+        ...Array.from(
+          { length: 64 },
+          (_, i) => `~/project/pkg-${i}/${name} - Editor`,
+        ),
+        `/opt/pkg-0/${name} - Editor`,
+        "index.ts/subdir vs ~/one/README.md",
+        "~/two/README.md vs README.md",
+        "~/one/x - Editor",
+        "x - Editor",
+      ];
+      const named = titleMatcher("/home/ada", titles, [
+        { path: "/home/ada/project", physical: "/home/ada/work" },
+      ]);
+      const paths = Array.from(
+        { length: 128 },
+        (_, i) => `/home/ada/build/pkg-${i}/${name}`,
+      );
+      expectBoundedMisses(named, paths, titles.length);
+      expect(named(`/home/ada/work/pkg-63/${name}`)).toBe(true);
+      expect(named(`/home/ada/work/pkg-64/${name}`)).toBe(false);
+      expect(named(`/opt/pkg-0/${name}`)).toBe(true);
+      expect(named("/other/README.md")).toBe(true);
+      expect(named("/home/ada/.cache/README.md")).toBe(false);
+      expect(named("/other/x")).toBe(false);
+    },
+  );
+
+  it("keeps exact path and filename boundaries across a long title history", () => {
+    const physical = "/home/ada/work";
+    const titles = Array.from(
+      { length: 64 },
+      (_, i) => `~/project/${i}.ts - Editor`,
+    );
+    const named = titleMatcher(
+      "/home/ada",
+      [
+        ...titles,
+        "~/project/x - Editor",
+        "新建 1.txt - Editor",
+        "新建 2.txt - Editor",
+        "~/project/新建 3.txt - Editor",
+        "(draft) Notes.md - Editor",
+        "~/project/draft - Editor",
+        "~/other/draft - Editor",
+        "𐐀e\u0301.md - Editor",
+        "notes.txt.bak - Editor",
+        "~/other/readme.md - Editor",
+        "~/other/Shared Report.pdf - Viewer",
+        "~/project/Shared Report.pdf - Viewer",
+        "+++ - Editor",
+      ],
+      [{ path: "/home/ada/project", physical }],
+    );
+
+    for (const [i] of titles.entries()) {
+      expect(named(`${physical}/${i}.ts`)).toBe(true);
+      expect(named(`/home/ada/elsewhere/${i}.ts`)).toBe(false);
+    }
+    expect(named(`${physical}/x`)).toBe(true);
+    expect(named("/other/新建 1.txt")).toBe(true);
+    expect(named("/other/(draft) Notes.md")).toBe(true);
+    expect(named("/other/新建 3.txt")).toBe(false);
+    expect(named(`${physical}/𐐀e\u0301.md`)).toBe(true);
+    expect(named(`${physical}/e\u0301.md`)).toBe(false);
+    expect(named(`${physical}/notes.txt`)).toBe(false);
+    expect(named(`${physical}/readme.md`)).toBe(false);
+    expect(named(`${physical}/Shared Report.pdf`)).toBe(true);
+    expect(named("/home/ada/elsewhere/Shared Report.pdf")).toBe(false);
+    expect(named(`${physical}/+++`)).toBe(true);
+  });
+
+  it("still finds a later title when earlier titles exhaust the index", () => {
+    const titles = Array.from({ length: 64 }, (_, i) =>
+      Array.from({ length: 300 }, (_, j) => `${i}-${j}`).join(" "),
+    );
+    const named = titleMatcher(
+      "/home/ada",
+      [...titles, "last.md - Editor"],
+      [],
+    );
+    for (let i = 0; i < 64; i += 1)
+      expect(named(`/home/ada/unrelated-${i}`)).toBe(false);
+    expect(named("/home/ada/last.md")).toBe(true);
+  });
+});
+
 describe("stateReasons", () => {
   it("matches a window title only where the file name stands on its own", () => {
     const facts = desktopRoleFacts({
@@ -133,7 +285,7 @@ describe("stateReasons", () => {
       "home-notebook.ctd - /home/user/Documents - CherryTree 1.1.2",
     ];
     const named = (path: string, titles: readonly string[]) =>
-      namedInTitles(path, "/home/user", titles);
+      titleMatcher("/home/user", titles, [])(path);
 
     expect(named("/home/user/Documents/home-notebook.ctd", cherry)).toBe(true);
     expect(named("/home/user/.cache/dconf/user", cherry)).toBe(false);
@@ -154,6 +306,26 @@ describe("stateReasons", () => {
     ).toBe(true);
   });
 
+  it.each(["/home/ada/project", "~/project"])(
+    "does not attribute %s/index.ts to a different open file of the same name",
+    (folder) => {
+      const other = "/home/ada/archive/index.ts";
+      const facts = desktopRoleFacts({
+        titles: [`${folder}/index.ts - Editor`],
+        openedFiles: new Set([other]),
+      });
+      expect(facts.namedInTitle("/home/ada/project/index.ts")).toBe(true);
+      const reasons = stateReasons(facts, other, [], false);
+      expect(reasons).toEqual(["opened_by_application"]);
+      expect(stateRole(reasons)).toBe("application_state");
+    },
+  );
+
+  it("still matches a standalone name after another path with that name", () => {
+    const named = titleMatcher("/home/ada", ["/tmp/index.ts vs index.ts"], []);
+    expect(named("/home/ada/project/index.ts")).toBe(true);
+  });
+
   it("matches the selected symlink spelling when the window names it", () => {
     const physical = "/home/ada/Music/blob.mscz";
     const selected = "/home/ada/.scores/current.mscz";
@@ -165,6 +337,17 @@ describe("stateReasons", () => {
     const reasons = stateReasons(facts, physical, [], false);
     expect(reasons).toContain("named_in_window_title");
     expect(stateRole(reasons, ".scores/current.mscz")).toBe("document");
+  });
+
+  it("keeps one separator for a save under a selected link ending in a slash", () => {
+    const physical = "/home/ada/work/versions";
+    const facts = desktopRoleFacts({
+      selections: [{ path: "/home/ada/project/", physical }],
+      titles: ["~/project/sub/Makefile - Editor"],
+    });
+    const file = `${physical}/sub/Makefile`;
+    expect(selectedHomePath(facts, file)).toBe("project/sub/Makefile");
+    expect(facts.namedInTitle(file)).toBe(true);
   });
 
   it("marks the desktop Trash, where a file the user deleted keeps its name", () => {

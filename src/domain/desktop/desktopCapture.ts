@@ -4,7 +4,11 @@ import { partitionPoint } from "../../kernel/partitionPoint.js";
 import { slashPrefixes } from "../../kernel/slashPrefixes.js";
 import { compareUtf16Strings } from "../canonicalOrdering.js";
 import { runtimeFile } from "./runtimeFiles.js";
-import { namedInTitles, relativeHomePath } from "./stateRoles.js";
+import {
+  relativeHomePath,
+  titleMatcher,
+  type DesktopRoleFacts,
+} from "./stateRoles.js";
 
 const sha256 = z.string().regex(/^[0-9a-f]{64}$/u);
 const milliseconds = z.int().min(0);
@@ -94,15 +98,18 @@ export const captureProgressEvent = (
 export const checkpointTaken = (
   checkpoint: DesktopCheckpoint,
   home: string,
-  selectedPaths: readonly string[] = [],
+  selectedPaths: DesktopRoleFacts["selections"] = [],
   titles: readonly string[] = [],
 ): Extract<DesktopCaptureEvent, { kind: "checkpoint" }> => {
   const relative = (path: string) => relativeHomePath(path, home) ?? path;
-  const selected = new Set(selectedPaths);
+  const selected = new Set(selectedPaths.map(({ physical }) => physical));
+  const namedInTitle = titleMatcher(home, titles, selectedPaths);
   const singleRootPrefix =
-    selectedPaths.length === 1 ? selectedPaths[0]?.concat("/") : undefined;
+    selectedPaths.length === 1
+      ? selectedPaths[0]?.physical.concat("/")
+      : undefined;
   const rank = (change: DesktopStateChange): number => {
-    if (namedInTitles(change.path, home, titles)) return 0;
+    if (namedInTitle(change.path)) return 0;
     if (selected.has(change.path)) return 1;
     if (runtimeFile(relative(change.path)) !== undefined) return 6;
     if (change.opened_by_application) return 2;

@@ -149,6 +149,11 @@ files under a selected folder, files in its state directories, and other
 files. Caches and WebKit, Chromium, or QtWebEngine storage come last unless
 a window title or exact selection gives them higher priority. Within each
 group, REA sorts by full path before shortening paths under the home directory.
+When you select a file or folder through a symlink, a window title can name
+the changed file through either spelling. The list still shows its physical path.
+A title such as `~/project/index.ts - Editor` names that path. It gives no
+priority to `~/archive/index.ts`. A title showing only `index.ts` can still
+match both files.
 `more_changed_files` counts the files beyond the first ten. Listing caches
 last helps keep a saved document in the list when the application rewrites
 dozens of cache files on save.
