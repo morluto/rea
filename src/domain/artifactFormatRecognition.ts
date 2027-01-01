@@ -56,6 +56,7 @@ import { hasAndroidVbmetaMagic } from "./firmware/androidVbmeta.js";
 import { hasAndroidSuperGeometry } from "./firmware/androidSuperImage.js";
 import { recognizeAndroidSparseImage } from "./firmware/androidSparseImage.js";
 import { recognizeUbiImage } from "./firmware/ubiImage.js";
+import { recognizeSquashfsImage } from "./firmware/squashfsImage.js";
 import { hasRenpyArchiveHeader } from "./renpyArchive.js";
 import { hasAnvilRegionHeader } from "./anvilRegion.js";
 import { hasExt4Superblock } from "./firmware/ext4Image.js";
@@ -399,6 +400,7 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
       : undefined,
   whenClaimed("android-ota-payload", recognizeAndroidOtaPayload),
   whenClaimed("ubi-image", recognizeUbiImage),
+  whenClaimed("squashfs", recognizeSquashfsImage),
   whenClaimed("android-sparse-image", recognizeAndroidSparseImage),
   ({ prefix }) => {
     const format = detectHexRecordEncoding(prefix);

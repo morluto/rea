@@ -417,6 +417,7 @@ export const documentationSections = [
         "guides/firmware/",
       ),
       guideAtRoute("UBI images", "/ubi-images", "guides/firmware/"),
+      guideAtRoute("SquashFS images", "/squashfs-images", "guides/firmware/"),
       guideAtRoute("Linux romfs images", "/romfs-images", "guides/firmware/"),
       guideAtRoute("ext4 images", "/ext4-images", "guides/firmware/"),
       guideAtRoute("EROFS images", "/erofs-images", "guides/firmware/"),

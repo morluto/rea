@@ -53,6 +53,7 @@ export const BINARY_TARGET_FORMAT_KINDS = {
   "android-sparse-image": "archive",
   "android-super-image": "archive",
   "ubi-image": "archive",
+  squashfs: "archive",
   romfs: "archive",
   ext4: "archive",
   erofs: "archive",

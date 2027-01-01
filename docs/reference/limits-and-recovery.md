@@ -1166,7 +1166,9 @@ does the same for an EROFS image. [`artifact_limits.qt_rcc`](../guides/native/qt
 bounds the entries, table bytes and path bytes of Qt resources.
 
 `artifact_limits.expanded_bytes` selects aggregate plaintext work for ZIP, Bun,
-SEA, PCK, Qt resources, ISO 9660, ext4, EROFS, Deno, wxapkg, Java runtime images, tar, macOS flat `.pkg` (including
+SEA, PCK, Qt resources, ISO 9660, ext4, EROFS, SquashFS (every regular-file
+name's declared size is charged, hard links once per name), Deno, wxapkg, Java
+runtime images, tar, macOS flat `.pkg` (including
 `Scripts`/`Payload` cpio archive decoding and scaled cpio member and path-byte
 allowances, plus `Distribution`/`PackageInfo` metadata decoding and scaled
 metadata record and XML-node allowances), Android sparse image and Android DTBO

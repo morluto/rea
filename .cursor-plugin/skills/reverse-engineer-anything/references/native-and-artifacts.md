@@ -1288,6 +1288,7 @@ command. It explains supported inputs, recoverable fields, and coverage limits.
 - [Android Verified Boot vbmeta images](https://github.com/morluto/rea/blob/main/docs/guides/firmware/android-vbmeta.md)
 - [Android sparse images](https://github.com/morluto/rea/blob/main/docs/guides/firmware/android-sparse-image.md)
 - [UBI images](https://github.com/morluto/rea/blob/main/docs/guides/firmware/ubi-images.md)
+- [SquashFS images](https://github.com/morluto/rea/blob/main/docs/guides/firmware/squashfs-images.md)
 - [Linux romfs images](https://github.com/morluto/rea/blob/main/docs/guides/firmware/romfs-images.md)
 - [ext4 images](https://github.com/morluto/rea/blob/main/docs/guides/firmware/ext4-images.md)
 - [EROFS images](https://github.com/morluto/rea/blob/main/docs/guides/firmware/erofs-images.md)
