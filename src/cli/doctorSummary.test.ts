@@ -250,6 +250,22 @@ describe("repeating doctor checks", () => {
     );
   });
 
+  it.each([{ skill: true }, { skill: false }, { providers: ["ghidra"] }])(
+    "leaves aligned agents out of an explicit guide check (%j)",
+    async (scope) => {
+      const text = await summary(
+        {
+          clientRegistrations: async () => [codex],
+          providerInspections: async () => [ghidra(true)],
+        },
+        scope,
+      );
+
+      expect(text).not.toContain("Agents that can use REA");
+      expect(text).not.toContain("ask your agent something like");
+    },
+  );
+
   it("reports only what was asked about", async () => {
     const text = await summary(
       { providerInspections: async () => [ghidra(false)] },

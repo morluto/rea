@@ -140,7 +140,7 @@ const agentAccess = ({ identity, scope }: DoctorReport): AgentAccess => {
   for (const { client, state } of identity.registrations) {
     if (
       state === "aligned" &&
-      (scope.clients.length === 0 || scope.clients.includes(client))
+      (scope.mode === "audit-wide" || scope.clients.includes(client))
     )
       clients.add(client);
   }
