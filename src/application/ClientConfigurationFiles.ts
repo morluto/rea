@@ -23,7 +23,10 @@ import {
 } from "./ClientRegistrationEnvironment.js";
 import type { ArtifactResourceScope } from "../resources/index.js";
 import { ConfigurationError } from "../domain/configurationErrors.js";
-import { mergeEnvironmentOverrides } from "../process/snapshotEnvironment.js";
+import {
+  environmentKey,
+  mergeEnvironmentOverrides,
+} from "../process/snapshotEnvironment.js";
 import { PRODUCT_IDENTITY } from "../identity.js";
 import { isRecord } from "../kernel/isRecord.js";
 import { errorMessage } from "../kernel/errorMessage.js";
@@ -1721,7 +1724,7 @@ export interface MimoCodeProjectRegistration {
   readonly paths: readonly string[];
 }
 
-export const mimoCodeEntryDocument = (
+export const mimoCodeNormalizedEntryDocument = (
   entry: unknown,
 ): ClientConfigurationDocument => {
   const normalized =
@@ -1754,6 +1757,7 @@ export const withoutMimoCodeProjectOverrides = (
   desired: Record<string, unknown>,
   projectEntry: unknown,
   targetEntry: unknown,
+  platform: NodeJS.Platform,
 ): Record<string, unknown> => {
   if (!isRecord(projectEntry)) return desired;
   const target = isRecord(targetEntry) ? targetEntry : {};
@@ -1769,11 +1773,19 @@ export const withoutMimoCodeProjectOverrides = (
       const targetEnvironment = isRecord(target.environment)
         ? target.environment
         : {};
+      const projectNames = new Set(
+        Object.keys(projectValue).map((name) => environmentKey(name, platform)),
+      );
+      const targetNames = new Set(
+        Object.keys(targetEnvironment).map((name) =>
+          environmentKey(name, platform),
+        ),
+      );
       const environment = Object.fromEntries(
         Object.entries(result.environment).filter(
           ([name]) =>
-            !Object.hasOwn(projectValue, name) ||
-            Object.hasOwn(targetEnvironment, name),
+            !projectNames.has(environmentKey(name, platform)) ||
+            targetNames.has(environmentKey(name, platform)),
         ),
       );
       if (Object.keys(environment).length === 0) delete result.environment;
@@ -1795,13 +1807,23 @@ export const withoutMimoCodeProjectOverrides = (
   return result;
 };
 
-export const mergeMimoCodeEntryLayers = (
+const mimoCodeNativeEntry = (
+  entry: Record<string, unknown>,
+): Record<string, unknown> => {
+  const { disabled: _disabled, ...row } = entry;
+  return row;
+};
+
+export const mergeMimoCodeNativeEntryLayers = (
   lower: Record<string, unknown>,
   upper: Record<string, unknown>,
   platform: NodeJS.Platform,
 ): Record<string, unknown> => {
   const merged = mergeClientConfigurationDocuments(
-    [mimoCodeEntryDocument(lower), mimoCodeEntryDocument(upper)],
+    [
+      mimoCodeNormalizedEntryDocument(mimoCodeNativeEntry(lower)),
+      mimoCodeNormalizedEntryDocument(mimoCodeNativeEntry(upper)),
+    ],
     platform,
   );
   const entry =
@@ -1923,6 +1945,14 @@ export const mimoCodeBaselineWriteClient = async (
     baseline,
     project.value.entry,
     targetEntry,
+    platform,
+  );
+  const filteredEnvironment = new Map(
+    isRecord(filtered.environment)
+      ? Object.entries(filtered.environment).map(
+          ([name, value]) => [environmentKey(name, platform), value] as const,
+        )
+      : [],
   );
   const dropped: readonly (readonly [string, unknown])[] = [
     ...Object.entries(baseline).filter(
@@ -1936,9 +1966,8 @@ export const mimoCodeBaselineWriteClient = async (
       ? Object.entries(baseline.environment)
           .filter(
             ([name, value]) =>
-              !isRecord(filtered.environment) ||
               !clientConfigurationValuesEqual(
-                filtered.environment[name],
+                filteredEnvironment.get(environmentKey(name, platform)),
                 value,
               ),
           )
@@ -1954,7 +1983,7 @@ export const mimoCodeBaselineWriteClient = async (
     const projectMerged = mergeClientConfigurationDocuments(
       [
         ...lowerSources,
-        mimoCodeEntryDocument(project.value.entry),
+        mimoCodeNormalizedEntryDocument(project.value.entry),
         ...earlierOverrides,
       ],
       platform,
@@ -1972,15 +2001,21 @@ export const mimoCodeBaselineWriteClient = async (
     lowerMerged === undefined
       ? undefined
       : effectiveClientServer(lowerMerged, PRODUCT_IDENTITY.mcpServerKey);
+  const lowerEnvironment = new Map(
+    isRecord(lowerEntry) && isRecord(lowerEntry.environment)
+      ? Object.entries(lowerEntry.environment).map(
+          ([name, value]) => [environmentKey(name, platform), value] as const,
+        )
+      : [],
+  );
   const persistedBelow = dropped.every(([key, value]) => {
     if (!isRecord(lowerEntry)) return false;
     if (key.startsWith("environment."))
-      return (
-        isRecord(lowerEntry.environment) &&
-        clientConfigurationValuesEqual(
-          lowerEntry.environment[key.slice("environment.".length)],
-          value,
-        )
+      return clientConfigurationValuesEqual(
+        lowerEnvironment.get(
+          environmentKey(key.slice("environment.".length), platform),
+        ),
+        value,
       );
     return clientConfigurationValuesEqual(lowerEntry[key], value);
   });
@@ -2105,7 +2140,7 @@ export const mimoCodePostProjectWriteBlocker = async ({
         ({ sourcePath }) =>
           sourcePath === undefined || !overrides.has(sourcePath),
       ),
-      mimoCodeEntryDocument(project.value.entry),
+      mimoCodeNormalizedEntryDocument(project.value.entry),
       ...preceding.filter(
         ({ sourcePath }) =>
           sourcePath !== undefined && overrides.has(sourcePath),

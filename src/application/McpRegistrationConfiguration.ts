@@ -24,8 +24,8 @@ import {
   admitClientConfigurationCandidate,
   clientConfigurationForWrite,
   mergeClientConfigurationDocuments,
-  mergeMimoCodeEntryLayers,
-  mimoCodeEntryDocument,
+  mergeMimoCodeNativeEntryLayers,
+  mimoCodeNormalizedEntryDocument,
   mimoCodeNativeRegistration,
   mimoCodePostProjectWriteBlocker,
   readApplicableMimoCodeClaudeImport,
@@ -322,7 +322,7 @@ export const prepareRegistration = async (
   const mimoImportDocument =
     mimoImportEntry === undefined
       ? []
-      : [mimoCodeEntryDocument(mimoImportEntry)];
+      : [mimoCodeNormalizedEntryDocument(mimoImportEntry)];
   const inherited = mergeClientConfigurationDocuments(
     client.id === "mimo-code" && client.scope !== "project"
       ? [
@@ -334,7 +334,7 @@ export const prepareRegistration = async (
           ...(mimoImportHome ? [] : mimoImportDocument),
           ...(mimoProjectEntry === undefined
             ? []
-            : [mimoCodeEntryDocument(mimoProjectEntry)]),
+            : [mimoCodeNormalizedEntryDocument(mimoProjectEntry)]),
           ...lower.filter(
             ({ sourcePath }) =>
               sourcePath !== undefined && mimoOverrides.has(sourcePath),
@@ -359,14 +359,19 @@ export const prepareRegistration = async (
   const desiredEntry =
     mimoImportEntry === undefined
       ? replaced.value
-      : mergeMimoCodeEntryLayers(mimoImportEntry, replaced.value, platform);
+      : mergeMimoCodeNativeEntryLayers(
+          mimoImportEntry,
+          replaced.value,
+          platform,
+        );
   const desiredValue =
     mimoProjectEntry === undefined
       ? desiredEntry
       : withoutMimoCodeProjectOverrides(
           desiredEntry,
           mimoProjectEntry,
-          clientServerForEdit(parsed, name),
+          effectiveClientServer(parsed, name),
+          platform,
         );
   if (client.setupClient !== undefined) {
     const policy = await readClientPolicyBlock(

@@ -59,7 +59,7 @@ import {
   inlineSources,
   effectiveClientConfiguration,
   mergeClientConfigurationDocuments,
-  mimoCodeEntryDocument,
+  mimoCodeNormalizedEntryDocument,
   projectDocumentFormat,
   readApplicableMimoCodeClaudeImport,
   readMimoCodeProjectRegistration,
@@ -76,6 +76,7 @@ import {
 } from "./MimoCodeClaudeImport.js";
 
 import { PRODUCT_IDENTITY } from "../identity.js";
+import { isRecord } from "../kernel/isRecord.js";
 import { readSkillFile, skillDestinationSelection } from "./SetupSkill.js";
 import { dshDocument } from "./DshCordisPatch.js";
 import { isMissingPathError } from "../filesystem/isMissingPathError.js";
@@ -885,6 +886,34 @@ export const systemUninstallHost = (
             const inlineLayers = remainingLayers.filter(
               ({ sourcePath }) => sourcePath === undefined,
             );
+            const projectDocument =
+              project.value === undefined
+                ? []
+                : [mimoCodeNormalizedEntryDocument(project.value.entry)];
+            const exposedIn = (
+              documents: readonly ClientConfigurationDocument[],
+            ): boolean => {
+              const merged = mergeClientConfigurationDocuments(
+                documents,
+                platform,
+              );
+              const entry =
+                merged === undefined
+                  ? undefined
+                  : effectiveClientServer(
+                      merged,
+                      PRODUCT_IDENTITY.mcpServerKey,
+                    );
+              return (
+                enabledRegistration(entry) &&
+                !(
+                  typeof entry === "object" &&
+                  entry !== null &&
+                  "disabled" in entry &&
+                  entry.disabled === true
+                )
+              );
+            };
             const exposed = [imported.value, homeImported.value].find(
               (candidate) => {
                 if (candidate === undefined) return false;
@@ -892,34 +921,45 @@ export const systemUninstallHost = (
                 const importIsHome = (client.claudeImportPaths ?? []).includes(
                   candidate.path,
                 );
-                const merged = mergeClientConfigurationDocuments(
-                  [
-                    ...(importIsHome ? [importDocument] : []),
+                const projectEntry = project.value?.entry;
+                const projectLauncherSupersedes =
+                  isRecord(projectEntry) &&
+                  ((Object.hasOwn(projectEntry, "command") &&
+                    !isDeepStrictEqual(
+                      projectEntry.command,
+                      candidate.entry.command,
+                    )) ||
+                    (Object.hasOwn(projectEntry, "url") &&
+                      !isDeepStrictEqual(
+                        projectEntry.url,
+                        candidate.entry.url,
+                      )));
+                if (!importIsHome)
+                  return (
+                    !projectLauncherSupersedes &&
+                    exposedIn([
+                      ...surviving(false),
+                      importDocument,
+                      ...projectDocument,
+                      ...surviving(true),
+                      ...inlineLayers,
+                    ])
+                  );
+                return (
+                  exposedIn([
+                    importDocument,
                     ...surviving(false),
-                    ...(importIsHome ? [] : [importDocument]),
-                    ...(project.value === undefined
-                      ? []
-                      : [mimoCodeEntryDocument(project.value.entry)]),
                     ...surviving(true),
                     ...inlineLayers,
-                  ],
-                  platform,
-                );
-                const entry =
-                  merged === undefined
-                    ? undefined
-                    : effectiveClientServer(
-                        merged,
-                        PRODUCT_IDENTITY.mcpServerKey,
-                      );
-                return (
-                  enabledRegistration(entry) &&
-                  !(
-                    typeof entry === "object" &&
-                    entry !== null &&
-                    "disabled" in entry &&
-                    entry.disabled === true
-                  )
+                  ]) ||
+                  (!projectLauncherSupersedes &&
+                    exposedIn([
+                      importDocument,
+                      ...surviving(false),
+                      ...projectDocument,
+                      ...surviving(true),
+                      ...inlineLayers,
+                    ]))
                 );
               },
             );

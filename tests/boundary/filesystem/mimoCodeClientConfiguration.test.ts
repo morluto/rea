@@ -12,7 +12,10 @@ import { parse as parseJsonc } from "jsonc-parser";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { effectiveClientServer } from "../../../src/application/ClientConfigurationDocument.js";
-import { readEffectiveClientRegistrationConfiguration } from "../../../src/application/ClientConfigurationFiles.js";
+import {
+  readEffectiveClientRegistrationConfiguration,
+  withoutMimoCodeProjectOverrides,
+} from "../../../src/application/ClientConfigurationFiles.js";
 import { currentClientRegistrationCommand } from "../../../src/application/ClientRegistrationIdentity.js";
 import { readMimoCodeClaudeImport } from "../../../src/application/MimoCodeClaudeImport.js";
 import { resolveMcpRegistrationClients } from "../../../src/application/McpRegistrationCatalog.js";
@@ -2837,3 +2840,270 @@ it.skipIf(platform === "win32")(
     }
   },
 );
+
+it("does not disable an owned project import over a native disabled key", async () => {
+  const writeFixture = async (home: string) => {
+    const root = join(home, ".config", "mimocode");
+    const project = join(home, "project");
+    await mkdir(root, { recursive: true });
+    await mkdir(project, { recursive: true });
+    await writeFile(join(project, ".git"), "gitdir: elsewhere\n");
+    const target = join(root, "mimocode.jsonc");
+    await writeFile(
+      target,
+      JSON.stringify({ mcp: { rea: { disabled: true } } }),
+    );
+    await writeFile(
+      join(project, ".claude.json"),
+      JSON.stringify({
+        mcpServers: {
+          rea: { command: command[0], args: command.slice(1) },
+        },
+      }),
+    );
+    return { project, target };
+  };
+
+  const addHome = await createTestTempDirectory("rea-mimo-disabled-add-");
+  const add = await writeFixture(addHome);
+  const selected = await resolveMcpRegistrationClients(
+    {
+      agents: ["mimo-code"],
+      global: true,
+      cwd: add.project,
+      home: addHome,
+      platform,
+      environment: {},
+    },
+    new ArtifactResourceScope(),
+  );
+  if (!selected.ok) throw selected.error;
+  const client = selected.value[0];
+  if (client === undefined) throw new Error("MiMo Code client is missing");
+  const addCwd = vi.spyOn(process, "cwd").mockReturnValue(add.project);
+  const resources = new ArtifactResourceScope();
+  let registered;
+  try {
+    registered = await registerMcpClient(
+      client,
+      { command: command[0] ?? "", args: command.slice(1) },
+      undefined,
+      resources,
+      platform,
+      {},
+    );
+  } finally {
+    addCwd.mockRestore();
+    await resources.close();
+  }
+  if (!registered.ok) throw registered.error;
+  const added = parseJsonc(await readFile(add.target, "utf8")) as {
+    mcp: { rea: Record<string, unknown> };
+  };
+  expect(added.mcp.rea).toMatchObject({ command, enabled: true });
+  expect(added.mcp.rea).not.toHaveProperty("disabled");
+
+  const setupHome = await createTestTempDirectory("rea-mimo-disabled-setup-");
+  const setup = await writeFixture(setupHome);
+  const cwd = vi.spyOn(process, "cwd").mockReturnValue(setup.project);
+  try {
+    const row = await mimoRow(setupHome);
+    if (row === undefined) throw new Error("MiMo Code row is missing");
+    expect(await configureClientConfiguration(row, {}, command)).toMatchObject({
+      status: "configured",
+    });
+  } finally {
+    cwd.mockRestore();
+  }
+  const configured = parseJsonc(await readFile(setup.target, "utf8")) as {
+    mcp: { rea: Record<string, unknown> };
+  };
+  expect(configured.mcp.rea).toMatchObject({ command, enabled: true });
+  expect(configured.mcp.rea).not.toHaveProperty("disabled");
+});
+
+it("uninstalls past a disabled home import a project launcher supersedes", async () => {
+  const home = await createTestTempDirectory("rea-mimo-uninstall-project-");
+  const root = join(home, ".config", "mimocode");
+  const project = join(home, "project");
+  await mkdir(root, { recursive: true });
+  await mkdir(join(project, ".mimocode"), { recursive: true });
+  await writeFile(join(project, ".git"), "gitdir: elsewhere\n");
+  const target = join(root, "mimocode.jsonc");
+  await writeFile(
+    target,
+    JSON.stringify({
+      mcp: { rea: { type: "local", command, enabled: true } },
+    }),
+  );
+  await writeFile(
+    join(home, ".claude.json"),
+    JSON.stringify({
+      mcpServers: {
+        rea: { command: "mine", args: ["serve"], disabled: true },
+      },
+    }),
+  );
+  await writeFile(
+    join(project, ".mimocode", "mimocode.jsonc"),
+    JSON.stringify({
+      mcp: { rea: { type: "local", command: ["mine"], enabled: true } },
+    }),
+  );
+  const cwd = vi.spyOn(process, "cwd").mockReturnValue(project);
+  try {
+    expect((await uninstallMimo(home))?.status).toBe("removed");
+  } finally {
+    cwd.mockRestore();
+  }
+  const after = parseJsonc(await readFile(target, "utf8")) as {
+    mcp: Record<string, unknown>;
+  };
+  expect(after.mcp).not.toHaveProperty("rea");
+});
+
+it("uninstall checks the home import outside a project disable", async () => {
+  const home = await createTestTempDirectory("rea-mimo-uninstall-outside-");
+  const root = join(home, ".config", "mimocode");
+  const project = join(home, "project");
+  await mkdir(root, { recursive: true });
+  await mkdir(join(project, ".mimocode"), { recursive: true });
+  await writeFile(join(project, ".git"), "gitdir: elsewhere\n");
+  const target = join(root, "mimocode.jsonc");
+  await writeFile(
+    target,
+    JSON.stringify({
+      mcp: { rea: { type: "local", command, enabled: true } },
+    }),
+  );
+  const homeImport = join(home, ".claude.json");
+  await writeFile(
+    homeImport,
+    JSON.stringify({
+      mcpServers: { rea: { command: "mine", args: ["serve"] } },
+    }),
+  );
+  await writeFile(
+    join(project, ".mimocode", "mimocode.jsonc"),
+    JSON.stringify({ mcp: { rea: { enabled: false } } }),
+  );
+  const cwd = vi.spyOn(process, "cwd").mockReturnValue(project);
+  try {
+    const exposed = await uninstallMimo(home);
+    expect(exposed?.status).toBe("failed");
+    expect(exposed?.detail).toContain(homeImport);
+  } finally {
+    cwd.mockRestore();
+  }
+  const retained = parseJsonc(await readFile(target, "utf8")) as {
+    mcp: Record<string, unknown>;
+  };
+  expect(retained.mcp).toHaveProperty("rea");
+});
+
+it("carries the baseline and post-project targets through setup inspection", async () => {
+  const home = await createTestTempDirectory("rea-mimo-inspect-targets-");
+  const { project, override } = await writeMimoProjectRow(home, {
+    environment: { GHIDRA_INSTALL_DIR: "/project/ghidra" },
+  });
+  const stale = {
+    type: "local",
+    command: ["npx", "-y", "rea-agents@1.0.0", "mcp"],
+    enabled: false,
+  };
+  await writeFile(override, JSON.stringify({ mcp: { rea: stale } }));
+  const baseline = join(home, ".config", "mimocode", "mimocode.jsonc");
+  const cwd = vi.spyOn(process, "cwd").mockReturnValue(project);
+  try {
+    const row = await mimoRow(home);
+    if (row === undefined) throw new Error("MiMo Code row is missing");
+    const environment = { GHIDRA_INSTALL_DIR: "/chosen/ghidra" };
+    const inspection = await inspectClientConfiguration(
+      row,
+      environment,
+      command,
+    );
+    expect(inspection).toMatchObject({
+      status: "update",
+      targetClient: { configPath: override },
+      additionalTargetPath: baseline,
+    });
+    if (inspection.status === "invalid")
+      throw new Error(inspection.remediation);
+    expect(
+      await configureClientConfiguration(
+        inspection.targetClient ?? row,
+        environment,
+        command,
+      ),
+    ).toMatchObject({ status: "configured" });
+    const refreshed = parseJsonc(await readFile(override, "utf8")) as {
+      mcp: { rea: Record<string, unknown> };
+    };
+    expect(refreshed.mcp.rea).toMatchObject({ command, enabled: true });
+    const written = parseJsonc(await readFile(baseline, "utf8")) as {
+      mcp: { rea: Record<string, unknown> };
+    };
+    expect(written.mcp.rea).toMatchObject({
+      command,
+      environment: { GHIDRA_INSTALL_DIR: "/chosen/ghidra" },
+    });
+    expect(
+      await inspectClientConfiguration(row, environment, command),
+    ).toMatchObject({ status: "already_current" });
+    await writeFile(override, JSON.stringify({ mcp: { rea: stale } }));
+    const staleInspection = await inspectClientConfiguration(
+      row,
+      environment,
+      command,
+    );
+    expect(staleInspection).toMatchObject({ status: "update" });
+    if (staleInspection.status === "invalid")
+      throw new Error(staleInspection.remediation);
+    expect(
+      await configureClientConfiguration(
+        staleInspection.targetClient ?? row,
+        environment,
+        command,
+      ),
+    ).toMatchObject({ status: "configured" });
+    const repaired = parseJsonc(await readFile(override, "utf8")) as {
+      mcp: { rea: Record<string, unknown> };
+    };
+    expect(repaired.mcp.rea).toMatchObject({ command, enabled: true });
+  } finally {
+    cwd.mockRestore();
+  }
+});
+
+it("matches project environment overrides with Windows key identity", () => {
+  const desired = {
+    type: "local",
+    command,
+    environment: {
+      GHIDRA_INSTALL_DIR: "/chosen/ghidra",
+      REA_MCP_INPUT_SCHEMA_PROFILE: "compact",
+    },
+  };
+  const projectEntry = {
+    environment: { ghidra_install_dir: "/project/ghidra" },
+  };
+  expect(
+    withoutMimoCodeProjectOverrides(desired, projectEntry, {}, "win32"),
+  ).toEqual({
+    type: "local",
+    command,
+    environment: { REA_MCP_INPUT_SCHEMA_PROFILE: "compact" },
+  });
+  expect(
+    withoutMimoCodeProjectOverrides(
+      desired,
+      projectEntry,
+      { environment: { ghidra_install_dir: "/target/ghidra" } },
+      "win32",
+    ),
+  ).toEqual(desired);
+  expect(
+    withoutMimoCodeProjectOverrides(desired, projectEntry, {}, "linux"),
+  ).toEqual(desired);
+});

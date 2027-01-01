@@ -1240,7 +1240,12 @@ preserved, and a second setup leaves a single REA entry.
 Project files (`mimocode.json`, `mimocode.jsonc`, and the same names under
 `.mimocode/`) are read-only in this integration: doctor reports when a project
 entry disables or replaces the user registration, and setup and uninstall do
-not edit project files. When no native file defines `rea`, MiMo Code imports
+not edit project files. When a project entry only overrides settings such as
+environment values, timeout, or activation, setup and `rea mcp add` keep those
+project settings in force inside the project: values that would otherwise be
+lost are saved in the last global file that loads before project files, and a
+stale entry in a later-loading user file is refreshed without copying the
+project-overridden values above it. When no native file defines `rea`, MiMo Code imports
 the same-name entry from Claude Code settings (`~/.claude.json`, then the
 project `.claude.json`); doctor identifies that source and its activation.
 Setup does not shadow an imported registration REA does not own, carries an

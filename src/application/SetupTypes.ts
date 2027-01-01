@@ -98,11 +98,13 @@ export type ClientConfigurationInspection =
   | {
       readonly status: "already_current";
       readonly targetClient?: SetupClient;
+      readonly additionalTargetPath?: string;
     }
   | {
       readonly status: "create" | "update";
       readonly backupPath?: string;
       readonly targetClient?: SetupClient;
+      readonly additionalTargetPath?: string;
     }
   | {
       readonly status: "invalid";
