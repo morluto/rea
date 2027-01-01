@@ -1594,8 +1594,12 @@ without a `src` attribute, is not analyzed. Embedded SVG scripts use `href`
 (or `xlink:href` when `href` is absent) instead: an existing reference, even
 an empty one, suppresses the inline body. SVG's `src` and HTML-only `language`
 attributes do not suppress its JavaScript body. SVG references and inline
-bodies share the same inert parsing and source coordinates as HTML scripts;
-template content stays inert. Each HTML file that has an inline body gets an
+bodies share the same inert parsing and source coordinates as HTML scripts.
+Scripts in a declarative shadow root (`<template shadowrootmode="open">` or
+`"closed"`) are reported like other scripts when its parent can host a shadow
+root, because browsers run them. Only the first such template on a host counts,
+and a `<base>` inside it does not change script resolution. Other template
+content stays inert. Each HTML file that has an inline body gets an
 unknown `parse-html-inline-scripts` scope with the exact body count and the
 script type and source range of the first 100 bodies; beyond that, coverage is
 truncated under the `html_inline_script_locations_per_file` limit, and the

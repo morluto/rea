@@ -198,6 +198,100 @@ it("ignores a base href that follows every script", () => {
   ).toEqual([null, null]);
 });
 
+const shadowScripts =
+  '<script src="shadow.js"></script><script>run();</script>';
+
+it.each([
+  ["div", "open"],
+  ["p", "CLOSED"],
+  ["my-card", "open"],
+])(
+  "reports scripts a browser runs in the shadow root of %s with mode %s",
+  (host, mode) => {
+    const result = htmlArtifactReferences(
+      `<${host}><template shadowrootmode="${mode}">${shadowScripts}</template></${host}>`,
+    );
+    expect(result.scripts.map(({ scriptPath }) => scriptPath)).toEqual([
+      "shadow.js",
+    ]);
+    expect(result.inlineScriptCount).toBe(1);
+  },
+);
+
+it.each([
+  `<div><template shadowrootmode="">${shadowScripts}</template></div>`,
+  `<div><template shadowrootmode=" open ">${shadowScripts}</template></div>`,
+  `<a><template shadowrootmode="open">${shadowScripts}</template></a>`,
+  `<font-face><template shadowrootmode="open">${shadowScripts}</template></font-face>`,
+  `<svg><foreignObject><template shadowrootmode="open">${shadowScripts}</template></foreignObject></svg>`,
+  `<div><template shadowrootmode="open"></template><template shadowrootmode="open">${shadowScripts}</template></div>`,
+  `<template><div><template shadowrootmode="open">${shadowScripts}</template></div></template>`,
+  `<div><template shadowrootmode="open"><template>${shadowScripts}</template></template></div>`,
+])("keeps scripts inert when no shadow root is attached in %s", (text) => {
+  expect(htmlArtifactReferences(text)).toEqual({
+    scripts: [],
+    inlineScripts: [],
+    inlineScriptCount: 0,
+  });
+});
+
+it.each([
+  [
+    `<a href="x"><div><template shadowrootmode="open">${shadowScripts}</template>Card <a href="y">inner</a></div></a>`,
+    ["shadow.js"],
+  ],
+  [
+    `<b><section><template shadowrootmode="open">${shadowScripts}</template>text</b></section>`,
+    ["shadow.js"],
+  ],
+  [
+    `<b><p><template shadowrootmode="open"></template></b><template shadowrootmode="open">${shadowScripts}</template></p>`,
+    [],
+  ],
+])(
+  "attaches shadow roots before misnested formatting moves the template in %s",
+  (text, expected) => {
+    const result = htmlArtifactReferences(text);
+    expect(result.scripts.map(({ scriptPath }) => scriptPath)).toEqual(
+      expected,
+    );
+    expect(result.inlineScriptCount).toBe(expected.length);
+    expect(completeSteps(htmlArtifactReferenceSteps(text))).toEqual(result);
+  },
+);
+
+it("keeps source order, coordinates and the document base across nested shadow roots", () => {
+  const nested =
+    '<p><template shadowrootmode="open"><script src="inner.js"></script></template></p>';
+  const text =
+    '<base href="assets/"><div><template shadowrootmode="open">' +
+    `<base href="decoy/">\n${nested}<script>run();</script></template>` +
+    '<script src="light.js"></script></div>';
+  const result = htmlArtifactReferences(text);
+  expect(
+    result.scripts.map(({ scriptPath, baseHref }) => [scriptPath, baseHref]),
+  ).toEqual([
+    ["inner.js", "assets/"],
+    ["light.js", "assets/"],
+  ]);
+  const column = nested.length + "<script>".length;
+  expect(result.inlineScripts).toEqual([
+    {
+      scriptType: "classic",
+      text: "run();",
+      location: {
+        start: { line: 2, column },
+        end: { line: 2, column: column + "run();".length },
+      },
+    },
+  ]);
+  expect(
+    htmlArtifactReferences(
+      '<div><template shadowrootmode="open"><base href="decoy/"></template></div><script src="after.js"></script>',
+    ).scripts,
+  ).toMatchObject([{ scriptPath: "after.js", baseHref: null }]);
+});
+
 it("traverses deep valid document content without recursive stack growth", () => {
   const depth = 12_000;
   const text = `${"<div>".repeat(depth)}<script src=actual.js></script>${"</div>".repeat(depth)}`;

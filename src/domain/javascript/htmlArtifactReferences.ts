@@ -1,9 +1,11 @@
 import {
   Parser,
   defaultTreeAdapter,
+  html as htmlSyntax,
   parse,
   type DefaultTreeAdapterMap,
   type DefaultTreeAdapterTypes,
+  type TreeAdapter,
 } from "parse5";
 
 import { htmlUrlText } from "../artifactPathSyntax.js";
@@ -28,6 +30,8 @@ export interface HtmlInlineScript {
 }
 
 export const HTML_INLINE_SCRIPT_LOCATION_LIMIT = 100;
+
+const { NS } = htmlSyntax;
 
 const JAVASCRIPT_MIME_TYPES = new Set([
   "application/ecmascript",
@@ -77,15 +81,14 @@ const asciiLowercase = (value: string): string =>
   value.replace(/[A-Z]/gu, (letter) => letter.toLowerCase());
 
 const scriptAttributes = (node: DefaultTreeAdapterTypes.Element) => {
-  const html = node.namespaceURI === "http://www.w3.org/1999/xhtml";
+  const html = node.namespaceURI === NS.HTML;
   const source = html
     ? node.attrs.find(({ name }) => name === "src")
     : (node.attrs.find(
         ({ name, namespace }) => name === "href" && namespace === undefined,
       ) ??
       node.attrs.find(
-        ({ name, namespace }) =>
-          name === "href" && namespace === "http://www.w3.org/1999/xlink",
+        ({ name, namespace }) => name === "href" && namespace === NS.XLINK,
       ));
   return {
     source,
@@ -98,6 +101,78 @@ const scriptAttributes = (node: DefaultTreeAdapterTypes.Element) => {
     ),
   };
 };
+
+const SHADOW_HOST_TAG_NAMES = new Set([
+  "article",
+  "aside",
+  "blockquote",
+  "body",
+  "div",
+  "footer",
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "h5",
+  "h6",
+  "header",
+  "main",
+  "nav",
+  "p",
+  "section",
+  "span",
+]);
+
+const RESERVED_HYPHENATED_TAG_NAMES = new Set([
+  "annotation-xml",
+  "color-profile",
+  "font-face",
+  "font-face-format",
+  "font-face-name",
+  "font-face-src",
+  "font-face-uri",
+  "missing-glyph",
+]);
+
+const canHostShadowRoot = (node: DefaultTreeAdapterTypes.ParentNode): boolean =>
+  defaultTreeAdapter.isElementNode(node) &&
+  node.namespaceURI === NS.HTML &&
+  (SHADOW_HOST_TAG_NAMES.has(node.tagName) ||
+    (node.tagName.includes("-") &&
+      !RESERVED_HYPHENATED_TAG_NAMES.has(node.tagName)));
+
+const declaresShadowRoot = (
+  element: DefaultTreeAdapterTypes.Element,
+): boolean => {
+  if (element.namespaceURI !== NS.HTML || element.tagName !== "template")
+    return false;
+  const mode = element.attrs.find(({ name }) => name === "shadowrootmode");
+  return (
+    mode !== undefined &&
+    ["open", "closed"].includes(asciiLowercase(mode.value))
+  );
+};
+
+const shadowRootTracking = () => {
+  const hosts = new Set<DefaultTreeAdapterTypes.ParentNode>();
+  const shadowRoots = new Set<DefaultTreeAdapterTypes.Node>();
+  const treeAdapter: TreeAdapter<DefaultTreeAdapterMap> = {
+    ...defaultTreeAdapter,
+    onItemPush: (element) => {
+      if (!declaresShadowRoot(element)) return;
+      const host = element.parentNode;
+      if (host === null || hosts.has(host) || !canHostShadowRoot(host)) return;
+      hosts.add(host);
+      shadowRoots.add(element);
+    },
+  };
+  return { shadowRoots, treeAdapter };
+};
+
+interface TraversalFrame {
+  readonly nodes: Iterator<DefaultTreeAdapterTypes.Node>;
+  readonly inShadowTree: boolean;
+}
 
 interface LocatedBaseHref {
   readonly href: string;
@@ -127,8 +202,10 @@ interface HtmlArtifactReferences {
 export const htmlArtifactReferences = (
   text: string,
 ): HtmlArtifactReferences => {
+  const { shadowRoots, treeAdapter } = shadowRootTracking();
   const steps = collectHtmlArtifactReferences(
-    parse(text, { sourceCodeLocationInfo: true }),
+    parse(text, { sourceCodeLocationInfo: true, treeAdapter }),
+    shadowRoots,
   );
   for (;;) {
     const step = steps.next();
@@ -142,8 +219,10 @@ const HTML_TRAVERSAL_BATCH_SIZE = 256;
 export function* htmlArtifactReferenceSteps(
   text: string,
 ): Generator<void, HtmlArtifactReferences> {
+  const { shadowRoots, treeAdapter } = shadowRootTracking();
   const parser = new Parser<DefaultTreeAdapterMap>({
     sourceCodeLocationInfo: true,
+    treeAdapter,
   });
   for (let offset = 0; offset < text.length; offset += HTML_PARSE_CHUNK_SIZE) {
     parser.tokenizer.write(
@@ -154,14 +233,15 @@ export function* htmlArtifactReferenceSteps(
   }
   parser.tokenizer.write("", true);
   yield;
-  return yield* collectHtmlArtifactReferences(parser.document);
+  return yield* collectHtmlArtifactReferences(parser.document, shadowRoots);
 }
 
 function* collectHtmlArtifactReferences(
   document: DefaultTreeAdapterTypes.Document,
+  shadowRoots: ReadonlySet<DefaultTreeAdapterTypes.Node>,
 ): Generator<void, HtmlArtifactReferences> {
-  const pending: Iterator<DefaultTreeAdapterTypes.Node>[] = [
-    [document].values(),
+  const pending: TraversalFrame[] = [
+    { nodes: [document].values(), inShadowTree: false },
   ];
   const scripts: (Omit<HtmlScriptReference, "baseHref"> & {
     readonly startOffset: number;
@@ -175,7 +255,8 @@ function* collectHtmlArtifactReferences(
       yield;
       remainingBatch = HTML_TRAVERSAL_BATCH_SIZE;
     }
-    const next = pending.at(-1)!.next();
+    const frame = pending.at(-1)!;
+    const next = frame.nodes.next();
     if (next.done) {
       pending.pop();
       continue;
@@ -183,11 +264,11 @@ function* collectHtmlArtifactReferences(
     const node = next.value;
     if (
       defaultTreeAdapter.isElementNode(node) &&
-      (node.namespaceURI === "http://www.w3.org/1999/xhtml" ||
-        node.namespaceURI === "http://www.w3.org/2000/svg")
+      (node.namespaceURI === NS.HTML || node.namespaceURI === NS.SVG)
     ) {
       if (
-        node.namespaceURI === "http://www.w3.org/1999/xhtml" &&
+        !frame.inShadowTree &&
+        node.namespaceURI === NS.HTML &&
         node.tagName === "base"
       ) {
         const href = node.attrs.find(({ name }) => name === "href");
@@ -222,8 +303,16 @@ function* collectHtmlArtifactReferences(
         }
       }
     }
-    if ("childNodes" in node && node.childNodes.length > 0)
-      pending.push(node.childNodes.values());
+    if ("content" in node && shadowRoots.has(node))
+      pending.push({
+        nodes: node.content.childNodes.values(),
+        inShadowTree: true,
+      });
+    else if ("childNodes" in node && node.childNodes.length > 0)
+      pending.push({
+        nodes: node.childNodes.values(),
+        inShadowTree: frame.inShadowTree,
+      });
   }
   const resolvedScripts: HtmlScriptReference[] = [];
   for (const { startOffset, ...script } of scripts) {
