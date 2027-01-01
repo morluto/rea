@@ -107,6 +107,13 @@ operation `describe_desktop_application_task` and predicate type
   all be suggested, the draft prefers a changed total for the array or XML
   tag. For example, importing 15 cards of three kinds and replaying only 14
   fails the total even if the individual card checks all pass.
+  If a sampled addition or removal has no usable kind, the draft
+  prefers a changed total even when the other counts explain the change
+  in size. For example, adding 12 notes and replacing an untyped card
+  should increase the list size by 12. The note count alone would accept
+  a list missing that card. The total can take the place of a second
+  kind’s count, so replacing a task with an extra untyped card can still
+  pass when the size and note count are correct.
   When one list fills the 100 displayed paths, the draft can still check
   a second list. For example, start with a JSON Canvas document with
   one node and no `edges` field. After importing 100 nodes and 100 edges,

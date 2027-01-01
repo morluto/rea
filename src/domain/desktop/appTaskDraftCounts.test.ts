@@ -146,6 +146,46 @@ it("reserves a sample for a different XML tag after 201 object kinds", () => {
   }
 });
 
+it.each(["json", "zip", "xml"] as const)(
+  "rejects %s imports that omit the unclassified replacement",
+  (format) => {
+    const file = `Documents/board.${format}`;
+    const view = (types: string[], links: string[]) => {
+      const cards = types.map((type, i) => ({ id: `n${i}`, type }));
+      if (format === "xml") {
+        const typed = cards.map(
+          ({ id, type }) => `<card id="${id}" type="${type}"/>`,
+        );
+        const untyped = links.map((id) => `<card id="${id}"/>`);
+        return xml(`<board>${[...typed, ...untyped].join("")}</board>`);
+      }
+      const board = {
+        cards: [
+          ...cards,
+          ...links.map((id) => ({ id, category: "reference", type: "link" })),
+        ],
+      };
+      return format === "zip" ? jsonStateArchive(board) : board;
+    };
+    const seed = view(["note"], ["old"]);
+    const notes = Array<string>(13).fill("note");
+    for (const types of [notes, [...notes, "task", "task"]]) {
+      const after = view(types, ["new"]);
+      const { suggested, guards } = draftFile(file, format, seed, after);
+      const accepts = (state: typeof after) =>
+        passing(file, state, [...suggested, ...guards], format).every(Boolean);
+      expect(accepts(after)).toBe(true);
+      expect(accepts(view(types, []))).toBe(false);
+      expect(accepts(view(types, ["new", "extra"]))).toBe(false);
+      expect(accepts(view(types.slice(1), ["new", "extra"]))).toBe(false);
+      expect(
+        suggested.filter(({ kind }) => kind === "member_count"),
+      ).toHaveLength(2);
+      expect(suggested.length).toBeLessThanOrEqual(10);
+    }
+  },
+);
+
 describe("counts across kinds of records", () => {
   it.each(["json", "zip"] as const)(
     "checks a new %s kind after another kind fills the displayed paths",

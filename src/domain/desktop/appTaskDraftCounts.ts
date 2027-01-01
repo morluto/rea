@@ -66,7 +66,8 @@ export const changedMemberCounts = <
     const total = check(unfiltered(group[0]!));
     if (total === undefined && matching.length === 0) continue;
     eligible.push({
-      needsTotal: delta !== total?.delta,
+      needsTotal:
+        delta !== total?.delta || group.some((item) => item.kind === undefined),
       matching,
       total: total?.check,
     });
