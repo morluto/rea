@@ -1,4 +1,5 @@
 import { RetryableClose } from "../kernel/RetryableClose.js";
+import { AbortedWait, waitForAbortable } from "../process/AbortablePromise.js";
 import { finalizedResult, runOwned } from "../providers/runOwned.js";
 import {
   providerCleanupErrorFromFailures,
@@ -275,7 +276,11 @@ export class SqliteDatabaseProvider implements SqliteDatabasePort {
       if (isAborted(options?.signal))
         throw cancelledBy(operation, options.signal);
       validateSqliteInput(input);
-      const retired = await this.#retryCleanup();
+      const retired = await waitForAbortable(
+        this.#retryCleanup(),
+        options?.signal,
+      );
+      if (retired instanceof AbortedWait) throw cancelledBy(operation, retired);
       if (!retired.ok) return retired;
       if (isAborted(options?.signal))
         throw cancelledBy(operation, options.signal);

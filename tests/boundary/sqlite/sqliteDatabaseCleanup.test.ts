@@ -1,4 +1,5 @@
 import { access } from "node:fs/promises";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { expect, it, onTestFinished } from "vitest";
 import { SqliteDatabaseProvider } from "../../../src/sqlite/SqliteDatabaseProvider.js";
 import { ProviderCleanupError } from "../../../src/domain/providerCleanupError.js";
@@ -269,6 +270,67 @@ it("preserves the caller reason when cancellation arrives during awaited cleanup
   if (result.ok || result.error._tag !== "AnalysisCancelledError")
     throw new Error("Expected cancellation after cleanup retry");
   expect(result.error.cause).toBe(reason);
+  expect(closeAttempts).toBe(2);
+});
+
+it("cancels waiting for a retained cleanup retry without awaiting its completion", async () => {
+  const workspace = await createTestWorkspace("rea-sqlite-retry-cancel-");
+  const database = createSqliteDatabaseFixture(workspace.root);
+  database.close();
+  const retryStarted = createDeferred<void>();
+  const releaseRetry = createDeferred<void>();
+  let closeAttempts = 0;
+  const provider = new SqliteDatabaseProvider(
+    {},
+    () => {
+      throw new Error("SQLite worker deliberately unavailable");
+    },
+    async () => {
+      const root = await PrivateRuntimeRoot.create({ parent: workspace.root });
+      return {
+        path: root.path,
+        close: async () => {
+          closeAttempts += 1;
+          if (closeAttempts === 1)
+            throw new Error("snapshot removal denied once");
+          if (closeAttempts === 2) {
+            retryStarted.resolve();
+            await releaseRetry.promise;
+          }
+          await root.close();
+        },
+      };
+    },
+  );
+  onTestFinished(async () => {
+    releaseRetry.resolve();
+    await provider.close();
+    await removeTestWorkspace(workspace.root);
+  });
+
+  const first = await provider.inspect({ path: database.path });
+  expect(first).toMatchObject({
+    ok: false,
+    error: { cleanupIncomplete: true },
+  });
+
+  const controller = new AbortController();
+  const reason = { requested: "cancel while retained cleanup retries" };
+  const inspection = provider.inspect(
+    { path: database.path },
+    { signal: controller.signal },
+  );
+  await retryStarted.promise;
+  controller.abort(reason);
+  const outcome = await Promise.race([
+    inspection,
+    nextTurn("waiting for retained cleanup retry" as const),
+  ]);
+  releaseRetry.resolve();
+  if (typeof outcome === "string") throw new Error(outcome);
+  if (outcome.ok || outcome.error._tag !== "AnalysisCancelledError")
+    throw new Error("Expected cancellation during cleanup retry");
+  expect(outcome.error.cause).toBe(reason);
   expect(closeAttempts).toBe(2);
 });
 
