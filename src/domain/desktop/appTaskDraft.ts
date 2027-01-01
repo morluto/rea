@@ -191,6 +191,8 @@ const textSuggestions = (
   const empty = isRecord(final.view) && final.view.line_count === 0;
   const equals = afterLines.length;
   const canListRemovals = !empty && gone.length <= MAX_SUGGESTIONS;
+  const shorter = equals < beforeLines.length;
+  const countRemovals = shorter && !canListRemovals;
   if (!truncated || empty) {
     if (canListRemovals && gone.length > 0)
       suggestions.push({ kind: "lines_absent", file, lines: gone });
@@ -198,7 +200,7 @@ const textSuggestions = (
       ({ line }) => /\p{L}/u.test(line),
     ))
       suggestions.push({ kind: "line_count", file, exact: line, equals: n });
-    if (!canListRemovals && equals < beforeLines.length)
+    if (countRemovals)
       suggestions.unshift({ kind: "line_count", file, contains: "", equals });
   }
   const limit = MAX_SUGGESTIONS - (baseline.present ? 0 : 1);
@@ -207,14 +209,14 @@ const textSuggestions = (
   suggestions.unshift(
     ...wholeLineChecks(file, gained.wholeLines, counts, slots),
   );
-  if (!truncated && suggestions.length < limit) {
-    const unverifiedGrowth = !canListAdditions && equals > beforeLines.length;
-    const bulkEdit =
-      equals < beforeLines.length
-        ? canListRemovals &&
-          bulkEditKeepsSharedLines(afterLines, beforeLines, before)
-        : bulkEditKeepsSharedLines(beforeLines, afterLines, after);
-    if (unverifiedGrowth || bulkEdit)
+  if (!truncated && !countRemovals && suggestions.length < limit) {
+    const unlistedAdditions =
+      !canListAdditions &&
+      (equals !== beforeLines.length || suggestions.length > 0);
+    const bulkEdit = shorter
+      ? bulkEditKeepsSharedLines(afterLines, beforeLines, before)
+      : bulkEditKeepsSharedLines(beforeLines, afterLines, after);
+    if (unlistedAdditions || bulkEdit)
       suggestions.unshift({ kind: "line_count", file, contains: "", equals });
   }
   return {

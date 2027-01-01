@@ -113,10 +113,12 @@ operation `describe_desktop_application_task` and predicate type
   When more than ten distinct lines disappear and the file gets shorter,
   the draft also uses the empty string to count the remaining lines if
   both views are complete. This catches a leftover line or an extra deletion.
-  If a new or growing file gains more than ten distinct lines, the draft
-  checks the total when both views are complete and a check slot remains.
-  This catches an import that removes placeholders and repeats a shipping
-  fee but skips the new orders, even if the file grew by just one line.
+  If a file gains more than ten distinct lines, the draft checks the total
+  when both views are complete and a check slot remains. For example,
+  replacing 20 pending rows with 11 orders should leave 12 lines including
+  the header. Removing the pending rows alone fails. When the total stays
+  the same, the draft includes it only alongside a check for a change,
+  such as the removal of the pending rows.
   If the file grows or shrinks by more than ten lines, the draft also
   checks the total when both views are complete and a check slot remains.
   Unless the shorter view is empty, this rule requires at least one shared

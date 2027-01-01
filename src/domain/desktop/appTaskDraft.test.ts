@@ -194,6 +194,20 @@ it("does not infer a bulk insertion when the retained rows changed order", () =>
   );
 });
 
+it("omits an unchanged total when it would be the only check for a rewrite", () => {
+  const batch = (prefix: string) =>
+    text(...Array.from({ length: 11 }, (_, i) => `${prefix}${String(i)},20`));
+  const { suggested } = draftFile(
+    "Documents/orders.csv",
+    "text",
+    batch("A"),
+    batch("B"),
+  );
+  expect(suggested).not.toContainEqual(
+    expect.objectContaining({ kind: "line_count", contains: "" }),
+  );
+});
+
 describe("draftTaskFiles for bulk text exports", () => {
   it.each([
     { scenario: "creating a file", before: null },
@@ -201,6 +215,14 @@ describe("draftTaskFiles for bulk text exports", () => {
     {
       scenario: "replacing a placeholder",
       before: text("Order,Total", "pending"),
+    },
+    {
+      scenario: "replacing the same number of pending rows",
+      before: text("Order,Total", ...Array<string>(11).fill("pending")),
+    },
+    {
+      scenario: "replacing more pending rows than orders",
+      before: text("Order,Total", ...Array<string>(20).fill("pending")),
     },
   ])("rejects incomplete bulk exports when $scenario", ({ before }) => {
     const file = "Documents/orders.csv";
@@ -210,6 +232,7 @@ describe("draftTaskFiles for bulk text exports", () => {
     const passes = (view: JsonValue) =>
       passingChecks(file, view, suggested, "text").every(Boolean);
     expect(passes(after)).toBe(true);
+    expect(passes(text("Order,Total"))).toBe(false);
     expect(passes(text())).toBe(false);
     expect(passes(text("Order,Total", ...rows.slice(1)))).toBe(false);
     expect(passes(text("Order,Total", ...rows, "extra"))).toBe(false);
@@ -219,7 +242,7 @@ describe("draftTaskFiles for bulk text exports", () => {
       );
   });
 
-  it.each([0, 2, 11])(
+  it.each([0, 2, 11, 12, 13, 250])(
     "rejects a replay that removes %i placeholders and adds only the repeated fee",
     (placeholders) => {
       const file = "Documents/orders.csv";
