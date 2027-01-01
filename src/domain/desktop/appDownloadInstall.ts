@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { rewriteAppImageDesktop } from "./appDownloadDesktop.js";
+import { escapeDesktopEntryValue } from "./desktopEntry.js";
 
 export const COMPUTER_ARCHITECTURES = ["amd64", "arm64"] as const;
 
@@ -169,7 +170,7 @@ const tarballEntry = (
   return [
     "[Desktop Entry]",
     "Type=Application",
-    `Name=${name.replaceAll("\\", "\\\\")}`,
+    `Name=${escapeDesktopEntryValue(name)}`,
     `Exec=${downloadedProgram(install)} %F`,
     "Terminal=false",
     "",
