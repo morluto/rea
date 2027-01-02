@@ -315,7 +315,9 @@ const selectRegistrationClients = async (
     }
   } else {
     const all: McpRegistrationClient[] = [];
-    for (const id of Object.keys(MCP_REGISTRATION_CLIENTS).filter(isMcpRegistrationClientId)) {
+    for (const id of Object.keys(MCP_REGISTRATION_CLIENTS).filter(
+      isMcpRegistrationClientId,
+    )) {
       checkCancellation(selection.signal);
       if (id === "amp") continue;
       const target = globalTarget(id, context);

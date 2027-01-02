@@ -20,11 +20,11 @@ it.each([
       "mcp",
       "add",
       "--agent",
-      "fixture-not-a-client",
+      "amp",
       "--command",
       "fixture-mcp",
     ],
-    exitCode: 1,
+    exitCode: 0,
   },
 ])(
   "closes the resource scope acquired by $name",

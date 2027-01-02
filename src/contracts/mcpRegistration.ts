@@ -69,8 +69,10 @@ export const resolveMcpRegistrationClientId = (
 };
 
 export const MCP_REGISTRATION_AGENT_VALUES: readonly string[] = [
-  ...Object.keys(MCP_REGISTRATION_CLIENTS),
-  ...Object.values(MCP_REGISTRATION_CLIENT_ALIASES).flat(),
+  ...new Set([
+    ...Object.keys(MCP_REGISTRATION_CLIENTS),
+    ...Object.values(MCP_REGISTRATION_CLIENT_ALIASES).flat(),
+  ]),
 ];
 
 export const mcpRegistrationAgentSchema = z.preprocess(

@@ -264,8 +264,7 @@ const readRegistrationRequest = (
       return err({
         code: "invalid_value",
         message:
-          parsed.error.issues[0]?.message ??
-          `Unknown MCP client '${agent}'.`,
+          parsed.error.issues[0]?.message ?? `Unknown MCP client '${agent}'.`,
         field: "agent",
       });
     agents.push(parsed.data);
