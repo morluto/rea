@@ -1528,7 +1528,7 @@ describe("o32 MIPS ELF with a GNU FP declaration and no ABI flags record", () =>
     );
   });
 
-  it.each<[string, Partial<MipsElfMetadata>]>([
+  it.each<[string, Partial<MipsElfMetadata>, string]>([
     [
       "recordless hard-float executable",
       { abiFlags: null, gnuAttributes: { fpAbi: 1, msa: 1 } },
