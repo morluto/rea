@@ -48,15 +48,15 @@ export const registerApkSignatureCommands = (
         },
         max_signers: {
           description:
-            "Maximum signers decoded per v2/v3/v3.1 scheme (default 32, up to 512)",
+            "Maximum signers decoded per v2/v3/v3.1/v3.2 scheme (default 32, up to 512)",
         },
         max_lineage_nodes: {
           description:
-            "Maximum rotation-lineage nodes decoded per v3/v3.1 signer (default 32, up to 512)",
+            "Maximum rotation-lineage nodes decoded per v3/v3.1/v3.2 signer (default 32, up to 512)",
         },
         max_scheme_elements: {
           description:
-            "Maximum digests, certificates, attributes, or signatures decoded per v2/v3/v3.1 signer (default 4096, up to 65536)",
+            "Maximum digests, certificates, attributes, or signatures decoded per v2/v3/v3.1/v3.2 signer (default 4096, up to 65536)",
         },
         view: {
           description:
