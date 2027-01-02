@@ -28,6 +28,7 @@ import { analysisErrorWithCancellation } from "../domain/analysisErrorCancellati
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { ProviderStartupDeadline } from "../process/ProviderDeadline.js";
+import { AbortedWait, waitForAbortable } from "../process/AbortablePromise.js";
 import {
   WebBundleAnalysisWorker,
   WebBundleWorkerCleanup,
@@ -88,7 +89,7 @@ export class IsolatedWebBundleAnalyzer {
         new WebBundleAnalysisWorker(heapMb, undefined, admission.workers));
   }
 
-  async reserve(): Promise<Result<void, AnalysisError>> {
+  async reserve(signal?: AbortSignal): Promise<Result<void, AnalysisError>> {
     if (this.#closed)
       return err(
         cancelledBy("analyze_web_bundle", OwnerCancellation.ownerClosed),
@@ -105,10 +106,20 @@ export class IsolatedWebBundleAnalyzer {
       );
     this.#admission.hold(this);
     try {
-      for (const owner of this.#admission.pending())
-        await owner.#releaseWorker();
-      await this.#admission.workers.retry();
-      await this.#releaseWorker();
+      for (const owner of this.#admission.pending()) {
+        const released = await waitForAbortable(owner.#releaseWorker(), signal);
+        if (released instanceof AbortedWait)
+          throw cancelledBy("analyze_web_bundle", released);
+      }
+      const retried = await waitForAbortable(
+        this.#admission.workers.retry(),
+        signal,
+      );
+      if (retried instanceof AbortedWait)
+        throw cancelledBy("analyze_web_bundle", retried);
+      const closed = await waitForAbortable(this.#releaseWorker(), signal);
+      if (closed instanceof AbortedWait)
+        throw cancelledBy("analyze_web_bundle", closed);
     } catch (cause) {
       this.#admission.release(this);
       return err(
@@ -213,7 +224,12 @@ export class IsolatedWebBundleAnalyzer {
         });
     };
     try {
-      await this.#admission.workers.retry();
+      const retried = await waitForAbortable(
+        this.#admission.workers.retry(),
+        caller,
+      );
+      if (retried instanceof AbortedWait)
+        throw cancelledBy("analyze_web_bundle", retried);
       this.#worker = this.createWorker(
         input.max_heap_mb ?? DEFAULT_WEB_BUNDLE_HEAP_MB,
       );
