@@ -1399,7 +1399,6 @@ export class ProcessCaptureResourceScope {
         throw new ProcessCaptureError(
           "process capture lifecycle is closing; start a new server session before capturing again",
         );
-      assertNotCancelled(signal);
       while (this.#draining !== undefined) {
         const waiting = await waitForAbortable(this.#draining, signal);
         if (waiting instanceof AbortedWait)
