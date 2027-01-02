@@ -633,6 +633,8 @@ Complete Evidence includes `artifact` (original path, byte size and SHA-256),
   each unexplained range with the entropy of all its bytes.
 - `next_probes` names the follow-up calls. No native tool opens an image at an
   offset, so copy an embedded PE, ELF or Mach-O range to its own file first.
+  A suggested window always fits the limits of the tool it names at that tool's
+  default settings.
 
 `unrecognised` means only that the header checks matched nothing.
 `inspect_artifact` also checks for UEFI firmware volumes, ESP flash partition
@@ -643,8 +645,9 @@ A zlib header is two bytes and matches random data, so a truncated zlib stream,
 or one that needs a preset dictionary, is not listed. LZ4 is matched by signature
 only, and raw deflate has no signature. A gzip header longer than 1,048,576 bytes
 is not decoded (`probe: "header_limit"`); this release has no override, and the
-probe budgets do not raise it. A PE header more than 65,536 bytes after `MZ` is
-not searched. `offset` and `length` select a byte window as for byte entropy; the
+probe budgets do not raise it. A PE header more than `max_pe_header_distance`
+bytes after its `MZ` (default 65,536, at most 16,777,216) is not searched, and
+`limitations` states the distance used. `offset` and `length` select a byte window as for byte entropy; the
 whole file is still read, and signatures crossing a window edge are not
 reported. One call records at most 4,096 candidates; when it stops,
 `examined.next_offset` gives the `offset` for the next call. When a window holds

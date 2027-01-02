@@ -148,6 +148,9 @@ probe of the call; `0` in either turns probing off. Running out does not refuse
 the call: `probing.limit` records the parameter and `probing.next_offset` the
 `offset` to continue from. See the
 [raw inventory guide](../guides/native/binary-diagnostics.md#raw-inventory).
+It also accepts `max_pe_header_distance` (default 65,536 bytes,
+at most 16,777,216), the farthest a PE header may be from its `MZ`. A farther
+header does not refuse the call; `limitations` states the distance searched.
 
 `inspect_nettrace` counts every event but lists at most `max_events` (default
 and maximum 20,000, which bounds retained Evidence) from the zero-based

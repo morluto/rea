@@ -27,6 +27,7 @@ import {
 } from "../../domain/native/rawInventory.js";
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 import { ByteEntropyService } from "./ByteEntropyService.js";
+import { FileStringsService } from "./FileStringsService.js";
 import { RawInventoryService } from "./RawInventoryService.js";
 
 const file = (bytes: Buffer) =>
@@ -65,6 +66,7 @@ const inspect = async (
   input: {
     offset?: number;
     length?: number;
+    max_pe_header_distance?: number;
     max_probe_encoded_bytes?: number;
     max_probe_decoded_bytes?: number;
   } = {},
@@ -376,37 +378,41 @@ it("reports no zlib candidate in random bytes", async () => {
   expect(report.probing).toEqual(PROBED);
 });
 
-it("counts zlib streams toward the candidate cap", async () => {
-  const zlib = deflateSync(Buffer.alloc(0));
-  const gzip = gzipSync(Buffer.alloc(0));
-  const offsets: number[] = [];
-  let size = 0;
-  const parts = Array.from(
-    { length: MAX_RAW_INVENTORY_CANDIDATES + 100 },
-    (_, index) => {
-      const stream = index % 100 === 0 ? gzip : zlib;
-      offsets.push(size);
-      size += stream.length;
-      return stream;
-    },
-  );
-  const bytes = Buffer.concat(parts);
-  const first = await inspect(bytes);
-  const next = offsets[MAX_RAW_INVENTORY_CANDIDATES]!;
-  expect(first.candidates).toHaveLength(MAX_RAW_INVENTORY_CANDIDATES);
-  expect(first.examined).toMatchObject({
-    status: "partial",
-    next_offset: next,
-  });
-  expect(first.limitations).toContainEqual(
-    expect.stringContaining("probing covers only the bytes before it"),
-  );
-  const second = await inspect(bytes, { offset: next });
-  expect(second.examined.next_offset).toBeNull();
-  expect(
-    [...first.candidates, ...second.candidates].map(({ offset }) => offset),
-  ).toEqual(offsets);
-}, 60_000);
+it(
+  "counts zlib streams toward the candidate cap",
+  { tags: ["long-running"] },
+  async () => {
+    const zlib = deflateSync(Buffer.alloc(0));
+    const gzip = gzipSync(Buffer.alloc(0));
+    const offsets: number[] = [];
+    let size = 0;
+    const parts = Array.from(
+      { length: MAX_RAW_INVENTORY_CANDIDATES + 100 },
+      (_, index) => {
+        const stream = index % 100 === 0 ? gzip : zlib;
+        offsets.push(size);
+        size += stream.length;
+        return stream;
+      },
+    );
+    const bytes = Buffer.concat(parts);
+    const first = await inspect(bytes);
+    const next = offsets[MAX_RAW_INVENTORY_CANDIDATES]!;
+    expect(first.candidates).toHaveLength(MAX_RAW_INVENTORY_CANDIDATES);
+    expect(first.examined).toMatchObject({
+      status: "partial",
+      next_offset: next,
+    });
+    expect(first.limitations).toContainEqual(
+      expect.stringContaining("probing covers only the bytes before it"),
+    );
+    const second = await inspect(bytes, { offset: next });
+    expect(second.examined.next_offset).toBeNull();
+    expect(
+      [...first.candidates, ...second.candidates].map(({ offset }) => offset),
+    ).toEqual(offsets);
+  },
+);
 
 it("stops retaining an unterminated gzip name at 1 MiB", async () => {
   const bytes = Buffer.alloc(1_100_000, 0x61);
@@ -575,6 +581,138 @@ it("judges every MZ start that points at one PE header", async () => {
     length: image.length,
     extent: "declared",
   });
+});
+
+it("reads the section table once for MZ starts that share a PE header", async () => {
+  const sections = 65_535;
+  const starts = 64;
+  const headerAt = starts * 64;
+  const image = rawPeImage();
+  const optionalBytes = image.readUInt16LE(128 + 20);
+  const tableAt = headerAt + 24 + optionalBytes;
+  const bytes = Buffer.alloc(tableAt + sections * 40);
+  image.copy(bytes, headerAt, 128, 128 + 24 + optionalBytes);
+  bytes.writeUInt16LE(sections, headerAt + 6);
+  for (let index = 0; index < starts; index++) {
+    bytes.write("MZ", index * 64);
+    bytes.writeUInt32LE(headerAt - index * 64, index * 64 + 60);
+  }
+  const path = await file(bytes);
+  let read = 0;
+  const service = closedAfterTest(
+    new RawInventoryService(createRootFormatClassifier, {
+      stat,
+      open: async (...args) => {
+        const handle = await open(...args);
+        const original = handle.read.bind(handle);
+        vi.spyOn(handle, "read").mockImplementation((async (
+          target: Buffer,
+          at: number,
+          length: number,
+          position: number,
+        ) => {
+          const result = await original(target, at, length, position);
+          read += result.bytesRead;
+          return result;
+        }) as unknown as typeof handle.read);
+        return handle;
+      },
+    }),
+  );
+  const result = await service.inspect({ path });
+  if (!result.ok) throw result.error;
+  const report = rawInventorySchema.parse(result.value.normalized_result);
+  expect(report.candidates).toEqual(
+    Array.from({ length: starts }, (_, index) => ({
+      format: "pe",
+      offset: index * 64,
+      length: 0x200,
+      extent: "declared",
+    })),
+  );
+  expect(read).toBeLessThan(4 * bytes.length);
+});
+
+it("judges the extent of each MZ start against its own remaining bytes", async () => {
+  const image = rawPeImage();
+  image.writeUInt32LE(0x400, 128 + 24 + 112 + 4 * 8);
+  image.writeUInt32LE(0x100, 128 + 24 + 112 + 4 * 8 + 4);
+  const late = Buffer.alloc(64);
+  late.write("MZ");
+  late.writeUInt32LE(64, 60);
+  late.copy(image, 64);
+  const at = (trailing: number) =>
+    inspect(Buffer.concat([image, Buffer.alloc(trailing, 0x11)]));
+  const extents = async (trailing: number) =>
+    (await at(trailing)).candidates.map(({ offset, length, extent }) => ({
+      offset,
+      length,
+      extent,
+    }));
+  expect(await extents(0)).toEqual([
+    { offset: 0, length: 0x400, extent: "declared" },
+    { offset: 64, length: null, extent: "exceeds-file" },
+  ]);
+  expect(await extents(0x100)).toEqual([
+    { offset: 0, length: 0x500, extent: "declared" },
+    { offset: 64, length: 0x400, extent: "declared" },
+  ]);
+  expect(await extents(0x140)).toEqual([
+    { offset: 0, length: 0x500, extent: "declared" },
+    { offset: 64, length: 0x500, extent: "declared" },
+  ]);
+});
+
+it("finds a distant PE header when the caller raises the distance", async () => {
+  const distance = 70_000;
+  const image = rawPeImage();
+  const bytes = Buffer.alloc(distance + 0x400, 0x11);
+  image.copy(bytes, 0, 0, 64);
+  bytes.writeUInt32LE(distance, 60);
+  image.copy(bytes, distance, 128, 0x200);
+  const missed = await inspect(bytes);
+  expect(missed.candidates).toEqual([]);
+  expect(missed.limitations).toContainEqual(
+    expect.stringMatching(/65,536 bytes.*raise max_pe_header_distance/u),
+  );
+  const found = await inspect(bytes, { max_pe_header_distance: distance });
+  expect(found.candidates).toMatchObject([{ format: "pe", offset: 0 }]);
+  expect(found.limitations).toContainEqual(
+    expect.stringContaining("more than 70,000 bytes"),
+  );
+});
+
+it("records only the parameters the caller selected", async () => {
+  const path = await file(rawPeImage());
+  const service = closedAfterTest(
+    new RawInventoryService(createRootFormatClassifier),
+  );
+  for (const input of [
+    { path },
+    { path, offset: 0, length: 128, max_pe_header_distance: 65_536 },
+    { path, max_probe_encoded_bytes: 256 * MiB },
+    { path, max_probe_decoded_bytes: 0 },
+  ]) {
+    const result = await service.inspect(input);
+    if (!result.ok) throw result.error;
+    expect(result.value.parameters).toEqual(input);
+  }
+});
+
+it("suggests a strings window that inspect_file_strings admits", async () => {
+  const path = await file(Buffer.alloc(5 * 40_000, "abcd\n"));
+  const service = closedAfterTest(
+    new RawInventoryService(createRootFormatClassifier),
+  );
+  const result = await service.inspect({ path });
+  if (!result.ok) throw result.error;
+  const probe = rawInventorySchema
+    .parse(result.value.normalized_result)
+    .next_probes.find(({ operation }) => operation === "inspect_file_strings");
+  const strings = closedAfterTest(new FileStringsService());
+  expect((await strings.inspect({ path })).ok).toBe(false);
+  expect(probe?.range).toEqual({ offset: 0, length: 5 * 32_768 });
+  expect((await strings.inspect({ path, ...probe?.range })).ok).toBe(true);
 });
 
 it("suggests an entropy window that inspect_byte_entropy admits", async () => {

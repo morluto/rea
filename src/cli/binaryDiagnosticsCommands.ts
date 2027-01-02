@@ -455,6 +455,9 @@ export const registerBinaryDiagnosticsCommands = (
         length: {
           description: "Window length in bytes; omit to extend through EOF",
         },
+        max_pe_header_distance: {
+          description: "Farthest PE header searched, in bytes after its MZ",
+        },
         max_probe_encoded_bytes: {
           description:
             "Most bytes fed to stream decoders; 0 disables stream probing",

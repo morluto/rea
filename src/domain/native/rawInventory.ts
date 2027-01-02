@@ -32,6 +32,12 @@ export type RawInventoryFormat = (typeof RAW_INVENTORY_FORMATS)[number];
 export const MAX_RAW_INVENTORY_CANDIDATES = 4096;
 export const MAX_RAW_INVENTORY_ZERO_RUNS = 4096;
 export const INITIAL_ZERO_RUN_BYTES = 16;
+export const RAW_INVENTORY_PE_HEADER_DISTANCE = {
+  minimum: 64,
+  maximum: 16 * 1024 * 1024,
+  default_value: 65_536,
+  unit: "bytes",
+} as const satisfies ParameterBudget;
 
 export const RAW_INVENTORY_PROBE_BUDGETS = {
   max_probe_encoded_bytes: {
@@ -65,6 +71,9 @@ export const inspectRawInventoryInputSchema = z.strictObject({
   ),
   offset: offsetSchema.default(0),
   length: offsetSchema.optional(),
+  max_pe_header_distance: parameterBudgetSchema(
+    RAW_INVENTORY_PE_HEADER_DISTANCE,
+  ).describe("Farthest PE header searched, in bytes after its MZ"),
   max_probe_encoded_bytes: parameterBudgetSchema(
     RAW_INVENTORY_PROBE_BUDGETS.max_probe_encoded_bytes,
   ).describe(
@@ -175,7 +184,6 @@ export type RawInventory = z.infer<typeof rawInventorySchema>;
 
 const HEADER_BYTES = 64;
 const CARRY_BYTES = HEADER_BYTES - 1;
-const MAX_PE_HEADER_OFFSET = 65_536;
 
 interface Signature {
   readonly format: RawInventoryFormat | "mz" | "pe-signature";
@@ -387,11 +395,12 @@ const declaredPeTarget = (
   index: number,
   at: number,
   fileBytes: number,
+  maxPeHeaderDistance: number,
 ): number | undefined => {
   if (index + HEADER_BYTES > bytes.length) return undefined;
   const headerOffset = readUint32At(bytes, index + 60, true);
   return headerOffset >= HEADER_BYTES &&
-    headerOffset <= MAX_PE_HEADER_OFFSET &&
+    headerOffset <= maxPeHeaderDistance &&
     at + headerOffset + 4 <= fileBytes
     ? at + headerOffset
     : undefined;
@@ -411,10 +420,12 @@ export const createRawInventoryScanner = ({
   offset,
   length,
   fileBytes,
+  maxPeHeaderDistance = RAW_INVENTORY_PE_HEADER_DISTANCE.default_value,
 }: {
   readonly offset: number;
   readonly length: number;
   readonly fileBytes: number;
+  readonly maxPeHeaderDistance?: number;
 }) => {
   const end = offset + length;
   const zeros = createZeroRunScanner();
@@ -457,7 +468,13 @@ export const createRawInventoryScanner = ({
         }
         if (at >= stop) continue;
         if (format === "mz") {
-          const target = declaredPeTarget(bytes, index, at, fileBytes);
+          const target = declaredPeTarget(
+            bytes,
+            index,
+            at,
+            fileBytes,
+            maxPeHeaderDistance,
+          );
           if (target === undefined) continue;
           const starts = pendingPe.get(target);
           if (starts === undefined) pendingPe.set(target, [at]);
