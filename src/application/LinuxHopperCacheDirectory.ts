@@ -38,8 +38,10 @@ export const linuxHopperReleaseCacheDirectory = (
           appendCallerPath(
             selectedHome ?? homeDirectoryFromEnvironment(environment, "linux"),
             ".cache",
+            "linux",
           ),
         "rea/hopper-releases",
+        "linux",
       ),
     );
   } catch (cause: unknown) {
