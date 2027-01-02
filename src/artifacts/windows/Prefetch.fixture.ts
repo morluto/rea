@@ -3,7 +3,7 @@ import { join } from "node:path";
 
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 
-export const PREFETCH_VERSIONS = ["17", "23", "26"] as const;
+export const PREFETCH_VERSIONS = ["17", "23", "26", "30"] as const;
 
 const SIGNATURE = Buffer.from("SCCA", "ascii");
 const MAM = Buffer.from("MAM", "ascii");
@@ -13,6 +13,7 @@ const NAME_BYTES = 60;
 const RUN_COUNT_OFFSETS: Readonly<Record<string, number>> = {
   "17": 0x90,
   "23": 0x98,
+  "26": 0xd0,
 };
 
 export interface PrefetchFixtureOptions {

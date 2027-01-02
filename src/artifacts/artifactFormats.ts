@@ -980,7 +980,7 @@ const NON_ZIP_FORMATS = {
     retainClassifiedSource: true,
     absentInventory: "unavailable",
     readerLimitation:
-      "Windows Prefetch inventory reports the recorded executable name, its name hash, the declared file size beside the observed size, the recorded run count and whether a last-run timestamp is present. The timestamp value, the volume list and the read-ahead file list are not decoded; MAM-compressed containers are identified without being decoded, and nothing is executed or read from a live endpoint.",
+      "Windows Prefetch inventory reports the recorded executable name, its name hash, the declared file size beside the observed size, the recorded run count and how many last-run timestamp slots the file holds, whether or not they are filled. The timestamp values, the volume list and the read-ahead file list are not decoded; MAM-compressed containers are identified without being decoded, and nothing is executed or read from a live endpoint.",
     createReader: (path, options) =>
       new WindowsPrefetchArtifactReader(path, sourceOf(options)),
   }),

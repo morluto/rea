@@ -211,11 +211,12 @@ structure. See
 Use `inspect_artifact` on a local `.pf` file when the question concerns recorded
 program execution. No Windows host, live endpoint, or program execution is
 required; the CLI equivalent is `inspect-artifact PATH`. Recognition is the
-uncompressed version DWORD plus `SCCA` prefix (v17, v23 and v26 share it), or a
-`MAM`-compressed container, so the file name does not matter. For v17 and v23
-the root reports the recorded executable name, its name-hash as lowercase hex,
-the run count, `declared_file_bytes` beside the observed size, and whether a
-last-run FILETIME is present. The timestamp value, volume list and read-ahead
+uncompressed version DWORD plus `SCCA` prefix, or a `MAM`-compressed
+container, so the file name does not matter. For v17, v23 and v26 (Windows XP
+to 8.1) the root reports the recorded executable name, its name-hash as
+lowercase hex, the run count, `declared_file_bytes` beside the observed size,
+and how many last-run FILETIME slots the file holds. Slots can be empty, so the
+slot count is not a run count. Timestamp values, volume list and read-ahead
 file list are not decoded and stay in the limitation rather than as empty
 values; a run count records prefetching, not that a user ran the program. One
 occurrence (the root) is reported and there are no openable members. MAM

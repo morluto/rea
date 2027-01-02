@@ -19,7 +19,7 @@ import { prefetchFixture, writePrefetch } from "./windows/Prefetch.fixture.js";
 import { parseBinaryTarget } from "../application/BinaryTargetResolver.js";
 import { recognizeFullBuffer } from "../../tests/fixtures/artifactFormatRecognition.js";
 
-const PARSED_VERSIONS = ["17", "23"] as const;
+const PARSED_VERSIONS = ["17", "23", "26"] as const;
 
 const readerFor = async (
   bytes: Buffer,
@@ -80,6 +80,45 @@ it("reports the v17 run count from its own offset", async () => {
   });
 });
 
+it("reports the v26 run count after its eight last-run slots", async () => {
+  const bytes = prefetchFixture({ version: "26", runCount: 12 });
+  bytes.writeUInt32LE(99, 0x90);
+  bytes.writeUInt32LE(99, 0x98);
+  const reader = closedAfterTest(await readerFor(bytes));
+  await inventory(reader);
+  expect(reader.formatMetadata()).toMatchObject({
+    version: "26",
+    run_count: 12,
+    run_time_slots: 8,
+  });
+});
+
+it.each([
+  [0x87, null],
+  [0x88, 1],
+  [0x9c, 3],
+  [0xbf, 7],
+  [0xc0, 8],
+  [0xd3, 8],
+] as const)(
+  "counts only the whole last-run slots in a v26 capture of %i bytes",
+  async (length, slots) => {
+    const reader = closedAfterTest(
+      await readerFor(prefetchFixture({ version: "26" }).subarray(0, length)),
+    );
+    const limitations = await inventory(reader);
+    expect(reader.formatMetadata()).toMatchObject({
+      run_count: null,
+      run_time_slots: slots,
+    });
+    expect(
+      limitations.filter((limitation) =>
+        limitation.includes(`${String(slots)} of 8 slots`),
+      ),
+    ).toHaveLength(slots === null || slots === 8 ? 0 : 1);
+  },
+);
+
 it("names the undecoded fields in its one limitation", async () => {
   const reader = closedAfterTest(
     await readerFor(prefetchFixture({ version: "23" })),
@@ -88,7 +127,7 @@ it("names the undecoded fields in its one limitation", async () => {
 });
 
 it.each([
-  ["v26", prefetchFixture({ version: "26" }), "version"],
+  ["v30", prefetchFixture({ version: "30" }), "version"],
   [
     "MAM",
     prefetchFixture({ version: "23", compressed: true }).subarray(0, 8),
@@ -167,7 +206,7 @@ it("reads only the header and retains the size of a padded capture", async () =>
 
 it("calls a truncated newer-generation capture truncated, not unsupported", async () => {
   const reader = closedAfterTest(
-    await readerFor(prefetchFixture({ version: "26" }).subarray(0, 60)),
+    await readerFor(prefetchFixture({ version: "30" }).subarray(0, 60)),
   );
   await expect(inventory(reader)).rejects.toMatchObject({
     reason: "truncated",
@@ -309,6 +348,7 @@ it.each([
 it.each([
   ["17", 0x78],
   ["23", 0x80],
+  ["26", 0x80],
 ] as const)(
   "keeps the last-run timestamp unknown when a v%s capture ends before 0x%i",
   async (version, offset) => {
@@ -424,6 +464,7 @@ it("rejects run facts a capture this small could not report", async () => {
   for (const [version, fullFileBytes] of [
     ["17", 128],
     ["23", 136],
+    ["26", 136],
   ] as const) {
     expect(() =>
       prefetchMetadataSchema.parse({
@@ -451,6 +492,7 @@ it("rejects run facts a capture this small could not report", async () => {
   for (const [version, runCountBytes] of [
     ["17", 148],
     ["23", 156],
+    ["26", 212],
   ] as const) {
     expect(() =>
       prefetchMetadataSchema.parse({
@@ -477,6 +519,40 @@ it("rejects run facts a capture this small could not report", async () => {
     ).toMatchObject({ run_count: 7, run_time_slots: 1 });
   }
 });
+
+it.each([
+  ["17", 512, 1],
+  ["23", 512, 1],
+  ["26", 191, 7],
+  ["26", 512, 8],
+] as const)(
+  "bounds v%s last-run slots in a %i-byte capture to %i",
+  (version, fileBytes, slots) => {
+    const facts = {
+      kind: "windows-prefetch",
+      version,
+      file_bytes: fileBytes,
+      declared_file_bytes: 0,
+      executable_name: null,
+      executable_path_hash: "1a2b3c4d",
+      run_count: null,
+      run_time_slots: slots,
+    } as const;
+    expect(prefetchMetadataSchema.parse(facts)).toMatchObject({
+      run_time_slots: slots,
+    });
+    for (const invalid of [0, slots + 1, 1.5])
+      expect(() =>
+        prefetchMetadataSchema.parse({ ...facts, run_time_slots: invalid }),
+      ).toThrow(
+        expect.objectContaining({
+          issues: expect.arrayContaining([
+            expect.objectContaining({ path: ["run_time_slots"] }),
+          ]),
+        }),
+      );
+  },
+);
 
 it("rejects a name hash that is not eight lowercase hex digits", async () => {
   const facts = {
