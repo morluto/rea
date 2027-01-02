@@ -1835,6 +1835,7 @@ function* scanSymbols(
   const byIndex = new Map<number, NativeSection>();
   for (const section of directory.sections)
     if (!byIndex.has(section.index)) byIndex.set(section.index, section);
+  const attempted = new Map<bigint, number>();
   const fileEntries = Math.floor(fileBytes / standard);
   let remaining = fileEntries;
   for (const table of tables) {
@@ -1930,6 +1931,11 @@ function* scanSymbols(
       );
       if (isArm && symbolType !== STT_NOTYPE) address &= ~1n;
       if (!wanted.has(address)) continue;
+      const score =
+        (symbolType === STT_FUNC ? 4 : symbolType === STT_GNU_IFUNC ? 2 : 0) +
+        symtabBonus;
+      if (score <= (attempted.get(address) ?? -1)) continue;
+      attempted.set(address, score);
       let name = names.get(nameOffset);
       if (name === undefined) {
         name = null;
@@ -1981,16 +1987,11 @@ function* scanSymbols(
         continue;
       }
       if (name.contentBytes === 0) continue;
-      const score =
-        (symbolType === STT_FUNC ? 4 : symbolType === STT_GNU_IFUNC ? 2 : 0) +
-        symtabBonus;
-      const previous = found.get(address);
-      if (previous === undefined || score > previous.score)
-        found.set(address, {
-          name,
-          score,
-          ifunc: symbolType === STT_GNU_IFUNC,
-        });
+      found.set(address, {
+        name,
+        score,
+        ifunc: symbolType === STT_GNU_IFUNC,
+      });
     }
   }
   for (const item of found.values()) {

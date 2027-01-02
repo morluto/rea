@@ -1302,6 +1302,29 @@ it("scans and decodes a symbol name shared by many symbols once, only for FDE st
   expect(shared(stringTable.decoded)).toBe(1);
 });
 
+it("reads one name for many aliases at one FDE start that name different strings", async () => {
+  const aliases = 4096;
+  const bytes = elfUnwindFixture({
+    header: "match",
+    sharedName: { symbols: aliases, bytes: 60000 },
+  });
+  const { offset: symbols } = findSection(bytes, ".symtab");
+  const { offset: strings, headerOffset } = findSection(bytes, ".strtab");
+  const size = Number(bytes.readBigUInt64LE(headerOffset + 32));
+  for (let index = 1; index <= aliases; index += 1) {
+    const at = symbols + index * 24;
+    bytes.writeUInt32LE(aliases + 1 - index, at);
+    bytes.writeBigUInt64LE(BigInt(UNWIND_FN_A), at + 8);
+  }
+  const reads: number[] = [];
+  const report = await parse(bytes, { limit: 1 }, async (at, length) => {
+    if (at >= strings && at < strings + size) reads.push(at);
+    return bytes.subarray(at, at + length);
+  });
+  expect(report.ranges[0]?.symbol?.text).toBe("n".repeat(60001 - aliases));
+  expect(reads).toEqual([strings + aliases, strings + aliases]);
+});
+
 it("skips an FDE whose initial location is indirect instead of reporting the pointer slot", async () => {
   const report = await parse(
     elfUnwindFixture({ header: "match", indirectStart: true }),
