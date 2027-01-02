@@ -523,15 +523,18 @@ export const ghidraMipsRecordlessO32Limitations = (
 
 export const ghidraMipsMsaLimitations = (
   target: BinaryTarget,
-): readonly string[] =>
-  target.kind === "executable" &&
-  target.architecture === "mips" &&
-  (target.mips.gnuAttributes?.msa === MIPS_MSA_ABI_128 ||
-    ((target.mips.abiFlags?.ases ?? 0) & AFL_ASE_MSA) !== 0)
-    ? [
-        "The target declares the 128-bit MSA vector ABI. Ghidra's default o32 compiler specification does not model MSA vector argument or return storage, and this lane does not verify MSA instruction decoding, so vector values in pseudocode may be wrong. Check them against the instructions.",
-      ]
-    : [];
+): readonly string[] => {
+  if (target.kind !== "executable" || target.architecture !== "mips") return [];
+  if (target.mips.gnuAttributes?.msa === MIPS_MSA_ABI_128)
+    return [
+      "The target declares the 128-bit MSA vector ABI. Ghidra's default o32 compiler specification does not model MSA vector argument or return storage, and this lane does not verify MSA instruction decoding, so vector values in pseudocode may be wrong. Check them against the instructions.",
+    ];
+  if (((target.mips.abiFlags?.ases ?? 0) & AFL_ASE_MSA) !== 0)
+    return [
+      "The ABI flags record declares the MSA instruction-set extension, but no GNU MSA attribute declares how vector values are passed. This lane does not verify MSA instruction decoding, so vector values in pseudocode may be wrong. Check them against the instructions.",
+    ];
+  return [];
+};
 
 export const ghidraMipsRelocatableLimitations = (
   target: BinaryTarget,

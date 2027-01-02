@@ -1532,10 +1532,12 @@ describe("o32 MIPS ELF with a GNU FP declaration and no ABI flags record", () =>
     [
       "recordless hard-float executable",
       { abiFlags: null, gnuAttributes: { fpAbi: 1, msa: 1 } },
+      "declares the 128-bit MSA vector ABI",
     ],
     [
       "recordless FPXX executable",
       { abiFlags: null, gnuAttributes: { fpAbi: 5, msa: 1 } },
+      "declares the 128-bit MSA vector ABI",
     ],
     [
       "ABI flags record declaring the MSA ASE",
@@ -1543,25 +1545,40 @@ describe("o32 MIPS ELF with a GNU FP declaration and no ABI flags record", () =>
         ...abi({ ases: 0x200 }),
         gnuAttributes: { fpAbi: 5, msa: 1 },
       },
+      "declares the 128-bit MSA vector ABI",
     ],
     [
       "ABI flags record with the MSA ASE but no GNU MSA tag",
       { ...abi({ ases: 0x200 }), gnuAttributes: { fpAbi: 5, msa: null } },
+      "declares the MSA instruction-set extension, but no GNU MSA attribute declares how vector values are passed",
+    ],
+    [
+      "ABI flags record with the MSA ASE and an ANY GNU MSA tag",
+      { ...abi({ ases: 0x200 }), gnuAttributes: { fpAbi: 5, msa: 0 } },
+      "declares the MSA instruction-set extension, but no GNU MSA attribute declares how vector values are passed",
     ],
     [
       "GNU MSA tag without the MSA ASE in the ABI flags record",
       { gnuAttributes: { fpAbi: 5, msa: 1 } },
+      "declares the 128-bit MSA vector ABI",
     ],
-  ])("admits the 128-bit MSA declaration of a %s", (_label, change) => {
-    const ghidra = new GhidraProvider(config, silentLogger, {}, host);
-    const binary = target({ flags: 0x70001005, ...change });
-    expect(ghidra.inspectTargetSupport(binary)).toMatchObject({
-      status: "supported",
-    });
-    expect(ghidraMipsMsaLimitations(binary)).toEqual([
-      expect.stringContaining("128-bit MSA vector ABI"),
-    ]);
-  });
+  ])(
+    "admits the 128-bit MSA declaration of a %s",
+    (_label, change, limitation) => {
+      const ghidra = new GhidraProvider(config, silentLogger, {}, host);
+      const binary = target({ flags: 0x70001005, ...change });
+      expect(ghidra.inspectTargetSupport(binary)).toMatchObject({
+        status: "supported",
+      });
+      expect(ghidraMipsMsaLimitations(binary)).toEqual([
+        expect.stringContaining(limitation),
+      ]);
+      if (!limitation.includes("128-bit"))
+        expect(ghidraMipsMsaLimitations(binary)[0]).not.toContain(
+          "128-bit MSA vector ABI",
+        );
+    },
+  );
 
   it.each<[string, Partial<MipsElfMetadata>, string]>([
     [
