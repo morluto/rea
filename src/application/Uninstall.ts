@@ -904,6 +904,7 @@ export const systemUninstallHost = (
           destination.path,
           destination.client,
           fileSystem,
+          platform,
         );
         if (inspected?.status === "failed") return inspected;
         if (inspected !== undefined) continue;
@@ -931,7 +932,12 @@ export const systemUninstallHost = (
         );
       const selection = selectSkillDestinations();
       return selection.ok
-        ? removeManagedSkills(selection.value, fileSystem, skillWriteBlocker)
+        ? removeManagedSkills(
+            selection.value,
+            fileSystem,
+            skillWriteBlocker,
+            platform,
+          )
         : selection.error;
     },
     purgeData: () =>

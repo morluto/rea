@@ -2,7 +2,7 @@ import {
   appendCallerPath,
   hasParentTraversal,
 } from "../filesystem/callerPath.js";
-import { basename, dirname } from "node:path";
+import { posix, win32 } from "node:path";
 import { reportedSystemCode } from "../kernel/reportedSystemCode.js";
 import {
   defaultKunaCacheDirectory,
@@ -66,7 +66,8 @@ export const purgeSelectedData = async (
     if (hopper.ok) directories.push(hopper.value);
     else items.push(item("hopper-releases", "failed", hopper.error.message));
   }
-  const reaRoot = appendCallerPath(home, ".rea");
+  const pathApi = platform === "win32" ? win32 : posix;
+  const reaRoot = appendCallerPath(home, ".rea", platform);
   const resolve = async (path: string): Promise<string[] | undefined> => {
     const lexical = hasParentTraversal(path) ? [] : [path];
     if (fileSystem.realpath === undefined)
@@ -82,7 +83,7 @@ export const purgeSelectedData = async (
   const purge = async (root: string, names: readonly string[]) => {
     const kept: { readonly name: string; readonly unknown: boolean }[] = [];
     for (const name of names) {
-      const targets = await resolve(appendCallerPath(root, name));
+      const targets = await resolve(appendCallerPath(root, name, platform));
       const contains =
         custom !== undefined &&
         (selections === undefined ||
@@ -103,8 +104,8 @@ export const purgeSelectedData = async (
         name,
         "retained",
         unknown
-          ? `${appendCallerPath(root, name)} was retained because purge could not establish whether it contains the caller-selected Kuna cache ${custom}.`
-          : `${appendCallerPath(root, name)} was retained because it contains the caller-selected Kuna cache ${custom}, which purge does not remove.`,
+          ? `${appendCallerPath(root, name, platform)} was retained because purge could not establish whether it contains the caller-selected Kuna cache ${custom}.`
+          : `${appendCallerPath(root, name, platform)} was retained because it contains the caller-selected Kuna cache ${custom}, which purge does not remove.`,
       ),
     );
     const owned = names.filter(
@@ -112,13 +113,15 @@ export const purgeSelectedData = async (
     );
     return async () => [
       ...keptItems,
-      ...(await purgeManagedData(root, fileSystem, owned)),
+      ...(await purgeManagedData(root, fileSystem, owned, platform)),
     ];
   };
   const reaPlan = await purge(reaRoot, ["cache", "state"]);
   const plans: (() => Promise<readonly UninstallItem[]>)[] = [];
   for (const directory of directories)
-    plans.push(await purge(dirname(directory), [basename(directory)]));
+    plans.push(
+      await purge(pathApi.dirname(directory), [pathApi.basename(directory)]),
+    );
   items.unshift(...(await reaPlan()));
   for (const plan of plans) items.push(...(await plan()));
   return items;
@@ -128,6 +131,7 @@ const purgeManagedData = async (
   root: string,
   fileSystem: UninstallFileSystem,
   names: readonly string[],
+  platform?: NodeJS.Platform,
 ): Promise<readonly UninstallItem[]> => {
   try {
     const stats = await fileSystem.stat(root);
@@ -146,7 +150,7 @@ const purgeManagedData = async (
         ? item(
             name,
             "skipped",
-            `${appendCallerPath(root, name)} does not exist.`,
+            `${appendCallerPath(root, name, platform)} does not exist.`,
           )
         : item(
             name,
@@ -158,7 +162,11 @@ const purgeManagedData = async (
   const items: UninstallItem[] = [];
   for (const name of names)
     items.push(
-      await removeManagedPath(appendCallerPath(root, name), name, fileSystem),
+      await removeManagedPath(
+        appendCallerPath(root, name, platform),
+        name,
+        fileSystem,
+      ),
     );
   return items;
 };
@@ -208,10 +216,17 @@ export const removeManagedSkills = async (
   destinations: readonly SkillDestination[],
   fileSystem: UninstallFileSystem,
   writeBlocker?: (path: string) => string | undefined,
+  platform?: NodeJS.Platform,
 ): Promise<UninstallItem> => {
   const results = await Promise.all(
     destinations.map(({ client, path }) =>
-      removeManagedSkill(path, `${client} (${path})`, fileSystem, writeBlocker),
+      removeManagedSkill(
+        path,
+        `${client} (${path})`,
+        fileSystem,
+        writeBlocker,
+        platform,
+      ),
     ),
   );
   const outcomes = results.map(({ name, status, detail }): UninstallAction => ({
@@ -233,6 +248,7 @@ export const inspectManagedSkill = async (
   path: string,
   name: string,
   fileSystem: UninstallFileSystem,
+  platform?: NodeJS.Platform,
 ): Promise<UninstallItem | undefined> => {
   let root: ManagedPathStats;
   try {
@@ -247,7 +263,7 @@ export const inspectManagedSkill = async (
   if (root.isDirectory?.() !== true)
     return item(name, "retained", "Skill path is not a directory.");
 
-  const manifestPath = appendCallerPath(path, "SKILL.md");
+  const manifestPath = appendCallerPath(path, "SKILL.md", platform);
   try {
     const manifest = await fileSystem.stat(manifestPath);
     if (manifest.isSymbolicLink())
@@ -279,8 +295,14 @@ const removeManagedSkill = async (
   name: string,
   fileSystem: UninstallFileSystem,
   writeBlocker?: (path: string) => string | undefined,
+  platform?: NodeJS.Platform,
 ): Promise<UninstallItem> => {
-  const inspection = await inspectManagedSkill(path, name, fileSystem);
+  const inspection = await inspectManagedSkill(
+    path,
+    name,
+    fileSystem,
+    platform,
+  );
   if (inspection !== undefined) return inspection;
   const blocker = writeBlocker?.(path);
   if (blocker !== undefined) return item(name, "failed", blocker);
@@ -292,7 +314,13 @@ const removeManagedSkill = async (
   const results: UninstallItem[] = [];
   for (const relativePath of otherFiles)
     results.push(
-      await removeManagedSkillFile(path, relativePath, name, fileSystem),
+      await removeManagedSkillFile(
+        path,
+        relativePath,
+        name,
+        fileSystem,
+        platform,
+      ),
     );
   if (
     results.some(({ status }) => status === "failed" || status === "retained")
@@ -310,11 +338,12 @@ const removeManagedSkill = async (
       manifestName,
       name,
       fileSystem,
+      platform,
     );
     results.push(manifest);
     const directories =
       manifest.status === "removed"
-        ? await removeEmptyManagedDirectories(path, name, fileSystem)
+        ? await removeEmptyManagedDirectories(path, name, fileSystem, platform)
         : undefined;
     if (directories !== undefined) results.push(directories);
   }
@@ -347,11 +376,12 @@ const removeEmptyManagedDirectories = async (
   root: string,
   name: string,
   fileSystem: UninstallFileSystem,
+  platform?: NodeJS.Platform,
 ): Promise<UninstallItem | undefined> => {
   if (fileSystem.removeEmptyDirectory === undefined) return undefined;
   for (const directory of [
     ...MANAGED_SKILL_DIRECTORIES.map((relative) =>
-      appendCallerPath(root, relative),
+      appendCallerPath(root, relative, platform),
     ),
     root,
   ]) {
@@ -379,11 +409,12 @@ const removeManagedSkillFile = async (
   relativePath: string,
   name: string,
   fileSystem: UninstallFileSystem,
+  platform?: NodeJS.Platform,
 ): Promise<UninstallItem> => {
   const segments = relativePath.split(/[\\/]/u);
   let parent = root;
   for (const segment of segments.slice(0, -1)) {
-    parent = appendCallerPath(parent, segment);
+    parent = appendCallerPath(parent, segment, platform);
     try {
       const stats = await fileSystem.stat(parent);
       if (stats.isSymbolicLink() || stats.isDirectory?.() !== true)
@@ -397,7 +428,7 @@ const removeManagedSkillFile = async (
         ? item(
             name,
             "skipped",
-            `${appendCallerPath(parent, segments.at(-1) ?? "")} does not exist.`,
+            `${appendCallerPath(parent, segments.at(-1) ?? "", platform)} does not exist.`,
           )
         : item(
             name,
@@ -407,7 +438,7 @@ const removeManagedSkillFile = async (
     }
   }
 
-  const target = appendCallerPath(root, relativePath);
+  const target = appendCallerPath(root, relativePath, platform);
   let stats: ManagedPathStats;
   try {
     stats = await fileSystem.stat(target);
