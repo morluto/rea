@@ -1,4 +1,5 @@
 import { OwnerCancellation } from "../../domain/analysisErrorCore.js";
+import { AbortedWait, waitForAbortable } from "../AbortablePromise.js";
 import { HOST_PLATFORM } from "../../platform/HostPlatform.js";
 import { createHash, randomUUID } from "node:crypto";
 import { constants, statSync, type BigIntStats } from "node:fs";
@@ -1392,19 +1393,25 @@ export class ProcessCaptureResourceScope {
   #draining: Promise<void> | undefined;
   #closed = false;
 
-  async run<T>(operation: () => Promise<T>): Promise<T> {
+  async run<T>(operation: () => Promise<T>, signal?: AbortSignal): Promise<T> {
     while (true) {
       if (this.#closed)
         throw new ProcessCaptureError(
           "process capture lifecycle is closing; start a new server session before capturing again",
         );
-      while (this.#draining !== undefined) await this.#draining;
+      while (this.#draining !== undefined) {
+        const waiting = await waitForAbortable(this.#draining, signal);
+        if (waiting instanceof AbortedWait)
+          throw processCaptureCancelled(waiting.carried);
+      }
       if (this.#closed)
         throw new ProcessCaptureError(
           "process capture lifecycle is closing; start a new server session before capturing again",
         );
       if (this.#pending.size === 0) break;
-      await this.retryCleanup();
+      const retry = await waitForAbortable(this.retryCleanup(), signal);
+      if (retry instanceof AbortedWait)
+        throw processCaptureCancelled(retry.carried);
     }
     const running = Promise.resolve().then(operation);
     this.#active.add(running);

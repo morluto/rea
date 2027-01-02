@@ -1238,7 +1238,7 @@ export const captureProcessScenario = async (
   };
   if (resourceScope !== undefined) {
     try {
-      return await resourceScope.run(execute);
+      return await resourceScope.run(execute, signal);
     } catch (cause: unknown) {
       const failure = normalizeCaptureFailure(cause);
       runResourceScope.retainInspectionFailure(failure);
@@ -1258,7 +1258,7 @@ export const captureProcessScenario = async (
       );
     }
   }
-  const capture = await runResourceScope.run(execute);
+  const capture = await runResourceScope.run(execute, signal);
   try {
     await runResourceScope.close();
   } catch (cause: unknown) {
