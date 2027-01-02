@@ -20,6 +20,8 @@ export const ghidraPspUnsupportedReason = (
   const gnuAttributesReason =
     ghidraMipsGnuAttributesUnsupportedReason(metadata);
   if (gnuAttributesReason !== null) return gnuAttributesReason;
+  if (metadata.gnuAttributes?.msa === 1)
+    return "The GNU MIPS MSA ABI attribute declares the 128-bit MSA vector ABI, which the PSP Allegrex profile does not support; Allegrex vector behavior is VFPU, not MSA.";
   const incomplete = ghidraMipsIncompleteDeclarationsReason(metadata);
   if (incomplete !== null) return incomplete;
   if (metadata.elfClass !== 32 || metadata.byteOrder !== "little")

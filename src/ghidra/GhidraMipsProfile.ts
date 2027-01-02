@@ -11,6 +11,7 @@ import {
 import type { JsonValue } from "../domain/jsonValue.js";
 import {
   AFL_ASE_MIPS16,
+  AFL_ASE_MSA,
   EF_MIPS_32BITMODE,
   EF_MIPS_ABI,
   EF_MIPS_ABI2,
@@ -36,6 +37,8 @@ const MIPS_FP_ABI_ANY = 0;
 const MIPS_FP_ABI_DOUBLE = 1;
 const MIPS_FP_ABI_SOFT = 3;
 const MIPS_FP_ABI_FPXX = 5;
+const MIPS_MSA_ABI_ANY = 0;
+const MIPS_MSA_ABI_128 = 1;
 const MIPS_ET_REL = 1;
 const MIPS_ET_EXEC = 2;
 const MIPS_ET_DYN = 3;
@@ -134,7 +137,11 @@ const recordlessO32FloatAbi = (
     (metadata.limitations?.length ?? 0) !== 0 ||
     !hasStandardO32Header(metadata) ||
     unsupportedRecordlessO32Options(metadata.flags) !== 0 ||
-    (attributes?.msa != null && attributes.msa !== 0)
+    (attributes?.msa != null &&
+      attributes.msa !== MIPS_MSA_ABI_ANY &&
+      attributes.msa !== MIPS_MSA_ABI_128) ||
+    (attributes?.msa === MIPS_MSA_ABI_128 &&
+      attributes.fpAbi === MIPS_FP_ABI_SOFT)
   )
     return undefined;
 
@@ -225,8 +232,21 @@ export const ghidraMipsGnuAttributesUnsupportedReason = (
   if (attributes === undefined)
     return "GNU MIPS ABI attribute inspection is unavailable; provider selection cannot treat it as absent.";
   if (attributes === null) return null;
-  if (attributes.msa !== null && attributes.msa !== 0)
-    return "The GNU MIPS MSA ABI attribute declares an unsupported or unknown vector argument ABI.";
+  if (
+    attributes.msa !== null &&
+    attributes.msa !== MIPS_MSA_ABI_ANY &&
+    attributes.msa !== MIPS_MSA_ABI_128
+  )
+    return `GNU MIPS MSA ABI attribute value ${attributes.msa} is unknown; only 0 (any) and 1 (128-bit MSA) are defined.`;
+  if (attributes.msa === MIPS_MSA_ABI_128) {
+    const abi = metadata.abiFlags;
+    const softFloat =
+      abi === null || abi === undefined
+        ? attributes.fpAbi === MIPS_FP_ABI_SOFT
+        : abi.cpr1Size === 0 && abi.fpAbi === MIPS_FP_ABI_SOFT;
+    if (softFloat)
+      return "The GNU MIPS MSA ABI attribute declares the 128-bit MSA vector ABI, which contradicts the soft-float declaration; MSA vector registers overlay the floating-point registers.";
+  }
   if (metadata.abiFlags === null) {
     const fpAbi = attributes.fpAbi;
     if (
@@ -379,7 +399,13 @@ export const ghidraMipsUnsupportedReason = (
   const softFloat = abi.cpr1Size === 0 && abi.fpAbi === MIPS_FP_ABI_SOFT;
   if (!hardFloat && !softFloat)
     return "This Ghidra MIPS lane admits double-precision or FPXX ABI declarations with 32-bit CPR1, or soft-float without CPR1; single-float, FP64 and unspecified modes need separate verification.";
-  if (abi.isaExtension !== 0 || abi.ases !== (shared ? AFL_ASE_MIPS16 : 0))
+  if ((abi.ases & AFL_ASE_MSA) !== 0 && softFloat)
+    return "MIPS ABI flags declare the MSA ASE together with soft-float; MSA vector registers overlay the floating-point registers, so the declarations contradict each other.";
+  if (
+    abi.isaExtension !== 0 ||
+    (shared && (abi.ases & AFL_ASE_MIPS16) === 0) ||
+    (abi.ases & ~((shared ? AFL_ASE_MIPS16 : 0) | AFL_ASE_MSA)) !== 0
+  )
     return "MIPS ABI flags declare an ISA extension or ASE outside this profile's verified instruction declarations.";
   if ((abi.flags1 & ~1) !== 0 || abi.flags2 !== 0)
     return "MIPS ABI flags contain unsupported general flags.";
@@ -493,6 +519,21 @@ export const ghidraMipsRecordlessO32Limitations = (
         ]
       : []),
   ];
+};
+
+export const ghidraMipsMsaLimitations = (
+  target: BinaryTarget,
+): readonly string[] => {
+  if (target.kind !== "executable" || target.architecture !== "mips") return [];
+  if (target.mips.gnuAttributes?.msa === MIPS_MSA_ABI_128)
+    return [
+      "The target declares the 128-bit MSA vector ABI. Ghidra's default o32 compiler specification does not model MSA vector argument or return storage, and this lane does not verify MSA instruction decoding, so vector values in pseudocode may be wrong. Check them against the instructions.",
+    ];
+  if (((target.mips.abiFlags?.ases ?? 0) & AFL_ASE_MSA) !== 0)
+    return [
+      "The ABI flags record declares the MSA instruction-set extension, but no GNU MSA attribute declares how vector values are passed. This lane does not verify MSA instruction decoding, so vector values in pseudocode may be wrong. Check them against the instructions.",
+    ];
+  return [];
 };
 
 export const ghidraMipsRelocatableLimitations = (
